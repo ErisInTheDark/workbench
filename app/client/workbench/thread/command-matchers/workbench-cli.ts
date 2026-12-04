@@ -604,7 +604,16 @@ export const WORKBENCH_CLI_COMMAND_MATCHERS: CommandMatcherDefinition[] = [
       }
       if (action === "edit_subscription") {
         const id = readFlagValue(normalized, "id");
-        return getWorkbenchCommandRendering("mcp_edit_subscription", id ? { id } : {})?.result ?? null;
+        const flagged = (flag: string) => new RegExp(`\\s--${flag}(?=\\s|=|$)`, "u").test(normalized);
+        return getWorkbenchCommandRendering("mcp_edit_subscription", {
+          ...id ? { id } : {},
+          ...flagged("title") ? { title: true } : {},
+          ...flagged("delivery-details") ? { deliveryDetails: readFlagValue(normalized, "delivery-details") ?? "" } : {},
+          ...flagged("arguments-json") ? { arguments: true } : {},
+          ...flagged("max-per-hour") ? { maxPerHour: true } : {},
+          ...flagged("keep-awake") || flagged("no-keep-awake") ? { keepAwake: true } : {},
+          ...flagged("filter") ? { filter: true } : {},
+        })?.result ?? null;
       }
       if (action === "download") {
         const name = readFlagValue(normalized, "name");

@@ -55,7 +55,9 @@ import { formatMcpPackageArgs, parseMcpCliCommand } from "workbench-shared/workb
 import type { McpToolRequestDecision } from "workbench-shared/workbench/mcp/mcp-tool-request";
 import type { WorkbenchPermissionSubject } from "workbench-shared/workbench/thread/thread-permission-subject";
 import { WorkbenchThreadEventSubscription } from "workbench-shared/workbench/thread/thread-event-subscription";
-import McpServerEvents, { canonicalMcpEventArguments, type McpServerEventsOptions } from "./McpServerEvents";
+import McpServerEvents, {
+  canonicalMcpEventArguments, type McpEventSubscription, type McpEventSubscriptionEdit, type McpServerEventsOptions,
+} from "./McpServerEvents";
 import { formatMcpEventListing } from "./mcp-event-listing";
 import type WorkbenchEventSources from "./workbench-events/WorkbenchEventSources";
 
@@ -319,11 +321,22 @@ export default class WorkbenchMcpServerController {
     const subscriptions = await this.#events?.list({ threadId }) ?? [];
     if (!subscriptions.length) return [];
     const names = await this.#serverNames();
-    return subscriptions.map(subscription => ({
-      id: subscription.id, server: names.get(subscription.serverId) ?? "mcp", event: subscription.event,
-      arguments: subscription.arguments, maxPerHour: subscription.maxPerHour, keepAwake: subscription.keepAwake, filter: subscription.filter,
-      deliveryDetails: subscription.deliveryDetails, title: subscription.title,
-    }));
+    return subscriptions.map(subscription => {
+      const presentation = this.#present(subscription);
+      return {
+        id: subscription.id, server: names.get(subscription.serverId) ?? "mcp", event: subscription.event,
+        arguments: subscription.arguments, maxPerHour: subscription.maxPerHour, keepAwake: subscription.keepAwake, filter: subscription.filter,
+        deliveryDetails: subscription.deliveryDetails, title: subscription.title,
+        ...subscription.eventDescription === null ? {} : { description: subscription.eventDescription },
+        ...presentation ? { presentation } : {},
+      };
+    });
+  }
+
+  /** What a stored subscription's arguments mean, for Workbench's own events. */
+  #present(subscription: Pick<McpEventSubscription, "serverId" | "event" | "arguments">) {
+    if (subscription.serverId !== WORKBENCH_MCP_SERVER_NAME || !this.options.workbenchEvents) return null;
+    return this.options.workbenchEvents.present(subscription.event, z.record(z.string(), z.unknown()).parse(JSON.parse(subscription.arguments)));
   }
 
   /** User removal notices for the thread's next input; null where events are not offered. */
@@ -947,25 +960,32 @@ export default class WorkbenchMcpServerController {
   }
 
   /**
-   * Replace the delivery details of one of the caller's subscriptions; answers the agent's text, and the subscription as approved
-   * with its new notes for the edit's card.
+   * Change what was given of one of the caller's subscriptions, without asking the user; answers the agent's text, and the
+   * subscription as it now stands for the edit's card. Workbench's own events have new arguments validated, and normalised as
+   * stored, like subscribing does.
    */
-  async editSubscription(input: { id: string; deliveryDetails: string }, caller: McpServerCaller) {
+  async editSubscription(input: { id: string } & McpEventSubscriptionEdit, caller: McpServerCaller) {
     const owner = this.#events;
     if (!owner) throw new Error("MCP events are not available here.");
-    const edited = await owner.editDeliveryDetails({ threadId: caller.threadId, id: input.id, deliveryDetails: input.deliveryDetails });
+    const current = await owner.find(caller.threadId, input.id);
+    const args = input.arguments && current.serverId === WORKBENCH_MCP_SERVER_NAME
+      ? this.#workbenchEvents().accept(current.event, input.arguments, caller)
+      : input.arguments;
+    // Named one by one: the request carries more than the edit.
+    const changes: McpEventSubscriptionEdit = {
+      title: input.title, deliveryDetails: input.deliveryDetails, arguments: args, maxPerHour: input.maxPerHour,
+      keepAwake: input.keepAwake, filter: input.filter,
+    };
+    const edited = await owner.edit({ threadId: caller.threadId, id: current.id, ...changes });
     const id = WorkbenchThreadEventSubscription.shortId(edited.id);
-    const workbench = edited.serverId === WORKBENCH_MCP_SERVER_NAME ? this.#workbenchEvents() : null;
     const structuredContent = subscriptionSubject({
       server: (await this.#serverNames()).get(edited.serverId) ?? "mcp", event: edited.event, description: edited.eventDescription ?? "",
       arguments: edited.arguments, maxPerHour: edited.maxPerHour, keepAwake: edited.keepAwake, filter: edited.filter,
       deliveryDetails: edited.deliveryDetails, title: edited.title,
-      presentation: workbench?.present(edited.event, z.record(z.string(), z.unknown()).parse(JSON.parse(edited.arguments))) ?? null,
+      presentation: this.#present(edited),
     });
-    const text = edited.deliveryDetails === null
-      ? `Cleared the delivery details of subscription ${id}.\n`
-      : `Subscription ${id} now delivers these details with each batch.\n`;
-    return { text, structuredContent };
+    const changed = Object.entries(changes).filter(([, value]) => value !== undefined).map(([name]) => name);
+    return { text: `Changed ${changed.join(", ")} of subscription ${id}; later batches follow it.\n`, structuredContent };
   }
 
   /** Workbench's own events, or a server the user added, which events can reach; thread servers live only for one turn. */

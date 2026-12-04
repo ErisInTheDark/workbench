@@ -1273,7 +1273,7 @@ test("Workbench's own events subscribe as server wb: asked about with their stor
   const workbenchEvents = {
     accept: (event: string, args: Record<string, unknown>, caller: { threadId: string }) => {
       accepted.push({ event, args, caller });
-      return { at: "2026-11-14T09:00:00.000Z" };
+      return { at: typeof args.at === "string" ? args.at : "2026-11-14T09:00:00.000Z" };
     },
     present: (_event: string, args: Record<string, unknown>) => ({ at: String(args.at) }),
     coalesces: () => false,
@@ -1315,13 +1315,22 @@ test("Workbench's own events subscribe as server wb: asked about with their stor
     assert.deepEqual(streams[0]!.request, { name: "timer", arguments: { at: "2026-11-14T09:00:00.000Z" }, cursor: null });
     const [held] = await owner.threadSubscriptions("thread-a");
     assert.deepEqual({ server: held?.server, title: held?.title }, { server: "wb", title: "Morning check" });
-    // An edit answers with the subscription as approved, carrying its new notes, so its card draws it without the server.
-    const edited = await owner.editSubscription({ id: held!.id.slice(0, 8), deliveryDetails: "Merge it." }, caller);
-    assert.match(edited.text, /now delivers these details/u);
-    assert.deepEqual(edited.structuredContent, { ...subject, deliveryDetails: "Merge it." });
-    const cleared = await owner.editSubscription({ id: held!.id, deliveryDetails: "" }, caller);
+    // An edit answers with the subscription as it now stands, so its card draws it without the server.
+    const edited = await owner.editSubscription({ id: held!.id.slice(0, 8), deliveryDetails: "Merge it.", title: "Merge watch" }, caller);
+    assert.deepEqual(edited.structuredContent, { ...subject, deliveryDetails: "Merge it.", title: "Merge watch" });
+    const cleared = await owner.editSubscription({ id: held!.id, deliveryDetails: "", title: "Morning check" }, caller);
     const { deliveryDetails: _gone, ...withoutNotes } = subject;
     assert.deepEqual(cleared.structuredContent, withoutNotes);
+    // New arguments are validated and stored like a subscription's, and nobody is asked.
+    const moving = owner.editSubscription({ id: held!.id, arguments: { at: "2026-11-15T09:00:00.000Z" }, maxPerHour: 5 }, caller);
+    for (let round = 0; round < 20 && streams.length === 1; round += 1) await settle();
+    streams.at(-1)!.listener.active({ cursor: null, truncated: false });
+    assert.deepEqual((await moving).structuredContent, {
+      ...withoutNotes, arguments: "{\"at\":\"2026-11-15T09:00:00.000Z\"}", maxPerHour: 5, presentation: { at: "2026-11-15T09:00:00.000Z" },
+    });
+    assert.deepEqual(accepted.at(-1), { event: "timer", args: { at: "2026-11-15T09:00:00.000Z" }, caller });
+    assert.equal(streams[0]!.signal.aborted, true, "the feed it left stops");
+    streams.shift();
     assert.deepEqual((await owner.read({ configuredOnly: true })).workbench?.events, { allowed: ["timer"], subscriptions: 1, failure: null });
 
     await owner.update({ action: "setEvents", id: "wb", events: [] });

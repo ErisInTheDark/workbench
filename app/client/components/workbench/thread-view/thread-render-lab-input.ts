@@ -2,7 +2,7 @@
  * Exports:
  * - parseThreadRenderInput: parse canonical thread payloads/items without rewriting them, while adapting shorthand lab fixtures into renderable thread data.
  * - createThreadRenderFixture: one completed turn of canonical or shorthand items (command strings, `{ command }`, and
- *   `{ type }` user/agent messages, reasoning, web searches and MCP calls without an `id`).
+ *   `{ type }` user/agent messages, reasoning, web searches, MCP calls and a subscription's delivered `events` without an `id`).
  */
 
 import type { CommandAction } from "workbench-shared/workbench/thread/workbench-thread-items";
@@ -13,8 +13,11 @@ import { defaultProviderKey } from "workbench-shared/workbench/provider/provider
 import type { ThreadPayload, WorkbenchBrowseResultEntry, WorkbenchHarness } from "workbench-shared/types";
 import { z } from "workbench-shared/schema";
 import type { WorkbenchThreadId } from "workbench-shared/workbench/identity";
+import { createWorkbenchAgentMessageText } from "workbench-shared/workbench/thread/thread-agent-message";
+import { WorkbenchEventDelivery } from "workbench-shared/workbench/thread/thread-event-delivery";
 
-const LabThreadIdSchema = z.string().brand<"WorkbenchThreadId">();
+const LAB_EVENT_TIME = "2026-01-01T12:00:00.000Z";
+const LabThreadIdSchema =z.string().brand<"WorkbenchThreadId">();
 const LabDraftIdSchema = z.string().brand<"DraftId">();
 
 type JsonObject = { [key: string]: JsonValue | undefined };
@@ -229,6 +232,34 @@ function createMcpToolCallItem(record: JsonObject, index: number): McpToolCallIt
   };
 }
 
+/**
+ * One subscription's delivered events as the daemon sends them: an MCP server's event message. Events are payloads, or
+ * `{ id, at, data }`; a bare payload gets its place as id and the lab's fixed time.
+ */
+function createEventsItem(record: JsonObject, index: number): UserMessageItem {
+  const server = readString(record, "server") ?? "wb";
+  const events = (Array.isArray(record.events) ? record.events : []).map((event, place) => {
+    const occurrence = isJsonObject(event) && event.data !== undefined ? event : null;
+    return {
+      id: (occurrence && readString(occurrence, "id")) ?? String(place + 1),
+      at: (occurrence && readString(occurrence, "at")) ?? LAB_EVENT_TIME,
+      data: occurrence ? occurrence.data ?? null : event,
+    };
+  });
+  const text = createWorkbenchAgentMessageText({
+    message: WorkbenchEventDelivery.format({
+      batches: [{
+        server, id: readString(record, "subscription") ?? `lab${index + 1}`, event: readString(record, "event") ?? "", title: readString(record, "title"),
+        arguments: record.arguments ?? {}, deliveryDetails: readString(record, "deliveryDetails"), coalesced: null, events,
+        verdict: readString(record, "verdict"),
+      }],
+      notes: [],
+    }),
+    senderName: server, senderServer: server, senderThreadId: `lab-events-${server}`,
+  });
+  return { type: "userMessage", id: `lab-events-${index + 1}`, clientId: null, content: [{ type: "text", text, text_elements: [] }] };
+}
+
 function normalizeThreadItem(value: JsonValue, index: number): ThreadItem | null {
   if (typeof value === "string") {
     return createCommandExecutionItem(value, index);
@@ -260,6 +291,8 @@ function normalizeThreadItem(value: JsonValue, index: number): ThreadItem | null
       return createWebSearchItem(value, index);
     case "mcpToolCall":
       return createMcpToolCallItem(value, index);
+    case "events":
+      return createEventsItem(value, index);
     case "contextCompaction":
       return {
         type: "contextCompaction",

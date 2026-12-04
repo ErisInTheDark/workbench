@@ -174,10 +174,10 @@ export default function ThreadWorkbenchCommandItem({
   }
   if (operation.kind === "mcpEditSubscription" && (outcome === "inProgress" || outcome === "completed")) {
     const subject = WorkbenchPermissionSubject.read(item.result?.structuredContent);
-    return (
-      <ThreadMcpEditSubscriptionCard agents={{ threadId, subagents: subagentScope.subagents }} deliveryDetails={operation.deliveryDetails}
-        outcome={outcome} subscription={subject?.kind === "mcpSubscription" ? subject : null} />
-    );
+    return <div className="py-2">
+      <ThreadMcpEditSubscriptionCard agents={{ threadId, subagents: subagentScope.subagents }} changed={operation.changed}
+        deliveryDetails={operation.deliveryDetails} outcome={outcome} subscription={subject?.kind === "mcpSubscription" ? subject : null} />
+    </div>;
   }
   if (operation.kind === "threadTitle") {
     return <ThreadTitleCommandItem failureText={output} outcome={outcome} title={operation.title} />;

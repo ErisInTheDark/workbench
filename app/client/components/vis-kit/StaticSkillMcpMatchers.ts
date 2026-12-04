@@ -1,15 +1,19 @@
 /*
  * Exports:
- * - SkillMcpMatcherFunction: a skill matcher file's default export, as `defineMcpMatcher` returns it.
+ * - SkillMcpMatcherFunction: a skill matcher file's default export, as `defineMcpMatcher` or `defineMcpEventMatcher` returns it.
  * - default StaticSkillMcpMatchers: run matcher functions directly inside a sandboxed vis page, held to the same
  *   presentation contract as the QuickJS runtime; failures are kept for the page to show. Never used in the app realm.
  */
-import type { SkillMcpCall } from "workbench-shared/workbench/skills/skill-mcp-matcher-contract";
+import type { SkillMcpCall, SkillMcpEventBatch } from "workbench-shared/workbench/skills/skill-mcp-matcher-contract";
 import {
-  readSkillMcpPresentation, serializeSkillMcpCall, type SkillMcpMatch, type SkillMcpMatchers, type SkillMcpMatchOptions,
+  readSkillMcpEventPresentation, readSkillMcpPresentation, serializeSkillMcpCall,
+  type SkillMcpEventMatch, type SkillMcpMatch, type SkillMcpMatchers, type SkillMcpMatchOptions,
 } from "workbench-shared/workbench/skills/SkillMcpMatcherRuntime";
 
-export type SkillMcpMatcherFunction = (call: SkillMcpCall) => unknown;
+/** `defineMcpEventMatcher` marks its function, which then answers event batches instead of calls. */
+export type SkillMcpMatcherFunction =
+  | ((call: SkillMcpCall) => unknown) & { wbMatches?: undefined }
+  | ((batch: SkillMcpEventBatch) => unknown) & { wbMatches: "events" };
 
 const PREVIEW_SKILL = { skillName: "preview", skillPath: "vis-preview" };
 let instances = 0;
@@ -26,16 +30,28 @@ export default class StaticSkillMcpMatchers implements SkillMcpMatchers {
 
   /** The first matcher presenting the call, as the runtime answers: calls arrive as plain JSON with their memory, answers must serialize. */
   match(call: SkillMcpCall, { memory }: SkillMcpMatchOptions = {}): SkillMcpMatch | null {
-    const input = serializeSkillMcpCall(call)(memory?.get(PREVIEW_SKILL.skillPath));
+    return this.#first(false, serializeSkillMcpCall(call)(memory?.get(PREVIEW_SKILL.skillPath)), readSkillMcpPresentation);
+  }
+
+  /** The first event matcher presenting the batch, held to the event presentation contract. */
+  matchEvents(batch: SkillMcpEventBatch): SkillMcpEventMatch | null {
+    return this.#first(true, JSON.stringify(batch), readSkillMcpEventPresentation);
+  }
+
+  #first<Presentation>(
+    events: boolean, input: string,
+    read: (serialized: string) => { kind: "failed"; message: string } | { kind: "matched"; presentation: Presentation },
+  ) {
     for (const [index, matcher] of this.#matchers.entries()) {
+      if ((matcher.wbMatches === "events") !== events) continue;
       let serialized: string | undefined;
-      try { serialized = JSON.stringify(matcher(JSON.parse(input) as SkillMcpCall)) ?? undefined; }
+      try { serialized = JSON.stringify(matcher(JSON.parse(input) as never)) ?? undefined; }
       catch (error) {
         this.#fail(`Matcher ${index + 1} threw: ${error instanceof Error ? error.message : String(error)}`);
         continue;
       }
       if (serialized === undefined || serialized === "null") continue;
-      const outcome = readSkillMcpPresentation(serialized);
+      const outcome = read(serialized);
       if (outcome.kind === "failed") { this.#fail(`Matcher ${index + 1}: ${outcome.message}`); continue; }
       return { ...PREVIEW_SKILL, presentation: outcome.presentation };
     }

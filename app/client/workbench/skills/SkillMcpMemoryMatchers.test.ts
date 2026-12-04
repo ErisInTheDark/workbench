@@ -29,6 +29,7 @@ function trelloMatchers() {
       if (input.tool === "peek") return presented("other", { summary: [JSON.stringify(own("other"))] });
       return null;
     },
+    matchEvents: () => null,
   };
   return { matchers, runs };
 }

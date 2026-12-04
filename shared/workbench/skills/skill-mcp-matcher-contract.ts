@@ -8,6 +8,9 @@
  * - SkillMcpPartSchema/SkillMcpPart: one summary part a matcher returns.
  * - SkillMcpDisplaySchema/SkillMcpDisplay: where a matched call draws: a run step, hidden, or a stitched card.
  * - SkillMcpPresentationSchema/SkillMcpPresentation: everything one matcher says about one call.
+ * - SkillMcpEventBatchSchema/SkillMcpEventBatch: one subscription's delivered events as an event matcher sees them.
+ * - SkillMcpEventPresentationSchema/SkillMcpEventPresentation: everything one event matcher says about one batch.
+ * - SkillMcpMatcherSubject: what matchers are asked about: one call, or one batch of delivered events.
  * - SkillMcpMatcherBundleSchema/SkillMcpMatcherBundle: one active skill's compiled matcher.
  * - SkillMcpMatcherCompilation: a thread's matcher bundles and compile failures.
  */
@@ -104,6 +107,31 @@ export const SkillMcpPresentationSchema = z.object({
   remember: z.record(z.string().min(1).max(200), jsonValue).optional(),
 }).strict();
 export type SkillMcpPresentation = z.infer<typeof SkillMcpPresentationSchema>;
+
+/** One subscription's delivered events as an event matcher sees them; payloads are untrusted external data. */
+export const SkillMcpEventBatchSchema = z.object({
+  server: z.string(),
+  event: z.string(),
+  /** The subscription's arguments. */
+  arguments: jsonValue,
+  /** The subscription's title; null when it has none. */
+  title: z.string().nullable(),
+  events: z.array(z.object({ id: z.string(), at: z.string(), data: jsonValue }).strict()),
+}).strict();
+export type SkillMcpEventBatch = z.infer<typeof SkillMcpEventBatchSchema>;
+
+export const SkillMcpEventPresentationSchema = z.object({
+  /** Read after the batch's heading. */
+  summary: z.array(SkillMcpPartSchema).max(32).default([]),
+  /** The batch's icon; else its event's. */
+  icon: SkillMcpIconSchema.optional(),
+  /** Drawn in place of the events' payloads, given `{ ...props, batch }`. */
+  component: componentName.optional(),
+  props: z.record(z.string(), jsonValue).optional(),
+}).strict();
+export type SkillMcpEventPresentation = z.infer<typeof SkillMcpEventPresentationSchema>;
+
+export type SkillMcpMatcherSubject = { kind: "call"; call: SkillMcpCall } | { kind: "events"; batch: SkillMcpEventBatch };
 
 export const SkillMcpMatcherBundleSchema = z.object({
   skillPath: z.string().min(1),

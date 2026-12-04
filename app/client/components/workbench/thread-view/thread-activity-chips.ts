@@ -4,6 +4,7 @@
  * - CommandChipContext: matcher context for summarising commands.
  * - getCommandIcon: one command step row's kind icon, from the same categories as the chips or its skill's icon (a named
  *   icon or its own drawing).
+ * - getSkillMcpIcon: a skill's icon (named or drawn) as a component.
  * - getCommandItemDisplay: one command's matcher display.
  * - getActivityChips: count a run's created/edited/deleted files (unique files, in that order; applied arc edit sessions
  *   count as edited) then every step in some command chip (skill chips before exec, unnamed steps as exec), with Browse
@@ -112,7 +113,7 @@ const MAX_DRAWN_ICONS = 200;
 const drawnIcons = new Map<string, ComponentType<IconProps>>();
 
 /** A skill's icon as a component; drawings keep one component per content, so rows and chips never remount over it. */
-function getSkillMcpIcon(icon: SkillMcpIcon): ComponentType<IconProps> {
+export function getSkillMcpIcon(icon: SkillMcpIcon): ComponentType<IconProps> {
   if (typeof icon === "string") return SKILL_NAMED_ICONS[icon];
   const key = JSON.stringify(icon.svg);
   let Icon = drawnIcons.get(key);

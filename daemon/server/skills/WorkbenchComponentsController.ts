@@ -23,9 +23,11 @@ import {
   type SkillExtensionFailure, type SkillExtensions,
 } from "workbench-shared/workbench/skills/skill-component-contract";
 import {
-  SkillMcpMatcherBundleSchema, type SkillMcpCall, type SkillMcpIcon, type SkillMcpMatcherBundle, type SkillMcpPart,
+  SkillMcpMatcherBundleSchema, type SkillMcpIcon, type SkillMcpMatcherBundle, type SkillMcpMatcherSubject, type SkillMcpPart,
 } from "workbench-shared/workbench/skills/skill-mcp-matcher-contract";
-import SkillMcpMatcherRuntime, { type SkillMcpMatch } from "workbench-shared/workbench/skills/SkillMcpMatcherRuntime";
+import SkillMcpMatcherRuntime, {
+  type SkillMcpEventMatch, type SkillMcpEventMatchReport, type SkillMcpMatch, type SkillMcpMatchReport,
+} from "workbench-shared/workbench/skills/SkillMcpMatcherRuntime";
 import { readSkillComponentPaths, resolveSkillComponents, type SkillComponent } from "../lib/workbench/skills/skill-components";
 import { resolveSkillMcpMatchers } from "../lib/workbench/skills/skill-mcp-matchers";
 import { fetchComponentImages, inlineComponentImages, type ComponentImageFetch } from "./component-images";
@@ -64,7 +66,24 @@ function formatSkillMcpMatch({ presentation, skillName }: SkillMcpMatch) {
   ].join("\n");
 }
 
-const failureMessage = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 4_000);
+/** A batch's match as its event card would draw it. */
+function formatSkillMcpEventMatch({ presentation, skillName }: SkillMcpEventMatch) {
+  return [
+    `Presented by skill ${skillName}:`,
+    ...presentation.summary.length ? [`  summary: ${presentation.summary.map(formatPart).join(" ")}`] : [],
+    ...presentation.icon ? [`  icon:    ${formatIcon(presentation.icon)}`] : [],
+    ...presentation.component
+      ? [`  component: ${presentation.component}${presentation.props ? ` with props ${JSON.stringify(presentation.props)}` : ""}`]
+      : ["  events:  drawn as their payloads"],
+  ].join("\n");
+}
+
+/** What the matchers said about a subject, each kind with its own match. */
+type MatcherAnswer =
+  | Extract<SkillMcpMatcherSubject, { kind: "call" }> & SkillMcpMatchReport
+  | Extract<SkillMcpMatcherSubject, { kind: "events" }> & SkillMcpEventMatchReport;
+
+const failureMessage =(error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 4_000);
 
 export interface WorkbenchComponentRenderInput {
   bundles: readonly SkillComponentBundle[];
@@ -150,8 +169,8 @@ export default class WorkbenchComponentsController {
     return await this.#preview(threadId, { kind: "markup", markup, results }, signal);
   }
 
-  /** Run active skills' matchers on one call as the client would, then render the named component for a screenshot. */
-  async testMatcher(threadId: string, call: SkillMcpCall, signal?: AbortSignal): Promise<WorkbenchMatcherTest> {
+  /** Run active skills' matchers on one call or batch of events as the client would, then render the named component for a screenshot. */
+  async testMatcher(threadId: string, subject: SkillMcpMatcherSubject, signal?: AbortSignal): Promise<WorkbenchMatcherTest> {
     const skills = await this.options.skills(threadId);
     const outcomes = await Promise.all(skills.map(async skill => {
       try { return { skill, bundle: await this.#matcherBundle(skill, threadId) }; }
@@ -166,21 +185,28 @@ export default class WorkbenchComponentsController {
     }
     if (!this.options.quickjs) throw new Error("Matcher tests are unavailable.");
     const runtime = new SkillMcpMatcherRuntime(await this.options.quickjs(), bundles);
-    let report: ReturnType<SkillMcpMatcherRuntime["report"]>;
-    try { report = runtime.report(call); }
+    let asked: MatcherAnswer;
+    try { asked = subject.kind === "call" ? { ...subject, ...runtime.report(subject.call) } : { ...subject, ...runtime.reportEvents(subject.batch) }; }
     finally { runtime.dispose(); }
-    lines.push(...report.failures.map(failure => `Skill ${failure.skillName}: ${failure.message}`));
-    const match = report.match;
-    if (!match) {
-      lines.push("No active skill matcher presents this call; it shows with the generic MCP summary.");
-      return { report: `${lines.join("\n\n")}\n`, preview: null };
+    lines.push(...asked.failures.map(failure => `Skill ${failure.skillName}: ${failure.message}`));
+    const done = (preview: string | null = null) => ({ report: `${lines.join("\n\n")}\n`, preview });
+    if (!asked.match) {
+      lines.push(asked.kind === "call"
+        ? "No active skill matcher presents this call; it shows with the generic MCP summary."
+        : "No active skill event matcher presents these events; they show as their payloads.");
+      return done();
     }
-    lines.push(formatSkillMcpMatch(match));
-    const component = match.presentation.component;
-    if (!component || call.status !== "completed") return { report: `${lines.join("\n\n")}\n`, preview: null };
-    const props = await this.#withKeptResult(threadId, { ...match.presentation.props, call });
-    const preview = await this.#preview(threadId, { kind: "props", skillPath: match.skillPath, component, props }, signal);
-    return { report: `${lines.join("\n\n")}\n`, preview };
+    if (asked.kind === "events") {
+      const { skillPath, presentation: { component, props } } = asked.match;
+      lines.push(formatSkillMcpEventMatch(asked.match));
+      if (!component) return done();
+      return done(await this.#preview(threadId, { kind: "props", skillPath, component, props: { ...props, batch: asked.batch } }, signal));
+    }
+    const { skillPath, presentation: { component } } = asked.match;
+    lines.push(formatSkillMcpMatch(asked.match));
+    if (!component || asked.call.status !== "completed") return done();
+    const props = await this.#withKeptResult(threadId, { ...asked.match.presentation.props, call: asked.call });
+    return done(await this.#preview(threadId, { kind: "props", skillPath, component, props }, signal));
   }
 
   async #preview(threadId: string, request: SkillComponentRequest, signal?: AbortSignal) {

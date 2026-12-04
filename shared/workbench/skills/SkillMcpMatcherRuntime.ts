@@ -1,6 +1,9 @@
 /*
  * Exports:
  * - SkillMcpMatch: the first skill presentation for one call.
+ * - SkillMcpEventMatch/SkillMcpEventMatchReport: the first skill presentation for one batch of delivered events, and every
+ *   skill's outcome for it.
+ * - readSkillMcpEventPresentation: hold an event matcher's serialized answer to its presentation contract.
  * - SkillMcpMatchFailure: why one skill's matcher could not answer.
  * - SkillMcpMatchReport: every skill's outcome for one call, for authoring tools.
  * - SkillMcpMatchOptions: each skill's memory and the call's item for one match.
@@ -15,14 +18,26 @@ import { shouldInterruptAfterDeadline, type QuickJSContext, type QuickJSHandle, 
 import { z } from "workbench-shared/schema";
 import { describeQuickJSError, guardQuickJSHost, isQuickJSRunaway } from "./quickjs-sandbox";
 import {
-  SKILL_MCP_MATCHER_LIMITS, SkillMcpPresentationSchema,
-  type SkillMcpCall, type SkillMcpMatcherBundle, type SkillMcpMemory, type SkillMcpPresentation,
+  SKILL_MCP_MATCHER_LIMITS, SkillMcpEventPresentationSchema, SkillMcpPresentationSchema,
+  type SkillMcpCall, type SkillMcpEventBatch, type SkillMcpEventPresentation, type SkillMcpMatcherBundle, type SkillMcpMemory,
+  type SkillMcpPresentation,
 } from "./skill-mcp-matcher-contract";
 
 export interface SkillMcpMatch {
   skillName: string;
   skillPath: string;
   presentation: SkillMcpPresentation;
+}
+
+export interface SkillMcpEventMatch {
+  skillName: string;
+  skillPath: string;
+  presentation: SkillMcpEventPresentation;
+}
+
+export interface SkillMcpEventMatchReport {
+  match: SkillMcpEventMatch | null;
+  failures: SkillMcpMatchFailure[];
 }
 
 export interface SkillMcpMatchFailure {
@@ -48,6 +63,8 @@ export interface SkillMcpMatchers {
   /** Changes exactly when the matchers (or what they remember) do. */
   readonly key: string;
   match(call: SkillMcpCall, options?: SkillMcpMatchOptions): SkillMcpMatch | null;
+  /** The first match for a batch of delivered events; event matchers read no memory. */
+  matchEvents(batch: SkillMcpEventBatch): SkillMcpEventMatch | null;
 }
 
 const EMPTY_MEMORY: SkillMcpMemory = {};
@@ -67,26 +84,38 @@ const PRELUDE = `
   const exported = typeof __wbSkillMcpMatchers === "object" && __wbSkillMcpMatchers ? __wbSkillMcpMatchers.default : undefined;
   const matchers = Array.isArray(exported) ? exported : [exported];
   if (!matchers.length || matchers.some(matcher => typeof matcher !== "function")) {
-    throw new Error("Each matcher file must default-export defineMcpMatcher(call => ...).");
+    throw new Error("Each matcher file must default-export defineMcpMatcher(call => ...) or defineMcpEventMatcher(batch => ...).");
   }
   let loaded;
   globalThis.__wbLoad = input => { loaded = JSON.parse(input); };
-  globalThis.__wbMatch = () => {
-    const call = loaded;
+  const first = events => () => {
+    const input = loaded;
     loaded = undefined;
     for (const matcher of matchers) {
-      const presentation = matcher(call);
+      if ((matcher.wbMatches === "events") !== events) continue;
+      const presentation = matcher(input);
       if (presentation !== null && presentation !== undefined) return JSON.stringify(presentation);
     }
     return null;
   };
+  globalThis.__wbMatch = first(false);
+  globalThis.__wbMatchEvents = first(true);
 })();`;
 
 /** Runaway matchers (deadline, memory) stop answering for the runtime's life; ordinary throws fail only their call. */
 type BundleState =
   | { kind: "unloaded" }
-  | { kind: "ready"; runtime: QuickJSRuntime; context: QuickJSContext; load: QuickJSHandle; match: QuickJSHandle }
+  | { kind: "ready"; runtime: QuickJSRuntime; context: QuickJSContext; load: QuickJSHandle; match: QuickJSHandle; matchEvents: QuickJSHandle }
   | { kind: "broken"; message: string };
+
+type MatcherOutcome<Presentation> =
+  | { kind: "none" } | { kind: "failed"; message: string } | { kind: "matched"; presentation: Presentation };
+
+/** What a run asks a bundle: which of its matchers answer, and the contract their answer is held to. */
+interface MatcherQuestion<Presentation> {
+  handle: "match" | "matchEvents";
+  read(serialized: string): Exclude<MatcherOutcome<Presentation>, { kind: "none" }>;
+}
 
 export default class SkillMcpMatcherRuntime implements SkillMcpMatchers {
   readonly key: string;
@@ -120,13 +149,32 @@ export default class SkillMcpMatcherRuntime implements SkillMcpMatchers {
     return this.report(call, options).match;
   }
 
-  /** Every skill's outcome up to the first match; a disposed runtime (replaced while a render still held it) presents nothing. */
+  /** Every skill's outcome for a call up to the first match. */
   report(call: SkillMcpCall, { memory }: SkillMcpMatchOptions = {}): SkillMcpMatchReport {
-    if (this.#disposed) return { failures: [], match: null };
     const input = serializeSkillMcpCall(call);
+    return this.#ask(CALL_QUESTION, bundle => input(memory?.get(bundle.skillPath)));
+  }
+
+  /** The first active skill presenting this batch of events, or null when none does or every matcher failed. */
+  matchEvents(batch: SkillMcpEventBatch): SkillMcpEventMatch | null {
+    return this.reportEvents(batch).match;
+  }
+
+  /** Every skill's outcome for a batch of events up to the first match. */
+  reportEvents(batch: SkillMcpEventBatch): SkillMcpEventMatchReport {
+    const input = JSON.stringify(batch);
+    return this.#ask(EVENTS_QUESTION, () => input);
+  }
+
+  /** Every skill's outcome up to the first match; a disposed runtime (replaced while a render still held it) presents nothing. */
+  #ask<Presentation>(question: MatcherQuestion<Presentation>, input: (bundle: SkillMcpMatcherBundle) => string): {
+    failures: SkillMcpMatchFailure[];
+    match: { skillName: string; skillPath: string; presentation: Presentation } | null;
+  } {
     const failures: SkillMcpMatchFailure[] = [];
+    if (this.#disposed) return { failures, match: null };
     for (const [index, bundle] of this.#bundles.entries()) {
-      const outcome = this.#run(index, input(memory?.get(bundle.skillPath)));
+      const outcome = this.#run(index, input(bundle), question);
       if (outcome.kind === "none") continue;
       if (outcome.kind === "failed") {
         const failure = { skillName: bundle.skillName, skillPath: bundle.skillPath, message: outcome.message };
@@ -149,7 +197,7 @@ export default class SkillMcpMatcherRuntime implements SkillMcpMatchers {
   }
 
   static #release(state: Extract<BundleState, { kind: "ready" }>) {
-    state.load.dispose(); state.match.dispose(); state.context.dispose(); state.runtime.dispose();
+    state.load.dispose(); state.match.dispose(); state.matchEvents.dispose(); state.context.dispose(); state.runtime.dispose();
   }
 
   #report(failure: SkillMcpMatchFailure) {
@@ -187,6 +235,7 @@ export default class SkillMcpMatcherRuntime implements SkillMcpMatchers {
         kind: "ready", runtime, context,
         load: context.getProp(context.global, "__wbLoad"),
         match: context.getProp(context.global, "__wbMatch"),
+        matchEvents: context.getProp(context.global, "__wbMatchEvents"),
       };
     }
     if (next.kind === "broken") { context.dispose(); runtime.dispose(); }
@@ -194,8 +243,7 @@ export default class SkillMcpMatcherRuntime implements SkillMcpMatchers {
     return next;
   }
 
-  #run(index: number, input: string):
-    | { kind: "none" } | { kind: "failed"; message: string } | { kind: "matched"; presentation: SkillMcpPresentation } {
+  #run<Presentation>(index: number, input: string, question: MatcherQuestion<Presentation>): MatcherOutcome<Presentation> {
     const state = this.#load(index);
     if (state.kind === "broken") return { kind: "failed", message: state.message };
     const { context, runtime } = state;
@@ -213,7 +261,7 @@ export default class SkillMcpMatcherRuntime implements SkillMcpMatchers {
     loaded.value.dispose();
     const deadline = Date.now() + SKILL_MCP_MATCHER_LIMITS.callDeadlineMs;
     runtime.setInterruptHandler(shouldInterruptAfterDeadline(deadline));
-    const guardedMatch = guardQuickJSHost(() => context.callFunction(state.match, context.undefined));
+    const guardedMatch = guardQuickJSHost(() => context.callFunction(state[question.handle], context.undefined));
     if ("crashed" in guardedMatch) return { kind: "failed", message: this.#crash(index, guardedMatch.crashed).message };
     const called = guardedMatch.value;
     if (called.error) {
@@ -232,17 +280,28 @@ export default class SkillMcpMatcherRuntime implements SkillMcpMatchers {
     called.value.dispose();
     if (value === null || value === undefined) return { kind: "none" };
     if (typeof value !== "string") return { kind: "failed", message: "Matcher output must be JSON-serializable." };
-    return readSkillMcpPresentation(value);
+    return question.read(value);
   }
 }
 
-/** A matcher's serialized answer held to the presentation contract, however the matcher ran. */
-export function readSkillMcpPresentation(serialized: string):
-  | { kind: "failed"; message: string } | { kind: "matched"; presentation: SkillMcpPresentation } {
+function readOutput<Presentation>(schema: z.ZodType<Presentation>, serialized: string): Exclude<MatcherOutcome<Presentation>, { kind: "none" }> {
   if (serialized.length > SKILL_MCP_MATCHER_LIMITS.outputChars) {
     return { kind: "failed", message: `Matcher output is over ${SKILL_MCP_MATCHER_LIMITS.outputChars} characters.` };
   }
-  const parsed = SkillMcpPresentationSchema.safeParse(JSON.parse(serialized));
+  const parsed = schema.safeParse(JSON.parse(serialized));
   if (!parsed.success) return { kind: "failed", message: `Matcher output is invalid:\n${z.prettifyError(parsed.error)}` };
   return { kind: "matched", presentation: parsed.data };
 }
+
+/** A matcher's serialized answer held to the presentation contract, however the matcher ran. */
+export function readSkillMcpPresentation(serialized: string) {
+  return readOutput<SkillMcpPresentation>(SkillMcpPresentationSchema, serialized);
+}
+
+/** An event matcher's serialized answer held to its presentation contract, however the matcher ran. */
+export function readSkillMcpEventPresentation(serialized: string) {
+  return readOutput<SkillMcpEventPresentation>(SkillMcpEventPresentationSchema, serialized);
+}
+
+const CALL_QUESTION: MatcherQuestion<SkillMcpPresentation> = { handle: "match", read: readSkillMcpPresentation };
+const EVENTS_QUESTION: MatcherQuestion<SkillMcpEventPresentation> = { handle: "matchEvents", read: readSkillMcpEventPresentation };

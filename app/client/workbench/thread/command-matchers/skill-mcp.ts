@@ -5,11 +5,15 @@
  *   result, as a matcher sees them; text answers that are JSON read as JSON.
  * - matchSkillMcpCall: ask the active skills' matchers about one call, once per runtime and call identity.
  * - getSkillMcpMatcherResult: turn a skill presentation into a command matcher result carrying its skill rendering.
+ * - getSkillMcpDisplayParts: a matcher's summary parts as the display parts a line draws.
+ * - readSkillMcpEventBatch: a delivered batch as event matchers and their components see it.
+ * - matchSkillMcpEvents: ask the active skills' event matchers about one delivered batch, once per runtime and batch.
  */
 import type { JsonValue, ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { WORKBENCH_MCP_SERVER_NAME } from "workbench-shared/workbench/mcp/mcp-server-settings";
-import type { SkillMcpCall, SkillMcpPart } from "workbench-shared/workbench/skills/skill-mcp-matcher-contract";
-import type { SkillMcpMatch, SkillMcpMatchers } from "workbench-shared/workbench/skills/SkillMcpMatcherRuntime";
+import type { SkillMcpCall, SkillMcpEventBatch, SkillMcpPart } from "workbench-shared/workbench/skills/skill-mcp-matcher-contract";
+import type { SkillMcpEventMatch, SkillMcpMatch, SkillMcpMatchers } from "workbench-shared/workbench/skills/SkillMcpMatcherRuntime";
+import type { WorkbenchEventBatch } from "workbench-shared/workbench/thread/thread-event-delivery";
 import { CommandMatcher } from "./core";
 import type { CommandMatcherResult, ThreadCommandDisplayPart } from "./types";
 
@@ -103,10 +107,33 @@ function toDisplayPart(part: Exclude<SkillMcpPart, string>, skillPath: string): 
  * text form, as built-in matchers' `"Ran "` does; a separate space part would double the gap.
  */
 function line(verb: string, parts: readonly SkillMcpPart[], skillPath: string) {
-  const all = [verb, ...parts];
+  return getSkillMcpDisplayParts([verb, ...parts], skillPath);
+}
+
+export function getSkillMcpDisplayParts(all: readonly SkillMcpPart[], skillPath: string) {
   return all.map((part, index): ThreadCommandDisplayPart => typeof part === "string"
     ? CommandMatcher.Text(`${index && typeof all[index - 1] !== "string" ? " " : ""}${part}${index < all.length - 1 ? " " : ""}`)
     : toDisplayPart(part, skillPath));
+}
+
+const eventMatchesByRuntime = new WeakMap<SkillMcpMatchers, WeakMap<object, SkillMcpEventMatch | null>>();
+
+/** One answer per delivered batch: a read delivery's batch object identifies its facts. */
+export function matchSkillMcpEvents(runtime: SkillMcpMatchers, batch: WorkbenchEventBatch): SkillMcpEventMatch | null {
+  let matches = eventMatchesByRuntime.get(runtime);
+  if (!matches) {
+    matches = new WeakMap();
+    eventMatchesByRuntime.set(runtime, matches);
+  }
+  if (matches.has(batch)) return matches.get(batch) ?? null;
+  const match = runtime.matchEvents(readSkillMcpEventBatch(batch));
+  matches.set(batch, match);
+  return match;
+}
+
+/** A delivered batch as event matchers and their components see it: the subscription's facts and its events. */
+export function readSkillMcpEventBatch(batch: WorkbenchEventBatch): SkillMcpEventBatch {
+  return { server: batch.server, event: batch.event, arguments: batch.arguments, title: batch.title, events: batch.events };
 }
 
 export function getSkillMcpMatcherResult(match: SkillMcpMatch, invocation: SkillMcpInvocation): CommandMatcherResult {

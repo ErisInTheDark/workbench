@@ -2,6 +2,7 @@
  * Exports:
  * - WorkbenchVisRequestSchema: validate a managed caller's vis session, check (with its control overrides, colour scheme
  *   and user's-eye view), component markup check or MCP matcher check.
+ * - visMatchSubject: the sample call or batch of delivered events a matcher check asks about.
  * - visCheckView: a check request's view for the vis page: overrides as the JSON text it holds, colour scheme, user's eye.
  * - WORKBENCH_VIS_COMMANDS: `wb vis start|end|read|snapshot|screenshot|test|match`, deferred: most threads never use vis, so
  *   its tools stay out of every thread's preloaded MCP list and the /vis and skill-extensions skills teach them when needed.
@@ -10,6 +11,7 @@ import { z } from "workbench-shared/schema";
 import {
   VIS_MAX_CONTROL_VALUE_LENGTH, VisColorSchemeSchema, VisControlIdSchema, VisControlsSchema, type VisCheckView, type VisColorScheme,
 } from "workbench-shared/workbench/vis/vis-contract";
+import type { SkillMcpMatcherSubject } from "workbench-shared/workbench/skills/skill-mcp-matcher-contract";
 import { WorkbenchAgentCommandFlags, WorkbenchCommandArgumentError, preservePowerShellTrailingPaths } from "./workbench-agent-command-arguments";
 import { defineWorkbenchAgentCommand, managedWorkbenchAgentCommandBody, postWorkbenchAgentCommand } from "./workbench-agent-command-definition";
 
@@ -20,16 +22,48 @@ type VisAction = "start" | "end" | "read" | "snapshot" | "screenshot";
 const markup = z.string().trim().min(1).max(16_000);
 const json = z.json();
 const MATCH_STATUSES = ["inProgress", "completed", "failed"] as const;
-/** A sample call as a matcher would see it; omitted outcome fields read as a completed call with no result. */
-const matchInputSchema = z.object({
-  server: z.string().trim().min(1).max(200),
-  tool: z.string().trim().min(1).max(200),
-  arguments: json.optional(),
+const matchName = z.string().trim().min(1).max(200);
+const matchFields = {
+  server: matchName,
+  tool: matchName.optional().describe("The sample call's tool; give this or event."),
+  arguments: json.optional().describe("The call's arguments, or the subscription's."),
   result: json.optional(),
   status: z.enum(MATCH_STATUSES).optional(),
   error: z.string().max(4_000).optional(),
   keep: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/u).optional(),
-}).strict();
+  event: matchName.optional().describe("The sample subscription's event, for event matchers."),
+  title: z.string().trim().min(1).max(200).optional().describe("The sample subscription's title."),
+  events: z.array(z.object({ id: z.string().min(1).optional(), at: z.string().min(1).optional(), data: json }).strict()).min(1).max(100).optional()
+    .describe("With event: the delivered events, oldest first; id and at default to the event's place and now."),
+};
+type MatchInput = z.infer<z.ZodObject<typeof matchFields>>;
+const CALL_ONLY = ["result", "status", "error", "keep"] as const;
+/** One sample: a call (its tool and outcome), or a subscription's delivered events (its event, title and events). */
+function isOneSample(input: MatchInput) {
+  return input.event === undefined
+    ? input.tool !== undefined && input.title === undefined && input.events === undefined
+    : input.tool === undefined && input.events !== undefined && CALL_ONLY.every(field => input[field] === undefined);
+}
+const ONE_SAMPLE = "Give tool with a call's fields, or event with events (and title).";
+/**
+ * A sample call or batch of events as a matcher would see it; omitted outcome fields read as a completed call with no result.
+ */
+const matchInputSchema = z.object(matchFields).strict().refine(isOneSample, ONE_SAMPLE);
+
+/** The call or batch of events a match request samples. */
+export function visMatchSubject(input: MatchInput): SkillMcpMatcherSubject {
+  if (input.event !== undefined) {
+    const now = new Date().toISOString();
+    return { kind: "events", batch: {
+      server: input.server, event: input.event, arguments: input.arguments ?? {}, title: input.title ?? null,
+      events: (input.events ?? []).map((event, index) => ({ id: event.id ?? String(index + 1), at: event.at ?? now, data: event.data })),
+    } };
+  }
+  return { kind: "call", call: {
+    server: input.server, tool: input.tool ?? "", arguments: input.arguments ?? {}, keep: input.keep ?? null,
+    status: input.status ?? "completed", error: input.error ?? null, result: input.result ?? null,
+  } };
+}
 /** One check's control values (by control id, as the page would set them), colour scheme and user's-eye view. */
 const checkView = {
   controls: z.record(VisControlIdSchema, json).optional(),
@@ -40,7 +74,7 @@ export const WorkbenchVisRequestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.enum(["start", "end", "read"]), path: visPath, project: visProject.optional(), ...caller }).strict(),
   z.object({ action: z.enum(["snapshot", "screenshot"]), path: visPath, ...checkView, ...caller }).strict(),
   z.object({ action: z.literal("test"), markup, ...caller }).strict(),
-  matchInputSchema.extend({ action: z.literal("match"), ...caller }).strict(),
+  z.object({ ...matchFields, action: z.literal("match"), ...caller }).strict().refine(isOneSample, ONE_SAMPLE),
 ]);
 
 const inputSchema = z.object({ path: visPath }).strict();
@@ -57,26 +91,30 @@ export function visCheckView({ asUser, controls, colorScheme }: {
 const startInputSchema = z.object({ path: visPath, project: visProject.optional() }).strict();
 const testInputSchema = z.object({ markup }).strict();
 
-function parseJsonFlag(flags: WorkbenchAgentCommandFlags, name: "--arguments-json" | "--result-json") {
+const JSON_FLAGS = { "--arguments-json": "arguments", "--result-json": "result", "--events-json": "events" } as const;
+
+function parseJsonFlag(flags: WorkbenchAgentCommandFlags, name: keyof typeof JSON_FLAGS) {
   const value = flags.optional(name);
   if (value === null) return {};
-  try { return { [name === "--arguments-json" ? "arguments" : "result"]: JSON.parse(value) as unknown }; }
+  try { return { [JSON_FLAGS[name]]: JSON.parse(value) as unknown }; }
   catch { throw new WorkbenchCommandArgumentError("unexpectedArgument", name, `${name} must be JSON.`); }
 }
 
 function parseMatch(args: readonly string[]) {
-  const values = ["--server", "--tool", "--arguments-json", "--result-json", "--status", "--error", "--keep"];
+  const values = ["--server", "--tool", "--event", "--title", "--events-json", "--arguments-json", "--result-json", "--status", "--error", "--keep"];
   const flags = new WorkbenchAgentCommandFlags([...args], { values });
   const status = MATCH_STATUSES.find(known => known === flags.optional("--status")) ?? null;
   if (status === null && flags.optional("--status") !== null) {
     throw new WorkbenchCommandArgumentError("unexpectedArgument", "--status", `--status must be one of ${MATCH_STATUSES.join(", ")}.`);
   }
-  const error = flags.optional("--error");
-  const keep = flags.optional("--keep");
+  const text = (name: string, key: string) => {
+    const value = flags.optional(name);
+    return value ? { [key]: value } : {};
+  };
   return {
-    server: flags.required("--server"), tool: flags.required("--tool"),
-    ...parseJsonFlag(flags, "--arguments-json"), ...parseJsonFlag(flags, "--result-json"),
-    ...status ? { status } : {}, ...error ? { error } : {}, ...keep ? { keep } : {},
+    server: flags.required("--server"), ...text("--tool", "tool"), ...text("--event", "event"), ...text("--title", "title"),
+    ...parseJsonFlag(flags, "--arguments-json"), ...parseJsonFlag(flags, "--result-json"), ...parseJsonFlag(flags, "--events-json"),
+    ...status ? { status } : {}, ...text("--error", "error"), ...text("--keep", "keep"),
   };
 }
 
@@ -179,8 +217,8 @@ const test = defineWorkbenchAgentCommand({
 
 const match = defineWorkbenchAgentCommand({
   words: ["vis", "match"],
-  usage: "wb vis match --server <server> --tool <tool> [--arguments-json <json>] [--result-json <json>] [--status completed|failed|inProgress] [--error <text>] [--keep <name>]",
-  description: "Test active skills' MCP call matchers on a sample call: how it would draw, and a screenshot of its component.",
+  usage: "wb vis match --server <server> (--tool <tool> [--result-json <json>] [--status completed|failed|inProgress] [--error <text>] [--keep <name>] | --event <event> --events-json <json> [--title <title>]) [--arguments-json <json>]",
+  description: "Test active skills' MCP matchers on a sample call or a subscription's delivered events: how it would draw, and a screenshot of its component.",
   effects: { readOnly: true },
   helpGroups: ["vis"],
   mcpDeferred: true,

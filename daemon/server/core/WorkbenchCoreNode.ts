@@ -185,6 +185,7 @@ function createWorkbenchCoreFeature(
     accountLimits: () => accountLimits,
     setSummaryFacts,
     readPendingApproval: threadId => interactions.readPendingApproval(threadId),
+    readEventSubscriptions: async threadId => await mcpServers.threadSubscriptions(threadId),
     shells: getProcessWorkbenchAgentMcpRequestRegistry(),
     prefixes: threadInstructionPins,
     handoffParts: () => handoffParts,

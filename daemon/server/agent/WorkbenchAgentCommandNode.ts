@@ -16,7 +16,7 @@ import { buildWorkbenchQuestionnaireRequest } from "workbench-shared/workbench/t
 import type { WorkbenchPermissionSubject } from "workbench-shared/workbench/thread/thread-permission-subject";
 import { UserAvailability } from "workbench-shared/workbench/thread/user-availability";
 import type { McpPermissionAsk } from "../mcp-servers/WorkbenchMcpServerController";
-import { visCheckView, WorkbenchVisRequestSchema } from "../lib/workbench/commands/vis-command-definitions";
+import { visCheckView, visMatchSubject, WorkbenchVisRequestSchema } from "../lib/workbench/commands/vis-command-definitions";
 import { formatVisControls, formatVisSessionResult, parseVisProject } from "workbench-shared/workbench/vis/vis-contract";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import { isWorkbenchAgentMcpRuntimeReloadInterruption } from "../lib/workbench/commands/workbench-agent-command-definition";
@@ -677,10 +677,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
           const body = request.action === "test"
             ? await vis.testMarkup({ threadId: identity.threadId, cwd: request.cwd, markup: request.markup }, signal)
             : request.action === "match"
-            ? await vis.testMatcher({ threadId: identity.threadId, cwd: request.cwd, call: {
-              server: request.server, tool: request.tool, arguments: request.arguments ?? {}, keep: request.keep ?? null,
-              status: request.status ?? "completed", error: request.error ?? null, result: request.result ?? null,
-            } }, signal)
+            ? await vis.testMatcher({ threadId: identity.threadId, cwd: request.cwd, subject: visMatchSubject(request) }, signal)
             : request.action === "snapshot" || request.action === "screenshot"
             ? await vis.inspect({ threadId: identity.threadId, cwd: request.cwd, rootPath: root.rootPath, path: request.path }, request.action, visCheckView(request))
             : request.action === "start"

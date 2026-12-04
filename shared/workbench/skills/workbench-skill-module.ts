@@ -8,7 +8,12 @@ export const WORKBENCH_SKILL_MODULE_SOURCE = `
     if (typeof match !== "function") throw new Error("defineMcpMatcher expects a function (call => presentation | null).");
     return match;
   }
-  export const code = value => ({ code: String(value) });
+  export function defineMcpEventMatcher(match) {
+    if (typeof match !== "function") throw new Error("defineMcpEventMatcher expects a function (batch => presentation | null).");
+    match.wbMatches = "events";
+    return match;
+  }
+  export const code =value => ({ code: String(value) });
   export const primary = value => ({ primary: String(value) });
   export const path = value => ({ path: String(value) });
   export const thread = value => ({ thread: String(value) });

@@ -19,6 +19,7 @@ import ThreadSteerDecoration, { type ThreadSteerState } from "./ThreadSteerDecor
 
 export default function ThreadAgentIncomingMessage ({
   action = "sent a message",
+  bare = false,
   children,
   name,
   senderThreadId,
@@ -29,6 +30,8 @@ export default function ThreadAgentIncomingMessage ({
 }: {
   /** What the sender did, after its name. */
   action?: string;
+  /** The content draws bubbles of its own that name their sender, so no sender line or bubble is drawn around it. */
+  bare?: boolean;
   children: ReactNode;
   name: string;
   senderThreadId?: string | null;
@@ -43,13 +46,13 @@ export default function ThreadAgentIncomingMessage ({
   // A delivered message among a card's steps takes step geometry; the header reads like the outgoing ones.
   if (step && !steerState) {
     return (
-      <div className={step.incomingClassName}>
-        <ThreadMessageStepHeader
+      <div className={bare ? "ml-auto w-fit max-w-[85%] space-y-1 text-left" : step.incomingClassName}>
+        {bare ? null : <ThreadMessageStepHeader
           Icon={BotIcon}
           incoming
           name={<ThreadAgentReference fallbackName={name} identity={subagent} threadId={senderThreadId ?? null} />}
           verb={action}
-        />
+        />}
         {children}
       </div>
     );
@@ -67,14 +70,14 @@ export default function ThreadAgentIncomingMessage ({
       data-thread-user-message-state={steerState ? `${steerState}-agent-message` : "agent-message"}
     >
       <div className="group/thread-bubble relative w-fit min-w-0 max-w-[min(100%,42rem)] [overflow-wrap:anywhere]">
-        <ThreadSteerDecoration className="space-y-2 text-left" state={steerState}>
+        {bare ? children : <ThreadSteerDecoration className="space-y-2 text-left" state={steerState}>
           <p className="m-0 flex flex-wrap items-center gap-x-1.5 text-[0.78em] font-medium leading-[1.5] text-fg/muted">
             {/* Subagents keep their identity-coloured name as the link; other threads get the compact thread row. */}
             {sender}
             <span>{action}</span>
           </p>
           {children}
-        </ThreadSteerDecoration>
+        </ThreadSteerDecoration>}
         {steerActions ? <ThreadBubbleCopyButton actions={steerActions} markdown="" side="right" /> : null}
       </div>
       {timestamp}

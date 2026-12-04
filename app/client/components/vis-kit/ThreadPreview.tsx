@@ -42,11 +42,14 @@ export default function ThreadPreview({ agentExpanded = true, components = {}, c
   open?: boolean;
   /** The turn is still working, so running steps stay running and activity cards show their status. */
   live?: boolean;
-  /** A skill's components by name, as its matcher's `component` names them; each gets `{ ...props, call }`. */
+  /** A skill's components by name, as its matcher's `component` names them; each gets `{ ...props, call }`, or `batch` for events. */
   components?: Readonly<Record<string, ElementType>>;
   /** Transcript surroundings, such as the thread's subagents and related threads, so their names and colours resolve. */
   context?: ThreadRenderContext;
-  /** One turn: command strings, `{ command }`, or `{ type }` userMessage/agentMessage/reasoning/webSearch/mcpToolCall. */
+  /**
+   * One turn: command strings, `{ command }`, or `{ type }` userMessage/agentMessage/reasoning/webSearch/mcpToolCall/events
+   * (`{ type: "events", server, event, title?, arguments?, deliveryDetails?, events: [payload | { id, at, data }] }`).
+   */
   items: readonly JsonValue[];
   /** A skill's matcher files' default exports, first answer wins. */
   matchers?: readonly SkillMcpMatcherFunction[];

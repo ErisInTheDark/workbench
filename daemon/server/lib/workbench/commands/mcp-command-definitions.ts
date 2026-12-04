@@ -51,9 +51,21 @@ const DEFAULT_MAX_EVENTS_PER_HOUR = 3;
 const eventFilter = z.string().trim().min(1).max(4000);
 const deliveryDetails = z.string().trim().min(1).max(4000);
 const subscriptionTitle = z.string().trim().min(1).max(80);
-/** Empty clears them. */
-const editedDeliveryDetails = z.string().trim().max(4000);
 const subscriptionId = WorkbenchEventSubscriptionIdSchema;
+/** What `mcp edit subscription` may change; each is optional, and one must be given. */
+const subscriptionEdit = {
+  title: subscriptionTitle.optional().describe("New short action title the user sees for it."),
+  deliveryDetails: z.string().trim().max(4000).optional().describe("Text delivered with each later batch; empty clears it."),
+  arguments: toolArguments.optional().describe("New subscription arguments, replacing all of them, such as a timer's schedule."),
+  maxPerHour: maxPerHour.optional().describe("New most events an hour."),
+  keepAwake: z.boolean().optional().describe("Whether it keeps the daemon awake."),
+  filter: z.string().trim().max(4000).optional().describe("New filter command; empty removes the filter."),
+};
+const SUBSCRIPTION_EDIT_KEYS = ["title", "deliveryDetails", "arguments", "maxPerHour", "keepAwake", "filter"] as const satisfies readonly (keyof typeof subscriptionEdit)[];
+const editsSomething = [
+  (input: Partial<Record<typeof SUBSCRIPTION_EDIT_KEYS[number], unknown>>) => SUBSCRIPTION_EDIT_KEYS.some(key => input[key] !== undefined),
+  "Give at least one thing to change.",
+] as const;
 const subscriptionIds = z.array(subscriptionId).min(1).max(50);
 
 /** The managed caller's identity when there is one; project and thread servers need it, global servers do not. */
@@ -70,6 +82,17 @@ function argumentsFlag(flags: WorkbenchAgentCommandFlags) {
   const input = toolArguments.safeParse(parsed);
   if (!input.success) throw new WorkbenchCommandArgumentError("unexpectedArgument", "--arguments-json", "--arguments-json must be a JSON object.");
   return input.data;
+}
+
+/** `--max-per-hour` as a valid limit, or null when absent. */
+function maxPerHourFlag(flags: WorkbenchAgentCommandFlags) {
+  const raw = flags.optional("--max-per-hour");
+  if (raw === null) return null;
+  const parsed = maxPerHour.safeParse(Number(raw));
+  if (!parsed.success) {
+    throw new WorkbenchCommandArgumentError("unexpectedArgument", "--max-per-hour", "--max-per-hour must be a whole number from 1 to 10000.");
+  }
+  return parsed.data;
 }
 
 /** A JSON round trip turns arbitrary validated input into transportable JSON values. */
@@ -105,7 +128,7 @@ export const WorkbenchMcpRequestSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("unsubscribe"), ids: subscriptionIds.optional(), server: McpServerNameSchema.optional(), ...caller,
   }).strict(),
-  z.object({ action: z.literal("editSubscription"), id: subscriptionId, deliveryDetails: editedDeliveryDetails, ...caller }).strict(),
+  z.object({ action: z.literal("editSubscription"), id: subscriptionId, ...subscriptionEdit, ...caller }).strict().refine(...editsSomething),
 ]);
 
 const mcpTools = defineWorkbenchAgentCommand({
@@ -397,16 +420,12 @@ const mcpSubscribe = defineWorkbenchAgentCommand({
       boolean: ["--keep-awake", CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG],
       leadingDashValues: ["--arguments-json"],
     });
-    const limit = flags.optional("--max-per-hour");
-    const parsedLimit = limit === null ? null : maxPerHour.safeParse(Number(limit));
-    if (parsedLimit && !parsedLimit.success) {
-      throw new WorkbenchCommandArgumentError("unexpectedArgument", "--max-per-hour", "--max-per-hour must be a whole number from 1 to 10000.");
-    }
+    const limit = maxPerHourFlag(flags);
     const filter = flags.optional("--filter");
     const details = flags.optional("--delivery-details");
     return {
       server: flags.required("--server"), event: flags.required("--event"), title: flags.required("--title"), arguments: argumentsFlag(flags) ?? {},
-      maxPerHour: parsedLimit?.data ?? DEFAULT_MAX_EVENTS_PER_HOUR, keepAwake: flags.has("--keep-awake"),
+      maxPerHour: limit ?? DEFAULT_MAX_EVENTS_PER_HOUR, keepAwake: flags.has("--keep-awake"),
       ...filter === null ? {} : { filter }, ...details === null ? {} : { deliveryDetails: details },
       justification: flags.required("--justification"), ...UserAvailability.cliInput(flags),
     };
@@ -454,27 +473,41 @@ const mcpUnsubscribe = defineWorkbenchAgentCommand({
 
 const mcpEditSubscription = defineWorkbenchAgentCommand({
   words: ["mcp", "edit", "subscription"],
-  usage: "wb mcp edit subscription --id <id> --delivery-details <text>",
-  description: "Replace the delivery details of one of this thread's MCP event subscriptions; empty text clears them.",
-  effects: { readOnly: false },
+  usage: "wb mcp edit subscription --id <id> [--title <text>] [--delivery-details <text>] [--arguments-json <json>] [--max-per-hour <n>] [--keep-awake | --no-keep-awake] [--filter <command>]",
+  description: "Change one of this thread's MCP event subscriptions in place, keeping its id and whatever is not given; the user is not asked.",
+  effects: { readOnly: false, openWorld: true },
   helpGroups: ["mcp"],
   mcpDeferred: true,
   mcpCodeModeEligible: true,
   inputSchema: z.object({
     id: subscriptionId.describe("Subscription id, as mcp_subscribe and mcp_events print it."),
-    deliveryDetails: editedDeliveryDetails.describe("Text delivered with each later batch."),
-  }).strict(),
+    ...subscriptionEdit,
+  }).strict().refine(...editsSomething),
   parseCliArgs(args) {
-    const flags = new WorkbenchAgentCommandFlags(args, { values: ["--id", "--delivery-details"] });
-    const deliveryDetails = flags.optional("--delivery-details");
-    if (deliveryDetails === null) {
-      throw new WorkbenchCommandArgumentError("unexpectedArgument", "--delivery-details", "Give --delivery-details; empty text clears them.");
+    const flags = new WorkbenchAgentCommandFlags(args, {
+      values: ["--id", "--title", "--delivery-details", "--arguments-json", "--max-per-hour", "--filter"],
+      boolean: ["--keep-awake", "--no-keep-awake"],
+      leadingDashValues: ["--arguments-json"],
+    });
+    const title = flags.optional("--title");
+    const details = flags.optional("--delivery-details");
+    const filter = flags.optional("--filter");
+    const given = argumentsFlag(flags);
+    const limit = maxPerHourFlag(flags);
+    if (flags.has("--keep-awake") && flags.has("--no-keep-awake")) {
+      throw new WorkbenchCommandArgumentError("unexpectedArgument", "--no-keep-awake", "Give --keep-awake or --no-keep-awake, not both.");
     }
-    return { id: flags.required("--id"), deliveryDetails };
+    return {
+      id: flags.required("--id"),
+      ...title === null ? {} : { title }, ...details === null ? {} : { deliveryDetails: details }, ...filter === null ? {} : { filter },
+      ...given === null ? {} : { arguments: given },...limit === null ? {} : { maxPerHour: limit },
+      ...flags.has("--keep-awake") ? { keepAwake: true } : flags.has("--no-keep-awake") ? { keepAwake: false } : {},
+    };
   },
   buildRequest(input, context) {
+    const { arguments: args, ...rest } = input;
     return postWorkbenchAgentCommand("/internal/mcp", {
-      action: "editSubscription", id: input.id, deliveryDetails: input.deliveryDetails, ...managedWorkbenchAgentCommandBody(context),
+      action: "editSubscription", ...rest, ...args ? { arguments: jsonArguments(args) } : {}, ...managedWorkbenchAgentCommandBody(context),
     }, "tool-result");
   },
 });

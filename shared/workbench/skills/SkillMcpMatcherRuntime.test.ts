@@ -45,6 +45,23 @@ test("the first active skill presenting a call wins, and skills returning null p
   assert.equal(matchers.match({ ...call, server: "elsewhere", tool: "other" })?.skillName, "late");
 });
 
+test("event matchers answer only for event batches, and call matchers only for calls, within one skill", () => {
+  const pings = `Object.assign(batch => batch.event === "discord.ping"
+    ? { component: "DiscordMessages", summary: ["pings in", { code: batch.arguments.channel }, String(batch.events.length)] }
+    : null, { wbMatches: "events" })`;
+  const failures: SkillMcpMatchFailure[] = [];
+  const matchers = runtime([bundle("discord", `${pings}, ${listBuilds}`)], failures);
+  const batch = {
+    server: "discord", event: "discord.ping", arguments: { channel: "1180" }, title: "Deploy pings",
+    events: [{ id: "m1", at: "2026-11-13T00:00:00Z", data: { text: "hi" } }],
+  };
+  const match = matchers.matchEvents(batch);
+  assert.deepEqual(match?.presentation, { component: "DiscordMessages", summary: ["pings in", { code: "1180" }, "1"] });
+  assert.equal(matchers.matchEvents({ ...batch, event: "other" }), null);
+  assert.equal(matchers.match(call)?.presentation.verb[1], "Listed", "a call never reaches the event matcher");
+  assert.deepEqual(failures, [], "a batch never reaches the call matcher, which would throw on it");
+});
+
 test("a throwing matcher fails only its call and is reported once", () => {
   const failures: SkillMcpMatchFailure[] = [];
   const matchers = runtime([bundle("flaky", `call => { if (call.arguments.action === "list") throw new Error("nope"); return null; }`), bundle("devops", listBuilds)], failures);

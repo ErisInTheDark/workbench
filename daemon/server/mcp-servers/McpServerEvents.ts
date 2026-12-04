@@ -1,6 +1,7 @@
 /*
  * Exports:
  * - McpEventSubscription: one thread's standing subscription as stored.
+ * - McpEventSubscriptionEdit: the parts of a subscription its thread may change.
  * - McpEventFilterOutcome: what one filter run said about a batch.
  * - McpEventFeedTarget: what one upstream feed listens to: server, folder, event, canonical arguments and delivery mode.
  * - McpServerEventsOptions: database, server events, delivery, filter, coalescing, text presentation and clock ports.
@@ -27,6 +28,8 @@ import {
 } from "../lib/workbench/database/schema/mcp-server-schema";
 import type { WorkbenchAgentContextSource } from "../agent/WorkbenchAgentContextController";
 import { WorkbenchThreadEventSubscription } from "workbench-shared/workbench/thread/thread-event-subscription";
+import { WorkbenchEventDelivery, type WorkbenchEventBatch } from "workbench-shared/workbench/thread/thread-event-delivery";
+import type { JsonValue } from "workbench-shared/workbench/thread/workbench-thread-items";
 import McpEventFeed, { type McpEventFeedBatch, type McpEventFeedOptions } from "./McpEventFeed";
 import { McpEventSubscriptionCompletedError, type McpServerEventsPort } from "./McpServerConnection";
 
@@ -52,6 +55,16 @@ export interface McpEventSubscription {
   title: string | null;
   /** The event's description as the user approved it; null on subscriptions older than that. */
   eventDescription: string | null;
+}
+
+/** The parts of a subscription its thread may change; absent parts stay as they are. */
+export interface McpEventSubscriptionEdit {
+  title?: string | undefined;
+  deliveryDetails?: string | undefined;
+  arguments?: Record<string, unknown> | undefined;
+  maxPerHour?: number | undefined;
+  keepAwake?: boolean | undefined;
+  filter?: string | undefined;
 }
 
 /** What one filter run said about a batch; a filter that could not run reports a null exit code and why. */
@@ -247,20 +260,19 @@ export default class McpServerEvents {
   };
 
   /**
-   * Receipts as the thread reads them, under their server and subscription, with the filter's verdict when one ran. A coalescing
-   * event shows only its newest receipt, after how many earlier ones it stands for.
+   * Receipts as one batch of their subscription, with the filter's verdict when one ran. A coalescing event carries only its
+   * newest receipt and how many earlier ones it stands for.
    */
-  #eventSection(server: string, subscription: McpEventSubscription, receipts: readonly ReceiptRow[], verdict: string | null) {
+  #batch(server: string, subscription: McpEventSubscription, receipts: readonly ReceiptRow[], verdict: string | null): WorkbenchEventBatch {
     const coalesced = receipts.length > 1 && (this.options.coalesces?.(subscription.serverId, subscription.event) ?? false);
-    const shown = coalesced ? receipts.slice(-1) : receipts;
-    return [
-      `### ${server} ${describe(subscription)} · id ${WorkbenchThreadEventSubscription.shortId(subscription.id)}`,
-      // Ahead of the untrusted event data, so no payload can pose as it.
-      ...subscription.deliveryDetails === null ? [] : [`Delivery details you set:\n${subscription.deliveryDetails}`],
-      ...coalesced ? [`${receipts.length - 1} earlier event${receipts.length === 2 ? "" : "s"} since ${receipts[0]!.occurred_at} coalesced into the newest:`] : [],
-      ...shown.map(receipt => [`event ${JSON.stringify(receipt.event_id)} at ${receipt.occurred_at}`, "```json", receipt.data, "```"].join("\n")),
-      ...verdict === null ? [] : [["```text", verdict, "```"].join("\n")],
-    ].join("\n");
+    return {
+      server, id: WorkbenchThreadEventSubscription.shortId(subscription.id), event: subscription.event, title: subscription.title,
+      arguments: JSON.parse(subscription.arguments) as JsonValue, deliveryDetails: subscription.deliveryDetails,
+      coalesced: coalesced ? { count: receipts.length - 1, since: receipts[0]!.occurred_at } : null,
+      events: (coalesced ? receipts.slice(-1) : receipts)
+        .map(receipt => ({ id: receipt.event_id, at: receipt.occurred_at, data: JSON.parse(receipt.data) as JsonValue })),
+      verdict,
+    };
   }
 
   /** Subscriptions a thread holds, every subscription to one server, or every subscription. */
@@ -297,29 +309,39 @@ export default class McpServerEvents {
       this.options.changed?.([input.threadId]);
       return { subscription: subscriptionOf({ ...existing, ...settings }), renewed: true };
     }
+    const row = {
+      id: randomUUID(), server_id: target.serverId, folder_project_id: target.folderProjectId, thread_id: input.threadId,
+      event_name: target.event, arguments: target.arguments, feed_key: key, delivery: target.delivery, delivery_details: null, title: null,
+      ...settings,
+      created_at: this.#now(),
+    };
+    await this.#join(key, target, [insertRow(mcpEventSubscriptions, row)]);
+    this.options.changed?.([input.threadId]);
+    return { subscription: subscriptionOf(row), renewed: false };
+  }
+
+  /**
+   * Store a subscription for a feed once its server accepts it, opening the feed when no thread shares it yet. A refused feed
+   * stores nothing, and a feed left without subscriptions stops.
+   */
+  async #join(key: string, target: McpEventFeedTarget, store: readonly WorkbenchDatabaseMutation[]) {
     const live = this.#feeds.get(key) ?? this.#open(key, target, null, false);
     live.joining += 1;
     try {
       await live.feed.ready;
-      const row = {
-        id: randomUUID(), server_id: target.serverId, folder_project_id: target.folderProjectId, thread_id: input.threadId,
-        event_name: target.event, arguments: target.arguments, feed_key: key, delivery: target.delivery, delivery_details: null, title: null,
-        ...settings,
-        created_at: this.#now(),
-      };
-      await this.options.database.executeTransaction([insertRow(mcpEventSubscriptions, row)]);
-      if (input.keepAwake) live.keepAwake = true;
-      this.options.changed?.([input.threadId]);
-      return { subscription: subscriptionOf(row), renewed: false };
-    } catch (error) {
-      if (this.#feeds.get(key) === live && live.joining === 1) {
-        this.#feeds.delete(key);
-        void live.feed.stop();
-      }
-      throw error;
+      await this.options.database.executeTransaction(store);
     } finally {
       live.joining -= 1;
+      await this.#settle(key);
     }
+  }
+
+  /** A feed's subscriptions changed: it keeps the daemon awake only while one asks to, and stops once none is left or joining. */
+  async #settle(key: string) {
+    if (this.#disposed) return;
+    const [still] = await this.options.database.query(selectRows(mcpEventSubscriptions, { where: { feed_key: key }, limit: 1 }));
+    if (still) await this.#refreshKeepAwake(key);
+    else if (this.#stopUnused(key)) await this.options.database.executeTransaction([deleteRows(mcpEventFeeds, { feed_key: key })]);
   }
 
   /** Remove a thread's subscriptions with these ids, short or whole, or every one to a server; unknown ids reject before any goes. */
@@ -332,15 +354,49 @@ export default class McpServerEvents {
     return removed;
   }
 
-  /** Replace the delivery details of one of a thread's subscriptions, by short or whole id; empty text clears them. */
-  async editDeliveryDetails(input: { threadId: string; id: string; deliveryDetails: string }) {
-    const subscription = this.#resolve(await this.list({ threadId: input.threadId }), input.id);
-    const deliveryDetails = input.deliveryDetails.trim() || null;
-    await this.options.database.executeTransaction([
-      updateRows(mcpEventSubscriptions, { delivery_details: deliveryDetails }, { id: subscription.id }),
-    ]);
+  /**
+   * Change what was given of one of a thread's subscriptions, by short or whole id; empty title, delivery details or filter
+   * clear them. New arguments move it to their feed, keeping its id and undelivered events: the server must accept that feed
+   * first, so a refused change leaves the subscription as it was.
+   */
+  async edit(input: { threadId: string; id: string } & McpEventSubscriptionEdit) {
+    const subscription = await this.find(input.threadId, input.id);
+    const [row] = await this.options.database.query(selectRows(mcpEventSubscriptions, { where: { id: subscription.id } }));
+    if (!row) throw new Error(`This thread has no subscription ${input.id}.`);
+    const cleared = (text: string) => text.trim() || null;
+    const settings = {
+      ...input.title === undefined ? {} : { title: cleared(input.title) },
+      ...input.deliveryDetails === undefined ? {} : { delivery_details: cleared(input.deliveryDetails) },
+      ...input.filter === undefined ? {} : { filter: cleared(input.filter) },
+      ...input.maxPerHour === undefined ? {} : { max_per_hour: input.maxPerHour },
+      ...input.keepAwake === undefined ? {} : { keep_awake: input.keepAwake ? 1 as const : 0 as const },
+    };
+    const args = input.arguments === undefined ? row.arguments : canonicalMcpEventArguments(input.arguments);
+    const target: McpEventFeedTarget = {
+      serverId: row.server_id, folderProjectId: row.folder_project_id, event: row.event_name, delivery: row.delivery, arguments: args,
+    };
+    const key = feedKey(target);
+    const next = { ...row, ...settings, arguments: args, feed_key: key };
+    if (key === row.feed_key) {
+      if (Object.keys(settings).length) {
+        await this.options.database.executeTransaction([updateRows(mcpEventSubscriptions, settings, { id: row.id })]);
+        await this.#refreshKeepAwake(key);
+      }
+    } else {
+      const [taken] = await this.options.database.query(selectRows(mcpEventSubscriptions, { where: { thread_id: input.threadId, feed_key: key } }));
+      if (taken) {
+        throw new Error(`This thread already subscribes to ${describe(target)} as ${WorkbenchThreadEventSubscription.shortId(taken.id)}; edit or remove that one.`);
+      }
+      await this.#join(key, target, [updateRows(mcpEventSubscriptions, { ...settings, arguments: args, feed_key: key }, { id: row.id })]);
+      await this.#settle(row.feed_key);
+    }
     this.options.changed?.([input.threadId]);
-    return { ...subscription, deliveryDetails };
+    return subscriptionOf(next);
+  }
+
+  /** The thread's own subscription with this id, short or whole; rejects naming its ids when none or several match. */
+  async find(threadId: string, id: string) {
+    return this.#resolve(await this.list({ threadId }), id);
   }
 
   /** The one subscription of these, a thread's own, that the id names. */
@@ -496,13 +552,7 @@ export default class McpServerEvents {
       ...subscriptions.map(subscription => deleteRows(mcpEventSubscriptions, { id: subscription.id })), ...notices,
     ]);
     this.options.changed?.(threads);
-    const keys = new Set(subscriptions.map(subscription => feedKey(subscription)));
-    for (const key of keys) {
-      const [still] = await this.options.database.query(selectRows(mcpEventSubscriptions, { where: { feed_key: key }, limit: 1 }));
-      if (still) await this.#refreshKeepAwake(key);
-      if (still || !this.#stopUnused(key)) continue;
-      await this.options.database.executeTransaction([deleteRows(mcpEventFeeds, { feed_key: key })]);
-    }
+    for (const key of new Set(subscriptions.map(subscription => feedKey(subscription)))) await this.#settle(key);
   }
 
   /** Stop a feed with no subscriptions unless one is being stored for it; whether it stopped. */
@@ -570,7 +620,8 @@ export default class McpServerEvents {
         })),
         insertRow(mcpEventNotices, {
           id: randomUUID(), thread_id: threadId, kind: "sleptThrough", server_name: server, event_name: subscription.event,
-          arguments: subscription.arguments, detail: this.#eventSection(server, subscription, receipts, verdict), created_at: this.#now(),
+          arguments: subscription.arguments, detail: WorkbenchEventDelivery.section(this.#batch(server, subscription, receipts, verdict)),
+          created_at: this.#now(),
         }),
       ]);
     }
@@ -607,13 +658,12 @@ export default class McpServerEvents {
       subscription_id: receipt.subscription_id, event_id: receipt.event_id,
     })));
     if (receipts.length) await mark("dispatching");
-    const sections = [...Map.groupBy(receipts, receipt => receipt.subscription_id)].map(([subscriptionId, batch]) => this.#eventSection(
-      server, subscriptions.find(candidate => candidate.id === subscriptionId)!, batch, verdicts.get(subscriptionId) ?? null,
-    ));
-    const text = [
-      ...receipts.length ? [`${receipts.length} event${receipts.length === 1 ? "" : "s"} from ${server}:`, ...sections] : [],
-      ...notes.map(entry => `Note: ${entry}`),
-    ].join("\n\n");
+    const text = WorkbenchEventDelivery.format({
+      batches: [...Map.groupBy(receipts, receipt => receipt.subscription_id)].map(([subscriptionId, batch]) => this.#batch(
+        server, subscriptions.find(candidate => candidate.id === subscriptionId)!, batch, verdicts.get(subscriptionId) ?? null,
+      )),
+      notes: [...notes],
+    });
     try {
       await this.options.deliver(threadId, {
         server,

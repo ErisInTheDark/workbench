@@ -278,7 +278,7 @@ export default class WorkbenchThreadFactsFeature {
     this.vis = new WorkbenchVisController({
       store: command => database.executeThreadVis(command),
       componentPreview: (threadId, markup, signal) => this.components.previewMarkup(threadId, markup, signal),
-      matcherTest: (threadId, call, signal) => this.components.testMatcher(threadId, call, signal),
+      matcherTest: (threadId, subject, signal) => this.components.testMatcher(threadId, subject, signal),
       resolveRoot: async session => {
         try {
           return (await projectCatalog.resolveAgentEndpointProjectFromCwd(session.cwd, { endpointName: "Vis session", ownerThreadId: session.threadId })).root.rootPath;

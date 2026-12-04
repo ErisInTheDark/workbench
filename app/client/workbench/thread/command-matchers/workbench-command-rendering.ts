@@ -332,8 +332,13 @@ export type WorkbenchSpecializedOperation =
   | { kind: "threadStatus"; status: "blocked" | "completed" }
   | { kind: "threadTitle"; title: string }
   | { kind: "mcpDownload"; server: string; url: string; name: string | null }
-  /** Empty `deliveryDetails` clears them. */
-  | { kind: "mcpEditSubscription"; deliveryDetails: string };
+  /** `changed` names what the edit sets, as its card says it; `deliveryDetails` is the new notes when it sets any. */
+  | { kind: "mcpEditSubscription"; changed: string[]; deliveryDetails: string | null };
+
+/** What each `mcp_edit_subscription` field is called where the edit is shown. */
+const SUBSCRIPTION_EDIT_FIELDS = {
+  title: "title", deliveryDetails: "notes", arguments: "trigger", maxPerHour: "limit", keepAwake: "keep-awake", filter: "filter",
+} as const;
 
 export interface WorkbenchCommandRendering {
   claimedBy: string;
@@ -1093,10 +1098,11 @@ export function getWorkbenchCommandRoute(
       return simple("workbench-cli.mcp", actionTarget("Unsubscribing from ", target), actionTarget("Unsubscribed from ", target));
     }
     case "mcp_edit_subscription": {
-      const deliveryDetails = readString(args.deliveryDetails)?.trim() ?? "";
-      return specializedWithSummary("workbench-cli.mcp-edit-subscription", { kind: "mcpEditSubscription", deliveryDetails },
-        actionTarget(deliveryDetails ? "Editing " : "Clearing ", "subscription notes"),
-        actionTarget(deliveryDetails ? "Edited " : "Cleared ", "subscription notes"));
+      const changed = Object.entries(SUBSCRIPTION_EDIT_FIELDS).flatMap(([field, name]) => args[field] === undefined ? [] : [name]);
+      const target = changed.length ? `subscription ${changed.join(", ")}` : "subscription";
+      return specializedWithSummary("workbench-cli.mcp-edit-subscription",
+        { kind: "mcpEditSubscription", changed, deliveryDetails: readString(args.deliveryDetails)?.trim() ?? null },
+        actionTarget("Editing ", target), actionTarget("Edited ", target));
     }
     case "network_request":
       return hidden("workbench-cli.network-request");

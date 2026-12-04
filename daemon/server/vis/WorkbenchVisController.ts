@@ -29,7 +29,7 @@ import {
 } from "./vis-project-command";
 import type WorkbenchVisBrowse from "./WorkbenchVisBrowse";
 import watchOffLoop from "../lib/off-loop-watch";
-import type { SkillMcpCall } from "workbench-shared/workbench/skills/skill-mcp-matcher-contract";
+import type { SkillMcpMatcherSubject } from "workbench-shared/workbench/skills/skill-mcp-matcher-contract";
 
 export interface WorkbenchVisControllerOptions {
   store(command: ThreadVisCommand): Promise<ThreadVisResult>;
@@ -48,7 +48,7 @@ export interface WorkbenchVisControllerOptions {
   /** Renders active skill component markup through the native component renderer. */
   componentPreview?(threadId: string, markup: string, signal: AbortSignal): Promise<string>;
   /** Runs active skills' MCP matchers on a sample call; `preview` is its component's document, when one rendered. */
-  matcherTest?(threadId: string, call: SkillMcpCall, signal: AbortSignal): Promise<{ report: string; preview: string | null }>;
+  matcherTest?(threadId: string, subject: SkillMcpMatcherSubject, signal: AbortSignal): Promise<{ report: string; preview: string | null }>;
   /** Calls `onChange` whenever the file may have changed; returns a stop function. */
   watch?(file: string, onChange: () => void): () => void;
   now?(): number;
@@ -199,16 +199,17 @@ export default class WorkbenchVisController {
     return await this.#screenshot({ threadId: input.threadId, cwd: input.cwd, path: "component markup", document }, cancellation);
   }
 
-  /** How active skills' matchers present a sample call, then a screenshot of the component they name. */
-  async testMatcher(input: { threadId: string; cwd: string; call: SkillMcpCall }, signal?: AbortSignal) {
+  /** How active skills' matchers present a sample call or batch of events, then a screenshot of the component they name. */
+  async testMatcher(input: { threadId: string; cwd: string; subject: SkillMcpMatcherSubject }, signal?: AbortSignal) {
     const { browse, matcherTest } = this.#options;
     if (!browse || !matcherTest) throw new Error("MCP matcher testing is unavailable.");
     const cancellation = signal ? AbortSignal.any([this.#lifetime.signal, signal]) : this.#lifetime.signal;
     cancellation.throwIfAborted();
-    const { report, preview } = await matcherTest(input.threadId, input.call, cancellation);
+    const { report, preview } = await matcherTest(input.threadId, input.subject, cancellation);
     cancellation.throwIfAborted();
     if (preview === null) return report;
-    return `${report}\n${await this.#screenshot({ threadId: input.threadId, cwd: input.cwd, path: "call component", document: preview }, cancellation)}`;
+    const path = input.subject.kind === "call" ? "call component" : "events component";
+    return `${report}\n${await this.#screenshot({ threadId: input.threadId, cwd: input.cwd, path, document: preview }, cancellation)}`;
   }
 
   async #screenshot(input: { threadId: string; cwd: string; path: string; document: string }, cancellation: AbortSignal) {

@@ -1,6 +1,7 @@
 /*
  * Exports:
  * - WorkbenchThreadEventSubscriptionSchema/WorkbenchThreadEventSubscription: one MCP event subscription a thread holds, as thread views show it.
+ * - WorkbenchEventPresentationSchema/WorkbenchEventPresentation: what the arguments of one of Workbench's own events mean.
  * - WorkbenchEventSubscriptionIdSchema: a subscription id as agents give it: its short form or the whole id.
  * - WORKBENCH_EVENT_SUBSCRIBER_ARGUMENTS: argument keys Workbench's own events add naming their subscriber.
  * - WorkbenchThreadEventSubscription: label helpers: the short id agents use, the event with its arguments, and the one-line summary
@@ -12,6 +13,19 @@ const SHORT_ID_LENGTH = 8;
 
 export const WorkbenchEventSubscriptionIdSchema = z.string().trim().toLowerCase()
   .regex(/^[0-9a-f]{8}(?:-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$/u, "Give the subscription's 8-character id, or its whole id.");
+
+/** What the arguments of one of Workbench's own events mean, so views draw commands, times and threads instead of raw JSON. */
+export const WorkbenchEventPresentationSchema = z.object({
+  /** Shell command run as the subscriber on each interval. */
+  command: z.string().min(1).optional(),
+  /** Repeat interval, such as 20m. */
+  every: z.string().min(1).optional(),
+  /** One-shot ISO time. */
+  at: z.string().min(1).optional(),
+  /** Threads the event watches. */
+  threads: z.array(z.string().min(1)).optional(),
+}).strict();
+export type WorkbenchEventPresentation = z.infer<typeof WorkbenchEventPresentationSchema>;
 
 export const WorkbenchThreadEventSubscriptionSchema = z.object({
   id: z.uuid(),
@@ -28,7 +42,10 @@ export const WorkbenchThreadEventSubscriptionSchema = z.object({
   deliveryDetails: z.string().nullable().optional(),
   /** The subscriber's short name for it; null on older subscriptions, absent from daemons that predate titles. */
   title: z.string().nullable().optional(),
-}).strict();
+  /** The event's description as the user approved it; absent on older subscriptions and from daemons that predate it. */
+  description: z.string().optional(),
+  /** Present on Workbench's own events. */
+  presentation: WorkbenchEventPresentationSchema.optional(),}).strict();
 export type WorkbenchThreadEventSubscription = z.infer<typeof WorkbenchThreadEventSubscriptionSchema>;
 
 /**

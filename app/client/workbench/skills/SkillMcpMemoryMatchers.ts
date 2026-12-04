@@ -3,12 +3,15 @@
  * - SkillMcpMemoryCall: one loaded call in transcript order, with the item that identifies it.
  * - default SkillMcpMemoryMatchers: a thread's matchers with memory: folds what each skill's matchers `remember` over the
  *   loaded calls in transcript order, so each call reads what earlier calls remembered; a refold reruns a later call only
- *   when the memory its skill gave it changed, and stops cascading once a rerun remembers the same again.
+ *   when the memory its skill gave it changed, and stops cascading once a rerun remembers the same again. Event batches
+ *   pass straight to the base matchers, which give them no memory.
  */
 import {
-  SKILL_MCP_MATCHER_LIMITS, type SkillMcpCall, type SkillMcpMemory,
+  SKILL_MCP_MATCHER_LIMITS, type SkillMcpCall, type SkillMcpEventBatch, type SkillMcpMemory,
 } from "workbench-shared/workbench/skills/skill-mcp-matcher-contract";
-import type { SkillMcpMatch, SkillMcpMatchers, SkillMcpMatchOptions } from "workbench-shared/workbench/skills/SkillMcpMatcherRuntime";
+import type {
+  SkillMcpEventMatch, SkillMcpMatch, SkillMcpMatchers, SkillMcpMatchOptions,
+} from "workbench-shared/workbench/skills/SkillMcpMatcherRuntime";
 import type { JsonValue } from "workbench-shared/workbench/thread/workbench-thread-items";
 
 export interface SkillMcpMemoryCall {
@@ -86,5 +89,9 @@ export default class SkillMcpMemoryMatchers implements SkillMcpMatchers {
     const folded = identity ? this.#byIdentity.get(identity) : undefined;
     if (folded) return folded.match;
     return this.#base.match(call, { memory: this.#memory, identity });
+  }
+
+  matchEvents(batch: SkillMcpEventBatch): SkillMcpEventMatch | null {
+    return this.#base.matchEvents(batch);
   }
 }

@@ -67,7 +67,7 @@ test("one read returns every requested thread's own goal, skills, todos, feedbac
     assert.equal(childFacts.latestTurn, null);
 
     assert.deepEqual(facts.get("unknown"), {
-      threadId: "unknown", goal: null, skills: [], todos: [], addressedFeedback: [], taskSlices: [], networkHistory: [], eventSubscriptions: [],
+      threadId: "unknown", goal: null, skills: [], todos: [], addressedFeedback: [], taskSlices: [], networkHistory: [],
       tokenUsage: null, latestTurn: null,
     });
   } finally {

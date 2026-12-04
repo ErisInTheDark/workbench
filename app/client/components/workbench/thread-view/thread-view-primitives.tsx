@@ -1,6 +1,7 @@
 /*
  * Exports:
  * - ThreadTextBlock: render wrapped plain thread text with optional monospace styling.
+ * - ThreadCommandStageParts: one summary stage's display parts (text, code, paths, threads, inline skill components) in a row.
  * - ThreadApprovalGlyph: shield marking a tool's approval request or outcome.
  * - ThreadExpensiveGlyph: weight marking a wb shell command that queues for a machine-wide expensive slot.
  * - ThreadCommandSummary: render the compact command summary label used in thread turns, led by any approval, expensive and background-shell glyphs; `line` fits one step-row line.
@@ -157,15 +158,15 @@ function splitCommandSummaryStages (parts: ThreadCommandDisplayPart[]) {
   return stages.filter((stage) => stage.length);
 }
 
-function ThreadCommandStageParts ({
-  danger,
+export function ThreadCommandStageParts ({
+  danger = false,
   parts,
-  plainCode,
+  plainCode = false,
 }: {
-  danger: boolean;
-  parts: ThreadCommandDisplayPart[];
+  danger?: boolean;
+  parts: readonly ThreadCommandDisplayPart[];
   /** Code reads as plain monospace text instead of a chip, as an unmatched command's own text does. */
-  plainCode: boolean;
+  plainCode?: boolean;
 }) {
   const drawSkillComponent = useThreadSkillInlineParts();
   return (

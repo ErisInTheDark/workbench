@@ -89,6 +89,8 @@ export default class WorkbenchTurnRuntimeFeature {
     setSummaryFacts(threadId: string, facts: ThreadSummaryFacts): void;
     /** The thread's shown approval prompt; approvals are live provider facts, never durable thread state. */
     readPendingApproval(threadId: string): ThreadRuntime["pendingApproval"];
+    /** The thread's MCP event subscriptions as views show them; their owner is built after this feature. */
+    readEventSubscriptions(threadId: string): Promise<ThreadRuntime["eventSubscriptions"]>;
     /** Live wb shells' expensive-queue timing, newest output and yields, owned by the process-wide MCP request registry. */
     shells: Pick<WorkbenchAgentMcpRequestRegistry,
       "readShellQueue" | "subscribeShellQueue" | "readShellOutput" | "readYieldedShells" | "subscribeShellOutput">;
@@ -358,8 +360,16 @@ export default class WorkbenchTurnRuntimeFeature {
             runtime: { latestTurn: facts[index]!.latestTurn, status: threadPayloadStatus(entry), turnLive: turnLive[index] ?? false },
           };
         }));
+        const subscriptions = await Promise.all(entries.map(async ({ threadId }) => {
+          try { return await ports.readEventSubscriptions(threadId); }
+          catch (error) {
+            log({ source: "THREAD", subject: `${threadId} event subscriptions read`, status: "failed", error });
+            return undefined;
+          }
+        }));
         return new Map(entries.map(({ threadId }, index) => {
-          const { addressedFeedback, eventSubscriptions, goal, networkHistory, skills, taskSlices, todos, tokenUsage } = facts[index]!;
+          const { addressedFeedback, goal, networkHistory, skills, taskSlices, todos, tokenUsage } = facts[index]!;
+          const eventSubscriptions = subscriptions[index];
           const live = turnLive[index];
           return [threadId, {
             tokenUsage, autoCompactCause: autoCompactCauses.get(threadId) ?? null,
@@ -368,7 +378,8 @@ export default class WorkbenchTurnRuntimeFeature {
             shellQueue: ports.shells.readShellQueue(WorkbenchThreadIdSchema.parse(threadId)),
             shellOutput: ports.shells.readShellOutput(WorkbenchThreadIdSchema.parse(threadId)),
             backgroundShells: ports.shells.readYieldedShells(WorkbenchThreadIdSchema.parse(threadId)),
-            goal, skills, todos, addressedFeedback, taskSlices, networkHistory, eventSubscriptions,
+            goal, skills, todos, addressedFeedback, taskSlices, networkHistory,
+            ...(eventSubscriptions !== undefined ? { eventSubscriptions } : {}),
           }];
         }));
       },

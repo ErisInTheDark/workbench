@@ -9,6 +9,7 @@ import { z } from "workbench-shared/schema";
 
 import { NetworkTargetSchema } from "../network/network-access.ts";
 import { conformToZodSchema } from "../zod-schema-conformer.ts";
+import { WorkbenchEventPresentationSchema } from "./thread-event-subscription.ts";
 
 /** The subagent thread a forwarded request is for; absent when the asking thread asks for itself. */
 const requester = z.string().min(1).optional();
@@ -42,16 +43,7 @@ export const WorkbenchPermissionSubjectSchema = z.discriminatedUnion("kind", [
     deliveryDetails: z.string().min(1).optional(),
     /** The agent's short name for what the subscription is for. */
     title: z.string().min(1).optional(),
-    presentation: z.object({
-      /** Shell command run as the subscriber on each interval. */
-      command: z.string().min(1).optional(),
-      /** Repeat interval, such as 20m. */
-      every: z.string().min(1).optional(),
-      /** One-shot ISO time. */
-      at: z.string().min(1).optional(),
-      /** Threads the event watches. */
-      threads: z.array(z.string().min(1)).optional(),
-    }).strict().optional(),
+    presentation: WorkbenchEventPresentationSchema.optional(),
     requester,
   }).strict(),
   /** The remote thread, folder or feedback source a network prompt asks to reach. */

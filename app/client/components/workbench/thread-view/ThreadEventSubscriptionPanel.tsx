@@ -1,17 +1,18 @@
 /*
  * Exports:
- * - default ThreadEventSubscriptionPanel: the MCP event subscriptions a thread holds, by title when they have one, with their settings and delivery details, each removable, with a hold-to-confirm
- *   remove for all of them, saying when they are paused; without `onRemove` it is the read-only list the live status tooltip shows.
+ * - default ThreadEventSubscriptionPanel: the MCP event subscriptions a thread holds, each a flush row of its subscription card
+ *   (heading and limits) that opens on its heading into a card showing what it wakes on, its filter and notes, and removable, with a hold-to-confirm remove for all
+ *   of them, saying when they are paused; without `onRemove` it is the read-only list the live status tooltip shows.
  */
 "use client";
 
 import { useState } from "react";
-import { WorkbenchThreadEventSubscription } from "workbench-shared/workbench/thread/thread-event-subscription";
+import type { WorkbenchThreadEventSubscription } from "workbench-shared/workbench/thread/thread-event-subscription";
 import { WorkbenchThreadEventHold } from "workbench-shared/workbench/thread/thread-event-hold";
 import IconButton from "../../ui/IconButton";
 import PrimaryButton from "../../ui/PrimaryButton";
-import { CalendarClockIcon, XIcon } from "../workbench-icons";
-import { tooltip } from "../../ui/tooltip-attributes";
+import { XIcon } from "../workbench-icons";
+import McpSubscriptionCard, { McpSubscription } from "./McpSubscriptionCard";
 
 const BULK_HOLD_MS = 700;
 
@@ -24,9 +25,10 @@ export default function ThreadEventSubscriptionPanel({ hold = null, onRemove, su
 }) {
   const [removing, setRemoving] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState("");
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   if (!subscriptions.length) return null;
   const subscriptionCount = `${subscriptions.length} ${subscriptions.length === 1 ? "subscription" : "subscriptions"}`;
-  const remove =async (selected: readonly WorkbenchThreadEventSubscription[]) => {
+  const remove = async (selected: readonly WorkbenchThreadEventSubscription[]) => {
     if (!onRemove) return;
     const ids = selected.map(subscription => subscription.id);
     setRemoving(current => new Set([...current, ...ids]));
@@ -61,41 +63,45 @@ export default function ThreadEventSubscriptionPanel({ hold = null, onRemove, su
         </PrimaryButton>
       ) : null}
     </div>
-    <ul aria-label="Event subscriptions" className="m-0 list-none space-y-0.5 p-0">
+    <ul aria-label="Event subscriptions" className="m-0 flex list-none flex-col p-0">
       {subscriptions.map(subscription => {
         const pending = removing.has(subscription.id);
-        return <li className={`flex min-w-0 items-center gap-2 px-2 ${pending ? "opacity-60" : ""}`} key={subscription.id}>
-          <CalendarClockIcon className="shrink-0 text-fg/muted" size={14} />
-          <div className="min-w-0 flex-1 py-1">
-            {subscription.title ? <p className="m-0 truncate text-[0.86em] font-medium text-text">{subscription.title}</p> : null}
-            <p className={`m-0 truncate ${subscription.title ? "text-[0.72em] text-fg/muted" : "text-[0.86em] text-text"}`}>
-              <span className="font-medium">{subscription.server}</span>{" "}
-              <span className="font-mono text-[0.92em]">{WorkbenchThreadEventSubscription.eventLabel(subscription)}</span>
-            </p>
-            <p className="m-0 text-[0.72em] text-fg/muted">
-              up to {subscription.maxPerHour} an hour{subscription.keepAwake ? " · keeps the daemon awake" : ""}
-            </p>
-            {subscription.filter ? (
-              <p className="m-0 truncate font-mono text-[0.72em] text-fg/muted" {...tooltip(subscription.filter, { whenClipped: true })}>filter: {subscription.filter}</p>
+        return <li
+          className={`
+            min-w-0
+            ${open.has(subscription.id)
+              // The card reaches past the row by its extra padding, so an opening row's words stay where they were.
+              ? "-mx-1.5 my-1 rounded-[0.9rem] bg-recess px-3.5 py-3"
+              : "px-2 py-1.5"}
+            ${pending ? "opacity-60" : ""}
+          `}
+          key={subscription.id}
+        >
+          <McpSubscriptionCard
+            flush
+            action={onRemove ? (
+              <IconButton
+                disabled={pending}
+                display="hover-border"
+                label="Remove subscription"
+                onClick={() => void remove([subscription])}
+                pendingHalo={pending}
+                size="small"
+              >
+                <XIcon size={16} />
+              </IconButton>
             ) : null}
-            {subscription.deliveryDetails ? (
-              <p className="m-0 truncate text-[0.72em] text-fg/muted" {...tooltip(subscription.deliveryDetails, { whenClipped: true })}>
-                details: {subscription.deliveryDetails}
-              </p>
-            ) : null}
-          </div>
-          {onRemove ? (
-            <IconButton
-              disabled={pending}
-              display="hover-border"
-              label="Remove subscription"
-              onClick={() => void remove([subscription])}
-              pendingHalo={pending}
-              size="small"
-            >
-              <XIcon size={16} />
-            </IconButton>
-          ) : null}
+            agents={null}
+            disclosure={{
+              open: open.has(subscription.id),
+              onToggle: () => setOpen(current => {
+                const next = new Set(current);
+                if (!next.delete(subscription.id)) next.add(subscription.id);
+                return next;
+              }),
+            }}
+            subscription={McpSubscription.ofThread(subscription)}
+          />
         </li>;
       })}
     </ul>

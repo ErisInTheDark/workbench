@@ -435,16 +435,21 @@ test("MCP server CLI and MCP calls read as their intent, and enable requests lea
   });
   assert.ok(download?.kind === "specialized" && download.operation.kind === "mcpDownload");
   assert.deepEqual(download.operation, { kind: "mcpDownload", server: "composio", url: "https://files.example.test/x", name: null });
-  // A subscription note edit is its own card carrying the new notes; empty notes clear them.
-  const editNotes = (deliveryDetails: string) => getWorkbenchMcpCommandRoute({
-    argumentsValue: { server: "wb", tool: "mcp_edit_subscription", arguments: { id: "bf236c31", deliveryDetails } }, server: "wb", tool: "mcp_call",
+  // A subscription edit is its own card naming what it sets and carrying any new notes; empty notes clear them.
+  const edit = (fields: Record<string, unknown>) => getWorkbenchMcpCommandRoute({
+    argumentsValue: { server: "wb", tool: "mcp_edit_subscription", arguments: { id: "bf236c31", ...fields } }, server: "wb", tool: "mcp_call",
   });
-  const edited = editNotes(" Post the lanes table. ");
+  const edited = edit({ title: "Lane check", deliveryDetails: " Post the lanes table. " });
   assert.ok(edited?.kind === "specialized");
-  assert.deepEqual(edited.operation, { kind: "mcpEditSubscription", deliveryDetails: "Post the lanes table." });
-  const cleared = editNotes("");
+  assert.deepEqual(edited.operation, { kind: "mcpEditSubscription", changed: ["title", "notes"], deliveryDetails: "Post the lanes table." });
+  const cleared = edit({ deliveryDetails: "" });
   assert.ok(cleared?.kind === "specialized");
-  assert.deepEqual(cleared.operation, { kind: "mcpEditSubscription", deliveryDetails: "" });
+  assert.deepEqual(cleared.operation, { kind: "mcpEditSubscription", changed: ["notes"], deliveryDetails: "" });
+  const moved = edit({ arguments: { every: "30m" }, maxPerHour: 3 });
+  assert.ok(moved?.kind === "specialized");
+  assert.deepEqual(moved.operation, { kind: "mcpEditSubscription", changed: ["trigger", "limit"], deliveryDetails: null });
+  assert.equal(display("wb mcp edit subscription --id bf236c31 --title 'Lane check' --no-keep-awake").summaryText,
+    "Edited subscription title, keep-awake");
   // Sign-in requests are owned by their composer request and decision card, whether run by CLI or deferred through mcp_call.
   assert.equal(display("wb mcp authorize --server eris --url https://accounts.example.test/auth --justification 'Sign in'").omitFromDisplay, true);
   assert.equal(getWorkbenchMcpCommandRoute({

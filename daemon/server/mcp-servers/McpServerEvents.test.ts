@@ -2,8 +2,9 @@
  * No production exports. Tests protect MCP event subscriptions: one feed per distinct server, folder, event and arguments shared by
  * every subscribed thread, repeats dropped, events batched while a delivery runs, the hourly limit, failed and crash-interrupted
  * deliveries, held threads' events waiting for release, coalescing events read as their newest and a count, threads that are gone, subscriptions their server ends or that complete, filters that let a thread sleep through a
- * batch or wake it, which subscriptions keep the daemon awake, delivery details riding with batches and surviving renewal, and ids
- * resolving only among the caller's own subscriptions.
+ * batch or wake it, which subscriptions keep the daemon awake, delivery details riding with batches and surviving renewal, edits
+ * changing a subscription in place or moving it to a new feed only once the server accepts it, and ids resolving only among the
+ * caller's own subscriptions.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -15,6 +16,7 @@ import { installWorkbenchDatabaseSchema } from "../database/workbench-database-s
 import {
   mcpEventFeeds, mcpEventNotices, mcpEventReceipts, mcpEventSubscriptions, mcpServers,
 } from "../lib/workbench/database/schema/mcp-server-schema";
+import { WorkbenchEventDelivery } from "workbench-shared/workbench/thread/thread-event-delivery";
 import McpServerEvents, { type McpServerEventsOptions } from "./McpServerEvents";
 import {
   McpEventSubscriptionCompletedError, McpEventSubscriptionTerminatedError, type McpEventRequest, type McpEventStreamListener,
@@ -136,18 +138,20 @@ test("delivery details ride with each batch, survive renewal without them, and e
     const shortId = subscription.id.slice(0, 8);
     fixture.streams[0]!.listener.event(event("m1"));
     await settle();
-    assert.match(fixture.delivered[0]!.message, new RegExp(`id ${shortId}\\nDelivery details you set:\\ncheck CI on PR 42\\nevent "m1"`, "u"));
+    const first = WorkbenchEventDelivery.read(fixture.delivered[0]!.message)!.batches[0]!;
+    assert.deepEqual({ id: first.id, details: first.deliveryDetails, events: first.events.map(entry => entry.id) },
+      { id: shortId, details: "check CI on PR 42", events: ["m1"] });
 
     await subscribe(fixture, events, "t1", { channel: "1" }, 20);
-    await events.editDeliveryDetails({ threadId: "t1", id: shortId.toUpperCase(), deliveryDetails: "  " });
+    await events.edit({ threadId: "t1", id: shortId.toUpperCase(), deliveryDetails: "  " });
     assert.equal((await events.list({ threadId: "t1" }))[0]!.deliveryDetails, null, "empty text clears");
     await subscribe(fixture, events, "t1", { channel: "1" }, 20, { deliveryDetails: "ping parent" });
     assert.equal((await events.list({ threadId: "t1" }))[0]!.deliveryDetails, "ping parent", "renewal with details replaces them");
-    await events.editDeliveryDetails({ threadId: "t1", id: subscription.id, deliveryDetails: "merge it" });
+    await events.edit({ threadId: "t1", id: subscription.id, deliveryDetails: "merge it", title: "Merge watch" });
     fixture.streams[0]!.listener.event(event("m2"));
     await settle();
-    assert.match(fixture.delivered[1]!.message, /Delivery details you set:\nmerge it\nevent "m2"/u);
-    assert.doesNotMatch(fixture.delivered[1]!.message, /ping parent/u);
+    const second = WorkbenchEventDelivery.read(fixture.delivered[1]!.message)!.batches[0]!;
+    assert.deepEqual({ title: second.title, details: second.deliveryDetails }, { title: "Merge watch", details: "merge it" });
   } finally {
     await events.dispose();
     fixture.close();
@@ -178,9 +182,74 @@ test("a subscription keeps its title and the event description it was approved w
     assert.equal((await events.list({ threadId: "t1" }))[0]!.title, "Deploy failures", "renewing without a title keeps it");
     const { subscription } = await subscribe(fixture, events, "t1", { channel: "1" }, 10, { title: "Deploy triage", eventDescription: "Mentions." });
     assert.equal(subscription.title, "Deploy triage");
-    const edited = await events.editDeliveryDetails({ threadId: "t1", id: subscription.id, deliveryDetails: "Triage it." });
+    const edited = await events.edit({ threadId: "t1", id: subscription.id, deliveryDetails: "Triage it." });
     assert.deepEqual({ title: edited.title, eventDescription: edited.eventDescription, deliveryDetails: edited.deliveryDetails },
       { title: "Deploy triage", eventDescription: "Mentions.", deliveryDetails: "Triage it." });
+  } finally {
+    await events.dispose();
+    fixture.close();
+  }
+});
+
+/** Edit with new arguments, letting the server accept the stream they open the way it would. */
+async function move(fixture: ReturnType<typeof setup>, events: McpServerEvents, input: Parameters<McpServerEvents["edit"]>[0]) {
+  const before = fixture.streams.length;
+  const pending = events.edit(input);
+  await settle();
+  if (fixture.streams.length > before) fixture.streams.at(-1)!.listener.active({ cursor: "c0", truncated: false });
+  return await pending;
+}
+
+test("an edit changes limit, wakefulness and filter in place, and new arguments move the subscription to their feed under its id", async () => {
+  const fixture = setup();
+  const events = fixture.create();
+  try {
+    const { subscription } = await subscribe(fixture, events, "t1", { channel: "1" }, 10, { title: "Pings", deliveryDetails: "reply" });
+    await subscribe(fixture, events, "t2", { channel: "1" });
+    await events.edit({ threadId: "t1", id: subscription.id, maxPerHour: 4, keepAwake: true, filter: "node triage.mjs" });
+    assert.equal(fixture.streams.length, 1, "settings alone open no feed");
+    assert.equal(events.holdsAwake(), true);
+    await events.edit({ threadId: "t1", id: subscription.id, filter: "" });
+
+    const moved = await move(fixture, events, { threadId: "t1", id: subscription.id, arguments: { channel: "2" } });
+    assert.deepEqual(
+      { id: moved.id, arguments: moved.arguments, title: moved.title, details: moved.deliveryDetails, limit: moved.maxPerHour, filter: moved.filter },
+      { id: subscription.id, arguments: "{\"channel\":\"2\"}", title: "Pings", details: "reply", limit: 4, filter: null },
+    );
+    assert.equal(fixture.streams[0]!.signal.aborted, false, "t2 still listens on the feed it left");
+    fixture.streams[0]!.listener.event(event("old"));
+    fixture.streams[1]!.listener.event(event("new"));
+    await settle();
+    assert.deepEqual(fixture.delivered.map(entry => [entry.threadId, WorkbenchEventDelivery.read(entry.message)!.batches[0]!.events[0]!.id]).sort(),
+      [["t1", "new"], ["t2", "old"]]);
+
+    await move(fixture, events, { threadId: "t1", id: subscription.id, arguments: { channel: "3" } });
+    assert.equal(fixture.streams[1]!.signal.aborted, true, "a feed its last subscription left stops");
+    assert.equal(events.holdsAwake(), true, "wakefulness follows the subscription to its new feed");
+  } finally {
+    await events.dispose();
+    fixture.close();
+  }
+});
+
+test("an edit whose new feed the server refuses, or that the thread already holds, leaves the subscription as it was", async () => {
+  const fixture = setup();
+  const events = fixture.create();
+  try {
+    const { subscription } = await subscribe(fixture, events, "t1", { channel: "1" });
+    await subscribe(fixture, events, "t1", { channel: "2" });
+    await assert.rejects(events.edit({ threadId: "t1", id: subscription.id, arguments: { channel: "2" } }), /already subscribes/u);
+
+    const refused = events.edit({ threadId: "t1", id: subscription.id, arguments: { channel: "nope" }, maxPerHour: 99 });
+    await settle();
+    fixture.streams.at(-1)!.fail(new McpEventSubscriptionTerminatedError("The server refused the subscription."));
+    await assert.rejects(refused, /refused/u);
+    const [kept] = await events.list({ threadId: "t1" });
+    assert.deepEqual({ arguments: kept!.arguments, limit: kept!.maxPerHour }, { arguments: "{\"channel\":\"1\"}", limit: 10 });
+    assert.equal(fixture.streams[0]!.signal.aborted, false, "its own feed keeps running");
+    fixture.streams[0]!.listener.event(event("m1"));
+    await settle();
+    assert.equal(fixture.delivered.length, 1);
   } finally {
     await events.dispose();
     fixture.close();
@@ -194,7 +263,7 @@ test("ids resolve only among the caller's own subscriptions, and unknown ids rej
     const first = (await subscribe(fixture, events, "t1", { channel: "1" })).subscription;
     const second = (await subscribe(fixture, events, "t1", { channel: "2" })).subscription;
     const other = (await subscribe(fixture, events, "t2", { channel: "1" })).subscription;
-    await assert.rejects(events.editDeliveryDetails({ threadId: "t1", id: other.id.slice(0, 8), deliveryDetails: "x" }), /no subscription/u);
+    await assert.rejects(events.edit({ threadId: "t1", id: other.id.slice(0, 8), deliveryDetails: "x" }), /no subscription/u);
     await assert.rejects(events.unsubscribe({ threadId: "t1", ids: [first.id.slice(0, 8), "deadbeef"] }), /no subscription deadbeef/u);
     assert.equal((await events.list({ threadId: "t1" })).length, 2, "a rejected removal removes nothing");
 
@@ -521,7 +590,7 @@ test("a filter exiting 0 lets its thread sleep through the batch, which its next
 
     const notices = await collect();
     assert.equal(notices.length, 1);
-    assert.match(notices[0]!.text, /sleep through[\s\S]*"m1"[\s\S]*"text":"hi"[\s\S]*filter exit 0\njust a greeting/u);
+    assert.match(notices[0]!.text, /sleep through[\s\S]*"m1"[\s\S]*"text":"hi"[\s\S]*filter exit 0\n> just a greeting/u);
     await notices[0]!.admitted?.();
     assert.deepEqual(await collect(), []);
 
@@ -548,8 +617,8 @@ test("a filter exiting non-zero, or failing to run, wakes its thread with what i
     fixture.streams[0]!.listener.event(event("m2"));
     await settle();
     assert.equal(fixture.delivered.length, 2);
-    assert.match(fixture.delivered[0]!.message, /"m1"[\s\S]*filter exit 1\nsomeone needs you/u);
-    assert.match(fixture.delivered[1]!.message, /"m2"[\s\S]*filter could not run\nThe sandbox refused the command\./u);
+    assert.deepEqual(fixture.delivered.map(entry => WorkbenchEventDelivery.read(entry.message)!.batches[0]!.verdict),
+      ["filter exit 1\nsomeone needs you", "filter could not run\nThe sandbox refused the command."]);
   } finally {
     await events.dispose();
     fixture.close();
