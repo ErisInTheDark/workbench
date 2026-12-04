@@ -137,6 +137,7 @@ export default function createDraftThreadSource(
       changeServiceTier: value => ports.controls.setCurrentThreadServiceTier(ports.draftId, value),
       changeSettings: value => ports.controls.setCurrentThreadComposerSettings(ports.draftId, value),
       loadOlder: async () => null,
+      loadHistoryAt: async () => null,
       observeGitArcProposal: () => () => {},
       observeGitArcClaimChanges: () => () => {},
       refreshGitArcClaimChanges: () => {},

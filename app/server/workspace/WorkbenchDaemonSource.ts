@@ -38,6 +38,7 @@ import {
 } from "workbench-shared/workbench/network/network-relay-contracts";
 import {
   conformWorkbenchTranscriptUpdated, conformWorkbenchTranscriptStreamed, workbenchTranscriptOperations,
+  type WorkbenchTranscriptPrefetchRequest, type WorkbenchTranscriptPrefetchResult,
   type WorkbenchTranscriptSubscribeParams, type WorkbenchTranscriptUpdatedParams, type WorkbenchTranscriptStreamedParams,
 } from "workbench-shared/workbench/database/transcript/workbench-transcript-contract";
 import type WorkbenchTranscriptReservoir from "./WorkbenchTranscriptReservoir";
@@ -410,6 +411,7 @@ export default class WorkbenchDaemonSource {
     const request = { ...input, protocolVersion: input.protocolVersion === 2 ? 2 as const
       : input.protocolVersion === 5 ? 5 as const : 4 as const,
       toolPatchPreviews: input.toolPatchPreviews === true,
+      moments: true,
       ...(input.turnIds ? { turnIds: [...new Set(input.turnIds)].sort() } : {}) };
     let interest = [...this.transcripts.values()].find(item => areDeeplyEqual(item.request, request));
     if (!interest) {
@@ -497,26 +499,29 @@ export default class WorkbenchDaemonSource {
     this.releaseTranscriptReservoir = reservoir.registerSource({
       daemonId: this.id,
       generation,
-      prefetch: async (request, signal) => {
-        const result = await this.request(workbenchTranscriptOperations.prefetch.method, request, {}, { signal });
-        const conformed = workbenchTranscriptOperations.prefetch.conformResult(result);
-        if (!conformed.success) {
-          reportClientSchemaError("Rejected daemon transcript prefetch", new z.ZodError(
-            conformed.issues.map(issue => ({
-              code: "custom",
-              input: undefined,
-              message: issue.code,
-              path: [...issue.path],
-            })),
-          ));
-          throw new Error("The daemon returned invalid transcript prefetch data.");
-        }
-        if (conformed.repairedPaths.length) {
-          this.options.log({ source: "TRANSCRIPT", subject: "daemon prefetch", status: "repaired", detail: `${conformed.repairedPaths.length} schema repairs` });
-        }
-        return conformed.data;
-      },
+      prefetch: (request, signal) => this.prefetchTranscript(request, signal),
     });
+  }
+
+  /** One bounded, body-deferred item read from the daemon: the reservoir's refills, and island reads that bypass it. */
+  async prefetchTranscript(request: WorkbenchTranscriptPrefetchRequest, signal?: AbortSignal): Promise<WorkbenchTranscriptPrefetchResult> {
+    const result = await this.request(workbenchTranscriptOperations.prefetch.method, request, {}, signal ? { signal } : {});
+    const conformed = workbenchTranscriptOperations.prefetch.conformResult(result);
+    if (!conformed.success) {
+      reportClientSchemaError("Rejected daemon transcript prefetch", new z.ZodError(
+        conformed.issues.map(issue => ({
+          code: "custom",
+          input: undefined,
+          message: issue.code,
+          path: [...issue.path],
+        })),
+      ));
+      throw new Error("The daemon returned invalid transcript prefetch data.");
+    }
+    if (conformed.repairedPaths.length) {
+      this.options.log({ source: "TRANSCRIPT", subject: "daemon prefetch", status: "repaired", detail: `${conformed.repairedPaths.length} schema repairs` });
+    }
+    return conformed.data;
   }
 
   private readInterest(interest: Interest): WorkbenchDaemonObservationFact {

@@ -24,7 +24,11 @@ export type WorkbenchDatabaseControllerState = "starting" | "ready" | "suspended
 
 export interface WorkbenchTranscriptItemRange {
   firstCursor?: WorkbenchTranscriptItemCursor;
+  lastCursor?: WorkbenchTranscriptItemCursor;
+  /** Items remain between the run and its older bound. */
   hasMore: boolean;
+  /** Items remain between the run and its newer bound. */
+  hasNewer: boolean;
   snapshot: WorkbenchTranscriptSnapshot;
 }
 

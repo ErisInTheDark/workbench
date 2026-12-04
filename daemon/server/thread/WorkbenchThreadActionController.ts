@@ -70,7 +70,7 @@ export interface WorkbenchThreadActionOwners {
   reconciliation: Pick<WorkbenchTranscriptReconciliationController, "reconcile">;
   transcripts: Pick<WorkbenchTranscriptReader, "readPage" | "history" | "heldSteers" | "readItem">;
   /** Canonical transcript writes for Workbench-owned steer decisions and vis ends; latest-turn reads for shell stops and vis ends. */
-  transcript: Pick<DaemonTranscriptRegistration, "record" | "read">;
+  transcript: Pick<DaemonTranscriptRegistration, "record" | "read" | "recordThreadStop">;
   /** Running wb shell calls the user can stop. */
   shells: Pick<WorkbenchAgentMcpRequestRegistry, "startShellNow" | "stopCall">;
   /** Settles a stopped turn whose runtime is already gone. */
@@ -479,7 +479,7 @@ export default class WorkbenchThreadActionController {
     if (turn?.status === "inProgress") await this.interruptThread(target);
     const entry = await this.owners.state.getCanonicalThreadEntry(target.identity.projectId, target.identity.threadId);
     const requestKey = entry && entry.entryKind !== "draft" ? entry.pendingQuestionnaire?.requestKey : undefined;
-    await this.markStopped(target, requestKey, "");
+    await this.markStopped(target, requestKey, "", turn);
     await this.owners.questionnaireSteers.release(target.identity.threadId);
     await this.owners.subagents.haltChildren(target.identity.threadId, cause);
   }
@@ -487,8 +487,10 @@ export default class WorkbenchThreadActionController {
   private async stop(input: WorkbenchThreadStop, connectionId?: string): Promise<{ ok: true }> {
     const target = await this.target(input.threadId);
     await this.owners.continuations.cancel(target.identity.threadId);
+    // Only names the turn a stop moment marks; the stop itself never waits on it.
+    const turn = await target.provider.threads.latestTurn(target.identity.threadId).catch(() => null);
     await this.interruptThread(target);
-    await this.markStopped(target, input.requestKey, connectionId ?? "");
+    await this.markStopped(target, input.requestKey, connectionId ?? "", turn);
     // Stop dismissed the questionnaire, so steers waiting on its answer become undelivered.
     await this.owners.questionnaireSteers.release(target.identity.threadId);
     await this.owners.subagents.haltChildren(target.identity.threadId, "userStopped");
@@ -502,11 +504,17 @@ export default class WorkbenchThreadActionController {
     if (turn?.status === "inProgress") await this.owners.settlement.settleIfOrphaned(identity.threadId, turn.id);
   }
 
-  /** Mark stopped, dismissing the questionnaire the caller saw (or none); rejects if it changed. */
-  private async markStopped(target: ActionTarget, requestKey: string | undefined, connectionId: string) {
+  /**
+   * Mark stopped, dismissing the questionnaire the caller saw (or none); rejects if it changed. The turn the stop cut
+   * short takes its ending as one of the thread's moments.
+   */
+  private async markStopped(
+    target: ActionTarget, requestKey: string | undefined, connectionId: string, running: { id: string; status: string } | null | undefined,
+  ) {
     await this.mutateState(connectionId, "dismissed", {
       method: "workbench/thread-state/stop", ...stateTarget(target), ...(requestKey ? { requestKey } : {}),
     });
+    if (running?.status === "inProgress") await this.owners.transcript.recordThreadStop?.(target.identity.threadId, running.id);
   }
 
   /** A sidebar thread's waiting questionnaire is held before compacting; a subagent's stays its parent's to settle. */

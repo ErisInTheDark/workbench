@@ -150,6 +150,9 @@ const databaseReleases = Object.freeze({
   modelResponseTimings: release(140, "dd58080e98147698e8c69f3bd82ec068c3674bca8b41418c7693c268abdc4fa8"),
   libraryAgentsOnly: release(141, "4420d9d4e5e14e3701065c593343e64843c1c5f20e011350380e0d3c7b273c74"),
   modelRateLimitWindows: release(142, "44124c671a0d6e64f9c0926c29c7a78b474692218792da0d15b738d49b97a7ca"),
+  threadMoments: release(143, "f173e672ae527f04148802b09e1d6e1e69f391ef7d9cefe582351cdabf374cba"),
+  threadMomentBackfillSeed: release(144, "aa3c260c845662bc8e1fbeed29227e6815805907bce3757bddc288339c48da52"),
+  threadMomentTypedAnswers: release(145, "2ac236b40dd2a4befa8cff82ba29988810d9f4771d3482c9026d7a04ddcfa3ad"),
 });
 
 export default databaseReleases;

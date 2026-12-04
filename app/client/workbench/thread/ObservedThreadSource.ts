@@ -21,6 +21,7 @@ import {
   getWorkbenchApprovalSupplementalSteerText, hasWorkbenchApprovalDecisionSelection, isWorkbenchApprovalRequest,
 } from "workbench-shared/workbench/thread/thread-user-input-requests";
 import { ProjectIdSchema } from "workbench-shared/workbench/identity";
+import type { ThreadMoment } from "workbench-shared/workbench/thread/thread-moments";
 import type { TranscriptTextUpdate } from "workbench-shared/workbench/transcript/thread-transcript-stream";
 import type ThreadObservationController from "./ThreadObservationController";
 import { getThreadObservationKey } from "./ThreadObservationController";
@@ -31,7 +32,9 @@ import { createOptimisticItem } from "./thread-optimistic-items";
 import ThreadGitArcClaimObserver, { type ThreadGitArcClaimObserverPorts } from "./ThreadGitArcClaimObserver";
 import ThreadGitArcProposalObserver from "./ThreadGitArcProposalObserver";
 import { ThreadMessageNotSentError } from "./thread-message-submission";
-import { createThreadTurnsSlice, type ThreadHead, type ThreadStoreSource, type ThreadStoreState } from "./ThreadStore";
+import {
+  createThreadTurnsSlice, EMPTY_THREAD_STORE_STATE, type ThreadHead, type ThreadStoreSource, type ThreadStoreState,
+} from "./ThreadStore";
 import { HISTORY_TRANSCRIPT_ITEM_CREDIT } from "../../components/workbench/thread-view/thread-progressive-window-policy";
 
 type ObservedTarget = Exclude<WorkbenchThreadRouteTarget, { kind: "new" | "draft" }>;
@@ -47,6 +50,7 @@ export interface ObservedThreadSourcePorts {
   createTranscript: (
     onState: (state: ThreadTranscriptProjectionState) => void,
     onText: (update: TranscriptTextUpdate, canonicalText: string) => void,
+    onMoments: (moments: readonly ThreadMoment[]) => void,
   ) => { controller: ThreadTranscriptProjectionController; stopAvailability: () => void };
   presentText: (update: TranscriptTextUpdate, canonicalText: string) => void;
   /** Absent `workflowIds` keeps the thread's recorded workflows. */
@@ -266,7 +270,7 @@ export default function createObservedThreadSource(
     if (entry && views && !transcript && !creatingTranscript) {
       // Creation and selection publish synchronously (re-entering sync); everything below reads the result.
       creatingTranscript = true;
-      try { transcript = ports.createTranscript(acceptTranscript, presentText); }
+      try { transcript = ports.createTranscript(acceptTranscript, presentText, moments => publish({ moments: { moments } })); }
       finally { creatingTranscript = false; }
       const controller = transcript.controller;
       transcriptBodies.bind(itemIds => controller.readBodies(itemIds));
@@ -311,6 +315,7 @@ export default function createObservedThreadSource(
     void transcript?.controller.dispose();
     transcript = null;
     transcriptBodies.bind(null);
+    publish({ moments: EMPTY_THREAD_STORE_STATE.moments });
     transcriptState = { status: "idle" };
   };
 
@@ -449,6 +454,7 @@ export default function createObservedThreadSource(
         if (!transcript || !current?.hasPreviousTurns) return Promise.resolve(null);
         return transcript.controller.loadOlder(HISTORY_TRANSCRIPT_ITEM_CREDIT);
       },
+      loadHistoryAt: async target => await transcript?.controller.loadAt(target) ?? null,
       observeGitArcProposal(proposalId, variant) {
         if (disposed) return () => {};
         const release = gitArc.demand(proposalId, variant);

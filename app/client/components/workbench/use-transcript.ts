@@ -5,7 +5,7 @@
  *   subagents and the subagent identities its loaded results recorded.
  * - TranscriptTurnScope/TranscriptTurnContext: the turn a transcript renderer is inside.
  * - useTranscript: the nearest rendered transcript's scope. Members: `turn` its current turn;
- *   `turns/approvals` read a leased store's transcript slices; `presentedText` subscribes to one exact streaming text field;
+ *   `turns/approvals` read a leased store's transcript slices; `moments` its whole moment list; `presentedText` subscribes to one exact streaming text field;
  *   `item` hydrates one deferred item's body (tool output, full reasoning).
  */
 "use client";
@@ -73,6 +73,7 @@ useTranscript.turn = function useTranscriptTurn(): TranscriptTurnScope {
 };
 
 useTranscript.turns = function useTranscriptTurns(store: ThreadStore | null) { return useSlice(store, "turns"); };
+useTranscript.moments = function useTranscriptMoments(store: ThreadStore | null) { return useSlice(store, "moments").moments; };
 useTranscript.approvals = function useTranscriptApprovals(store: ThreadStore | null) { return useSlice(store, "approvals"); };
 
 /** One exact streaming text field of an optional presentation source, falling back to its canonical text. */

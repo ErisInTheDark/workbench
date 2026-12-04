@@ -60,6 +60,7 @@
  * - FolderGit2Icon/AppWindowIcon/RefreshCwIcon: project, browser and refresh glyphs.
  * - WallpaperIcon: live vis glyph.
  * - FoldHorizontalIcon/UnfoldHorizontalIcon/MaximizeIcon: vis theatre and fullscreen controls.
+ * - ScrollIcon/MessageCircleIcon/OctagonXIcon/TextAlignJustifyIcon: thread moment glyphs (plan, user message, stopped) and the moments list button.
  * - MessageCircleDashedIcon/MessageCircleQuestionMarkIcon/MessageCircleCheckIcon/MessageCircleGitCommitIcon/MessageCircleMoreIcon/MessageCircleXIcon: message glyphs.
  * - SquarePenIcon/CheckCheckIcon/AlarmClockIcon/ZzzIcon: editing and status glyphs.
  * - Trash2Icon/TriangleAlertIcon: miscellaneous base glyphs.
@@ -730,21 +731,39 @@ export function KeyRoundOffIcon(props: IconProps) {
 
 const bubblePath = "M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719";
 
-function MessageCircleIcon({ paths, ...props }: IconProps & { paths: readonly string[] }) {
+function MessageCircleGlyph({ paths, ...props }: IconProps & { paths: readonly string[] }) {
   return <SvgIcon {...props}>{paths.map((path) => <path d={path} key={path} />)}</SvgIcon>;
 }
 
+export function MessageCircleIcon(props: IconProps) { return <MessageCircleGlyph {...props} paths={[bubblePath]} />; }
+export function ScrollIcon(props: IconProps) {
+  return <SvgIcon {...props}>
+    <path d="M19 17V5a2 2 0 0 0-2-2H4" />
+    <path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3" />
+  </SvgIcon>;
+}
+export function OctagonXIcon(props: IconProps) {
+  return <SvgIcon {...props}>
+    <path d="m15 9-6 6" />
+    <path d="M2.586 16.726A2 2 0 0 1 2 15.312V8.688a2 2 0 0 1 .586-1.414l4.688-4.688A2 2 0 0 1 8.688 2h6.624a2 2 0 0 1 1.414.586l4.688 4.688A2 2 0 0 1 22 8.688v6.624a2 2 0 0 1-.586 1.414l-4.688 4.688a2 2 0 0 1-1.414.586H8.688a2 2 0 0 1-1.414-.586z" />
+    <path d="m9 9 6 6" />
+  </SvgIcon>;
+}
+export function TextAlignJustifyIcon(props: IconProps) {
+  return <SvgIcon {...props}><path d="M3 5h18" /><path d="M3 12h18" /><path d="M3 19h18" /></SvgIcon>;
+}
+
 export function MessageCircleDashedIcon(props: IconProps) {
-  return <MessageCircleIcon {...props} paths={["M10.1 2.182a10 10 0 0 1 3.8 0", "M13.9 21.818a10 10 0 0 1-3.8 0", "M17.609 3.72a10 10 0 0 1 2.69 2.7", "M2.182 13.9a10 10 0 0 1 0-3.8", "M20.28 17.61a10 10 0 0 1-2.7 2.69", "M21.818 10.1a10 10 0 0 1 0 3.8", "M3.721 6.391a10 10 0 0 1 2.7-2.69", "m6.163 21.117-2.906.85a1 1 0 0 1-1.236-1.169l.965-2.98"]} />;
+  return <MessageCircleGlyph {...props} paths={["M10.1 2.182a10 10 0 0 1 3.8 0", "M13.9 21.818a10 10 0 0 1-3.8 0", "M17.609 3.72a10 10 0 0 1 2.69 2.7", "M2.182 13.9a10 10 0 0 1 0-3.8", "M20.28 17.61a10 10 0 0 1-2.7 2.69", "M21.818 10.1a10 10 0 0 1 0 3.8", "M3.721 6.391a10 10 0 0 1 2.7-2.69", "m6.163 21.117-2.906.85a1 1 0 0 1-1.236-1.169l.965-2.98"]} />;
 }
 export function SquarePenIcon(props: IconProps) {
   return <SvgIcon {...props}><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z" /></SvgIcon>;
 }
-export function MessageCircleQuestionMarkIcon(props: IconProps) { return <MessageCircleIcon {...props} paths={[bubblePath, "M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3", "M12 17h.01"]} />; }
-export function MessageCircleCheckIcon(props: IconProps) { return <MessageCircleIcon {...props} paths={[bubblePath, "m9 12 2 2 4-4"]} />; }
-export function MessageCircleGitCommitIcon(props: IconProps) { return <MessageCircleIcon {...props} paths={[bubblePath, "M7.5 12h2.9m3.2 0h2.9", "M13.6 12a1.6 1.6 0 1 1-3.2 0 1.6 1.6 0 0 1 3.2 0"]} />; }
-export function MessageCircleMoreIcon(props: IconProps) { return <MessageCircleIcon {...props} paths={[bubblePath, "M8 12h.01", "M12 12h.01", "M16 12h.01"]} />; }
-export function MessageCircleXIcon(props: IconProps) { return <MessageCircleIcon {...props} paths={[bubblePath, "m15 9-6 6", "m9 9 6 6"]} />; }
+export function MessageCircleQuestionMarkIcon(props: IconProps) { return <MessageCircleGlyph {...props} paths={[bubblePath, "M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3", "M12 17h.01"]} />; }
+export function MessageCircleCheckIcon(props: IconProps) { return <MessageCircleGlyph {...props} paths={[bubblePath, "m9 12 2 2 4-4"]} />; }
+export function MessageCircleGitCommitIcon(props: IconProps) { return <MessageCircleGlyph {...props} paths={[bubblePath, "M7.5 12h2.9m3.2 0h2.9", "M13.6 12a1.6 1.6 0 1 1-3.2 0 1.6 1.6 0 0 1 3.2 0"]} />; }
+export function MessageCircleMoreIcon(props: IconProps) { return <MessageCircleGlyph {...props} paths={[bubblePath, "M8 12h.01", "M12 12h.01", "M16 12h.01"]} />; }
+export function MessageCircleXIcon(props: IconProps) { return <MessageCircleGlyph {...props} paths={[bubblePath, "m15 9-6 6", "m9 9 6 6"]} />; }
 export function MessagesCircleIcon(props: IconProps) {
   return (
     <SvgIcon {...props}>
@@ -753,7 +772,7 @@ export function MessagesCircleIcon(props: IconProps) {
     </SvgIcon>
   );
 }
-export function CheckCheckIcon(props: IconProps) { return <MessageCircleIcon {...props} paths={["M18 6 7 17l-5-5", "m22 10-7.5 7.5L13 16"]} />; }
+export function CheckCheckIcon(props: IconProps) { return <MessageCircleGlyph {...props} paths={["M18 6 7 17l-5-5", "m22 10-7.5 7.5L13 16"]} />; }
 export function ArrowUpIcon(props: IconProps) { return <SvgIcon {...props}><path d="m5 12 7-7 7 7" /><path d="M12 19V5" /></SvgIcon>; }
 export function ArrowDownIcon(props: IconProps) { return <SvgIcon {...props}><path d="M12 5v14" /><path d="m19 12-7 7-7-7" /></SvgIcon>; }
 export function DatabaseArrowUpIcon(props: IconProps) {

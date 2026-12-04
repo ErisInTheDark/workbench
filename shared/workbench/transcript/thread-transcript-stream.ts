@@ -4,17 +4,19 @@
  * - TranscriptPatchUpdate/TranscriptLiveUpdate: transient file patches and text without durable writes.
  * - TranscriptToolPatchUpdate: transient generated file intent attached to an existing tool item.
  * - TranscriptLayout/TranscriptLayoutPatch/TranscriptSequenceEdit: server-decided presentation positions.
- * - TranscriptStructureUpdate/TranscriptStreamUpdate: incremental transcript publication.
+ * - TranscriptStructureUpdate/TranscriptStreamUpdate: incremental transcript publication, the thread's moments included.
  * - createTranscriptLayout/createTranscriptLayoutPatch/applyTranscriptLayoutPatch: encode and apply ordered placement.
  * - applyTranscriptStructure: reconstruct changed content using server placement, without browser reconciliation.
  * - readTranscriptText/writeTranscriptText: access one live presentation field.
  */
 import { areDeeplyEqual } from "../deep-equality.ts";
 import type { FileUpdateChange } from "../thread/workbench-thread-items.ts";
+import type { ThreadMomentsUpdate } from "../thread/thread-moments.ts";
 import type { ToolPatchPreviewFile } from "../thread/tool-patch-preview.ts";
 import type { WorkbenchTranscriptSnapshot } from "../database/transcript/workbench-transcript-contract.ts";
 import {
   projectWorkbenchTranscript,
+  type TranscriptHistoryGap,
   type WorkbenchProjectedTranscriptItem,
   type WorkbenchTranscriptProjection,
 } from "./workbench-transcript-projection.ts";
@@ -58,6 +60,8 @@ export interface TranscriptLayout {
   history: string[];
   items: { itemId: string; turnId: string; itemIndex: number }[];
   segments: (Omit<Segment, "items"> & { offset: number; count: number })[];
+  /** Only a window delivered in separate ranges has any. */
+  gaps?: TranscriptHistoryGap[];
 }
 
 export interface TranscriptSequenceEdit<Value> {
@@ -67,7 +71,7 @@ export interface TranscriptSequenceEdit<Value> {
 }
 
 export type TranscriptLayoutPatch = {
-  [Key in keyof TranscriptLayout]?: TranscriptSequenceEdit<TranscriptLayout[Key][number]>;
+  [Key in keyof TranscriptLayout]?: TranscriptSequenceEdit<NonNullable<TranscriptLayout[Key]>[number]>;
 };
 
 export interface TranscriptStructureUpdate {
@@ -79,7 +83,7 @@ export interface TranscriptStructureUpdate {
   hasPreviousTurns: boolean;
 }
 
-export type TranscriptStreamUpdate = TranscriptStructureUpdate | TranscriptLiveUpdate | { kind: "absent" };
+export type TranscriptStreamUpdate = TranscriptStructureUpdate | TranscriptLiveUpdate | ThreadMomentsUpdate | { kind: "absent" };
 
 export function createTranscriptLayout(projection: WorkbenchTranscriptProjection): TranscriptLayout {
   let offset = 0;
@@ -92,6 +96,7 @@ export function createTranscriptLayout(projection: WorkbenchTranscriptProjection
       offset += items.length;
       return result;
     }),
+    ...(projection.display.gaps?.length ? { gaps: projection.display.gaps } : {}),
   };
 }
 
@@ -122,6 +127,7 @@ export function createTranscriptLayoutPatch(previous: TranscriptLayout | null, n
       (left, right) => left.itemId === right.itemId && left.turnId === right.turnId),
     segments: sequenceEdit(previous?.segments ?? [], next.segments,
       (left, right) => areDeeplyEqual({ ...left, offset: 0 }, { ...right, offset: 0 })),
+    gaps: sequenceEdit(previous?.gaps ?? [], next.gaps ?? []),
   };
 }
 
@@ -142,12 +148,14 @@ function applySequence<Value>(previous: Value[], edit: TranscriptSequenceEdit<Va
 }
 
 export function applyTranscriptLayoutPatch(previous: TranscriptLayout | null, patch: TranscriptLayoutPatch): TranscriptLayout {
+  const gaps = applySequence(previous?.gaps ?? [], patch.gaps);
   return {
     turns: applySequence(previous?.turns ?? [], patch.turns),
     history: applySequence(previous?.history ?? [], patch.history),
     items: applySequence(previous?.items ?? [], patch.items)
       .map((item, itemIndex) => item.itemIndex === itemIndex ? item : { ...item, itemIndex }),
     segments: withSegmentOffsets(applySequence(previous?.segments ?? [], patch.segments)),
+    ...(gaps.length ? { gaps } : {}),
   };
 }
 
@@ -257,6 +265,7 @@ export function applyTranscriptStructure(
     }),
     display: {
       orderedItems,
+      ...(layout.gaps?.length ? { gaps: layout.gaps } : {}),
       segments: layout.segments.map(({ offset, count, ...segment }) => {
         const segmentItems = orderedItems.slice(offset, offset + count).map(item => item.payload);
         const previousSegment = previousSegments.get(segment.id);

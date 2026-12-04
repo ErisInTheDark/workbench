@@ -122,7 +122,8 @@ function renderItems(
     </ThreadExpandedContext>
     </ThreadTestOpenActivityRuns>
     </WorkbenchDaemonAssetOriginContext.Provider>,
-  );
+    // Jump names list every item, drawn or not, and display nothing.
+  ).replaceAll(/ data-thread-jump-items="[^"]*"/g, "");
 }
 
 test("standalone skill and empty transport add no display while visible content survives", () => {

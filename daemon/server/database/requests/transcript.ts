@@ -1,13 +1,13 @@
 /*
  * Exports:
  * - transcriptRequests: database requests that settle and read canonical transcripts, their assets, context usage, undelivered user
- *   steers, deferred item bodies, held and delivered agent messages, pending compaction handoffs and their delivery, history queries, history index change delivery, shell command audits, approval outcomes,
+ *   steers, deferred item bodies, held and delivered agent messages, pending compaction handoffs and their delivery, thread moments and their backfill, history queries, history index change delivery, shell command audits, approval outcomes,
  *   workflow ledgers, built thread timelines and their live activity facts. Settlement and transcript reads name their thread
  *   in slow-request reports.
  */
 import type {
   WorkbenchTranscriptBodiesRequest,
-  WorkbenchTranscriptItemCursor,
+  WorkbenchTranscriptItemRangeRequest,
 } from "workbench-shared/workbench/database/transcript/workbench-transcript-contract";
 import type { WorkbenchApprovalOutcomeEntry } from "workbench-shared/workbench/provider/provider-approval";
 import { HistoryQueryError, type HistoryPage, type HistoryQuery } from "../history/history-query-contract.ts";
@@ -68,8 +68,24 @@ export const transcriptRequests = {
   }),
   readTranscriptItemRange: defineDatabaseRequest({
     read: "transcript",
-    run: ({ transcripts }, request: { before?: WorkbenchTranscriptItemCursor; limit: number; threadId: string }) => transcripts.readItemRange(request),
-    describe: request => `thread ${request.threadId.slice(0, 8)}, ${request.limit} items`,
+    run: ({ transcripts }, request: WorkbenchTranscriptItemRangeRequest) => transcripts.readItemRange(request),
+    describe: request => `thread ${request.threadId.slice(0, 8)}, ${request.limit} items${request.around ? " around a place" : request.walk ? " newer" : ""}`,
+  }),
+  readTranscriptTurnExtents: defineDatabaseRequest({
+    read: "transcript",
+    run: ({ transcripts }, threadId: string) => transcripts.readTurnExtents(threadId),
+    describe: threadId => `thread ${threadId.slice(0, 8)}`,
+  }),
+  /** Moment requests all run on the writer, so a list read lands in commit order between the changes published around it. */
+  readThreadMoments: defineDatabaseRequest({
+    run: ({ transcripts }, threadId: string) => transcripts.readMoments(threadId),
+    describe: threadId => `thread ${threadId.slice(0, 8)}`,
+  }),
+  recordThreadStop: defineDatabaseRequest({
+    run: ({ transcripts }, threadId: string, turnId: string) => transcripts.recordStop(threadId, turnId),
+  }),
+  backfillThreadMoments: defineDatabaseRequest({
+    run: ({ transcripts }, preferred: readonly string[]) => transcripts.backfillMoments(preferred),
   }),
   readTranscriptItemBodies: defineDatabaseRequest({
     read: "transcript",

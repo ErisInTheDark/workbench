@@ -39,7 +39,7 @@ export interface DelegatedTooltip extends Required<Pick<TooltipOptions, "placeme
   surfaceClassName?: string;
 }
 
-const PLACEMENTS: ReadonlySet<string> = new Set<TooltipPlacement>(["right", "top", "bottom"]);
+const PLACEMENTS: ReadonlySet<string> = new Set<TooltipPlacement>(["right", "over", "top", "bottom"]);
 const DEFAULT_PLACEMENT: TooltipPlacement = "top";
 const CLIPPED_ATTRIBUTE = "data-tooltip-clipped";
 /** Tooltip surfaces carry this; anchors inside one belong to a higher layer than anchors around it. */

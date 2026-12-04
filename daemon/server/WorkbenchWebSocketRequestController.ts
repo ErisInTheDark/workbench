@@ -143,6 +143,7 @@ interface WorkbenchWebSocketTranscriptSubscriptionState {
   client: BridgeClient;
   connectionId: string;
   initialItemCredit?: number;
+  moments?: boolean;
   protocolVersion?: 1 | 2 | 3 | 4 | 5;
   toolPatchPreviews?: boolean;
   subscriptionId: string;
@@ -835,6 +836,7 @@ export default class WorkbenchWebSocketRequestController {
       client,
       connectionId,
       initialItemCredit: request.params.initialItemCredit,
+      moments: request.params.moments,
       protocolVersion: request.params.protocolVersion,
       toolPatchPreviews: request.params.toolPatchPreviews,
       subscriptionId,
@@ -881,6 +883,7 @@ export default class WorkbenchWebSocketRequestController {
             },
           }, { eventSubject: transcriptSubject(subscription.threadId) });
         },
+        ...(subscription.moments ? { moments: true } : {}),
         ...(subscription.protocolVersion !== undefined && subscription.protocolVersion >= 3 ? {
           publishStream: (update: import("workbench-shared/workbench/transcript/thread-transcript-stream").TranscriptStreamUpdate) => {
             if (update.kind === "toolPatch" && !subscription.toolPatchPreviews) return;

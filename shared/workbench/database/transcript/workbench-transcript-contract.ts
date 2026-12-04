@@ -11,12 +11,15 @@
  * - WorkbenchTranscriptReadRequest/WorkbenchTranscriptPrefetchRequest: canonical window and byte-bounded item reads.
  * - WorkbenchTranscriptBodiesRequest/WORKBENCH_TRANSCRIPT_BODIES_MAX_ITEMS: complete rows for deferred item bodies.
  * - WorkbenchTranscriptItemCursor/WorkbenchTranscriptItemEnvelope/WorkbenchTranscriptPrefetchResult: app-reservoir wire payloads.
+ * - WorkbenchTranscriptItemPlace/WorkbenchTranscriptItemRangeRequest: a place in transcript order and one bounded contiguous item read.
+ * - WorkbenchTranscriptTurnExtent: a turn's item count and position span, for sizing history that is not loaded.
  * - WorkbenchTranscriptSubscribeParams/WorkbenchTranscriptUnsubscribeParams: subscription identity and optional capabilities.
  * - WorkbenchTranscriptUpdatedParams: snapshot publication payload.
  * - WORKBENCH_TRANSCRIPT_PROTOCOL_VERSION/WorkbenchTranscriptCapabilities: supported wire protocol.
  */
 import { coreTables } from "../schema/core-schema.ts";
 import type { WorkbenchApprovalOutcomeEntry } from "../../provider/provider-approval.ts";
+import { ThreadMomentsUpdateSchema } from "../../thread/thread-moments.ts";
 import { ToolPatchPreviewFileSchema } from "../../thread/tool-patch-preview.ts";
 import { evidenceTables } from "../schema/evidence-schema.ts";
 import { interactionTables } from "../schema/interaction-schema.ts";
@@ -117,8 +120,38 @@ export interface WorkbenchTranscriptItemEnvelope {
   snapshot: WorkbenchTranscriptSnapshot;
 }
 
-export interface WorkbenchTranscriptPrefetchRequest {
+/** A place in transcript order; it need not name a stored item. */
+export type WorkbenchTranscriptItemPlace = Pick<WorkbenchTranscriptItemCursor, "itemPosition" | "turnIndex">;
+
+/** Which run of the items strictly between `after` and `before` a read returns. */
+export interface WorkbenchTranscriptItemSpan {
+  /** Exclusive older bound. */
+  after?: WorkbenchTranscriptItemCursor;
+  /** Fill both ways from this place, or from where this item sits, instead of from one bound. */
+  around?: WorkbenchTranscriptItemPlace | { itemId: string };
+  /** Exclusive newer bound. */
   before?: WorkbenchTranscriptItemCursor;
+  /** Fill upwards from `after` rather than downwards from `before`. */
+  walk?: "newer";
+}
+
+export interface WorkbenchTranscriptItemRangeRequest extends WorkbenchTranscriptItemSpan {
+  limit: number;
+  threadId: string;
+}
+
+/** One materialised turn's item count and the positions its items span. */
+export interface WorkbenchTranscriptTurnExtent {
+  firstPosition: number;
+  items: number;
+  lastPosition: number;
+  turnId: string;
+  turnIndex: number;
+}
+
+export interface WorkbenchTranscriptPrefetchRequest extends WorkbenchTranscriptItemSpan {
+  /** Return every turn's extent and no items, for sizing history that is not loaded. */
+  extents?: true;
   maxBytes: number;
   protocolVersion?: 5;
   threadId: string;
@@ -135,8 +168,12 @@ export const WORKBENCH_TRANSCRIPT_BODIES_MAX_ITEMS = 64;
 export interface WorkbenchTranscriptPrefetchResult {
   catalog: WorkbenchTranscriptSnapshot | null;
   envelopes: WorkbenchTranscriptItemEnvelope[];
+  /** Items remain between the envelopes and the request's older bound (the thread's start without one). */
   hasMore: boolean;
+  /** Items remain between the envelopes and the request's newer bound; only upward and around reads can leave any. */
+  hasNewer?: boolean;
   retainedBytes: number;
+  turnExtents?: WorkbenchTranscriptTurnExtent[];
 }
 
 export interface WorkbenchTranscriptConformanceReport {
@@ -456,12 +493,27 @@ function decodePrefetchParams(value: unknown): DecodeResult<WorkbenchTranscriptP
   const before = value.before === undefined ? null : decodeItemCursor(value.before);
   if (before && "message" in before) return { success: false, message: before.message };
   const beforeCursor = before && "data" in before ? before.data : undefined;
+  const after = value.after === undefined ? null : decodeItemCursor(value.after);
+  if (after && "message" in after) return { success: false, message: after.message };
+  const afterCursor = after && "data" in after ? after.data : undefined;
+  const around = !isRecord(value.around) ? undefined
+    : isString(value.around.itemId) && value.around.itemId.trim() ? { itemId: value.around.itemId.trim() }
+      : isNonnegativeInteger(value.around.itemPosition) && isNonnegativeInteger(value.around.turnIndex)
+        ? { itemPosition: value.around.itemPosition, turnIndex: value.around.turnIndex } : undefined;
+  if (value.around !== undefined && !around) return { success: false, message: "Transcript prefetch place is invalid." };
+  if (value.walk !== undefined && value.walk !== "newer") {
+    return { success: false, message: "Transcript prefetch walk is invalid." };
+  }
   return {
     success: true,
     data: {
       threadId,
       maxBytes: value.maxBytes as number,
       ...(beforeCursor ? { before: beforeCursor } : {}),
+      ...(afterCursor ? { after: afterCursor } : {}),
+      ...(around ? { around } : {}),
+      ...(value.walk === "newer" ? { walk: "newer" as const } : {}),
+      ...(value.extents === true ? { extents: true as const } : {}),
       ...(value.protocolVersion === 5 ? { protocolVersion: 5 as const } : {}),
     },
   };
@@ -486,6 +538,8 @@ export interface WorkbenchTranscriptSubscribeParams
   /** The first window's visible-row credit (protocol 5); named for the wire, it counts rows, not items. */
   initialItemCredit?: number;
   toolPatchPreviews?: boolean;
+  /** The subscriber understands `moments` stream updates: the thread's whole list after each baseline, then changes. */
+  moments?: boolean;
 }
 
 export type WorkbenchTranscriptUnsubscribeParams = TranscriptSubscriptionParams;
@@ -508,6 +562,7 @@ function decodeSubscribeParams(value: unknown): DecodeResult<WorkbenchTranscript
     ...(isRecord(value) && typeof value.initialItemCredit === "number"
       ? { initialItemCredit: value.initialItemCredit } : {}),
     ...(isRecord(value) && value.toolPatchPreviews === true ? { toolPatchPreviews: true } : {}),
+    ...(isRecord(value) && value.moments === true ? { moments: true } : {}),
   } };
 }
 
@@ -580,16 +635,23 @@ function conformPrefetchResult(value: unknown): DatabaseConformanceResult<Workbe
       });
     }
   }
-  for (const key of Object.keys(value)) {
-    if (key !== "catalog" && key !== "envelopes" && key !== "hasMore" && key !== "retainedBytes") repairedPaths.push([key]);
-  }
+  const knownKeys = new Set(["catalog", "envelopes", "hasMore", "hasNewer", "retainedBytes", "turnExtents"]);
+  for (const key of Object.keys(value)) if (!knownKeys.has(key)) repairedPaths.push([key]);
+  // An extent that does not conform drops alone: it only sizes unloaded history.
+  const turnExtents = Array.isArray(value.turnExtents)
+    ? value.turnExtents.filter((extent): extent is WorkbenchTranscriptTurnExtent => isRecord(extent) && isString(extent.turnId)
+      && isNonnegativeInteger(extent.turnIndex) && isNonnegativeInteger(extent.items)
+      && isNonnegativeInteger(extent.firstPosition) && isNonnegativeInteger(extent.lastPosition))
+    : undefined;
   if (issues.length) return { issues, repairedPaths, success: false };
   return {
     data: {
       catalog,
       envelopes,
       hasMore: value.hasMore,
+      ...(typeof value.hasNewer === "boolean" ? { hasNewer: value.hasNewer } : {}),
       retainedBytes: value.retainedBytes as number,
+      ...(turnExtents ? { turnExtents } : {}),
     },
     repairedPaths,
     success: true,
@@ -805,12 +867,17 @@ function isLayoutSegment(value: unknown): value is TranscriptLayout["segments"][
     && typeof value.ownsCanonicalTerminal === "boolean" && (value.kind === "canonical" || value.kind === "virtual");
 }
 
+function isLayoutGap(value: unknown): value is NonNullable<TranscriptLayout["gaps"]>[number] {
+  return isRecord(value) && isString(value.id) && isString(value.beforeItemId) && isNonnegativeInteger(value.rows);
+}
+
 function isLayoutPatch(value: unknown): value is TranscriptLayoutPatch {
   return isRecord(value)
     && (value.turns === undefined || isSequenceEdit(value.turns, isString))
     && (value.history === undefined || isSequenceEdit(value.history, isString))
     && (value.items === undefined || isSequenceEdit(value.items, isLayoutItem))
-    && (value.segments === undefined || isSequenceEdit(value.segments, isLayoutSegment));
+    && (value.segments === undefined || isSequenceEdit(value.segments, isLayoutSegment))
+    && (value.gaps === undefined || isSequenceEdit(value.gaps, isLayoutGap));
 }
 
 function isTextField(value: unknown): value is TranscriptTextField {
@@ -839,6 +906,12 @@ export function conformWorkbenchTranscriptStreamed(value: unknown): DatabaseConf
   }
   if (update.kind === "absent") {
     return { success: true, repairedPaths: [], data: { subscriptionId: value.subscriptionId, update: { kind: "absent" } } };
+  }
+  if (update.kind === "moments") {
+    const moments = ThreadMomentsUpdateSchema.safeParse(update);
+    return moments.success
+      ? { success: true, repairedPaths: [], data: { subscriptionId: value.subscriptionId, update: moments.data } }
+      : invalid();
   }
   if (update.kind === "patch" && isString(update.threadId) && isString(update.turnId) && isString(update.itemId)
     && Array.isArray(update.changes) && update.changes.every(isFilePatch)) {

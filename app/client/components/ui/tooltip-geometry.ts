@@ -2,8 +2,8 @@
  * Exports:
  * - isTooltipPointerSupported: identify pointer input that can intentionally activate a hover tooltip. Keywords: tooltip, pointer, mouse, touch.
  * - TooltipPlacement: which side of its trigger a tooltip prefers to open on.
- * - getTooltipPosition: place a tooltip beside (right), above (top) or below (bottom) its trigger, flipping vertically
- *   when the preferred side lacks room, clamped inside viewport gutters.
+ * - getTooltipPosition: place a tooltip beside (right), over (covering it, sharing its right edge), above (top) or below (bottom) its trigger, flipping
+ *   vertically when the preferred side lacks room, clamped inside viewport gutters.
  * - isPointWithinTooltipArea: test trigger and optional interactive-surface pointer proximity. Keywords: tooltip, hover, proximity, interaction.
  */
 
@@ -35,7 +35,7 @@ export function isPointWithinTooltipArea(
     || Boolean(interactive && tooltipRect && pointWithinExpandedRect(x, y, tooltipRect, hoverDistancePx));
 }
 
-export type TooltipPlacement = "right" | "top" | "bottom";
+export type TooltipPlacement = "right" | "over" | "top" | "bottom";
 
 export function getTooltipPosition({
   anchorGapPx = TOOLTIP_ANCHOR_GAP_PX,
@@ -50,7 +50,7 @@ export function getTooltipPosition({
   anchorGapPx?: number;
   placement?: TooltipPlacement;
   tooltipHeight: number;
-  /** Only vertical placements centre on the measured width. */
+  /** Vertical placements centre on the measured width; over ends at the trigger's right edge with it. */
   tooltipWidth?: number;
   triggerRect: TooltipRect;
   viewportGutterPx?: number;
@@ -75,15 +75,15 @@ export function getTooltipPosition({
         : triggerRect.bottom + anchorGapPx,
     };
   }
-  const left = triggerRect.right + anchorGapPx;
   const maxHeight = Math.max(0, viewportHeight - viewportGutterPx * 2);
   const measuredHeight = Math.min(Math.max(tooltipHeight, 0), maxHeight);
   const idealTop = triggerRect.top + (triggerRect.height - measuredHeight) / 2;
   const maximumTop = Math.max(viewportGutterPx, viewportHeight - measuredHeight - viewportGutterPx);
-  return {
-    left,
-    maxHeight,
-    maxWidth: Math.max(0, viewportWidth - left - viewportGutterPx),
-    top: Math.min(Math.max(idealTop, viewportGutterPx), maximumTop),
-  };
+  const top = Math.min(Math.max(idealTop, viewportGutterPx), maximumTop);
+  if (placement === "over") {
+    const maxWidth = Math.max(0, triggerRect.right - viewportGutterPx);
+    return { left: triggerRect.right - Math.min(Math.max(tooltipWidth, 0), maxWidth), maxHeight, maxWidth, top };
+  }
+  const left = triggerRect.right + anchorGapPx;
+  return { left, maxHeight, maxWidth: Math.max(0, viewportWidth - left - viewportGutterPx), top };
 }

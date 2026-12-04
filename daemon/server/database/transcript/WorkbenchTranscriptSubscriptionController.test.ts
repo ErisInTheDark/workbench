@@ -1,11 +1,13 @@
 /*
- * No production exports. Tests protect observation lifetime, latest-window refresh ownership, replacement, and stale publish suppression.
+ * No production exports. Tests protect observation lifetime, latest-window refresh ownership, replacement, stale publish suppression, and moments delivery to the streams that ask.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import WorkbenchTranscriptSubscriptionController from "./WorkbenchTranscriptSubscriptionController.ts";
 import type { WorkbenchTranscriptSnapshot } from "./workbench-transcript-types.ts";
+import WorkbenchTranscriptLiveController from "./WorkbenchTranscriptLiveController.ts";
+import type { ThreadMoment } from "workbench-shared/workbench/thread/thread-moments";
 
 function deferred<Value>() {
   let resolve!: (value: Value) => void;
@@ -163,5 +165,51 @@ test("subscription settlement is latest-only and a failed background refresh ret
   await Promise.resolve();
   await Promise.resolve();
   assert.deepEqual(published, [null, null, null, null]);
+  controller.dispose();
+});
+
+test("streams that ask for moments get the whole list after their baseline, then their thread's changes", async () => {
+  const moment = (id: number): ThreadMoment => ({ id, kind: "userMessage", itemId: `item-${id}`, turnIndex: 0, itemPosition: id, summary: "ask" });
+  const held: Array<ReturnType<typeof deferred<ThreadMoment[]>>> = [];
+  let holding = false;
+  const controller = new WorkbenchTranscriptSubscriptionController(
+    async () => null,
+    unexpectedError,
+    new WorkbenchTranscriptLiveController(),
+    async (threadId) => {
+      if (!holding) return threadId === "thread" ? [moment(1)] : [];
+      const next = deferred<ThreadMoment[]>();
+      held.push(next);
+      return next.promise;
+    },
+  );
+  const received = new Map<string, string[]>();
+  const subscribe = (id: string, threadId: string, moments: boolean) => {
+    received.set(id, []);
+    return controller.subscribe({
+      id, moments, request: { threadId, turnLimit: 1 }, publish: () => undefined,
+      publishStream: (update) => {
+        received.get(id)!.push(update.kind === "moments" ? `${update.reset ? "list" : "change"} ${update.moments.map(({ id }) => id)}` : update.kind);
+      },
+    });
+  };
+  await subscribe("asking", "thread", true);
+  await subscribe("plain", "thread", false);
+  await subscribe("elsewhere", "other", true);
+  controller.publishMoments("thread", { moments: [moment(2)], removedIds: [] });
+  assert.deepEqual(received.get("asking")!.filter(kind => kind !== "absent"), ["list 1", "change 2"]);
+  assert.deepEqual(received.get("plain")!.filter(kind => kind !== "absent"), []);
+  assert.deepEqual(received.get("elsewhere")!.filter(kind => kind !== "absent"), ["list "]);
+
+  // A list read for a subscription that was replaced meanwhile is not published to it.
+  holding = true;
+  const replaced = subscribe("asking", "thread", true);
+  while (held.length < 1) await Promise.resolve();
+  const replacement = subscribe("asking", "thread", true);
+  while (held.length < 2) await Promise.resolve();
+  held[0]!.resolve([moment(1)]);
+  held[1]!.resolve([moment(1), moment(2)]);
+  await Promise.all([replaced, replacement]);
+  assert.deepEqual(received.get("asking")!.filter(kind => kind !== "absent"), ["list 1,2"]);
   controller.dispose();
 });

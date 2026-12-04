@@ -2,13 +2,15 @@
  * Exports:
  * - WorkbenchTranscriptSubscription: snapshot or incremental latest-window subscription.
  * - default WorkbenchTranscriptSubscriptionController: own bootstrap, replacement and disposal. A row-credit window is
- *   re-read by its credit, since live views merge rereads rather than replace what a viewer holds.
+ *   re-read by its credit, since live views merge rereads rather than replace what a viewer holds. Streams that ask for
+ *   moments get the thread's whole list after each baseline, then its changes.
  */
 import type {
   WorkbenchTranscriptReadRequest,
   WorkbenchTranscriptSnapshot,
 } from "./workbench-transcript-types.ts";
 import type { TranscriptStreamUpdate } from "workbench-shared/workbench/transcript/thread-transcript-stream";
+import type { ThreadMoment } from "workbench-shared/workbench/thread/thread-moments";
 import type WorkbenchTranscriptLiveController from "./WorkbenchTranscriptLiveController";
 
 export interface WorkbenchTranscriptSubscription {
@@ -16,6 +18,8 @@ export interface WorkbenchTranscriptSubscription {
   request: WorkbenchTranscriptReadRequest;
   publish: (snapshot: WorkbenchTranscriptSnapshot | null) => void | Promise<void>;
   publishStream?: (update: TranscriptStreamUpdate) => void;
+  /** The stream also carries the thread's moments: its whole list after each baseline, then changes. */
+  moments?: boolean;
 }
 
 interface ActiveSubscription extends WorkbenchTranscriptSubscription {
@@ -28,16 +32,28 @@ export default class WorkbenchTranscriptSubscriptionController {
   readonly #reportFailure: (error: unknown) => void;
   readonly #subscriptions = new Map<string, ActiveSubscription>();
   readonly #live?: WorkbenchTranscriptLiveController;
+  readonly #readMoments?: (threadId: string) => Promise<ThreadMoment[]>;
   #disposed = false;
 
   constructor(
     read: (request: WorkbenchTranscriptReadRequest) => Promise<WorkbenchTranscriptSnapshot | null>,
     reportFailure: (error: unknown) => void,
     live?: WorkbenchTranscriptLiveController,
+    readMoments?: (threadId: string) => Promise<ThreadMoment[]>,
   ) {
     this.#read = read;
     this.#reportFailure = reportFailure;
     this.#live = live;
+    this.#readMoments = readMoments;
+  }
+
+  /** Changed moments of one thread, to every stream that asked for them. */
+  publishMoments(threadId: string, changes: { moments: ThreadMoment[]; removedIds: number[] }) {
+    if (this.#disposed) return;
+    for (const subscription of this.#subscriptions.values()) {
+      if (!subscription.moments || subscription.request.threadId !== threadId) continue;
+      subscription.publishStream?.({ kind: "moments", threadId, reset: false, ...changes });
+    }
   }
 
   get observedThreadIds(): string[] {
@@ -104,6 +120,15 @@ export default class WorkbenchTranscriptSubscriptionController {
       }
       if (this.#disposed || this.#subscriptions.get(subscription.id) !== subscription) return;
       if (this.#live.open(subscription.id, snapshot, subscription.publishStream)) subscription.dirty = true;
+      if (!subscription.moments || !this.#readMoments) return;
+      const threadId = subscription.request.threadId;
+      // The transcript is already open: a failed list costs the rail, never the subscription.
+      const moments = await this.#readMoments(threadId).catch((error: unknown) => {
+        this.#reportFailure(error);
+        return null;
+      });
+      if (!moments || this.#disposed || this.#subscriptions.get(subscription.id) !== subscription) return;
+      subscription.publishStream({ kind: "moments", threadId, reset: true, moments, removedIds: [] });
       return;
     }
     const snapshot = await this.#read(subscription.request);

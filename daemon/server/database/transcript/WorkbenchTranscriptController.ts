@@ -5,7 +5,7 @@
  * - WorkbenchTranscriptContextUsage: one committed model step's context size.
  * - WorkbenchTranscriptAgentMessageDelivery: one agent message that reached its recipient's model.
  * - default WorkbenchTranscriptController: own readiness, recording, recovery, reads, body-deferred prefetch and body reads, subscriptions, item-activity, settled-thread, turn-start,
- *   turn-end, context-usage, held-steer and agent-message delivery publication, and disposal.
+ *   turn-end, context-usage, held-steer, agent-message delivery and thread-moment publication, the moments backfill, and disposal.
  */
 import { logProcess } from "workbench-shared/process/process-log";
 import type { WorkbenchThreadId, WorkbenchTurnId } from "workbench-shared/workbench/identity";
@@ -16,6 +16,7 @@ import {
 } from "workbench-shared/workbench/thread/thread-agent-message";
 import type { UserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
 import type WorkbenchDatabaseController from "../WorkbenchDatabaseController.ts";
+import type { WorkbenchTranscriptItemRange } from "../workbench-database-protocol.ts";
 import WorkbenchTranscriptCaptureGapController from "./WorkbenchTranscriptCaptureGapController.ts";
 import WorkbenchTranscriptRecorder from "./WorkbenchTranscriptRecorder.ts";
 import WorkbenchTranscriptLiveController from "./WorkbenchTranscriptLiveController.ts";
@@ -27,7 +28,7 @@ import WorkbenchTranscriptSubscriptionController, {
 import { deferWorkbenchTranscriptBodies } from "workbench-shared/workbench/transcript/workbench-transcript-deferred-bodies";
 import type {
   WorkbenchTranscriptBodiesRequest,
-  WorkbenchTranscriptItemCursor,
+  WorkbenchTranscriptItemRangeRequest,
   WorkbenchTranscriptPrefetchRequest,
   WorkbenchTranscriptPrefetchResult,
   WorkbenchTranscriptSnapshot,
@@ -45,22 +46,16 @@ import type {
 } from "./workbench-transcript-types.ts";
 
 const PREFETCH_DATABASE_RANGE_ITEMS = 256;
-
-interface WorkbenchTranscriptItemRange {
-  firstCursor?: WorkbenchTranscriptItemCursor;
-  hasMore: boolean;
-  snapshot: WorkbenchTranscriptSnapshot;
-}
+/** A read around a place lands a reader there; scrolling on from it loads the rest. */
+const PREFETCH_AROUND_ITEMS = 96;
 
 type WorkbenchTranscriptControllerDatabase = Pick<
   WorkbenchDatabaseController,
   "failure" | "readThreadContextUsage" | "readTranscript" | "settleTranscript" | "start"
-> & Partial<Pick<WorkbenchDatabaseController, "readTranscriptMaterializedTurnIds" | "readTranscriptAbandonedHoldThreadIds">> & {
-  readTranscriptItemRange?(request: {
-    before?: WorkbenchTranscriptItemCursor;
-    limit: number;
-    threadId: string;
-  }): Promise<WorkbenchTranscriptItemRange | null>;
+> & Partial<Pick<WorkbenchDatabaseController,
+  "readTranscriptMaterializedTurnIds" | "readTranscriptAbandonedHoldThreadIds" | "readTranscriptTurnExtents"
+  | "readThreadMoments" | "backfillThreadMoments" | "recordThreadStop">> & {
+  readTranscriptItemRange?(request: WorkbenchTranscriptItemRangeRequest): Promise<WorkbenchTranscriptItemRange | null>;
   readTranscriptItemBodies?(request: WorkbenchTranscriptBodiesRequest): Promise<WorkbenchTranscriptSnapshot>;
 };
 
@@ -279,6 +274,7 @@ export default class WorkbenchTranscriptController {
   readonly #agentMessageDeliveryListeners = new Set<(event: WorkbenchTranscriptAgentMessageDelivery) => Promise<void> | void>();
   readonly #settledListeners = new Set<(threadIds: readonly string[]) => void>();
   #disposed = false;
+  #momentsBackfill: Promise<void> | null = null;
 
   constructor(
     database: WorkbenchTranscriptControllerDatabase,
@@ -291,6 +287,7 @@ export default class WorkbenchTranscriptController {
       (request) => this.read(request),
       reportSubscriptionFailure,
       this.#live,
+      database.readThreadMoments?.bind(database),
     );
   }
 
@@ -328,6 +325,34 @@ export default class WorkbenchTranscriptController {
   async start() {
     this.#assertActive();
     await this.#database.start();
+    this.#momentsBackfill ??= this.#backfillMoments();
+  }
+
+  /** The thread's owner stopped it while this turn ran, so the turn's ending is one of the thread's moments. */
+  async recordThreadStop(threadId: string, turnId: string) {
+    this.#assertActive();
+    try {
+      const changes = await this.#database.recordThreadStop?.(threadId, turnId);
+      if (changes?.moments.length) this.#subscriptions.publishMoments(threadId, changes);
+    } catch (error) {
+      // A missed moment must never fail the stop it marks.
+      logProcess({ source: "TRANSCRIPT", subject: `thread ${threadId.slice(0, 8)} stop moment`, status: "failed", error });
+    }
+  }
+
+  /** History from before moments existed is recorded a step at a time behind live work, observed threads first. */
+  async #backfillMoments() {
+    const step = this.#database.backfillThreadMoments?.bind(this.#database);
+    if (!step) return;
+    try {
+      while (!this.#disposed) {
+        const done = await step(this.#subscriptions.observedThreadIds);
+        if (!done) return;
+        if (done.changes.moments.length || done.changes.removedIds.length) this.#subscriptions.publishMoments(done.threadId, done.changes);
+      }
+    } catch (error) {
+      if (!this.#disposed) logProcess({ source: "TRANSCRIPT", subject: "thread moments backfill", status: "failed", error });
+    }
   }
 
   async record(
@@ -423,52 +448,74 @@ export default class WorkbenchTranscriptController {
     if (!Number.isSafeInteger(request.maxBytes) || request.maxBytes <= 0) {
       throw new Error("Transcript prefetch byte budget must be a positive integer.");
     }
-    if (!this.#database.readTranscriptItemRange) throw new Error("Transcript item prefetch is unavailable.");
+    const read = this.#database.readTranscriptItemRange?.bind(this.#database);
+    if (!read) throw new Error("Transcript item prefetch is unavailable.");
+    const absent = { catalog: null, envelopes: [], hasMore: false, retainedBytes: 0 };
+    if (request.extents) {
+      if (!this.#database.readTranscriptTurnExtents) throw new Error("Transcript turn extents are unavailable.");
+      return { ...absent, turnExtents: await this.#database.readTranscriptTurnExtents(request.threadId) };
+    }
+    const bounds = { ...(request.before ? { before: request.before } : {}), ...(request.after ? { after: request.after } : {}) };
 
-    let before = request.before;
+    if (request.around) {
+      const range = await read({ ...bounds, around: request.around, limit: PREFETCH_AROUND_ITEMS, threadId: request.threadId });
+      if (!range) return absent;
+      const { catalog, envelopes } = splitWorkbenchTranscriptSnapshot(deferWorkbenchTranscriptBodies(range.snapshot));
+      return {
+        catalog, envelopes, hasMore: range.hasMore, hasNewer: range.hasNewer,
+        retainedBytes: envelopes.reduce((sum, envelope) => sum + envelope.retainedBytes, 0),
+      };
+    }
+
+    // The walk fills from one bound towards the other, a database range at a time, until the byte budget is spent.
+    const newer = request.walk === "newer";
+    let bound = newer ? request.after : request.before;
     let catalog: WorkbenchTranscriptSnapshot | null = null;
-    const newestFirst = [];
+    const walked = [];
     let retainedBytes = 0;
-    let hasMore = false;
+    let more = false;
     while (true) {
-      const range = await this.#database.readTranscriptItemRange({
-        ...(before ? { before } : {}),
+      const range = await read({
+        ...bounds, ...(bound ? newer ? { after: bound } : { before: bound } : {}), ...(newer ? { walk: "newer" as const } : {}),
         limit: PREFETCH_DATABASE_RANGE_ITEMS,
         threadId: request.threadId,
       });
-      if (!range) return { catalog: null, envelopes: [], hasMore: false, retainedBytes: 0 };
+      if (!range) return absent;
+      const rangeHasMore = newer ? range.hasNewer : range.hasMore;
       // Slimmed before packing, so the byte budget counts what crosses the socket.
       const partition = splitWorkbenchTranscriptSnapshot(deferWorkbenchTranscriptBodies(range.snapshot));
       catalog = mergePrefetchCatalog(catalog, partition.catalog);
       const remainingBytes = request.maxBytes - retainedBytes;
-      if (newestFirst.length > 0 && remainingBytes <= 0) {
-        hasMore = partition.envelopes.length > 0 || range.hasMore;
+      if (walked.length > 0 && remainingBytes <= 0) {
+        more = partition.envelopes.length > 0 || rangeHasMore;
         break;
       }
       const packed = packWorkbenchTranscriptEnvelopes(
-        [...partition.envelopes].reverse(),
+        newer ? partition.envelopes : [...partition.envelopes].reverse(),
         Math.max(1, remainingBytes),
       );
-      newestFirst.push(...packed.envelopes);
+      walked.push(...packed.envelopes);
       retainedBytes += packed.retainedBytes;
       if (packed.hasMore) {
-        hasMore = true;
+        more = true;
         break;
       }
-      if (!range.hasMore || !range.firstCursor) {
-        hasMore = false;
+      const next = newer ? range.lastCursor : range.firstCursor;
+      if (!rangeHasMore || !next) {
+        more = false;
         break;
       }
       if (retainedBytes >= request.maxBytes) {
-        hasMore = true;
+        more = true;
         break;
       }
-      before = range.firstCursor;
+      bound = next;
     }
     return {
       catalog,
-      envelopes: newestFirst.reverse(),
-      hasMore,
+      envelopes: newer ? walked : walked.reverse(),
+      // An upward walk starts right after its older bound, so nothing remains below it.
+      ...(newer ? { hasMore: false, hasNewer: more } : { hasMore: more }),
       retainedBytes,
     };
   }
@@ -553,6 +600,9 @@ export default class WorkbenchTranscriptController {
     } catch (error) {
       // Publication failure must never relabel a successful durable commit as a capture gap.
       reportSubscriptionFailure(error);
+    }
+    for (const change of settlement.changes) {
+      if (change.moments) this.#subscriptions.publishMoments(change.snapshot.thread.id, change.moments);
     }
   }
 

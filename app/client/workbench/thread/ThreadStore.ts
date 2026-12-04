@@ -2,7 +2,7 @@
  * Exports:
  * - ThreadHead: the metadata every thread consumer reads (identity, settings, usage, status), without turn content.
  * - RelatedThread: a child or linked thread for renderers: head plus turns when loaded.
- * - ThreadSummarySlice/ThreadTurnsSlice/ThreadQuestionnaireSlice/ThreadApprovalsSlice/ThreadShellOutputSlice: one thread's
+ * - ThreadSummarySlice/ThreadTurnsSlice/ThreadMomentsSlice/ThreadQuestionnaireSlice/ThreadApprovalsSlice/ThreadShellOutputSlice: one thread's
  *   independently subscribed slices.
  * - createThreadTurnsSlice: build a turns slice whose provider-item turns are derived once per projection.
  * - ThreadStoreState/ThreadSliceName: all slices and their keys.
@@ -38,6 +38,8 @@ import type { DraftId, WorkbenchThreadId } from "workbench-shared/workbench/iden
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
 import type { WorkbenchTranscriptProjection } from "workbench-shared/workbench/transcript/workbench-transcript-projection";
+import type { ThreadMoment } from "workbench-shared/workbench/thread/thread-moments";
+import type { WorkspaceTranscriptDemandTarget } from "workbench-shared/workbench/workspace/workspace-commands";
 import type { ThreadTranscriptProjectionState } from "../transcript/ThreadTranscriptProjectionController";
 import type ThreadTranscriptBodies from "../transcript/ThreadTranscriptBodies";
 import type { ThreadGitArcClaimObservation } from "./ThreadGitArcClaimObserver";
@@ -149,9 +151,15 @@ export interface ThreadShellOutputSlice {
   entries: readonly WorkbenchShellOutputEntry[];
 }
 
+/** Every moment of the thread, oldest first, whether or not its history is loaded; drafts have none. */
+export interface ThreadMomentsSlice {
+  moments: readonly ThreadMoment[];
+}
+
 export interface ThreadStoreState {
   summary: ThreadSummarySlice;
   turns: ThreadTurnsSlice;
+  moments: ThreadMomentsSlice;
   questionnaire: ThreadQuestionnaireSlice;
   approvals: ThreadApprovalsSlice;
   shellOutput: ThreadShellOutputSlice;
@@ -182,6 +190,11 @@ export interface ThreadStoreActions {
   changeSettings(value: Parameters<WorkbenchControls["setCurrentThreadComposerSettings"]>[1]): void;
   /** Loads one older turn window; resolves with the newly loaded turn ids, or null when nothing loaded. */
   loadOlder(): Promise<readonly string[] | null>;
+  /**
+   * Loads history at a place inside one unloaded gap, or around one item. Resolves once the read answered: an item
+   * target with the loaded item that draws at its place (itself unless hidden), anything else with null.
+   */
+  loadHistoryAt(target: WorkspaceTranscriptDemandTarget): Promise<string | null>;
   /** Demands one Git arc proposal card, or one read variant of it, until released. */
   observeGitArcProposal(proposalId: string, variant?: ThreadGitArcProposalVariant): () => void;
   /** Demands the active claim's change state until released. */
@@ -226,6 +239,7 @@ export const EMPTY_THREAD_STORE_STATE: ThreadStoreState = {
     gitArcProposals: {}, gitArcClaimChanges: null, relatedHeads: {}, subagentClaimPaths: {}, claimIntersections: null, olderSettledSubagents: 0, draftDocument: null,
   },
   turns: { transcript: { status: "idle" }, turns: NO_TURNS, canLoadOlder: false, liveTurnId: null },
+  moments: { moments: [] },
   questionnaire: { pending: null },
   approvals: { entries: [] },
   shellOutput: { entries: [] },

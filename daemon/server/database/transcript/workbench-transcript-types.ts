@@ -31,6 +31,7 @@ import type {
   WorkbenchSteerHistoryEntry,
 } from "workbench-shared/types";
 import type { WorkbenchThreadItemTimelineEntry } from "workbench-shared/workbench/thread/thread-item-timeline";
+import type { ThreadMoment } from "workbench-shared/workbench/thread/thread-moments";
 import type { WorkbenchFileChangeItem } from "workbench-shared/workbench/thread/workbench-file-change";
 import type { CoreSchemaRows } from "workbench-shared/workbench/database/schema/core-schema";
 import type { EvidenceSchemaRows } from "workbench-shared/workbench/database/schema/evidence-schema";
@@ -330,6 +331,8 @@ export interface WorkbenchTranscriptSettlement {
   settledTurns?: WorkbenchTranscriptTurnSettlement[];
   changes?: {
     snapshot: WorkbenchTranscriptSnapshot;
+    /** The thread's moments this commit added, replaced or removed; absent when none changed. */
+    moments?: { moments: ThreadMoment[]; removedIds: number[] };
     removedItemIds: string[];
     completedItemIds: string[];
     /** Latest observed time among thread items this settlement newly admitted; null when none were. */

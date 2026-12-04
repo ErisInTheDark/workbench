@@ -395,11 +395,11 @@ function WorkbenchThreadClient(
         : createObservedThreadSource({
           projectId, target, observations: threadObservations, daemon,
           connect: () => workspace.connect(cancellation.signal),
-          createTranscript: (onState, onText) => {
+          createTranscript: (onState, onText, onMoments) => {
             const projection = new ThreadTranscriptProjectionController({
               initialItemCredit: INITIAL_TRANSCRIPT_ITEM_CREDIT,
               onError: error => console.error("Workbench SQLite transcript projection lifecycle failed.", error),
-              onStateChange: onState, onText, transcripts, turnLimit: 4,
+              onStateChange: onState, onText, onMoments, transcripts, turnLimit: 4,
             });
             return { controller: projection, stopAvailability: transcripts.onAvailabilityChange(available => projection.setAvailable(available)) };
           },

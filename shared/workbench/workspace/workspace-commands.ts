@@ -11,6 +11,7 @@
  * - WorkspaceDraftLaunchSchema: saved-draft launch intent.
  * - WorkspaceLayoutRequest/WorkspaceLayoutRequestSchema: app-owned layout edits.
  * - WorkspaceHomeLayoutIntent/WorkspaceHomeLayoutIntentSchema: home row or project-folder move intent.
+ * - WorkspaceTranscriptDemandTargetSchema/WorkspaceTranscriptDemandTarget: where a history demand loads, when not simply older.
  * - WorkspaceTranscriptDemandSchema/WorkspaceTranscriptDemandResultSchema/WorkspaceTranscriptBodiesSchema/WorkspaceTranscriptRequestSchema: typed transcript reads, subscriptions, bounded item demand, and deferred body reads.
  * - WorkspaceSearchResponseSchema: source-qualified search results and applied typo corrections.
  * - WorkspaceNetworkApproveSchema/WorkspaceNetworkApproveResultSchema: a user's approval of a pending network prompt.
@@ -211,9 +212,17 @@ export const WorkspaceLayoutRequestSchema = z.discriminatedUnion("action", [
 ]);
 export type WorkspaceLayoutRequest = z.infer<typeof WorkspaceLayoutRequestSchema>;
 
+/** Where a history demand loads: at a place inside one unloaded gap (0 its older end, 1 its newer end), or around one item. */
+export const WorkspaceTranscriptDemandTargetSchema = z.union([
+  z.object({ gapId: z.string().min(1), place: z.number().min(0).max(1) }).strict(),
+  z.object({ itemId: z.string().trim().min(1) }).strict(),
+]);
+export type WorkspaceTranscriptDemandTarget = z.infer<typeof WorkspaceTranscriptDemandTargetSchema>;
 export const WorkspaceTranscriptDemandSchema = z.object({
   itemCredit: z.number().int().min(1).max(4_096),
   subscriptionId: z.string().trim().min(1),
+  /** Absent: history older than everything loaded. */
+  target: WorkspaceTranscriptDemandTargetSchema.optional(),
 }).strict();
 export const WorkspaceTranscriptDemandResultSchema = z.object({
   demanded: z.literal(true),

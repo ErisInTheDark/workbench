@@ -1,12 +1,13 @@
 /*
  * Exports:
- * - default ThreadMeasuredContent: skip offscreen content inside its measured space, unmounting far-offscreen content for a windowed parent.
+ * - default ThreadMeasuredContent: skip offscreen content inside its measured space, unmounting far-offscreen content for a windowed parent; its box can name the transcript items inside for jumps.
  * - useThreadWindowPin: let a state-bearing descendant keep its windowed ancestors mounted while it holds state.
  */
 "use client";
 import {
   createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode,
 } from "react";
+import { THREAD_JUMP_ITEMS_ATTRIBUTE } from "./jump/thread-jump-anchors";
 import { useThreadScrollViewportContext } from "./thread-scroll-viewport-context";
 import type {
   ThreadContentVisibility,
@@ -25,8 +26,10 @@ export function useThreadWindowPin() {
   return useContext(ThreadWindowPinContext);
 }
 
-export default function ThreadMeasuredContent({ children, onHidden, visibilityRange = "viewport", windowed = false }: {
+export default function ThreadMeasuredContent({ children, jumpItemIds, onHidden, visibilityRange = "viewport", windowed = false }: {
   children: ReactNode;
+  /** The transcript items drawn inside, so a jump can find them while the content is unmounted. */
+  jumpItemIds?: string;
   onHidden?: () => void;
   visibilityRange?: ThreadContentVisibilityRange;
   /** Unmount far-offscreen content so an infinite transcript keeps a bounded DOM. Descendants can pin to stay mounted. */
@@ -68,6 +71,7 @@ export default function ThreadMeasuredContent({ children, onHidden, visibilityRa
   return (
     <ThreadWindowPinContext.Provider value={contextValue}>
       <div ref={element} className="flow-root min-w-0" data-thread-measured-content={state.visible ? "visible" : "placeholder"}
+        {...(jumpItemIds ? { [THREAD_JUMP_ITEMS_ATTRIBUTE]: jumpItemIds } : {})}
         style={state.visible ? undefined : { height: state.height, contentVisibility: "hidden" }} aria-hidden={state.visible ? undefined : true}
         onFocus={windowed ? () => { if (!focused.current) { focused.current = true; pin(); } } : undefined}
         onBlur={windowed ? () => { if (focused.current) { focused.current = false; unpin(); } } : undefined}>

@@ -14,6 +14,7 @@ import { useContext, useLayoutEffect, useRef, useState, type ReactNode, type Ref
 
 import type { ThreadMotion } from "../../../workbench/thread/thread-animation-styles";
 import ThreadAnimationStyleContext from "./ThreadAnimationStyleContext";
+import { THREAD_JUMP_ITEMS_ATTRIBUTE } from "./jump/thread-jump-anchors";
 import { useThreadScrollViewportContext } from "./thread-scroll-viewport-context";
 
 const MERGE_MS = 280;
@@ -85,10 +86,12 @@ function useMergeMotion(ref: RefObject<HTMLElement | null>, slideFrom: string | 
  * `inline` renders a span, for rows that appear inside phrasing content such as a button.
  * `trackAs` keeps this entry findable by an entry that may absorb it; `slideFrom` slides in from where that entry is.
  */
-export function ThreadEntryAnimation ({ children, className = "block", inline = false, play, slideFrom = null, trackAs = null }: {
+export function ThreadEntryAnimation ({ children, className = "block", inline = false, jumpItemIds, play, slideFrom = null, trackAs = null }: {
   children: ReactNode;
   className?: string;
   inline?: boolean;
+  /** The transcript items the entry draws, so a jump can find them. */
+  jumpItemIds?: string;
   play: boolean;
   slideFrom?: string | null;
   trackAs?: string | null;
@@ -96,9 +99,10 @@ export function ThreadEntryAnimation ({ children, className = "block", inline = 
   const motion = useContext(ThreadAnimationStyleContext).item;
   const ref = usePlayOnMount<HTMLDivElement & HTMLSpanElement>(play ? motion : null, null);
   useMergeMotion(ref, slideFrom, trackAs);
+  const jumpItems = jumpItemIds ? { [THREAD_JUMP_ITEMS_ATTRIBUTE]: jumpItemIds } : {};
   return inline
-    ? <span className={className} ref={ref}>{children}</span>
-    : <div className={className} ref={ref}>{children}</div>;
+    ? <span className={className} ref={ref} {...jumpItems}>{children}</span>
+    : <div className={className} ref={ref} {...jumpItems}>{children}</div>;
 }
 
 type StepPart = "lead" | "meta";

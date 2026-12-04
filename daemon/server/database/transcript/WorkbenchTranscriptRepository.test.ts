@@ -3153,6 +3153,29 @@ test("item ranges page within one turn by stable cursor without reading the whol
       limit: 2,
     }), /cursor no longer matches/u);
 
+    const references = (range: ReturnType<typeof repository.readItemRange>) =>
+      rootsWithReferences(range!.snapshot).map(({ reference }) => reference);
+    // A run between two loaded ranges says, on each side, whether it reached its neighbour.
+    const bounded = { threadId: "thread", after: older.firstCursor, before: latest.lastCursor };
+    const upward = repository.readItemRange({ ...bounded, walk: "newer", limit: 1 });
+    assert.deepEqual(references(upward), ["message-2"]);
+    assert.deepEqual([upward!.hasMore, upward!.hasNewer], [false, true]);
+    const joined = repository.readItemRange({ ...bounded, walk: "newer", limit: 2 });
+    assert.deepEqual(references(joined), ["message-2", "message-3"]);
+    assert.equal(joined!.hasNewer, false, "nothing remains before the newer bound");
+    const downward = repository.readItemRange({ ...bounded, limit: 2 });
+    assert.deepEqual([references(downward), downward!.hasMore], [["message-2", "message-3"], false]);
+
+    // A place need not name a stored item: the run fills both ways from it.
+    const place = { turnIndex: 0, itemPosition: older.lastCursor!.itemPosition };
+    const around = repository.readItemRange({ threadId: "thread", around: place, limit: 2 });
+    assert.deepEqual(references(around), ["message-1", "message-2"]);
+    assert.deepEqual([around!.hasMore, around!.hasNewer], [true, true]);
+    const pastTheEnd = repository.readItemRange({ threadId: "thread", around: { turnIndex: 9, itemPosition: 0 }, limit: 4 });
+    assert.deepEqual([references(pastTheEnd), pastTheEnd!.hasMore, pastTheEnd!.hasNewer], [["message-3", "message-4"], true, false]);
+
+    assert.deepEqual(repository.readTurnExtents("thread").map(({ items, turnIndex }) => [turnIndex, items]), [[0, 5]]);
+
     const publicIds = latest.snapshot.rows.threadItems.map(item => item.public_id);
     const bodies = repository.readItemBodies({ threadId: "thread", itemIds: publicIds });
     assert.deepEqual(rootsWithReferences(bodies).map(({ reference }) => reference), ["message-3", "message-4"]);

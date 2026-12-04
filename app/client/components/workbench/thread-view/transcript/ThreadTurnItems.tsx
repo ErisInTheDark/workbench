@@ -2,12 +2,14 @@
  * Exports:
  * - default ThreadTurnItems: the one transcript renderer for a turn's items: provides the turn scope, folds items into
  *   blocks and activity runs, and windows them with stable content keys so history landing above never remounts rows;
+ *   entries and windows name their items for jumps, and unloaded history inside the turn keeps its room between the
+ *   separately windowed stretches loaded either side of it;
  *   a running turn's typewriter caret waits below its last item for the next one; a retried arc start slides up into its
  *   failed attempts as they merge.
  */
 "use client";
 
-import { memo, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { WorkbenchBrowseResultEntry } from "workbench-shared/types";
 import { findWorkbenchThreadItemTimelineEntry, type WorkbenchThreadItemTimelineEntry } from "workbench-shared/workbench/thread/thread-item-timeline";
@@ -31,6 +33,8 @@ import { getCardFoldAnchor, isCardBlock } from "../thread-card-folds";
 import { getRenderableBlockItems } from "../thread-render-blocks";
 import { THREAD_WINDOW_CHUNK_SIZE } from "../thread-progressive-window-policy";
 import { ThreadEntryMotion } from "../thread-scroll-viewport-context";
+import ThreadHistoryFold from "./ThreadHistoryFold";
+import ThreadHistoryGapsContext from "./ThreadHistoryGapsContext";
 import ThreadRenderableBlockView from "./ThreadRenderableBlockView";
 import ThreadSubagentActivityWindow from "./ThreadSubagentActivityWindow";
 import { SubagentActivitySlot } from "./subagent-activity-slot";
@@ -107,9 +111,47 @@ export default memo(function ThreadTurnItems({
   // below, so the block under the reader's anchor never remounts as history lands.
   const entryKeysRef = useRef<ThreadStableKeys | null>(null);
   entryKeysRef.current ??= new ThreadStableKeys();
-  const entryKeys = entryKeysRef.current.resolve(stableEntries.map(entry => entry.kind === "generic"
-    ? [`generic:${entry.item.id}`]
-    : getRenderableBlockItems(entry.block).map(item => item.id)));
+  const entryItemIds = stableEntries.map(entry => entry.kind === "generic"
+    ? [entry.item.id] : getRenderableBlockItems(entry.block).map(item => item.id));
+  const entryKeys = entryKeysRef.current.resolve(stableEntries.map((entry, index) => entry.kind === "generic"
+    ? [`generic:${entry.item.id}`] : entryItemIds[index]!));
+  // Every item has a place among the entries, even one that draws nothing of its own (an answered questionnaire shown
+  // by its answer, a hidden step): the next entry down, or the last one. Jumps land there, and unloaded history keeps
+  // its room before the entry of the item it ends at, as a keyed sibling that comes and goes without remounting an entry.
+  const historyGaps = useContext(ThreadHistoryGapsContext);
+  const foldsBeforeEntry = new Map<number, ReactNode[]>();
+  const entryOfItem = new Map(entryItemIds.flatMap((ids, index) => ids.map(id => [id, index] as const)));
+  const entryJumpIds = entryItemIds.map(ids => [...ids]);
+  const nameAt = (itemId: string, index: number) => {
+    if (!entryOfItem.has(itemId)) entryJumpIds[index]?.push(itemId);
+  };
+  const keepRoomBefore = (itemId: string, index: number) => {
+    const gaps = historyGaps?.before.get(itemId);
+    if (!gaps) return;
+    foldsBeforeEntry.set(index, [...foldsBeforeEntry.get(index) ?? [], ...gaps.map(gap => (
+      <ThreadHistoryFold key={`fold:${gap.id}`} rows={gap.rows} onLoad={at => historyGaps?.load(gap.id, at)} />
+    ))]);
+  };
+  let undrawn: string[] = [];
+  let entryIndex = 0;
+  for (const item of items) {
+    const drawnBy = entryOfItem.get(item.id);
+    if (drawnBy === undefined) {
+      undrawn.push(item.id);
+      continue;
+    }
+    entryIndex = Math.max(entryIndex, drawnBy);
+    for (const itemId of [...undrawn, item.id]) {
+      nameAt(itemId, entryIndex);
+      keepRoomBefore(itemId, entryIndex);
+    }
+    undrawn = [];
+  }
+  // Nothing is drawn after these: the last entry names them, and their history keeps its room below everything.
+  for (const itemId of undrawn) {
+    nameAt(itemId, stableEntries.length - 1);
+    keepRoomBefore(itemId, stableEntries.length);
+  }
   const chunkIdentitiesRef = useRef<ThreadStableChunkIdentities | null>(null);
   chunkIdentitiesRef.current ??= new ThreadStableChunkIdentities();
   const chunkIdentities = chunkIdentitiesRef.current;
@@ -135,7 +177,7 @@ export default memo(function ThreadTurnItems({
         key={entryKeys[index]}
       >
         {(animate) => (
-          <ThreadEntryAnimation play={animate} slideFrom={slideFrom} trackAs={trackAs}>
+          <ThreadEntryAnimation jumpItemIds={entryJumpIds[index]!.join(" ")} play={animate} slideFrom={slideFrom} trackAs={trackAs}>
             {entry.kind === "generic" ? (
               <ThreadGenericItem
                 item={entry.item}
@@ -162,31 +204,52 @@ export default memo(function ThreadTurnItems({
   const lastItemType = items.at(-1)?.type;
   const nextItemSlot = caret && turnStatus === "inProgress" && Boolean(presentationSource)
     && lastItemType !== "agentMessage" && lastItemType !== "reasoning";
-  const groupIdentity = chunkIdentities.groups([entryKeys])[0]!;
-  const progressiveChunks: ThreadProgressiveWindowChunk[] = chunkIdentities
-    .chunks(groupIdentity, entryKeys, THREAD_WINDOW_CHUNK_SIZE)
-    .map((chunk) => {
-      const key = `window:${chunk.identity}`;
-      return {
-        key,
-        content: (
-          <ThreadMeasuredContent key={key} visibilityRange="approaching" windowed>
-            {/* Flex stops entry margins collapsing, so gaps inside a chunk match gaps across its flow-root border. */}
-            <div className="flex flex-col">
-              {stableEntries.slice(chunk.start, chunk.end).map((entry, index) => renderEntry(entry, chunk.start + index))}
-            </div>
-          </ThreadMeasuredContent>
-        ),
-      };
-    });
-  return (
-    <TranscriptTurnContext.Provider value={turn}>
-      <SubagentActivitySlot.Provider value={ThreadSubagentActivityWindow}>
+  // Unloaded history never sits inside a window: windows unmount and hide what is far off screen, and its room would
+  // go with them. Each loaded stretch of the turn is windowed on its own, with the history between them in the open.
+  const cuts = [...foldsBeforeEntry.keys()].filter(index => index > 0 && index < stableEntries.length).sort((left, right) => left - right);
+  const stretches = [0, ...cuts].map((start, index) => ({ start, end: cuts[index] ?? stableEntries.length }));
+  const groupIdentities = chunkIdentities.groups(stretches.map(stretch => entryKeys.slice(stretch.start, stretch.end)));
+  const windows = stretches.map((stretch, stretchIndex) => {
+    const groupIdentity = groupIdentities[stretchIndex]!;
+    const chunks: ThreadProgressiveWindowChunk[] = chunkIdentities
+      .chunks(groupIdentity, entryKeys.slice(stretch.start, stretch.end), THREAD_WINDOW_CHUNK_SIZE)
+      .map((chunk) => {
+        const key = `window:${chunk.identity}`;
+        const start = stretch.start + chunk.start;
+        const end = stretch.start + chunk.end;
+        return {
+          key,
+          content: (
+            <ThreadMeasuredContent
+              key={key}
+              jumpItemIds={entryJumpIds.slice(start, end).flat().join(" ")}
+              visibilityRange="approaching"
+              windowed
+            >
+              {/* Flex stops entry margins collapsing, so gaps inside a chunk match gaps across its flow-root border. */}
+              <div className="flex flex-col">
+                {stableEntries.slice(start, end).map((entry, index) => renderEntry(entry, start + index))}
+              </div>
+            </ThreadMeasuredContent>
+          ),
+        };
+      });
+    return (
+      <Fragment key={`stretch:${groupIdentity}`}>
+        {foldsBeforeEntry.get(stretch.start)}
         <ThreadProgressiveWindow
-          chunks={progressiveChunks}
+          chunks={chunks}
           identity={`${turnId}:${groupIdentity}`}
           key={`progressive:${turnId}:${groupIdentity}`}
         />
+      </Fragment>
+    );
+  });
+  return (
+    <TranscriptTurnContext.Provider value={turn}>
+      <SubagentActivitySlot.Provider value={ThreadSubagentActivityWindow}>
+        {windows}
+        {stableEntries.length ? foldsBeforeEntry.get(stableEntries.length) : null}
         {nextItemSlot ? <div className="py-2"><ThreadStreamCaretSlot /></div> : null}
       </SubagentActivitySlot.Provider>
     </TranscriptTurnContext.Provider>

@@ -22,6 +22,7 @@ import { THREAD_AUTO_COMPACT_DEFAULTS } from "workbench-shared/workbench/setting
 import { EMPTY_WORKBENCH_STATS_FEEDBACK } from "workbench-shared/workbench/stats/workbench-stats-feedback-contract";
 import {
   emptyTranscriptSnapshotRows,
+  type WorkbenchTranscriptPrefetchRequest,
   type WorkbenchTranscriptPrefetchResult,
   type WorkbenchTranscriptStreamedParams,
   type WorkbenchTranscriptUpdatedParams,
@@ -481,6 +482,8 @@ test("bounded transcript delivery streams only browser-relevant changes and rele
       } });
       return { release: () => { upstreamReleased = true; } };
     },
+    // A daemon that predates turn extents answers a sizing read with an ordinary page; nothing draws as a gap.
+    prefetchTranscript: async () => prefetched,
   };
   const f = await fixture(context, { get: id => id === daemonId ? source : undefined }, {
     observe: () => ({ getSnapshot: () => owner, release: () => {} }),
@@ -615,6 +618,97 @@ test("bounded transcript delivery streams only browser-relevant changes and rele
   assert.equal(f.sources.transcriptReservoir.getDiagnostics().leases, 0);
 });
 
+test("history demanded around an item or inside a gap is read straight from the daemon, past the reservoir", async context => {
+  const daemonId = DaemonIdSchema.parse(randomUUID());
+  const projectId = ProjectIdSchema.parse("owner-project");
+  const threadId = WorkbenchThreadIdSchema.parse(randomUUID());
+  const owner = {
+    phase: "current" as const,
+    identity: { provider: "codex" as const, projectId, threadId },
+    location: { daemonId, projectId },
+    logicalProjectId: null,
+  };
+  const available = transcriptPrefetch(threadId, 12);
+  assert.ok(available.catalog);
+  const page = (from: number, to: number, remaining: { hasMore: boolean; hasNewer?: boolean }) =>
+    ({ ...available, envelopes: available.envelopes.slice(from, to), ...remaining });
+  const cursor = (index: number) => available.envelopes[index]!.cursor;
+  let reservoirReads = 0;
+  const directReads: WorkbenchTranscriptPrefetchRequest[] = [];
+  const source = {
+    id: daemonId,
+    socket: { getSnapshot: () => ({ generation: 1 }), onNotification: () => () => {} },
+    observeTranscript: (_query: object, publish: (event: WorkbenchDaemonTranscriptEvent) => void) => {
+      publish({ kind: "transcriptSnapshot", data: {
+        snapshot: composeWorkbenchTranscriptWindow(available.catalog!, available.envelopes.slice(10), { hasPreviousItems: true }),
+        stream: "workbench:transcript",
+        subscriptionId: "upstream",
+      } });
+      return { release: () => {} };
+    },
+    prefetchTranscript: async (request: WorkbenchTranscriptPrefetchRequest): Promise<WorkbenchTranscriptPrefetchResult> => {
+      if (request.extents) {
+        return { catalog: null, envelopes: [], hasMore: false, retainedBytes: 0, turnExtents: [
+          { turnId: `${threadId}-turn`, turnIndex: 0, items: 12, firstPosition: 0, lastPosition: 11 },
+        ] };
+      }
+      directReads.push(request);
+      if (request.around) return page(3, 6, { hasMore: true, hasNewer: true });
+      if (request.walk === "newer") return page(6, 10, { hasMore: false, hasNewer: false });
+      return page(0, 3, { hasMore: false });
+    },
+  };
+  const f = await fixture(context, { get: id => id === daemonId ? source : undefined }, {
+    observe: () => ({ getSnapshot: () => owner, release: () => {} }),
+  });
+  f.sources.transcriptReservoir.registerSource({
+    daemonId, generation: 1,
+    prefetch: async () => { reservoirReads += 1; return page(10, 12, { hasMore: true }); },
+  });
+
+  const subscriptionId = randomUUID();
+  await f.owner.transcript({
+    kind: "subscribe",
+    params: { subscriptionId, threadId: ThreadReferenceSchema.parse("provider-thread"), turnLimit: 4, protocolVersion: 5, initialItemCredit: 2 },
+  });
+  const structures = () => f.transcriptEvents.flatMap(event => event.kind === "transcriptStream"
+    && (event.data as WorkbenchTranscriptStreamedParams).subscriptionId === subscriptionId
+    && (event.data as WorkbenchTranscriptStreamedParams).update.kind === "structure"
+    ? [(event.data as WorkbenchTranscriptStreamedParams).update as TranscriptStructureUpdate] : []);
+  const browser = { layout: null as TranscriptLayout | null, projection: null as WorkbenchTranscriptProjection | null, seen: 0 };
+  const display = () => {
+    for (const update of structures().slice(browser.seen)) {
+      browser.layout = applyTranscriptLayoutPatch(update.reset ? null : browser.layout, update.layout);
+      browser.projection = applyTranscriptStructure(update.reset ? null : browser.projection, update, browser.layout);
+    }
+    browser.seen = structures().length;
+    return {
+      items: browser.projection?.display.orderedItems.map(item => item.itemId.replace("item-", "")).join(" "),
+      gapsBefore: browser.projection?.display.gaps?.map(gap => gap.beforeItemId) ?? [],
+    };
+  };
+  await f.waitTranscript(() => structures().some(update => update.layout.gaps));
+  assert.deepEqual(display(), { items: "10 11", gapsBefore: ["item-10"] }, "sized by the daemon, unread history draws as a gap");
+
+  await f.owner.transcript({ kind: "demand", params: { subscriptionId, itemCredit: 1, target: { itemId: "item-4" } } });
+  assert.deepEqual(directReads.at(-1)?.around, { itemId: "item-4" });
+  assert.deepEqual(display(), { items: "3 4 5 10 11", gapsBefore: ["item-3", "item-10"] });
+  await f.owner.transcript({ kind: "demand", params: { subscriptionId, itemCredit: 1, target: { itemId: "item-4" } } });
+  assert.equal(directReads.length, 1, "an item already delivered needs no read");
+
+  const between = browser.projection!.display.gaps![1]!.id;
+  await f.owner.transcript({ kind: "demand", params: { subscriptionId, itemCredit: 1, target: { gapId: between, place: 0 } } });
+  assert.deepEqual([directReads.at(-1)?.after, directReads.at(-1)?.before, directReads.at(-1)?.walk], [cursor(5), cursor(10), "newer"]);
+  assert.deepEqual(display(), { items: "3 4 5 6 7 8 9 10 11", gapsBefore: ["item-3"] });
+
+  await f.owner.transcript({ kind: "demand", params: { subscriptionId, itemCredit: 2 } });
+  assert.deepEqual(directReads.at(-1)?.before, cursor(3), "older history now continues the oldest range, not the reservoir's cursor");
+  assert.deepEqual(display(), { items: "0 1 2 3 4 5 6 7 8 9 10 11", gapsBefore: [] });
+  assert.equal(browser.projection?.hasPreviousTurns, false);
+  assert.equal(reservoirReads, 1);
+  await f.owner.transcript({ kind: "unsubscribe", params: { subscriptionId } });
+});
+
 test("item delivery starts from the live baseline and keeps live changes that race the first page", async context => {
   const daemonId = DaemonIdSchema.parse(randomUUID());
   const projectId = ProjectIdSchema.parse("owner-project");
@@ -639,6 +733,7 @@ test("item delivery starts from the live baseline and keeps live changes that ra
       publishTranscript = publish;
       return { release: () => {} };
     },
+    prefetchTranscript: async () => prefetched,
   };
   const f = await fixture(context, { get: id => id === daemonId ? source : undefined }, {
     observe: () => ({ getSnapshot: () => owner, release: () => {} }),
@@ -675,6 +770,10 @@ test("item delivery starts from the live baseline and keeps live changes that ra
       snapshot: composeWorkbenchTranscriptWindow(catalog, [available.envelopes[5]!], { hasPreviousItems: true }),
     },
   } });
+  // The browser drops stream updates until its own baseline, so a list that beats the first page must wait for it.
+  publishTranscript({ kind: "transcriptStream", data: {
+    subscriptionId: "upstream", update: { kind: "moments", moments: [], removedIds: [], reset: true, threadId },
+  } });
   fill.resolve(prefetched);
 
   const structures = () => f.transcriptEvents.flatMap(event => event.kind === "transcriptStream"
@@ -682,6 +781,9 @@ test("item delivery starts from the live baseline and keeps live changes that ra
     && (event.data as WorkbenchTranscriptStreamedParams).update.kind === "structure"
     ? [(event.data as WorkbenchTranscriptStreamedParams).update as TranscriptStructureUpdate] : []);
   await f.waitTranscript(() => structures().length >= 2);
+  assert.deepEqual(f.transcriptEvents.flatMap(event => event.kind === "transcriptStream"
+    && (event.data as WorkbenchTranscriptStreamedParams).subscriptionId === subscriptionId
+    ? [(event.data as WorkbenchTranscriptStreamedParams).update.kind] : []).slice(0, 2), ["structure", "moments"]);
   let layout: TranscriptLayout | null = null;
   let projection: WorkbenchTranscriptProjection | null = null;
   for (const update of structures()) {

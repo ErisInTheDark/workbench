@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default Workbench: shell composition, providers (including the explorer snapshot), routed views and responsive chrome.
+ * - default Workbench: shell composition, providers (including the explorer snapshot and the shell header's thread action slot), routed views and responsive chrome.
  */
 "use client";
 
@@ -97,6 +97,7 @@ import ThreadSubagentTabMemory, { ThreadSubagentTabMemoryContext } from "../work
 import { useWorkbenchComposerProfiles } from "./workbench/WorkbenchComposerProfileContext";
 import { readWorkbenchLaunchSelection } from "workbench-shared/state/workbench-client-state";
 import type { PresentationDraftReference } from "workbench-shared/state/workbench-presentation-state";
+import ThreadHeaderActionsContext from "./workbench/thread-view/ThreadHeaderActionsContext";
 import ThreadScrollViewport from "./workbench/thread-view/ThreadScrollViewport";
 import ThreadView from "./workbench/thread-view/ThreadView";
 import type { ThreadMachineSettings } from "./workbench/thread-view/ThreadViewComposer";
@@ -227,6 +228,7 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
   const directThreadScrollViewportRef = useRef<HTMLDivElement>(null);
   const retainedThreadRef = useRef<ThreadPayload | null>(null);
   const [threadViewKeys] = useState(() => new ThreadViewKeys());
+  const [threadHeaderActions, setThreadHeaderActions] = useState<HTMLSpanElement | null>(null);
   const [subagentTabMemory] = useState(() => new ThreadSubagentTabMemory());
   const search = useWorkbenchSearch();
   const sidebarPreferences = useWorkbenchSidebarPreferences.global();
@@ -871,6 +873,7 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
                 }
               `}
             >
+              <ThreadHeaderActionsContext.Provider value={threadHeaderActions}>
               <ThreadScrollViewport
                 ref={directThreadScrollViewportRef}
                 className="h-full"
@@ -923,6 +926,7 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
                     onPreview={previewEditorFontSize}
                     onChange={updateEditorFontSize}
                   />
+                  <span ref={setThreadHeaderActions} className="contents" />
                 </div>
               </WorkbenchMobileShellHeader>
 
@@ -1120,6 +1124,7 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
                 ) : null}
               </section>
               </ThreadScrollViewport>
+              </ThreadHeaderActionsContext.Provider>
             </main>
           </MobilePaneTrack>
 

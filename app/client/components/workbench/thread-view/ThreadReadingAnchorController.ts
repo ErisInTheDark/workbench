@@ -2,11 +2,14 @@
  * Exports:
  * - ReadingAnchorOptions: anchor picking, content-relative measurement, and correction boundary.
  * - default ThreadReadingAnchorController: keep what the reader sees still across any layout change above them.
- * - pickThreadReadingAnchor: the visible leaf at a scroller's reading line, the element whose content position the reader holds.
+ * - pickThreadReadingAnchor: the visible leaf at a scroller's reading line, the element whose content position the
+ *   reader holds; inside unloaded history, the loaded transcript beside it.
  * - pickThreadActivationAnchor: the element a reader holds after activating a control, never content a nested scroller moves.
  * - getThreadContentOffset: an anchor's layout position in the content, untouched by transforms and animations; none
  *   inside sticky or fixed chrome.
  */
+import { THREAD_JUMP_ITEMS_ATTRIBUTE } from "./jump/thread-jump-anchors";
+import { isThreadHistoryFold, readThreadHistoryFoldPlace } from "./transcript/thread-history-fold-place";
 
 export interface ReadingAnchorOptions<Anchor> {
   /** The element the reader is looking at, at the scroller's top edge; null when there is none. */
@@ -137,8 +140,15 @@ function isNestedScroller(element: Element) {
  */
 export function pickThreadReadingAnchor(viewport: HTMLElement, content: Element) {
   const line = viewport.getBoundingClientRect().top + viewport.clientHeight / 2;
+  const anchor = leafReaching(content, line);
+  return anchor && isThreadHistoryFold(anchor) ? pickBesideFold(anchor, viewport, content) : anchor;
+}
+
+const TRANSCRIPT_WINDOW = `[data-thread-measured-content][${THREAD_JUMP_ITEMS_ATTRIBUTE}]`;
+
+function leafReaching(root: Element, line: number) {
   let anchor: HTMLElement | null = null;
-  let next = firstChildReaching(content, line);
+  let next = firstChildReaching(root, line);
   while (next) {
     anchor = next;
     // A placeholder's skipped children have no reliable geometry; the placeholder itself holds the measured space.
@@ -146,6 +156,29 @@ export function pickThreadReadingAnchor(viewport: HTMLElement, content: Element)
     next = firstChildReaching(anchor, line);
   }
   return anchor;
+}
+
+/**
+ * A reader inside unloaded history reads nothing there, and its top stays put while history loading beside them takes
+ * its room: holding the fold would let everything below slide by what it lost. They hold the transcript the fold gives
+ * way to instead: the rows loaded above it while they rest by its top, where history carries on downwards, and the
+ * rows loaded below it anywhere else, so history landing at that edge or at their own place grows up towards them.
+ */
+function pickBesideFold(fold: HTMLElement, viewport: HTMLElement, content: Element) {
+  const above = readThreadHistoryFoldPlace(fold.getBoundingClientRect(), viewport.getBoundingClientRect()) === 0;
+  const walker = document.createTreeWalker(content, NodeFilter.SHOW_ELEMENT);
+  walker.currentNode = fold;
+  let first: HTMLElement | null = null;
+  for (let node = above ? walker.previousNode() : walker.nextNode(); node; node = above ? walker.previousNode() : walker.nextNode()) {
+    if (!(node instanceof HTMLElement) || !node.hasAttribute(THREAD_JUMP_ITEMS_ATTRIBUTE)) continue;
+    // Only windows are held: their entries unmount once far off screen. The window right below the fold grows from
+    // its own top as older rows join it, so the one after it is the nearest box that moves exactly as loaded rows do.
+    if (!node.dataset.threadMeasuredContent) continue;
+    if (above || first) return node;
+    if (!node.querySelector(TRANSCRIPT_WINDOW)) first = node;
+  }
+  // Nothing more is loaded on that side: what lands there takes room without moving anything the reader held.
+  return first;
 }
 
 /** What the reader holds after activating `control`: the control itself, or the outermost nested scroller carrying it. */

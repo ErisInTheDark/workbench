@@ -1,11 +1,12 @@
 /*
  * Exports:
  * - readActiveTranscript: the transcript source and projection that belong to the shown thread, or null for another thread's.
- * - default ThreadViewTranscript: the shown thread's transcript (older-turn paging, source states, item contexts) or the subagent message board.
+ * - default ThreadViewTranscript: the shown thread's transcript (older-turn paging, history loaded where the reader goes, source states, item contexts) with its moment rail and header button, or the subagent message board.
  */
 "use client";
 
-import { useMemo, type RefObject } from "react";
+import { useContext, useMemo, type RefObject } from "react";
+import { createPortal } from "react-dom";
 
 import type { WorkbenchSubagentSummary } from "workbench-shared/types";
 import type { WorkbenchThreadRouteTarget } from "workbench-shared/workbench/thread/thread-state";
@@ -22,10 +23,17 @@ import { WorkbenchFeedbackAddressingContext, type WorkbenchFeedbackAddressing } 
 import { useThread } from "../use-thread";
 import { TranscriptBodiesContext, useTranscript } from "../use-transcript";
 import WorkbenchLoadingSpinner from "../WorkbenchLoadingSpinner";
+import type { ThreadJumpLoader } from "./jump/ThreadJumpController";
+import useThreadJump from "./jump/use-thread-jump";
+import ThreadMomentRail from "./moments/ThreadMomentRail";
+import ThreadMomentsButton from "./moments/ThreadMomentsButton";
+import ThreadMomentsContext from "./moments/ThreadMomentsContext";
+import ThreadHeaderActionsContext from "./ThreadHeaderActionsContext";
 import ThreadItemActionsContext, { type ThreadItemActions } from "./ThreadItemActionsContext";
 import ThreadMessageBoard from "./ThreadMessageBoard";
 import { ThreadTodoControlsContext, type ThreadTodoControls } from "./thread-todo-controls";
 import { useThreadScrollViewportContext } from "./thread-scroll-viewport-context";
+import { ThreadScrollViewportOverlay } from "./ThreadScrollViewport";
 import ThreadTranscriptProjection from "./ThreadTranscriptProjection";
 import { ThreadTurnLoadFailure, ThreadTurnLoadingSkeleton } from "./transcript/ThreadTurnLoadStates";
 import useThreadHistoryPaging from "./use-thread-history-paging";
@@ -91,6 +99,13 @@ export default function ThreadViewTranscript ({
     takeBackPromotedSubagent: (itemId, childThreadId) => active.actions.takeBackPromotedSubagent(itemId, childThreadId),
   }), [active.actions]);
 
+  const moments = useTranscript.moments(active.store);
+  const headerActions = useContext(ThreadHeaderActionsContext);
+  const { actions, store } = active;
+  useThreadJump.loader(useMemo<ThreadJumpLoader | null>(
+    () => store ? ({ itemId }) => actions.loadHistoryAt({ itemId }) : null, [actions, store],
+  ));
+
   // Reconciles after every commit, including SQL's later prepend and skeleton removal.
   const historyPaging = useThreadHistoryPaging({
     thread: activeThread ? { id: activeThread.id, harness: activeThread.harness } : null,
@@ -111,17 +126,19 @@ export default function ThreadViewTranscript ({
       : transcriptSource?.status === "unavailable"
         ? "The SQLite transcript source is unavailable."
         : null;
-  return <>
-    {activeThread && usesSqlTranscript && previousTurnEntry ? (
-      historyPaging.status === "loading" ? (
-        <ThreadTurnLoadingSkeleton entry={previousTurnEntry} isLoading />
-      ) : historyPaging.status === "failed" ? (
-        <ThreadTurnLoadFailure
-          entry={previousTurnEntry}
-          onRetry={() => void historyPaging.load({ retry: true })}
-        />
-      ) : null
-    ) : null}
+  const olderHistory = activeThread && usesSqlTranscript && previousTurnEntry ? (
+    historyPaging.status === "loading" ? (
+      <ThreadTurnLoadingSkeleton entry={previousTurnEntry} isLoading />
+    ) : historyPaging.status === "failed" ? (
+      <ThreadTurnLoadFailure
+        entry={previousTurnEntry}
+        onRetry={() => void historyPaging.load({ retry: true })}
+      />
+    ) : null
+  ) : null;
+  return <ThreadMomentsContext.Provider value={moments}>
+    <ThreadScrollViewportOverlay><ThreadMomentRail className="max-md:hidden" /></ThreadScrollViewportOverlay>
+    {headerActions ? createPortal(<ThreadMomentsButton className="shrink-0 md:hidden" />, headerActions) : null}
     {activeThread ? (
       usesSqlTranscript || isLaunchingDraft ? (
         projection ? (
@@ -143,6 +160,8 @@ export default function ThreadViewTranscript ({
               canLoadPreviousTurn={turns.canLoadOlder}
               hiddenReasoningStep={null}
               historySentinelRef={historyPaging.setSentinel}
+              loadHistoryAt={actions.loadHistoryAt}
+              olderHistory={olderHistory}
               presentationSource={sqliteThreadTextSource(projection.thread.id)}
               projection={projection}
               liveTurnId={turns.liveTurnId}
@@ -172,5 +191,5 @@ export default function ThreadViewTranscript ({
         <p className="m-0 text-[0.92em] leading-[1.6] text-fg/muted">Loading subagent thread...</p>
       </div>
     )}
-  </>;
+  </ThreadMomentsContext.Provider>;
 }

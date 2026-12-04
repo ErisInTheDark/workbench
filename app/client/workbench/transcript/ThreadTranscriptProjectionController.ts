@@ -2,7 +2,7 @@
  * Exports:
  * - ThreadTranscriptProjectionSelection: selected window and locally owned input presentation.
  * - ThreadTranscriptProjectionState: SQLite source presentation lifecycle.
- * - default ThreadTranscriptProjectionController: own incremental publication, provider-aware visibility, transient/local presentation, failures, subscriptions, history demand and deferred body reads.
+ * - default ThreadTranscriptProjectionController: own incremental publication, provider-aware visibility, transient/local presentation, failures, subscriptions, history demand (older, or at a place), the thread's moment list and deferred body reads.
  */
 import type { ThreadPayload } from "workbench-shared/types";
 import type WorkbenchTranscriptClient from "../database/transcript/WorkbenchTranscriptClient";
@@ -10,7 +10,9 @@ import type {
   WorkbenchTranscriptSnapshot,
 } from "workbench-shared/workbench/database/transcript/workbench-transcript-contract";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
+import type { WorkspaceTranscriptDemandTarget } from "workbench-shared/workbench/workspace/workspace-commands";
 import { isThreadItemVisible } from "workbench-shared/workbench/thread/thread-item-visibility";
+import { applyThreadMomentsUpdate, type ThreadMoment } from "workbench-shared/workbench/thread/thread-moments";
 import { getWorkbenchTurnAdmission, type WorkbenchAdmissionTurn } from "workbench-shared/workbench/thread/thread-admission";
 import { createUndeliveredSteerItems } from "workbench-shared/workbench/thread/thread-steer-history";
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
@@ -126,6 +128,8 @@ function localInitials(thread: ThreadTranscriptLocalThread | undefined) {
 interface ThreadTranscriptProjectionControllerOptions {
   available?: boolean;
   onError?: (error: Error) => void;
+  /** The shown thread's whole moment list, oldest first, on every change; empty until its subscription delivers one. */
+  onMoments?: (moments: readonly ThreadMoment[]) => void;
   onStateChange?: (state: ThreadTranscriptProjectionState) => void;
   onText?: (update: TranscriptTextUpdate, canonicalText: string) => void;
   initialItemCredit?: number;
@@ -137,6 +141,7 @@ interface ThreadTranscriptProjectionControllerOptions {
 export default class ThreadTranscriptProjectionController {
   readonly #subscriptionPrefix = `thread-transcript-projection:${crypto.randomUUID()}`;
   readonly #onError: NonNullable<ThreadTranscriptProjectionControllerOptions["onError"]>;
+  readonly #onMoments: NonNullable<ThreadTranscriptProjectionControllerOptions["onMoments"]>;
   readonly #onStateChange: NonNullable<ThreadTranscriptProjectionControllerOptions["onStateChange"]>;
   readonly #onText: NonNullable<ThreadTranscriptProjectionControllerOptions["onText"]>;
   readonly #transcripts: ThreadTranscriptProjectionControllerOptions["transcripts"];
@@ -158,10 +163,12 @@ export default class ThreadTranscriptProjectionController {
   #incremental = false;
   #localInitials: ReturnType<typeof localInitials> = [];
   #pendingHistoryDemand: Promise<readonly string[] | null> | null = null;
+  #moments: readonly ThreadMoment[] = [];
 
   constructor({
     available = false,
     onError = (error) => console.error("Workbench transcript projection failed.", error),
+    onMoments = () => undefined,
     onStateChange = () => undefined,
     onText = () => undefined,
     transcripts,
@@ -169,6 +176,7 @@ export default class ThreadTranscriptProjectionController {
     initialItemCredit,
   }: ThreadTranscriptProjectionControllerOptions) {
     this.#onError = onError;
+    this.#onMoments = onMoments;
     this.#onStateChange = onStateChange;
     this.#onText = onText;
     this.#available = available;
@@ -213,6 +221,29 @@ export default class ThreadTranscriptProjectionController {
     });
     this.#pendingHistoryDemand = pending;
     return pending;
+  }
+
+  /**
+   * Load history at a place inside one gap, or around one item, resolving once the read answered. An item target
+   * answers with the item that draws at its place: itself, or the nearest shown one when the thread's harness hides it;
+   * null when it was not delivered. Places are independent, so these never wait on, or stand in for, a demand for older
+   * history.
+   */
+  async loadAt(target: WorkspaceTranscriptDemandTarget) {
+    const subscriptionId = this.#activeSubscriptionId;
+    if (!subscriptionId || !this.#transcripts.demand) return null;
+    if ("itemId" in target && this.#streamItems.has(target.itemId)) return this.#drawnItemAt(target.itemId);
+    await this.#transcripts.demand({ itemCredit: 1, subscriptionId, target });
+    return "itemId" in target && this.#activeSubscriptionId === subscriptionId ? this.#drawnItemAt(target.itemId) : null;
+  }
+
+  #drawnItemAt(itemId: string) {
+    const ordered = this.#projection?.value?.display.orderedItems ?? [];
+    const from = ordered.findIndex(entry => entry.itemId === itemId);
+    if (from < 0) return null;
+    const hides = this.#selection?.thread.harness === "claude";
+    const drawn = (entry: typeof ordered[number]) => !hides || isThreadItemVisible("claude", entry.payload);
+    return (ordered.slice(from).find(drawn) ?? ordered.slice(0, from).findLast(drawn))?.itemId ?? null;
   }
 
   /** Complete rows for deferred tool bodies the current subscription delivered. */
@@ -267,6 +298,7 @@ export default class ThreadTranscriptProjectionController {
     this.#selection = selection;
     this.#localInitials = nextLocalInitials;
     if (previousThreadId !== nextThreadId) {
+      this.#setMoments([]);
       this.#projection = null;
       this.#pendingHistoryDemand = null;
       this.#streamItems.clear();
@@ -409,6 +441,7 @@ export default class ThreadTranscriptProjectionController {
       turns,
       display: {
         ...display,
+        ...(projection.display.gaps ? { gaps: projection.display.gaps } : {}),
         segments: display.segments.map(segment => {
           const prior = previous.get(segment.id);
           return prior && prior.kind === segment.kind && prior.turnId === segment.turnId
@@ -442,6 +475,13 @@ export default class ThreadTranscriptProjectionController {
         return filtered;
       });
       const turnsById = new Map(turns.map(turn => [turn.id, turn]));
+      // A gap sits before a delivered item; when that one is hidden, the next visible item carries it.
+      const ordered = projection.display.orderedItems;
+      const gaps = projection.display.gaps?.flatMap(gap => {
+        const from = ordered.findIndex(entry => entry.itemId === gap.beforeItemId);
+        const next = from < 0 ? undefined : ordered.slice(from).find(entry => visible(entry.payload));
+        return next ? [next.itemId === gap.beforeItemId ? gap : { ...gap, beforeItemId: next.itemId }] : [];
+      });
       projection = {
         ...projection,
         turns,
@@ -452,7 +492,8 @@ export default class ThreadTranscriptProjectionController {
           } : entry;
         }),
         display: {
-          orderedItems: projection.display.orderedItems.filter(entry => visible(entry.payload)),
+          ...(gaps?.length ? { gaps } : {}),
+          orderedItems: ordered.filter(entry => visible(entry.payload)),
           segments: projection.display.segments.map(segment => {
             const cached = visibleSegments.get(segment);
             if (cached) return cached;
@@ -477,6 +518,7 @@ export default class ThreadTranscriptProjectionController {
         ? { ...existing, items: existing.items.map(previous => previous.id === item.id ? item : previous) }
         : existing),
       display: {
+        ...projection.display,
         orderedItems: projection.display.orderedItems.map(previous => previous.itemId === item.id
           ? { ...previous, payload: item } : previous),
         segments: projection.display.segments.map(segment => segment.items.some(previous => previous.id === item.id)
@@ -582,8 +624,19 @@ export default class ThreadTranscriptProjectionController {
     this.#publishProjection();
   }
 
+  #setMoments(moments: readonly ThreadMoment[]) {
+    if (!moments.length && !this.#moments.length) return;
+    this.#moments = moments;
+    this.#onMoments(moments);
+  }
+
   #receiveStream(generation: number, update: TranscriptStreamUpdate) {
     if (this.#disposed || !this.#available || generation !== this.#generation) return;
+    // Moments list the whole thread and stand apart from the loaded window, so a failed window still keeps them current.
+    if (update.kind === "moments") {
+      if (update.threadId === this.#selection?.thread.id) this.#setMoments(applyThreadMomentsUpdate(this.#moments, update));
+      return;
+    }
     const baseline = update.kind === "absent" || update.kind === "structure" && update.reset;
     if (this.#failureMessage && !baseline) return;
     if (baseline) this.#failureMessage = null;

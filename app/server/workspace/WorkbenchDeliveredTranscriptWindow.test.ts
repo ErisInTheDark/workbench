@@ -254,6 +254,41 @@ test("browsers receive source aliases only for provisional items, and project th
   assert.equal(identityKind("item-1"), "provisional");
 });
 
+test("history read at a place lands as its own range between sized gaps, and joins a neighbour only once a read reaches it", () => {
+  const source = history(12);
+  const cursor = (index: number) => source.envelopes[index]!.cursor;
+  const window = new WorkbenchDeliveredTranscriptWindow();
+  const browser = new Browser();
+  const gaps = () => browser.projection?.display.gaps?.map(gap => [gap.beforeItemId, gap.rows]) ?? [];
+  browser.apply(window.deliver(page(source, 10, 12, true)));
+  assert.deepEqual(gaps(), [], "unread history draws no gap until the daemon has sized it");
+  browser.apply(window.size([{ turnId, turnIndex: 0, items: 12, firstPosition: 0, lastPosition: 11 }]));
+  assert.deepEqual(gaps(), [["item-10", 10]]);
+
+  const leading = browser.projection!.display.gaps![0]!;
+  assert.deepEqual(window.gapRead(leading.id, 0.4), { before: cursor(10), around: { turnIndex: 0, itemPosition: 4 } });
+  browser.apply(window.deliver({ ...page(source, 3, 6, true), hasNewer: true }, { before: cursor(10) }));
+  assert.deepEqual(browser.itemIds, ["item-3", "item-4", "item-5", "item-10", "item-11"]);
+  assert.deepEqual(gaps(), [["item-3", 3], ["item-10", 4]]);
+  assert.deepEqual(
+    [browser.projection!.display.gaps![0]!.id, window.gapRead(leading.id, 0.4)],
+    [leading.id, { before: cursor(3), around: { turnIndex: 0, itemPosition: 1 } }],
+    "history loaded inside a gap leaves its older part the same gap, so a reader resting there keeps their place",
+  );
+  assert.equal(window.receive(live(source, 7), []), null, "a live change inside unread history is not delivered");
+
+  const between = browser.projection!.display.gaps![1]!;
+  assert.deepEqual(window.gapRead(between.id, 0), { after: cursor(5), before: cursor(10), walk: "newer" });
+  browser.apply(window.deliver({ ...page(source, 6, 8, false), hasNewer: true }, { after: cursor(5), before: cursor(10) }));
+  assert.deepEqual(gaps(), [["item-3", 3], ["item-10", 2]], "a run that stopped short of the newer range leaves a gap");
+  browser.apply(window.deliver({ ...page(source, 8, 10, false), hasNewer: false }, { after: cursor(7), before: cursor(10) }));
+  assert.deepEqual(gaps(), [["item-3", 3]]);
+
+  browser.apply(window.deliver(page(source, 0, 3, false)));
+  assert.deepEqual(browser.itemIds, source.envelopes.map(envelope => envelope.itemId));
+  assert.deepEqual([gaps(), browser.projection?.hasPreviousTurns], [[], false]);
+});
+
 test("recovered older items reopen exhausted paging without crossing the delivered boundary", () => {
   const source = history(3);
   const window = new WorkbenchDeliveredTranscriptWindow();

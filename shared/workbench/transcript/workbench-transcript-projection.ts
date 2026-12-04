@@ -1,5 +1,6 @@
 /*
  * WorkbenchProjectedTranscriptTurn/WorkbenchTranscriptProjection: canonical transcript values reconstructed from relational rows.
+ * TranscriptHistoryGap: a stretch of history that is not loaded, placed before one item.
  * WorkbenchTranscriptProjectionResult: hydration-bounded projection or relational-integrity failure.
  * projectWorkbenchTranscript: reconstruct turns, Browse facts, questionnaire and steer history, timing, response evidence and display segments.
  * projectWorkbenchTranscriptTurnRow: one turn row as an item-less Turn, for callers that need only turn facts.
@@ -45,10 +46,20 @@ export interface WorkbenchProjectedTranscriptTurn extends Omit<Turn, "items"> {
   payloadExpiredAt?: number | null;
 }
 
+/** A stretch of history that is not loaded, sitting right before one placed item. */
+export interface TranscriptHistoryGap {
+  /** Names the gap in a history demand; it changes whenever either neighbour does. */
+  id: string;
+  beforeItemId: string;
+  /** Estimated rows the stretch would draw, for the room it keeps. */
+  rows: number;
+}
+
 export interface WorkbenchTranscriptProjection extends TranscriptSideEntries {
   approvalEntries: WorkbenchApprovalOutcomeEntry[];
   browseResultEntries: WorkbenchBrowseResultEntry[];
-  display: CanonicalTranscriptDisplayPlan<WorkbenchProjectedTranscriptItem>;
+  /** `gaps` only when a window was delivered in separate ranges. */
+  display: CanonicalTranscriptDisplayPlan<WorkbenchProjectedTranscriptItem> & { gaps?: TranscriptHistoryGap[] };
   hasPreviousTurns: boolean;
   thread: {
     activityAt: number;

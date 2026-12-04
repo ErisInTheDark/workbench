@@ -53,12 +53,15 @@ import { getProjectQualifiedThreadDisplayKey, parseProjectQualifiedThreadDisplay
 import { WorkbenchThreadStateMutationResultSchema, WorkbenchComposerProfileSlotInputSchema } from "workbench-shared/workbench/thread/thread-state";
 import {
   WorkspaceTranscriptRequestSchema,
-  type WorkspaceTranscriptDemandResult,
+  type WorkspaceTranscriptDemandResult, type WorkspaceTranscriptDemandTarget,
 } from "workbench-shared/workbench/workspace/workspace-commands";
 import {
   workbenchTranscriptOperations, conformWorkbenchTranscriptUpdated, conformWorkbenchTranscriptStreamed,
-  type WorkbenchTranscriptUpdatedParams, type WorkbenchTranscriptStreamedParams,
+  type WorkbenchTranscriptItemSpan, type WorkbenchTranscriptUpdatedParams, type WorkbenchTranscriptStreamedParams,
 } from "workbench-shared/workbench/database/transcript/workbench-transcript-contract";
+
+/** One island read: as much as one reservoir refill, so a place fills in a single step. */
+const DIRECT_TRANSCRIPT_READ_BYTES = 2 * 1024 * 1024;
 import type { TranscriptStreamUpdate } from "workbench-shared/workbench/transcript/thread-transcript-stream";
 import type { WorkbenchTranscriptReservoirLease } from "./WorkbenchTranscriptReservoir";
 import WorkbenchDeliveredTranscriptWindow from "./WorkbenchDeliveredTranscriptWindow";
@@ -101,10 +104,21 @@ interface TranscriptSubscription {
   leaseGeneration: number | null;
   pendingDemand: Promise<void> | null;
   requestedCredit: number;
+  /**
+   * History was read at a place of the browser's choosing, so the delivered window no longer grows only from the
+   * reservoir's cursor: every later read goes straight to the daemon, bounded by what the window holds.
+   */
+  direct: boolean;
+  /** Turn extents were asked of this delivery's daemon. */
+  sizing: boolean;
   /** Item delivery starts on the lease's first live baseline, once that baseline has refreshed the reservoir. */
   deliveryStarted: boolean;
   /** Live events after that baseline but before the first delivery, replayed onto it rather than dropped. */
   earlyLive: WorkbenchDaemonTranscriptEvent[];
+  /** The browser drops stream updates until its baseline, which trails the daemon's by one item delivery. */
+  browserBaselined: boolean;
+  /** Moments the daemon listed before that baseline, sent right after it. */
+  heldMoments: TranscriptStreamUpdate[];
   delivered: WorkbenchDeliveredTranscriptWindow;
   stop: Array<() => void>;
 }
@@ -322,7 +336,8 @@ export default class WorkbenchWorkspaceRequestController {
     if (request.kind === "demand") {
       const subscription = this.transcripts.get(request.params.subscriptionId);
       if (!subscription?.lease) throw new Error("Transcript item delivery is unavailable.");
-      await this.demandTranscript(request.params.subscriptionId, subscription, request.params.itemCredit);
+      if (request.params.target) await this.demandTranscriptAt(request.params.subscriptionId, subscription, request.params.target);
+      else await this.demandTranscript(request.params.subscriptionId, subscription, request.params.itemCredit);
       return {
         demanded: true,
         loadedTurnIds: [...subscription.delivered.loadedTurnIds],
@@ -360,8 +375,12 @@ export default class WorkbenchWorkspaceRequestController {
       leaseGeneration: null,
       pendingDemand: null,
       requestedCredit: query.initialItemCredit ?? 0,
+      direct: false,
+      sizing: false,
       deliveryStarted: false,
       earlyLive: [],
+      browserBaselined: false,
+      heldMoments: [],
       delivered: new WorkbenchDeliveredTranscriptWindow(),
       stop: [],
     };
@@ -371,7 +390,11 @@ export default class WorkbenchWorkspaceRequestController {
       subscription.lease = null;
       subscription.leaseGeneration = null;
       subscription.deliveryStarted = false;
+      subscription.direct = false;
+      subscription.sizing = false;
       subscription.earlyLive = [];
+      subscription.browserBaselined = false;
+      subscription.heldMoments = [];
       subscription.delivered.clear();
     };
     const openDelivery = (source: WorkbenchDaemonSource) => {
@@ -1481,7 +1504,10 @@ export default class WorkbenchWorkspaceRequestController {
         subscription.requestedCredit = 0;
         let result;
         try {
-          result = await lease.demand(requested);
+          const oldest = subscription.delivered.oldestCursor;
+          result = subscription.direct
+            ? await this.readTranscriptSpan(subscription, oldest ? { before: oldest } : {})
+            : await lease.demand(requested);
         } catch (error) {
           // A replaced lease (reconnect or owner move) rejects; its successor owns delivery now.
           if (this.transcripts.get(id) !== subscription || subscription.lease !== lease) return;
@@ -1493,6 +1519,7 @@ export default class WorkbenchWorkspaceRequestController {
         if (subscription.delivered.acceptsLive) {
           for (const event of subscription.earlyLive.splice(0)) this.receiveDeliveredTranscript(id, subscription, event);
         }
+        if (subscription.delivered.published && !subscription.sizing) this.sizeTranscript(id, subscription, lease);
       }
     })().finally(() => {
       if (subscription.pendingDemand === work) subscription.pendingDemand = null;
@@ -1500,6 +1527,56 @@ export default class WorkbenchWorkspaceRequestController {
     });
     subscription.pendingDemand = work;
     return work;
+  }
+
+  /** Load history where the browser asked: at a place inside one gap, or around one item it wants to reach. */
+  private async demandTranscriptAt(id: string, subscription: TranscriptSubscription, target: WorkspaceTranscriptDemandTarget) {
+    while (subscription.pendingDemand) await subscription.pendingDemand.catch(() => {});
+    const { delivered, lease } = subscription;
+    // Unsized windows belong to daemons that cannot read at a place; they keep paging older history only.
+    if (this.transcripts.get(id) !== subscription || !lease || !delivered.published || !delivered.sized) return;
+    const span: WorkbenchTranscriptItemSpan | null = "itemId" in target
+      ? delivered.delivers(target.itemId) ? null : { around: { itemId: target.itemId } }
+      : delivered.gapRead(target.gapId, target.place);
+    if (!span) return;
+    const work = (async () => {
+      const result = await this.readTranscriptSpan(subscription, span);
+      if (this.transcripts.get(id) !== subscription || subscription.lease !== lease) return;
+      subscription.direct = true;
+      const update = delivered.deliver(result, {
+        ...(span.after ? { after: span.after } : {}), ...(span.before ? { before: span.before } : {}),
+      });
+      if (update) this.publishTranscriptUpdate(id, update);
+    })().finally(() => {
+      if (subscription.pendingDemand === work) subscription.pendingDemand = null;
+    });
+    subscription.pendingDemand = work;
+    return work;
+  }
+
+  /** One bounded read straight from the subscription's daemon, past the reservoir. */
+  private readTranscriptSpan(subscription: TranscriptSubscription, span: WorkbenchTranscriptItemSpan) {
+    if (!subscription.source) throw new Error("Transcript item delivery is unavailable.");
+    return subscription.source.prefetchTranscript({
+      ...span, maxBytes: DIRECT_TRANSCRIPT_READ_BYTES, protocolVersion: 5, threadId: subscription.threadId,
+    }, this.cancellation.signal);
+  }
+
+  /** Ask the daemon how large every turn is, once per delivery, so unread history can draw as sized gaps. */
+  private sizeTranscript(id: string, subscription: TranscriptSubscription, lease: WorkbenchTranscriptReservoirLease) {
+    const { source } = subscription;
+    if (!source) return;
+    subscription.sizing = true;
+    void source.prefetchTranscript({
+      extents: true, maxBytes: 1, protocolVersion: 5, threadId: subscription.threadId,
+    }, this.cancellation.signal).then(result => {
+      // A daemon that predates extents answers with an ordinary page; its window stays unsized.
+      if (!result.turnExtents || this.transcripts.get(id) !== subscription || subscription.lease !== lease) return;
+      const update = subscription.delivered.size(result.turnExtents);
+      if (update) this.publishTranscriptUpdate(id, update);
+    }).catch(error => {
+      this.options.log({ source: "TRANSCRIPT", subject: "history sizing", status: "failed", error });
+    });
   }
 
   /** Bounded delivery: daemon live changes are rebased onto what this browser was delivered. */
@@ -1516,6 +1593,12 @@ export default class WorkbenchWorkspaceRequestController {
       subscription.earlyLive = [];
       delivered.awaitLiveBaseline();
       this.publishTranscriptUpdate(id, update);
+      return;
+    }
+    // Moments list the whole thread, whatever this browser was delivered.
+    if (update.kind === "moments") {
+      if (subscription.browserBaselined) this.publishTranscriptUpdate(id, update);
+      else subscription.heldMoments.push(update);
       return;
     }
     if (!delivered.acceptsLive) {
@@ -1535,6 +1618,11 @@ export default class WorkbenchWorkspaceRequestController {
 
   private publishTranscriptUpdate(id: string, update: TranscriptStreamUpdate) {
     this.options.publishTranscript({ kind: "transcriptStream", data: { subscriptionId: id, update } });
+    const subscription = this.transcripts.get(id);
+    if (!subscription || subscription.browserBaselined) return;
+    if (update.kind !== "absent" && !(update.kind === "structure" && update.reset)) return;
+    subscription.browserBaselined = true;
+    for (const held of subscription.heldMoments.splice(0)) this.publishTranscriptUpdate(id, held);
   }
 
   private observeProvider(source: WorkbenchDaemonSource) {

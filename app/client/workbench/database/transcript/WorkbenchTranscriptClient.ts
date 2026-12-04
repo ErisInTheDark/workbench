@@ -21,7 +21,9 @@ import {
 import type { TranscriptStreamUpdate } from "workbench-shared/workbench/transcript/thread-transcript-stream";
 import type { DatabaseConformancePath } from "workbench-shared/database/schema/schema-conformance";
 import { WorkspaceTranscriptStateSchema, type WorkspaceTranscriptState } from "workbench-shared/workbench/workspace/workspace-observation";
-import { WorkspaceTranscriptDemandResultSchema } from "workbench-shared/workbench/workspace/workspace-commands";
+import {
+  WorkspaceTranscriptDemandResultSchema, type WorkspaceTranscriptDemandTarget,
+} from "workbench-shared/workbench/workspace/workspace-commands";
 import reportClientSchemaError from "workbench-shared/workbench/report-client-schema-error";
 
 export type { WorkbenchTranscriptConformanceReport } from "workbench-shared/workbench/database/transcript/workbench-transcript-contract";
@@ -132,7 +134,8 @@ export default class WorkbenchTranscriptClient {
     this.subscriptions.delete(params.subscriptionId);
   }
 
-  async demand(params: { itemCredit: number; subscriptionId: string }) {
+  /** History older than everything loaded, or at `target`: a place inside one gap, or around one item. */
+  async demand(params: { itemCredit: number; subscriptionId: string; target?: WorkspaceTranscriptDemandTarget }) {
     const result = await this.transport.request("workbench/transcript/demand", params);
     const parsed = WorkspaceTranscriptDemandResultSchema.safeParse(result);
     if (!parsed.success) {

@@ -37,6 +37,7 @@ import { defineThreadDomainCoreSchema } from "workbench-shared/workbench/databas
 import { evidenceSchemaHistory } from "workbench-shared/workbench/database/schema/evidence-schema";
 import { interactionSchemaHistory } from "workbench-shared/workbench/database/schema/interaction-schema";
 import { itemSchemaHistory } from "workbench-shared/workbench/database/schema/item-schema";
+import { momentSchemaHistory } from "workbench-shared/workbench/database/schema/moment-schema";
 import { operationSourceSchemaHistory } from "workbench-shared/workbench/database/schema/operation-source-schema";
 import { searchSchemaHistory } from "workbench-shared/workbench/database/schema/search-schema";
 import { usageSchemaHistory } from "workbench-shared/workbench/database/schema/usage-schema";
@@ -170,6 +171,7 @@ export function defineRelationalThreadStateSchema(schemaVersion: number) {
       subagentShellPolicySchemaHistory,
       threadInstructionOverlaySchemaHistory,
       openCodeProviderSchemaHistory,
+      momentSchemaHistory,
     ],
   });
 }

@@ -63,6 +63,14 @@ test("top placement centres above its trigger, clamps inside the viewport, and d
   assert.deepEqual([below.top, below.maxHeight], [68, 420], "too little room above opens below");
 });
 
+test("over placement covers its trigger from the trigger's right edge and narrows before leaving the viewport", () => {
+  const over = { placement: "over" as const, tooltipHeight: 100, viewportHeight: 500, viewportWidth: 900 };
+  const fits = getTooltipPosition({ ...over, tooltipWidth: 150, triggerRect });
+  assert.deepEqual([fits.left, fits.left + 150, fits.top], [150, triggerRect.right, 70]);
+  const wide = getTooltipPosition({ ...over, tooltipWidth: 400, triggerRect });
+  assert.deepEqual([wide.left, wide.maxWidth], [12, 288], "a list wider than the room left of the edge is held to the gutter");
+});
+
 test("pointer proximity includes the tooltip surface only for interactive tooltips", () => {
   const tooltipRect = {
     bottom: 220,

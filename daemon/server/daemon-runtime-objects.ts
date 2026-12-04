@@ -112,6 +112,8 @@ export interface DaemonTranscriptRegistration {
     observations: readonly WorkbenchTranscriptObservation[],
     context: WorkbenchTranscriptRecordingContext,
   ): Promise<import("./database/transcript/workbench-transcript-types").WorkbenchTranscriptSettlement>;
+  /** Optional: transcript generations from before thread moments lack it. */
+  recordThreadStop?(threadId: string, turnId: string): Promise<void>;
   start(): Promise<void>;
   subscribeItemActivity(
     listener: (activity: import("./database/transcript/WorkbenchTranscriptController").WorkbenchTranscriptItemActivity) => Promise<void> | void,
@@ -140,6 +142,7 @@ export interface DaemonTranscriptRegistration {
     request: { threadId: string; turnIds?: string[]; turnLimit: number };
     publish(snapshot: WorkbenchTranscriptSnapshot | null): void | Promise<void>;
     publishStream?(update: TranscriptStreamUpdate): void;
+    moments?: boolean;
   }): Promise<void>;
   unsubscribe(id: string): void;
 }

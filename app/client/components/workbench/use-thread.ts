@@ -46,7 +46,7 @@ const unavailableActions: ThreadStoreActions = {
   send: unavailable, stop: unavailable, compact: unavailable, resendSteer: unavailable, dismissSteer: unavailable,
   stopCall: unavailable, startShellNow: unavailable, takeBackPromotedSubagent: unavailable, showSettledSubagentsSince: () => {}, submitQuestionnaire: unavailable, snooze: unavailable, changeAgent: unavailable,
   changeModel: unavailable, changeReasoningEffort: unavailable, changeServiceTier: unavailable, changeSettings: unavailable,
-  loadOlder: unavailable, observeGitArcProposal: () => () => {},
+  loadOlder: unavailable, loadHistoryAt: unavailable, observeGitArcProposal: () => () => {},
   observeGitArcClaimChanges: () => () => {}, refreshGitArcClaimChanges: () => {}, holdGitArcClaimChanges: () => () => {},
   setGoal: unavailable, clearGoal: unavailable, deactivateSkill: unavailable,
   addTodo: unavailable, removeTodo: unavailable, setTodoRequired: unavailable, setTodoText: unavailable, detachAddressedFeedback: unavailable,

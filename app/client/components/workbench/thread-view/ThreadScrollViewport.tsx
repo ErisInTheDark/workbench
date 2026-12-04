@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - default ThreadScrollViewport: own normal-flow end snapping, initial end placement, the reader's anchored position across every layout change (controls activated above the end stay put, end following paused, until the reader moves), the `data-thread-scroll-following` flag end snapping and docked chrome share, gliding back to the end on request, gesture-safe correction, and clipping content above unrevealed history.
+ * - default ThreadScrollViewport: own normal-flow end snapping, initial end placement, the reader's anchored position across every layout change (controls activated above the end stay put, end following paused, until the reader moves), the `data-thread-scroll-following` flag end snapping and docked chrome share, gliding back to the end on request, the viewport's jump owner and layer with gliding or flying to content (the reader's own scrolling takes over either), a stationary overlay over the visible viewport, gesture-safe correction, and clipping content above unrevealed history.
+ * - ThreadScrollViewportOverlay: draw stationary chrome in the nearest scroll viewport's overlay.
  * - ThreadScrollViewportEnd: register the committed end of the nearest scroll viewport.
  */
 "use client";
@@ -12,9 +13,11 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type ForwardedRef,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 
 import {
   didThreadScrollReattach,
@@ -27,6 +30,9 @@ import {
   type ThreadScrollProximity,
 } from "./thread-scroll-snap";
 import ThreadInitialEndPlacementController from "./ThreadInitialEndPlacementController";
+import ThreadJumpController from "./jump/ThreadJumpController";
+import { THREAD_GLIDE_REACH_VIEWPORTS } from "./jump/thread-jump-anchors";
+import ThreadJumpLayer from "./jump/ThreadJumpLayer";
 import ThreadReadingAnchorController, {
   getThreadContentOffset, pickThreadActivationAnchor, pickThreadReadingAnchor,
 } from "./ThreadReadingAnchorController";
@@ -57,6 +63,20 @@ interface ActiveThreadScrollViewportProps extends Omit<ThreadScrollViewportProps
 const THREAD_SCROLL_TOUCH_RESERVE_PX = 1_000_000;
 const THREAD_SCROLL_DOWN_KEYS = new Set(["ArrowDown", "End", "PageDown"]);
 const THREAD_SCROLL_UP_KEYS = new Set(["ArrowUp", "Home", "PageUp"]);
+/** Where a revealed element lands, as a fraction of the viewport from its top. */
+const THREAD_REVEAL_TOP_FRACTION = 0.18;
+const THREAD_REVEAL_GLIDE_MS = 900;
+const THREAD_FLIGHT_VIEWPORTS_PER_SECOND = 7;
+const THREAD_FLIGHT_LAUNCH_MS = 420;
+const THREAD_FLIGHT_LANDING_MS = 560;
+
+function easeInOut (progress: number) {
+  return progress < 0.5 ? 4 * progress ** 3 : 1 - (-2 * progress + 2) ** 3 / 2;
+}
+
+function prefersReducedMotion () {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
 
 function joinClasses (...values: Array<string | null | undefined>) {
   return values.filter(Boolean).join(" ");
@@ -122,6 +142,9 @@ function ActiveThreadScrollViewport ({
   onScrollIntent,
   onTouchActivityChange,
 }: ActiveThreadScrollViewportProps) {
+  const [jumps] = useState(() => new ThreadJumpController());
+  const [overlayHost, setOverlayHost] = useState<HTMLDivElement | null>(null);
+  const glideRef = useRef<{ cancel: () => void } | null>(null);
   const directionRef = useRef<ThreadScrollDirection>("down");
   const proximityRef = useRef<ThreadScrollProximity>("far");
   const heldRef = useRef(false);
@@ -244,6 +267,8 @@ function ActiveThreadScrollViewport ({
   const contextValue = useMemo<ThreadScrollViewportContextValue>(() => ({
     entryMotion: null,
     activityRuns: null,
+    jumps,
+    overlayHost,
     progressiveWindowing: true,
     progressiveWindowStarts: progressiveWindowStartsRef.current,
     getViewport: () => viewportRef.current,
@@ -281,9 +306,139 @@ function ActiveThreadScrollViewport ({
       directionRef.current = "down";
       syncFollowing(viewport);
       const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      viewport.scrollTo({ top: viewport.scrollHeight - viewport.clientHeight, behavior: reduceMotion ? "instant" : "smooth" });
+      const end = viewport.scrollHeight - viewport.clientHeight;
+      // A far end can lie beyond unloaded history: a plain scroll through it stops wherever that history starts
+      // loading, so it is flown to instead, and this glide finishes the last stretch.
+      if (!reduceMotion && end - viewport.scrollTop > viewport.clientHeight * THREAD_GLIDE_REACH_VIEWPORTS) jumps.request({ end: true });
+      else viewport.scrollTo({ top: end, behavior: reduceMotion ? "instant" : "smooth" });
     },
-  }), [anchor, placeInitialViewportAtEnd, syncFollowing]);
+    revealContent: (locate, motion) => new Promise<void>((resolve) => {
+      const viewport = viewportRef.current;
+      glideRef.current?.cancel();
+      if (!viewport) {
+        resolve();
+        return;
+      }
+      initialEndPlacement.release();
+      heldRef.current = false;
+      directionRef.current = "up";
+      syncFollowing(viewport);
+      // Located and measured every frame: history loading and windows mounting along the way move and redraw the target.
+      const remaining = () => {
+        const element = locate();
+        return element
+          ? element.getBoundingClientRect().top - viewport.getBoundingClientRect().top - viewport.clientHeight * THREAD_REVEAL_TOP_FRACTION
+          : 0;
+      };
+      if (motion === "instant" || prefersReducedMotion()) {
+        viewport.scrollTop += remaining();
+        resolve();
+        return;
+      }
+      const startedAt = performance.now();
+      let eased = 0;
+      let frame = 0;
+      const glide = {
+        cancel: () => {
+          cancelAnimationFrame(frame);
+          if (glideRef.current === glide) glideRef.current = null;
+          resolve();
+        },
+      };
+      glideRef.current = glide;
+      const step = (now: number) => {
+        const next = easeInOut(Math.min(1, (now - startedAt) / THREAD_REVEAL_GLIDE_MS));
+        const distance = remaining();
+        viewport.scrollTop += eased < 1 ? distance * (next - eased) / (1 - eased) : distance;
+        eased = next;
+        const blocked = distance < 0 ? viewport.scrollTop <= 0 : viewport.scrollTop >= viewport.scrollHeight - viewport.clientHeight - 1;
+        if (next >= 1 || blocked) glide.cancel();
+        else frame = requestAnimationFrame(step);
+      };
+      frame = requestAnimationFrame(step);
+    }),
+    flyToContent: (arrive, direction, onFrame) => new Promise<void>((resolve) => {
+      const viewport = viewportRef.current;
+      glideRef.current?.cancel();
+      if (!viewport) {
+        resolve();
+        return;
+      }
+      initialEndPlacement.release();
+      heldRef.current = false;
+      directionRef.current = "up";
+      syncFollowing(viewport);
+      const remaining = (locate: () => HTMLElement | "end" | null) => {
+        const element = locate();
+        if (element === "end") return viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+        return element
+          ? element.getBoundingClientRect().top - viewport.getBoundingClientRect().top - viewport.clientHeight * THREAD_REVEAL_TOP_FRACTION
+          : 0;
+      };
+      if (prefersReducedMotion()) {
+        void arrive().then((locate) => {
+          if (locate) viewport.scrollTop += remaining(locate);
+        }).finally(resolve);
+        return;
+      }
+      const sign = direction === "up" ? -1 : 1;
+      const cruise = viewport.clientHeight * THREAD_FLIGHT_VIEWPORTS_PER_SECOND;
+      // Entering this far short of the target at cruising speed, then slowing evenly, lands exactly on it.
+      const landingRun = cruise * THREAD_FLIGHT_LANDING_MS / 2000;
+      let frame = 0;
+      let live = true;
+      /** Undefined while the target is still arriving. */
+      let target: (() => HTMLElement | "end" | null) | null | undefined;
+      let landingAt: number | null = null;
+      let landed = 0;
+      const flight = {
+        cancel: () => {
+          if (!live) return;
+          live = false;
+          cancelAnimationFrame(frame);
+          if (glideRef.current === flight) glideRef.current = null;
+          onFrame({ velocity: 0, veil: 0 });
+          resolve();
+        },
+      };
+      glideRef.current = flight;
+      void arrive().then((locate) => { target = locate; }, () => { target = null; });
+      const startedAt = performance.now();
+      let previous = startedAt;
+      const step = (now: number) => {
+        const seconds = (now - previous) / 1000;
+        previous = now;
+        if (landingAt === null) {
+          const launch = Math.min(1, (now - startedAt) / THREAD_FLIGHT_LAUNCH_MS);
+          const speed = cruise * launch ** 2;
+          if (launch < 1) viewport.scrollTop += sign * speed * seconds;
+          onFrame({ velocity: sign * speed, veil: launch });
+          if (launch >= 1 && target !== undefined) {
+            if (!target) {
+              flight.cancel();
+              return;
+            }
+            viewport.scrollTop += remaining(target) - sign * landingRun;
+            landingAt = now;
+          }
+        } else if (target) {
+          const progress = Math.min(1, (now - landingAt) / THREAD_FLIGHT_LANDING_MS);
+          const next = 1 - (1 - progress) ** 2;
+          const distance = remaining(target);
+          viewport.scrollTop += landed < 1 ? distance * (next - landed) / (1 - landed) : distance;
+          landed = next;
+          onFrame({ velocity: sign * cruise * (1 - progress), veil: 1 - progress });
+          if (progress >= 1) {
+            flight.cancel();
+            return;
+          }
+        }
+        frame = requestAnimationFrame(step);
+      };
+      frame = requestAnimationFrame(step);
+    }),
+  }), [anchor, initialEndPlacement, jumps, overlayHost, placeInitialViewportAtEnd, syncFollowing]);
+  useEffect(() => () => glideRef.current?.cancel(), []);
 
   // Every layout change is reconciled before it paints: size changes through the resize observer (later ticks of
   // settling content included), and mounts that move the anchor without changing total height through mutations.
@@ -294,7 +449,10 @@ function ActiveThreadScrollViewport ({
     if (!viewport || !content || typeof ResizeObserver === "undefined") return;
     anchor.record();
     clipAboveRevealFrontier(content);
+    const syncOverlayHeight = () => viewport.style.setProperty("--thread-scroll-viewport-height", `${viewport.clientHeight}px`);
+    syncOverlayHeight();
     const resize = new ResizeObserver(() => {
+      syncOverlayHeight();
       anchor.reconcile();
       clipAboveRevealFrontier(content);
       placeInitialViewportAtEnd();
@@ -335,6 +493,7 @@ function ActiveThreadScrollViewport ({
       syncFollowing(viewport);
     };
     const readerMoved = () => {
+      glideRef.current?.cancel();
       initialEndPlacement.release();
       heldRef.current = false;
       syncFollowing(viewport);
@@ -505,6 +664,12 @@ function ActiveThreadScrollViewport ({
       data-thread-scroll-target="true"
     >
       <ThreadScrollViewportContext.Provider value={contextValue}>
+        {/* Zero-height and stuck to the top: its layer spans the visible viewport without scrolling or taking space. */}
+        <div className="pointer-events-none sticky top-0 z-10 h-0 shrink-0">
+          <div ref={setOverlayHost} className="absolute inset-x-0 top-0 h-[var(--thread-scroll-viewport-height)]">
+            <ThreadJumpLayer />
+          </div>
+        </div>
         {/* Room above the content that history arriving mid-fling fills without a scroll write. Outside the content so content-relative positions stay stable. */}
         <div ref={reserveRef} className="shrink-0" aria-hidden="true" />
         <div ref={contentRef} className={joinClasses("min-h-full shrink-0", contentClassName)}>
@@ -513,6 +678,12 @@ function ActiveThreadScrollViewport ({
       </ThreadScrollViewportContext.Provider>
     </div>
   );
+}
+
+/** Stationary chrome over the visible part of the nearest scroll viewport; it takes no space and scrolls with nothing. */
+export function ThreadScrollViewportOverlay ({ children }: { children: ReactNode }) {
+  const host = useThreadScrollViewportContext().overlayHost;
+  return host ? createPortal(children, host) : null;
 }
 
 export function ThreadScrollViewportEnd () {

@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchTranscriptRepository: own atomic item admission and body settlement, held steers (virtual while a questionnaire waits; admission holds adopted by the owner that routes them) and whether a running agent still awaits one, agent messages held for the user, context compaction, abandoned-hold retirement, usage facts, stale-usage discovery and turn native-session listing, provider evidence reconciliation, turn-anchored capture gaps, bounded reads, and batched latest-turn and usage reads.
+ * - default WorkbenchTranscriptRepository: own atomic item admission and body settlement, held steers (virtual while a questionnaire waits; admission holds adopted by the owner that routes them) and whether a running agent still awaits one, agent messages held for the user, context compaction, abandoned-hold retirement, usage facts, stale-usage discovery and turn native-session listing, provider evidence reconciliation, turn-anchored capture gaps, bounded reads, batched latest-turn and usage reads, and the thread moments each settlement records, with their reads and backfill.
  */
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
@@ -16,6 +16,7 @@ import WorkbenchProjectRepository from "../project/WorkbenchProjectRepository.ts
 import WorkbenchTranscriptIdentityRepository from "./WorkbenchTranscriptIdentityRepository.ts";
 import WorkbenchThreadContextUsageRepository from "./WorkbenchThreadContextUsageRepository.ts";
 import WorkbenchApprovalOutcomeRepository from "./WorkbenchApprovalOutcomeRepository.ts";
+import WorkbenchThreadMomentRepository from "../moments/WorkbenchThreadMomentRepository.ts";
 import WorkbenchTurnProfileRepository from "../thread-state/WorkbenchTurnProfileRepository.ts";
 import { usageTables } from "workbench-shared/workbench/database/schema/usage-schema";
 import { WORKBENCH_STATS_USAGE_DATA_VERSION } from "workbench-shared/workbench/stats/workbench-stats-usage";
@@ -97,7 +98,9 @@ import type {
   WorkbenchTranscriptSnapshotRows,
 } from "./workbench-transcript-types.ts";
 import { HELD_STEER_ENTRY_PREFIXES, heldSteerOwner } from "workbench-shared/workbench/thread/thread-held-steer-owners";
-import type { WorkbenchTranscriptItemCursor } from "workbench-shared/workbench/database/transcript/workbench-transcript-contract";
+import type {
+  WorkbenchTranscriptItemCursor, WorkbenchTranscriptItemPlace, WorkbenchTranscriptItemRangeRequest, WorkbenchTranscriptTurnExtent,
+} from "workbench-shared/workbench/database/transcript/workbench-transcript-contract";
 import { selectNewestTranscriptRows } from "workbench-shared/workbench/transcript/transcript-row-credit";
 
 const SQLITE_ITEM_ID_BATCH_SIZE = 500;
@@ -128,6 +131,8 @@ interface SettlementChanges {
   completedItemIds: Set<number>;
   turnIds: Set<string>;
   removedItems: Map<string, Set<string>>;
+  /** Moments that went with removed items, per thread. */
+  removedMomentIds: Map<string, number[]>;
   /** Latest observed time of rows this settlement newly admitted, per thread. */
   itemActivityAt: Map<string, number>;
   /** Turns whose held steers changed; live views receive those turns' held-steer rows. */
@@ -159,6 +164,7 @@ export default class WorkbenchTranscriptRepository {
   readonly #itemIdentity: WorkbenchTranscriptIdentityRepository;
   readonly #contextUsage: WorkbenchThreadContextUsageRepository;
   readonly #approvalOutcomes: WorkbenchApprovalOutcomeRepository;
+  readonly #moments: WorkbenchThreadMomentRepository;
   #settlementChanges: SettlementChanges | null = null;
 
   constructor(database: Database.Database, identity = new WorkbenchThreadIdentityRepository(database)) {
@@ -167,6 +173,30 @@ export default class WorkbenchTranscriptRepository {
     this.#itemIdentity = new WorkbenchTranscriptIdentityRepository(database);
     this.#contextUsage = new WorkbenchThreadContextUsageRepository(database);
     this.#approvalOutcomes = new WorkbenchApprovalOutcomeRepository(database);
+    this.#moments = new WorkbenchThreadMomentRepository(database, (threadId, itemIds) => {
+      const projected = [];
+      for (let offset = 0; offset < itemIds.length; offset += SQLITE_ITEM_ID_BATCH_SIZE) {
+        const batch = this.readStoredItems(threadId, itemIds.slice(offset, offset + SQLITE_ITEM_ID_BATCH_SIZE));
+        if ("issues" in batch) throw new Error("Stored transcript items could not be projected for their moments.");
+        projected.push(...batch.data);
+      }
+      return projected;
+    });
+  }
+
+  /** Every moment of the thread, oldest first. */
+  readMoments(threadId: string) {
+    return this.#moments.read(threadId);
+  }
+
+  /** The thread was stopped while this turn ran; the moments that changed. */
+  recordStop(threadId: string, turnId: string) {
+    return this.#moments.recordStop(threadId, turnId);
+  }
+
+  /** One bounded step recording moments of history that predates them, `preferred` threads first; null when none is left. */
+  backfillMoments(preferred: readonly string[]) {
+    return this.#moments.backfillStep(preferred);
   }
 
   readContextUsage(threadId: string) {
@@ -248,11 +278,13 @@ export default class WorkbenchTranscriptRepository {
     })();
   }
 
-  readItemRange(request: {
-    before?: WorkbenchTranscriptItemCursor;
-    limit: number;
-    threadId: string;
-  }) {
+  /**
+   * One contiguous run of a thread's items strictly between `after` and `before` (either may be absent). It fills from
+   * `before` downwards by default, from `after` upwards with `walk: "newer"`, or both ways from `around`, a place that
+   * need not name a stored item. `hasMore` and `hasNewer` say whether items remain between the run and its older and
+   * newer bound.
+   */
+  readItemRange(request: WorkbenchTranscriptItemRangeRequest) {
     if (!Number.isSafeInteger(request.limit) || request.limit <= 0) {
       throw new Error("Transcript item range limit must be a positive integer.");
     }
@@ -265,44 +297,78 @@ export default class WorkbenchTranscriptRepository {
         if (identity) thread = this.#requiredThread(identity.threadId);
       }
       if (!thread) return null;
+      const threadId = thread.id;
 
-      const before = request.before;
-      if (before) {
-        const storedCursor = this.#database.prepare(`
-          SELECT i.public_id AS itemId, i.item_position AS itemPosition, tr.turn_index AS turnIndex
-          FROM thread_items i
-          JOIN thread_turns tr ON tr.id = i.turn_id
-          JOIN thread_turn_materializations m ON m.thread_id = i.thread_id AND m.turn_id = i.turn_id
-          WHERE i.thread_id = @threadId AND i.public_id = @itemId
-        `).get({ threadId: thread.id, itemId: before.itemId }) as WorkbenchTranscriptItemCursor | undefined;
-        if (!storedCursor
-          || storedCursor.itemPosition !== before.itemPosition
-          || storedCursor.turnIndex !== before.turnIndex) {
+      const { after, before } = request;
+      const storedCursor = (itemId: string) => this.#database.prepare(`
+        SELECT i.public_id AS itemId, i.item_position AS itemPosition, tr.turn_index AS turnIndex
+        FROM thread_items i
+        JOIN thread_turns tr ON tr.id = i.turn_id
+        JOIN thread_turn_materializations m ON m.thread_id = i.thread_id AND m.turn_id = i.turn_id
+        WHERE i.thread_id = @threadId AND i.public_id = @itemId
+      `).get({ threadId, itemId }) as WorkbenchTranscriptItemCursor | undefined;
+      for (const cursor of [before, after]) {
+        if (!cursor) continue;
+        const stored = storedCursor(cursor.itemId);
+        if (!stored || stored.itemPosition !== cursor.itemPosition || stored.turnIndex !== cursor.turnIndex) {
           throw new Error("Transcript item cursor no longer matches its stored position.");
         }
       }
+      const around = request.around && "itemId" in request.around ? storedCursor(request.around.itemId) : request.around;
+      if (request.around && !around) throw new Error("Transcript item to read around is not stored in this thread.");
 
       // Items are indexed by turn, not thread, so thread-scoped reads start from the thread's turns.
-      const candidates = this.#database.prepare(`
+      const ORDER = "(tr.turn_index, i.item_position, i.public_id)";
+      const candidates = (bounds: {
+        /** Items at or after this place; the empty id sorts before every stored one. */
+        from?: WorkbenchTranscriptItemPlace;
+        newestFirst: boolean;
+        limit: number;
+        until?: WorkbenchTranscriptItemPlace;
+      }) => this.#database.prepare(`
         SELECT i.*
         FROM thread_turns tr
         JOIN thread_items i ON i.turn_id = tr.id
         JOIN thread_turn_materializations m ON m.thread_id = tr.thread_id AND m.turn_id = tr.id
         WHERE tr.thread_id = @threadId
-          AND (@hasBefore = 0 OR (tr.turn_index, i.item_position, i.public_id)
-            < (@turnIndex, @itemPosition, @itemId))
-        ORDER BY tr.turn_index DESC, i.item_position DESC, i.public_id DESC
+          AND (@hasBefore = 0 OR ${ORDER} < (@beforeTurnIndex, @beforeItemPosition, @beforeItemId))
+          AND (@hasAfter = 0 OR ${ORDER} > (@afterTurnIndex, @afterItemPosition, @afterItemId))
+          AND (@hasFrom = 0 OR ${ORDER} >= (@fromTurnIndex, @fromItemPosition, ''))
+          AND (@hasUntil = 0 OR ${ORDER} < (@untilTurnIndex, @untilItemPosition, ''))
+        ORDER BY tr.turn_index ${bounds.newestFirst ? "DESC" : "ASC"}, i.item_position ${bounds.newestFirst ? "DESC" : "ASC"},
+          i.public_id ${bounds.newestFirst ? "DESC" : "ASC"}
         LIMIT @candidateLimit
       `).all({
-        candidateLimit: request.limit + 1,
+        candidateLimit: bounds.limit + 1,
+        threadId,
         hasBefore: before ? 1 : 0,
-        itemId: before?.itemId ?? "",
-        itemPosition: before?.itemPosition ?? 0,
-        threadId: thread.id,
-        turnIndex: before?.turnIndex ?? 0,
+        beforeItemId: before?.itemId ?? "", beforeItemPosition: before?.itemPosition ?? 0, beforeTurnIndex: before?.turnIndex ?? 0,
+        hasAfter: after ? 1 : 0,
+        afterItemId: after?.itemId ?? "", afterItemPosition: after?.itemPosition ?? 0, afterTurnIndex: after?.turnIndex ?? 0,
+        hasFrom: bounds.from ? 1 : 0,
+        fromItemPosition: bounds.from?.itemPosition ?? 0, fromTurnIndex: bounds.from?.turnIndex ?? 0,
+        hasUntil: bounds.until ? 1 : 0,
+        untilItemPosition: bounds.until?.itemPosition ?? 0, untilTurnIndex: bounds.until?.turnIndex ?? 0,
       }) as TranscriptItemRow[];
-      const hasMore = candidates.length > request.limit;
-      const threadItems = candidates.slice(0, request.limit).reverse();
+      let threadItems: TranscriptItemRow[];
+      let hasMore = false;
+      let hasNewer = false;
+      if (around) {
+        const half = Math.max(1, Math.floor(request.limit / 2));
+        const newer = candidates({ from: around, newestFirst: false, limit: half });
+        const older = candidates({ until: around, newestFirst: true, limit: half });
+        hasNewer = newer.length > half;
+        hasMore = older.length > half;
+        threadItems = [...older.slice(0, half).reverse(), ...newer.slice(0, half)];
+      } else if (request.walk === "newer") {
+        const newer = candidates({ newestFirst: false, limit: request.limit });
+        hasNewer = newer.length > request.limit;
+        threadItems = newer.slice(0, request.limit);
+      } else {
+        const older = candidates({ newestFirst: true, limit: request.limit });
+        hasMore = older.length > request.limit;
+        threadItems = older.slice(0, request.limit).reverse();
+      }
       this.#promoteLegacyToolOutputs(threadItems);
 
       const turns = this.#all(selectRows(coreTables.threadTurns, {
@@ -326,15 +392,15 @@ export default class WorkbenchTranscriptRepository {
       };
       const firstItem = threadItems[0];
       const firstTurn = firstItem ? turns.find(turn => turn.id === firstItem.turn_id) : undefined;
+      const cursorOf = (item: TranscriptItemRow | undefined): WorkbenchTranscriptItemCursor | undefined => {
+        const turn = item ? turns.find(candidate => candidate.id === item.turn_id) : undefined;
+        return item && turn ? { itemId: item.public_id, itemPosition: item.item_position, turnIndex: turn.turn_index } : undefined;
+      };
       return {
-        firstCursor: firstItem && firstTurn
-          ? {
-              itemId: firstItem.public_id,
-              itemPosition: firstItem.item_position,
-              turnIndex: firstTurn.turn_index,
-            }
-          : undefined,
+        firstCursor: cursorOf(firstItem),
+        lastCursor: cursorOf(threadItems.at(-1)),
         hasMore,
+        hasNewer,
         snapshot: {
           thread,
           turns,
@@ -353,6 +419,23 @@ export default class WorkbenchTranscriptRepository {
         },
       };
     })();
+  }
+
+  /** How many items each materialised turn of a thread holds and the positions they span: one grouped read of the turn index. */
+  readTurnExtents(threadId: string): WorkbenchTranscriptTurnExtent[] {
+    const stored = this.#one(selectRows(coreTables.workbenchThreads, { where: { id: threadId } }))?.id
+      ?? this.#identity.resolve({ threadId: ThreadReferenceSchema.parse(threadId) })?.threadId;
+    if (!stored) return [];
+    return this.#database.prepare(`
+      SELECT tr.id AS turnId, tr.turn_index AS turnIndex, COUNT(*) AS items,
+        MIN(i.item_position) AS firstPosition, MAX(i.item_position) AS lastPosition
+      FROM thread_turns tr
+      JOIN thread_items i ON i.turn_id = tr.id
+      JOIN thread_turn_materializations m ON m.thread_id = tr.thread_id AND m.turn_id = tr.id
+      WHERE tr.thread_id = ?
+      GROUP BY tr.id
+      ORDER BY tr.turn_index
+    `).all(stored) as WorkbenchTranscriptTurnExtent[];
   }
 
   /** Complete rows for one thread's items by public id; missing or foreign ids fail rather than return partial bodies. */
@@ -403,7 +486,8 @@ export default class WorkbenchTranscriptRepository {
   ): WorkbenchTranscriptSettlement {
     const changedThreadIds = new Set<string>();
     const affected: SettlementChanges = {
-      itemIds: new Set(), completedItemIds: new Set(), turnIds: new Set(), removedItems: new Map(), itemActivityAt: new Map(),
+      itemIds: new Set(), completedItemIds: new Set(), turnIds: new Set(), removedItems: new Map(), removedMomentIds: new Map(),
+      itemActivityAt: new Map(),
       heldSteerTurnIds: new Set(), settledTurns: [],
     };
     try {
@@ -452,7 +536,18 @@ export default class WorkbenchTranscriptRepository {
         }));
         const changes = [...changedThreadIds].map(threadId => {
           const changedTurns = turns.filter(turn => turn.thread_id === threadId);
+          // Moments are recorded in the commit that changes the items and turn endings they mark.
+          const recorded = [
+            this.#moments.recordItems(threadId, items.filter(item => item.thread_id === threadId).map(item => item.id)),
+            ...affected.settledTurns.filter(turn => turn.threadId === threadId)
+              .map(turn => this.#moments.recordTurnEnd(threadId, turn.turnId, turn.state)),
+          ];
+          const moments = {
+            moments: recorded.flatMap(change => change.moments),
+            removedIds: [...affected.removedMomentIds.get(threadId) ?? [], ...recorded.flatMap(change => change.removedIds)],
+          };
           return {
+            ...(moments.moments.length || moments.removedIds.length ? { moments } : {}),
             removedItemIds: [...(affected.removedItems.get(threadId) ?? [])],
             itemActivityAt: affected.itemActivityAt.get(threadId) ?? null,
             completedItemIds: items.filter(item => item.thread_id === threadId && affected.completedItemIds.has(item.id))
@@ -857,6 +952,9 @@ export default class WorkbenchTranscriptRepository {
       removed.add(item.public_id);
       this.#settlementChanges.removedItems.set(item.thread_id, removed);
       this.#settlementChanges.turnIds.add(item.turn_id);
+      this.#settlementChanges.removedMomentIds.set(item.thread_id, [
+        ...this.#settlementChanges.removedMomentIds.get(item.thread_id) ?? [], ...this.#moments.idsOfItems([item.id]),
+      ]);
     }
     this.#run(updateRows(evidenceTables.transcriptNativeRecords, {
       link_kind: "turn", item_id: null,

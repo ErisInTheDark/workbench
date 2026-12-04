@@ -29,6 +29,7 @@ function fixture(providerWarning?: string) {
   const stops: string[] = [];
   const mutations: object[] = [];
   const stopOrder: string[] = [];
+  const stoppedTurns: string[] = [];
   /** Subagent halts each stop asked for, with what the stop had done by then. */
   const halts: string[] = [];
   let interruptFailure = false;
@@ -89,6 +90,7 @@ function fixture(providerWarning?: string) {
     transcript: {
       record: async observations => { recorded.push(...observations); return undefined as never; },
       read: async () => (history.turnId ? { turns: [{ id: history.turnId }] } : null) as never,
+      recordThreadStop: async (_threadId, turnId) => { stoppedTurns.push(turnId); },
     },
     shells: {
       stopCall: () => { throw new Error("Unexpected call stop."); },
@@ -140,7 +142,7 @@ function fixture(providerWarning?: string) {
   };
   return {
     provider, owners,
-    controller: new WorkbenchThreadActionController(owners), messages, connections, warnings, stops, mutations, stopOrder, halts, recorded, releases,
+    controller: new WorkbenchThreadActionController(owners), messages, connections, warnings, stops, mutations, stopOrder, stoppedTurns, halts, recorded, releases,
     admitted, history, admission,
     failInterrupt: () => { interruptFailure = true; },
     failTitle: () => { titleFailure = true; },
@@ -443,8 +445,15 @@ for (const turn of [null, { id: "wb-turn", status: "interrupted" }]) {
     });
     assert.deepEqual(f.stops, ["wb-thread"]);
     assert.deepEqual(f.stopOrder, ["interrupt", "mutation"]);
+    assert.deepEqual(f.stoppedTurns, []);
   });
 }
+
+test("a stop names the turn it cut short, and only that turn, as the thread's stopped moment", async () => {
+  const f = fixture();
+  await f.controller.handle("thread/stop", { threadId: "wb-thread", intent: "stop" });
+  assert.deepEqual(f.stoppedTurns, ["wb-turn"]);
+});
 
 test("repeated stop does not need the previous turn's identity", async () => {
   const f = fixture();

@@ -1,19 +1,23 @@
 /*
  * Exports:
- * - default ThreadTranscriptProjection: render canonical SQLite transcript turns through the one turn renderer, providing the
+ * - default ThreadTranscriptProjection: render canonical SQLite transcript turns through the one turn renderer, keeping
+ *   room for unloaded history where it can be loaded, providing the
  *   transcript scope (with the subagent identities the loaded calls recorded), the thread's working directory, and skill
  *   matchers that remember across the loaded calls.
  */
 "use client";
 
-import { Fragment, useMemo, useRef, type Ref } from "react";
+import { Fragment, useMemo, useRef, type ReactNode, type Ref } from "react";
 
 import type {
   ThreadPayload,
   WorkbenchBrowseResultEntry,
   WorkbenchSubagentSummary,
 } from "workbench-shared/types";
-import type { WorkbenchTranscriptProjection } from "workbench-shared/workbench/transcript/workbench-transcript-projection";
+import type {
+  TranscriptHistoryGap, WorkbenchTranscriptProjection,
+} from "workbench-shared/workbench/transcript/workbench-transcript-projection";
+import type { WorkspaceTranscriptDemandTarget } from "workbench-shared/workbench/workspace/workspace-commands";
 import type { RelatedThread } from "../../../workbench/thread/ThreadStore";
 import type { ThreadTextPresentationSource } from "../../../workbench/thread/ThreadTextPresentationController";
 import { isWorkbenchQuestionnaireResponseInput } from "workbench-shared/workbench/thread/thread-recovery-message";
@@ -29,9 +33,12 @@ import { TranscriptScopeContext, type TranscriptScope } from "../use-transcript"
 import { useStableBrowseResultEntriesByTurn } from "./stable-browse-result-entries";
 import type { ThreadReasoningStepReference } from "./thread-reasoning-display";
 import ThreadMeasuredContent from "./ThreadMeasuredContent";
+import ThreadHistoryFold from "./transcript/ThreadHistoryFold";
+import ThreadHistoryGapsContext, { type ThreadHistoryGaps } from "./transcript/ThreadHistoryGapsContext";
 import ThreadTurnItems from "./transcript/ThreadTurnItems";
 
 const EMPTY_BROWSE_RESULT_ENTRIES: readonly WorkbenchBrowseResultEntry[] = [];
+const NO_GAPS: readonly TranscriptHistoryGap[] = [];
 
 function mergeAdjacentTurnSegments(
   segments: WorkbenchTranscriptProjection["display"]["segments"],
@@ -66,6 +73,8 @@ export default function ThreadTranscriptProjection({
   canLoadPreviousTurn,
   hiddenReasoningStep,
   historySentinelRef,
+  loadHistoryAt,
+  olderHistory = null,
   presentationSource,
   projection,
   liveTurnId,
@@ -76,6 +85,13 @@ export default function ThreadTranscriptProjection({
   canLoadPreviousTurn: boolean;
   hiddenReasoningStep?: ThreadReasoningStepReference | null;
   historySentinelRef: Ref<HTMLDivElement>;
+  /**
+   * Loads history where the reader rests inside an unloaded stretch. Only with it do the projection's gaps keep their
+   * scroll room; without it the loaded parts simply follow one another.
+   */
+  loadHistoryAt?: (target: WorkspaceTranscriptDemandTarget) => Promise<string | null>;
+  /** The state of an older-history page, drawn where that history joins the loaded transcript. */
+  olderHistory?: ReactNode;
   presentationSource: ThreadTextPresentationSource;
   projection: WorkbenchTranscriptProjection;
   /** The turn the thread is working on, or null; providers' own turn statuses never mark a turn live. */
@@ -117,10 +133,39 @@ export default function ThreadTranscriptProjection({
     () => ({ parentThreadId, relatedThreadsById, subagentIdentities, subagents, threadId }),
     [parentThreadId, relatedThreadsById, subagentIdentities, subagents, threadId],
   );
+  const gaps = loadHistoryAt ? projection.display.gaps ?? NO_GAPS : NO_GAPS;
+  const firstItemId = renderSegments[0]?.items[0]?.id;
+  // A stretch ending where a segment starts is drawn before that segment, outside its measured box: far off screen the
+  // box keeps the height it last measured, and would give new history no room. The one before the first item sits
+  // above the older-history trigger. Turns draw the others between their entries. Several stretches can end at one
+  // item once everything loaded between them is hidden.
+  const { betweenSegments, historyGaps } = useMemo(() => {
+    const segmentStarts = new Set(renderSegments.flatMap(segment => segment.items[0] ? [segment.items[0].id] : []));
+    const between = new Map<string, TranscriptHistoryGap[]>();
+    const before = new Map<string, TranscriptHistoryGap[]>();
+    for (const gap of gaps) {
+      if (gap.beforeItemId === firstItemId) continue;
+      const owner = segmentStarts.has(gap.beforeItemId) ? between : before;
+      owner.set(gap.beforeItemId, [...owner.get(gap.beforeItemId) ?? [], gap]);
+    }
+    const historyGaps: ThreadHistoryGaps | null = loadHistoryAt
+      ? { before, load: async (gapId, place) => { await loadHistoryAt({ gapId, place }); } } : null;
+    return { betweenSegments: between, historyGaps };
+  }, [firstItemId, gaps, loadHistoryAt, renderSegments]);
 
   return (
     <ContextualProjectProvider cwd={projection.thread.projectRoot} skillMcpMatchers={skillMcpMatchers ?? undefined}>
     <TranscriptScopeContext.Provider value={scope}>
+    <ThreadHistoryGapsContext.Provider value={historyGaps}>
+      {gaps.filter(gap => gap.beforeItemId === firstItemId).map(gap => (
+        <ThreadHistoryFold
+          key={gap.id}
+          newerEdgePaged={canLoadPreviousTurn}
+          rows={gap.rows}
+          onLoad={async (place) => { await loadHistoryAt?.({ gapId: gap.id, place }); }}
+        />
+      ))}
+      {olderHistory}
       {canLoadPreviousTurn ? (
         <div ref={historySentinelRef} className="h-px" aria-hidden="true" />
       ) : null}
@@ -141,6 +186,9 @@ export default function ThreadTranscriptProjection({
         ));
         return (
           <Fragment key={segment.id}>
+            {betweenSegments.get(segment.items[0]?.id ?? "")?.map(gap => (
+              <ThreadHistoryFold key={gap.id} rows={gap.rows} onLoad={async (place) => { await loadHistoryAt?.({ gapId: gap.id, place }); }} />
+            ))}
             {segment.isFirstForTurn ? (
               <div
                 aria-hidden="true"
@@ -148,7 +196,8 @@ export default function ThreadTranscriptProjection({
                 data-thread-history-turn-id={segment.turnId}
               />
             ) : null}
-            <ThreadMeasuredContent visibilityRange="nearby">
+            {/* Names every item of the segment, so one whose turn draws no entry at all can still be jumped to. */}
+            <ThreadMeasuredContent jumpItemIds={segment.items.map(item => item.id).join(" ")} visibilityRange="nearby">
               <section className={segment.isFirstForTurn
                 ? `${hideTopBorder ? "" : "border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]"} py-3`
                 : "pb-3"}
@@ -170,6 +219,7 @@ export default function ThreadTranscriptProjection({
           </Fragment>
         );
       })}
+    </ThreadHistoryGapsContext.Provider>
     </TranscriptScopeContext.Provider>
     </ContextualProjectProvider>
   );
