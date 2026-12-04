@@ -231,7 +231,7 @@ test("a list cleared before the ledger window stays cleared, and legacy alwaysEd
   } finally { database.close(); }
 });
 
-test("successful settles and settling stops join the ledger, directly or through mcp_call; plain and failed ones do not", () => {
+test("successful settles, settling stops and answered questionnaires join the ledger, directly or through mcp_call; plain and failed ones do not", () => {
   const database = new Database(":memory:");
   try {
     database.pragma("foreign_keys = ON");
@@ -243,10 +243,12 @@ test("successful settles and settling stops join the ledger, directly or through
       call("stop", "subagent_stop", { names: ["posy"] }),
       call("blocked", "subagent_settle", { names: ["posy"] }, { failed: true }),
       call("stop-settle", "mcp_call", { server: "wb", tool: "subagent_stop", arguments: { names: ["posy"], settle: true } }),
+      call("asked", "request_user_input", { questions: [{ question: "Done?", options: [] }] }),
+      call("timed-out", "request_user_input", { questions: [{ question: "Done?", options: [] }] }, { failed: true }),
     ]);
 
     assert.deepEqual(new WorkbenchWorkflowLedgerRepository(database).read("thread"), [
-      { kind: "mode", mode: "Implement" }, { kind: "settle" }, { kind: "settle" },
+      { kind: "mode", mode: "Implement" }, { kind: "settle" }, { kind: "settle" }, { kind: "questionnaire" },
     ]);
   } finally { database.close(); }
 });

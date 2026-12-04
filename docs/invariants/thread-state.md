@@ -25,6 +25,7 @@
 - A thread's mode, process documents and tool guards are its latest successful setting however old; the workflow ledger window narrows only proofs, messages and other gate history.
 - Tool guards check only their own thread's calls, after template rendering, by running as that thread in its sandbox; any exit but 0, or failing to run, refuses the call. thread_state is never guarded, so guards can always be cleared.
 - After a successful settle, `subagent_wait` is refused until the declared coordination checklist is answered after it; not-applicable never resolves an item.
+- While a thread has a live vis, `request_user_input` is refused until the declared vis checklist is answered after its previous questionnaire; not-applicable never resolves an item.
 - Workflow state reads a Workbench tool the same whether called directly or through `mcp_call` on server `wb`.
 - A thread's workflow selection is recorded at creation; messages without `workflowIds` keep it. Cross-folder subagents start on the default workflow.
 - Promotion is owned by the child's daemon: an unsettled subagent becomes a top-level thread, its parent relationship ends, and a former remote parent stays in its network history. Only the user undoes it, from the promoting parent's own promote item; a child on another daemon admits it only while its network history still holds that parent.

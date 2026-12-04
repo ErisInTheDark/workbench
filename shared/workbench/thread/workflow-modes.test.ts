@@ -1,14 +1,16 @@
 /*
  * No production exports. Tests mode transitions: fresh proofs per loop, cross-turn filings, missing items, ungated modes, retired defer arguments,
  * entry sources, user and parent message preconditions, undeclared and unentered modes, the completed-status pairing, compaction recovery, the
- * coordination items a wait owes after a settle, and what refused, legacy, parent-message, recall and settle calls contribute to the ledger.
+ * coordination items a wait owes after a settle, the vis items a questionnaire owes each round, and what refused, legacy, parent-message,
+ * recall, settle and questionnaire calls contribute to the ledger.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ProofOfWork, ProofOfWorkChecklist } from "./proof-of-work";
 import {
   awaitsFirstMode, compactionRecoveryNeeds, currentProcessDocuments, effectiveWorkflowMode, evaluateThreadStateTransition, gatedProofWindows,
-  coordinationWaitNeeds, readFiledProofs, readModeEntered, readWorkflowLedgerEntries, type ThreadState, type WorkflowLedgerEntry, type WorkflowMode,
+  coordinationWaitNeeds, readFiledProofs, readModeEntered, readWorkflowLedgerEntries, visRoundNeeds,
+  type ThreadState, type WorkflowLedgerEntry, type WorkflowMode,
 } from "./workflow-modes";
 
 const plan: ProofOfWorkChecklist = {
@@ -161,6 +163,24 @@ test("a wait after a settle owes the coordination items answered since the lates
   assert.deepEqual(needs([settled, counted]), []);
   assert.deepEqual(needs([settled, counted, settled]), ["coordination.lanes", "coordination.refill"], "each settle needs its own");
   assert.deepEqual(needs([settled], []), [], "an undeclared checklist owes nothing");
+});
+
+test("only completed questionnaires join the ledger", () => {
+  const asked = (failed = false) => readWorkflowLedgerEntries({ threadId: "own", tool: "request_user_input", args: { questions: [] }, failed });
+  assert.deepEqual([asked(), asked(true)], [[{ kind: "questionnaire" }], []]);
+});
+
+test("a vis round owes the vis items answered since the previous questionnaire, or ever before the first", () => {
+  const vis: ProofOfWorkChecklist = { id: "vis", hidden: false, items: [{ id: "vis.notes", label: "Notes" }, { id: "vis.looked", label: "Looked" }] };
+  const asked: WorkflowLedgerEntry = { kind: "questionnaire" };
+  const checked = proof({ proofs: { "vis.notes": "two notes, two questions", "vis.looked": "light and dark" } });
+  const needs = (ledger: WorkflowLedgerEntry[], catalogue = [vis]) => visRoundNeeds(ledger, catalogue);
+  assert.deepEqual(needs([]), ["vis.notes", "vis.looked"], "the first round is owed too");
+  assert.deepEqual(needs([checked]), []);
+  assert.deepEqual(needs([checked, asked]), ["vis.notes", "vis.looked"], "each round needs its own");
+  assert.deepEqual(needs([asked, proof({ proofs: { "vis.notes": "none" } }), proof({ notApplicable: ["vis.looked"] })]), ["vis.looked"]);
+  assert.deepEqual(needs([asked, checked]), []);
+  assert.deepEqual(needs([asked], []), [], "an undeclared checklist owes nothing");
 });
 
 test("gated families report over the same window their modes count", () => {

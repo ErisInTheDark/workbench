@@ -58,7 +58,7 @@ unsandboxed, so they never saw it. Pages now load from a dedicated vis origin th
 picks into a context by hand; users could not tell what each row of tabs asked. -->
 - Kit (`workbench/kit`):
   - layout: `Section`, `Compare` (columns 2-4), `Stat`, `Table`, `Swatch`, `Callout` (Markdown in thread notice style)
-  - stories and questions: `Story title description? questions? layout?="row"|"side"` (children = the mockup, drawn in a framed stage under the story's collapsible questions; `row` puts questions side by side, `side` beside the mockup, narrow frames stack); `Question id label options|range` (`options`: `[value, label, hint?]` tuples, read with `useVisVariant(id, variants)`; `range`: `{ min, max, step, initial, unit? }` for continuous values, read with `useVisValue(id, initial)`); `Options label id?` wrapping `Option title value? hint?` (children = that option's full-size preview)
+  - stories and questions: `Story title description? questions? layout?="row"|"side"` (children = the mockup, drawn in a framed stage under the story's collapsible questions; users fold finished stories; `row` puts questions side by side, `side` beside the mockup, narrow frames stack); `Question id label options|range` (`options`: `[value, label, hint?]` tuples, read with `useVisVariant(id, variants)`; `range`: `{ min, max, step, initial, unit? }` for continuous values, read with `useVisValue(id, initial)`); `Options label id?` wrapping `Option title value? hint?` (children = that option's full-size preview)
   - Workbench UI: `Disclosure`, `MarkdownRender`, `IconButton`, `PrimaryButton`, `RadioRow`, `{...tooltip(content, options?)}` (hover content, spread on the element), `PressDragMenu`, `PressDragSlider`, `StepSlider`, `OptionCards`/`OptionCard`, `FormSection`, `Tabs`/`Tab`, `ShareList`, `Sparkline`, `StreamChart`, `LineChart`, `Skeleton`, all icons (`XIcon`, ...), `SvgIcon size? mode?="stroke"|"fill" viewBox?` for other icons (children = paths)
   - state: `useVisState(id, initial)`
 - Transcript (`workbench/kit/thread`): `ThreadPreview items matchers? components?`, real Workbench transcript from render-lab shorthand items (command strings, `{ type: "userMessage" | "agentMessage", text }`, `{ type: "mcpToolCall", server, tool, arguments, result?, status?, error? }`); pass a skill's matcher files and components to preview its MCP calls. Your checks show every card and step open unless `asUser`; the user's view stays collapsed like the app
@@ -105,7 +105,8 @@ questions to stories; `Story` owns them, collapses them, and frames the mockup a
 <!-- A vis rebuilds its frame on every edit, so page-local state resets; synced controls are what lets the agent keep
 iterating without wiping the user's picks, and lets the agent read picks without a send step. -->
 - What the user sets syncs to Workbench and survives your edits: `Question` and `Options` picks (id, else `Options` label), plain-text-summary `Disclosure`s (or `stateId`), and `useVisState(id, initial)` for anything else. Plain `useState` resets on every edit.
-- Ids hold the user's state: keep them stable; rename one only to reset it.
+- Ids hold the user's state: never rename one or change its option values; a changed question gets a new id.
+- Users lock questions they have settled; `wb vis read` lists them. Bake a locked pick into its owner and remove the question.
 - No send buttons. `wb vis read <path>` returns the state as JSON by control id. Ask via questionnaire whether they're done (plus freeform notes), then read.
 - Builds without the kit: `window.wb.state` with `get(id)`, `set(id, json)` (≤16 KB), `subscribe(fn)`.
 
@@ -117,12 +118,29 @@ unrelated note, called a pick when the answer asked for changes, and wrote plans
 also closed the task: they entered review and proposed the mockup edits as a commit, as if the mockup were the
 deliverable. The pick is input to the real build, so it routes back to inspection and a brief. -->
 - Editing real components needs the user's agreement to iterate on them, once: their instruction to do so, the `auto` skill, or one questionnaire. On it, enter the workflow's implementation mode and iterate: show renders, never plans or briefs. Those edits follow every rule real edits do, including skills their files trigger.
-- **Hard rule: every round offers choices.** A round applies every note, keeps every unsettled question, story and control as it was, and offers alternatives for every change with more than one plausible shape. One design after detailed notes is still a failure.
-- Notes settle only the question they answer. Questions you spot become new `Question`s.
 - Revise by editing file; same session re-renders. Verify again, then name each change and each added or removed question in chat.
 - Build/CSS failures show on card and in `wb vis start` output; fix and save.
 - **The pick:** the user chooses shown options without asking for changes. Notes, change requests or "more options" start another round; never declare the pick yourself. The agreement ends at the pick: enter the workflow's inspection mode and brief building the picked design for real, mockup edits included. A pick never closes the task; never propose mockup edits alone.
 - `wb vis end <path>` when approved or abandoned.
+
+<!-- Six prose reworks of this skill each added round rules ("every round offers choices", "notes settle only the question
+they answer", "keep ids stable") and agents kept breaking all of them: they patched the latest note and handed over,
+never listing what they had quietly decided. Users got rounds with two questions, then many questions about the wrong
+things, a separate editor for a request whose own words described one surface, a note answered with one new design
+instead of its alternatives, picks reset by renamed ids, a sign-in regression hidden by fixtures with one item of
+everything, and layouts the agent had screenshotted without looking at. Each item below is one of those misses. The
+questionnaire gate exists because checks that refuse a call stopped repeats where rules never did. Options cost real
+product code (variants live in real owners), which biases agents towards few; the decisions item counters it. -->
+**Hard rule: every round offers choices.** While a vis is live, questionnaires are denied until you file this **Gotcha Checklist**, each round:
+<proof-of-work id="vis">
+- [ ] **Request [vis.request]:** Quote the user's words for what they need to see and do. Does the vis show that as ONE surface, in the shape their words describe, before any analogue you borrowed?
+- [ ] **Notes [vis.notes]:** Quote each note since the last round. For each: what changed, and which new `Question` offers its other plausible shapes. A note names a problem, never the only answer.
+- [ ] **Decisions [vis.decisions]:** List every design decision you made that the user did not (placement, grouping, order, wording, controls, adding, removing, restoring, saving, empty and error states). Each with another plausible shape is a `Question`; say which.
+- [ ] **Carried [vis.carried]:** Run `wb vis read`. Every stored id still has its control with the same option values; locked questions are baked in and removed; nothing unsettled was dropped.
+- [ ] **Real shapes [vis.real_shapes]:** For each fixture, name the real data you checked it against: counts, long values, several-of-a-kind, missing fields.
+- [ ] **Kept behaviour [vis.kept_behaviour]:** For each real component you changed, list what it let users do before and where each is now.
+- [ ] **Looked [vis.looked]:** Name what looks wrong in your latest light and dark screenshots as a stranger would see it (hierarchy, alignment, nesting, lookalike controls), and what you fixed.
+</proof-of-work>
 
 ## Verify before handoff
 

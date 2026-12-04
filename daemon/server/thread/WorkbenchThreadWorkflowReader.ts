@@ -3,7 +3,7 @@
  * - WorkbenchThreadWorkflowPorts: where one thread's instruction selection, skills, pinned instructions and workflow ledger come from.
  * - WorkbenchThreadWorkflow: a thread's resolved overlays, ledger, current mode, process documents and tool guards.
  * - default WorkbenchThreadWorkflowReader: own reading a thread's workflow state from the instructions it was given, and the edit and
- *   tool denials its lock state, running compaction, coordination gate and current mode impose.
+ *   tool denials its lock state, running compaction, coordination gate, vis round gate and current mode impose.
  */
 import path from "node:path";
 import { z } from "workbench-shared/schema";
@@ -12,11 +12,11 @@ import type { WorkbenchInstructionSelection } from "workbench-shared/workbench/p
 import type { WorkbenchThreadSkill } from "workbench-shared/workbench/thread/thread-skill-state";
 import {
   describeCompactingToolDenial, describeCompactionEditDenial, describeCoordinationWaitDenial, describeModeEditDenial, describeModeToolDenial,
-  PRE_MODE_DENIAL,
+  describeVisRoundDenial, PRE_MODE_DENIAL,
 } from "workbench-shared/workbench/thread/workflow-denials";
 import {
   awaitsFirstMode, compactionRecoveryNeeds, currentProcessDocuments, currentToolGuards, currentWorkflowMode, effectiveWorkflowMode,
-  findWorkflowMode, coordinationWaitNeeds, PRE_MODE_TOOLS, SUBAGENT_WAIT_TOOL, THREAD_STATE_TOOL,
+  findWorkflowMode, coordinationWaitNeeds, PRE_MODE_TOOLS, QUESTIONNAIRE_TOOL, SUBAGENT_WAIT_TOOL, THREAD_STATE_TOOL, visRoundNeeds,
   type ThreadToolGuard, type WorkflowLedgerEntry, type WorkflowMode,
 } from "workbench-shared/workbench/thread/workflow-modes";
 import {
@@ -31,6 +31,8 @@ const MCP_CALL_TOOL = "mcp_call";
 export interface WorkbenchThreadWorkflowPorts {
   /** The thread is compacting now, so messages to it wait until compaction ends. */
   isCompacting(threadId: string): boolean;
+  /** The thread is showing the user a vis, so its questionnaires hand a round over. */
+  hasLiveVis(threadId: string): boolean;
   readSelection(threadId: string): Promise<WorkbenchInstructionSelection>;
   readSkills(threadId: string): Promise<readonly WorkbenchThreadSkill[]>;
   readProjectRoot(threadId: string): Promise<string | null>;
@@ -146,7 +148,7 @@ export default class WorkbenchThreadWorkflowReader {
   }
 
   /**
-   * thread_state can never be denied, so a lock, the coordination gate or a denying mode can always be left. A compacting thread's long
+   * thread_state can never be denied, so a lock, the coordination or vis round gate or a denying mode can always be left. A compacting thread's long
    * waits and user MCP server calls are refused. Edit denials and the compaction lock also
    * cover Git arc tools that write the worktree; `read` names native file-read tools. Process documents are editable in every
    * mode, so restoring one from its backups is too, though the locks still hold.
@@ -164,6 +166,8 @@ export default class WorkbenchThreadWorkflowReader {
     if (lock) return lock;
     const coordination = toolName === SUBAGENT_WAIT_TOOL ? coordinationWaitNeeds(state.ledger, state.overlays.checklists) : [];
     if (coordination.length) return describeCoordinationWaitDenial(coordination);
+    const round = toolName === QUESTIONNAIRE_TOOL && this.ports.hasLiveVis(threadId) ? visRoundNeeds(state.ledger, state.overlays.checklists) : [];
+    if (round.length) return describeVisRoundDenial(round);
     const definition = effectiveWorkflowMode(state.ledger, state.overlays.modes);
     const deny = definition?.deny ?? [];
     const editTool = worktreeTool && !isProcessDocumentRestore(toolName, input) && deny.some(token => token === "edit" || token === "edit:claims");

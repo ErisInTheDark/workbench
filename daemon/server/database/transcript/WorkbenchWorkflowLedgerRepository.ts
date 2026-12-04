@@ -1,14 +1,14 @@
 /*
  * Exports:
  * - default WorkbenchWorkflowLedgerRepository: read what a thread's recent settled Workbench workflow calls, messages to its parent,
- *   subagent settles, completed compactions and user-visible agent messages contributed, in transcript order,
+ *   subagent settles, answered questionnaires, completed compactions and user-visible agent messages contributed, in transcript order,
  *   anchored by its latest mode, process document list and tool guards however old.
  */
 import type Database from "better-sqlite3";
 import { WORKBENCH_MCP_SERVER_NAME } from "workbench-shared/workbench/mcp/mcp-server-settings";
 import { WORKBENCH_TURN_END_MARKER } from "workbench-shared/workbench/thread/thread-turn-end-marker";
 import {
-  readWorkflowLedgerEntries, SUBAGENT_SETTLE_TOOLS, THREAD_STATE_TOOL, type WorkflowLedgerEntry,
+  QUESTIONNAIRE_TOOL, readWorkflowLedgerEntries, SUBAGENT_SETTLE_TOOLS, THREAD_STATE_TOOL, type WorkflowLedgerEntry,
 } from "workbench-shared/workbench/thread/workflow-modes";
 import { WORKBENCH_TOOL_SERVERS } from "../stats/WorkbenchToolStatsRepository.ts";
 
@@ -17,9 +17,9 @@ const LEDGER_ROW_LIMIT = 1000;
 const LEGACY_MODE_TOOL = "mode_set";
 /**
  * `proof_of_work` and `mode_set` keep gate windows and modes of threads that filed before thread_state; `message_agent` opens
- * parent-message gates; settles open the coordination gate.
+ * parent-message gates; settles open the coordination gate; questionnaires open the next vis round's gate.
  */
-const LEDGER_TOOLS = [THREAD_STATE_TOOL, "proof_of_work", LEGACY_MODE_TOOL, "message_agent", ...SUBAGENT_SETTLE_TOOLS];
+const LEDGER_TOOLS = [THREAD_STATE_TOOL, "proof_of_work", LEGACY_MODE_TOOL, "message_agent", ...SUBAGENT_SETTLE_TOOLS, QUESTIONNAIRE_TOOL];
 /** A live thread reaches tools newer than its prefix through `mcp_call`; those calls are recorded under `mcp_call`, so name them here. */
 const DEFERRED_CALL = `(c.tool_name = 'mcp_call' AND json_extract(c.arguments_json, '$.server') = '${WORKBENCH_MCP_SERVER_NAME}')`;
 

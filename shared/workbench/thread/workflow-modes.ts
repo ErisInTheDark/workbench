@@ -8,12 +8,15 @@
  * - WorkflowModeSchema/WorkflowMode: one instruction-declared mode: its icon, colour, proofs due on entry, resets, entry sources, message precondition, status pairing and denials.
  * - WorkflowLedgerSource/WorkflowLedgerEntry/readWorkflowLedgerEntries: what one recorded Workbench call contributed to a thread's workflow;
  *   user-visible agent messages join the ledger as user message entries, successful messages to the parent as parent ones,
- *   completed compactions as compaction entries, and successful settles (or stops that settle) as settle entries.
+ *   completed compactions as compaction entries, successful settles (or stops that settle) as settle entries, and
+ *   answered questionnaires as questionnaire entries.
  * - PRE_MODE_TOOLS: the only tools a thread runs before it first enters a declared mode.
  * - COMPACTION_CHECKLIST: the checklist family a compaction needs resolved before edits or checklist-gated modes.
  * - COORDINATION_CHECKLIST/SUBAGENT_SETTLE_TOOLS/SUBAGENT_WAIT_TOOL: the checklist a settle needs answered before the next subagent wait,
  *   and the tools that settle and wait.
  * - coordinationWaitNeeds: the coordination items still owed since the latest settle.
+ * - VIS_CHECKLIST/QUESTIONNAIRE_TOOL/visRoundNeeds: the checklist a live vis needs answered before each questionnaire, the tool
+ *   that asks, and the vis items still owed since the previous questionnaire.
  * - awaitsFirstMode: whether a workflow declaring modes has never entered one.
  * - compactionRecoveryNeeds/describeCompactionRecovery: the compaction checklist items the latest compaction still owes, and their readable form.
  * - readThreadStateCall/readModeEntered/readFiledProofs: a transcript call's thread_state arguments, entered mode, and filed proofs.
@@ -48,6 +51,8 @@ export const PRE_MODE_TOOLS: ReadonlySet<string> = new Set([
 ]);
 export const COMPACTION_CHECKLIST = "compaction";
 export const COORDINATION_CHECKLIST = "coordination";
+export const VIS_CHECKLIST = "vis";
+export const QUESTIONNAIRE_TOOL = "request_user_input";
 
 export const ThreadStateSchema = z.object({
   ...ProofOfWorkBuckets,
@@ -112,7 +117,8 @@ export type WorkflowLedgerEntry =
   | { readonly kind: "guards"; readonly guards: readonly ThreadToolGuard[] }
   | { readonly kind: "message"; readonly audience: MessageAudience }
   | { readonly kind: "compaction" }
-  | { readonly kind: "settle" };
+  | { readonly kind: "settle" }
+  | { readonly kind: "questionnaire" };
 
 const ParentMessageSchema = z.object({ parent: z.literal(true) }).passthrough();
 const StopSettleSchema = z.object({ settle: z.literal(true) }).passthrough();
@@ -151,6 +157,7 @@ export function readWorkflowLedgerEntries({ threadId, tool, args, failed }: Work
   if (failed) return [];
   if (tool === MESSAGE_AGENT_TOOL) return ParentMessageSchema.safeParse(args).success ? [{ kind: "message", audience: "parent" }] : [];
   if (tool === SETTLE_TOOL) return [{ kind: "settle" }];
+  if (tool === QUESTIONNAIRE_TOOL) return [{ kind: "questionnaire" }];
   if (tool === STOP_TOOL) return StopSettleSchema.safeParse(args).success ? [{ kind: "settle" }] : [];
   if (tool === LEGACY_MODE_TOOL) {
     const parsed = z.object({ mode: z.string().trim().min(1) }).strict().safeParse(args);
@@ -225,34 +232,41 @@ export function awaitsFirstMode(ledger: readonly WorkflowLedgerEntry[], modes: r
   return modes.length > 0 && currentWorkflowMode(ledger) === null;
 }
 
-/**
- * The entries after the latest `boundary` entry, and which items of `checklist` they leave unanswered; null without such an
- * entry. Not-applicable never resolves an item, and an undeclared checklist owes none.
- */
-function sinceLatest(
-  ledger: readonly WorkflowLedgerEntry[], boundary: WorkflowLedgerEntry["kind"], catalogue: readonly ProofOfWorkChecklist[], checklist: string,
-) {
+/** The entries after the latest `boundary` entry; null without such an entry. */
+function sinceLatest(ledger: readonly WorkflowLedgerEntry[], boundary: WorkflowLedgerEntry["kind"]) {
   let index = ledger.length - 1;
   while (index >= 0 && ledger[index]!.kind !== boundary) index -= 1;
-  if (index < 0) return null;
-  const after = ledger.slice(index + 1);
-  const filed = mergeProofs(after.flatMap(entry => entry.kind === "proof" ? [entry.proof] : []));
-  const unanswered = catalogue.find(declared => declared.id === checklist)?.items
+  return index < 0 ? null : ledger.slice(index + 1);
+}
+
+/** Which items of `checklist` the entries leave unanswered. Not-applicable never resolves an item, and an undeclared checklist owes none. */
+function unanswered(entries: readonly WorkflowLedgerEntry[], catalogue: readonly ProofOfWorkChecklist[], checklist: string) {
+  const filed = mergeProofs(entries.flatMap(entry => entry.kind === "proof" ? [entry.proof] : []));
+  return catalogue.find(declared => declared.id === checklist)?.items
     .map(item => item.id).filter(id => filed.get(id)?.kind !== "answered") ?? [];
-  return { after, unanswered };
 }
 
 /** The compaction checklist items owed since the latest compaction; null when the thread never compacted or has answered them all. */
 export function compactionRecoveryNeeds(
   ledger: readonly WorkflowLedgerEntry[], catalogue: readonly ProofOfWorkChecklist[],
 ): readonly string[] | null {
-  const unanswered = sinceLatest(ledger, "compaction", catalogue, COMPACTION_CHECKLIST)?.unanswered ?? [];
-  return unanswered.length ? unanswered : null;
+  const after = sinceLatest(ledger, "compaction");
+  const owed = after ? unanswered(after, catalogue, COMPACTION_CHECKLIST) : [];
+  return owed.length ? owed : null;
 }
 
 /** The coordination checklist items a wait still needs answered since the latest settle; empty when it may wait. */
 export function coordinationWaitNeeds(ledger: readonly WorkflowLedgerEntry[], catalogue: readonly ProofOfWorkChecklist[]): readonly string[] {
-  return sinceLatest(ledger, "settle", catalogue, COORDINATION_CHECKLIST)?.unanswered ?? [];
+  const after = sinceLatest(ledger, "settle");
+  return after ? unanswered(after, catalogue, COORDINATION_CHECKLIST) : [];
+}
+
+/**
+ * The vis checklist items a questionnaire still needs answered since the previous one; a thread that never asked owes them
+ * over its whole ledger, so the first round is checked too. Empty when it may ask.
+ */
+export function visRoundNeeds(ledger: readonly WorkflowLedgerEntry[], catalogue: readonly ProofOfWorkChecklist[]): readonly string[] {
+  return unanswered(sinceLatest(ledger, "questionnaire") ?? ledger, catalogue, VIS_CHECKLIST);
 }
 
 export function describeCompactionRecovery(proofs: readonly string[]) {
