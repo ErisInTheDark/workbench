@@ -569,8 +569,8 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
       }
       const reveals = target.definition.mcpRevealsTools ?? [];
       const decorate = reveals.length || keep ? async (result: CallToolResult) => {
-        const revealed = reveals.length ? await this.revealResult(scope, call, tools, reveals, result) : result;
-        return keep ? await this.keepResult(scope, call, tools, keep, revealed) : revealed;
+        const kept = keep ? await this.keepResult(scope, call, tools, keep, result) : result;
+        return reveals.length ? await this.revealResult(scope, call, tools, reveals, kept) : kept;
       } : null;
       return {
         kind: "result",

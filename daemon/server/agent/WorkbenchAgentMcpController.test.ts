@@ -568,6 +568,7 @@ test("a revealing deferred tool carries the specs its next steps need, and a wro
       reveals.push({ threadId, toolIds });
       return reveals.length === 1 ? `revealed ${toolIds.join(",")}` : "";
     },
+    keepToolResult: async () => ({ content: [{ type: "text", text: "Kept only.\n" }], isError: false }),
     getReloadScopeCatalog: () => reloadCatalog,
     daemonOrigin: "http://127.0.0.1:4500",
     requestRegistry: new WorkbenchAgentMcpRequestRegistry(),
@@ -578,8 +579,9 @@ test("a revealing deferred tool carries the specs its next steps need, and a wro
   const client = await connectClient(server.url);
   const call = (args: Record<string, unknown>) => client.callTool({ name: "mcp_call", arguments: args, _meta: { threadId: "native-thread" } });
   try {
-    const first = responseText(await call({ server: "wb", tool: "compaction_start", arguments: {} }));
-    assert.match(first, /Compacting\.\n[\s\S]*revealed compaction_include,compaction_note,compaction_finish,transcript_read/u);
+    const first = responseText(await call({ server: "wb", tool: "compaction_start", arguments: {}, keep: "start", keepOnly: true }));
+    assert.match(first, /Kept only\.\n[\s\S]*revealed compaction_include,compaction_note,compaction_finish,transcript_read/u,
+      "a caller that withholds the result still learns its next tools");
     assert.equal(responseText(await call({ server: "wb", tool: "compaction_start", arguments: {} })), "Compacting.\n",
       "a context already shown the tools gets the result alone");
     assert.equal(reveals[0]?.threadId, reveals[1]?.threadId);

@@ -775,8 +775,8 @@ export default class WorkbenchMcpServerController {
   async #keep(downloads: NonNullable<WorkbenchMcpServerOptions["downloads"]>, threadId: string, name: string, result: CallToolResult) {
     const value = readMcpResultValue(result);
     const kept = await downloads.keep(threadId, name, value);
-    // Notes beside a JSON result, such as a wrapper's truncation warning, still reach a keepOnly caller.
-    const notes = typeof value === "string" ? [] : result.content.flatMap(part => {
+    // Text beside structured content renders that same data; only text beside a JSON text part is a note, such as a wrapper's truncation warning.
+    const notes = result.structuredContent || typeof value === "string" ? [] : result.content.flatMap(part => {
       if (part.type !== "text") return [];
       try { JSON.parse(part.text); return []; } catch { return [`${part.text}\n`]; }
     });

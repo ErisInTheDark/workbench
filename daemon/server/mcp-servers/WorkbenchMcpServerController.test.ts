@@ -608,13 +608,13 @@ test("a Workbench tool's result keeps under the same rules, and an error is neve
         keep: async (threadId, name, value) => { kept.push({ threadId, name, value }); return { name, path: `/cache/${name}.json`, bytes: 42 }; },
       },
     });
-    const result = { content: [{ type: "text" as const, text: JSON.stringify({ secret: "card" }) }, { type: "text" as const, text: "a note" }], structuredContent: { secret: "card" } };
+    const result = { content: [{ type: "text" as const, text: "1 card listed for reading" }], structuredContent: { secret: "card" } };
     const full = await owner.keepWorkbenchToolResult("thread", { keep: "doing" }, result);
-    assert.match(JSON.stringify(full.content), /secret/u);
+    assert.match(JSON.stringify(full.content), /listed for reading/u);
     assert.match(JSON.stringify(full.content), /Kept as `@result:doing`/u);
     const only = await owner.keepWorkbenchToolResult("thread", { keep: "doing", keepOnly: true }, result);
-    assert.doesNotMatch(JSON.stringify(only), /card/u, "neither text nor structured content leaks");
-    assert.match(JSON.stringify(only.content), /a note/u);
+    assert.doesNotMatch(JSON.stringify(only), /card/u, "neither the rendering nor the structured content leaks");
+    assert.match(JSON.stringify(only.content), /Kept as `@result:doing`/u);
     assert.deepEqual(kept.map(({ threadId, value }) => [threadId, value]), [["thread", { secret: "card" }], ["thread", { secret: "card" }]]);
     const failed = await owner.keepWorkbenchToolResult("thread", { keep: "doing" }, { isError: true, content: [{ type: "text", text: "boom" }] });
     assert.match(JSON.stringify(failed.content), /not kept/u);
