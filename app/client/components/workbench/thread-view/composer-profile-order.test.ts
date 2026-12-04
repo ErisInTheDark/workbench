@@ -5,7 +5,7 @@ import type { WorkbenchComposerProfile } from "workbench-shared/types";
 import { orderComposerProfiles } from "./composer-profile-order";
 
 function profile(id: string, lastUsedAt?: number): WorkbenchComposerProfile {
-  return { id, lastUsedAt, name: id, createdAt: 1, updatedAt: 1, scope: { kind: "global" }, harness: "codex", model: "model", agentPath: null, agentSource: null, reasoningEffort: null, serviceTier: null };
+  return { id, lastUsedAt, name: id, createdAt: 1, updatedAt: 1, harness: "codex", model: "model", agentPath: null, reasoningEffort: null, serviceTier: null };
 }
 
 test("missing usage falls back to edit time while recorded usage wins over newer edits", () => {

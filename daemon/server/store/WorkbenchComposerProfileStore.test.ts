@@ -3,8 +3,6 @@
  * - No production exports; tests cover durable composer-profile mutation semantics.
  */
 import assert from "node:assert/strict";
-import { testProjectIds } from "workbench-shared/workbench/test-identities";
-import { mkdtemp, rm } from "node:fs/promises";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
@@ -12,28 +10,6 @@ import { test, type TestContext } from "node:test";
 import type { WorkbenchComposerProfile } from "workbench-shared/types";
 import WorkbenchComposerProfileStore from "./WorkbenchComposerProfileStore";
 import WorkbenchDatabaseController from "../database/WorkbenchDatabaseController";
-import { projectTables } from "../database/workbench-database-schema";
-import { insertRow, selectRows } from "workbench-shared/database/workbench-database-statements";
-
-test("project profile mutations preserve canonical scope through retained aliases", async context => {
-  const { create, database } = await fixture(context);
-  const projectId = testProjectIds.project;
-  await database.executeTransaction([
-    insertRow(projectTables.projects, { id: projectId }),
-    insertRow(projectTables.aliases, { alias: "old-profiles", project_id: projectId }),
-  ]);
-  const imported = { ...profile("imported", 1), scope: { kind: "project" as const, projectId: "old-profiles" } };
-  const store = create();
-  await store.mutate({ kind: "upsert", profile: imported });
-  assert.deepEqual((await store.read()).profiles[0]?.scope, { kind: "project", projectId });
-  await store.mutate({ kind: "upsert", profile: { ...imported, name: "edited" } }, async value => {
-    assert.deepEqual(value.scope, { kind: "project", projectId });
-  });
-  const independent = testProjectIds.other;
-  await store.mutate({ kind: "upsert", profile: { ...profile("independent", 1), scope: { kind: "project", projectId: independent } } });
-  assert.equal((await database.query(selectRows(projectTables.projects, { where: { id: independent } }))).length, 1);
-  assert.deepEqual((await create().read()).profiles.find(value => value.id === "imported")?.scope, { kind: "project", projectId });
-});
 
 async function fixture(context: TestContext) {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-profile-store-");
@@ -56,14 +32,12 @@ async function fixture(context: TestContext) {
 function profile(id: string, updatedAt: number): WorkbenchComposerProfile {
   return {
     agentPath: null,
-    agentSource: null,
     createdAt: 1,
     harness: "codex",
     id,
     model: "gpt-5.4",
     name: `Profile ${id}`,
     reasoningEffort: "high",
-    scope: { kind: "global" },
     serviceTier: null,
     updatedAt,
   };

@@ -39,13 +39,51 @@ test("thread-scoped item reads search an index instead of scanning every item, f
   }
 });
 
-function insertProfile(database: Database.Database, id: string, harness: string) {
+/** `scoped` seeds a profile as releases before library-only agents stored it. */
+function insertProfile(database: Database.Database, id: string, harness: string, scoped = false) {
   database.prepare(`
     INSERT INTO workbench_composer_profiles
-      (id, name, harness, model, scope_kind, created_at, updated_at)
-    VALUES (?, 'retained profile', ?, 'retained-model', 'global', 1, 2)
+      (id, name, harness, model, ${scoped ? "scope_kind, " : ""}created_at, updated_at)
+    VALUES (?, 'retained profile', ?, 'retained-model', ${scoped ? "'global', " : ""}1, 2)
   `).run(id, harness);
 }
+
+test("upgrading to library-only agents deletes project profiles and clears only project agent choices", () => {
+  const database = new Database(":memory:");
+  try {
+    database.pragma("foreign_keys = ON");
+    installWorkbenchDatabaseSchema(database, { targetVersion: databaseReleases.libraryAgentsOnly.version - 1 });
+    const project = testProjectIds.project;
+    database.exec(`
+      INSERT INTO workbench_projects(id) VALUES ('${project}');
+      INSERT INTO workbench_harnesses(id) VALUES ('codex');
+      INSERT INTO workbench_composer_profiles
+        (id, name, harness, model, scope_kind, scope_project_id, agent_path, agent_source, created_at, updated_at)
+      VALUES ('library', 'kept', 'codex', 'model', 'global', NULL, 'library:agents/lily.md', 'library', 1, 2),
+        ('plain', 'kept', 'codex', 'model', 'global', NULL, NULL, NULL, 3, 4),
+        ('scoped', 'gone', 'codex', 'model', 'project', '${project}', '.agents/agents/local.md', 'project', 5, 6);
+      INSERT INTO workbench_project_thread_profiles (project_id, selection_kind, harness_id, model, agent_path, agent_source)
+      VALUES ('${project}', 'custom', 'codex', 'project-model', '.agents/agents/local.md', 'project');
+      INSERT INTO workbench_project_task_slice_profiles (project_id, selection_kind, harness_id, model, agent_path, agent_source)
+      VALUES ('${project}', 'custom', 'codex', 'slice-model', 'library:agents/lily.md', 'library');
+    `);
+    installWorkbenchDatabaseSchema(database);
+    const columns = (table: string) => (database.pragma(`table_info(${table})`) as Array<{ name: string }>).map(({ name }) => name);
+    for (const table of [
+      "workbench_composer_profiles", "workbench_thread_profiles", "workbench_project_thread_profiles", "workbench_turn_profiles",
+      "workbench_thread_drafts", "workbench_project_task_slice_profiles", "workbench_voice_settings",
+    ]) assert.equal(columns(table).includes("agent_source"), false, table);
+    assert.equal(columns("workbench_composer_profiles").some(name => name.startsWith("scope_")), false);
+    assert.deepEqual(database.prepare("SELECT id, agent_path, created_at FROM workbench_composer_profiles ORDER BY id").all(), [
+      { id: "library", agent_path: "library:agents/lily.md", created_at: 1 }, { id: "plain", agent_path: null, created_at: 3 },
+    ]);
+    assert.deepEqual(database.prepare("SELECT model, agent_path FROM workbench_project_thread_profiles").all(),
+      [{ model: "project-model", agent_path: null }]);
+    assert.deepEqual(database.prepare("SELECT model, agent_path FROM workbench_project_task_slice_profiles").all(),
+      [{ model: "slice-model", agent_path: "library:agents/lily.md" }]);
+    assert.deepEqual(database.pragma("foreign_key_check"), []);
+  } finally { database.close(); }
+});
 
 test("retiring stale projections preserves canonical state and foreign-key integrity", () => {
   const database = new Database(":memory:");
@@ -229,9 +267,9 @@ test("upgrading standalone profiles backfills provider identity without changing
   try {
     database.pragma("foreign_keys = ON");
     installWorkbenchDatabaseSchema(database, { targetVersion: 30 });
-    insertProfile(database, "profile", "opencode");
+    insertProfile(database, "profile", "opencode", true);
     const before = database.prepare("SELECT * FROM workbench_composer_profiles").all();
-    installWorkbenchDatabaseSchema(database);
+    installWorkbenchDatabaseSchema(database, { targetVersion: databaseReleases.providerReferences.version });
     assert.deepEqual(database.prepare("SELECT * FROM workbench_composer_profiles").all(), before);
     assert.deepEqual(database.prepare("SELECT id FROM workbench_harnesses").all(), [{ id: "opencode" }]);
     assert.deepEqual(database.pragma("foreign_key_check"), []);
@@ -273,7 +311,7 @@ test("provider upgrade preserves every legacy reference owner and its dependent 
         (project_id, harness_id, provider_thread_id, state, discovered_at, source_activity_at, updated_at)
       VALUES ('project', 'copilot', 'native', 'unavailable', 1, 2, 3);
     `);
-    insertProfile(database, "profile", "codex");
+    insertProfile(database, "profile", "codex", true);
     const tables = [
       "workbench_composer_profiles", "workbench_thread_state_provider_identities",
       "workbench_thread_state_subagent_parents", "workbench_thread_state_profiles",

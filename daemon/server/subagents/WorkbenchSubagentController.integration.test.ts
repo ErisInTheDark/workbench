@@ -149,7 +149,6 @@ class FakeProvider {
 function profile(): WorkbenchComposerProfile {
   return {
     agentPath: null,
-    agentSource: null,
     createdAt: 1,
     description: "Use for difficult implementation work.\nAvoid for quick read-only searches.",
     harness: "codex",
@@ -157,7 +156,6 @@ function profile(): WorkbenchComposerProfile {
     model: "gpt-5.4",
     name: "Lily INFINITE",
     reasoningEffort: "medium",
-    scope: { kind: "global" },
     serviceTier: null,
     updatedAt: 1,
   };

@@ -1397,7 +1397,6 @@ function pinnedRecord(threadId: string, title: string): Extract<WorkbenchThreadS
 
 const EMPTY_CODEX_SETTINGS = {
   agentPath: null,
-  agentSource: null,
   harness: "codex" as const,
   model: "",
   reasoningEffort: null,
@@ -2069,7 +2068,7 @@ test("draft targets are provider-agnostic and adopt any addressed provider", asy
   const root = temporary.path;
   const projectId = fixtureProjectIds.project;
   const draftId = fixtureIdentitySchemas.DraftIdSchema.parse("11111111-1111-4111-8111-111111111111");
-  const settings = { harness: "codex" as const, model: "codex-model", agentPath: null, agentSource: null, reasoningEffort: null, serviceTier: null };
+  const settings = { harness: "codex" as const, model: "codex-model", agentPath: null, reasoningEffort: null, serviceTier: null };
   const selection = { kind: "custom" as const, settings };
   await seedProjectState(root, "project", {
     drafts: [{ draftId, projectId, profileId: null, composerSettings: settings, prompt: "Keep this", attachments: [], clientUpdatedAt: 1, createdAt: 1, updatedAt: 1 }],
@@ -2078,7 +2077,7 @@ test("draft targets are provider-agnostic and adopt any addressed provider", asy
   const controller = new WorkbenchThreadStateController({
     getProjectCatalog: projectCatalog,
     reconcileProject: async () => [], storageRoot: root,
-    readComposerProfiles: async () => ({ profiles: [{ id: "named", name: "Named", scope: { kind: "global" }, createdAt: 1, updatedAt: 1, agentPath: null, agentSource: null, harness: "opencode", model: "opencode-model", reasoningEffort: null, serviceTier: null }] }),
+    readComposerProfiles: async () => ({ profiles: [{ id: "named", name: "Named", createdAt: 1, updatedAt: 1, agentPath: null, harness: "opencode", model: "opencode-model", reasoningEffort: null, serviceTier: null }] }),
   });
   try {
     const oldSlot = { kind: "draft" as const, projectId, draftId };
@@ -2140,14 +2139,13 @@ test("legacy profiles migrate and accepted provider work retains its configured 
     profileId: "legacy-profile",
     settings: {
       agentPath: "legacy-agent.md",
-      agentSource: null,
       harness: "codex",
       model: "legacy-model",
       reasoningEffort: "high",
       serviceTier: "fast",
     },
   } satisfies WorkbenchComposerProfileTargetSelection;
-  profiles.push({ ...migrated.settings, id: migrated.profileId, name: "Legacy", scope: { kind: "project", projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project") }, createdAt: 1, updatedAt: 1 });
+  profiles.push({ ...migrated.settings, id: migrated.profileId, name: "Legacy", createdAt: 1, updatedAt: 1 });
   assert.deepEqual(await controller.readComposerProfileTarget({ kind: "new-thread", projectId: fixtureProjectIds["project"] }), migrated);
   assert.deepEqual(await controller.readComposerProfileTarget({ draftId, kind: "draft", projectId: fixtureProjectIds["project"] }), migrated);
 
@@ -2155,15 +2153,14 @@ test("legacy profiles migrate and accepted provider work retains its configured 
     kind: "profile",
     profileId: "current-profile",
     settings: {
-      agentPath: ".agents/agents/project.md",
-      agentSource: "project",
+      agentPath: "library:agents/current.md",
       harness: "codex",
       model: "current-model",
       reasoningEffort: "medium",
       serviceTier: null,
     },
   } satisfies WorkbenchComposerProfileTargetSelection;
-  profiles.push({ ...selected.settings, id: selected.profileId, name: "Current", scope: { kind: "project", projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project") }, createdAt: 1, updatedAt: 1 });
+  profiles.push({ ...selected.settings, id: selected.profileId, name: "Current", createdAt: 1, updatedAt: 1 });
   assert.equal(
     await controller.setComposerProfileTarget({ draftId, kind: "draft", projectId: fixtureProjectIds["project"] }, selected),
     true,
@@ -3757,8 +3754,7 @@ test("restarted preview refreshes linked profiles, retains deleted snapshots and
   const persistence = new MemoryThreadStatePersistence();
   let profiles: WorkbenchComposerProfile[] = [{
     ...EMPTY_CODEX_SETTINGS, id: "named", name: "Named", model: "original",
-    createdAt: 1, updatedAt: 1, scope: { kind: "global" },
-  }];
+    createdAt: 1, updatedAt: 1,  }];
   const create = () => new WorkbenchThreadStateController({
     getProjectCatalog: projectCatalog,
     readComposerProfiles: async () => ({ profiles }),
@@ -3770,7 +3766,7 @@ test("restarted preview refreshes linked profiles, retains deleted snapshots and
   await first.ensureProviderEntry(fixtureProjectIds["project"], pinnedRecord("existing", "Existing"));
   await first.setComposerProfileTarget(slot, selection);
   await first.dispose();
-  profiles = [{ ...profiles[0]!, agentPath: "library:agents/lily.md", agentSource: "library", model: "latest" }];
+  profiles = [{ ...profiles[0]!, agentPath: "library:agents/lily.md", model: "latest" }];
   const restarted = create();
   context.after(async () => { await restarted.dispose(); await temporary.dispose(); });
   const effective = await restarted.readComposerProfileTarget(slot);
@@ -3781,7 +3777,7 @@ test("restarted preview refreshes linked profiles, retains deleted snapshots and
   assert.deepEqual(await restarted.readComposerProfileTarget(slot), candidate);
   profiles = [];
   assert.deepEqual((await restarted.prepareComposerProfileTarget(slot)).selection, { kind: "custom", settings: selection.settings });
-  profiles = [{ ...selection.settings, id: "named", name: "Named", harness: "copilot", createdAt: 1, updatedAt: 1, scope: { kind: "global" } }];
+  profiles = [{ ...selection.settings, id: "named", name: "Named", harness: "copilot", createdAt: 1, updatedAt: 1 }];
   assert.deepEqual((await restarted.prepareComposerProfileTarget(slot)).selection, { kind: "custom", settings: selection.settings });
   profiles = [];
   await restarted.setComposerProfileTarget({ kind: "new-thread", projectId: fixtureProjectIds["project"] }, selection);
@@ -3795,7 +3791,7 @@ test("restarted preview refreshes linked profiles, retains deleted snapshots and
   await restarted.ensureProviderEntry(fixtureProjectIds["project"], child);
   const childSlot = { ...slot, threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("child") };
   await assert.rejects(restarted.prepareComposerProfileTarget(childSlot), /no available daemon composer profile/u);
-  profiles = [{ ...selection.settings, id: "missing", name: "Child", createdAt: 1, updatedAt: 1, scope: { kind: "global" } }];
+  profiles = [{ ...selection.settings, id: "missing", name: "Child", createdAt: 1, updatedAt: 1 }];
   assert.equal((await restarted.prepareComposerProfileTarget(childSlot)).selection.settings.model, "original");
   await restarted.setComposerProfileTarget(childSlot, { ...selection, profileId: "missing" });
   assert.equal((await restarted.prepareComposerProfileTarget(childSlot)).selection.kind, "profile");
@@ -3847,7 +3843,7 @@ test("profile admission publishes only accepted candidates and orders later edit
     now: () => 1234,
     recordComposerProfileUsage: async (id: string, at: number) => { usage.push({ id, at }); },
     recordComposerModelUsage: async (harness, model, at) => { modelUsage.push({ harness, model, at }); },
-    readComposerProfiles: async () => ({ profiles: [{ ...latest, id: "named", name: "Named", scope: { kind: "global" }, createdAt: 1, updatedAt: 1 }] }),
+    readComposerProfiles: async () => ({ profiles: [{ ...latest, id: "named", name: "Named", createdAt: 1, updatedAt: 1 }] }),
   });
   context.after(() => controller.dispose());
   const slot = { kind: "thread" as const, projectId: fixtureProjectIds["project"], threadId: fixtureThreadIds["existing"] };
@@ -3903,7 +3899,7 @@ test("a selection staged on another provider admits that provider's last applied
     storageRoot: "staged-switch", threadStateStore: new MemoryThreadStatePersistence(),
     getProjectCatalog: projectCatalog, reconcileProject: async () => [],
     readLatestTurnProfile: async (_threadId, harness) => harness === "codex" ? applied : null,
-    readComposerProfiles: async () => ({ profiles: [{ ...claudeSettings, id: "deep", name: "Deep", scope: { kind: "global" }, createdAt: 1, updatedAt: 1 }] }),
+    readComposerProfiles: async () => ({ profiles: [{ ...claudeSettings, id: "deep", name: "Deep", createdAt: 1, updatedAt: 1 }] }),
     recordComposerModelUsage: async (_harness, model) => { usage.push(model); },
   });
   context.after(() => controller.dispose());
@@ -3937,7 +3933,7 @@ test("a warm compaction turn admits the thread's last applied profile instead of
     getProjectCatalog: projectCatalog, reconcileProject: async () => [],
     keepsAppliedProfile: () => warm,
     readLatestTurnProfile: async (_threadId, harness) => hasApplied && harness === "codex" ? applied : null,
-    readComposerProfiles: async () => ({ profiles: [{ ...edited, id: "named", name: "Named", scope: { kind: "global" }, createdAt: 1, updatedAt: 1 }] }),
+    readComposerProfiles: async () => ({ profiles: [{ ...edited, id: "named", name: "Named", createdAt: 1, updatedAt: 1 }] }),
     recordComposerModelUsage: async (_harness, model) => { usage.push(model); },
   });
   context.after(() => controller.dispose());
@@ -3964,7 +3960,7 @@ test("approval selections survive provider observations, accepted turns and cont
     getProjectCatalog: projectCatalog, reconcileProject: async () => [],
     readComposerProfiles: async () => ({ profiles: [{
       ...EMPTY_CODEX_SETTINGS, model: "latest", id: "named", name: "Named",
-      createdAt: 1, updatedAt: 1, scope: { kind: "global" as const },
+      createdAt: 1, updatedAt: 1,
     }] }),
   });
   let controller = create();
@@ -4001,7 +3997,7 @@ test("usage failure retains accepted success and still saves the applied profile
     storageRoot: "profile-usage-failure", threadStateStore: persistence,
     getProjectCatalog: projectCatalog,
     reconcileProject: async () => [], log: entry => logs.push(plainLog(entry)),
-    readComposerProfiles: async () => ({ profiles: [{ ...original.settings, model: "new", id: "named", name: "Named", scope: { kind: "global" }, createdAt: 1, updatedAt: 1 }] }),
+    readComposerProfiles: async () => ({ profiles: [{ ...original.settings, model: "new", id: "named", name: "Named", createdAt: 1, updatedAt: 1 }] }),
     recordComposerProfileUsage: async () => { usages++; throw new Error("Usage unavailable"); },
   });
   context.after(() => controller.dispose());

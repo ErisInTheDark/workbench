@@ -417,17 +417,15 @@ export default class WorkbenchRemoteSubagents {
 
   /** This daemon's profiles a folder's children may use. */
   async profilesFor(projectId: ProjectId) {
-    const project = await this.ports.resolveProject(projectId);
-    const { profiles } = await this.ports.profiles();
-    return { profiles: profiles.filter(profile => profile.scope.kind === "global" || profile.scope.projectId === project.id) };
+    await this.ports.resolveProject(projectId);
+    return { profiles: (await this.ports.profiles()).profiles };
   }
 
   async createForRemoteParent(caller: RemoteCaller, call: Extract<RemoteCall, { kind: "subagentCreate" }>) {
     const project = await this.ports.resolveProject(call.projectId);
     if (project.daemonProject) throw new Error("Subagents cannot be created in a daemon's own project from another daemon.");
-    const profile = (await this.ports.profiles()).profiles.find(candidate => candidate.id === call.profileId
-      && (candidate.scope.kind === "global" || candidate.scope.projectId === project.id));
-    if (!profile) throw new Error("That profile is not visible in the target folder.");
+    const profile = (await this.ports.profiles()).profiles.find(candidate => candidate.id === call.profileId);
+    if (!profile) throw new Error("That profile does not exist on the target daemon.");
     const context = subagentContext(call.name, this.ports.workbenchOrigin);
     const threads = this.ports.provider(profile.harness).threads;
     const start = await threads.create({

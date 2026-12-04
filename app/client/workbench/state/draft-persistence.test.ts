@@ -21,7 +21,7 @@ function presentationFixture() {
   const records = new Map<string, PresentationSnapshot["drafts"][number]>();
   const navigations: string[] = [];
   const selection = { kind: "custom" as const, settings: {
-    agentPath: null, agentSource: null, harness: "codex" as const, model: "model", reasoningEffort: null,
+    agentPath: null, harness: "codex" as const, model: "model", reasoningEffort: null,
     serviceTier: null, contextWindowTokens: null,
   } };
   const owner = {
@@ -106,7 +106,7 @@ test("saved presentation draft keeps its owner location when a queued save captu
     projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("current"),
   };
   const selection = { kind: "custom" as const, settings: {
-    agentPath: null, agentSource: null, harness: "codex" as const, model: "model",
+    agentPath: null, harness: "codex" as const, model: "model",
     reasoningEffort: null, serviceTier: null, contextWindowTokens: null,
   } };
   const saved = {
@@ -179,7 +179,7 @@ test("clearing the last app draft content dematerialises its current route only 
     projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"),
   };
   const selection = { kind: "custom" as const, settings: {
-    agentPath: null, agentSource: null, harness: "codex" as const, model: "model",
+    agentPath: null, harness: "codex" as const, model: "model",
     reasoningEffort: null, serviceTier: null, contextWindowTokens: null,
   } };
   const events: string[] = [];
@@ -215,7 +215,7 @@ test("a still-new presentation view retries its draft handoff after later succes
     projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"),
   };
   const selection = { kind: "custom" as const, settings: {
-    agentPath: null, agentSource: null, harness: "codex" as const, model: "model",
+    agentPath: null, harness: "codex" as const, model: "model",
     reasoningEffort: null, serviceTier: null, contextWindowTokens: null,
   } };
   let stored: { id: typeof draftId; logicalProjectId: typeof logicalProjectId;

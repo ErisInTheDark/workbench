@@ -48,6 +48,7 @@ import {
   type WorkbenchThreadDisplayOrder,
 } from "workbench-shared/workbench/thread/thread-display-order";
 import { WorkbenchThreadEventHold } from "workbench-shared/workbench/thread/thread-event-hold";
+import { readComposerProfileSelection } from "workbench-shared/workbench/thread/composer-profile-selection";
 import {
   createWorkbenchProjectThreadSummary,
   WorkbenchComposerProfileSelectionSchema,
@@ -1886,19 +1887,18 @@ export default class WorkbenchThreadStateController {
       })
       : [];
     const storedNewThreadProfile = "newThreadProfile" in stored
-      ? WorkbenchComposerProfileSelectionSchema.safeParse(stored.newThreadProfile)
+      ? readComposerProfileSelection(stored.newThreadProfile)
       : null;
     const latestDraft = [...drafts].sort((left, right) => right.updatedAt - left.updatedAt)[0];
     return {
       // Storage always reads a layout back, empty included, so keeping it lets an unchanged project round-trip unrewritten.
       ...("displayOrder" in stored ? { displayOrder: normalizeWorkbenchThreadDisplayOrder(stored.displayOrder) } : {}),
       drafts,
-      newThreadProfile: storedNewThreadProfile?.success
-        ? storedNewThreadProfile.data
-        : latestDraft ? workbenchComposerProfileFromDraft(latestDraft) : null,
+      newThreadProfile: storedNewThreadProfile
+        ?? (latestDraft ? workbenchComposerProfileFromDraft(latestDraft) : null),
       // Storage always reads the slot back, empty included, so an unchanged project round-trips unrewritten.
       ...("taskSliceProfile" in stored
-        ? { taskSliceProfile: stored.taskSliceProfile ? WorkbenchComposerProfileSelectionSchema.safeParse(stored.taskSliceProfile).data ?? null : null } : {}),
+        ? { taskSliceProfile: stored.taskSliceProfile ? readComposerProfileSelection(stored.taskSliceProfile) : null } : {}),
       records,
       version: 4,
     };

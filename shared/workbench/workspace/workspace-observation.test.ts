@@ -133,7 +133,7 @@ test("a draft edit ships that draft's changed fields, not the whole presentation
   const draft = (id: string, prompt: string, revision: number) => ({
     id, logicalProjectId: "00000000-0000-4000-8000-0000000000aa", target: location, prompt,
     selection: { kind: "custom", settings: { harness: "codex", model: "", agentPath: null,
-      agentSource: null, reasoningEffort: null, serviceTier: null } }, updatedAt: revision, revision, phase: "unsent",
+      reasoningEffort: null, serviceTier: null } }, updatedAt: revision, revision, phase: "unsent",
     pinned: false, snoozed: false, launchId: null, acceptedThreadId: null, attachments: [],
   });
   const presentation = (prompt: string, revision: number) => WorkspaceObservationSchema.parse({

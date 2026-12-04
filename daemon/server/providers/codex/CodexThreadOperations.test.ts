@@ -100,7 +100,7 @@ test("creation that fails while Codex initializes is typed as not dispatched", a
   await assert.rejects(fixture.operations.create({
     cwd: "C:/project",
     profile: { kind: "custom", settings: {
-      agentPath: null, agentSource: null, harness: "codex", model: "test", reasoningEffort: null, serviceTier: null,
+      agentPath: null, harness: "codex", model: "test", reasoningEffort: null, serviceTier: null,
     } },
   }), error => error instanceof WorkbenchThreadCreationNotDispatchedError
     && error.message === "The previous Codex process has not retired.");

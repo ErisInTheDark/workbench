@@ -16,7 +16,6 @@ test("project staging clones record, draft, profile, and display ownership", () 
     clientUpdatedAt: 1,
     composerSettings: {
       agentPath: null,
-      agentSource: null,
       harness: "codex",
       model: "",
       reasoningEffort: null,

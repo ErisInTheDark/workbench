@@ -6,6 +6,7 @@
 import { check, defineTable, enumText, index, integer, primaryKey, sql, text } from "workbench-shared/database/schema/schema-definition";
 import { createTable, defineSubsystemHistory, defineTableHistory, tableVersion } from "workbench-shared/database/schema/schema-history";
 import releases from "workbench-shared/workbench/database/schema/releases";
+import { retireAgentSource } from "workbench-shared/workbench/database/schema/agent-source-retirement";
 
 const slices = defineTable("workbench_task_slices", {
   id: text().primaryKey(),
@@ -57,10 +58,10 @@ const profiles = defineTable("workbench_project_task_slice_profiles", {
 }));
 
 export const threadTaskSliceSchemaHistory = defineSubsystemHistory([
-  defineTableHistory({
+  retireAgentSource(defineTableHistory({
     current: profiles,
     versions: [tableVersion({ schemaVersion: releases.taskSlices.version, table: profiles, migration: createTable(profiles) })],
-  }),
+  })),
   defineTableHistory({
     current: slices,
     versions: [tableVersion({ schemaVersion: releases.taskSlices.version, table: slices, migration: createTable(slices) })],

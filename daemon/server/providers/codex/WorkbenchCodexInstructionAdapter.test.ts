@@ -101,7 +101,7 @@ test("configured creation, resume and fork retain tool docs and workspace mechan
         const configured = adapter.withThreadConfiguration({ method, params: {} }, {
           cwd: process.cwd(), projectId: "project", roots: [], subagentName, maxContextWindowTokens: null,
           threadId: method === "thread/start" ? null : "thread",
-          settings: { harness: "codex", model: "model", agentPath: null, agentSource: null, reasoningEffort: null, serviceTier: null },
+          settings: { harness: "codex", model: "model", agentPath: null, reasoningEffort: null, serviceTier: null },
         });
         const packet = readPromptInstructions(await adapter.augment(configured, method)).baseInstructions ?? "";
         assert.match(packet, /`tools\.mcp__wb__rg` and `tools\.mcp__wbex__git_arc_release`/u);
@@ -122,7 +122,7 @@ test("Codex runs at the model's maximum window whatever is selected, and admissi
   const adapter = codexAdapter("ws://127.0.0.1:1", process.cwd());
   const configuration = {
     cwd: process.cwd(), projectId: "project", roots: [], subagentName: null, threadId: "thread", maxContextWindowTokens: 1_000_000,
-    settings: { agentPath: null, agentSource: null, harness: "codex" as const, model: "model", reasoningEffort: null, serviceTier: null, contextWindowTokens: 600_000 },
+    settings: { agentPath: null, harness: "codex" as const, model: "model", reasoningEffort: null, serviceTier: null, contextWindowTokens: 600_000 },
   };
   for (const method of ["thread/start", "thread/resume"]) {
     const configured = adapter.withThreadConfiguration({ method, params: { config: { unrelated: true } } }, configuration);
@@ -145,7 +145,7 @@ test("daemon thread configuration replaces stale caller settings while preservin
     workbenchPromptContext: { agentPath: "wrong.md", cwd: "wrong", projectId: "wrong", activatedSkillPaths: ["skill.md"], workflowIds: ["custom"] },
   }, {
     cwd: process.cwd(), projectId: "owned", roots: [], threadId: "thread", subagentName: null, maxContextWindowTokens: null,
-    settings: { agentPath: null, agentSource: null, harness: "codex", model: "owned-model", reasoningEffort: null, serviceTier: null },
+    settings: { agentPath: null, harness: "codex", model: "owned-model", reasoningEffort: null, serviceTier: null },
   });
   const params = result.params as Record<string, unknown>;
   assert.equal(params.model, "owned-model");

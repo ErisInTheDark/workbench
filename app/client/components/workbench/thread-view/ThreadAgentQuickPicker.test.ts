@@ -6,29 +6,15 @@ import { getThreadAgentQuickChoices } from "./ThreadAgentQuickPicker";
 
 test("quick agent choices preserve catalogue identity and canonically mark the current agent", () => {
   const agents: WorkbenchAgentOption[] = [
-    {
-      name: "Reviewer",
-      description: "Reviews changes.",
-      path: ".agents/agents/reviewer.md",
-      source: "project",
-      sourceLabel: "Project",
-    },
-    {
-      name: "Researcher",
-      description: "Researches unfamiliar systems.",
-      path: "library:agents/researcher.md",
-      source: "library",
-      sourceLabel: "Workbench library",
-    },
+    { name: "Reviewer", description: "Reviews changes.", path: "library:agents/reviewer.md" },
+    { name: "Researcher", description: "Researches unfamiliar systems.", path: "library:agents/researcher.md" },
   ];
 
-  const choices = getThreadAgentQuickChoices(agents, ".agents\\agents\\reviewer.md");
+  const choices = getThreadAgentQuickChoices(agents, "library:agents\\researcher.md");
 
-  assert.deepEqual(choices.map(({ agentPath, agentSource, checked }) => ({
-    agentPath, agentSource, checked,
-  })), [
-    { agentPath: null, agentSource: null, checked: false },
-    { agentPath: ".agents/agents/reviewer.md", agentSource: "project", checked: true },
-    { agentPath: "library:agents/researcher.md", agentSource: "library", checked: false },
+  assert.deepEqual(choices.map(({ agentPath, checked }) => ({ agentPath, checked })), [
+    { agentPath: null, checked: false },
+    { agentPath: "library:agents/reviewer.md", checked: false },
+    { agentPath: "library:agents/researcher.md", checked: true },
   ]);
 });

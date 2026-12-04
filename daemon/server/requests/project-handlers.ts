@@ -216,9 +216,9 @@ export const projectRequestHandlers = defineDaemonRequestHandlers({
     projectId: requiredString(params, "projectId"),
   } satisfies RevealProjectEntryRequest),
   "native/file/link-roots": async (params, { owners }) => await owners.nativeFiles.linkRoots(linkRootsRequest(params)),
-  "agents/list": async (params, { owners }) => await owners.agents.listAgents(requiredString(params, "projectId")),
+  "agents/list": async (_params, { owners }) => await owners.agents.listAgents(),
   "agents/read": async (params, { owners }) => await owners.agents.readAgent(
-    requiredString(params, "projectId"), requiredString(params, "agentPath"), requiredString(params, "provider"),
+    requiredString(params, "agentPath"), requiredString(params, "provider"),
   ),
   "skills/read": async (params, { owners }) => await owners.agents.readSkills(
     typeof params.projectId === "string" ? params.projectId : null, requiredString(params, "provider"),

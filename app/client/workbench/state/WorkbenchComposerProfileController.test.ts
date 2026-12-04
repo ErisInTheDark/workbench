@@ -74,7 +74,6 @@ class MemoryTargetPersistence implements ComposerProfileTargetPersistence {
 
 const CODEX_SETTINGS: WorkbenchComposerSettings = {
   agentPath: "library:agents/lily.md",
-  agentSource: "library",
   harness: "codex",
   model: "gpt-5.4",
   reasoningEffort: "high",
@@ -93,7 +92,6 @@ function profile(overrides: Partial<WorkbenchComposerProfile> = {}): WorkbenchCo
     createdAt: 1,
     id: "profile-a",
     name: "Lily",
-    scope: { kind: "global" },
     updatedAt: 1,
     ...overrides,
   };
@@ -164,7 +162,7 @@ test("the approval mode persists on a default-previewing slot and survives later
   assert.equal(await controller.setApprovalMode(slot, "skip", { harness: "codex", loadModels: async () => [codexDefault] }), true);
   assert.deepEqual(await targets.read(slot), {
     kind: "custom", approvalMode: "skip",
-    settings: { agentPath: null, agentSource: null, harness: "codex", model: "gpt-default", reasoningEffort: "high", serviceTier: null, contextWindowTokens: 200_000 },
+    settings: { agentPath: null, harness: "codex", model: "gpt-default", reasoningEffort: "high", serviceTier: null, contextWindowTokens: 200_000 },
   });
   await controller.selectCustom(slot, CODEX_SETTINGS);
   assert.equal((await targets.read(slot))?.approvalMode, "skip");
@@ -386,25 +384,6 @@ test("waiting during a slot's first read settles only once that read lands", asy
   assert.deepEqual(controller.getDraftSelection(slot, { ...CODEX_SETTINGS, model: "fallback" }), saved);
 });
 
-test("scope changes retain stable ids and preserve hidden out-of-scope links", async () => {
-  const { controller } = await createController();
-  const sourceSlot = { kind: "new-thread" as const, projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project-b") };
-  const created = await controller.createProfile({
-    ...CODEX_SETTINGS,
-    name: "Lily",
-    scope: { kind: "global" },
-  });
-  assert.ok(created);
-  controller.selectProfile(sourceSlot, created.id);
-
-  const demoted = await controller.updateProfile(created.id, { scope: { kind: "project", projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project-a") } });
-  assert.equal(demoted?.id, created.id);
-  assert.deepEqual(controller.getVisibleProfiles("project-b"), []);
-  assert.equal(controller.getSelectedProfile(sourceSlot)?.id, created.id);
-  assert.equal(controller.resolveSettings(sourceSlot)?.model, "gpt-5.4");
-  controller.dispose();
-});
-
 test("materialization copies only compatible profile links to durable destination slots", async () => {
   const sourceSlot = { kind: "new-thread" as const, projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project-a") };
   const { controller, targets } = await createController([profile(), profile({ id: "copilot-profile", harness: "copilot" })]);
@@ -428,26 +407,16 @@ test("a materialized thread stages another provider's profile, which stays linke
   await controller.loadSelection(slot);
   assert.equal(controller.getSelectedProfile(slot)?.id, "copilot-profile");
   assert.equal(controller.resolveSettings(slot)?.harness, "copilot", "the composer previews the next turn's provider");
-  assert.deepEqual(controller.getVisibleProfiles(slot.projectId).map(({ id }) => id).sort(), ["copilot-profile", "profile-a"],
-    "pickers offer every provider's profiles");
   controller.dispose();
 });
 
-test("a stored profile can change provider and project agents cannot be promoted globally", async () => {
-  const projectProfile = profile({
-    agentPath: ".agents/agents/project.md",
-    agentSource: "project",
-    scope: { kind: "project", projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project-a") },
-  });
-  const { controller } = await createController([projectProfile]);
+test("a stored profile can change provider", async () => {
+  const stored = profile();
+  const { controller } = await createController([stored]);
 
-  const updated = await controller.updateProfile(projectProfile.id, { harness: "copilot", model: "copilot-model" });
+  const updated = await controller.updateProfile(stored.id, { harness: "copilot", model: "copilot-model" });
   assert.equal(updated?.harness, "copilot");
   assert.equal(updated?.model, "copilot-model");
-  const rejected = await controller.updateProfile(projectProfile.id, { scope: { kind: "global" } });
-  assert.equal(rejected, null);
-  assert.match(controller.getSnapshot().error, /project agent/i);
-  assert.deepEqual(controller.getProfile(projectProfile.id)?.scope, { kind: "project", projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project-a") });
   controller.dispose();
 });
 
@@ -497,7 +466,6 @@ test("profile descriptions preserve multiline text and clear to an absent option
     ...CODEX_SETTINGS,
     description: "  Use for implementation reviews.\r\nDo not use for quick searches.  ",
     name: "Described Lily",
-    scope: { kind: "global" },
   });
   assert.equal(created?.description, "Use for implementation reviews.\nDo not use for quick searches.");
   const cleared = created ? await controller.updateProfile(created.id, { description: " \r\n " }) : null;
@@ -735,12 +703,12 @@ test("Custom provider changes persist before models arrive and only fill the cur
     throw new Error("Selecting OpenCode must not wait for its models.");
   }), true);
   assert.deepEqual(saved, { kind: "custom", settings: {
-    harness: "opencode", model: "", agentPath: null, agentSource: null, reasoningEffort: null, serviceTier: null,
+    harness: "opencode", model: "", agentPath: null, reasoningEffort: null, serviceTier: null,
     contextWindowTokens: null,
   } });
   assert.equal(await controller.fillMissingModel(slot, "opencode", [OPENCODE_MODEL]), true);
   assert.deepEqual(controller.resolveSettings(slot), {
-    harness: "opencode", model: "native/default", agentPath: null, agentSource: null, reasoningEffort: "high", serviceTier: null,
+    harness: "opencode", model: "native/default", agentPath: null, reasoningEffort: "high", serviceTier: null,
     contextWindowTokens: 200_000,
   });
   assert.equal(await controller.selectHarness(slot, "codex", async () => [{ ...OPENCODE_MODEL, id: "codex/default" }]), true);

@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - composerProfiles: named profiles with typed settings and scope.
+ * - composerProfiles: named profiles with typed settings.
  * - composerModelUsage: last accepted turn per harness/model.
  * - composerProfileTables/composerProfileSchemaHistory: current catalogue inventory and schema history.
  */
@@ -8,7 +8,7 @@ import databaseReleases from "workbench-shared/workbench/database/schema/release
 import { ownProjectReferences } from "workbench-shared/workbench/database/schema/project-schema";
 import { workbenchHarnesses } from "workbench-shared/workbench/database/schema/core-schema";
 import { check, defineTable, enumText, evolveTable, integer, literal, primaryKey, sql, text } from "workbench-shared/database/schema/schema-definition";
-import { addColumns, copyDistinctValues, createTable, defineSubsystemHistory, defineTableHistory, rebuildTable, tableVersion, retireTableHistory } from "workbench-shared/database/schema/schema-history";
+import { addColumns, copyDistinctValues, createTable, defineSubsystemHistory, defineTableHistory, deleteRows, rebuildTable, tableVersion, retireTableHistory } from "workbench-shared/database/schema/schema-history";
 
 const profiles = defineTable("workbench_composer_profiles", {
   id: text().primaryKey(),
@@ -62,6 +62,32 @@ const profileHistory = defineTableHistory({
     }),
   ],
 });
+const ownedProfileHistory = ownProjectReferences(profileHistory, "scope_project_id");
+const scopedProfiles = ownedProfileHistory.versions.at(-1)!.table as typeof providerProfiles;
+const libraryProfiles = evolveTable(scopedProfiles, {
+  drop: ["agent_source", "scope_kind", "scope_project_id"],
+  extras: (table) => ({
+    constraints: [
+      check(sql`${table.service_tier} IS NULL OR ${table.harness} = ${literal("codex")}`),
+      check(sql`${table.updated_at} >= ${table.created_at}`),
+    ],
+  }),
+});
+const libraryProfileHistory = defineTableHistory({
+  current: libraryProfiles,
+  versions: [...ownedProfileHistory.versions, tableVersion({
+    schemaVersion: databaseReleases.libraryAgentsOnly.version, table: libraryProfiles,
+    migration: [
+      deleteRows(scopedProfiles.name, sql`scope_kind = ${literal("project")}`),
+      rebuildTable({
+        from: scopedProfiles, to: libraryProfiles,
+        map: ({ from, expression }) => ({
+          agent_path: expression.text`CASE WHEN ${from.agent_source} = ${literal("project")} THEN NULL ELSE ${from.agent_path} END`,
+        }),
+      }),
+    ],
+  })],
+});
 const importHistory = defineTableHistory({
   current: imports,
   versions: [tableVersion({ schemaVersion: databaseReleases.composerProfiles.version, table: imports, migration: createTable(imports) })],
@@ -81,11 +107,11 @@ const modelUsageHistory = defineTableHistory({
     migration: createTable(modelUsage),
   })],
 });
-export const composerProfiles = profileHistory.current;
+export const composerProfiles = libraryProfileHistory.current;
 export const composerModelUsage = modelUsageHistory.current;
 export const composerProfileTables = Object.freeze({ composerProfiles, composerModelUsage });
 export const composerProfileSchemaHistory = defineSubsystemHistory([
-  ownProjectReferences(profileHistory, "scope_project_id"),
+  libraryProfileHistory,
   retireTableHistory(importHistory, databaseReleases.retireLegacyImportReceipts.version),
   modelUsageHistory,
 ]);

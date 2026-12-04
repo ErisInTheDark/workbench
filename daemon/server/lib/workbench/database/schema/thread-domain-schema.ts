@@ -12,6 +12,7 @@ import {
 } from "workbench-shared/database/schema/schema-history";
 import databaseReleases from "workbench-shared/workbench/database/schema/releases";
 import { ownProjectReferences } from "workbench-shared/workbench/database/schema/project-schema";
+import { retireAgentSource } from "workbench-shared/workbench/database/schema/agent-source-retirement";
 
 export function defineThreadDomainSchema(schemaVersion: number) {
   function install<Table extends TableDefinition>(table: Table) {
@@ -368,7 +369,12 @@ export function defineThreadDomainSchema(schemaVersion: number) {
   // Drafts live in app presentation state now; legacy daemon drafts can never belong to a daemon project.
   const profileHistories = new Set<unknown>([profiles, projectProfiles]);
   type FinalHistory = Parameters<typeof defineSubsystemHistory>[0][number];
+  const agentHistories = new Set<unknown>([profiles, projectProfiles, turnProfiles, drafts]);
   const finalHistories = new Map(Object.entries(histories).map(([name, history]): [string, FinalHistory] => {
+    const [, final] = finalHistory(name, history);
+    return [name, agentHistories.has(history) ? retireAgentSource(final as TableHistory) : final];
+  }));
+  function finalHistory(name: string, history: (typeof histories)[keyof typeof histories]): [string, FinalHistory] {
     if (history === importReceipt) return [name, retireTableHistory(history, databaseReleases.retireLegacyImportReceipts.version)];
     if (history === snoozeDependencies) return [name, retireTableHistory(history, databaseReleases.appOwnedSnooze.version)];
     if (history === relationships) return [name, releaseSettledNames(ownProjectReferences(relationships))];
@@ -388,14 +394,14 @@ export function defineThreadDomainSchema(schemaVersion: number) {
       })];
     }
     return [name, configured];
-  }));
+  }
   return {
     tables: {
       states: finalHistories.get("states")!.current, topLevel: topLevel.current, subagents: subagents.current,
       retention: retention.current,
       profiles: finalHistories.get("profiles")!.current, projectProfiles: finalHistories.get("projectProfiles")!.current,
-      turnProfiles: turnProfiles.current,
-      drafts: drafts.current, attachments: attachments.current, parents: parents.current,
+      turnProfiles: finalHistories.get("turnProfiles")!.current,
+      drafts: finalHistories.get("drafts")!.current, attachments: attachments.current, parents: parents.current,
       relationships: finalHistories.get("relationships")!.current, relationshipMetadata: finalHistories.get("relationshipMetadata")!.current,
       activeRelationships: activeRelationships.current,
     },

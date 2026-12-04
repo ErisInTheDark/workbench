@@ -24,7 +24,7 @@ function harness(configured = true) {
     voice: {
       configuration: {
         async read() { return { selection: configured ? { kind: "custom", settings: {
-          harness: "codex", model: "model", reasoningEffort: "none", agentPath: null, agentSource: null, serviceTier: null,
+          harness: "codex", model: "model", reasoningEffort: "none", agentPath: null, serviceTier: null,
         } } : null }; },
         async write(value: { selection: object | null }) { configured = value.selection !== null; return { ok: true }; },
       },

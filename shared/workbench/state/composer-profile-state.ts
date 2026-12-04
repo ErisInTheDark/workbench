@@ -16,16 +16,11 @@ import { ProviderKeySchema } from "../provider/provider-key.ts";
 const ProfileChangesSchema = z.object({
   contextWindowTokens: z.number().int().positive().nullable(),
   agentPath: z.string().nullable(),
-  agentSource: z.enum(["library", "project"]).nullable(),
   description: z.string(),
   harness: ProviderKeySchema,
   model: z.string().trim().min(1),
   name: z.string(),
   reasoningEffort: z.string().nullable(),
-  scope: z.union([
-    z.object({ kind: z.literal("global") }).strict(),
-    z.object({ kind: z.literal("project"), projectId: z.string().trim().min(1) }).strict(),
-  ]),
   serviceTier: z.literal("fast").nullable(),
 }).partial().strict();
 
@@ -55,7 +50,6 @@ function normalizeSettings(value: unknown): WorkbenchComposerSettings | null {
   return {
     ...(context.data !== undefined ? { contextWindowTokens: context.data } : {}),
     agentPath,
-    agentSource: agentPath && (value.agentSource === "library" || value.agentSource === "project") ? value.agentSource : null,
     harness,
     model,
     reasoningEffort: typeof value.reasoningEffort === "string" && value.reasoningEffort.trim() ? value.reasoningEffort.trim() : null,
@@ -69,19 +63,14 @@ export function normalizeComposerProfile(value: unknown): WorkbenchComposerProfi
   const description = normalizeDescription(value.description);
   const id = typeof value.id === "string" ? value.id.trim() : "";
   const name = typeof value.name === "string" ? value.name.trim() : "";
-  const scope = isRecord(value.scope) && value.scope.kind === "global"
-    ? { kind: "global" as const }
-    : isRecord(value.scope) && value.scope.kind === "project" && typeof value.scope.projectId === "string" && value.scope.projectId.trim()
-      ? { kind: "project" as const, projectId: value.scope.projectId.trim() }
-      : null;
-  if (!id || !scope) return null;
+  if (!id) return null;
   const createdAt = typeof value.createdAt === "number" && Number.isFinite(value.createdAt)
     ? Math.max(0, Math.trunc(value.createdAt))
     : Date.now();
   const updatedAt = typeof value.updatedAt === "number" && Number.isFinite(value.updatedAt)
     ? Math.max(createdAt, Math.trunc(value.updatedAt))
     : createdAt;
-  return { ...settings, createdAt, ...(description ? { description } : {}), id, name, scope, updatedAt };
+  return { ...settings, createdAt, ...(description ? { description } : {}), id, name, updatedAt };
 }
 
 export function normalizeComposerProfileMutation(value: unknown): WorkbenchComposerProfileMutation | null {
@@ -114,13 +103,8 @@ export function applyComposerProfileMutation(
       ...existing, ...mutation.changes, id: existing.id,
       createdAt: existing.createdAt, updatedAt: Date.now(),
     });
-    if (!profile || (profile.scope.kind === "global" && profile.agentSource === "project")) {
-      throw new Error("The composer profile settings or scope are invalid.");
-    }
+    if (!profile) throw new Error("The composer profile settings are invalid.");
     return profiles.map((entry, index) => index === existingIndex ? profile : entry);
-  }
-  if (mutation.profile.scope.kind === "global" && mutation.profile.agentSource === "project") {
-    throw new Error("Profiles using a project agent cannot be global.");
   }
   return existingIndex < 0
     ? [...profiles, mutation.profile]

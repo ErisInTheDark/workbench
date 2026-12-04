@@ -46,7 +46,7 @@ test("canonical pages traverse mixed-provider turns without provider reads", asy
         metadata: { archived: false, pinned: false, snoozed: false },
         profile: { kind: "custom", settings: {
           harness: "codex", model: "current-model", reasoningEffort: "low",
-          serviceTier: "fast", agentPath: "agent://current.md", agentSource: "project",
+          serviceTier: "fast", agentPath: "agent://current.md",
         } },
       },
     }),

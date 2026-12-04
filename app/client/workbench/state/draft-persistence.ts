@@ -111,7 +111,7 @@ export function resolveComposerDraftTarget(
         : { kind: "draft" as const, projectId: ownerProjectId, draftId, harness };
       await profiles.waitForSelection(slot);
       return profiles.getDraftSelection(slot, {
-        agentPath: thread?.agentPath ?? null, agentSource: null, harness, model: thread?.model ?? "",
+        agentPath: thread?.agentPath ?? null, harness, model: thread?.model ?? "",
         reasoningEffort: thread?.reasoningEffort ?? null,
         serviceTier: thread?.serviceTier === "fast" ? "fast" : null,
         contextWindowTokens: thread?.contextWindowTokens ?? null,

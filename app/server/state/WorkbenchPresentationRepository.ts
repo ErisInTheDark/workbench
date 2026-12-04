@@ -40,7 +40,7 @@ type ReceiptRow = PresentationRows["receipts"];
 const fallbackSelection = WorkbenchComposerProfileSelectionSchema.parse({
   kind: "custom",
   settings: {
-    agentPath: null, agentSource: null, harness: "codex", model: "",
+    agentPath: null, harness: "codex", model: "",
     reasoningEffort: null, serviceTier: null,
   },
 });

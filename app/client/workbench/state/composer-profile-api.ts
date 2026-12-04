@@ -59,17 +59,9 @@ export function createComposerProfileTargetPersistence(
         .sort((left, right) => right.revision - left.revision)[0];
       if (!source) return null;
       const selection = source.selection;
-      if (selection.kind === "custom") {
-        return selection.settings.agentSource === "project"
-          ? { kind: "custom", settings: { ...selection.settings, agentPath: null, agentSource: null } }
-          : selection;
-      }
+      if (selection.kind === "custom") return selection;
       const profile = (await daemon.profiles.read()).profiles.find(item => item.id === selection.profileId);
-      return profile?.scope.kind === "global" ? selection
-        : { kind: "custom", settings: {
-          ...selection.settings,
-          ...(selection.settings.agentSource === "project" ? { agentPath: null, agentSource: null } : {}),
-        } };
+      return profile ? selection : { kind: "custom", settings: selection.settings };
     },
     write: async (slot, selection) => {
       if (slot.kind === "draft") {

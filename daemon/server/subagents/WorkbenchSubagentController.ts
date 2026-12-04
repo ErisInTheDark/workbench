@@ -455,11 +455,10 @@ export default class WorkbenchSubagentController {
       return { folder: { hostname: target.hostname, rootPath: target.rootPath }, profiles };
     }
     const cwd = requiredString(params, "cwd");
-    const project = await this.resolveProjectFromCwd(cwd, {
+    await this.resolveProjectFromCwd(cwd, {
       endpointName: "Workbench subagent profiles", ownerThreadId: typeof params.callerThreadId === "string" ? params.callerThreadId : null,
     });
-    const profiles = (await this.profileStore.read()).profiles.filter((profile) => profile.scope.kind === "global" || profile.scope.projectId === project.project.id);
-    return { profiles };
+    return { profiles: (await this.profileStore.read()).profiles };
   }
 
   private buildPromptContext(name: string, workbenchOrigin: string | undefined): WorkbenchMessageContext {
@@ -497,7 +496,7 @@ export default class WorkbenchSubagentController {
     const operation = this.createQueue.catch(() => undefined).then(async () => {
       await this.assertChildNameFree(caller.callerThreadId, caller.project.id, name);
       const profile = (await this.profileStore.read()).profiles.find((candidate) => candidate.id === profileId);
-      if (!profile || (profile.scope.kind === "project" && profile.scope.projectId !== caller.project.id)) throw new Error("That profile is not visible in this cwd project.");
+      if (!profile) throw new Error("That profile does not exist.");
       const reservationId = randomUUID();
       const now = Date.now();
       const reservation = await this.subagentStore.reserve({

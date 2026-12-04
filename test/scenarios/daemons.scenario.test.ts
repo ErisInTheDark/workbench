@@ -35,7 +35,7 @@ async function codexProfile(): Promise<WorkbenchComposerProfile> {
   const now = Date.now();
   return {
     id: randomUUID(), name: "codex fake networking", description: "Fake Codex profile for cross-daemon networking.",
-    scope: { kind: "global" }, harness: "codex", model, reasoningEffort: "low", serviceTier: null, agentPath: null, agentSource: null,
+    harness: "codex", model, reasoningEffort: "low", serviceTier: null, agentPath: null,
     createdAt: now, updatedAt: now,
   };
 }
@@ -131,8 +131,8 @@ async function createdSubagent(journey: ProviderThreadJourney, index: number, si
 }
 
 function selection(profile: WorkbenchComposerProfile): WorkbenchComposerProfileTargetSelection {
-  const { agentPath, agentSource, harness, model, reasoningEffort, serviceTier, contextWindowTokens } = profile;
-  return { kind: "profile", profileId: profile.id, settings: { agentPath, agentSource, harness, model, reasoningEffort, serviceTier, contextWindowTokens } };
+  const { agentPath, harness, model, reasoningEffort, serviceTier, contextWindowTokens } = profile;
+  return { kind: "profile", profileId: profile.id, settings: { agentPath, harness, model, reasoningEffort, serviceTier, contextWindowTokens } };
 }
 
 test("threads on two daemons network only through the app relay and the target's own grants", async t => {

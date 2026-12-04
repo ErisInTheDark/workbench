@@ -72,7 +72,7 @@ function draft(id: string, createdAt: number, options: { pinned?: boolean; snooz
   return {
     activityAt: createdAt,
     draft: {
-      attachments: [], clientUpdatedAt: createdAt, composerSettings: { agentPath: null, agentSource: null, harness: "codex", model: "", reasoningEffort: null, serviceTier: null }, createdAt,
+      attachments: [], clientUpdatedAt: createdAt, composerSettings: { agentPath: null, harness: "codex", model: "", reasoningEffort: null, serviceTier: null }, createdAt,
       draftId: fixtureIdentitySchemas.DraftIdSchema.parse(id), profileId: null, projectId: fixtureIdentityValues.ProjectId["project"], prompt: id, updatedAt: createdAt,
     },
     entryKind: "draft",

@@ -18,7 +18,7 @@ const request = WorkbenchThreadLaunchRequestSchema.parse({
   launchId, projectId, clientMessageId: "message-1",
   firstInput: [{ type: "text", text: "hello", text_elements: [] }],
   profile: { kind: "custom", settings: {
-    agentPath: null, agentSource: null, harness: "codex", model: "test",
+    agentPath: null, harness: "codex", model: "test",
     reasoningEffort: null, serviceTier: null,
   } },
 });

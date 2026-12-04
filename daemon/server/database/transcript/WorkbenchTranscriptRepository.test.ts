@@ -214,7 +214,7 @@ for (const imported of [canonicalWindow, providerTurnScope]) {
       const profiles = new WorkbenchTurnProfileRepository(database);
       const profile = { kind: "profile" as const, profileId: "saved", settings: {
         harness: "codex", model: "historical", reasoningEffort: "high",
-        serviceTier: null, agentPath: null, agentSource: null,
+        serviceTier: null, agentPath: null,
       } };
       repository.settle([threadObservation(), turnObservation("newer", 2)]);
       profiles.record("thread", "newer", profile);
@@ -236,7 +236,7 @@ test("metadata-only native catalogs fill profiles before transcript bodies are l
     const profiles = new WorkbenchTurnProfileRepository(database);
     const profile = { kind: "custom" as const, settings: {
       harness: "codex", model: "saved", reasoningEffort: "high",
-      serviceTier: null, agentPath: null, agentSource: null,
+      serviceTier: null, agentPath: null,
     } };
     repository.settle([threadObservation(), turnObservation("newer", 1)]);
     profiles.record("thread", "newer", profile);

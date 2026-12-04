@@ -19,7 +19,6 @@ function draft() {
     clientUpdatedAt: 3,
     composerSettings: {
       agentPath: null,
-      agentSource: null,
       harness: "codex",
       model: "model",
       reasoningEffort: null,

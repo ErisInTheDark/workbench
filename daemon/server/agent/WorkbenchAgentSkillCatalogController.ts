@@ -4,16 +4,14 @@
  */
 import { readWorkbenchInstructionOverlays } from "../lib/workbench/instructions/instruction-overlay-catalogue";
 import type { ResolvedProject } from "../lib/project";
-import {
-  listProjectSkillsFromRoot,
-  listUserInvocableAgentsFromResolvedProject,
-  readUserInvocableAgentDefinitionFromRoot,
-} from "../lib/workbench/project/project-agents-folder";
+import { listProjectSkillsFromRoot } from "../lib/workbench/project/project-agents-folder";
 import { EMPTY_PROJECT_SKILLS, type WorkbenchProjectSkills } from "../lib/workbench/skills/skill-discovery";
 import {
   buildWorkbenchLibraryBootstrapInstructions,
   listActiveWorkbenchSkillDefinitions,
+  listWorkbenchLibraryAgents,
   listWorkbenchLibraryInstructions,
+  readWorkbenchLibraryAgentDefinition,
 } from "../lib/workbench-library";
 
 interface WorkbenchAgentSkillCatalogOperations {
@@ -21,8 +19,8 @@ interface WorkbenchAgentSkillCatalogOperations {
   listActiveSkills: typeof listActiveWorkbenchSkillDefinitions;
   listInstructionPacks: typeof listWorkbenchLibraryInstructions;
   listProjectSkills: typeof listProjectSkillsFromRoot;
-  listUserAgents: typeof listUserInvocableAgentsFromResolvedProject;
-  readAgent: typeof readUserInvocableAgentDefinitionFromRoot;
+  listUserAgents: typeof listWorkbenchLibraryAgents;
+  readAgent: typeof readWorkbenchLibraryAgentDefinition;
   readInstructionOverlays: typeof readWorkbenchInstructionOverlays;
 }
 
@@ -31,8 +29,8 @@ const defaultOperations: WorkbenchAgentSkillCatalogOperations = {
   listActiveSkills: listActiveWorkbenchSkillDefinitions,
   listInstructionPacks: listWorkbenchLibraryInstructions,
   listProjectSkills: listProjectSkillsFromRoot,
-  listUserAgents: listUserInvocableAgentsFromResolvedProject,
-  readAgent: readUserInvocableAgentDefinitionFromRoot,
+  listUserAgents: listWorkbenchLibraryAgents,
+  readAgent: readWorkbenchLibraryAgentDefinition,
   readInstructionOverlays: readWorkbenchInstructionOverlays,
 };
 
@@ -47,16 +45,12 @@ export default class WorkbenchAgentSkillCatalogController {
     this.operations = { ...defaultOperations, ...operations };
   }
 
-  async listAgents(projectId: string) {
-    const project = await this.resolveProjectById(projectId);
-    return { data: await this.operations.listUserAgents(project) };
+  async listAgents() {
+    return { data: await this.operations.listUserAgents() };
   }
 
-  async readAgent(projectId: string, agentPath: string, provider: string) {
-    const readAgent = agentPath.startsWith("library:")
-      ? this.operations.readAgent(agentPath, "")
-      : this.resolveProjectById(projectId).then((project) => this.operations.readAgent(agentPath, project.root));
-    const data = await readAgent;
+  async readAgent(agentPath: string, provider: string) {
+    const data = await this.operations.readAgent(agentPath);
     const [providerGlobalDuplicate] = await this.containsGlobalGuidance(provider, [data.prompt]);
     return { providerGlobalDuplicate: providerGlobalDuplicate ?? false, data };
   }

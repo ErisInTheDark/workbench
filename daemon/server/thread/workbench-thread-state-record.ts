@@ -11,9 +11,9 @@ import { WorkbenchThreadIdSchema, type ProjectId } from "workbench-shared/workbe
 
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import { currentThreadTitleName, previousThreadTitles, WorkbenchThreadTitleHistoryEntrySchema, type WorkbenchThreadTitleHistoryEntry } from "workbench-shared/workbench/thread/thread-title-history";
+import { readComposerProfileSelection } from "workbench-shared/workbench/thread/composer-profile-selection";
 import {
   fromLegacyThreadIdentity,
-  WorkbenchComposerProfileSelectionSchema,
   WorkbenchHarnessSchema,
   WorkbenchThreadSidebarEntrySchema,
   type WorkbenchComposerProfileSelectionState,
@@ -132,7 +132,6 @@ function internalFields(value: unknown) {
     return { gitHistoryCleanedAt: null, mcpGeneration: null, profile: null, providerObserved: true, settledAt: null };
   }
   const record = value as Record<string, unknown>;
-  const profile = WorkbenchComposerProfileSelectionSchema.safeParse(record.profile);
   const titleHistory = z.array(WorkbenchThreadTitleHistoryEntrySchema).safeParse(record.titleHistory);
   return {
     ...(titleHistory.success ? { titleHistory: titleHistory.data } : {}),
@@ -142,7 +141,7 @@ function internalFields(value: unknown) {
     mcpGeneration: typeof record.mcpGeneration === "string" && record.mcpGeneration.trim()
       ? record.mcpGeneration.trim()
       : null,
-    profile: profile.success ? profile.data : null,
+    profile: readComposerProfileSelection(record.profile),
     providerObserved: record.providerObserved !== false,
     settledAt: typeof record.settledAt === "number" && Number.isFinite(record.settledAt) && record.settledAt >= 0
       ? Math.trunc(record.settledAt)

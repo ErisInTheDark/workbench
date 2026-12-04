@@ -29,7 +29,7 @@ test("accepted OpenCode turns save their exact selection once; steers and histor
     kind: "profile", profileId: "deliberate",
     settings: {
       harness: "opencode", model: "go/flash", reasoningEffort: "low", serviceTier: null,
-      agentPath: null, agentSource: null, contextWindowTokens: 200_000,
+      agentPath: null, contextWindowTokens: 200_000,
     },
   };
   for (const failProfile of [false, true]) {
@@ -440,7 +440,6 @@ test("admits a created session into thread state with its captured profile", asy
     profileId: "profile",
     settings: {
       agentPath: null,
-      agentSource: null,
       harness: "opencode" as const,
       model: "opencode/muse-spark-1.3-contributor-free",
       reasoningEffort: null,
@@ -515,7 +514,7 @@ test("an early created event waits for captured session ownership before history
     cwd: "C:/repo",
     profile: {
       kind: "custom",
-      settings: { agentPath: null, agentSource: null, harness: "opencode", model: "",
+      settings: { agentPath: null, harness: "opencode", model: "",
         reasoningEffort: null, serviceTier: null },
     },
   });
@@ -791,7 +790,7 @@ test("a profile with no model leaves the session's choice alone", async () => {
 
 test("a new turn applies the profile its admission resolves, not a stale saved snapshot of the linked profile", async () => {
   const switched: object[] = [];
-  const settings = { harness: "opencode", agentPath: null, agentSource: null, reasoningEffort: null, serviceTier: null };
+  const settings = { harness: "opencode", agentPath: null, reasoningEffort: null, serviceTier: null };
   const owner = operations({
     session: {
       get: async () => ({ ...session, model: { providerID: "go", id: "flash" } }),
@@ -836,7 +835,7 @@ test("a created session starts on its profile's effort", async () => {
   const { calls, owner } = profiledOperations({ effort: "high" });
   await owner.create({
     cwd: "C:/repo",
-    profile: { kind: "profile", profileId: "profile", settings: { agentPath: null, agentSource: null, harness: "opencode", model: "go/flash", reasoningEffort: "high", serviceTier: null } },
+    profile: { kind: "profile", profileId: "profile", settings: { agentPath: null, harness: "opencode", model: "go/flash", reasoningEffort: "high", serviceTier: null } },
     projectRoots: ["C:/repo"],
     projectLocation: { id: ProjectIdSchema.parse("00000000-0000-4000-8000-000000000003"), rootPath: "C:/repo", launchId: "84f3661a-1ba2-4191-8118-851255a5f1de" },
   });
@@ -1421,8 +1420,7 @@ test("accepted OpenCode roots record their applied model and keep storage failur
   context.mock.method(console, "warn", () => undefined);
   const usage: string[] = [];
   const profile = { kind: "custom", settings: {
-    harness: "opencode", model: "opencode-go/model", agentPath: null, agentSource: null,
-    reasoningEffort: null, serviceTier: null,
+    harness: "opencode", model: "opencode-go/model", agentPath: null,    reasoningEffort: null, serviceTier: null,
   } };
   const make = (fail: boolean) => {
     const owner = operations({

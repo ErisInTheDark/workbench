@@ -15,7 +15,7 @@ export const voiceDaemonRequests = {
   "voice/agents": defineDaemonRequest<object, { data: WorkbenchAgentOption[] }>()({
     route: "installation",
     result: z.object({ data: z.array(z.object({
-      name: z.string(), path: z.string(), description: z.string(), source: z.literal("library"), sourceLabel: z.string(),
+      name: z.string(), path: z.string(), description: z.string(),
     }).passthrough()) }),
   }),
   "voice/prepare": defineDaemonRequest<object, { ok: true }>()({ route: "installation", result: ok }),

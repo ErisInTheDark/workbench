@@ -20,8 +20,7 @@ const threadId = WorkbenchThreadIdSchema.parse("00000000-0000-4000-8000-00000000
 const turnId = WorkbenchTurnIdSchema.parse("00000000-0000-4000-8000-000000000002");
 const projectId = ProjectIdSchema.parse("00000000-0000-4000-8000-000000000003");
 const selection = { kind: "custom" as const, settings: {
-  harness: "claude", model: "sonnet", agentPath: null, agentSource: null,
-  reasoningEffort: null, serviceTier: null,
+  harness: "claude", model: "sonnet", agentPath: null,  reasoningEffort: null, serviceTier: null,
 } };
 
 interface Captured {

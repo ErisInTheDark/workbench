@@ -22,7 +22,7 @@ function thread(threadId = parentId): Extract<WorkbenchThreadSidebarEntry, { ent
     previousTitles: [{ title: "older title", usedAt: 1 }],
     profile: {
       kind: "custom",
-      settings: { agentPath: null, agentSource: null, harness: "codex", model: "gpt", reasoningEffort: null, serviceTier: null },
+      settings: { agentPath: null, harness: "codex", model: "gpt", reasoningEffort: null, serviceTier: null },
     },
     title: "heavy",
   };

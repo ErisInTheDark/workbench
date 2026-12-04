@@ -69,7 +69,7 @@ test("native identity admission and launch creation commit as one database fact"
     database.prepare("INSERT INTO workbench_projects(id) VALUES (?)").run(testProjectIds.project);
     launch.reserve({
       launchId, projectId: testProjectIds.project,
-      profile: { kind: "custom", settings: { agentPath: null, agentSource: null,
+      profile: { kind: "custom", settings: { agentPath: null,
         harness: "codex", model: "test", reasoningEffort: null, serviceTier: null } },
       firstInput: [{ type: "text", text: "hello", text_elements: [] }], clientMessageId: "message",
     }, { rootPath: "C:/project", roots: ["C:/project"] });
@@ -554,7 +554,7 @@ test("turn identity relinks its FK graph while retaining native and old public r
     const profiles = new WorkbenchTurnProfileRepository(database);
     const profile = { kind: "custom" as const, settings: {
       harness: "codex", model: "applied", reasoningEffort: "high",
-      serviceTier: null, agentPath: null, agentSource: null,
+      serviceTier: null, agentPath: null,
     } };
     profiles.record(threadId, previousTurnId, profile);
     const beforeItems = database.prepare("SELECT * FROM thread_items").all() as Array<Record<string, string | number | null>>;

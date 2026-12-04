@@ -41,10 +41,10 @@ export default class VoiceSettingsStore {
       upsertRow(workbenchHarnesses, { id: settings.harness }, { conflictColumns: ["id"], updateColumns: ["id"] }),
       upsertRow(voiceSettings, {
         id: "voice", harness: settings.harness, model: settings.model, agent_path: null,
-        agent_source: null, reasoning_effort: "none",
+        reasoning_effort: "none",
         service_tier: null, context_window_tokens: null, ...recordAudio,
       }, { conflictColumns: ["id"], updateColumns: [
-        "harness", "model", "agent_path", "agent_source", "reasoning_effort", "service_tier", "context_window_tokens",
+        "harness", "model", "agent_path", "reasoning_effort", "service_tier", "context_window_tokens",
         ...parsed.recordAudio === undefined ? [] : ["record_audio" as const],
       ] }),
       deleteRows(voiceProfileLink, { id: "voice" }),

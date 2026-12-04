@@ -31,7 +31,7 @@ test("one launch id retains its immutable intent and never reopens dispatched cr
       profile: {
         kind: "custom",
         settings: {
-          agentPath: null, agentSource: null, harness: "codex", model: "test-model",
+          agentPath: null, harness: "codex", model: "test-model",
           reasoningEffort: null, serviceTier: null,
         },
       },
@@ -69,7 +69,7 @@ test("an interrupted first send settles only from delivered matching client-mess
     const request = WorkbenchThreadLaunchRequestSchema.parse({
       launchId, projectId, clientMessageId: "first-message",
       profile: { kind: "custom", settings: {
-        agentPath: null, agentSource: null, harness: "codex", model: "test",
+        agentPath: null, harness: "codex", model: "test",
         reasoningEffort: null, serviceTier: null,
       } },
       firstInput: [{ type: "text", text: "hello", text_elements: [] }],

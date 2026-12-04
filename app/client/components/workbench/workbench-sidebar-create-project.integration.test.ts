@@ -38,7 +38,7 @@ test("persisted creation history survives browsing other selected projects and r
   const logicalB = logical.find(project => project.locations.some(location => location.target.projectId === b.id))!;
   const selectedProjectIds = [logicalA.id, logicalB.id];
   const selection = { kind: "custom" as const, settings: {
-    agentPath: null, agentSource: null, harness: "codex" as const, model: "test",
+    agentPath: null, harness: "codex" as const, model: "test",
     reasoningEffort: null, serviceTier: null,
   } };
   const save = (project: typeof logicalA) => {

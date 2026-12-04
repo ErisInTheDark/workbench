@@ -206,7 +206,6 @@ test("retargeting a durable draft sends only presentation input fields", async c
     references: [],
     selection: { kind: "custom" as const, settings: {
       agentPath: null,
-      agentSource: null,
       harness: "codex" as const,
       model: "model",
       reasoningEffort: null,
@@ -930,7 +929,7 @@ async function openRetainedDraft(context: TestContext) {
     locations: [{ target: location, logicalProjectId: logicalId, identityKey: "local://bak", name: "bak", rootPath: project.rootPath }],
     defaults: [], folders: [], members: [], divergences: [], sourceMappings: [],
     drafts: [{ id: draft.id, logicalProjectId: logicalId, target: location, prompt: "retained draft words",
-      selection: { kind: "custom", settings: { agentPath: null, agentSource: null, harness: "codex",
+      selection: { kind: "custom", settings: { agentPath: null, harness: "codex",
         model: "model", reasoningEffort: null, serviceTier: null, contextWindowTokens: null } },
       updatedAt: 1, revision: 1, phase: "unsent", pinned: false, snoozed: false,
       launchId: null, acceptedThreadId: null, attachments: [] }],

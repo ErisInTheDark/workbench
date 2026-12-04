@@ -148,6 +148,7 @@ const databaseReleases = Object.freeze({
   openCodeProviderConfig: release(138, "71f68f034fb7890ab3d49cd43d8c6b57266380f7687358aa8f53e3f76768886d"),
   openCodeModelContextWindow: release(139, "213eb4f495dacba9657752eec498d04cf28e318a5de036273be1d0a69454a7a7"),
   modelResponseTimings: release(140, "dd58080e98147698e8c69f3bd82ec068c3674bca8b41418c7693c268abdc4fa8"),
+  libraryAgentsOnly: release(141, "4420d9d4e5e14e3701065c593343e64843c1c5f20e011350380e0d3c7b273c74"),
 });
 
 export default databaseReleases;

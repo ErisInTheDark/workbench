@@ -51,7 +51,7 @@ test("presentation attachments admit bounded bytes and reject unsupported media"
           id: draftId, logicalProjectId: registered.projects[0]!.id,
           target: { daemonId, projectId }, prompt: "hello", updatedAt: 1,
           selection: { kind: "custom", settings: {
-            agentPath: null, agentSource: null, harness: "codex", model: "test",
+            agentPath: null, harness: "codex", model: "test",
             reasoningEffort: null, serviceTier: null,
           } },
         },

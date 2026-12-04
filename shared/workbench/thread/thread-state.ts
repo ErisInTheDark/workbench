@@ -79,7 +79,7 @@ import { WorkbenchThreadEventSubscriptionSchema } from "./thread-event-subscript
 
 import GitArcPathSet from "../git/GitArcPathSet.ts";
 import { GitArcChangeTotalsSchema } from "../git/git-arc-change-totals.ts";
-import { WorkbenchComposerProfileSelectionSchema, WorkbenchComposerSettingsSchema } from "./composer-profile-selection.ts";
+import { readComposerSettings, WorkbenchComposerProfileSelectionSchema, WorkbenchComposerSettingsSchema } from "./composer-profile-selection.ts";
 import { ThreadDisplayLayoutSchema } from "./thread-display-layout.ts";
 import { WorkbenchThreadTitleHistoryEntrySchema } from "./thread-title-history.ts";
 import type { WorkbenchThreadSidebarRow } from "./thread-sidebar-row.ts";
@@ -222,19 +222,16 @@ const WorkbenchThreadDraftInputSchema = z.object({
 }).strict();
 
 export const WorkbenchThreadDraftSchema = WorkbenchThreadDraftInputSchema.transform((draft, context) => {
-  const settings = WorkbenchComposerSettingsSchema.safeParse(draft.composerSettings);
-  if (!settings.success && !draft.harness) {
+  const settings = readComposerSettings(draft.composerSettings);
+  if (!settings && !draft.harness) {
     context.addIssue({ code: "custom", message: "Draft requires composer settings or a legacy harness.", path: ["composerSettings"] });
     return z.NEVER;
   }
   const { agent, harness, model, reasoningEffort, serviceTier, ...body } = draft;
   return {
     ...body,
-    composerSettings: settings.success
-      ? settings.data
-      : {
+    composerSettings: settings ?? {
         agentPath: agent ?? null,
-        agentSource: null,
         harness: harness!,
         model: model ?? "",
         reasoningEffort: reasoningEffort ?? null,

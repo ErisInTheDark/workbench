@@ -42,13 +42,13 @@ test("catalog delegates source reads and excludes globally installed instruction
     listActiveSkills: async (projectSkills) => projectSkills?.layers.flatMap(layer => layer.skills) ?? [],
     listInstructionPacks: async () => instructionPacks,
     listProjectSkills: async (root) => { projectRoots.push(root); return { layers: [{ source: "project", directory: root, skills: [projectSkill] }], hiddenNames: [] }; },
-    listUserAgents: async (resolvedProject) => { projectRoots.push(resolvedProject.root); return [agent]; },
-    readAgent: async (_agentPath, root) => { projectRoots.push(root); return agent; },
+    listUserAgents: async () => [agent],
+    readAgent: async () => agent,
     readInstructionOverlays: async () => ({ checklists: [], modes: [] }),
   });
 
-  assert.deepEqual(await controller.listAgents("project"), { data: [agent] });
-  assert.deepEqual(await controller.readAgent("project", agent.path, "provider-a"), {
+  assert.deepEqual(await controller.listAgents(), { data: [agent] });
+  assert.deepEqual(await controller.readAgent(agent.path, "provider-a"), {
     providerGlobalDuplicate: true,
     data: agent,
   });
@@ -63,9 +63,9 @@ test("catalog delegates source reads and excludes globally installed instruction
     instructions: "assembled",
   });
   assert.deepEqual(bootstrapOptions?.skipInstructionPackContents, ["GLOBAL PACK"]);
-  assert.deepEqual(resolvedProjectIds, ["project", "project", "project"]);
-  assert.deepEqual(projectRoots, ["C:/repo", "C:/repo", "C:/repo"]);
-  assert.equal((await controller.readAgent("project", agent.path, "provider-b")).providerGlobalDuplicate, false);
+  assert.deepEqual(resolvedProjectIds, ["project"]);
+  assert.deepEqual(projectRoots, ["C:/repo"]);
+  assert.equal((await controller.readAgent(agent.path, "provider-b")).providerGlobalDuplicate, false);
   await controller.readSkills("project", "provider-b");
   assert.deepEqual(bootstrapOptions?.skipInstructionPackContents, []);
 });

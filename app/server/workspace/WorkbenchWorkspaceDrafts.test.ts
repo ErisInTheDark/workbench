@@ -32,11 +32,11 @@ const model: WorkbenchModelOption = {
 };
 
 function settings(model: string, harness: WorkbenchHarness = "codex"): WorkbenchComposerSettings {
-  return { agentPath: null, agentSource: null, harness, model, reasoningEffort: null, serviceTier: null };
+  return { agentPath: null, harness, model, reasoningEffort: null, serviceTier: null };
 }
 
 function definition(profileId: string, configured: WorkbenchComposerSettings): WorkbenchComposerProfile {
-  return { ...configured, id: profileId, name: profileId, scope: { kind: "global" }, createdAt: 1, updatedAt: 2 };
+  return { ...configured, id: profileId, name: profileId, createdAt: 1, updatedAt: 2 };
 }
 
 async function fixture(

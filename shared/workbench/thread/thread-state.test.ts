@@ -284,7 +284,7 @@ test("project placement includes settled work and drafts until they are archived
   const draft = {
     activityAt: 2, entryKind: "draft",
     draft: {
-      attachments: [], clientUpdatedAt: 2, composerSettings: { agentPath: null, agentSource: null,
+      attachments: [], clientUpdatedAt: 2, composerSettings: { agentPath: null,
         harness: "codex", model: "", reasoningEffort: null, serviceTier: null }, createdAt: 2,
       draftId: fixtureIdentityValues.DraftId.draft, profileId: null,
       projectId: fixtureIdentityValues.ProjectId.project, prompt: "Draft", updatedAt: 2,
@@ -354,7 +354,7 @@ test("snoozed draft grouping takes precedence over its retained pin", () => {
   const entry: Extract<WorkbenchThreadSidebarEntry, { entryKind: "draft" }> = {
     activityAt: 1,
     draft: {
-      attachments: [], clientUpdatedAt: 1, composerSettings: { agentPath: null, agentSource: null, harness: "codex", model: "", reasoningEffort: null, serviceTier: null }, createdAt: 1,
+      attachments: [], clientUpdatedAt: 1, composerSettings: { agentPath: null, harness: "codex", model: "", reasoningEffort: null, serviceTier: null }, createdAt: 1,
       draftId, profileId: null, projectId: fixtureIdentityValues.ProjectId["project"], prompt: "Pinned draft", updatedAt: 1,
     },
     entryKind: "draft",
@@ -384,7 +384,6 @@ test("legacy draft settings conform from reload-compatible flattened fields", ()
   });
   assert.deepEqual(draft.composerSettings, {
     agentPath: "legacy-agent.md",
-    agentSource: null,
     harness: "codex",
     model: "legacy-model",
     reasoningEffort: "high",

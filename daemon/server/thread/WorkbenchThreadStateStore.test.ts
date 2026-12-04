@@ -123,7 +123,7 @@ test("project-qualified draft replacement preserves a moved draft until its own 
     const draft: WorkbenchThreadDraft = {
       draftId: fixtureIdentityValues.DraftId["00000000-0000-4000-8000-000000000001"], projectId: fixtureIdentityValues.ProjectId["first"],
       attachments: [{ id: "attachment", url: "data:text/plain,kept" }],
-      composerSettings: { harness: "codex", agentPath: null, agentSource: null, model: "model", reasoningEffort: null, serviceTier: null },
+      composerSettings: { harness: "codex", agentPath: null, model: "model", reasoningEffort: null, serviceTier: null },
       profileId: null, prompt: "kept", clientUpdatedAt: 2, createdAt: 1, updatedAt: 2,
     };
     const document = (drafts: WorkbenchThreadDraft[]) => ({ version: 4, records: [], drafts: drafts.map(value => ({ ...value, pinned: true, snoozed: false })) });

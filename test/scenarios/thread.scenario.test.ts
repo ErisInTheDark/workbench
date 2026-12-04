@@ -120,10 +120,10 @@ async function verifyOpenCodeSteerCuts(input: {
     const bareProof = passphrase();
     const endedProof = passphrase();
     const steer = `Stop deliberating. Reply with exactly: ${steerProof}`;
-    const { agentPath, agentSource, harness, reasoningEffort, serviceTier, contextWindowTokens } = profile;
+    const { agentPath, harness, reasoningEffort, serviceTier, contextWindowTokens } = profile;
     const selection: WorkbenchComposerProfileTargetSelection = {
       kind: "custom",
-      settings: { agentPath, agentSource, harness, model, reasoningEffort, serviceTier, contextWindowTokens },
+      settings: { agentPath, harness, model, reasoningEffort, serviceTier, contextWindowTokens },
     };
     // The steered step first answers in bare text, which is cut and hinted; the retried step answers through the
     // commentary tool. That answer ends the turn with its task unfinished, so Workbench continues it once to completion,
@@ -223,10 +223,10 @@ async function verifyCodexMachineArcs(input: {
       { tool: { nameSuffix: "thread_state", arguments: SCENARIO_COMPLETION } },
       { text: "Machine edit done." },
     ]);
-    const { agentPath, agentSource, harness, model, reasoningEffort, serviceTier, contextWindowTokens } = profile;
+    const { agentPath, harness, model, reasoningEffort, serviceTier, contextWindowTokens } = profile;
     threadId = await runtime.launchDraft(daemonProject.id, {
       kind: "profile", profileId: profile.id,
-      settings: { agentPath, agentSource, harness, model, reasoningEffort, serviceTier, contextWindowTokens },
+      settings: { agentPath, harness, model, reasoningEffort, serviceTier, contextWindowTokens },
     }, `Change ${display} from before to after.`);
     // The whole edit is a few scripted steps; a stall fails here with its transcript instead of eating the runner budget.
     const owner = new ProviderThreadJourney(runtime, "codex", daemonProject.id, threadId, AbortSignal.any([signal, AbortSignal.timeout(90_000)]));
@@ -488,23 +488,23 @@ test("selected providers complete the shared thread boundary journey in one clon
   if (selectedSelection.codex) profiles.codex = {
     id: randomUUID(), name: `codex ${selectedSelection.codex} scenario`,
     description: `Explicit ${selectedSelection.codex}-model Codex provider diagnostic.`,
-    scope: { kind: "global" }, harness: "codex", model: await readCachedCodexModel(),
-    reasoningEffort: "low", serviceTier: null, agentPath: null, agentSource: null,
+    harness: "codex", model: await readCachedCodexModel(),
+    reasoningEffort: "low", serviceTier: null, agentPath: null,
     createdAt: now, updatedAt: now,
   };
   if (selectedSelection.opencode) profiles.opencode = {
     id: randomUUID(), name: `opencode ${selectedSelection.opencode} scenario`,
     description: `Explicit ${selectedSelection.opencode}-model OpenCode provider diagnostic.`,
-    scope: { kind: "global" }, harness: "opencode",
+    harness: "opencode",
     model: selectedSelection.opencode === "fake" ? "workbench-fake/fake-model" : modelId,
-    reasoningEffort: null, serviceTier: null, agentPath: null, agentSource: null,
+    reasoningEffort: null, serviceTier: null, agentPath: null,
     createdAt: now, updatedAt: now,
   };
   if (selectedSelection.claude) profiles.claude = {
     id: randomUUID(), name: `claude ${selectedSelection.claude} scenario`,
     description: "Claude Code provider diagnostic through the installed executable.",
-    scope: { kind: "global" }, harness: "claude", model: "sonnet",
-    reasoningEffort: null, serviceTier: null, agentPath: null, agentSource: null,
+    harness: "claude", model: "sonnet",
+    reasoningEffort: null, serviceTier: null, agentPath: null,
     createdAt: now, updatedAt: now,
   };
   const activeProfiles = selectedProviders.map(provider => profiles[provider]!);
@@ -738,10 +738,10 @@ test("selected providers complete the shared thread boundary journey in one clon
       ]);
     }
     assert.ok(journeyGate);
-    const { agentPath, agentSource, harness, model, reasoningEffort, serviceTier, contextWindowTokens } = profile;
+    const { agentPath, harness, model, reasoningEffort, serviceTier, contextWindowTokens } = profile;
     const selection: WorkbenchComposerProfileTargetSelection = {
       kind: "profile", profileId: profile.id,
-      settings: { agentPath, agentSource, harness, model, reasoningEffort, serviceTier, contextWindowTokens },
+      settings: { agentPath, harness, model, reasoningEffort, serviceTier, contextWindowTokens },
     };
     await runtime.projectThreads(project.id);
     if (provider === "codex" && mode === "fake") {
@@ -1208,11 +1208,11 @@ test("selected providers complete the shared thread boundary journey in one clon
     const relocations = await Promise.allSettled(selectedProviders.flatMap(provider => {
       const fakeModel = fakeModels[provider];
       if (!fakeModel) return [];
-      const { agentPath, agentSource, harness, model, reasoningEffort, serviceTier, contextWindowTokens } = profiles[provider]!;
+      const { agentPath, harness, model, reasoningEffort, serviceTier, contextWindowTokens } = profiles[provider]!;
       return [runProviderRelocation({
         runtime, provider, fakeModel, signal: scenarioSignal,
         selection: { kind: "profile", profileId: profiles[provider]!.id,
-          settings: { agentPath, agentSource, harness, model, reasoningEffort, serviceTier, contextWindowTokens } },
+          settings: { agentPath, harness, model, reasoningEffort, serviceTier, contextWindowTokens } },
       })];
     }));
     const relocationFailures = relocations.filter(result => result.status === "rejected").map(result => result.reason);
@@ -1220,11 +1220,11 @@ test("selected providers complete the shared thread boundary journey in one clon
     // Scripted models only, one at a time around the ring, so each provider's script stays in order.
     const switchable = selectedProviders.filter(provider => fakeModels[provider]);
     const side = (provider: Provider) => {
-      const { agentPath, agentSource, harness, model, reasoningEffort, serviceTier, contextWindowTokens } = profiles[provider]!;
+      const { agentPath, harness, model, reasoningEffort, serviceTier, contextWindowTokens } = profiles[provider]!;
       return {
         provider, fakeModel: fakeModels[provider]!,
         selection: { kind: "profile" as const, profileId: profiles[provider]!.id,
-          settings: { agentPath, agentSource, harness, model, reasoningEffort, serviceTier, contextWindowTokens } },
+          settings: { agentPath, harness, model, reasoningEffort, serviceTier, contextWindowTokens } },
       };
     };
     if (switchable.length > 1) {

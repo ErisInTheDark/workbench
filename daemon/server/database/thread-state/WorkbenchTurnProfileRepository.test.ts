@@ -16,7 +16,7 @@ function profile(model: string, effort = "high"): WorkbenchComposerProfileTarget
     kind: "profile", profileId: "mutable-definition",
     settings: {
       harness: "codex", model, reasoningEffort: effort, serviceTier: "fast",
-      agentPath: "agents/test.md", agentSource: "project", contextWindowTokens: 200_000,
+      agentPath: "library:agents/test.md", contextWindowTokens: 200_000,
     },
   };
 }

@@ -356,7 +356,7 @@ export default class WorkbenchThreadStateRelationalRepository {
           draftId: row.draft_id, projectId: row.project_id,
           prompt: row.prompt, profileId: row.profile_id,
           composerSettings: {
-            harness: row.harness_id, agentPath: row.agent_path, agentSource: row.agent_source,
+            harness: row.harness_id, agentPath: row.agent_path,
             model: row.model, reasoningEffort: row.reasoning_effort, serviceTier: row.service_tier,
             ...(row.context_window_tokens !== null ? { contextWindowTokens: row.context_window_tokens as number } : {}),
           },
@@ -383,7 +383,7 @@ export default class WorkbenchThreadStateRelationalRepository {
         this.writeDomainFact("workbench_thread_drafts", ["id"], {
           id, draft_id: draft.draftId, project_id: draft.projectId, harness_id: draft.composerSettings.harness,
           prompt: draft.prompt, profile_id: draft.profileId, agent_path: draft.composerSettings.agentPath,
-          agent_source: draft.composerSettings.agentSource, model: draft.composerSettings.model,
+          model: draft.composerSettings.model,
           reasoning_effort: draft.composerSettings.reasoningEffort, service_tier: draft.composerSettings.serviceTier,
           context_window_tokens: draft.composerSettings.contextWindowTokens ?? null,
           pinned: Number(stored.pinned), snoozed: Number(stored.snoozed), client_updated_at: draft.clientUpdatedAt,

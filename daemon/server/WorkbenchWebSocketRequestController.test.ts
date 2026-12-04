@@ -104,7 +104,7 @@ test("voice RPC binds events and audio admission to the initiating connection", 
   let cancelled = 0;
   const voice = new WorkbenchVoiceController({
     recognizer: { async prepare() {}, async dispose() {}, async send(request) { if (request.type === "audio") audio++; } },
-    async resolveSettings() { return { harness: "codex", model: "luna", reasoningEffort: "none", agentPath: null, agentSource: null, serviceTier: null }; },
+    async resolveSettings() { return { harness: "codex", model: "luna", reasoningEffort: "none", agentPath: null, serviceTier: null }; },
     instructions: async () => "voice",
     provider: () => ({ async prepare() {}, async start() { return { directory: "/scratch" }; }, async input() {}, async finish() {}, async cancel() { cancelled++; } }),
   });

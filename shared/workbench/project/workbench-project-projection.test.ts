@@ -33,7 +33,7 @@ test("pinned draft summaries use app facts even when the source is offline", () 
       phase: "unsent", revision: 1, pinned: true, snoozed: false, launchId: null, acceptedThreadId: null,
       attachments: [{ id: "image", mediaType: "image/png", contentHash: "stored" }],
       selection: { kind: "custom", settings: { harness: "codex", model: "", agentPath: null,
-        agentSource: null, reasoningEffort: null, serviceTier: null } },
+        reasoningEffort: null, serviceTier: null } },
     }],
   };
   const projects = projectLogicalProjects(snapshot, new Map());
@@ -498,7 +498,7 @@ test("an in-flight launch's draft holds its new thread's slot until accepted; an
   const draft = (id: string, prompt: string, updatedAt: number, launch: string | null): PresentationSnapshot["drafts"][number] => ({
     id: DraftIdSchema.parse(id), logicalProjectId: remoteId, target: { daemonId: first, projectId: concrete },
     prompt, selection: { kind: "custom", settings: {
-      agentPath: null, agentSource: null, harness: "codex", model: "", reasoningEffort: null, serviceTier: null,
+      agentPath: null, harness: "codex", model: "", reasoningEffort: null, serviceTier: null,
     } },
     updatedAt, revision: 1, phase: launch ? "submitting" : "unsent", pinned: false, snoozed: false,
     launchId: launch, acceptedThreadId: null, attachments: [],
@@ -550,7 +550,7 @@ test("merged project rows keep priority and lifecycle layers across daemon folde
       id: DraftIdSchema.parse("00000000-0000-4000-8000-000000000001"),
       logicalProjectId: remoteId, target: { daemonId: second, projectId: concrete },
       prompt: "draft", selection: { kind: "custom", settings: {
-        agentPath: null, agentSource: null, harness: "codex", model: "",
+        agentPath: null, harness: "codex", model: "",
         reasoningEffort: null, serviceTier: null,
       } },
       updatedAt: 2, revision: 1, phase: "unsent", pinned: false, snoozed: false,

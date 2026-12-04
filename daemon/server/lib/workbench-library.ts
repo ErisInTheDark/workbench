@@ -10,7 +10,6 @@
  *   active skills can skip the instruction mirror.
  * - WorkbenchSkillLocation/locateWorkbenchSkill: every precedence layer's copy of one skill, for finding its editable source.
  * - listWorkbenchLibraryAgents/readWorkbenchLibraryAgentDefinition: discover and load library agent files.
- * - isAgentMarkdownFile/isAgentUserInvocable/getAgentNameFromFileName: agent file rules shared by library and project agents.
  * - listWorkbenchLibraryInstructions: discover cached universal Workbench instruction packs.
  * - WorkbenchLibraryBootstrapInstructionsOptions: controls duplicate instruction-pack filtering.
  * - buildWorkbenchLibraryBootstrapInstructions/buildWorkbenchSkillManifestInstructions/buildWorkbenchSkillCatalog/buildWorkbenchActivatedSkillCatalog: build skill catalogs and universal instructions;
@@ -185,15 +184,15 @@ async function readTextFile(filePath: string) {
   }
 }
 
-export function isAgentMarkdownFile(fileName: string) {
+function isAgentMarkdownFile(fileName: string) {
   return fileName.endsWith(".md") && !isExcludedWorkbenchLibraryFile(fileName);
 }
 
-export function isAgentUserInvocable(frontmatter: Map<string, string> | null) {
+function isAgentUserInvocable(frontmatter: Map<string, string> | null) {
   return frontmatter?.get("user-invocable") !== "false";
 }
 
-export function getAgentNameFromFileName(fileName: string) {
+function getAgentNameFromFileName(fileName: string) {
   return fileName.replace(/\.md$/i, "");
 }
 
@@ -413,8 +412,6 @@ export async function listWorkbenchLibraryAgents(): Promise<WorkbenchAgentOption
       description: frontmatter?.get("description") ?? "",
       name: frontmatter?.get("name") ?? getAgentNameFromFileName(entry.name),
       path: createLibraryAgentId(relativePath),
-      source: "library",
-      sourceLabel: "Workbench Library",
     });
   }
 
@@ -438,8 +435,6 @@ export async function readWorkbenchLibraryAgentDefinition(agentPath: string): Pr
     name: frontmatter?.get("name") ?? getAgentNameFromFileName(path.basename(relativePath)),
     path: createLibraryAgentId(relativePath),
     prompt: content.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "").trim(),
-    source: "library",
-    sourceLabel: "Workbench Library",
   };
 }
 

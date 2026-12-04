@@ -156,7 +156,7 @@ test("one app import survives tab-like refresh signals and an unreadable image c
     }
     if (method === "thread/presentation/export") {
       const settings = {
-        agentPath: null, agentSource: null, harness: "codex", model: "model",
+        agentPath: null, harness: "codex", model: "model",
         reasoningEffort: null, serviceTier: null, contextWindowTokens: null,
       };
       return { projectId, sourceRevision: 1, nextCursor: null, drafts: [

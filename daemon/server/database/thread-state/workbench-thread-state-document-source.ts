@@ -17,9 +17,8 @@ import type { ProjectId } from "workbench-shared/workbench/identity";
 
 import type { WorkbenchStoredSubagent } from "../../subagents/workbench-subagent-record.ts";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
+import { readComposerProfileSelection, readComposerSettings } from "workbench-shared/workbench/thread/composer-profile-selection";
 import {
-  WorkbenchComposerProfileSelectionSchema,
-  WorkbenchComposerSettingsSchema,
   WorkbenchThreadDraftAttachmentSchema,
   WorkbenchThreadDraftSchema,
   type WorkbenchComposerProfileSelectionState,
@@ -75,10 +74,10 @@ function decodeJson(encoded: string, identity: string): unknown {
 
 function parseDraft(value: unknown, projectId: ProjectId): StoredDraft {
   const record = asRecord(value);
-  const settings = WorkbenchComposerSettingsSchema.safeParse(record.composerSettings);
+  const settings = readComposerSettings(record.composerSettings);
   const identity = StoredDraftIdentitySchema.safeParse({
     ...record,
-    harness: settings.success ? settings.data.harness : record.harness,
+    harness: settings?.harness ?? record.harness,
   });
   if (!identity.success) {
     throw new Error(`Stored project ${projectId} contains a draft without a recoverable identity.`);
@@ -87,11 +86,8 @@ function parseDraft(value: unknown, projectId: ProjectId): StoredDraft {
     throw new Error(`Stored project ${projectId} contains unsupported draft attachments.`);
   }
   const harness = identity.data.harness;
-  const composerSettings = settings.success
-    ? settings.data
-    : {
+  const composerSettings = settings ?? {
       agentPath: typeof record.agent === "string" ? record.agent : null,
-      agentSource: null,
       harness,
       model: typeof record.model === "string" ? record.model : "",
       reasoningEffort: typeof record.reasoningEffort === "string" ? record.reasoningEffort : null,
@@ -146,11 +142,10 @@ export function parseProjectDocument(encoded: string, projectId: ProjectId): Pro
     return parsed.data;
   });
   const drafts = Array.isArray(source.drafts) ? source.drafts.map((draft) => parseDraft(draft, projectId)) : [];
-  const profile = WorkbenchComposerProfileSelectionSchema.safeParse(source.newThreadProfile);
   return {
     displayOrder: normalizeThreadDisplayLayout(source.displayOrder),
     drafts,
-    newThreadProfile: profile.success ? profile.data : null,
+    newThreadProfile: readComposerProfileSelection(source.newThreadProfile),
     records,
   };
 }
@@ -203,12 +198,11 @@ export function parseProjectImport(encoded: string, projectId: ProjectId): Proje
   if (Array.isArray(source.drafts)) {
     source.drafts.forEach((value, index) => {
       const { agent, harness, model, reasoningEffort, serviceTier, composerSettings, ...facts } = asRecord(value);
-      const settings = WorkbenchComposerSettingsSchema.safeParse(composerSettings);
       preserve({
         ...facts,
-        composerSettings: settings.success ? settings.data : {
+        composerSettings: readComposerSettings(composerSettings) ?? {
           agentPath: typeof agent === "string" ? agent : null,
-          agentSource: null, harness,
+          harness,
           model: typeof model === "string" ? model : "",
           reasoningEffort: typeof reasoningEffort === "string" ? reasoningEffort : null,
           serviceTier: serviceTier === "fast" ? "fast" : null,

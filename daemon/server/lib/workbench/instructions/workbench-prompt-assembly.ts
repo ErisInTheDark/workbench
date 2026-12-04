@@ -13,10 +13,7 @@
  */
 import path from "node:path";
 
-import {
-  listProjectSkillsFromRoot,
-  readUserInvocableAgentDefinitionFromRoot,
-} from "../project/project-agents-folder";
+import { listProjectSkillsFromRoot } from "../project/project-agents-folder";
 import { EMPTY_PROJECT_SKILLS } from "../skills/skill-discovery";
 import type {
   WorkbenchAgentDefinition,
@@ -34,10 +31,7 @@ import {
 import {
   normalizeWorkbenchLibraryPath,
 } from "../../workbench-library-paths";
-import {
-  isWorkbenchLibraryAgentPath,
-  normalizeWorkbenchAgentPath,
-} from "workbench-shared/workbench/agent-paths";
+import { normalizeWorkbenchAgentPath } from "workbench-shared/workbench/agent-paths";
 import {
   createLibraryInstructionFileGeneration,
   type LibraryInstructionFileGeneration,
@@ -98,8 +92,6 @@ async function readLibraryAgentDefinition(
     name: frontmatter?.get("name") ?? getAgentNameFromFileName(path.basename(relativePath)),
     path: definitionPath,
     prompt: stripWorkbenchInstructionFrontmatter(content),
-    source: "library",
-    sourceLabel: "Workbench Library",
   };
 }
 
@@ -124,21 +116,12 @@ async function readSelectedAgentDefinition(
   }
 
   try {
-    if (isWorkbenchLibraryAgentPath(selectedAgentPath)) {
-      const relativePath = selectedAgentPath.slice("library:".length).replace(/^\/+/u, "");
-      return await readLibraryAgentDefinition(
-        relativePath,
-        selectedAgentPath,
-        instructionFiles,
-        { requireUserInvocable: true },
-      );
-    }
-    const promptRoot = getPrimaryPromptRoot(context);
-    if (!promptRoot?.rootPath.trim()) {
-      throw new Error("No project root was supplied for the selected project agent.");
-    }
-
-    return await readUserInvocableAgentDefinitionFromRoot(selectedAgentPath, promptRoot?.rootPath ?? "");
+    return await readLibraryAgentDefinition(
+      selectedAgentPath.slice("library:".length),
+      selectedAgentPath,
+      instructionFiles,
+      { requireUserInvocable: true },
+    );
   } catch (error) {
     throw new Error(
       `Unable to load selected Workbench agent "${selectedAgentPath}": ${error instanceof Error ? error.message : String(error)}`,

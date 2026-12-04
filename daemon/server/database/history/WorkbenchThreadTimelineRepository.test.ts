@@ -437,7 +437,7 @@ test("header facts come from the thread, its first turn and its latest context m
     db.prepare("UPDATE thread_turn_usage SET model_is_mixed = 1 WHERE turn_id = 'turn'").run();
     const profile = { kind: "profile" as const, profileId: "deliberate", settings: {
       harness: "claude", model: "selected", reasoningEffort: "high",
-      serviceTier: null, agentPath: null, agentSource: null, contextWindowTokens: 1_000_000,
+      serviceTier: null, agentPath: null, contextWindowTokens: 1_000_000,
     } };
     new WorkbenchTurnProfileRepository(db).record("thread", "turn", profile);
     const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null });

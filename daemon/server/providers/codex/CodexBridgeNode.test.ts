@@ -30,7 +30,7 @@ test("Codex admission saves the configured selection, never resends on snapshot 
     const profile: WorkbenchComposerProfileTargetSelection = {
       kind: "profile", profileId: "deliberate",
       settings: { harness: "codex", model: "applied-model", reasoningEffort: "high", serviceTier: "fast",
-        agentPath: null, agentSource: null, contextWindowTokens: 200_000 },
+        agentPath: null, contextWindowTokens: 200_000 },
     };
     const prepared = { selection: profile, subagentName: null, cwd: "C:/repo", projectId: testProjectIds.project };
     let bridge!: CodexStdioBridge;

@@ -5,14 +5,13 @@
  */
 "use client";
 
-import type { WorkbenchAgentOption, WorkbenchComposerSettings } from "workbench-shared/types";
+import type { WorkbenchAgentOption } from "workbench-shared/types";
 import { areWorkbenchAgentPathsEqual } from "workbench-shared/workbench/agent-paths";
 import PressDragMenu, { type PressDragMenuItem } from "../../ui/PressDragMenu";
 
 interface ThreadAgentQuickChoice {
   id: string;
   agentPath: string | null;
-  agentSource: WorkbenchComposerSettings["agentSource"];
   checked: boolean;
   description: string;
   name: string;
@@ -27,7 +26,6 @@ export function getThreadAgentQuickChoices(
     {
       id: "default",
       agentPath: null,
-      agentSource: null,
       checked: areWorkbenchAgentPathsEqual(selectedAgentPath, null),
       description: "",
       name: "Default agent",
@@ -36,7 +34,6 @@ export function getThreadAgentQuickChoices(
     ...agents.map((agent) => ({
       id: `agent:${agent.path}`,
       agentPath: agent.path,
-      agentSource: agent.source ?? null,
       checked: areWorkbenchAgentPathsEqual(selectedAgentPath, agent.path),
       description: agent.description,
       name: agent.name,
@@ -58,7 +55,7 @@ export default function ThreadAgentQuickPicker({
   selectedAgentPath: string | null;
   onEdit: (trigger: HTMLElement, ribbon: HTMLElement) => void;
   onOpen: () => void;
-  onSelect: (agentPath: string | null, agentSource: WorkbenchComposerSettings["agentSource"]) => void;
+  onSelect: (agentPath: string | null) => void;
 }) {
   const choices = getThreadAgentQuickChoices(agents, selectedAgentPath);
   const choicesById = new Map(choices.map(choice => [choice.id, choice]));
@@ -92,7 +89,7 @@ export default function ThreadAgentQuickPicker({
         return;
       }
       const choice = choicesById.get(id);
-      if (choice) onSelect(choice.agentPath, choice.agentSource);
+      if (choice) onSelect(choice.agentPath);
     }}
   >
     <span className="truncate">{label}</span>

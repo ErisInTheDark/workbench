@@ -5,8 +5,7 @@
 | Workbench data root | Per-user OS data directory resolved by `resolveWorkbenchDataRoot`, overridable with `WORKBENCH_DATA_ROOT`. Distinct from the user-editable Workbench Library. |
 | Workbench Skill | A harness-neutral skill package surfaced to supported harnesses through a compact manifest that tells the harness when and where to read the full skill instructions. Workbench Skills can come from the Workbench Library or the selected project |
 | Project Skill | A skill package stored inside the selected project and surfaced to supported harnesses for that project |
-| Project Agent | An agent prompt stored inside `.agents/agents` in the selected project and surfaced in the composer agent selector for that project |
-| Local Overlay | Gitignored `.agents.local` beside a project's `.agents`; its `skills/<name>/` replace same-named skills at every layer and its `agents/<name>.md` replace same-named project agents. `<name>.tombstone` in either folder hides `<name>` from the project |
+| Local Overlay | Gitignored `.agents.local` beside a project's `.agents`; its `skills/<name>/` replace same-named skills at every layer. `<name>.tombstone` in `skills` hides `<name>` from the project |
 | Skill Load | The act of reading a skill's instruction file so the agent can apply that skill's workflow to the current task |
 | Active Skill | A skill recorded for one thread after user activation or agent Skill Load, until the user deactivates it |
 | skill MCP matcher | TS file a skill lists under `workbench_mcp_matchers`; daemon compiles it, client runs it in QuickJS to present matching MCP calls as steps, cards or hidden while the skill is active |

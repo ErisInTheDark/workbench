@@ -71,10 +71,7 @@ function profileLabels(agents: readonly WorkbenchAgentOption[], modelsByHarness:
 export function ComposerProfileCreateButton({ currentSettings, slot }: { currentSettings: WorkbenchComposerSettings; slot: WorkbenchComposerProfileSlot }) {
   const { controller } = useWorkbenchComposerProfiles();
   return <IconButton size="compact" display="hover-border" label="New profile" disabled={!currentSettings.model} onClick={() => {
-    // Profiles running a project's agent file cannot be global.
-    const scope = currentSettings.agentSource === "project" && slot.projectId
-      ? { kind: "project" as const, projectId: slot.projectId } : { kind: "global" as const };
-    void controller.createProfile({ ...currentSettings, name: "", scope }).then((profile) => {
+    void controller.createProfile({ ...currentSettings, name: "" }).then((profile) => {
       if (profile) controller.selectProfile(slot, profile.id);
     });
   }}><SparkleIcon size={16} /></IconButton>;
@@ -95,10 +92,10 @@ export function ThreadProfileDetails({ agents, modelsByHarness, profile }: {
   </div>;
 }
 
-export default function ThreadProfilePicker ({ agents, currentSettings, modelsByHarness, projectId, slot }: {
+export default function ThreadProfilePicker ({ agents, currentSettings, modelsByHarness, slot }: {
   agents: readonly WorkbenchAgentOption[]; currentSettings: WorkbenchComposerSettings;
   modelsByHarness: ModelsByHarness;
-  projectId: string | null; slot: WorkbenchComposerProfileSlot;
+  slot: WorkbenchComposerProfileSlot;
 }) {
   const { controller, snapshot } = useWorkbenchComposerProfiles();
   const clone = (profile: WorkbenchComposerProfile) => {
@@ -108,10 +105,7 @@ export default function ThreadProfilePicker ({ agents, currentSettings, modelsBy
   };
   const labelOf = profileLabels(agents, modelsByHarness);
   const selection = controller.getSelection(slot);
-  const selectedProfile = selection.kind === "profile" ? controller.getProfile(selection.profileId) : null;
-  const visible = controller.getVisibleProfiles(projectId);
-  const profiles = orderComposerProfiles(selectedProfile && !visible.some(({ id }) => id === selectedProfile.id) ? [selectedProfile, ...visible] : visible, "newest");
-  void snapshot;
+  const profiles = orderComposerProfiles(snapshot.profiles, "newest");
 
   return <div role="group" aria-label="Composer profiles" className="grid grid-cols-1 gap-px">
     <ThreadPickerRow selected={selection.kind === "custom"} onClick={() => { void controller.selectCustom(slot, currentSettings); }} label="Custom"

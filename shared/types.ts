@@ -96,7 +96,6 @@
  * - WorkbenchModelOption: selectable model option.
  * - WorkbenchModelContextCapability: supported model context bounds.
  * - WorkbenchComposerSettings: composer settings contract.
- * - WorkbenchComposerProfileScope: composer profile scope.
  * - WorkbenchComposerProfile: stored composer profile.
  * - WorkbenchComposerProfileMutation: composer profile mutation union.
  * - WorkbenchComposerProfileChanges: editable named-profile fields.
@@ -796,8 +795,6 @@ export interface WorkbenchAgentOption {
   name: string;
   description: string;
   path: string;
-  source?: "project" | "library";
-  sourceLabel?: string;
 }
 
 export interface WorkbenchAgentDefinition extends WorkbenchAgentOption {
@@ -902,7 +899,6 @@ export type { WorkbenchModelOption } from "./workbench/provider/provider-model.t
 export interface WorkbenchComposerSettings {
   contextWindowTokens?: number | null;
   agentPath: string | null;
-  agentSource: "library" | "project" | null;
   harness: WorkbenchHarness;
   model: string;
   reasoningEffort: string | null;
@@ -917,17 +913,12 @@ export interface WorkbenchModelContextCapability {
   maximumTokens: number;
 }
 
-export type WorkbenchComposerProfileScope =
-  | { kind: "global" }
-  | { kind: "project"; projectId: string };
-
 export interface WorkbenchComposerProfile extends WorkbenchComposerSettings {
   createdAt: number;
   lastUsedAt?: number | null;
   description?: string;
   id: string;
   name: string;
-  scope: WorkbenchComposerProfileScope;
   updatedAt: number;
 }
 

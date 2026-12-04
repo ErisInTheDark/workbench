@@ -186,7 +186,7 @@ test("draft-only writes require admitted parents and retained addresses share pr
   const draft: WorkbenchThreadDraft = {
     draftId: fixtureIdentityValues.DraftId["f8b1c9b1-9b70-43af-a3e7-8c9e7d7ee83f"], projectId,
     prompt: "retained", profileId: null, attachments: [{ id: "image", url: "image:retained" }],
-    composerSettings: { harness: "codex", agentPath: null, agentSource: null, model: "model", reasoningEffort: null, serviceTier: null },
+    composerSettings: { harness: "codex", agentPath: null, model: "model", reasoningEffort: null, serviceTier: null },
     clientUpdatedAt: 1, createdAt: 1, updatedAt: 1,
   };
   try {
@@ -237,7 +237,7 @@ test("draft writes reject empty content without rejecting attachment-only drafts
   const draft: WorkbenchThreadDraft = {
     attachments: [],
     clientUpdatedAt: 1,
-    composerSettings: { harness: "codex", agentPath: null, agentSource: null, model: "model", reasoningEffort: null, serviceTier: null },
+    composerSettings: { harness: "codex", agentPath: null, model: "model", reasoningEffort: null, serviceTier: null },
     createdAt: 1,
     draftId: fixtureIdentityValues.DraftId["f8b1c9b1-9b70-43af-a3e7-8c9e7d7ee83f"],
     profileId: null,
@@ -304,7 +304,7 @@ test("relational batches roll back invalid references and preserve valid draft p
     const draft: WorkbenchThreadDraft = {
       draftId: fixtureIdentityValues.DraftId["f8b1c9b1-9b70-43af-a3e7-8c9e7d7ee83f"], projectId: fixtureIdentityValues.ProjectId["project"],
       prompt: "retain this draft", profileId: null,
-      composerSettings: { harness: "codex", agentPath: null, agentSource: null, model: "model", reasoningEffort: null, serviceTier: null, contextWindowTokens: 500_000 },
+      composerSettings: { harness: "codex", agentPath: null, model: "model", reasoningEffort: null, serviceTier: null, contextWindowTokens: 500_000 },
       clientUpdatedAt: 1, createdAt: 1, updatedAt: 1,
       attachments: [{ id: "second", url: "image:second" }, { id: "first", url: "image:first" }],
     };

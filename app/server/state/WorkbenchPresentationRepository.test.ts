@@ -23,7 +23,7 @@ const draftId = "2d64382a-c7e5-456a-9ee5-6e16de89453d";
 const selection = {
   kind: "custom" as const,
   settings: {
-    agentPath: null, agentSource: null, harness: "codex" as const, model: "test",
+    agentPath: null, harness: "codex" as const, model: "test",
     reasoningEffort: null, serviceTier: null,
   },
 };

@@ -30,11 +30,11 @@ test("a context floor below the default widens selectable windows; without one t
 
 test("context caps survive catalogue normalization and target snapshots", () => {
   const settings = {
-    agentPath: null, agentSource: null, harness: "codex", model: "test-model",
+    agentPath: null, harness: "codex", model: "test-model",
     reasoningEffort: "high", serviceTier: null, contextWindowTokens: 500_000,
   };
   const profile = {
-    ...settings, id: "stored", name: "Stored", scope: { kind: "global" }, createdAt: 1, updatedAt: 1,
+    ...settings, id: "stored", name: "Stored", createdAt: 1, updatedAt: 1,
   };
   const normalized = normalizeComposerProfile(profile);
   assert.ok(normalized);
@@ -52,11 +52,11 @@ test("context caps survive catalogue normalization and target snapshots", () => 
 
 test("OpenCode context caps survive profile normalization and copying", () => {
   const settings = {
-    agentPath: null, agentSource: null, harness: "opencode" as const, model: "opencode-go/model",
+    agentPath: null, harness: "opencode" as const, model: "opencode-go/model",
     reasoningEffort: null, serviceTier: null, contextWindowTokens: 200_000,
   };
   const normalized = normalizeComposerProfile({
-    ...settings, id: "stored", name: "Stored", scope: { kind: "global" }, createdAt: 1, updatedAt: 1,
+    ...settings, id: "stored", name: "Stored", createdAt: 1, updatedAt: 1,
   });
 
   assert.ok(normalized);
@@ -67,11 +67,11 @@ test("OpenCode context caps survive profile normalization and copying", () => {
 
 test("linked selections resolve current definitions and keep saved settings only as Custom", () => {
   const current: WorkbenchComposerSettings = {
-    agentPath: null, agentSource: null, harness: "opencode", model: "current-model",
+    agentPath: null, harness: "opencode", model: "current-model",
     reasoningEffort: null, serviceTier: null,
   };
   const profiles: WorkbenchComposerProfile[] = [
-    { ...current, id: "linked", name: "Linked", scope: { kind: "global" }, createdAt: 1, updatedAt: 2 },
+    { ...current, id: "linked", name: "Linked", createdAt: 1, updatedAt: 2 },
   ];
   const saved: WorkbenchComposerSettings = { ...current, harness: "codex", model: "saved-model" };
   assert.deepEqual(resolveLinkedProfileSelection(profiles, { profileId: "linked", settings: saved }),

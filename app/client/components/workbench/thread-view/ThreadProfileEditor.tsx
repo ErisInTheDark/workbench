@@ -154,7 +154,7 @@ export default function ThreadProfileEditor ({
         {profiles.snapshot.error ? <p role="alert" className="m-0 pt-2 text-sm text-danger">{profiles.snapshot.error}</p> : null}
       </header>
       <aside aria-label="Profiles" className="hidden min-h-0 min-w-0 scrollbar-hover-reveal overflow-y-auto overscroll-contain py-1 pl-1 md:col-start-1 md:block">
-        <ThreadProfilePicker agents={state.agents} currentSettings={settings} modelsByHarness={state.modelsByHarness} projectId={slot.projectId} slot={slot} />
+        <ThreadProfilePicker agents={state.agents} currentSettings={settings} modelsByHarness={state.modelsByHarness} slot={slot} />
       </aside>
       <div className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-recess pb-1 md:col-start-2 md:row-start-2 md:m-1 md:rounded-xl md:border md:border-fg/10">
         <div className="flex min-w-0 items-start gap-2 px-3 pb-1 pt-2">
@@ -164,7 +164,7 @@ export default function ThreadProfileEditor ({
           {!profile ? <ComposerProfileCreateButton currentSettings={settings} slot={slot} /> : null}
         </div>
         {block("profile", "Profile", profileValue, <ThreadProfilePicker
-          agents={state.agents} currentSettings={settings} modelsByHarness={state.modelsByHarness} projectId={slot.projectId} slot={slot}
+          agents={state.agents} currentSettings={settings} modelsByHarness={state.modelsByHarness} slot={slot}
         />)}
         {block("model", "Model", modelValue, <div className="flex h-full min-h-0 flex-col gap-2">
           {!canSaveFavourites ? <p className="m-0 px-2 text-xs text-fg/muted">Reload the app database to enable saving model favourites.</p> : null}
@@ -205,7 +205,7 @@ export default function ThreadProfileEditor ({
         {block("agent", "Agent definition", agentValue, <ThreadAgentPicker
           agents={state.agents} error={state.agentsError} isLoading={state.agentsLoading}
           selectedAgentPath={settings.agentPath}
-          onSelectAgent={(agentPath) => update({ agentPath, agentSource: state.agents.find((agent) => agent.path === agentPath)?.source ?? null })}
+          onSelectAgent={(agentPath) => update({ agentPath })}
         />)}
       </div>
     </div>

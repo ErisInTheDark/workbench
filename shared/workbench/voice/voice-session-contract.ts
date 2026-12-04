@@ -27,7 +27,7 @@ export function readVoiceModelSelection(value: VoiceConfiguration): VoiceModelSe
 
 export function createVoiceConfiguration(settings: VoiceModelSelection | null): VoiceConfiguration {
   return { selection: settings ? { kind: "custom", settings: {
-    ...settings, agentPath: null, agentSource: null, reasoningEffort: "none",
+    ...settings, agentPath: null, reasoningEffort: "none",
     serviceTier: null, contextWindowTokens: null,
   } } : null };
 }

@@ -13,9 +13,9 @@ import { createVoiceConfiguration } from "workbench-shared/workbench/voice/voice
 import { voiceProfileLink, voiceSettings } from "../lib/workbench/database/schema/voice-settings-schema";
 
 const settings: WorkbenchComposerSettings = {
-  harness: "codex", model: "original", agentPath: null, agentSource: null, reasoningEffort: "none", serviceTier: null,
+  harness: "codex", model: "original", agentPath: null, reasoningEffort: "none", serviceTier: null,
 };
-const definition: WorkbenchComposerProfile = { ...settings, id: "voice", name: "Voice", scope: { kind: "global" }, createdAt: 1, updatedAt: 1 };
+const definition: WorkbenchComposerProfile = { ...settings, id: "voice", name: "Voice", createdAt: 1, updatedAt: 1 };
 async function fixture(context: TestContext) {
   const temporary = await WorkbenchTemporaryDirectory.create("voice-settings-");
   const root = temporary.path;
@@ -32,8 +32,8 @@ test("voice retains its saved model independently of profile edits and deletion"
   await database.executeTransaction([
     upsertRow(voiceSettings, {
       id: "voice", harness: "codex", model: "original", agent_path: "library:agents/old.md",
-      agent_source: "library", reasoning_effort: "high", service_tier: "fast", context_window_tokens: 123456,
-    }, { conflictColumns: ["id"], updateColumns: ["agent_path", "agent_source", "reasoning_effort", "service_tier", "context_window_tokens"] }),
+      reasoning_effort: "high", service_tier: "fast", context_window_tokens: 123456,
+    }, { conflictColumns: ["id"], updateColumns: ["agent_path", "reasoning_effort", "service_tier", "context_window_tokens"] }),
     upsertRow(voiceProfileLink, { id: "voice", profile_id: definition.id }, { conflictColumns: ["id"], updateColumns: ["profile_id"] }),
   ]);
   await profiles.mutate({ kind: "upsert", profile: { ...definition, model: "updated", updatedAt: 2 } });

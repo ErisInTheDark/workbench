@@ -11,7 +11,6 @@ export function profileRow(profile: WorkbenchComposerProfileTargetSelection) {
     selection_kind: profile.kind,
     profile_id: profile.kind === "profile" ? profile.profileId : null,
     agent_path: profile.settings.agentPath,
-    agent_source: profile.settings.agentSource,
     harness_id: profile.settings.harness,
     model: profile.settings.model,
     reasoning_effort: profile.settings.reasoningEffort,
@@ -26,7 +25,7 @@ export function decodeProfileRow(row: Record<string, string | number | null>) {
     kind: row.selection_kind,
     ...(row.selection_kind === "profile" ? { profileId: row.profile_id } : {}),
     settings: {
-      harness: row.harness_id, agentPath: row.agent_path, agentSource: row.agent_source,
+      harness: row.harness_id, agentPath: row.agent_path,
       model: row.model, reasoningEffort: row.reasoning_effort, serviceTier: row.service_tier,
       ...(row.context_window_tokens !== null ? { contextWindowTokens: row.context_window_tokens } : {}),
     },

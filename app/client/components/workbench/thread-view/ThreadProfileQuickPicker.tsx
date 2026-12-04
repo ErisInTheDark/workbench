@@ -36,12 +36,9 @@ export default function ThreadProfileQuickPicker({
   };
   const getItems = (): PressDragMenuItem[] => {
     const selection = profiles.controller.getDisplaySelection(slot);
-    const selected = profiles.controller.getSelectedProfile(slot);
-    const visible = profiles.controller.getVisibleProfiles(slot.projectId);
-    const available = selected && !visible.some(profile => profile.id === selected.id) ? [...visible, selected] : visible;
     return [
       { id: "edit", content: "Edit profiles" },
-      ...orderComposerProfiles(available, "oldest").map(profile => {
+      ...orderComposerProfiles(profiles.snapshot.profiles, "oldest").map(profile => {
         const agent = agents.find(entry => entry.path === profile.agentPath)?.name
           ?? getWorkbenchAgentPathLabel(profile.agentPath) ?? "Default agent";
         const model = profile.harness === fallbackSettings.harness ? models.find(entry => entry.id === profile.model) : null;

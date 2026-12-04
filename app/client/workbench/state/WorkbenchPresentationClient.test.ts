@@ -13,7 +13,7 @@ const draft: PresentationDraftInput = {
     projectId: ProjectIdSchema.parse("local-folder") },
   prompt: "saved words", updatedAt: 1,
   selection: { kind: "custom", settings: { harness: "codex", model: "",
-    agentPath: null, agentSource: null, reasoningEffort: null, serviceTier: null } },
+    agentPath: null, reasoningEffort: null, serviceTier: null } },
 };
 function snapshot(revision: number, includeDraft = false): PresentationSnapshot {
   return { daemons: [], defaults: [], divergences: [], drafts: includeDraft ? [{

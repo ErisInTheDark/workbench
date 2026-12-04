@@ -397,7 +397,7 @@ test("saved selections stay distinct from observed billing models and missing us
     kind: "profile" as const, profileId: "deliberate",
     settings: {
       harness: "codex", model: "selected-model", reasoningEffort: "high",
-      serviceTier: null, agentPath: null, agentSource: null, contextWindowTokens: 200_000,
+      serviceTier: null, agentPath: null, contextWindowTokens: 200_000,
     },
   };
   const turn = {

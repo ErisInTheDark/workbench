@@ -3943,7 +3943,7 @@ test("managed unloaded turn start resolves when MCP preparation requests a provi
       const configuration = {
         cwd: root, projectId: fixtureIdentityValues.ProjectId.project, roots: [], subagentName: null, threadId: thread.id, maxContextWindowTokens: null,
         settings: {
-          harness: "codex" as const, agentPath: "library:agents/lily.md", agentSource: "library" as const,
+          harness: "codex" as const, agentPath: "library:agents/lily.md",
           model: "saved-model", reasoningEffort: null, serviceTier: null,
         },
       };
@@ -4067,7 +4067,7 @@ test("admission of an existing thread rebuilds the current instruction prefix an
   const instructions = codexInstructions("ws://127.0.0.1:1", root);
   const resumeRequest: JsonRpcRequest = {
     method: "thread/resume", params: { threadId: "thread", cwd: root },
-    workbenchPromptContext: { agentPath: "library:agents/refresh.md", agentSource: "library", cwd: root, harness: "codex", threadId: "thread", workflowIds: [] },
+    workbenchPromptContext: { agentPath: "library:agents/refresh.md", cwd: root, harness: "codex", threadId: "thread", workflowIds: [] },
   };
   const oldRequest = await instructions.augment(resumeRequest, "thread/resume");
   assert.match(JSON.stringify(oldRequest.params), /OLD REFRESH PREFIX/);
@@ -5084,7 +5084,7 @@ test("overlapping managed starts defer early notifications until each captured r
   for (const launchId of launchIds) {
     launches.reserve({
       launchId, projectId: fixtureIdentityValues.ProjectId.project,
-      profile: { kind: "custom", settings: { agentPath: null, agentSource: null,
+      profile: { kind: "custom", settings: { agentPath: null,
         harness: "codex", model: "test", reasoningEffort: null, serviceTier: null } },
       firstInput: [{ type: "text", text: "hello", text_elements: [] }],
       clientMessageId: launchId,

@@ -21,8 +21,7 @@ import { WorkbenchComposerProfileSelectionSchema, WorkbenchComposerProfileSlotSc
 
 export function copyComposerSettings(settings: WorkbenchComposerSettings): WorkbenchComposerSettings {
   return {
-    agentPath: settings.agentPath, agentSource: settings.agentSource,
-    harness: settings.harness, model: settings.model,
+    agentPath: settings.agentPath, harness: settings.harness, model: settings.model,
     reasoningEffort: settings.reasoningEffort, serviceTier: settings.serviceTier,
     ...(settings.contextWindowTokens !== undefined ? { contextWindowTokens: settings.contextWindowTokens } : {}),
   };

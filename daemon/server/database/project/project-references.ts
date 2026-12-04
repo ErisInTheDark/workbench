@@ -34,7 +34,6 @@ export const PROJECT_REFERENCES: readonly ProjectReference[] = [
   { table: "workbench_thread_drafts", column: "project_id", retire: "delete", merge: "move" },
   { table: "workbench_project_thread_profiles", column: "project_id", retire: "delete", merge: "merge" },
   { table: "workbench_project_task_slice_profiles", column: "project_id", retire: "delete", merge: "merge" },
-  { table: "workbench_composer_profiles", column: "scope_project_id", retire: "delete", merge: "move" },
   { table: "codex_sandbox_network_project_overrides", column: "project_id", retire: "delete", merge: "merge" },
   { table: "command_approval_rules", column: "project_id", retire: "keep", merge: "move" },
   { table: "workbench_project_store_entries", column: "project_id", retire: "keep", merge: "merge" },

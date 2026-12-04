@@ -103,7 +103,7 @@ test("context capability bounds reject invalid target mutations without writing"
       read: async () => [{ model: "model", defaultTokens: 128000, maximumTokens: 1000000 }],
     } } }) },
   });
-  const settings = { agentPath: null, agentSource: null, harness: "codex", model: "model", reasoningEffort: null, serviceTier: null };
+  const settings = { agentPath: null, harness: "codex", model: "model", reasoningEffort: null, serviceTier: null };
   for (const contextWindowTokens of [127000, 1001000, 128500]) {
     const response = await controller.handle({ id: 1, method: "profiles/target/set", params: {
       slot: { kind: "new-thread", projectId: "project" }, selection: { kind: "custom", settings: { ...settings, contextWindowTokens } },
@@ -504,8 +504,8 @@ test("Browse registration swaps atomically and stale disposal cannot remove its 
 test("profile RPC preserves field intent and rejects malformed changes instead of erasing them", async () => {
   const original: WorkbenchComposerProfile = {
     id: "saved", name: "Saved", harness: "codex", model: "old",
-    agentPath: null, agentSource: null, reasoningEffort: "high", serviceTier: null,
-    createdAt: 1, updatedAt: 1, scope: { kind: "global" },
+    agentPath: null, reasoningEffort: "high", serviceTier: null,
+    createdAt: 1, updatedAt: 1,
   };
   let profiles = [original];
   const { controller } = createController({
@@ -721,7 +721,7 @@ for (const harness of ["codex", "copilot", "opencode"] as const) {
       readThreadStateArchiveEligible: async before => repository.readArchiveEligible(before),
     });
     const settings = {
-      harness, model: "selected-model", agentPath: null, agentSource: null,
+      harness, model: "selected-model", agentPath: null,
       reasoningEffort: null, serviceTier: null,
     };
     const selection = { kind: "profile", profileId: "selected-profile", settings } as const;
@@ -734,7 +734,7 @@ for (const harness of ["codex", "copilot", "opencode"] as const) {
         getProjectCatalog: () => ({ data: [], rootPath: "C:/" }),
         readComposerProfiles: async () => ({ profiles: [{
           ...settings, id: selection.profileId, name: "Selected profile",
-          scope: { kind: "global" }, createdAt: 1, updatedAt: 1,
+          createdAt: 1, updatedAt: 1,
         }] }),
         hasGitArcBlockingSettlement: async () => false,
         reconcileProject: async () => [],
@@ -813,7 +813,6 @@ test("profile target dispatch preserves exact slot and settings contracts", asyn
     profileId: "profile",
     settings: {
       agentPath: "library:agents/lily.md",
-      agentSource: "library",
       harness: "codex",
       model: "gpt-5.4",
       reasoningEffort: "high",

@@ -220,7 +220,7 @@ test("creation preparation failure is distinct from an uncertain provider failur
   const f = fixture();
   const input = { projectId: "project", profile: { kind: "snapshot" as const,
     selection: { kind: "custom" as const, settings: {
-      agentPath: null, agentSource: null, harness: "codex" as const, model: "test",
+      agentPath: null, harness: "codex" as const, model: "test",
       reasoningEffort: null, serviceTier: null,
     } },
   } };
@@ -236,7 +236,7 @@ test("creation preparation failure is distinct from an uncertain provider failur
   f.owners.profiles.captureCreationProfileForProject = async () => ({
     cwd: "C:/project",
     selection: { kind: "custom", settings: {
-      agentPath: null, agentSource: null, harness: "codex", model: "test",
+      agentPath: null, harness: "codex", model: "test",
       reasoningEffort: null, serviceTier: null,
     } },
   }) as never;

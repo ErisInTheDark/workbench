@@ -807,7 +807,7 @@ test("provider turn-start mapping normalizes the provider start time", () => {
 test("creation installs captured settings before first admission and refreshes only on continuation", async () => {
   for (const harness of ["codex", "copilot", "opencode"] as const) {
     const projectId = fixtureIdentityValues.ProjectId.project;
-    const settings = { harness, model: "captured-model", agentPath: null, agentSource: null, reasoningEffort: "high", serviceTier: null };
+    const settings = { harness, model: "captured-model", agentPath: null, reasoningEffort: "high", serviceTier: null };
     let model = "later-definition";
     let catalogueReads = 0;
     const database = createThreadStateDatabase();
@@ -820,7 +820,7 @@ test("creation installs captured settings before first admission and refreshes o
       listSubagents: async () => ({ subagents: [] }),
       readComposerProfiles: async () => {
         catalogueReads++;
-        return { profiles: [{ ...settings, model, id: "profile", name: "Profile", scope: { kind: "global" }, createdAt: 1, updatedAt: 1 }] };
+        return { profiles: [{ ...settings, model, id: "profile", name: "Profile", createdAt: 1, updatedAt: 1 }] };
       },
       resolveProjectById: async () => ({ id: projectId, rootPath: "C:/workspace" }),
       resolveProjectFromCwd: async cwd => ({ cwd, project: { id: projectId, rootPath: "C:/workspace" } }),
@@ -950,7 +950,7 @@ test("MCP admission consumes translated metadata without additional provider rea
   const selection = {
     kind: "custom" as const,
     settings: {
-      agentPath: "library:agents/lily.md", agentSource: "library" as const, harness: "codex" as const,
+      agentPath: "library:agents/lily.md", harness: "codex" as const,
       model: "daemon-model", reasoningEffort: null, serviceTier: null,
     },
   };
@@ -991,7 +991,7 @@ for (const foreignPage of ["first", "last"] as const) {
     const selection = {
       kind: "custom" as const,
       settings: {
-        agentPath: null, agentSource: null, harness: "codex" as const,
+        agentPath: null, harness: "codex" as const,
         model: "selected-model", reasoningEffort: null, serviceTier: null,
       },
     };

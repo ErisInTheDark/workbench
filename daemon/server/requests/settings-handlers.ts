@@ -14,7 +14,8 @@ import { ThreadAutoCompactUpdateSchema } from "workbench-shared/workbench/settin
 import { ThreadAutoResumePatchSchema } from "workbench-shared/workbench/settings/thread-auto-resume";
 import { WebSearchSettingsUpdateSchema } from "workbench-shared/workbench/web/web-search-settings";
 import { isSelectableContextWindow } from "workbench-shared/workbench/thread/thread-profile";
-import { WorkbenchComposerProfileSelectionSchema, WorkbenchComposerProfileSlotInputSchema } from "workbench-shared/workbench/thread/thread-state";
+import { readComposerProfileSelection } from "workbench-shared/workbench/thread/composer-profile-selection";
+import { WorkbenchComposerProfileSlotInputSchema } from "workbench-shared/workbench/thread/thread-state";
 import {
   defineDaemonRequestHandlers, InvalidParamsError, record, requiredString, type DaemonRequestContext,
 } from "./daemon-request-handler";
@@ -159,13 +160,13 @@ export const settingsRequestHandlers = defineDaemonRequestHandlers({
   },
   "profiles/target/set": async (params, context) => {
     const slot = WorkbenchComposerProfileSlotInputSchema.safeParse(params.slot);
-    const selection = WorkbenchComposerProfileSelectionSchema.safeParse(params.selection);
+    const selection = readComposerProfileSelection(params.selection);
     if (!slot.success) throw new InvalidParamsError("slot must identify a composer profile target.");
-    if (!selection.success) throw new InvalidParamsError("selection must contain exact composer settings.");
+    if (!selection) throw new InvalidParamsError("selection must contain composer settings.");
     const target = await resolveProfileSlot(context, slot.data);
-    const previous = selection.data.settings.contextWindowTokens == null ? null : await context.owners.profileTargets.readComposerProfileTarget(target);
-    await validateContextWindow(context, selection.data.settings, previous?.settings ?? null);
-    const ok = await context.owners.profileTargets.setComposerProfileTarget(target, selection.data);
+    const previous = selection.settings.contextWindowTokens == null ? null : await context.owners.profileTargets.readComposerProfileTarget(target);
+    await validateContextWindow(context, selection.settings, previous?.settings ?? null);
+    const ok = await context.owners.profileTargets.setComposerProfileTarget(target, selection);
     if (!ok) throw new InvalidParamsError("The composer profile target does not exist or rejects these settings.");
     // A selection on another provider stages a switch, which the send button shows as a due compaction.
     if (target.kind === "thread") await context.owners.autoCompact?.refreshObserved([target.threadId]);

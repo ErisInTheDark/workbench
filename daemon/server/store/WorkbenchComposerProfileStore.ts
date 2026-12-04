@@ -9,7 +9,6 @@ import type { SelectRow } from "workbench-shared/database/schema/schema-definiti
 import { applyComposerProfileMutation, normalizeComposerProfile, normalizeComposerProfileMutation } from "workbench-shared/workbench/state/composer-profile-state";
 import { composerProfiles } from "../lib/workbench/database/schema/composer-profile-schema";
 import { workbenchHarnesses } from "workbench-shared/workbench/database/schema/core-schema";
-import { projectTables } from "workbench-shared/workbench/database/schema/project-schema";
 
 export interface WorkbenchComposerProfileDatabase {
   executeTransaction(statements: readonly WorkbenchDatabaseMutation[]): Promise<{ changes: number }>;
@@ -19,10 +18,9 @@ export interface WorkbenchComposerProfileDatabase {
 function row(profile: WorkbenchComposerProfile): SelectRow<typeof composerProfiles> {
   return {
     id: profile.id, name: profile.name, description: profile.description ?? null,
-    agent_path: profile.agentPath, agent_source: profile.agentSource, harness: profile.harness,
+    agent_path: profile.agentPath, harness: profile.harness,
     model: profile.model, reasoning_effort: profile.reasoningEffort, service_tier: profile.serviceTier,
     context_window_tokens: profile.contextWindowTokens ?? null,
-    scope_kind: profile.scope.kind, scope_project_id: profile.scope.kind === "project" ? profile.scope.projectId : null,
     created_at: profile.createdAt, updated_at: profile.updatedAt,
     last_used_at: profile.lastUsedAt ?? null,
   };
@@ -31,10 +29,9 @@ function row(profile: WorkbenchComposerProfile): SelectRow<typeof composerProfil
 function fromRow(value: SelectRow<typeof composerProfiles>): WorkbenchComposerProfile {
   const profile = normalizeComposerProfile({
     id: value.id, name: value.name, description: value.description,
-    agentPath: value.agent_path, agentSource: value.agent_source, harness: value.harness,
+    agentPath: value.agent_path, harness: value.harness,
     model: value.model, reasoningEffort: value.reasoning_effort, serviceTier: value.service_tier,
     ...(value.context_window_tokens !== null ? { contextWindowTokens: value.context_window_tokens } : {}),
-    scope: value.scope_kind === "global" ? { kind: "global" } : { kind: "project", projectId: value.scope_project_id },
     createdAt: value.created_at, updatedAt: value.updated_at,
   });
   if (!profile) throw new Error("Stored composer profile is invalid.");
@@ -72,21 +69,20 @@ export default class WorkbenchComposerProfileStore {
       const mutation = normalizeComposerProfileMutation(value);
       if (!mutation) throw new Error("A valid composer profile mutation is required.");
       const previous = await this.readProfiles();
-      const profiles = await this.canonicalProfiles(applyComposerProfileMutation(previous, mutation).map((profile) => {
+      const profiles = applyComposerProfileMutation(previous, mutation).map((profile) => {
         const stored = previous.find((entry) => entry.id === profile.id);
         // The upsert deliberately preserves the original creation time.
         return stored ? { ...profile, createdAt: stored.createdAt, ...(stored.lastUsedAt != null ? { lastUsedAt: stored.lastUsedAt } : {}) } : profile;
-      }).sort((left, right) => left.createdAt - right.createdAt || Buffer.compare(Buffer.from(left.id), Buffer.from(right.id))));
+      }).sort((left, right) => left.createdAt - right.createdAt || Buffer.compare(Buffer.from(left.id), Buffer.from(right.id)));
       const profile = mutation.kind === "upsert" ? profiles.find((entry) => entry.id === mutation.profile.id) : null;
       if (profile && validate) await validate(profile, previous.find((entry) => entry.id === profile.id) ?? null);
       await this.write([
-        ...this.projectAdmissions(profile ? [profile] : []),
         ...(profile ? [upsertRow(workbenchHarnesses, { id: profile.harness }, { conflictColumns: ["id"], updateColumns: ["id"] })] : []),
         mutation.kind === "delete"
           ? deleteRows(composerProfiles, { id: mutation.profileId })
           : upsertRow(composerProfiles, row(profile!), {
             conflictColumns: ["id"],
-            updateColumns: ["name", "description", "agent_path", "agent_source", "harness", "model", "reasoning_effort", "service_tier", "context_window_tokens", "scope_kind", "scope_project_id", "created_at", "updated_at"],
+            updateColumns: ["name", "description", "agent_path", "harness", "model", "reasoning_effort", "service_tier", "context_window_tokens", "created_at", "updated_at"],
           }),
       ]);
       return { profiles };
@@ -119,21 +115,6 @@ export default class WorkbenchComposerProfileStore {
     }));
     this.assertOpen();
     return profiles.map(fromRow);
-  }
-
-  private async canonicalProfiles(profiles: WorkbenchComposerProfile[]) {
-    if (!profiles.some(profile => profile.scope.kind === "project")) return profiles;
-    const aliases = await this.database.query(selectRows(projectTables.aliases));
-    this.assertOpen();
-    const mapping = new Map(aliases.map(alias => [alias.alias, alias.project_id]));
-    return profiles.map(profile => profile.scope.kind === "project" ? {
-      ...profile, scope: { ...profile.scope, projectId: mapping.get(profile.scope.projectId) ?? profile.scope.projectId },
-    } : profile);
-  }
-
-  private projectAdmissions(profiles: readonly WorkbenchComposerProfile[]) {
-    const ids = new Set(profiles.flatMap(profile => profile.scope.kind === "project" ? [profile.scope.projectId] : []));
-    return [...ids].map(id => upsertRow(projectTables.projects, { id }, { conflictColumns: ["id"], updateColumns: ["id"] }));
   }
 
   private enqueue<Result>(operation: () => Promise<Result>, requirePriorSuccess = false): Promise<Result> {

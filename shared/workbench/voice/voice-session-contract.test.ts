@@ -12,7 +12,7 @@ test("audio retention requires explicit opt-in and old clients stay unrecorded",
 test("legacy profile payloads become independent model selections and encode neutral settings", () => {
   const legacy = VoiceConfigurationSchema.parse({ selection: {
     kind: "profile", profileId: "old-profile", settings: {
-      harness: "codex", model: "chosen", agentPath: "library:agents/old.md", agentSource: "library",
+      harness: "codex", model: "chosen", agentPath: "library:agents/old.md",
       reasoningEffort: "high", serviceTier: "fast", contextWindowTokens: 123456,
     },
   } });
@@ -21,7 +21,7 @@ test("legacy profile payloads become independent model selections and encode neu
   const wire = VoiceConfigurationSchema.parse(createVoiceConfiguration(selection));
   assert.equal(wire.selection?.kind, "custom");
   assert.deepEqual(wire.selection?.settings, {
-    harness: "codex", model: "chosen", agentPath: null, agentSource: null,
+    harness: "codex", model: "chosen", agentPath: null,
     reasoningEffort: "none", serviceTier: null, contextWindowTokens: null,
   });
   assert.equal(readVoiceModelSelection(VoiceConfigurationSchema.parse(createVoiceConfiguration(null))), null);

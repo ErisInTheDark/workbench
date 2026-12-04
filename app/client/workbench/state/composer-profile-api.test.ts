@@ -19,7 +19,7 @@ test("new folders use the latest same-daemon project default without replacing t
   const otherLogicalId = LogicalProjectIdSchema.parse("112f7e1e-81b6-4c30-bdc0-f83475981002");
   const target = (projectId: string, id = daemonId) => ({ daemonId: id, projectId: ProjectIdSchema.parse(projectId) });
   const settings = (model: string): WorkbenchComposerSettings => ({
-    agentPath: null, agentSource: null, harness: "codex", model,
+    agentPath: null, harness: "codex", model,
     reasoningEffort: null, serviceTier: null, contextWindowTokens: null,
   });
   const selection = (model: string): WorkbenchComposerProfileTargetSelection =>
@@ -65,29 +65,17 @@ test("new folders use the latest same-daemon project default without replacing t
   own = selection("own");
   assert.deepEqual(await persistence.read(slot), own);
   own = null;
-  const scopedSettings: WorkbenchComposerSettings = {
-    ...settings("newer"), agentPath: "C:/source/.agents/agents/helper.md", agentSource: "project",
-  };
-  snapshot.defaults[1]!.selection = { kind: "profile", profileId: "scoped", settings: scopedSettings };
-  profiles = [{
-    ...scopedSettings, id: "scoped", name: "scoped", scope: { kind: "project", projectId: target("newer").projectId },
-    createdAt: 1, updatedAt: 1,
-  }];
+  snapshot.defaults[1]!.selection = { kind: "profile", profileId: "saved", settings: settings("newer") };
   publish();
   assert.deepEqual(await persistence.read(slot), { kind: "custom", settings: settings("newer") },
-    "a source-folder profile and its project agent cannot stay linked in another folder");
-  snapshot.defaults[1]!.selection = { kind: "profile", profileId: "global", settings: settings("newer") };
-  profiles = [{
-    ...settings("newer"), id: "global", name: "global", scope: { kind: "global" },
-    createdAt: 1, updatedAt: 1,
-  }];
-  publish();
+    "a borrowed default whose profile this daemon lacks keeps its settings as Custom");
+  profiles = [{ ...settings("newer"), id: "saved", name: "saved", createdAt: 1, updatedAt: 1 }];
   assert.deepEqual(await persistence.read(slot), snapshot.defaults[1]!.selection,
-    "a global profile remains linked across folders on its daemon");
-  const ownScoped = { kind: "profile" as const, profileId: "own-scoped", settings: scopedSettings };
-  snapshot.defaults.push({ target: target("destination"), revision: 1, selection: ownScoped });
+    "a profile remains linked across folders on its daemon");
+  const ownDefault = { kind: "profile" as const, profileId: "missing", settings: settings("own") };
+  snapshot.defaults.push({ target: target("destination"), revision: 1, selection: ownDefault });
   publish();
-  assert.deepEqual(await persistence.read(slot), ownScoped,
-    "an exact folder's app default retains its own project-scoped profile");
+  assert.deepEqual(await persistence.read(slot), ownDefault,
+    "an exact folder's app default is returned as saved");
   presentation.dispose();
 });

@@ -9,8 +9,8 @@
 import { z } from "workbench-shared/schema";
 
 import type { ProjectId } from "workbench-shared/workbench/identity";
+import { readComposerSettings } from "workbench-shared/workbench/thread/composer-profile-selection";
 import {
-  WorkbenchComposerSettingsSchema,
   WorkbenchHarnessSchema,
   WorkbenchThreadDraftSchema,
   type WorkbenchComposerProfileSelectionState,
@@ -29,17 +29,14 @@ export function conformStoredWorkbenchThreadDraft(candidate: unknown, projectId:
     return { error: new Error("Stored draft identity is missing."), success: false as const };
   }
   const { pinned, snoozed, ...draftCandidate } = candidate as Record<string, unknown>;
-  const storedSettings = WorkbenchComposerSettingsSchema.safeParse(draftCandidate.composerSettings);
+  const storedSettings = readComposerSettings(draftCandidate.composerSettings);
   const identity = StoredDraftIdentitySchema.safeParse({
     ...draftCandidate,
-    harness: storedSettings.success ? storedSettings.data.harness : draftCandidate.harness,
+    harness: storedSettings?.harness ?? draftCandidate.harness,
   });
   if (!identity.success) return { error: identity.error, success: false as const };
-  const composerSettings = storedSettings.success
-    ? storedSettings.data
-    : {
+  const composerSettings = storedSettings ?? {
       agentPath: typeof draftCandidate.agent === "string" ? draftCandidate.agent : null,
-      agentSource: null,
       harness: identity.data.harness,
       model: typeof draftCandidate.model === "string" ? draftCandidate.model : "",
       reasoningEffort: typeof draftCandidate.reasoningEffort === "string" ? draftCandidate.reasoningEffort : null,

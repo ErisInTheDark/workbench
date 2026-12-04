@@ -146,7 +146,7 @@ test("drafts own their settings; a provider change keeps the draft's key and sel
   const store = client.getThreadStore("project", { kind: "draft", draftId: draft.id });
   const release = store.acquire("view");
   store.actions.changeSettings({
-    agentPath: null, agentSource: null, harness: "opencode", model: "draft-model", reasoningEffort: "high", serviceTier: "fast",
+    agentPath: null, harness: "opencode", model: "draft-model", reasoningEffort: "high", serviceTier: "fast",
   });
   const document = store.getSlice("summary").draftDocument;
   assert.equal(document?.harness, "opencode");

@@ -1,13 +1,12 @@
 /*
- * No production exports. Tests protect the gitignored `.agents.local` overlay: local skills and agents replace
- * same-named `.agents` ones, and tombstones hide a name at every skill layer and from project agents.
+ * No production exports. Tests protect the gitignored `.agents.local` overlay: local skills replace
+ * same-named `.agents` ones, and tombstones hide a name at every skill layer.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
-import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 
 async function write(root: string, relativePath: string, content: string) {
   const filePath = path.join(root, relativePath);
@@ -60,31 +59,4 @@ test("local skills replace project skills and tombstones hide a skill from every
   assert.deepEqual(await copies("shared"), { hidden: false, sources: ["local overlay", "project"] });
   assert.deepEqual(await copies("gone"), { hidden: true, sources: ["local overlay", "project", "user library"] });
   assert.deepEqual(await copies("absent"), { hidden: false, sources: [] });
-});
-
-test("local agents replace project agents under canonical paths and tombstones hide them", async (context) => {
-  const roots = await createFixture(context);
-  const { listUserInvocableAgentsFromResolvedProject, readUserInvocableAgentDefinitionFromRoot } = await import("./project-agents-folder");
-  await Promise.all([
-    write(roots.project, ".agents/agents/lily.md", "---\nname: Lily\n---\nproject lily\n"),
-    write(roots.project, ".agents.local/agents/lily.md", "---\nname: Lily\n---\nlocal lily\n"),
-    write(roots.project, ".agents.local/agents/mine.md", "local mine\n"),
-    write(roots.project, ".agents/agents/kept.md", "project kept\n"),
-    write(roots.project, ".agents/agents/hidden.md", "project hidden\n"),
-    write(roots.project, ".agents.local/agents/hidden.tombstone", ""),
-  ]);
-  const project = {
-    id: fixtureIdentitySchemas.ProjectIdSchema.parse("project"),
-    kind: "git" as const,
-    root: roots.project,
-    rootPath: roots.project,
-    roots: [{ id: "project", name: "project", root: roots.project, rootPath: roots.project }],
-  };
-
-  const listed = (await listUserInvocableAgentsFromResolvedProject(project)).filter(agent => agent.source === "project");
-  assert.deepEqual(listed.map(agent => agent.path).sort(), [".agents/agents/kept.md", ".agents/agents/lily.md", ".agents/agents/mine.md"]);
-  assert.equal((await readUserInvocableAgentDefinitionFromRoot(".agents/agents/lily.md", roots.project)).prompt, "local lily");
-  assert.equal((await readUserInvocableAgentDefinitionFromRoot(".agents/agents/mine.md", roots.project)).prompt, "local mine");
-  assert.equal((await readUserInvocableAgentDefinitionFromRoot(".agents/agents/kept.md", roots.project)).prompt, "project kept");
-  await assert.rejects(readUserInvocableAgentDefinitionFromRoot(".agents/agents/hidden.md", roots.project), /tombstone/u);
 });

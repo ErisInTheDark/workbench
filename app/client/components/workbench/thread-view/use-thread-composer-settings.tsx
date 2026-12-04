@@ -101,7 +101,6 @@ export default function useThreadComposerSettings({
     : "Custom";
   const currentComposerSettings: WorkbenchComposerSettings = resolvedComposerSettings ?? {
     agentPath: source.agentPath,
-    agentSource: selectedAgent?.source ?? null,
     harness: source.harness,
     model: selectedModel ?? modelOptionForControls?.id ?? "",
     reasoningEffort: currentReasoningEffort,
@@ -207,8 +206,8 @@ export default function useThreadComposerSettings({
             void loadAvailableAgents();
           }}
           onEdit={(trigger, ribbonElement) => openProfileEditor("agent", trigger, ribbonElement)}
-          onSelect={(agentPath, agentSource) => applyDirectSettingsChange(
-            { ...currentComposerSettings, agentPath, agentSource },
+          onSelect={(agentPath) => applyDirectSettingsChange(
+            { ...currentComposerSettings, agentPath },
             () => source.direct.agent(agentPath),
           )}
         />}

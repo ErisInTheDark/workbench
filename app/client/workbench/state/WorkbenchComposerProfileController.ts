@@ -171,9 +171,6 @@ export default class WorkbenchComposerProfileController {
       ? selection : withApprovalMode({ kind: "custom", settings: selection.settings }, selection.approvalMode);
   }
   getSelectedProfile(slot: WorkbenchComposerProfileSlot) { const selection = this.getDisplaySelection(slot); return selection.kind === "profile" ? this.getProfile(selection.profileId) : null; }
-  getVisibleProfiles(projectId: string | null) {
-    return this.profiles.filter((profile) => profile.scope.kind === "global" || profile.scope.projectId === projectId);
-  }
 
   resolveSettings(slot: WorkbenchComposerProfileSlot) {
     const selection = this.getSelection(slot);
@@ -200,8 +197,7 @@ export default class WorkbenchComposerProfileController {
   async createProfile(input: Omit<WorkbenchComposerProfile, "createdAt" | "id" | "updatedAt">) {
     const now = Date.now();
     const profile = normalizeComposerProfile({ ...input, createdAt: now, id: createProfileId(), updatedAt: now });
-    if (!profile) return this.fail("Profile model and scope are required.");
-    if (profile.scope.kind === "global" && profile.agentSource === "project") return this.fail("Profiles using a project agent cannot be global.");
+    if (!profile) return this.fail("Profile model is required.");
     return await this.persistProfileMutation({ kind: "upsert", profile }, [...this.profiles, profile])
       ? this.getProfile(profile.id) : null;
   }
@@ -212,7 +208,6 @@ export default class WorkbenchComposerProfileController {
     const normalized = normalizeComposerProfile({ ...existing, ...update, createdAt: existing.createdAt, id: existing.id, updatedAt: Date.now() });
     const profile = normalized ? { ...normalized, ...(existing.lastUsedAt != null ? { lastUsedAt: existing.lastUsedAt } : {}) } : null;
     if (!profile) return this.fail("Profile name and model are required.");
-    if (profile.scope.kind === "global" && profile.agentSource === "project") return this.fail("Profiles using a project agent cannot be global.");
     return await this.persistProfileMutation({ kind: "upsert", profile, changes: update }, this.profiles.map((entry) => entry.id === profileId ? profile : entry))
       ? this.getProfile(profileId) : null;
   }
@@ -239,7 +234,7 @@ export default class WorkbenchComposerProfileController {
   ) {
     if (harness === "opencode") {
       return this.persistSelection(slot, withApprovalMode({ kind: "custom", settings: {
-        agentPath: null, agentSource: null, harness, model: "",
+        agentPath: null, harness, model: "",
         reasoningEffort: null, serviceTier: null, contextWindowTokens: null,
       } }, approvalMode));
     }
@@ -255,7 +250,7 @@ export default class WorkbenchComposerProfileController {
         const model = models.find(entry => entry.isDefault) ?? models[0];
         if (!model) throw new Error("No models are available for that provider.");
         return await this.writeSelection(slot, withApprovalMode({ kind: "custom", settings: {
-          agentPath: null, agentSource: null, harness, model: model.id,
+          agentPath: null, harness, model: model.id,
           reasoningEffort: model.supportsReasoningEffort
             ? model.defaultReasoningEffort ?? model.supportedReasoningEfforts[0] ?? null : null,
           serviceTier: null,
