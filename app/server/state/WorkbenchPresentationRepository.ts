@@ -13,8 +13,9 @@ import migrateWorkbenchDatabase from "workbench-shared/database/workbench-databa
 import recoverWorkbenchDatabase from "workbench-shared/database/recover-workbench-database";
 import { assertSchemaReleaseManifest } from "workbench-shared/database/schema/schema-release-manifest";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
-import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
-import { WorkbenchComposerProfileSelectionSchema } from "workbench-shared/workbench/thread/thread-state";
+import {
+  readComposerProfileSelection, WorkbenchComposerProfileSelectionSchema,
+} from "workbench-shared/workbench/thread/composer-profile-selection";
 import {
   PresentationDraftInputSchema, PresentationMutationSchema, PresentationSnapshotSchema,
   type PresentationDraftReference, type PresentationMutation, type PresentationSnapshot,
@@ -374,11 +375,9 @@ export default class WorkbenchPresentationRepository {
   }
 
   private selection(json: string) {
-    const conformed = conformToZodSchema(WorkbenchComposerProfileSelectionSchema, JSON.parse(json), fallbackSelection);
-    if (conformed.repairedPaths.length) {
-      this.options.onDiagnostic?.(`Saved draft selection needs review: repairedPaths=${conformed.repairedPaths.length}`);
-    }
-    return conformed.data;
+    const selection = readComposerProfileSelection(JSON.parse(json));
+    if (!selection) this.options.onDiagnostic?.("Saved draft selection was unreadable and reset to the default.");
+    return selection ?? fallbackSelection;
   }
 
   private registerLocations(input: Extract<PresentationMutation, { kind: "registerLocations" }>) {

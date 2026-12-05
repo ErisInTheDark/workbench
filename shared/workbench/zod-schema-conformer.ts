@@ -2,7 +2,8 @@
  * Exports:
  * - ZodSchemaConformance: repaired value and paths substituted from trusted defaults.
  * - ZodSchemaRepair: fallback-free repair result, separating discarded data from harmless drift.
- * - conformToZodSchema: repair schema nodes with optional trusted defaults, preserving valid siblings.
+ * - conformToZodSchema: repair schema nodes with optional trusted defaults, preserving valid siblings and a repairable
+ *   value's own discriminated union branch.
  */
 import { z } from "../schema/index.ts";
 import SchemaNode, { isSchemaNode } from "../schema/SchemaNode.ts";
@@ -219,6 +220,16 @@ function conformRecord(
     : fallbackValue(fallback, path, repairedPaths, fallbackPaths);
 }
 
+/** The discriminated union option the value's own discriminator selects. */
+function discriminatedOption(structure: Extract<SchemaView, { kind: "union" }>, value: unknown) {
+  const { discriminator } = structure;
+  if (!discriminator || !isRecord(value)) return null;
+  return structure.options.find((option) => {
+    const optionView = view(option);
+    return optionView.kind === "object" && optionView.shape[discriminator]?.safeParse(value[discriminator]).success;
+  }) ?? null;
+}
+
 function conformUnion(
   schema: ZodSchema,
   structure: Extract<SchemaView, { kind: "union" }>,
@@ -230,13 +241,9 @@ function conformUnion(
   discardedPaths: PropertyKey[][],
 ) {
   if (fallback === NO_DEFAULT) {
-    const { discriminator } = structure;
-    for (const option of structure.options) {
-      if (discriminator) {
-        const optionView = view(option);
-        if (!isRecord(value) || optionView.kind !== "object"
-          || !optionView.shape[discriminator]?.safeParse(value[discriminator]).success) continue;
-      }
+    const matched = discriminatedOption(structure, value);
+    const options = structure.discriminator ? (matched ? [matched] : []) : structure.options;
+    for (const option of options) {
       const repairs: PropertyKey[][] = [];
       const discards: PropertyKey[][] = [];
       const candidate = conformInput(option, value, NO_DEFAULT, path, repairs, [], discards);
@@ -248,6 +255,15 @@ function conformUnion(
     return fallbackValue(NO_DEFAULT, path, repairedPaths, fallbackPaths);
   }
   const fallbackOption = structure.options.find((option) => option.safeParse(fallback).success);
+  const valueOption = discriminatedOption(structure, value);
+  if (valueOption && valueOption !== fallbackOption) {
+    const repairs: PropertyKey[][] = [];
+    const candidate = conformInput(valueOption, value, NO_DEFAULT, path, repairs, [], []);
+    if (schema.safeParse(candidate).success) {
+      for (const repair of repairs) addRepair(repairedPaths, repair);
+      return candidate;
+    }
+  }
   if (!fallbackOption) return fallbackValue(fallback, path, repairedPaths, fallbackPaths);
   const candidate = conformInput(fallbackOption, value, fallback, path, repairedPaths, fallbackPaths, discardedPaths);
   return schema.safeParse(candidate).success

@@ -1,5 +1,6 @@
 /*
- * No production exports. Protect cross-daemon grouping, app-owned draft revisions, hidden folders and retained imports.
+ * No production exports. Protect cross-daemon grouping, app-owned draft revisions, hidden folders, retained imports and
+ * legacy saved selections.
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -435,6 +436,36 @@ test("draft settings and destination defaults commit together without rewriting 
   } finally { fault.close(); }
   await repository.close(); await repository.start();
   assert.deepEqual(repository.read(), before);
+});
+
+test("selections saved before agentSource retired keep their linked profile without diagnostics", async context => {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-legacy-selection-");
+  const databasePath = path.join(temporary.path, "presentation.sqlite3");
+  const diagnostics: string[] = [];
+  const repository = new WorkbenchPresentationRepository({ databasePath, onDiagnostic: message => diagnostics.push(message) });
+  context.after(async () => { await repository.close(); await temporary.dispose(); });
+  await repository.start();
+  repository.mutate({ kind: "registerLocations", daemonId: first, hostname: "desktop", catalog: catalog("/repo") });
+  const logicalProjectId = repository.read().projects[0]!.id;
+  repository.mutate({ kind: "putDraft", expectedRevision: null,
+    draft: { id: draftId, logicalProjectId, target: { daemonId: first, projectId }, prompt: "legacy", selection, updatedAt: 1 } });
+  const legacy = JSON.stringify({
+    kind: "profile", profileId: "linked-profile",
+    settings: { ...selection.settings, agentPath: "library:agents/lily.md", agentSource: "library" },
+  });
+  const database = new Database(databasePath);
+  try {
+    database.prepare("UPDATE presentation_drafts SET selection_json = ?").run(legacy);
+    database.prepare("UPDATE presentation_new_thread_defaults SET selection_json = ?").run(legacy);
+    database.prepare("UPDATE presentation_metadata SET revision = revision + 1").run();
+  } finally { database.close(); }
+  const snapshot = repository.read();
+  for (const read of [snapshot.drafts[0]!.selection, snapshot.defaults[0]!.selection]) {
+    assert.equal(read.kind, "profile");
+    assert.equal(read.kind === "profile" ? read.profileId : null, "linked-profile");
+    assert.equal(read.settings.agentPath, "library:agents/lily.md");
+  }
+  assert.deepEqual(diagnostics, []);
 });
 
 test("equal path identities share one project without losing concrete daemon targets", async () => {

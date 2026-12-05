@@ -86,6 +86,20 @@ test("conformance selects a default union branch and still runs transforms", () 
   assert.deepEqual(conformed.fallbackPaths, [["count"]]);
 });
 
+test("defaults never switch a repairable value to the default's union branch", () => {
+  const schema = z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("custom"), model: z.string() }).strict(),
+    z.object({ kind: z.literal("profile"), model: z.string(), profileId: z.string() }).strict(),
+  ]);
+  const conformed = conformToZodSchema(schema, {
+    kind: "profile", model: "kept", profileId: "linked", retired: true,
+  }, { kind: "custom", model: "fallback" });
+
+  assert.deepEqual(conformed.data, { kind: "profile", model: "kept", profileId: "linked" });
+  assert.deepEqual(conformed.repairedPaths, [["retired"]]);
+  assert.deepEqual(conformed.fallbackPaths, []);
+});
+
 test("a cross-field failure falls back at its smallest schema node", () => {
   const rangeSchema = z.object({ high: z.number(), low: z.number() }).strict().superRefine((value, context) => {
     if (value.low <= value.high) return;
