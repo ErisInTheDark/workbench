@@ -101,6 +101,8 @@ import {
 } from "./codex-transcript-normalizers";
 import type CodexAppServer from "./CodexAppServer";
 import type { WorkbenchCodexInstructionPort } from "./WorkbenchCodexInstructionAdapter";
+import { WORKBENCH_INSTRUCTION_PIN_FIELD, readCreationInstructionPin } from "./codex-instruction-pin";
+import type { WorkbenchInstructionPin } from "../../thread/WorkbenchThreadInstructionPins";
 import type { CodexQuestionnairePort } from "./CodexQuestionnaireAdapter";
 import CodexThreadPageReadController from "./CodexThreadPageReadController";
 import CodexThreadWindowLoader, { type CodexThreadWindowStore } from "./CodexThreadWindowLoader";
@@ -146,6 +148,8 @@ type PendingResponse = {
   threadHydration: WorkbenchThreadHydrationRequest | null;
   upstreamRequest: JsonRpcRequest;
   creationLocation?: CreationLocation;
+  /** Instructions this creation delivered before Codex assigned the thread an id. */
+  instructionPin?: WorkbenchInstructionPin;
   earlyStarted?: JsonRpcNotification[];
   settling?: boolean;
   toolContext?: {
@@ -229,6 +233,7 @@ const UNCONFIGURED_CODEX_INSTRUCTIONS: WorkbenchCodexInstructionPort = {
     return message;
   },
   createThreadResume: () => { throw new Error("Codex instruction adaptation is not configured."); },
+  pinCreated: async () => {},
 };
 
 const UNCONFIGURED_WORKBENCH_QUESTIONNAIRES: CodexQuestionnairePort = {
@@ -440,6 +445,7 @@ function createUpstreamRequest(message: JsonRpcRequest, upstreamRequestId: numbe
   delete upstreamMessage[WORKBENCH_THREAD_HYDRATION_FIELD];
   delete upstreamMessage.workbenchCreationLocation;
   delete upstreamMessage.workbenchReplacementFor;
+  delete upstreamMessage[WORKBENCH_INSTRUCTION_PIN_FIELD];
   return upstreamMessage;
 }
 
@@ -1715,7 +1721,9 @@ export default class CodexStdioBridge {
     }
     const threadHydration = readThreadHydration(message);
     if (method === "thread/start") this.traceThreadCreation(message.id, "instruction-augmentation", upstreamRequestId);
-    const upstreamMessage = createUpstreamRequest(await this.instructions.augment(message, method), upstreamRequestId);
+    const augmented = await this.instructions.augment(message, method);
+    const instructionPin = method === "thread/start" ? readCreationInstructionPin(augmented) : null;
+    const upstreamMessage = createUpstreamRequest(augmented, upstreamRequestId);
     signal.throwIfAborted();
 
     let rejectResponse!: (error: Error) => void;
@@ -1729,6 +1737,7 @@ export default class CodexStdioBridge {
         threadHydration,
         upstreamRequest: upstreamMessage,
         creationLocation,
+        ...(instructionPin ? { instructionPin } : {}),
       });
     });
     // Cancellation can settle this before transcript admission returns it to the caller.
@@ -1929,6 +1938,10 @@ export default class CodexStdioBridge {
       }
       if (thread?.id && (Array.isArray(thread.turns) || pending.creationLocation)) {
         await this.resolveTranscriptThreadContext(thread, true, signal, pending.creationLocation);
+      }
+      if (thread?.id && pending.instructionPin) {
+        const created = this.identities.threads.knownNativeBinding("codex", NativeThreadIdSchema.parse(thread.id));
+        await this.instructions.pinCreated(this.identities.threads.workbenchIdForNative(created), pending.instructionPin);
       }
       if (pending.method === "thread/list") {
         const data = asRecord(hydratedMessage.result)?.data;

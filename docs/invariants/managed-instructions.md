@@ -3,5 +3,6 @@
 - Slash commands are resolved anywhere in user text and expand into a full skill payload.
 - Skill bodies reach agents through conversation history, never per-launch instructions. The fresh session after compaction receives active skills again in its first input; deactivation sends a hidden notice.
 - A thread's instruction prefix freezes its skill list at its first build and at the fresh session each compaction starts, whose prefix is rebuilt from current sources; changes in between reach the agent only as incremental hidden notices, carrying active skills' new bodies.
+- Every instruction build is pinned to the thread it was delivered to; a build made before the provider assigns an id is pinned once creation returns it.
 - Keep live Workbench-owned instruction Markdown editable in the Workbench Library. The repository `instructions/` source tree contains only instruction payloads. Every source path mirrors its emitted path. Generated bases refresh on instruction use; retired bases may remain.
 - The Workbench Library is always a Git repository. Its `.git/info/exclude` holds a Workbench-owned block listing exactly the generated instruction paths; never write `.gitignore`.

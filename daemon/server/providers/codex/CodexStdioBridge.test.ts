@@ -49,6 +49,8 @@ import { NativeThreadIdSchema, NativeTurnIdSchema, ProjectIdSchema, type NativeT
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
 import { resolveQuestionnaireHistoryItemId } from "workbench-shared/workbench/thread/thread-questionnaire-identity";
+import type { WorkbenchInstructionPin } from "../../thread/WorkbenchThreadInstructionPins";
+import { WORKBENCH_INSTRUCTION_PIN_FIELD } from "./codex-instruction-pin";
 
 const fixtureIdentityValues = {
   NativeThreadId: {
@@ -2295,6 +2297,7 @@ test("a responsive Codex child answers health while command preparation is held"
         return request;
       },
       createThreadResume: () => { throw new Error("unused"); },
+      pinCreated: async () => {},
     },
     onNotification() {},
     resolveProjectFromCwd: async () => null,
@@ -3880,6 +3883,48 @@ test("a replacement thread start is admitted under the existing Workbench thread
   }
 });
 
+test("instructions built before Codex assigned a new thread its id are pinned under that thread once creation returns, never sent upstream", async () => {
+  const sql = await recordingFixture("C:/repo", true);
+  const fresh = { ...bridgeThread(), id: "fresh-native", status: { type: "idle" as const }, turns: [] };
+  const sent: JsonRpcRequest[] = [];
+  const pinned: Array<{ threadId: string; pin: WorkbenchInstructionPin }> = [];
+  const pin: WorkbenchInstructionPin = { base: [], prefix: null };
+  let bridge!: InstanceType<typeof CodexStdioBridge>;
+  bridge = new CodexStdioBridge({
+    ...sql.ports,
+    appServer: { send(request: JsonRpcRequest) {
+      sent.push(request);
+      const result = request.method === "thread/start" ? { thread: fresh } : { data: [], nextCursor: null };
+      queueMicrotask(() => void bridge.handleUpstreamMessage({ id: request.id, result }));
+    } } as unknown as CodexAppServer,
+    instructions: {
+      augment: async message => message.method === "thread/start" ? { ...message, [WORKBENCH_INSTRUCTION_PIN_FIELD]: pin } : message,
+      createThreadResume: () => { throw new Error("unused"); },
+      pinCreated: async (threadId, delivered) => { pinned.push({ threadId, pin: delivered }); },
+    },
+    handleWorkbenchRequest: rejectWorkbenchRequest,
+    onNotification() {},
+  });
+  try {
+    const owner = sql.ports.identities.threads.findNativeThread({ harness: "codex", nativeLocation: "C:/repo", nativeThreadId: NativeThreadIdSchema.parse("thread") });
+    assert.ok(owner);
+    const response = await bridge.handleServerRequest({
+      id: 2, method: "thread/start", params: { cwd: "C:/repo", ephemeral: false },
+      workbenchCreationLocation: { id: owner.projectId, rootPath: owner.projectRoot },
+    });
+    assert.equal(response.error, undefined);
+    const created = sql.ports.identities.threads.findNativeThread({ harness: "codex", nativeLocation: "C:/repo", nativeThreadId: NativeThreadIdSchema.parse("fresh-native") });
+    assert.ok(created);
+    assert.deepEqual(pinned, [{ threadId: created.threadId, pin }]);
+    assert.ok(sent.every(request => !(WORKBENCH_INSTRUCTION_PIN_FIELD in request)), "the pin never reaches Codex");
+  } finally {
+    await bridge.disposeImmediately();
+    sql.ports.identities.items.dispose();
+    sql.ports.identities.threads.dispose();
+    sql.database.close();
+  }
+});
+
 test("managed unloaded turn start resolves when MCP preparation requests a provider reload", async () => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-managed-start-");
   const root = temporary.path;
@@ -4191,6 +4236,7 @@ test("managed admission steers a provider-confirmed active turn without changing
     instructions: {
       augment: async (message) => message,
       createThreadResume: (params) => ({ method: "thread/resume", params }),
+      pinCreated: async () => {},
     },
     prepareThreadConfiguration: async () => { throw new Error("Active steers must not prepare a new profile."); },
     prepareTurnStart: async () => { prepared = true; },

@@ -6,6 +6,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 
 import type { JsonRpcRequest } from "../../bridge-types";
+import { readCreationInstructionPin } from "./codex-instruction-pin";
 
 const originalWorkbenchLibraryRoot = process.env.WORKBENCH_LIBRARY_ROOT;
 let testWorkbenchLibraryRoot = "";
@@ -103,7 +104,9 @@ test("configured creation, resume and fork retain tool docs and workspace mechan
           threadId: method === "thread/start" ? null : "thread",
           settings: { harness: "codex", model: "model", agentPath: null, reasoningEffort: null, serviceTier: null },
         });
-        const packet = readPromptInstructions(await adapter.augment(configured, method)).baseInstructions ?? "";
+        const augmented = await adapter.augment(configured, method);
+        assert.equal(readCreationInstructionPin(augmented) !== null, method === "thread/start", `${method} carries a pin only before Codex assigns an id`);
+        const packet = readPromptInstructions(augmented).baseInstructions ?? "";
         assert.match(packet, /`tools\.mcp__wb__rg` and `tools\.mcp__wbex__git_arc_release`/u);
         assert.doesNotMatch(packet, /<tool id=/u);
         for (const mechanic of mechanics) {

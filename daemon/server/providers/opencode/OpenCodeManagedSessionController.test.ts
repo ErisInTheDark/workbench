@@ -35,6 +35,7 @@ test("marks managed sessions and refreshes Workbench-built instructions before e
       build: async request => ({
         baseInstructions: `base-${++generation}-${request.harness}`,
         developerInstructions: `developer-${request.model}`,
+        unpinned: null,
       }),
     },
     readInstructionTools: async () => [],
@@ -84,7 +85,7 @@ test("sessions outside the Workbench repository root are denied its root-only to
         instructions: { entry: { put: async () => undefined } },
       },
     } as never),
-    instructions: { build: async () => ({ baseInstructions: null, developerInstructions: null }) },
+    instructions: { build: async () => ({ baseInstructions: null, developerInstructions: null, unpinned: null }) },
     readInstructionTools: async () => listWorkbenchInstructionTools(listWorkbenchAgentCommands()),
     workbenchRoot: "C:/workbench",
   });

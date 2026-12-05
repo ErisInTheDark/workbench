@@ -97,8 +97,23 @@ test("a build pins the prefix its stored input rebuilds, and a build without a t
   assert.equal(prefix.context.workbenchOrigin, "http://127.0.0.1:4500");
   assert.equal(await owner.prefixHash(prefix.context), prefix.hash);
 
-  await owner.build({ ...request, threadId: null });
+  assert.equal(built.unpinned, null, "a pinned build leaves nothing to pin later");
+  const unidentified = await owner.build({ ...request, threadId: null });
   assert.equal(pins.length, 1);
+  assert.ok(unidentified.unpinned, "a build before its thread has an id hands back what it delivered");
+});
+
+test("a build made before its thread had an id is delivered once pinned under the id the provider later assigned", async context => {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-instruction-builder-late-pin-");
+  context.after(() => temporary.dispose());
+  await fs.writeFile(path.join(temporary.path, "AGENTS.md"), "project rule\n", "utf8");
+  const { owner } = builder(context, temporary.path);
+  const built = await owner.build({ harness: "codex", model: "model", projectId: "project", cwd: temporary.path, threadId: null });
+  assert.ok(built.unpinned);
+  await owner.pin("thread", built.unpinned);
+  const delivered = await owner.delivered("thread");
+  assert.equal(delivered?.matches, true);
+  assert.equal(delivered?.rebuilt.developerInstructions, built.developerInstructions);
 });
 
 test("delivered instructions rebuild the thread's pinned input and tell whether current files still match it", async context => {

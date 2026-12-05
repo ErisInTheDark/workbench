@@ -317,6 +317,7 @@ test("managed steering collects steer context through the bridge's direct admiss
     codexInstructions: {
       augment: async (request: JsonRpcRequest) => request,
       createThreadResume: (params: object) => ({ method: "thread/resume", params }),
+      pinCreated: async () => {},
     },
     daemonRequests,
     toolRevision: { revision: "catalogue" },

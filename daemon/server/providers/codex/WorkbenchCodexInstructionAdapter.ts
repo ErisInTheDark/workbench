@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchCodexInstructionSource: request-inherited or cwd-owned context for internal resume configuration.
- * - WorkbenchCodexInstructionPort: request-augmentation boundary consumed by the bridge.
+ * - WorkbenchCodexInstructionPort: request-augmentation boundary consumed by the bridge, and pinning creation builds once ids exist.
  * - WorkbenchCodexThreadConfiguration: daemon-resolved settings, the model's maximum window and validated thread ownership.
  * - default WorkbenchCodexInstructionAdapter: place Workbench-built thread instructions, settings and project-local MCP config into Codex requests.
  */
@@ -13,6 +13,8 @@ import type { WorkbenchComposerSettings, WorkbenchProjectRoot } from "workbench-
 import type { WorkbenchPromptInstructions } from "../../lib/workbench/instructions/WorkbenchPromptFiles";
 import type { JsonRpcRequest } from "../../bridge-types";
 import type WorkbenchThreadInstructionBuilder from "../../thread/WorkbenchThreadInstructionBuilder";
+import type { WorkbenchInstructionPin } from "../../thread/WorkbenchThreadInstructionPins";
+import { WORKBENCH_INSTRUCTION_PIN_FIELD } from "./codex-instruction-pin";
 import { withWorkbenchCodexMcpConfig } from "./workbench-codex-mcp-config";
 import { readWorkbenchPromptContext, WORKBENCH_PROMPT_CONTEXT_FIELD } from "../workbench-prompt-context";
 import { withWorkbenchCodexSandboxConfig } from "./codex-sandbox-policy";
@@ -35,6 +37,8 @@ export interface WorkbenchCodexThreadConfiguration {
 export interface WorkbenchCodexInstructionPort {
   augment(message: JsonRpcRequest, method: string | null): Promise<JsonRpcRequest>;
   createThreadResume(params: Record<string, unknown>, source: WorkbenchCodexInstructionSource): JsonRpcRequest;
+  /** Pin what a creation request carried in WORKBENCH_INSTRUCTION_PIN_FIELD, under the Workbench thread Codex created. */
+  pinCreated(threadId: string, delivered: WorkbenchInstructionPin): Promise<void>;
 }
 
 function isPromptAugmentedThreadMethod(method: string | null) {
@@ -73,7 +77,7 @@ export default class WorkbenchCodexInstructionAdapter implements WorkbenchCodexI
     private readonly bridgeUrl: string,
     workbenchRoot: string,
     /** Builds and pins the thread's instructions. */
-    private readonly instructions: Pick<WorkbenchThreadInstructionBuilder, "build">,
+    private readonly instructions: Pick<WorkbenchThreadInstructionBuilder, "build" | "pin">,
   ) {
     this.workbenchRoot = path.resolve(workbenchRoot);
   }
@@ -161,7 +165,12 @@ export default class WorkbenchCodexInstructionAdapter implements WorkbenchCodexI
     });
     return {
       ...message,
+      ...(promptInstructions.unpinned ? { [WORKBENCH_INSTRUCTION_PIN_FIELD]: promptInstructions.unpinned } : {}),
       params: this.withMcpConfig(buildWorkbenchOwnedPromptParams(params, promptInstructions), promptContext.cwd, promptContext.subagentName),
     };
+  }
+
+  async pinCreated(threadId: string, delivered: WorkbenchInstructionPin) {
+    await this.instructions.pin(threadId, delivered);
   }
 }

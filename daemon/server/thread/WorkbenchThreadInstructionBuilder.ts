@@ -3,7 +3,7 @@
  * - WorkbenchThreadInstructionRequest: what a provider knows about one launch; the builder supplies roots, origin and tools.
  * - WorkbenchThreadInstructionBuilderPorts: project roots, tool catalogue, capabilities, local origin and the thread's pins.
  * - default WorkbenchThreadInstructionBuilder: own building a managed thread's instructions (with its frozen skill list) and activated
- *   skill bodies, pinning what each build delivers, rendering agent message tool markup (and templated messages' selectors) for a recipient, rendering one Library instruction file
+ *   skill bodies, pinning what each build delivers (later, for builds made before the thread had an id), rendering agent message tool markup (and templated messages' selectors) for a recipient, rendering one Library instruction file
  *   for a thread, rebuilding a stored prefix's hash, and showing what a thread was last given.
  */
 import type { WorkbenchLocalCapabilitySettings, WorkbenchProjectRoot } from "workbench-shared/types";
@@ -16,6 +16,7 @@ import {
 import { readWorkbenchInstructionCapabilities } from "../lib/workbench/instructions/workbench-instruction-mechanics";
 import { createManagedThreadFilter } from "../lib/workbench/instructions/workbench-managed-thread-instructions";
 import type WorkbenchThreadInstructionPins from "./WorkbenchThreadInstructionPins";
+import type { WorkbenchInstructionPin } from "./WorkbenchThreadInstructionPins";
 
 export interface WorkbenchThreadInstructionRequest {
   harness: WorkbenchHarness;
@@ -58,8 +59,18 @@ export default class WorkbenchThreadInstructionBuilder {
     const built = await workbenchPromptFiles.buildWorkbenchManagedThreadInstructions(
       { ...context, skills }, () => this.ports.readLocalCapabilities(),
     );
-    if (request.threadId) await this.ports.pins.pin(request.threadId, { base: built.overlayLayers, prefix: built.prefix });
-    return { baseInstructions: built.baseInstructions, developerInstructions: built.developerInstructions };
+    const delivered: WorkbenchInstructionPin = { base: built.overlayLayers, prefix: built.prefix };
+    if (request.threadId) await this.ports.pins.pin(request.threadId, delivered);
+    return {
+      baseInstructions: built.baseInstructions, developerInstructions: built.developerInstructions,
+      /** What a build without a thread id delivered, for its provider to pin once it assigns one. */
+      unpinned: request.threadId ? null : delivered,
+    };
+  }
+
+  /** Pin a build made before its thread had an id, under the id the provider assigned. */
+  async pin(threadId: string, delivered: WorkbenchInstructionPin) {
+    await this.ports.pins.pin(threadId, delivered);
   }
 
   /** Filtered bodies of the given skills, pinned as the thread's skill layers; null when none still resolve. */
