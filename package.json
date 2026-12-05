@@ -4,9 +4,9 @@
   "scripts": {
     "app": "node --disable-warning=ExperimentalWarning app/server/launch.mjs",
     "build:app": "node --import tsx app/server/build.ts",
-    "build:tray": "node scripts/build-tray.mjs",
+    "build:tray": "node --env-file-if-exists=.env scripts/build-tray.mjs",
     "build:host": "node scripts/build-host.mjs",
-    "test:native": "node scripts/test-native.mjs",
+    "test:native": "node --env-file-if-exists=.env scripts/test-native.mjs",
     "build:network": "node scripts/build-network.mjs",
     "test:network": "node scripts/test-network.mjs",
     "test:launcher": "node scripts/test-launcher.mjs",
