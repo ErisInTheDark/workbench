@@ -91,6 +91,7 @@ export interface WorkbenchProviderHandleOptions {
 /** Every capability the provider declares, optional ones included, so the handle cannot leave one unforwarded. */
 type ForwardedWorkbenchProvider = { readonly [Key in keyof WorkbenchProvider]-?: NonNullable<WorkbenchProvider[Key]> } & {
   readonly configuration: Required<WorkbenchProvider["configuration"]>;
+  readonly threads: Required<WorkbenchProvider["threads"]>;
 };
 
 export default class WorkbenchProviderHandle implements ForwardedWorkbenchProvider {
@@ -233,11 +234,15 @@ export default class WorkbenchProviderHandle implements ForwardedWorkbenchProvid
     },
   };
 
-  readonly threads: WorkbenchProvider["threads"] = {
+  readonly threads: ForwardedWorkbenchProvider["threads"] = {
     reconcile: (input, signal) => this.run(providerRegistrations[this.key], provider => {
       if (!provider.threads.reconcile) throw new Error("Provider reconciliation is unavailable until its bridge is reloaded.");
       return provider.threads.reconcile(input, signal);
     }, `${this.key}: threads.reconcile`),
+    sentPrompt: (threadId, signal) => this.run(providerRegistrations[this.key], provider => {
+      if (!provider.threads.sentPrompt) throw new Error(`${this.key} does not report what it sent yet.`);
+      return provider.threads.sentPrompt(threadId, signal);
+    }, `${this.key}: threads.sentPrompt`),
     history: {
       materialize: (threadId, turnId, signal) => this.run(providerRegistrations[this.key], provider => provider.threads.history.materialize(threadId, turnId, signal), `${this.key}: threads.history.materialize`),
     },
