@@ -152,6 +152,7 @@ export interface DaemonRuntimeObjects {
   agentContext: import("./agent/WorkbenchAgentContextController").default;
   threadSkills: import("./thread/WorkbenchThreadSkillsController").default;
   threadWorkflow: import("./thread/WorkbenchThreadWorkflowReader").default;
+  threadWorkflowSettings: import("./thread/WorkbenchThreadWorkflowSettings").default;
   toolGuards: import("./agent/WorkbenchToolGuards").default;
   threadInstructions: import("./thread/WorkbenchThreadInstructionBuilder").default;
   threadTodos: import("./thread/WorkbenchThreadTodoController").default;

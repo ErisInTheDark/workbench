@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - WorkbenchAgentMcpControllerOptions: inject trusted identity resolution, caller audience, cancellation, wait deadlines, hosted-shell approval, subagent shell policy caps, compaction state, and command execution ports.
- * - default WorkbenchAgentMcpController: one MCP generation's short steps (list, call, finish) for typed wb tools, served through the thin ingress, including any Workbench tool found and run at its current schema on server `wb` of `mcp_tools`/`mcp_call`, with its result kept on request, per-caller audience gates, wait timeouts with non-error timed-out results, short time caps on a compacting thread's tools and shells, the transcript-free user-message acknowledgement for providers that host it, text-only results for providers whose model reads structured content, oversized results spilled except where a code-mode script reads them whole (its shell results naming their structured streams instead of repeating them), plus each audience's served tool specs for prompt-cost accounting and their content fingerprint for prefix staleness.
+ * - default WorkbenchAgentMcpController: one MCP generation's short steps (list, call, finish) for typed wb tools, served through the thin ingress, including any Workbench tool found and run at its current schema on server `wb` of `mcp_tools`/`mcp_call`, with its result kept on request, per-caller audience gates, the thread's mode and guards on calls served here (shells and
+ *   server `wb` search and request), wait timeouts with non-error timed-out results, short time caps on a compacting thread's tools and shells, the transcript-free user-message acknowledgement for providers that host it, text-only results for providers whose model reads structured content, oversized results spilled except where a code-mode script reads them whole (its shell results naming their structured streams instead of repeating them), plus each audience's served tool specs for prompt-cost accounting and their content fingerprint for prefix staleness.
  */
 import { createHash } from "node:crypto";
 import type http from "node:http";
@@ -537,7 +538,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
         const findable = await this.callerSearchableCommands(scope, call, tools, routing.query);
         const section = formatWorkbenchToolSection([...findable].map(([name, tool]) => this.toolSpec(name, tool, shape)), routing.query);
         const result = workbenchServer
-          ? await this.observeTool(call.name, input, call.meta, scope.clientScope, call.signal, tools, async () => textResult(section))
+          ? await this.serveByHand(scope, call, tools, input, async () => textResult(section))
           : await this.callTool(definition, input, call.meta, scope.clientScope, call.requestId, call.signal, tools, {
             decorate: listed => ({ ...listed, content: [...listed.content, { type: "text", text: section }] }),
           });
@@ -546,7 +547,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
       if (definition === MCP_REQUEST_COMMAND && workbenchServer) {
         return {
           kind: "result",
-          result: await this.observeTool(call.name, input, call.meta, scope.clientScope, call.signal, tools, async () => ({
+          result: await this.serveByHand(scope, call, tools, input, async () => ({
             ...textResult(`Workbench tools need no enabling; call them with mcp_call on server ${WORKBENCH_MCP_SERVER_NAME}.`), isError: true,
           })),
         };
@@ -790,7 +791,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
       registration.unregister();
       return { kind: "result", result: await this.finishTranscript(tools, started.reference, this.shellWaitFailure(error, signal)) };
     }
-    const denial = await this.refuseShellCall(threadId, call.name, input);
+    const denial = await this.refuseHandServedCall(threadId, call.name, input);
     if (denial) {
       registration.unregister();
       return { kind: "result", result: await this.finishTranscript(tools, started.reference, { isError: true, content: [{ type: "text", text: denial }] }) };
@@ -807,9 +808,25 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     };
   }
 
-  /** Shell tools bypass command definitions, so they apply the mode and the thread's guards here. */
-  private async refuseShellCall(threadId: string, toolName: string, input: object) {
+  /** Calls served here instead of by their command definition apply the mode and the thread's guards here. */
+  private async refuseHandServedCall(threadId: string, toolName: string, input: object) {
     return await this.readModeToolDenial(threadId, toolName, input) ?? await this.checkToolGuards(threadId, toolName, input);
+  }
+
+  /** Answers a hand-served call with `answer` unless its mode or guards refuse it; either way the call is recorded. */
+  private async serveByHand(
+    scope: WorkbenchMcpScope, call: WorkbenchMcpToolCall, tools: WorkbenchProviderTools, input: object, answer: () => Promise<CallToolResult>,
+  ) {
+    return await this.observeTool(call.name, input, call.meta, scope.clientScope, call.signal, tools, async () => {
+      let denial: string | null;
+      try {
+        const { threadId } = await tools.caller(ProviderToolMetadataSchema.parse(call.meta ?? {}), call.signal, { clientScope: scope.clientScope });
+        denial = await this.refuseHandServedCall(threadId, call.name, input);
+      } catch (error) {
+        return toolError(error);
+      }
+      return denial ? { isError: true, content: [{ type: "text", text: denial }] } : await answer();
+    });
   }
 
   /** A missing or foreign shell id is the agent's mistake, not a Workbench failure, so it is not logged. */
@@ -854,7 +871,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
       kind: "result", result: await this.finishTranscript(tools, started.reference, this.shellFailure(error, signal)),
     });
     // The recorded call already names its Workbench thread; unrecorded shells have no thread to restrict.
-    const denial = started.reference ? await this.refuseShellCall(started.reference.threadId, WORKBENCH_SHELL_MCP_TOOL_NAME, input) : null;
+    const denial = started.reference ? await this.refuseHandServedCall(started.reference.threadId, WORKBENCH_SHELL_MCP_TOOL_NAME, input) : null;
     if (denial) return { kind: "result", result: await this.finishTranscript(tools, started.reference, { isError: true, content: [{ type: "text", text: denial }] }) };
     let limit: WorkbenchAgentMcpShellLimit | null;
     try {

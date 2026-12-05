@@ -25,7 +25,7 @@ test("CLI and MCP calls dispatch the same thread state change", async () => {
 test("guards may name only tools a guard can check", async () => {
   const command = WORKBENCH_THREAD_STATE_COMMANDS[0];
   const context = {
-    callerHarness: "claude", callerThreadId: "thread", cwd: ".", knownToolIds: new Set(["shell", "subagent_wait", "thread_state"]),
+    callerHarness: "claude", callerThreadId: "thread", cwd: ".", knownToolIds: new Set(["shell", "subagent_wait", "thread_state", "mcp_call", "rg"]),
     workbenchOrigin: null, workbenchRoot: false,
   };
   const guard = (...tools: string[]) => ({ guards: [{ tools, command: "gate" }] });
@@ -34,4 +34,16 @@ test("guards may name only tools a guard can check", async () => {
   await assert.rejects(command.buildRequestFromJson(guard("shell", "mcp__wb__shell"), context), /"mcp__wb__shell".*use "shell"/u);
   await assert.rejects(command.buildRequestFromCli(["--guard", "Bash=gate"], context), /"Bash"/u);
   await assert.rejects(command.buildRequestFromJson(guard("thread_state"), context), /"thread_state"/u);
+});
+
+test("guards name the tool a call runs: user-server tools as server/tool, never the mcp_call that reaches them", async () => {
+  const command = WORKBENCH_THREAD_STATE_COMMANDS[0];
+  const context = {
+    callerHarness: "claude", callerThreadId: "thread", cwd: ".", knownToolIds: new Set(["mcp_call", "rg"]), workbenchOrigin: null, workbenchRoot: false,
+  };
+  const guard = (...tools: string[]) => ({ guards: [{ tools, command: "gate" }] });
+  await command.buildRequestFromJson(guard("github/create_issue", "rg"), context);
+  await assert.rejects(command.buildRequestFromJson(guard("mcp_call"), context), /"mcp_call" only reaches other tools; guard the tool it runs/u);
+  await assert.rejects(command.buildRequestFromJson(guard("wb/rg"), context), /use "rg"/u);
+  await assert.rejects(command.buildRequestFromJson(guard("Bad Server/x"), context), /"Bad Server\/x"/u);
 });

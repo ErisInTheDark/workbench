@@ -2395,6 +2395,51 @@ test("only Workbench-root callers read stats across projects", async () => {
   }
 });
 
+test("guards check the tool a call runs: Workbench tools through mcp_call by their own id, user-server tools as server/tool", async () => {
+  const requestRegistry = new WorkbenchAgentMcpRequestRegistry();
+  const executed: WorkbenchAgentCommandRequest[] = [];
+  const guarded: Array<{ tool: string; input: object }> = [];
+  const refusing = new Set(["mcp_tools"]);
+  const controller = new WorkbenchAgentMcpController({
+    tools: () => ({
+      caller: async () => ({ harness: "claude", threadId: WorkbenchThreadIdSchema.parse("thread"), cwd: "C:/project" }),
+      describe: async () => ({ shellDescription: "test" }),
+      patchClaims: async () => "",
+    }),
+    daemonOrigin: "http://127.0.0.1:4500",
+    requestRegistry,
+    checkToolGuards: async (_threadId, tool, input) => {
+      guarded.push({ tool, input });
+      return refusing.has(tool) ? `Tool guard \`gate\` refused ${tool} (exit 1):\nno` : null;
+    },
+    executeCommand: async request => { executed.push(request); return new Response("ok\n"); },
+  });
+  const scope = { clientScope: "client", projectLocal: false, provider: "claude", subagent: false };
+  let requestId = 0;
+  const call = async (name: string, args: Record<string, unknown>) => await controller.call(scope, {
+    arguments: args, detachableShell: true, meta: {}, name, requestId: ++requestId, signal: new AbortController().signal,
+  });
+  try {
+    const search = await call("mcp_tools", { server: "wb", query: "rg" });
+    assert.ok(search.kind === "result" && search.result.isError);
+    assert.match(responseText(search.result), /refused mcp_tools/u);
+    assert.deepEqual(guarded, [{ tool: "mcp_tools", input: { server: "wb", query: "rg" } }]);
+
+    guarded.length = 0;
+    const workbench = await call("mcp_call", { server: "wb", tool: "rg", arguments: { args: ["needle"] } });
+    assert.ok(workbench.kind === "result" && !workbench.result.isError);
+    assert.deepEqual(guarded, [{ tool: "rg", input: { args: ["needle"] } }], "checked once, as the tool that runs");
+
+    guarded.length = 0;
+    const external = await call("mcp_call", { server: "github", tool: "create_issue", arguments: { title: "bug" } });
+    assert.ok(external.kind === "result" && !external.result.isError);
+    assert.deepEqual(guarded, [{ tool: "github/create_issue", input: { title: "bug" } }]);
+    assert.equal(executed.length, 2);
+  } finally {
+    requestRegistry.dispose();
+  }
+});
+
 /** `printed` is what each command printed before a stop ends it, carried on the stop as the shell runner does. */
 async function yieldingShellServer(
   yieldsLongWaits = false, printed?: string,

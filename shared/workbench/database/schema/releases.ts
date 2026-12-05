@@ -154,6 +154,7 @@ const databaseReleases = Object.freeze({
   threadMomentBackfillSeed: release(144, "aa3c260c845662bc8e1fbeed29227e6815805907bce3757bddc288339c48da52"),
   threadMomentTypedAnswers: release(145, "2ac236b40dd2a4befa8cff82ba29988810d9f4771d3482c9026d7a04ddcfa3ad"),
   threadBackgroundQuestionnaires: release(146, "fa06da2a39d28d7840ddb36c2be508001c37058505d36d5117f999296c025242"),
+  threadWorkflowSettings: release(147, "564aa7b75927eb5dcc721e9a6b85d7e4caa4ae407fd8c33e75ab1bdf880a62ba"),
 });
 
 export default databaseReleases;

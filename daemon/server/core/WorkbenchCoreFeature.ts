@@ -38,6 +38,7 @@ export const WORKBENCH_CORE_FEATURE_KEYS = [
   "backgroundQuestionnaires",
   "taskSlices",
   "threadWorkflow",
+  "threadWorkflowSettings",
   "threadInstructions",
   "toolGuards",
   "toolReveals",

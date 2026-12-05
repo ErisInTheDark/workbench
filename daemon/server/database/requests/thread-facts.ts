@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - threadFactRequests: database requests for thread-owned facts: skills, instruction selection and pinned layers, goals, vis, todos, background questionnaires, addressed feedback, task slices,
+ * - threadFactRequests: database requests for thread-owned facts: skills, instruction selection and pinned layers, goals, vis, todos, background questionnaires, addressed feedback, task slices, workflow settings,
  *   summary fact seeds (including networked daemons and held agent messages) and batched runtime facts.
  */
 import type { ThreadSummaryFacts } from "workbench-shared/workbench/thread/thread-summary";
@@ -19,6 +19,7 @@ import WorkbenchThreadBackgroundQuestionnaireStore, {
   type ThreadBackgroundQuestionnaireCommand,
 } from "../questionnaires/WorkbenchThreadBackgroundQuestionnaireStore.ts";
 import WorkbenchThreadVisStore, { type ThreadVisCommand } from "../vis/WorkbenchThreadVisStore.ts";
+import WorkbenchThreadWorkflowSettingsStore, { type ThreadWorkflowSettingsCommand } from "../thread-state/WorkbenchThreadWorkflowSettingsStore.ts";
 import { defineDatabaseRequest } from "./define-database-request.ts";
 
 export const threadFactRequests = {
@@ -48,6 +49,9 @@ export const threadFactRequests = {
   }),
   executeTaskSlices: defineDatabaseRequest({
     run: ({ database }, command: TaskSliceCommand) => new WorkbenchTaskSliceStore(database).execute(command),
+  }),
+  executeThreadWorkflowSettings: defineDatabaseRequest({
+    run: ({ database }, command: ThreadWorkflowSettingsCommand) => new WorkbenchThreadWorkflowSettingsStore(database).execute(command),
   }),
   /** Every thread's stored summary facts (required todo, addressed feedback, pending slice and held agent message counts, networked daemons) in one read. */
   readThreadSummaryFactSeeds: defineDatabaseRequest({

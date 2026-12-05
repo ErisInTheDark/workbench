@@ -259,6 +259,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         return { threadId: identity.threadId };
       },
       readWorkflow: async threadId => await threadWorkflow.read(threadId),
+      writeSettings: async (threadId, change) => { await build.get("threadWorkflowSettings").write(threadId, change); },
       admitProcessDocuments: async ({ cwd, threadId }, paths) => {
         const { identity } = await nativeTarget(threadId, cwd);
         await gitArc.admitProcessDocuments(cwd, identity.threadId, paths);
@@ -907,7 +908,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
   description: "Reload shared wb CLI and MCP command execution without replacing core state.",
   lifecycle: "atomic",
   provides: ["agentCommand"],
-  requires: ["backgroundQuestionnaires", "daemonRequests", "database", "gitArc", "harnesses", "html", "mcpServers", "messages", "network", "repo", "projectCatalog", "projectStore", "questionnaires", "reloadDirt", "stats", "subagents", "subagentQueues", "taskSlices", "threadGit", "threadHandoffs", "threadInstructions", "threadSkills", "threadState", "threadTodos", "threadWorkflow", "toolGuards", "transcript", "threadIdentity", "vis", "web"],
+  requires: ["backgroundQuestionnaires", "daemonRequests", "database", "gitArc", "harnesses", "html", "mcpServers", "messages", "network", "repo", "projectCatalog", "projectStore", "questionnaires", "reloadDirt", "stats", "subagents", "subagentQueues", "taskSlices", "threadGit", "threadHandoffs", "threadInstructions", "threadSkills", "threadState", "threadTodos", "threadWorkflow", "threadWorkflowSettings", "toolGuards", "transcript", "threadIdentity", "vis", "web"],
   safeAll: true,
   scope: "server:commands",
 });

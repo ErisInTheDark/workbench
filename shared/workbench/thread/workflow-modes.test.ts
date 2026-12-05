@@ -2,14 +2,14 @@
  * No production exports. Tests mode transitions: fresh proofs per loop, cross-turn filings, missing items, ungated modes, retired defer arguments,
  * entry sources, user and parent message preconditions, undeclared and unentered modes, the completed-status pairing, compaction recovery, the
  * coordination items a wait owes after a settle, the vis items a questionnaire owes each round, and what refused, legacy, parent-message,
- * recall, settle and questionnaire calls contribute to the ledger.
+ * recall, settle and questionnaire calls contribute to the ledger, and the settings a recorded thread_state call converts to.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ProofOfWork, ProofOfWorkChecklist } from "./proof-of-work";
 import {
-  awaitsFirstMode, compactionRecoveryNeeds, currentProcessDocuments, effectiveWorkflowMode, evaluateThreadStateTransition, gatedProofWindows,
-  coordinationWaitNeeds, readFiledProofs, readModeEntered, readWorkflowLedgerEntries, visRoundNeeds,
+  awaitsFirstMode, compactionRecoveryNeeds, effectiveWorkflowMode, evaluateThreadStateTransition, gatedProofWindows,
+  coordinationWaitNeeds, readFiledProofs, readModeEntered, readThreadStateSettings, readWorkflowLedgerEntries, visRoundNeeds,
   type ThreadState, type WorkflowLedgerEntry, type WorkflowMode,
 } from "./workflow-modes";
 
@@ -192,20 +192,15 @@ test("gated families report over the same window their modes count", () => {
 test("refused thread_state calls keep only their proofs; legacy calls count only on success", () => {
   const args = { proofs: { "review.coverage": "ok" }, mode: "Review", status: "completed", processDocuments: ["notes.md"] };
   assert.deepEqual(readWorkflowLedgerEntries({ threadId: "thread", tool: "thread_state", args, failed: true }), [reviewed]);
-  assert.deepEqual(readWorkflowLedgerEntries({ threadId: "thread", tool: "thread_state", args, failed: false }), [
-    reviewed, { kind: "processDocuments", paths: ["notes.md"] }, mode("Review"),
-  ]);
+  assert.deepEqual(readWorkflowLedgerEntries({ threadId: "thread", tool: "thread_state", args, failed: false }), [reviewed, mode("Review")]);
   assert.deepEqual(readWorkflowLedgerEntries({ threadId: "thread", tool: "mode_set", args: { mode: "Brief" }, failed: false }), [mode("Brief")]);
   assert.deepEqual(readWorkflowLedgerEntries({ threadId: "thread", tool: "mode_set", args: { mode: "Brief" }, failed: true }), []);
   assert.deepEqual(readWorkflowLedgerEntries({ threadId: "thread", tool: "proof_of_work", args: { proofs: {} }, failed: false }), []);
-  assert.deepEqual(currentProcessDocuments([{ kind: "processDocuments", paths: ["a.md"] }, { kind: "processDocuments", paths: [] }]), []);
 });
 
 test("a Workbench tool run through mcp_call counts as itself; other servers and malformed calls count for nothing", () => {
   const args = { server: "wb", tool: "thread_state", arguments: { proofs: { "review.coverage": "ok" }, mode: "Review", processDocuments: ["notes.md"] } };
-  assert.deepEqual(readWorkflowLedgerEntries({ threadId: "thread", tool: "mcp_call", args, failed: false }), [
-    reviewed, { kind: "processDocuments", paths: ["notes.md"] }, mode("Review"),
-  ]);
+  assert.deepEqual(readWorkflowLedgerEntries({ threadId: "thread", tool: "mcp_call", args, failed: false }), [reviewed, mode("Review")]);
   assert.deepEqual(readWorkflowLedgerEntries({ threadId: "thread", tool: "mcp_call", args, failed: true }), [reviewed]);
   assert.deepEqual(readWorkflowLedgerEntries({
     threadId: "thread", tool: "mcp_call", args: { server: "wb", tool: "message_agent", arguments: { parent: true } }, failed: false,
@@ -223,9 +218,17 @@ test("a Workbench tool run through mcp_call counts as itself; other servers and 
 
 test("recorded calls that sent alwaysEditable keep their list, mode and proofs", () => {
   const args = { proofs: { "review.coverage": "ok" }, mode: "Review", alwaysEditable: ["notes.md"] };
-  assert.deepEqual(readWorkflowLedgerEntries({ threadId: "thread", tool: "thread_state", args, failed: false }), [
-    reviewed, { kind: "processDocuments", paths: ["notes.md"] }, mode("Review"),
-  ]);
+  assert.deepEqual(readWorkflowLedgerEntries({ threadId: "thread", tool: "thread_state", args, failed: false }), [reviewed, mode("Review")]);
+  assert.deepEqual(readThreadStateSettings({ tool: "thread_state", args }), { processDocuments: ["notes.md"] });
+});
+
+test("converted settings are what a recorded thread_state call set, directly or through mcp_call", () => {
+  const guards = [{ tools: ["shell"], command: "gate" }];
+  assert.deepEqual(readThreadStateSettings({ tool: "thread_state", args: { processDocuments: [], guards } }), { processDocuments: [], guards });
+  assert.deepEqual(readThreadStateSettings({ tool: "mcp_call", args: { server: "wb", tool: "thread_state", arguments: { guards } } }), { guards });
+  assert.deepEqual(readThreadStateSettings({ tool: "thread_state", args: { mode: "Review" } }), {});
+  assert.equal(readThreadStateSettings({ tool: "mcp_call", args: { server: "docs", tool: "thread_state", arguments: { guards } } }), null);
+  assert.equal(readThreadStateSettings({ tool: "thread_state", args: { guards: "nope" } }), null);
 });
 
 test("recorded calls that sent the retired defer bucket keep their mode and other proofs", () => {

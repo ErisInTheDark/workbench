@@ -11,7 +11,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "workbench-shared/schema";
 import {
-  McpEventNameSchema, McpServerNameSchema, McpServerToolNameSchema, McpServerUrlSchema,
+  McpEventNameSchema, McpServerNameSchema, McpServerToolId, McpServerToolNameSchema, McpServerUrlSchema,
 } from "workbench-shared/workbench/mcp/mcp-server-settings";
 import { WorkbenchEventSubscriptionIdSchema } from "workbench-shared/workbench/thread/thread-event-subscription";
 import { WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX } from "workbench-shared/workbench/thread/thread-questionnaire-identity";
@@ -198,6 +198,8 @@ const mcpCall = defineWorkbenchAgentCommand({
   usage: "wb mcp call --server <name> --tool <name> [--arguments-json <json>] [--keep <name> [--keep-only]]",
   description: "Run one enabled tool on a user-added MCP server, or any Workbench tool at its current schema on server wb. Find tools and their input schemas with mcp_tools first. keep saves the result as a JSON file and as `@result:<name>` for chat component props; keepOnly returns only its path and shape.",
   effects: { readOnly: false, openWorld: true },
+  // Server wb calls reach their Workbench tool before this definition, so only user-added servers' tools run here.
+  guardTarget: input => ({ tool: McpServerToolId.format(input.server, input.tool), input: input.arguments }),
   helpGroups: ["mcp"],
   mcpCodeModeEligible: true,
   inputSchema: z.object({

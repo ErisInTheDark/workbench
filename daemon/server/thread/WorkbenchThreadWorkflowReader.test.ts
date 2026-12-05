@@ -17,8 +17,11 @@ const review: WorkflowMode = { name: "Review", icon: "flag", color: null, proofs
 const locked: WorkflowMode = { ...review, name: "Locked", deny: ["edit"] };
 const nothingPinned = { base: null, skills: new Map() };
 
+const noSettings = { readGuards: async () => [], readProcessDocuments: async () => [] };
+
 function reader(
   ledger: WorkflowLedgerEntry[], modes: WorkflowMode[] = [review, locked], checklists: ProofOfWorkChecklist[] = [], compacting = false, liveVis = false,
+  processDocuments: string[] = [],
 ) {
   return new WorkbenchThreadWorkflowReader({
     isCompacting: () => compacting,
@@ -27,6 +30,7 @@ function reader(
     readSkills: async () => [],
     readProjectRoot: async () => root,
     readLedger: async () => ledger,
+    settings: { ...noSettings, readProcessDocuments: async () => processDocuments },
     readPins: async () => nothingPinned,
     readBaseLayers: async () => [{ checklists, modes }],
     readSkillLayers: async () => [],
@@ -57,6 +61,7 @@ function pinned(skillPaths: string[]) {
     readSkills: async () => skillPaths.map((skillPath, index) => ({ path: skillPath, name: `skill${index}`, source: "user" as const, activatedAt: index })),
     readProjectRoot: async () => root,
     readLedger: async () => [],
+    settings: noSettings,
     readPins: threadId => pins.read(threadId),
     readBaseLayers: async () => [files.base],
     readSkillLayers: async (_root, paths) => (paths ?? []).flatMap(skillPath => {
@@ -95,7 +100,7 @@ const ignored = path.join(root, ".workbench/notes.md");
 const notes = path.join(root, "docs/plan.md");
 
 test("edit:claims denies claimed Git-visible edits but not gitignored ones or process documents", async () => {
-  const workflow = reader([{ kind: "processDocuments", paths: ["docs/plan.md"] }, { kind: "mode", mode: "Review" }]);
+  const workflow = reader([{ kind: "mode", mode: "Review" }], undefined, undefined, false, false, ["docs/plan.md"]);
   const denial = await workflow.readEditDenial("t", [claimed, ignored, notes], [claimed, notes]);
   assert.equal([claimed, ignored, notes].map(candidate => denial?.includes(candidate)).join(), "true,false,false");
   assert.equal(await workflow.readEditDenial("t", [ignored, notes], [notes]), null);
@@ -124,7 +129,7 @@ test("an unrecovered compaction denies every edit and worktree tool until its ch
   const open: WorkflowMode = { ...review, name: "Open", deny: [] };
   const checklist = { id: "compaction", hidden: false, items: [{ id: "compaction.narrative", label: "Narrative" }] };
   const compacted = (...after: WorkflowLedgerEntry[]) => reader(
-    [{ kind: "processDocuments", paths: ["docs/plan.md"] }, { kind: "mode", mode: "Open" }, { kind: "compaction" }, ...after], [open], [checklist],
+    [{ kind: "mode", mode: "Open" }, { kind: "compaction" }, ...after], [open], [checklist], false, false, ["docs/plan.md"],
   );
   assert.notEqual(await compacted().readEditDenial("t", [notes], []), null, "process documents are locked too");
   assert.notEqual(await compacted().readToolDenial("t", "git_arc_restore"), null, "the checklist is owed");

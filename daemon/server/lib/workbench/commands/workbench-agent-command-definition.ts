@@ -8,7 +8,8 @@
  * - WorkbenchCommandAudienceRule: declarative harness, root-only and local-capability gates a definition places on its callers.
  * - WorkbenchLocalCapability: a local capability setting a command can require.
  * - defineWorkbenchAgentCommand: preserve schema inference at the registry boundary, render `messageFile` templates into their text field,
- *   refuse root-only input from other callers, invalid tool markup in agent-facing input and calls the caller's guards refuse, keep
+ *   refuse root-only input from other callers, invalid tool markup in agent-facing input and calls the caller's guards on the tool
+ *   that runs refuse, keep
  *   capability-gated commands deferred and CLI-open commands read-only and idempotent.
  * - getWorkbenchAgentCommandToolName: canonical MCP command name.
  * - isWorkbenchAgentCommandOnMcp: whether the wb MCP server offers a command at all.
@@ -180,6 +181,8 @@ interface TypedWorkbenchAgentCommandDefinition<TSchema extends z.ZodType<object>
   cliOpen?: true;
   description: string;
   effects?: WorkbenchAgentCommandEffects;
+  /** The tool a call runs and its own input, when that is not this command and its input; guards check what runs. */
+  guardTarget?: (input: z.output<TSchema>) => { tool: string; input: object };
   mcpDeferred?: boolean;
   hideMcpTranscript?: boolean;
   hideFromRootHelp?: boolean;
@@ -232,7 +235,8 @@ export function defineWorkbenchAgentCommand<TSchema extends z.ZodType<object>>(
       return problems.map(problem => `${field}: ${problem}`);
     });
     if (markupProblems.length) throw new Error(`Invalid tool markup:\n- ${markupProblems.join("\n- ")}`);
-    const refusal = await context.checkGuards?.(getWorkbenchAgentCommandToolName(definition), parsed);
+    const guarded = definition.guardTarget?.(parsed) ?? { tool: getWorkbenchAgentCommandToolName(definition), input: parsed };
+    const refusal = await context.checkGuards?.(guarded.tool, guarded.input);
     if (refusal) throw new Error(refusal);
     const request = await definition.buildRequest(parsed, context);
     Object.defineProperty(request, "commandName", {

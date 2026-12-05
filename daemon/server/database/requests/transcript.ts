@@ -219,4 +219,8 @@ export const transcriptRequests = {
     read: "transcript",
     run: ({ database }, threadId: string) => new WorkbenchWorkflowLedgerRepository(database).read(threadId),
   }),
+  readLegacyWorkflowSettings: defineDatabaseRequest({
+    read: "transcript",
+    run: ({ database }, threadId: string) => new WorkbenchWorkflowLedgerRepository(database).readLegacySettings(threadId),
+  }),
 };

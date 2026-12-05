@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - WorkbenchThreadWorkflowPorts: where one thread's instruction selection, skills, pinned instructions and workflow ledger come from.
+ * - WorkbenchThreadWorkflowPorts: where one thread's instruction selection, skills, pinned instructions, workflow ledger and stored
+ *   settings come from.
  * - WorkbenchThreadWorkflow: a thread's resolved overlays, ledger, current mode, process documents and tool guards.
  * - default WorkbenchThreadWorkflowReader: own reading a thread's workflow state from the instructions it was given, and the edit and
  *   tool denials its lock state, running compaction, coordination gate, vis round gate and current mode impose.
@@ -14,8 +15,9 @@ import {
   describeCompactingToolDenial, describeCompactionEditDenial, describeCoordinationWaitDenial, describeModeEditDenial, describeModeToolDenial,
   describeVisRoundDenial, PRE_MODE_DENIAL,
 } from "workbench-shared/workbench/thread/workflow-denials";
+import { WORKBENCH_MCP_CALL_TOOL } from "workbench-shared/workbench/mcp/mcp-server-settings";
 import {
-  awaitsFirstMode, compactionRecoveryNeeds, currentProcessDocuments, currentToolGuards, currentWorkflowMode, effectiveWorkflowMode,
+  awaitsFirstMode, compactionRecoveryNeeds, currentWorkflowMode, effectiveWorkflowMode,
   findWorkflowMode, coordinationWaitNeeds, PRE_MODE_TOOLS, QUESTIONNAIRE_TOOL, SUBAGENT_WAIT_TOOL, THREAD_STATE_TOOL, visRoundNeeds,
   type ThreadToolGuard, type WorkflowLedgerEntry, type WorkflowMode,
 } from "workbench-shared/workbench/thread/workflow-modes";
@@ -24,9 +26,7 @@ import {
 } from "../lib/workbench/instructions/instruction-overlay-catalogue";
 import { WORKBENCH_LONG_WAIT_TOOLS } from "../lib/workbench/commands/long-wait-tools";
 import { comparableSkillPath, type PinnedInstructions } from "./WorkbenchThreadInstructionPins";
-
-/** Reaches user-added MCP servers; on server wb it resolves to the target tool before any gate sees it. */
-const MCP_CALL_TOOL = "mcp_call";
+import type WorkbenchThreadWorkflowSettings from "./WorkbenchThreadWorkflowSettings";
 
 export interface WorkbenchThreadWorkflowPorts {
   /** The thread is compacting now, so messages to it wait until compaction ends. */
@@ -37,6 +37,7 @@ export interface WorkbenchThreadWorkflowPorts {
   readSkills(threadId: string): Promise<readonly WorkbenchThreadSkill[]>;
   readProjectRoot(threadId: string): Promise<string | null>;
   readLedger(threadId: string): Promise<WorkflowLedgerEntry[]>;
+  settings: Pick<WorkbenchThreadWorkflowSettings, "readGuards" | "readProcessDocuments">;
   readPins(threadId: string): Promise<PinnedInstructions>;
   readBaseLayers?: typeof readWorkbenchInstructionBaseLayers;
   readSkillLayers?: typeof readWorkbenchSkillLayers;
@@ -99,18 +100,18 @@ export default class WorkbenchThreadWorkflowReader {
   }
 
   async read(threadId: string): Promise<WorkbenchThreadWorkflow> {
-    const [ledger, { overlays, projectRoot }] = await Promise.all([this.ports.readLedger(threadId), this.readOverlays(threadId)]);
+    const [ledger, { overlays, projectRoot }, processDocuments, guards] = await Promise.all([
+      this.ports.readLedger(threadId), this.readOverlays(threadId),
+      this.ports.settings.readProcessDocuments(threadId), this.ports.settings.readGuards(threadId),
+    ]);
     const mode = currentWorkflowMode(ledger);
-    return {
-      overlays, ledger, mode, definition: findWorkflowMode(overlays.modes, mode),
-      processDocuments: currentProcessDocuments(ledger), guards: currentToolGuards(ledger), projectRoot,
-    };
+    return { overlays, ledger, mode, definition: findWorkflowMode(overlays.modes, mode), processDocuments, guards, projectRoot };
   }
 
-  /** The thread's guards that check `toolName`, read from its ledger alone; thread_state stays unguarded so guards can always be cleared. */
+  /** The thread's guards that check `toolName`; thread_state stays unguarded so guards can always be cleared. */
   async readToolGuards(threadId: string, toolName: string) {
     if (toolName === THREAD_STATE_TOOL) return [];
-    return currentToolGuards(await this.ports.readLedger(threadId)).filter(guard => guard.tools.includes(toolName));
+    return (await this.ports.settings.readGuards(threadId)).filter(guard => guard.tools.includes(toolName));
   }
 
   async #state(threadId: string): Promise<GateState> {
@@ -141,7 +142,8 @@ export default class WorkbenchThreadWorkflowReader {
     if (!definition?.deny.length) return null;
     const { projectRoot } = state;
     const scope = definition.deny.includes("edit") ? requested : definition.deny.includes("edit:claims") ? claimed : [];
-    const exempt = new Set(currentProcessDocuments(state.ledger).map(entry => comparable(projectRoot ? path.resolve(projectRoot, entry) : entry)));
+    const documents = await this.ports.settings.readProcessDocuments(threadId);
+    const exempt = new Set(documents.map(entry => comparable(projectRoot ? path.resolve(projectRoot, entry) : entry)));
     const denied = scope.filter(candidate => !exempt.has(comparable(candidate)));
     if (!denied.length) return null;
     return describeModeEditDenial(definition.name, definition.deny.includes("edit") ? "file edits" : "edits to Git-visible files", denied);
@@ -159,7 +161,7 @@ export default class WorkbenchThreadWorkflowReader {
     const worktreeTool = isWorktreeTool(toolName);
     if (awaitsFirstMode(state.ledger, state.overlays.modes)) return PRE_MODE_TOOLS.has(toolName) ? null : PRE_MODE_DENIAL;
     // Nothing could wake a wait while compaction holds every message.
-    if ((WORKBENCH_LONG_WAIT_TOOLS.has(toolName) || toolName === MCP_CALL_TOOL) && this.ports.isCompacting(threadId)) {
+    if ((WORKBENCH_LONG_WAIT_TOOLS.has(toolName) || toolName === WORKBENCH_MCP_CALL_TOOL) && this.ports.isCompacting(threadId)) {
       return describeCompactingToolDenial(toolName);
     }
     const lock = this.#lockDenial(state, worktreeTool);

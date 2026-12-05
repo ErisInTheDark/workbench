@@ -1,10 +1,12 @@
 /*
  * Exports:
  * - WorkbenchThreadStateRequestSchema: validate one managed caller's thread_state call.
+ * - describeUnguardableToolId: why a guard on one tool id would never match a call that runs; registration and stored-guard pruning share it.
  * - WORKBENCH_THREAD_STATE_COMMANDS: expose the thread_state tool through MCP and CLI, refusing guards on ids no guard can check.
  */
 import { z } from "workbench-shared/schema";
 import { WORKBENCH_SHELL_STOP_MCP_TOOL_NAME, WORKBENCH_SHELL_WAIT_MCP_TOOL_NAME } from "workbench-shared/workbench/commands/workbench-shell-command";
+import { McpServerToolId, WORKBENCH_MCP_CALL_TOOL, WORKBENCH_MCP_SERVER_NAME } from "workbench-shared/workbench/mcp/mcp-server-settings";
 import { THREAD_STATE_TOOL, ThreadStateSchema, type ThreadState } from "workbench-shared/workbench/thread/workflow-modes";
 import { describeUnknownWorkbenchToolId } from "../instructions/tool-reference-markup";
 import { WorkbenchAgentCommandFlags } from "./workbench-agent-command-arguments";
@@ -23,15 +25,26 @@ function parseGuardFlag(value: string) {
   return { tools: value.slice(0, split).split(",").map(tool => tool.trim()).filter(Boolean), command: value.slice(split + 1) };
 }
 
-/** A guard on an id no call dispatches under would never run, so registering it fails instead of enforcing nothing. */
-function refuseUnguardableTools(guards: ThreadState["guards"], knownToolIds: ReadonlySet<string>) {
+/**
+ * Why a guard naming `tool` would never match a call that runs, or null when it can: a guard names the tool that runs, so a
+ * Workbench tool by its own id and a user-added server's tool as `server/tool`, never `mcp_call`, which only reaches them.
+ */
+export function describeUnguardableToolId(tool: string, knownToolIds: ReadonlySet<string>) {
+  if (tool === THREAD_STATE_TOOL) return `${JSON.stringify(tool)} is never guarded, so guards can always be cleared.`;
+  if (tool === WORKBENCH_MCP_CALL_TOOL) {
+    return `${JSON.stringify(tool)} only reaches other tools; guard the tool it runs: a Workbench tool by its own id, or a user server's tool as server/tool.`;
+  }
+  const serverTool = McpServerToolId.parse(tool);
+  if (serverTool?.server === WORKBENCH_MCP_SERVER_NAME) return `${JSON.stringify(tool)} is a Workbench tool; use ${JSON.stringify(serverTool.tool)}.`;
+  if (serverTool) return null;
   const guardable = new Set([...knownToolIds, WORKBENCH_SHELL_WAIT_MCP_TOOL_NAME, WORKBENCH_SHELL_STOP_MCP_TOOL_NAME]);
-  guardable.delete(THREAD_STATE_TOOL);
-  const problems = [...new Set((guards ?? []).flatMap(guard => guard.tools))].flatMap(tool => {
-    if (tool === THREAD_STATE_TOOL) return [`${JSON.stringify(tool)} is never guarded, so guards can always be cleared.`];
-    return guardable.has(tool) ? [] : [describeUnknownWorkbenchToolId(tool, guardable)];
-  });
-  if (problems.length) throw new Error(`Guards can check only Workbench tools:\n- ${problems.join("\n- ")}`);
+  return guardable.has(tool) ? null : describeUnknownWorkbenchToolId(tool, guardable);
+}
+
+/** A guard on an id no call runs as would never run, so registering it fails instead of enforcing nothing. */
+function refuseUnguardableTools(guards: ThreadState["guards"], knownToolIds: ReadonlySet<string>) {
+  const problems = [...new Set((guards ?? []).flatMap(guard => guard.tools))].flatMap(tool => describeUnguardableToolId(tool, knownToolIds) ?? []);
+  if (problems.length) throw new Error(`Guards can check only tools that run:\n- ${problems.join("\n- ")}`);
 }
 
 const threadState = defineWorkbenchAgentCommand({

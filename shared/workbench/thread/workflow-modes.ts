@@ -19,8 +19,10 @@
  *   that asks, and the vis items still owed since the previous questionnaire.
  * - awaitsFirstMode: whether a workflow declaring modes has never entered one.
  * - compactionRecoveryNeeds/describeCompactionRecovery: the compaction checklist items the latest compaction still owes, and their readable form.
+ * - ThreadWorkflowSettings/readThreadStateSettings: a thread's stored process documents and tool guards, and what one recorded
+ *   thread_state call set of them, for converting threads whose settings predate storage.
  * - readThreadStateCall/readModeEntered/readFiledProofs: a transcript call's thread_state arguments, entered mode, and filed proofs.
- * - currentWorkflowMode/currentProcessDocuments/currentToolGuards: a ledger's latest entered mode, process documents and tool guards.
+ * - currentWorkflowMode: a ledger's latest entered mode.
  * - effectiveWorkflowMode: the declared mode whose rules apply, falling back to the first declared one.
  * - findWorkflowMode: the definition a mode name selects.
  * - evaluateThreadStateTransition: whether one call may apply its mode and status from the current mode, naming every refusal,
@@ -63,7 +65,7 @@ export const ThreadStateSchema = z.object({
   processDocuments: z.array(z.string().trim().min(1)).optional()
     .describe("Replaces this thread's process documents: exact file paths every mode may edit, hidden from commits and backed up; [] clears them."),
   guards: z.array(z.object({
-    tools: z.array(z.string().trim().min(1)).min(1).describe("Tool ids the guard checks, such as subagent_create."),
+    tools: z.array(z.string().trim().min(1)).min(1).describe("Tool ids the guard checks, such as subagent_create; a user-added server's tool as server/tool."),
     command: z.string().trim().min(1).max(4000)
       .describe("Shell command run as this thread before each matching call, which WB_GUARD_FILE names as JSON (tool, input, threadId); any exit but 0 refuses the call with its output."),
   }).strict()).optional()
@@ -113,8 +115,6 @@ export interface WorkflowLedgerSource {
 export type WorkflowLedgerEntry =
   | { readonly kind: "proof"; readonly proof: ProofOfWork }
   | { readonly kind: "mode"; readonly mode: string }
-  | { readonly kind: "processDocuments"; readonly paths: readonly string[] }
-  | { readonly kind: "guards"; readonly guards: readonly ThreadToolGuard[] }
   | { readonly kind: "message"; readonly audience: MessageAudience }
   | { readonly kind: "compaction" }
   | { readonly kind: "settle" }
@@ -148,10 +148,7 @@ export function readWorkflowLedgerEntries({ threadId, tool, args, failed }: Work
     if (!parsed.success) return [];
     const proof = proofOf(parsed.data);
     const entries: WorkflowLedgerEntry[] = proof ? [{ kind: "proof", proof }] : [];
-    if (failed) return entries;
-    if (parsed.data.processDocuments) entries.push({ kind: "processDocuments", paths: parsed.data.processDocuments });
-    if (parsed.data.guards) entries.push({ kind: "guards", guards: parsed.data.guards });
-    if (parsed.data.mode) entries.push({ kind: "mode", mode: parsed.data.mode });
+    if (!failed && parsed.data.mode) entries.push({ kind: "mode", mode: parsed.data.mode });
     return entries;
   }
   if (failed) return [];
@@ -168,6 +165,25 @@ export function readWorkflowLedgerEntries({ threadId, tool, args, failed }: Work
     return parsed.success ? [{ kind: "proof", proof: parsed.data }] : [];
   }
   return [];
+}
+
+/** A thread's stored settings, which a successful thread_state replaces field by field. */
+export interface ThreadWorkflowSettings {
+  readonly processDocuments: readonly string[];
+  readonly guards: readonly ThreadToolGuard[];
+}
+
+/** The settings one recorded successful thread_state call set, directly or through `mcp_call`; only conversion from transcripts reads this. */
+export function readThreadStateSettings({ tool, args }: { tool: string; args: unknown }): Partial<ThreadWorkflowSettings> | null {
+  const deferred = readWorkbenchDeferredCall(tool, args);
+  if (deferred) return readThreadStateSettings({ tool: deferred.tool, args: deferred.arguments });
+  if (tool !== THREAD_STATE_TOOL) return null;
+  const parsed = ThreadStateSchema.safeParse(currentThreadStateArgs(args));
+  if (!parsed.success) return null;
+  return {
+    ...parsed.data.processDocuments ? { processDocuments: parsed.data.processDocuments } : {},
+    ...parsed.data.guards ? { guards: parsed.data.guards } : {},
+  };
 }
 
 function isWorkbenchCall(item: ThreadItem, tool: string): item is Extract<ThreadItem, { type: "mcpToolCall" }> {
@@ -271,22 +287,6 @@ export function visRoundNeeds(ledger: readonly WorkflowLedgerEntry[], catalogue:
 
 export function describeCompactionRecovery(proofs: readonly string[]) {
   return `the ${COMPACTION_CHECKLIST} checklist (${proofs.join(", ")})`;
-}
-
-export function currentProcessDocuments(ledger: readonly WorkflowLedgerEntry[]): readonly string[] {
-  for (let index = ledger.length - 1; index >= 0; index -= 1) {
-    const entry = ledger[index]!;
-    if (entry.kind === "processDocuments") return entry.paths;
-  }
-  return [];
-}
-
-export function currentToolGuards(ledger: readonly WorkflowLedgerEntry[]): readonly ThreadToolGuard[] {
-  for (let index = ledger.length - 1; index >= 0; index -= 1) {
-    const entry = ledger[index]!;
-    if (entry.kind === "guards") return entry.guards;
-  }
-  return [];
 }
 
 function messagedSinceModeEntry(ledger: readonly WorkflowLedgerEntry[], audience: MessageAudience) {

@@ -1,8 +1,8 @@
 /*
  * No production exports. Tests thread_state ordering: a refused, undeclared, unpaired, unannounced or unrecovered mode or status (including one an
  * open background questionnaire blocks) applies nothing else, a refused title
- * stops the status, an accepted call retitles before setting status, and process documents are admitted first, name any the new list drops, and are
- * backed up on a mode switch.
+ * stops the status, an accepted call retitles before setting status, only an applied call stores its lists, and process documents are admitted
+ * first, name any the new list drops, and are backed up on a mode switch.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -27,6 +27,9 @@ function fixture(ledger: WorkflowLedgerEntry[] = [], {
     readWorkflow: async () => ({
       overlays: { checklists: [review, compaction], modes: [reviewMode, implementMode] }, ledger, mode: "Implement", definition: null, processDocuments: listed, guards: [], projectRoot: null,
     }),
+    writeSettings: async (_threadId, { processDocuments, guards }) => {
+      applied.push(`settings:${processDocuments?.join() ?? "-"}|${guards?.map(guard => guard.command).join() ?? "-"}`);
+    },
     admitProcessDocuments: async (_caller, paths) => {
       if (admitFails) throw new Error("Tracked files cannot be process documents.");
       applied.push(`admit:${paths.join()}`);
@@ -137,11 +140,22 @@ test("a refused process document applies nothing else, and a refused mode never 
   assert.deepEqual(gated.applied, []);
 });
 
+test("only an applied call stores the lists it names, and the report shows them", async () => {
+  const gate = { tools: ["shell"], command: "gate" };
+  const refused = fixture();
+  assert.equal((await refused.call({ guards: [gate], processDocuments: ["notes.md"], mode: "Fixing" })).status, 400);
+  assert.deepEqual(refused.applied, []);
+  const guarded = fixture();
+  const result = await guarded.call({ guards: [gate] });
+  assert.deepEqual(guarded.applied, ["settings:-|gate"]);
+  assert.match(result.body, /Tool guards:\n- shell: gate/u);
+});
+
 test("a mode switch backs up the list this call leaves in place; other calls never back up", async () => {
   const replaced = fixture(announced, { listed: ["old.md"] });
   const result = await replaced.call({ processDocuments: ["new.md"], mode: "Implement" });
   assert.equal(result.status, 200);
-  assert.deepEqual(replaced.applied, ["admit:new.md", "backup:new.md"]);
+  assert.deepEqual(replaced.applied, ["admit:new.md", "settings:new.md|-", "backup:new.md"]);
   assert.match(result.body, /Process documents: new\.md\./u);
   assert.match(result.body, /backed up/u);
   const kept = fixture(announced, { listed: ["old.md"] });

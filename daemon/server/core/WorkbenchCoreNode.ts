@@ -84,6 +84,7 @@ import WorkbenchCoreThreadLookup from "./WorkbenchCoreThreadLookup";
 import WorkbenchInteractionsFeature from "./WorkbenchInteractionsFeature";
 import WorkbenchThreadFactsFeature from "./WorkbenchThreadFactsFeature";
 import WorkbenchThreadWorkflowReader from "../thread/WorkbenchThreadWorkflowReader";
+import WorkbenchThreadWorkflowSettings from "../thread/WorkbenchThreadWorkflowSettings";
 import WorkbenchThreadInstructionPins from "../thread/WorkbenchThreadInstructionPins";
 import WorkbenchToolReveals from "../agent/WorkbenchToolReveals";
 import { describeWorkbenchTools } from "../agent/workbench-tool-spec";
@@ -210,6 +211,17 @@ function createWorkbenchCoreFeature(
     heldAgentContext,
   });
   const { agentContext, skillCatalog, vis } = facts;
+  const threadWorkflowSettings = new WorkbenchThreadWorkflowSettings({
+    store: async command => await database.executeThreadWorkflowSettings(command),
+    readLegacy: async threadId => await database.readLegacyWorkflowSettings(threadId),
+    readKnownToolIds: async () => new Set((await run("mcp", mcp => mcp.listInstructionTools(), "Guard tool ids")).map(tool => tool.id)),
+    notify: async (threadId, text) => {
+      const thread = WorkbenchThreadIdSchema.parse(threadId);
+      const harness = threadIdentity.provider(thread);
+      if (harness) await agentContext.publish({ harness, threadId: thread }, text);
+    },
+    log: logProcess,
+  });
   const threadWorkflow = new WorkbenchThreadWorkflowReader({
     isCompacting: threadId => threadHandoffs.isCompacting(WorkbenchThreadIdSchema.parse(threadId)),
     hasLiveVis: threadId => vis.read(threadId).sessions.length > 0,
@@ -217,6 +229,7 @@ function createWorkbenchCoreFeature(
     readSkills: async threadId => await facts.skills.read(threadId),
     readProjectRoot: async threadId => (await lookup.identity(threadId))?.projectRoot ?? null,
     readLedger: async threadId => await database.readWorkflowLedger(threadId),
+    settings: threadWorkflowSettings,
     readPins: async threadId => await threadInstructionPins.read(threadId),
   });
   const handoffParts = createWorkbenchHandoffParts({ database, transcript, lookup, threadWorkflow, threadInstructions, agentContext });
@@ -605,7 +618,7 @@ function createWorkbenchCoreFeature(
     agentContext,
     approvals,
     voiceSettings,
-    browseSessionCleanup, daemonRequests, gitArc, gitPeer, branchPositions, harnesses, mcpServers, messages, modules, network, projectCatalog, projectSnapshot, projectStore, questionnaires, stats, subagents, subagentQueues: queues, threadGit, threadState: threadStateFeature, threadActions, threadSkills: facts.skills, threadTodos: facts.todos, backgroundQuestionnaires: facts.backgroundQuestionnaires, taskSlices, threadWorkflow, threadInstructions, transcriptReader, transcriptReconciliation,
+    browseSessionCleanup, daemonRequests, gitArc, gitPeer, branchPositions, harnesses, mcpServers, messages, modules, network, projectCatalog, projectSnapshot, projectStore, questionnaires, stats, subagents, subagentQueues: queues, threadGit, threadState: threadStateFeature, threadActions, threadSkills: facts.skills, threadTodos: facts.todos, backgroundQuestionnaires: facts.backgroundQuestionnaires, taskSlices, threadWorkflow, threadWorkflowSettings, threadInstructions, transcriptReader, transcriptReconciliation,
     vis,
     threadHandoffs,
     toolGuards,

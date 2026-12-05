@@ -2,6 +2,8 @@
  * Exports:
  * - McpServerNameSchema: agent-facing server name used by `mcp_tools` and `mcp_call`.
  * - WORKBENCH_MCP_SERVER_NAME: reserved server name under which `mcp_tools`/`mcp_call` reach Workbench's own tools at their current schemas.
+ * - WORKBENCH_MCP_CALL_TOOL: the Workbench tool that runs another server's tool.
+ * - McpServerToolId: format and parse `server/tool` ids naming one user-added server's tool.
  * - readWorkbenchDeferredCall: the Workbench tool and arguments one recorded `mcp_call` ran.
  * - McpServerUrlSchema: http(s) endpoint of one streamable-HTTP MCP server.
  * - McpPackageNameSchema/McpPackageVersionSchema/McpPackageArgsSchema: npm package, version or range, and command-line arguments of a Workbench-installed stdio server.
@@ -27,14 +29,17 @@ export const McpServerNameSchema = z.string().trim().regex(/^[a-z0-9][a-z0-9._-]
 /** User-added servers never take this name; Workbench serves its deferred tools there. */
 export const WORKBENCH_MCP_SERVER_NAME = "wb";
 
+/** The Workbench tool that runs one tool of a user-added server, or a Workbench tool on server `wb`. */
+export const WORKBENCH_MCP_CALL_TOOL = "mcp_call";
+
 /**
  * The Workbench tool an `mcp_call` runs, or null for any other call. Readers that act on a tool's name use this, so a call
  * counts the same whichever door it came through.
  */
 export function readWorkbenchDeferredCall(tool: string, args: unknown) {
-  if (tool !== "mcp_call" || args === null || typeof args !== "object" || Array.isArray(args)) return null;
+  if (tool !== WORKBENCH_MCP_CALL_TOOL || args === null || typeof args !== "object" || Array.isArray(args)) return null;
   const { arguments: inner, server, tool: target } = args as Record<string, unknown>;
-  if (server !== WORKBENCH_MCP_SERVER_NAME || typeof target !== "string" || target === "mcp_call") return null;
+  if (server !== WORKBENCH_MCP_SERVER_NAME || typeof target !== "string" || target === WORKBENCH_MCP_CALL_TOOL) return null;
   return { arguments: inner ?? {}, tool: target };
 }
 
@@ -109,6 +114,21 @@ export const McpServerAuthHeaderSchema = z.string().trim().max(64)
 
 export const McpServerToolNameSchema = z.string().min(1).max(256);
 export const McpEventNameSchema = z.string().min(1).max(256);
+
+/** `server/tool`, naming one tool of one user-added server; server names hold no `/`, so the first one splits. */
+export namespace McpServerToolId {
+  export function format(server: string, tool: string) {
+    return `${server}/${tool}`;
+  }
+
+  export function parse(id: string): { server: string; tool: string } | null {
+    const split = id.indexOf("/");
+    if (split < 0) return null;
+    const server = McpServerNameSchema.safeParse(id.slice(0, split));
+    const tool = McpServerToolNameSchema.safeParse(id.slice(split + 1));
+    return server.success && tool.success && server.data === id.slice(0, split) ? { server: server.data, tool: tool.data } : null;
+  }
+}
 
 const credential = z.object({
   header: McpServerAuthHeaderSchema,

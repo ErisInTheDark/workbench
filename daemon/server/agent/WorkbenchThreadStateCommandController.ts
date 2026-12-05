@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - WorkbenchThreadStateCommandPorts: caller, workflow, process document, turn transcript, title, status and open background
- *   questionnaire ports.
+ * - WorkbenchThreadStateCommandPorts: caller, workflow, stored settings, process document, turn transcript, title, status and open
+ *   background questionnaire ports.
  * - default WorkbenchThreadStateCommandController: answer one thread_state call: file its proofs, refuse its mode or status
  *   (also while background questionnaires are open, except re-entering the current mode) without applying anything else, or list process documents (naming any the new list drops), replace tool guards, retitle,
  *   set status and back documents up on a mode switch; every answer reports the full state.
@@ -25,6 +25,8 @@ export interface WorkbenchThreadStateCommandPorts {
   resolveCaller(caller: WorkbenchThreadStateCaller, signal: AbortSignal): Promise<{ threadId: string }>;
   /** The thread's workflow before this call; its ledger never holds the call being answered. */
   readWorkflow(threadId: string): Promise<WorkbenchThreadWorkflow>;
+  /** Replaces the stored lists the call named, once it applied. */
+  writeSettings(threadId: string, change: Pick<ThreadState, "guards" | "processDocuments">): Promise<void>;
   /** Throws the owner's explanation when a path cannot stay out of commits; hides the rest and unhides what the list dropped. */
   admitProcessDocuments(caller: WorkbenchThreadStateCaller, paths: readonly string[]): Promise<void>;
   /** The backup commits written; empty when nothing changed. */
@@ -133,6 +135,12 @@ export default class WorkbenchThreadStateCommandController {
       catch (error) { failure = `Title: ${errorMessage(error)}`; }
     }
     const applied = !refusals.length && !failure;
+    if (applied && (state.processDocuments || state.guards)) {
+      await this.ports.writeSettings(threadId, {
+        ...state.processDocuments ? { processDocuments: state.processDocuments } : {},
+        ...state.guards ? { guards: state.guards } : {},
+      });
+    }
     if (applied && state.status) await this.ports.setStatus(caller, state.status);
     const documents = applied && state.processDocuments ? state.processDocuments : workflow.processDocuments;
     const removed = applied && state.processDocuments ? droppedDocuments(workflow.processDocuments, state.processDocuments) : [];

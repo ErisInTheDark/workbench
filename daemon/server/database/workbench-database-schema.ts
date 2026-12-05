@@ -75,6 +75,7 @@ import { agentFeedbackSchemaHistory } from "../lib/workbench/database/schema/age
 import { approvalReviewSchemaHistory } from "../lib/workbench/database/schema/approval-review-schema.ts";
 import { threadTodoSchemaHistory } from "../lib/workbench/database/schema/thread-todo-schema.ts";
 import { threadBackgroundQuestionnaireSchemaHistory } from "../lib/workbench/database/schema/thread-background-questionnaire-schema.ts";
+import { threadWorkflowSettingsSchemaHistory } from "../lib/workbench/database/schema/thread-workflow-settings-schema.ts";
 import { threadAddressedFeedbackSchemaHistory } from "../lib/workbench/database/schema/thread-addressed-feedback-schema.ts";
 import { threadTaskSliceSchemaHistory } from "../lib/workbench/database/schema/thread-task-slice-schema.ts";
 import { threadVisSchemaHistory } from "../lib/workbench/database/schema/thread-vis-schema.ts";
@@ -174,6 +175,7 @@ export function defineRelationalThreadStateSchema(schemaVersion: number) {
       openCodeProviderSchemaHistory,
       momentSchemaHistory,
       threadBackgroundQuestionnaireSchemaHistory,
+      threadWorkflowSettingsSchemaHistory,
     ],
   });
 }
