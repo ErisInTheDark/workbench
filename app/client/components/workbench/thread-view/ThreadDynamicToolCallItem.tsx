@@ -23,7 +23,9 @@ import {
 import Disclosure from "../../ui/Disclosure";
 import ThreadDurationText from "./ThreadDurationText";
 import ThreadMessageTimestamp from "./ThreadMessageTimestamp";
-import ThreadQuestionnaireAnswerPairs from "./ThreadQuestionnaireAnswerPairs";
+import { WorkbenchReactions } from "workbench-shared/workbench/thread/thread-reactions";
+import ThreadQuestionnaireAnswerPairs, { ThreadAskedSummaryLine } from "./ThreadQuestionnaireAnswerPairs";
+import { ThreadReactionAnswer } from "./ThreadReactionPicker";
 import ThreadStepRow from "./ThreadStepRow";
 import ThreadSummaryText from "./ThreadSummaryText";
 import { ThreadHydratedToolCallDetails } from "./ThreadToolCallDetails";
@@ -112,6 +114,7 @@ function parseQuestionnaireRequest (value: unknown, requestId: string) {
 
   return {
     id: requestId,
+    ...(record.reaction === true ? { reaction: true as const } : {}),
     questions,
     submitLabel,
     summary,
@@ -227,23 +230,30 @@ function renderQuestionnaireHistorySummary (request: WorkbenchUserInputRequest |
 
 function ThreadQuestionnaireHistorySummary ({
   answeredAt,
+  askedAfterItemId,
   isOpen,
   request,
   response,
 }: {
   answeredAt: number | null;
+  /** Where a background questionnaire was asked; the summary offers a jump back to it. */
+  askedAfterItemId: string | null;
   isOpen: boolean;
   request: WorkbenchUserInputRequest | null;
   response: WorkbenchUserInputResponse | null;
 }) {
-  const transcriptPairs = request ? buildQuestionnaireTranscriptPairs(request, response) : [];
+  const reactionAnswer = request?.reaction && response ? WorkbenchReactions.read(response) : null;
 
   return (
     <div className="flex min-w-0 flex-1 flex-col">
-      <div className="min-w-0">{renderQuestionnaireHistorySummary(request)}</div>
-      {!isOpen ? (
-        <ThreadQuestionnaireAnswerPairs answeredAt={answeredAt} pairs={transcriptPairs} />
-      ) : null}
+      <ThreadAskedSummaryLine askedAfterItemId={askedAfterItemId} insideDisclosure>
+        {renderQuestionnaireHistorySummary(request)}
+      </ThreadAskedSummaryLine>
+      {isOpen ? null : reactionAnswer ? (
+        <ThreadReactionAnswer answeredAt={answeredAt} note={reactionAnswer.note} picked={reactionAnswer.picked} />
+      ) : (
+        <ThreadQuestionnaireAnswerPairs answeredAt={answeredAt} pairs={request ? buildQuestionnaireTranscriptPairs(request, response) : []} />
+      )}
     </div>
   );
 }
@@ -280,6 +290,7 @@ function ThreadQuestionnaireToolCallItem ({
       summary={(
         <ThreadQuestionnaireHistorySummary
           answeredAt={response ? answeredAt : null}
+          askedAfterItemId={asString(asRecord(item.arguments)?.askedAfterItemId) ?? null}
           isOpen={isOpen}
           request={request}
           response={response}

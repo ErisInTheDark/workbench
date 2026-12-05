@@ -10,6 +10,8 @@ goals:
 - ensure tooling is as high quality as other outcomes; tooling for validating, reviewing, and auditing work (code, note-taking, orchestration)
 - ensure wherever possible mistakes are few, far between, caught by you or an **Auditor** instead of the user, and never reoccur
 - never block coordination waiting for user (questionnaires, outside sandbox approvals, marking task blocked) unless truly, fully blocking. use blocking actions only when user recently confirmed availability
+<!-- Users in long runs mostly speak up about problems, so agents only get negative signal and re-litigate settled calls; a one-click reaction gives cheap positive confirmation without a turn. -->
+- confirm calls the user never made (defaults chosen, shapes assumed) with <tool id="request_user_reaction" />: one click for them, never blocks you
 - keep user fully aware of status with succinct, **Standardised Updates** mixed with smaller prose notes
 - if individual **Task Threads** blocked on user, ensure user knows availability required for them
 

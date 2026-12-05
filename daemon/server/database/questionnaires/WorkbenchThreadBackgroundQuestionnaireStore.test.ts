@@ -1,4 +1,7 @@
-/* No production exports. Tests protect background questionnaire round trips, per-thread serials, scoped removal and re-tell marks. */
+/*
+ * No production exports. Tests protect background questionnaire round trips, per-thread serials, scoped removal, re-tell marks and
+ * answered reaction asks staying out of open lists until acknowledged.
+ */
 import assert from "node:assert/strict";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
@@ -73,4 +76,11 @@ test("only a fresh session needs telling, until it acknowledges", async context 
   assert.deepEqual(store.execute({ kind: "markRetell", threadId }).retell, [1, 2]);
   store.execute({ kind: "ask", threadId, requestKey: "mcp:c", questions, askedAfterItemId: null, at: 3 });
   assert.deepEqual(store.execute({ kind: "acknowledgeRetell", threadId, ids: [1, 2] }).retell, []);
+});
+
+test("a reaction ask reads back as one, beside ordinary asks", async context => {
+  const { store, threadId } = await fixture(context);
+  store.execute({ kind: "ask", threadId, requestKey: "mcp:a", questions, askedAfterItemId: null, at: 1, reaction: true });
+  store.execute({ kind: "ask", threadId, requestKey: "mcp:b", questions, askedAfterItemId: null, at: 2 });
+  assert.deepEqual([...store.readMany([threadId]).get(threadId)!].map(({ request }) => request.reaction ?? false), [true, false]);
 });

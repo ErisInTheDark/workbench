@@ -322,7 +322,7 @@ function createWorkbenchCoreFeature(
     gitArcs: gitArc,
     settlementHold: async threadId => await facts.settlementHold(threadId)
       ?? (await taskSlicesBuilt?.holdsSettlement(threadId) ? "taskSlices" : null),
-    readOpenBackgroundQuestionnaires: async threadId => (await facts.backgroundQuestionnaires.read(threadId)).map(({ id }) => id),
+    readOpenBackgroundQuestionnaires: threadId => facts.backgroundQuestionnaires.readBlocking(threadId),
     isCompactionTurn: (threadId, turnId) => threadHandoffs.isCompactionTurn(threadId, turnId),
     keepsAppliedProfile: threadId => threadHandoffs.keepsAppliedProfile(threadId),
     refreshThread: (harness, target) => continuations.refresh(harness, target),
@@ -397,7 +397,8 @@ function createWorkbenchCoreFeature(
     gitArc,
     knownAutoCompactCause: threadId => autoCompact.knownCause(threadId),
     compactionSettled: threadId => compaction.settled(threadId),
-    routeMessage: (threadId, message) => threadActions.routeAnswer(threadId, message),
+    submitAnswer: (threadId, answer) => threadActions.submitAnswer(threadId, answer),
+    routeReaction: (threadId, clientMessageId, input) => threadActions.routeReaction(threadId, clientMessageId, input),
     log: logProcess,
   });
   const { approvalReview, approvals, questionnaires, questionnaireSteers, questionnaireResponses, admissions: inputAdmissions } = interactions;

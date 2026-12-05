@@ -1,4 +1,4 @@
-/* Exports: none. Protect WB action ownership, accepted-message settlement, orphaned stop settlement, parent-agent stop questionnaire dismissal, stops halting the stopped thread's subagents with their cause, compaction opening before its questionnaire hold, queued messages kept for an answer, undelivered steer resend/dismiss, user shell stops, agent messages queued behind compaction, held agent messages opening the next admitted input and agent-message redelivery. */
+/* Exports: none. Protect WB action ownership, accepted-message settlement, orphaned stop settlement, parent-agent stop questionnaire dismissal, stops halting the stopped thread's subagents with their cause, compaction opening before its questionnaire hold, queued messages kept for an answer, undelivered steer resend/dismiss, user shell stops, agent messages queued behind compaction, held agent messages opening the next admitted input, agent-message redelivery, and reactions steering a running turn or held without starting one. */
 import assert from "node:assert/strict";
 import { formatProcessLog } from "workbench-shared/process/process-log";
 import { test } from "node:test";
@@ -10,7 +10,8 @@ import {
   createWorkbenchAgentMessageText, readWorkbenchAgentMessageInput, readWorkbenchAgentMessageText,
 } from "workbench-shared/workbench/thread/thread-agent-message";
 import {
-  WORKBENCH_THREAD_RECOVERY_MESSAGE, WORKBENCH_UNFINISHED_TURN_MESSAGE, createWorkbenchThreadRecoveryInput, createWorkbenchUnfinishedTurnInput,
+  WORKBENCH_THREAD_RECOVERY_MESSAGE, WORKBENCH_UNFINISHED_TURN_MESSAGE, createWorkbenchReactionResponseInput, createWorkbenchThreadRecoveryInput,
+  createWorkbenchUnfinishedTurnInput, isWorkbenchReactionResponseInput,
 } from "workbench-shared/workbench/thread/thread-recovery-message";
 import { HELD_STEER_ENTRY_PREFIXES } from "workbench-shared/workbench/thread/thread-held-steer-owners";
 import type { WorkbenchAdmissionHold } from "./WorkbenchInputAdmissionController";
@@ -717,6 +718,47 @@ test("a held agent message is recorded pending on the latest turn, needs the use
     .map(message => [message.intent, message.input[0]!.text.includes("note waiting")]), [["steer", true]]);
   assert.deepEqual((next.recorded as Array<{ publicItemId: string; entry: { status: string } }>)
     .map(entry => [entry.publicItemId, entry.entry.status]), [["waiting", "dismissed"]]);
+});
+
+function reactionFixture(live: boolean) {
+  const f = fixture();
+  f.owners.transcript.read = async () => ({ turns: [{ id: "latest-turn" }] }) as never;
+  f.provider.threads.isTurnLive = async () => live;
+  // The reaction hold reads back as a held steer once recorded; the dismissal that retires it is recorded after.
+  f.owners.transcripts.heldSteers = async () => (f.recorded as Array<{ kind: string; entry: { entryKey: string } }>)
+    .filter(({ kind }) => kind === "steer").slice(0, 1).map(({ entry }) => ({ ...entry, itemId: entry.entryKey })) as never;
+  const input = createWorkbenchReactionResponseInput({ answers: { reaction: { answers: ["perfect"] } } }, {
+    reactionAsk: 2, question: "Sqlite?", askedAfterItemId: null,
+  });
+  return { f, input };
+}
+
+test("a reaction is admitted as the user's steer under its key, and steers a running turn without asking for attention", async () => {
+  const { f, input } = reactionFixture(true);
+  await f.controller.routeReaction(WorkbenchThreadIdSchema.parse("wb-thread"), "workbench-mcp:ask", input);
+  const [{ hold, route }] = f.admitted as [typeof f.admitted[number]];
+  assert.deepEqual([hold.entryKey, hold.clientId, hold.turnId], ["admission:workbench-mcp:ask", "workbench-mcp:ask", "latest-turn"]);
+  assert.equal(isWorkbenchReactionResponseInput(hold.input as never), true, "the held steer's text is the reaction");
+  assert.deepEqual(f.messages, [], "nothing routes before its admission does");
+  await route();
+  const sent = f.messages as Array<{ intent: string; expectedTurnId: string; clientMessageId: string; input: typeof input }>;
+  assert.deepEqual(sent.map(message => [message.intent, message.expectedTurnId, message.clientMessageId]), [
+    ["steer", "wb-turn", "workbench-mcp:ask"],
+  ], "steer-only, so a turn that ended meanwhile is never restarted");
+  assert.deepEqual(f.recorded, [], "the admission settles its own hold, as for any steer");
+});
+
+test("a reaction to a thread with no running turn adopts its admission hold as a reaction hold for the next input, never starting a turn", async () => {
+  const { f, input } = reactionFixture(false);
+  await f.controller.routeReaction(WorkbenchThreadIdSchema.parse("wb-thread"), "workbench-mcp:ask", input);
+  await f.admitted[0]!.route();
+  assert.deepEqual(f.messages, []);
+  const [held] = f.recorded as Array<{ publicItemId: string; entry: { entryKey: string; status: string } }>;
+  assert.deepEqual([held!.publicItemId, held!.entry.status], ["item:admission:workbench-mcp:ask", "pending"], "one bubble stays pending");
+  assert.ok(held!.entry.entryKey.startsWith(HELD_STEER_ENTRY_PREFIXES.reactionHold));
+  const opened = await f.controller.withHeldAgentMessages("wb-thread", [{ type: "text", text: "next", text_elements: [] }],
+    async carried => ({ result: carried, delivered: true }));
+  assert.deepEqual(opened.map(part => part.type === "text" && isWorkbenchReactionResponseInput([part])), [true, false]);
 });
 
 function texts(input: readonly { type: string; text?: string }[]) {

@@ -1,5 +1,6 @@
 /*
- * No production exports. Tests protect recovery identity, classification, collisions, bare resumes and per-part display hiding.
+ * No production exports. Tests protect recovery identity, classification, collisions, bare resumes, per-part display hiding and reading
+ * the background answers and reactions steers carry.
  */
 
 import assert from "node:assert/strict";
@@ -12,6 +13,7 @@ import {
   WORKBENCH_THREAD_RECOVERY_MESSAGE,
   WORKBENCH_UNFINISHED_TURN_MESSAGE,
   createWorkbenchQuestionnaireResponseInput,
+  createWorkbenchReactionResponseInput,
   createWorkbenchThreadRecoveryId,
   createWorkbenchThreadRecoveryInput,
   createWorkbenchUnfinishedTurnInput,
@@ -19,10 +21,12 @@ import {
   isWorkbenchHiddenSystemSteerInput,
   isWorkbenchQuestionnaireResponsePart,
   isWorkbenchQuestionnaireResponseInput,
+  isWorkbenchReactionResponseInput,
   isWorkbenchThreadRecoveryEligible,
   isWorkbenchThreadRecoveryInput,
   isWorkbenchThreadRecoveryUserMessage,
   isWorkbenchUnfinishedTurnInput,
+  readWorkbenchSteerAnswers,
 } from "./thread-recovery-message.ts";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 import { createCompactionContinueInput, createCompactionRequestInput } from "./thread-compaction-handoff.ts";
@@ -158,6 +162,27 @@ test("an answer opening a joined message hides only itself; the text after it st
   assert.deepEqual(unwrapWorkbenchSteerDisplayInput(joined), [
     { text: "first @x", text_elements: [{ byteRange: { start: 6, end: 8 }, placeholder: null }], type: "text" },
   ]);
+});
+
+test("background answers and reactions read back for display; blocking answers and plain text do not", () => {
+  const background = createWorkbenchQuestionnaireResponseInput({ answers: { route: { answers: ["approved"] } } }, {
+    questionnaire: 4, questions: { route: "Ship it?" }, context: "recall item-1", askedAfterItemId: "item-1",
+  });
+  const [reaction] = createWorkbenchReactionResponseInput({ answers: { reaction: { answers: ["never", "  keep sqlite  "] } } }, {
+    reactionAsk: 2, question: "Swap to postgres?", askedAfterItemId: null,
+  });
+  assert.ok(reaction?.type === "text");
+  const joined = [{ ...reaction, text: `${reaction.text}\n\nalso this` }];
+  assert.deepEqual(readWorkbenchSteerAnswers([...background, ...joined]), [
+    { kind: "background", questionnaire: 4, questions: { route: "Ship it?" }, response: { answers: { route: { answers: ["approved"] } } }, askedAfterItemId: "item-1" },
+    { kind: "reaction", reactionAsk: 2, question: "Swap to postgres?", picked: ["never"], note: "keep sqlite", askedAfterItemId: null },
+  ]);
+  assert.deepEqual(unwrapWorkbenchSteerDisplayInput(joined).map(part => part.type === "text" && part.text), ["also this"]);
+  assert.equal(isWorkbenchHiddenSystemSteerInput([reaction]), true);
+  assert.equal(isWorkbenchReactionResponseInput([reaction]), true);
+  assert.equal(isWorkbenchReactionResponseInput(background), false);
+  assert.deepEqual(readWorkbenchSteerAnswers(createWorkbenchQuestionnaireResponseInput({ answers: { route: { answers: ["approved"] } } })), []);
+  assert.deepEqual(readWorkbenchSteerAnswers([{ text: "<wb:reaction-response>\nnot JSON\n</wb:reaction-response>", text_elements: [], type: "text" }]), []);
 });
 
 test("mixed questionnaire response transport preserves only visible siblings for display", () => {

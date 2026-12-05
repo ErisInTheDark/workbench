@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default ThreadUserInputRequest: render full or compact questionnaires, including loading, live answers, previews, and history;
+ * - default ThreadUserInputRequest: render full or compact questionnaires (a reaction questionnaire's options as reaction buttons), including loading, live answers, previews, and history;
  *   a compact-first answer needs Enter held, or on touch a choice from the submit menu; hosts may put controls beside the title.
  * Local components bind a keyed editing session; approval command, path and auto-review context render through ThreadApprovalContext,
  * and a forwarded approval names the subagent it is for beside its title.
@@ -36,6 +36,7 @@ import { FeatherIcon, SendHorizontalIcon } from "../workbench-icons";
 import { OptionCard } from "../../ui/OptionCards";
 import PlaintextEditable, { threadPlaintextEditableClassName, type PlaintextEditableHandle } from "./PlaintextEditable";
 import ComposerAttachments from "./ComposerAttachments";
+import ThreadReactionPicker from "./ThreadReactionPicker";
 import { isMobileTextInputEnvironment, useMobileTextInputEnvironment } from "./mobile-text-input-environment";
 import { formatQuestionDisplay, shouldUseCompactSingleQuestionDisplay } from "./thread-user-input-request-preview";
 import { getQuestionnaireTitle } from "workbench-shared/workbench/thread/thread-questionnaire-transcript";
@@ -253,6 +254,31 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
   const [localError, setError] = useState("");
   const error = localError || editing.error;
   const { isSubmitting, isAttaching } = editing;
+  const setQuestionSelection = (questionId: string, values: readonly string[]) => {
+    editing.session.edit((draft) => {
+      const next = { ...draft.selectedValues };
+      if (values.length) next[questionId] = [...values];
+      else delete next[questionId];
+      return { ...draft, selectedValues: next };
+    });
+    if (error) {
+      setError("");
+    }
+  };
+  const sendRowReactionQuestion = request.reaction && isInteractiveMode && !compact && !props.submitTarget
+    ? request.questions.at(-1) ?? null : null;
+  const renderReactionPicker = (question: WorkbenchUserInputQuestion, picked: readonly string[]) => (
+    <ThreadReactionPicker
+      disabled={isReadOnlyMode || isSubmitting}
+      onChange={values => setQuestionSelection(question.id, values)}
+      onSend={isInteractiveMode ? reaction => {
+        const note = customValues[question.id]?.trim();
+        void submitResponse({ answers: { [question.id]: { answers: [reaction, ...note ? [note] : []] } } }, attachments, {});
+      } : undefined}
+      options={question.options.map(({ label }) => label)}
+      picked={picked}
+    />
+  );
   const isShiftPressed = useNonTextInputShiftKey({ allowWhileTextInputFocused: true });
   const autoCompactCause = interactiveProps?.autoCompactCause ?? null;
   // Shift skips compaction, except a staged provider switch, which only compaction can make.
@@ -393,7 +419,13 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
 
   return (
     <ThreadUserInputRequestFrame compact={compact}>
-      <div className={joinClasses("thread-user-input-request-content", compact ? "space-y-2.5" : "space-y-4", props.contentClassName)}>
+      <div
+        className={joinClasses(
+          "thread-user-input-request-content",
+          request.reaction && compact ? "space-y-0" : compact ? "space-y-2.5" : "space-y-4",
+          props.contentClassName,
+        )}
+      >
         <div className={`flex items-start justify-between gap-3 ${props.headerActions ? "" : "flex-wrap"}`}>
           <div className="min-w-0 space-y-2">
             <div className="space-y-1">
@@ -422,6 +454,9 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
         <div className="space-y-3">
           {request.questions.map((question, index) => {
             const isLastQuestion = index === request.questions.length - 1;
+            // Live reactions share the send row; read-only answers show them where options go.
+            const reactionsInSendRow = Boolean(request.reaction) && isInteractiveMode && isLastQuestion
+              && (compact || !props.submitTarget);
             const { headerText, questionText } = formatQuestionDisplay(question, index);
             const answerValues = isHistoryMode
               ? deriveAnsweredValues(question, historyProps?.response ?? null)
@@ -435,6 +470,9 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
             const selectedQuestionValues = answerValues.selectedValues;
             const customValue = answerValues.customValue;
             const isSingleChoice = isSingleChoiceQuestion(request, question);
+            const toggleOption = (label: string) => setQuestionSelection(question.id, selectedQuestionValues.includes(label)
+              ? selectedQuestionValues.filter((value) => value !== label)
+              : isSingleChoice ? [label] : [...selectedQuestionValues, label]);
             const customValueHighlights = highlightSources
               ? toInlineMentionOverlayHighlights(buildInlineMentionHighlights(customValue, highlightSources))
               : [];
@@ -468,7 +506,7 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
                   </div>
                 ) : null}
                 {isWorkbenchApprovalDecisionQuestion(question) ? <ThreadApprovalContext request={request} /> : null}
-                <div className={compact ? "mt-2 space-y-0.5" : "mt-3 space-y-2"}>
+                <div className={request.reaction && compact ? "" : compact ? "mt-2 space-y-0.5" : "mt-3 space-y-2"}>
                   {useQuickResponseLayout && quickResponseOption ? (
                     <div className="flex items-stretch gap-2">
                       <OptionCard
@@ -508,7 +546,9 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
                     </div>
                   ) : (
                     <>
-                      {question.options.map((option, index) => {
+                      {request.reaction ? (
+                        reactionsInSendRow ? null : renderReactionPicker(question, selectedQuestionValues)
+                      ) : question.options.map((option, index) => {
                         const optionId = `${request.id}:${question.id}:option:${index}`;
                         const isChecked = selectedQuestionValues.includes(option.label);
 
@@ -543,20 +583,7 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
                             wrapLabel={isApproval}
                             markerId={optionId}
                             presentation={isApproval || compact ? "compact-inline" : "card"}
-                            onClick={() => {
-                              const values = isChecked
-                                ? selectedQuestionValues.filter((value) => value !== option.label)
-                                : isSingleChoice ? [option.label] : [...selectedQuestionValues, option.label];
-                              editing.session.edit((draft) => {
-                                const next = { ...draft.selectedValues };
-                                if (values.length) next[question.id] = values;
-                                else delete next[question.id];
-                                return { ...draft, selectedValues: next };
-                              });
-                              if (error) {
-                                setError("");
-                              }
-                            }}
+                            onClick={() => toggleOption(option.label)}
                           />
                         );
                       })}
@@ -582,7 +609,10 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
                         )
                       ) : compact && isLastQuestion ? (
                         <div
-                          className="grid grid-cols-[minmax(0, 1fr) auto] items-end gap-2 [&:has([data-empty=false])]:grid-cols-1"
+                          className={reactionsInSendRow
+                            // The field takes the first row; the reactions share the second with send.
+                            ? "grid grid-cols-[minmax(0, 1fr) auto] items-center gap-x-2 [&>:first-child]:col-span-2"
+                            : "grid grid-cols-[minmax(0, 1fr) auto] items-end gap-2 [&:has([data-empty=false])]:grid-cols-1"}
                           data-thread-questionnaire-custom-layout="compact-flow"
                         >
                           <PlaintextEditable
@@ -590,7 +620,25 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
                             id={`${request.id}:${question.id}:custom`}
                             ariaLabel={`${headerText} answer`}
                             autoFocus={isSoleFreeformQuestion || isQuickResponseCustomInputRequested}
-                            className={`${threadPlaintextEditableClassName} min-h-8 w-full rounded-lg bg-fg/4 px-2.5 py-1.5 text-[0.82em] leading-[1.45] text-text outline-none`}
+                            // Like the composer field: hidden until hovered or focused, filled once it holds text.
+                            className={request.reaction ? joinClasses(
+                              `
+                                ${threadPlaintextEditableClassName} min-h-2.5 w-full rounded-lg px-2.5 text-[0.82em] leading-[1.45] text-text outline-none
+                                transition-[background-color,padding,margin] ease-surface motion-reduce:transition-none
+                              `,
+                              // Each state's duration times entering it: expanding answers the pointer quickly, collapsing settles slower.
+                              customValue
+                                ? "bg-fg/4 py-1.5 my-2 duration-surface-exit"
+                                : `
+                                  -my-1 py-0 duration-surface
+                                  hover:(bg-fg/4 py-1.5 my-2 duration-surface-exit)
+                                  hover:after:(absolute inset-x-0 -top-2 -bottom-2 -z-10 cursor-text)
+                                  focus:(bg-fg/4 py-1.5 my-2 duration-surface-exit)
+                                `,
+                            ) : joinClasses(
+                              `${threadPlaintextEditableClassName} min-h-8 w-full rounded-lg px-2.5 py-1.5 text-[0.82em] leading-[1.45] text-text outline-none transition`,
+                              customValue || isSoleFreeformQuestion ? "bg-fg/4" : "hover:bg-fg/4 focus-visible:bg-fg/4",
+                            )}
                             placeholder={isSoleFreeformQuestion ? "Write a response" : undefined}
                             spellCheck={!question.isSecret && (interactiveProps?.spellCheck ?? false)}
                             highlights={customValueHighlights}
@@ -610,6 +658,7 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
                             {...lastAnswerKeyProps}
                             onPaste={handlePaste}
                           />
+                          {reactionsInSendRow ? renderReactionPicker(question, selectedQuestionValues) : null}
                           {renderSubmitButton()}
                         </div>
                       ) : (
@@ -672,7 +721,16 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
       {interactiveProps && !compact && !useQuickResponseLayout ? (
         interactiveProps.submitTarget
           ? createPortal(renderSubmitButton(), interactiveProps.submitTarget)
-          : <div className="flex justify-end">{renderSubmitButton()}</div>
+          : (
+            <div className="flex items-center justify-end gap-2">
+              {sendRowReactionQuestion ? (
+                <div className="min-w-0 flex-1">
+                  {renderReactionPicker(sendRowReactionQuestion, selectedValues[sendRowReactionQuestion.id] ?? [])}
+                </div>
+              ) : null}
+              {renderSubmitButton()}
+            </div>
+          )
       ) : null}
 
       {interactiveProps && error ? (

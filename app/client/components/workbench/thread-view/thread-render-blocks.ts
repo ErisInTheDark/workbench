@@ -5,7 +5,7 @@
  * - IncomingAgentMessageItem: an attributed cross-agent message item.
  * - AgentCommentaryItem: a non-final agent message grouped into a commentary sequence block.
  * - ContextCompactionItem/foldsCompactionWork: a compaction item, and whether the turn's items after it are its handoff work.
- * - buildRenderableBlocks: group visible provider items (hiding agent-only patch recovery context and calls a batch never started, drawing completed
+ * - buildRenderableBlocks: group visible provider items (hiding agent-only patch recovery context and calls a batch never started, keeping steers that carry background answers or reactions, drawing completed
  *   user file messages as commentary, drawing each shell wait as the command it collects, even with that shell's row out of view, and placing calls active skills present as steps, cards or nothing), preserve wait folds, then give qualifying subagent coordination one outer render block.
  * - SubagentWaitItem: a settled subagent wait as a CLI command or wb MCP call.
  * - IncomingAgentMessageRun/groupIncomingAgentMessageRuns: bundle every same-sender, same-state incoming message in a group into one bubble.
@@ -31,6 +31,7 @@ import { getWorkbenchInputState, type WorkbenchInputState } from "workbench-shar
 import { getWorkbenchThreadItemIdentityKind } from "workbench-shared/workbench/thread/thread-item-identity";
 import { isVisibleWorkbenchAgentMessageText } from "workbench-shared/workbench/thread/thread-turn-end-marker";
 import { unwrapWorkbenchSteerDisplayInput } from "workbench-shared/workbench/thread/thread-steer-display";
+import { readWorkbenchSteerAnswers } from "workbench-shared/workbench/thread/thread-recovery-message";
 import { readComposerReferenceMessage } from "workbench-shared/workbench/thread/composer-reference";
 import { isAgentScreenshotSteerUserMessage, isHiddenAgentScreenshotContent } from "workbench-shared/workbench/thread/thread-steer-markers";
 import { readWorkbenchToolOutput } from "workbench-shared/workbench/thread/thread-tool-output";
@@ -389,7 +390,8 @@ export function buildRenderableBlocks(
     // Screenshots the agent sent itself are for the agent; they never render, so they never split the work around them.
     if (isTranscriptHiddenScreenshot(item)) continue;
     if (isAlreadyMatchingTaskTitle(item, fallbackCwd)) continue;
-    if (item.type === "userMessage" && !unwrapWorkbenchSteerDisplayInput(item.content).length) continue;
+    if (item.type === "userMessage" && !unwrapWorkbenchSteerDisplayInput(item.content).length
+      && !readWorkbenchSteerAnswers(item.content).length) continue;
     const text = item.type === "agentMessage" ? item.text
       : item.type === "reasoning" ? [...item.summary, ...item.content].join("\n") : null;
     const normalized = text?.replace(/\s+/gu, " ").replace(/[^\p{L}\p{N}\s#`./:-]+/gu, "").trim().toLowerCase();

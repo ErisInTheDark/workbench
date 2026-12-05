@@ -450,7 +450,7 @@ test("agent messages leave every shell wait alone; user steers still end them", 
   yielding.unregister();
 });
 
-test("MCP events end shell waits like a user steer, leaving message waits to their own mail", () => {
+test("MCP events leave shells and message waits alone, ending coordination waits", () => {
   const registry = new WorkbenchAgentMcpRequestRegistry();
   const owner = {};
   const threadId = WorkbenchThreadIdSchema.parse("thread");
@@ -461,34 +461,25 @@ test("MCP events end shell waits like a user steer, leaving message waits to the
   shellWait.setWorkbenchThreadId(threadId);
   const messageWait = registry.register("client-1", 3, { owner, toolName: "message_wait", steerInterruptible: true });
   messageWait.setWorkbenchThreadId(threadId);
+  const subagentWait = registry.register("client-1", 4, { owner, toolName: "subagent_wait", steerInterruptible: true });
+  subagentWait.setWorkbenchThreadId(threadId);
 
-  assert.equal(registry.interruptForSteer(threadId, { senderThreadId: "mcp:wb", senderServer: "wb" }), 2);
-  assert.equal(yielding.earlyYield?.aborted, true, "the yield window ends so the agent reads the event");
-  assert.equal(yielding.signal.aborted, false, "the command runs on");
-  assert.match((shellWait.signal.reason as Error).message, /MCP server "wb"/u, "the interruption names the event's server");
+  assert.equal(registry.interruptForSteer(threadId, { senderThreadId: "mcp:wb", senderServer: "wb" }), 1);
+  assert.equal(yielding.earlyYield?.aborted, false, "the yield window runs on");
+  assert.equal(shellWait.signal.aborted, false);
   assert.equal(messageWait.signal.aborted, false);
+  assert.match((subagentWait.signal.reason as Error).message, /MCP server "wb"/u, "the interruption names the event's server");
   shellWait.unregister();
   messageWait.unregister();
+  subagentWait.unregister();
   yielding.unregister();
 });
 
-test("a yielding shell starting while an MCP event is undelivered yields at once", async () => {
+test("a yielding shell starting while only agent messages and MCP events are undelivered keeps its window", async () => {
   const registry = new WorkbenchAgentMcpRequestRegistry();
   const owner = {};
   const threadId = WorkbenchThreadIdSchema.parse("thread");
-  registry.activateUndeliveredMessages(owner, async () => [{ senderThreadId: "mcp:wb", senderServer: "wb" }]);
-  const shell = registry.register("client-1", 1, { owner, toolName: "shell", yields: true, shellItem: { threadId, references: ["item-1"] } });
-  await settle();
-  assert.equal(shell.earlyYield?.aborted, true);
-  assert.equal(shell.signal.aborted, false);
-  shell.unregister();
-});
-
-test("a yielding shell starting while only an agent message is undelivered keeps its window", async () => {
-  const registry = new WorkbenchAgentMcpRequestRegistry();
-  const owner = {};
-  const threadId = WorkbenchThreadIdSchema.parse("thread");
-  registry.activateUndeliveredMessages(owner, async () => [{ senderThreadId: "sender" }]);
+  registry.activateUndeliveredMessages(owner, async () => [{ senderThreadId: "sender" }, { senderThreadId: "mcp:wb", senderServer: "wb" }]);
   const shell = registry.register("client-1", 1, { owner, toolName: "shell", yields: true, shellItem: { threadId, references: ["item-1"] } });
   await settle();
   assert.equal(shell.earlyYield?.aborted, false);

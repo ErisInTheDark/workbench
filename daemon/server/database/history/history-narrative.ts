@@ -3,7 +3,8 @@
  * - HistoryNarrativeItem: one stored item with the facts narrative classification needs.
  * - isNarrativeUserMessage: whether a user message reads as user-visible conversation, deciding each turn's first message.
  * - narrativeRecords: the user-visible records of one item under selected kinds: messages, steers, agent messages (`:agent<n>` for
- *   those a user message carries), questionnaire answers, proof-of-work filings, user file messages as commentary and extracted plans,
+ *   those a user message carries), questionnaire answers (`:answer<n>` for background answers and reactions a steer delivers beside other
+ *   input), proof-of-work filings, user file messages as commentary and extracted plans,
  *   with plans dropped when their parent message is already selected.
  * - retainedNarrativeRecord: best-effort record for retained text of a retention-expired item.
  * - extractPlanBlocks: collect outer `<plan>` blocks from assistant Markdown, ignoring fenced code.
@@ -20,7 +21,10 @@ import {
   getQuestionnaireTopicLabel,
   getSingleQuestionnaireSummaryLabel,
 } from "workbench-shared/workbench/thread/thread-questionnaire-transcript";
-import { isWorkbenchHiddenSystemSteerInput } from "workbench-shared/workbench/thread/thread-recovery-message";
+import {
+  isWorkbenchHiddenSystemSteerInput, readWorkbenchSteerAnswers, type WorkbenchSteerAnswer,
+} from "workbench-shared/workbench/thread/thread-recovery-message";
+import { WorkbenchReactions } from "workbench-shared/workbench/thread/thread-reactions";
 import { unwrapWorkbenchSteerDisplayInput } from "workbench-shared/workbench/thread/thread-steer-display";
 import { isAgentScreenshotSteerUserMessage } from "workbench-shared/workbench/thread/thread-steer-markers";
 import type { UserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
@@ -83,6 +87,18 @@ function renderQuestionnaire(request: WorkbenchUserInputRequest, response: Workb
     }).join("; ");
     return `**Q: ${prompt}**\n\nA: ${rendered}`;
   }).filter(Boolean).join("\n\n");
+}
+
+/** A background answer or reaction a steer delivered, read like the questionnaire it answers. */
+function renderSteerAnswer(answer: WorkbenchSteerAnswer) {
+  if (answer.kind === "reaction") {
+    const picked = answer.picked.map(id => `**${WorkbenchReactions.get(id).label}**`).join(", ");
+    return [`**Q: ${answer.question.trim()}**`, `A: ${[picked, answer.note].filter(Boolean).join(" — ")}`].join("\n\n");
+  }
+  return Object.entries(answer.questions).flatMap(([id, question]) => {
+    const answers = answer.response.answers[id]?.answers.map(value => value.trim()).filter(Boolean) ?? [];
+    return answers.length ? [`**Q: ${question.trim()}**\n\nA: ${answers.map(value => `**${value}**`).join("; ")}`] : [];
+  }).join("\n\n");
 }
 
 /** Empty when every filed proof belongs to a hidden checklist. */
@@ -153,9 +169,17 @@ function primaryRecords(source: HistoryNarrativeItem): PrimaryRecord[] {
   const { item } = source;
   if (!isThreadItemVisible(source.harness, item)) return [];
   switch (item.type) {
-    case "userMessage":
-      if (isAgentScreenshotSteerUserMessage(item) || isWorkbenchHiddenSystemSteerInput(item.content)) return [];
-      return userMessageRecords(source, item.content);
+    case "userMessage": {
+      if (isAgentScreenshotSteerUserMessage(item)) return [];
+      const answers = readWorkbenchSteerAnswers(item.content);
+      if (isWorkbenchHiddenSystemSteerInput(item.content)) {
+        return answers.map((answer, index) => ({ kind: "questionnaire", text: renderSteerAnswer(answer), ...answers.length > 1 ? { part: `answer${index}` } : {} }));
+      }
+      return [
+        ...answers.map((answer, index) => ({ kind: "questionnaire" as const, text: renderSteerAnswer(answer), part: `answer${index}` })),
+        ...userMessageRecords(source, item.content),
+      ];
+    }
     case "functionCallOutput": {
       const message = readWorkbenchAgentMessageItem(item);
       return message ? [{ kind: "agent-message", text: renderAgentMessage(message) }] : [];

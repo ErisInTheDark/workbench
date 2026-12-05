@@ -37,6 +37,7 @@ import {
 import type { WorkbenchFileChangeItem } from "workbench-shared/workbench/thread/workbench-file-change";
 import { readWorkbenchToolOutput } from "workbench-shared/workbench/thread/thread-tool-output";
 import { readWorkbenchAgentMessageText } from "workbench-shared/workbench/thread/thread-agent-message";
+import { isWorkbenchReactionResponseText } from "workbench-shared/workbench/thread/thread-recovery-message";
 import type { WorkbenchThreadItemTimelineEntry } from "workbench-shared/workbench/thread/thread-item-timeline";
 import {
   projectWorkbenchTranscriptItems,
@@ -105,6 +106,7 @@ import { selectNewestTranscriptRows } from "workbench-shared/workbench/transcrip
 
 const SQLITE_ITEM_ID_BATCH_SIZE = 500;
 const AGENT_HOLD_PATTERN = `${HELD_STEER_ENTRY_PREFIXES.agentHold}%`;
+const REACTION_HOLD_PATTERN = `${HELD_STEER_ENTRY_PREFIXES.reactionHold}%`;
 const COMPACTION_HOLD_PATTERN = `${HELD_STEER_ENTRY_PREFIXES.compaction}%`;
 const ADMISSION_HOLD_PATTERN = `${HELD_STEER_ENTRY_PREFIXES.admission}%`;
 const ANSWER_HOLD_PATTERN = `${HELD_STEER_ENTRY_PREFIXES.answer}%`;
@@ -804,8 +806,8 @@ export default class WorkbenchTranscriptRepository {
   }
 
   /**
-   * Whether the thread's running turn holds a user steer its agent has not received. Agent messages have their own
-   * undelivered mail, and compaction-queue holds never reach a running agent.
+   * Whether the thread's running turn holds a user steer its agent has not received. Agent messages and reactions have their
+   * own undelivered mail, and compaction-queue holds never reach a running agent.
    */
   hasUndeliveredUserSteer(threadId: string) {
     const steers = this.#database.prepare(`
@@ -818,7 +820,8 @@ export default class WorkbenchTranscriptRepository {
     if (!steers.length) return false;
     const agentMessageIds = new Set(this.#all(selectRows(heldSteerTables.threadHeldSteerParts, {
       whereIn: { steer_id: steers.map(({ id }) => id) },
-    })).filter(part => part.part_type === "text" && part.text && readWorkbenchAgentMessageText(part.text)).map(part => part.steer_id));
+    })).filter(part => part.part_type === "text" && part.text
+      && (readWorkbenchAgentMessageText(part.text) || isWorkbenchReactionResponseText(part.text))).map(part => part.steer_id));
     return steers.some(({ id }) => !agentMessageIds.has(id));
   }
 
@@ -2130,7 +2133,7 @@ export default class WorkbenchTranscriptRepository {
 
   /**
    * Running turns own their holds until they settle; on a settled turn a hold is a virtual steer while its thread
-   * holds a pending questionnaire, an agent message waiting for the user's next turn, and otherwise a leftover nobody
+   * holds a pending questionnaire, an agent message or reaction waiting for the next turn, and otherwise a leftover nobody
    * will deliver. Admission and answer holds have no owner left once their daemon is gone, whatever their turn.
    */
   #abandonedHolds(before: number, threadId: string | null) {
@@ -2144,7 +2147,7 @@ export default class WorkbenchTranscriptRepository {
           s.entry_key LIKE @admission OR s.entry_key LIKE @answer
           OR (
             t.state NOT IN ('admitted', 'inProgress')
-            AND s.entry_key NOT LIKE @agentHold
+            AND s.entry_key NOT LIKE @agentHold AND s.entry_key NOT LIKE @reactionHold
             AND NOT EXISTS (
               SELECT 1 FROM workbench_thread_questionnaires q WHERE q.thread_id = s.thread_id AND q.state = 'pending'
             )
@@ -2152,7 +2155,8 @@ export default class WorkbenchTranscriptRepository {
         )
       ORDER BY s.id
     `).all({
-      before, threadId, agentHold: AGENT_HOLD_PATTERN, admission: ADMISSION_HOLD_PATTERN, answer: ANSWER_HOLD_PATTERN,
+      before, threadId, agentHold: AGENT_HOLD_PATTERN, reactionHold: REACTION_HOLD_PATTERN, admission: ADMISSION_HOLD_PATTERN,
+      answer: ANSWER_HOLD_PATTERN,
     }) as Array<{ id: number; thread_id: string; turn_id: string }>;
     const compactions = this.#database.prepare(`
       SELECT i.*

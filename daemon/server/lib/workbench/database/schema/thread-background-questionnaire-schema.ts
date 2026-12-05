@@ -1,12 +1,14 @@
 /*
  * Exports:
  * - threadBackgroundQuestionnaireSchemaHistory: questionnaires an agent asked without waiting, numbered within their thread, with
- *   their questions and options.
+ *   their questions and options; reaction asks never block status or mode.
  */
 import {
-  booleanInteger, defineTable, foreignKey, integer, primaryKey, text,
+  booleanInteger, defineTable, evolveTable, foreignKey, integer, primaryKey, text,
 } from "workbench-shared/database/schema/schema-definition";
-import { createTable, defineSubsystemHistory, defineTableHistory, tableVersion } from "workbench-shared/database/schema/schema-history";
+import {
+  addColumns, createTable, defineSubsystemHistory, defineTableHistory, rebuildTable, tableVersion,
+} from "workbench-shared/database/schema/schema-history";
 import releases from "workbench-shared/workbench/database/schema/releases";
 
 const questionnaires = defineTable("workbench_thread_background_questionnaires", {
@@ -22,6 +24,16 @@ const questionnaires = defineTable("workbench_thread_background_questionnaires",
 }, table => ({
   constraints: [primaryKey([table.thread_id, table.id])],
 }));
+
+const questionnairesWithAnswers = evolveTable(questionnaires, {
+  add: {
+    reaction: booleanInteger().notNull().default(0),
+    answer: text(),
+  },
+});
+
+/** Reaction answers became steers, so no answer waits in the row. */
+const questionnairesWithReactions = evolveTable(questionnairesWithAnswers, { drop: ["answer"] });
 
 const questions = defineTable("workbench_thread_background_questionnaire_questions", {
   thread_id: text().notNull(),
@@ -58,7 +70,20 @@ const options = defineTable("workbench_thread_background_questionnaire_options",
 const version = releases.threadBackgroundQuestionnaires.version;
 
 export const threadBackgroundQuestionnaireSchemaHistory = defineSubsystemHistory([
-  defineTableHistory({ current: questionnaires, versions: [tableVersion({ schemaVersion: version, table: questionnaires, migration: createTable(questionnaires) })] }),
+  defineTableHistory({
+    current: questionnairesWithReactions,
+    versions: [
+      tableVersion({ schemaVersion: version, table: questionnaires, migration: createTable(questionnaires) }),
+      tableVersion({
+        schemaVersion: releases.threadReactionAsks.version, table: questionnairesWithAnswers,
+        migration: addColumns({ from: questionnaires, to: questionnairesWithAnswers, columns: ["reaction", "answer"] }),
+      }),
+      tableVersion({
+        schemaVersion: releases.threadReactionSteers.version, table: questionnairesWithReactions,
+        migration: rebuildTable({ from: questionnairesWithAnswers, to: questionnairesWithReactions }),
+      }),
+    ],
+  }),
   defineTableHistory({ current: questions, versions: [tableVersion({ schemaVersion: version, table: questions, migration: createTable(questions) })] }),
   defineTableHistory({ current: options, versions: [tableVersion({ schemaVersion: version, table: options, migration: createTable(options) })] }),
 ]);

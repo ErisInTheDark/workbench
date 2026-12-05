@@ -1,14 +1,14 @@
 /*
  * Exports:
  * - WorkbenchThreadActionOwners: shared identity, profile/state, project, virtual-steer and transcript owners.
- * - default WorkbenchThreadActionController: own WB actions, user messages held on receipt then routed (bouncing only on a published compaction cause; background questionnaire answers route the same way), full thread stop halting the thread's subagents, user shell stops and queue skips, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, user compaction that opens before holding its questionnaire, virtual-steer routing, compaction-queue adoption, agent messages queued behind compaction or held for the user and opening the next admitted input, queued messages kept for a questionnaire's answer, and steer redelivery.
+ * - default WorkbenchThreadActionController: own WB actions, user messages held on receipt then routed (bouncing only on a published compaction cause; background questionnaire answers route the same way), full thread stop halting the thread's subagents, user shell stops and queue skips, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, user compaction that opens before holding its questionnaire, virtual-steer routing, compaction-queue adoption, agent messages queued behind compaction or held for the user and opening the next admitted input, reactions admitted as user steers that steer a running turn or else become holds opening the next input without starting one, queued messages kept for a questionnaire's answer, and steer redelivery.
  */
 import { randomUUID } from "node:crypto";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { ThreadPayload, WorkbenchHarness, WorkbenchPendingUserInputRequest, WorkbenchSkillSummary } from "workbench-shared/types";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import { createWorkbenchTextInput, WorkbenchUserInputSchema, type WorkbenchUserInput } from "workbench-shared/workbench/provider/provider-input";
-import { isWorkbenchBareResumeInput } from "workbench-shared/workbench/thread/thread-recovery-message";
+import { isWorkbenchBareResumeInput, isWorkbenchReactionResponseInput } from "workbench-shared/workbench/thread/thread-recovery-message";
 import { WorkbenchThreadCreationNotDispatchedError } from "workbench-shared/workbench/provider/provider-thread";
 import {
   workbenchThreadActions, type WorkbenchThreadActionMap, type WorkbenchThreadCreate,
@@ -16,7 +16,7 @@ import {
   type WorkbenchThreadRunningItemTarget, type WorkbenchThreadSteerTarget, type WorkbenchThreadStop,
 } from "workbench-shared/workbench/thread/thread-actions";
 import {
-  ThreadReferenceSchema, WorkbenchItemIdSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema, type WorkbenchThreadId,
+  ThreadReferenceSchema, WorkbenchItemIdSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema, type WorkbenchItemId, type WorkbenchThreadId,
 } from "workbench-shared/workbench/identity";
 import type { DaemonTranscriptRegistration } from "../daemon-runtime-objects";
 import type { WorkbenchAgentMcpRequestRegistry } from "../agent/workbench-agent-mcp-request-registry";
@@ -103,6 +103,11 @@ type ActionTarget = Awaited<ReturnType<WorkbenchThreadActionController["target"]
 
 function stateTarget({ identity, harness }: ActionTarget) {
   return { projectId: identity.projectId, identity: { harness, threadId: identity.threadId } };
+}
+
+/** Agent messages and reactions follow the thread into its next input; the user never has to resend them. */
+function isAgentCarriedInput(input: Parameters<typeof readWorkbenchAgentMessageInput>[0]) {
+  return Boolean(readWorkbenchAgentMessageInput(input)) || isWorkbenchReactionResponseInput(input);
 }
 
 /** A history read reports its turns only when it covered just those turns. */
@@ -399,9 +404,9 @@ export default class WorkbenchThreadActionController {
     return result;
   }
 
-  /** A background questionnaire's answer, already held by its owner, routes exactly as a received user message does. */
-  async routeAnswer(threadId: WorkbenchThreadId, message: QueuedThreadMessage) {
-    return await this.routeMessage(threadId, message, { mark: () => undefined });
+  /** A background questionnaire's answer is a user steer whose text carries it: held, routed and delivered exactly as one. */
+  async submitAnswer(threadId: WorkbenchThreadId, answer: Pick<QueuedThreadMessage, "clientMessageId" | "input" | "context">) {
+    return await this.message({ threadId, intent: "continue", ...answer });
   }
 
   /** The current generation delivers a compaction queue a retiring generation could not. */
@@ -652,7 +657,7 @@ export default class WorkbenchThreadActionController {
     const { identity } = await this.target(threadId);
     return (await this.owners.transcripts.heldSteers(identity.threadId))
       .filter(entry => (entry.status === "failed" || entry.status === "interrupted") && entry.turnId === turnId
-        && entry.itemId && !readWorkbenchAgentMessageInput(entry.input) && !isQuestionnaireAnswerHold(entry))
+        && entry.itemId && !isAgentCarriedInput(entry.input) && !isQuestionnaireAnswerHold(entry))
       .sort((left, right) => left.attemptedAt - right.attemptedAt)
       .map(entry => ({ itemId: entry.itemId!, input: WorkbenchUserInputSchema.array().parse(entry.input) }));
   }
@@ -703,29 +708,66 @@ export default class WorkbenchThreadActionController {
     await this.recordAgentHold(await this.target(threadId), [createWorkbenchTextInput(createWorkbenchAgentMessageText(message))]);
   }
 
-  private async recordAgentHold({ identity }: ActionTarget, input: QueuedThreadMessage["input"]) {
+  /**
+   * A reaction is a user steer whose text carries it, admitted and held exactly as one, that leaves the agent's waits alone. It
+   * only ever steers: with no running turn its hold becomes a reaction hold opening the thread's next input, never starting a turn
+   * or asking for the user's attention.
+   */
+  async routeReaction(threadId: WorkbenchThreadId, clientMessageId: string, input: WorkbenchUserInput[]) {
+    const { identity } = await this.target(threadId);
     const turn = (await this.owners.transcript.read({ threadId: identity.threadId, turnLimit: 1 }))?.turns.at(-1);
-    if (!turn) throw new Error("The thread has no turn to hold an agent message on.");
+    if (!turn) throw new Error("The thread has no turn to hold this reaction on.");
+    await this.owners.admissions.admit({
+      threadId: identity.threadId, turnId: WorkbenchTurnIdSchema.parse(turn.id), entryKey: heldSteerEntryKey("admission", clientMessageId),
+      clientId: clientMessageId, input: heldSteerInput(input),
+    }, async heldItemId => {
+      const target = await this.target(identity.threadId);
+      await this.owners.admission.run(identity.threadId, async ticket => {
+        const latest = await target.provider.threads.latestTurn(identity.threadId);
+        if (latest && await target.provider.threads.isTurnLive(identity.threadId, latest.id)) {
+          await this.owners.providers.submitWithinAdmission(this.providerKey(target.harness), {
+            threadId: identity.threadId, clientMessageId, intent: "steer", expectedTurnId: latest.id, input,
+          }, ticket);
+        } else {
+          await this.recordHold(target, "reactionHold", input, heldItemId);
+        }
+      });
+    });
+  }
+
+  private async recordAgentHold(target: ActionTarget, input: QueuedThreadMessage["input"]) {
+    await this.recordHold(target, "agentHold", input);
+    await this.owners.state.reportAgentMessageHeld(target.identity.projectId, target.identity.threadId);
+  }
+
+  /** A reaction hold adopts the admission hold it was received as, so one bubble stays pending. */
+  private async recordHold(
+    { identity }: ActionTarget, owner: "agentHold" | "reactionHold", input: QueuedThreadMessage["input"], publicItemId?: WorkbenchItemId,
+  ) {
+    const turn = (await this.owners.transcript.read({ threadId: identity.threadId, turnLimit: 1 }))?.turns.at(-1);
+    if (!turn) throw new Error("The thread has no turn to hold this message on.");
+    const turnId = WorkbenchTurnIdSchema.parse(turn.id);
     const now = Date.now();
     await this.owners.transcript.record([{
       kind: "steer",
       entry: {
-        threadId: identity.threadId, turnId: WorkbenchTurnIdSchema.parse(turn.id),
-        entryKey: heldSteerEntryKey("agentHold", randomUUID()), input: heldSteerInput(input),
+        threadId: identity.threadId, turnId,
+        entryKey: heldSteerEntryKey(owner, randomUUID()), input: heldSteerInput(input),
         status: "pending", attemptedAt: now, resolvedAt: null, requestId: null, canonicalItemId: null,
         clientUserMessageId: null, dispatchSequence: null, error: null,
       },
+      ...(publicItemId ? { publicItemId } : {}),
       observedAt: now,
     }], { source: "workbench" });
-    await this.owners.state.reportAgentMessageHeld(identity.projectId, identity.threadId);
+    return turnId;
   }
 
-  /** Undelivered agent messages and agent holds, oldest first. */
+  /** Undelivered agent messages and reactions, and their holds, oldest first. */
   private async strandedAgentMessages(threadId: WorkbenchThreadId) {
     return (await this.owners.transcripts.heldSteers(threadId))
       .filter(entry => (entry.status === "failed" || entry.status === "interrupted"
-          || (entry.status === "pending" && heldSteerOwner(entry) === "agentHold"))
-        && entry.itemId && readWorkbenchAgentMessageInput(entry.input))
+          || (entry.status === "pending" && (heldSteerOwner(entry) === "agentHold" || heldSteerOwner(entry) === "reactionHold")))
+        && entry.itemId && isAgentCarriedInput(entry.input))
       .sort((left, right) => left.attemptedAt - right.attemptedAt);
   }
 

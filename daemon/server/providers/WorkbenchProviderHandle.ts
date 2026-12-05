@@ -9,7 +9,7 @@
  *   before its next turn, supply thread instruction selections, admit compaction-queue deliveries and the hidden compaction turn inside
  *   their compaction's admission, hold agent messages for the user instead of compacting (MCP events compact instead) or dropping their
  *   held questionnaire, open admitted user and hidden-turn input with those held messages, queue other agent messages that find
- *   compaction due at the head of its queue, wake waits after accepted steers,
+ *   compaction due at the head of its queue, wake waits after accepted steers other than reactions,
  *   and probe whether the provider's service is reachable.
  */
 import { randomUUID } from "node:crypto";
@@ -28,6 +28,7 @@ import {
   createWorkbenchTextInput, type WorkbenchMessageContext, type WorkbenchUserInput,
 } from "workbench-shared/workbench/provider/provider-input";
 import { WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
+import { isWorkbenchReactionResponseInput } from "workbench-shared/workbench/thread/thread-recovery-message";
 
 export interface WorkbenchProviderMessageAdmission {
   firstMessagePreview?: string;
@@ -101,8 +102,12 @@ export default class WorkbenchProviderHandle implements ForwardedWorkbenchProvid
     private readonly options: WorkbenchProviderHandleOptions,
   ) {}
 
-  private admitted<T extends { kind: "started" | "steered" }>(threadId: string, result: T, message?: WorkbenchAgentMessage): T {
-    if (result.kind === "steered") this.options.interruptSteerWaits(threadId, message);
+  /** An accepted steer ends the agent's waits, except a reaction's: it arrives whenever the agent next reads input. */
+  private admitted<T extends { kind: "started" | "steered" }>(
+    threadId: string, result: T, steer?: { message: WorkbenchAgentMessage } | { input: readonly WorkbenchUserInput[] },
+  ): T {
+    if (result.kind !== "steered" || (steer && "input" in steer && isWorkbenchReactionResponseInput(steer.input))) return result;
+    this.options.interruptSteerWaits(threadId, steer && "message" in steer ? steer.message : undefined);
     return result;
   }
 
@@ -289,7 +294,7 @@ export default class WorkbenchProviderHandle implements ForwardedWorkbenchProvid
         await tracking?.settle(steered);
       }
       if (result.kind === "held" || result.kind === "queued") return result;
-      const admitted = this.admitted(input.threadId, result, input.message);
+      const admitted = this.admitted(input.threadId, result, { message: input.message });
       await this.publishMessageAdmission(input.threadId, admitted);
       return admitted;
     },
@@ -319,7 +324,7 @@ export default class WorkbenchProviderHandle implements ForwardedWorkbenchProvid
         ), providerInput.input),
         delivered: true,
       })), options)
-    ), `${this.key}: threads.submit`));
+    ), `${this.key}: threads.submit`), { input: input.input });
     return await this.publishAcceptedUserMessage(input, result);
   }
 

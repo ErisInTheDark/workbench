@@ -2,13 +2,15 @@
  * Exports:
  * - default WorkbenchInteractionsFeature: build questionnaires, approval review, live approvals (daemon-thread patches inside
  *   approved machine claims auto-allow; both gate on connected apps' user availability), the admission holds user messages and answers wait in, questionnaire-held steers and
- *   questionnaire responses (background answers routed through thread messages), and read a thread's shown approval prompt.
+ *   questionnaire responses (background answers routed through thread messages, reactions through thread reaction holds), and read a
+ *   thread's shown approval prompt.
  */
 import path from "node:path";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import { ProjectIdSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema, type WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import { threadRecallAroundCommand } from "../lib/workbench/thread/thread-context-recall-markdown";
 import type { QueuedThreadMessage } from "../turn/WorkbenchThreadCompactionController";
+import type { WorkbenchUserInput } from "workbench-shared/workbench/provider/provider-input";
 import type WorkbenchGitArcFeature from "../git/WorkbenchGitArcFeature";
 import { DEFAULT_APPROVAL_MODE, resolveApprovalMode } from "workbench-shared/workbench/approval-review/approval-mode";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
@@ -59,7 +61,8 @@ export default class WorkbenchInteractionsFeature {
     agentContext: Pick<WorkbenchAgentContextController, "collect">;
     facts: Pick<WorkbenchThreadFactsFeature, "readThreadSkills" | "recordUserSkillActivations" | "backgroundQuestionnaires">;
     /** Thread actions are built after this feature; read at call time. */
-    routeMessage(threadId: WorkbenchThreadId, message: QueuedThreadMessage): Promise<unknown>;
+    submitAnswer(threadId: WorkbenchThreadId, answer: Pick<QueuedThreadMessage, "clientMessageId" | "input" | "context">): Promise<unknown>;
+    routeReaction(threadId: WorkbenchThreadId, clientMessageId: string, input: WorkbenchUserInput[]): Promise<void>;
     harnesses: WorkbenchHarnessController;
     providers: WorkbenchProviderDispatcher;
     turnLiveness: Pick<WorkbenchThreadTurnLiveness, "read">;
@@ -181,7 +184,8 @@ export default class WorkbenchInteractionsFeature {
       knownAutoCompactCause: threadId => ports.knownAutoCompactCause(threadId),
       compactionSettled: threadId => ports.compactionSettled(threadId),
       backgroundQuestionnaires: ports.facts.backgroundQuestionnaires,
-      routeMessage: (threadId, message) => ports.routeMessage(threadId, message),
+      submitAnswer: (threadId, answer) => ports.submitAnswer(threadId, answer),
+      routeReaction: (threadId, clientMessageId, input) => ports.routeReaction(threadId, clientMessageId, input),
       recallCommand: threadRecallAroundCommand,
     });
   }

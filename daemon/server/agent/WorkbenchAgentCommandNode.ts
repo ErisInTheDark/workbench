@@ -287,7 +287,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       setStatus: async ({ cwd, threadId }, status) => {
         await managedThread("workbench/thread/status", { callerThreadId: threadId, cwd, status });
       },
-      readOpenBackgroundQuestionnaires: async threadId => (await build.get("backgroundQuestionnaires").read(threadId)).map(({ id }) => id),
+      readOpenBackgroundQuestionnaires: threadId => build.get("backgroundQuestionnaires").readBlocking(threadId),
       readTurnItems: async (threadId, signal) => {
         const snapshot = await transcript.read({ threadId, turnLimit: 1 });
         signal.throwIfAborted();
@@ -427,6 +427,11 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
           }
         };
         if (request.action === "cancel") return await agentFacing(async () => plainText(await backgroundQuestionnaires.renderCancel(threadId, request.ids)));
+        if (request.action === "react") {
+          return await agentFacing(async () => plainText(await backgroundQuestionnaires.renderReactionAsk({
+            threadId, requestKey: request.requestKey, question: request.question,
+          })));
+        }
         if (request.action === "wait") {
           // The row stays, marked waiting, until the answer resolves it, so a reload replays this wait with the same questions.
           const waited = await backgroundQuestionnaires.beginWait(threadId, request.id).catch((error: unknown) => error instanceof Error ? error : new Error(String(error)));

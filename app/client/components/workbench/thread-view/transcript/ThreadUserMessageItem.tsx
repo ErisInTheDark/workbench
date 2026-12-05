@@ -1,8 +1,9 @@
 /*
  * Exports:
  * - default ThreadUserMessageItem: one user message as right-aligned bubbles (references, steer state, copy and undelivered-steer actions),
- *   led by the cards of agent messages it carries, or the agent message, screenshot steer or held questionnaire answer it is.
- * - ThreadUserMessageSequence: consecutive steers merged into one bubble stamped with the last one's time; held answers stay apart.
+ *   led by the cards of agent messages, background answers and reactions it carries, or the agent message, screenshot steer or held
+ *   questionnaire answer it is.
+ * - ThreadUserMessageSequence: consecutive steers merged into one bubble stamped with the last one's time; answers stay apart.
  * Keep runtime exports component-only for React Refresh.
  */
 "use client";
@@ -38,12 +39,15 @@ import { UndeliveredSteerActions } from "./ThreadItemActionControls";
 import { getWorkbenchInputState } from "workbench-shared/workbench/thread/thread-input-item";
 import { readQuestionnaireAnswerHoldInput } from "workbench-shared/workbench/thread/thread-held-steer-owners";
 import {
-  buildQuestionnaireTranscriptPairs, getQuestionnaireTitle,
+  buildQuestionnaireTranscriptPairs, getQuestionnaireTitle, getSingleQuestionnaireSummaryLabel, truncateQuestionnaireSummaryLabel,
 } from "workbench-shared/workbench/thread/thread-questionnaire-transcript";
+import { readWorkbenchSteerAnswers, type WorkbenchSteerAnswer } from "workbench-shared/workbench/thread/thread-recovery-message";
+import type { WorkbenchUserInputRequest } from "workbench-shared/types";
 import { saveQuestionnaireDraft } from "../../../../workbench/state/draft-persistence";
 import { useWorkbenchClientController } from "../../workbench-client-context";
 import { useWorkbenchClientStateController } from "../../workbench-client-state-context";
-import ThreadQuestionnaireAnswerPairs from "../ThreadQuestionnaireAnswerPairs";
+import ThreadQuestionnaireAnswerPairs, { ThreadAskedSummaryLine } from "../ThreadQuestionnaireAnswerPairs";
+import { ThreadReactionAnswer } from "../ThreadReactionPicker";
 import { questionnaireResponseDraft } from "../questionnaire-draft-response";
 
 type UserMessageItem = Extract<ThreadItem, { type: "userMessage" }>;
@@ -123,6 +127,46 @@ function ThreadHeldAnswerItem ({ answer, item, startedAt }: {
   );
 }
 
+/** A background answer or reaction a steer delivers, shown as its answered ask with the steer's delivery state. */
+function ThreadSteerAnswerItem ({ answer, item, startedAt, withActions }: {
+  answer: WorkbenchSteerAnswer;
+  item: UserMessageItem;
+  startedAt: number | null;
+  /** The message's undelivered-steer actions sit on one card only. */
+  withActions: boolean;
+}) {
+  const steerState = getUserMessageDeliveryState(item);
+  const answeredAt = startedAt === null ? null : startedAt * 1_000;
+  const actions = withActions && steerState === "unsent" ? <UndeliveredSteerActions items={[item]} /> : undefined;
+  const request = answer.kind === "background" ? backgroundAnswerRequest(item.id, answer) : null;
+  const label = request ? getSingleQuestionnaireSummaryLabel(request)
+    : truncateQuestionnaireSummaryLabel(answer.kind === "reaction" ? answer.question : "");
+  return (
+    <section className="flex flex-col py-3" data-thread-user-message-state={steerState ? `${steerState}-answer` : undefined}>
+      <div className="text-[0.92em] leading-[1.6] text-fg/muted">
+        <ThreadAskedSummaryLine askedAfterItemId={answer.askedAfterItemId}>
+          <span>Asked: </span>
+          <span className="font-medium text-text">{label}</span>
+        </ThreadAskedSummaryLine>
+      </div>
+      {answer.kind === "reaction" ? (
+        <ThreadReactionAnswer actions={actions} answeredAt={answeredAt} deliveryState={steerState} note={answer.note} picked={answer.picked} />
+      ) : (
+        <ThreadQuestionnaireAnswerPairs actions={actions} answeredAt={answeredAt} deliveryState={steerState}
+          pairs={request ? buildQuestionnaireTranscriptPairs(request, answer.response) : []} />
+      )}
+    </section>
+  );
+}
+
+/** The steer names only its questions and the picked labels, so option descriptions are gone. */
+function backgroundAnswerRequest(itemId: string, answer: Extract<WorkbenchSteerAnswer, { kind: "background" }>): WorkbenchUserInputRequest {
+  return {
+    id: itemId, title: `Background questionnaire ${answer.questionnaire}`, summary: "", submitLabel: "",
+    questions: Object.entries(answer.questions).map(([id, question]) => ({ id, question, header: "", allowOther: true, isSecret: false, options: [] })),
+  };
+}
+
 export default function ThreadUserMessageItem ({
   item,
   sourceItems,
@@ -171,12 +215,17 @@ export default function ThreadUserMessageItem ({
     itemId: source.id,
     sourceText: getUserMessageCopyMarkdown(unwrapWorkbenchSteerDisplayInput(splitWorkbenchAgentMessageInput(source.content).rest)),
   })));
+  const answerCards = readWorkbenchSteerAnswers(item.content).map((answer, index) => (
+    <ThreadSteerAnswerItem answer={answer} item={item} key={`${item.id}:answer:${index}`} startedAt={startedAt}
+      withActions={!bubbles.length && index === 0} />
+  ));
   const carriedCards = groupBySender(carried).map((messages, index) => (
     <ThreadIncomingAgentMessageItem
       key={`${item.id}:agent:${index}`}
       messages={messages}
       steerState={steerState}
-      steerActions={steerState === "unsent" && !bubbles.length ? <UndeliveredSteerActions items={sourceItems ?? [item]} /> : undefined}
+      steerActions={steerState === "unsent" && !bubbles.length && !answerCards.length
+        ? <UndeliveredSteerActions items={sourceItems ?? [item]} /> : undefined}
       subagent={getSubagentSummary(transcript.subagents, messages[0].senderThreadId)}
       timestamp={<ThreadMessageTimestamp className="mt-1" timestampSeconds={startedAt} />}
     />
@@ -198,10 +247,11 @@ export default function ThreadUserMessageItem ({
         .map(source => ({ ...source, start: source.start - start, end: source.end - start })),
     };
   };
-  if (!bubbles.length) return carriedCards.length ? <>{carriedCards}</> : null;
+  if (!bubbles.length) return carriedCards.length || answerCards.length ? <>{carriedCards}{answerCards}</> : null;
   return (
     <>
       {carriedCards}
+      {answerCards}
       <section
         className="flex flex-col items-end gap-2 py-3"
         data-thread-user-message-state={isPendingInitial ? "pending-initial" : steerState ? `${steerState}-steer` : undefined}
@@ -256,12 +306,13 @@ function mergeSteerUserMessages(items: readonly UserMessageItem[]): UserMessageI
   };
 }
 
-/** Held answers keep their own card; the steers between them merge as usual. */
+/** Answers, held or delivered, keep their own card; the steers between them merge as usual. */
 export function ThreadUserMessageSequence ({ items, startedAt }: { items: readonly UserMessageItem[]; startedAt: number | null }) {
+  const standsAlone = (item: UserMessageItem) => readHeldAnswer(item) !== null || readWorkbenchSteerAnswers(item.content).length > 0;
   const runs: UserMessageItem[][] = [];
   for (const item of items) {
     const last = runs.at(-1);
-    if (readHeldAnswer(item) || !last || readHeldAnswer(last[0]!)) runs.push([item]);
+    if (standsAlone(item) || !last || standsAlone(last[0]!)) runs.push([item]);
     else last.push(item);
   }
   return <>{runs.map(run => (

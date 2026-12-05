@@ -7,13 +7,14 @@ import test from "node:test";
 import variant from "@jitl/quickjs-wasmfile-release-sync";
 import { newQuickJSWASMModuleFromVariant } from "quickjs-emscripten-core";
 import SkillMcpMatcherRuntime from "workbench-shared/workbench/skills/SkillMcpMatcherRuntime";
-import type { JsonValue, ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
+import type { JsonValue, ThreadItem, UserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { withWorkbenchInputState } from "workbench-shared/workbench/thread/thread-input-item";
 import { createAgentScreenshotSteerText } from "workbench-shared/workbench/thread/thread-steer-markers";
 import { createWorkbenchAgentMessageOutput, createWorkbenchAgentMessageText } from "workbench-shared/workbench/thread/thread-agent-message";
 import { createWorkbenchActivatedSkillsInput } from "workbench-shared/workbench/thread/thread-activated-skills";
 import {
   createWorkbenchQuestionnaireResponseInput,
+  createWorkbenchReactionResponseInput,
   createWorkbenchThreadRecoveryInput,
   createWorkbenchUnfinishedTurnInput,
 } from "workbench-shared/workbench/thread/thread-recovery-message";
@@ -157,6 +158,24 @@ test("hidden Workbench transport creates no render block without hiding ordinary
   );
   const mention = user("show `<wb:resume />` literally");
   assert.deepEqual(buildRenderableBlocks([mention]).flatMap(getRenderableBlockItems).map(({ id }) => id), [mention.id]);
+});
+
+test("background answer and reaction steers draw as their answered asks, unlike blocking answers", () => {
+  const answerSteer = (id: string, content: UserInput[]) => withWorkbenchInputState(
+    { clientId: null, content, id, type: "userMessage" as const }, { kind: "steer", status: "pending" },
+  );
+  const background = answerSteer("background", createWorkbenchQuestionnaireResponseInput(
+    { answers: { seal: { answers: ["yes"] } } },
+    { questionnaire: 3, questions: { seal: "Seal it?" }, context: null, askedAfterItemId: null },
+  ));
+  const reaction = answerSteer("reaction", createWorkbenchReactionResponseInput(
+    { answers: { reaction: { answers: ["up"] } } }, { reactionAsk: 1, question: "Right call?", askedAfterItemId: null },
+  ));
+  const blocking = answerSteer("blocking", createWorkbenchQuestionnaireResponseInput({ answers: { route: { answers: ["/auto"] } } }));
+  assert.deepEqual(
+    buildRenderableBlocks([background, reaction, blocking]).flatMap(getRenderableBlockItems).map(({ id }) => id),
+    ["background", "reaction"],
+  );
 });
 
 test("native file attempts share file sequences without merging identities or crossing narrative", () => {

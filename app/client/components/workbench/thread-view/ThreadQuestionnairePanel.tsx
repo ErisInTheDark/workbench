@@ -66,7 +66,8 @@ export default function ThreadQuestionnairePanel({ highlightSources, items, spel
     </span>
   ) : null;
   const headerActions = (item: ThreadWaitingQuestionnaire) => item.askedAfterItemId || pager ? (
-    <span className="flex shrink-0 items-center gap-1">
+    // Header actions sit on the title's first line without growing the header: 2rem buttons against a 1.02em x 1.35 title line.
+    <span className="-my-[calc((2rem_-_1.377em)/2)] flex shrink-0 items-center gap-1">
       {item.askedAfterItemId ? <ThreadQuestionnaireJumpButton itemId={item.askedAfterItemId} /> : null}
       {pager}
     </span>

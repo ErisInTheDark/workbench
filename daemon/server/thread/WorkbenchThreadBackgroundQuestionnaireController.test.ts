@@ -1,4 +1,7 @@
-/* No production exports. Tests protect who may ask in the background, replayed asks, cancelling, waiting and the re-tell after compaction. */
+/*
+ * No production exports. Tests protect who may ask in the background, replayed asks, cancelling, waiting, the re-tell after compaction,
+ * and reaction asks: never blocking, capped, never waited on.
+ */
 import assert from "node:assert/strict";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
@@ -42,11 +45,11 @@ const questions = [{ question: "Which database?", options: [{ label: "Postgres",
 
 test("an ask remembers the agent's lead-in, publishes the list, and a replayed ask with the same key asks nothing new", async context => {
   const { controller, threadId, published } = await fixture(context);
-  const asked = await controller.ask({ threadId, requestKey: "mcp:a", questions });
+  const { added: asked } = await controller.ask({ threadId, requestKey: "mcp:a", questions });
   assert.equal(asked.id, 1);
   assert.equal(asked.askedAfterItemId, "lead-in");
   assert.deepEqual(published.at(-1)?.map(({ id }) => id), [1]);
-  assert.deepEqual(await controller.ask({ threadId, requestKey: "mcp:a", questions }), asked);
+  assert.deepEqual((await controller.ask({ threadId, requestKey: "mcp:a", questions })).added, asked);
   assert.deepEqual((await controller.read(threadId)).map(({ requestKey }) => requestKey), ["mcp:a"]);
 });
 
@@ -81,4 +84,13 @@ test("after compaction the fresh session is told once which questionnaires are s
   assert.match(told!.text, /- 1: Which database\?/u);
   await told!.admitted!();
   assert.deepEqual(await controller.contextSource.collect(target, "start", new AbortController().signal), []);
+});
+
+test("reaction asks never block status, survive a reported status, cannot be waited on, and keep only the newest five open", async context => {
+  const { controller, threadId } = await fixture(context, { entryKind: "thread", lifecycle: { ...working, agent: { agentStatus: "completed" } } });
+  for (const key of ["a", "b", "c", "d", "e"]) await controller.renderReactionAsk({ threadId, requestKey: `mcp:${key}`, question: `Call ${key}?` });
+  assert.match(await controller.renderReactionAsk({ threadId, requestKey: "mcp:f", question: "Call f?" }), /Dropped the oldest unanswered reaction ask 1\./u);
+  assert.deepEqual((await controller.read(threadId)).map(({ id }) => id), [2, 3, 4, 5, 6]);
+  assert.deepEqual(await controller.readBlocking(threadId), []);
+  await assert.rejects(controller.beginWait(threadId, 2), /never waited on/u);
 });

@@ -521,6 +521,7 @@ const WorkbenchUserInputQuestionSchema = z.object({
 export const WorkbenchUserInputRequestSchema = z.object({
   id: z.string().min(1),
   permission: WorkbenchPermissionSubjectSchema.optional(),
+  reaction: z.literal(true).optional(),
   questions: z.array(WorkbenchUserInputQuestionSchema).min(1),
   submitLabel: z.string(),
   summary: z.string(),

@@ -102,6 +102,7 @@
  * - WeightIcon: expensive wb shell command glyph.
  * - HourglassIcon: yielding wb shell command and shell wait glyph.
  * - ComputerIcon: daemon project glyph.
+ * - ThumbsUpIcon/ThumbsDownIcon/FaceConfusedIcon/BanIcon: questionnaire reactions (with StarIcon and ClockIcon).
  */
 import { useId } from "react";
 import type { WorkbenchHarness } from "workbench-shared/types";
@@ -1437,6 +1438,45 @@ export function GitArcIcon({ action, ...props }: IconProps & { action: GitArcCom
     return <SvgIcon {...props}><path d="M16 12v2a2 2 0 0 1-2 2H9a1 1 0 0 0-1 1v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V10a2 2 0 0 0-2-2h0" /><path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v3a1 1 0 0 1-1 1h-5a2 2 0 0 0-2 2v2" /></SvgIcon>;
   }
   return <SvgIcon {...props}><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M10.125 13.25 7 10.125l3.125-3.125" /><path d="M7 10.125h6.5625a3.4375 3.4375 0 0 1 3.4375 3.4375A3.4375 3.4375 0 0 1 13.5625 17H11.375" /></SvgIcon>;
+}
+
+export function ThumbsUpIcon(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88" />
+      <path d="M7 10v12" />
+    </SvgIcon>
+  );
+}
+
+export function ThumbsDownIcon(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88" />
+      <path d="M17 14V2" />
+    </SvgIcon>
+  );
+}
+
+export function FaceConfusedIcon(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <circle cx="12" cy="12" r="10" />
+      <path d="M12.51 14.5 L16.51 14.5" />
+      <path d="M15 10.5 L15 9" />
+      <path d="M9 10 L9 7" />
+      <path d="M9.009 16.161 A4.5 4.5 0 0 1 12.51 14.5" />
+    </SvgIcon>
+  );
+}
+
+export function BanIcon(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <circle cx="12" cy="12" r="10" />
+      <path d="M4.929 4.929 19.07 19.071" />
+    </SvgIcon>
+  );
 }
 
 export const BinIcon = Trash2Icon;
