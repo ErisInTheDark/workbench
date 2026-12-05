@@ -2,8 +2,8 @@
  * Exports:
  * - holdsStories: whether a node lays out Stories itself, so a wrapper must not frame it as one mockup.
  * - MockupStage: the dashed frame around a story's or an Options preview's product surface, set apart from the vis.
- * - default Story: one user story of a mockup, folding under its caption: its collapsible design questions, then its
- *   mockup stage.
+ * - default Story: one user story of a mockup, folding under its caption: its collapsible design questions, its
+ *   collapsible tuning sliders, then its mockup stage.
  */
 import { Children, Fragment, isValidElement, type ReactNode } from "react";
 import Disclosure from "../ui/Disclosure";
@@ -20,17 +20,26 @@ export function MockupStage({ children }: { children: ReactNode }) {
   return <div className="min-w-0 rounded-2xl border-2 border-dashed border-fg/15 p-4">{children}</div>;
 }
 
-/** How many questions a story has, and how many of them the user locked. */
-function tally(count: number, locked: number) {
-  if (!locked) return count === 1 ? "1 question" : `${count} questions`;
+/** How many controls a group has, and how many of them the user locked. */
+function tally(noun: "question" | "slider", count: number, locked: number) {
+  if (!locked) return count === 1 ? `1 ${noun}` : `${count} ${noun}s`;
   return count === locked ? `${locked} locked` : `${count - locked} open · ${locked} locked`;
 }
 
-/** Opens and closes by itself; closed, each question shrinks to its pick on one line. */
-function StoryQuestions({ id, layout, questions }: { id: string; layout: "row" | "stack"; questions: ReactNode }) {
-  const [open, setOpen] = useVisState(`story-questions:${id}`, true);
+/**
+ * Opens and closes by itself; closed, each control shrinks to its pick on one line. Design questions start open;
+ * tuning sliders start closed, so a long run of them never buries the design picks.
+ */
+function StoryQuestions({ id, kind, layout, questions }: {
+  id: string;
+  kind: "questions" | "tuning";
+  layout: "row" | "stack";
+  questions: ReactNode;
+}) {
+  const [open, setOpen] = useVisState(`story-${kind}:${id}`, kind === "questions");
   const ids = questionIds(questions);
-  const heading = tally(ids.length, useLockedCount(ids));
+  const count = tally(kind === "questions" ? "question" : "slider", ids.length, useLockedCount(ids));
+  const heading = kind === "tuning" ? `tuning · ${count}` : count;
   return (
     <Disclosure
       onToggle={event => setOpen(event.currentTarget.open)}
@@ -49,7 +58,7 @@ function StoryQuestions({ id, layout, questions }: { id: string; layout: "row" |
   );
 }
 
-export default function Story({ children, description, id, layout = "stack", questions, title }: {
+export default function Story({ children, description, id, layout = "stack", questions, title, tuning }: {
   /** The mockup: real surfaces with fake data. */
   children: ReactNode;
   /** The user story this mockup serves. */
@@ -61,10 +70,15 @@ export default function Story({ children, description, id, layout = "stack", que
   /** The `Question`s this story is judged by; share ids across stories so a pick anywhere switches every one. */
   questions?: ReactNode;
   title: string;
+  /** Range `Question`s for every spacing and size of the touched surface; shared ids like `questions`. */
+  tuning?: ReactNode;
 }) {
-  const panel = questions
-    ? <StoryQuestions id={id ?? title} layout={layout === "row" ? "row" : "stack"} questions={questions} />
-    : null;
+  const panel = questions || tuning ? (
+    <div className="flex min-w-0 flex-col gap-2">
+      {questions ? <StoryQuestions id={id ?? title} kind="questions" layout={layout === "row" ? "row" : "stack"} questions={questions} /> : null}
+      {tuning ? <StoryQuestions id={id ?? title} kind="tuning" layout="row" questions={tuning} /> : null}
+    </div>
+  ) : null;
   return (
     <section aria-label={title} className="p-4">
       <Disclosure

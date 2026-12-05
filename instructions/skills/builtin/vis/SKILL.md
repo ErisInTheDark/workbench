@@ -58,7 +58,7 @@ unsandboxed, so they never saw it. Pages now load from a dedicated vis origin th
 picks into a context by hand; users could not tell what each row of tabs asked. -->
 - Kit (`workbench/kit`):
   - layout: `Section`, `Compare` (columns 2-4), `Stat`, `Table`, `Swatch`, `Callout` (Markdown in thread notice style)
-  - stories and questions: `Story title description? questions? layout?="row"|"side"` (children = the mockup, drawn in a framed stage under the story's collapsible questions; users fold finished stories; `row` puts questions side by side, `side` beside the mockup, narrow frames stack); `Question id label options|range` (`options`: `[value, label, hint?]` tuples, read with `useVisVariant(id, variants)`; `range`: `{ min, max, step, initial, unit? }` for continuous values, read with `useVisValue(id, initial)`); `Options label id?` wrapping `Option title value? hint?` (children = that option's full-size preview)
+  - stories and questions: `Story title description? questions? tuning? layout?="row"|"side"` (children = the mockup, drawn in a framed stage under the story's collapsible questions, then its tuning sliders, closed by default; users fold finished stories; `row` puts questions side by side, `side` beside the mockup, narrow frames stack); `Question id label options|range` (`options`: `[value, label, hint?]` tuples, read with `useVisVariant(id, variants)`; `range`: `{ min, max, step, initial, unit? }` for continuous values, read with `useVisValue(id, initial)`); `Options label id?` wrapping `Option title value? hint?` (children = that option's full-size preview)
   - Workbench UI: `Disclosure`, `MarkdownRender`, `IconButton`, `PrimaryButton`, `RadioRow`, `{...tooltip(content, options?)}` (hover content, spread on the element), `PressDragMenu`, `PressDragSlider`, `StepSlider`, `OptionCards`/`OptionCard`, `FormSection`, `Tabs`/`Tab`, `ShareList`, `Sparkline`, `StreamChart`, `LineChart`, `Skeleton`, all icons (`XIcon`, ...), `SvgIcon size? mode?="stroke"|"fill" viewBox?` for other icons (children = paths)
   - state: `useVisState(id, initial)`
 - Transcript (`workbench/kit/thread`): `ThreadPreview items matchers? components?`, real Workbench transcript from render-lab shorthand items (command strings, `{ type: "userMessage" | "agentMessage", text }`, `{ type: "mcpToolCall", server, tool, arguments, result?, status?, error? }`); pass a skill's matcher files and components to preview its MCP calls. Your checks show every card and step open unless `asUser`; the user's view stays collapsed like the app
@@ -74,6 +74,9 @@ Users had to point out each one. -->
 - Merging displays into one component keeps their intentional differences: the component adapts.
 - An option that looks wrong gets its execution fixed (spacing, sizing, frame, placement) before its idea is dropped.
 - Never describe a design in chat that the vis doesn't show.
+<!-- Asked for a field "like the composer one, but compact", agents invented animations and new models instead of porting
+it; asked to add margin sliders, they replaced the padding sliders the user was tuning with fixed heights. -->
+- Asked for existing UI "like X", port X's classes and behaviour exactly; only its sizes become tuning. Asked to add a control, add it; never replace controls the user is using.
 
 ## Show options
 
@@ -99,6 +102,11 @@ questions to stories; `Story` owns them, collapses them, and frames the mockup a
 - Surfaces start as the app starts them (collapsed where it collapses). Changes over time (live updates, animation) get a replay or step control on each story.
 - Outer tabs (an `Options` around the page) only for genuinely separate mockups or states (empty, error, held key).
 - Tell user in chat what differs between options.
+<!-- Users tuning layout got binary size picks, padding sliders that missed the gap they meant, and margins nobody could
+reach; each round added one control after an angry note. Separate per-state sets for hover, focus and filled made the
+user match three sliders that good UI ties together. Tuning lives apart from design questions so a long run of sliders
+never buries the picks. -->
+- **Tuning:** once a round touches a surface's look, give each story `tuning`: one range `Question` for every spacing and size of the touched surface (padding per axis, margins, gaps, heights, text and icon sizes, radii). Find them by measuring the computed box chain from each edited element out to the surface edge, never from class names. States: idle and hover each get a set; focus and active (pressed, filled, picked) extend hover and share its set unless the design truly differs. Owners read them with `useVisValue` into CSS variables, defaults at today's values. At the pick, bake values and drop the sliders.
 
 ## User state
 
@@ -141,6 +149,7 @@ product code (variants live in real owners), which biases agents towards few; th
 - [ ] **Decisions [vis.decisions]:** List every design decision you made that the user did not (placement, grouping, order, wording, controls, adding, removing, restoring, saving, empty and error states). Each with another plausible shape is a `Question`; say which.
 - [ ] **Carried [vis.carried]:** Run `wb vis read`. Every stored id still has its control with the same option values; locked questions are baked in and removed; nothing unsettled was dropped.
 - [ ] **Real shapes [vis.real_shapes]:** For each fixture, name the real data you checked it against: counts, long values, several-of-a-kind, missing fields.
+- [ ] **Tuning [vis.tuning]:** List each spacing and size of the touched surface, idle and hover, from measured styles. Each has a `tuning` slider, or say why not.
 - [ ] **Kept behaviour [vis.kept_behaviour]:** For each real component you changed, list what it let users do before and where each is now.
 - [ ] **Looked [vis.looked]:** Name what looks wrong in your latest light and dark screenshots as a stranger would see it (hierarchy, alignment, nesting, lookalike controls), and what you fixed.
 </proof-of-work>
@@ -155,6 +164,9 @@ review passes before each handoff. -->
 - `wb vis screenshot <path>`: whole-page image of current render, sent to you; user sees it only inside that call's row. `wb vis snapshot <path>`: accessibility tree.
 - Both show the user's current picks unless `controls` replaces some for that check only (`{"<id>": value}`); `colorScheme` picks light or dark; `asUser` draws transcript previews collapsed as the user sees them.
 - Both run in the session's headless Browse session (`vis-…`, 870px wide: vis panel's widest), opened with the vis, stopped when it ends.
+<!-- Agents "fixed" a radius three times from screenshots: the theme scaled rounded-* by a corner factor, invisible at
+screenshot resolution. The vis session's frame is cross-origin, so its own Browse session cannot read styles. -->
+- Pixel details (radii, gaps, margins, hover states) need measured computed styles; screenshots are too coarse and theme utilities may scale values. Open the vis frame's URL in your own Browse session; read `getComputedStyle`, hover with `mouse hover <x> <y>`.
 - Blank render means a runtime error: wrap frames in an error boundary that prints it. A blank page with no boundary output means a module-level throw: move fixture setup into a component.
 
 ## Configure a project (`.wb.json`)
