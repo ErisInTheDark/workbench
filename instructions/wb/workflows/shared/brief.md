@@ -11,7 +11,7 @@ In Brief mode:
 - for non-trivial work, list the major existing behaviors and structures affected by the plan and mark each as changed, preserved, removed, or unknown. These can include UI surfaces, APIs, routes, data models, persistence, state and lifecycle boundaries, validation semantics, background processes, generated/source boundaries, and user workflows.
 - if any major existing behavior or structure is unknown, if the implementation route is still ambiguous, or if the plan does not say whether it is preserved or changed, return to Inspect or Brief before asking for implementation approval.
 - include any needed project hygiene
-- if the approver distinguished two code shapes or architectures, restate that exact distinction before planning
+- if the approver named a mechanism, or distinguished two code shapes or architectures, restate their words and that exact distinction before planning, marking each departure as a deviation
 - make every revised plan complete and recoverable on its own. Do not present an addendum that depends on an older plan remaining in context.
 - do not edit files, except for requested plan-document iteration described above
 - do not ask for approval or decisions until the plan is visible
