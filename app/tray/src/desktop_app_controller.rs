@@ -1,13 +1,14 @@
 /*
  * Exports:
- * - DesktopAppController: own the hidden Node app child, readiness, browser opening, logging, and Quit lifecycle.
+ * - DesktopAppController: own the hidden Node app child, its bounded crash restarts, readiness, browser opening, logging,
+ *   panic logging, and Quit lifecycle.
  */
 use workbench_native::{rotating_log_writer::RotatingLogWriter, windows_child_job::WindowsChildJob};
 use serde::Deserialize;
 use std::{
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, ChildStdin, Command, ExitStatus, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
@@ -44,6 +45,47 @@ fn unexpected_child_failure(
 enum ManagerCommand {
     Quit,
     Restart,
+}
+
+/// Crash-loop bound: more unexpected exits than this within the window fall back to the failure dialog.
+const RESTART_LIMIT: usize = 3;
+const RESTART_WINDOW: Duration = Duration::from_secs(60);
+
+#[derive(Default)]
+struct RestartHistory {
+    recent: Vec<Instant>,
+}
+
+impl RestartHistory {
+    /// Whether another unexpected exit may restart the app now, recording the restart when it may.
+    fn admit(&mut self, now: Instant) -> bool {
+        self.recent
+            .retain(|restarted| now.saturating_duration_since(*restarted) < RESTART_WINDOW);
+        if self.recent.len() >= RESTART_LIMIT {
+            return false;
+        }
+        self.recent.push(now);
+        true
+    }
+}
+
+struct RunningChild {
+    child: Child,
+    job: WindowsChildJob,
+    stdin: ChildStdin,
+    stdout_thread: thread::JoinHandle<()>,
+    stderr_thread: thread::JoinHandle<()>,
+    last_child_diagnostic: Arc<Mutex<Option<String>>>,
+}
+
+enum ChildEnd {
+    Exited {
+        status: ExitStatus,
+        intent: Option<ShutdownIntent>,
+        diagnostic: Option<String>,
+    },
+    /// The manager killed the process tree; a Restart intent still replaces the tray.
+    Terminated(Option<ShutdownIntent>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -233,6 +275,19 @@ impl DesktopAppController {
         }
     }
 
+    /// Record tray panics in the app log; the tray has no console and its launcher's pipes close after startup.
+    pub fn log_panics(&self) {
+        let log = Arc::clone(&self.log);
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            // A panic while writing the log already holds its lock; never wait on it.
+            if let Ok(mut log) = log.try_lock() {
+                let _ = log.write_launcher_line(&format!("Workbench tray panicked: {info}"));
+            }
+            previous(info);
+        }));
+    }
+
     pub fn start(self: &Arc<Self>, app: AppHandle) -> Result<(), String> {
         if self.started.swap(true, Ordering::SeqCst) {
             return Err("Workbench desktop app controller has already started.".into());
@@ -243,6 +298,14 @@ impl DesktopAppController {
             .map_err(|_| "Workbench app command receiver lock failed.")?
             .take()
             .ok_or("Workbench app command receiver is unavailable.")?;
+        let running = self.launch_child(&app)?;
+        let manager_controller = Arc::clone(self);
+        thread::spawn(move || manager_controller.run_process_manager(app, receiver, running));
+        Ok(())
+    }
+
+    /// Spawn the Node app inside its own job, with readers forwarding its output to the app log.
+    fn launch_child(self: &Arc<Self>, app: &AppHandle) -> Result<RunningChild, String> {
         let mut child = self.spawn_child().map_err(|error| {
             self.log_launcher(&error);
             error
@@ -309,20 +372,14 @@ impl DesktopAppController {
             }
         });
 
-        let manager_controller = Arc::clone(self);
-        thread::spawn(move || {
-            manager_controller.run_process_manager(
-                app,
-                receiver,
-                child,
-                stdin,
-                job,
-                stdout_thread,
-                stderr_thread,
-                last_child_diagnostic,
-            )
-        });
-        Ok(())
+        Ok(RunningChild {
+            child,
+            job,
+            stdin,
+            stdout_thread,
+            stderr_thread,
+            last_child_diagnostic,
+        })
     }
 
     fn finish(&self, app: &AppHandle, exit_code: i32) {
@@ -413,16 +470,52 @@ impl DesktopAppController {
     }
 
     fn run_process_manager(
-        &self,
+        self: &Arc<Self>,
         app: AppHandle,
         receiver: Receiver<ManagerCommand>,
-        mut child: Child,
-        mut stdin: impl Write,
-        job: WindowsChildJob,
-        stdout_thread: thread::JoinHandle<()>,
-        stderr_thread: thread::JoinHandle<()>,
-        last_child_diagnostic: Arc<Mutex<Option<String>>>,
+        first: RunningChild,
     ) {
+        let mut running = first;
+        let mut restarts = RestartHistory::default();
+        loop {
+            match self.supervise_child(&receiver, running) {
+                ChildEnd::Exited { status, intent, diagnostic } => {
+                    if intent.is_none() && !status.success() && restarts.admit(Instant::now()) {
+                        self.log_launcher("Restarting the Workbench app after it exited unexpectedly.");
+                        // A failed relaunch has already logged its cause; fall back to the failure dialog.
+                        if let Ok(next) = self.launch_child(&app) {
+                            running = next;
+                            continue;
+                        }
+                    }
+                    if let Some(failure) =
+                        unexpected_child_failure(status.success(), intent, diagnostic.as_deref())
+                    {
+                        crate::report_fatal_error(&failure);
+                    }
+                    match intent {
+                        Some(ShutdownIntent::Restart) => self.finish_restart(&app),
+                        Some(ShutdownIntent::Quit) if status.success() => self.finish(&app, 0),
+                        Some(ShutdownIntent::Quit) | None => self.finish(&app, 1),
+                    }
+                }
+                ChildEnd::Terminated(Some(ShutdownIntent::Restart)) => self.finish_restart(&app),
+                ChildEnd::Terminated(_) => self.finish(&app, 1),
+            }
+            return;
+        }
+    }
+
+    /// Watch one child until it exits or is terminated, relaying Quit and Restart to it.
+    fn supervise_child(&self, receiver: &Receiver<ManagerCommand>, running: RunningChild) -> ChildEnd {
+        let RunningChild {
+            mut child,
+            job,
+            mut stdin,
+            stdout_thread,
+            stderr_thread,
+            last_child_diagnostic,
+        } = running;
         let mut shutdown_deadline = None;
         let mut shutdown_intent = None;
         loop {
@@ -437,17 +530,7 @@ impl DesktopAppController {
                         .lock()
                         .ok()
                         .and_then(|diagnostic| diagnostic.clone());
-                    if let Some(failure) =
-                        unexpected_child_failure(status.success(), shutdown_intent, diagnostic.as_deref())
-                    {
-                        crate::report_fatal_error(&failure);
-                    }
-                    match shutdown_intent {
-                        Some(ShutdownIntent::Restart) => self.finish_restart(&app),
-                        Some(ShutdownIntent::Quit) if status.success() => self.finish(&app, 0),
-                        Some(ShutdownIntent::Quit) | None => self.finish(&app, 1),
-                    }
-                    return;
+                    return ChildEnd::Exited { status, intent: shutdown_intent, diagnostic };
                 }
                 Ok(None) => {}
                 Err(error) => {
@@ -456,8 +539,7 @@ impl DesktopAppController {
                     let _ = child.kill();
                     let _ = child.wait();
                     self.join_child_logs(stdout_thread, stderr_thread);
-                    self.finish(&app, 1);
-                    return;
+                    return ChildEnd::Terminated(None);
                 }
             }
 
@@ -475,11 +557,7 @@ impl DesktopAppController {
                 let _ = child.kill();
                 let _ = child.wait();
                 self.join_child_logs(stdout_thread, stderr_thread);
-                match intent {
-                    ShutdownIntent::Restart => self.finish_restart(&app),
-                    ShutdownIntent::Quit => self.finish(&app, 1),
-                }
-                return;
+                return ChildEnd::Terminated(Some(intent));
             }
 
             match receiver.recv_timeout(PROCESS_POLL_INTERVAL) {
@@ -510,11 +588,7 @@ impl DesktopAppController {
                         let _ = child.kill();
                         let _ = child.wait();
                         self.join_child_logs(stdout_thread, stderr_thread);
-                        match intent {
-                            ShutdownIntent::Restart => self.finish_restart(&app),
-                            ShutdownIntent::Quit => self.finish(&app, 1),
-                        }
-                        return;
+                        return ChildEnd::Terminated(Some(intent));
                     }
                     shutdown_intent = Some(intent);
                     shutdown_deadline = Some(Instant::now() + QUIT_DEADLINE);
@@ -527,8 +601,7 @@ impl DesktopAppController {
                     let _ = child.kill();
                     let _ = child.wait();
                     self.join_child_logs(stdout_thread, stderr_thread);
-                    self.finish(&app, 1);
-                    return;
+                    return ChildEnd::Terminated(None);
                 }
             }
         }
@@ -656,12 +729,24 @@ mod tests {
     use super::{
         quit_deadline_expired, unexpected_child_failure, valid_app_origin, valid_launch_url,
         AppOriginChange,
-        AppOriginState, DesktopAppController, DesktopRecord, ManagerCommand, ShutdownIntent,
+        AppOriginState, DesktopAppController, DesktopRecord, ManagerCommand, RestartHistory, ShutdownIntent,
+        RESTART_LIMIT, RESTART_WINDOW,
     };
     use std::{
         sync::Arc,
         time::{Duration, Instant, SystemTime, UNIX_EPOCH},
     };
+
+    #[test]
+    fn crash_restarts_stop_at_the_limit_until_the_window_passes() {
+        let started = Instant::now();
+        let mut history = RestartHistory::default();
+        for _ in 0..RESTART_LIMIT {
+            assert!(history.admit(started));
+        }
+        assert!(!history.admit(started + Duration::from_secs(1)));
+        assert!(history.admit(started + RESTART_WINDOW));
+    }
 
     #[test]
     fn readiness_accepts_only_bound_loopback_http_origins() {

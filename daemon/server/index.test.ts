@@ -14,6 +14,7 @@ const KERNEL = new Set([
   "daemon/host/WorkbenchServiceLauncher.ts",
   "daemon/host/WorkbenchServiceStartup.ts",
   "daemon/host/host-environment-file.ts",
+  "daemon/host/windows-scheduled-task.ts",
   "daemon/server/LinuxProcessGroupRetirement.ts",
   "daemon/server/ReloadableNodeHost.ts",
   "daemon/server/WorkbenchDaemonControlIngress.ts",

@@ -52,6 +52,8 @@ fn system_tray_backend_available() -> bool {
 struct LauncherInputs {
     repository_root_path: PathBuf,
     restart_after_process_id: Option<u32>,
+    /// Started by the host after the app vanished: defer silently to any tray that is still running.
+    recover: bool,
 }
 
 fn launcher_inputs(
@@ -61,7 +63,15 @@ fn launcher_inputs(
     let mut arguments = arguments.into_iter();
     let mut repository_root_path = None;
     let mut restart_after_process_id = None;
+    let mut recover = false;
     while let Some(flag) = arguments.next() {
+        if flag == "--recover" {
+            if recover {
+                return Err("Workbench tray received --recover more than once.".into());
+            }
+            recover = true;
+            continue;
+        }
         if flag == "--workbench-root" {
             if repository_root_path.is_some() {
                 return Err("Workbench tray received --workbench-root more than once.".into());
@@ -107,6 +117,7 @@ fn launcher_inputs(
     Ok(LauncherInputs {
         repository_root_path: validate_repository_root(root)?,
         restart_after_process_id,
+        recover,
     })
 }
 
@@ -128,10 +139,11 @@ fn run() -> Result<(), String> {
         windows_process_wait::wait_for_process_exit(process_id)?;
     }
     let controller = Arc::new(DesktopAppController::new(inputs.repository_root_path)?);
+    controller.log_panics();
     let setup_controller = Arc::clone(&controller);
     let event_controller = Arc::clone(&controller);
     let app = tauri::Builder::default()
-        .plugin(windows_single_instance::init(|app| {
+        .plugin(windows_single_instance::init(!inputs.recover, |app| {
             app.state::<Arc<DesktopAppController>>()
                 .open_browser(app);
         }))
@@ -276,8 +288,35 @@ mod tests {
             LauncherInputs {
                 repository_root_path: root.clone(),
                 restart_after_process_id: None,
+                recover: false,
             }
         );
+        fs::remove_dir_all(root).expect("remove checkout fixture");
+    }
+
+    #[test]
+    fn recovery_launch_is_flagged_once() {
+        let root = fixture_root();
+        let recovered = launcher_inputs(
+            [
+                OsString::from("--workbench-root"),
+                root.clone().into_os_string(),
+                OsString::from("--recover"),
+            ],
+            &PathBuf::from("unused.exe"),
+        )
+        .expect("recovery inputs");
+        assert!(recovered.recover);
+        assert!(launcher_inputs(
+            [
+                OsString::from("--recover"),
+                OsString::from("--recover"),
+                OsString::from("--workbench-root"),
+                root.clone().into_os_string(),
+            ],
+            &PathBuf::from("unused.exe"),
+        )
+        .is_err());
         fs::remove_dir_all(root).expect("remove checkout fixture");
     }
 
@@ -298,6 +337,7 @@ mod tests {
             LauncherInputs {
                 repository_root_path: root.clone(),
                 restart_after_process_id: None,
+                recover: false,
             }
         );
         fs::remove_dir_all(root).expect("remove checkout fixture");
@@ -321,6 +361,7 @@ mod tests {
             LauncherInputs {
                 repository_root_path: root.clone(),
                 restart_after_process_id: Some(43_210),
+                recover: false,
             }
         );
         assert!(launcher_inputs(

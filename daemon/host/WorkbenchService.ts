@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - WorkbenchServiceOptions: independent host bootstrap and supervisor restart boundary.
- * - default WorkbenchService: own singleton publication, control sessions and daemon supervision.
+ * - default WorkbenchService: own singleton publication, control sessions and daemon supervision, reporting lost app sessions
+ *   to app recovery.
  */
 import { hostname } from "node:os";
 import path from "node:path";
@@ -257,7 +258,10 @@ export default class WorkbenchService {
       this.subscribers.delete(changed);
       for (const abort of requests.values()) abort.abort(new Error("Control session disconnected."));
       const detached = session.close();
-      if (detached && this.ready) void this.runtime.get("network").targetChanged().catch(error => this.report(error));
+      if (detached && this.ready) {
+        void this.runtime.get("network").targetChanged().catch(error => this.report(error));
+        this.runtime.get("appRecovery").appSessionLost();
+      }
     });
     socket.on("message", bytes => {
       let request: WorkbenchServiceRequest;

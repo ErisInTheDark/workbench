@@ -2,7 +2,7 @@
  * Exports:
  * - TRAY_READY_SENTINEL: readiness record the launcher waits for before handing off tray ownership.
  * - WorkbenchDesktopLauncherOptions: checkout desktop artifact, process and startup handoff boundaries.
- * - default WorkbenchDesktopLauncher: launch and install a staged copy of the committed native tray shell, reporting startup failure.
+ * - default WorkbenchDesktopLauncher: stage, launch and install a staged copy of the committed native tray shell, reporting startup failure.
  */
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import fs from "node:fs/promises";
@@ -75,7 +75,7 @@ export default class WorkbenchDesktopLauncher {
   private readonly repositoryRootPath: string;
   private readonly spawnProcess: NonNullable<WorkbenchDesktopLauncherOptions["spawnProcess"]>;
   private readonly startupHandoff: NonNullable<WorkbenchDesktopLauncherOptions["startupHandoff"]>;
-  private readonly stage: NativeArtifactStager;
+  private readonly stager: NativeArtifactStager;
   private readonly runCommand: NonNullable<WorkbenchDesktopLauncherOptions["runCommand"]>;
 
   constructor(options: WorkbenchDesktopLauncherOptions) {
@@ -85,19 +85,16 @@ export default class WorkbenchDesktopLauncher {
     this.repositoryRootPath = path.resolve(options.repositoryRootPath);
     this.spawnProcess = options.spawnProcess ?? ((command, args, spawnOptions) => spawn(command, args, spawnOptions));
     this.startupHandoff = options.startupHandoff ?? startupHandoff;
-    this.stage = options.stage ?? new NativeArtifactStage();
+    this.stager = options.stage ?? new NativeArtifactStage();
     this.runCommand = options.runCommand ?? runCommand;
   }
 
   async start() {
-    this.requirePlatform();
-    const launcherPath = await this.requireLauncher();
-    await this.launch(launcherPath);
+    await this.launch(await this.stage());
   }
 
   async installShortcut() {
-    this.requirePlatform();
-    const launcherPath = await this.requireLauncher();
+    const launcherPath = await this.stage();
     if (this.platform === "linux") {
       await new LinuxDesktopShortcut({ root: this.repositoryRootPath, launcher: launcherPath }).install();
       return;
@@ -165,7 +162,9 @@ export default class WorkbenchDesktopLauncher {
     });
   }
 
-  private async requireLauncher() {
+  /** Stage the committed tray for this platform and return the staged executable to run. */
+  async stage() {
+    this.requirePlatform();
     const committed = path.join(
       this.repositoryRootPath,
       "app", "tray",
@@ -178,7 +177,7 @@ export default class WorkbenchDesktopLauncher {
         `Workbench tray launcher is missing at ${committed}. Restore the committed artifact or run pnpm build:tray from the repository root.`,
       );
     }
-    return await this.stage.stage({ label: "tray", executable: committed });
+    return await this.stager.stage({ label: "tray", executable: committed });
   }
 
   private requirePlatform() {

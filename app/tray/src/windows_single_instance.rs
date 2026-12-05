@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - init: build the Windows tray singleton plugin with bounded secondary activation and owner takeover.
+ * - init: build the Windows tray singleton plugin with bounded secondary activation (or silent exit for recovery
+ *   launches) and owner takeover.
  */
 #[cfg(any(windows, test))]
 mod activation {
@@ -102,10 +103,11 @@ mod platform {
         R: Runtime,
         F: FnMut(&AppHandle<R>) + Send + Sync + 'static,
     >(
+        activate_existing: bool,
         callback: F,
     ) -> TauriPlugin<R> {
         plugin::Builder::new("workbench-single-instance")
-            .setup(|app, _api| {
+            .setup(move |app, _api| {
                 let identifier = app.config().identifier.clone();
                 let class_name = encode_wide(format!("{identifier}-sic"));
                 let window_name = encode_wide(format!("{identifier}-siw"));
@@ -122,7 +124,8 @@ mod platform {
                                 unsafe { FindWindowW(class_name.as_ptr(), window_name.as_ptr()) };
                             (!receiver.is_null()).then_some(receiver)
                         },
-                        notify_receiver,
+                        // A recovery launch only needs some tray running; activating one would open the browser.
+                        |receiver, timeout| if activate_existing { notify_receiver(receiver, timeout) } else { Ok(()) },
                         |timeout| wait_for_ownership(mutex, timeout),
                         std::time::Instant::now,
                     );
@@ -345,6 +348,7 @@ pub fn init<
     R: tauri::Runtime,
     F: FnMut(&tauri::AppHandle<R>) + Send + Sync + 'static,
 >(
+    _activate_existing: bool,
     _callback: F,
 ) -> tauri::plugin::TauriPlugin<R> {
     tauri::plugin::Builder::new("workbench-single-instance").build()

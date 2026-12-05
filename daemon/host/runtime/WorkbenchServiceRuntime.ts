@@ -30,7 +30,7 @@ export default class WorkbenchServiceRuntime {
         processModule: require.cache[require.resolve("../index.ts")],
       },
     ), {
-      requiredRegistrations: ["database", "network", "http", "dirt", "reload"],
+      requiredRegistrations: ["database", "network", "http", "dirt", "reload", "appRecovery"],
       topologyScope: "host:database",
       log: context.log,
       onSwap: context.publish,

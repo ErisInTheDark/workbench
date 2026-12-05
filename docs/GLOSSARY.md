@@ -35,7 +35,7 @@
 | workbench item | A transcript item Workbench records itself (compaction, steers, user vis ends) via a `kind: "item"` observation with `source: "workbench"`. Non-core types store as generic payloads and render through `thread-generic-item-matchers.ts` |
 | layered sort | A sort where each layer orders only ties from earlier layers. A user override replaces later layers within its slot. |
 | daemon | The Workbench harness, applied on top of existing harnesses. Server source lives in `daemon/server/`. |
-| daemon host | Lightweight service under `daemon/host/`. Owns networking, durable daemon identity and supervised daemon startup independently of the app. |
+| daemon host | Lightweight service under `daemon/host/`. Owns networking, durable daemon identity and supervised daemon startup independently of the app, and relaunches a vanished app. |
 | daemon project | A daemon's own catalogue entry (`kind: "daemon"`), rooted at a hidden Workbench workspace folder; threads read anywhere, edit machine files through machine Git arc roots, and escalate outside the sandbox through the thread's approval mode |
 | machine Git arc root | Daemon-project Git arc root over a filesystem root (`C:/`, `/`), backed by a Workbench-internal Git dir; agents see absolute paths, raw Git sees no repository |
 | approval mode | Per-thread daemon-project policy for outside-sandbox requests: approvals on, skip approvals, or auto-approve via the selected reviewer; stored beside the profile selection |

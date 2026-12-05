@@ -3,6 +3,7 @@
  * - ServiceStartupAdapter: platform registration, start and optional recent-output boundary.
  * - ServiceStartupCommand/ServiceStartupOptions: platform command and installation inputs.
  * - ServiceStartupStatus: OS-owned run identity and observed lifecycle state.
+ * - runServiceStartupCommand: run one hidden platform command, returning its output or rejecting with its failure.
  * - WorkbenchServiceStartup (default): separates on-demand start from automatic startup; exposes platform recent output.
  */
 import { spawn } from "node:child_process";
@@ -34,7 +35,7 @@ export interface ServiceStartupOptions {
   run?: ServiceStartupCommand;
 }
 
-function run(command: string, args: readonly string[]) {
+export function runServiceStartupCommand(command: string, args: readonly string[]) {
   return new Promise<string>((resolve, reject) => {
     const child = spawn(command, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
@@ -58,7 +59,7 @@ export default class WorkbenchServiceStartup {
     const platform = options.platform ?? process.platform;
     const resolved = {
       ...options, home: options.home ?? os.homedir(),
-      nodePath: options.nodePath ?? process.execPath, run: options.run ?? run,
+      nodePath: options.nodePath ?? process.execPath, run: options.run ?? runServiceStartupCommand,
     };
     if (options.adapter) this.adapter = options.adapter;
     else if (platform === "win32") this.adapter = new WindowsServiceStartup(resolved);

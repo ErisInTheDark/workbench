@@ -4,16 +4,17 @@
  */
 import fs from "node:fs/promises";
 import path from "node:path";
-import os from "node:os";
-import { createHash } from "node:crypto";
 import { z } from "workbench-shared/schema";
 import NativeArtifactStage, { type NativeArtifactStager } from "../../shared/process/NativeArtifactStage.ts";
 import resolveWorkbenchDataRoot from "../../shared/workbench-data-root.ts";
 import type { ServiceStartupAdapter, ServiceStartupCommand, ServiceStartupOptions, ServiceStartupStatus } from "./WorkbenchServiceStartup.ts";
+import {
+  quoteWindowsArgument, registerWindowsScheduledTask, runWindowsScheduledTask, windowsTaskName, windowsTaskUser,
+} from "./windows-scheduled-task.ts";
 
 export default class WindowsServiceStartup implements ServiceStartupAdapter {
-  private readonly user = `${process.env.USERDOMAIN || os.hostname()}\\${os.userInfo().username}`;
-  private readonly taskName = `WorkbenchHost-${createHash("sha256").update(this.user.toLowerCase()).digest("hex").slice(0, 16)}`;
+  private readonly user = windowsTaskUser();
+  private readonly taskName = windowsTaskName("WorkbenchHost", this.user);
 
   constructor(private readonly options: ServiceStartupOptions & {
     home: string; nodePath: string; run: ServiceStartupCommand; stage?: NativeArtifactStager;
@@ -44,31 +45,17 @@ export default class WindowsServiceStartup implements ServiceStartupAdapter {
       ]);
       enabled = z.object({ enabled: z.boolean() }).parse(JSON.parse(output)).enabled;
     }
-    const xml = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;")
-      .replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&apos;");
-    const argument = (value: string) => `"${value.replace(/(\\*)"/gu, "$1$1\\\"").replace(/\\+$/gu, "$&$&")}"`;
-    const contents = [
-      '<?xml version="1.0" encoding="UTF-16"?>',
-      '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
-      "<RegistrationInfo><Description>Workbench daemon host</Description></RegistrationInfo>",
-      enabled ? `<Triggers><LogonTrigger><Enabled>true</Enabled><UserId>${xml(this.user)}</UserId></LogonTrigger></Triggers>` : "<Triggers/>",
-      `<Principals><Principal id="User"><UserId>${xml(this.user)}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>`,
-      // Without <Priority> the scheduler runs the host at 7 (below normal), level with the agent work the daemon deprioritises.
-      "<Settings><Priority>4</Priority><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><AllowStartOnDemand>true</AllowStartOnDemand><Enabled>true</Enabled><Hidden>true</Hidden><ExecutionTimeLimit>PT0S</ExecutionTimeLimit></Settings>",
-      `<Actions Context="User"><Exec><Command>${xml(launcher)}</Command><Arguments>${xml(`${argument(root)} ${argument(this.options.nodePath)} ${argument(dataRoot)}`)}</Arguments><WorkingDirectory>${xml(root)}</WorkingDirectory></Exec></Actions>`,
-      "</Task>",
-    ].join("\r\n");
-    const directory = path.join(dataRoot, "service");
-    const taskPath = path.join(directory, "startup-task.xml");
-    await fs.mkdir(directory, { recursive: true });
-    await fs.writeFile(taskPath, `\ufeff${contents}`, "utf16le");
     // Scheduler ownership prevents the host inheriting the app's kill-on-close job.
-    // A task without triggers is still available for explicit on-demand starts.
-    await this.options.run("schtasks.exe", ["/Create", "/TN", this.taskName, "/XML", taskPath, "/F"]);
+    await registerWindowsScheduledTask({
+      name: this.taskName, description: "Workbench daemon host", user: this.user, logonTrigger: enabled,
+      command: launcher, workingDirectory: root,
+      arguments: [root, this.options.nodePath, dataRoot].map(quoteWindowsArgument).join(" "),
+      definitionPath: path.join(dataRoot, "service", "startup-task.xml"),
+    }, this.options.run);
   }
 
   async start() {
-    await this.options.run("schtasks.exe", ["/Run", "/TN", this.taskName]);
+    await runWindowsScheduledTask(this.taskName, this.options.run);
   }
 
   async status(): Promise<ServiceStartupStatus> {

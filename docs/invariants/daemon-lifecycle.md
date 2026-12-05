@@ -1,5 +1,5 @@
-- The daemon host owns lightweight networking and daemon startup independently of the app; the daemon owns project and harness execution.
-- Keep app/tray outside the managed host's crash unit. Retire owned descendants before replacing a failed daemon.
+- The daemon host owns lightweight networking, daemon startup and relaunching an app that vanished without quitting, independently of the app; the daemon owns project and harness execution.
+- Keep app/tray outside the managed host's crash unit: the host relaunches the tray only through its scheduled task. Retire owned descendants before replacing a failed daemon.
 - Keep durable daemon identity separate from process endpoints. Discovery and status reads must not wake the daemon.
 - Fresh supervision sessions start cold. Resume daemon intent only within its original session; failed daemons retry in-host with backoff and explicit retry skips the wait.
 - Transition leases and thread-state queues share one async-context-aware lock manager: same-flow reacquisition is reentrant, read→write upgrades and wait cycles fail fast, and work must never await another flow's promise while holding a lease.

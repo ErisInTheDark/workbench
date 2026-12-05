@@ -61,7 +61,7 @@ export const WorkbenchServiceRequestSchema = z.discriminatedUnion("method", [
     port: z.number().int().min(1).max(65535),
   }).strict(),
   z.object({ id, method: z.literal("service/discovery/refresh") }).strict(),
-  z.object({ id, method: z.literal("service/reload"), scopes: z.array(z.enum(["host:database", "host:network", "host:http", "host:process"])).min(1).max(4) }).strict(),
+  z.object({ id, method: z.literal("service/reload"), scopes: z.array(z.enum(["host:database", "host:network", "host:http", "host:app-recovery", "host:process"])).min(1).max(5) }).strict(),
   z.object({ id, method: z.literal("service/request/cancel"), requestId: id }).strict(),
 ]);
 export const WorkbenchServiceResponseSchema = z.discriminatedUnion("kind", [
