@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - default WorkbenchTranscriptCommandController: answer `wb transcript` with one history query in the items view per
- *   request, one bounded timeline analysis of one thread, or one thread's delivered instructions with their token breakdown, reading what Thread Recall reaches for named threads and the
+ *   request, one bounded timeline analysis of one thread, or one thread's delivered instructions with their token breakdown and what its
+ *   provider recorded sending, reading what Thread Recall reaches for named threads and the
  *   caller's own thread otherwise, widened only by an explicit scope to its subagents or project; a failed provider
  *   recovery warns and still reads stored history.
  */
@@ -19,7 +20,10 @@ import {
 import type { ThreadTimelineFacts } from "./thread-timeline";
 import { analyseThreadTimeline, renderThreadTimeline } from "./thread-timeline";
 import type { ServedToolSpec } from "../stats/WorkbenchToolCatalogueTokens";
-import { countThreadInstructionTokens, renderThreadInstructions, type ThreadInstructionsFacts } from "./thread-instructions";
+import type { WorkbenchProviderSentPrompt } from "workbench-shared/workbench/provider/provider-thread";
+import {
+  analyseSentPrompt, countThreadInstructionTokens, renderThreadInstructions, type ThreadInstructionsFacts, type ThreadSentPromptRead,
+} from "./thread-instructions";
 import { renderTranscriptPage, transcriptPageOutput } from "./transcript-command-markdown";
 
 interface Options {
@@ -29,6 +33,8 @@ interface Options {
   readTimeline(threadId: string, window: { since: number | null; until: number | null }): Promise<ThreadTimelineFacts | null>;
   /** What a named thread's current session was given; null when it was never pinned. */
   readInstructions(threadId: string): Promise<ThreadInstructionsFacts | null>;
+  /** What the thread's provider recorded sending as its current prefix; null when it keeps no record. */
+  readSentPrompt?(threadId: string, signal: AbortSignal): Promise<WorkbenchProviderSentPrompt | null>;
   /** The wb tool specs the audience of that pinned input preloads; absent leaves tool specs out of the token breakdown. */
   readServedToolSpecs?(context: ThreadInstructionsFacts["context"]): Promise<readonly ServedToolSpec[]>;
   /** The caller's project; fails when its folder belongs to none. */
@@ -66,6 +72,19 @@ export default class WorkbenchTranscriptCommandController {
     return checked.data;
   }
 
+  /** The provider's record is a second view of the same session: failing to read it never hides Workbench's own facts. */
+  async #readSent(threadId: string, facts: ThreadInstructionsFacts, signal: AbortSignal): Promise<ThreadSentPromptRead> {
+    const harness = facts.context.harness;
+    if (!this.options.readSentPrompt) return { unavailable: `this daemon cannot read ${harness}'s sent prompt` };
+    try {
+      const sent = await this.options.readSentPrompt(threadId, signal);
+      return sent ? { analysis: analyseSentPrompt(sent, facts.rebuilt) } : { unavailable: `${harness} kept no record of what it sent` };
+    } catch (error) {
+      if (signal.aborted) throw error;
+      return { unavailable: describeErrorCauseChain(error, 500) };
+    }
+  }
+
   async execute(input: object, signal: AbortSignal) {
     const parsed = HistoryCommandQuerySchema.safeExtend({
       cwd: z.string().min(1).max(4096), callerThreadId: z.string().min(1).max(4096).nullable(),
@@ -84,10 +103,11 @@ export default class WorkbenchTranscriptCommandController {
         const toolSpecs = await this.options.readServedToolSpecs?.(facts.context) ?? null;
         signal.throwIfAborted();
         const tokens = countThreadInstructionTokens(facts.rebuilt, toolSpecs);
+        const sent = await this.#readSent(threadId, facts, signal);
         const headers = { "Cache-Control": "no-store" };
         return query.json
-          ? Response.json({ threadId, ...facts, tokens }, { headers })
-          : new Response(renderThreadInstructions(threadId, facts, tokens), { headers: { ...headers, "Content-Type": "text/markdown; charset=utf-8" } });
+          ? Response.json({ threadId, ...facts, tokens, sent }, { headers })
+          : new Response(renderThreadInstructions(threadId, facts, tokens, sent), { headers: { ...headers, "Content-Type": "text/markdown; charset=utf-8" } });
       }
       if (query.action === "timeline") {
         const facts = await this.options.readTimeline(scoped.threads[0]!, { since: query.since, until: query.until });

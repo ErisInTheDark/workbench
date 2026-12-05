@@ -1,9 +1,11 @@
 /*
  * Exports:
  * - CodexThreadOperationOwners: existing bridge, project and identity admission ports.
- * - default CodexThreadOperations: translate WB thread intent into Codex admission, reads, relocation, thread interruption and interactions; creation that fails before native start is typed as not dispatched.
+ * - default CodexThreadOperations: translate WB thread intent into Codex admission, reads (including the prompt Codex recorded sending),
+ *   relocation, thread interruption and interactions; creation that fails before native start is typed as not dispatched.
  */
 import type { Thread } from "workbench-shared/codex/generated/app-server/v2/Thread";
+import { readCodexSentPrompt } from "./codex-sent-prompt";
 import type { Turn as NativeTurn } from "workbench-shared/codex/generated/app-server/v2/Turn";
 import { createInitializeCapabilities, createInitializeRequest } from "workbench-shared/codex/protocol";
 import { toThreadPayload, toThreadTurn } from "workbench-shared/codex/thread-adapter";
@@ -303,6 +305,13 @@ export default class CodexThreadOperations implements WorkbenchProviderThreads {
       id: this.owners.identities.threads.knownThread(ThreadReferenceSchema.parse(result.thread.id)).threadId,
       isDraft: false,
     };
+  }
+
+  /** Codex's rollout is its own record of each prefix it sent; `thread.path` is an unstable field, so a missing one means no record. */
+  async sentPrompt(threadId: string, signal: AbortSignal) {
+    const { thread } = await this.mapped({ method: "thread/read", params: { threadId, includeTurns: false } }) as { thread: Thread };
+    signal.throwIfAborted();
+    return thread.path ? await readCodexSentPrompt(thread.path, signal) : null;
   }
 
   async latestTurn(threadId: string): Promise<Turn | null> {

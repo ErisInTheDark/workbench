@@ -8,6 +8,7 @@ import { listWorkbenchAgentCodeModeToolNames } from "../../lib/workbench/command
 import { WORKBENCH_SHELL_MCP_TOOL_NAME } from "workbench-shared/workbench/commands/workbench-shell-command";
 import { WORKBENCH_PARENT_ONLY_TOOLS } from "workbench-shared/workbench/commands/workbench-tool-audience";
 import { createWorkbenchMcpEndpointUrl } from "workbench-shared/workbench/mcp/workbench-mcp-endpoint";
+import { WORKBENCH_CODEX_MCP_SERVERS } from "./workbench-codex-mcp-servers";
 
 const WORKBENCH_CODE_MODE_MCP_TOOL_TIMEOUT_SECONDS = 6 * 60 * 60;
 const WORKBENCH_DIRECT_MCP_TOOL_TIMEOUT_SECONDS = 30 * 60;
@@ -47,7 +48,7 @@ export function withWorkbenchCodexMcpConfig(
       ...config,
       mcp_servers: {
         ...mcpServers,
-        wb: {
+        [WORKBENCH_CODEX_MCP_SERVERS.codeMode]: {
           default_tools_approval_mode: "approve",
           enabled_tools: codeModeToolNames,
           omit_tools_from: ["direct", "deferred"],
@@ -56,7 +57,7 @@ export function withWorkbenchCodexMcpConfig(
           tool_timeout_sec: WORKBENCH_CODE_MODE_MCP_TOOL_TIMEOUT_SECONDS,
           url: getWorkbenchMcpUrl(bridgeUrl, projectLocal, subagent),
         },
-        wbex: {
+        [WORKBENCH_CODEX_MCP_SERVERS.direct]: {
           default_tools_approval_mode: "approve",
           disabled_tools: subagent ? [...codeModeToolNames, ...WORKBENCH_PARENT_ONLY_TOOLS] : codeModeToolNames,
           omit_tools_from: ["code_mode", "deferred"],

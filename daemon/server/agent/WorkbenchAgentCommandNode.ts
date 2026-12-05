@@ -314,6 +314,14 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       read: async (query) => await database.queryHistory(query),
       readTimeline: (threadId, window) => database.readThreadTimeline(threadId, window),
       readInstructions: threadId => build.get("threadInstructions").delivered(threadId),
+      readSentPrompt: async (threadId, signal) => {
+        const identity = await harnesses.resolveThreadIdentity({ threadId: ThreadReferenceSchema.parse(threadId) });
+        const harness = identity?.bindings[0]?.harness;
+        if (!identity || !harness) throw new Error("The thread has no provider execution.");
+        const threads = provider(harness).threads;
+        if (!threads.sentPrompt) throw new Error(`${harness} does not report what it sent yet.`);
+        return await threads.sentPrompt(identity.threadId, signal);
+      },
       readServedToolSpecs: prefixContext => build.run("mcp", mcp => mcp.audienceToolSpecs(
         instructionPrefixToolAudience(prefixContext, context.legacyMigrationProjectRoot),
       ), "Thread instruction tool specs"),

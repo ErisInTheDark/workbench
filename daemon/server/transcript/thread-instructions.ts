@@ -3,8 +3,12 @@
  * - ThreadInstructionsFacts: what one thread's current session was given, as the thread instruction builder reports it.
  * - ThreadInstructionTokens/countThreadInstructionTokens: o200k counts of a session's instructions by top-level section, in document
  *   order, and of the wb tool specs its audience preloads, largest first.
- * - renderThreadInstructions: those facts as Markdown, input and token breakdown first and full instruction text after.
+ * - SentPromptAnalysis/analyseSentPrompt: what a provider recorded sending, counted and split into Workbench's text and what the provider
+ *   added, with tools split into Workbench's and native ones.
+ * - ThreadSentPromptRead: that analysis, or why the provider's record could not be read.
+ * - renderThreadInstructions: those facts as Markdown, input, token breakdown and provider-sent summary first, full text after.
  */
+import type { WorkbenchProviderSentPrompt } from "workbench-shared/workbench/provider/provider-thread";
 import Gpt5TextTokens from "../lib/workbench/commands/gpt-5-text-tokens";
 import { servedToolSpecText, type ServedToolSpec } from "../stats/WorkbenchToolCatalogueTokens";
 import type WorkbenchThreadInstructionBuilder from "../thread/WorkbenchThreadInstructionBuilder";
@@ -64,19 +68,114 @@ export function countThreadInstructionTokens(
   };
 }
 
+type WorkbenchPart = InstructionSource;
+
+interface SentTool { namespace: string; name: string; tokens: number; spec: string }
+
+export interface SentPromptAnalysis {
+  source: string;
+  system: { tokens: number; matchesBase: boolean; text: string } | null;
+  /** `workbench` names the Workbench texts a message carries; `added` is everything else in it. */
+  messages: { role: "developer" | "user"; tokens: number; workbench: WorkbenchPart[]; added: string }[];
+  /** Largest first. */
+  tools: { native: SentTool[]; workbench: SentTool[] };
+  /** Every counted part above. */
+  total: number;
+}
+
+export type ThreadSentPromptRead = { analysis: SentPromptAnalysis } | { unavailable: string };
+
+export function analyseSentPrompt(
+  sent: WorkbenchProviderSentPrompt,
+  instructions: Pick<ThreadInstructionsFacts["rebuilt"], "baseInstructions" | "developerInstructions">,
+  count: (text: string) => number = text => Gpt5TextTokens.count(text),
+): SentPromptAnalysis {
+  const workbenchTexts = ([["base", instructions.baseInstructions], ["developer", instructions.developerInstructions]] as const)
+    .flatMap(([part, text]) => text?.trim() ? [{ part, text: text.trim() }] : []);
+  const messages = sent.messages.map(message => {
+    let added = message.text;
+    const workbench: WorkbenchPart[] = [];
+    for (const { part, text } of workbenchTexts) {
+      if (!added.includes(text)) continue;
+      workbench.push(part);
+      added = added.replace(text, "");
+    }
+    return { role: message.role, tokens: count(message.text), workbench, added: added.trim() };
+  });
+  const tools = sent.tools.map(tool => ({ ...tool, tokens: count(tool.spec) })).sort((a, b) => b.tokens - a.tokens);
+  const strip = ({ workbench: _workbench, ...tool }: (typeof tools)[number]): SentTool => tool;
+  const system = sent.system === null ? null : {
+    tokens: count(sent.system), matchesBase: sent.system.trim() === instructions.baseInstructions?.trim(), text: sent.system,
+  };
+  return {
+    source: sent.source,
+    system,
+    messages,
+    tools: { native: tools.filter(tool => !tool.workbench).map(strip), workbench: tools.filter(tool => tool.workbench).map(strip) },
+    total: (system?.tokens ?? 0) + messages.reduce((sum, message) => sum + message.tokens, 0) + tools.reduce((sum, tool) => sum + tool.tokens, 0),
+  };
+}
+
 function list(values: readonly string[] | undefined) {
   return values?.length ? values.join(", ") : "none";
 }
 
-function renderTokens(tokens: ThreadInstructionTokens) {
-  const number = (value: number) => value.toLocaleString("en-NZ");
-  const row = (value: number, label: string) => `  ${number(value).padStart(7)}  ${label}`;
+const number = (value: number) => value.toLocaleString("en-NZ");
+const row = (value: number, label: string) => `  ${number(value).padStart(7)}  ${label}`;
+const toolName = (tool: SentTool) => tool.namespace ? `${tool.namespace}.${tool.name}` : tool.name;
+const toolTotal = (tools: readonly SentTool[]) => tools.reduce((sum, tool) => sum + tool.tokens, 0);
+
+function messageOrigin(message: SentPromptAnalysis["messages"][number], provider: string) {
+  return [...message.workbench.map(part => `workbench ${part}`), ...message.added ? [`${provider}-added`] : []].join(" + ") || "empty";
+}
+
+function renderSentSummary(sent: ThreadSentPromptRead, provider: string) {
+  if ("unavailable" in sent) return [`## what ${provider} sent`, "", `unavailable: ${sent.unavailable}`, ""];
+  const { analysis } = sent;
+  const { native, workbench } = analysis.tools;
+  return [
+    `## what ${provider} sent (${analysis.source})`,
+    "",
+    `total ${number(analysis.total)}`,
+    analysis.system
+      ? `system prompt ${number(analysis.system.tokens)}: ${analysis.system.matchesBase ? "same as workbench base" : `differs from workbench base (shown in full below)`}`
+      : "system prompt: none recorded",
+    "",
+    "context messages",
+    ...analysis.messages.map((message, index) => row(message.tokens, `${index + 1} ${message.role.padEnd(9)} ${messageOrigin(message, provider)}`)),
+    "",
+    `tools ${number(toolTotal(native) + toolTotal(workbench))} (native ${number(toolTotal(native))} across ${native.length}, workbench ${number(toolTotal(workbench))} across ${workbench.length})`,
+    "native tools",
+    ...native.map(tool => row(tool.tokens, toolName(tool))),
+    "largest workbench tools",
+    ...workbench.slice(0, SHOWN_TOOLS).map(tool => row(tool.tokens, toolName(tool))),
+    "",
+  ];
+}
+
+/** Workbench's own text appears once, in the instruction sections; only what the provider added or changed is repeated here. */
+function renderSentText(sent: ThreadSentPromptRead, provider: string) {
+  if ("unavailable" in sent) return [];
+  const { analysis } = sent;
+  const added = analysis.messages.flatMap((message, index) => message.added
+    ? [`### message ${index + 1} (${message.role})`, "", message.added, ""] : []);
+  return [
+    ...analysis.system && !analysis.system.matchesBase ? [`## ${provider} system prompt`, "", analysis.system.text, ""] : [],
+    ...added.length ? [`## ${provider}-added context`, "", ...added] : [],
+    ...analysis.tools.native.length
+      ? ["## native tool specs", "", ...analysis.tools.native.flatMap(tool => [`### ${toolName(tool)}`, "", tool.spec, ""])] : [],
+  ];
+}
+
+function renderTokens(tokens: ThreadInstructionTokens, providerCounted: boolean) {
   return [
     "## token breakdown (o200k_base; other providers' tokenizers count differently)",
     "",
     `instructions ${number(tokens.instructions)} (base ${number(tokens.base)}, developer ${number(tokens.developer)}); `
       + (tokens.tools ? `wb tool specs ${number(tokens.tools.total)} across ${tokens.tools.specs.length} tools` : "wb tool specs unavailable"),
-    "not counted: provider system prompt and native tools, activated skills, compaction handoff",
+    providerCounted
+      ? "not counted: activated skills, compaction handoff"
+      : "not counted: provider system prompt and native tools, activated skills, compaction handoff",
     "",
     "largest sections",
     ...tokens.sections.toSorted((a, b) => b.tokens - a.tokens).slice(0, SHOWN_SECTIONS).map(section => row(section.tokens, `${section.source}  ${section.heading}`)),
@@ -85,7 +184,9 @@ function renderTokens(tokens: ThreadInstructionTokens) {
   ];
 }
 
-export function renderThreadInstructions(threadId: string, facts: ThreadInstructionsFacts, tokens: ThreadInstructionTokens) {
+export function renderThreadInstructions(
+  threadId: string, facts: ThreadInstructionsFacts, tokens: ThreadInstructionTokens, sent: ThreadSentPromptRead,
+) {
   const { context, rebuilt } = facts;
   return [
     `thread ${threadId}`,
@@ -101,7 +202,8 @@ export function renderThreadInstructions(threadId: string, facts: ThreadInstruct
       ? "rebuild: matches what was delivered"
       : `rebuild: differs (now ${rebuilt.hash}); instruction sources changed since delivery, so the text below is the current rebuild`,
     "",
-    ...renderTokens(tokens),
+    ...renderTokens(tokens, "analysis" in sent),
+    ...renderSentSummary(sent, context.harness),
     "## base instructions",
     "",
     rebuilt.baseInstructions ?? "(none)",
@@ -110,5 +212,6 @@ export function renderThreadInstructions(threadId: string, facts: ThreadInstruct
     "",
     rebuilt.developerInstructions ?? "(none)",
     "",
+    ...renderSentText(sent, context.harness),
   ].join("\n");
 }

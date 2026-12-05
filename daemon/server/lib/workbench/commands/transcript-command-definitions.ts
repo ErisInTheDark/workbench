@@ -25,7 +25,7 @@ const DESCRIPTIONS: Record<Action, string> = {
   show: "Expand complete item data through bounded pages; your own thread unless --thread names another. Follow the returned continuation.",
   stats: "Count stored threads, turns, materialised turns and item kinds.",
   timeline: "Explain one thread's recorded work: phases, model roundtrips, tokens, cost and waste. Work time excludes Workbench long waits and between-turn idle; raw elapsed time and missing timing remain visible. Bounded to its newest items.",
-  instructions: "Show what one thread's current session was given: its pinned instruction input (agent, workflows, model, skills), an o200k token breakdown by instruction section and preloaded wb tool spec, and the base and developer instructions that input rebuilds from current files, noting whether they still match what was delivered.",
+  instructions: "Show what one thread's current session was given: its pinned instruction input (agent, workflows, model, skills), an o200k token breakdown by instruction section and preloaded wb tool spec, and the base and developer instructions that input rebuilds from current files, noting whether they still match what was delivered; then what the provider recorded sending (system prompt, context messages, every tool), counted and split into Workbench's text, provider-added text and native tools, printing the provider's additions in full.",
 };
 
 const common = ["threads", "scope", "project", "allProjects", "harness", "since", "until", "archived", "settled", "json"] as const;

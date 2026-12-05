@@ -7,6 +7,7 @@
  * - WorkbenchAgentMessageAdmission: whether an agent message started a turn or steered the live one.
  * - WorkbenchAgentMessageResult: an agent message's admission, or its hold for the user's next turn.
  * - WorkbenchAgentMessageInput: one attributed agent message and its hold-for-user admission policy.
+ * - WorkbenchProviderSentPrompt: the system prompt, tools and context messages a provider recorded sending for a thread's current prefix.
  * - WorkbenchProviderThreads: WB-valued thread operations implemented at the provider edge.
  * - WorkbenchProviderTranscriptReconcile: demanded window and pre-fetch capture-gap identities.
  */
@@ -70,7 +71,19 @@ export interface WorkbenchAgentMessageInput {
    */
   hold?: "user" | "questionnaire";
 }
+export interface WorkbenchProviderSentPrompt {
+  /** Where the provider recorded it, such as Codex's rollout path. */
+  source: string;
+  /** System instructions the provider sent; null when it records none. */
+  system: string | null;
+  /** Context messages the provider placed before the session's first input, in order. */
+  messages: { role: "developer" | "user"; text: string }[];
+  /** Every tool the provider sent, with its spec as sent; `workbench` marks tools Workbench serves. */
+  tools: { namespace: string; name: string; spec: string; workbench: boolean }[];
+}
 export interface WorkbenchProviderThreads {
+  /** What the provider recorded sending as the thread's current prefix; null when it kept no record. */
+  sentPrompt?(threadId: string, signal: AbortSignal): Promise<WorkbenchProviderSentPrompt | null>;
   reconcile(input: WorkbenchProviderTranscriptReconcile, signal: AbortSignal): Promise<WorkbenchThreadReconcileResult>;
   history: {
     materialize(threadId: string, turnId: string | null, signal: AbortSignal): Promise<void>;
