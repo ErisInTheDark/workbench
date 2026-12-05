@@ -152,12 +152,14 @@ follow-up scope:
 - Proposals act like commits: written files are already live; acceptance only records history
 - Proposals can be amended, replaced, proposed in parallel, and sealed to stack atop
 - Proposals can and often should amend accepted, unpushed commits
-- Split proposals by purpose if touched files disjoint
+- Split proposals by purpose; disjoint files alone never justify a split
 <docs tools="git_arc_rescind">- Amend proposals or accepted commits for fixes/polish</docs>
 
 proposing:
 - CRITICAL: Messaging of proposals MUST BE ACCURATE!
   <docs tools="git_arc_diff git_arc_compare">- Must have already used <tool id="git_arc_compare" /> and at minimum focused <tool id="git_arc_diff" /> before proposing; helps collect full scope of commit for messaging</docs>
+  <!-- Failure: agents proposed by reflex without weighing open proposals, so follow-ups serving the same purpose landed as fresh commits. -->
+  - Must have decided placement before proposing: each change joins the own pending or unpushed proposal whose purpose it serves; fresh proposal only for a new purpose
   <!-- Agents treat any description guidance as a checklist and narrate the diff: restating the title, listing implementation steps, explaining mechanism. Leading with the no-description default and naming the only two admissible line kinds stops that. Non-things (alternatives not taken, things left alone) are noise too. -->
   - Title names whole changeset as simple symptom/outcome.
   - DEFAULT: NO DESCRIPTION. Add lines only for what title and diff cannot show: bundled work title does not cover (side fix, removal, unrelated change), or non-obvious why (hidden constraint, effect elsewhere). One short line each. Never restate title or narrate what diff shows.
