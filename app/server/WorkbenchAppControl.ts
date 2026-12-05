@@ -178,8 +178,11 @@ export default class WorkbenchAppControl {
 
   async close() {
     this.closed = true;
-    for (const close of [...this.streams]) close();
+    // Withdraw the publication first: followers re-check on stream end and must then read a quit, not a lost app.
     try { await this.publication; }
-    finally { await removeServiceEndpoint(this.options.endpointPath, this.instanceId); }
+    finally {
+      try { await removeServiceEndpoint(this.options.endpointPath, this.instanceId); }
+      finally { for (const close of [...this.streams]) close(); }
+    }
   }
 }

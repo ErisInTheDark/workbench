@@ -110,6 +110,50 @@ test("the launch URL is the app's chosen address, or its loopback launcher while
   await f.client.close();
 });
 
+const settle = async () => { for (let turn = 0; turn < 5; turn++) await flush(); };
+
+test("an app that dies without removing its publication drops readiness when its stream ends", async () => {
+  const f = fixture();
+  f.current = endpoint("one");
+  await f.client.start();
+  await flush();
+  f.emit(0, runtime(false));
+  f.failHealth();
+  f.streams[0]!.close();
+  await settle();
+  assert.equal(f.client.getSnapshot().ready, false);
+  assert.deepEqual(f.warnings, ["Viewed app is no longer reachable: unreachable"]);
+  await f.client.close();
+});
+
+test("a working stream that ends while its app stays healthy is followed again", async () => {
+  const f = fixture();
+  f.current = endpoint("one");
+  await f.client.start();
+  await flush();
+  f.emit(0, runtime(false));
+  await flush();
+  f.streams[0]!.close();
+  await settle();
+  assert.equal(f.streams.length, 2);
+  f.emit(1, runtime(true));
+  await flush();
+  assert.deepEqual(f.client.getSnapshot().runtime, runtime(true));
+  await f.client.close();
+});
+
+test("a stream that ends before delivering anything is not followed again", async () => {
+  const f = fixture();
+  f.current = endpoint("one");
+  await f.client.start();
+  await flush();
+  f.streams[0]!.close();
+  await settle();
+  assert.equal(f.client.getSnapshot().ready, true);
+  assert.equal(f.streams.length, 1);
+  await f.client.close();
+});
+
 test("losing a reachable app drops readiness and warns once", async () => {
   const f = fixture();
   f.current = endpoint("one");

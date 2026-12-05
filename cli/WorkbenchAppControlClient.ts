@@ -2,7 +2,8 @@
  * Exports:
  * - WorkbenchAppControlSnapshot: live app-control readiness, process identity and pushed reload/update summary.
  * - WorkbenchAppControlClientOptions: publication, transport and test seams.
- * - default WorkbenchAppControlClient: follow the private app publication and its runtime events, report its launch URL and admit Quit, reload-all and pull.
+ * - default WorkbenchAppControlClient: follow the private app publication and its runtime events, re-checking the app whenever its
+ *   stream ends, report its launch URL and admit Quit, reload-all and pull.
  */
 import { watch, type FSWatcher } from "node:fs";
 import fs from "node:fs/promises";
@@ -40,6 +41,8 @@ export default class WorkbenchAppControlClient {
   private closed = false;
   private value: WorkbenchAppControlSnapshot = { ready: false, instanceId: null, runtime: null };
   private stream: AbortController | null = null;
+  /** The current instance's stream ended after delivering events, so a healthy re-check follows it again. */
+  private resumeStream = false;
 
   constructor(private readonly options: WorkbenchAppControlClientOptions) {}
 
@@ -128,9 +131,21 @@ export default class WorkbenchAppControlClient {
   /** Follow one app instance's runtime events until it is replaced, gone or this client closes. */
   private follow(endpoint: WorkbenchServiceEndpoint) {
     this.stream?.abort();
+    this.resumeStream = false;
     const stream = new AbortController();
     this.stream = stream;
     const signal = AbortSignal.any([stream.signal, this.lifetime.signal]);
+    let delivered = false;
+    // An app that dies without quitting ends its stream, often cleanly, and leaves its publication behind.
+    const ended = (error: unknown) => {
+      if (signal.aborted || this.stream !== stream) return;
+      this.stream = null;
+      this.resumeStream = delivered;
+      if (error !== null && !delivered) {
+        this.options.warn(`App runtime events stopped: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      void this.refresh();
+    };
     void (async () => {
       const fetcher = this.options.fetcher ?? fetch;
       const response = await fetcher(`${endpoint.origin}/_workbench-control/runtime/events`, {
@@ -151,17 +166,14 @@ export default class WorkbenchAppControlClient {
           const frame = buffered.slice(0, boundary);
           buffered = buffered.slice(boundary + 2);
           const data = frame.split("\n").filter(line => line.startsWith("data:")).map(line => line.slice(5).trimStart()).join("\n");
-          if (data) this.acceptRuntime(endpoint.instanceId, WorkbenchAppControlRuntimeSchema.parse(JSON.parse(data)));
+          if (data) {
+            this.acceptRuntime(endpoint.instanceId, WorkbenchAppControlRuntimeSchema.parse(JSON.parse(data)));
+            delivered = true;
+          }
           boundary = buffered.indexOf("\n\n");
         }
       }
-    })().catch(error => {
-      if (signal.aborted) return;
-      // An app exiting ends its stream; the publication watcher reports the app as gone.
-      if (this.value.instanceId === endpoint.instanceId) {
-        this.options.warn(`App runtime events stopped: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    });
+    })().then(() => ended(null), ended);
   }
 
   private acceptRuntime(instanceId: string, runtime: WorkbenchAppControlRuntime) {
@@ -218,12 +230,16 @@ export default class WorkbenchAppControlClient {
   private publish(endpoint: WorkbenchServiceEndpoint | null) {
     const instanceId = endpoint?.instanceId ?? null;
     const ready = instanceId !== null;
-    if (ready === this.value.ready && instanceId === this.value.instanceId) return;
+    if (ready === this.value.ready && instanceId === this.value.instanceId) {
+      if (endpoint && this.resumeStream) this.follow(endpoint);
+      return;
+    }
     this.value = { ready, instanceId, runtime: null };
     if (endpoint) this.follow(endpoint);
     else {
       this.stream?.abort();
       this.stream = null;
+      this.resumeStream = false;
     }
     for (const listener of this.listeners) listener();
   }
