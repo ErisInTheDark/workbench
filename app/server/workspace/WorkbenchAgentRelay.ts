@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default WorkbenchAgentRelay: answer daemons' agent relay requests (resolve targets, including other projects' named folders,
- *   read summaries, forward calls to their target
+ *   read summaries, answered once every thread is found, forward calls to their target
  *   daemon, fetch peer branches, send arc transfers) stamping each with the daemon whose connection asked; describe this app's reach and
  *   its user's availability to every daemon;
  *   and carry out users' network approvals and pill revocations, which write grants onto the daemons that enforce them.
@@ -92,7 +92,7 @@ export default class WorkbenchAgentRelay {
           accept();
           const release = target.retain();
           try {
-            try { await this.connected(target); }
+            try { await this.connected(target, this.options.signal); }
             catch (error) { return { kind: "unreachable", failure: bounded(error) }; }
             // The caller's daemon and hostname come from the connection the request arrived on, never from its payload.
             const outcome = await target.daemon.network.execute({
@@ -123,7 +123,7 @@ export default class WorkbenchAgentRelay {
       const caller = { daemonId: source.id, hostname: source.getSnapshot().hostname, threadId: owner.identity.threadId, title: summary.summary.row.title };
       const release = targetSource.retain();
       try {
-        await this.connected(targetSource);
+        await this.connected(targetSource, this.options.signal);
         await targetSource.daemon.network.grants.create(grantFor(target, caller));
       } finally { release(); }
       if (target.kind === "thread") {
@@ -224,55 +224,77 @@ export default class WorkbenchAgentRelay {
       location.target.daemonId === daemonId && location.target.projectId === projectId) ?? null;
   }
 
-  /** Each thread's summary from whichever reachable daemon holds it; threads none holds read as null. */
+  /**
+   * Each thread's summary from whichever reachable daemon holds it; threads none holds read as null. Answers as soon as every
+   * thread is found, so sleeping or offline daemons only delay threads nobody has answered for.
+   */
   private async summaries(threadIds: readonly string[]): Promise<Record<string, RelayRemoteSummary | null>> {
     const result: Record<string, RelayRemoteSummary | null> = Object.fromEntries(threadIds.map(id => [id, null]));
+    const missing = new Set(threadIds);
+    const found = new AbortController();
+    const signal = AbortSignal.any([this.options.signal, found.signal]);
     await Promise.all(this.options.sources.all().filter(source => source.getSnapshot().connection !== "revoked").map(async source => {
       const release = source.retain();
       try {
-        await this.connected(source);
-        const observed = await this.readSummaries(source, threadIds);
+        await this.connected(source, signal);
+        const observed = await this.readSummaries(source, threadIds, signal);
         for (const [threadId, located] of Object.entries(observed)) {
-          if (located && !result[threadId]) result[threadId] = { ...located, daemonId: source.id, hostname: source.getSnapshot().hostname };
+          if (!located || !missing.delete(threadId)) continue;
+          result[threadId] = { ...located, daemonId: source.id, hostname: source.getSnapshot().hostname };
         }
+        if (!missing.size) found.abort();
       } catch { /* An unreachable daemon holds none of them as far as this answer goes. */ }
       finally { release(); }
     }));
     return result;
   }
 
-  private readSummaries(source: Source, threadIds: readonly string[]) {
-    return new Promise<Record<string, LocatedThreadSummary | null>>((resolve, reject) => {
+  private readSummaries(source: Source, threadIds: readonly string[], signal: AbortSignal) {
+    return this.waitFor<Record<string, LocatedThreadSummary | null>>(signal, "Thread summaries did not arrive in time.", settle => {
       let observation: ReturnType<Source["observe"]> | null = null;
-      const timer = setTimeout(() => finish(new Error("Thread summaries did not arrive in time.")), TARGET_CONNECT_TIMEOUT_MS);
-      const finish = (value: Record<string, LocatedThreadSummary | null> | Error) => {
-        clearTimeout(timer);
-        observation?.release();
-        observation = null;
-        if (value instanceof Error) reject(value);
-        else resolve(value);
-      };
       const check = () => {
         const fact = observation?.getSnapshot();
-        if (fact?.failure) finish(new Error(fact.failure));
-        else if (fact?.value?.kind === "threadSummaries") finish(fact.value.summaries as Record<string, LocatedThreadSummary | null>);
+        if (fact?.failure) settle(new Error(fact.failure));
+        else if (fact?.value?.kind === "threadSummaries") settle(fact.value.summaries as Record<string, LocatedThreadSummary | null>);
       };
-      observation = source.observe({ kind: "threadSummaries", threadIds: threadIds as never }, check);
+      const opened = observation = source.observe({ kind: "threadSummaries", threadIds: threadIds as never }, check);
       check();
+      return () => opened.release();
     });
   }
 
   /** Waits until a retained source's socket is open, or fails once a sleeping or offline daemon does not come up in time. */
-  private connected(source: Source) {
+  private connected(source: Source, signal: AbortSignal) {
     if (source.available) return Promise.resolve();
-    return new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => { stop(); reject(new Error(`${source.getSnapshot().hostname} did not connect in time.`)); }, TARGET_CONNECT_TIMEOUT_MS);
-      const stop = source.subscribe(() => {
-        if (!source.available) return;
+    return this.waitFor<void>(signal, `${source.getSnapshot().hostname} did not connect in time.`, settle => source.subscribe(() => {
+      if (source.available) settle(undefined);
+    }));
+  }
+
+  /**
+   * One bounded wait: `start` begins watching and returns its cleanup, then calls `settle` with the outcome. Settling, the
+   * connect deadline or `signal` ends it and runs the cleanup exactly once.
+   */
+  private waitFor<T>(signal: AbortSignal, timeoutFailure: string, start: (settle: (value: T | Error) => void) => () => void) {
+    return new Promise<T>((resolve, reject) => {
+      let cleanup: (() => void) | null = null;
+      let done = false;
+      const settle = (value: T | Error) => {
+        if (done) return;
+        done = true;
         clearTimeout(timer);
-        stop();
-        resolve();
-      });
+        signal.removeEventListener("abort", aborted);
+        cleanup?.();
+        if (value instanceof Error) reject(value);
+        else resolve(value);
+      };
+      const aborted = () => settle(new Error("The wait was cancelled."));
+      const timer = setTimeout(() => settle(new Error(timeoutFailure)), TARGET_CONNECT_TIMEOUT_MS);
+      if (signal.aborted) return aborted();
+      signal.addEventListener("abort", aborted, { once: true });
+      const stop = start(settle);
+      if (done) stop();
+      else cleanup = stop;
     });
   }
 }

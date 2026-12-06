@@ -1,7 +1,7 @@
 /*
  * No production exports. Tests protect the app relay's trust rules: a relayed call's origin comes from the asking connection,
  * nothing is dispatched to a daemon the app does not reach, approval writes the target's grant before answering the prompt, and
- * folder addresses reach other projects only by name, after the caller's own project.
+ * folder addresses reach other projects only by name, after the caller's own project. Summaries of found threads never wait on sleeping daemons.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -89,6 +89,24 @@ test("a call is accepted before waiting for a sleeping target, and answered once
   sleeping.available = true;
   wake();
   assert.equal((await answering).kind, "answered");
+});
+
+test("a summary answers once every thread is found, without waiting on a sleeping daemon", async () => {
+  const log: string[] = [];
+  const origin = source(originId, "home", log);
+  const sleeping = source(targetId, "tower", log);
+  let retained = 0;
+  Object.assign(sleeping, {
+    available: false,
+    subscribe: () => () => undefined,
+    retain: () => { retained += 1; return () => { retained -= 1; }; },
+  });
+  const answering = relay([origin, sleeping]).answer(origin as never, { kind: "summary", threadIds: [threadId] }, () => undefined);
+  const settled = await Promise.race([answering.then(() => true), new Promise<false>(resolve => setImmediate(() => resolve(false)))]);
+  assert.ok(settled, "A found thread must not wait for a daemon that has not connected");
+  const answer = await answering;
+  assert.equal(answer.kind === "answered" && (answer.result as { summaries: Record<string, { daemonId: string } | null> }).summaries[threadId]?.daemonId, originId);
+  assert.equal(retained, 0, "The sleeping daemon must be released once nothing is missing");
 });
 
 test("a call for a daemon this app does not reach is refused before anything is dispatched", async () => {
