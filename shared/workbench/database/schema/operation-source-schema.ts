@@ -8,6 +8,7 @@
  * - threadCallableDynamicContent: ordered dynamic tool output.
  * - threadCallableMcpResults: MCP result owners.
  * - threadCallableMcpResultContent: ordered MCP output; its history carries the stored tool-text bound for every tool table.
+ * - threadCallableResultSpills: how much of a spilled result the model received, and where the whole text was saved.
  * - threadOperationCollaborationToolSources: collaboration tool evidence.
  * - threadCollaborationReceivers: ordered collaboration recipients.
  * - threadCollaborationAgentStates: collaboration agent states.
@@ -297,6 +298,24 @@ const threadCallableMcpResultContentHistory = defineTableHistory({
 });
 export const threadCallableMcpResultContent = threadCallableMcpResultContentHistory.current;
 
+/**
+ * What the model received of a result Workbench spilled: the stored result stays whole, so readers learn the delivered size
+ * here. Keyed by item, not result revision, so rewriting the result never loses it; a null path means the save failed.
+ */
+const threadCallableResultSpillsV1 = defineTable("thread_callable_result_spills", {
+  item_id: integer().primaryKey().references("thread_items", "id", { onDelete: "CASCADE" }),
+  saved_path: text(),
+  delivered_chars: integer().notNull().nonNegative(),
+});
+const threadCallableResultSpillsHistory = defineTableHistory({
+  current: threadCallableResultSpillsV1,
+  versions: [tableVersion({
+    schemaVersion: databaseReleases.contextAccounting.version, table: threadCallableResultSpillsV1,
+    migration: createTable(threadCallableResultSpillsV1),
+  })],
+});
+export const threadCallableResultSpills = threadCallableResultSpillsHistory.current;
+
 const threadOperationCollaborationToolSourcesV1 = defineTable("thread_operation_collaboration_tool_sources", {
   item_id: integer().primaryKey(),
   tool_kind: enumText("collaboration").notNull().default("collaboration"),
@@ -364,6 +383,7 @@ export const operationSourceTables = Object.freeze({
   threadCallableDynamicContent,
   threadCallableMcpResults,
   threadCallableMcpResultContent,
+  threadCallableResultSpills,
   threadOperationCollaborationToolSources,
   threadCollaborationReceivers,
   threadCollaborationAgentStates,
@@ -382,6 +402,7 @@ export const operationSourceSchemaHistory = defineSubsystemHistory([
   threadCallableDynamicContentHistory,
   threadCallableMcpResultsHistory,
   threadCallableMcpResultContentHistory,
+  threadCallableResultSpillsHistory,
   threadOperationCollaborationToolSourcesHistory,
   threadCollaborationReceiversHistory,
   threadCollaborationAgentStatesHistory,

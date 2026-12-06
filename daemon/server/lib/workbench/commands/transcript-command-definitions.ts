@@ -24,8 +24,8 @@ const DESCRIPTIONS: Record<Action, string> = {
   read: "Read canonical item data chronologically with trimmed text, newest page or --before/--after/--around an item id; your own thread unless --thread names another.",
   show: "Expand complete item data through bounded pages; your own thread unless --thread names another. Follow the returned continuation.",
   stats: "Count stored threads, turns, materialised turns and item kinds.",
-  timeline: "Explain one thread's recorded work: phases, model roundtrips, tokens, cost and waste. Work time excludes Workbench long waits and between-turn idle; raw elapsed time and missing timing remain visible. Bounded to its newest items.",
-  instructions: "Show what one thread's current session was given: its pinned instruction input (agent, workflows, model, skills), an o200k token breakdown by instruction section and preloaded wb tool spec, and the base and developer instructions that input rebuilds from current files, noting whether they still match what was delivered; then what the provider recorded sending (system prompt, context messages, every tool), counted and split into Workbench's text, provider-added text and native tools, printing the provider's additions in full.",
+  timeline: "Explain one thread's recorded work: phases, model roundtrips, tokens, cost, waste and the steps whose output and results grew context most. Work time excludes Workbench long waits and between-turn idle; raw elapsed time and missing timing remain visible. Bounded to its newest items.",
+  instructions: "Show what one thread's current session was given: its pinned instruction input (agent, workflows, model, skills), an o200k token breakdown by instruction section and preloaded wb tool spec, noting whether a rebuild from current files still matches what was delivered, with --text adding the rebuilt base and developer instructions; then what the provider recorded sending (system prompt, context messages, every tool), counted and split into Workbench's text, provider-added text and native tools, printing the provider's additions in full.",
 };
 
 const common = ["threads", "scope", "project", "allProjects", "harness", "since", "until", "archived", "settled", "json"] as const;
@@ -41,8 +41,8 @@ const ACTION_FIELDS: Record<Action, readonly HistoryCommandField[]> = {
   read: [...common, ...itemFilters, ...recovery, "before", "after", "around", "context", "limit"],
   show: [...common, "turn", "item", ...recovery, "cursor"],
   stats: [...common, ...itemFilters],
-  timeline: ["threads", "since", "until", "json", "summary"],
-  instructions: ["threads", "json"],
+  timeline: ["threads", "since", "until", "window", "json", "summary"],
+  instructions: ["threads", "json", "text"],
 };
 
 type FlagValue = string | number | boolean | string[] | undefined;
@@ -92,7 +92,7 @@ const FIELD_READERS: Record<Exclude<HistoryCommandField, "view">, FieldReader> =
   query: joinedQuery, opaque: presence("--opaque"), item: text("--item"),
   before: text("--before"), after: text("--after"), around: text("--around"), context: integer("--context"),
   limit: integer("--limit"), cursor: text("--cursor"), json: presence("--json"), provider: presence("--provider"),
-  summary: presence("--summary"),
+  summary: presence("--summary"), window: integer("--window"), text: presence("--text"),
 };
 
 /** Only the action's own fields, still checked against every query rule so mistakes fail before a request is sent. */
@@ -124,8 +124,8 @@ const USAGE: Record<Action, string> = {
   read: " [--thread <wb-id>] [--before|--after|--around <item-id>]",
   show: " [--thread <wb-id>] --item <item-id>",
   stats: " [--scope thread|subagents|project]",
-  timeline: " [--thread <wb-id>] [--summary]",
-  instructions: " [--thread <wb-id>]",
+  timeline: " [--thread <wb-id>] [--window <n>] [--summary]",
+  instructions: " [--thread <wb-id>] [--text]",
 };
 
 export const WORKBENCH_TRANSCRIPT_COMMANDS = HISTORY_QUERY_ACTIONS.map(action => {

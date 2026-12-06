@@ -12,7 +12,7 @@ import type {
 import type { WorkbenchApprovalOutcomeEntry } from "workbench-shared/workbench/provider/provider-approval";
 import { HistoryQueryError, type HistoryPage, type HistoryQuery } from "../history/history-query-contract.ts";
 import WorkbenchHistoryQueryRepository from "../history/WorkbenchHistoryQueryRepository.ts";
-import WorkbenchThreadTimelineRepository, { type ThreadTimelineWindow } from "../history/WorkbenchThreadTimelineRepository.ts";
+import WorkbenchThreadTimelineRepository, { type ThreadTimelineRange } from "../history/WorkbenchThreadTimelineRepository.ts";
 import WorkbenchCommandAuditRepository, { type CommandAuditSelection } from "../history/WorkbenchCommandAuditRepository.ts";
 import type { RemoteCommandAuditQuery } from "workbench-shared/workbench/network/network-remote-calls";
 import WorkbenchApprovalOutcomeRepository from "../transcript/WorkbenchApprovalOutcomeRepository.ts";
@@ -142,9 +142,10 @@ export const transcriptRequests = {
   }),
   readThreadTimeline: defineDatabaseRequest({
     read: "query",
-    run: ({ database }, threadId: string, window: ThreadTimelineWindow) =>
-      new WorkbenchThreadTimelineRepository(database).read(threadId, window),
-    describe: (threadId, window) => `thread ${threadId.slice(0, 8)} timeline, ${window.since === null ? "all time" : "from a start time"}`,
+    run: ({ database }, threadId: string, range: ThreadTimelineRange) =>
+      new WorkbenchThreadTimelineRepository(database).read(threadId, range),
+    describe: (threadId, range) => `thread ${threadId.slice(0, 8)} timeline, `
+      + (range.window !== null ? `context window ${range.window}` : range.since === null ? "all time" : "from a start time"),
   }),
   readThreadActivity: defineDatabaseRequest({
     read: "query",

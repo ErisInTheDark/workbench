@@ -40,7 +40,9 @@ import CodexProviderObservations, {
 
 import type { Turn } from "workbench-shared/codex/generated/app-server/v2/Turn";
 import { isSupportedWorkbenchTranscriptItem } from "workbench-shared/workbench/thread/thread-item-normalization";
-import type { ThreadContextUsageSnapshot } from "workbench-shared/workbench/thread/thread-context-usage";
+import {
+  modelResponseUsage, ThreadTokenUsageSchema, type ThreadContextUsageSnapshot,
+} from "workbench-shared/workbench/thread/thread-context-usage";
 import { readCodexContextUsage } from "./codex-thread-context-usage";
 import type { ThreadReadResponse } from "workbench-shared/codex/generated/app-server/v2/ThreadReadResponse";
 import type { ThreadResumeResponse } from "workbench-shared/codex/generated/app-server/v2/ThreadResumeResponse";
@@ -2117,11 +2119,14 @@ export default class CodexStdioBridge {
         const completedThreadId = asString(asRecord(message.params)?.threadId);
         const completedResponse = this.readTranscriptModelResponse(completedTurnId);
         if (completedTurnId && completedThreadId && completedResponse) {
+          // `last` is the completed response's own usage; a malformed report keeps its timing and loses only usage.
+          const last = ThreadTokenUsageSchema.safeParse(asRecord(message.params)?.tokenUsage);
           responseTiming = {
-            kind: "modelResponseTiming",
+            kind: "modelResponse",
             threadId: NativeThreadIdSchema.parse(completedThreadId),
             turnId: NativeTurnIdSchema.parse(completedTurnId),
             ...this.responseTiming.completed(completedTurnId, completedResponse, Date.now()),
+            usage: last.success ? modelResponseUsage(last.data.last) : null,
           };
         }
         if (completedTurnId) this.noteTranscriptResponseCompleted(completedTurnId);

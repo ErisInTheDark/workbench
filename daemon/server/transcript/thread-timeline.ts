@@ -5,18 +5,22 @@
  * - ThreadTimelineEvent: one ordered call, input, mode, compaction or output fact.
  * - ThreadTimelineTurn: one turn's admission, saved profile, observed model and cumulative usage.
  * - ThreadTimelineTurnSummary: one turn's saved profile, observed model and usage delta.
- * - ThreadTimelineResponse: one model response's recorded request, first-output and completion times.
+ * - ThreadTimelineResponse: one model response's recorded request, first-output and completion times and its token usage.
+ * - ThreadTimelineWindow: one selected context window's index and turn range.
  * - ThreadTimelineFacts: one bounded repository read, ready for analysis.
- * - ThreadTimelineStep: calls one recorded model response issued, with that response's first-output latency.
+ * - ThreadTimelineStep: calls one recorded model response issued, with that response's first-output latency, context and
+ *   what its output and results added to the next request.
  * - ThreadTimelineLatency: first-output and generation percentiles over timed responses, with the untimed count.
  * - ThreadTimelineTotals: measured work and usage totals with explicit missing-evidence counts.
  * - ThreadTimelinePhase: work between two conversation boundaries, with its own wall time.
  * - ThreadTimelineWaste: one waste finding.
  * - ThreadTimelineAnalysis: wait-excluded timing, steps, phases, per-turn attribution, totals and waste.
  * - analyseThreadTimeline: group calls into recorded steps and derive phases, totals and waste.
- * - renderThreadTimeline: a bounded text report of one analysis.
+ * - renderThreadTimeline: a bounded text report of one analysis, leading with the steps that grew context most.
  */
+import path from "node:path";
 import { formatDuration } from "workbench-shared/workbench/format-duration";
+import type { ModelResponseUsage } from "workbench-shared/workbench/thread/thread-context-usage";
 import type { WorkbenchHarness } from "workbench-shared/types";
 import type { TurnProfileSnapshot } from "../database/thread-state/WorkbenchTurnProfileRepository.ts";
 import { usageDelta, type WorkbenchCumulativeTokenUsage } from "workbench-shared/workbench/stats/workbench-stats-usage";
@@ -65,6 +69,8 @@ export interface ThreadTimelineTurn {
   model: string | null;
   modelIsMixed?: boolean;
   provider: WorkbenchHarness;
+  /** The provider session the turn ran in; each compaction starts a new one, so it names the turn's context window. */
+  session: string;
   turnId: string;
   turnIndex: number;
   /** Cumulative thread usage as the turn ended; null when the turn reported none. */
@@ -88,6 +94,15 @@ export interface ThreadTimelineResponse {
   /** When the harness was ready to call the model; includes local pre-request work, so it is not pure provider latency. */
   requestedAt: number | null;
   turnId: string;
+  /** The response's own tokens; its input is the whole context it was sent. Null when the provider never reported it. */
+  usage: ModelResponseUsage | null;
+}
+
+/** One context window a read selected: its index back from the current one and its turn range. */
+export interface ThreadTimelineWindow {
+  index: number;
+  firstTurnIndex: number;
+  lastTurnIndex: number;
 }
 
 export interface ThreadTimelineFacts {
@@ -96,6 +111,8 @@ export interface ThreadTimelineFacts {
   compactions: number;
   /** Latest reported context measurement; null when the provider never reported one. */
   context: { used: number; window: number } | null;
+  /** The thread's project root, so paths inside it render relative. */
+  cwd: string | null;
   events: readonly ThreadTimelineEvent[];
   /** Turns whose stored payload expired, so their items are absent rather than empty. */
   expiredTurns: number;
@@ -107,6 +124,8 @@ export interface ThreadTimelineFacts {
   /** Older items exist beyond this bounded window. */
   truncated: boolean;
   turns: readonly ThreadTimelineTurn[];
+  /** The context window this read selected; null for a read by time alone. */
+  window: ThreadTimelineWindow | null;
 }
 
 export interface ThreadTimelineStep {
@@ -114,6 +133,13 @@ export interface ThreadTimelineStep {
   endedAt: number;
   /** Request to first output of the response that issued these calls; null when either end is unknown. */
   firstOutputMs: number | null;
+  /** Context the issuing response was sent; null when unreported. */
+  inputTokens: number | null;
+  /**
+   * How much bigger the next request in the same session was: this response's output, its calls' results and any input
+   * arriving before that request. Null when either side is unreported or the session ended.
+   */
+  addedTokens: number | null;
   modelResponse: string | null;
   /** Working time since earlier-starting steps ended, excluding waits and turn gaps; null for the earliest step. */
   thinkMs: number | null;
@@ -174,6 +200,9 @@ export interface ThreadTimelineAnalysis {
   timing: ThreadTimelineTiming;
   compactions: number;
   context: { used: number; window: number } | null;
+  /** Context the window's first and last reported requests were sent; null without a selected window or usage. */
+  contextSpan: { first: number; last: number } | null;
+  cwd: string | null;
   expiredTurns: number;
   harness: WorkbenchHarness | null;
   phases: ThreadTimelinePhase[];
@@ -185,6 +214,7 @@ export interface ThreadTimelineAnalysis {
   truncated: boolean;
   wallMs: number;
   waste: ThreadTimelineWaste[];
+  window: ThreadTimelineWindow | null;
 }
 
 const MINIMUM_RERUN_MS = 20_000;
@@ -225,7 +255,7 @@ function groupSteps(events: readonly ThreadTimelineEvent[]): ThreadTimelineStep[
     const startedAt = Math.min(...group.calls.map(call => call.startedAt));
     const endedAt = Math.max(...group.calls.map(call => call.endedAt));
     return {
-      calls: group.calls, endedAt, firstOutputMs: null, modelResponse: group.response,
+      addedTokens: null, calls: group.calls, endedAt, firstOutputMs: null, inputTokens: null, modelResponse: group.response,
       startedAt, thinkMs: null, toolsMs: Math.max(0, endedAt - startedAt), turnId: group.turnId,
     };
   });
@@ -254,6 +284,25 @@ function percentiles(values: readonly number[]) {
   return { p50Ms: at(0.5), p90Ms: at(0.9) };
 }
 
+/**
+ * Each reported response's context, and how much bigger the next reported request in the same session was. A new session
+ * starts from a fresh context, so growth never crosses one.
+ */
+function readContextGrowth(facts: Pick<ThreadTimelineFacts, "responses" | "turns">) {
+  const sessions = new Map(facts.turns.map(turn => [turn.turnId, turn.session]));
+  const reported = facts.responses.filter(response => response.usage !== null);
+  const growth = new Map<string, { input: number; added: number | null }>();
+  reported.forEach((response, index) => {
+    const next = reported[index + 1];
+    const sameSession = next !== undefined && sessions.get(next.turnId) === sessions.get(response.turnId);
+    growth.set(`${response.turnId}\0${response.modelResponse}`, {
+      input: response.usage!.inputTokens,
+      added: sameSession ? next.usage!.inputTokens - response.usage!.inputTokens : null,
+    });
+  });
+  return growth;
+}
+
 function readLatency(responses: readonly ThreadTimelineResponse[]): ThreadTimelineLatency {
   const firstOutput = responses.flatMap(response => span(response.requestedAt, response.firstOutputAt) ?? []);
   const generate = responses.flatMap(response => span(response.firstOutputAt, response.completedAt) ?? []);
@@ -266,10 +315,17 @@ function readLatency(responses: readonly ThreadTimelineResponse[]): ThreadTimeli
 export function analyseThreadTimeline(facts: ThreadTimelineFacts): ThreadTimelineAnalysis {
   const steps = groupSteps(facts.events);
   const responseTiming = new Map(facts.responses.map(response => [`${response.turnId}\0${response.modelResponse}`, response]));
+  const growth = readContextGrowth(facts);
   for (const step of steps) {
-    const response = step.modelResponse === null ? undefined : responseTiming.get(`${step.turnId}\0${step.modelResponse}`);
+    const key = `${step.turnId}\0${step.modelResponse}`;
+    const response = step.modelResponse === null ? undefined : responseTiming.get(key);
     step.firstOutputMs = response ? span(response.requestedAt, response.firstOutputAt) : null;
+    const context = step.modelResponse === null ? undefined : growth.get(key);
+    step.inputTokens = context?.input ?? null;
+    step.addedTokens = context?.added ?? null;
   }
+  const windowInputs = facts.window ? facts.responses.flatMap(response => response.usage ? [response.usage.inputTokens] : []) : [];
+  const contextSpan = windowInputs.length ? { first: windowInputs[0]!, last: windowInputs.at(-1)! } : null;
   const calls = facts.events.flatMap(event => event.call ? [event.call] : []);
   const wallStart = facts.events.length
     ? facts.events.reduce((earliest, event) => Math.min(earliest, event.call?.startedAt ?? event.at), Number.POSITIVE_INFINITY)
@@ -396,6 +452,8 @@ export function analyseThreadTimeline(facts: ThreadTimelineFacts): ThreadTimelin
     timing: time.summary(),
     compactions: facts.compactions,
     context: facts.context,
+    contextSpan,
+    cwd: facts.cwd,
     expiredTurns: facts.expiredTurns,
     harness: facts.harness,
     phases: phases.filter(phase => phase.wallMs > 0 || phase.steps > 0 || phase.calls > 0 || phase.tokens.input > 0),
@@ -412,6 +470,7 @@ export function analyseThreadTimeline(facts: ThreadTimelineFacts): ThreadTimelin
     truncated: facts.truncated,
     wallMs,
     waste: readWaste(facts.events, steps, time.measure),
+    window: facts.window,
   };
 }
 
@@ -538,13 +597,42 @@ function renderLatency(latency: ThreadTimelineLatency) {
   return [parts.join(" | ")];
 }
 
+/** A path inside the thread's project reads relative to it; anything else stays as recorded. */
+function displayPath(value: string, cwd: string | null) {
+  if (!cwd) return value;
+  const paths = /^[A-Za-z]:[\\/]|^\\\\/u.test(cwd) ? path.win32 : path.posix;
+  if (!paths.isAbsolute(value)) return value;
+  const relative = paths.relative(cwd, value);
+  return relative && !relative.startsWith("..") && !paths.isAbsolute(relative) ? relative.replaceAll("\\", "/") : value;
+}
+
+function callLabel(call: ThreadTimelineCall, cwd: string | null) {
+  return call.paths.length ? call.paths.map(entry => displayPath(entry, cwd)).join(", ") : call.command ?? "";
+}
+
+const CONTEXT_GROWTH_STEPS = 5;
+const GROWTH_LABEL_CHARS = 100;
+
+function renderContextGrowth(analysis: ThreadTimelineAnalysis) {
+  const growing = analysis.steps.filter(step => (step.addedTokens ?? 0) > 0)
+    .sort((left, right) => right.addedTokens! - left.addedTokens!).slice(0, CONTEXT_GROWTH_STEPS);
+  if (!growing.length) return [];
+  return ["context growth (what each step's output and results added to the next request)", ...growing.map(step => {
+    const calls = step.calls.map(call => `${call.tool} ${callLabel(call, analysis.cwd)}`.trim()).join("; ");
+    return `  +${compact(step.addedTokens!).padEnd(5)} ${clock(step.startedAt)}  ${calls.length > GROWTH_LABEL_CHARS ? `${calls.slice(0, GROWTH_LABEL_CHARS)}...` : calls}`;
+  })];
+}
+
 export function renderThreadTimeline(analysis: ThreadTimelineAnalysis, options: { summary: boolean }) {
   const { totals } = analysis;
+  const window = analysis.window;
   const lines = [
     `${analysis.title} | ${analysis.threadId.slice(0, 8)} | ${analysis.harness ?? "provider unrecorded"} | ${formatDuration(analysis.timing.workMs)} work | ${formatDuration(analysis.wallMs)} wall | `
       + `${totals.steps} steps / ${totals.calls} calls (${totals.unrecorded} unrecorded) | ${analysis.compactions} compactions | `
       + `${compact(totals.tokens.input)} in / ${compact(totals.tokens.output)} out | ${cost(totals.costUsd)}`
       + (analysis.context ? ` | context now ${compact(analysis.context.used)}/${compact(analysis.context.window)}` : " | context not reported"),
+    ...window ? [`context window ${window.index}${window.index === 0 ? " (current)" : ""}: turns ${window.firstTurnIndex}-${window.lastTurnIndex}`
+      + (analysis.contextSpan ? `, context ${compact(analysis.contextSpan.first)} -> ${compact(analysis.contextSpan.last)}` : ", context unreported")] : [],
     `excluded: ${formatDuration(analysis.timing.waitMs)} Workbench waits / ${formatDuration(analysis.timing.idleMs)} between-turn idle`,
     ...renderLatency(totals.latency),
     ...analysis.timing.unmeasuredWaits ? [`${analysis.timing.unmeasuredWaits} waits lack timing; work time may include them`] : [],
@@ -577,12 +665,13 @@ export function renderThreadTimeline(analysis: ThreadTimelineAnalysis, options: 
       ].join("  "));
     }
   }
+  lines.push(...renderContextGrowth(analysis));
   if (analysis.waste.length) {
     lines.push("waste");
     for (const flag of analysis.waste) {
       switch (flag.kind) {
         case "reread":
-          lines.push(`  reread  ${flag.path}${flag.range ? ` ${flag.range}` : ""} x${flag.count}`
+          lines.push(`  reread  ${displayPath(flag.path, analysis.cwd)}${flag.range ? ` ${flag.range}` : ""} x${flag.count}`
             + (flag.afterCompaction ? ` (${flag.afterCompaction} after compaction)` : "") + " (same range re-read with no edit between)");
           break;
         case "burst":
@@ -601,15 +690,18 @@ export function renderThreadTimeline(analysis: ThreadTimelineAnalysis, options: 
     }
   }
   if (!options.summary) {
+    const toolWidth = Math.max(0, ...analysis.steps.flatMap(step => step.calls.map(call => call.tool.length)));
     for (const step of analysis.steps) {
       lines.push(
         `  ${clock(step.startedAt)}  first ${step.firstOutputMs === null ? "-" : formatDuration(step.firstOutputMs)}`
           + `  think ${step.thinkMs === null ? "-" : formatDuration(step.thinkMs)}  tools ${formatDuration(step.toolsMs)}`
+          + (step.inputTokens === null ? "" : `  in ${compact(step.inputTokens)}`)
+          + (step.addedTokens === null ? "" : `  adds ${step.addedTokens >= 0 ? "+" : "-"}${compact(Math.abs(step.addedTokens))}`)
           + (step.modelResponse === null ? "  response unrecorded" : ""),
       );
       for (const call of step.calls) {
-        lines.push(`    ${call.tool.padEnd(6).slice(0, 6)} ${formatDuration(call.endedAt - call.startedAt).padStart(7)}`
-          + (call.paths.length ? `  ${call.paths.join(", ")}` : call.command ? `  ${call.command}` : ""));
+        const label = callLabel(call, analysis.cwd);
+        lines.push(`    ${call.tool.padEnd(toolWidth)} ${formatDuration(call.endedAt - call.startedAt).padStart(7)}${label ? `  ${label}` : ""}`);
       }
     }
   }

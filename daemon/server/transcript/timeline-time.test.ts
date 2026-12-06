@@ -7,7 +7,7 @@ import { timelineTime } from "./timeline-time.ts";
 import type { ThreadTimelineEvent, ThreadTimelineTurn } from "./thread-timeline.ts";
 
 const turn = (admittedAt: number, endedAt: number): ThreadTimelineTurn => ({
-  admittedAt, endedAt, model: null, provider: "claude", turnId: String(admittedAt), turnIndex: admittedAt, usage: null,
+  admittedAt, endedAt, model: null, provider: "claude", session: "s1", turnId: String(admittedAt), turnIndex: admittedAt, usage: null,
 });
 const wait = (at: number, endsAt?: number): ThreadTimelineEvent => ({
   at, endsAt, kind: "wait", modelResponse: null, position: at, turnId: "0", turnIndex: 0,

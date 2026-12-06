@@ -76,6 +76,8 @@ export type WorkbenchMcpDetachedCall = {
   calledName: string;
   toolName: string;
   transcript: object | null;
+  /** The call's provider metadata, naming its caller when no transcript reference does. */
+  meta?: Record<string, unknown>;
   unregister: () => void;
 } & (
   | { request: WorkbenchAgentCommandRequest; shell?: undefined; collect?: undefined }
@@ -85,7 +87,8 @@ export type WorkbenchMcpDetachedCall = {
 );
 
 export type WorkbenchMcpToolStep =
-  | { kind: "result"; result: CallToolResult }
+  /** `transcript` is the recorded call's reference, so a spill of the answered result can be noted on it. */
+  | { kind: "result"; result: CallToolResult; transcript?: object | null }
   | { kind: "detached"; call: WorkbenchMcpDetachedCall }
   /** A serial call must wait for the earlier calls of its batch before anything about it is recorded. */
   | { kind: "batchTurn"; key: string; toolName: string };

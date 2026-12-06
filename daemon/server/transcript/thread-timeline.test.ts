@@ -50,14 +50,14 @@ function output(turn: string, at: number, endsAt: number): ThreadTimelineEvent {
 
 function facts(events: readonly ThreadTimelineEvent[], overrides: Partial<ThreadTimelineFacts> = {}): ThreadTimelineFacts {
   return {
-    baselineUsage: null, compactions: 0, context: null, events, expiredTurns: 0, harness: "opencode",
-    responses: [], threadId: "thread", title: "Lovage", truncated: false, turns: [], ...overrides,
+    baselineUsage: null, compactions: 0, context: null, cwd: null, events, expiredTurns: 0, harness: "opencode",
+    responses: [], threadId: "thread", title: "Lovage", truncated: false, turns: [], window: null, ...overrides,
   };
 }
 
 test("first-output latency covers only responses with both ends, and each step carries its own response's latency", () => {
   const response = (modelResponse: string, requestedAt: number | null, firstOutputAt: number | null, completedAt: number | null) => ({
-    completedAt, firstOutputAt, modelResponse, requestedAt, turnId: "t1",
+    completedAt, firstOutputAt, modelResponse, requestedAt, turnId: "t1", usage: null,
   });
   const analysis = analyseThreadTimeline(facts([
     call("t1", "r1", 12 * SECOND, "read"),
@@ -200,7 +200,7 @@ test("a short nested call never creates think time inside a longer earlier span"
 test("usage without classified events still renders a finite report", () => {
   const analysis = analyseThreadTimeline(facts([], {
     turns: [{
-      admittedAt: 0, endedAt: SECOND, model: null, provider: "codex", turnId: "t1", turnIndex: 1,
+      admittedAt: 0, endedAt: SECOND, model: null, provider: "codex", session: "s1", turnId: "t1", turnIndex: 1,
       usage: {
         inputTokens: 10, cachedInputTokens: 0, cacheWriteInputTokens: 0,
         outputTokens: 0, reasoningOutputTokens: 0, totalTokens: 10,
@@ -350,8 +350,8 @@ test("turn cost lands in the phase where the turn ends, and missing usage stays 
     call("t2", "r2", 6 * SECOND, "read"),
   ], {
     turns: [
-      { admittedAt: 0, endedAt: 2 * SECOND, model: "claude-sonnet-4-5", provider: "claude", turnId: "t1", turnIndex: 0, usage: cumulative(1_000) },
-      { admittedAt: 5 * SECOND, endedAt: 7 * SECOND, model: null, provider: "claude", turnId: "t2", turnIndex: 1, usage: cumulative(3_000) },
+      { admittedAt: 0, endedAt: 2 * SECOND, model: "claude-sonnet-4-5", provider: "claude", session: "s1", turnId: "t1", turnIndex: 0, usage: cumulative(1_000) },
+      { admittedAt: 5 * SECOND, endedAt: 7 * SECOND, model: null, provider: "claude", session: "s1", turnId: "t2", turnIndex: 1, usage: cumulative(3_000) },
     ],
   }));
   assert.equal(analysis.totals.tokens.input, 3_000);
@@ -362,12 +362,12 @@ test("turn cost lands in the phase where the turn ends, and missing usage stays 
   assert.equal(analysis.totals.unpricedTurns, 1);
   assert.deepEqual(Reflect.get(analysis, "turns"), [
     {
-      admittedAt: 0, endedAt: 2 * SECOND, model: "claude-sonnet-4-5", provider: "claude",
+      admittedAt: 0, endedAt: 2 * SECOND, model: "claude-sonnet-4-5", provider: "claude", session: "s1",
       turnId: "t1", turnIndex: 0, profile: null, profileSource: null, modelIsMixed: false,
       tokens: { input: 1_000, output: 0, freshInput: 1_000, cachedInput: 0, cacheWriteInput: 0 }, costUsd: analysis.phases[0]!.costUsd,
     },
     {
-      admittedAt: 5 * SECOND, endedAt: 7 * SECOND, model: null, provider: "claude",
+      admittedAt: 5 * SECOND, endedAt: 7 * SECOND, model: null, provider: "claude", session: "s1",
       turnId: "t2", turnIndex: 1, profile: null, profileSource: null, modelIsMixed: false,
       tokens: { input: 2_000, output: 0, freshInput: 2_000, cachedInput: 0, cacheWriteInput: 0 }, costUsd: null,
     },
@@ -384,8 +384,8 @@ test("a bounded window prices only its own turns, using the baseline from before
   ], {
     baselineUsage: cumulative(90_000),
     turns: [
-      { admittedAt: 0, endedAt: 2 * SECOND, model: "claude-sonnet-4-5", provider: "claude", turnId: "t9", turnIndex: 9, usage: cumulative(95_000) },
-      { admittedAt: 2 * SECOND, endedAt: 3 * SECOND, model: null, provider: "claude", turnId: "t10", turnIndex: 10, usage: null },
+      { admittedAt: 0, endedAt: 2 * SECOND, model: "claude-sonnet-4-5", provider: "claude", session: "s1", turnId: "t9", turnIndex: 9, usage: cumulative(95_000) },
+      { admittedAt: 2 * SECOND, endedAt: 3 * SECOND, model: null, provider: "claude", session: "s1", turnId: "t10", turnIndex: 10, usage: null },
     ],
   }));
   assert.equal(analysis.totals.tokens.input, 5_000, "older work never leaks into a bounded window");
@@ -401,12 +401,12 @@ test("saved selections stay distinct from observed billing models and missing us
     },
   };
   const turn = {
-    admittedAt: 0, endedAt: SECOND, model: "observed-model", provider: "codex",
+    admittedAt: 0, endedAt: SECOND, model: "observed-model", provider: "codex", session: "s1",
     turnId: "t1", turnIndex: 0, usage: null, profile, profileSource: "inherited" as const, modelIsMixed: true,
   };
   const analysis = analyseThreadTimeline(facts([output("t1", 0, SECOND)], { turns: [turn] }));
   assert.deepEqual(Reflect.get(analysis, "turns"), [{
-    admittedAt: 0, endedAt: SECOND, model: "observed-model", provider: "codex",
+    admittedAt: 0, endedAt: SECOND, model: "observed-model", provider: "codex", session: "s1",
     turnId: "t1", turnIndex: 0, profile, profileSource: "inherited", modelIsMixed: true, tokens: null, costUsd: null,
   }], "an inherited selection is not evidence of the billed model or of zero token use");
 });
@@ -421,8 +421,8 @@ test("work time removes turn gaps and overlapping long waits without changing el
     output("t2", 24 * SECOND, 25 * SECOND),
   ], {
     turns: [
-      { admittedAt: 0, endedAt: 10 * SECOND, model: null, provider: "claude", turnId: "t1", turnIndex: 0, usage: null },
-      { admittedAt: 20 * SECOND, endedAt: 25 * SECOND, model: null, provider: "claude", turnId: "t2", turnIndex: 1, usage: null },
+      { admittedAt: 0, endedAt: 10 * SECOND, model: null, provider: "claude", session: "s1", turnId: "t1", turnIndex: 0, usage: null },
+      { admittedAt: 20 * SECOND, endedAt: 25 * SECOND, model: null, provider: "claude", session: "s1", turnId: "t2", turnIndex: 1, usage: null },
     ],
   }));
   assert.equal(analysis.wallMs, 25 * SECOND);
@@ -440,7 +440,7 @@ test("turn token categories expose cache deltas rather than cumulative cached in
       outputTokens: 10, reasoningOutputTokens: 2, totalTokens: 110,
     },
     turns: [{
-      admittedAt: 0, endedAt: SECOND, model: null, provider: "opencode", turnId: "t1", turnIndex: 1,
+      admittedAt: 0, endedAt: SECOND, model: null, provider: "opencode", session: "s1", turnId: "t1", turnIndex: 1,
       usage: {
         inputTokens: 300, cachedInputTokens: 160, cacheWriteInputTokens: 30,
         outputTokens: 50, reasoningOutputTokens: 8, totalTokens: 350,
@@ -452,6 +452,61 @@ test("turn token categories expose cache deltas rather than cumulative cached in
   });
 });
 
+test("each step is credited with how much its output and results grew the next request, never across a new session", () => {
+  const response = (turnId: string, modelResponse: string, at: number, inputTokens: number | null) => ({
+    completedAt: at + 500, firstOutputAt: at, modelResponse, requestedAt: at - 500, turnId,
+    usage: inputTokens === null ? null : { inputTokens, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 10 },
+  });
+  const turn = (turnId: string, turnIndex: number, session: string) => ({
+    admittedAt: turnIndex * 10 * SECOND, endedAt: turnIndex * 10 * SECOND + 9 * SECOND, model: null, provider: "claude", session,
+    turnId, turnIndex, usage: null,
+  });
+  const analysis = analyseThreadTimeline(facts([
+    call("t1", "r1", 1 * SECOND, "read"),
+    call("t1", "r2", 2 * SECOND, "shell", { activity: "shell", paths: [], command: "pnpm test" }),
+    call("t1", "r3", 3 * SECOND, "read"),
+    call("t2", "r4", 11 * SECOND, "read"),
+  ], {
+    responses: [
+      response("t1", "r1", 1 * SECOND, 10_000),
+      response("t1", "r2", 2 * SECOND, 12_000),
+      response("t1", "r3", 3 * SECOND, 52_000),
+      // A fresh session after compaction starts small; that drop is no step's doing.
+      response("t2", "r4", 11 * SECOND, 4_000),
+    ],
+    turns: [turn("t1", 0, "before"), turn("t2", 1, "after")],
+  }));
+  assert.deepEqual(analysis.steps.map(step => [step.inputTokens, step.addedTokens]), [
+    [10_000, 2_000], [12_000, 40_000], [52_000, null], [4_000, null],
+  ]);
+  const report = renderThreadTimeline(analysis, { summary: true });
+  const growth = report.slice(report.indexOf("context growth"));
+  assert.ok(growth.indexOf("+40k") >= 0 && growth.indexOf("+40k") < growth.indexOf("+2k"), "the biggest growth leads");
+  assert.match(growth, /shell pnpm test/u);
+});
+
+test("a selected window reports the context its first and last requests were sent", () => {
+  const usage = (inputTokens: number) => ({ inputTokens, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 0 });
+  const analysis = analyseThreadTimeline(facts([call("t3", "r1", SECOND, "read")], {
+    window: { index: 1, firstTurnIndex: 3, lastTurnIndex: 5 },
+    responses: [
+      { completedAt: 2, firstOutputAt: 1, modelResponse: "r1", requestedAt: 0, turnId: "t3", usage: usage(12_000) },
+      { completedAt: 4, firstOutputAt: 3, modelResponse: "r2", requestedAt: 2, turnId: "t5", usage: usage(180_000) },
+    ],
+  }));
+  assert.deepEqual(analysis.contextSpan, { first: 12_000, last: 180_000 });
+  assert.match(renderThreadTimeline(analysis, { summary: true }), /context window 1: turns 3-5, context 12k -> 180k/u);
+});
+
+test("step rows name each tool in full and show project paths relative to the thread's project", () => {
+  const report = renderThreadTimeline(analyseThreadTimeline(facts([
+    call("t1", "r1", SECOND, "transcript_timeline", { paths: [] }),
+    call("t1", "r1", SECOND, "Read", { paths: ["C:\\repo\\daemon\\server\\x.ts", "D:\\elsewhere\\y.ts"] }),
+  ], { cwd: "C:/repo" })), { summary: false });
+  assert.match(report, /transcript_timeline/u);
+  assert.match(report, /daemon\/server\/x\.ts, D:\\elsewhere\\y\.ts/u);
+});
+
 test("a long wait after the last edit is not a wasted-work tail", () => {
   const analysis = analyseThreadTimeline(facts([
     call("t1", "r1", 0, "edit", { activity: "edit", endedAt: SECOND }),
@@ -461,7 +516,7 @@ test("a long wait after the last edit is not a wasted-work tail", () => {
     output("t1", 20 * MINUTE, 20 * MINUTE + SECOND),
   ], {
     turns: [{
-      admittedAt: 0, endedAt: 20 * MINUTE + SECOND, model: null, provider: "claude", turnId: "t1", turnIndex: 0, usage: null,
+      admittedAt: 0, endedAt: 20 * MINUTE + SECOND, model: null, provider: "claude", session: "s1", turnId: "t1", turnIndex: 0, usage: null,
     }],
   }));
   assert.equal(analysis.timing.workMs, 2 * SECOND);

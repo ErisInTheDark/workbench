@@ -202,7 +202,7 @@ test("instructions still render when the provider's sent record cannot be read, 
     readInstructions: async () => ({ context: { harness: "codex", model: null }, hash: "hash", matches: true, rebuilt }),
     readSentPrompt: async () => { throw new Error("rollout unreadable"); },
   });
-  const response = await controller.execute({ ...input, action: "instructions", query: null, json: false }, new AbortController().signal);
+  const response = await controller.execute({ ...input, action: "instructions", query: null, json: false, text: true }, new AbortController().signal);
   assert.equal(response.status, 200);
   const text = await response.text();
   assert.match(text, /rollout unreadable/u);

@@ -73,6 +73,7 @@ test("transcript capture requires valid child context and resolves authoritative
         return null;
       },
       finish: async () => undefined,
+      spilled: async () => undefined,
     },
   });
   const signal = new AbortController().signal;

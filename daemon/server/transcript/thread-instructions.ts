@@ -6,7 +6,8 @@
  * - SentPromptAnalysis/analyseSentPrompt: what a provider recorded sending, counted and split into Workbench's text and what the provider
  *   added, with tools split into Workbench's and native ones.
  * - ThreadSentPromptRead: that analysis, or why the provider's record could not be read.
- * - renderThreadInstructions: those facts as Markdown, input, token breakdown and provider-sent summary first, full text after.
+ * - renderThreadInstructions: those facts as Markdown, input, token breakdown and provider-sent summary first, full instruction text
+ *   only on request, then the provider's additions.
  */
 import type { WorkbenchProviderSentPrompt } from "workbench-shared/workbench/provider/provider-thread";
 import Gpt5TextTokens from "../lib/workbench/commands/gpt-5-text-tokens";
@@ -184,10 +185,21 @@ function renderTokens(tokens: ThreadInstructionTokens, providerCounted: boolean)
   ];
 }
 
+/** The rebuilt instruction text dwarfs everything else, so it prints only on request. */
 export function renderThreadInstructions(
-  threadId: string, facts: ThreadInstructionsFacts, tokens: ThreadInstructionTokens, sent: ThreadSentPromptRead,
+  threadId: string, facts: ThreadInstructionsFacts, tokens: ThreadInstructionTokens, sent: ThreadSentPromptRead, options: { text: boolean },
 ) {
   const { context, rebuilt } = facts;
+  const instructionText = options.text ? [
+    "## base instructions",
+    "",
+    rebuilt.baseInstructions ?? "(none)",
+    "",
+    "## developer instructions",
+    "",
+    rebuilt.developerInstructions ?? "(none)",
+    "",
+  ] : ["base and developer instruction text: pass --text", ""];
   return [
     `thread ${threadId}`,
     `harness: ${context.harness}`,
@@ -200,18 +212,11 @@ export function renderThreadInstructions(
     `delivered hash: ${facts.hash}`,
     facts.matches
       ? "rebuild: matches what was delivered"
-      : `rebuild: differs (now ${rebuilt.hash}); instruction sources changed since delivery, so the text below is the current rebuild`,
+      : `rebuild: differs (now ${rebuilt.hash}); instruction sources changed since delivery, so counts and text are the current rebuild`,
     "",
     ...renderTokens(tokens, "analysis" in sent),
     ...renderSentSummary(sent, context.harness),
-    "## base instructions",
-    "",
-    rebuilt.baseInstructions ?? "(none)",
-    "",
-    "## developer instructions",
-    "",
-    rebuilt.developerInstructions ?? "(none)",
-    "",
+    ...instructionText,
     ...renderSentText(sent, context.harness),
   ].join("\n");
 }

@@ -12,7 +12,7 @@
  * - threadTurnWork: ended turns whose work is recorded, with the user messages and steers they received.
  * - threadTurnModeWork: wait-excluded work time per workflow mode a recorded turn passed through.
  * - threadTurnModeEdits: files a recorded turn edited, per mode work segment.
- * - threadTurnModelResponses: request, first-output and completion times per model response.
+ * - threadTurnModelResponses: request, first-output and completion times and token usage per model response.
  * - usageTables: current usage table registry.
  * - UsageSchemaRows: usage row types.
  * - usageSchemaHistory: additive and conversion steps.
@@ -664,7 +664,28 @@ const threadTurnModelResponsesV1 = defineTable("thread_turn_model_responses", {
 }, (table) => ({
   constraints: [primaryKey([table.turn_id, table.model_response])],
 }));
-const threadTurnModelResponsesHistory = initialHistory(threadTurnModelResponsesV1, databaseReleases.modelResponseTimings.version);
+/** The response's own token usage, so each step's context growth is measurable; null when the provider never reported it. */
+const threadTurnModelResponsesV2 = evolveTable(threadTurnModelResponsesV1, {
+  add: {
+    input_tokens: integer().nonNegative(),
+    cached_input_tokens: integer().nonNegative(),
+    cache_write_input_tokens: integer().nonNegative(),
+    output_tokens: integer().nonNegative(),
+  },
+});
+const threadTurnModelResponsesHistory = defineTableHistory({
+  current: threadTurnModelResponsesV2,
+  versions: [
+    ...initialHistory(threadTurnModelResponsesV1, databaseReleases.modelResponseTimings.version).versions,
+    tableVersion({
+      schemaVersion: databaseReleases.contextAccounting.version, table: threadTurnModelResponsesV2,
+      migration: addColumns({
+        from: threadTurnModelResponsesV1, to: threadTurnModelResponsesV2,
+        columns: ["input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens"],
+      }),
+    }),
+  ],
+});
 export const threadTurnModelResponses = threadTurnModelResponsesHistory.current;
 
 const gitProposalSizesV1 = defineTable("git_proposal_sizes", {

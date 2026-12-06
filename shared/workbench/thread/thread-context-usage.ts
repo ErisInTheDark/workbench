@@ -3,6 +3,7 @@
  * - ThreadTokenUsageSchema: validate provider context measurements without changing their accounting meaning.
  * - ThreadTokenUsage: Workbench-owned token accounting snapshot.
  * - ThreadContextUsageSnapshot: distinguish initialised unavailable evidence from an unread snapshot.
+ * - ModelResponseUsage/modelResponseUsage: one model response's own token counts, taken from a provider breakdown.
  */
 import { z } from "workbench-shared/schema";
 
@@ -29,4 +30,12 @@ export const ThreadTokenUsageSchema = z.object({
 
 export interface ThreadContextUsageSnapshot {
   tokenUsage: ThreadTokenUsage | null;
+}
+
+/** One model response's own tokens; `inputTokens` is the whole prompt, cached and cache-written parts included. */
+export type ModelResponseUsage = Pick<ThreadTokenUsage["last"], "inputTokens" | "cachedInputTokens" | "cacheWriteInputTokens" | "outputTokens">;
+
+export function modelResponseUsage(breakdown: ThreadTokenUsage["last"]): ModelResponseUsage {
+  const { inputTokens, cachedInputTokens, cacheWriteInputTokens, outputTokens } = breakdown;
+  return { inputTokens, cachedInputTokens, cacheWriteInputTokens, outputTokens };
 }

@@ -30,7 +30,7 @@ test("timeline excludes genuine Workbench waits including deferred calls, not na
       server: "wb", completedAt: 5_000,
       args: { server: "other", tool: "git_arc_wait", arguments: {} },
     });
-    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null })!;
+    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null, window: null })!;
     assert.deepEqual(facts.events.flatMap(event => event.call ? [Boolean(event.call.longWait)] : []), [true, true, false, true, false]);
     assert.equal(Reflect.get(analyseThreadTimeline(facts), "timing")?.waitMs, 2_900);
   } finally { db.close(); }
@@ -45,10 +45,33 @@ test("interaction timing recovers expired wait durations without counting the to
     questionnaire(2, "turn", 1, 100);
     db.prepare("UPDATE thread_item_interactions SET resolved_at = 4_000 WHERE item_id = 2").run();
     call(3, "turn", 2, 4_500, "read");
-    const analysis = analyseThreadTimeline(new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null })!);
+    const analysis = analyseThreadTimeline(new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null, window: null })!);
     assert.equal(analysis.timing.waitMs, 3_900);
     assert.equal(analysis.timing.unmeasuredWaits, 0);
     assert.equal(analysis.timing.workMs, 600);
+  } finally { db.close(); }
+});
+
+test("a context window is the run of turns sharing one provider session, counted back from the current one", () => {
+  const { addTurn, call, db } = fixture();
+  try {
+    addTurn("t0", 0, "completed", 1_000, "first");
+    addTurn("t1", 1, "completed", 1_000, "first");
+    addTurn("t2", 2, "completed", 1_000, "second");
+    addTurn("t3", 3, "completed", 1_000, "second");
+    ["t0", "t1", "t2", "t3"].forEach((turn, index) => call(index + 1, turn, 0, 100 * (index + 1), "read", { modelResponse: `r${index}` }));
+    db.prepare(`INSERT INTO thread_turn_model_responses(turn_id, model_response, input_tokens, cached_input_tokens, cache_write_input_tokens, output_tokens)
+      VALUES ('t2', 'r2', 9000, 8000, 500, 40)`).run();
+    const repository = new WorkbenchThreadTimelineRepository(db);
+    const current = repository.read("thread", { since: null, until: null, window: 0 })!;
+    assert.deepEqual(current.window, { index: 0, firstTurnIndex: 2, lastTurnIndex: 3 });
+    assert.deepEqual(current.events.map(event => event.turnId), ["t2", "t3"]);
+    assert.deepEqual(current.responses.map(response => response.usage), [
+      { inputTokens: 9_000, cachedInputTokens: 8_000, cacheWriteInputTokens: 500, outputTokens: 40 },
+    ]);
+    assert.deepEqual(repository.read("thread", { since: null, until: null, window: 1 })!.events.map(event => event.turnId), ["t0", "t1"]);
+    assert.throws(() => repository.read("thread", { since: null, until: null, window: 2 }),
+      (error: Error) => error.name === "HistoryQueryError" && /has 2 context windows/u.test(error.message));
   } finally { db.close(); }
 });
 
@@ -60,9 +83,9 @@ function fixture() {
   db.prepare("INSERT INTO workbench_projects (id) VALUES (?)").run(testProjectIds.project);
   db.prepare(`INSERT INTO workbench_threads(id, project_id, project_root, title, transcript_content_version, created_at, updated_at, activity_at)
     VALUES ('thread', ?, '/project', 'Lovage', 3, 1, 1, 1)`).run(testProjectIds.project);
-  const addTurn = (id: string, index: number, state = "completed", endedAt: number | null = 1_000) => {
+  const addTurn = (id: string, index: number, state = "completed", endedAt: number | null = 1_000, session = `native-${index}`) => {
     db.prepare(`INSERT INTO thread_turns(id, thread_id, turn_index, harness_id, native_location, native_thread_id, state, created_at, ended_at)
-      VALUES (?, 'thread', ?, 'claude', '/', ?, ?, 1, ?)`).run(id, index, `native-${index}`, state, endedAt);
+      VALUES (?, 'thread', ?, 'claude', '/', ?, ?, 1, ?)`).run(id, index, session, state, endedAt);
   };
   const addItem = (id: number, turn: string, type: string, position: number, createdAt: number) => {
     const publicId = itemPublicId(id);
@@ -178,7 +201,7 @@ test("one bounded read classifies provider reads, edits, shells and file changes
     fileChange(6, "turn", 5, 600, ["C:/project/c.ts"]);
     call(7, "turn", 6, 700, "read", { args: { filePath: "C:/project/d.ts" }, namespace: "opencode" });
     shell(8, "turn", 7, 800, { actions: [{ kind: "read", name: "read", path: "a.ts" }, { kind: "unknown" }] });
-    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null });
+    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null, window: null });
     assert.ok(facts);
     const calls = facts.events.flatMap(event => event.call ? [event.call] : []);
     assert.deepEqual(calls.map(call => [call.tool, call.activity]), [
@@ -202,7 +225,7 @@ test("a wb rm call counts as a file edit only on a wb server, never on an unrela
     call(1, "turn", 0, 100, "rm", { args: { paths: ["C:/project/a.ts"] }, server: "wb" });
     call(2, "turn", 1, 200, "rm", { args: { paths: ["C:/project/b.ts"] }, server: "other" });
     call(3, "turn", 2, 300, "rm", { args: { paths: ["C:/project/c.ts"] }, server: "wbex" });
-    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null });
+    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null, window: null });
     assert.ok(facts);
     assert.deepEqual(facts.events.flatMap(event => event.call ? [event.call.activity] : []), [
       "edit", "tool", "edit",
@@ -222,7 +245,7 @@ test("mode switches split phases only when they applied, and re-selecting the cu
     });
     call(5, "turn", 4, 500, "unrelated", { args: {}, server: "other" });
     compaction(6, "turn", 5, 600);
-    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null });
+    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null, window: null });
     assert.ok(facts);
     assert.deepEqual(facts.events.filter(event => event.kind === "mode").map(event => event.label),
       ["mode Inspect", "mode Brief"], "a refused switch never renames a phase, and neither does a repeated one");
@@ -254,15 +277,15 @@ test("phases start at turns, including compaction continuation, and mode switche
     db.prepare("UPDATE thread_turns SET created_at = 1400 WHERE id = 'last'").run();
     userMessage(10, "last", 0, 1_400);
     call(11, "last", 1, 1_500, "Read", { namespace: "claude" });
-    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null });
+    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null, window: null });
     assert.ok(facts);
     assert.deepEqual(analyseThreadTimeline(facts).phases.map(phase => phase.startedAt), [100, 710, 1_100, 1_400],
       "handoff delivery and the turn it opens are one boundary, not two");
-    const handoffWindow = new WorkbenchThreadTimelineRepository(db).read("thread", { since: 650, until: null });
+    const handoffWindow = new WorkbenchThreadTimelineRepository(db).read("thread", { since: 650, until: null, window: null });
     assert.ok(handoffWindow);
     assert.deepEqual(analyseThreadTimeline(handoffWindow).phases.map(phase => phase.startedAt), [710, 1_100, 1_400],
       "the new turn stays in the window even when its original compaction item predates the window");
-    const bounded = new WorkbenchThreadTimelineRepository(db).read("thread", { since: 800, until: null });
+    const bounded = new WorkbenchThreadTimelineRepository(db).read("thread", { since: 800, until: null, window: null });
     assert.ok(bounded);
     assert.deepEqual(analyseThreadTimeline(bounded).phases.map(phase => phase.startedAt), [800, 1_100, 1_400],
       "a mid-turn window does not invent a new turn or pull an earlier boundary into the window");
@@ -275,7 +298,7 @@ test("model output bounds the window without starting a phase", () => {
     addTurn("turn", 0);
     call(1, "turn", 0, 100, "Read", { args: { file_path: "a.ts" }, namespace: "claude" });
     assistant(2, "turn", 1, 900);
-    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null });
+    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null, window: null });
     assert.ok(facts);
     assert.deepEqual(facts.events.map(event => event.kind), ["call", "output"]);
     assert.equal(facts.events[1]?.endsAt, 1_400, "final model work carries its own end");
@@ -297,7 +320,7 @@ test("a measured duration fills a completed-only observation instead of a zero-w
       VALUES (1, 0, 'completed', 'Edit', 'dynamic', 'claude', '{"file_path":"b.ts"}')`).run();
     db.prepare(`INSERT INTO thread_item_timelines(item_id, started_at, completed_at, first_seen_at, last_seen_at)
       VALUES (1, NULL, 200, 200, 200)`).run();
-    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null });
+    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null, window: null });
     assert.ok(facts);
     const edit = facts.events.find(event => event.position === 1)?.call;
     assert.ok(edit);
@@ -313,7 +336,7 @@ test("a running call in a live turn measures to this read, while a settled turn'
     addTurn("live", 1, "inProgress");
     shell(2, "live", 0, 200, { state: "inProgress", durationMs: 0 });
     const before = Date.now();
-    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null });
+    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null, window: null });
     assert.ok(facts);
     const settled = facts.events.find(event => event.position === 1)?.call;
     const live = facts.events.find(event => event.position === 2)?.call;
@@ -334,12 +357,12 @@ test("a live turn's work runs to this read, while an unended settled turn and a 
     db.prepare(`INSERT INTO thread_turn_model_responses(turn_id, model_response, requested_at, first_output_at, completed_at)
       VALUES ('live', 'r1', 150, 190, NULL)`).run();
     const before = Date.now();
-    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null });
+    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null, window: null });
     assert.ok(facts);
     const [stopped, live] = facts.turns;
     assert.equal(stopped?.endedAt, 1, "a settled turn without an end never grows to now");
     assert.ok((live?.endedAt ?? 0) >= before, "a live turn is current work");
-    assert.deepEqual(facts.responses, [{ completedAt: null, firstOutputAt: 190, modelResponse: "r1", requestedAt: 150, turnId: "live" }]);
+    assert.deepEqual(facts.responses, [{ completedAt: null, firstOutputAt: 190, modelResponse: "r1", requestedAt: 150, turnId: "live", usage: null }]);
     assert.equal(new WorkbenchThreadTimelineRepository(db).readTurn("live")?.turns[0]?.endedAt, 1);
   } finally { db.close(); }
 });
@@ -350,7 +373,7 @@ test("a denied edit attempt is not an applied edit, so it never becomes the last
     addTurn("turn", 0);
     call(1, "turn", 0, 100, "Edit", { args: { file_path: "a.ts" }, namespace: "claude", state: "failed", success: 0 });
     fileChange(2, "turn", 1, 200, ["C:/project/b.ts"], "declined");
-    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null });
+    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null, window: null });
     assert.ok(facts);
     assert.deepEqual(facts.events.flatMap(event => event.call ? [event.call.activity] : []), ["tool", "tool"]);
     const activity = new WorkbenchThreadTimelineRepository(db).readActivity("thread");
@@ -423,7 +446,7 @@ test("activity for an unknown thread is empty rather than a failure", () => {
   const { db } = fixture();
   try {
     assert.deepEqual(new WorkbenchThreadTimelineRepository(db).readActivity("missing"), { lastEditAt: null, lastParentMessageAt: null, mode: null, runningCalls: [] });
-    assert.equal(new WorkbenchThreadTimelineRepository(db).read("missing", { since: null, until: null }), null);
+    assert.equal(new WorkbenchThreadTimelineRepository(db).read("missing", { since: null, until: null, window: null }), null);
   } finally { db.close(); }
 });
 
@@ -440,7 +463,7 @@ test("header facts come from the thread, its first turn and its latest context m
       serviceTier: null, agentPath: null, contextWindowTokens: 1_000_000,
     } };
     new WorkbenchTurnProfileRepository(db).record("thread", "turn", profile);
-    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null });
+    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null, window: null });
     assert.ok(facts);
     assert.equal(facts.title, "Lovage");
     assert.equal(facts.harness, "claude");
@@ -463,7 +486,7 @@ test("the window reports expired turns and only reads usage for turns it shows",
     addTurn("visible", 1, "completed", 900);
     call(1, "visible", 0, 800, "Read", { args: { file_path: "a.ts" }, namespace: "claude" });
     usage("visible", "claude-sonnet-4-5", 1_000);
-    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: 700, until: null });
+    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: 700, until: null, window: null });
     assert.ok(facts);
     assert.equal(facts.expiredTurns, 1);
     assert.deepEqual(facts.turns.map(turn => turn.turnId), ["visible"], "a bounded window never prices turns it does not show");
@@ -483,7 +506,7 @@ test("usage preserves an expired turn between visible turns instead of pricing i
     usage("missing", "other-model", 200);
     usage("last", "last-model", 300);
     expired("missing");
-    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null });
+    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null, window: null });
     assert.ok(facts);
     assert.deepEqual(facts.turns.map(turn => turn.turnId), ["first", "missing", "last"]);
   } finally { db.close(); }
@@ -497,7 +520,7 @@ test("native non-callable tools remain visible as calls", () => {
     db.prepare("INSERT INTO thread_item_operations(item_id, source_kind, source_revision) VALUES (1, 'tool', 0)").run();
     db.prepare(`INSERT INTO thread_operation_tool_sources(item_id, source_revision, tool_kind, state, tool_name, duration_ms)
       VALUES (1, 0, 'collaboration', 'completed', 'spawn_agent', 50)`).run();
-    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null });
+    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null, window: null });
     assert.ok(facts);
     assert.equal(facts.events.filter(event => event.call).length, 1);
   } finally { db.close(); }
@@ -511,7 +534,7 @@ test("the bounded window retains the newest work and reports omitted older items
     db.transaction(() => {
       for (let id = 1; id <= count; id += 1) assistant(id, "turn", id - 1, id);
     })();
-    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null });
+    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null, window: null });
     assert.ok(facts);
     assert.equal(facts.truncated, true);
     assert.ok(facts.events.length > 0 && facts.events.length < count);
@@ -525,7 +548,7 @@ test("policy stops are read from the recorded execution error, not guessed", () 
   try {
     addTurn("turn", 0);
     shell(1, "turn", 0, 100, { errorText: `${SUBAGENT_SHELL_POLICY_STOP_MARKER} after 30s (rule: default).`, state: "timedOut" });
-    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null });
+    const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null, window: null });
     assert.ok(facts);
     assert.equal(facts.events[0]?.call?.stoppedByPolicy, true);
   } finally { db.close(); }

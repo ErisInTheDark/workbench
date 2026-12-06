@@ -30,7 +30,7 @@ import type { WorkbenchQuestionnaireHistoryEntryState } from "workbench-shared/w
 import type WorkbenchThreadIdentityController from "../../thread/WorkbenchThreadIdentityController";
 import type { WorkbenchTurnIdentityMetadata } from "../../database/thread-identity/workbench-thread-identity-types";
 import type WorkbenchTranscriptIdentityController from "../../transcript/WorkbenchTranscriptIdentityController";
-import type { WorkbenchTranscriptItemLifecycle } from "../../database/transcript/workbench-transcript-types";
+import type { ToolResultSpill, WorkbenchTranscriptItemLifecycle } from "../../database/transcript/workbench-transcript-types";
 import type {
   WorkbenchTranscriptAtomicObservation, WorkbenchTranscriptContextCompactionObservation,
 } from "../../database/transcript/workbench-transcript-types";
@@ -41,7 +41,7 @@ import {
 } from "./open-code-source-id";
 import type { WorkbenchToolTranscriptReference, ProviderToolResult } from "../provider-execution";
 import { recordedOpenCodeToolKind } from "./open-code-tool-kind";
-import type { ThreadTokenUsage } from "workbench-shared/workbench/thread/thread-context-usage";
+import { modelResponseUsage, type ThreadTokenUsage } from "workbench-shared/workbench/thread/thread-context-usage";
 import type { TurnUsage } from "../../transcript/TurnUsageHydrator";
 
 export interface OpenCodeTranscriptOwners {
@@ -397,6 +397,12 @@ export default class OpenCodeTranscriptAdapter {
     return { ...input, itemId };
   }
 
+  async spilledToolTranscript(reference: WorkbenchToolTranscriptReference, spill: ToolResultSpill) {
+    await this.owners.transcript.record([{
+      kind: "toolResultSpill", threadId: reference.threadId, turnId: reference.turnId, itemId: reference.itemId, spill,
+    }], { source: "workbench" });
+  }
+
   async finishToolTranscript(reference: WorkbenchToolTranscriptReference, result: ProviderToolResult) {
     const observedAt = Date.now();
     await this.recordItem({
@@ -689,13 +695,14 @@ export default class OpenCodeTranscriptAdapter {
         };
       }), ...group.messages.flatMap(message => message.type === "assistant" ? [{
         // OpenCode creates the step before its own pre-request work, so this measures harness ready to first token.
-        kind: "modelResponseTiming" as const,
+        kind: "modelResponse" as const,
         threadId: identity.threadId,
         turnId: turn.turnId,
         modelResponse: message.id,
         requestedAt: message.time.created,
         firstOutputAt: message.time.streamed ?? null,
         completedAt: message.time.completed ?? null,
+        usage: message.tokens ? modelResponseUsage(openCodeTokenBreakdown(message.tokens)) : null,
       }] : [])];
     }), ...usageObservations];
     const window = options.window;

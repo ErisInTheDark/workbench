@@ -9,7 +9,7 @@ import type { ThreadTimelineCall, ThreadTimelineEvent, ThreadTimelineTurn } from
 import { analyseTurnWork } from "./turn-work.ts";
 
 const turn = (admittedAt: number, endedAt: number): ThreadTimelineTurn => ({
-  admittedAt, endedAt, model: null, provider: "codex", turnId: "turn", turnIndex: 0, usage: null,
+  admittedAt, endedAt, model: null, provider: "codex", session: "s1", turnId: "turn", turnIndex: 0, usage: null,
 });
 const event = (fact: Pick<ThreadTimelineEvent, "at" | "kind"> & Partial<ThreadTimelineEvent>): ThreadTimelineEvent => ({
   modelResponse: null, position: 0, turnId: "turn", turnIndex: 0, ...fact,

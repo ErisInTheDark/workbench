@@ -256,6 +256,24 @@ test("tool filters, multipart outputs and opaque opt-in narrow search", () => {
   } finally { db.close(); }
 });
 
+test("a spilled tool result counts what it recorded and what its model received, and names where the whole text went", () => {
+  const { db, read, addRoot } = fixture();
+  try {
+    addRoot(20, "wb-one", "tool:big", "operation");
+    db.prepare("INSERT INTO thread_item_operations(item_id, source_kind, source_revision) VALUES (20, 'tool', 0)").run();
+    db.prepare("INSERT INTO thread_operation_tool_sources(item_id, source_revision, tool_kind, state, tool_name) VALUES (20, 0, 'callable', 'completed', 'transcript_read')").run();
+    db.prepare(`INSERT INTO thread_operation_callable_tool_sources(item_id, source_revision, state, tool_name, callable_kind, server_name, arguments_json)
+      VALUES (20, 0, 'completed', 'transcript_read', 'mcp', 'wb', '{}')`).run();
+    db.prepare("INSERT INTO thread_callable_mcp_results(item_id, source_revision) VALUES (20, 0)").run();
+    db.prepare(`INSERT INTO thread_callable_mcp_result_content(item_id, source_revision, content_index, content_kind, text)
+      VALUES (20, 0, 0, 'text', ?)`).run("x".repeat(50_000));
+    db.prepare("INSERT INTO thread_callable_result_spills(item_id, saved_path, delivered_chars) VALUES (20, 'C:/spill/output.txt', 9000)").run();
+    const row = read({ action: "read", query: null, threads: ["wb-one"], limit: 1 }).rows[0]!;
+    assert.deepEqual(row.counts, { outputChars: 50_000, deliveredChars: 9_000 });
+    assert.ok(row.fields.some(field => field.path[0] === "spilledTo" && field.value === "C:/spill/output.txt"));
+  } finally { db.close(); }
+});
+
 test("file filter finds every edit route by either slash style, failed attempts included", () => {
   const { db, read, addRoot } = fixture();
   try {

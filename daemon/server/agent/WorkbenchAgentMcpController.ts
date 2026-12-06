@@ -2,7 +2,7 @@
  * Exports:
  * - WorkbenchAgentMcpControllerOptions: inject trusted identity resolution, caller audience, cancellation, wait deadlines, hosted-shell approval, subagent shell policy caps, compaction state, and command execution ports.
  * - default WorkbenchAgentMcpController: one MCP generation's short steps (list, call, finish) for typed wb tools, served through the thin ingress, including any Workbench tool found and run at its current schema on server `wb` of `mcp_tools`/`mcp_call`, with its result kept on request, per-caller audience gates, the thread's mode and guards on calls served here (shells and
- *   server `wb` search and request), wait timeouts with non-error timed-out results, short time caps on a compacting thread's tools and shells, the transcript-free user-message acknowledgement for providers that host it, text-only results for providers whose model reads structured content, oversized results spilled except where a code-mode script reads them whole (its shell results naming their structured streams instead of repeating them), plus each audience's served tool specs for prompt-cost accounting and their content fingerprint for prefix staleness.
+ *   server `wb` search and request), wait timeouts with non-error timed-out results, short time caps on a compacting thread's tools and shells, the transcript-free user-message acknowledgement for providers that host it, text-only results for providers whose model reads structured content, oversized results spilled, and the spill noted on the recorded call, except where a code-mode script reads them whole (its shell results naming their structured streams instead of repeating them), plus each audience's served tool specs for prompt-cost accounting and their content fingerprint for prefix staleness.
  */
 import { createHash } from "node:crypto";
 import type http from "node:http";
@@ -191,6 +191,8 @@ function textResult(text: string): CallToolResult {
 
 /** What a call is recorded as: the tool the agent named, even when `mcp_call` runs a deferred command. */
 type ToolTranscriptIdentity = { tool: string; input: object };
+/** A finished call's result and the transcript reference it was recorded under, if any. */
+type TranscribedResult = { result: CallToolResult; transcript: WorkbenchToolTranscriptReference | null };
 
 const [MCP_TOOLS_COMMAND, MCP_REQUEST_COMMAND, MCP_CALL_COMMAND] = WORKBENCH_MCP_COMMANDS;
 const isMcpHostingCommand = (definition: WorkbenchAgentCommandDefinition) =>
@@ -470,7 +472,8 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     const threadId = async () => (await this.tools(scope.provider).caller(
       ProviderToolMetadataSchema.parse(call.meta ?? {}), call.signal, { clientScope: scope.clientScope },
     )).threadId;
-    return { ...step, result: await this.wireResult(scope, call.name, toolName, step.result, threadId, call.signal) };
+    const transcript = (step.transcript ?? null) as WorkbenchToolTranscriptReference | null;
+    return { kind: "result", result: await this.wireResult(scope, call.name, toolName, step.result, { threadId, transcript }, call.signal) };
   }
 
   private servedInCodeMode(name: string) {
@@ -480,20 +483,28 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
 
   /**
    * What the caller receives, after the transcript recorded the whole result. Oversized results spill, unless the tool's text is the
-   * point or a code-mode script, not the model, reads it. Providers whose model reads structured content instead of text get only the
-   * text, which carries every agent-facing line; the shell declares an output schema, so its structured result stays.
+   * point or a code-mode script, not the model, reads it; a spill is noted on the recorded call, so readers know what the model got.
+   * Providers whose model reads structured content instead of text get only the text, which carries every agent-facing line; the
+   * shell declares an output schema, so its structured result stays.
    */
   private async wireResult(
-    scope: WorkbenchMcpScope, calledName: string, toolName: string, whole: CallToolResult, threadId: () => Promise<string>, signal: AbortSignal,
+    scope: WorkbenchMcpScope, calledName: string, toolName: string, whole: CallToolResult,
+    caller: { threadId: () => Promise<string>; transcript: WorkbenchToolTranscriptReference | null }, signal: AbortSignal,
   ): Promise<CallToolResult> {
-    const description = await this.tools(scope.provider).describe();
+    const tools = this.tools(scope.provider);
+    const description = await tools.describe();
     const scripted = Boolean(description.nestsCodeModeTools) && this.servedInCodeMode(calledName);
     const fullOutput = scripted
       || this.listCommands().some(candidate => candidate.mcpFullOutput && getWorkbenchAgentCommandToolName(candidate) === toolName);
-    const result = fullOutput ? whole : await spillToolResult(whole, {
-      save: async text => await this.spillToolOutput(await threadId(), text),
+    const { result, spill } = fullOutput ? { result: whole, spill: null } : await spillToolResult(whole, {
+      save: async text => await this.spillToolOutput(caller.transcript?.threadId ?? await caller.threadId(), text),
       signal,
     });
+    if (spill && caller.transcript && tools.transcript) {
+      // A lost note only leaves the recorded result looking delivered whole; the call still answers.
+      await tools.transcript.spilled(caller.transcript, spill).catch((error: unknown) =>
+        this.log({ source: "MCP", subject: "transcript spill note", status: "failed", error: sanitizeError(error) }));
+    }
     if (scripted && CODE_MODE_SHELL_TOOLS.has(toolName)) return withoutRepeatedShellOutput(result);
     if (toolName === WORKBENCH_SHELL_MCP_TOOL_NAME || result.structuredContent === undefined) return result;
     if (!description.modelReadsStructuredContent) return result;
@@ -537,17 +548,17 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
       if (definition === MCP_TOOLS_COMMAND && (workbenchServer || (!routing.server && deferred.size))) {
         const findable = await this.callerSearchableCommands(scope, call, tools, routing.query);
         const section = formatWorkbenchToolSection([...findable].map(([name, tool]) => this.toolSpec(name, tool, shape)), routing.query);
-        const result = workbenchServer
+        const answered = workbenchServer
           ? await this.serveByHand(scope, call, tools, input, async () => textResult(section))
           : await this.callTool(definition, input, call.meta, scope.clientScope, call.requestId, call.signal, tools, {
             decorate: listed => ({ ...listed, content: [...listed.content, { type: "text", text: section }] }),
           });
-        return { kind: "result", result };
+        return { kind: "result", ...answered };
       }
       if (definition === MCP_REQUEST_COMMAND && workbenchServer) {
         return {
           kind: "result",
-          result: await this.serveByHand(scope, call, tools, input, async () => ({
+          ...await this.serveByHand(scope, call, tools, input, async () => ({
             ...textResult(`Workbench tools need no enabling; call them with mcp_call on server ${WORKBENCH_MCP_SERVER_NAME}.`), isError: true,
           })),
         };
@@ -575,7 +586,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
       } : null;
       return {
         kind: "result",
-        result: await this.callTool(target.definition, commandInput, call.meta, scope.clientScope, call.requestId, call.signal, tools, {
+        ...await this.callTool(target.definition, commandInput, call.meta, scope.clientScope, call.requestId, call.signal, tools, {
           transcript,
           ...decorate ? { decorate } : {},
         }),
@@ -594,7 +605,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     const text = call.batchTurn === "skipped" ? SKIPPED_AFTER_FAILURE_TEXT : BATCH_TURN_INTERRUPTION_TEXT;
     return {
       kind: "result",
-      result: await this.observeTool(call.name, input, call.meta, scope.clientScope, call.signal, tools,
+      ...await this.observeTool(call.name, input, call.meta, scope.clientScope, call.signal, tools,
         async () => ({ content: [{ type: "text", text }], isError: true })),
     };
   }
@@ -661,20 +672,18 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
       if (started.reference) registered.registration.setWorkbenchThreadId(started.reference.threadId);
     } catch (error) {
       registered.registration.unregister();
-      const result = this.commandFailure(definition, error, registered.signal);
-      return { kind: "result", result: await this.finishTranscript(tools, started.reference, result) };
+      return await this.finishedStep(tools, started.reference, this.commandFailure(definition, error, registered.signal));
     }
     if (registered.signal.aborted) {
       registered.registration.unregister();
-      const result = this.commandFailure(definition, registered.signal.reason, registered.signal);
-      return { kind: "result", result: await this.finishTranscript(tools, started.reference, result) };
+      return await this.finishedStep(tools, started.reference, this.commandFailure(definition, registered.signal.reason, registered.signal));
     }
     const prepared = await this.prepareCommand(
       definition, input, call.meta, clientScope, call.requestId, registered.signal, tools, registered, started.reference,
     );
     if (prepared.kind === "result") {
       prepared.unregister?.();
-      return { kind: "result", result: await this.finishTranscript(tools, started.reference, prepared.result) };
+      return await this.finishedStep(tools, started.reference, prepared.result);
     }
     return {
       kind: "detached",
@@ -685,6 +694,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
         calledName: call.name,
         toolName,
         transcript: started.reference,
+        ...(call.meta ? { meta: call.meta } : {}),
         unregister: prepared.unregister,
       },
     };
@@ -734,11 +744,10 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     const recorded = Object.keys(rowFacts).length ? { ...result, structuredContent: { ...result.structuredContent, ...rowFacts } } : result;
     const reference = call.transcript as WorkbenchToolTranscriptReference | null;
     const finished = await this.finishTranscript(tools, reference, recorded, result);
-    const threadId = async () => {
-      if (!reference) throw new Error("This call has no thread to save output for.");
-      return reference.threadId;
-    };
-    return await this.wireResult(scope, call.calledName, call.toolName, finished, threadId, call.signal);
+    // Providers that record their own calls (Codex) leave no reference, so the call's metadata names its thread instead.
+    const threadId = async () => call.collect?.threadId
+      ?? (await tools.caller(ProviderToolMetadataSchema.parse(call.meta ?? {}), call.signal, { clientScope: scope.clientScope })).threadId;
+    return await this.wireResult(scope, call.calledName, call.toolName, finished, { threadId, transcript: reference }, call.signal);
   }
 
   /** The row stays running; only the call answers, with the output so far and the id `shell_wait` collects. */
@@ -779,7 +788,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
         owner: this.runtimeOwner, policy: "preserve-across-reload", steerInterruptible: true, toolName: call.name,
       });
     } catch (error) {
-      return { kind: "result", result: await this.finishTranscript(tools, started.reference, this.shellWaitFailure(error, call.signal)) };
+      return await this.finishedStep(tools, started.reference, this.shellWaitFailure(error, call.signal));
     }
     const deadline = input.timeoutMs === undefined ? [] : [this.createWaitDeadline(input.timeoutMs)];
     const signal = AbortSignal.any([call.signal, registration.signal, ...deadline]);
@@ -789,12 +798,12 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
       registration.setWorkbenchThreadId(threadId);
     } catch (error) {
       registration.unregister();
-      return { kind: "result", result: await this.finishTranscript(tools, started.reference, this.shellWaitFailure(error, signal)) };
+      return await this.finishedStep(tools, started.reference, this.shellWaitFailure(error, signal));
     }
     const denial = await this.refuseHandServedCall(threadId, call.name, input);
     if (denial) {
       registration.unregister();
-      return { kind: "result", result: await this.finishTranscript(tools, started.reference, { isError: true, content: [{ type: "text", text: denial }] }) };
+      return await this.finishedStep(tools, started.reference, { isError: true, content: [{ type: "text", text: denial }] });
     }
     if (stop) this.requestRegistry.stopYieldedShell(threadId, input.shellId);
     registration.markDrainIndependent();
@@ -867,12 +876,11 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     if (started.kind === "failed") return { kind: "result", result: started.result };
     const input = started.reference && this.isCompacting(started.reference.threadId)
       ? { ...requested, timeout_ms: compactionShellTimeoutMs(requested.timeout_ms) } : requested;
-    const finishFailure = async (error: unknown, signal: AbortSignal): Promise<WorkbenchMcpToolStep> => ({
-      kind: "result", result: await this.finishTranscript(tools, started.reference, this.shellFailure(error, signal)),
-    });
+    const finishFailure = async (error: unknown, signal: AbortSignal) =>
+      await this.finishedStep(tools, started.reference, this.shellFailure(error, signal));
     // The recorded call already names its Workbench thread; unrecorded shells have no thread to restrict.
     const denial = started.reference ? await this.refuseHandServedCall(started.reference.threadId, WORKBENCH_SHELL_MCP_TOOL_NAME, input) : null;
-    if (denial) return { kind: "result", result: await this.finishTranscript(tools, started.reference, { isError: true, content: [{ type: "text", text: denial }] }) };
+    if (denial) return await this.finishedStep(tools, started.reference, { isError: true, content: [{ type: "text", text: denial }] });
     let limit: WorkbenchAgentMcpShellLimit | null;
     try {
       limit = started.reference ? await this.readShellLimit(started.reference.threadId, input.command) : null;
@@ -913,6 +921,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     const detached: WorkbenchMcpDetachedCall = {
       ...(this.injectedExecuteShell ? { executeShell: this.injectedExecuteShell } : {}),
       shell: prepared, signal, calledName: call.name, toolName: "shell", transcript: started.reference,
+      ...(call.meta ? { meta: call.meta } : {}),
       unregister: registration.unregister,
       ...(registration.shellQueue ? { shellQueue: registration.shellQueue } : {}),
       // The yield clock starts once the command is admitted, so an approval wait never counts against it; a steer yields at once.
@@ -1001,7 +1010,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
       decorate = result => result,
       transcript = { tool: getWorkbenchAgentCommandToolName(definition), input },
     }: { decorate?: (result: CallToolResult) => CallToolResult | Promise<CallToolResult>; transcript?: ToolTranscriptIdentity } = {},
-  ) {
+  ): Promise<TranscribedResult> {
     const execute = async (reference: WorkbenchToolTranscriptReference | null) =>
       await decorate(await this.executeTool(definition, input, meta, clientScope, requestId, signal, tools, reference));
     if (definition.hideMcpTranscript) {
@@ -1038,11 +1047,11 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     tool: string, input: object, meta: Record<string, unknown> | undefined, clientScope: string, signal: AbortSignal,
     tools: WorkbenchProviderTools, execute: (reference: WorkbenchToolTranscriptReference | null) => Promise<CallToolResult>,
     capture: (result: CallToolResult) => CallToolResult = result => result,
-  ): Promise<CallToolResult> {
+  ): Promise<TranscribedResult> {
     const started = await this.startTranscript(tool, input, meta, clientScope, signal, tools);
-    if (started.kind === "failed") return started.result;
+    if (started.kind === "failed") return { result: started.result, transcript: null };
     const result = await execute(started.reference);
-    return await this.finishTranscript(tools, started.reference, capture(result), result);
+    return { result: await this.finishTranscript(tools, started.reference, capture(result), result), transcript: started.reference };
   }
 
   private async startTranscript(
@@ -1060,6 +1069,12 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
       this.log({ source: "MCP", subject: `${tool} transcript admission`, status: "failed", error: sanitizeError(error) });
       return { kind: "failed", result: { content: [{ type: "text", text: "Tool was not executed because transcript admission failed." }], isError: true } };
     }
+  }
+
+  private async finishedStep(
+    tools: WorkbenchProviderTools, reference: WorkbenchToolTranscriptReference | null, result: CallToolResult,
+  ): Promise<WorkbenchMcpToolStep> {
+    return { kind: "result", result: await this.finishTranscript(tools, reference, result), transcript: reference };
   }
 
   private async finishTranscript(

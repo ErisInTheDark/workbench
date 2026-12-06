@@ -16,6 +16,7 @@ import type { WorkbenchThreadId, WorkbenchTurnId, WorkbenchItemId } from "workbe
 import type { WorkbenchShellResult } from "workbench-shared/workbench/commands/workbench-shell-command";
 import type { CodexExecRequest } from "./codex/codex-exec-protocol";
 import type { WorkbenchFileClaimCheckResult } from "../lib/workbench/file-claim-check";
+import type { ToolResultSpill } from "../database/transcript/workbench-transcript-types";
 
 const jsonValue: z.ZodType<JsonValue> = z.lazy(() => z.union([
   z.null(), z.boolean(), z.number(), z.string(), z.array(jsonValue), z.record(z.string(), jsonValue),
@@ -46,6 +47,8 @@ export interface WorkbenchToolTranscriptReference {
 export interface WorkbenchToolTranscript {
   start(input: { tool: string; arguments: JsonValue; metadata: ProviderToolMetadata }, signal: AbortSignal, context?: ProviderToolRequestContext): Promise<WorkbenchToolTranscriptReference | null>;
   finish(reference: WorkbenchToolTranscriptReference, result: ProviderToolResult): Promise<void>;
+  /** The finished result's model-facing copy spilled; the recorded result stays whole. */
+  spilled(reference: WorkbenchToolTranscriptReference, spill: ToolResultSpill): Promise<void>;
 }
 
 export interface ProviderToolRequestContext {

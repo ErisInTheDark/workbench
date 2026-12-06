@@ -3,7 +3,7 @@
  * - TranscriptCommandSelection: a query as its caller wrote it, before caller scope is applied.
  * - transcriptCommand: build native-shell commands from validated query selections.
  * - transcriptPageOutput: attach exact continuation commands and caller warnings to bounded item data.
- * - renderTranscriptPage: render compact grouped item data, search evidence, caller warnings and incomplete-storage warnings.
+ * - renderTranscriptPage: render compact grouped item data, search hits as excerpts, caller warnings and incomplete-storage warnings.
  */
 import path from "node:path";
 import type { HistoryField, HistoryPage, HistoryQuery, HistoryScope } from "../database/history/history-query-contract";
@@ -167,7 +167,9 @@ export function renderTranscriptPage(query: TranscriptCommandSelection, page: Hi
     if (!item && row.createdAt !== null) lines.push(`  time: ${new Date(row.createdAt).toISOString()}`);
     for (const [key, count] of Object.entries(row.counts)) lines.push(`  ${key}: ${count}`);
     if (row.excerpt) lines.push(`  match: ${row.excerpt}`);
-    lines.push(...renderFields(row.fields, preview, cwd));
+    // A search hit's excerpt already shows why it matched; its full fields are one `show` away.
+    const fields = row.excerpt ? row.fields.filter(field => field.path.length === 1 && field.path[0] === "tool") : row.fields;
+    lines.push(...renderFields(fields, preview, cwd));
   }
   if (output.newerCommand) lines.push("", `newer: ${output.newerCommand}`);
   if (output.nextCommand) lines.push("", output.nextCommand);

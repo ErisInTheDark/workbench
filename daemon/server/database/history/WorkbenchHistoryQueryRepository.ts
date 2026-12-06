@@ -14,7 +14,7 @@ import { WORKBENCH_TOOL_SERVERS } from "../stats/WorkbenchToolStatsRepository.ts
 import { agentMessageOutputSql, registerTranscriptAgentMessageFunction } from "../transcript/transcript-agent-message-sql.ts";
 import WorkbenchTranscriptRepository from "../transcript/WorkbenchTranscriptRepository.ts";
 import { historyFileFilterSql, historyKindSql, sqlList } from "./history-fields.ts";
-import { expandTranscriptFields, previewTranscriptFields, transcriptItemFields } from "./history-item-fields.ts";
+import { expandTranscriptFields, previewTranscriptFields, transcriptItemFields, transcriptItemOutputChars } from "./history-item-fields.ts";
 import { isNarrativeUserMessage, narrativeRecords, retainedNarrativeRecord } from "./history-narrative.ts";
 import {
   HISTORY_NARRATIVE_KINDS,
@@ -86,9 +86,12 @@ function signature(query: HistoryQuery) {
   return digest(JSON.stringify(selection));
 }
 function encode(cursor: Cursor) { return Buffer.from(JSON.stringify(cursor)).toString("base64url"); }
-function entry(row: ItemRow, fields: HistoryField[]): HistoryRow {
+/** One projected item's display fields and its counts. */
+interface Projected { fields: HistoryField[]; counts: Record<string, number> }
+
+function entry(row: ItemRow, fields: HistoryField[], counts: Record<string, number> = {}): HistoryRow {
   return { id: row.publicId, threadId: row.threadId, turnId: row.turnId, projectId: row.projectId,
-    title: row.title.slice(0, 300), kind: row.kind, createdAt: row.createdAt, fields, counts: {} };
+    title: row.title.slice(0, 300), kind: row.kind, createdAt: row.createdAt, fields, counts };
 }
 function displayField(name: string, value: HistoryField["value"]): HistoryField { return { path: [name], value }; }
 function fieldText(fields: readonly HistoryField[]) {
@@ -305,6 +308,10 @@ export default class WorkbenchHistoryQueryRepository {
     }
   }
 
+  /**
+   * Each item's fields and counts. Every tool item counts its recorded output the same way whatever its kind, and a result
+   * Workbench spilled also counts what its model received and names where the whole text went.
+   */
   private projected(rows: readonly { id: number; threadId: string }[], opaque: boolean) {
     const items = new Map<number, WorkbenchProjectedTranscriptItem>();
     const repository = new WorkbenchTranscriptRepository(this.database);
@@ -315,7 +322,26 @@ export default class WorkbenchHistoryQueryRepository {
       }
       for (const { root, item } of projection.data) items.set(root.id, item);
     }
-    return new Map([...items].map(([id, item]) => [id, transcriptItemFields(item, opaque)]));
+    const spills = this.spills([...items.keys()]);
+    return new Map([...items].map(([id, item]): [number, Projected] => {
+      const outputChars = transcriptItemOutputChars(item);
+      const spill = spills.get(id);
+      return [id, {
+        fields: [...transcriptItemFields(item, opaque), ...spill?.saved_path ? [displayField("spilledTo", spill.saved_path)] : []],
+        counts: {
+          ...outputChars === null ? {} : { outputChars },
+          ...spill ? { deliveredChars: spill.delivered_chars } : {},
+        },
+      }];
+    }));
+  }
+
+  private spills(ids: readonly number[]) {
+    if (!ids.length) return new Map<number, { delivered_chars: number; saved_path: string | null }>();
+    const rows = this.database.prepare(`SELECT item_id, saved_path, delivered_chars FROM thread_callable_result_spills
+      WHERE item_id IN (SELECT value FROM json_each(@ids))`).all({ ids: JSON.stringify(ids) }) as
+      Array<{ delivered_chars: number; item_id: number; saved_path: string | null }>;
+    return new Map(rows.map(row => [row.item_id, row]));
   }
 
   private readItems(query: HistoryQuery, coverage: Coverage): HistoryPage {
@@ -350,9 +376,12 @@ export default class WorkbenchHistoryQueryRepository {
       older = before.more;
       newer = anchor !== null;
     }
-    const fields = this.projected(rows, query.opaque);
+    const projected = this.projected(rows, query.opaque);
     return this.page(coverage, {
-      rows: rows.map(row => entry(row, previewTranscriptFields(fields.get(row.id)!))),
+      rows: rows.map(row => {
+        const { fields, counts } = projected.get(row.id)!;
+        return entry(row, previewTranscriptFields(fields), counts);
+      }),
       older, newer,
       ...(query.threads.length === 1 ? this.gaps(query.threads[0]!, rows.map(row => row.turnIndex), anchor?.turnIndex ?? null, { older, newer, query }) : {}),
     });
@@ -527,13 +556,13 @@ export default class WorkbenchHistoryQueryRepository {
 
   private show(query: HistoryQuery, cursor: Cursor, coverage: Coverage): HistoryPage {
     const row = this.locate(query, query.item!);
-    const fields = this.projected([row], query.opaque).get(row.id)!;
+    const { fields, counts } = this.projected([row], query.opaque).get(row.id)!;
     const revision = digest(JSON.stringify(fields));
     if (cursor.revision && cursor.revision !== revision) throw new HistoryQueryError("Item changed since this expansion cursor. Read the item again.");
     const expanded = expandTranscriptFields(fields, cursor.field ?? 0, cursor.fieldOffset);
     const nextCursor = expanded.next
       ? encode({ ...cursor, field: expanded.next.index, fieldOffset: expanded.next.offset, revision }) : null;
-    return this.page(coverage, { rows: [entry(row, expanded.fields)], nextCursor });
+    return this.page(coverage, { rows: [entry(row, expanded.fields, counts)], nextCursor });
   }
 
   /** Index hits of one clause: the clause itself, identifier words containing it, else its nearest spellings. */
@@ -671,12 +700,12 @@ export default class WorkbenchHistoryQueryRepository {
           if (full()) break;
         }
       } else {
-        const fields = this.projected(chunk.filter(row => row.id > 0), query.opaque);
+        const projected = this.projected(chunk.filter(row => row.id > 0), query.opaque);
         for (const row of chunk) {
           consumed += 1;
-          const own = row.id > 0 ? fields.get(row.id)! : [displayField("text", (row as ItemRow & { text: string }).text)];
-          const text = fieldText(own);
-          if (holdsPhrases(text, phrases)) rows.push({ ...entry(row, previewTranscriptFields(own)), excerpt: searchExcerpt(text, needles) });
+          const own = row.id > 0 ? projected.get(row.id)! : { fields: [displayField("text", (row as ItemRow & { text: string }).text)], counts: {} };
+          const text = fieldText(own.fields);
+          if (holdsPhrases(text, phrases)) rows.push({ ...entry(row, previewTranscriptFields(own.fields), own.counts), excerpt: searchExcerpt(text, needles) });
           if (full()) break;
         }
       }

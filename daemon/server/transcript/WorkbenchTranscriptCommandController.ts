@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default WorkbenchTranscriptCommandController: answer `wb transcript` with one history query in the items view per
- *   request, one bounded timeline analysis of one thread, or one thread's delivered instructions with their token breakdown and what its
+ *   request, one bounded timeline analysis of one thread or one of its context windows, or one thread's delivered instructions with their token breakdown and what its
  *   provider recorded sending, reading what Thread Recall reaches for named threads and the
  *   caller's own thread otherwise, widened only by an explicit scope to its subagents or project; a failed provider
  *   recovery warns and still reads stored history.
@@ -30,7 +30,7 @@ interface Options {
   materializeTurn(threadId: string, turnId: string, signal: AbortSignal): Promise<void>;
   read(query: HistoryQuery): Promise<HistoryPage>;
   /** One bounded timeline read of a named thread; null when the thread is unknown. */
-  readTimeline(threadId: string, window: { since: number | null; until: number | null }): Promise<ThreadTimelineFacts | null>;
+  readTimeline(threadId: string, range: { since: number | null; until: number | null; window: number | null }): Promise<ThreadTimelineFacts | null>;
   /** What a named thread's current session was given; null when it was never pinned. */
   readInstructions(threadId: string): Promise<ThreadInstructionsFacts | null>;
   /** What the thread's provider recorded sending as its current prefix; null when it keeps no record. */
@@ -107,10 +107,12 @@ export default class WorkbenchTranscriptCommandController {
         const headers = { "Cache-Control": "no-store" };
         return query.json
           ? Response.json({ threadId, ...facts, tokens, sent }, { headers })
-          : new Response(renderThreadInstructions(threadId, facts, tokens, sent), { headers: { ...headers, "Content-Type": "text/markdown; charset=utf-8" } });
+          : new Response(renderThreadInstructions(threadId, facts, tokens, sent, { text: query.text }), {
+            headers: { ...headers, "Content-Type": "text/markdown; charset=utf-8" },
+          });
       }
       if (query.action === "timeline") {
-        const facts = await this.options.readTimeline(scoped.threads[0]!, { since: query.since, until: query.until });
+        const facts = await this.options.readTimeline(scoped.threads[0]!, { since: query.since, until: query.until, window: query.window });
         signal.throwIfAborted();
         if (!facts) throw new HistoryQueryError(`Unknown Workbench thread: ${scoped.threads[0]}`);
         const analysis = analyseThreadTimeline(facts);

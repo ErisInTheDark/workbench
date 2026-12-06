@@ -1685,22 +1685,41 @@ export default class WorkbenchTranscriptRepository {
       }));
       return observation.threadId;
     }
-    if (observation.kind === "modelResponseTiming") {
+    if (observation.kind === "modelResponse") {
       this.#requiredTurn(observation.threadId, observation.turnId);
       const key = { turn_id: observation.turnId, model_response: observation.modelResponse };
       const existing = this.#one(selectRows(usageTables.threadTurnModelResponses, { where: key }));
       const earliest = (stored: number | null | undefined, observed: number | null) =>
         stored === null || stored === undefined ? observed : observed === null ? stored : Math.min(stored, observed);
+      // A response's usage only grows while it streams, and its reports can arrive out of order, so each count keeps its largest report.
+      const largest = (stored: number | null | undefined, observed: number | undefined) =>
+        stored === null || stored === undefined ? observed ?? null : observed === undefined ? stored : Math.max(stored, observed);
+      const { usage } = observation;
       this.#run(upsertRow(usageTables.threadTurnModelResponses, {
         ...key,
         // Re-reads never move a response's start later; a completion only fills in once known.
         requested_at: earliest(existing?.requested_at, observation.requestedAt),
         first_output_at: earliest(existing?.first_output_at, observation.firstOutputAt),
         completed_at: existing?.completed_at ?? observation.completedAt,
+        input_tokens: largest(existing?.input_tokens, usage?.inputTokens),
+        cached_input_tokens: largest(existing?.cached_input_tokens, usage?.cachedInputTokens),
+        cache_write_input_tokens: largest(existing?.cache_write_input_tokens, usage?.cacheWriteInputTokens),
+        output_tokens: largest(existing?.output_tokens, usage?.outputTokens),
       }, {
         conflictColumns: ["turn_id", "model_response"],
-        updateColumns: ["requested_at", "first_output_at", "completed_at"],
+        updateColumns: [
+          "requested_at", "first_output_at", "completed_at",
+          "input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens",
+        ],
       }));
+      return observation.threadId;
+    }
+    if (observation.kind === "toolResultSpill") {
+      const item = this.#one(selectRows(itemTables.threadItems, { where: { public_id: observation.itemId, thread_id: observation.threadId } }));
+      if (!item) throw new Error("A spilled result names an item this transcript never recorded.");
+      this.#run(upsertRow(operationSourceTables.threadCallableResultSpills, {
+        item_id: item.id, saved_path: observation.spill.savedPath, delivered_chars: observation.spill.deliveredChars,
+      }, { conflictColumns: ["item_id"], updateColumns: ["saved_path", "delivered_chars"] }));
       return observation.threadId;
     }
     if (observation.kind === "item") {

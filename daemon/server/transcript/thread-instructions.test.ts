@@ -84,14 +84,23 @@ test("the report shows provider additions and native tool specs in full, and say
     hash: "hash", matches: true, rebuilt,
   };
   const tokens = countThreadInstructionTokens(rebuilt, null, count);
-  const shown = renderThreadInstructions("thread", facts, tokens, { analysis: analyseSentPrompt(sent, rebuilt, count) });
+  const shown = renderThreadInstructions("thread", facts, tokens, { analysis: analyseSentPrompt(sent, rebuilt, count) }, { text: false });
   assert.ok(shown.includes("<permissions>sandboxed</permissions>"));
   assert.ok(shown.includes("<environment_context>cwd</environment_context>"));
   assert.ok(shown.includes("{\"native\":\"questions\"}"));
   assert.ok(!shown.includes("{\"wb\":1}"), "Workbench tool specs are counted, not repeated");
   assert.doesNotMatch(shown, /not counted:.*native tools/u);
 
-  const missing = renderThreadInstructions("thread", facts, tokens, { unavailable: "the rollout file is gone" });
+  const missing = renderThreadInstructions("thread", facts, tokens, { unavailable: "the rollout file is gone" }, { text: false });
   assert.ok(missing.includes("the rollout file is gone"));
   assert.match(missing, /not counted:.*native tools/u);
+});
+
+test("the rebuilt instruction text, by far the largest part, prints only when asked for", () => {
+  const facts: ThreadInstructionsFacts = { context: { harness: "codex", model: "model", workflowIds: ["default"] }, hash: "hash", matches: true, rebuilt };
+  const tokens = countThreadInstructionTokens(rebuilt, null, count);
+  const read = { unavailable: "no record" };
+  assert.ok(!renderThreadInstructions("thread", facts, tokens, read, { text: false }).includes("WORKBENCH BASE"));
+  const full = renderThreadInstructions("thread", facts, tokens, read, { text: true });
+  assert.ok(full.includes("WORKBENCH BASE") && full.includes("WORKBENCH DEVELOPER"));
 });

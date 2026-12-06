@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { WorkbenchProjectedTranscriptItem } from "workbench-shared/workbench/database/transcript/workbench-transcript-item-projection";
-import { expandTranscriptFields, previewTranscriptFields, transcriptItemFields } from "./history-item-fields";
+import { expandTranscriptFields, previewTranscriptFields, transcriptItemFields, transcriptItemOutputChars } from "./history-item-fields";
 import type { HistoryField } from "./history-query-contract";
 
 function generic(safeValue: Extract<WorkbenchProjectedTranscriptItem, { type: "generic" }>["safeValue"]): WorkbenchProjectedTranscriptItem {
@@ -70,6 +70,36 @@ test("many small fields resume at the next field without loss", () => {
     next = page.next;
   }
   assert.deepEqual(result, fields);
+});
+
+const shellCall = (stdout: string): Extract<WorkbenchProjectedTranscriptItem, { type: "mcpToolCall" }> => ({
+  type: "mcpToolCall", id: "item", server: "wb", tool: "shell", status: "completed", arguments: { command: "pwd" },
+  toolCallGroupId: "tool:abc", appContext: null, pluginId: null, readOnlyHint: null, error: null, durationMs: 5,
+  result: {
+    content: [{ type: "text", text: `Exit code: 0\nOutput:\n${stdout}` }],
+    structuredContent: { exitCode: 0, stdout, stderr: "warn", cwd: ".", shell: "pwsh" }, _meta: null,
+  },
+});
+
+test("every tool kind counts its recorded output the same way, wherever its kind stores it", () => {
+  assert.equal(transcriptItemOutputChars(shellCall("12345")), 9, "a shell counts its streams once, not the text that repeats them");
+  assert.equal(transcriptItemOutputChars({
+    type: "dynamicToolCall", id: "item", namespace: "claude", tool: "Read", arguments: {}, status: "completed",
+    contentItems: [{ type: "inputText", text: "abc" }, { type: "inputImage", imageUrl: "x" }, { type: "inputText", text: "de" }],
+    success: true, durationMs: 1,
+  }), 5);
+  assert.equal(transcriptItemOutputChars({
+    ...shellCall(""), tool: "rg", result: { content: [{ type: "text", text: "ab" }, { type: "text", text: "cde" }], structuredContent: null, _meta: null },
+  }), 5);
+  assert.equal(transcriptItemOutputChars(generic({ body: "not a tool" })), null);
+});
+
+test("a shell's repeated text and internal call grouping stay out of plain reads but not opaque ones", () => {
+  const plain = transcriptItemFields(shellCall("out"), false);
+  assert.ok(plain.some(field => field.path.join(".") === "result.structuredContent.stdout"));
+  assert.ok(plain.every(field => field.path[1] !== "content" && field.path[0] !== "toolCallGroupId"));
+  const opaque = transcriptItemFields(shellCall("out"), true);
+  assert.ok(opaque.some(field => field.path[1] === "content") && opaque.some(field => field.path[0] === "toolCallGroupId"));
 });
 
 test("opaque disclosure is opt-in and inline binary assets remain excluded", () => {

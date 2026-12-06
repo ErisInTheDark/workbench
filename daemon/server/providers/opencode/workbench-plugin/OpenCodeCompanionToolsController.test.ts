@@ -201,6 +201,7 @@ test("companion catalogue and decoded calls cross real MCP transport with full c
         assert.ok(starts.includes(reference));
         results.push(result);
       },
+      spilled: async () => undefined,
     },
   });
   const controller = new WorkbenchAgentMcpController({

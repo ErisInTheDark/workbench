@@ -462,6 +462,10 @@ export default class WorkbenchProviderHandle implements ForwardedWorkbenchProvid
         if (!tools.transcript) throw new Error(`Provider ${this.key} no longer supports admitted tool capture.`);
         return tools.transcript.finish(reference, result);
       }, "transcript.finish"),
+      spilled: (reference, spill) => this.tool(tools => {
+        if (!tools.transcript) throw new Error(`Provider ${this.key} no longer supports admitted tool capture.`);
+        return tools.transcript.spilled(reference, spill);
+      }, "transcript.spilled"),
     },
     prepareExecution: (request, signal) => this.tool(tools => {
       if (!tools.prepareExecution) throw new Error(`Provider ${this.key} does not support admitted execution.`);

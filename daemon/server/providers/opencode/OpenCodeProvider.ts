@@ -51,6 +51,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       transcript: {
         start: (input, context, caller) => threads.startToolTranscript(input, context, caller),
         finish: (reference, result) => threads.finishToolTranscript(reference, result),
+        spilled: (reference, spill) => threads.spilledToolTranscript(reference, spill),
       },
       resolveCaller: (nativeThreadId, signal) => threads.resolveToolCaller(nativeThreadId, signal),
       prepareExecution: createWorkbenchSandboxShell(context, { get }),

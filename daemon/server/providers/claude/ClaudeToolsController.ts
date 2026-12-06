@@ -34,6 +34,7 @@ export default class ClaudeToolsController implements WorkbenchProviderTools {
         });
       },
       finish: (reference, result) => options.transcript.finishToolTranscript(reference, result),
+      spilled: (reference, spill) => options.transcript.spilledToolTranscript(reference, spill),
     };
   }
 

@@ -29,6 +29,7 @@ import { WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
 import { WORKBENCH_PARENT_ONLY_TOOLS } from "workbench-shared/workbench/commands/workbench-tool-audience";
 import { refuseWorkbenchCommand } from "../lib/workbench/commands/workbench-command-audience";
 import type { WorkbenchAdmittedExecution, WorkbenchPreparedShell, WorkbenchProviderTools, ProviderToolResult, WorkbenchToolTranscriptReference } from "../providers/provider-execution";
+import type { ToolResultSpill } from "../database/transcript/workbench-transcript-types";
 import WorkbenchProviderDispatcher from "../providers/WorkbenchProviderDispatcher";
 import type WorkbenchProvider from "../providers/WorkbenchProvider";
 
@@ -75,6 +76,7 @@ for (const name of ["thread_state", "shell"]) {
           order.push("finish");
           results.push(result);
         },
+        spilled: async () => {},
       },
     };
     const controller = new WorkbenchAgentMcpController({
@@ -104,13 +106,17 @@ test("oversized results spill for the model only, except tools whose text is the
   const big = Array.from({ length: 3_000 }, (_, index) => `src/module${index}.ts:${index}: const value${index} = compute("item-${index}");\n`).join("");
   const recorded: ProviderToolResult[] = [];
   const saved: Array<{ threadId: string; text: string }> = [];
+  const notes: Array<{ reference: WorkbenchToolTranscriptReference; spill: ToolResultSpill }> = [];
   const reference = { threadId: "thread", turnId: "turn", itemId: "item", sourceId: "child", parentId: "parent", tool: "shell", arguments: {}, startedAt: 1 } as WorkbenchToolTranscriptReference;
   const tools: WorkbenchProviderTools = {
     caller: async () => ({ harness: "opencode", threadId: reference.threadId, cwd: process.cwd() }),
     describe: async () => ({ shellDescription: "test" }),
     patchClaims: async () => "",
     prepareExecution: async () => preparedShell(process.cwd()).run,
-    transcript: { start: async () => reference, finish: async (_pinned, result) => { recorded.push(result); } },
+    transcript: {
+      start: async () => reference, finish: async (_pinned, result) => { recorded.push(result); },
+      spilled: async (pinned, spill) => { notes.push({ reference: pinned, spill }); },
+    },
   };
   const controller = new WorkbenchAgentMcpController({
     tools: () => tools, daemonOrigin: "http://127.0.0.1:4500",
@@ -133,14 +139,45 @@ test("oversized results spill for the model only, except tools whose text is the
     assert.equal((recorded[0]?.structuredContent as { stdout: string }).stdout, big, "the transcript keeps the whole output");
     assert.equal(saved[0]?.threadId, "thread");
     assert.ok(saved[0]?.text.includes(big));
+    assert.deepEqual(notes[0], { reference, spill: { savedPath: "C:/files/output.txt", deliveredChars: responseText(shell).length } },
+      "the recorded call learns what its model received");
 
     const wrapped = await client.callTool({ name: "mcp_call", arguments: { server: "wb", tool: "rg", arguments: { args: ["x"] } } });
     assert.match(responseText(wrapped), /Full output: C:\/files\/output\.txt/u);
+    assert.equal(notes.length, 2, "an answered command's spill is noted too");
 
     const skill = await client.callTool({ name: "skill", arguments: { name: "browse" } });
     assert.ok(responseText(skill).includes(big), "a skill's text is the point");
     const wrappedSkill = await client.callTool({ name: "mcp_call", arguments: { server: "wb", tool: "skill", arguments: { name: "browse" } } });
     assert.ok(responseText(wrappedSkill).includes(big), "and stays whole through mcp_call");
+    assert.equal(notes.length, 2, "a result that never spilled notes nothing");
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
+
+test("a provider that records its own calls still saves spilled output, under the caller's thread", async () => {
+  const big = Array.from({ length: 3_000 }, (_, index) => `src/module${index}.ts:${index}: const value${index} = compute("item-${index}");\n`).join("");
+  const saved: string[] = [];
+  const tools: WorkbenchProviderTools = {
+    caller: async () => ({ harness: "codex", threadId: "codex-thread" as WorkbenchThreadId, cwd: process.cwd() }),
+    describe: async () => ({ shellDescription: "test" }),
+    patchClaims: async () => "",
+    prepareExecution: async () => preparedShell(process.cwd()).run,
+  };
+  const controller = new WorkbenchAgentMcpController({
+    tools: () => tools, daemonOrigin: "http://127.0.0.1:4500",
+    requestRegistry: new WorkbenchAgentMcpRequestRegistry(),
+    executeShell: async () => ({ exitCode: 0, stdout: big, stderr: "" }),
+    spillToolOutput: async threadId => { saved.push(threadId); return { path: "C:/files/output.txt" }; },
+  });
+  const server = await startController(controller);
+  const client = await connectClient(server.url);
+  try {
+    const shell = await client.callTool({ name: "shell", arguments: { command: "test" } });
+    assert.match(responseText(shell), /Full output: C:\/files\/output\.txt/u);
+    assert.deepEqual(saved, ["codex-thread"]);
   } finally {
     await client.close();
     await server.close();
@@ -155,7 +192,7 @@ test("results of tools nested in provider code mode reach the script whole, whil
     describe: async () => ({ shellDescription: "test", nestsCodeModeTools: true }),
     patchClaims: async () => "",
     prepareExecution: async () => preparedShell(process.cwd()).run,
-    transcript: { start: async () => reference, finish: async () => {} },
+    transcript: { start: async () => reference, finish: async () => {}, spilled: async () => {} },
   };
   const controller = new WorkbenchAgentMcpController({
     tools: () => tools, daemonOrigin: "http://127.0.0.1:4500",
@@ -192,6 +229,7 @@ for (const hosts of [true, false]) {
       transcript: {
         start: async input => { recorded.push(input.tool); throw new Error("commentary must not be recorded as a wb call"); },
         finish: async () => undefined,
+        spilled: async () => undefined,
       },
     };
     const controller = new WorkbenchAgentMcpController({
@@ -232,6 +270,7 @@ for (const phase of ["start", "finish", "operation"] as const) {
           recorded.push(result);
           if (phase === "finish") throw new Error("capture failed");
         },
+        spilled: async () => {},
       },
     };
     const controller = new WorkbenchAgentMcpController({
@@ -1317,6 +1356,7 @@ test("isolates duplicate protocol IDs and cancellation by configured MCP client"
       finish: async (reference, result) => {
         if (reference.threadId === "thread-1") capturedCancellation.resolve(result);
       },
+      spilled: async () => {},
     },
     executeCommand: async (request, signal) => await new Promise<Response>((resolve, reject) => {
       const callerThreadId = String(request.body?.threadId ?? "");
@@ -1464,6 +1504,7 @@ for (const readsStructured of [false, true]) {
           threadId, turnId: "turn", itemId: input.tool, sourceId: "source", parentId: "source", tool: input.tool, arguments: {}, startedAt: 0,
         }) as WorkbenchToolTranscriptReference,
         finish: async (_reference, result) => { recorded.push(result); },
+        spilled: async () => {},
       },
     };
     const controller = new WorkbenchAgentMcpController({
@@ -1726,7 +1767,7 @@ test("a user-stopped shell answers only the stop sentence, found through its Cod
     describe: async () => ({ shellDescription: "test" }),
     patchClaims: async () => "",
     prepareExecution: async () => preparedShell(process.cwd()).run,
-    transcript: { start: async () => reference, finish: async (_reference, result) => { recorded.push(result); } },
+    transcript: { start: async () => reference, finish: async (_reference, result) => { recorded.push(result); }, spilled: async () => {} },
   };
   const controller = new WorkbenchAgentMcpController({
     tools: () => tools, daemonOrigin: "http://127.0.0.1:4500", requestRegistry,
@@ -1814,7 +1855,7 @@ test("while compacting, Workbench tools stop after 5 s except the compaction too
         timeouts.push(request.timeoutMs);
         return preparedShell(process.cwd()).run;
       },
-      transcript: { start: async () => reference, finish: async () => {} },
+      transcript: { start: async () => reference, finish: async () => {}, spilled: async () => {} },
     }),
     daemonOrigin: "http://127.0.0.1:4500", requestRegistry,
     isCompacting: threadId => compacting && threadId === reference.threadId,
@@ -1931,6 +1972,7 @@ test("serial shells and mutating wb tools wait their batch turn before they are 
         return { threadId, turnId: "turn", itemId: `item-${started.length}`, sourceId: "s", parentId: "s", tool: input.tool, arguments: {}, startedAt: 0 } as WorkbenchToolTranscriptReference;
       },
       finish: async () => undefined,
+      spilled: async () => undefined,
     },
   };
   const controller = new WorkbenchAgentMcpController({
@@ -1983,7 +2025,7 @@ test("a steer interrupting a queued expensive shell answers only that the comman
     describe: async () => ({ shellDescription: "test" }),
     patchClaims: async () => "",
     prepareExecution: async () => preparedShell(process.cwd()).run,
-    transcript: { start: async () => reference, finish: async () => undefined },
+    transcript: { start: async () => reference, finish: async () => undefined, spilled: async () => undefined },
   };
   const controller = new WorkbenchAgentMcpController({
     tools: () => tools, daemonOrigin: "http://127.0.0.1:4500", requestRegistry,
@@ -2104,6 +2146,7 @@ test("a steer during detached wait transcript admission interrupts before comman
         return reference;
       },
       finish: async (_reference, result) => { recorded.push(result); },
+      spilled: async () => {},
     },
   };
   const controller = new WorkbenchAgentMcpController({
@@ -2150,6 +2193,7 @@ function timedWaitController(yieldsLongWaits: boolean) {
         threadId, turnId: "turn", itemId: input.tool, sourceId: "source", parentId: "source", tool: input.tool, arguments: {}, startedAt: 0,
       }) as WorkbenchToolTranscriptReference,
       finish: async (_reference, result) => { recorded.push(result); },
+      spilled: async () => {},
     },
   };
   const controller = new WorkbenchAgentMcpController({
@@ -2463,6 +2507,7 @@ async function yieldingShellServer(
         tool: input.tool, arguments: {}, startedAt: 0,
       }) as WorkbenchToolTranscriptReference,
       finish: async (reference, result) => { finished.push({ tool: reference.tool, result }); },
+      spilled: async () => {},
     },
   };
   const controller = new WorkbenchAgentMcpController({

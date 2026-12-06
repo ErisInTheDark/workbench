@@ -2,10 +2,12 @@
  * Exports:
  * - TOOL_OUTPUT_SPILL_TOKENS/TOOL_OUTPUT_PREVIEW_TOKENS: when a tool result spills, and how much of each end stays.
  * - spillText: leave head, tail and the saved file's path of plain agent-facing text over the limit, such as a batch of MCP events.
- * - spillToolResult: leave the model head, tail and a file path for a result over the limit, returning any other result unchanged.
+ * - spillToolResult: leave the model head, tail and a file path for a result over the limit, with what the model received;
+ *   any other result returns unchanged.
  */
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
+import type { ToolResultSpill } from "../database/transcript/workbench-transcript-types.ts";
 import { joinKeptEdges } from "../database/transcript/transcript-item-bounds.ts";
 import BoundedShellOutput from "../exec/BoundedShellOutput.ts";
 import { measureGpt5Tokens } from "../lib/workbench/commands/gpt-5-token-measure.ts";
@@ -65,19 +67,21 @@ function shellStreams(structured: CallToolResult["structuredContent"]) {
     ? { stderr: structured.stderr, stdout: structured.stdout } : null;
 }
 
-/**
- * Only shell results declare an output schema, and models reading structured content see its fields instead of the text, so its streams are bounded in
- * place; any other tool's structured copy would carry the whole output past the preview, and goes. A failed save still answers the call.
- */
-/** Where the whole text went, phrased to end a preview's gap note; a failed save still explains itself. */
-async function saveDetail(text: string, { save, signal }: SpillOptions) {
+/** Where the whole text went, phrased to end a preview's gap note; a failed save still explains itself and names no path. */
+async function saveDetail(text: string, { save, signal }: SpillOptions): Promise<{ detail: string; savedPath: string | null }> {
   return await save(text).then(
-    saved => BoundedShellOutput.hasGap(text)
-      ? `. Saved output: ${saved.path}, with a gap of its own where the command printed too much to keep; read only the parts you need`
-      : `. Full output: ${saved.path}; read only the parts you need`,
+    saved => ({
+      savedPath: saved.path,
+      detail: BoundedShellOutput.hasGap(text)
+        ? `. Saved output: ${saved.path}, with a gap of its own where the command printed too much to keep; read only the parts you need`
+        : `. Full output: ${saved.path}; read only the parts you need`,
+    }),
     (error: unknown) => {
       signal?.throwIfAborted();
-      return `. The full output could not be saved: ${error instanceof Error ? error.message.slice(0, 200) : "unknown failure"}`;
+      return {
+        savedPath: null,
+        detail: `. The full output could not be saved: ${error instanceof Error ? error.message.slice(0, 200) : "unknown failure"}`,
+      };
     },
   );
 }
@@ -85,26 +89,36 @@ async function saveDetail(text: string, { save, signal }: SpillOptions) {
 /** Text over the limit becomes its head, tail and the path it was saved to; shorter text returns unchanged. */
 export async function spillText(text: string, options: SpillOptions): Promise<string> {
   if (!await oversized(text, options.signal)) return text;
-  return await keepEdges(text, await saveDetail(text, options), options.signal);
+  return await keepEdges(text, (await saveDetail(text, options)).detail, options.signal);
 }
 
-export async function spillToolResult(result: CallToolResult, { save, signal }: SpillOptions): Promise<CallToolResult> {
+/**
+ * Only shell results declare an output schema, and models reading structured content see its fields instead of the text, so its streams are bounded in
+ * place; any other tool's structured copy would carry the whole output past the preview, and goes. A failed save still answers the call.
+ */
+export async function spillToolResult(
+  result: CallToolResult, { save, signal }: SpillOptions,
+): Promise<{ result: CallToolResult; spill: ToolResultSpill | null }> {
   const parts = result.content.flatMap(part => part.type === "text" ? [part.text] : []);
   const text = parts.join("\n");
-  if (!await oversized(text, signal)) return result;
-  const detail = await saveDetail(text, { save, signal });
+  if (!await oversized(text, signal)) return { result, spill: null };
+  const { detail, savedPath } = await saveDetail(text, { save, signal });
   const preview = await keepEdges(text, detail, signal);
+  const spill = { savedPath, deliveredChars: preview.length };
   const { structuredContent, ...rest } = result;
   const content = [...result.content.filter(part => part.type !== "text"), { type: "text" as const, text: preview }];
   const streams = shellStreams(structuredContent);
-  if (!streams) return { ...rest, content };
+  if (!streams) return { result: { ...rest, content }, spill };
   return {
-    ...rest,
-    content,
-    structuredContent: {
-      ...structuredContent,
-      stderr: await keepEdges(streams.stderr, detail, signal),
-      stdout: await keepEdges(streams.stdout, detail, signal),
+    result: {
+      ...rest,
+      content,
+      structuredContent: {
+        ...structuredContent,
+        stderr: await keepEdges(streams.stderr, detail, signal),
+        stdout: await keepEdges(streams.stdout, detail, signal),
+      },
     },
+    spill,
   };
 }

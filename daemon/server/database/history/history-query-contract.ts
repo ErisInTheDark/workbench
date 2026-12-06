@@ -55,6 +55,11 @@ const queryFields = {
   json: z.boolean().default(false),
   /** Timeline only: totals, phases and waste without one row per step. */
   summary: z.boolean().default(false),
+  /** Timeline only: one context window, counted back from 0, the current provider session. */
+  window: z.number().int().nonnegative().nullable().default(null)
+    .describe("Read one context window: 0 is the current one, 1 the one before the latest compaction"),
+  /** Instructions only: print the rebuilt instruction text after its token breakdown. */
+  text: z.boolean().default(false),
 };
 
 const HistoryQueryObjectSchema = z.object({
@@ -74,6 +79,9 @@ function checkHistoryQuery(
   const singleThread = (HISTORY_SINGLE_THREAD_ACTIONS as readonly string[]).includes(query.action);
   if (singleThread && (threads === "resolved" ? query.threads.length !== 1 : query.threads.length > 1)) fail("Pass exactly one --thread <wb-thread-id>.");
   if (query.action !== "timeline" && query.summary) fail("--summary is only valid for timeline.");
+  if (query.action !== "timeline" && query.window !== null) fail("--window is only valid for timeline.");
+  if (query.window !== null && (query.since !== null || query.until !== null)) fail("--window selects its own range; drop --since and --until.");
+  if (query.action !== "instructions" && query.text) fail("--text is only valid for instructions.");
   if (query.action === "show" && !query.item) fail("--item is required.");
   if (query.action === "search" && !query.query) fail("--query is required.");
   if (query.since !== null && query.until !== null && query.since > query.until) fail("--since must not follow --until.");

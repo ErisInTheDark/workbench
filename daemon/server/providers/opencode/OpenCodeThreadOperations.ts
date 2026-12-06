@@ -36,6 +36,7 @@ import OpenCodeTranscriptAdapter, {
 } from "./OpenCodeTranscriptAdapter";
 import type WorkbenchTranscriptReader from "../../transcript/WorkbenchTranscriptReader";
 import type { WorkbenchProviderCaller, WorkbenchToolTranscript, WorkbenchToolTranscriptReference, ProviderToolResult } from "../provider-execution";
+import type { ToolResultSpill } from "../../database/transcript/workbench-transcript-types";
 import type { OpenCodeToolContext } from "./opencode-workbench-rpc";
 import OpenCodeThreadWindowLoader from "./OpenCodeThreadWindowLoader";
 import { OpenCodeSessionUsage } from "./opencode-session-usage";
@@ -964,6 +965,10 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
 
   async finishToolTranscript(reference: WorkbenchToolTranscriptReference, result: ProviderToolResult) {
     await this.options.transcript.finishToolTranscript(reference, result);
+  }
+
+  async spilledToolTranscript(reference: WorkbenchToolTranscriptReference, spill: ToolResultSpill) {
+    await this.options.transcript.spilledToolTranscript(reference, spill);
   }
 
   markExecutionStarted(nativeThreadId: string) {

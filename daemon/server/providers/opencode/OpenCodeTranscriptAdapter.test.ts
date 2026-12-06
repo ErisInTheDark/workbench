@@ -537,6 +537,7 @@ test("each OpenCode assistant message is one model response, so its tool calls s
     {
       id: "assistant-1", type: "assistant", agent: "agent", model: { id: "m", providerID: "p" },
       content: [tool("tool-1"), tool("tool-2")], time: { created: 2, streamed: 2.5, completed: 3 },
+      tokens: { input: 50, output: 9, reasoning: 1, cache: { read: 1_200, write: 100 } },
     },
     {
       id: "assistant-2", type: "assistant", agent: "agent", model: { id: "m", providerID: "p" },
@@ -551,12 +552,12 @@ test("each OpenCode assistant message is one model response, so its tool calls s
     ["00000000-0000-4000-8000-000000000102", "assistant-1"],
     ["00000000-0000-4000-8000-000000000103", "assistant-2"],
   ], "one assistant message is one model response; a later message is a different one");
-  const timings = recorded.flatMap(entry => entry.kind === "modelResponseTiming"
-    ? [[entry.modelResponse, entry.requestedAt, entry.firstOutputAt, entry.completedAt]] : []);
+  const timings = recorded.flatMap(entry => entry.kind === "modelResponse"
+    ? [[entry.modelResponse, entry.requestedAt, entry.firstOutputAt, entry.completedAt, entry.usage?.inputTokens ?? null]] : []);
   assert.deepEqual(timings, [
-    ["assistant-1", 2, 2.5, 3],
-    ["assistant-2", 4, null, null],
-  ], "each step reports its own timing, and a step still streaming leaves first output and completion unknown");
+    ["assistant-1", 2, 2.5, 3, 1_350],
+    ["assistant-2", 4, null, null, null],
+  ], "each step reports its own timing and prompt size, and a step still streaming leaves first output and completion unknown");
 });
 
 test("keeps a delivered steer in its active WB turn and starts the next root separately", async () => {

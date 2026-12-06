@@ -1599,7 +1599,7 @@ test("re-recording a model response keeps its earliest request and first output 
   const { database, repository } = createRepository();
   try {
     const timing = (requestedAt: number | null, firstOutputAt: number | null, completedAt: number | null) => ({
-      kind: "modelResponseTiming" as const, modelResponse: "r1", requestedAt, firstOutputAt, completedAt,
+      kind: "modelResponse" as const, modelResponse: "r1", requestedAt, firstOutputAt, completedAt, usage: null,
       threadId: fixtureIdentityValues.WorkbenchThreadId["thread"], turnId: fixtureIdentityValues.WorkbenchTurnId["turn"],
     });
     repository.settle([threadObservation(), turnObservation("turn", 0), timing(null, 40, null)]);
@@ -1608,6 +1608,26 @@ test("re-recording a model response keeps its earliest request and first output 
     assert.deepEqual(database.prepare(`
       SELECT model_response, requested_at, first_output_at, completed_at FROM thread_turn_model_responses WHERE turn_id = ?
     `).all("turn"), [{ model_response: "r1", requested_at: 10, first_output_at: 40, completed_at: 90 }]);
+  } finally {
+    database.close();
+  }
+});
+
+test("a response's usage keeps each count's largest report, so partial or out-of-order reports never shrink it", () => {
+  const { database, repository } = createRepository();
+  try {
+    const report = (usage: { inputTokens?: number; cachedInputTokens?: number; cacheWriteInputTokens?: number; outputTokens?: number } | null) => ({
+      kind: "modelResponse" as const, modelResponse: "r1", requestedAt: null, firstOutputAt: null, completedAt: null, usage,
+      threadId: fixtureIdentityValues.WorkbenchThreadId["thread"], turnId: fixtureIdentityValues.WorkbenchTurnId["turn"],
+    });
+    repository.settle([threadObservation(), turnObservation("turn", 0),
+      report({ inputTokens: 50_000, cachedInputTokens: 40_000, cacheWriteInputTokens: 9_000, outputTokens: 1 })]);
+    repository.settle([report({ outputTokens: 900 })]);
+    repository.settle([report({ inputTokens: 50_000, cachedInputTokens: 40_000, cacheWriteInputTokens: 9_000, outputTokens: 1 })]);
+    repository.settle([report(null)]);
+    assert.deepEqual(database.prepare(`
+      SELECT input_tokens, cached_input_tokens, cache_write_input_tokens, output_tokens FROM thread_turn_model_responses WHERE turn_id = ?
+    `).all("turn"), [{ input_tokens: 50_000, cached_input_tokens: 40_000, cache_write_input_tokens: 9_000, output_tokens: 900 }]);
   } finally {
     database.close();
   }

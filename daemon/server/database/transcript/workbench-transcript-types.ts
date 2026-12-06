@@ -1,6 +1,7 @@
 /*
  * Exports:
  * - WorkbenchTranscriptItemLifecycle: durable lifecycle values shared by item transforms.
+ * - ToolResultSpill: how much of a spilled tool result its model received, and where the whole text went.
  * - WorkbenchTranscriptAtomicObservation: one source-owned semantic transcript or turn-usage fact.
  * - WorkbenchTranscriptCaptureGapObservation: one turn-anchored failed capture opening, or re-read anchors reconciling it.
  * - WorkbenchTranscriptProviderTurnScopeObservation: one complete provider-owned turn replacement boundary.
@@ -36,7 +37,7 @@ import type { WorkbenchFileChangeItem } from "workbench-shared/workbench/thread/
 import type { CoreSchemaRows } from "workbench-shared/workbench/database/schema/core-schema";
 import type { EvidenceSchemaRows } from "workbench-shared/workbench/database/schema/evidence-schema";
 import type { WorkbenchCumulativeTokenUsage } from "workbench-shared/workbench/stats/workbench-stats-usage";
-import type { ThreadContextUsageSnapshot } from "workbench-shared/workbench/thread/thread-context-usage";
+import type { ModelResponseUsage, ThreadContextUsageSnapshot } from "workbench-shared/workbench/thread/thread-context-usage";
 import type { WorkbenchTranscriptSnapshot } from "workbench-shared/workbench/database/transcript/workbench-transcript-contract";
 export const AGENT_HOLD_ENTRY_PREFIX = "agent-hold:";
 
@@ -56,6 +57,12 @@ import type {
 } from "workbench-shared/workbench/identity";
 
 export type WorkbenchTranscriptItemLifecycle = "streaming" | "completed" | "interrupted";
+
+/** What the model received of a spilled result; `savedPath` is null when saving the whole text failed. */
+export interface ToolResultSpill {
+  savedPath: string | null;
+  deliveredChars: number;
+}
 
 export interface WorkbenchTranscriptItemSource {
   turnId: WorkbenchTurnId;
@@ -152,14 +159,26 @@ export type WorkbenchTranscriptAtomicObservation<ThreadId extends string = Workb
     usageDataVersion: number;
   }
   | {
-    /** One model response's timing; null times are unknown, never zero. */
-    kind: "modelResponseTiming";
+    /**
+     * One model response's timing and usage; null times are unknown, never zero. A report may carry only some counts,
+     * such as a final output count; counts it lacks keep what was known.
+     */
+    kind: "modelResponse";
     threadId: ThreadId;
     turnId: TurnId;
     modelResponse: string;
     requestedAt: number | null;
     firstOutputAt: number | null;
     completedAt: number | null;
+    usage: Partial<ModelResponseUsage> | null;
+  }
+  | {
+    /** How much of a recorded tool result the model received after Workbench spilled it. */
+    kind: "toolResultSpill";
+    threadId: ThreadId;
+    turnId: TurnId;
+    itemId: WorkbenchItemId;
+    spill: ToolResultSpill;
   }
   | {
     kind: "item";

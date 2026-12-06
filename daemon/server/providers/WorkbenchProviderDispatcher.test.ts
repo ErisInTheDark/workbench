@@ -698,7 +698,7 @@ test("tool capture finishes through the replacement owner with the original pinn
     parentId: "parent", tool: "task_get", arguments: {}, startedAt: 1 } as WorkbenchToolTranscriptReference;
   const tools: NonNullable<WorkbenchProvider["tools"]> = {
     patchClaims: unused, describe: unused, caller: unused,
-    transcript: { start: async () => reference, finish: async () => assert.fail("old owner retained") },
+    transcript: { start: async () => reference, finish: async () => assert.fail("old owner retained"), spilled: unused },
   };
   f.setTools(tools);
   await f.host.start();
@@ -716,6 +716,7 @@ test("tool capture finishes through the replacement owner with the original pinn
         assert.deepEqual(result.content, [{ type: "text", text: "late output" }]);
         finished = true;
       },
+      spilled: unused,
     } });
     await f.host.reload(["server:codex/def"]);
     await capture.finish(pinned!, { content: [{ type: "text", text: "late output" }] });

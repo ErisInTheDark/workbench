@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - ThreadTimelineWindow: the time bounds one timeline read honours.
+ * - ThreadTimelineRange: the time bounds and context window one timeline read honours.
  * - ThreadActivity/ThreadActivityCall: what a thread is doing now (each unfinished call, newest edit, current mode and newest message
  *   to its parent), for the live subagent list.
  * - default WorkbenchThreadTimelineRepository: one bounded classified read of a thread's recent work, one turn's classified items, and live activity facts.
@@ -27,10 +27,13 @@ import {
   sqlList, toolFileActivity, toolFileActivityPaths, toolFileActivityRule, toolFileActivitySourceSql,
   type ToolFileActivityRule,
 } from "./tool-file-activity.ts";
+import { HistoryQueryError } from "./history-query-contract.ts";
 
-export interface ThreadTimelineWindow {
+export interface ThreadTimelineRange {
   since: number | null;
   until: number | null;
+  /** One context window to read: 0 the current provider session, 1 the one before it, and so on; null reads by time alone. */
+  window: number | null;
 }
 
 export interface ThreadActivity {
@@ -108,6 +111,7 @@ interface UsageRow {
   harness_id: string;
   model: string | null;
   model_is_mixed: number | null;
+  native_thread_id: string;
   turn_id: string;
   turn_index: number;
 }
@@ -135,8 +139,17 @@ const itemQuery = `${itemSelect}
   WHERE tr.thread_id = @threadId
     AND (@since IS NULL OR i.created_at >= @since)
     AND (@until IS NULL OR i.created_at <= @until)
+    AND (@firstTurn IS NULL OR tr.turn_index BETWEEN @firstTurn AND @lastTurn)
   ORDER BY tr.turn_index DESC, i.item_position DESC, i.id DESC
   LIMIT ${ITEM_BOUND + 1}`;
+/**
+ * Every compaction moves a thread to a fresh provider session at a turn break, so one context window is the run of turns
+ * sharing a native thread, newest first.
+ */
+const windowQuery = `
+  SELECT MIN(turn_index) AS first_turn, MAX(turn_index) AS last_turn
+  FROM thread_turns WHERE thread_id = @threadId
+  GROUP BY native_thread_id ORDER BY first_turn DESC LIMIT 1 OFFSET @window`;
 const turnItemQuery = `${itemSelect}
   WHERE tr.id = @turnId
   ORDER BY i.item_position, i.id`;
@@ -218,17 +231,22 @@ function callEnd(row: ItemRow, startedAt: number, now: number) {
 export default class WorkbenchThreadTimelineRepository {
   constructor(private readonly database: Database.Database) {}
 
-  /** Newest bounded slice of one thread, classified into calls, inputs, mode switches and compactions. */
-  read(threadId: string, window: ThreadTimelineWindow): ThreadTimelineFacts | null {
+  /**
+   * Newest bounded slice of one thread, or of one of its context windows, classified into calls, inputs, mode switches and
+   * compactions. A window the thread never had is the caller's mistake, reported with how many it has.
+   */
+  read(threadId: string, range: ThreadTimelineRange): ThreadTimelineFacts | null {
     const thread = this.database.prepare(`
-      SELECT th.title, (SELECT ht.harness_id FROM thread_turns ht WHERE ht.thread_id = th.id
+      SELECT th.title, th.project_root, (SELECT ht.harness_id FROM thread_turns ht WHERE ht.thread_id = th.id
         ORDER BY ht.turn_index LIMIT 1) AS harness_id
       FROM workbench_threads th WHERE th.id = @threadId`).get({ threadId }) as
-      { harness_id: string | null; title: string } | undefined;
+      { harness_id: string | null; project_root: string; title: string } | undefined;
     if (!thread) return null;
+    const window = range.window === null ? null : this.#window(threadId, range.window);
     const now = Date.now();
     const rows = this.database.prepare(itemQuery).all({
-      since: window.since, threadId, until: window.until,
+      since: range.since, threadId, until: range.until,
+      firstTurn: window?.firstTurnIndex ?? null, lastTurn: window?.lastTurnIndex ?? null,
     }) as ItemRow[];
     const items = rows.slice(0, ITEM_BOUND).reverse();
     const actions = this.#commandActions(items);
@@ -238,6 +256,7 @@ export default class WorkbenchThreadTimelineRepository {
       baselineUsage: this.#baselineUsage(threadId, items),
       compactions: items.filter(row => row.type === "contextCompaction").length,
       context: this.#context(threadId),
+      cwd: thread.project_root,
       events: this.#events(items, actions, edits, now),
       expiredTurns: (this.database.prepare(
         "SELECT COUNT(*) AS count FROM thread_turn_payload_retention r JOIN thread_turns t ON t.id = r.turn_id WHERE t.thread_id = ?",
@@ -248,7 +267,19 @@ export default class WorkbenchThreadTimelineRepository {
       title: thread.title,
       truncated: rows.length > ITEM_BOUND,
       turns,
+      window,
     };
+  }
+
+  #window(threadId: string, index: number): NonNullable<ThreadTimelineFacts["window"]> {
+    const row = this.database.prepare(windowQuery).get({ threadId, window: index }) as
+      { first_turn: number; last_turn: number } | undefined;
+    if (!row) {
+      const { windows } = this.database.prepare("SELECT COUNT(DISTINCT native_thread_id) AS windows FROM thread_turns WHERE thread_id = ?")
+        .get(threadId) as { windows: number };
+      throw new HistoryQueryError(`Thread ${threadId} has ${windows} context window${windows === 1 ? "" : "s"}; --window counts back from 0, the current one.`);
+    }
+    return { index, firstTurnIndex: row.first_turn, lastTurnIndex: row.last_turn };
   }
 
   /**
@@ -503,7 +534,7 @@ export default class WorkbenchThreadTimelineRepository {
       FROM thread_turns tr JOIN thread_turn_usage u ON u.turn_id = tr.id
       WHERE tr.thread_id = @threadId AND tr.turn_index < @turnIndex AND u.cumulative_total_tokens IS NOT NULL
       ORDER BY tr.turn_index DESC LIMIT 1`).get({ threadId, turnIndex: first.turn_index }) as
-      Omit<UsageRow, "admitted_at" | "ended_at" | "harness_id" | "model" | "model_is_mixed" | "turn_id" | "turn_index"> | undefined;
+      Omit<UsageRow, "admitted_at" | "ended_at" | "harness_id" | "model" | "model_is_mixed" | "native_thread_id" | "turn_id" | "turn_index"> | undefined;
     if (!row || row.cumulative_total_tokens === null) return null;
     return cumulativeUsage({
       cumulative_cache_write_input_tokens: row.cumulative_cache_write_input_tokens ?? 0,
@@ -521,25 +552,33 @@ export default class WorkbenchThreadTimelineRepository {
     return this.#turnRange(items[0]!.thread_id, items[0]!.turn_index, items.at(-1)!.turn_index, now);
   }
 
-  /** Recorded timing of every model response in these turns, oldest request first. */
+  /** Recorded timing and usage of every model response in these turns, oldest request first. */
   #responses(turns: readonly ThreadTimelineTurn[]): ThreadTimelineResponse[] {
     if (!turns.length) return [];
     const rows = this.database.prepare(`
-      SELECT turn_id, model_response, requested_at, first_output_at, completed_at
+      SELECT turn_id, model_response, requested_at, first_output_at, completed_at,
+        input_tokens, cached_input_tokens, cache_write_input_tokens, output_tokens
       FROM thread_turn_model_responses WHERE turn_id IN (${turns.map(() => "?").join(", ")})
       ORDER BY COALESCE(requested_at, first_output_at, completed_at)`).all(...turns.map(turn => turn.turnId)) as Array<{
-        completed_at: number | null; first_output_at: number | null; model_response: string; requested_at: number | null; turn_id: string;
+        cache_write_input_tokens: number | null; cached_input_tokens: number | null; completed_at: number | null;
+        first_output_at: number | null; input_tokens: number | null; model_response: string; output_tokens: number | null;
+        requested_at: number | null; turn_id: string;
       }>;
     return rows.map(row => ({
       completedAt: row.completed_at, firstOutputAt: row.first_output_at, modelResponse: row.model_response,
       requestedAt: row.requested_at, turnId: row.turn_id,
+      // Input is what measures context, so a response without it has no usable usage.
+      usage: row.input_tokens === null ? null : {
+        inputTokens: row.input_tokens, cachedInputTokens: row.cached_input_tokens ?? 0,
+        cacheWriteInputTokens: row.cache_write_input_tokens ?? 0, outputTokens: row.output_tokens ?? 0,
+      },
     }));
   }
 
   /** `now` lets a live turn's work run up to this read, like its running calls; null reads turns as they ended. */
   #turnRange(threadId: string, firstIndex: number, lastIndex: number, now: number | null): ThreadTimelineTurn[] {
     const rows = this.database.prepare(`
-      SELECT tr.id turn_id, tr.turn_index, tr.harness_id, COALESCE(tr.started_at, tr.created_at) admitted_at,
+      SELECT tr.id turn_id, tr.turn_index, tr.harness_id, tr.native_thread_id, COALESCE(tr.started_at, tr.created_at) admitted_at,
         CASE WHEN tr.ended_at IS NULL AND @now IS NOT NULL AND tr.state IN ('admitted', 'inProgress')
           THEN MAX(@now, COALESCE(tr.started_at, tr.created_at))
           ELSE COALESCE(tr.ended_at, tr.started_at, tr.created_at) END ended_at,
@@ -558,6 +597,7 @@ export default class WorkbenchThreadTimelineRepository {
       model: row.model,
       modelIsMixed: Boolean(row.model_is_mixed),
       provider: row.harness_id as WorkbenchHarness,
+      session: row.native_thread_id,
       turnId: row.turn_id,
       turnIndex: row.turn_index,
       profile: profiles.get(row.turn_id)?.profile ?? null,

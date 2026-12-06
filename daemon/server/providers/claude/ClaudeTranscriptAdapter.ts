@@ -18,7 +18,7 @@ import {
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import type { WorkbenchSteerHistoryEntry } from "workbench-shared/types";
 import type { WorkbenchQuestionnaireHistoryEntryState } from "workbench-shared/workbench/thread/thread-state";
-import type { ThreadTokenUsage } from "workbench-shared/workbench/thread/thread-context-usage";
+import { modelResponseUsage, type ModelResponseUsage, type ThreadTokenUsage } from "workbench-shared/workbench/thread/thread-context-usage";
 import { WORKBENCH_STATS_USAGE_DATA_VERSION } from "workbench-shared/workbench/stats/workbench-stats-usage";
 import { createAgentScreenshotSteerText } from "workbench-shared/workbench/thread/thread-steer-markers";
 import { randomUUID } from "node:crypto";
@@ -30,7 +30,9 @@ import type { ClaudeFileChangeMetadata } from "workbench-shared/workbench/provid
 import type WorkbenchThreadIdentityController from "../../thread/WorkbenchThreadIdentityController";
 import type WorkbenchTranscriptIdentityController from "../../transcript/WorkbenchTranscriptIdentityController";
 import type { DaemonTranscriptRegistration } from "../../daemon-runtime-objects";
-import type { WorkbenchTranscriptAtomicObservation, WorkbenchTranscriptItemLifecycle } from "../../database/transcript/workbench-transcript-types";
+import type {
+  ToolResultSpill, WorkbenchTranscriptAtomicObservation, WorkbenchTranscriptItemLifecycle,
+} from "../../database/transcript/workbench-transcript-types";
 import { CLAUDE_COMMENTARY_TOOL_NAME, CLAUDE_LEGACY_COMMENTARY_TOOL_NAME, readStreamedCommentaryText } from "./claude-commentary-tool";
 import type { ClaudeSessionLogRecord } from "./claude-session-log";
 import ModelResponseTimingTracker from "../../transcript/model-response-timing";
@@ -314,6 +316,11 @@ export default class ClaudeTranscriptAdapter {
       await this.recordResponseTiming(threadId, turnId, stream.messageId);
       return;
     }
+    if (event.type === "message_delta") {
+      // The final delta carries the response's whole output count; input counts may be absent here.
+      await this.recordResponseUsage(threadId, turnId, stream.messageId, { outputTokens: event.usage.output_tokens });
+      return;
+    }
     if (event.type === "content_block_start") {
       this.responseTiming.output(turnId, stream.messageId, Date.now());
       const block = event.content_block;
@@ -373,8 +380,10 @@ export default class ClaudeTranscriptAdapter {
     if (message.parent_tool_use_id) return;
     const modelResponse = message.message.id;
     const streamed = this.streams.get(turnId)?.streamedMessageIds.has(message.message.id) ?? false;
+    const usage = modelResponseUsage(claudeTokenBreakdown(message.message.usage));
     // A response whose message_start never streamed gets no message_stop; the whole message arriving is its completion.
-    if (this.streams.get(turnId)?.messageId !== modelResponse) await this.recordResponseTiming(threadId, turnId, modelResponse);
+    if (this.streams.get(turnId)?.messageId !== modelResponse) await this.recordResponseTiming(threadId, turnId, modelResponse, usage);
+    else await this.recordResponseUsage(threadId, turnId, modelResponse, usage);
     for (const [index, block] of message.message.content.entries()) {
       if (block.type === "text" && !streamed) {
         await this.recordItem(threadId, turnId, `assistant:${message.uuid}:text:${index}`, blockItem("text", block.text));
@@ -400,9 +409,20 @@ export default class ClaudeTranscriptAdapter {
     }
   }
 
-  private async recordResponseTiming(threadId: WorkbenchThreadId, turnId: WorkbenchTurnId, modelResponse: string) {
+  private async recordResponseTiming(
+    threadId: WorkbenchThreadId, turnId: WorkbenchTurnId, modelResponse: string, usage: Partial<ModelResponseUsage> | null = null,
+  ) {
     const timing = this.responseTiming.completed(turnId, modelResponse, Date.now());
-    await this.owners.transcript.record([{ kind: "modelResponseTiming", threadId, turnId, ...timing }], { source: "provider" });
+    await this.owners.transcript.record([{ kind: "modelResponse", threadId, turnId, ...timing, usage }], { source: "provider" });
+  }
+
+  /** Usage arrives on several messages of one response; the repository keeps each count's largest report. */
+  private async recordResponseUsage(
+    threadId: WorkbenchThreadId, turnId: WorkbenchTurnId, modelResponse: string, usage: Partial<ModelResponseUsage>,
+  ) {
+    await this.owners.transcript.record([{
+      kind: "modelResponse", threadId, turnId, modelResponse, requestedAt: null, firstOutputAt: null, completedAt: null, usage,
+    }], { source: "provider" });
   }
 
   /** Hold a wb call's place where the model wrote it; its request, once it lands, records over this in place. */
@@ -705,5 +725,11 @@ export default class ClaudeTranscriptAdapter {
     };
     if (tracked) tracked.item = item;
     await this.recordItem(reference.threadId, reference.turnId, reference.sourceId, item, Date.now(), "workbench", undefined, modelResponse);
+  }
+
+  async spilledToolTranscript(reference: WorkbenchToolTranscriptReference, spill: ToolResultSpill) {
+    await this.owners.transcript.record([{
+      kind: "toolResultSpill", threadId: reference.threadId, turnId: reference.turnId, itemId: reference.itemId, spill,
+    }], { source: "workbench" });
   }
 }

@@ -19,6 +19,7 @@ export interface OpenCodeToolsControllerOptions {
   transcript?: {
     start(input: Parameters<WorkbenchToolTranscript["start"]>[0], context: OpenCodeToolContext, caller: WorkbenchProviderCaller): ReturnType<WorkbenchToolTranscript["start"]>;
     finish: WorkbenchToolTranscript["finish"];
+    spilled: WorkbenchToolTranscript["spilled"];
   };
 }
 
@@ -36,6 +37,10 @@ export default class OpenCodeToolsController implements WorkbenchProviderTools {
     finish: async (reference, result) => {
       if (!this.options.transcript) throw new Error("OpenCode tool transcript owner is unavailable.");
       await this.options.transcript.finish(reference, result);
+    },
+    spilled: async (reference, spill) => {
+      if (!this.options.transcript) throw new Error("OpenCode tool transcript owner is unavailable.");
+      await this.options.transcript.spilled(reference, spill);
     },
   };
 

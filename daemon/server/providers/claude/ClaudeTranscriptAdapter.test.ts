@@ -19,7 +19,7 @@ const turnId = WorkbenchTurnIdSchema.parse("00000000-0000-4000-8000-000000000002
 
 type Recorded = { kind: string; publicItemId?: string; lifecycle?: string; modelResponse?: string; item?: {
   type: string; text?: string; content?: string[]; status?: string; metadata?: unknown; phase?: string | null;
-} };
+}; completedAt?: number | null; usage?: Record<string, number> | null };
 
 function fixture(assets?: object) {
   const records: Recorded[] = [];
@@ -138,13 +138,31 @@ test("each response times from the last harness boundary to its first block, too
   await adapter.recordStreamEvent(threadId, turnId, stream({ type: "message_stop" }));
   t.mock.timers.tick(6_000);
   await adapter.recordAssistant(threadId, turnId, assistant([{ type: "text", text: "whole" }], "msg_3"));
-  assert.deepEqual(records.filter(record => record.kind === "modelResponseTiming").map(record => {
+  assert.deepEqual(records.filter(record => record.kind === "modelResponse" && record.completedAt !== null).map(record => {
     const { modelResponse, requestedAt, firstOutputAt, completedAt } = record as unknown as Record<string, unknown>;
     return [modelResponse, requestedAt, firstOutputAt, completedAt];
   }), [
     ["msg_1", 0, 3_000, 4_000],
     ["msg_2", 10_000, 13_000, 14_000],
     ["msg_3", 14_000, null, 20_000],
+  ]);
+});
+
+test("each response reports its whole prompt as input, and its final delta's output count", async () => {
+  const { adapter, records } = fixture();
+  await adapter.recordStreamEvent(threadId, turnId, stream({ type: "message_start", message: { id: "msg_1" } }));
+  await adapter.recordAssistant(threadId, turnId, {
+    type: "assistant", parent_tool_use_id: null, uuid: "uuid-usage",
+    message: {
+      id: "msg_1", content: [{ type: "text", text: "hi" }],
+      usage: { input_tokens: 3, cache_read_input_tokens: 40_000, cache_creation_input_tokens: 2_000, output_tokens: 1 },
+    },
+  } as never);
+  await adapter.recordStreamEvent(threadId, turnId, stream({ type: "message_delta", usage: { output_tokens: 750 } }));
+  const usage = records.flatMap(record => record.kind === "modelResponse" && record.usage ? [record.usage] : []);
+  assert.deepEqual(usage, [
+    { inputTokens: 42_003, cachedInputTokens: 40_000, cacheWriteInputTokens: 2_000, outputTokens: 1 },
+    { outputTokens: 750 },
   ]);
 });
 
@@ -390,7 +408,7 @@ test("an explicit recovery rebuilds a retention-expired turn from its session lo
     const nativeCall = projected.data.turns[0]!.items.find(item => item.type === "dynamicToolCall");
     assert.ok(nativeCall?.type === "dynamicToolCall");
     assert.equal(nativeCall.durationMs, 4);
-    const facts = new WorkbenchThreadTimelineRepository(database).read(threadId, { since: null, until: null })!;
+    const facts = new WorkbenchThreadTimelineRepository(database).read(threadId, { since: null, until: null, window: null })!;
     const waiting = facts.events.find(event => event.call?.tool === "request_user_input")!.call!;
     assert.deepEqual([waiting.startedAt, waiting.endedAt], [3, 8]);
     assert.equal(analyseThreadTimeline(facts).timing.waitMs, 5);
