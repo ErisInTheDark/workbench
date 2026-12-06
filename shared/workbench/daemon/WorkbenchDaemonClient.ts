@@ -173,6 +173,9 @@ class WorkbenchDaemonClient {
     shell: {
       start: (params: WorkbenchDaemonParams<"thread/shell/start">) => this.request("thread/shell/start", params),
     },
+    waits: {
+      interrupt: (params: WorkbenchDaemonParams<"thread/waits/interrupt">) => this.request("thread/waits/interrupt", params),
+    },
     subagent: {
       takeBack: (params: WorkbenchDaemonParams<"thread/subagent/take-back">) => this.request("thread/subagent/take-back", params),
     },

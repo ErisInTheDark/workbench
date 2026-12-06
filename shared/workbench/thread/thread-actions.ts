@@ -251,6 +251,8 @@ export const workbenchThreadActions = {
   "thread/steer/dismiss": { params: WorkbenchThreadSteerTargetSchema, result: ok },
   "thread/call/stop": { params: WorkbenchThreadRunningItemTargetSchema, result: ok },
   "thread/shell/start": { params: WorkbenchThreadRunningItemTargetSchema, result: ok },
+  /** End the thread's steer-interruptible waits as a user steer would, for input that never ends them by itself. */
+  "thread/waits/interrupt": { params: WorkbenchThreadTargetSchema, result: ok },
   "thread/subagent/take-back": { params: WorkbenchThreadPromotedChildTargetSchema, result: ok },
   "thread/goal/set": { params: WorkbenchThreadTargetSchema.extend({ objective: WorkbenchThreadGoalObjectiveSchema }), result: goalResult },
   "thread/goal/clear": { params: WorkbenchThreadTargetSchema, result: ok },

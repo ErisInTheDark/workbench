@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - readActiveTranscript: the transcript source and projection that belong to the shown thread, or null for another thread's.
- * - default ThreadViewTranscript: the shown thread's transcript (older-turn paging, history loaded where the reader goes, source states, item contexts) with its moment rail and header button, or the subagent message board.
+ * - default ThreadViewTranscript: the shown thread's transcript (older-turn paging, history loaded where the reader goes, source states, item contexts
+ *   including whether the agent waits) with its moment rail above a jump to the end, its header button, or the subagent message board.
  */
 "use client";
 
@@ -24,6 +25,7 @@ import { useThread } from "../use-thread";
 import { TranscriptBodiesContext, useTranscript } from "../use-transcript";
 import WorkbenchLoadingSpinner from "../WorkbenchLoadingSpinner";
 import type { ThreadJumpLoader } from "./jump/ThreadJumpController";
+import ThreadJumpToEndButton from "./jump/ThreadJumpToEndButton";
 import useThreadJump from "./jump/use-thread-jump";
 import ThreadMomentRail from "./moments/ThreadMomentRail";
 import ThreadMomentsButton from "./moments/ThreadMomentsButton";
@@ -91,13 +93,18 @@ export default function ThreadViewTranscript ({
   const itemShellQueue = useMemo(() => deriveThreadItemShellQueue(shellQueue), [shellQueue]);
   const yieldedShellsKey = getThreadYieldedShellsKey(activeThread?.yieldedShells);
   const yieldedShells = useMemo(() => deriveThreadYieldedShells(yieldedShellsKey), [yieldedShellsKey]);
+  const entry = active.entry;
+  // Listening threads idle "waiting for events" with nothing a steer could end.
+  const agentWaits = Boolean(entry && entry.lifecycle.kind === "working"
+    && (entry.waitingFor === "subagents" || entry.waitingFor === "other"));
   const itemActions = useMemo<ThreadItemActions>(() => ({
     resendSteer: itemId => active.actions.resendSteer(itemId),
     dismissSteer: itemId => active.actions.dismissSteer(itemId),
     stopCall: itemId => active.actions.stopCall(itemId),
     startShellNow: itemId => active.actions.startShellNow(itemId),
+    interruptWaits: agentWaits ? () => active.actions.interruptWaits() : null,
     takeBackPromotedSubagent: (itemId, childThreadId) => active.actions.takeBackPromotedSubagent(itemId, childThreadId),
-  }), [active.actions]);
+  }), [active.actions, agentWaits]);
 
   const moments = useTranscript.moments(active.store);
   const headerActions = useContext(ThreadHeaderActionsContext);
@@ -137,7 +144,12 @@ export default function ThreadViewTranscript ({
     ) : null
   ) : null;
   return <ThreadMomentsContext.Provider value={moments}>
-    <ThreadScrollViewportOverlay><ThreadMomentRail className="max-md:hidden" /></ThreadScrollViewportOverlay>
+    <ThreadScrollViewportOverlay>
+      <div className="absolute right-1 top-1/2 flex -translate-y-1/2 flex-col items-end max-md:hidden">
+        <ThreadMomentRail />
+        <ThreadJumpToEndButton />
+      </div>
+    </ThreadScrollViewportOverlay>
     {headerActions ? createPortal(<ThreadMomentsButton className="shrink-0 md:hidden" />, headerActions) : null}
     {activeThread ? (
       usesSqlTranscript || isLaunchingDraft ? (

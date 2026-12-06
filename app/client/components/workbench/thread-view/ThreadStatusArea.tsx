@@ -112,6 +112,8 @@ export default function ThreadStatusArea({
   questionnaires?: {
     highlightSources?: InlineMentionHighlightSources;
     items: readonly ThreadWaitingQuestionnaire[];
+    /** Jumping to where a question was asked pins it into the composer, which follows the reader. */
+    onPin?(key: string): void;
     spellCheck: boolean;
   } | null;
   /** Absent where a thread has no skills to manage, such as draft views. */
@@ -202,6 +204,7 @@ export default function ThreadStatusArea({
       <ThreadQuestionnairePanel
         highlightSources={questionnaires.highlightSources}
         items={waitingQuestionnaires}
+        onPin={questionnaires.onPin}
         spellCheck={questionnaires.spellCheck}
       />
     ),

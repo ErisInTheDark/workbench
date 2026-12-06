@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - ThreadMachineSettings: opens one section of the shown thread's machine settings.
- * - default ThreadViewComposer: the shown thread's composer: profile slot and selection, send/stop/compact/model actions, approval mode, the previewed model's rate limits and context status; a compact-first hold scrolls the compact control into view.
+ * - default ThreadViewComposer: the shown thread's composer: profile slot and selection, send/stop/compact/model actions, approval mode, the previewed model's rate limits and context status, the question pinned from the status row; a compact-first hold scrolls the compact control into view.
  */
 "use client";
 
@@ -30,6 +30,7 @@ import ThreadRateLimits from "./ThreadRateLimits";
 import { useThreadScrollViewportContext } from "./thread-scroll-viewport-context";
 import type { ThreadReferenceSelection } from "./use-thread-reference-selection";
 import { readActiveTranscript } from "./ThreadViewTranscript";
+import { useThreadWaitingQuestionnaires } from "./ThreadWaitingQuestionnairesContext";
 
 type ThreadTarget = WorkbenchThreadRouteTarget;
 const EMPTY_TURNS: readonly Turn[] = [];
@@ -95,6 +96,7 @@ export default function ThreadViewComposer ({
   const { controller: composerProfileController, snapshot: composerProfileSnapshot } = useWorkbenchComposerProfiles();
   const [isCompactSendHolding, setIsCompactSendHolding] = useState(false);
   const { revealEnd } = useThreadScrollViewportContext();
+  const waitingQuestionnaires = useThreadWaitingQuestionnaires();
   // The compact control docks at the thread's end; bring it into view so the hold's progress is visible.
   const handleCompactSendHoldChange = useCallback((holding: boolean) => {
     setIsCompactSendHolding(holding);
@@ -226,6 +228,8 @@ export default function ThreadViewComposer ({
       highlightSources={highlightSources}
       onSubmitRejected={onSubmitRejected}
       onCompactSendHoldChange={handleCompactSendHoldChange}
+      pinnedQuestionnaire={waitingQuestionnaires.pinned
+        ? { item: waitingQuestionnaires.pinned, onUnpin: waitingQuestionnaires.unpin } : null}
       onSendMessage={handleSendMessage}
       onStopThread={handleStopThread}
       onThreadSettled={onThreadSettled}

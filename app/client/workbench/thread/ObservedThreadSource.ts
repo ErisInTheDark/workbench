@@ -417,6 +417,10 @@ export default function createObservedThreadSource(
         try { await ports.daemon.threads.shell.start({ threadId, itemId }); }
         catch (error) { throw new Error(`The command could not be started: ${sanitize(error instanceof Error ? error.message : String(error)).slice(0, 300)}`); }
       },
+      async interruptWaits() {
+        try { await ports.daemon.threads.waits.interrupt({ threadId }); }
+        catch (error) { throw new Error(`The wait could not be ended: ${sanitize(error instanceof Error ? error.message : String(error)).slice(0, 300)}`); }
+      },
       showSettledSubagentsSince(since) {
         ports.observations.setView(observationKey, { settledSince: since });
       },

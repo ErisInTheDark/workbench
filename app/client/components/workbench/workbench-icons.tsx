@@ -57,6 +57,7 @@
  * - FilePlusIcon/ExternalLinkIcon: file creation and external navigation glyphs.
  * - DownloadIcon: downloaded file glyph.
  * - ArrowRightIcon/ArrowUpIcon/ArrowDownIcon/ChevronDownIcon/ChevronUpIcon: directional glyphs.
+ * - ArrowDownToLineIcon: jump to the end of a thread.
  * - DatabaseArrowUpIcon: schema migration glyph.
  * - FolderGit2Icon/AppWindowIcon/RefreshCwIcon: project, browser and refresh glyphs.
  * - WallpaperIcon: live vis glyph.
@@ -786,6 +787,9 @@ export function MessagesCircleIcon(props: IconProps) {
 export function CheckCheckIcon(props: IconProps) { return <MessageCircleGlyph {...props} paths={["M18 6 7 17l-5-5", "m22 10-7.5 7.5L13 16"]} />; }
 export function ArrowUpIcon(props: IconProps) { return <SvgIcon {...props}><path d="m5 12 7-7 7 7" /><path d="M12 19V5" /></SvgIcon>; }
 export function ArrowDownIcon(props: IconProps) { return <SvgIcon {...props}><path d="M12 5v14" /><path d="m19 12-7 7-7-7" /></SvgIcon>; }
+export function ArrowDownToLineIcon(props: IconProps) {
+  return <SvgIcon {...props}><path d="M12 17V3" /><path d="m6 11 6 6 6-6" /><path d="M19 21H5" /></SvgIcon>;
+}
 export function DatabaseArrowUpIcon(props: IconProps) {
   return (
     <SvgIcon {...props}>

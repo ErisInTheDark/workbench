@@ -96,6 +96,7 @@ function fixture(providerWarning?: string) {
     shells: {
       stopCall: () => { throw new Error("Unexpected call stop."); },
       startShellNow: () => { throw new Error("Unexpected shell start."); },
+      interruptForSteer: () => { throw new Error("Unexpected wait cut."); },
     },
     settlement: { settleIfOrphaned: async () => { stopOrder.push("settle"); return false; } },
     continuations: { cancel: async () => undefined },
@@ -180,6 +181,14 @@ test("starting a queued shell now reaches it through the same aliases and reject
   assert.deepEqual(starts, [{ threadId: "wb-thread", references: ["shell-item", "call_native"] }]);
   queued = false;
   await assert.rejects(f.controller.handle("thread/shell/start", { threadId: "wb-thread", itemId: "shell-item" }), /no longer queued/);
+});
+
+test("a user cutting waits reaches the Workbench thread as a user steer, not the native id it was named by", async () => {
+  const f = fixture();
+  const cuts: Array<{ threadId: string; sender: unknown }> = [];
+  f.owners.shells.interruptForSteer = (threadId, sender) => { cuts.push({ threadId, sender }); return 0; };
+  assert.deepEqual(await f.controller.handle("thread/waits/interrupt", { threadId: "native-thread" }), { ok: true });
+  assert.deepEqual(cuts, [{ threadId: "wb-thread", sender: undefined }]);
 });
 
 test("a user ending a vis from its card records a Workbench vis end item in the thread's latest turn", async () => {

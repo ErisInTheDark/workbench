@@ -179,6 +179,8 @@ export interface ThreadStoreActions {
   stopCall(itemId: string): Promise<void>;
   /** Start a wb shell waiting in the expensive queue now, as though it was never expensive. */
   startShellNow(itemId: string): Promise<void>;
+  /** End the agent's current waits as a user steer would, so input that never ends them by itself is read now. */
+  interruptWaits(): Promise<void>;
   /** Make a sidebar thread this thread's promote item promoted its subagent again. */
   takeBackPromotedSubagent(itemId: string, childThreadId: string): Promise<void>;
   /** Lists the family's settled subagents active since `since` (epoch ms); 0 lists every one. */

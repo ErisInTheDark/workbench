@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default ThreadViewContent: lay out one thread view (transcript, pending task slices, composer, status, agent tabs) and own the state its
- *   sections share, including where its references are dragged out of.
+ *   sections share, including where its references are dragged out of and its waiting questionnaires (one pinnable into the composer).
  */
 "use client";
 
@@ -36,6 +36,7 @@ import ThreadTaskSlice from "./ThreadTaskSlice";
 import ThreadViewComposer, { type ThreadMachineSettings } from "./ThreadViewComposer";
 import ThreadViewStatus from "./ThreadViewStatus";
 import ThreadViewTranscript, { readActiveTranscript } from "./ThreadViewTranscript";
+import ThreadWaitingQuestionnairesContext, { useThreadWaitingQuestionnairesOwner } from "./ThreadWaitingQuestionnairesContext";
 import { useBackgroundInlineMentionSources, useBackgroundProjectFilePathDisambiguationIndex } from "./use-background-thread-indexes";
 import useThreadCodeBlockActions from "./use-thread-code-block-actions";
 import useThreadEntryMotion from "./use-thread-entry-motion";
@@ -129,6 +130,7 @@ export default memo(function ThreadViewContent ({
     : { kind: "subagent", parentThreadId: ThreadReferenceSchema.parse(thread.id), threadId: ThreadReferenceSchema.parse(activeThreadId) };
   const active = useThread(projectId, activeTarget, "view");
   const activeThread = active.head;
+  const waitingQuestionnaires = useThreadWaitingQuestionnairesOwner(activeThreadId, active);
   const styleId = useId();
   const styleScope = `thread-${Array.from(styleId, character => character.codePointAt(0)!.toString(16)).join("-")}`;
   const activeTurns = useTranscript.turns(active.store);
@@ -294,7 +296,7 @@ export default memo(function ThreadViewContent ({
         threadId: activeThread?.id ?? thread.id,
         proposalIntents: visibleGitArcProposalPresentation.intents,
       }}>
-      <>
+      <ThreadWaitingQuestionnairesContext.Provider value={waitingQuestionnaires}>
         <div
           ref={threadViewRef}
           data-thread-component-style={styleScope}
@@ -415,7 +417,7 @@ export default memo(function ThreadViewContent ({
           )}
           data-thread-scroll-end={initialThreadContentReady ? "true" : undefined}
         />
-      </>
+      </ThreadWaitingQuestionnairesContext.Provider>
       </ThreadGitArcPresentationContext.Provider>
       </ThreadStoreGitArcObservationProvider>
       </ThreadSkillExtensions>

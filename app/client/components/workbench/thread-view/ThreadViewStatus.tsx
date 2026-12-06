@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default ThreadViewStatus: the shown thread's status row (live verb, waiting questionnaires, git arc work, vis, skills, network access, todos and feedback, with
+ * - default ThreadViewStatus: the shown thread's status row (live verb, waiting questionnaires not pinned into the composer, git arc work, vis, skills, network access, todos and feedback, with
  *   its Git arc panel opened while the live turn waits for proposal acceptance) and its error card.
  */
 "use client";
@@ -13,7 +13,6 @@ import type { WorkbenchThreadRouteTarget } from "workbench-shared/workbench/thre
 import type { WorkspaceFileLinkRoot } from "../../../workbench/markdown/markdown-links";
 import useWorkspaceObservation from "../../../workbench/app/use-workspace-observation";
 import type { InlineMentionHighlightSources } from "../../../workbench/thread/inline-mention-highlights";
-import useComposer from "../use-composer";
 import { useProject } from "../use-projects";
 import { useThread } from "../use-thread";
 import { useTranscript } from "../use-transcript";
@@ -28,6 +27,7 @@ import { getLiveThreadVerb, isLiveThreadWaitingForProposalAcceptance } from "./t
 import type { ThreadTodoControls } from "./thread-todo-controls";
 import type { ThreadReferenceSelection } from "./use-thread-reference-selection";
 import { readActiveTranscript } from "./ThreadViewTranscript";
+import { useThreadWaitingQuestionnaires } from "./ThreadWaitingQuestionnairesContext";
 
 export default function ThreadViewStatus ({
   checkpointCommitActions,
@@ -64,7 +64,7 @@ export default function ThreadViewStatus ({
   const workspace = useContext(WorkbenchWorkspaceContext);
   const active = useThread(projectId, target, "view");
   const activeThread = active.head;
-  const waitingQuestionnaires = useComposer.waitingQuestionnaires(threadId, active);
+  const waitingQuestionnaires = useThreadWaitingQuestionnaires();
   const turns = useTranscript.turns(active.store);
   const { pending: pendingUserInputRequest } = useThread.questionnaire(active.store);
   const visQuery = useMemo(() => ({ kind: "threadVis" as const, threadId: ThreadReferenceSchema.parse(threadId) }), [threadId]);
@@ -120,7 +120,9 @@ export default function ThreadViewStatus ({
         gitCommitHistory={gitCommitHistory}
         key={activeThread.id}
         liveVerb={liveVerb}
-        questionnaires={entry && !isDraftThreadView ? { highlightSources, items: waitingQuestionnaires, spellCheck } : null}
+        questionnaires={entry && !isDraftThreadView ? {
+          highlightSources, items: waitingQuestionnaires.panel, onPin: waitingQuestionnaires.pin, spellCheck,
+        } : null}
         skills={entry && !isDraftThreadView ? { onDeactivate: active.actions.deactivateSkill, skills: active.head?.skills ?? [] } : null}
         threadId={activeThread.id}
         threadLifecycle={entry?.lifecycle ?? null}

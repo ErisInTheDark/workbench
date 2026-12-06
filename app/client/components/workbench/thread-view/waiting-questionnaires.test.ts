@@ -1,10 +1,12 @@
-/* No production exports. Tests protect which questionnaires the status row shows as open or kept, and what a kept answer sends. */
+/* No production exports. Tests protect which questionnaires the status row shows as open, kept or pinned, and what a kept answer sends. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { WorkbenchQuestionnaireDraft } from "workbench-shared/types";
 import type { WorkbenchBackgroundQuestionnaire } from "workbench-shared/workbench/thread/thread-state";
 import { buildWorkbenchQuestionnaireRequest } from "workbench-shared/workbench/thread/thread-questionnaire-request";
-import { keptQuestionnaireMessage, keptQuestionnaireTodo, sortWaitingQuestionnaires } from "./waiting-questionnaires";
+import {
+  keptQuestionnaireMessage, keptQuestionnaireTodo, sortWaitingQuestionnaires, splitPinnedQuestionnaire,
+} from "./waiting-questionnaires";
 
 const questions = [
   { id: "db", header: "Database", question: "Which database?", options: [{ label: "Postgres", description: "" }] },
@@ -55,6 +57,14 @@ test("a questionnaire the thread waits on, or whose answer is on its way, is nei
 test("a questionnaire whose wait never took hold stays open in the row", () => {
   const sorted = sortWaitingQuestionnaires({ background: [asked("away", true)], pendingRequestKey: null, submitted: none, drafts: [] });
   assert.deepEqual(sorted.open.map(({ requestKey }) => requestKey), ["away"]);
+});
+
+test("a pinned question leaves the panel for the composer unless a pending one holds it, and a gone question unpins", () => {
+  const items = [{ key: "a" }, { key: "b" }];
+  const pinned = splitPinnedQuestionnaire(items, "b", false);
+  assert.deepEqual([pinned.panel, pinned.pinned], [[{ key: "a" }], { key: "b" }]);
+  assert.deepEqual(splitPinnedQuestionnaire(items, "b", true), { panel: items, pinned: null });
+  assert.deepEqual(splitPinnedQuestionnaire(items, "answered", false), { panel: items, pinned: null });
 });
 
 test("a kept answer is sent quoting each question it answers, and becomes a titled todo", () => {

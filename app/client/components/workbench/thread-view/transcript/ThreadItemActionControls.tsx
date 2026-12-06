@@ -2,6 +2,7 @@
  * Exports:
  * - UndeliveredSteerActions: resend or dismiss every undelivered stored steer of one bubble, in order.
  * - ThreadShellStartNowAction: start a wb shell call waiting in the expensive queue now, without taking a slot.
+ * - ThreadSendNowAction: end the agent's current waits so input that never ends them by itself is read now; absent while nothing waits.
  * - ThreadCallStopAction: stop a running wb shell or other Workbench tool call; the transcript then shows the agent's stopped result.
  * Keep runtime exports component-only for React Refresh.
  */
@@ -11,7 +12,7 @@ import { useContext, useState } from "react";
 
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { getWorkbenchInputState } from "workbench-shared/workbench/thread/thread-input-item";
-import { PlayIcon, RefreshCwIcon, StopIcon, XIcon } from "../../workbench-icons";
+import { PlayIcon, RefreshCwIcon, SendHorizontalIcon, StopIcon, XIcon } from "../../workbench-icons";
 import { threadBubbleControlClassName } from "../ThreadBubbleCopyButton";
 import ThreadItemActionsContext from "../ThreadItemActionsContext";
 import { tooltip } from "../../../ui/tooltip-attributes";
@@ -116,6 +117,29 @@ export function ThreadShellStartNowAction({ itemId }: { itemId: string }) {
         {...tooltip(label)}
       >
         <PlayIcon size={14} />
+      </button>
+      <ThreadItemActionError error={error} />
+    </>
+  );
+}
+
+export function ThreadSendNowAction() {
+  const actions = useContext(ThreadItemActionsContext);
+  const { busy, error, run } = useThreadItemActionRun();
+  const interruptWaits = actions?.interruptWaits;
+  if (!interruptWaits) return null;
+  const label = "Send now, ending the agent's wait";
+  return (
+    <>
+      <button
+        type="button"
+        aria-label={label}
+        className={`${threadBubbleControlClassName} disabled:opacity-50`}
+        disabled={busy}
+        onClick={() => run(interruptWaits)}
+        {...tooltip(label)}
+      >
+        <SendHorizontalIcon size={14} />
       </button>
       <ThreadItemActionError error={error} />
     </>

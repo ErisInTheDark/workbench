@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - default ThreadMomentRail: the stationary column of lines at a thread viewport's right edge, one per moment, lit at
- *   the reader's place; hovering it (or Enter on it) opens the moment list.
+ * - default ThreadMomentRail: the column of lines, one per moment, lit at the reader's place; hovering it (or Enter on it)
+ *   opens the moment list. Its host places it.
  */
 "use client";
 
@@ -21,10 +21,7 @@ import useNearbyThreadMoments from "./use-nearby-thread-moments";
 const WINDOW_REACH = 16;
 const LINE_GAP_PX = 5;
 
-export default function ThreadMomentRail({ className = "" }: {
-  /** Shows or hides the rail by viewport size. */
-  className?: string;
-}) {
+export default function ThreadMomentRail() {
   const moments = useThreadMoments();
   const viewport = useThreadScrollViewportContext();
   const jump = useThreadJump();
@@ -60,10 +57,9 @@ export default function ThreadMomentRail({ className = "" }: {
       aria-label="Thread moments"
       aria-expanded={popoverOpen}
       className={`
-        pointer-events-auto absolute right-1 top-1/2 -translate-y-1/2 cursor-pointer rounded-lg py-3 pl-5 pr-1.5
+        pointer-events-auto cursor-pointer rounded-lg py-3 pl-5 pr-1.5
         opacity-75 transition-opacity hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none
         focus-visible:ring-2 focus-visible:ring-accent-soft
-        ${className}
       `}
       onKeyDown={(event) => {
         if (event.key !== "Enter" && event.key !== " ") return;

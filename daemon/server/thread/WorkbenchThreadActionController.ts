@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchThreadActionOwners: shared identity, profile/state, project, virtual-steer and transcript owners.
- * - default WorkbenchThreadActionController: own WB actions, user messages held on receipt then routed (bouncing only on a published compaction cause; background questionnaire answers route the same way), full thread stop halting the thread's subagents, user shell stops and queue skips, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, user compaction that opens before holding its questionnaire, virtual-steer routing, compaction-queue adoption, agent messages queued behind compaction or held for the user and opening the next admitted input, reactions admitted as user steers that steer a running turn or else become holds opening the next input without starting one, queued messages kept for a questionnaire's answer, and steer redelivery.
+ * - default WorkbenchThreadActionController: own WB actions, user messages held on receipt then routed (bouncing only on a published compaction cause; background questionnaire answers route the same way), full thread stop halting the thread's subagents, user shell stops and queue skips, user wait cuts, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, user compaction that opens before holding its questionnaire, virtual-steer routing, compaction-queue adoption, agent messages queued behind compaction or held for the user and opening the next admitted input, reactions admitted as user steers that steer a running turn or else become holds opening the next input without starting one, queued messages kept for a questionnaire's answer, and steer redelivery.
  */
 import { randomUUID } from "node:crypto";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -13,7 +13,7 @@ import { WorkbenchThreadCreationNotDispatchedError } from "workbench-shared/work
 import {
   workbenchThreadActions, type WorkbenchThreadActionMap, type WorkbenchThreadCreate,
   type WorkbenchThreadMessage, type WorkbenchThreadMessageSubmitResult, type WorkbenchThreadPromotedChildTarget,
-  type WorkbenchThreadRunningItemTarget, type WorkbenchThreadSteerTarget, type WorkbenchThreadStop,
+  type WorkbenchThreadRunningItemTarget, type WorkbenchThreadSteerTarget, type WorkbenchThreadStop, type WorkbenchThreadTarget,
 } from "workbench-shared/workbench/thread/thread-actions";
 import {
   ThreadReferenceSchema, WorkbenchItemIdSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema, type WorkbenchItemId, type WorkbenchThreadId,
@@ -71,8 +71,8 @@ export interface WorkbenchThreadActionOwners {
   transcripts: Pick<WorkbenchTranscriptReader, "readPage" | "history" | "heldSteers" | "readItem">;
   /** Canonical transcript writes for Workbench-owned steer decisions and vis ends; latest-turn reads for shell stops and vis ends. */
   transcript: Pick<DaemonTranscriptRegistration, "record" | "read" | "recordThreadStop">;
-  /** Running wb shell calls the user can stop. */
-  shells: Pick<WorkbenchAgentMcpRequestRegistry, "startShellNow" | "stopCall">;
+  /** Running wb shell calls the user can stop, and waits the user can end. */
+  shells: Pick<WorkbenchAgentMcpRequestRegistry, "startShellNow" | "stopCall" | "interruptForSteer">;
   /** Settles a stopped turn whose runtime is already gone. */
   settlement: Pick<WorkbenchTurnSettlementController, "settleIfOrphaned">;
   /** Workbench-started hidden turns (refresh, unfinished continuation) that a stop must win against. */
@@ -293,6 +293,7 @@ export default class WorkbenchThreadActionController {
     "thread/steer/dismiss": input => this.dismissSteer(input),
     "thread/call/stop": input => this.stopCall(input),
     "thread/shell/start": input => this.startShellNow(input),
+    "thread/waits/interrupt": input => this.interruptWaits(input),
     "thread/subagent/take-back": input => this.takeBackSubagent(input),
   };
 
@@ -615,6 +616,13 @@ export default class WorkbenchThreadActionController {
   private async startShellNow(target: WorkbenchThreadRunningItemTarget) {
     const { threadId, references } = await this.runningItemReferences(target);
     if (!this.owners.shells.startShellNow(threadId, references)) throw new Error("This command is no longer queued.");
+    return { ok: true as const };
+  }
+
+  /** A user steer's wait cut; a running shell can defer it, so nothing interrupted yet is no failure. */
+  private async interruptWaits({ threadId }: WorkbenchThreadTarget) {
+    const { identity } = await this.target(threadId);
+    this.owners.shells.interruptForSteer(identity.threadId);
     return { ok: true as const };
   }
 

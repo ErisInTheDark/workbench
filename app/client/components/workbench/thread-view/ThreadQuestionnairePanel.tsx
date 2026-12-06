@@ -2,13 +2,14 @@
  * Exports:
  * - ThreadWaitingQuestionnaire: one questionnaire waiting on the user, how the agent stands to it, where it was asked, and its draft
  *   and answer intents.
+ * - ThreadWaitingQuestionnaireForm: one waiting questionnaire's live form, with a kept one's todo and dismiss actions; shared by the panel and the composer.
  * - default ThreadQuestionnairePanel: the status row's questions panel: every waiting questionnaire answerable in any order
- *   through the real form, one page at a time, each with a jump to where it was asked; hidden pages stay mounted so typing
- *   survives a switch.
+ *   through the real form, one page at a time, each with a jump to where it was asked that can pin it into the composer;
+ *   hidden pages stay mounted so typing survives a switch.
  */
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type {
   WorkbenchQuestionnaireDraft, WorkbenchSubmitUserInputRequestOptions, WorkbenchUserInputRequest, WorkbenchUserInputResponse,
 } from "workbench-shared/types";
@@ -44,9 +45,58 @@ export interface ThreadWaitingQuestionnaire {
   onConvertToTodo?(): void;
 }
 
-export default function ThreadQuestionnairePanel({ highlightSources, items, spellCheck }: {
+/** One waiting questionnaire's live form; a kept one adds turning what was written into a todo, or throwing it away. */
+export function ThreadWaitingQuestionnaireForm({
+  contentClassName, headerActions, highlightSources, item, presentation, spellCheck, submitTarget,
+}: {
+  contentClassName?: string;
+  headerActions?: ReactNode;
+  highlightSources?: InlineMentionHighlightSources;
+  item: ThreadWaitingQuestionnaire;
+  presentation: "compact" | "full";
+  spellCheck: boolean;
+  submitTarget?: HTMLElement | null;
+}) {
+  return (
+    <ThreadUserInputRequest
+      cancelled={item.state === "kept"}
+      contentClassName={contentClassName}
+      draft={item.draft}
+      headerActions={headerActions}
+      highlightSources={highlightSources}
+      mode="live"
+      onDraftChange={item.onDraftChange}
+      onDraftClear={item.onDraftClear}
+      onSubmit={item.onSubmit}
+      presentation={presentation}
+      request={item.request}
+      spellCheck={spellCheck}
+      submitTarget={submitTarget}
+      submitActions={item.onDismiss || item.onConvertToTodo ? (
+        // The same round buttons, in the same order, as an approval's approve, always and deny.
+        <>
+          {item.onConvertToTodo ? (
+            <PrimaryButton aria-label="Turn what you wrote into a todo" onClick={item.onConvertToTodo} shape="circle"
+              {...tooltip("Turn what you wrote into a todo")}>
+              <ClipboardListIcon size={20} />
+            </PrimaryButton>
+          ) : null}
+          {item.onDismiss ? (
+            <PrimaryButton aria-label="Dismiss question" onClick={item.onDismiss} shape="circle" {...tooltip("Dismiss question")}>
+              <XIcon size={20} />
+            </PrimaryButton>
+          ) : null}
+        </>
+      ) : undefined}
+    />
+  );
+}
+
+export default function ThreadQuestionnairePanel({ highlightSources, items, onPin, spellCheck }: {
   highlightSources?: InlineMentionHighlightSources;
   items: readonly ThreadWaitingQuestionnaire[];
+  /** Jumping to where a question was asked also pins it into the composer. */
+  onPin?(key: string): void;
   spellCheck: boolean;
 }) {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -68,7 +118,9 @@ export default function ThreadQuestionnairePanel({ highlightSources, items, spel
   const headerActions = (item: ThreadWaitingQuestionnaire) => item.askedAfterItemId || pager ? (
     // Header actions sit on the title's first line without growing the header: 2rem buttons against a 1.02em x 1.35 title line.
     <span className="-my-[calc((2rem_-_1.377em)/2)] flex shrink-0 items-center gap-1">
-      {item.askedAfterItemId ? <ThreadQuestionnaireJumpButton itemId={item.askedAfterItemId} /> : null}
+      {item.askedAfterItemId ? (
+        <ThreadQuestionnaireJumpButton itemId={item.askedAfterItemId} onJump={onPin ? () => onPin(item.key) : undefined} />
+      ) : null}
       {pager}
     </span>
   ) : undefined;
@@ -77,34 +129,12 @@ export default function ThreadQuestionnairePanel({ highlightSources, items, spel
     <div data-thread-questionnaires="true">
       {items.map((item, index) => (
         <div className="px-3 py-2.5" hidden={index !== selectedIndex} key={item.key}>
-          <ThreadUserInputRequest
-            cancelled={item.state === "kept"}
-            draft={item.draft}
+          <ThreadWaitingQuestionnaireForm
             headerActions={headerActions(item)}
             highlightSources={highlightSources}
-            mode="live"
-            onDraftChange={item.onDraftChange}
-            onDraftClear={item.onDraftClear}
-            onSubmit={item.onSubmit}
+            item={item}
             presentation="compact"
-            request={item.request}
             spellCheck={spellCheck}
-            submitActions={item.onDismiss || item.onConvertToTodo ? (
-              // The same round buttons, in the same order, as an approval's approve, always and deny.
-              <>
-                {item.onConvertToTodo ? (
-                  <PrimaryButton aria-label="Turn what you wrote into a todo" onClick={item.onConvertToTodo} shape="circle"
-                    {...tooltip("Turn what you wrote into a todo")}>
-                    <ClipboardListIcon size={20} />
-                  </PrimaryButton>
-                ) : null}
-                {item.onDismiss ? (
-                  <PrimaryButton aria-label="Dismiss question" onClick={item.onDismiss} shape="circle" {...tooltip("Dismiss question")}>
-                    <XIcon size={20} />
-                  </PrimaryButton>
-                ) : null}
-              </>
-            ) : undefined}
           />
         </div>
       ))}

@@ -4,6 +4,7 @@
  * - KeptQuestionnaire: a cancelled background questionnaire the app keeps for what the user wrote in it.
  * - sortWaitingQuestionnaires: split a thread's background questionnaires and status-row drafts into open ones, kept ones and
  *   drafts left with nothing worth keeping.
+ * - splitPinnedQuestionnaire: split waiting questionnaires into the questions panel's and the one pinned into the composer.
  * - keptQuestionnaireMessage: the message sending a kept questionnaire's answer quotes each question it answers.
  * - keptQuestionnaireTodo: the todo a kept questionnaire's answer becomes.
  */
@@ -57,6 +58,18 @@ export function sortWaitingQuestionnaires({ background, drafts, pendingRequestKe
     kept,
     stale,
   };
+}
+
+/**
+ * The reader pinned `pinnedKey` into the composer: it leaves the questions panel, so one form edits its draft. A pending
+ * questionnaire owns the composer, leaving the pin in the panel; a pin whose question is gone (answered, or now the pending
+ * one) is nothing.
+ */
+export function splitPinnedQuestionnaire<Item extends { key: string }>(
+  items: readonly Item[], pinnedKey: string | null, hasPendingQuestionnaire: boolean,
+): { panel: readonly Item[]; pinned: Item | null } {
+  const pinned = hasPendingQuestionnaire ? null : items.find(({ key }) => key === pinnedKey) ?? null;
+  return { panel: pinned ? items.filter(item => item !== pinned) : items, pinned };
 }
 
 function answersOf(request: WorkbenchUserInputRequest, response: WorkbenchUserInputResponse) {

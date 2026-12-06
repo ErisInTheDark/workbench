@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default ThreadUserMessageItem: one user message as right-aligned bubbles (references, steer state, copy and undelivered-steer actions),
+ * - default ThreadUserMessageItem: one user message as right-aligned bubbles (references, steer state, copy, undelivered-steer and reaction send-now actions),
  *   led by the cards of agent messages, background answers and reactions it carries, or the agent message, screenshot steer or held
  *   questionnaire answer it is.
  * - ThreadUserMessageSequence: consecutive steers merged into one bubble stamped with the last one's time; answers stay apart.
@@ -35,7 +35,7 @@ import ThreadUserImage from "../ThreadUserImage";
 import { getUserMessageDeliveryState } from "../thread-render-blocks";
 import { layoutUserMessageBubbles } from "../user-message-bubbles";
 import type { ThreadComponentContext } from "../thread-markdown-render";
-import { UndeliveredSteerActions } from "./ThreadItemActionControls";
+import { ThreadSendNowAction, UndeliveredSteerActions } from "./ThreadItemActionControls";
 import { getWorkbenchInputState } from "workbench-shared/workbench/thread/thread-input-item";
 import { readQuestionnaireAnswerHoldInput } from "workbench-shared/workbench/thread/thread-held-steer-owners";
 import {
@@ -137,7 +137,11 @@ function ThreadSteerAnswerItem ({ answer, item, startedAt, withActions }: {
 }) {
   const steerState = getUserMessageDeliveryState(item);
   const answeredAt = startedAt === null ? null : startedAt * 1_000;
-  const actions = withActions && steerState === "unsent" ? <UndeliveredSteerActions items={[item]} /> : undefined;
+  // A reaction never ends waits by itself; while the agent has not read it, its bubble can send it now. Bare chips have no bubble.
+  const sendsNow = answer.kind === "reaction" && steerState === "pending" && Boolean(answer.note || !answer.picked.length);
+  const actions = !withActions ? undefined
+    : steerState === "unsent" ? <UndeliveredSteerActions items={[item]} />
+    : sendsNow ? <ThreadSendNowAction /> : undefined;
   const request = answer.kind === "background" ? backgroundAnswerRequest(item.id, answer) : null;
   const label = request ? getSingleQuestionnaireSummaryLabel(request)
     : truncateQuestionnaireSummaryLabel(answer.kind === "reaction" ? answer.question : "");

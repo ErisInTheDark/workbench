@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - default ThreadComposer: render thread composer controls, message input, attachments, composer reference pills, and questionnaire handoff;
+ * - default ThreadComposer: render thread composer controls, message input, attachments, composer reference pills, and questionnaire handoff
+ *   (the pending questionnaire, else one the reader pinned from the status row, closable from its title row);
  *   a send that compacts context first needs Enter held, or on touch a choice from the send menu; resume shows and declares the same.
  *   A new-thread composer takes seeds as they arrive; a dragged thread drops its id into the text.
  */
@@ -40,8 +41,11 @@ import {
   isWorkbenchThreadRecoveryEligible,
 } from "workbench-shared/workbench/thread/thread-recovery-message";
 import { isWorkbenchThreadSettlementAvailable, isWorkbenchThreadSnoozeAvailable, type WorkbenchThreadRouteTarget as WorkbenchThreadTarget } from "workbench-shared/workbench/thread/thread-state";
+import IconButton from "../../ui/IconButton";
 import PrimaryButton from "../../ui/PrimaryButton";
-import { ListEndIcon, PlayIcon, QuestionnaireListIcon, SendHorizontalIcon, SettleThreadIcon, SnoozedThreadIcon, SquareIcon } from "../workbench-icons";
+import {
+  ListEndIcon, PlayIcon, QuestionnaireListIcon, SendHorizontalIcon, SettleThreadIcon, SnoozedThreadIcon, SquareIcon, XIcon,
+} from "../workbench-icons";
 import { useWorkbenchClientController } from "../workbench-client-context";
 import { useNetworkReach } from "../../../workbench/network/use-network-reach";
 import { NetworkAccessDecision } from "workbench-shared/workbench/network/network-access";
@@ -71,6 +75,7 @@ import ThreadLightboxImage from "./ThreadLightboxImage";
 import ComposerAttachments from "./ComposerAttachments";
 import { applyAttachmentTextEdits, renumberAttachmentReferences } from "workbench-shared/workbench/thread/attachment-references";
 import ThreadQuestionnaireJumpButton from "./ThreadQuestionnaireJumpButton";
+import { ThreadWaitingQuestionnaireForm, type ThreadWaitingQuestionnaire } from "./ThreadQuestionnairePanel";
 import ThreadUserInputRequest from "./ThreadUserInputRequest";
 import { ThreadPermissionRequestPanel, type ThreadPermissionRequestSubject } from "./ThreadPermissionRequest";
 import type { ThreadPermissionAgents } from "./ThreadRequester";
@@ -148,6 +153,7 @@ export default function ThreadComposer ({
   selectedReferences,
   onReferenceDeselect,
   onReferencesSent,
+  pinnedQuestionnaire = null,
 }: {
   /** Names the subagents a forwarded request is for or a subscription watches. */
   agents?: ThreadPermissionAgents | null;
@@ -199,6 +205,8 @@ export default function ThreadComposer ({
   onReferenceDeselect?: (reference: ComposerReference) => void;
   /** The message carrying these picked references was accepted. */
   onReferencesSent?: (references: readonly ComposerReference[]) => void;
+  /** A waiting questionnaire the reader pinned here to answer while reading; a pending questionnaire takes its place. */
+  pinnedQuestionnaire?: { item: ThreadWaitingQuestionnaire; onUnpin(): void } | null;
 }) {
   const daemon = useWorkbenchDaemonClient();
   const questionnaireTarget = useMemo<WorkbenchThreadTarget>(() => thread.isDraft
@@ -251,7 +259,8 @@ export default function ThreadComposer ({
   const [localError, setError] = useState("");
   const error = localError || editing.error || composerSettings.profileError;
   const [isComposing, setIsComposing] = useState(false);
-  const [isQuestionnaireVisible, setIsQuestionnaireVisible] = useState(Boolean(pendingUserInputRequest));
+  const pinnedItem = pendingUserInputRequest ? null : pinnedQuestionnaire?.item ?? null;
+  const [isQuestionnaireVisible, setIsQuestionnaireVisible] = useState(Boolean(pendingUserInputRequest || pinnedItem));
   const [questionnaireSubmitTarget, setQuestionnaireSubmitTarget] = useState<HTMLDivElement | null>(null);
   const isLaunchingDraft = thread.isDraft && turns.length > 0;
   const isSending = editing.isSubmitting;
@@ -265,8 +274,9 @@ export default function ThreadComposer ({
   const hasPendingUserInputRequest = pendingUserInputRequest !== null;
   const visiblePendingUserInputRequest = pendingUserInputRequest;
   const hasVisiblePendingUserInputRequest = visiblePendingUserInputRequest !== null;
+  const hasQuestionnaire = hasVisiblePendingUserInputRequest || pinnedItem !== null;
   const questionnaireRequestKey = pendingUserInputRequest?.requestKey ?? "";
-  const showQuestionnairePanel = hasVisiblePendingUserInputRequest && isQuestionnaireVisible;
+  const showQuestionnairePanel = hasQuestionnaire && isQuestionnaireVisible;
   const composerInputRef = useRef<PlaintextEditableHandle>(null);
   const removeAttachment = (id: string) => {
     const current = editing.session.getSnapshot().draft;
@@ -374,7 +384,7 @@ export default function ThreadComposer ({
       ? `Provider ${thread.harness} is not installed. Saved input is retained.`
       : !hasEffectiveProfile
       ? composerSettings.profileError
-      : hasVisiblePendingUserInputRequest
+      : hasQuestionnaire
       ? "\xa0"
       : isAttaching
         ? "Attaching pasted image..."
@@ -408,9 +418,10 @@ export default function ThreadComposer ({
   ), [highlightSources, value]);
   const composerOverlayHighlights = useMemo(() => toInlineMentionOverlayHighlights(composerHighlights), [composerHighlights]);
 
+  // A new question, pending or just pinned, shows itself; the toggle then switches between it and the message.
   useEffect(() => {
-    setIsQuestionnaireVisible(Boolean(visiblePendingUserInputRequest));
-  }, [thread.id, visiblePendingUserInputRequest?.request.id]);
+    setIsQuestionnaireVisible(Boolean(visiblePendingUserInputRequest || pinnedItem));
+  }, [thread.id, visiblePendingUserInputRequest?.request.id, pinnedItem?.key]);
 
   const submit = async (shiftKey = isShiftPressed) => {
     if (!hasSendableInput || isSendDisabled) {
@@ -584,7 +595,7 @@ export default function ThreadComposer ({
         {resumeCompactCause ? <AutoCompactSendBadge cause={resumeCompactCause} /> : null}
       </PrimaryButton>
     );
-  const questionnaireToggleButton = hasVisiblePendingUserInputRequest ? (
+  const questionnaireToggleButton = hasQuestionnaire ? (
     <button
       type="button"
       aria-label={showQuestionnairePanel ? "Show composer" : "Show questionnaire"}
@@ -608,9 +619,8 @@ export default function ThreadComposer ({
   const pendingMcpSubject: ThreadPermissionRequestSubject | null = pendingPermission?.kind === "network"
     ? { ...pendingPermission, reachable: networkReach.reach.has(pendingPermission.target.daemonId) }
     : pendingPermission ?? null;
-  const questionnairePreviewText = visiblePendingUserInputRequest
-    ? getThreadUserInputRequestPreviewText(visiblePendingUserInputRequest.request)
-    : "";
+  const shownQuestionnaireRequest = visiblePendingUserInputRequest?.request ?? pinnedItem?.request ?? null;
+  const questionnairePreviewText = shownQuestionnaireRequest ? getThreadUserInputRequestPreviewText(shownQuestionnaireRequest) : "";
   const stickyPreviewKind = questionnairePreviewText
     ? "questionnaire"
     : trimmedValue
@@ -702,6 +712,27 @@ export default function ThreadComposer ({
                     }
                   }}
                 />}
+              </SurfacePanels.Panel>
+            ) : pinnedItem ? (
+              <SurfacePanels.Panel active={isQuestionnairePanelActive}>
+                <ThreadWaitingQuestionnaireForm
+                  key={`${projectId}:${thread.id}:pinned:${pinnedItem.key}`}
+                  contentClassName={stickyMode ? stickyComposerContentClassName : undefined}
+                  headerActions={(
+                    // 2rem buttons against the 1.02em x 1.35 title line, as the questions panel sets them.
+                    <span className="-my-[calc((2rem_-_1.377em)/2)] flex shrink-0 items-center gap-1">
+                      {pinnedItem.askedAfterItemId ? <ThreadQuestionnaireJumpButton itemId={pinnedItem.askedAfterItemId} /> : null}
+                      <IconButton display="hover-border" label="Unpin from composer" onClick={pinnedQuestionnaire?.onUnpin} size="small">
+                        <XIcon size={16} />
+                      </IconButton>
+                    </span>
+                  )}
+                  highlightSources={highlightSources}
+                  item={pinnedItem}
+                  presentation="full"
+                  spellCheck={composerSpellCheck}
+                  submitTarget={questionnaireSubmitTarget}
+                />
               </SurfacePanels.Panel>
             ) : null}
             <SurfacePanels.Panel active={isComposerPanelActive}>
@@ -809,7 +840,7 @@ export default function ThreadComposer ({
                     {resumeButton}
                   </div>
                 </div>
-                {visiblePendingUserInputRequest ? (
+                {hasQuestionnaire ? (
                   <div
                     ref={setQuestionnaireSubmitTarget}
                     aria-hidden={!isQuestionnairePanelActive}

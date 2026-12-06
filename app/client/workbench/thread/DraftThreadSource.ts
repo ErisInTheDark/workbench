@@ -127,6 +127,7 @@ export default function createDraftThreadSource(
       dismissSteer: unsupported("dismiss a steer"),
       stopCall: unsupported("stop a command"),
       startShellNow: unsupported("start a command"),
+      interruptWaits: unsupported("end a wait"),
       takeBackPromotedSubagent: unsupported("take back a subagent"),
       showSettledSubagentsSince: () => {},
       submitQuestionnaire: unsupported("answer a question"),
