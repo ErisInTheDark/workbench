@@ -149,12 +149,16 @@ export async function runProjectTypechecks(configPaths, overlay = null) {
       process.stdout.write(`${configPath}: rechecking with paths other threads claimed during the check\n`);
       result = await checkConfig(configPath, overlay);
     }
-    if (result.output.trim()) process.stdout.write(`${result.output.trimEnd()}\n`);
+    // Colour only helps a terminal; captured output (agents, CI) would pay for every escape code.
+    const plain = result.output.replace(ANSI, "");
+    const shown = process.stdout.isTTY ? result.output : plain;
+    if (shown.trim()) process.stdout.write(`${shown.trimEnd()}\n`);
     if (result.errors) process.stderr.write(result.errors);
     const passed = result.code === 0;
     const status = passed ? "\x1b[32mpass\x1b[0m" : "\x1b[31mfail\x1b[0m";
     process.stdout.write(`${configPath}: ${status}\n`);
-    outputs.push(result.output);
+    // Colour codes split `error TS…` in pretty output, so the summary reads the plain text.
+    outputs.push(plain);
     failed ||= !passed;
   }
   const summary = summarizeTypecheckDiagnostics(outputs);

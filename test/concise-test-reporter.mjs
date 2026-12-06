@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default conciseTestReporter: report failures and slow tests; fail the run on uncaptured output.
+ * - default conciseTestReporter: report each failure once and slow tests; fail the run on uncaptured output.
  */
 import { inspect } from "node:util";
 
@@ -23,10 +23,18 @@ function testName(data) {
   return typeof data?.name === "string" ? data.name : "unnamed test";
 }
 
+const ANSI = /\x1b\[[0-9;]*m/gu;
+
+/**
+ * The runner wraps a test's own failure, whose message and stack it repeats, so the wrapped error reports alone. An
+ * assertion's stack already leads with its diff, which its actual and expected fields would print twice more.
+ */
 function errorText(data) {
-  const error = data?.details?.error ?? data?.error;
-  if (error instanceof Error) return inspect(error, { colors: false, depth: 6 });
-  return typeof error === "string" ? error : inspect(error, { colors: false, depth: 6 });
+  let error = data?.details?.error ?? data?.error;
+  if (error instanceof Error && error.code === "ERR_TEST_FAILURE" && error.cause instanceof Error) error = error.cause;
+  const text = error instanceof Error && error.name === "AssertionError" ? error.stack ?? error.message
+    : typeof error === "string" ? error : inspect(error, { colors: false, depth: 6 });
+  return text.replace(ANSI, "");
 }
 
 function boundedNoise(message, remaining) {

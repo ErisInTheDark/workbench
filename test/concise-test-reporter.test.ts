@@ -1,5 +1,5 @@
 /*
- * No exports. Tests protect process-level failure for uncaptured test output.
+ * No exports. Tests protect process-level failure for uncaptured test output and failures reported once.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -29,6 +29,19 @@ test("a failure is visible while the remaining test stream is still pending", as
     remaining.resolve();
     for await (const _line of output) {}
   }
+});
+
+test("a failed assertion reports its diff once, without the runner's wrapper or colour codes", async () => {
+  const { default: report } = await import("./concise-test-reporter.mjs");
+  let assertion: Error | undefined;
+  try { assert.deepEqual({ value: "left-sentinel" }, { value: "right-sentinel" }); } catch (error) { assertion = error as Error; }
+  const wrapped = Object.assign(new Error(`\u001b[32m${assertion!.message}\u001b[39m`, { cause: assertion }), { code: "ERR_TEST_FAILURE" });
+  let output = "";
+  for await (const line of report((async function* () {
+    yield { type: "test:fail", data: { file: "f.test.ts", name: "case", details: { duration_ms: 1, error: wrapped } } };
+  })())) output += line;
+  assert.equal(output.split("left-sentinel").length - 1, 1, output);
+  assert.doesNotMatch(output, /\u001b\[/u);
 });
 
 for (const scenario of [
