@@ -304,7 +304,7 @@ function createWorkbenchCoreFeature(
     },
     log: logProcess,
   });
-  const { gitArc, threadGit, workingTree, gitPeer, branchPositions, gitCheckout } = git;
+  const { gitArc, threadGit, workingTree, gitPeer, branchPositions, gitCheckout, gitRuntime } = git;
   coreStats = new WorkbenchCoreStatsFeature({
     context, database, providers, projectCatalog, run, log: logProcess,
   });
@@ -568,6 +568,7 @@ function createWorkbenchCoreFeature(
     workingTree,
     branchPositions,
     gitCheckout,
+    gitRuntime,
     providers,
     threadActions,
     launches,
@@ -625,6 +626,7 @@ function createWorkbenchCoreFeature(
     toolGuards,
     toolReveals,
     workingTree,
+    gitRuntime,
     accountLimits,
     threadRuntime: turns.threadRuntime,
     threadSummaries: summaries,
@@ -691,6 +693,7 @@ function createWorkbenchCoreFeature(
       if (coldStart) void turnSettlement.startColdSweep().finally(startAutoResume);
       void compaction.retireStrandedBefore(generationStartedAt);
       void busyThreads.start();
+      gitRuntime.start();
       void mcpProjectServers.start();
       void readWorkingThreads()
         .then(working => mcpServers.sweepThreadServers(new Set(working.map(thread => thread.threadId))))
@@ -746,6 +749,7 @@ function createWorkbenchCoreFeature(
       reportPhase("working-tree disposal");
       await workingTree.dispose();
       branchPositions.dispose();
+      gitRuntime.dispose();
       accountLimits.dispose();
       reportPhase("browse session cleanup disposal");
       browseSessionCleanup.dispose();

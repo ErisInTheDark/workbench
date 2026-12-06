@@ -2,11 +2,11 @@
  * Exports:
  * - WorkspaceSourcePhaseSchema/WorkspaceSourcePhase: independently observed source freshness.
  * - WorkspaceTranscriptStateSchema/WorkspaceTranscriptState: caller-local transcript subscription freshness.
- * - DaemonWorkspaceQuerySchema/DaemonWorkspaceQuery: demanded daemon facts (incl. the running checkout's `update` position, a project's unclaimed working-tree `workingTreeSummary`, its `branchPosition` against peers and a provider's `accountLimits`), independent of socket selection.
+ * - DaemonWorkspaceQuerySchema/DaemonWorkspaceQuery: demanded daemon facts (incl. the running checkout's `update` position, the machine's `gitRuntime`, a project's unclaimed working-tree `workingTreeSummary`, its `branchPosition` against peers and a provider's `accountLimits`), independent of socket selection.
  * - DaemonWorkspaceObserveSchema/DaemonWorkspaceObserve: named daemon observation arguments.
  * - DaemonWorkspaceObservationSchema/DaemonWorkspaceObservation: versioned partial daemon results.
  * - WorkspaceProjectReferenceSchema/WorkspaceProjectReference: registered project or explicit observed location.
- * - WorkspaceQuerySchema/WorkspaceQuery: browser workspace intents without transport destinations (incl. relayed `daemonUpdate`, the app's `reloadOperation` and `userAvailability`, a folder's `gitPeers`, its paged `gitHistory`, `gitBranches` and `gitStashes`).
+ * - WorkspaceQuerySchema/WorkspaceQuery: browser workspace intents without transport destinations (incl. relayed `daemonUpdate`, every connected daemon's `gitRuntimes`, the app's `reloadOperation` and `userAvailability`, a folder's `gitPeers`, its paged `gitHistory`, `gitBranches` and `gitStashes`).
  * - WorkspaceDaemonFactSchema/WorkspaceDaemonFact: app-owned daemon connection facts.
  * - WorkspaceProjectsSchema/WorkspaceProjects: merged and not-yet-registered projects.
  * - WorkspaceProjectGroupsSchema/WorkspaceProjectGroups: app-owned cross-daemon sidebar project pools.
@@ -66,6 +66,7 @@ import { WorkbenchStatsObservedResponseSchema } from "../stats/workbench-stats-c
 import { statsDataShape } from "../stats/workbench-stats-observation-shape";
 import { ObservationDeltaSchema, observationShape, type ObservationShape } from "./observation-patch";
 import { WorkingTreeSummarySchema } from "../git/working-tree-contracts";
+import { GitRuntimeStatusSchema, GitRuntimesSchema } from "../git/git-runtime";
 import { GitBranchPositionSchema, GitPeerAddressSchema, GitPeerCommitSchema, GitPeerCommitsRequestSchema, GitPeerCommitsSchema, WorkspaceGitPeersSchema } from "../git/git-peer-contracts";
 import { GitHistoryCommitSchema, GitHistoryRequestSchema, GitHistorySchema } from "../git/git-history-contracts";
 import { GitBranchListSchema, GitBranchSchema, GitStashEntrySchema, GitStashListSchema } from "../git/git-object-contracts";
@@ -107,6 +108,7 @@ export const DaemonWorkspaceQuerySchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("projectSelection"), projectIds: z.array(ProjectIdSchema) }).strict(),
   z.object({ kind: z.literal("runtime") }).strict(),
   z.object({ kind: z.literal("update") }).strict(),
+  z.object({ kind: z.literal("gitRuntime") }).strict(),
   z.object({ kind: z.literal("catalogue") }).strict(),
   z.object({ kind: z.literal("summaries") }).strict(),
   z.object({ kind: z.literal("projectPlacement") }).strict(),
@@ -211,6 +213,7 @@ export const DaemonWorkspaceObservationSchema = z.discriminatedUnion("kind", [
   z.object({ ...envelope, kind: z.literal("runtime"), data: DaemonReloadDirtEnvelopeSchema.shape.snapshot }).strict(),
   // Null until a daemon owns installation updates; the observation then stays pending.
   z.object({ ...envelope, kind: z.literal("update"), data: PredictedInstallationUpdateSchema.nullable() }).strict(),
+  z.object({ ...envelope, kind: z.literal("gitRuntime"), data: GitRuntimeStatusSchema.nullable() }).strict(),
   z.object({
     ...envelope, kind: z.literal("catalogue"),
     catalogue: WorkbenchProjectsPayloadSchema.nullable(),
@@ -272,6 +275,8 @@ export const WorkspaceQuerySchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("search"), request: WorkbenchSearchRequestSchema }).strict(),
   z.object({ kind: z.literal("daemonRuntime"), daemonId: DaemonIdSchema.optional() }).strict(),
   z.object({ kind: z.literal("daemonUpdate"), daemonId: DaemonIdSchema.optional() }).strict(),
+  /** Every connected daemon's Git, for the settings attention pips. */
+  z.object({ kind: z.literal("gitRuntimes") }).strict(),
   z.object({ kind: z.literal("network") }).strict(),
   z.object({ kind: z.literal("projects"), daemonIds: z.array(DaemonIdSchema).optional() }).strict(),
   z.object({ kind: z.literal("projectGroups") }).strict(),
@@ -537,6 +542,7 @@ export const WorkspaceObservationSchema = z.discriminatedUnion("kind", [
     data: DaemonReloadDirtEnvelopeSchema.shape.snapshot.nullable() }).strict(),
   z.object({ ...envelope, kind: z.literal("daemonUpdate"), daemonId: DaemonIdSchema.nullable(),
     data: PredictedInstallationUpdateSchema.nullable() }).strict(),
+  z.object({ ...envelope, kind: z.literal("gitRuntimes"), data: GitRuntimesSchema }).strict(),
   z.object({ ...envelope, kind: z.literal("network"), data: WorkbenchNetworkSnapshotSchema.nullable() }).strict(),
   z.object({ ...envelope, kind: z.literal("projects"), data: WorkspaceProjectsSchema }).strict(),
   z.object({ ...envelope, kind: z.literal("projectGroups"), data: WorkspaceProjectGroupsSchema }).strict(),

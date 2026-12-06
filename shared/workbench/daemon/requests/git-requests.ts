@@ -3,7 +3,7 @@
  * - WORKBENCH_GIT_ARC_ACTION_BY_METHOD/WorkbenchDaemonGitArcMethod: map browser Git arc methods to existing Git actions.
  * - WorkbenchGitArcSuccess: exact acknowledgement for browser Git arc mutations.
  * - gitDaemonRequests: daemon requests for working-tree reads and edits, commit and stash reads, ref moves, upstream pushes
- *   and pulls, and browser Git arc actions.
+ *   and pulls, browser Git arc actions, and rechecking or upgrading the machine's Git.
  */
 import { z } from "workbench-shared/schema";
 import {
@@ -28,6 +28,7 @@ import {
   GitObjectDetailSchema, GitRefMutationResultSchema,
   type GitObjectDetail, type GitObjectRef, type GitRefMutation, type GitRefMutationResult,
 } from "../../git/git-object-contracts.ts";
+import { GitRuntimeStatusSchema, type GitRuntimeStatus } from "../../git/git-runtime.ts";
 import { defineDaemonRequest } from "../define-daemon-request.ts";
 
 export interface WorkbenchGitArcSuccess {
@@ -90,4 +91,6 @@ export const gitDaemonRequests = {
   "git/arc/stash": arc<"arcStash", GitArcStashResult>(GitArcStashResultSchema),
   "git/arc/unstash": arc<"arcUnstash", GitArcStashResult>(GitArcStashResultSchema),
   "git/arc/stash/discard": arc<"arcDiscardStash", WorkbenchGitArcSuccess>(acknowledged),
+  "git-runtime/recheck": defineDaemonRequest<object, GitRuntimeStatus>()({ route: "installation", result: GitRuntimeStatusSchema }),
+  "git-runtime/upgrade": defineDaemonRequest<object, GitRuntimeStatus>()({ route: "installation", result: GitRuntimeStatusSchema }),
 };

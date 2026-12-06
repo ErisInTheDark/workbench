@@ -108,6 +108,7 @@ export default class WorkbenchWorkspaceObservationController<Client extends obje
 
   constructor(private readonly owners: {
     installationUpdate?: Pick<import("../runtime/WorkbenchInstallationUpdateController").default, "read" | "subscribe" | "trackProjectDemand">;
+    gitRuntime?: Pick<import("../git/WorkbenchGitRuntimeController").default, "read" | "subscribe" | "recheck">;
     reload: { read(): WorkbenchReloadDirtSnapshot; subscribe(listener: () => void): () => void };
     catalogue: Pick<WorkbenchProjectCatalogController, "getFacts" | "subscribe">;
     identities: Pick<WorkbenchThreadIdentityController, "findThread" | "resolve" | "subscribe">;
@@ -144,6 +145,11 @@ export default class WorkbenchWorkspaceObservationController<Client extends obje
           if (observation.request.query.kind === "update") this.update(observation, {
             kind: "update", phase: "current", failure: null, data: owners.installationUpdate!.read(),
           });
+        }
+      })] : []),
+      ...(owners.gitRuntime ? [owners.gitRuntime.subscribe(() => {
+        for (const observation of this.observations.values()) {
+          if (observation.request.query.kind === "gitRuntime") this.update(observation, this.gitRuntimePayload());
         }
       })] : []),
       owners.reload.subscribe(() => {
@@ -211,6 +217,10 @@ export default class WorkbenchWorkspaceObservationController<Client extends obje
       case "projectSelection": break;
       case "runtime": break;
       case "update": break;
+      // A newly watching app may follow a Git upgrade made outside Workbench, so each one checks again.
+      case "gitRuntime": void this.owners.gitRuntime?.recheck().catch((error: unknown) => {
+        this.owners.log({ source: "GIT", subject: "Git version check", status: "failed", error });
+      }); break;
       case "catalogue": break;
       case "threadIdentity": this.readIdentity(observation); break;
       case "thread": this.readThread(observation); break;
@@ -468,6 +478,7 @@ export default class WorkbenchWorkspaceObservationController<Client extends obje
       case "runtime": return { ...envelope, kind: "runtime", phase: "current", failure: null, data: this.readReload() };
       case "update": return { ...envelope, kind: "update", phase: this.owners.installationUpdate ? "current" : "pending",
         failure: null, data: this.owners.installationUpdate?.read() ?? null };
+      case "gitRuntime": return { ...envelope, ...this.gitRuntimePayload() };
       case "catalogue": return {
         ...envelope, kind: "catalogue", phase: catalogue.phase, failure: catalogue.failure,
         catalogue: catalogue.catalogue, locations: catalogue.locations,
@@ -621,6 +632,12 @@ export default class WorkbenchWorkspaceObservationController<Client extends obje
       } else if (observation.request.query.kind === "summaries"
         || observation.request.query.kind === "projectPlacement") this.selectProjects(observation);
     }
+  }
+
+  /** Pending until this machine's Git has answered a version check. */
+  private gitRuntimePayload(): Extract<Payload, { kind: "gitRuntime" }> {
+    const data = this.owners.gitRuntime?.read() ?? null;
+    return { kind: "gitRuntime", phase: data ? "current" : "pending", failure: null, data };
   }
 
   private readReload() {

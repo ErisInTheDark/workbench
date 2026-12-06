@@ -601,7 +601,8 @@ export default class WorkbenchWorkspaceRequestController {
         break;
       }
       case "daemonRuntime":
-      case "daemonUpdate": interest.stop.push(this.options.sources.subscribe(refresh)); break;
+      case "daemonUpdate":
+      case "gitRuntimes": interest.stop.push(this.options.sources.subscribe(refresh)); break;
       case "reloadOperation": {
         if (this.options.reloadOperation) interest.stop.push(this.options.reloadOperation.subscribe(refresh));
         break;
@@ -768,6 +769,7 @@ export default class WorkbenchWorkspaceRequestController {
       case "search": return { ...base, kind: "search", data: { results: [] }, sources: [] };
       case "daemonRuntime": return { ...base, kind: "daemonRuntime", daemonId: request.query.daemonId ?? null, data: null };
       case "daemonUpdate": return { ...base, kind: "daemonUpdate", daemonId: request.query.daemonId ?? null, data: null };
+      case "gitRuntimes": return { ...base, kind: "gitRuntimes", data: [] };
       case "reloadOperation": return { ...base, kind: "reloadOperation", data: this.options.reloadOperation?.read() ?? IDLE_DEVICE_RELOAD_OPERATION };
       case "network": return this.options.network.read();
       case "runtime": return { ...base, kind: "runtime", data: this.options.runtime.read() };
@@ -862,6 +864,7 @@ export default class WorkbenchWorkspaceRequestController {
           data: fact?.value?.kind === "update" ? fact.value.data : null });
         return;
       }
+      case "gitRuntimes": this.projectGitRuntimes(interest); return;
       case "reloadOperation": this.update(interest, { kind: "reloadOperation", phase: "current",
         failure: null, data: this.options.reloadOperation?.read() ?? IDLE_DEVICE_RELOAD_OPERATION }); return;
       case "network": this.update(interest, this.options.network.read()); return;
@@ -1155,6 +1158,28 @@ export default class WorkbenchWorkspaceRequestController {
     } else {
       this.update(interest, { kind: "visSnapshot", phase, failure, data: fact?.value?.kind === "visSnapshot" ? fact.value.data : null });
     }
+  }
+
+  /** Every connected daemon's Git; disconnected daemons drop out, so their stale status raises no pip. */
+  private projectGitRuntimes(interest: Interest) {
+    const connected = new Set(this.options.sources.all()
+      .filter(source => source.getSnapshot().connection === "current").map(source => source.id));
+    for (const [id, existing] of interest.sources) {
+      if (connected.has(id)) continue;
+      interest.sources.delete(id);
+      existing.observation.release();
+    }
+    for (const id of connected) {
+      const source = interest.sources.has(id) ? null : this.options.sources.get(id);
+      if (source) interest.sources.set(id, {
+        projectIds: null, observation: source.observe({ kind: "gitRuntime" }, () => this.refresh(interest)),
+      });
+    }
+    const data = [...interest.sources].flatMap(([daemonId, { observation }]) => {
+      const value = observation.getSnapshot().value;
+      return value?.kind === "gitRuntime" && value.data ? [{ daemonId, status: value.data }] : [];
+    });
+    this.update(interest, { kind: "gitRuntimes", phase: "current", failure: null, data });
   }
 
   /**

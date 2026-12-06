@@ -2,8 +2,8 @@
  * Exports:
  * - default WorkbenchCoreGitFeature: build Git arcs (machine claims approved through the thread's approval mode), thread Git
  *   selections and arc transfers, working-tree reads, Git peers (arc transfers checked against network grants), branch
- *   positions with upstream fetches, and checkout object reads, ref
- *   moves and upstream pulls over shared worktree transitions; opts the daemon's git processes into slow-run log lines and
+ *   positions with upstream fetches, checkout object reads, ref moves and upstream pulls over shared worktree
+ *   transitions, and this machine's Git version and its upgrade; opts the daemon's git processes into slow-run log lines and
  *   its arc roots into object maintenance.
  */
 import { ProjectIdSchema, ThreadReferenceSchema, type WorkbenchThreadId, type WorkbenchTurnId } from "workbench-shared/workbench/identity";
@@ -24,6 +24,8 @@ import WorkbenchBranchPositionController from "../git/WorkbenchBranchPositionCon
 import WorkbenchGitArcFeature, { type WorkbenchGitArcFeatureOptions } from "../git/WorkbenchGitArcFeature";
 import WorkbenchGitCheckoutController from "../git/WorkbenchGitCheckoutController";
 import WorkbenchGitPeerController from "../git/WorkbenchGitPeerController";
+import WorkbenchGitRuntimeController from "../git/WorkbenchGitRuntimeController";
+import { upgradeGitWithWinget, wingetAvailable } from "../git/winget-git-upgrade";
 import type WorkbenchProjectCatalogController from "../project/WorkbenchProjectCatalogController";
 import type WorkbenchProjectCreationController from "../project/WorkbenchProjectCreationController";
 import type WorkbenchSubagentFeature from "../subagents/WorkbenchSubagentFeature";
@@ -41,6 +43,7 @@ export default class WorkbenchCoreGitFeature {
   readonly gitPeer: WorkbenchGitPeerController;
   readonly branchPositions: WorkbenchBranchPositionController;
   readonly gitCheckout: WorkbenchGitCheckoutController;
+  readonly gitRuntime: WorkbenchGitRuntimeController;
 
   constructor(ports: {
     database: DaemonDatabaseRegistration;
@@ -185,6 +188,12 @@ export default class WorkbenchCoreGitFeature {
       resolveRoot: resolveCheckoutRoot, backgroundFetchedElsewhere: [projectRoot], log,
     });
     this.branchPositions = branchPositions;
+    this.gitRuntime = new WorkbenchGitRuntimeController({
+      probeGit: async () => await gitProcesses.runText({ args: ["version"], cwd: projectRoot }),
+      probeWinget: wingetAvailable,
+      runUpgrade: upgradeGitWithWinget,
+      log,
+    });
     this.gitCheckout = new WorkbenchGitCheckoutController({
       resolveRoot: resolveCheckoutRoot,
       fetchUpstream: async projectId => await branchPositions.fetch(projectId),

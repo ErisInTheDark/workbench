@@ -22,6 +22,7 @@ export default function WorkbenchSettingsStatusRow({ label, tone, status, detail
   label: ReactNode;
   tone: WorkbenchSettingsStatusTone;
   status: string;
+  /** Explanation under the header; empty when the status says enough. */
   detail: string;
   error?: string;
   /** Content under the header, inside the card. */
@@ -40,7 +41,7 @@ export default function WorkbenchSettingsStatusRow({ label, tone, status, detail
               {status}
             </span>
           </div>
-          <p className="m-0 mt-0.5 whitespace-pre-line break-words text-[0.78em] leading-[1.55] text-fg/muted">{detail}</p>
+          {detail ? <p className="m-0 mt-0.5 whitespace-pre-line break-words text-[0.78em] leading-[1.55] text-fg/muted">{detail}</p> : null}
         </div>
         <div className="flex shrink-0 items-center gap-1">{children}</div>
       </div>

@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - VisWorldInput/VisWorldDaemon/VisWorldThread: a declarative fake workspace for vis mockups: devices (the first is this
- *   tab's), projects with folders per device,
+ *   tab's, each with its Git and capability rows), projects with folders per device,
  *   git facts, sidebar threads (any status, settled, archived, snoozed, event-listening, with claims, todos and plan overlaps with other threads), saved
  *   sidebar folders and stats sections.
  * - VisWorldPayload: one observation payload as the app server would publish it, minus its subscription envelope.
@@ -20,6 +20,9 @@ import { createEmptyWorkbenchClientStateRows } from "workbench-shared/state/work
 import appStateReleases from "workbench-shared/state/workbench-app-state-releases";
 import type { PresentationSnapshot } from "workbench-shared/state/workbench-presentation-state";
 import type { GitPeerStatus } from "workbench-shared/workbench/git/git-peer-contracts";
+import type { GitRuntimeStatus } from "workbench-shared/workbench/git/git-runtime";
+import { THREAD_AUTO_COMPACT_DEFAULTS } from "workbench-shared/workbench/settings/thread-auto-compact";
+import { THREAD_AUTO_RESUME_DEFAULTS } from "workbench-shared/workbench/settings/thread-auto-resume";
 import {
   DaemonIdSchema, FolderIdSchema, LogicalProjectIdSchema, ProjectIdSchema, ProjectIdentityKeySchema, WorkbenchThreadIdSchema,
   type DaemonId, type LogicalProjectId, type ProjectId,
@@ -82,6 +85,10 @@ export interface VisWorldDaemon {
   reloadScopes?: Array<string | { scope: string; restarts?: boolean; migrates?: string }>;
   /** Commits that device could pull: clean, conflicting, or failed last time; `install` when dependencies changed. */
   update?: { behind: number; state?: "available" | "conflict"; failed?: boolean; install?: boolean } | null;
+  /** That machine's Git; ready on the current version when omitted. Its upgrade command starts `upgrading`. */
+  git?: GitRuntimeStatus;
+  /** Its capability rows: an elevated Windows sandbox and virtual repositories ready, or not offered there. */
+  platform?: "windows" | "linux";
 }
 
 type VisReloadScope = NonNullable<VisWorldDaemon["reloadScopes"]>[number];
@@ -240,7 +247,7 @@ export default class VisWorld {
   }
 
   /** Change what waits for a reload on a device, or how the app reaches it. */
-  updateDaemon(name: string, patch: Pick<VisWorldDaemon, "reloadScopes" | "connection" | "update">) {
+  updateDaemon(name: string, patch: Partial<Pick<VisWorldDaemon, "reloadScopes" | "connection" | "update" | "git">>) {
     Object.assign(this.daemon(name).input, patch);
     this.notify();
   }
@@ -531,6 +538,8 @@ export default class VisWorld {
           predictedScopes: update.behind ? [dirtScope("server:core")] : null,
         } };
       }
+      case "gitRuntimes": return { ...current, kind: "gitRuntimes", data: this.daemons.filter(daemon => !this.offline(daemon))
+        .map(daemon => ({ daemonId: daemon.id, status: this.git(daemon) })) };
       case "network": {
         const here = this.daemons[0];
         return { ...current, kind: "network", data: here ? {
@@ -607,6 +616,30 @@ export default class VisWorld {
     const daemon = this.daemons.find(item => item.id === (location?.daemonId ?? daemonId));
     switch (method) {
       case "voice/configuration/read": return { selection: null };
+      case "git-runtime/recheck": return daemon ? this.git(daemon) : null;
+      case "git-runtime/upgrade": {
+        if (!daemon) return null;
+        const before = this.git(daemon);
+        this.updateDaemon(daemon.name, { git: { state: "upgrading", version: before.version } });
+        return this.git(daemon);
+      }
+      case "windows-sandbox/read": return { state: daemon?.input.platform === "windows" ? "ready" : "unsupported" };
+      case "repo/runtime/read": return { platform: daemon?.input.platform ?? "linux", status: "available" };
+      case "web-search/read": return { settings: { state: "unavailable", reason: "No search provider is configured.", selection: null } };
+      case "thread-auto-resume/read": return { settings: THREAD_AUTO_RESUME_DEFAULTS };
+      case "thread-auto-compact/read": return { settings: THREAD_AUTO_COMPACT_DEFAULTS };
+      case "provider/runtime/read": return { data: (["claude", "opencode"] as const).map(provider => ({
+        provider, version: "1.0.0", installedVersion: "1.0.0", state: "ready", error: null,
+      })) };
+      case "provider/account/read": return typeof params.provider === "string" ? { provider: params.provider, integrations: [], attempt: null } : null;
+      case "provider/custom-models/read": return { data: null };
+      case "models/list": return { data: [] };
+      case "sandbox-network/read": return { data: [] };
+      case "approval-review/read": return { selected: null, reviewers: [] };
+      case "mcp-servers/read": return { servers: [] };
+      case "local-capabilities/read": return { localCapabilities: { browseRawCommandsEnabled: false } };
+      case "installation/record/read": return daemon ? { checkoutRoot: this.roots(daemon)[0] ?? "/git", record: { state: "current" } } : null;
+      case "project/inaccessible/read": return { data: [], targets: [] };
       case "project/discovery-settings/read": return daemon ? { paths: this.roots(daemon) } : null;
       case "project/folders/list": {
         if (!daemon || typeof params.path !== "string") return null;
@@ -654,6 +687,10 @@ export default class VisWorld {
 
   private thread(threadId: string) {
     return this.threads.find(thread => thread.row.threadId === threadId) ?? null;
+  }
+
+  private git(daemon: Daemon): GitRuntimeStatus {
+    return daemon.input.git ?? { state: "ready", version: "2.56.1" };
   }
 
   private roots(daemon: Folder["daemon"]) {

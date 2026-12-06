@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - providerRequestHandlers: daemon handlers for provider models, user-configured models and providers, context capabilities, account limits, account sign-in, sandbox
- *   networking, Windows sandbox setup, provider runtime installs, installation updates and installation records.
+ *   networking, the machine's Git version and upgrade, Windows sandbox setup, provider runtime installs, installation
+ *   updates and installation records.
  */
 import type { z } from "workbench-shared/schema";
 import { logProcess } from "workbench-shared/process/process-log";
@@ -41,6 +42,11 @@ function windowsSandbox(context: DaemonRequestContext) {
   const port = context.windowsSandbox();
   if (!port) throw new Error("The Windows sandbox is unavailable while Codex reloads.");
   return port;
+}
+
+function gitRuntime({ owners }: DaemonRequestContext) {
+  if (!owners.gitRuntime) throw new Error("This machine's Git status is unavailable.");
+  return owners.gitRuntime;
 }
 
 function installationUpdate(context: DaemonRequestContext) {
@@ -114,6 +120,8 @@ export const providerRequestHandlers = defineDaemonRequestHandlers({
     if (!capability) throw new InvalidParamsError("The provider has no configurable models.");
     return await capability.update(parsed.data.edits);
   },
+  "git-runtime/recheck": async (_params, context) => await gitRuntime(context).recheck(),
+  "git-runtime/upgrade": async (_params, context) => await gitRuntime(context).startUpgrade(),
   "windows-sandbox/read": async (_params, context) => await windowsSandbox(context).status(),
   "windows-sandbox/set-up": async (_params, context) => await windowsSandbox(context).setUp(),
   "provider/account/read": async (params, context) => {

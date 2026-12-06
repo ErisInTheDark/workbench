@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - default WorkbenchSettingsView: app-wide settings pages plus one Agents and Projects page per machine, picked from the settings rail.
+ * - default WorkbenchSettingsView: app-wide settings pages plus one Agents and Projects page per machine, picked from the settings rail,
+ *   whose red pips lead to rows asking the user to fix that machine (an outdated Git).
  */
 "use client";
 
@@ -14,6 +15,8 @@ import ApprovalReviewSettings from "./ApprovalReviewSettings";
 import CommandApprovalSettings from "./CommandApprovalSettings";
 import McpServerSettings from "./McpServerSettings";
 import WorkbenchEnvironmentSettings from "./environment/WorkbenchEnvironmentSettings";
+import useGitRuntimes from "../../workbench/app/use-git-runtimes";
+import WorkbenchGitRuntimeSettings from "./WorkbenchGitRuntimeSettings";
 import SandboxNetworkSettings from "./SandboxNetworkSettings";
 import VoiceSettings, { VoiceInputSetting } from "./voice/VoiceSettings";
 import ThreadAutoCompactSettings from "./ThreadAutoCompactSettings";
@@ -81,6 +84,8 @@ const machinePages: { id: MachinePage; label: string; sections: Section[] }[] = 
 ];
 
 const folderSectionIds = new Set(["settings-folder-network", "settings-environment", "settings-permissions"]);
+const NO_SECTIONS: ReadonlySet<string> = new Set();
+const GIT_ATTENTION_SECTIONS: ReadonlySet<string> = new Set(["settings-capabilities"]);
 
 function folderKey(location: ProjectLocationReference) {
   return `${location.daemonId}/${location.projectId}`;
@@ -100,17 +105,28 @@ function Unavailable({ children }: { children: ReactNode }) {
   return <p role="status" className="m-0 py-1 text-sm text-fg/muted">{children}</p>;
 }
 
-function RailButton({ active, label, onClick }: { active: boolean; label: string; onClick: () => void }) {
-  return <button type="button" aria-current={active ? "page" : undefined} onClick={onClick} className={`
-    block w-full rounded-lg px-2 py-1.5 text-left text-sm hover:bg-fg/5
-    ${active ? "bg-fg/5 font-semibold text-text" : "text-fg/muted"}
-  `}>{label}</button>;
+/** Marks a rail entry that leads to something the user must fix. */
+function AttentionPip() {
+  return <span aria-hidden="true" className="size-[7px] shrink-0 rounded-full bg-danger" />;
 }
 
-function RailSections({ sections }: { sections: readonly Section[] }) {
+function RailButton({ active, label, attention = false, onClick }: { active: boolean; label: string; attention?: boolean; onClick: () => void }) {
+  return <button type="button" aria-current={active ? "page" : undefined} onClick={onClick} className={`
+    flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-fg/5
+    ${active ? "bg-fg/5 font-semibold text-text" : "text-fg/muted"}
+  `}>
+    <span className="min-w-0 flex-1 truncate">{label}</span>
+    {attention ? <AttentionPip /> : null}
+  </button>;
+}
+
+function RailSections({ sections, attention = NO_SECTIONS }: { sections: readonly Section[]; attention?: ReadonlySet<string> }) {
   return <div className="mb-1 ml-3 flex flex-col">
     {sections.map(section => <a key={section.id} href={`#${section.id}`}
-      className="rounded-lg px-2 py-1 text-xs text-fg/muted hover:bg-fg/5 hover:text-text">{section.label}</a>)}
+      className="flex items-center gap-2 rounded-lg px-2 py-1 text-xs text-fg/muted hover:bg-fg/5 hover:text-text">
+      <span className="min-w-0 flex-1 truncate">{section.label}</span>
+      {attention.has(section.id) ? <AttentionPip /> : null}
+    </a>)}
   </div>;
 }
 
@@ -162,6 +178,12 @@ export default function WorkbenchSettingsView({
   useEffect(() => {
     if (initialSection) document.getElementById(initialSection)?.scrollIntoView({ block: "start" });
   }, [initialSection]);
+  const gitRuntimes = useGitRuntimes();
+  /** Sections holding a row that asks the user to fix this machine. */
+  const attentionSections = (daemonId: DaemonId): ReadonlySet<string> =>
+    gitRuntimes.attention.has(daemonId) ? GIT_ATTENTION_SECTIONS : NO_SECTIONS;
+  const pageAttention = (daemonId: DaemonId, page: MachinePage) =>
+    machinePages.find(item => item.id === page)!.sections.some(section => attentionSections(daemonId).has(section.id));
 
   const machine = place.kind === "machine" ? daemons.find(item => item.id === place.daemonId) ?? null : null;
   const daemon = machine ? getDaemon(machine.id) : null;
@@ -210,15 +232,18 @@ export default function WorkbenchSettingsView({
             className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-xs font-medium text-fg/muted hover:bg-fg/5 hover:text-text">
             <ComputerIcon size={14} className="shrink-0" />
             <span className="min-w-0 flex-1 truncate text-left" {...tooltip(item.hostname, { whenClipped: true })}>{item.hostname}</span>
+            {machinePages.some(page => pageAttention(item.id, page.id)) ? <AttentionPip /> : null}
             <ChevronIcon size={14} className={`shrink-0 transition-transform ${collapsed.has(item.id) ? "-rotate-90" : ""}`} />
           </button>
           {collapsed.has(item.id) ? null : machinePages.map(page => {
             const active = place.kind === "machine" && place.daemonId === item.id && place.page === page.id;
             return <div key={page.id}>
-              <RailButton active={active} label={page.label} onClick={() => go({ kind: "machine", page: page.id, daemonId: item.id })} />
-              {active ? <RailSections sections={page.sections.filter(section =>
-                section.id === "settings-machine-voice" ? item.id === attachedDaemonId
-                  : !folderSectionIds.has(section.id) || Boolean(folder))} /> : null}
+              <RailButton active={active} label={page.label} attention={pageAttention(item.id, page.id)}
+                onClick={() => go({ kind: "machine", page: page.id, daemonId: item.id })} />
+              {active ? <RailSections attention={attentionSections(item.id)}
+                sections={page.sections.filter(section =>
+                  section.id === "settings-machine-voice" ? item.id === attachedDaemonId
+                    : !folderSectionIds.has(section.id) || Boolean(folder))} /> : null}
             </div>;
           })}
         </div>)}
@@ -235,6 +260,7 @@ export default function WorkbenchSettingsView({
             `}>
             {item.place.kind === "machine" ? <ComputerIcon size={14} className="shrink-0" /> : null}
             {item.label}
+            {item.place.kind === "machine" && pageAttention(item.place.daemonId, item.place.page) ? <AttentionPip /> : null}
           </button>)}
         </nav>
       </div>
@@ -269,6 +295,7 @@ export default function WorkbenchSettingsView({
         </FormSection>
         <FormSection id="settings-capabilities" title="Capabilities">
           {withDaemon((client, id) => <div key={id}>
+            <WorkbenchGitRuntimeSettings daemon={client} daemonId={id} />
             <WorkbenchWindowsSandboxSettings daemon={client} />
             <WorkbenchRepoPrerequisiteSettings daemon={client} />
             <WorkbenchWebSearchSettings daemon={client} />

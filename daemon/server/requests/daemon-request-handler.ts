@@ -71,6 +71,7 @@ export interface WorkbenchDaemonRequestOwners {
   workingTree?: Pick<WorkbenchWorkingTreeController, "read" | "summary" | "diff" | "preview" | "mutate">;
   branchPositions?: Pick<import("../git/WorkbenchBranchPositionController").default, "push">;
   gitCheckout?: Pick<import("../git/WorkbenchGitCheckoutController").default, "detail" | "diff" | "preview" | "mutate" | "pull">;
+  gitRuntime?: Pick<import("../git/WorkbenchGitRuntimeController").default, "recheck" | "startUpgrade">;
   nativeFiles: Pick<WorkbenchNativeFileController, "linkRoots" | "open" | "reveal">;
   profiles: Pick<WorkbenchComposerProfileStore, "mutate" | "read">;
   modelUsage: Pick<WorkbenchModelUsageStore, "read">;

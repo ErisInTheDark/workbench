@@ -67,6 +67,12 @@ class WorkbenchDaemonClient {
     install: (provider: ProviderRuntimeKey) => this.request("provider/runtime/install", { provider }),
   };
 
+  readonly gitRuntime = {
+    recheck: () => this.request("git-runtime/recheck", {}),
+    /** Starts or joins the daemon-owned upgrade; the `gitRuntimes` observation reports its progress. */
+    upgrade: () => this.request("git-runtime/upgrade", {}),
+  };
+
   readonly windowsSandbox = {
     read: () => this.request("windows-sandbox/read", {}),
     setUp: () => this.request("windows-sandbox/set-up", {}),

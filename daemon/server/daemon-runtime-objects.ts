@@ -232,6 +232,7 @@ export interface DaemonRuntimeObjects {
   projectSnapshot: WorkbenchProjectSnapshotController;
   projectFiles: import("./project/WorkbenchProjectFileController").default;
   workingTree: import("./git/WorkbenchWorkingTreeController").default;
+  gitRuntime: import("./git/WorkbenchGitRuntimeController").default;
   accountLimits: import("./providers/WorkbenchAccountLimitsController").default;
   /** Per-thread live provider facts for thread observations. */
   threadRuntime: {

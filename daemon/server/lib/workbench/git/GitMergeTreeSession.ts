@@ -2,11 +2,13 @@
  * Exports:
  * - parseMergeTreeOutput: one `git merge-tree --write-tree --name-only --messages -z` run's output as a merge result.
  * - default GitMergeTreeSession: rename-free three-way tree merges answered one at a time by one long-lived
- *   `git merge-tree --stdin` process, so a chain of dependent merges costs one spawn instead of one each.
+ *   `git merge-tree --stdin` process, so a chain of dependent merges costs one spawn instead of one each; refuses Git
+ *   older than GIT_MINIMUM_VERSION, which never flushes its answers and would deadlock.
  * Both read the same record: the merged tree, conflicted paths, then (count, paths, type, message) messages, each list
  * ended by an empty field; stdin records also lead with a clean (1) or conflicted (0) status.
  */
 import { StringDecoder } from "node:string_decoder";
+import { GitVersion } from "workbench-shared/workbench/git/git-runtime";
 
 import { gitProcesses, type GitProcessSession } from "./GitProcessHost";
 import type { GitWorktreeMergeResult } from "./WorkbenchGitRepository";
@@ -70,7 +72,12 @@ export function parseMergeTreeOutput(stdout: string, clean: boolean): GitWorktre
 }
 
 export default class GitMergeTreeSession {
+  /** Checks the installed Git each time, so an upgrade takes effect on the next session without a reload. */
   static async open(root: string, env: NodeJS.ProcessEnv, options: GitMergeTreeOptions) {
+    const version = GitVersion.parse(await gitProcesses.runText({ args: ["version"], cwd: root, env })) ?? "of unknown version";
+    if (!GitVersion.supported(version)) {
+      throw new Error(`Git ${version} is outdated; some features won't work until it is upgraded in Settings > Agents > Capabilities.`);
+    }
     return new GitMergeTreeSession(await gitProcesses.open({ args: [...mergeTreeArgs(options), "--stdin"], cwd: root, env }));
   }
 

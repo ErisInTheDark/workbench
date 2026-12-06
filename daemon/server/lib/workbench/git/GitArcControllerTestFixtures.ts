@@ -282,7 +282,7 @@ export const STACK_OPERATIONS_FIXTURE = {
     await controller.stackArc({ cwd: transfer, threadId: "parent", title: "layer one" });
     await write(transfer, "three.txt", "child start\n");
     await (await controller.prepareReleaseToChild({
-      cwd: transfer, threadId: "child", source: { threadId: "parent" }, selectedPaths: ["three.txt"],
+      cwd: transfer, threadId: "child", source: { threadId: "parent" }, selectedPaths: ["three.txt"], transferDirty: true,
     })).apply();
     const transferUpper = await propose(transfer, "parent", "two.txt", "parent two\n", "parent two");
     await controller.stackArc({ cwd: transfer, threadId: "parent", title: "layer two" });
