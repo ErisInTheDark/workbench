@@ -63,7 +63,8 @@ Start in Inspect mode for non-trivial tasks.
 In Inspect mode:
 
 - understand the task and the consequences of possible changes
-- inspect enough code, project guidance, current state, and nearby ownership to know the real shape
+- inspect enough code, project guidance, current state, and nearby ownership to know the real shape; for a reported bug, that means the designs that allow it, not proof of which one fired
+<!-- Agents burned hours on repro attempts for an unreproducible bug when the designs that allowed it were already visible; this sets the stopping point for bug inspection. -->
 - treat tentative proposed means as open for challenge
 - compare them with owners, invariants, and the simplest goal-fitting route
 - do not edit files
