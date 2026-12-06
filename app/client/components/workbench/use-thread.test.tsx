@@ -17,6 +17,7 @@ import { useThread } from "./use-thread";
 import ThreadStore, { EMPTY_THREAD_STORE_STATE, type ThreadStoreActions } from "../../workbench/thread/ThreadStore";
 import WorkbenchProjectNavigation from "../../workbench/navigation/workbench-project-navigation";
 import ProjectFactsStore from "../../workbench/project/ProjectFactsStore";
+import { NO_PROJECT_SELECTION } from "../../workbench/project/project-selection";
 import WorkbenchThreadClient from "../../workbench/WorkbenchThreadClient";
 import type WorkbenchWorkspaceClient from "../../workbench/app/WorkbenchWorkspaceClient";
 import ThreadSummaryStore from "../../workbench/thread/ThreadSummaryStore";
@@ -77,6 +78,7 @@ const client = {
     voice: { settings: { subscribe: () => () => {}, enabled: false } } as unknown as NonNullable<WorkbenchClientController["mounted"]>["voice"],
     projectFileIndexStore: {} as NonNullable<WorkbenchClientController["mounted"]>["projectFileIndexStore"],
     projectFacts: new ProjectFactsStore({ observe: () => pending }, () => {}),
+    projectSelection: { getSnapshot: () => NO_PROJECT_SELECTION, subscribe: () => () => {} },
     getThreadStore: (projectId, target) => new ThreadStore(projectId, target, () => ({
       feed: "observed", actions: {} as ThreadStoreActions, acquire: () => () => {}, recover: async () => {}, dispose: () => {},
     })),

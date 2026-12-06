@@ -503,31 +503,36 @@ export default class WorkbenchWorkspaceClient {
   /**
    * A summary batch sends only its gained and lost ids. A rejected patch (an older app, or a stored batch that
    * diverged) is answered by the whole query, which resynchronises it, and this connection stops patching.
+   * `interest.query` is what this tab wants; any other unanswered retarget on a live connection leaves what the app
+   * holds unknown, so it reopens rather than trusting either side.
    */
   private sendRetarget(interest: Interest, generation: number, patch: ThreadSummariesPatch | null) {
     const params = patch ? { subscriptionId: interest.id, generation, patch }
       : { subscriptionId: interest.id, generation, query: interest.query };
     void this.rpc.requestRaw({ method: "workspace/retarget", params }, { signal: interest.cancellation.signal }).catch(error => {
-      if (!this.active(interest) || generation !== this.rpc.getSnapshot().generation
-        || error instanceof WorkbenchRpcRequestInterruptedError) return;
-      if (!(error instanceof WorkbenchDaemonRequestError)) {
-        this.warn("Workspace query retarget failed", error);
-        return;
-      }
-      if (patch) {
+      // A dropped connection reopens every interest with its desired query once it is back.
+      if (!this.active(interest) || !this.rpc.connected || generation !== this.rpc.getSnapshot().generation) return;
+      if (patch && error instanceof WorkbenchDaemonRequestError) {
         this.patchlessGeneration = generation;
         this.sendRetarget(interest, generation, null);
         return;
       }
-      void this.rpc.requestRaw({ method: "workspace/release", params: { subscriptionId: interest.id, generation } })
-        .catch(release => { if (!(release instanceof WorkbenchRpcRequestInterruptedError)) this.warn("Workspace release failed", release); });
-      this.interests.delete(interest.id);
-      interest.id = crypto.randomUUID();
-      interest.held = null;
-      interest.early = [];
-      this.interests.set(interest.id, interest);
-      this.open(interest);
+      this.warn("Workspace query retarget failed", error);
+      this.reopen(interest);
     });
+  }
+
+  /** Abandons the interest's subscription for a fresh one, so nothing the app held under the old id can be mistaken for it. */
+  private reopen(interest: Interest) {
+    const generation = this.rpc.getSnapshot().generation;
+    void this.rpc.requestRaw({ method: "workspace/release", params: { subscriptionId: interest.id, generation } })
+      .catch(release => { if (!(release instanceof WorkbenchRpcRequestInterruptedError)) this.warn("Workspace release failed", release); });
+    this.interests.delete(interest.id);
+    interest.id = crypto.randomUUID();
+    interest.held = null;
+    interest.early = [];
+    this.interests.set(interest.id, interest);
+    this.open(interest);
   }
 
   private open(interest: Interest) {
@@ -615,11 +620,12 @@ export default class WorkbenchWorkspaceClient {
     this.accept({ wire: { ...applied.wire, revision: delta.revision }, view: { ...applied.view, revision: delta.revision } });
   }
 
-  /** A delta that does not fit means this copy diverged; re-observing returns the app's current full value. */
+  /** A delta that does not fit means this copy diverged; a fresh subscription returns the app's current full value. */
   private resync(interest: Interest, reason: string) {
     console.warn(`Workspace ${interest.query.kind} observation resync: ${reason}`);
-    interest.held = null;
-    if (this.rpc.connected) this.open(interest);
+    if (interest.snapshot.value) this.publish(interest, { ...interest.snapshot, phase: "stale" });
+    if (this.rpc.connected) this.reopen(interest);
+    else interest.held = null;
   }
 
   private active(interest: Interest) { return !this.disposed && this.interests.get(interest.id) === interest; }

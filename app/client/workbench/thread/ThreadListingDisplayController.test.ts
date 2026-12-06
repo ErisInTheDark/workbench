@@ -38,6 +38,23 @@ test("a pointer hold keeps order and membership the user did not change, then re
   assert.deepEqual(main(), [ka, kc]);
 });
 
+test("a hold never freezes a listing still loading its query, and a new query releases a hold taken earlier", () => {
+  const { display, main } = controller();
+  const loading = { settled: false };
+  display.setHold("pointer", true);
+  display.accept(sidebarListing([a], 50, loading));
+  display.accept(sidebarListing([a, b], 50, loading));
+  assert.deepEqual(main(), [ka, kb], "startup rows arrive under a resting pointer");
+  display.accept(sidebarListing([a, b]));
+  display.accept(sidebarListing([a, b, c]));
+  assert.deepEqual(main(), [ka, kb], "once settled, the hold keeps changes the user did not cause");
+  display.accept(sidebarListing([a, b, c], 50, loading));
+  assert.deepEqual(main(), [ka, kb, kc], "a selection change shows its rows at once");
+  display.setHold("menu", true);
+  display.accept(sidebarListing([a, c], 50, loading));
+  assert.deepEqual(main(), [ka, kc], "no hold reason freezes an unsettled listing");
+});
+
 test("a user intent shows at once under a hold and, once landed, keeps its place while other changes stay held", async () => {
   const { display, main, settledKeys } = controller();
   display.accept(sidebarListing([a, b, c]));

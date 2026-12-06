@@ -158,7 +158,7 @@ function renderThreads(
   const projectId = fixtureIdentitySchemas.ProjectIdSchema.parse("project");
   const threadSidebar = new ThreadSidebarClient({ onChange: () => {}, remove: async () => {}, move: async () => {} });
   threadSidebar.acceptListing({
-    members: {}, rows: options.logicalThreads ?? [], archivedCount: 0, status: { listed: true, loading: false, error: "" },
+    members: {}, rows: options.logicalThreads ?? [], archivedCount: 0, status: { listed: true, loading: false, error: "", settled: true },
   });
   return renderToStaticMarkup(createElement(WorkbenchClientStateContext.Provider, { value: clientState }, createElement(
     WorkbenchSidebarPreferencesProvider,
@@ -330,7 +330,7 @@ test("logical thread eyebrows use each thread's daemon-qualified location", () =
   threadSidebar.acceptListing({
     placement: membership.placement,
     members: Object.fromEntries(membership.members.flatMap(member => member.homeKey ? [[member.homeKey, member]] : [])),
-    rows, archivedCount: 0, status: { listed: true, loading: false, error: "" },
+    rows, archivedCount: 0, status: { listed: true, loading: false, error: "", settled: true },
   });
   const html = renderToStaticMarkup(createElement(
     WorkbenchSidebarPreferencesProvider,

@@ -93,7 +93,7 @@ export default function WorkbenchSidebarPane ({
   useTabPanel(route, mobile, setPanel);
   const panel = preferences.panel;
   const slide = useSidebarPanelSlide(panel);
-  const selection = useProjects.selection(route, physicalProjects, browseLocation);
+  const selection = useProjects.selection();
   const projectOrder = (selection.displayedLogicalProjects ?? physicalProjects).map(project => project.id);
   const toggleProject = (projectId: string) => navigate(
     createToggledProjectSelectionRoute(route, selection.selectionProjectIds, projectId, projectOrder),

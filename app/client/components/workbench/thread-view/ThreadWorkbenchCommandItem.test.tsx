@@ -17,6 +17,7 @@ import ThreadStore, { EMPTY_THREAD_STORE_STATE, type ThreadStoreActions } from "
 import WorkbenchClientProvider from "../WorkbenchClientProvider";
 import type { WorkbenchClientController } from "../workbench-client-context";
 import ProjectFactsStore from "../../../workbench/project/ProjectFactsStore";
+import { NO_PROJECT_SELECTION } from "../../../workbench/project/project-selection";
 import WorkbenchProjectNavigation from "../../../workbench/navigation/workbench-project-navigation";
 import WorkbenchContextMenuProvider from "../WorkbenchContextMenuProvider";
 import ThreadGitArcPresentationContext, { type ThreadGitArcPresentation } from "./ThreadGitArcPresentationContext";
@@ -308,6 +309,7 @@ function createClient(
       voice: { settings: { subscribe: () => () => {}, enabled: false } } as unknown as NonNullable<WorkbenchClientController["mounted"]>["voice"],
       projectFileIndexStore: {} as NonNullable<WorkbenchClientController["mounted"]>["projectFileIndexStore"],
       projectFacts: new ProjectFactsStore({ observe: () => pendingFacts }, () => {}),
+      projectSelection: { getSnapshot: () => NO_PROJECT_SELECTION, subscribe: () => () => {} },
       // Intersection cards lease the thread observation, which the daemon fills from the project's full entries.
       getThreadStore: (projectId, target) => new ThreadStore(projectId, target, publish => {
         const entries = (sourceStore!.getLocationSnapshot!(ownerLocation)?.entries ?? []) as WorkbenchThreadSidebarEntry[];

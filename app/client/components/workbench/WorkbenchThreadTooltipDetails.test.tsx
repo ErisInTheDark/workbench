@@ -19,6 +19,7 @@ import type { WorkbenchThreadTodo } from "workbench-shared/workbench/thread/thre
 import WorkbenchClientProvider from "./WorkbenchClientProvider";
 import type { WorkbenchClientController } from "./workbench-client-context";
 import ProjectFactsStore from "../../workbench/project/ProjectFactsStore";
+import { NO_PROJECT_SELECTION } from "../../workbench/project/project-selection";
 import WorkbenchProjectNavigation from "../../workbench/navigation/workbench-project-navigation";
 import WorkbenchContextMenuProvider from "./WorkbenchContextMenuProvider";
 import WorkbenchThreadTooltipDetails from "./WorkbenchThreadTooltipDetails";
@@ -204,6 +205,7 @@ function createClient(store: WorkbenchThreadSidebarStore | null, ownerLocation?:
         subscribe: () => () => undefined,
       } as unknown as NonNullable<WorkbenchClientController["mounted"]>["projectFileIndexStore"],
       projectFacts: new ProjectFactsStore({ observe: () => pendingFacts }, () => {}),
+      projectSelection: { getSnapshot: () => NO_PROJECT_SELECTION, subscribe: () => () => {} },
       getThreadStore: (_projectId, target) => observedStore(sourceStore, source, target),
       threadOwnerFor: () => ({
         ...source, hostname: "local", rootPath: "/project", displayPath: "project",

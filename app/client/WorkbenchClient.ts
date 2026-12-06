@@ -61,6 +61,7 @@ import WorkbenchRouteIntentController from "./workbench/navigation/WorkbenchRout
 import WorkbenchDaemonRuntimeClient from "./workbench/WorkbenchDaemonRuntimeClient";
 import WorkbenchProjectFileIndexStore from "./workbench/project/WorkbenchProjectFileIndexStore";
 import ProjectFactsStore from "./workbench/project/ProjectFactsStore";
+import ProjectSelectionController from "./workbench/project/ProjectSelectionController";
 import WorkbenchThreadRuntimeStoreController from "./workbench/WorkbenchThreadRuntimeStore";
 import ThreadSidebarClient from "./workbench/thread/ThreadSidebarClient";
 import ThreadSummaryStore from "./workbench/thread/ThreadSummaryStore";
@@ -109,6 +110,8 @@ export interface MountedWorkbenchClient {
   draftLocationFor(draftId: string): ProjectLocationReference | null;
   projectFileIndexStore: WorkbenchProjectFileIndexStore;
   projectFacts: ProjectFactsStore;
+  /** The one project selection the rows query was built from; sidebar readers filter by it. */
+  projectSelection: Pick<ProjectSelectionController, "getSnapshot" | "subscribe">;
   projectSourceErrors: { getSnapshot(): string; subscribe(listener: () => void): () => void };
   /** Hear any fact or view change, batched once per task; readers re-derive what they need and compare. */
   subscribeChanges(listener: () => void): () => void;
@@ -172,6 +175,12 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
   let rows: QueryHandle<"projectThreads"> | null = null;
   let previousRows: QueryHandle<"projectThreads"> | null = null;
   let rowSelection: WorkspaceProjectReference[] | null | undefined;
+  /**
+   * The listing settles on the first rows value, after the query last changed, with no folder still loading. A
+   * retargeted handle still holds the previous query's value until the app answers, so that value never counts.
+   */
+  let rowsSettled = false;
+  let rowsUnsettledValue: object | null = null;
   /** Archived rows are observed only while a view shows them, for the current row selection. */
   let archived: { handle: QueryHandle<"archivedThreads">; limit: number; selection: WorkspaceProjectReference[] | null } | null = null;
   let archivedLimit: number | null = null;
@@ -347,6 +356,21 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
     apply: route => navigation.applyRoute(route),
     onError: error => warn("Navigation failed.", error),
   });
+  const projectSelection = new ProjectSelectionController({
+    facts: () => {
+      const listing = sidebar.getListing();
+      return {
+        route: navigation.getSnapshot().route, presentationMode: true, browseLocation,
+        logicalProjects: projectFactsStore.getProjects(), physicalProjects: projectClient.getSnapshot().projects,
+        groups: projectFactsStore.getGroups(), logicalSummaries: projectFacts()?.summaries ?? {},
+        rows: listing.rows, rowsLoading: listing.status.loading,
+        sidebars: sidebar.getProjectThreadSidebars(), summaries: sidebar.getProjectThreadSummaries(),
+      };
+    },
+    attachedDaemonId: () => network.snapshot().snapshot?.daemon?.daemonId ?? null,
+    observe: query => workspace.observe(query),
+  });
+  lifetime.addUnsubscribe(navigation.subscribe(() => projectSelection.refresh()));
   const projectFileIndexStore = new WorkbenchProjectFileIndexStore(async location =>
     workspace.daemon({ kind: "folder", location }).projects.fileIndex({ projectId: location.projectId }));
 
@@ -418,6 +442,8 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
 
   function selectRows(selection: WorkspaceProjectReference[] | null, force = false) {
     if (!force && rowSelection !== undefined && areDeeplyEqual(rowSelection, selection)) return;
+    rowsSettled = false;
+    rowsUnsettledValue = rows?.getSnapshot().value ?? null;
     if (rows && retargeted(rows, rowsQuery(selection))) {
       rowSelection = selection;
       observeArchived();
@@ -526,15 +552,18 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
     return extra.length ? { ...placement, archived: [...placement.archived, ...extra] } : placement;
   }
 
+  /** Asks for the rows of the same selection every sidebar reader filters by, so the two can never disagree. */
   function selectRowsForRoute(route: WorkbenchRoute) {
+    projectSelection.refresh();
     if (projectFactsStore.getGroups().phase === "failed") {
       selectRows(null);
       return;
     }
     // The default project list shows every project; a viewed thread or draft owner never narrows it.
     const defaultSelection = route.selectedProjectIds === null;
+    const selected = projectSelection.getSnapshot();
     const selectedLogicalIds = defaultSelection ? [] : [...new Set([
-      ...(route.logical ? route.selectedProjectIds ?? [] : []),
+      ...(route.logical && selected.displayedLogicalProjects ? selected.selectionProjectIds : []),
       route.logical?.threadOwnerProjectId,
     ].filter((id): id is NonNullable<typeof id> => Boolean(id)))];
     const root = route.view === "thread" && route.threadTarget
@@ -638,13 +667,19 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
         (item): item is WorkbenchLogicalThreadRow => item.logicalProjectId !== null);
       const threadsError = rows?.getSnapshot().failure ?? threads.threadsError;
       const isThreadsLoading = !!rows && !rows.getSnapshot().value;
+      // A folder whose daemon failed has answered too; only folders still loading keep the listing unsettled.
+      const current = rows?.getSnapshot();
+      if (current?.value && current.value !== rowsUnsettledValue && current.phase !== "pending"
+        && current.value.data.projects.every(project => project.phase !== "pending")) rowsSettled = true;
       sidebar.acceptListing({
         members: Object.fromEntries(listed.flatMap(member => member.homeKey ? [[member.homeKey, member]] : [])),
         rows: logicalRows,
         archivedCount: rowData?.projects.reduce((total, item) => total + (item.archivedCount ?? 0), 0) ?? 0,
-        status: { listed: Boolean(rowData), loading: isThreadsLoading, error: threadsError },
+        status: { listed: Boolean(rowData), loading: isThreadsLoading, error: threadsError, settled: rowsSettled },
         ...(rowData ? { placement: placementWithArchived(rowData.placement, archivedMembers), folders: rowData.folders } : {}),
       });
+      // A default selection falls back to listed rows until project groups land.
+      projectSelection.refresh();
       for (const listener of changeListeners) listener();
       const snapshot: ExplorerSnapshot = {
         ...project, browseLocation, currentPath: navigation.getSnapshot().route.view === "file"
@@ -1078,6 +1113,7 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
     workspace, files, networkClient: network, presentationClient: presentation,
     navigation, projectNavigator, routeIntents, controls, voice, projectFileIndexStore,
     projectFacts: projectFactsStore,
+    projectSelection,
     projectSourceErrors: {
       getSnapshot: () => [projectFactsStore.getFailure(),
         ...(projectFacts()?.catalogues.map(item => item.failure) ?? []),
@@ -1119,6 +1155,7 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
     },
     dispose: () => {
       disposed = true;
+      projectSelection.dispose();
       projectFactsStore.dispose();
       rows?.release();
       previousRows?.release();

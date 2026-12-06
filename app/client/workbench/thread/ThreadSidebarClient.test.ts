@@ -90,7 +90,7 @@ test("an equal listing push keeps every identity and stays silent; a changed row
   });
   const listing = (bTitle: string): WorkbenchThreadListing => ({
     rows: [entry("a", "A"), entry("b", bTitle)].map(item => ({ logicalProjectId, location, hostname: "local", rootPath: "/p", entry: item })),
-    members: {}, archivedCount: 2, status: { listed: true, loading: false, error: "" },
+    members: {}, archivedCount: 2, status: { listed: true, loading: false, error: "", settled: true },
   });
   const client = new ThreadSidebarClient({
     onChange: () => undefined,
@@ -127,7 +127,7 @@ test("thread activity leaves the listing structure untouched; a placement change
   });
   const listing = (activityAt: number, title: string, main: string[]): WorkbenchThreadListing => ({
     members: { "home:k": member(activityAt, title) }, rows: [], archivedCount: 0, placement: placement(main),
-    status: { listed: true, loading: false, error: "" },
+    status: { listed: true, loading: false, error: "", settled: true },
   });
   client.acceptListing(listing(1, "first", ["home:k"]));
   const structure = client.getListingStructure();

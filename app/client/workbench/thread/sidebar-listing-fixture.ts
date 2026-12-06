@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - sidebarThread/SIDEBAR_SETTLED/SIDEBAR_WORKING: a lean sidebar thread row for tests, and lifecycles to give it.
- * - sidebarListing: the listing the app server publishes for some rows, placed by the shared server projection.
+ * - sidebarListing: the listing the app server publishes for some rows, placed by the shared server projection;
+ *   settled unless told it is still loading its query.
  * - sidebarKey: a row's placement key.
  */
 import type { PresentationSnapshot } from "workbench-shared/state/workbench-presentation-state";
@@ -44,7 +45,8 @@ export function sidebarKey(entry: WorkbenchThreadSidebarRow) {
   return getWorkbenchHomeThreadKey(LOGICAL_PROJECT, entry) as string;
 }
 
-export function sidebarListing(entries: readonly WorkbenchThreadSidebarRow[], settledLimit = 50): WorkbenchThreadListing {
+export function sidebarListing(entries: readonly WorkbenchThreadSidebarRow[], settledLimit = 50,
+  { settled = true }: { settled?: boolean } = {}): WorkbenchThreadListing {
   const rows: WorkbenchLogicalThreadRow[] = entries.map(entry => ({
     logicalProjectId: LOGICAL_PROJECT, location: LOCATION, hostname: "local", rootPath: "/project", entry,
   }));
@@ -56,6 +58,6 @@ export function sidebarListing(entries: readonly WorkbenchThreadSidebarRow[], se
     placement: membership.placement,
     folders: membership.folders,
     archivedCount: 0,
-    status: { listed: true, loading: false, error: "" },
+    status: { listed: true, loading: false, error: "", settled },
   };
 }

@@ -6,6 +6,7 @@ import { diffObservationValue } from "workbench-shared/workbench/workspace/obser
 import { createWorkspaceClientFixture } from "./workspace-client-fixture";
 import { DaemonIdSchema, ProjectIdSchema, ThreadReferenceSchema, WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
 import { THREAD_AUTO_COMPACT_DEFAULTS } from "workbench-shared/workbench/settings/thread-auto-compact";
+import { WORKSPACE_COMMAND_NOT_SENT, WORKSPACE_COMMAND_UNCERTAIN } from "workbench-shared/workbench/workspace/workspace-commands";
 
 test("working-tree reads cross the workspace socket with their folder scope and validate replies", async context => {
   const fixture = createWorkspaceClientFixture();
@@ -225,6 +226,7 @@ test("a re-keyed thread view anchors onto a warm view of its family and re-attac
 });
 
 test("a summary batch retargets by id patch; a rejected patch resends the whole query, then a fresh subscription", async context => {
+  context.mock.method(console, "warn", () => {});
   const fixture = createWorkspaceClientFixture();
   context.after(() => fixture.dispose());
   const socket = await fixture.open();
@@ -258,6 +260,28 @@ test("a summary batch retargets by id patch; a rejected patch resends the whole 
     && message.params.subscriptionId === opened.params.subscriptionId), "the old subscription is released");
 });
 
+for (const [failure, code] of [["was not sent", WORKSPACE_COMMAND_NOT_SENT], ["is uncertain", WORKSPACE_COMMAND_UNCERTAIN], ["is malformed", 1.5]] as const) {
+  test(`a retarget whose answer ${failure} on a live connection reopens a fresh subscription for the desired query`, async context => {
+    context.mock.method(console, "warn", () => {});
+    context.mock.method(console, "error", () => {});
+    const fixture = createWorkspaceClientFixture();
+    context.after(() => fixture.dispose());
+    const socket = await fixture.open();
+    const [first, second] = ["00000001", "00000002"].map(prefix => ThreadReferenceSchema.parse(`${prefix}-0000-4000-8000-000000000000`));
+    const handle = fixture.workspace.observe({ kind: "threadSummaries", threadIds: [first] });
+    const opened = await socket.request("workspace/observe");
+    await socket.observation(opened, { kind: "threadSummaries", phase: "current", failure: null, data: {} }, 1, true);
+    const offset = socket.sent.length;
+    handle.retarget({ kind: "threadSummaries", threadIds: [first, second] });
+    const retarget = await socket.request("workspace/retarget", offset);
+    const reopenOffset = socket.sent.length;
+    socket.fail(retarget, "Not applied.", code);
+    const reopened = await socket.request("workspace/observe", reopenOffset);
+    assert.notEqual(reopened.params.subscriptionId, opened.params.subscriptionId);
+    assert.deepEqual(reopened.params.query, { kind: "threadSummaries", threadIds: [first, second] });
+  });
+}
+
 test("app deltas update the exact retained value and a gap re-observes instead of guessing", async context => {
   const warnings: string[] = [];
   context.mock.method(console, "warn", (message: string) => warnings.push(message));
@@ -281,7 +305,10 @@ test("app deltas update the exact retained value and a gap re-observes instead o
   const offset = socket.sent.length;
   socket.event(delta(5, failed, runtime.data));
   const reobserved = await socket.request("workspace/observe", offset);
-  assert.equal(reobserved.params.subscriptionId, request.params.subscriptionId);
+  // A fresh subscription cannot collide with whatever the app still holds under the diverged one.
+  assert.notEqual(reobserved.params.subscriptionId, request.params.subscriptionId);
+  assert.ok(socket.sent.slice(offset).some(message => message.method === "workspace/release"
+    && message.params.subscriptionId === request.params.subscriptionId), "the diverged subscription is released");
   assert.equal(query.getSnapshot().value?.data?.reloadDirt.error, "reload failed");
   assert.match(warnings.join("\n"), /runtime observation resync/u);
 });
@@ -438,25 +465,29 @@ test("bad pushed data fails only its current query and retains its last good fac
   const query = fixture.workspace.observe({ kind: "runtime" });
   const other = fixture.workspace.observe({ kind: "network" });
   const request = await socket.request("workspace/observe");
-  const invalid = (generation = request.params.generation) => socket.dispatchEvent(new MessageEvent("message", {
+  const invalid = (subscriptionId: string, generation = request.params.generation) => socket.dispatchEvent(new MessageEvent("message", {
     data: JSON.stringify({ kind: "workspaceDelta", delta: {
-      subscriptionId: request.params.subscriptionId, generation, kind: "runtime", baseRevision: 1, revision: 2, delta: "invalid",
+      subscriptionId, generation, kind: "runtime", baseRevision: 1, revision: 2, delta: "invalid",
     } }),
   }));
-  invalid();
+  let offset = socket.sent.length;
+  invalid(request.params.subscriptionId);
   assert.equal(query.getSnapshot().phase, "failed");
   await assert.rejects(fixture.workspace.waitFor(query), /invalid/u);
   assert.equal(other.getSnapshot().phase, "pending");
-  await socket.observation(request, runtime);
+  const reopened = await socket.request("workspace/observe", offset);
+  await socket.observation(reopened, runtime);
   const value = query.getSnapshot().value;
-  invalid();
+  offset = socket.sent.length;
+  invalid(reopened.params.subscriptionId);
   assert.equal(query.getSnapshot().phase, "stale");
   assert.equal(query.getSnapshot().value, value);
-  await socket.observation(request, runtime, 2);
+  const recovered = await socket.request("workspace/observe", offset);
+  await socket.observation(recovered, runtime, 2);
   const restored = query.getSnapshot();
-  invalid(request.params.generation - 1);
+  invalid(recovered.params.subscriptionId, request.params.generation - 1);
   assert.equal(query.getSnapshot(), restored);
-  await socket.observation(request, { kind: "network", phase: "pending", failure: null, data: null }, 3);
+  await socket.observation(recovered, { kind: "network", phase: "pending", failure: null, data: null }, 3);
   assert.equal(query.getSnapshot().phase, "stale");
   assert.equal(query.getSnapshot().value, restored.value);
 });

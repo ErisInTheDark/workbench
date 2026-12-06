@@ -2,6 +2,7 @@
  * Exports:
  * - ProjectSelectionFacts: the project, group, listing and sidebar facts a project selection derives from.
  * - ProjectSelection: the route's displayed projects, project tiers, selected ids and projects, and create-thread project.
+ * - NO_PROJECT_SELECTION: the selection without a mounted client.
  * - resolveProjectSelection: derive the project selection from the route and its facts, falling back to listed rows and sidebars while groups are not current.
  */
 import type {
@@ -43,6 +44,13 @@ export interface ProjectSelection {
   selectedPhysicalProjects: readonly WorkbenchProjectOption[];
   createProjectId: string;
 }
+
+/** No mounted client: nothing is displayed or selected. */
+export const NO_PROJECT_SELECTION: ProjectSelection = {
+  displayedLogicalProjects: [], orderedProjectIds: [], unarchivedProjectIds: [], unsettledProjectIds: [],
+  selectionProjectIds: [], pending: false, selectedLogicalProject: null, selectedLogicalProjects: [],
+  selectedPhysicalProjects: [], createProjectId: "",
+};
 
 export function resolveProjectSelection(facts: ProjectSelectionFacts): ProjectSelection {
   const { route, logicalProjects, physicalProjects } = facts;

@@ -412,7 +412,7 @@ export default class VisWorld {
     return {
       members: Object.fromEntries(members.map(member => [member.key, member])),
       rows: this.rows(), placement: this.placement, archivedCount: 0,
-      status: { listed: true, loading: false, error: "" },
+      status: { listed: true, loading: false, error: "", settled: true },
     };
   }
 

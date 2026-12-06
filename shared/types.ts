@@ -1314,7 +1314,8 @@ export interface WorkbenchThreadListing {
   folders?: import("./workbench/workspace/workspace-observation").WorkspaceThreadFolders;
   /** Archived threads in the selected projects, whether or not their rows are loaded. */
   archivedCount: number;
-  status: { listed: boolean; loading: boolean; error: string };
+  /** `settled`: the current rows query has been complete at least once; a query change resets it. */
+  status: { listed: boolean; loading: boolean; error: string; settled: boolean };
 }
 
 /** A listed member's identity, without the title and activity that change while it works. */

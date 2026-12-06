@@ -35,7 +35,7 @@ const EMPTY_HOME_THREAD_DISPLAY_ORDER: WorkbenchHomeThreadDisplayOrderSnapshot =
   displayOrder: {}, revision: 0, updateKind: "homeThreadDisplayOrder",
 };
 const EMPTY_LISTING: WorkbenchThreadListing = {
-  members: {}, rows: [], archivedCount: 0, status: { listed: false, loading: false, error: "" },
+  members: {}, rows: [], archivedCount: 0, status: { listed: false, loading: false, error: "", settled: false },
 };
 
 /** Chrome-free surfaces have no Workbench client; they read no sidebar rather than failing to render. */

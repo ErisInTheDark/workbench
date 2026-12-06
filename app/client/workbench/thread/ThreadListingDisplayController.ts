@@ -2,7 +2,8 @@
  * Exports:
  * - SidebarHoldReason: why the sidebar holds its placement: an active pointer, or an open thread menu.
  * - default ThreadListingDisplayController: own the displayed thread listing: the server listing, a placement hold
- *   against changes the user did not cause, and user intents shown at once until the server reflects or refuses them.
+ *   against changes the user did not cause once its query has settled, and user intents shown at once until the server
+ *   reflects or refuses them.
  */
 import type { WorkbenchLogicalThreadRow, WorkbenchThreadListing } from "workbench-shared/types";
 import { getWorkbenchHomeThreadKey } from "workbench-shared/workbench/thread/home-thread-display-order";
@@ -28,7 +29,7 @@ interface Held {
   rows: Map<string, WorkbenchLogicalThreadRow>;
 }
 
-const EMPTY: WorkbenchThreadListing = { members: {}, rows: [], archivedCount: 0, status: { listed: false, loading: false, error: "" } };
+const EMPTY: WorkbenchThreadListing = { members: {}, rows: [], archivedCount: 0, status: { listed: false, loading: false, error: "", settled: false } };
 
 function rowKey(row: WorkbenchLogicalThreadRow) {
   return getWorkbenchHomeThreadKey(row.logicalProjectId, row.entry) as string;
@@ -45,9 +46,11 @@ export default class ThreadListingDisplayController {
 
   getDisplayed = () => this.displayed;
 
+  /** A listing still loading its query (startup, a selection change) is not placement the user has seen; nothing holds it. */
   accept(server: WorkbenchThreadListing) {
     this.server = server;
-    if (this.held) this.foldDrafts();
+    if (!server.status.settled) this.held = null;
+    else if (this.held) this.foldDrafts();
     else if (this.reasons.size && server.placement) this.capture();
     this.reconcile();
     this.emit();
@@ -85,7 +88,7 @@ export default class ThreadListingDisplayController {
     if (this.reasons.has(reason) === active) return;
     if (active) this.reasons.add(reason);
     else this.reasons.delete(reason);
-    if (active && !this.held && this.server.placement) this.capture();
+    if (active && !this.held && this.server.placement && this.server.status.settled) this.capture();
     // A menu opening over a pointer hold freezes what shows now, the user's own pending moves included.
     else if (active && this.held && this.displayed.placement) this.held.placement = this.displayed.placement;
     if (!this.reasons.size) this.held = null;

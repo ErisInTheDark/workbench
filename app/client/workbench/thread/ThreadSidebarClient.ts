@@ -30,7 +30,7 @@ export interface ThreadSidebarClientOptions {
 }
 
 const EMPTY_LISTING: WorkbenchThreadListing = {
-  members: {}, rows: [], archivedCount: 0, status: { listed: false, loading: false, error: "" },
+  members: {}, rows: [], archivedCount: 0, status: { listed: false, loading: false, error: "", settled: false },
 };
 
 function rowKey(row: WorkbenchLogicalThreadRow) {
