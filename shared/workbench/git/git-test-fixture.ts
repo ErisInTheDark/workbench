@@ -99,7 +99,8 @@ export async function claimPreparedGitTestFixture<State extends object = EmptyFi
   const key = gitTestFixtureKey(spec);
   const testFile = path.basename(process.argv[1] ?? "");
   const slots = manifest.fixtures[testFile]?.[key];
-  if (!slots?.length) throw new Error(`Git test fixture ${spec.name} was not prepared by the project test runner.`);
+  if (!slots) throw new Error(`Git test fixture ${spec.name} was not prepared by the project test runner.`);
+  if (!slots.length) throw new Error(`Git test fixture ${spec.name} ran out of prepared copies for ${testFile}; raise its demand in WorkbenchGitTestFixtures.`);
   const slot = slots.shift()!;
   return { ...slot, dispose: async () => undefined, state: slot.state as State };
 }

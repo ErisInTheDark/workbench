@@ -555,10 +555,15 @@ export default class GitArcHistorySession {
     await this.write(session);
   }
 
-  /** Where each hoisted file's change starts: its first unpinned toucher. */
+  /**
+   * Where each hoisted file's change starts: its first unpinned toucher. A hoist a replan's pins now refuse is left out,
+   * so the file replays normally and its conflict pauses with the reason.
+   */
   private hoistTargets(session: Session, touchers: ReadonlyMap<string, number[]>) {
-    return new Map(Object.entries(session.strategies).filter(([, strategy]) => isHoist(strategy))
-      .map(([file, strategy]) => [file, { target: this.carryTarget(session, touchers, file, 0, strategy).target ?? -1, whole: strategy === "hoist-whole" }] as const));
+    return new Map(Object.entries(session.strategies).filter(([, strategy]) => isHoist(strategy)).flatMap(([file, strategy]) => {
+      const { target } = this.carryTarget(session, touchers, file, 0, strategy);
+      return target === undefined ? [] : [[file, { target, whole: strategy === "hoist-whole" }] as const];
+    }));
   }
 
   private async proposalBase(proposal: StoredProposal) {
@@ -626,14 +631,16 @@ export default class GitArcHistorySession {
       state.set(new Map([[file, versions.get(index) ?? null]]));
       if (index === target && received) progress.hoisted.push(file);
     }
-    // The last unpinned proposal touching a file writes its final content, absorbing carried hunks. Conflict-free plans
-    // absorb every file there, also what a new order left out (a deletion moved before the creation it undoes merges as a
-    // no-op, not a conflict); pausing plans leave other files alone, so a wrong hand resolution fails the top check.
+    // A file's last toucher writes its final content, absorbing carried hunks. Conflict-free plans absorb every file
+    // there, also what a new order left out (a deletion moved before the creation it undoes merges as a no-op, not a
+    // conflict); pausing plans leave other files alone, so a wrong hand resolution fails the top check. A pinned last
+    // toucher keeps exactly its own change instead, so no earlier proposal may write an end state that already holds
+    // it; carries never reach past it, and the top check catches whatever its own change does not explain.
     const absorbsAll = session.plan.onConflict !== "pause";
-    const finalHere = [...touchers].filter(([file, list]) => {
+    const finalHere = entry.pinned ? [] : [...touchers].filter(([file, list]) => {
       const hoist = hoisted.get(file);
       if (hoist) return hoist.whole && hoist.target === index;
-      return (absorbsAll || carried.has(file)) && list.findLast(candidate => !session.entries[candidate]!.pinned) === index;
+      return (absorbsAll || carried.has(file)) && list.at(-1) === index;
     }).map(([file]) => file);
     const absorbed: string[] = [];
     if (finalHere.length) {
@@ -892,9 +899,9 @@ export default class GitArcHistorySession {
    * what to do with them.
    */
   private emptyProposals(session: Session) {
-    return session.entries.flatMap((entry, index) => session.steps[index]?.tree === this.startTree(session, index)
-      ? [`"${entry.title}" (planned proposal ${index + 1}) rebuilds empty: its changes were carried into later proposals or are already in place; pin it to keep its own change, or drop it`]
-      : []);
+    return session.entries.flatMap((entry, index) => session.steps[index]?.tree !== this.startTree(session, index) ? [] : [entry.pinned
+      ? `pinned "${entry.title}" (planned proposal ${index + 1}) rebuilds empty: its own change is already in place before it; drop it or move it`
+      : `"${entry.title}" (planned proposal ${index + 1}) rebuilds empty: its changes were carried into later proposals or are already in place; pin it to keep its own change, or drop it`]);
   }
 
   private async view(): Promise<GitArcHistoryReport> {

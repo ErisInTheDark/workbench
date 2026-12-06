@@ -312,6 +312,31 @@ test("a pinned proposal keeps exactly its own change: a conflict on it pauses wi
   assert.match(view.paused?.reason ?? "", /pinned "second" conflicts on shared\.txt/u);
 });
 
+test("a pinned last toucher keeps its own change: no earlier proposal writes the file's end state", async () => {
+  const { diff, run, state } = await branch("ledger");
+  const view = await run({
+    operation: "start", from: null,
+    plan: {
+      onConflict: "defer", pinned: [state.only], drop: [],
+      layers: (["first", "second", "third", "only"] as const).map(name => ({ title: name, proposals: [{ from: [state[name]], title: name, description: "" }] })),
+    },
+  });
+  assert.equal(view.phase, "finished");
+  assert.deepEqual(view.refusals, []);
+  assert.deepEqual(view.top, IDENTICAL_TOP);
+  assert.match(await diff("3"), /^\+3$/mu, "third holds its own line, not only's");
+  assert.match(await diff("4"), /^-3\n\+4$/mu);
+});
+
+test("a replan that pins a later toucher of a hoisted file pauses with the reason instead of hoisting past the pin", async () => {
+  const { run, state } = await branch("spanDown");
+  await run({ operation: "start", plan: sourceBelowMiddle(state, "pause"), from: null });
+  assert.equal((await run({ operation: "resolve", strategies: [{ path: "span.txt", strategy: "hoist" }], forget: [] })).phase, "finished");
+  const view = await run({ operation: "replan", plan: { ...sourceBelowMiddle(state, "pause"), pinned: [state.extra] } });
+  assert.equal(view.phase, "paused");
+  assert.match(view.paused?.reason ?? "", /pinned "extra" changes span\.txt after where hoisting would put it/u);
+});
+
 test("a proposal an applied rewrite folded away comes back exactly from its superseded original", async () => {
   const { diff, repository, run, scratch, stackTip, state, status, tipFiles } = await branch("spanDown");
   const tipBefore = await tipFiles(SPAN_FILES);
