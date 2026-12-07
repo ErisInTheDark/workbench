@@ -16,7 +16,7 @@ import WorkbenchWorkspaceContext from "../WorkbenchWorkspaceContext";
 import { WallpaperIcon } from "../workbench-icons";
 import ThreadStepRow from "./ThreadStepRow";
 import { isFailedStep, stepLabel, stepLabels, type StepLabels, type StepState } from "./thread-step";
-import ThreadUserImage from "./ThreadUserImage";
+import ThreadTranscriptImage from "./ThreadTranscriptImage";
 import ThreadVisPage from "./ThreadVisPage";
 
 /** Mounts only once the disclosure opens, so the stored document loads on demand. */
@@ -118,10 +118,10 @@ export default function ThreadVisCommandItem({ durationMs, operation, outcome, o
     // A matcher test reports what each skill said, then shows the component it named.
     return <VisStep {...step} renderContent={() => <>
       <pre className="m-0 whitespace-pre-wrap break-words font-mono text-[0.8em] text-fg/muted">{output.replace(/^Image: .*$/mu, "").trim()}</pre>
-      {screenshot ? <ThreadUserImage alt={`Component for ${operation.path}`} src={screenshot} /> : null}
+      {screenshot ? <ThreadTranscriptImage alt={`Component for ${operation.path}`} src={screenshot} /> : null}
     </>} />;
   }
-  if (screenshot) return <VisStep {...step} renderContent={() => <ThreadUserImage alt={`Screenshot of ${operation.path}`} src={screenshot} />} />;
+  if (screenshot) return <VisStep {...step} renderContent={() => <ThreadTranscriptImage alt={`Screenshot of ${operation.path}`} src={screenshot} />} />;
   if ((operation.action === "read" || operation.action === "snapshot") && outcome === "completed") {
     return <VisStep {...step} renderContent={() => <pre className="m-0 whitespace-pre-wrap break-words font-mono text-[0.8em] text-fg/muted">{output.trim()}</pre>} />;
   }

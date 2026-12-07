@@ -6,7 +6,7 @@
  * - AgentCommentaryItem: a non-final agent message grouped into a commentary sequence block.
  * - ContextCompactionItem/foldsCompactionWork: a compaction item, and whether the turn's items after it are its handoff work.
  * - buildRenderableBlocks: group visible provider items (hiding agent-only patch recovery context and calls a batch never started, keeping steers that carry background answers or reactions, drawing completed
- *   user file messages as commentary, drawing each shell wait as the command it collects, even with that shell's row out of view, and placing calls active skills present as steps, cards or nothing), preserve wait folds, then give qualifying subagent coordination one outer render block.
+ *   user file messages as commentary, drawing each shell wait as the command it collects, even with that shell's row out of view, drawing Codex image views as native read calls, and placing calls active skills present as steps, cards or nothing), preserve wait folds, then give qualifying subagent coordination one outer render block.
  * - SubagentWaitItem: a settled subagent wait as a CLI command or wb MCP call.
  * - IncomingAgentMessageRun/groupIncomingAgentMessageRuns: bundle every same-sender, same-state incoming message in a group into one bubble.
  * - getUserMessageDeliveryState: classify held (pending or undelivered) user-message input.
@@ -52,6 +52,7 @@ import {
   type WorkbenchThreadRecallOperation,
 } from "../../../workbench/thread/thread-command-matchers";
 import { parseSleepCommandMs } from "../../../workbench/thread/command-matchers/sleep-command";
+import { readCodexImageViewCall } from "../../../workbench/thread/command-matchers/codex";
 import type { CommandDisplayContext } from "../../../workbench/thread/command-matchers/types";
 import type { WorkbenchCommandPresentationContext } from "../../../workbench/thread/command-matchers/workbench-command-rendering";
 import {
@@ -526,6 +527,11 @@ export function buildRenderableBlocks(
     }
     if (item.type === "dynamicToolCall" && isNativeCommandToolCall(item)) {
       commands(item);
+      continue;
+    }
+    const viewedImage = readCodexImageViewCall(item);
+    if (viewedImage) {
+      commands(viewedImage);
       continue;
     }
     if (item.type === "webSearch") {

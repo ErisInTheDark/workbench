@@ -12,7 +12,7 @@ import ThreadCodeDisplay, { ThreadCommandHeader } from "./ThreadCodeDisplay";
 import Disclosure, { DisclosureStaticRow } from "../../ui/Disclosure";
 import ThreadDurationText from "./ThreadDurationText";
 import ThreadMeasuredContent from "./ThreadMeasuredContent";
-import ThreadUserImage from "./ThreadUserImage";
+import ThreadTranscriptImage from "./ThreadTranscriptImage";
 import { truncateThreadText } from "./thread-view-formatters";
 import { ThreadCommandSummary } from "./thread-view-primitives";
 import { tooltip } from "../../ui/tooltip-attributes";
@@ -97,7 +97,7 @@ function ThreadCommandDetailImageBlock({ indent = true, row }: { indent?: boolea
     .filter((imageUrl, index, values) => imageUrl && values.indexOf(imageUrl) === index);
   if (!imageUrls.length) return null;
   return <div className={`max-w-[28rem] space-y-2 ${indent ? "pl-6 pt-1" : ""}`}>
-    {imageUrls.map((imageUrl, index) => <ThreadUserImage alt={`${row.label ?? "Browse"} screenshot`}
+    {imageUrls.map((imageUrl, index) => <ThreadTranscriptImage alt={`${row.label ?? "Browse"} screenshot`}
       className="max-w-[28rem]" key={`${row.id}:image:${index}:${imageUrl}`} src={imageUrl} />)}
   </div>;
 }

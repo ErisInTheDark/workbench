@@ -3,7 +3,7 @@
  * - default WorkbenchWorkspaceContext/useWorkbenchWorkspace: share the tab's app workspace.
  * - WorkbenchOperationsContext/useWorkbenchDaemonClient: provide app-routed semantic domain operations for the selected view.
  * - WorkbenchDaemonAssetSource/WorkbenchDaemonAssetOriginContext/resolveWorkbenchDaemonAssetOrigin/useWorkbenchDaemonAssetOrigin: bind assets to app-owned routes.
- * - getWorkbenchTranscriptAssetUrl/getWorkbenchProjectIconUrl: resolve recognised resources without a daemon origin.
+ * - getWorkbenchTranscriptAssetUrl/getWorkbenchLocalImageUrl/getWorkbenchProjectIconUrl: resolve recognised resources (stored transcript images, live local image files, project icons) through a daemon asset origin.
  */
 "use client";
 
@@ -44,6 +44,10 @@ export function useWorkbenchWorkspace() {
 export function getWorkbenchTranscriptAssetUrl(value: string, source: string | null) {
   return value.startsWith("/api/transcript-assets/")
     ? source ? `${source}/daemon/transcript-assets/${value.slice("/api/transcript-assets/".length)}` : null : value;
+}
+
+export function getWorkbenchLocalImageUrl(filePath: string, source: string | null) {
+  return source ? `${source}/daemon/local-image?path=${encodeURIComponent(filePath)}` : null;
 }
 
 export function getWorkbenchProjectIconUrl(projectId: string, assetKey: string, source: string | null) {

@@ -6,6 +6,7 @@
 import type http from "node:http";
 import { isLoopbackConnection } from "workbench-shared/http/loopback-connection";
 import { GIT_PEER_ROUTES } from "workbench-shared/workbench/git/git-peer-contracts";
+import { LOCAL_IMAGE_ROUTE } from "../transcript/WorkbenchLocalImageController";
 
 interface HttpController {
   handleHttpRequest(request: http.IncomingMessage, response: http.ServerResponse): Promise<void>;
@@ -23,6 +24,8 @@ export interface WorkbenchDaemonHttpRouterOptions {
   agentCommand: HttpController;
   gitArc: HttpController;
   gitPeer: HttpController;
+  /** Image files agents read, served live from disk by absolute path. */
+  localImages?: HttpController;
   mcp: HttpController;
   projectCatalog: ProjectCatalogHttpController;
   projectSnapshot: ProjectSnapshotHttpController;
@@ -94,6 +97,12 @@ export default class WorkbenchDaemonHttpRouter {
         methods: ["GET"],
         path: "/daemon/tree",
       },
+      ...(options.localImages ? [{
+        errorMessage: "Local image request failed.",
+        handle: options.localImages.handleHttpRequest.bind(options.localImages),
+        methods: ["GET"],
+        path: LOCAL_IMAGE_ROUTE,
+      }] : []),
     ];
   }
 

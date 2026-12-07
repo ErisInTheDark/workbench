@@ -171,6 +171,8 @@ export interface ThreadCommandSummaryDisplay {
   /** Leads with its gerund (`Reading …`, after any `cwd: ` prefix); the thread status row shows that word alone. */
   ongoingSummaryParts: ThreadCommandDisplayPart[];
   ongoingSummaryText: string;
+  /** The one file a native read tool read, so its row can show that file (an image) as it is now. */
+  readPath?: string;
   shell: CommandShell;
   showShell: boolean;
   skillMcp?: ThreadCommandSkillMcp;

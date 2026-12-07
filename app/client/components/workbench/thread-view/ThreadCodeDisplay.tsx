@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default ThreadCodeDisplay: render code, unified diffs and output with fixed or content-sized previews.
+ * - default ThreadCodeDisplay: render code, unified diffs and output (text, then any media) with fixed or content-sized previews.
  * - ThreadCommandHeader: render expandable command headers.
  */
 "use client";
@@ -27,6 +27,8 @@ type ThreadCodeDisplayProps =
   | {
     diff?: never;
     header?: ReactNode;
+    /** Non-text output (such as an image the call read), drawn after the text inside the same surface. */
+    media?: ReactNode;
     output?: string;
     preview?: boolean;
     previewHeight?: string;
@@ -119,8 +121,11 @@ export default function ThreadCodeDisplay (props: ThreadCodeDisplayProps) {
   const surface: ThreadCodeDisplaySurface = props.preview ? "framed" : "default";
   const content = props.variant === "diff" ? (
     <ThreadUnifiedDiff diff={props.diff} surface={surface} />
-  ) : props.output ? (
-    <ThreadPlainOutput output={props.output} surface={surface} />
+  ) : props.output || props.media ? (
+    <>
+      {props.output ? <ThreadPlainOutput output={props.output} surface={surface} /> : null}
+      {props.media ? <div className="px-4 py-3 empty:hidden md:px-12">{props.media}</div> : null}
+    </>
   ) : null;
 
   if (props.preview && (content || props.header)) {

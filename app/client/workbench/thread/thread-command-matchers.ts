@@ -37,6 +37,7 @@ export {
 import type { CommandAction, CommandExecutionStatus, ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { readGitArcMcpResult } from "workbench-shared/workbench/git/git-arc-mcp-result";
 import { getClaudeToolDisplay } from "./command-matchers/claude";
+import { getCodexToolDisplay } from "./command-matchers/codex";
 import { getOpenCodeToolDisplay } from "./command-matchers/opencode";
 import {
     BROWSE_COMMAND_MATCHERS,
@@ -214,6 +215,7 @@ type NativeToolItem = Extract<ThreadItem, { type: "dynamicToolCall" }>;
 const nativeToolDisplays: Record<string, (item: NativeToolItem, context?: Parameters<typeof getOpenCodeToolDisplay>[1]) => ThreadCommandSummaryDisplay | null> = {
     opencode: getOpenCodeToolDisplay,
     claude: getClaudeToolDisplay,
+    codex: getCodexToolDisplay,
 };
 
 export function getNativeToolDisplay(item: NativeToolItem, context?: Parameters<typeof getOpenCodeToolDisplay>[1]) {

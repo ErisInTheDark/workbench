@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default ThreadDynamicToolCallItem: render generic tool calls and code-mode executions as step rows, Workbench questionnaire history and MCP and network permission decisions.
+ * - default ThreadDynamicToolCallItem: render generic tool calls (a native read of an image showing that file as it is now) and code-mode executions as step rows, Workbench questionnaire history and MCP and network permission decisions.
  */
 "use client";
 
@@ -43,6 +43,8 @@ import { formatDynamicToolInvocation, formatToolCallOutput } from "./format-thre
 import { humanizeThreadLabel } from "./thread-view-formatters";
 import { useThreadItemLiveDuration } from "./use-thread-live-duration";
 import { tooltip } from "../../ui/tooltip-attributes";
+import { imageMimeTypeForPath } from "workbench-shared/http/image-paths";
+import ThreadLocalImage from "./ThreadLocalImage";
 
 type DynamicToolCallItem = Extract<ThreadItem, { type: "dynamicToolCall" }>;
 
@@ -329,6 +331,7 @@ function ThreadGenericDynamicToolCallItem ({ item }: { item: DynamicToolCallItem
   const outcome = item.success === false ? "failed" : item.status;
   const outcomeDisplay = display ? getThreadCommandOutcomeDisplay(display, outcome) : null;
   const Icon = getCommandIcon(outcomeDisplay?.summaryStats);
+  const readImagePath = outcome === "completed" && display?.readPath && imageMimeTypeForPath(display.readPath) ? display.readPath : null;
 
   return (
     <ThreadStepRow
@@ -343,6 +346,7 @@ function ThreadGenericDynamicToolCallItem ({ item }: { item: DynamicToolCallItem
       renderContent={() => <ThreadHydratedToolCallDetails
         invocation={formatDynamicToolInvocation({ argumentsValue: item.arguments, namespace: item.namespace, tool: item.tool })}
         item={item}
+        media={readImagePath ? <ThreadLocalImage alt={`Image read from ${readImagePath}`} path={readImagePath} /> : undefined}
         output={body => body.resultExpiredAt ? null : formatToolCallOutput({ content: body.contentItems })}
       />}
     />

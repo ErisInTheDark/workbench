@@ -24,7 +24,7 @@ import ThreadExpandedContext from "./ThreadExpandedContext";
 import ThreadTranscriptProjection from "./ThreadTranscriptProjection";
 import ContextualProjectProvider from "../ContextualProjectProvider";
 import { ThreadTestOpenActivityRuns } from "./thread-view-test-render";
-import ThreadUserImage from "./ThreadUserImage";
+import ThreadTranscriptImage from "./ThreadTranscriptImage";
 import { WorkbenchDaemonAssetOriginContext, getWorkbenchTranscriptAssetUrl } from "../WorkbenchWorkspaceContext";
 
 const assetDaemonId = DaemonIdSchema.parse("00000000-0000-4000-8000-000000000123");
@@ -212,13 +212,13 @@ test("transcript assets use the selected app source and never fall back to anoth
   const attached = renderToStaticMarkup(createElement(
     WorkbenchDaemonAssetOriginContext.Provider,
     { value: { kind: "source", daemonId: assetDaemonId } },
-    createElement(ThreadUserImage, { alt: "screenshot", src }),
+    createElement(ThreadTranscriptImage, { alt: "screenshot", src }),
   ));
   assert.ok(attached.includes(`/api/workspace/assets/${assetDaemonId}/daemon/transcript-assets/`));
   const unavailablePeer = renderToStaticMarkup(createElement(
     WorkbenchDaemonAssetOriginContext.Provider,
     { value: { kind: "unavailable" } },
-    createElement(ThreadUserImage, { alt: "screenshot", src }),
+    createElement(ThreadTranscriptImage, { alt: "screenshot", src }),
   ));
   assert.doesNotMatch(unavailablePeer, /<img\b/u);
 });

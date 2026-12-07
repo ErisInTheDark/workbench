@@ -31,7 +31,7 @@ import ThreadComponent from "../ThreadComponent";
 import ThreadIncomingAgentMessageItem from "../ThreadIncomingAgentMessageItem";
 import ThreadMessageTimestamp from "../ThreadMessageTimestamp";
 import ThreadSteerDecoration from "../ThreadSteerDecoration";
-import ThreadUserImage from "../ThreadUserImage";
+import ThreadTranscriptImage from "../ThreadTranscriptImage";
 import { getUserMessageDeliveryState } from "../thread-render-blocks";
 import { layoutUserMessageBubbles } from "../user-message-bubbles";
 import type { ThreadComponentContext } from "../thread-markdown-render";
@@ -63,7 +63,7 @@ function ThreadUserInputLine ({ input, componentContext }: {
         componentRenderer={ThreadComponent} markdown={text || "No text captured."} />;
     }
     case "image":
-      return <ThreadUserImage alt="User-provided image" className="max-w-[22rem]" src={input.url} />;
+      return <ThreadTranscriptImage alt="User-provided image" className="max-w-[22rem]" src={input.url} />;
     case "localImage":
       return (
         <p className="m-0 break-all font-mono text-[0.78em] leading-[1.6] text-fg/muted">

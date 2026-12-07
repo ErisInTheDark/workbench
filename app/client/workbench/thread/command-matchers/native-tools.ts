@@ -1,8 +1,8 @@
 /*
  * Exports:
  * - NativePathToolKind: provider-neutral native file operation kinds with shared summary grammar.
- * - nativePathToolSummary: summarise one structured native file call without parsing code or shell text.
- * - nativeReadSummary: summarise a native read from its path and optional line or page range.
+ * - nativePathToolSummary: summarise one structured native file call without parsing code or shell text; reads name their file.
+ * - nativeReadSummary: summarise a native read (naming its file) from its path and optional line or page range.
  */
 import { createEmptyCommandSummaryStats, summarizeDisplayParts } from "./helpers";
 import type { ThreadCommandDisplayPart, ThreadCommandSummaryDisplay } from "./types";
@@ -35,6 +35,7 @@ export function nativePathToolSummary(input: {
   if (definition.stat) stats[definition.stat] = 1;
   else stats.otherCommands = 1;
   return { claimedBy: input.claimedBy, omitFromDisplay: false, shell: null, showShell: false,
+    ...(input.kind === "read" && input.path ? { readPath: input.path } : {}),
     summaryKind: "matched", summaryStats: stats, summaryParts, ongoingSummaryParts,
     summaryText: summarizeDisplayParts(summaryParts), ongoingSummaryText: summarizeDisplayParts(ongoingSummaryParts) };
 }
@@ -55,7 +56,7 @@ export function nativeReadSummary(input: {
   const ongoingSummaryParts: ThreadCommandDisplayPart[] = [{ type: "text", text: `${definition.ongoing} ` }, ...target];
   const stats = createEmptyCommandSummaryStats();
   stats.readFiles = 1;
-  return { claimedBy: input.claimedBy, omitFromDisplay: false, shell: null, showShell: false,
+  return { claimedBy: input.claimedBy, omitFromDisplay: false, shell: null, showShell: false, readPath: input.path,
     summaryKind: "matched", summaryStats: stats, summaryParts, ongoingSummaryParts,
     summaryText: summarizeDisplayParts(summaryParts), ongoingSummaryText: summarizeDisplayParts(ongoingSummaryParts) };
 }

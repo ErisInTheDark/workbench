@@ -1,4 +1,4 @@
-/* No exports. Protect verified asset routing, cache semantics and independent cancellation. */
+/* No exports. Protect verified asset routing (local image paths included), cache semantics and independent cancellation. */
 import assert from "node:assert/strict";
 import { plainProcessLog } from "workbench-shared/process/process-log";
 import { createServer } from "node:http";
@@ -78,6 +78,20 @@ test("asset bytes use only the verified source and preserve range/cache metadata
   await f.completed;
   assert.equal(f.retained, 0);
   assert.equal(f.listeners, 0);
+});
+
+test("local image requests reach the daemon with their file path intact", async context => {
+  const requests: URL[] = [];
+  const f = await fixture(context, async input => {
+    requests.push(new URL(String(input)));
+    return new Response("image", { headers: { "content-type": "image/png" } });
+  });
+  const filePath = "C:\\repo\\shots\\a b&c.png";
+  const response = await fetch(`${f.url}/api/workspace/assets/${daemonId}/daemon/local-image?path=${encodeURIComponent(filePath)}`);
+  assert.equal(response.status, 200);
+  assert.equal(requests[0]?.pathname, "/daemon/local-image");
+  assert.equal(requests[0]?.searchParams.get("path"), filePath);
+  await f.completed;
 });
 
 test("cache validation returns no body while redirects fail without following an arbitrary destination", async context => {

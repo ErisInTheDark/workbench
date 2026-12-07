@@ -15,7 +15,7 @@ import { FileTextIcon } from "../workbench-icons";
 import ThreadStepRow from "./ThreadStepRow";
 import ThreadIncomingAgentMessageItem from "./ThreadIncomingAgentMessageItem";
 import MarkdownRender from "../../ui/MarkdownRender";
-import ThreadUserImage from "./ThreadUserImage";
+import ThreadTranscriptImage from "./ThreadTranscriptImage";
 
 export default function ThreadToolOutputItem({
   item,
@@ -43,7 +43,7 @@ export default function ThreadToolOutputItem({
       label="Context:"
       renderContent={() => parts.map((part, index) => part.type === "input_text"
         ? <MarkdownRender {...markdownProps} key={index} markdown={part.text} />
-        : <ThreadUserImage key={index} alt="Tool output image" src={part.image_url} />)}
+        : <ThreadTranscriptImage key={index} alt="Tool output image" src={part.image_url} />)}
       subject={[item.namespace, item.name].filter(Boolean).join(".")}
     />
   );

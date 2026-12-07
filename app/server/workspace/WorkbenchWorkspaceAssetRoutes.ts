@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchWorkspaceAssetRoutes: stream recognised daemon assets through the authenticated app origin.
+ * - default WorkbenchWorkspaceAssetRoutes: stream recognised daemon assets (project icons, transcript images, local image files) through the authenticated app origin.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -21,7 +21,7 @@ export default class WorkbenchWorkspaceAssetRoutes {
 
   async handle(request: IncomingMessage, response: ServerResponse, url: URL) {
     if (!url.pathname.startsWith("/api/workspace/assets/")) return false;
-    const match = /^\/api\/workspace\/assets\/([^/]+)(\/daemon\/(?:project-icons\/[^/]+|transcript-assets\/(?:[^/]+\/){1,2}[a-f0-9]{64}\.(?:png|jpg|jpeg|webp|gif)))$/u.exec(url.pathname);
+    const match = /^\/api\/workspace\/assets\/([^/]+)(\/daemon\/(?:project-icons\/[^/]+|local-image|transcript-assets\/(?:[^/]+\/){1,2}[a-f0-9]{64}\.(?:png|jpg|jpeg|webp|gif)))$/u.exec(url.pathname);
     const id = DaemonIdSchema.safeParse(match?.[1]);
     if (!match || !id.success || request.method !== "GET") {
       response.writeHead(400).end();

@@ -8,6 +8,7 @@ import ReloadableNode from "../runtime/ReloadableNode";
 import WorkbenchAgentMcpController from "./WorkbenchAgentMcpController";
 import WorkbenchDaemonHttpRouter from "../transport/WorkbenchDaemonHttpRouter";
 import WorkbenchTranscriptAssetController from "../transcript/WorkbenchTranscriptAssetController";
+import WorkbenchLocalImageController from "../transcript/WorkbenchLocalImageController";
 import WorkbenchVisHttpController from "../vis/WorkbenchVisHttpController";
 import { getProcessWorkbenchAgentMcpRequestRegistry } from "./workbench-agent-mcp-request-registry";
 import WorkbenchProviderDispatcher from "../providers/WorkbenchProviderDispatcher";
@@ -101,6 +102,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       agentCommand,
       gitArc: build.get("gitArc"),
       gitPeer: build.get("gitPeer"),
+      localImages: new WorkbenchLocalImageController(),
       mcp,
       projectCatalog: build.get("projectCatalog"),
       projectSnapshot: build.get("projectSnapshot"),

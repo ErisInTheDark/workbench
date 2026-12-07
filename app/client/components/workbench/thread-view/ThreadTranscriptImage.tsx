@@ -1,10 +1,10 @@
-/* Exports: default ThreadUserImage resolves stored transcript assets for thumbnail and lightbox display. */
+/* Exports: default ThreadTranscriptImage resolves stored transcript assets for thumbnail and lightbox display. */
 "use client";
 
 import { getWorkbenchTranscriptAssetUrl, useWorkbenchDaemonAssetOrigin } from "../WorkbenchWorkspaceContext";
 import ThreadLightboxImage from "./ThreadLightboxImage";
 
-export default function ThreadUserImage({
+export default function ThreadTranscriptImage({
   alt,
   className,
   src,

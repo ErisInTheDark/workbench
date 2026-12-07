@@ -5,7 +5,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import ThreadUserImage from "./ThreadUserImage";
+import ThreadTranscriptImage from "./ThreadTranscriptImage";
 
 export default function ThreadAgentScreenshotItem({
   images,
@@ -19,7 +19,7 @@ export default function ThreadAgentScreenshotItem({
     <section className="flex flex-col items-start py-3" data-thread-user-message-state="agent-screenshot-steer">
       <div className="w-full max-w-[42rem] space-y-2">
         {images.map((url, index) => (
-          <ThreadUserImage key={index} alt="Agent-captured screenshot" className="max-w-[28rem]" src={url} />
+          <ThreadTranscriptImage key={index} alt="Agent-captured screenshot" className="max-w-[28rem]" src={url} />
         ))}
       </div>
       {timestamp}
