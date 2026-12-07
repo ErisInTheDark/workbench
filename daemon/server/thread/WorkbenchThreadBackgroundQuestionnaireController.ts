@@ -3,7 +3,8 @@
  * - WorkbenchThreadBackgroundQuestionnairesOptions: persistence, thread, narrative and runtime publication ports.
  * - default WorkbenchThreadBackgroundQuestionnaireController: own questionnaires agents ask without waiting: asking (sidebar threads only,
  *   never after the turn reported its status), waiting on, cancelling, removing once answered, clearing with their thread, and telling a
- *   fresh session after compaction which are still open. Reaction asks never block status or mode and are never waited on.
+ *   fresh session after compaction which are still open. Reaction asks never block status or mode and are never waited on, only cancelled
+ *   once mooted.
  */
 import type { WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import type {
@@ -33,7 +34,7 @@ export interface WorkbenchThreadBackgroundQuestionnairesOptions {
 }
 
 const SETTLE_RULE = "Wait on it (request_user_input_wait) or cancel it (request_user_input_cancel) before changing mode, setting status or ending the turn.";
-const REACTION_RULE = "the reaction arrives with a later input and never wakes this thread; nothing to wait on or settle.";
+const REACTION_RULE = "the reaction arrives with a later input and never wakes this thread. Cancel it (request_user_input_cancel) once a steer or change of course moots it; the user cannot dismiss it otherwise.";
 
 function plural(count: number, word: string) {
   return count === 1 ? word : `${word}s`;

@@ -149,7 +149,7 @@ const requestUserInputWait = defineWorkbenchAgentCommand({
 });
 
 const requestUserInputCancel = defineWorkbenchAgentCommand({
-  description: "Cancel background questionnaires by id.",
+  description: "Cancel background questionnaires or reaction asks by id.",
   effects: { destructive: true, readOnly: false },
   helpGroups: ["questionnaire"],
   inputSchema: z.object({ ids: z.array(questionnaireId).min(1) }).strict(),

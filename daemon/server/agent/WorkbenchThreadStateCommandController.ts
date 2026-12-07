@@ -4,7 +4,7 @@
  *   background questionnaire ports.
  * - default WorkbenchThreadStateCommandController: answer one thread_state call: file its proofs, refuse its mode or status
  *   (also while background questionnaires are open, except re-entering the current mode) without applying anything else, or list process documents (naming any the new list drops), replace tool guards, retitle,
- *   set status and back documents up on a mode switch; every answer reports the full state.
+ *   set status and back documents up on a mode switch; every answer reports the full state, open asks included.
  */
 import { logProcess } from "workbench-shared/process/process-log";
 import {
@@ -15,6 +15,7 @@ import {
   describeCompactionRecovery, effectiveWorkflowMode, evaluateThreadStateTransition, gatedProofWindows, MODE_AFTER, readFiledProofs,
   type ThreadState, type WorkflowLedgerEntry, type WorkflowMode,
 } from "workbench-shared/workbench/thread/workflow-modes";
+import type { WorkbenchBackgroundQuestionnaire } from "workbench-shared/workbench/thread/thread-state";
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { WorkbenchThreadStateRequestSchema } from "../lib/workbench/commands/thread-state-command-definition";
 import type { WorkbenchThreadWorkflow } from "../thread/WorkbenchThreadWorkflowReader";
@@ -38,8 +39,8 @@ export interface WorkbenchThreadStateCommandPorts {
   setTitle(caller: { cwd: string; threadId: string }, title: string, currentTitle: string | undefined): Promise<void>;
   readStatus(threadId: string): Promise<string>;
   setStatus(caller: { cwd: string; threadId: string }, status: "completed" | "blocked"): Promise<void>;
-  /** Serials of the thread's open background questionnaires. */
-  readOpenBackgroundQuestionnaires(threadId: string): Promise<readonly number[]>;
+  /** The thread's open background questionnaires, reaction asks included. */
+  readOpenBackgroundQuestionnaires(threadId: string): Promise<readonly WorkbenchBackgroundQuestionnaire[]>;
 }
 
 const TEXT_HEADERS = { "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8" };
@@ -87,10 +88,11 @@ export default class WorkbenchThreadStateCommandController {
     const proof = filed?.data ?? null;
     const { threadId } = await this.ports.resolveCaller(callerInput, signal);
     const caller = { cwd: callerInput.cwd, threadId };
-    const [workflow, items, openQuestionnaires] = await Promise.all([
+    const [workflow, items, openAsks] = await Promise.all([
       this.ports.readWorkflow(threadId), this.ports.readTurnItems(threadId, signal), this.ports.readOpenBackgroundQuestionnaires(threadId),
     ]);
     signal.throwIfAborted();
+    const openQuestionnaires = openAsks.filter(({ request }) => !request.reaction).map(({ id }) => id);
     const { checklists, modes } = workflow.overlays;
 
     const unknown = proof ? reconcileProofOfWork(mergeProofs([proof]), checklists).unknownItems : [];
@@ -162,6 +164,9 @@ export default class WorkbenchThreadStateCommandController {
       `Process documents: ${documents.length ? documents.join(", ") : "none"}.`,
       ...removed.length ? [`Removed from process documents, so no longer hidden from commits: ${removed.join(", ")}.`] : [],
       ...guards.length ? ["Tool guards:", ...guards.map(guard => `- ${guard.tools.join(", ")}: ${guard.command}`)] : [],
+      ...openAsks.length
+        ? ["Open asks:", ...openAsks.map(({ id, request }) => `- ${id}${request.reaction ? " (reaction)" : ""}: ${request.title}`)]
+        : [],
       ...backup ? [backup] : [],
       ...proof ? [this.proofReport(proof, items, ledger, workflow)] : [],
       ...this.owed(applied && state.mode ? [...ledger, { kind: "mode", mode: state.mode }] : ledger, workflow, mode),

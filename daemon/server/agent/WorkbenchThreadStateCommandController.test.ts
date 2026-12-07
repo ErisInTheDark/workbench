@@ -1,12 +1,13 @@
 /*
  * No production exports. Tests thread_state ordering: a refused, undeclared, unpaired, unannounced or unrecovered mode or status (including one an
- * open background questionnaire blocks) applies nothing else, a refused title
+ * open background questionnaire blocks; reaction asks never do, and every report lists open asks) applies nothing else, a refused title
  * stops the status, an accepted call retitles before setting status, only an applied call stores its lists, and process documents are admitted
  * first, name any the new list drops, and are backed up on a mode switch.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ProofOfWorkChecklist } from "workbench-shared/workbench/thread/proof-of-work";
+import type { WorkbenchBackgroundQuestionnaire } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkflowLedgerEntry, WorkflowMode } from "workbench-shared/workbench/thread/workflow-modes";
 import WorkbenchThreadStateCommandController from "./WorkbenchThreadStateCommandController";
 
@@ -17,9 +18,16 @@ const reviewMode: WorkflowMode = {
 };
 const implementMode: WorkflowMode = { name: "Implement", icon: "pen", color: null, proofs: [], resetOn: [], from: [], after: "message", status: null, deny: [] };
 
+function ask(id: number, title: string, reaction = false): WorkbenchBackgroundQuestionnaire {
+  return {
+    id, requestKey: `key-${id}`, askedAfterItemId: null, createdAt: 0, waiting: false,
+    request: { id: `key-${id}`, ...reaction ? { reaction: true as const } : {}, questions: [], submitLabel: "Send", summary: title, title },
+  };
+}
+
 function fixture(ledger: WorkflowLedgerEntry[] = [], {
   titleFails = false, listed = [] as readonly string[], admitFails = false, backupFails = false, backedUp = true,
-  openQuestionnaires = [] as readonly number[],
+  openQuestionnaires = [] as readonly WorkbenchBackgroundQuestionnaire[],
 } = {}) {
   const applied: string[] = [];
   const controller = new WorkbenchThreadStateCommandController({
@@ -74,15 +82,26 @@ test("entering the paired mode needs completion in the same call, and completion
 
 test("open background questionnaires refuse leaving the mode and any status, applying nothing; re-entering the mode stays allowed", async () => {
   const ledger: WorkflowLedgerEntry[] = [{ kind: "mode", mode: "Implement" }];
-  const open = fixture(ledger, { openQuestionnaires: [3, 5] });
+  const open = fixture(ledger, { openQuestionnaires: [ask(3, "Cache?"), ask(4, "Retries?", true), ask(5, "Db?")] });
   const leaving = await open.call({ proofs: { "review.coverage": "ok" }, mode: "Review", status: "completed", title: "New" });
   assert.equal(leaving.status, 400);
-  assert.match(leaving.body, /background questionnaires 3, 5/u);
+  assert.match(leaving.body, /background questionnaires 3, 5:/u);
   const status = await open.call({ status: "blocked" });
   assert.equal(status.status, 400);
-  assert.match(status.body, /background questionnaires 3, 5/u);
+  assert.match(status.body, /background questionnaires 3, 5:/u);
   assert.deepEqual(open.applied, []);
   assert.doesNotMatch((await open.call({ mode: "Implement" })).body, /background questionnaire/u);
+});
+
+test("open reaction asks never refuse status or mode, and every report lists all open asks so stale ones can be cancelled", async () => {
+  const { applied, call } = fixture([{ kind: "mode", mode: "Implement" }], { openQuestionnaires: [ask(3, "Cache?"), ask(4, "Retries?", true)] });
+  assert.match((await call({})).body, /- 3: Cache\?\n- 4 \(reaction\): Retries\?/u);
+  const reactionOnly = fixture([{ kind: "mode", mode: "Implement" }], { openQuestionnaires: [ask(4, "Retries?", true)] });
+  const status = await reactionOnly.call({ status: "blocked" });
+  assert.equal(status.status, 200);
+  assert.match(status.body, /- 4 \(reaction\): Retries\?/u);
+  assert.deepEqual(reactionOnly.applied, ["status:blocked"]);
+  assert.deepEqual(applied, []);
 });
 
 test("after a compaction a checklist-gated mode is refused until the compaction checklist follows it, applying nothing else", async () => {
