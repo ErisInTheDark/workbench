@@ -159,6 +159,12 @@ test("taking back a promoted child relinks it under its parent and tells the par
     entries["other-mira"] = { entryKind: "subagent", lifecycle: { settled: false } };
     await assert.rejects(takeBack(), /already owns the name Mira/u);
 
+    const remoteMira = (settledAt: number | null) => ({
+      ...sibling("Mira", "remote-mira"), location: { daemonId: identitySchemas.DaemonIdSchema.parse("22222222-2222-4222-8222-222222222222"), hostname: "far", projectId, settledAt },
+    });
+    relationships = [remoteMira(null)];
+    await assert.rejects(takeBack(), /already owns the name Mira/u);
+    relationships = [sibling("Mira", "other-mira"), remoteMira(5)];
     entries["other-mira"] = { entryKind: "subagent", lifecycle: { settled: true } };
     await takeBack();
     assert.deepEqual(replaced.map(({ threadId, name, parentThreadId: parent, directSubagentIndex }) => ({ threadId, name, parent, directSubagentIndex })),
@@ -327,6 +333,10 @@ test("Git adoption names resolve only an unsettled unlocked direct child", async
     name: "mira", parentThreadId, projectId, threadId: childThreadId,
     profileId: "profile", profileName: "profile", title: "Child",
   };
+  const settledRemoteTwin: WorkbenchSubagentRelationship = {
+    ...relationship, threadId: identitySchemas.WorkbenchThreadIdSchema.parse("remote-mira"),
+    location: { daemonId: identitySchemas.DaemonIdSchema.parse("22222222-2222-4222-8222-222222222222"), hostname: "far", projectId, settledAt: 5 },
+  };
   let settled = false;
   let pinned = false;
   const controller = new WorkbenchSubagentController({
@@ -352,14 +362,15 @@ test("Git adoption names resolve only an unsettled unlocked direct child", async
       getOwnedMany: async (parent, _project, ids) =>
         parent === parentThreadId && ids[0] === childThreadId ? [relationship] : null,
       list: async ({ parentThreadId: parent }: { parentThreadId?: string | null }) => ({
-        nextCursor: null, subagents: parent === parentThreadId ? [relationship] : [],
+        nextCursor: null, subagents: parent === parentThreadId ? [relationship, settledRemoteTwin] : [],
       }),
       remove: async () => {}, replace: async () => {},
       reserve: async record => ({ ...record, directSubagentIndex: 0 }),
       ...noShellPolicy,
     },
     threadState: {
-      getEntry: async () => ({ entryKind: "subagent", pinned, lifecycle: { settled } }) as never,
+      getEntry: async (_project: string, threadId: string) =>
+        threadId === childThreadId ? ({ entryKind: "subagent", pinned, lifecycle: { settled } }) as never : null,
     } as never,
   });
   try {

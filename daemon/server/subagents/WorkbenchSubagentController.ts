@@ -563,9 +563,15 @@ export default class WorkbenchSubagentController {
     const relationships = await this.subagentStore.list({ parentThreadId, projectId });
     const sameName = relationships.subagents.filter((relationship) => relationship.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase());
     for (const relationship of sameName) {
-      const entry = await this.threadState?.getEntry(projectId, relationship.threadId);
-      if (!entry || entry.entryKind !== "subagent" || !entry.lifecycle.settled) throw new Error(`An unsettled direct child already owns the name ${relationship.name}.`);
+      if (await this.holdsName(relationship)) throw new Error(`An unsettled direct child already owns the name ${relationship.name}.`);
     }
+  }
+
+  /** Remote children's settlement is recorded on their relationship; local ones read lifecycle here. */
+  private async holdsName(record: WorkbenchSubagentRelationship) {
+    if (record.location) return record.location.settledAt === null;
+    const entry = await this.threadState?.getEntry(record.projectId, record.threadId);
+    return !entry || entry.entryKind !== "subagent" || !entry.lifecycle.settled;
   }
 
   /**
@@ -666,10 +672,7 @@ export default class WorkbenchSubagentController {
       for (const name of threadNames) {
         const matches = relationships.subagents.filter((record) => record.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase());
         const unsettled = [] as WorkbenchSubagentRelationship[];
-        for (const record of matches) {
-          const entry = await this.threadState?.getEntry(project.project.id, record.threadId);
-          if (!entry || entry.entryKind !== "subagent" || !entry.lifecycle.settled) unsettled.push(record);
-        }
+        for (const record of matches) if (await this.holdsName(record)) unsettled.push(record);
         if (unsettled.length !== 1) throw new Error(unsettled.length ? `Subagent name ${name} is ambiguous.` : `Unsettled subagent ${name} was not found.`);
         threadIds.push(unsettled[0]!.threadId);
       }
