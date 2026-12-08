@@ -53,7 +53,7 @@ import ThreadToolFileStore from "../thread-files/ThreadToolFileStore";
 import WorkbenchWebNode from "../lib/workbench/web/WorkbenchWebNode";
 import McpPackageInstaller from "../mcp-servers/McpPackageInstaller";
 import McpProjectServerLifetime from "../mcp-servers/McpProjectServerLifetime";
-import createMcpEventFilter, { MCP_EVENT_SCRIPT_TIMEOUT_MS } from "../mcp-servers/mcp-event-filter";
+import createMcpEventFilter from "../mcp-servers/mcp-event-filter";
 import WorkbenchEventSources from "../mcp-servers/workbench-events/WorkbenchEventSources";
 import createWorkbenchEventEnvironment from "../mcp-servers/workbench-events/workbench-event-environment";
 import { runThreadShellCommand } from "../exec/thread-sandbox-runner";
@@ -441,7 +441,7 @@ function createWorkbenchCoreFeature(
     runScript: async (threadId, command, signal) => {
       const thread = await threadFolder(threadId);
       if (!thread) throw new Error("The subscribing thread is gone.");
-      return await runThreadShellCommand(facts.runAsThread, thread, command, { timeoutMs: MCP_EVENT_SCRIPT_TIMEOUT_MS }, signal);
+      return await runThreadShellCommand(facts.runAsThread, thread, command, {}, signal);
     },
   }));
   const mcpServers = new WorkbenchMcpServerController({

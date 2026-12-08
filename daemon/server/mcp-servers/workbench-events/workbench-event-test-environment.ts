@@ -17,7 +17,7 @@ export function createTestEventEnvironment() {
   const threadListeners = new Set<(thread: WorkbenchEventThread) => void>();
   const feedbackListeners = new Set<() => void>();
   let feedback: WorkbenchUntriagedFeedback = { total: 0, count: 0, reports: [] };
-  const scripts: Array<() => Promise<WorkbenchEventScriptResult>> = [];
+  const scripts: Array<(signal: AbortSignal) => Promise<WorkbenchEventScriptResult>> = [];
   const scriptRuns: { threadId: string; command: string }[] = [];
   const environment: WorkbenchEventEnvironment = {
     now: () => now,
@@ -31,11 +31,11 @@ export function createTestEventEnvironment() {
     projectThreads: async projectId => [...threads.values()].filter(thread => thread.projectId === projectId),
     untriagedFeedback: async () => feedback,
     feedbackChanges: listener => { feedbackListeners.add(listener); return () => { feedbackListeners.delete(listener); }; },
-    runScript: async (threadId, command) => {
+    runScript: async (threadId, command, signal) => {
       scriptRuns.push({ threadId, command });
       const next = scripts.shift();
       if (!next) throw new Error("No script outcome queued.");
-      return await next();
+      return await next(signal);
     },
   };
   return {
@@ -55,7 +55,8 @@ export function createTestEventEnvironment() {
       feedback = next;
       for (const listener of [...feedbackListeners]) listener();
     },
-    queueScript: (outcome: () => Promise<WorkbenchEventScriptResult>) => { scripts.push(outcome); },
+    /** Queue the next run's outcome; it gets the run's signal, which a timeout or stop aborts. */
+    queueScript: (outcome: (signal: AbortSignal) => Promise<WorkbenchEventScriptResult>) => { scripts.push(outcome); },
   };
 }
 

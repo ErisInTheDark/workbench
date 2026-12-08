@@ -10,6 +10,7 @@
  * - defineWorkbenchEventSource: declare a source from zod argument and payload schemas, which it lists and validates with.
  * - WorkbenchEventDurationSchema: a duration such as 90s, 15m, 2h or 1d.
  * - parseWorkbenchEventDuration: "90s"/"15m"/"2h"/"1d" as milliseconds.
+ * - workbenchEventDurationBetween: a duration schema bounded by two durations, naming the argument when out of range.
  * - WorkbenchEventIntervalSchema: a repeat interval, a duration from 30s to 1d.
  * - waitUntil: resolve at a time however far away, in timer-sized steps.
  * - untilAborted: resolve once a signal aborts.
@@ -31,7 +32,8 @@ export interface WorkbenchEventThread {
 }
 
 export interface WorkbenchEventScriptResult {
-  exitCode: number;
+  /** Null when its signal stopped it. */
+  exitCode: number | null;
   output: string;
 }
 
@@ -47,7 +49,10 @@ export interface WorkbenchEventEnvironment {
   untriagedFeedback(projectId: string, channel: WorkbenchFeedbackChannel | null): Promise<WorkbenchUntriagedFeedback>;
   /** After every feedback write; returns the listener's removal. */
   feedbackChanges(listener: () => void): () => void;
-  /** Run a shell command as the thread in its sandbox; rejects when it cannot run at all. */
+  /**
+   * Run a shell command as the thread in its sandbox; once `signal` stops it, resolves with no exit code and what it printed. Rejects
+   * only when it cannot run at all.
+   */
   runScript(threadId: string, command: string, signal: AbortSignal): Promise<WorkbenchEventScriptResult>;
 }
 
@@ -115,12 +120,15 @@ export function parseWorkbenchEventDuration(value: string) {
   return Number(value.slice(0, -1)) * DURATION_UNITS[unit];
 }
 
-const MIN_INTERVAL_MS = 30_000;
-const MAX_INTERVAL_MS = 86_400_000;
-export const WorkbenchEventIntervalSchema = WorkbenchEventDurationSchema.refine(value => {
-  const ms = parseWorkbenchEventDuration(value);
-  return ms >= MIN_INTERVAL_MS && ms <= MAX_INTERVAL_MS;
-}, "every must be from 30s to 1d.");
+export function workbenchEventDurationBetween(name: string, min: string, max: string) {
+  const [minMs, maxMs] = [parseWorkbenchEventDuration(min), parseWorkbenchEventDuration(max)];
+  return WorkbenchEventDurationSchema.refine(value => {
+    const ms = parseWorkbenchEventDuration(value);
+    return ms >= minMs && ms <= maxMs;
+  }, `${name} must be from ${min} to ${max}.`);
+}
+
+export const WorkbenchEventIntervalSchema = workbenchEventDurationBetween("every", "30s", "1d");
 
 // Node timers overflow past this many milliseconds.
 const MAX_TIMER_MS = 2_147_483_647;

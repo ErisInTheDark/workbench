@@ -20,6 +20,8 @@ export const WorkbenchEventPresentationSchema = z.object({
   command: z.string().min(1).optional(),
   /** Repeat interval, such as 20m. */
   every: z.string().min(1).optional(),
+  /** Longest one run of that command may take, such as 15m. */
+  timeout: z.string().min(1).optional(),
   /** One-shot ISO time. */
   at: z.string().min(1).optional(),
   /** Threads the event watches. */

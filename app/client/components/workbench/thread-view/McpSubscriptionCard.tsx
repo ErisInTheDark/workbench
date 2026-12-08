@@ -20,7 +20,7 @@ import Chip from "../../ui/Chip";
 import ClampedText from "../../ui/ClampedText";
 import RecessedCode from "../../ui/RecessedCode";
 import { useProject } from "../use-projects";
-import { ClockIcon, RefreshCwIcon, ZapIcon, type IconProps } from "../workbench-icons";
+import { ClockIcon, HourglassIcon, RefreshCwIcon, ZapIcon, type IconProps } from "../workbench-icons";
 import { ThreadInlineList } from "./ThreadAgentNameList";
 import ThreadCommandDisplay from "./ThreadCommandDisplay";
 import ThreadRequester, { type ThreadPermissionAgents } from "./ThreadRequester";
@@ -150,6 +150,7 @@ export default function McpSubscriptionCard({
   const heading = <SubscriptionHeading subscription={subscription} />;
   const facts: { icon?: ComponentType<IconProps>; text: string }[] = [
     ...presentation?.every ? [{ icon: RefreshCwIcon, text: `every ${presentation.every}` }] : [],
+    ...presentation?.timeout ? [{ icon: HourglassIcon, text: `up to ${presentation.timeout} per run` }] : [],
     ...presentation?.at ? [{ icon: ClockIcon, text: eventTimeLabel(presentation.at) }] : [],
     ...subscription.keepAwake ? [{ text: "keeps the daemon awake" }] : [],
     ...workbench ? [] : [{ icon: ZapIcon, text: `up to ${subscription.maxPerHour}/hour` }],

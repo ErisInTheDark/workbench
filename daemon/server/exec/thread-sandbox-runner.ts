@@ -31,11 +31,12 @@ export type ThreadSandboxRunner = (
  */
 export async function runThreadShellCommand(
   run: ThreadSandboxRunner, thread: { threadId: string; cwd: string }, command: string,
-  options: { env?: Readonly<Record<string, string>>; timeoutMs: number }, signal: AbortSignal,
+  options: { env?: Readonly<Record<string, string>>; timeoutMs?: number }, signal: AbortSignal,
 ) {
   const prepared = prepareWorkbenchShellExecution({ command }, thread.cwd);
   const result = await run(thread, {
-    command: prepared.command, cwd: prepared.cwd, writableRoots: [thread.cwd], timeoutMs: options.timeoutMs,
+    command: prepared.command, cwd: prepared.cwd, writableRoots: [thread.cwd],
+    ...options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs },
     ...options.env ? { env: options.env } : {},
   }, signal);
   return { exitCode: result.exitCode, output: [result.stdout.trimEnd(), result.stderr.trimEnd()].filter(Boolean).join("\n") };
