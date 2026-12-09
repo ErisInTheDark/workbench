@@ -7,6 +7,7 @@ import http from "node:http";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import WorkbenchAgentCommandLogger from "../../../agent/WorkbenchAgentCommandLogger";
+import WorkbenchBootstrapCommand from "../../../../../package/WorkbenchBootstrapCommand.mjs";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
@@ -1738,7 +1739,8 @@ test("agent and root launchers follow endpoint publication instead of inherited 
       WORKBENCH_DATA_ROOT: temporaryDataRootPath,
       WORKBENCH_ORIGIN: origin,
     };
-    for (const [command, args] of [[launcherPath, []], ["bash", [rootLauncherPath]]] as const) {
+    const [bash] = await new WorkbenchBootstrapCommand().resolve("bash");
+    for (const [command, args] of [[launcherPath, []], [bash, [rootLauncherPath]]] as const) {
       const result = await execFileAsync(command, [...args, "subagent", "list"], {
         cwd: temporaryDirectoryPath,
         env,

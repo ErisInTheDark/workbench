@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - WorkbenchBootstrapCommand (default): owns bootstrap child commands, Windows executable lookup (including Git Bash), process-tree cancellation, and failures.
+ * - WorkbenchBootstrapCommand (default): owns bootstrap child commands, Windows executable lookup (including a bash that can run Workbench), process-tree cancellation, and failures.
  * - WorkbenchChildExitError: a child exited with a non-zero status after reporting its own failure; delegators propagate `exitCode` silently.
  */
 import { spawn } from "node:child_process";
@@ -101,7 +101,8 @@ export default class WorkbenchBootstrapCommand {
 
   /**
    * Windows bash that can run Workbench. Git for Windows usually puts only git on PATH, and the
-   * bash.exe Windows does find is often WSL's launcher, which runs scripts inside Linux.
+   * bash.exe Windows does find is often WSL's launcher, which runs scripts inside Linux, or a busybox
+   * applet (w64devkit), whose ash cannot parse bash.
    */
   async resolveBash() {
     const exists = async file => {
@@ -119,7 +120,7 @@ export default class WorkbenchBootstrapCommand {
       const bash = path.join(directory, "bash.exe");
       if (!await exists(bash)) continue;
       if (launchers.includes(path.resolve(directory).toLowerCase())) sawLauncher = true;
-      else return bash;
+      else if (!await exists(path.join(directory, "busybox.exe"))) return bash;
     }
     // git.exe lives in Git\cmd, Git\bin or Git\mingw64\bin; Git Bash is always Git\bin\bash.exe.
     for (const directory of directories) {

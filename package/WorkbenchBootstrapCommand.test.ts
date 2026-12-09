@@ -43,6 +43,13 @@ test("a usable bash already on PATH keeps winning", windowsOnly, async context =
   assert.deepEqual(await m.command.resolve("bash"), [m.at("msys64/usr/bin/bash.exe")]);
 });
 
+test("a busybox bash applet on PATH is skipped in favour of the Git Bash beside git", windowsOnly, async context => {
+  const m = await machine(context,
+    ["w64devkit/bin/bash.exe", "w64devkit/bin/busybox.exe", "Git/cmd/git.exe", "Git/bin/bash.exe"],
+    ["w64devkit/bin", "Git/cmd"]);
+  assert.deepEqual(await m.command.resolve("bash"), [m.at("Git/bin/bash.exe")]);
+});
+
 test("Git Bash is found in its standard install location when git is not on PATH", windowsOnly, async context => {
   const m = await machine(context, ["Program Files/Git/bin/bash.exe"], []);
   assert.deepEqual(await m.command.resolve("bash"), [m.at("Program Files/Git/bin/bash.exe")]);
