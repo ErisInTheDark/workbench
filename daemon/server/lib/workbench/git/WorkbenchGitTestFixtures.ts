@@ -18,7 +18,9 @@
  * - CONTROLLER_PARTIAL_READY_FIXTURE: partial acceptance scenario.
  * - partitionWorkbenchGitTestFiles: group nested Git, ordinary Git and non-Git suites in stable order.
  * - prepareWorkbenchGitTestFixtures/WorkbenchPreparedTestFixtures: prepare selected repository copies and clean them after all pools finish.
+ * - assertGitArcConsistent: every registered stack tip reads back and every pending sealed file has exactly one live guard.
  */
+import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -26,7 +28,10 @@ import { APP_RELOAD_DIRT_FIXTURE } from "../../../../../app/server/runtime/AppRe
 import { PEER_SYNC_DIVERGED_FIXTURE } from "../../../../../app/server/workspace/WorkbenchGitPeerSync.test.fixtures";
 import { RELOAD_DIRT_FIXTURE } from "../../../../../shared/reload/ReloadDirt.test.fixtures";
 import WorkbenchTemporaryDirectory from "../WorkbenchTemporaryDirectory";
-import GitArcRegistry from "./GitArcRegistry";
+import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
+import GitArcRegistry, { getGitArcLiveClaimPaths } from "./GitArcRegistry";
+import GitArcStackController from "./GitArcStackController";
+import GitCheckpointStore from "./GitCheckpointStore";
 import { CHECKPOINT_OPERATIONS_FIXTURE } from "./GitCheckpointTestFixtures";
 import { CLAIM_LOSS_OPERATIONS_FIXTURE } from "./GitArcClaimLossTestFixtures";
 import { HISTORY_ARC_READY_FIXTURE, HISTORY_CONFLICT_READY_FIXTURE, HISTORY_LINEAR_FIXTURE, HISTORY_ROOT_READY_FIXTURE } from "./GitHistoryRewriteTestFixtures";
@@ -301,6 +306,28 @@ export const HISTORY_SIGNED_READY_FIXTURE = {
   revision: 1,
 } satisfies GitTestFixtureSpec<{ signedCommit: string }>;
 
+/** Ownership invariants every arc transition must keep, whichever rows and layers it touched. */
+export async function assertGitArcConsistent(repository: WorkbenchGitRepository) {
+  const entries = await new GitArcRegistry(repository).list();
+  const stack = new GitArcStackController(repository);
+  const store = new GitCheckpointStore(repository);
+  const pending = new Set<string>();
+  for (const entry of entries) {
+    if (!entry.stackTip) continue;
+    const chain = await stack.readChain(entry.stackTip);
+    assert.equal(chain.at(-1)?.tipCommit, entry.stackTip, `${entry.threadId}'s stack tip reads back as a layer`);
+    const groups = await store.readProposalSummaryGroups(chain.map(({ layer }) => ({ proposalIds: layer.proposalIds, threadId: layer.threadId })));
+    for (const proposal of groups.flat()) {
+      if (proposal.status === "proposed") proposal.livePaths.forEach(file => pending.add(file));
+    }
+  }
+  const guards = entries.map(entry => ({ held: new GitArcPathSet(getGitArcLiveClaimPaths(entry)), threadId: entry.threadId }));
+  for (const file of pending) {
+    const holders = guards.filter(({ held }) => held.covers(file)).map(({ threadId }) => threadId);
+    assert.equal(holders.length, 1, `pending sealed ${file} needs exactly one live guard, found [${holders.join(", ")}]`);
+  }
+}
+
 interface GitFixtureDemand {
   copies: number;
   spec: GitTestFixtureSpec<object>;
@@ -322,7 +349,7 @@ function demand<State extends object>(spec: GitTestFixtureSpec<State>, copies: n
 
 const specsByGitTestFile = new Map<string, GitTestFileSpec>([
   ["GitArcOwnershipTransferController.test.ts", { fixtures: [
-    demand(CONTROLLER_BASE_FIXTURE, 18),
+    demand(CONTROLLER_BASE_FIXTURE, 20),
   ], nested: false }],
   ["GitArcStackController.test.ts", { fixtures: [
     demand(STACK_OPERATIONS_FIXTURE, 1),

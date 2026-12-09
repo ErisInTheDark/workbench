@@ -12,7 +12,7 @@ import { applyGitClaimChanges, assertSelectedLiveClaims } from "workbench-shared
 import type { GitArcReleaseResult } from "./WorkbenchGitCheckpointController";
 import { expandGitArcClaimPaths } from "./git-arc-claim-expansion";
 import GitArcClaimOwnershipController from "./GitArcClaimOwnershipController";
-import GitArcRegistry, { REGISTRY_REF, type GitArcRegistryEntry } from "./GitArcRegistry";
+import GitArcRegistry, { getGitArcLiveClaimPaths, REGISTRY_REF, type GitArcRegistryEntry } from "./GitArcRegistry";
 import GitCheckpointStore from "./GitCheckpointStore";
 import GitArcProposalController from "./GitArcProposalController";
 import GitArcClaimLossStore from "./GitArcClaimLossStore";
@@ -23,6 +23,7 @@ import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rej
 import type { GitArcPreparedOperation } from "./GitArcRegistry";
 import WorkbenchGitRepository, { type GitRefUpdate } from "./WorkbenchGitRepository";
 import { GIT_ARC_STATE_REF } from "./arc-state/git-arc-state-paths";
+import GitArcStateTransaction from "./arc-state/GitArcStateTransaction";
 import { passthroughGitArcThreadIdentityResolver, type GitArcThreadIdentityResolver } from "./git-arc-thread-identity";
 
 export interface GitArcAdoptionInput {
@@ -231,11 +232,19 @@ export default class GitArcOwnershipTransferController {
           "The source depends on another thread's pending sealed proposals. Adopt or land that stack before adopting this work.");
       }
       if (adoptStack && (callerStash || moveStash)) throw new GitArcRejectionError({ reason: "savedWorkBlocksStack" });
-      if (adoptStack && !targetAtSourceTip && !fastForward && targetOwned.some(value => sourceBaselineSet.overlaps(value))) {
-        throw new GitArcRejectionError({ reason: "stackBaseMismatch" },
-          "The receiving thread already holds files the source stack would change.");
-      }
+      const overlapping = adoptStack && sourceTip && !targetAtSourceTip && !fastForward
+        ? targetOwned.filter(value => sourceBaselineSet.overlaps(value)) : [];
+      const divergent = overlapping.length ? await repository.listWorktreeChangedPaths(sourceTip, overlapping) : [];
+      if (divergent.length) throw new GitArcRejectionError({ reason: "adoptedStackConflict", paths: divergent });
     }
+    // A whole adoption takes every pending file of the source's own layers that no other thread was handed, so
+    // sealed content always keeps a guard even when the source's registered claims lost track of it.
+    const handedElsewhere = adoptStack ? new GitArcPathSet((await registry.list())
+      .filter(entry => entry.threadId !== source.threadId && entry.threadId !== caller.threadId)
+      .flatMap(entry => getGitArcLiveClaimPaths(entry))) : null;
+    const sourceLiveSet = new GitArcPathSet(sourceLive);
+    const unguardedSealed = handedElsewhere
+      ? sourceBaseline.filter(value => !sourceLiveSet.covers(value) && !handedElsewhere.covers(value)) : [];
     const changed = release && release.transferDirty !== true && selected.length
       ? new GitArcPathSet(await repository.listWorktreeChangedPaths(await stack.sealedBaseline(origin ?? undefined, await repository.headOrNull())
         ?? await repository.headOrNull(), selected))
@@ -245,7 +254,7 @@ export default class GitArcOwnershipTransferController {
     if (selected.length && !requested.length && !input.transferStash && !planEdit) {
       throw new Error("Every selected claim holds your changed files and transferDirty is false, so nothing would move.");
     }
-    const incoming = selectedPaths ? requested : sourceLive;
+    const incoming = selectedPaths ? requested : [...sourceLive, ...unguardedSealed];
     const incomingSet = new Set(incoming);
     const remaining = sourceLive.filter(value => !incomingSet.has(value));
     const remainingActive = (sourceOwnership?.activeClaims ?? []).filter(value => !incomingSet.has(value));
@@ -290,12 +299,6 @@ export default class GitArcOwnershipTransferController {
         `Selected claims hold your changed files: ${dirtySelected.join(", ")}. Set transferDirty true to hand them over as the subagent's own work, or false to keep them and move the rest.`);
     }
     const claimedPaths = [...new Set([...existing, ...incoming])].sort();
-    if (adoptStack) {
-      const claims = new GitArcPathSet(claimedPaths);
-      const missing = sourceBaseline.filter(value => !claims.covers(value));
-      if (missing.length) throw new GitArcRejectionError({ reason: "pathsOutsideClaims", paths: missing },
-        `The recipient would not hold every file in the adopted stack: ${missing.join(", ")}.`);
-    }
     const plan = await readRecipientPlan(store, caller.threadId, target);
     if (planEdit && !plan) throw new GitArcRejectionError({ reason: "missingInactivePlan" }, "Plan edits need the recipient's inactive plan.");
     const planned = new GitArcPathSet(plan?.metadata.scopePaths ?? []);
@@ -445,6 +448,7 @@ export default class GitArcOwnershipTransferController {
     updates.push(...rewrittenRefs, ...mutation.updates, ...invalidationUpdates, ...stackMove?.updates ?? [], ...moved?.updates ?? []);
     deletes.push(...rewrite?.deletes ?? []);
     invalidatedProposals.push(...moved?.invalidatedProposals ?? []);
+    const published = await GitArcStateTransaction.finalizePrepared(repository, updates);
     const checkpoint = prepared ?? stashCheckpoint ?? (target
       ? await store.readCheckpoint(caller.threadId, checkpointCommit)
       : await store.readCheckpoint(source.threadId, checkpointCommit));
@@ -474,8 +478,8 @@ export default class GitArcOwnershipTransferController {
     return {
       operation: {
         result,
-        apply: async () => { await repository.updateRefs(updates, deletes); return result; },
-        rollback: async () => await GitArcRegistry.rollbackRefs(repository, updates, deletes),
+        apply: async () => { await repository.updateRefs(published, deletes); return result; },
+        rollback: async () => await GitArcRegistry.rollbackRefs(repository, published, deletes),
       },
       sourceResult,
     };

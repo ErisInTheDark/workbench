@@ -118,6 +118,35 @@ test("gating and collision checks against the 100k-claim state cost the request,
   assert.ok(calls.reads() < MOVED * 10, `${calls.reads()} trees read`);
 });
 
+test("an operation prepared in one read scope publishes its final staged state from another, whatever order owners reported", async (context) => {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-arc-state-prepared-");
+  context.after(async () => await temporary.dispose());
+  await execFileAsync("git", ["init", "-q", temporary.path], { windowsHide: true });
+  await execFileAsync("git", ["-C", temporary.path, "-c", "user.name=Test", "-c", "user.email=test@localhost", "commit", "-q", "--allow-empty", "-m", "base"], { windowsHide: true });
+  const repo = new WorkbenchGitRepository(temporary.path);
+  const head = await repo.currentHead();
+  const layer = (seq: string) => ({
+    layerId: `layer-${seq}`, parentSeq: null, pendingProposals: 1, proposalIds: [`p-${seq}`],
+    sealedAt: new Date(0).toISOString(), threadId: "alpha", tipCommit: head, title: seq, version: 1 as const,
+  });
+  const reported = await GitObjectReadSession.run(async () => {
+    const transaction = await GitArcStateTransaction.forOperation(repo);
+    await transaction.setLayer(layerSeq(1), layer(layerSeq(1)));
+    const early = await transaction.commit("early owner");
+    await transaction.setLayer(layerSeq(2), layer(layerSeq(2)));
+    const late = await transaction.commit("late owner");
+    assert.ok(early && late);
+    const snapshots = [late, early];
+    return { published: await GitArcStateTransaction.finalizePrepared(repo, snapshots), snapshots };
+  });
+
+  await assert.rejects(repo.updateRefs(reported.snapshots), /several snapshots/u, "unordered snapshots never silently publish an older one");
+  await repo.updateRefs(reported.published);
+  const state = await GitArcStateTree.read(repo);
+  assert.ok(await state.layer(layerSeq(1)));
+  assert.ok(await state.layer(layerSeq(2)), "the later owner's staging survives publication outside its scope");
+});
+
 test("editing one of 10k stack layers writes only that layer's fan-out path", async (context) => {
   const repo = await largeState(context);
   const calls = countCalls(context);

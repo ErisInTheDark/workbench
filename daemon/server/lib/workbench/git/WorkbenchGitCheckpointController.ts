@@ -74,6 +74,7 @@ import GitArcClaimLossStore from "./GitArcClaimLossStore";
 import GitArcStashController from "./GitArcStashController";
 import GitArcOwnershipTransferController, { type GitArcAdoptionInput, type GitArcPlanTransferInput, type GitArcSelectedTransferInput } from "./GitArcOwnershipTransferController";
 import { collectGitArcDrift } from "./git-arc-drift";
+import { prepareContinuedOutcome, prepareGuardReturns, type GitArcGuardReturn } from "./git-arc-guard-returns";
 import type { GitArcStatus } from "workbench-shared/workbench/git/git-arc-status";
 import type { GitArcInvalidatedProposal } from "workbench-shared/workbench/git/git-arc-receipts";
 import WorkbenchGitRepository, { type GitWorktreeSnapshot } from "./WorkbenchGitRepository";
@@ -535,7 +536,7 @@ export default class WorkbenchGitCheckpointController {
     threadId,
   }: Awaited<ReturnType<WorkbenchGitCheckpointController["requireReleasableArc"]>> & {
     threadId: string;
-  }): Promise<GitArcReleaseResult> {
+  }, returns: GitArcGuardReturn[] = []): Promise<GitArcReleaseResult> {
     const releasedEntry = active.phase === "plan"
       ? {
         ...active,
@@ -544,7 +545,7 @@ export default class WorkbenchGitCheckpointController {
           : null,
       }
       : { ...active, activeClaimedPaths: [], claimedPaths: [], phase: "resolved" as const };
-    const registryMutation = await registry.prepareSet(releasedEntry, active.checkpointCommit);
+    const registryMutation = await this.prepareReleaseRegistry(repository, registry, active, releasedEntry, checkpoint, returns);
     const previousOutcome = await readArcOutcome(repository, threadId, checkpoint.checkpointCommit);
     const outcomeUpdate = await prepareArcOutcome(repository, threadId, {
       acceptedProposals: previousOutcome?.acceptedProposals ?? [],
@@ -758,18 +759,17 @@ export default class WorkbenchGitCheckpointController {
       if (disown && ownership.baselineClaims.length) {
         const stack = this.stack(releasable.repository);
         const stackTip = await stack.tipAfterDisown(releasable.active);
-        if (stackTip !== undefined) {
-          const active = { ...releasable.active, stackTip };
-          const remainingBaseline = new Set(await stack.pendingBaselinePaths(active));
-          const baselineClaims = ownership.baselineClaims.filter(value => remainingBaseline.has(value));
-          if (!baselineClaims.length) return await this.finishArcRelease({ ...releasable, active, threadId });
-          return await this.releaseRetainedClaims({ ...releasable, active }, {
-            baselineClaims, keptActive: [], releasedClaims: ownership.guardClaims.filter(value => !remainingBaseline.has(value)),
-          });
-        }
-        return await this.releaseRetainedClaims(releasable, {
-          baselineClaims: ownership.baselineClaims, keptActive: [], releasedClaims: ownership.activeClaims,
-        });
+        const active = stackTip === undefined ? releasable.active : { ...releasable.active, stackTip };
+        const remainingBaseline = stackTip === undefined ? null : new Set(await stack.pendingBaselinePaths(active));
+        const guarded = remainingBaseline ? ownership.baselineClaims.filter(value => remainingBaseline.has(value)) : ownership.baselineClaims;
+        const returns = await stack.guardReturns(active, guarded);
+        const returned = new Set(returns.flatMap(({ paths }) => paths));
+        const baselineClaims = guarded.filter(value => !returned.has(value));
+        if (!baselineClaims.length) return await this.finishArcRelease({ ...releasable, active, threadId }, returns);
+        const kept = new Set(baselineClaims);
+        return await this.releaseRetainedClaims({ ...releasable, active }, {
+          baselineClaims, keptActive: [], releasedClaims: ownership.guardClaims.filter(value => !kept.has(value)),
+        }, returns);
       }
       if (disown) return await this.finishArcRelease({ ...releasable, threadId });
       const { cleanClaims, dirtyClaims } = await this.partitionArcReleaseClaims(
@@ -845,10 +845,24 @@ export default class WorkbenchGitCheckpointController {
     });
   }
 
+  /** The releasing row plus every layer owner taking back its guards, in one registry write. */
+  private async prepareReleaseRegistry(
+    repository: WorkbenchGitRepository, registry: GitArcRegistry, active: GitArcRegistryEntry,
+    next: Omit<GitArcRegistryEntry, "updatedAt">, checkpoint: ReadCheckpointResult, returns: readonly GitArcGuardReturn[],
+  ) {
+    if (!returns.length) return await registry.prepareSet(next, active.checkpointCommit);
+    const { owners, updates } = await prepareGuardReturns(repository, checkpoint.checkpointCommit, returns);
+    const mutation = await registry.prepareOwners([
+      { identity: { threadId: active.threadId }, expectedCheckpointCommit: active.checkpointCommit, next }, ...owners,
+    ]);
+    return { ...mutation, updates: [...updates, ...mutation.updates] };
+  }
+
   /** Rewrites live ownership in place, keeping `keptActive` plus baseline guards; inactive plans edit their retained arc. */
   private async releaseRetainedClaims(
     { active, checkpoint, lifecycle, registry, repository }: Awaited<ReturnType<WorkbenchGitCheckpointController["requireReleasableArc"]>>,
     { baselineClaims, keptActive, releasedClaims }: { baselineClaims: string[]; keptActive: string[]; releasedClaims: string[] },
+    returns: GitArcGuardReturn[] = [],
   ): Promise<GitArcReleaseResult> {
     const claims = {
       activeClaimedPaths: keptActive,
@@ -866,20 +880,10 @@ export default class WorkbenchGitCheckpointController {
     const releasedEntry = active.phase === "plan" && active.retainedArc
       ? { ...active, retainedArc: { ...active.retainedArc, ...remaining } }
       : { ...active, ...remaining };
-    const registryMutation = await registry.prepareSet(releasedEntry, active.checkpointCommit);
+    const registryMutation = await this.prepareReleaseRegistry(repository, registry, active, releasedEntry, checkpoint, returns);
     const updates = [...registryMutation.updates];
     if (successor) {
-      const previousOutcome = await store.readOutcome(active.threadId, checkpoint.checkpointCommit);
-      updates.push(successor.update, await store.prepareOutcome(active.threadId, {
-        acceptedProposals: previousOutcome?.acceptedProposals ?? [],
-        ...previousOutcome?.acceptedLineage ? { acceptedLineage: true as const } : {},
-        committedSha: previousOutcome?.committedSha ?? null,
-        proposalId: previousOutcome?.proposalId ?? null,
-        sourceCheckpoint: checkpoint.checkpointCommit,
-        status: "continued",
-        successorCheckpoint: successor.checkpointCommit,
-        version: 1,
-      }));
+      updates.push(successor.update, await prepareContinuedOutcome(store, active.threadId, checkpoint.checkpointCommit, successor.checkpointCommit));
     }
     await repository.updateRefs(updates);
     return {

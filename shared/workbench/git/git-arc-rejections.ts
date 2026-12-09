@@ -80,7 +80,7 @@ const simpleMessages = {
 export const GitArcRejectionSchema = z.discriminatedUnion("reason", [
   z.object({ reason: z.enum(Object.keys(simpleMessages) as [keyof typeof simpleMessages, ...(keyof typeof simpleMessages)[]]) }).strict(),
   z.object({
-    reason: z.enum(["unclaimedRemoval", "conflictingClaimOperations", "adoptionRequiresUnclaimed", "adoptionRequiresDirty", "uncoveredDirtyClaims", "pathsOutsideClaims", "pathsInPendingProposal", "dirtyTransfer", "baselineChanged", "sealedStackContent", "sealedPathsRequireWholeAdoption", "restorePathsOutsideProposal", "restackChangedTip"]),
+    reason: z.enum(["unclaimedRemoval", "conflictingClaimOperations", "adoptionRequiresUnclaimed", "adoptionRequiresDirty", "uncoveredDirtyClaims", "pathsOutsideClaims", "pathsInPendingProposal", "dirtyTransfer", "baselineChanged", "sealedStackContent", "sealedPathsRequireWholeAdoption", "adoptedStackConflict", "restorePathsOutsideProposal", "restackChangedTip"]),
     paths: facts,
   }).strict(),
   z.object({ reason: z.literal("proposalNotFound"), proposalId: fact }).strict(),
@@ -115,6 +115,7 @@ const humanMessages = {
   baselineChanged: "The selected files changed since the arc's baseline.",
   sealedStackContent: "These files hold sealed stack-layer content that hasn't landed, so a thread must keep claiming them until the layer commits.",
   sealedPathsRequireWholeAdoption: "Selected files belong to an unlanded sealed stack. Adopt the whole source without paths, or exclude these files.",
+  adoptedStackConflict: "You already claim these files with edits the adopted stack doesn't hold. Propose, stash or restore them, then adopt again.",
   proposalNotFound: "The requested proposal could not be found.",
   restackConflict: "A proposal's changes conflict with the restacked work beneath it.",
   proposalEmptied: "The restack would leave a proposal with no changes.",

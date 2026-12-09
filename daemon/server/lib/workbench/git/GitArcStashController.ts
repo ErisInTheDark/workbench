@@ -10,6 +10,7 @@ import GitArcRegistry, { GitArcCollisionError, type GitArcPreparedOperation } fr
 import GitCheckpointStore from "./GitCheckpointStore";
 import GitArcClaimLossStore from "./GitArcClaimLossStore";
 import GitArcStackController from "./GitArcStackController";
+import GitArcStateTransaction from "./arc-state/GitArcStateTransaction";
 import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rejections";
 import WorkbenchGitRepository, { type GitRefUpdate } from "./WorkbenchGitRepository";
 import { passthroughGitArcThreadIdentityResolver, type GitArcThreadIdentityResolver } from "./git-arc-thread-identity";
@@ -181,6 +182,7 @@ export default class GitArcStashController {
         };
       }
     }
+    updates = await GitArcStateTransaction.finalizePrepared(repository, updates);
     const beforeTree = targetTree ? await repository.writeScopedWorktreeTree(paths, head) : null;
     const beforeIndex = resetIndex ? await repository.writeIndexTree() : null;
     const restoreFiles = async () => {

@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default GitArcStackController: own stack layer tips, chain reads, baseline tips and the sealed baseline they shape, a subagent's inherited tips, rebases onto HEAD, arc drift, seal/reopen operations (sealing amendments as fresh commits, moving following children) and checks that layer changes spare other threads' held work.
+ * - default GitArcStackController: own stack layer tips, chain reads, baseline tips and the sealed baseline they shape, a subagent's inherited tips, rebases onto HEAD, arc drift, seal/reopen operations (sealing amendments as fresh commits, moving following children), checks that layer changes spare other threads' held work, and which layer owners take back guards on disown.
  * - GitArcPreparedStackRevision: atomic ref and commit updates for one chain rebase.
  * - GitArcStackLayer: one readable stack tip with its sealed layer facts.
  * - GitArcStackStatusResolver: derived proposal status supplied by the proposal owner.
@@ -25,6 +25,8 @@ import GitArcClaimOwnershipController from "./GitArcClaimOwnershipController";
 import GitArcRegistry, { getGitArcLiveClaimPaths, REGISTRY_REF, type GitArcPreparedOperation, type GitArcRegistryEntry } from "./GitArcRegistry";
 import GitCheckpointStore from "./GitCheckpointStore";
 import type { StoredProposal } from "./GitCheckpointStore";
+import GitArcStateTransaction from "./arc-state/GitArcStateTransaction";
+import type { GitArcGuardReturn } from "./git-arc-guard-returns";
 import GitObjectReadSession from "./GitObjectReadSession";
 import WorkbenchGitRepository, { type GitRefUpdate } from "./WorkbenchGitRepository";
 import freshCommitProposal from "./fresh-commit-proposal";
@@ -160,35 +162,44 @@ export default class GitArcStackController {
       if (!owner) break;
       const registered = await this.completeRegisteredChain(owner.stackTip);
       if (!registered) break;
-      if (registered.some(current => current.layer.layerId === layer.layerId)
-        && !await this.pendingOnUnpublishedSuccessor(owner, entry, ids)) break;
+      if (registered.some(current => current.layer.layerId === layer.layerId)) break;
       retainedLength -= 1;
     }
     if (retainedLength === chain.length) return undefined;
     return chain[retainedLength - 1]?.tipCommit ?? null;
   }
 
-  private async pendingOnUnpublishedSuccessor(
-    owner: GitArcRegistryEntry,
-    holder: GitArcRegistryEntry,
-    proposalIds: string[],
-  ) {
-    const arc = owner.phase === "plan" ? owner.retainedArc : owner;
-    if (arc?.phase !== "active") return false;
-    const pending = new Set(proposalIds);
-    if (lifecycleProposalIds(owner).some(id => pending.has(id))) return false;
-
-    const store = this.store();
-    const proposals = await Promise.all(proposalIds.map(async id => (await store.readProposal(owner.threadId, id)).metadata));
-    const source = proposals[0]?.sourceCheckpoint;
-    if (!source || proposals.some(proposal => proposal.status !== "proposed" || proposal.sourceCheckpoint !== source)) return false;
-    const { metadata } = await store.readCheckpoint(owner.threadId, source);
-    if (metadata?.kind !== "arc" || !metadata.registryLifecycle || metadata.amendedFrom !== arc.checkpointCommit) return false;
-
-    const expected = new Set([...getGitArcLiveClaimPaths(owner), ...getGitArcLiveClaimPaths(holder)]);
-    const scope = new Set(metadata.scopePaths);
-    return scope.size === expected.size && [...scope].every(file => expected.has(file))
-      && proposals.every(({ livePaths }) => livePaths.every(file => scope.has(file)));
+  /**
+   * Guards a whole disown can hand back: `guards` on another thread's pending layer go to that layer's owner when it
+   * still stacks the layer and holds a live arc. Guards with no such owner are absent and stay with the holder.
+   */
+  async guardReturns(entry: GitArcRegistryEntry, guards: readonly string[]): Promise<GitArcGuardReturn[]> {
+    const chain = await this.readChain(entry.stackTip);
+    const summaries = await this.store().readProposalSummaryGroups(chain.map(({ layer }) => ({
+      proposalIds: layer.proposalIds,
+      threadId: layer.threadId,
+    })));
+    const registry = this.registry();
+    const returns = new Map<string, { owner: GitArcRegistryEntry; paths: Set<string> }>();
+    const claimed = new Set<string>();
+    for (const [index, { layer }] of chain.entries()) {
+      if (ownsLayer(layer, entry)) continue;
+      const live = new GitArcPathSet((summaries[index] ?? [])
+        .filter(({ status }) => status === "proposed").flatMap(({ livePaths }) => livePaths));
+      const paths = guards.filter(guard => !claimed.has(guard) && live.overlaps(guard));
+      if (!paths.length) continue;
+      const owner = returns.get(layer.threadId)?.owner ?? await registry.find({ threadId: layer.threadId });
+      const arc = owner?.phase === "plan" ? owner.retainedArc : owner;
+      if (!owner || arc?.phase !== "active") continue;
+      if (!(await this.completeRegisteredChain(owner.stackTip))?.some(current => current.layer.layerId === layer.layerId)) continue;
+      const target = returns.get(layer.threadId) ?? { owner, paths: new Set<string>() };
+      for (const guard of paths) {
+        target.paths.add(guard);
+        claimed.add(guard);
+      }
+      returns.set(layer.threadId, target);
+    }
+    return [...returns.values()].map(({ owner, paths }) => ({ owner, paths: [...paths].sort() }));
   }
 
   private async completeRegisteredChain(tip: string | null | undefined) {
@@ -691,7 +702,8 @@ export default class GitArcStackController {
     };
   }
 
-  private operation(updates: GitRefUpdate[], result: GitArcStackResult): GitArcPreparedOperation<GitArcStackResult> {
+  private async operation(staged: GitRefUpdate[], result: GitArcStackResult): Promise<GitArcPreparedOperation<GitArcStackResult>> {
+    const updates = await GitArcStateTransaction.finalizePrepared(this.repository, staged);
     return {
       result,
       apply: async () => {

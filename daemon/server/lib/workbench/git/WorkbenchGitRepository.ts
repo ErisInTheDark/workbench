@@ -777,9 +777,7 @@ export default class WorkbenchGitRepository {
     options: { expectedStateGeneration?: string | null },
   ): Promise<GitRefUpdate[]> {
     let real = { deletes, updates: requested };
-    // Owners list successive snapshots of one transaction in staging order, so the last is the most complete.
-    const preparedState = gitArcStateEnabled() ? requested.findLast(({ ref }) => ref === GIT_ARC_STATE_REF) : undefined;
-    if (preparedState) await GitArcStateTransaction.adopt(this, preparedState);
+    if (gitArcStateEnabled()) await GitArcStateTransaction.adopt(this, requested.filter(({ ref }) => ref === GIT_ARC_STATE_REF));
     if (gitArcStateEnabled() &&[...requested, ...deletes].some(({ ref }) => parseVirtualArcRef(ref))) {
       real = await stageVirtualArcRefs(this.root, await GitArcStateTransaction.forOperation(this), requested, deletes);
     }

@@ -3,7 +3,7 @@
  * - default GitArcStateTransaction: stage one operation's Git arc state changes over the state it began from, writing
  *   new objects only along the changed paths, and finish as one ref update for the caller's ref transaction. Reads
  *   through `view` see the staged changes. Claim changes keep the repository-wide holder index and the thread's counters
- *   in step, each costing only the paths changed.
+ *   in step, each costing only the paths changed. Prepared operations hand over their final staged state via finalizePrepared.
  * - GitArcStateEntryInput: an entry as callers set it; the transaction owns its counters and version.
  */
 import { normalizeThreadId, type ArcOutcome, type ProposalMetadata } from "workbench-shared/workbench/git/git-arc-storage";
@@ -50,13 +50,19 @@ export default class GitArcStateTransaction {
    * Makes a state update prepared in an earlier read scope the operation's transaction, so publishing it (with anything
    * staged after) keeps its edits. A different transaction already staged here cannot merge with it, so that fails closed.
    */
-  static async adopt(repository: WorkbenchGitRepository, prepared: GitRefUpdate) {
+  static async adopt(repository: WorkbenchGitRepository, snapshots: readonly GitRefUpdate[]) {
+    const prepared = snapshots.at(-1);
+    if (!prepared) return;
     const existing = GitObjectReadSession.peek<GitArcStateTransaction>(operationKey(repository));
     if (existing) {
       const transaction = await existing;
       const staged = await transaction.commit("arc state");
-      if (staged?.newValue === prepared.newValue || transaction.#reported.has(prepared.newValue)) return;
+      if (snapshots.every(({ newValue }) => staged?.newValue === newValue || transaction.#reported.has(newValue))) return;
       throw new Error("Git arc state was prepared by two separate transactions in one publication.");
+    }
+    // Outside its scope nothing proves which snapshot is final; prepared operations hand over one via finalizePrepared.
+    if (new Set(snapshots.map(({ newValue }) => newValue)).size > 1) {
+      throw new Error("Git arc state was prepared as several snapshots without its final staged state.");
     }
     await GitObjectReadSession.memo(operationKey(repository), async () => {
       const treeOf = async (commit: string) => {
@@ -74,6 +80,15 @@ export default class GitArcStateTransaction {
       transaction.#reported.add(prepared.newValue);
       return transaction;
     });
+  }
+
+  /**
+   * Ref updates for an operation prepared now but published later, maybe in another read scope: snapshots owners reported
+   * mid-staging give way to the operation's final staged state, so publishing never depends on their order.
+   */
+  static async finalizePrepared(repository: WorkbenchGitRepository, updates: readonly GitRefUpdate[]) {
+    const staged = await GitArcStateTransaction.stagedUpdate(repository);
+    return staged ? [...updates.filter(({ ref }) => ref !== GIT_ARC_STATE_REF), staged] : [...updates];
   }
 
   /** The ref update for the operation's staged changes, or null when none are staged; updateRefs folds it in. */
