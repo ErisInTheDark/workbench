@@ -540,9 +540,9 @@ export default class GitArcRegistry {
     return await this.publish(blob, state, remapped);
   }
 
-  async prepareOwners(replacements: readonly GitArcOwnerReplacement[]): Promise<GitArcRegistryMutation> {
+  async prepareOwners(replacements: readonly GitArcOwnerReplacement[], commitRemaps?: ReadonlyMap<string, string>): Promise<GitArcRegistryMutation> {
     const involved = replacements.map(({ identity }) => identity);
-    const { blob, state } = await this.readStored(involved);
+    const { blob, state } = await this.readStored(commitRemaps?.size ? undefined : involved);
     const resolved = await this.resolveEntries(state.entries);
     const changes = await Promise.all(replacements.map(async replacement => {
       const identity = await this.resolveIdentity(replacement.identity);
@@ -582,14 +582,15 @@ export default class GitArcRegistry {
       ];
       if (collisions.length) throw new GitArcCollisionError(collisions);
     }
-    const updates: GitRefUpdate[] = [await this.publish(blob, state, { ...state, entries })];
+    const nextState = remapState({ ...state, entries }, commitRemaps);
+    const updates: GitRefUpdate[] = [await this.publish(blob, state, nextState)];
     for (const change of changes) {
       const previous = change.current ? getGitArcLiveClaimPaths(change.current) : [];
       if (change.current && previous.length && (!change.next || !getGitArcLiveClaimPaths(change.next).length)) {
         updates.push(await new GitArcClaimLossStore(this.repository).prepare(change.current, previous));
       }
     }
-    return { nextState: { entries: canonical, version: GIT_ARC_REGISTRY_VERSION }, updates };
+    return { nextState: remapState({ entries: canonical, version: GIT_ARC_REGISTRY_VERSION }, commitRemaps), updates };
   }
 
   async prepareClaim(

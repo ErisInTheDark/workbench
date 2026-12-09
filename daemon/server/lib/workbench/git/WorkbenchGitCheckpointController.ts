@@ -756,6 +756,17 @@ export default class WorkbenchGitCheckpointController {
       ).project(releasable.active);
       if (paths.length) return await this.disownSelectedClaims({ ...releasable, threadId }, ownership, paths);
       if (disown && ownership.baselineClaims.length) {
+        const stack = this.stack(releasable.repository);
+        const stackTip = await stack.tipAfterDisown(releasable.active);
+        if (stackTip !== undefined) {
+          const active = { ...releasable.active, stackTip };
+          const remainingBaseline = new Set(await stack.pendingBaselinePaths(active));
+          const baselineClaims = ownership.baselineClaims.filter(value => remainingBaseline.has(value));
+          if (!baselineClaims.length) return await this.finishArcRelease({ ...releasable, active, threadId });
+          return await this.releaseRetainedClaims({ ...releasable, active }, {
+            baselineClaims, keptActive: [], releasedClaims: ownership.guardClaims.filter(value => !remainingBaseline.has(value)),
+          });
+        }
         return await this.releaseRetainedClaims(releasable, {
           baselineClaims: ownership.baselineClaims, keptActive: [], releasedClaims: ownership.activeClaims,
         });
@@ -843,14 +854,37 @@ export default class WorkbenchGitCheckpointController {
       activeClaimedPaths: keptActive,
       claimedPaths: [...new Set([...keptActive, ...baselineClaims])].sort(),
     };
+    const store = new GitCheckpointStore(repository);
+    const successor = claims.claimedPaths.length < lifecycle.claimedPaths.length
+      ? await store.prepareCheckpoint(active.threadId, await repository.resolveTree(checkpoint.checkpointCommit), checkpoint.parent, {
+        ...requireArcMetadata(checkpoint),
+        amendedFrom: checkpoint.checkpointCommit,
+        scopePaths: claims.claimedPaths,
+      })
+      : null;
+    const remaining = { ...claims, checkpointCommit: successor?.checkpointCommit ?? checkpoint.checkpointCommit };
     const releasedEntry = active.phase === "plan" && active.retainedArc
-      ? { ...active, retainedArc: { ...active.retainedArc, ...claims } }
-      : { ...active, ...claims };
+      ? { ...active, retainedArc: { ...active.retainedArc, ...remaining } }
+      : { ...active, ...remaining };
     const registryMutation = await registry.prepareSet(releasedEntry, active.checkpointCommit);
-    await repository.updateRefs(registryMutation.updates);
+    const updates = [...registryMutation.updates];
+    if (successor) {
+      const previousOutcome = await store.readOutcome(active.threadId, checkpoint.checkpointCommit);
+      updates.push(successor.update, await store.prepareOutcome(active.threadId, {
+        acceptedProposals: previousOutcome?.acceptedProposals ?? [],
+        ...previousOutcome?.acceptedLineage ? { acceptedLineage: true as const } : {},
+        committedSha: previousOutcome?.committedSha ?? null,
+        proposalId: previousOutcome?.proposalId ?? null,
+        sourceCheckpoint: checkpoint.checkpointCommit,
+        status: "continued",
+        successorCheckpoint: successor.checkpointCommit,
+        version: 1,
+      }));
+    }
+    await repository.updateRefs(updates);
     return {
-      checkpointCommit: checkpoint.checkpointCommit,
-      checkpointRef: checkpoint.checkpointRef,
+      checkpointCommit: remaining.checkpointCommit,
+      checkpointRef: successor?.checkpointRef ?? checkpoint.checkpointRef,
       intentName: lifecycle.intentName ?? null,
       kind: "arc",
       phase: active.phase === "plan" ? "plan" : "active",

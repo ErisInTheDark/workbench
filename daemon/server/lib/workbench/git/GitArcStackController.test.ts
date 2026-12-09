@@ -151,7 +151,6 @@ test("stacked proposals wait on sealed layers, reject sealed mutations and land 
   await assert.rejects(commit("owner", state.upper, "second"), /layer one/u);
   await assert.rejects(controller.unstackArc(owner), /builds on/iu);
   await assert.rejects(controller.stashArc(owner), /stack/iu);
-  await assert.rejects(controller.adoptArc({ cwd, threadId: "other", source: { threadId: "owner" } }), /stack/iu);
   assert.deepEqual(await controller.readScope(owner).then(scope => scope?.claimedPaths), ["one.txt"], "rejections leave ownership intact");
 
   const lowerEntry = { proposalId: revised.proposalId, title: "first revised", description: "", includeNewer: false };

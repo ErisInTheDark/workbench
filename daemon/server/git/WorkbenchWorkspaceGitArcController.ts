@@ -1455,7 +1455,12 @@ export default class WorkbenchWorkspaceGitArcController {
           throw new Error("The calling thread already has a stash. Adoption cannot replace it.");
         }
         const selected = new Set(source?.members
-          .filter(member => member.claimedPaths.length || gitArcAdoptionHandlesStash(input) && member.stashedPaths?.length)
+          .filter(member => {
+            const sealed = new Set(member.stackLayers?.flatMap(({ proposalIds }) => proposalIds));
+            return member.claimedPaths.length
+              || member.proposals.some(({ status, proposalId }) => status === "proposed" && sealed.has(proposalId))
+              || gitArcAdoptionHandlesStash(input) && member.stashedPaths?.length;
+          })
           .map(member => member.repoRoot));
         return members.filter(member => selected.has(member.repoRoot));
       },

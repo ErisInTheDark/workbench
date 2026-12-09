@@ -129,6 +129,7 @@ export default class GitArcStackController {
     })));
     return chain.map((layer, index) => ({
       layer,
+      complete: summaries[index]?.length === layer.layer.proposalIds.length,
       pending: (summaries[index] ?? []).filter(({ status }) => status === "proposed").map(({ proposalId }) => proposalId),
     }));
   }
@@ -142,6 +143,66 @@ export default class GitArcStackController {
     if (!entry?.stackTip) return null;
     const chain = await this.readChain(entry.stackTip);
     return chain.length && await this.chainHasPending(chain) ? chain.at(-1)!.tipCommit : null;
+  }
+
+  /** The shorter stack for whole disown, or undefined when there is no proven orphaned suffix. */
+  async tipAfterDisown(entry: GitArcRegistryEntry): Promise<string | null | undefined> {
+    const chain = await this.completeRegisteredChain(entry.stackTip);
+    if (!chain?.length) return undefined;
+
+    const registry = this.registry();
+    const pending = await this.storedPendingIds(chain);
+    let retainedLength = chain.length;
+    while (retainedLength) {
+      const { complete, layer: { layer }, pending: ids } = pending[retainedLength - 1]!;
+      if (!complete || !ids.length || ownsLayer(layer, entry)) break;
+      const owner = await registry.find({ threadId: layer.threadId });
+      if (!owner) break;
+      const registered = await this.completeRegisteredChain(owner.stackTip);
+      if (!registered) break;
+      if (registered.some(current => current.layer.layerId === layer.layerId)
+        && !await this.pendingOnUnpublishedSuccessor(owner, entry, ids)) break;
+      retainedLength -= 1;
+    }
+    if (retainedLength === chain.length) return undefined;
+    return chain[retainedLength - 1]?.tipCommit ?? null;
+  }
+
+  private async pendingOnUnpublishedSuccessor(
+    owner: GitArcRegistryEntry,
+    holder: GitArcRegistryEntry,
+    proposalIds: string[],
+  ) {
+    const arc = owner.phase === "plan" ? owner.retainedArc : owner;
+    if (arc?.phase !== "active") return false;
+    const pending = new Set(proposalIds);
+    if (lifecycleProposalIds(owner).some(id => pending.has(id))) return false;
+
+    const store = this.store();
+    const proposals = await Promise.all(proposalIds.map(async id => (await store.readProposal(owner.threadId, id)).metadata));
+    const source = proposals[0]?.sourceCheckpoint;
+    if (!source || proposals.some(proposal => proposal.status !== "proposed" || proposal.sourceCheckpoint !== source)) return false;
+    const { metadata } = await store.readCheckpoint(owner.threadId, source);
+    if (metadata?.kind !== "arc" || !metadata.registryLifecycle || metadata.amendedFrom !== arc.checkpointCommit) return false;
+
+    const expected = new Set([...getGitArcLiveClaimPaths(owner), ...getGitArcLiveClaimPaths(holder)]);
+    const scope = new Set(metadata.scopePaths);
+    return scope.size === expected.size && [...scope].every(file => expected.has(file))
+      && proposals.every(({ livePaths }) => livePaths.every(file => scope.has(file)));
+  }
+
+  private async completeRegisteredChain(tip: string | null | undefined) {
+    const chain = await this.readChain(tip);
+    if (!tip) return chain;
+    if (chain.at(-1)?.tipCommit !== tip) return null;
+    const base = chain[0]?.parent;
+    if (base) {
+      const boundary = await this.repository.readCommitAt(base);
+      if (!boundary || parseMarkedMetadata<CheckpointMetadata>(boundary.identity.message, CHECKPOINT_METADATA_MARKER)?.kind === "stack") {
+        return null;
+      }
+    }
+    return chain;
   }
 
   /**

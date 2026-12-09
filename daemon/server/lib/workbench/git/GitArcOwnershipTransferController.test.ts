@@ -9,6 +9,8 @@ import WorkbenchGitCheckpointController from "./WorkbenchGitCheckpointController
 import type { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rejections";
 import GitArcClaimLossStore from "./GitArcClaimLossStore";
 import GitArcRegistry, { type GitArcCollisionError } from "./GitArcRegistry";
+import GitCheckpointStore from "./GitCheckpointStore";
+import GitObjectReadSession from "./GitObjectReadSession";
 import GitTestFixtureCache from "./GitTestFixtureCache";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
 import { CONTROLLER_BASE_FIXTURE } from "./GitArcControllerTestFixtures";
@@ -66,6 +68,179 @@ test("whole-source adoption keeps caller claims, pending proposals and source di
   assert.deepEqual((await controller.readScope({ cwd, threadId: "child" }))?.claimedPaths ?? [], []);
   assert.equal(await fs.readFile(path.join(cwd, "two.txt"), "utf8"), "child change\n");
   assert.ok((await controller.compare({ cwd, threadId: "parent" })).changes.some(change => change.path === "two.txt"));
+});
+
+test("selected adoption cannot bring sealed content into an unrelated thread's build", async context => {
+  const fixture = await fixtures.copy(CONTROLLER_BASE_FIXTURE);
+  context.after(() => fixture.dispose());
+  const cwd = fixture.root;
+  const controller = new WorkbenchGitCheckpointController();
+  const repo = await WorkbenchGitRepository.open(cwd);
+  const source = { cwd, threadId: "source" };
+  const recipient = { cwd, threadId: "recipient" };
+  await start(controller, cwd, source.threadId, ["one.txt", "two.txt"]);
+  const head = await repo.headOrNull();
+  assert.ok(head);
+  const original = (await repo.readTreeFiles(head, ["one.txt"])).get("one.txt");
+  await fs.writeFile(path.join(cwd, "one.txt"), "sealed source work\n");
+  await controller.createProposal({ ...source, paths: ["one.txt"], description: "", title: "sealed work" });
+  await controller.stackArc({ ...source, title: "source layer" });
+  await fs.writeFile(path.join(cwd, "two.txt"), "independent work\n");
+
+  const registry = new GitArcRegistry(repo);
+  const adopt = async (selectedPaths: string[]) => await controller.adoptArc({ ...recipient, source, selectedPaths });
+  await assert.rejects(adopt(["one.txt", "two.txt"]), (error: GitArcRejectionError) =>
+    error.rejection.reason === "sealedPathsRequireWholeAdoption" && error.rejection.paths.includes("one.txt"));
+  assert.deepEqual((await registry.find(source))?.claimedPaths, ["one.txt", "two.txt"]);
+  assert.equal(await registry.find(recipient), null);
+
+  await adopt(["two.txt"]);
+  const view = await controller.readClaimView({ ...recipient, holdOwn: false });
+  const files = await repo.readTreeFiles(view.tree, ["one.txt", "two.txt"]);
+  assert.deepEqual(files.get("one.txt"), original, "the sealed file stays at HEAD in the recipient's build");
+  assert.equal(files.get("two.txt")?.bytes.toString(), "independent work\n");
+  assert.equal((await controller.readStatus(source)).stacked?.[0]?.pending.length, 1);
+  await controller.adoptArc({ ...recipient, source });
+  assert.equal((await controller.readStatus(recipient)).stacked?.[0]?.pending.length, 1);
+});
+
+test("whole adoption hands over sealed proposals in order without landing them", async context => {
+  const fixture = await fixtures.copy(CONTROLLER_BASE_FIXTURE);
+  context.after(() => fixture.dispose());
+  const cwd = fixture.root;
+  const controller = new WorkbenchGitCheckpointController();
+  const repo = await WorkbenchGitRepository.open(cwd);
+  const source = { cwd, threadId: "source" };
+  const recipient = { cwd, threadId: "recipient" };
+  await start(controller, cwd, source.threadId, ["one.txt", "two.txt"]);
+  const head = await repo.headOrNull();
+  await fs.writeFile(path.join(cwd, "one.txt"), "lower\n");
+  const lower = await controller.createProposal({ ...source, paths: ["one.txt"], description: "", title: "lower" });
+  await controller.stackArc({ ...source, title: "first layer" });
+  await fs.writeFile(path.join(cwd, "two.txt"), "upper\n");
+  const upper = await controller.createProposal({ ...source, paths: ["two.txt"], description: "", title: "upper" });
+  await controller.stackArc({ ...source, title: "second layer" });
+  await controller.createAndStartPlan({
+    ...recipient, paths: ["recipient.txt"], intentName: "existing takeover", stackParentThreadId: source.threadId,
+  });
+  const observer = { cwd, threadId: "observer" };
+  await controller.createAndStartPlan({
+    ...observer, paths: ["observer.txt"], intentName: "build on source work", stackParentThreadId: source.threadId,
+  });
+  const before = await repo.run(["diff", "--cached", "--binary"]);
+
+  const operation = await controller.prepareAdoption({ ...recipient, source });
+  const adopted = await operation.apply();
+  assert.deepEqual(adopted.invalidatedProposals.map(({ proposalId }) => proposalId).sort(), [lower.proposalId, upper.proposalId].sort());
+  assert.equal(await repo.headOrNull(), head);
+  assert.equal(await repo.run(["diff", "--cached", "--binary"]), before);
+  assert.equal(await fs.readFile(path.join(cwd, "one.txt"), "utf8"), "lower\n");
+  assert.equal(await fs.readFile(path.join(cwd, "two.txt"), "utf8"), "upper\n");
+  const registry = new GitArcRegistry(repo);
+  assert.deepEqual((await registry.find(source))?.claimedPaths, []);
+  assert.deepEqual((await registry.find(recipient))?.claimedPaths, ["one.txt", "recipient.txt", "two.txt"]);
+  assert.deepEqual((await controller.readStatus(source)).stacked ?? [], []);
+  assert.deepEqual((await controller.readScope(recipient))?.claimedPaths, ["recipient.txt"]);
+  const transferred = (await controller.readStatus(recipient)).stacked?.flatMap(({ pending }) => pending) ?? [];
+  assert.deepEqual(transferred.map(({ title }) => title), ["lower", "upper"]);
+  const observerView = await controller.readClaimView({ ...observer, holdOwn: false });
+  assert.equal((await repo.readTreeFiles(observerView.tree, ["two.txt"])).get("two.txt")?.bytes.toString(), "upper\n",
+    "a dependent arc still builds on the same layers after ownership moves");
+  const landed = await controller.commitProposals({
+    ...recipient, entries: transferred.map(({ proposalId, title }) => ({ proposalId, title, description: "", includeNewer: false })),
+  });
+  assert.deepEqual(landed.landed.map(({ status, title }) => [status, title]), [["committed", "lower"], ["committed", "upper"]]);
+});
+
+test("whole disown releases an inherited guard only when its pending layer has lost its registration", async context => {
+  const fixture = await fixtures.copy(CONTROLLER_BASE_FIXTURE);
+  context.after(() => fixture.dispose());
+  const cwd = fixture.root;
+  const controller = new WorkbenchGitCheckpointController();
+  const owner = { cwd, threadId: "owner" };
+  const holder = { cwd, threadId: "holder" };
+  await start(controller, cwd, owner.threadId, ["one.txt", "two.txt"]);
+  await fs.writeFile(path.join(cwd, "one.txt"), "lower work\n");
+  await controller.createProposal({ ...owner, paths: ["one.txt"], description: "", title: "lower" });
+  const { stackTip: lowerTip } = await controller.stackArc({ ...owner, title: "lower layer" });
+  await fs.writeFile(path.join(cwd, "two.txt"), "upper work\n");
+  const { proposalId } = await controller.createProposal({ ...owner, paths: ["two.txt"], description: "", title: "upper" });
+  await controller.stackArc({ ...owner, title: "upper layer" });
+  await (await controller.prepareReleaseToChild({ ...holder, source: owner, selectedPaths: ["one.txt", "two.txt"] })).apply();
+  const repo = await WorkbenchGitRepository.open(cwd);
+  const registry = new GitArcRegistry(repo);
+  const store = new GitCheckpointStore(repo);
+
+  await controller.releaseArc({ ...holder, disown: true });
+  assert.deepEqual((await registry.find(holder))?.claimedPaths, ["one.txt", "two.txt"]);
+
+  const registerTip = async (stackTip: string | null) => await GitObjectReadSession.run(async () => {
+    const registered = await registry.find(owner);
+    assert.ok(registered?.stackTip);
+    const { updates } = await registry.prepareSet({ ...registered, stackTip }, registered.checkpointCommit);
+    await repo.updateRefs(updates);
+  });
+  const originalProposal = await store.readProposal(owner.threadId, proposalId);
+  const before = await repo.run(["diff", "--cached", "--binary"]);
+
+  await registerTip(lowerTip);
+  assert.deepEqual((await controller.releaseArc({ ...holder, disown: true })).releasedClaims, ["two.txt"]);
+  assert.deepEqual((await registry.find(holder))?.claimedPaths, ["one.txt"]);
+  await controller.continueArc(holder);
+
+  await registerTip(null);
+  assert.deepEqual((await controller.releaseArc({ ...holder, disown: true })).releasedClaims, ["one.txt"]);
+  const released = await registry.find(holder);
+  assert.deepEqual(released?.claimedPaths, []);
+  assert.equal(released?.stackTip, null);
+  assert.equal((await store.readProposal(owner.threadId, proposalId)).proposalCommit, originalProposal.proposalCommit);
+  assert.equal(await repo.run(["diff", "--cached", "--binary"]), before);
+  assert.equal(await fs.readFile(path.join(cwd, "one.txt"), "utf8"), "lower work\n");
+  assert.equal(await fs.readFile(path.join(cwd, "two.txt"), "utf8"), "upper work\n");
+});
+
+test("whole disown does not keep guards for a tip whose owner never registered its new checkpoint or proposals", async context => {
+  const fixture = await fixtures.copy(CONTROLLER_BASE_FIXTURE);
+  context.after(() => fixture.dispose());
+  const cwd = fixture.root;
+  const controller = new WorkbenchGitCheckpointController();
+  const repo = await WorkbenchGitRepository.open(cwd);
+  const registry = new GitArcRegistry(repo);
+  const store = new GitCheckpointStore(repo);
+  const source = { cwd, threadId: "source" };
+  const recipient = { cwd, threadId: "recipient" };
+  await start(controller, cwd, source.threadId, ["one.txt"]);
+  await start(controller, cwd, recipient.threadId, ["two.txt"]);
+  await fs.writeFile(path.join(cwd, "one.txt"), "sealed work\n");
+  await controller.createProposal({ ...source, paths: ["one.txt"], description: "", title: "sealed work" });
+  await controller.stackArc({ ...source, title: "layer" });
+  const oldSource = await registry.find(source);
+  const oldRecipient = await registry.find(recipient);
+  assert.ok(oldSource && oldRecipient);
+  await controller.adoptArc({ ...recipient, source });
+  const layer = await registry.find(recipient);
+  const released = await registry.find(source);
+  assert.ok(layer?.stackTip && released);
+  const proposalId = (await controller.readStatus(recipient)).stacked?.[0]?.pending[0]?.proposalId;
+  assert.ok(proposalId);
+
+  await GitObjectReadSession.run(async () => {
+    const { updates } = await registry.prepareOwners([
+      { identity: source, expectedCheckpointCommit: released.checkpointCommit, next: { ...oldSource, stackTip: layer.stackTip } },
+      { identity: recipient, expectedCheckpointCommit: layer.checkpointCommit, next: { ...oldRecipient, stackTip: layer.stackTip } },
+    ]);
+    await repo.updateRefs(updates);
+  });
+  const recipientBefore = await registry.find(recipient);
+  const proposalBefore = await store.readProposal(recipient.threadId, proposalId);
+  const indexBefore = await repo.run(["diff", "--cached", "--binary"]);
+
+  assert.deepEqual((await controller.releaseArc({ ...source, disown: true })).releasedClaims, ["one.txt"]);
+  assert.deepEqual((await registry.find(source))?.claimedPaths, []);
+  assert.deepEqual(await registry.find(recipient), recipientBefore);
+  assert.equal((await store.readProposal(recipient.threadId, proposalId)).proposalCommit, proposalBefore.proposalCommit);
+  assert.equal(await repo.run(["diff", "--cached", "--binary"]), indexBefore);
+  assert.equal(await fs.readFile(path.join(cwd, "one.txt"), "utf8"), "sealed work\n");
 });
 
 test("adoption followed by continuation ignores claim serialisation order", async context => {

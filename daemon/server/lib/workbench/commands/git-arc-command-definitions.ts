@@ -414,14 +414,14 @@ const claims = defineWorkbenchAgentCommand({
 });
 
 const adopt = defineWorkbenchAgentCommand({
-  description: "Adopt complete or selected live claims. When the source has saved stash, transferStash must explicitly move or leave it, or discardStash deletes it. Thread IDs require explicit user instruction; names select an owned unsettled unlocked child.",
+  description: "Adopt selected live claims, or omit paths to move all live claims and pending sealed layers. Whole adoption invalidates and reports unsealed proposals. Thread IDs require explicit user instruction; names select an owned unsettled unlocked child.",
   helpGroups: ["git-arc"],
   words: ["git", "arc", "adopt"],
   usage: "wb git arc adopt (--thread <id> | --name <name>) [--transfer-stash|--leave-stash|--discard-stash] [--release-to-subagent <name>] [-- <claim-path>...]",
   inputSchema: z.object({
     threadId: requiredText.optional(),
     name: requiredText.optional(),
-    paths: paths.default([]).describe("Move only these live source claims; the source keeps its stash and other claims."),
+    paths: paths.default([]).describe("Move only these live claims without inheriting the stack. Any file covered by a source pending proposal rejects the whole selection."),
     releaseToSubagent: requiredText.optional().describe("Owned unsettled subagent receiving the selected claims instead of the caller."),
     transferStash: z.boolean().optional().describe("Required when saved stash exists, unless discarding: true transfers it; false leaves it."),
     discardStash: z.literal(true).optional().describe("Delete the source's saved stash instead of moving or leaving it."),

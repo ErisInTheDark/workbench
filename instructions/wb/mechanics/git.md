@@ -108,9 +108,8 @@ follow-up scope:
 
 <docs tools="git_arc_adopt">
 ### adopt claims from another thread
-- <tool id="git_arc_adopt" /> transfers complete live claims. If the source has saved stash, set `transferStash` explicitly to move or leave it, or `discardStash` to delete it; discard from sibling threads only on explicit user direction. Use `threadId` only on explicit user instruction, or `name` for an owned subagent.
-- Exact `paths` select active or baseline guards; the recipient gets active ownership on its inherited stack. `transferStash` independently selects saved stash. `releaseToSubagent` hands the selection from one owned child to another atomically.
-- Adopt preserves caller claims, proposals and worktree; plans stay with the source. Selected transfers reject paths in the source's unsealed pending proposals: stack or rescind first. Whole-source adoption invalidates those proposals and reports them. Reject stash transfer if the caller has one.
+- Use whole <tool id="git_arc_adopt" /> to take a sealed stack. To take a file in an unsealed proposal, rescind it before selecting the file, or seal it before whole adoption to keep it actionable.
+- Discard a sibling's stash only on explicit user direction. Don't transfer a stash to a recipient that already has one. Adoption preserves recipient claims, proposals and worktree; plans stay with the source.
 </docs>
 
 ### stash or restore claimed work

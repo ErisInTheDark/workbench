@@ -4,7 +4,7 @@
  * - GitArcSelectedTransferInput: selected live claims released to a child, optionally editing its inactive plan.
  * - GitArcPlanTransferEdit/GitArcPlanTransferInput: edits a parent applies to a child's inactive plan, and the input resolving what that plan selects.
  * - gitArcAdoptionHandlesStash/assertGitArcAdoptionStashChoice: classify and validate the source-stash move, leave or discard choice.
- * - default GitArcOwnershipTransferController: resolve plan-selected transfers and prepare atomic claim/stash ownership transfers, widening a recipient's inactive plan to cover incoming claims, moving a releaser's changed files only on an explicit transferDirty, and optionally discarding the source stash; children inherit stack baselines (fast-forwarding from the releaser's lower layers), sealed proposals survive and selected transfers reject unsealed ones.
+ * - default GitArcOwnershipTransferController: prepare atomic claim, stash and whole-stack adoption; resolve plan-selected child releases with their inherited baseline.
  */
 import type { GitArcInvalidatedProposal } from "workbench-shared/workbench/git/git-arc-receipts";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
@@ -12,14 +12,17 @@ import { applyGitClaimChanges, assertSelectedLiveClaims } from "workbench-shared
 import type { GitArcReleaseResult } from "./WorkbenchGitCheckpointController";
 import { expandGitArcClaimPaths } from "./git-arc-claim-expansion";
 import GitArcClaimOwnershipController from "./GitArcClaimOwnershipController";
-import GitArcRegistry, { type GitArcRegistryEntry } from "./GitArcRegistry";
+import GitArcRegistry, { REGISTRY_REF, type GitArcRegistryEntry } from "./GitArcRegistry";
 import GitCheckpointStore from "./GitCheckpointStore";
 import GitArcProposalController from "./GitArcProposalController";
 import GitArcClaimLossStore from "./GitArcClaimLossStore";
+import GitArcHistoryRewriter from "./GitArcHistoryRewriter";
+import GitArcStackAdoption from "./GitArcStackAdoption";
 import GitArcStackController from "./GitArcStackController";
 import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rejections";
 import type { GitArcPreparedOperation } from "./GitArcRegistry";
 import WorkbenchGitRepository, { type GitRefUpdate } from "./WorkbenchGitRepository";
+import { GIT_ARC_STATE_REF } from "./arc-state/git-arc-state-paths";
 import { passthroughGitArcThreadIdentityResolver, type GitArcThreadIdentityResolver } from "./git-arc-thread-identity";
 
 export interface GitArcAdoptionInput {
@@ -115,7 +118,9 @@ export default class GitArcOwnershipTransferController {
   }
 
   async prepareReleaseToChild(input: GitArcSelectedTransferInput): Promise<GitArcPreparedOperation<GitArcReleaseResult>> {
-    const { operation, sourceResult } = await this.prepareTransfer(input, input.selectedPaths, input.planEdit, { transferDirty: input.transferDirty });
+    const { operation, sourceResult } = await this.prepareTransfer(input, input.selectedPaths, {
+      planEdit: input.planEdit, transferDirty: input.transferDirty,
+    });
     return {
       result: sourceResult,
       apply: async () => { await operation.apply(); return sourceResult; },
@@ -162,8 +167,10 @@ export default class GitArcOwnershipTransferController {
    * releaser's view loses it. False keeps them with the releaser.
    */
   private async prepareTransfer(
-    input: GitArcAdoptionInput, selectedPaths: string[] | null, planEdit?: GitArcPlanTransferEdit, dirty?: { transferDirty: boolean | undefined },
+    input: GitArcAdoptionInput, selectedPaths: string[] | null,
+    release?: { planEdit?: GitArcPlanTransferEdit; transferDirty?: boolean },
   ) {
+    const planEdit = release?.planEdit;
     const repository = await WorkbenchGitRepository.open(input.cwd);
     const { caller, source } = await this.resolveOwners(repository, input);
     const registry = new GitArcRegistry(repository, this.resolveThreadIdentity);
@@ -190,11 +197,8 @@ export default class GitArcOwnershipTransferController {
       throw new GitArcRejectionError({ reason: "pendingStack" }, "Saved stash cannot move to a thread with its own pending stack layers.");
     }
     const sourceOwn = stack.ownLayers(sourceChain, source);
-    if (!selectedPaths && sourceOwn.length && await stack.chainHasPending(sourceOwn)) {
-      throw new GitArcRejectionError({ reason: "stackedSource" }, "The source thread owns pending stack layers. They must be committed before adoption.");
-    }
-    // Children build on the releasing thread's sealed layers so their proposals never re-propose sealed work.
-    const sourceTip = selectedPaths && sourceChain.length && await stack.chainHasPending(sourceChain) ? sourceChain.at(-1)!.tipCommit : null;
+    const adoptStack = !selectedPaths && await stack.chainHasPending(sourceOwn);
+    const sourceTip = (release || !selectedPaths) && await stack.chainHasPending(sourceChain) ? sourceChain.at(-1)!.tipCommit : null;
     const targetPendingTip = targetChain.length && await stack.chainHasPending(targetChain) ? targetChain.at(-1)!.tipCommit : null;
     const targetAtSourceTip = targetChain.some(({ tipCommit }) => tipCommit === sourceTip);
     // A child whose top is one of the releasing thread's lower layers has nothing of its own above it, so it
@@ -204,20 +208,40 @@ export default class GitArcOwnershipTransferController {
     const targetOwnedSet = new Set(targetOwned);
     const fastForward = Boolean(sourceTip && targetPendingTip && !targetAtSourceTip && skippedIndex >= 0
       && !sourceChain.slice(skippedIndex + 1).some(({ scopePaths }) => scopePaths.some(scope => targetOwnedSet.has(scope))));
-    if (sourceTip && targetPendingTip && !targetAtSourceTip && !fastForward) {
+    if ((release || adoptStack) && sourceTip && targetPendingTip && !targetAtSourceTip && !fastForward) {
       throw new GitArcRejectionError({ reason: "stackBaseMismatch" }, "The receiving thread builds on a different stack baseline.");
     }
-    const recipientStackTip = sourceTip && (!targetPendingTip || fastForward) ? sourceTip : undefined;
+    const recipientStackTip = (release || adoptStack) && sourceTip && (!targetPendingTip || fastForward) ? sourceTip : undefined;
     const sourceSealed = new Set(sourceOwn.flatMap(({ layer }) => layer.proposalIds));
     const sourceLive = sourceOwnership?.guardClaims ?? [];
     const selected = selectedPaths?.length ? repository.normalizePaths(selectedPaths) : [];
     assertSelectedLiveClaims(selected, sourceLive);
-    const changed = dirty && dirty.transferDirty !== true && selected.length
+    const sourceBaseline = origin && !release && (selected.length || !selectedPaths)
+      ? await stack.pendingBaselinePaths(origin) : [];
+    const sourceBaselineSet = new GitArcPathSet(sourceBaseline);
+    if (!release && selectedPaths) {
+      const blocked = selected.filter(value => sourceBaselineSet.overlaps(value));
+      if (blocked.length) throw new GitArcRejectionError({ reason: "sealedPathsRequireWholeAdoption", paths: blocked });
+    }
+    if (!selectedPaths) {
+      const callerLayers = new Set(stack.ownLayers(sourceChain, caller));
+      const foreign = sourceChain.filter(current => !sourceOwn.includes(current) && !callerLayers.has(current));
+      if ((adoptStack || sourceBaseline.length) && await stack.chainHasPending(foreign)) {
+        throw new GitArcRejectionError({ reason: "stackBaseMismatch" },
+          "The source depends on another thread's pending sealed proposals. Adopt or land that stack before adopting this work.");
+      }
+      if (adoptStack && (callerStash || moveStash)) throw new GitArcRejectionError({ reason: "savedWorkBlocksStack" });
+      if (adoptStack && !targetAtSourceTip && !fastForward && targetOwned.some(value => sourceBaselineSet.overlaps(value))) {
+        throw new GitArcRejectionError({ reason: "stackBaseMismatch" },
+          "The receiving thread already holds files the source stack would change.");
+      }
+    }
+    const changed = release && release.transferDirty !== true && selected.length
       ? new GitArcPathSet(await repository.listWorktreeChangedPaths(await stack.sealedBaseline(origin ?? undefined, await repository.headOrNull())
         ?? await repository.headOrNull(), selected))
       : null;
     const dirtySelected = changed ? selected.filter(value => changed.overlaps(value)) : [];
-    const requested = dirty?.transferDirty === false ? selected.filter(value => !dirtySelected.includes(value)) : selected;
+    const requested = release?.transferDirty === false ? selected.filter(value => !dirtySelected.includes(value)) : selected;
     if (selected.length && !requested.length && !input.transferStash && !planEdit) {
       throw new Error("Every selected claim holds your changed files and transferDirty is false, so nothing would move.");
     }
@@ -226,10 +250,10 @@ export default class GitArcOwnershipTransferController {
     const remaining = sourceLive.filter(value => !incomingSet.has(value));
     const remainingActive = (sourceOwnership?.activeClaims ?? []).filter(value => !incomingSet.has(value));
     const existing = targetOwned;
-    const targetActive = [...new Set([...(targetOwnership?.activeClaims ?? []), ...incoming])].sort();
-    if (!incoming.length && !moveStash && !discardStash && !planEdit) throw new Error("The source thread owns no selected live claims or saved stash.");
+    const targetActive = [...new Set([...(targetOwnership?.activeClaims ?? []), ...adoptStack ? sourceOwnership?.activeClaims ?? [] : incoming])].sort();
+    if (!incoming.length && !adoptStack && !moveStash && !discardStash && !planEdit) throw new Error("The source thread owns no selected live claims or saved stash.");
     // A discard-only adoption changes nothing the caller owns, so the caller's registry entry stays untouched.
-    const callerChanges = incoming.length > 0 || moveStash || Boolean(planEdit);
+    const callerChanges = incoming.length > 0 || adoptStack || moveStash || Boolean(planEdit);
     if (moveStash && callerStash) throw new Error("The calling thread already has a stash. Adoption cannot replace it.");
     const head = await repository.headOrNull();
     const sourceArc = liveArc(origin);
@@ -261,11 +285,17 @@ export default class GitArcOwnershipTransferController {
         );
       }
     }
-    if (dirtySelected.length && dirty?.transferDirty === undefined) {
+    if (dirtySelected.length && release?.transferDirty === undefined) {
       throw new GitArcRejectionError({ reason: "dirtyTransfer", paths: dirtySelected },
         `Selected claims hold your changed files: ${dirtySelected.join(", ")}. Set transferDirty true to hand them over as the subagent's own work, or false to keep them and move the rest.`);
     }
     const claimedPaths = [...new Set([...existing, ...incoming])].sort();
+    if (adoptStack) {
+      const claims = new GitArcPathSet(claimedPaths);
+      const missing = sourceBaseline.filter(value => !claims.covers(value));
+      if (missing.length) throw new GitArcRejectionError({ reason: "pathsOutsideClaims", paths: missing },
+        `The recipient would not hold every file in the adopted stack: ${missing.join(", ")}.`);
+    }
     const plan = await readRecipientPlan(store, caller.threadId, target);
     if (planEdit && !plan) throw new GitArcRejectionError({ reason: "missingInactivePlan" }, "Plan edits need the recipient's inactive plan.");
     const planned = new GitArcPathSet(plan?.metadata.scopePaths ?? []);
@@ -317,14 +347,19 @@ export default class GitArcOwnershipTransferController {
       updates.push(...moved.updates);
       deletes.push(...moved.deletions);
     }
-    const intentName = callerArc?.intentName ?? target?.intentName ?? sourceArc?.intentName ?? sourceStash!.intentName;
-    const intentDescription = callerArc?.intentDescription ?? target?.intentDescription ?? sourceArc?.intentDescription ?? sourceStash!.intentDescription;
-    const prepared = incoming.length ? await store.prepareCheckpoint(caller.threadId,
+    const intentName = callerArc?.intentName ?? target?.intentName ?? sourceArc?.intentName ?? sourceStash?.intentName ?? origin!.intentName;
+    const intentDescription = callerArc?.intentDescription ?? target?.intentDescription ?? sourceArc?.intentDescription ?? sourceStash?.intentDescription ?? origin!.intentDescription;
+    const prepared = incoming.length || adoptStack ? await store.prepareCheckpoint(caller.threadId,
       await repository.resolveTree(head), head, {
         amendedFrom: existing.length ? callerArc!.checkpointCommit : callerStash?.checkpointCommit ?? null,
         intentName, intentDescription, kind: "arc", registryLifecycle: true, scopePaths: claimedPaths, version: 3,
       }) : null;
     if (prepared) updates.push(prepared.update);
+    const stackMove = adoptStack && prepared ? await new GitArcStackAdoption(repository).prepare({
+      chain: sourceChain, sourceThreadId: source.threadId, recipientThreadId: caller.threadId,
+      recipientCheckpoint: prepared.checkpointCommit,
+    }) : null;
+    if (stackMove && !stackMove.movedIds.size) throw new Error("The source's pending sealed proposals are unavailable.");
     const sourcePrepared = remaining.length ? await store.prepareCheckpoint(source.threadId,
       await repository.resolveTree(head), head, {
         amendedFrom: sourceArc!.checkpointCommit,
@@ -338,7 +373,7 @@ export default class GitArcOwnershipTransferController {
       checkpointCommit: prepared?.checkpointCommit ?? callerArc?.checkpointCommit ?? checkpointCommit,
       activeClaimedPaths: targetActive,
       claimedPaths, intentName, intentDescription, phase: claimedPaths.length ? "active" as const : "resolved" as const,
-      proposalIds: callerArc?.proposalIds ?? target?.proposalIds ?? [],
+      proposalIds: [...callerArc?.proposalIds ?? target?.proposalIds ?? [], ...stackMove?.movedIds.values() ?? []],
     };
     const savedStash = sourceStash && stashCheckpoint ? {
       checkpointCommit: stashCheckpoint.checkpointCommit, paths: sourceStash.paths,
@@ -370,25 +405,46 @@ export default class GitArcOwnershipTransferController {
         proposalId: remaining.length ? origin.proposalId : null,
         proposalIds: remaining.length ? origin.proposalIds : [],
         savedStash: stashLeaves ? null : origin.savedStash,
+        ...(stackMove ? { stackTip: null } : {}),
       }
       : {
         ...origin, checkpointCommit: sourcePrepared?.checkpointCommit ?? origin.checkpointCommit,
         activeClaimedPaths: remainingActive,
         phase: remaining.length ? "active" as const : "resolved" as const,
         claimedPaths: remaining, savedStash: stashLeaves ? null : origin.savedStash,
+        ...(stackMove ? { stackTip: null } : {}),
       } : null;
-    const mutation = await registry.prepareOwners([
-      ...callerChanges ? [{ identity: caller, expectedCheckpointCommit: target?.checkpointCommit ?? null, next: nextTarget }] : [],
-      { identity: source, expectedCheckpointCommit: origin?.checkpointCommit ?? null, next: nextSource },
-    ]);
-    updates.push(...mutation.updates);
     const leavingStashProposals = (stashLeaves ? sourceStash?.proposalIds ?? [] : []).filter(id => !sourceSealed.has(id));
     const { updates: invalidationUpdates, invalidatedProposals } = await proposals.prepareUnavailableUpdates({
       cwd: repository.root, ...source, repository,
       proposalIds: selectedPaths ? leavingStashProposals : [...new Set([...sourcePending, ...leavingStashProposals])],
       reason: selectedPaths ? "Its saved stash left this thread." : "Claim ownership was transferred to a coordinating thread.",
     });
-    updates.push(...invalidationUpdates);
+    const moved = stackMove ? await proposals.prepareUnavailableUpdates({
+      cwd: repository.root, ...source, repository, proposalIds: [...stackMove.movedIds.keys()],
+      reason: `Its sealed stack was adopted by thread ${caller.threadId}.`,
+    }) : null;
+    if (stackMove && moved?.invalidatedProposals.length !== stackMove.movedIds.size) {
+      throw new Error("Not every moved sealed proposal could be retired at its source.");
+    }
+    const rewrite = stackMove ? await new GitArcHistoryRewriter(repository).prepare(stackMove.commits, {
+      excludeRefs: [
+        REGISTRY_REF,
+        ...stackMove.excludedRefs,
+        ...invalidationUpdates.map(({ ref }) => ref),
+        ...moved?.updates.map(({ ref }) => ref) ?? [],
+      ],
+      freezeSettledProposals: true,
+    }) : null;
+    if (rewrite?.warnings.length) throw new Error(`Cannot safely remap dependent stack references: ${rewrite.warnings[0]}`);
+    const mutation = await registry.prepareOwners([
+      ...callerChanges ? [{ identity: caller, expectedCheckpointCommit: target?.checkpointCommit ?? null, next: nextTarget }] : [],
+      { identity: source, expectedCheckpointCommit: origin?.checkpointCommit ?? null, next: nextSource },
+    ], rewrite?.commits);
+    const rewrittenRefs = rewrite?.updates.filter(({ ref }) => ref !== GIT_ARC_STATE_REF) ?? [];
+    updates.push(...rewrittenRefs, ...mutation.updates, ...invalidationUpdates, ...stackMove?.updates ?? [], ...moved?.updates ?? []);
+    deletes.push(...rewrite?.deletes ?? []);
+    invalidatedProposals.push(...moved?.invalidatedProposals ?? []);
     const checkpoint = prepared ?? stashCheckpoint ?? (target
       ? await store.readCheckpoint(caller.threadId, checkpointCommit)
       : await store.readCheckpoint(source.threadId, checkpointCommit));

@@ -250,10 +250,11 @@ class FakeLocalGitArcController {
     stackLayers?: GitArcLifecycleState["stackLayers"]; threadId: string; updatedAt: string; pendingPlan?: boolean;
   }>();
 
-  sealProposals(root: string, proposalIds: string[]) {
+  sealProposals(root: string, proposalIds: string[], claimedPaths?: string[]) {
     const state = this.states.get(root);
     if (!state) throw new Error("Missing fake arc.");
-    this.states.set(root, { ...state, stackLayers: [{ layerId: "layer", proposalIds, sealedAt: "2026-08-24T00:00:00.000Z", title: "layer" }] });
+    this.states.set(root, { ...state, claimedPaths: claimedPaths ?? state.claimedPaths,
+      stackLayers: [{ layerId: "layer", proposalIds, sealedAt: "2026-08-24T00:00:00.000Z", title: "layer" }] });
   }
 
   markPendingPlan(root: string) {
@@ -1356,6 +1357,32 @@ test("workspace stash and unstash compensate completed members when a later repo
     method: "POST", path: "/api/git/arc/unstash", responseKind: "git-arc-unstash",
   }, restored as Record<string, unknown>), /^arc unstash plan$/mu);
   assert.equal(await scopePhase(), "plan");
+});
+
+test("workspace whole adoption includes a root holding pending sealed proposals but no source claims", async () => {
+  const local = new FakeLocalGitArcController();
+  const project = createWorkspace("C:/repo/api", "C:/repo/web");
+  const controller = new WorkbenchWorkspaceGitArcController(
+    local as unknown as WorkbenchGitCheckpointController, new WorkbenchThreadTransitionCoordinator(), async root => root,
+  );
+  const source = { cwd: project.cwd, threadId: "source" };
+  const plan = await controller.execute(project, {
+    ...source, action: "planClaims", inherit: false, start: false, intentName: "sealed work",
+    addPaths: [], removePaths: [], adoptPaths: [],
+    roots: [{ rootId: "web", addPaths: ["one.ts"], removePaths: [], adoptPaths: [] }],
+  }) as { members: Array<{ checkpointCommit: string; rootId: string }> };
+  await controller.execute(project, {
+    ...source, action: "arcStart",
+    refs: plan.members.map(({ checkpointCommit, rootId }) => ({ ref: checkpointCommit, rootId })),
+  });
+  const root = local.startCalls[0]!;
+  const proposal = await controller.execute(project, {
+    ...source, action: "proposalCreate", amend: false, description: "", rootId: "web", title: "sealed work",
+  }) as { proposalId: string };
+  local.sealProposals(root, [proposal.proposalId], []);
+
+  await controller.adopt(project, { cwd: project.cwd, source, threadId: "recipient" });
+  assert.deepEqual(local.adoptionCalls.map(path.normalize), [path.resolve(root)]);
 });
 
 test("workspace adoption restores an earlier source member when a later member fails", async () => {
