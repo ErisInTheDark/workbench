@@ -20,6 +20,7 @@ import { projectWorkbenchTranscript, type WorkbenchTranscriptProjection } from "
 import IsolatedWorkbench, {
   CLAUDE_NATIVE_INSTRUCTION_SENTINEL, WORKBENCH_INSTRUCTION_SENTINEL,
 } from "./IsolatedWorkbench";
+import WorkbenchBootstrapCommand from "../../package/WorkbenchBootstrapCommand.mjs";
 import FakeThreadModelServer, { type FakeThreadWire } from "./FakeThreadModelServer";
 import ProviderThreadJourney, { SharedRuntimeCheckpoints } from "./ProviderThreadJourney";
 import { runProviderRelocation } from "./provider-relocation-journey";
@@ -810,7 +811,8 @@ test("selected providers complete the shared thread boundary journey in one clon
       database.close();
     }
 
-    const cliTaskGet = IsolatedWorkbench.command("bash", [
+    const [bash] = await new WorkbenchBootstrapCommand().resolve("bash");
+    const cliTaskGet = IsolatedWorkbench.command(bash, [
       path.join(runtime.project, "wb"), "thread", "state",
     ], runtime.project, {
       ...process.env,
@@ -1028,10 +1030,14 @@ test("selected providers complete the shared thread boundary journey in one clon
       fakeModel.enqueue(journey.fake.liveCompaction(liveNote));
     }
     const liveCompactionTurn = await submit(journey.liveCompaction(liveNote));
-    await waitTurn(liveCompactionTurn);
     const live = await waitCompaction();
     if (fakeModel) assert.ok(live.handoff?.text.includes(liveNote), "The live compaction's note must reach its handoff");
-    assert.equal(fakeModel?.queuedActions ?? 0, 0, "The live compaction must consume exactly its scripted work");
+    // compaction_finish ends the agent's turn; Workbench must carry the work on in a hidden turn on the fresh session.
+    await waitForFact(durable, value => {
+      const after = value.turns.slice(value.turns.findIndex(turn => turn.id === liveCompactionTurn) + 1);
+      return after.some(turn => turn.status === "completed") && after.every(turn => turn.status !== "inProgress");
+    });
+    assert.equal(fakeModel?.queuedActions ?? 0, 0, "The live compaction and its continuation must consume exactly their scripted work");
     await owner.waitProviderIdle();
 
     const finalProof = passphrase();

@@ -162,10 +162,14 @@ export function createProviderBoundaryJourney(
         call("mcp_call", { server: "wb", tool: "transcript_read", arguments: { kinds: ["tool"] } }),
         endTurn("recovered"),
       ],
-      /** The same inside a user's turn, which also completes its task so Workbench does not wake the agent to finish it. */
+      /**
+       * The same inside a user's turn, finished by the agent as real agents do. Workbench ends that turn and continues on the
+       * fresh session, where the work completes its task so Workbench does not wake the agent to finish it.
+       */
       liveCompaction: (noteProof: string): FakeThreadAction[] => [
         call("mcp_call", { server: "wb", tool: "compaction_start", arguments: {} }),
         call("mcp_call", { server: "wb", tool: "compaction_note", arguments: { text: noteProof } }),
+        { ...call("mcp_call", { server: "wb", tool: "compaction_finish", arguments: {} }), endsTurn: true },
         call("thread_state", compactedCompletion),
         call("thread_state", { mode: "Inspect" }),
         endTurn(noteProof),
@@ -215,9 +219,10 @@ export function createProviderBoundaryJourney(
       "Authorised compaction scenario. Follow exactly, in order.",
       "1. Run the deferred Workbench tool compaction_start through mcp_call on server wb with no arguments.",
       `2. Run the deferred Workbench tool compaction_note through mcp_call on server wb with exactly ${JSON.stringify({ text: noteProof })}.`,
-      `3. Call ${tools.taskComplete} with exactly ${JSON.stringify(compactedCompletion)}. This completion is authorised.`,
-      `4. Call ${tools.taskComplete} with exactly ${JSON.stringify({ mode: "Inspect" })}.`,
-      "5. End your turn with an empty final response. Make no other calls.",
+      "3. Run the deferred Workbench tool compaction_finish through mcp_call on server wb with no arguments, then end your turn.",
+      `4. When the work continues on the fresh session, call ${tools.taskComplete} with exactly ${JSON.stringify(compactedCompletion)}. This completion is authorised.`,
+      `5. Call ${tools.taskComplete} with exactly ${JSON.stringify({ mode: "Inspect" })}.`,
+      "6. End your turn with an empty final response. Make no other calls.",
     ].join("\n"),
     stop: (proof: string) => [
       "Authorised interruption scenario. Follow exactly.",

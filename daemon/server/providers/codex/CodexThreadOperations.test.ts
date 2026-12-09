@@ -58,6 +58,11 @@ async function threadFixture(handle: (request: JsonRpcRequest) => Promise<object
     } },
     identities: database.identities,
     resolveProject: async () => ({ id: thread.projectId, rootPath: "C:/project" }),
+    reader: {
+      latestTurn: async threadId => threadId === thread.threadId ? {
+        id: turnId, items: [], itemsView: "notLoaded", status: "inProgress", error: null, startedAt: 1, completedAt: null, durationMs: null,
+      } : null,
+    },
     bridge,
     questionnaires: {
       canDeliver: (_threadId, requestKey) => requestKey === options.workbenchQuestionnaireRequestKey,
@@ -65,7 +70,7 @@ async function threadFixture(handle: (request: JsonRpcRequest) => Promise<object
       interruptRetainingQuestionnaire: async () => false,
     },
   });
-  return { operations, demands, threadId: thread.threadId, turnId };
+  return { operations, demands, identities: database.identities, threadId: thread.threadId, turnId };
 }
 
 function threadMetadata(status: Thread["status"]): Thread {
@@ -239,6 +244,25 @@ test("a fresh session is an ordinary native thread start in the current folder, 
   assert.equal((start!.params as { ephemeral: boolean }).ephemeral, false);
 });
 
+test("after a fresh session replaces the old one, the thread's latest turn and its liveness still come from that turn", async () => {
+  const requests: JsonRpcRequest[] = [];
+  const fixture = await threadFixture(async request => {
+    requests.push(request);
+    if (request.method === "thread/turns/list") return { data: [], nextCursor: null };
+    const { threadId } = request.params as { threadId: string };
+    return { thread: { ...threadMetadata(threadId === "native-thread" ? { type: "active", activeFlags: [] } : { type: "idle" }), id: threadId } };
+  });
+  await fixture.identities.threads.reserveReplacementBinding({
+    threadId: fixture.threadId,
+    native: { harness: "codex", nativeLocation: "C:/project", nativeThreadId: NativeThreadIdSchema.parse("fresh-native") },
+    reservedAt: 2,
+  });
+  assert.equal((await fixture.operations.latestTurn(fixture.threadId))?.id, fixture.turnId);
+  assert.equal(await fixture.operations.isTurnLive(fixture.threadId, fixture.turnId), true);
+  assert.ok(requests.every(request => (request.params as { threadId?: string }).threadId !== "fresh-native"),
+    "the empty fresh session must not answer for turns it never ran");
+});
+
 test("cancelled materialisation does not dispatch provider history work", async () => {
   const requests: JsonRpcRequest[] = [];
   const fixture = await threadFixture(async request => { requests.push(request); return {}; });
@@ -361,6 +385,7 @@ for (const rejected of [false, true]) {
         get() { throw new Error("Model reads must not access thread identity."); },
       }),
       resolveProject: async () => { throw new Error("Model reads must not require a project."); },
+      reader: { latestTurn: async () => { throw new Error("Model reads must not read turns."); } },
     });
     try {
       const results = Promise.allSettled([

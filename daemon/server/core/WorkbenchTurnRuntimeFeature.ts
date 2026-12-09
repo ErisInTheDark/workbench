@@ -177,13 +177,16 @@ export default class WorkbenchTurnRuntimeFeature {
         await providers().startCompactionTurn(await providerKey(threadId), threadId, input, ticket),
       ),
       continueTurn: async (threadId, input, after) => {
-        await providers().admitHiddenTurn(await providerKey(threadId), {
+        const outcome = await providers().admitHiddenTurn(await providerKey(threadId), {
           threadId, clientMessageId: randomUUID(), input,
           isCurrent: async threads => {
             const latest = await threads.latestTurn(threadId);
             return latest?.id === after && !await threads.isTurnLive(threadId, latest.id);
           },
         });
+        if (outcome !== "started") {
+          log({ source: "THREAD", subject: `${threadId} compaction continuation`, status: "refused", detail: `${outcome} after turn ${after}` });
+        }
       },
       compact: async threadId => { await compaction.compact(threadId, { threads: await threadsOf(threadId) }); },
       queueBehind: async (threadId, done) => { await compaction.compactLive(threadId, { threads: await threadsOf(threadId) }, done); },

@@ -45,6 +45,8 @@ export function createThreadStateTestDatabase(sqlite = new Database(":memory:"))
       resolveThreadIdentity: async input => threadRepository.resolve(input),
       resolveNativeThreadIdentity: async input => threadRepository.resolveNative(input),
       resolveTurnIdentity: async input => threadRepository.resolveTurn(input),
+      reserveReplacementBinding: async input => threadRepository.reserveReplacementBinding(input),
+      releaseReplacementBinding: async input => threadRepository.releaseReplacementBinding(input),
     }),
     items: new WorkbenchTranscriptIdentityController({
       admitTranscriptItemIdentities: async inputs => items.admitMany(inputs),

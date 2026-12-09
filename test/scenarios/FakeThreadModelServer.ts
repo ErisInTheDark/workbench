@@ -23,6 +23,8 @@ export type FakeThreadAction = {
     | { nameSuffix: string; input: string };
   /** Text the newest message of the request this action answers must carry, such as hidden context the previous step earned. */
   requiredPromptText?: readonly string[];
+  /** The tool ends its turn: answer its result with an empty final, which never comes when Workbench interrupts the turn first. */
+  endsTurn?: boolean;
 };
 
 /** Responses, chat completions, Anthropic Messages, and Gemini streamGenerateContent respectively. */
@@ -50,8 +52,11 @@ type ModelRequest = {
   tools?: Tool[];
 };
 type ToolCall = { id: string; name: string; arguments: Record<string, unknown> };
-/** `endAfter`: the call was a text-only action's commentary, so its result is answered with an empty final. */
-type PendingResult = { callId: string; provider: ProviderWire; endAfter: boolean };
+/**
+ * `endAfter`: the call was a text-only action's commentary or a turn-ending tool, so its result is answered with an empty final.
+ * `optional`: an interrupt may end the turn before its result is sent, so the next conversation may start without it.
+ */
+type PendingResult = { callId: string; provider: ProviderWire; endAfter: boolean; optional: boolean };
 /** One conversation's script; `marker` routes requests carrying it, and the unmarked lane takes the rest. */
 type Lane = { marker: string | null; actions: FakeThreadAction[]; pendingResult: PendingResult | null };
 
@@ -272,9 +277,11 @@ export default class FakeThreadModelServer {
     }
     const serialized = JSON.stringify(body);
     const lane = this.lanes.find(candidate => serialized.includes(JSON.stringify(candidate.marker).slice(1, -1))) ?? this.unmarked;
+    const observed = lane.pendingResult?.provider === provider && this.observedResult(lane.pendingResult, body);
+    if (lane.pendingResult?.optional && !observed) lane.pendingResult = null;
     if (lane.pendingResult) {
       const pending = lane.pendingResult;
-      if (pending.provider !== provider || !this.observedResult(pending, body)) {
+      if (!observed) {
         this.recordFailure(new Error("Fake model tool result was not observed."));
         response.writeHead(409);
         response.end("Fake model tool result was not observed.");
@@ -283,7 +290,8 @@ export default class FakeThreadModelServer {
       if (pending.endAfter) {
         lane.pendingResult = null;
         response.writeHead(200, { "Cache-Control": "no-store", "Content-Type": "text/event-stream; charset=utf-8" });
-        this.chatResponse(provider, response, body, { text: "" }, []);
+        if (provider === "codex") await this.codexResponse(response, { text: "" }, undefined, null);
+        else this.chatResponse(provider, response, body, { text: "" }, []);
         response.end();
         return;
       }
@@ -372,8 +380,8 @@ export default class FakeThreadModelServer {
     if (main && mainId && action.tool && "arguments" in action.tool) {
       calls.push({ id: mainId, name: toolName(main), arguments: action.tool.arguments });
     }
-    lane.pendingResult = mainId ? { callId: mainId, provider, endAfter: false }
-      : commentary ? { callId: calls[0]!.id, provider, endAfter: true } : null;
+    lane.pendingResult = mainId ? { callId: mainId, provider, endAfter: action.endsTurn === true, optional: action.endsTurn === true }
+      : commentary ? { callId: calls[0]!.id, provider, endAfter: true, optional: false } : null;
     response.writeHead(200, {
       "Cache-Control": "no-store",
       "Content-Type": "text/event-stream; charset=utf-8",

@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - CodexThreadOperationOwners: existing bridge, project and identity admission ports.
+ * - CodexThreadOperationOwners: existing bridge, project, identity admission and canonical turn reader ports.
  * - default CodexThreadOperations: translate WB thread intent into Codex admission, reads (including the prompt Codex recorded sending),
  *   relocation, thread interruption and interactions; creation that fails before native start is typed as not dispatched.
  */
@@ -8,7 +8,7 @@ import type { Thread } from "workbench-shared/codex/generated/app-server/v2/Thre
 import { readCodexSentPrompt } from "./codex-sent-prompt";
 import type { Turn as NativeTurn } from "workbench-shared/codex/generated/app-server/v2/Turn";
 import { createInitializeCapabilities, createInitializeRequest } from "workbench-shared/codex/protocol";
-import { toThreadPayload, toThreadTurn } from "workbench-shared/codex/thread-adapter";
+import { toThreadPayload } from "workbench-shared/codex/thread-adapter";
 import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
 import {
   WorkbenchThreadCreationNotDispatchedError, WorkbenchThreadHistoryPendingError,
@@ -37,6 +37,7 @@ import type { WorkbenchProviderBrowse } from "workbench-shared/workbench/provide
 import { WORKBENCH_TOOL_CONTEXT_METHOD, WorkbenchToolContextResponseSchema } from "workbench-shared/workbench/thread/thread-tool-output";
 import { createAgentScreenshotSteerText } from "workbench-shared/workbench/thread/thread-steer-markers";
 import type WorkbenchTranscriptReconciliationController from "../../transcript/WorkbenchTranscriptReconciliationController";
+import type WorkbenchTranscriptReader from "../../transcript/WorkbenchTranscriptReader";
 import type { WorkbenchProviderContext } from "workbench-shared/workbench/provider/provider-context";
 
 export interface CodexThreadOperationOwners {
@@ -44,6 +45,8 @@ export interface CodexThreadOperationOwners {
   reconciliation: Pick<WorkbenchTranscriptReconciliationController, "reconcile">;
   identities: NativeTranscriptIdentityOwners;
   resolveProject(cwd: string): Promise<{ id: ProjectId; rootPath: string }>;
+  /** Workbench's canonical record of the thread's turns, which outlives each native session. */
+  reader: Pick<WorkbenchTranscriptReader, "latestTurn">;
   questionnaires?: Pick<WorkbenchQuestionnaireController, "canDeliver" | "deliver" | "interruptRetainingQuestionnaire">;
 }
 
@@ -314,17 +317,9 @@ export default class CodexThreadOperations implements WorkbenchProviderThreads {
     return thread.path ? await readCodexSentPrompt(thread.path, signal) : null;
   }
 
+  /** The thread's latest turn across every native session; after compaction its newest session has none of them yet. */
   async latestTurn(threadId: string): Promise<Turn | null> {
-    const result = await this.mapped({
-      method: "thread/turns/list",
-      params: { threadId, itemsView: "notLoaded", limit: 1, sortDirection: "desc" },
-    }) as { data: Turn[] };
-    const turn = result.data[0];
-    if (!turn) return null;
-    if (!["inProgress", "completed", "interrupted", "failed"].includes(turn.status)) {
-      throw new Error("Codex returned unrecognised turn metadata.");
-    }
-    return toThreadTurn(turn, "codex");
+    return await this.owners.reader.latestTurn(threadId);
   }
 
   async readLatest(threadId: string): Promise<ThreadPayload> {
@@ -464,9 +459,20 @@ export default class CodexThreadOperations implements WorkbenchProviderThreads {
     await this.mapped({ id: 0, method: "thread/delete", params: { threadId } });
   }
 
-  /** Codex runs at most one turn per thread; a restarted app-server reports threads it no longer runs as inactive. */
-  async isTurnLive(threadId: string, _turnId: string) {
-    return isThreadStatusActive((await this.read(threadId, { background: true })).status);
+  /**
+   * Codex runs at most one turn per native session, so the turn's own session answers; a restarted app-server reports sessions it
+   * no longer runs as inactive.
+   */
+  async isTurnLive(threadId: string, turnId: string) {
+    const identities = this.owners.identities.threads;
+    const identity = await identities.resolve({ threadId: ThreadReferenceSchema.parse(threadId), harness: "codex" });
+    const turn = identity ? await identities.resolveTurn({ threadId: identity.threadId, turnId: TurnReferenceSchema.parse(turnId) }) : null;
+    if (!turn) return isThreadStatusActive((await this.read(threadId, { background: true })).status);
+    const { thread } = this.result(await this.dispatch({
+      id: 0, method: "thread/read", params: { threadId: turn.native.nativeThreadId, includeTurns: false },
+      workbenchRequestSource: "autoRefresh",
+    })) as { thread: Thread };
+    return isThreadStatusActive(toThreadPayload(thread, "codex", thread.model, thread.reasoningEffort).status);
   }
 
   async interrupt(threadId: string) {

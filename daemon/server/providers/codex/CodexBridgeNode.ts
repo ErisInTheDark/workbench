@@ -319,6 +319,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       bridge,
       identities: { threads: threadIdentity, items: build.get("transcriptIdentity") },
       resolveProject: async cwd => (await projectCatalog.resolveAgentEndpointProjectFromCwd(cwd, { endpointName: "Codex provider thread admission" })).project,
+      reader: build.get("transcriptReader"),
     });
     const nativeConfiguration = new CodexConfigurationController({
       request: (method, params, options) => threadOperations.requestNative(method, params, options),

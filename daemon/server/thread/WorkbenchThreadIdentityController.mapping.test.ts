@@ -333,6 +333,7 @@ test("cold native thread lookup admits exact metadata before public request rout
     reconciliation: { reconcile: async () => { throw new Error("Unexpected recovery"); } },
     identities: owners,
     resolveProject: async () => ({ id: fixtureIdentityValues.ProjectId.project, rootPath: "C:/repo" }),
+    reader: { latestTurn: async () => { throw new Error("Unexpected turn read"); } },
     bridge: {
       injectAgentContext: async () => { assert.fail("Unexpected passive context"); },
       reconcileSqliteTranscriptWindow: async () => { throw new Error("Unexpected native recovery"); },
