@@ -3,7 +3,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getWorkbenchAutoResumeCause, getWorkbenchThreadGitCommitHistory, isWorkbenchSidebarThreadCompletionAvailable, withWorkbenchThreadLifecycle, WorkbenchPinnedThreadSummaryEntrySchema, WorkbenchThreadObservationSnapshotSchema, WorkbenchThreadSidebarEntrySchema } from "./thread-state.ts";
+import { getWorkbenchAutoResumeCause, getWorkbenchLifecycleTurnId, getWorkbenchThreadGitCommitHistory, isWorkbenchSidebarThreadCompletionAvailable, withWorkbenchThreadLifecycle, WorkbenchPinnedThreadSummaryEntrySchema, WorkbenchThreadObservationSnapshotSchema, WorkbenchThreadSidebarEntrySchema } from "./thread-state.ts";
 import { countDraftPromptTokens, createDraftTitle, createWorkbenchPinnedThreadSummaryEntry, createWorkbenchProjectThreadSummary, projectWorkbenchThreadClaimIntersections, getThreadSidebarGroup, getWorkbenchThreadClaimIntersections, gitArcPreventsThreadSettlement, groupWorkbenchThreadSidebarEntries, hasUnarchivedSidebarWork, isWorkbenchThreadSettlementAvailable, isWorkbenchThreadStatusProviderOwned, normalizeWorkbenchTimestampMs, reduceWorkbenchThreadLifecycle, resolveWorkbenchThreadTitle, WorkbenchDurableQuestionnaireSchema, WorkbenchGitArcLifecycleStateSchema, WorkbenchGitArcPlanStateSchema, WorkbenchThreadDraftSchema, WorkbenchThreadLifecycleSchema, WorkbenchThreadStateMutationResultSchema, WorkbenchThreadStateRequestSchema, type WorkbenchThreadSidebarEntry } from "./thread-state.ts";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 import { z } from "workbench-shared/schema";
@@ -682,6 +682,40 @@ test("sidebar agent status stays working until its matching turn completes", () 
     assert.equal(reduceWorkbenchThreadLifecycle(stopped, { kind: "turnCompleted", status: "completed", turnId }), stopped);
     const reset = reduceWorkbenchThreadLifecycle(marked, { kind: "userInputDelivered", turnId });
     assert.equal("agent" in reset && reset.agent?.agentStatus, "working");
+  }
+});
+
+test("a status reported in a live turn survives that turn's late acceptance and completes it", () => {
+  const previous = fixtureIdentityValues.WorkbenchTurnId["old"];
+  const live = fixtureIdentityValues.WorkbenchTurnId["new"];
+  const turnEnd = { kind: "turnCompleted" as const, status: "completed" as const, turnId: live };
+  const priorEnds = [
+    reduceWorkbenchThreadLifecycle(reduceWorkbenchThreadLifecycle(null, { kind: "acceptedIntent", turnId: previous }),
+      { kind: "turnCompleted", status: "interrupted", turnId: previous }),
+    reduceWorkbenchThreadLifecycle(
+      reduceWorkbenchThreadLifecycle(reduceWorkbenchThreadLifecycle(null, { kind: "acceptedIntent", turnId: previous }),
+        { kind: "agentStatus", status: "completed", turnId: previous }),
+      { kind: "turnCompleted", status: "completed", turnId: previous }),
+    reduceWorkbenchThreadLifecycle(null, { kind: "acceptedIntent", turnId: previous }),
+  ];
+  for (const prior of priorEnds) {
+    const marked = reduceWorkbenchThreadLifecycle(prior, { kind: "agentStatus", status: "completed", turnId: live });
+    assert.equal(getWorkbenchLifecycleTurnId(marked), live);
+    const accepted = reduceWorkbenchThreadLifecycle(marked, { kind: "acceptedIntent", turnId: live });
+    assert.deepEqual(accepted, marked, "re-accepting the live turn keeps the status its agent reported");
+    assert.equal(reduceWorkbenchThreadLifecycle(accepted, turnEnd).kind, "completed");
+  }
+  const working = reduceWorkbenchThreadLifecycle(null, { kind: "acceptedIntent", turnId: live });
+  const marked = reduceWorkbenchThreadLifecycle(working, { kind: "agentStatus", status: "completed", turnId: live });
+  const next = reduceWorkbenchThreadLifecycle(marked, { kind: "acceptedIntent", turnId: fixtureIdentityValues.WorkbenchTurnId["turn"] });
+  assert.equal("agent" in next && next.agent?.agentStatus, "working", "a new turn still starts working");
+  const steered = reduceWorkbenchThreadLifecycle(marked, { kind: "userInputDelivered", turnId: live });
+  assert.equal("agent" in steered && steered.agent?.agentStatus, "working", "a user steer still reopens the turn");
+  for (const userOwned of [
+    reduceWorkbenchThreadLifecycle(working, { kind: "userStopped" }),
+    reduceWorkbenchThreadLifecycle(working, { kind: "userCompleted" }),
+  ]) {
+    assert.equal(reduceWorkbenchThreadLifecycle(userOwned, { kind: "agentStatus", status: "completed", turnId: fixtureIdentityValues.WorkbenchTurnId["turn"] }), userOwned);
   }
 });
 

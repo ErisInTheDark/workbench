@@ -373,7 +373,9 @@ export default class WorkbenchThreadStateFeature {
           threadId: ThreadReferenceSchema.parse(callerThreadId), projectId: resolved.project.id,
         });
         if (!identity) throw new Error("The managed thread does not belong to this cwd project.");
-        const entry = await this.controller.setAgentStatus(identity.projectId, identity.threadId, status);
+        const latest = await this.threadProvider(identity.threadId).threads.latestTurn(identity.threadId);
+        const liveTurnId = latest?.status === "inProgress" ? WorkbenchTurnIdSchema.parse(latest.id) : undefined;
+        const entry = await this.controller.setAgentStatus(identity.projectId, identity.threadId, status, liveTurnId);
         return { id, result: {
           agentStatus: "agent" in entry.lifecycle ? entry.lifecycle.agent?.agentStatus : status,
           deferred: entry.lifecycle.kind === "working"

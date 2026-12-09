@@ -1201,6 +1201,8 @@ export function reduceWorkbenchThreadLifecycle(
   const currentTurnId = getWorkbenchLifecycleTurnId(current);
   switch (event.kind) {
     case "acceptedIntent":
+      // Its agent may already have reported a status in it: admission publishes after the provider starts the turn.
+      if (current?.kind === "working" && currentTurnId === event.turnId) return current;
       return { agent: { agentStatus: "working", turnId: event.turnId }, kind: "working", reason: "acceptedIntent", settled: false };
     case "userInputDelivered":
       if (
@@ -1239,7 +1241,11 @@ export function reduceWorkbenchThreadLifecycle(
       if (current?.kind !== "needsAttention" || current.reason !== "taskSlice" || current.sliceId !== event.sliceId) return current!;
       return { agent: { agentStatus: "working", turnId: current.turnId }, kind: "working", reason: "acceptedIntent", settled: false };
     case "agentStatus": {
-      if (event.turnId && currentTurnId !== event.turnId) return current!;
+      if (event.turnId && currentTurnId !== event.turnId) {
+        // The status names the canonical live turn, so that turn was accepted even if its acceptance has not landed yet.
+        if (current?.kind === "stopped" || (current?.kind === "completed" && current.reason === "userCompleted")) return current;
+        return reduceWorkbenchThreadLifecycle(reduceWorkbenchThreadLifecycle(current, { kind: "acceptedIntent", turnId: event.turnId }, entryKind), event, entryKind);
+      }
       if (current?.kind === "working") return { ...current, agent: { ...current.agent, agentStatus: event.status } };
       if (current?.kind === "needsAttention" && current.reason === "pendingInput") {
         return { ...current, agent: { agentStatus: event.status } };

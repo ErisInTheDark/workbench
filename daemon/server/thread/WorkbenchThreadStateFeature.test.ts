@@ -115,7 +115,28 @@ function createFeature(options: Omit<ConstructorParameters<typeof WorkbenchThrea
   harnesses: ReturnType<typeof createHarnesses>;
   onProject?: (snapshot: WorkbenchThreadSidebarSnapshot) => void;
   interruptRetainingQuestionnaire?: (threadId: string, requestKey: string, interrupt: () => Promise<boolean>) => Promise<boolean>;
+  /** The thread's latest turn as its canonical transcript records it, by native turn id on its running binding. */
+  canonicalTurn?: () => { id: string; status: "inProgress" | "interrupted" | "completed" } | null;
 }) {
+  const identities = options.database.identities.threads;
+  const reader = {
+    latestTurn: async (threadId: string) => {
+      const turn = options.canonicalTurn?.();
+      const identity = turn ? await identities.resolve({ threadId: fixtureIdentitySchemas.ThreadReferenceSchema.parse(threadId) }) : null;
+      const binding = identity?.bindings[0];
+      if (!turn || !identity || !binding) return null;
+      const native = { ...binding, nativeTurnId: fixtureIdentitySchemas.NativeTurnIdSchema.parse(turn.id) };
+      await identities.observeTurns([{
+        kind: "turn", threadId: identity.threadId, turnId: native.nativeTurnId, nativeTurnId: native.nativeTurnId,
+        nativeThreadId: native.nativeThreadId, nativeLocation: native.nativeLocation, harnessId: native.harness,
+        state: turn.status, createdAt: 1, startedAt: 1, endedAt: null, durationMs: null,
+      }]);
+      return {
+        id: identities.workbenchTurnIdForNative(native), items: [], itemsView: "notLoaded" as const, status: turn.status,
+        error: null, startedAt: 1, completedAt: null, durationMs: null,
+      };
+    },
+  };
   const operationsByHarness = new Map<WorkbenchHarness, CodexThreadOperations>();
   const getOperations = (harness: WorkbenchHarness) => {
     let operations = operationsByHarness.get(harness);
@@ -132,6 +153,7 @@ function createFeature(options: Omit<ConstructorParameters<typeof WorkbenchThrea
       },
       identities: options.database.identities,
       resolveProject: async cwd => (await options.resolveProjectFromCwd(cwd)).project,
+      reader,
       questionnaires: {
         canDeliver: () => false,
         deliver: async () => { throw new Error("Unexpected questionnaire delivery"); },
@@ -292,7 +314,7 @@ async function questionnaireHarness(harness: WorkbenchHarness = "codex") {
     metadata: { archived: false, pinned: false, snoozed: false }, title: "Task", pendingQuestionnaire: questionnaire,
   };
   const state = {
-    turn: { id: "native:turn", status: "inProgress", items: [] },
+    turn: { id: "native:turn", status: "inProgress" as "inProgress" | "interrupted", items: [] },
     failInterrupt: false,
     retainingQuestionnaire: false,
     beforeRelease: async () => {},
@@ -318,7 +340,6 @@ async function questionnaireHarness(harness: WorkbenchHarness = "codex") {
     },
     harnesses: createHarnesses(async (_harness, request) => {
       requests.push(request);
-      if (request.method === "thread/turns/list") return { id: request.id ?? null, result: { data: [state.turn], nextCursor: null } };
       if (request.method === "thread/read") return { id: request.id ?? null, result: { thread:
         { ...providerThread("C:/workspace", "thread"), turns: [state.turn] },
       } };
@@ -337,6 +358,7 @@ async function questionnaireHarness(harness: WorkbenchHarness = "codex") {
     resolveProjectById: async () => ({ id: fixtureIdentityValues.ProjectId.project, rootPath: "C:/workspace" }),
     resolveProjectFromCwd: async (cwd: string) => ({ cwd, project: { id: fixtureIdentityValues.ProjectId.project, rootPath: cwd } }),
     transitions: passthroughTransitions,
+    canonicalTurn: () => state.turn,
   };
   options.database.admitThread(fixtureIdentityValues.ProjectId.project, "thread", harness, "native:thread", "C:/workspace");
   options.database.admitThread(fixtureIdentityValues.ProjectId.project, "parent", harness, "native:parent", "C:/workspace");
@@ -480,21 +502,11 @@ test("questionnaire completion interrupts current work rather than its historica
       const response = await h.complete();
       assert.equal("result" in response && (response.result as { accepted: boolean }).accepted, true);
       assert.deepEqual(h.requests.map(request => request.method), newer
-        ? ["thread/turns/list", "turn/interrupt"] : ["thread/turns/list"]);
+        ? ["turn/interrupt"] : []);
       assert.deepEqual(h.releases, [h.questionnaire.requestKey]);
       if (newer) assert.equal((h.requests.at(-1)?.params as { turnId: string }).turnId, "native:new-turn");
     } finally { await h.feature.dispose(); }
   }
-});
-
-test("unrecognised provider turn status cannot release a question or report completion", async () => {
-  const h = await questionnaireHarness();
-  try {
-    h.state.turn.status = "unexpected";
-    await assert.rejects(h.complete(), /turn metadata/u);
-    assert.deepEqual(h.releases, []);
-    assert.equal((await h.read())?.lifecycle.kind, "needsAttention");
-  } finally { await h.feature.dispose(); }
 });
 
 test("answer or newer-turn observations during release prevent stale completion without blocking the mutation queue", async () => {
@@ -903,6 +915,27 @@ test("agent status records completion without dismissing pending input or readin
     assert.ok(result.result && typeof result.result === "object" && "agentStatus" in result.result);
     assert.equal(result.result.agentStatus, "completed");
     assert.deepEqual(h.requests, []);
+  } finally { await h.feature.dispose(); }
+});
+
+test("agent status lands on the canonical live turn before that turn's acceptance is published", async () => {
+  const h = await questionnaireHarness();
+  try {
+    await h.feature.controller.observeLifecycle(h.provider.threadId, { kind: "recoveryFailed" });
+    h.state.turn = { id: "native:new-turn", status: "inProgress", items: [] };
+    const result = await h.feature.handleManagedThreadRequest({
+      id: "status", method: "workbench/thread/status",
+      params: { callerThreadId: h.provider.threadId, cwd: "C:/workspace", status: "completed" },
+    });
+    assert.equal(result.error, undefined);
+    const marked = await h.read();
+    assert.ok(marked?.entryKind === "thread" && marked.lifecycle.kind === "working");
+    const liveTurnId = marked.lifecycle.agent.turnId;
+    assert.ok(liveTurnId);
+    assert.equal(marked.lifecycle.agent.agentStatus, "completed");
+    await h.feature.controller.observeLifecycle(h.provider.threadId, { kind: "acceptedIntent", turnId: liveTurnId });
+    await h.feature.controller.observeLifecycle(h.provider.threadId, { kind: "turnCompleted", status: "completed", turnId: liveTurnId });
+    assert.equal((await h.read())?.lifecycle.kind, "completed");
   } finally { await h.feature.dispose(); }
 });
 
@@ -1749,13 +1782,8 @@ test("managed resume validates the provider thread before requesting lifecycle-o
     getProjectCatalog: () => ({ data: [], rootPath: storageRoot }),
     gitArcs: noGitArcs,
     listSubagents: async () => ({ subagents: [] }),
+    canonicalTurn: () => ({ id: "native:turn-one", status: "inProgress" }),
     harnesses: createHarnesses(async (harness, request) => {
-      if (request.method === "thread/turns/list") {
-        assert.deepEqual(request.params, {
-          threadId: "native:thread-one", itemsView: "notLoaded", limit: 1, sortDirection: "desc",
-        });
-        return { id: request.id ?? null, result: { data: [{ id: "native:turn-one", status: "inProgress", items: [] }], nextCursor: null } };
-      }
       if (request.method === "thread/read" && harness === "codex") {
         assert.equal((request.params as { includeTurns: boolean }).includeTurns, false);
         return {

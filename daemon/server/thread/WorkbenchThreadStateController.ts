@@ -1148,7 +1148,8 @@ export default class WorkbenchThreadStateController {
     return [...state.entries.values()].find(entry => entry.entryKind !== "draft" && entry.threadId === threadId) ?? null;
   }
 
-  async setAgentStatus(projectId: ProjectId, threadId: WorkbenchThreadId, status: "completed" | "blocked") {
+  /** `turnId` is the canonical live turn the agent reported from; without one the status lands on the lifecycle's turn. */
+  async setAgentStatus(projectId: ProjectId, threadId: WorkbenchThreadId, status: "completed" | "blocked", turnId?: WorkbenchTurnId) {
     projectId = this.canonicalProjectId(projectId);
     const entry = await this.getCanonicalThreadEntry(projectId, threadId);
     if (!entry || entry.entryKind === "draft") throw new Error("The managed thread has no stored thread state.");
@@ -1166,7 +1167,7 @@ export default class WorkbenchThreadStateController {
       if (open.length) {
         throw new Error(`Cannot mark task ${status}: open background questionnaires: ${open.join(", ")}. Wait on each with \`request_user_input_wait\` or cancel it with \`request_user_input_cancel\` first.`);
       }
-      const next = await this.applyLifecycle(projectId, threadId, { kind: "agentStatus", status });
+      const next = await this.applyLifecycle(projectId, threadId, { kind: "agentStatus", status, ...(turnId ? { turnId } : {}) });
       if (!next || !("agent" in next.lifecycle) || next.lifecycle.agent?.agentStatus !== status) {
         throw new Error("The thread status was not applied.");
       }
