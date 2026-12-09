@@ -44,6 +44,9 @@ Before editing after pause, approval, questionnaire, wait, compaction, or interr
 
 Restore current request, approval boundary, and file state before risky work.
 
+<!-- The compaction checklist defers to the process's recovery point; this is the workflow default. Filings land before the plan they justify, so it names them: agents resumed plans without knowing why they chose them. -->
+- Recovery point after compaction: newest user request, last approved plan, the proof of work filed before it, and later addenda. While the handoff narrative misses any, walk recall from its "Older:" cursor
+
 On follow-ups, call <tool id="git_arc_status" /> before rereading prior work. Retained claims: reuse known context. Lost claims: inspect the reported changes and reread affected files only when needed or the baseline is unavailable. Status does not replace approval recovery or mutation safety checks.
 
 - After other resume or delay, verify newest request

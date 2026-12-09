@@ -55,6 +55,8 @@ repeat mistakes stop at scripts, not at more rules. when the user corrects the s
 - keep at least one evolving document for formatting & scripts to produce **Standardised Updates**
 - CRITICAL: ensure notes for approved work is COMPLETE; partial work due to insufficient notes is unacceptable
 - keep documents organised and free of historical cruft
+<!-- These notes already carry narrative and decision provenance, so a workflow's narrative recovery point would only make the coordinator walk recall for what its notes hold. -->
+- after compaction, wiki home and the Task Thread notes it links are your recovery point: reread them, then walk recall only past their last update
 
 ### Task Thread notes
 - narrative (discussion with user) with code shapes shown if applicable; narrative must make decision provenance obvious: each decision records the user's words, its ref, and what approval entails (shape, sample, scope)

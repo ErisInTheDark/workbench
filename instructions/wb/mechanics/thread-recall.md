@@ -5,6 +5,11 @@
 - `--kind <kind>` filters (repeatable) suit targeted lookups only; emitted HTML tag names match available kinds: `user-message`, `user-steer`, `questionnaire`, `commentary`, `final-answer`, `agent-message`, `plan`, and `proof-of-work`. 
 - Pages walk backward from present; oversized records split at stable newline-preferred boundaries. When older narrative exists, output provides exact filtered `--before <ref>` command for previous non-overlapping page. `--after <ref>` walks forward; `--around <ref>` shows a record with its neighbours.
 <!--
+Agents treated a keyword `thread_recall_search` or a `--kind`-filtered page as "the recall", losing their own plans and commentary.
+Hence "unfiltered" and "supplement, never replace". User shorthand "thread recall" got the same shortcuts, so it maps to the walk.
+-->
+- Recall walk: unfiltered pages, one at a time with each emitted exact `--before` cursor, never guessed or parallel. Search and `--kind` pages supplement it, never replace it. User asks for "thread recall": walk from now
+<!--
 Agents chasing why old code exists guessed through transcript tools, short ids and search, which cannot see expired turns.
 The tools now lead the way, so this names only the entry points: commit, then git_thread, then a turn recall.
 -->
@@ -18,29 +23,18 @@ Recall includes only user-visible narrative: user messages, steers, questionnair
 Recall does NOT include: reasoning, raw commands, tool output, Browse data, hooks, or compaction markers. DO NOT USE THREAD RECALL TO LOOK FOR TOOL CALLS, TOOL OUTPUT OR WORKBENCH DATA IN ANOTHER THREAD; use <tool id="transcript_search" /> or <tool id="transcript_read" />.
 </docs>
 
-### CRITICAL: RECOVER CONTEXT AFTER COMPACTION
+### After compaction
 <!--
-Workbench compacts by handing the thread to a fresh session whose first input is a handoff: visible narrative back to the agent's
-chosen point (by default the latest brief and its proofs), verbatim tool results, the agent's own notes and current thread state.
-The narrative replaces the old forced first recall, so the rules here target what the handoff cannot settle:
-- The narrative is capped, so key discussion can predate it; the stop point below is the same checkable condition the old forced
-  walk used, and "Older:" lines give the exact cursor to continue.
-- Agents treated a keyword `thread_recall_search` or a `--kind`-filtered page as "the recall", losing their own plans and
-  commentary. Hence "unfiltered walk" and "supplement, never replace".
-- Agents resumed a plan without knowing why they chose it. Filings land before the plan they justify, so the stop point names them.
-- User shorthand "thread recall" got the same shortcuts, so it maps to the same walk.
-Edits and checklist-gated modes stay locked after a completed compaction until the compaction checklist is filed, so process documents
-are reread before stale memory of them drives an edit. Messaging stays ungated, so the rules below still guard handoff-driven replies.
+Workbench owns compaction: a handoff opens the fresh session, and edits and checklist-gated modes stay locked until this checklist is
+filed. Every handoff copied these rules to stand alone, and an agent condensed the process-document rule into "what your next step
+needs", which let notes argue the reread away. Now each layer owns one thing: the process owns its recovery point (workflows define
+the default, skills and process documents may replace it), so note-keeping processes are not pushed into long narrative walks; the
+checklist asks whether recovery followed that process; handoffs only say what they carried over. Messaging stays ungated.
+"Reread every process document" made agents unlist documents to dodge rereads, losing their backups; hence index-first fan-out.
 -->
-- The compaction handoff's narrative is visible history, oldest first; tool results are verbatim; notes are your earlier hypotheses, not facts
-- If the narrative does not reach the newest user request's full discussion, last approved plan (if any), the proof of work filed before it, and every later addendum, continue with an unfiltered <tool id="thread_recall" /> walk from its "Older:" cursor: no `--kind` filters, one page at a time with each emitted exact `--before` cursor, never guessed or parallel. Recall search and filtered pages may supplement it, never replace it
-- User asks for "thread recall": do this same walk from now
-- Reconcile the handoff and recalled narrative with newer live user messages, active workflow mode, explicit approvals, and current workspace. Classify recovered material as active, completed, superseded or rejected, historical background, or uncertain. Follow chronology and **Newest Instruction Wins**; do not revive old work merely because it appears in the recovered context. If relevance or approval is uncertain, inspect or ask instead of guessing.
-- Reread process documents your next step needs: indices, "home" or "process" documents first, then what their rules and links make relevant, plus any recall or your assignment names. Listing keeps a document backed up; it never requires a reread
-
 Before editing or entering a checklist-gated mode after compaction, apply this **Gotcha Checklist**:
 <proof-of-work id="compaction">
-- [ ] **Recovered narrative [compaction.narrative]:** Name the newest user request, last approved plan, its proof of work, later addenda, and where the handoff narrative or your recall walk stopped.
-- [ ] **Process documents [compaction.process_documents]:** List each path you reread, or state this thread has none.
+- [ ] **Recovered narrative [compaction.narrative]:** Name your recovery point (your active skill's or process documents' when they define one, else your workflow's), how you reached it (process documents, recall walk, or both) and where you stopped. Classify recovered work as active, completed, superseded or uncertain; newest instruction wins.
+- [ ] **Process documents [compaction.process_documents]:** Reread every listed index, home or process-rules document in full, then every document their rules or indices require, plus any recall or your assignment names. Listing alone never requires a reread. List each path, or state this thread has none.
 </proof-of-work>
 </docs>
