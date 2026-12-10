@@ -389,7 +389,7 @@ export default class WorkbenchThreadFactsFeature {
     if (this.#lease.isCurrent()) await this.backgroundQuestionnaires.observeCompaction(threadId);
   }
 
-  /** Stopping or completing a thread drops its background questionnaires; interruption keeps them. */
+  /** Stopping or settling a thread drops its background questionnaires; interruption keeps them. */
   clearBackgroundQuestionnairesOnEnd(subscribe: (listener: (projectId: string, entry: WorkbenchThreadSidebarEntry) => void) => () => void) {
     this.#stops.push(subscribe((_projectId, entry) => {
       if (!this.#lease.isCurrent() || entry.entryKind === "draft") return;

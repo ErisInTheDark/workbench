@@ -1,15 +1,17 @@
 /*
  * Exports:
- * - default ThreadQuestionnaireAnswerPairs: each question's prompt above its answer bubble (markdown, or content the caller draws); an undelivered answer wears the steer
- *   delivery decoration, with its actions beside the last bubble.
+ * - default ThreadQuestionnaireAnswerPairs: each question's prompt above its markdown answer bubble, a reaction question's picks as
+ *   chips above its note's; an undelivered answer wears the steer delivery decoration, with its actions beside the last bubble.
  * - ThreadAskedSummaryLine: an answered questionnaire's summary line, with a jump back to where a background one was asked.
  */
 "use client";
 
 import type { ReactNode } from "react";
+import type { QuestionnaireTranscriptPair } from "workbench-shared/workbench/thread/thread-questionnaire-transcript";
 
 import MarkdownRender from "../../ui/MarkdownRender";
 import ThreadBubbleCopyButton from "./ThreadBubbleCopyButton";
+import { ThreadReactionChips } from "./ThreadReactionPicker";
 import ThreadMessageTimestamp from "./ThreadMessageTimestamp";
 import ThreadQuestionnaireJumpButton from "./ThreadQuestionnaireJumpButton";
 import ThreadSteerDecoration, { type ThreadSteerState } from "./ThreadSteerDecoration";
@@ -37,6 +39,10 @@ export function ThreadAskedSummaryLine({ askedAfterItemId, children, insideDiscl
   );
 }
 
+/**
+ * Every answer bubble renders its markdown the same way, held, delivered or in history. A reaction question's picks sit above its
+ * note's bubble as chips wearing the delivery state; picks alone carry the actions beside them.
+ */
 export default function ThreadQuestionnaireAnswerPairs ({
   actions,
   answeredAt,
@@ -46,8 +52,7 @@ export default function ThreadQuestionnaireAnswerPairs ({
   actions?: ReactNode;
   answeredAt: number | null;
   deliveryState?: ThreadSteerState;
-  /** `answer` replaces the rendered markdown inside the bubble; copying still takes the markdown. */
-  pairs: Array<{ answerMarkdown: string; promptText: string; answer?: ReactNode }>;
+  pairs: readonly QuestionnaireTranscriptPair[];
 }) {
   if (!pairs.length) {
     return null;
@@ -55,27 +60,37 @@ export default function ThreadQuestionnaireAnswerPairs ({
 
   return (
     <div className="mt-2 flex w-full flex-col gap-2">
-      {pairs.map((pair, index) => (
-        <div key={`pair:${index}`} className="flex w-full flex-col gap-1.5">
-          {pair.promptText ? (
-            <div className="max-w-[34rem] whitespace-pre-wrap break-words text-[0.86em] leading-[1.55] text-text">
-              {pair.promptText}
-            </div>
-          ) : null}
-          <div className="group/thread-bubble relative ml-auto w-fit max-w-[min(42rem,86%)]">
-            <ThreadSteerDecoration className="text-left leading-[1.55] text-text" state={deliveryState}>
-              {pair.answer ?? (
-                <MarkdownRender
-                  className="text-[0.98em] leading-[1.55] [&_h3]:mb-[0.2em] [&_h3]:text-[1.15em] [&_p]:leading-[1.55]"
-                  markdown={pair.answerMarkdown}
-                />
-              )}
-            </ThreadSteerDecoration>
-            <ThreadBubbleCopyButton actions={index === pairs.length - 1 ? actions : undefined} markdown={pair.answerMarkdown} side="right" />
+      {pairs.map((pair, index) => {
+        const isLast = index === pairs.length - 1;
+        const bubbleMarkdown = pair.reaction ? pair.reaction.note : pair.answerMarkdown;
+        return (
+          <div key={`pair:${index}`} className="flex w-full flex-col gap-1.5">
+            {pair.promptText ? (
+              <div className="max-w-[34rem] whitespace-pre-wrap break-words text-[0.86em] leading-[1.55] text-text">
+                {pair.promptText}
+              </div>
+            ) : null}
+            {pair.reaction?.picked.length ? (
+              <div className="flex items-center justify-end gap-2">
+                {isLast && !bubbleMarkdown ? actions : null}
+                <ThreadReactionChips deliveryState={deliveryState} picked={pair.reaction.picked} />
+              </div>
+            ) : null}
+            {bubbleMarkdown ? (
+              <div className="group/thread-bubble relative ml-auto w-fit max-w-[min(42rem,86%)]">
+                <ThreadSteerDecoration className="text-left leading-[1.55] text-text" state={deliveryState}>
+                  <MarkdownRender
+                    className="text-[0.98em] leading-[1.55] [&_h3]:mb-[0.2em] [&_h3]:text-[1.15em] [&_p]:leading-[1.55]"
+                    markdown={bubbleMarkdown}
+                  />
+                </ThreadSteerDecoration>
+                <ThreadBubbleCopyButton actions={isLast ? actions : undefined} markdown={pair.answerMarkdown} side="right" />
+              </div>
+            ) : null}
+            <ThreadMessageTimestamp align="right" timestampSeconds={answeredAt === null ? null : answeredAt / 1_000} />
           </div>
-          <ThreadMessageTimestamp align="right" timestampSeconds={answeredAt === null ? null : answeredAt / 1_000} />
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }

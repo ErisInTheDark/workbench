@@ -1,6 +1,5 @@
 /*
  * Exports:
- * - REACTION_ASK_CAP: open reaction asks a thread keeps; asking another drops the oldest.
  * - ThreadBackgroundQuestionnaireCommand: atomic reads and edits of one thread's background questionnaires; ids are serials within a thread.
  * - ThreadBackgroundQuestionnaireResult: the thread's open background questionnaires after one command, what it changed, and which a fresh
  *   session still has to be told about.
@@ -12,13 +11,11 @@ import type { WorkbenchUserInputQuestion } from "workbench-shared/types";
 import type { WorkbenchBackgroundQuestionnaire } from "workbench-shared/workbench/thread/thread-state";
 import { buildWorkbenchQuestionnaireRequest } from "workbench-shared/workbench/thread/thread-questionnaire-request";
 
-export const REACTION_ASK_CAP = 5;
-
 export type ThreadBackgroundQuestionnaireCommand =
   | { kind: "list"; threadId: string }
   | {
     kind: "ask"; threadId: string; requestKey: string; questions: readonly WorkbenchUserInputQuestion[];
-    askedAfterItemId: string | null; at: number; reaction?: boolean;
+    askedAfterItemId: string | null; at: number;
   }
   /** Ids the thread does not have are ignored. */
   | { kind: "remove"; threadId: string; ids: readonly number[] }
@@ -46,12 +43,13 @@ interface QuestionnaireRow {
   created_at: number;
   waiting: 0 | 1;
   retell: 0 | 1;
-  reaction: 0 | 1;
 }
-interface QuestionRow { thread_id: string; questionnaire_id: number; position: number; question_id: string; header: string; question: string }
+interface QuestionRow {
+  thread_id: string; questionnaire_id: number; position: number; question_id: string; header: string; question: string; reaction: 0 | 1;
+}
 interface OptionRow { thread_id: string; questionnaire_id: number; question_position: number; label: string; description: string }
 
-const QUESTIONNAIRE_COLUMNS = "thread_id, id, request_key, asked_after_item_id, created_at, waiting, retell, reaction";
+const QUESTIONNAIRE_COLUMNS = "thread_id, id, request_key, asked_after_item_id, created_at, waiting, retell";
 
 export default class WorkbenchThreadBackgroundQuestionnaireStore {
   constructor(private readonly database: Database.Database) {}
@@ -78,22 +76,18 @@ export default class WorkbenchThreadBackgroundQuestionnaireStore {
         case "list":
           break;
         case "ask": {
-          if (command.reaction) {
-            deleteRows(`id IN (SELECT id FROM workbench_thread_background_questionnaires WHERE thread_id = ? AND reaction = 1
-              ORDER BY id DESC LIMIT -1 OFFSET ?)`, command.threadId, REACTION_ASK_CAP - 1);
-          }
           const id = (this.database.prepare("SELECT COALESCE(MAX(id), 0) + 1 AS next FROM workbench_thread_background_questionnaires WHERE thread_id = ?")
             .get(command.threadId) as { next: number }).next;
           // The session that asked knows it; only a later fresh session needs telling.
           this.database.prepare(`INSERT INTO workbench_thread_background_questionnaires (${QUESTIONNAIRE_COLUMNS})
-            VALUES (?, ?, ?, ?, ?, 0, 0, ?)`)
-            .run(command.threadId, id, command.requestKey, command.askedAfterItemId, command.at, command.reaction ? 1 : 0);
+            VALUES (?, ?, ?, ?, ?, 0, 0)`)
+            .run(command.threadId, id, command.requestKey, command.askedAfterItemId, command.at);
           const insertQuestion = this.database.prepare(`INSERT INTO workbench_thread_background_questionnaire_questions
-            (thread_id, questionnaire_id, position, question_id, header, question) VALUES (?, ?, ?, ?, ?, ?)`);
+            (thread_id, questionnaire_id, position, question_id, header, question, reaction) VALUES (?, ?, ?, ?, ?, ?, ?)`);
           const insertOption = this.database.prepare(`INSERT INTO workbench_thread_background_questionnaire_options
             (thread_id, questionnaire_id, question_position, position, label, description) VALUES (?, ?, ?, ?, ?, ?)`);
           command.questions.forEach((question, position) => {
-            insertQuestion.run(command.threadId, id, position, question.id, question.header, question.question);
+            insertQuestion.run(command.threadId, id, position, question.id, question.header, question.question, question.reaction ? 1 : 0);
             question.options?.forEach((option, optionPosition) => {
               insertOption.run(command.threadId, id, position, optionPosition, option.label, option.description);
             });
@@ -144,7 +138,7 @@ export default class WorkbenchThreadBackgroundQuestionnaireStore {
   private hydrate(rows: readonly QuestionnaireRow[]) {
     if (!rows.length) return [];
     const keys = JSON.stringify(rows.map(row => [row.thread_id, row.id]));
-    const questions = this.database.prepare(`SELECT thread_id, questionnaire_id, position, question_id, header, question
+    const questions = this.database.prepare(`SELECT thread_id, questionnaire_id, position, question_id, header, question, reaction
       FROM workbench_thread_background_questionnaire_questions
       WHERE (thread_id, questionnaire_id) IN (SELECT value ->> 0, value ->> 1 FROM json_each(?)) ORDER BY position`).all(keys) as QuestionRow[];
     const options = this.database.prepare(`SELECT thread_id, questionnaire_id, question_position, label, description
@@ -160,9 +154,8 @@ export default class WorkbenchThreadBackgroundQuestionnaireStore {
         requestKey: row.request_key,
         request: buildWorkbenchQuestionnaireRequest({
           id: row.request_key,
-          reaction: row.reaction === 1,
           questions: (questionsOf.get(key(row.thread_id, row.id)) ?? []).map(question => ({
-            id: question.question_id, header: question.header, question: question.question,
+            id: question.question_id, header: question.header, question: question.question, reaction: question.reaction === 1,
             options: (optionsOf.get(`${key(row.thread_id, row.id)}\u0000${question.position}`) ?? [])
               .map(({ label, description }) => ({ label, description })),
           })),

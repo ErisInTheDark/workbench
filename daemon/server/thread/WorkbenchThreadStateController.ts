@@ -183,8 +183,6 @@ export interface WorkbenchThreadStateControllerOptions {
   settlementHold?: (threadId: WorkbenchThreadId) => Promise<WorkbenchThreadSettlementHold | null>;
   /** A parent's unsettled children that live in another folder or daemon. */
   readRemoteSubagents?: (projectId: ProjectId, parentThreadId: WorkbenchThreadId) => Promise<{ daemonId: DaemonId; threadId: WorkbenchThreadId; name: string }[]>;
-  /** Serials of the thread's open background questionnaires, which an agent status must not leave behind. */
-  readOpenBackgroundQuestionnaires?: (threadId: WorkbenchThreadId) => Promise<readonly number[]>;
   log?: ProcessLogPort;
   publishAgentContext?: (threadId: WorkbenchThreadId, text: string) => Promise<void>;
   now?: () => number;
@@ -1162,10 +1160,6 @@ export default class WorkbenchThreadStateController {
       ...remote.map(child => child.name)];
       if (unsettled.length) {
         throw new Error(`Cannot mark task ${status}: unsettled subagents: ${unsettled.join(", ")}. Use \`wb subagent list\`, then \`wb subagent settle\` once each child is completed or stopped.`);
-      }
-      const open = await this.options.readOpenBackgroundQuestionnaires?.(threadId) ?? [];
-      if (open.length) {
-        throw new Error(`Cannot mark task ${status}: open background questionnaires: ${open.join(", ")}. Wait on each with \`request_user_input_wait\` or cancel it with \`request_user_input_cancel\` first.`);
       }
       const next = await this.applyLifecycle(projectId, threadId, { kind: "agentStatus", status, ...(turnId ? { turnId } : {}) });
       if (!next || !("agent" in next.lifecycle) || next.lifecycle.agent?.agentStatus !== status) {

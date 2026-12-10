@@ -1,11 +1,15 @@
-/* No production exports. Tests protect which questionnaires the status row shows as open, kept or pinned, and what a kept answer sends. */
+/*
+ * No production exports. Tests protect which questionnaires the composer pages as open or kept, page order and fallback, the lead-in
+ * a waited question marks, and what a kept answer sends.
+ */
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { WorkbenchQuestionnaireDraft } from "workbench-shared/types";
 import type { WorkbenchBackgroundQuestionnaire } from "workbench-shared/workbench/thread/thread-state";
 import { buildWorkbenchQuestionnaireRequest } from "workbench-shared/workbench/thread/thread-questionnaire-request";
 import {
-  keptQuestionnaireMessage, keptQuestionnaireTodo, sortWaitingQuestionnaires, splitPinnedQuestionnaire,
+  PENDING_QUESTIONNAIRE_PAGE, composerQuestionnairePages, keptQuestionnaireMessage, keptQuestionnaireTodo, latestAgentMessageItemId,
+  sortWaitingQuestionnaires,
 } from "./waiting-questionnaires";
 
 const questions = [
@@ -59,12 +63,31 @@ test("a questionnaire whose wait never took hold stays open in the row", () => {
   assert.deepEqual(sorted.open.map(({ requestKey }) => requestKey), ["away"]);
 });
 
-test("a pinned question leaves the panel for the composer unless a pending one holds it, and a gone question unpins", () => {
-  const items = [{ key: "a" }, { key: "b" }];
-  const pinned = splitPinnedQuestionnaire(items, "b", false);
-  assert.deepEqual([pinned.panel, pinned.pinned], [[{ key: "a" }], { key: "b" }]);
-  assert.deepEqual(splitPinnedQuestionnaire(items, "b", true), { panel: items, pinned: null });
-  assert.deepEqual(splitPinnedQuestionnaire(items, "answered", false), { panel: items, pinned: null });
+test("the composer pages what the agent waits on first, keeps the reader's page while it lasts, else falls back to the first", () => {
+  const itemKeys = ["a", "b"];
+  assert.deepEqual(composerQuestionnairePages({ hasPending: true, itemKeys, chosenPage: "b" }),
+    { pages: [PENDING_QUESTIONNAIRE_PAGE, "a", "b"], shown: "b", index: 2 }, "a pending question never hides the others");
+  assert.equal(composerQuestionnairePages({ hasPending: true, itemKeys, chosenPage: "answered" }).shown, PENDING_QUESTIONNAIRE_PAGE);
+  assert.equal(composerQuestionnairePages({ hasPending: false, itemKeys, chosenPage: PENDING_QUESTIONNAIRE_PAGE }).shown, "a");
+  assert.deepEqual(composerQuestionnairePages({ hasPending: false, itemKeys: [], chosenPage: null }), { pages: [], shown: null, index: -1 });
+});
+
+test("a kept reaction question is still a reaction question", () => {
+  const reaction = buildWorkbenchQuestionnaireRequest({ id: "r", questions: [{ question: "Right call?", options: null, reaction: true }] }).questions;
+  const sorted = sortWaitingQuestionnaires({
+    background: [], pendingRequestKey: null, submitted: none,
+    drafts: [{ requestKey: "kept", value: draft({ source: { askedAfterItemId: null, questions: reaction }, customValues: { "question-1": "hmm" } }) }],
+  });
+  assert.deepEqual(sorted.kept[0]!.request.questions.map(question => question.reaction ?? false), [true]);
+});
+
+test("the lead-in is the agent's newest words, even in an earlier turn than the newest", () => {
+  const turns = [
+    { items: [{ type: "agentMessage", id: "old" }, { type: "agentMessage", id: "newest" }, { type: "dynamicToolCall", id: "call" }] },
+    { items: [{ type: "userMessage", id: "steer" }] },
+  ];
+  assert.equal(latestAgentMessageItemId(turns), "newest");
+  assert.equal(latestAgentMessageItemId([]), null);
 });
 
 test("a kept answer is sent quoting each question it answers, and becomes a titled todo", () => {

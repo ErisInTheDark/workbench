@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - ThreadMachineSettings: opens one section of the shown thread's machine settings.
- * - default ThreadViewComposer: the shown thread's composer: profile slot and selection, send/stop/compact/model actions, approval mode, the previewed model's rate limits and context status, the question pinned from the status row; a compact-first hold scrolls the compact control into view.
+ * - default ThreadViewComposer: the shown thread's composer: profile slot and selection, send/stop/compact/model actions, approval mode, the previewed model's rate limits and context status, the thread's waiting questionnaires as composer pages; a compact-first hold scrolls the compact control into view.
  */
 "use client";
 
@@ -228,8 +228,7 @@ export default function ThreadViewComposer ({
       highlightSources={highlightSources}
       onSubmitRejected={onSubmitRejected}
       onCompactSendHoldChange={handleCompactSendHoldChange}
-      pinnedQuestionnaire={waitingQuestionnaires.pinned
-        ? { item: waitingQuestionnaires.pinned, onUnpin: waitingQuestionnaires.unpin } : null}
+      waitingQuestionnaires={waitingQuestionnaires}
       onSendMessage={handleSendMessage}
       onStopThread={handleStopThread}
       onThreadSettled={onThreadSettled}

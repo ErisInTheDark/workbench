@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - getThreadStatusAttention: the panel a thread opens by itself: background questionnaires beside its turn, then pending proposals (kept open while its turn waits on acceptance), then required todos or addressed feedback, then dirty claims, then kept questionnaires.
- * - default ThreadStatusArea: compose a thread's status row from its live verb, waiting questionnaires, skills, live vis (and its theatre width),
+ * - getThreadStatusAttention: the panel a thread opens by itself: pending proposals (kept open while its turn waits on acceptance), then required todos or addressed feedback, then dirty claims.
+ * - default ThreadStatusArea: compose a thread's status row from its live verb, skills, live vis (and its theatre width),
  *   Git arc work (claim intersections, proposals, claims, stash, accepted commits), event subscriptions (and whether they are paused)
  *   and goal/todos with addressed feedback.
  */
@@ -29,7 +29,7 @@ import { useThread } from "../use-thread";
 import ThreadEventSubscriptionPanel from "./ThreadEventSubscriptionPanel";
 import {
   CalendarClockIcon, CheckCheckIcon, ClipboardListIcon, FlagFilledIcon, FlagIcon, GitArcIcon, GitArcProposalIcon, MegaphoneIcon,
-  MessageCircleQuestionMarkIcon, NetworkIcon, SlashIcon, WallpaperIcon,
+  NetworkIcon, SlashIcon, WallpaperIcon,
 } from "../workbench-icons";
 import { GitArcClaimIcon, GitArcUnclaimIcon } from "./GitArcIcon";
 import ThreadGitArcIntersectionCard from "./ThreadGitArcIntersectionCard";
@@ -41,11 +41,7 @@ import { countThreadAcceptedGitCommits } from "./ThreadGitArcProposalList";
 import { useThreadGitArcClaimChanges } from "./ThreadGitArcObservationContext";
 import { getGitArcClaimReleaseAction } from "./ThreadGitArcPresentationContext";
 import { FEEDBACK_TEXT_TONE_CLASS_NAME } from "../feedback-presentation";
-import type { InlineMentionHighlightSources } from "../../../workbench/thread/inline-mention-highlights";
 import { claimOverlapTone as overlapTone } from "./claim-overlap-tone";
-import ThreadQuestionnairePanel, { type ThreadWaitingQuestionnaire } from "./ThreadQuestionnairePanel";
-
-const questionToneClassName = "text-amber-600 dark:text-amber-300";
 
 function count(value: number) {
   return <span>{value}</span>;
@@ -53,13 +49,8 @@ function count(value: number) {
 
 /** First match wins; each target's key changes when its work does, so new work reopens a panel the user closed. */
 export function getThreadStatusAttention({
-  backgroundQuestionnaireKeys = [], dirtyClaimedPaths, feedbackCount, keptQuestionnaireKeys = [],
-  pendingProposalIds, requiredTodoCount, waitingForProposalAcceptance,
+  dirtyClaimedPaths, feedbackCount, pendingProposalIds, requiredTodoCount, waitingForProposalAcceptance,
 }: {
-  /** Questionnaires the working agent does not wait on yet; they open beside its turn unless the turn is blocked on proposals. */
-  backgroundQuestionnaireKeys?: readonly string[];
-  /** Cancelled questionnaires kept for the user's draft; nothing waits on them, so they open last. */
-  keptQuestionnaireKeys?: readonly string[];
   /** Null while dirtiness is unknown or the claims are clean. */
   dirtyClaimedPaths: readonly string[] | null;
   feedbackCount: number;
@@ -68,11 +59,6 @@ export function getThreadStatusAttention({
   /** The live turn is blocked on this thread's proposals, so the panel opens before the turn ends. */
   waitingForProposalAcceptance: boolean;
 }): ThreadStatusAttention | null {
-  const questions = (keys: readonly string[]) => ({ key: `questions:${keys.join("\0")}`, panel: "questions" });
-  // Background questionnaires only exist while a turn runs, so they sit among what opens beside one.
-  if (backgroundQuestionnaireKeys.length && !(pendingProposalIds.length && waitingForProposalAcceptance)) {
-    return { ...questions(backgroundQuestionnaireKeys), whileBusy: true };
-  }
   if (pendingProposalIds.length) return {
     key: `proposals:${pendingProposalIds.join("\0")}`,
     panel: "arc",
@@ -80,7 +66,6 @@ export function getThreadStatusAttention({
   };
   if (requiredTodoCount || feedbackCount) return { key: `todos:${requiredTodoCount}:${feedbackCount}`, panel: "todos" };
   if (dirtyClaimedPaths?.length) return { key: `claims:${dirtyClaimedPaths.join("\0")}`, panel: "arc" };
-  if (keptQuestionnaireKeys.length) return questions(keptQuestionnaireKeys);
   return null;
 }
 
@@ -90,7 +75,6 @@ export default function ThreadStatusArea({
   liveVerb,
   network = null,
   events = null,
-  questionnaires = null,
   skills,
   threadId,
   threadLifecycle,
@@ -108,14 +92,6 @@ export default function ThreadStatusArea({
   gitArc: Omit<ThreadGitArcWorkProps, "threadId"> | null;
   gitCommitHistory?: WorkbenchThreadGitCommitHistory;
   liveVerb: string | null;
-  /** Questionnaires waiting on the user, answered from the row's questions panel; absent where none can wait. */
-  questionnaires?: {
-    highlightSources?: InlineMentionHighlightSources;
-    items: readonly ThreadWaitingQuestionnaire[];
-    /** Jumping to where a question was asked pins it into the composer, which follows the reader. */
-    onPin?(key: string): void;
-    spellCheck: boolean;
-  } | null;
   /** Absent where a thread has no skills to manage, such as draft views. */
   skills: { onDeactivate: (path: string) => Promise<void>; skills: readonly WorkbenchThreadSkill[] } | null;
   threadId: string;
@@ -149,17 +125,10 @@ export default function ThreadStatusArea({
   const claimChanges = useThreadGitArcClaimChanges(comparesClaims)?.state;
   const claimsDirty = claimChanges?.status === "loaded"
     && getGitArcClaimReleaseAction(claimChanges.changeCount, claimChanges.hasUncommittedChanges) === "restore";
-  const waitingQuestionnaires = questionnaires?.items ?? [];
-  // An overlap blocks work; a question does not until the agent waits on it, so the overlap takes the row's text first.
-  const showQuestionsStatus = !liveVerb && waitingQuestionnaires.length > 0 && !(showPlanIntersectionStatus && overlapCount);
-  const questionnaireKeys = (wanted: ThreadWaitingQuestionnaire["state"]) => waitingQuestionnaires
-    .filter(({ state }) => state === wanted).map(({ key }) => key);
   const attention = getThreadStatusAttention({
     dirtyClaimedPaths: claimsDirty ? claim?.claimedPaths ?? null : null,
     feedbackCount,
     pendingProposalIds: proposals.map(({ proposalId }) => proposalId),
-    backgroundQuestionnaireKeys: questionnaireKeys("background"),
-    keptQuestionnaireKeys: questionnaireKeys("kept"),
     requiredTodoCount,
     waitingForProposalAcceptance,
   });
@@ -196,26 +165,7 @@ export default function ThreadStatusArea({
 
   const activeNetworkCount = network?.history.filter(entry => entry.revokedAt === null).length ?? 0;
   const activeNetwork = activeNetworkCount ? network : null;
-  const questionsPanel: ThreadStatusPanel[] = questionnaires && waitingQuestionnaires.length ? [{
-    id: "questions",
-    label: `${waitingQuestionnaires.length} ${waitingQuestionnaires.length === 1 ? "question" : "questions"} waiting for you`,
-    pressedClassName: "!border-amber-500/45 !bg-amber-500/10",
-    render: () => (
-      <ThreadQuestionnairePanel
-        highlightSources={questionnaires.highlightSources}
-        items={waitingQuestionnaires}
-        onPin={questionnaires.onPin}
-        spellCheck={questionnaires.spellCheck}
-      />
-    ),
-    segments: [{
-      key: "questions",
-      className: `${threadStatusSegmentClassName} ${questionToneClassName}`,
-      content: <><MessageCircleQuestionMarkIcon size={14} />{count(waitingQuestionnaires.length)}</>,
-    }],
-  }] : [];
   const panels: ThreadStatusPanel[] = [
-    ...questionsPanel,
     ...(skills?.skills.length ? [{
       id: "skills",
       label: `${skills.skills.length} active skills`,
@@ -296,17 +246,7 @@ export default function ThreadStatusArea({
       attention={attention}
       busy={busy}
       inline={skills?.skills.length ? <ThreadSkillPills onDeactivate={skills.onDeactivate} skills={skills.skills} /> : null}
-      leading={showQuestionsStatus ? {
-        content: (
-          <span className={`flex min-w-0 items-center gap-2 ${questionToneClassName}`} data-thread-questions-status="true">
-            <MessageCircleQuestionMarkIcon className="shrink-0" size={16} />
-            <span className="truncate">
-              {waitingQuestionnaires.length === 1 ? "1 question is waiting for you" : `${waitingQuestionnaires.length} questions are waiting for you`}
-            </span>
-          </span>
-        ),
-        panel: "questions",
-      } : showPlanIntersectionStatus ? {
+      leading={showPlanIntersectionStatus ? {
         content: (
           <span
             className={`flex min-w-0 items-center gap-2 ${overlapCount ? overlapTone.text : ""}`}

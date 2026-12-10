@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default useComposer: one composer's input draft, saved and cleared at its owner's address; `.questionnaire` binds a
- *   thread's pending questionnaire and its answer draft; `.waitingQuestionnaires` binds a thread's status-row questionnaires
+ *   thread's pending questionnaire and its answer draft; `.waitingQuestionnaires` binds a thread's composer-paged questionnaires
  *   (open background ones and kept cancelled ones) to their drafts and answers; `.references` attaches references to any thread's composer;
  *   `.send` sends a composer's message, carrying a launched draft's view and url on to its thread; `.settings` applies
  *   composer settings.

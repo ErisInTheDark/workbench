@@ -9,7 +9,7 @@
  *   before its next turn, supply thread instruction selections, admit compaction-queue deliveries and the hidden compaction turn inside
  *   their compaction's admission, hold agent messages for the user instead of compacting (MCP events compact instead) or dropping their
  *   held questionnaire, open admitted user and hidden-turn input with those held messages, queue other agent messages that find
- *   compaction due at the head of its queue, wake waits after accepted steers other than reactions,
+ *   compaction due at the head of its queue, wake waits after accepted steers other than reaction-only answers,
  *   and probe whether the provider's service is reachable.
  */
 import { randomUUID } from "node:crypto";
@@ -28,7 +28,7 @@ import {
   createWorkbenchTextInput, type WorkbenchMessageContext, type WorkbenchUserInput,
 } from "workbench-shared/workbench/provider/provider-input";
 import { WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
-import { isWorkbenchReactionResponseInput } from "workbench-shared/workbench/thread/thread-recovery-message";
+import { isWorkbenchQuietAnswerInput } from "workbench-shared/workbench/thread/thread-recovery-message";
 
 export interface WorkbenchProviderMessageAdmission {
   firstMessagePreview?: string;
@@ -102,11 +102,11 @@ export default class WorkbenchProviderHandle implements ForwardedWorkbenchProvid
     private readonly options: WorkbenchProviderHandleOptions,
   ) {}
 
-  /** An accepted steer ends the agent's waits, except a reaction's: it arrives whenever the agent next reads input. */
+  /** An accepted steer ends the agent's waits, except a reaction-only answer: it arrives whenever the agent next reads input. */
   private admitted<T extends { kind: "started" | "steered" }>(
     threadId: string, result: T, steer?: { message: WorkbenchAgentMessage } | { input: readonly WorkbenchUserInput[] },
   ): T {
-    if (result.kind !== "steered" || (steer && "input" in steer && isWorkbenchReactionResponseInput(steer.input))) return result;
+    if (result.kind !== "steered" || (steer && "input" in steer && isWorkbenchQuietAnswerInput(steer.input))) return result;
     this.options.interruptSteerWaits(threadId, steer && "message" in steer ? steer.message : undefined);
     return result;
   }

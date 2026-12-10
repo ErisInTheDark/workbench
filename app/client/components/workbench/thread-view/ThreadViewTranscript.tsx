@@ -2,7 +2,8 @@
  * Exports:
  * - readActiveTranscript: the transcript source and projection that belong to the shown thread, or null for another thread's.
  * - default ThreadViewTranscript: the shown thread's transcript (older-turn paging, history loaded where the reader goes, source states, item contexts
- *   including whether the agent waits) with its moment rail above a jump to the end, its header button, or the subagent message board.
+ *   including whether the agent waits) with its desktop moment rail above a jump to the end (phones jump from the composer), its header
+ *   button, or the subagent message board.
  */
 "use client";
 

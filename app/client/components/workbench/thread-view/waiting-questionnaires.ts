@@ -2,16 +2,21 @@
  * Exports:
  * - hasTypedQuestionnaireAnswer: whether a questionnaire draft holds words or attachments worth keeping, not option picks alone.
  * - KeptQuestionnaire: a cancelled background questionnaire the app keeps for what the user wrote in it.
- * - sortWaitingQuestionnaires: split a thread's background questionnaires and status-row drafts into open ones, kept ones and
+ * - sortWaitingQuestionnaires: split a thread's background questionnaires and their drafts into open ones, kept ones and
  *   drafts left with nothing worth keeping.
- * - splitPinnedQuestionnaire: split waiting questionnaires into the questions panel's and the one pinned into the composer.
+ * - PENDING_QUESTIONNAIRE_PAGE/composerQuestionnairePages: the composer's questionnaire pages in order and the one it shows.
+ * - latestAgentMessageItemId: the agent's newest words, where a questionnaire it waits on was asked. * - hasQueuedQuietAnswer: whether a reaction-picks-only answer waits for the thread's next input.
  * - keptQuestionnaireMessage: the message sending a kept questionnaire's answer quotes each question it answers.
  * - keptQuestionnaireTodo: the todo a kept questionnaire's answer becomes.
  */
 import type { WorkbenchQuestionnaireDraft, WorkbenchUserInputRequest, WorkbenchUserInputResponse } from "workbench-shared/types";
 import type { WorkbenchBackgroundQuestionnaire } from "workbench-shared/workbench/thread/thread-state";
 import { buildWorkbenchQuestionnaireRequest } from "workbench-shared/workbench/thread/thread-questionnaire-request";
+import { WorkbenchReactions } from "workbench-shared/workbench/thread/thread-reactions";
 import { WORKBENCH_THREAD_TODO_MAX_LENGTH } from "workbench-shared/workbench/thread/thread-todo";
+import { isWorkbenchQuietAnswerInput } from "workbench-shared/workbench/thread/thread-recovery-message";
+import { isWorkbenchPendingSteerUserMessage } from "workbench-shared/workbench/thread/thread-steer-history";
+import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 
 type DraftValues = Pick<WorkbenchQuestionnaireDraft, "attachments" | "customValues">;
 
@@ -47,9 +52,11 @@ export function sortWaitingQuestionnaires({ background, drafts, pendingRequestKe
       stale.push(requestKey);
       continue;
     }
+    // A kept draft stores only its questions' options, and a reaction question's are exactly the reaction set.
+    const questions = source.questions.map(question => ({ ...question, reaction: WorkbenchReactions.areOptions(question.options) }));
     kept.push({
       requestKey, draft: value, askedAfterItemId: source.askedAfterItemId,
-      request: buildWorkbenchQuestionnaireRequest({ id: requestKey, questions: source.questions }),
+      request: buildWorkbenchQuestionnaireRequest({ id: requestKey, questions }),
     });
   }
   return {
@@ -60,16 +67,32 @@ export function sortWaitingQuestionnaires({ background, drafts, pendingRequestKe
   };
 }
 
+/** The composer page of the questionnaire or approval the agent waits on; background and kept pages go by request key. */
+export const PENDING_QUESTIONNAIRE_PAGE = "pending";
+
 /**
- * The reader pinned `pinnedKey` into the composer: it leaves the questions panel, so one form edits its draft. A pending
- * questionnaire owns the composer, leaving the pin in the panel; a pin whose question is gone (answered, or now the pending
- * one) is nothing.
+ * The composer's pages, the one the agent waits on first, and the page it shows: the reader's choice while it lasts, else the first.
+ * A question the agent starts waiting on is chosen for the reader where it appears.
  */
-export function splitPinnedQuestionnaire<Item extends { key: string }>(
-  items: readonly Item[], pinnedKey: string | null, hasPendingQuestionnaire: boolean,
-): { panel: readonly Item[]; pinned: Item | null } {
-  const pinned = hasPendingQuestionnaire ? null : items.find(({ key }) => key === pinnedKey) ?? null;
-  return { panel: pinned ? items.filter(item => item !== pinned) : items, pinned };
+export function composerQuestionnairePages(input: { hasPending: boolean; itemKeys: readonly string[]; chosenPage: string | null }) {
+  const pages = [...input.hasPending ? [PENDING_QUESTIONNAIRE_PAGE] : [], ...input.itemKeys];
+  const shown = pages.find(page => page === input.chosenPage) ?? pages[0] ?? null;
+  return { pages, shown, index: shown === null ? -1 : pages.indexOf(shown) };
+}
+
+/** The agent's newest words, which a questionnaire it waits on was asked after; null before it said any. */
+export function latestAgentMessageItemId(turns: readonly { items: readonly { type: string; id: string }[] }[]) {
+  for (const turn of [...turns].reverse()) {
+    const item = turn.items.findLast(({ type }) => type === "agentMessage");
+    if (item) return item.id;
+  }
+  return null;
+}
+
+/** A reaction-picks-only answer waits, undelivered, for the thread's next input. */
+export function hasQueuedQuietAnswer(turns: readonly { items: readonly ThreadItem[] }[]) {
+  return turns.some(turn => turn.items.some(item => item.type === "userMessage"
+    && isWorkbenchPendingSteerUserMessage(item) && isWorkbenchQuietAnswerInput(item.content)));
 }
 
 function answersOf(request: WorkbenchUserInputRequest, response: WorkbenchUserInputResponse) {

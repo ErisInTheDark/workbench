@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default ThreadUserInputRequest: render full or compact questionnaires (a reaction questionnaire's options as reaction buttons), including loading, live answers, previews, and history;
+ * - default ThreadUserInputRequest: render full or compact questionnaires (reaction questions' options as reaction buttons), including loading, live answers, previews, and history;
  *   a compact-first answer needs Enter held, or on touch a choice from the submit menu; hosts may put controls beside the title.
  * Local components bind a keyed editing session; approval command, path and auto-review context render through ThreadApprovalContext,
  * and a forwarded approval names the subagent it is for beside its title.
@@ -141,8 +141,7 @@ type ThreadUserInputRequestProps = (
   /** Host controls at the title's right, such as paging between waiting questionnaires; history shows its status there instead. */
   headerActions?: ReactNode;
   /** Host actions beside a live form's submit control, such as what else to do with a kept answer. */
-  submitActions?: ReactNode;
-};
+  submitActions?: ReactNode;};
 
 type LoadingThreadUserInputRequestProps = {
   contentClassName?: string;
@@ -265,15 +264,17 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
       setError("");
     }
   };
-  const sendRowReactionQuestion = request.reaction && isInteractiveMode && !compact && !props.submitTarget
-    ? request.questions.at(-1) ?? null : null;
+  const lastQuestion = request.questions.at(-1) ?? null;
+  const sendRowReactionQuestion = lastQuestion?.reaction && isInteractiveMode && !compact && !props.submitTarget ? lastQuestion : null;
+  const soleReaction = request.questions.length === 1 && Boolean(lastQuestion?.reaction);
   const renderReactionPicker = (question: WorkbenchUserInputQuestion, picked: readonly string[]) => (
     <ThreadReactionPicker
       disabled={isReadOnlyMode || isSubmitting}
       onChange={values => setQuestionSelection(question.id, values)}
       onSend={isInteractiveMode ? reaction => {
         const note = customValues[question.id]?.trim();
-        void submitResponse({ answers: { [question.id]: { answers: [reaction, ...note ? [note] : []] } } }, attachments, {});
+        const drafted = questionnaireDraftResponse(request, { selectedValues, customValues }).answers;
+        void submitResponse({ answers: { ...drafted, [question.id]: { answers: [reaction, ...note ? [note] : []] } } }, attachments, customValues);
       } : undefined}
       options={question.options.map(({ label }) => label)}
       picked={picked}
@@ -402,8 +403,7 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
       shape="circle"
       aria-label={submitLabel}
       {...tooltip(submitLabel)}
-      pendingHalo={isSubmitting || isAttaching}
-      externalHold={interactiveProps?.onCompactSendHoldChange
+      pendingHalo={isSubmitting || isAttaching}      externalHold={interactiveProps?.onCompactSendHoldChange
         ? undefined : { holding: compactSubmitHold.holding, durationMs: COMPACT_SEND_HOLD_MS }}
     >
       <SendHorizontalIcon size={20} />
@@ -422,7 +422,7 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
       <div
         className={joinClasses(
           "thread-user-input-request-content",
-          request.reaction && compact ? "space-y-0" : compact ? "space-y-2.5" : "space-y-4",
+          soleReaction && compact ? "space-y-0" : compact ? "space-y-2.5" : "space-y-4",
           props.contentClassName,
         )}
       >
@@ -455,7 +455,7 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
           {request.questions.map((question, index) => {
             const isLastQuestion = index === request.questions.length - 1;
             // Live reactions share the send row; read-only answers show them where options go.
-            const reactionsInSendRow = Boolean(request.reaction) && isInteractiveMode && isLastQuestion
+            const reactionsInSendRow = Boolean(question.reaction) && isInteractiveMode && isLastQuestion
               && (compact || !props.submitTarget);
             const { headerText, questionText } = formatQuestionDisplay(question, index);
             const answerValues = isHistoryMode
@@ -506,7 +506,7 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
                   </div>
                 ) : null}
                 {isWorkbenchApprovalDecisionQuestion(question) ? <ThreadApprovalContext request={request} /> : null}
-                <div className={request.reaction && compact ? "" : compact ? "mt-2 space-y-0.5" : "mt-3 space-y-2"}>
+                <div className={question.reaction && compact ? "" : compact ? "mt-2 space-y-0.5" : "mt-3 space-y-2"}>
                   {useQuickResponseLayout && quickResponseOption ? (
                     <div className="flex items-stretch gap-2">
                       <OptionCard
@@ -546,7 +546,7 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
                     </div>
                   ) : (
                     <>
-                      {request.reaction ? (
+                      {question.reaction ? (
                         reactionsInSendRow ? null : renderReactionPicker(question, selectedQuestionValues)
                       ) : question.options.map((option, index) => {
                         const optionId = `${request.id}:${question.id}:option:${index}`;
@@ -621,7 +621,7 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
                             ariaLabel={`${headerText} answer`}
                             autoFocus={isSoleFreeformQuestion || isQuickResponseCustomInputRequested}
                             // Like the composer field: hidden until hovered or focused, filled once it holds text.
-                            className={request.reaction ? joinClasses(
+                            className={question.reaction ? joinClasses(
                               `
                                 ${threadPlaintextEditableClassName} min-h-2.5 w-full rounded-lg px-2.5 text-[0.82em] leading-[1.45] text-text outline-none
                                 transition-[background-color,padding,margin] ease-surface motion-reduce:transition-none

@@ -9,20 +9,19 @@ Trigger criteria:
 Process:
 1. Ensure the context of the impending questionnaire is fully presented to the user BEFORE invoking the tool, in commentary.
 <!-- The blocking/background choice sits at the moment of asking so agents decide it per question instead of defaulting to a
-long wait while independent approved work remains. Settling before mode, status or turn end mirrors daemon refusals: an open
-background questionnaire refuses mode and status changes, and a turn ending with one open is resumed as unfinished.
-Agents forgot asks a later steer had already answered or mooted, and reaction asks never block anything, so stale ones lingered with
-no user-side dismiss; cancelling at the moment of the steer is the lifecycle step they skipped. thread_state lists open asks so ids
-survive compaction. -->
+long wait while independent approved work remains. Background asks never hold mode or status: an answer with typed words wakes the
+thread, reaction picks alone queue for its next input, so a thread may finish with asks open. Agents forgot asks a later steer had
+already answered or mooted, so stale ones lingered with no user-side dismiss; cancelling at the moment of the steer is the lifecycle
+step they skipped. thread_state lists open asks so ids survive compaction. -->
 2. Reason: does the answer block your next work?
    - **Blocks now:** call <tool id="request_user_input" />. In Codex, use one Code mode cell. Treat it as a Workbench Long Wait.
    - **Needed later:** add `background: true`; it returns an id at once. Continue independent approved work. The answer arrives as a user message; apply it before dependent work.
-3. **Settle every background questionnaire before changing mode, setting status or ending the turn:** <tool id="request_user_input_wait" /> (Workbench Long Wait) once work depends on it, <tool id="request_user_input_cancel" /> once it no longer matters. **Cancel any open ask, reaction asks included, the moment a steer or change of course moots it**; the user cannot dismiss it. <tool id="thread_state" /> lists open asks.
+3. **Background asks:** <tool id="request_user_input_wait" /> (Workbench Long Wait) once work depends on one. **Cancel any open ask with <tool id="request_user_input_cancel" /> the moment a steer or change of course moots it**; the user cannot dismiss it. <tool id="thread_state" /> lists open asks.
 
 Constraints:
 - Must faithfully represent the plan or choice explained in commentary
 <!-- Prevent blank-only questionnaires when reasonable choices are known. -->
-- Offer known reasonable options. Use `options: []` **only when no reasonable options are known**. Otherwise, options must be mutually exclusive and collectively exhaustive. Users can select multiple
+- Offer known reasonable options. Use `options: "text"` **only when no reasonable options are known**; `"reaction"` to confirm a call or claim with one click. Otherwise, options must be mutually exclusive and collectively exhaustive. Users can select multiple
 - Prefer one to three concise questions, not as a cap. Ask more when needed; never pad question or option counts
 - Keep option labels short; avoid plan or tradeoff explanation in options or question text
 - Use a single question & option to give the user a button to press for when they have done what you need

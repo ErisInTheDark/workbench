@@ -18,7 +18,7 @@ import WorkbenchThreadCompactionController from "../turn/WorkbenchThreadCompacti
 import { THREAD_AUTO_COMPACT_DEFAULTS } from "workbench-shared/workbench/settings/thread-auto-compact";
 import WorkbenchMessageWaitController from "../agent/WorkbenchMessageWaitController";
 import type { WorkbenchAgentMessage } from "workbench-shared/workbench/thread/thread-agent-message";
-import { createWorkbenchReactionResponseInput } from "workbench-shared/workbench/thread/thread-recovery-message";
+import { createWorkbenchQuestionnaireResponseInput } from "workbench-shared/workbench/thread/thread-recovery-message";
 import { getProcessWorkbenchAgentMcpRequestRegistry } from "../agent/workbench-agent-mcp-request-registry";
 import { listWorkbenchAgentCommands } from "../lib/workbench/commands/workbench-agent-command-registry";
 import { getWorkbenchAgentCommandToolName } from "../lib/workbench/commands/workbench-agent-command-definition";
@@ -429,11 +429,11 @@ test("the shared provider admission gate wakes waits only for accepted steers", 
   await handle.threads.submit(userMessage);
   assert.deepEqual(interrupted, ["parent"]);
   await handle.threads.submit({
-    ...userMessage, intent: "steer", expectedTurnId: "turn", input: createWorkbenchReactionResponseInput({ answers: { reaction: { answers: ["defer"] } } }, {
-      reactionAsk: 1, question: "Later?", askedAfterItemId: null,
+    ...userMessage, intent: "steer", expectedTurnId: "turn", input: createWorkbenchQuestionnaireResponseInput({ answers: { reaction: { answers: ["defer"] } } }, {
+      questionnaire: 1, questions: [{ id: "reaction", question: "Later?", reaction: true }], context: null, askedAfterItemId: null,
     }),
   });
-  assert.deepEqual(interrupted, ["parent"], "a steered reaction leaves waits alone");
+  assert.deepEqual(interrupted, ["parent"], "a steered reaction-only answer leaves waits alone");
 
   userAdmission = "started";
   await handle.threads.submit(userMessage);

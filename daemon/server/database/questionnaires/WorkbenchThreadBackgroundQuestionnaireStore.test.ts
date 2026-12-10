@@ -1,6 +1,6 @@
 /*
- * No production exports. Tests protect background questionnaire round trips, per-thread serials, scoped removal, re-tell marks and
- * answered reaction asks staying out of open lists until acknowledged.
+ * No production exports. Tests protect background questionnaire round trips (reaction questions included), per-thread serials, no cap
+ * on open asks, scoped removal, re-tell marks and old reaction asks surviving the move of their flag onto their question.
  */
 import assert from "node:assert/strict";
 import path from "node:path";
@@ -10,6 +10,7 @@ import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDire
 import { NativeThreadIdSchema } from "workbench-shared/workbench/identity";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
 import { buildWorkbenchQuestionnaireRequest } from "workbench-shared/workbench/thread/thread-questionnaire-request";
+import databaseReleases from "workbench-shared/workbench/database/schema/releases";
 import { installWorkbenchDatabaseSchema } from "../workbench-database-schema";
 import WorkbenchThreadIdentityRepository from "../thread-identity/WorkbenchThreadIdentityRepository";
 import WorkbenchThreadBackgroundQuestionnaireStore from "./WorkbenchThreadBackgroundQuestionnaireStore";
@@ -78,9 +79,40 @@ test("only a fresh session needs telling, until it acknowledges", async context 
   assert.deepEqual(store.execute({ kind: "acknowledgeRetell", threadId, ids: [1, 2] }).retell, []);
 });
 
-test("a reaction ask reads back as one, beside ordinary asks", async context => {
+test("reaction questions read back as reaction questions beside ordinary ones, and no number of open asks drops any", async context => {
   const { store, threadId } = await fixture(context);
-  store.execute({ kind: "ask", threadId, requestKey: "mcp:a", questions, askedAfterItemId: null, at: 1, reaction: true });
-  store.execute({ kind: "ask", threadId, requestKey: "mcp:b", questions, askedAfterItemId: null, at: 2 });
-  assert.deepEqual([...store.readMany([threadId]).get(threadId)!].map(({ request }) => request.reaction ?? false), [true, false]);
+  const mixed = buildWorkbenchQuestionnaireRequest({ id: "key", questions: [
+    { question: "Kept the pager in the header?", options: null, reaction: true }, ...questions,
+  ] }).questions;
+  const keys = Array.from({ length: 8 }, (_, index) => `mcp:${index}`);
+  for (const [index, requestKey] of keys.entries()) {
+    store.execute({ kind: "ask", threadId, requestKey, questions: mixed, askedAfterItemId: null, at: index });
+  }
+  const open = store.readMany([threadId]).get(threadId)!;
+  assert.deepEqual(open.map(({ requestKey }) => requestKey), keys);
+  assert.deepEqual(open[0]!.request, buildWorkbenchQuestionnaireRequest({ id: "mcp:0", questions: mixed }));
+  assert.deepEqual(open[0]!.request.questions.map(question => question.reaction ?? false), [true, false, false]);
+});
+
+test("reaction asks stored before reactions became questions keep their question a reaction", async context => {
+  const temporary = await WorkbenchTemporaryDirectory.create("background-questionnaire-migration-");
+  const database = new Database(path.join(temporary.path, "state.sqlite"));
+  context.after(async () => { database.close(); await temporary.dispose(); });
+  installWorkbenchDatabaseSchema(database, { targetVersion: databaseReleases.threadReactionQuestions.version - 1 });
+  const threadId = new WorkbenchThreadIdentityRepository(database).observe({
+    native: { harness: "claude", nativeLocation: temporary.path, nativeThreadId: NativeThreadIdSchema.parse("old") },
+    projectId: testProjectIds.fixture, projectRoot: temporary.path, title: "old", createdAt: 1, updatedAt: 1, activityAt: 1,
+  }).threadId;
+  const insert = (id: number, reaction: 0 | 1) => {
+    database.prepare(`INSERT INTO workbench_thread_background_questionnaires
+      (thread_id, id, request_key, asked_after_item_id, created_at, waiting, retell, reaction) VALUES (?, ?, ?, NULL, 1, 0, 0, ?)`)
+      .run(threadId, id, `mcp:${id}`, reaction);
+    database.prepare(`INSERT INTO workbench_thread_background_questionnaire_questions
+      (thread_id, questionnaire_id, position, question_id, header, question) VALUES (?, ?, 0, 'q', '', 'Sure?')`).run(threadId, id);
+  };
+  insert(1, 1);
+  insert(2, 0);
+  installWorkbenchDatabaseSchema(database);
+  const open = new WorkbenchThreadBackgroundQuestionnaireStore(database).readMany([threadId]).get(threadId)!;
+  assert.deepEqual(open.map(({ request }) => request.questions[0]!.reaction ?? false), [true, false]);
 });

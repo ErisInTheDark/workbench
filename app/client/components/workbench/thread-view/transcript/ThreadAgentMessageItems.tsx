@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - ThreadAgentMessageItem: one agent message as streamed markdown (a typewriter caret holds its spot before text shows), with commentary copy rows and the final answer's timestamp.
+ * - ThreadAgentMessageItem: one agent message as streamed markdown (a typewriter caret holds its spot before text shows), with commentary copy rows
+ *   and the final answer's timestamp; marked while the composer shows a questionnaire asked after it.
  * - ThreadAgentCommentarySequence: consecutive commentary as one hover group, so a merged prose run's copy row appears from any of its items.
  * - ThreadIncomingAgentMessageRuns: one bubble per run of consecutive same-sender incoming messages, stamped with the run's latest message.
  * Keep runtime exports component-only for React Refresh.
@@ -27,6 +28,7 @@ import { ThreadEntryAnimation } from "../ThreadRevealText";
 import { buildThreadCommentaryRuns, type ThreadCommentaryRunActions } from "../thread-commentary-runs";
 import { groupIncomingAgentMessageRuns, type AgentCommentaryItem, type IncomingAgentMessageItem } from "../thread-render-blocks";
 import { ThreadEntryMotion } from "../thread-scroll-viewport-context";
+import { useThreadWaitingQuestionnaires } from "../ThreadWaitingQuestionnairesContext";
 import { UndeliveredSteerActions } from "./ThreadItemActionControls";
 
 export function ThreadAgentMessageItem ({
@@ -67,10 +69,12 @@ export function ThreadAgentMessageItem ({
     const markdown = breakCopyMarkdown?.[breakIndex];
     return markdown ? <ThreadCommentaryActionRow markdown={markdown} placement="break" /> : null;
   }, [breakCopyMarkdown]);
+  const leads = useThreadWaitingQuestionnaires().leadItemId === item.id;
   // A typewriter caret waits in the message's spot until its first words show.
   if (!text.trim() && !(streaming && caret)) return null;
   return (
-    <section className={copyRuns ? "relative py-3" : "py-3"}>
+    // The transcript dims everything else around the lead while the composer shows its question (tailwind.css).
+    <section className={copyRuns ? "relative py-3" : "py-3"} data-questionnaire-lead={leads ? "true" : undefined} data-thread-agent-message="true">
       <ThreadMarkdownSectionActionsProvider value={copyRuns ? renderBreakActions : null}>
         <MarkdownRender componentContext={{ threadId: transcript.threadId, itemId: item.id, sourceText: item.text }} componentRenderer={ThreadComponent}
           live={Boolean(presentationSource)} markdown={text} streaming={streaming} />

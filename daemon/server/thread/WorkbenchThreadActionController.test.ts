@@ -10,8 +10,8 @@ import {
   createWorkbenchAgentMessageText, readWorkbenchAgentMessageInput, readWorkbenchAgentMessageText,
 } from "workbench-shared/workbench/thread/thread-agent-message";
 import {
-  WORKBENCH_THREAD_RECOVERY_MESSAGE, WORKBENCH_UNFINISHED_TURN_MESSAGE, createWorkbenchReactionResponseInput, createWorkbenchThreadRecoveryInput,
-  createWorkbenchUnfinishedTurnInput, isWorkbenchReactionResponseInput,
+  WORKBENCH_THREAD_RECOVERY_MESSAGE, WORKBENCH_UNFINISHED_TURN_MESSAGE, createWorkbenchQuestionnaireResponseInput, createWorkbenchThreadRecoveryInput,
+  createWorkbenchUnfinishedTurnInput, isWorkbenchQuietAnswerInput,
 } from "workbench-shared/workbench/thread/thread-recovery-message";
 import { HELD_STEER_ENTRY_PREFIXES } from "workbench-shared/workbench/thread/thread-held-steer-owners";
 import type { WorkbenchAdmissionHold } from "./WorkbenchInputAdmissionController";
@@ -736,18 +736,18 @@ function reactionFixture(live: boolean) {
   // The reaction hold reads back as a held steer once recorded; the dismissal that retires it is recorded after.
   f.owners.transcripts.heldSteers = async () => (f.recorded as Array<{ kind: string; entry: { entryKey: string } }>)
     .filter(({ kind }) => kind === "steer").slice(0, 1).map(({ entry }) => ({ ...entry, itemId: entry.entryKey })) as never;
-  const input = createWorkbenchReactionResponseInput({ answers: { reaction: { answers: ["perfect"] } } }, {
-    reactionAsk: 2, question: "Sqlite?", askedAfterItemId: null,
+  const input = createWorkbenchQuestionnaireResponseInput({ answers: { reaction: { answers: ["perfect"] } } }, {
+    questionnaire: 2, questions: [{ id: "reaction", question: "Sqlite?", reaction: true }], context: null, askedAfterItemId: null,
   });
   return { f, input };
 }
 
-test("a reaction is admitted as the user's steer under its key, and steers a running turn without asking for attention", async () => {
+test("a reaction-only answer is admitted as the user's steer under its key, and steers a running turn without asking for attention", async () => {
   const { f, input } = reactionFixture(true);
-  await f.controller.routeReaction(WorkbenchThreadIdSchema.parse("wb-thread"), "workbench-mcp:ask", input);
+  await f.controller.queueQuietAnswer(WorkbenchThreadIdSchema.parse("wb-thread"), "workbench-mcp:ask", input);
   const [{ hold, route }] = f.admitted as [typeof f.admitted[number]];
   assert.deepEqual([hold.entryKey, hold.clientId, hold.turnId], ["admission:workbench-mcp:ask", "workbench-mcp:ask", "latest-turn"]);
-  assert.equal(isWorkbenchReactionResponseInput(hold.input as never), true, "the held steer's text is the reaction");
+  assert.equal(isWorkbenchQuietAnswerInput(hold.input as never), true, "the held steer's text is the answer");
   assert.deepEqual(f.messages, [], "nothing routes before its admission does");
   await route();
   const sent = f.messages as Array<{ intent: string; expectedTurnId: string; clientMessageId: string; input: typeof input }>;
@@ -757,9 +757,9 @@ test("a reaction is admitted as the user's steer under its key, and steers a run
   assert.deepEqual(f.recorded, [], "the admission settles its own hold, as for any steer");
 });
 
-test("a reaction to a thread with no running turn adopts its admission hold as a reaction hold for the next input, never starting a turn", async () => {
+test("a reaction-only answer to a thread with no running turn adopts its admission hold as a reaction hold for the next input, never starting a turn", async () => {
   const { f, input } = reactionFixture(false);
-  await f.controller.routeReaction(WorkbenchThreadIdSchema.parse("wb-thread"), "workbench-mcp:ask", input);
+  await f.controller.queueQuietAnswer(WorkbenchThreadIdSchema.parse("wb-thread"), "workbench-mcp:ask", input);
   await f.admitted[0]!.route();
   assert.deepEqual(f.messages, []);
   const [held] = f.recorded as Array<{ publicItemId: string; entry: { entryKey: string; status: string } }>;
@@ -767,7 +767,7 @@ test("a reaction to a thread with no running turn adopts its admission hold as a
   assert.ok(held!.entry.entryKey.startsWith(HELD_STEER_ENTRY_PREFIXES.reactionHold));
   const opened = await f.controller.withHeldAgentMessages("wb-thread", [{ type: "text", text: "next", text_elements: [] }],
     async carried => ({ result: carried, delivered: true }));
-  assert.deepEqual(opened.map(part => part.type === "text" && isWorkbenchReactionResponseInput([part])), [true, false]);
+  assert.deepEqual(opened.map(part => part.type === "text" && isWorkbenchQuietAnswerInput([part])), [true, false]);
 });
 
 function texts(input: readonly { type: string; text?: string }[]) {

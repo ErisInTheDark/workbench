@@ -1,19 +1,17 @@
 /*
  * Exports:
- * - default ThreadReactionPicker: a reaction ask's options as labelled reaction chips; perfect, looks good, try again and absolutely not
+ * - default ThreadReactionPicker: a reaction question's options as labelled reaction chips; perfect, looks good, try again and absolutely not
  *   join into one pill allowing one pick, the rest combine freely; ctrl/cmd+click sends one reaction at once.
- * - ThreadReactionAnswer: an answered reaction ask's picks as the same chips, read-only, with its note and delivery state.
+ * - ThreadReactionChips: an answered reaction question's picks as the same chips, read-only, wearing its delivery state.
  */
 "use client";
 
-import type { ComponentType, ReactNode } from "react";
+import type { ComponentType } from "react";
 import {
   WORKBENCH_REACTION_GROUPS, WorkbenchReactions, type WorkbenchReactionId,
 } from "workbench-shared/workbench/thread/thread-reactions";
 
 import IconButton, { iconButtonClassName } from "../../ui/IconButton";
-import ThreadMessageTimestamp from "./ThreadMessageTimestamp";
-import ThreadQuestionnaireAnswerPairs from "./ThreadQuestionnaireAnswerPairs";
 import { ThreadSteerPillDecoration, type ThreadSteerState } from "./ThreadSteerDecoration";
 import type { IconProps } from "../SvgIcon";
 import { BanIcon, ClockIcon, FaceConfusedIcon, StarIcon, ThumbsDownIcon, ThumbsUpIcon } from "../workbench-icons";
@@ -43,48 +41,8 @@ const HOVER: Record<Tone, string> = {
 
 const CHIP = "w-auto! gap-1.5 px-2.5 text-[0.82em]";
 
-/**
- * An answered reaction ask: bare chips wearing the steer's delivery state as buttons do, or with a note the chips above it in the
- * answer bubble, which wears it instead.
- */
-export function ThreadReactionAnswer({ actions, answeredAt, deliveryState = null, note, picked }: {
-  actions?: ReactNode;
-  answeredAt: number | null;
-  deliveryState?: ThreadSteerState;
-  note: string;
-  picked: readonly WorkbenchReactionId[];
-}) {
-  if (picked.length && !note) {
-    return (
-      <>
-        <div className="mt-2 flex items-center justify-end gap-2">
-          {actions}
-          <ReactionAnswerChips deliveryState={deliveryState} picked={picked} />
-        </div>
-        <ThreadMessageTimestamp align="right" timestampSeconds={answeredAt === null ? null : answeredAt / 1_000} />
-      </>
-    );
-  }
-  const labels = picked.map(id => WorkbenchReactions.get(id).label).join(" · ");
-  return (
-    <ThreadQuestionnaireAnswerPairs
-      actions={actions}
-      answeredAt={answeredAt}
-      deliveryState={deliveryState}
-      pairs={[{
-        answerMarkdown: [labels, note].filter(Boolean).join("\n\n"), promptText: "",
-        answer: (
-          <span className="flex flex-col items-end gap-1.5">
-            <ReactionAnswerChips picked={picked} />
-            {note ? <span className="whitespace-pre-wrap text-[0.98em] leading-[1.55]">{note}</span> : null}
-          </span>
-        ),
-      }]}
-    />
-  );
-}
-
-function ReactionAnswerChips({ deliveryState = null, picked }: { deliveryState?: ThreadSteerState; picked: readonly WorkbenchReactionId[] }) {
+/** An answered reaction question's picks, read-only, wearing the steer's delivery state as buttons do. */
+export function ThreadReactionChips({ deliveryState = null, picked }: { deliveryState?: ThreadSteerState; picked: readonly WorkbenchReactionId[] }) {
   const chosen = WORKBENCH_REACTION_GROUPS.flat().filter(id => picked.includes(id));
   if (!chosen.length) return null;
   return (

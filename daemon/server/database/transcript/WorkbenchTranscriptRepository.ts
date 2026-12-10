@@ -37,7 +37,7 @@ import {
 import type { WorkbenchFileChangeItem } from "workbench-shared/workbench/thread/workbench-file-change";
 import { readWorkbenchToolOutput } from "workbench-shared/workbench/thread/thread-tool-output";
 import { readWorkbenchAgentMessageText } from "workbench-shared/workbench/thread/thread-agent-message";
-import { isWorkbenchReactionResponseText } from "workbench-shared/workbench/thread/thread-recovery-message";
+import { isWorkbenchQuietAnswerText } from "workbench-shared/workbench/thread/thread-recovery-message";
 import type { WorkbenchThreadItemTimelineEntry } from "workbench-shared/workbench/thread/thread-item-timeline";
 import {
   projectWorkbenchTranscriptItems,
@@ -806,8 +806,8 @@ export default class WorkbenchTranscriptRepository {
   }
 
   /**
-   * Whether the thread's running turn holds a user steer its agent has not received. Agent messages and reactions have their
-   * own undelivered mail, and compaction-queue holds never reach a running agent.
+   * Whether the thread's running turn holds a user steer its agent has not received. Agent messages and reaction-only answers have
+   * their own undelivered mail, and compaction-queue holds never reach a running agent.
    */
   hasUndeliveredUserSteer(threadId: string) {
     const steers = this.#database.prepare(`
@@ -821,7 +821,7 @@ export default class WorkbenchTranscriptRepository {
     const agentMessageIds = new Set(this.#all(selectRows(heldSteerTables.threadHeldSteerParts, {
       whereIn: { steer_id: steers.map(({ id }) => id) },
     })).filter(part => part.part_type === "text" && part.text
-      && (readWorkbenchAgentMessageText(part.text) || isWorkbenchReactionResponseText(part.text))).map(part => part.steer_id));
+      && (readWorkbenchAgentMessageText(part.text) || isWorkbenchQuietAnswerText(part.text))).map(part => part.steer_id));
     return steers.some(({ id }) => !agentMessageIds.has(id));
   }
 

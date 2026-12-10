@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - default ThreadUserMessageItem: one user message as right-aligned bubbles (references, steer state, copy, undelivered-steer and reaction send-now actions),
- *   led by the cards of agent messages, background answers and reactions it carries, or the agent message, screenshot steer or held
+ * - default ThreadUserMessageItem: one user message as right-aligned bubbles (references, steer state, copy, undelivered-steer and
+ *   reaction-picks send-now actions), led by the cards of agent messages and background answers it carries, or the agent message, screenshot steer or held
  *   questionnaire answer it is.
  * - ThreadUserMessageSequence: consecutive steers merged into one bubble stamped with the last one's time; answers stay apart.
  * Keep runtime exports component-only for React Refresh.
@@ -39,7 +39,7 @@ import { ThreadSendNowAction, UndeliveredSteerActions } from "./ThreadItemAction
 import { getWorkbenchInputState } from "workbench-shared/workbench/thread/thread-input-item";
 import { readQuestionnaireAnswerHoldInput } from "workbench-shared/workbench/thread/thread-held-steer-owners";
 import {
-  buildQuestionnaireTranscriptPairs, getQuestionnaireTitle, getSingleQuestionnaireSummaryLabel, truncateQuestionnaireSummaryLabel,
+  buildQuestionnaireTranscriptPairs, getQuestionnaireTitle, getSingleQuestionnaireSummaryLabel,
 } from "workbench-shared/workbench/thread/thread-questionnaire-transcript";
 import { readWorkbenchSteerAnswers, type WorkbenchSteerAnswer } from "workbench-shared/workbench/thread/thread-recovery-message";
 import type { WorkbenchUserInputRequest } from "workbench-shared/types";
@@ -47,7 +47,6 @@ import { saveQuestionnaireDraft } from "../../../../workbench/state/draft-persis
 import { useWorkbenchClientController } from "../../workbench-client-context";
 import { useWorkbenchClientStateController } from "../../workbench-client-state-context";
 import ThreadQuestionnaireAnswerPairs, { ThreadAskedSummaryLine } from "../ThreadQuestionnaireAnswerPairs";
-import { ThreadReactionAnswer } from "../ThreadReactionPicker";
 import { questionnaireResponseDraft } from "../questionnaire-draft-response";
 
 type UserMessageItem = Extract<ThreadItem, { type: "userMessage" }>;
@@ -127,7 +126,7 @@ function ThreadHeldAnswerItem ({ answer, item, startedAt }: {
   );
 }
 
-/** A background answer or reaction a steer delivers, shown as its answered ask with the steer's delivery state. */
+/** A background answer a steer delivers, shown as its answered questionnaire with the steer's delivery state. */
 function ThreadSteerAnswerItem ({ answer, item, startedAt, withActions }: {
   answer: WorkbenchSteerAnswer;
   item: UserMessageItem;
@@ -137,37 +136,33 @@ function ThreadSteerAnswerItem ({ answer, item, startedAt, withActions }: {
 }) {
   const steerState = getUserMessageDeliveryState(item);
   const answeredAt = startedAt === null ? null : startedAt * 1_000;
-  // A reaction never ends waits by itself; while the agent has not read it, its bubble can send it now. Bare chips have no bubble.
-  const sendsNow = answer.kind === "reaction" && steerState === "pending" && Boolean(answer.note || !answer.picked.length);
+  // Reaction picks alone never end waits; while the agent has not read them, they can be sent now.
   const actions = !withActions ? undefined
     : steerState === "unsent" ? <UndeliveredSteerActions items={[item]} />
-    : sendsNow ? <ThreadSendNowAction /> : undefined;
-  const request = answer.kind === "background" ? backgroundAnswerRequest(item.id, answer) : null;
-  const label = request ? getSingleQuestionnaireSummaryLabel(request)
-    : truncateQuestionnaireSummaryLabel(answer.kind === "reaction" ? answer.question : "");
+    : answer.quiet && steerState === "pending" ? <ThreadSendNowAction /> : undefined;
+  const request = backgroundAnswerRequest(item.id, answer);
   return (
     <section className="flex flex-col py-3" data-thread-user-message-state={steerState ? `${steerState}-answer` : undefined}>
       <div className="text-[0.92em] leading-[1.6] text-fg/muted">
         <ThreadAskedSummaryLine askedAfterItemId={answer.askedAfterItemId}>
           <span>Asked: </span>
-          <span className="font-medium text-text">{label}</span>
+          <span className="font-medium text-text">{getSingleQuestionnaireSummaryLabel(request)}</span>
         </ThreadAskedSummaryLine>
       </div>
-      {answer.kind === "reaction" ? (
-        <ThreadReactionAnswer actions={actions} answeredAt={answeredAt} deliveryState={steerState} note={answer.note} picked={answer.picked} />
-      ) : (
-        <ThreadQuestionnaireAnswerPairs actions={actions} answeredAt={answeredAt} deliveryState={steerState}
-          pairs={request ? buildQuestionnaireTranscriptPairs(request, answer.response) : []} />
-      )}
+      <ThreadQuestionnaireAnswerPairs actions={actions} answeredAt={answeredAt} deliveryState={steerState}
+        pairs={buildQuestionnaireTranscriptPairs(request, answer.response)} />
     </section>
   );
 }
 
 /** The steer names only its questions and the picked labels, so option descriptions are gone. */
-function backgroundAnswerRequest(itemId: string, answer: Extract<WorkbenchSteerAnswer, { kind: "background" }>): WorkbenchUserInputRequest {
+function backgroundAnswerRequest(itemId: string, answer: WorkbenchSteerAnswer): WorkbenchUserInputRequest {
+  const reactions = new Set(answer.reactionQuestionIds);
   return {
     id: itemId, title: `Background questionnaire ${answer.questionnaire}`, summary: "", submitLabel: "",
-    questions: Object.entries(answer.questions).map(([id, question]) => ({ id, question, header: "", allowOther: true, isSecret: false, options: [] })),
+    questions: Object.entries(answer.questions).map(([id, question]) => ({
+      id, question, header: "", allowOther: true, isSecret: false, options: [], ...reactions.has(id) ? { reaction: true as const } : {},
+    })),
   };
 }
 

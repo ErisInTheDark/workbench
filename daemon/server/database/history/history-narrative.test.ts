@@ -6,7 +6,7 @@ import { WORKBENCH_THREAD_RECALL_KINDS, type WorkbenchThreadRecallKind } from "w
 import { createWorkbenchAgentMessageText } from "workbench-shared/workbench/thread/thread-agent-message";
 import type { JsonValue, ThreadItem, UserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
 import {
-  WORKBENCH_THREAD_RECOVERY_MESSAGE, createWorkbenchQuestionnaireResponseInput, createWorkbenchReactionResponseInput, createWorkbenchUnfinishedTurnInput,
+  WORKBENCH_THREAD_RECOVERY_MESSAGE, createWorkbenchQuestionnaireResponseInput, createWorkbenchUnfinishedTurnInput,
 } from "workbench-shared/workbench/thread/thread-recovery-message";
 import { isNarrativeUserMessage, narrativeRecords, type HistoryNarrativeItem } from "./history-narrative";
 import { readHistoryAnchor } from "./history-query-contract";
@@ -78,14 +78,14 @@ test("a message carrying agent messages reads as each agent message, then the us
 
 test("background answers and reactions a steer delivers read as the questionnaires they answer; blocking answers stay hidden", () => {
   const background = createWorkbenchQuestionnaireResponseInput({ answers: { db: { answers: ["Postgres"] } } }, {
-    questionnaire: 3, questions: { db: "Which database?" }, context: null, askedAfterItemId: null,
+    questionnaire: 3, questions: [{ id: "db", question: "Which database?" }], context: null, askedAfterItemId: null,
   });
   const steer = (content: UserInput[]): ThreadItem => ({ id: "user", type: "userMessage", clientId: null, content });
   assert.deepEqual(narrativeRecords(source(steer(background)), ALL).map(record => [record.kind, record.ref, record.text]), [
     ["questionnaire", "item", "**Q: Which database?**\n\nA: **Postgres**"],
   ]);
-  const reaction = createWorkbenchReactionResponseInput({ answers: { reaction: { answers: ["perfect", "defer", "yep"] } } }, {
-    reactionAsk: 1, question: "Sqlite?", askedAfterItemId: null,
+  const reaction = createWorkbenchQuestionnaireResponseInput({ answers: { reaction: { answers: ["perfect", "defer", "yep"] } } }, {
+    questionnaire: 1, questions: [{ id: "reaction", question: "Sqlite?", reaction: true }], context: null, askedAfterItemId: null,
   });
   assert.deepEqual(narrativeRecords(source(steer([...reaction, { type: "text", text: "and hi", text_elements: [] }])), ALL)
     .map(record => [record.kind, record.ref, record.text]), [

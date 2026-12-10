@@ -89,15 +89,17 @@ function renderQuestionnaire(request: WorkbenchUserInputRequest, response: Workb
   }).filter(Boolean).join("\n\n");
 }
 
-/** A background answer or reaction a steer delivered, read like the questionnaire it answers. */
+/** A background answer a steer delivered, read like the questionnaire it answers; reactions by their labels, then the note. */
 function renderSteerAnswer(answer: WorkbenchSteerAnswer) {
-  if (answer.kind === "reaction") {
-    const picked = answer.picked.map(id => `**${WorkbenchReactions.get(id).label}**`).join(", ");
-    return [`**Q: ${answer.question.trim()}**`, `A: ${[picked, answer.note].filter(Boolean).join(" — ")}`].join("\n\n");
-  }
   return Object.entries(answer.questions).flatMap(([id, question]) => {
     const answers = answer.response.answers[id]?.answers.map(value => value.trim()).filter(Boolean) ?? [];
-    return answers.length ? [`**Q: ${question.trim()}**\n\nA: ${answers.map(value => `**${value}**`).join("; ")}`] : [];
+    if (!answers.length) return [];
+    if (answer.reactionQuestionIds.includes(id)) {
+      const { picked, note } = WorkbenchReactions.read(answers);
+      const labels = picked.map(reaction => `**${WorkbenchReactions.get(reaction).label}**`).join(", ");
+      return [`**Q: ${question.trim()}**\n\nA: ${[labels, note].filter(Boolean).join(" — ")}`];
+    }
+    return [`**Q: ${question.trim()}**\n\nA: ${answers.map(value => `**${value}**`).join("; ")}`];
   }).join("\n\n");
 }
 

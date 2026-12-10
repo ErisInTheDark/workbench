@@ -1573,7 +1573,7 @@ test("keeps every detached command alive with request-owned progress until it fi
     const questionnaire = client.callTool({
       _meta: { threadId: "thread-1" },
       arguments: {
-        questions: [{ header: "choice", id: "choice", options: [], question: "Which?" }],
+        questions: [{ header: "choice", id: "choice", options: "text", question: "Which?" }],
       },
       name: "request_user_input",
     }, undefined, {
@@ -2093,7 +2093,7 @@ test("thread steer interruption ends declared waits but preserves questionnaires
     const questionnaireCall = client.callTool({
       _meta: { threadId: "thread-1" },
       arguments: {
-        questions: [{ header: "details", id: "details", options: [], question: "What should change?" }],
+        questions: [{ header: "details", id: "details", options: "text", question: "What should change?" }],
       },
       name: "request_user_input",
     });

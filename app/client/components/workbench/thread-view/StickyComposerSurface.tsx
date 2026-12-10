@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - default StickyComposerSurface: own independent composer and optional bottom-ui sticky layers with flow reserves.
+ * - default StickyComposerSurface: own independent composer and optional bottom-ui sticky layers with flow reserves, and anything floating just above the composer;
+ *   a needs-attention look while the question the agent is stopped on is shown.
  * - StickyComposerSurface.BottomUi: surrounding thread chrome and its existing bottom spacing.
  */
 "use client";
@@ -25,6 +26,10 @@ const stickySurfaceClassName = `
   stuck:(content-end border-fg-alpha/20 [animation: sticky-composer-enter var(--transition-duration-surface) var(--ease-surface) both])
   data-[collapsed=true]:stuck:[padding-bottom: calc(0.75rem + min(0.75rem, var(--workbench-safe-area-bottom, 0px)))]
   coarse-touch:stuck:([margin-inline: calc(0px - var(--thread-scroll-inline-padding, 0px))] rounded-b-none)
+  data-[attention=true]:(
+    border-dashed border-thread-attention/55 stuck:border-thread-attention/55
+    [background-color: color-mix(in srgb, var(--thread-attention) 5%, transparent)]
+  )
   motion-reduce:(transition-none stuck:animate-none)
 `;
 
@@ -63,6 +68,8 @@ const collapsedClassName = `
 `;
 
 function StickyComposerSurface({
+  above,
+  attention = false,
   children,
   collapseLabel,
   collapsed,
@@ -74,6 +81,10 @@ function StickyComposerSurface({
   onCollapsedChange,
   bottomUi,
 }: {
+  /** Positioned against the surface in every state, such as a control floating just above it. */
+  above?: ReactNode;
+  /** The question the agent is stopped on is shown: the sidebar's dashed needs-attention edge over a faint amber fill. */
+  attention?: boolean;
   children: ReactNode;
   collapseLabel: string;
   collapsed: boolean;
@@ -217,8 +228,10 @@ function StickyComposerSurface({
         <div
           ref={surfaceRef}
           className={stickySurfaceClassName}
+          data-attention={attention ? "true" : undefined}
           data-collapsed={collapsed ? "true" : "false"}
         >
+          {above}
           <div className={expandedClassName}>
             <div className={chevronColumnClassName}>
               <button

@@ -1,13 +1,13 @@
 /*
  * Exports:
  * - threadBackgroundQuestionnaireSchemaHistory: questionnaires an agent asked without waiting, numbered within their thread, with
- *   their questions and options; reaction asks never block status or mode.
+ *   their questions (reaction questions marked) and options.
  */
 import {
   booleanInteger, defineTable, evolveTable, foreignKey, integer, primaryKey, text,
 } from "workbench-shared/database/schema/schema-definition";
 import {
-  addColumns, createTable, defineSubsystemHistory, defineTableHistory, rebuildTable, tableVersion,
+  addColumns, createTable, defineSubsystemHistory, defineTableHistory, rebuildTable, sqlData, tableVersion,
 } from "workbench-shared/database/schema/schema-history";
 import releases from "workbench-shared/workbench/database/schema/releases";
 
@@ -35,6 +35,9 @@ const questionnairesWithAnswers = evolveTable(questionnaires, {
 /** Reaction answers became steers, so no answer waits in the row. */
 const questionnairesWithReactions = evolveTable(questionnairesWithAnswers, { drop: ["answer"] });
 
+/** Reactions became a kind of question, so the questionnaire no longer says it is one. */
+const questionnairesWithReactionQuestions = evolveTable(questionnairesWithReactions, { drop: ["reaction"] });
+
 const questions = defineTable("workbench_thread_background_questionnaire_questions", {
   thread_id: text().notNull(),
   questionnaire_id: integer().notNull().nonNegative(),
@@ -50,6 +53,8 @@ const questions = defineTable("workbench_thread_background_questionnaire_questio
     }),
   ],
 }));
+
+const reactionQuestions = evolveTable(questions, { add: { reaction: booleanInteger().notNull().default(0) } });
 
 const options = defineTable("workbench_thread_background_questionnaire_options", {
   thread_id: text().notNull(),
@@ -71,7 +76,7 @@ const version = releases.threadBackgroundQuestionnaires.version;
 
 export const threadBackgroundQuestionnaireSchemaHistory = defineSubsystemHistory([
   defineTableHistory({
-    current: questionnairesWithReactions,
+    current: questionnairesWithReactionQuestions,
     versions: [
       tableVersion({ schemaVersion: version, table: questionnaires, migration: createTable(questionnaires) }),
       tableVersion({
@@ -82,8 +87,26 @@ export const threadBackgroundQuestionnaireSchemaHistory = defineSubsystemHistory
         schemaVersion: releases.threadReactionSteers.version, table: questionnairesWithReactions,
         migration: rebuildTable({ from: questionnairesWithAnswers, to: questionnairesWithReactions }),
       }),
+      // A release after the questions took the flag over, so the copy below still reads it.
+      tableVersion({
+        schemaVersion: releases.threadQuestionnaireReactionDrop.version, table: questionnairesWithReactionQuestions,
+        migration: rebuildTable({ from: questionnairesWithReactions, to: questionnairesWithReactionQuestions }),
+      }),
     ],
   }),
-  defineTableHistory({ current: questions, versions: [tableVersion({ schemaVersion: version, table: questions, migration: createTable(questions) })] }),
+  defineTableHistory({
+    current: reactionQuestions,
+    versions: [
+      tableVersion({ schemaVersion: version, table: questions, migration: createTable(questions) }),
+      tableVersion({
+        schemaVersion: releases.threadReactionQuestions.version, table: reactionQuestions,
+        migration: [
+          addColumns({ from: questions, to: reactionQuestions, columns: ["reaction"] }),
+          sqlData([`UPDATE workbench_thread_background_questionnaire_questions SET reaction = 1
+            WHERE (thread_id, questionnaire_id) IN (SELECT thread_id, id FROM workbench_thread_background_questionnaires WHERE reaction = 1)`]),
+        ],
+      }),
+    ],
+  }),
   defineTableHistory({ current: options, versions: [tableVersion({ schemaVersion: version, table: options, migration: createTable(options) })] }),
 ]);

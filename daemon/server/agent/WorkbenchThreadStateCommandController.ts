@@ -39,7 +39,7 @@ export interface WorkbenchThreadStateCommandPorts {
   setTitle(caller: { cwd: string; threadId: string }, title: string, currentTitle: string | undefined): Promise<void>;
   readStatus(threadId: string): Promise<string>;
   setStatus(caller: { cwd: string; threadId: string }, status: "completed" | "blocked"): Promise<void>;
-  /** The thread's open background questionnaires, reaction asks included. */
+  /** The thread's open background questionnaires, listed for the agent. */
   readOpenBackgroundQuestionnaires(threadId: string): Promise<readonly WorkbenchBackgroundQuestionnaire[]>;
 }
 
@@ -92,22 +92,16 @@ export default class WorkbenchThreadStateCommandController {
       this.ports.readWorkflow(threadId), this.ports.readTurnItems(threadId, signal), this.ports.readOpenBackgroundQuestionnaires(threadId),
     ]);
     signal.throwIfAborted();
-    const openQuestionnaires = openAsks.filter(({ request }) => !request.reaction).map(({ id }) => id);
     const { checklists, modes } = workflow.overlays;
 
     const unknown = proof ? reconcileProofOfWork(mergeProofs([proof]), checklists).unknownItems : [];
     const ledger: WorkflowLedgerEntry[] = proof ? [...workflow.ledger, { kind: "proof", proof }] : workflow.ledger;
     const transition = evaluateThreadStateTransition(ledger, modes, checklists, state);
     const message = transition.needsMessage ? messageNeed(transition.target) : null;
-    const leavesMode = Boolean(state.mode) && state.mode!.toLowerCase() !== transition.current?.toLowerCase();
-    const questionnaireBlock = openQuestionnaires.length && (leavesMode || state.status)
-      ? `${leavesMode ? "Mode changes" : "Status"} wait${leavesMode ? "" : "s"} on open background questionnaire${openQuestionnaires.length === 1 ? "" : "s"} ${openQuestionnaires.join(", ")}: request_user_input_wait once work depends on an answer, request_user_input_cancel once it no longer matters.`
-      : null;
     if (transition.undeclared.length) {
       logProcess({ source: "THREAD", subject: `mode ${state.mode}`, status: "invalid", detail: `requires undeclared checklists: ${transition.undeclared.join(", ")}` });
     }
     const refusals = [
-      ...questionnaireBlock ? [questionnaireBlock] : [],
       ...unknown.length ? [`Unknown checklist ids: ${unknown.join(", ")}.`] : [],
       ...transition.unknown ? [`Unknown mode "${state.mode}"; declared: ${modes.map(mode => mode.name).join(", ")}.`] : [],
       ...transition.unresolved.length ? [
@@ -165,7 +159,7 @@ export default class WorkbenchThreadStateCommandController {
       ...removed.length ? [`Removed from process documents, so no longer hidden from commits: ${removed.join(", ")}.`] : [],
       ...guards.length ? ["Tool guards:", ...guards.map(guard => `- ${guard.tools.join(", ")}: ${guard.command}`)] : [],
       ...openAsks.length
-        ? ["Open asks:", ...openAsks.map(({ id, request }) => `- ${id}${request.reaction ? " (reaction)" : ""}: ${request.title}`)]
+        ? ["Open asks:", ...openAsks.map(({ id, request }) => `- ${id}: ${request.title}`)]
         : [],
       ...backup ? [backup] : [],
       ...proof ? [this.proofReport(proof, items, ledger, workflow)] : [],

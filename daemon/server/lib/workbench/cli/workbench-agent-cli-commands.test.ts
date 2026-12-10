@@ -697,14 +697,14 @@ test("questionnaire CLI accepts descriptive headers without a fixed character ca
   const question = {
     header: "implementation approval",
     id: "approval",
-    options: [],
+    options: "text",
     question: "Should the approved implementation proceed?",
   };
   const accepted = await parseWorkbenchAgentCliCommand([
     "request", "user", "input", "--questions-json", JSON.stringify([question]),
   ], { callerThreadId: "thread/1", cwd: "C:/workspace" });
   assert.equal(accepted.kind, "request");
-  assert.deepEqual(accepted.request.body?.questions, [question]);
+  assert.deepEqual(accepted.request.body?.questions, [{ ...question, options: [] }]);
 });
 
 test("questionnaire CLI reports field validation separately from malformed JSON", async () => {
@@ -714,7 +714,7 @@ test("questionnaire CLI reports field validation separately from malformed JSON"
   const blankQuestion = await parse(JSON.stringify([{
     header: "details",
     id: "details",
-    options: [],
+    options: "text",
     question: "  ",
   }]));
   assert.equal(blankQuestion.kind, "error");
@@ -767,7 +767,7 @@ test("parses fixed thread, checkpoint, and Browse requests with cwd ownership", 
     question: "What should change?",
   }];
   const questionnaire = await parseWorkbenchAgentCliCommand([
-    "request", "user", "input", "--questions-json", JSON.stringify(questions),
+    "request", "user", "input", "--questions-json", JSON.stringify(questions.map(question => ({ ...question, options: "text" }))),
   ], { callerThreadId: "thread/1", cwd: "C:/workspace" });
   assert.equal(questionnaire.kind, "request");
   const questionnaireRequestKey = questionnaire.request.body?.requestKey;

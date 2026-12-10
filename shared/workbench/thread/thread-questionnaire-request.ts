@@ -1,8 +1,8 @@
 /*
  * Exports:
  * - WorkbenchQuestionnaireInputQuestion: loose questionnaire question accepted from model or wire input. Keywords: questionnaire, input, repair.
- * - repairQuestionnaireQuestion: fill missing question identity and clean options into the durable question shape. Keywords: questionnaire, repair, id, header.
- * - buildWorkbenchQuestionnaireRequest: assemble a durable questionnaire request, optionally about one permission subject or asking for a reaction, from loose input under shared presentation policy. Keywords: questionnaire, request, policy.
+ * - repairQuestionnaireQuestion: fill missing question identity and clean options into the durable question shape; a reaction question takes the fixed reaction set.
+ * - buildWorkbenchQuestionnaireRequest: assemble a durable questionnaire request, optionally about one permission subject, from loose input under shared presentation policy.
  * - buildWorkbenchApprovalRequest: assemble the fixed approval decision request from shared approval vocabulary. Keywords: questionnaire, approval, request.
  */
 
@@ -13,6 +13,7 @@ import type {
   WorkbenchUserInputRequest,
 } from "../../types.ts";
 import type { WorkbenchPermissionSubject } from "./thread-permission-subject.ts";
+import { WorkbenchReactions } from "./thread-reactions.ts";
 import { getQuestionnaireTitle } from "./thread-questionnaire-transcript.ts";
 import {
   WORKBENCH_APPROVAL_ALLOW_ONCE_LABEL,
@@ -32,6 +33,8 @@ export type WorkbenchQuestionnaireInputQuestion = {
   isSecret?: boolean;
   options: readonly WorkbenchUserInputOption[] | null;
   question?: string | null;
+  /** Its options are the fixed reaction set, whatever `options` says. */
+  reaction?: boolean;
 };
 
 function normalizeQuestionId(value: string | null | undefined, index: number) {
@@ -65,17 +68,18 @@ export function repairQuestionnaireQuestion(
   index: number,
   input: WorkbenchQuestionnaireInputQuestion,
 ): WorkbenchUserInputQuestion | null {
-  const options = repairQuestionOptions(input.options);
+  const options = input.reaction ? WorkbenchReactions.options() : repairQuestionOptions(input.options);
   const header = input.header?.trim() ?? "";
   const questionText = input.question?.trim() ?? "";
-  if (!header && !questionText && !options.length) return null;
+  if (!header && !questionText && !input.reaction && !options.length) return null;
   return {
-    allowOther: input.allowOther ?? true,
+    allowOther: input.reaction ? true : input.allowOther ?? true,
     header,
     id: normalizeQuestionId(input.id, index),
-    isSecret: input.isSecret ?? false,
+    isSecret: input.reaction ? false : input.isSecret ?? false,
     options,
     question: questionText || header || `Question ${index + 1}`,
+    ...(input.reaction ? { reaction: true as const } : {}),
   };
 }
 
@@ -83,7 +87,6 @@ export function buildWorkbenchQuestionnaireRequest(input: {
   id: string;
   questions: readonly WorkbenchQuestionnaireInputQuestion[];
   permission?: WorkbenchPermissionSubject | undefined;
-  reaction?: boolean;
 }): WorkbenchUserInputRequest {
   const questions = input.questions
     .map((question, index) => repairQuestionnaireQuestion(index, question))
@@ -92,7 +95,6 @@ export function buildWorkbenchQuestionnaireRequest(input: {
   return {
     id: input.id,
     ...(input.permission ? { permission: input.permission } : {}),
-    ...(input.reaction ? { reaction: true as const } : {}),
     questions: repaired,
     submitLabel: QUESTIONNAIRE_SUBMIT_LABEL,
     summary: repaired.length > 1 ? QUESTIONNAIRE_MULTI_QUESTION_SUMMARY : "",

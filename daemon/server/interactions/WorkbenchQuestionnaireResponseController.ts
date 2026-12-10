@@ -2,10 +2,10 @@
  * Exports:
  * - WorkbenchQuestionnaireResponseStatePort: atomic durable questionnaire settlement boundary.
  * - WorkbenchQuestionnaireResponseControllerOptions: approval owner, questionnaire waiter, harness, virtual-steer, admission, durable-state,
- *   background questionnaire, answer and reaction steer ports.
+ *   background questionnaire, answer and quiet answer steer ports.
  * - default WorkbenchQuestionnaireResponseController: submit a background questionnaire's answer as the user's own steer naming its
- *   questionnaire and where it was asked, removing it once held (the steer is its transcript record); submit a reaction ask's answer
- *   as the user's own steer that never starts a turn; admit a durable questionnaire's answer as a hold before routing (or bounce it on a
+ *   questionnaire and where it was asked, removing it once held (the steer is its transcript record); typed words wake the thread,
+ *   reaction picks alone queue without starting a turn; admit a durable questionnaire's answer as a hold before routing (or bounce it on a
  *   published compaction cause), resend a failed one, and route one answer to its live approval, or once any running compaction settled, to
  *   live delivery or managed continuation (carrying virtual steers), recording skills it activates; a continuation bounced for due
  *   compaction leaves the questionnaire pending.
@@ -29,7 +29,7 @@ import type {
   WorkbenchThreadLifecycle,
 } from "workbench-shared/workbench/thread/thread-state";
 import {
-  createWorkbenchQuestionnaireResponseInput, createWorkbenchReactionResponseInput,
+  createWorkbenchQuestionnaireResponseInput, isWorkbenchQuietAnswerInput,
 } from "workbench-shared/workbench/thread/thread-recovery-message";
 import {
   isWorkbenchMcpQuestionnaireRequestKey,
@@ -109,8 +109,8 @@ export interface WorkbenchQuestionnaireResponseControllerOptions {
   backgroundQuestionnaires: Pick<WorkbenchThreadBackgroundQuestionnaireController, "find" | "remove">;
   /** Submits an answer as the user's own steer: held at once, then a steer into a live turn, otherwise a new one. */
   submitAnswer(threadId: WorkbenchThreadId, answer: Pick<QueuedThreadMessage, "clientMessageId" | "input" | "context">): Promise<unknown>;
-  /** Submits a reaction as the user's own steer that only ever steers: with no running turn it waits for the next input. */
-  routeReaction(threadId: WorkbenchThreadId, clientMessageId: string, input: WorkbenchUserInput[]): Promise<void>;
+  /** Submits a reaction-only answer as the user's own steer that only ever steers: with no running turn it waits for the next input. */
+  queueQuietAnswer(threadId: WorkbenchThreadId, clientMessageId: string, input: WorkbenchUserInput[]): Promise<void>;
   /** The command recalling a thread around one of its items. */
   recallCommand(threadId: WorkbenchThreadId, itemId: string): string;
 }
@@ -182,7 +182,6 @@ export default class WorkbenchQuestionnaireResponseController {
       && entry.clientUserMessageId === request.requestKey)) {
       throw new Error("This answer is already on its way.");
     }
-    if (background?.request.reaction) return await this.admitReaction(request, threadId, background, mark);
     if (background) return await this.admitBackground(request, threadId, background, mark);
     if (!questionnaire) throw new Error("That questionnaire is no longer pending.");
     if (!request.skipAutoCompact && request.expectAutoCompact === false && this.options.knownAutoCompactCause(threadId)
@@ -207,7 +206,8 @@ export default class WorkbenchQuestionnaireResponseController {
 
   /**
    * Nothing waits on a background questionnaire, so its answer is the user's own steer whose text carries it, naming its questionnaire
-   * and where it was asked. The questionnaire leaves once the steer is held; a failed steer resends as any steer does.
+   * and where it was asked. Typed words make it an ordinary steer that wakes the thread; only reaction picks queue it quietly. The
+   * questionnaire leaves once the steer is held; a failed steer resends as any steer does.
    */
   private async admitBackground(
     request: WorkbenchQuestionnaireRespondRequest, threadId: WorkbenchThreadId, background: WorkbenchBackgroundQuestionnaire,
@@ -218,36 +218,21 @@ export default class WorkbenchQuestionnaireResponseController {
         await this.options.readSkills(threadId));
     }
     const activatedSkillPaths = Array.from(new Set(request.activatedSkillPaths?.map(path => path.trim()).filter(Boolean) ?? []));
-    const questions = Object.fromEntries(background.request.questions.map(question => [question.id, question.question]));
-    await this.options.submitAnswer(threadId, {
-      clientMessageId: request.requestKey,
-      input: joinUserInputs([
-        createWorkbenchQuestionnaireResponseInput(request.response, {
-          questionnaire: background.id, questions, askedAfterItemId: background.askedAfterItemId,
-          context: background.askedAfterItemId ? this.options.recallCommand(threadId, background.askedAfterItemId) : null,
-        }),
-        request.supplementalInput ?? [],
-      ]),
-      ...(activatedSkillPaths.length ? { context: { activatedSkillPaths } } : {}),
-    });
-    mark("admitted");
-    await this.options.backgroundQuestionnaires.remove(threadId, request.requestKey);
-    return { ok: true, route: "admitted" };
-  }
-
-  /** A reaction is the user's own steer that steers a live turn without ending its waits, else waits for the next input. */
-  private async admitReaction(
-    request: WorkbenchQuestionnaireRespondRequest, threadId: WorkbenchThreadId, background: WorkbenchBackgroundQuestionnaire,
-    mark: (phase: string) => void,
-  ): Promise<WorkbenchQuestionnaireRespondResult> {
-    await this.options.routeReaction(threadId, request.requestKey, joinUserInputs([
-      createWorkbenchReactionResponseInput(request.response, {
-        reactionAsk: background.id, question: background.request.questions[0]?.question ?? background.request.title,
-        askedAfterItemId: background.askedAfterItemId,
+    const input = joinUserInputs([
+      createWorkbenchQuestionnaireResponseInput(request.response, {
+        questionnaire: background.id, questions: background.request.questions, askedAfterItemId: background.askedAfterItemId,
+        context: background.askedAfterItemId ? this.options.recallCommand(threadId, background.askedAfterItemId) : null,
       }),
       request.supplementalInput ?? [],
-    ]));
-    mark("routed");
+    ]);
+    if (isWorkbenchQuietAnswerInput(input)) {
+      await this.options.queueQuietAnswer(threadId, request.requestKey, input);
+    } else {
+      await this.options.submitAnswer(threadId, {
+        clientMessageId: request.requestKey, input, ...(activatedSkillPaths.length ? { context: { activatedSkillPaths } } : {}),
+      });
+    }
+    mark("admitted");
     await this.options.backgroundQuestionnaires.remove(threadId, request.requestKey);
     return { ok: true, route: "admitted" };
   }

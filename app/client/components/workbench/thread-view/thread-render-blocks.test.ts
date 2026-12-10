@@ -14,7 +14,6 @@ import { createWorkbenchAgentMessageOutput, createWorkbenchAgentMessageText } fr
 import { createWorkbenchActivatedSkillsInput } from "workbench-shared/workbench/thread/thread-activated-skills";
 import {
   createWorkbenchQuestionnaireResponseInput,
-  createWorkbenchReactionResponseInput,
   createWorkbenchThreadRecoveryInput,
   createWorkbenchUnfinishedTurnInput,
 } from "workbench-shared/workbench/thread/thread-recovery-message";
@@ -160,16 +159,17 @@ test("hidden Workbench transport creates no render block without hiding ordinary
   assert.deepEqual(buildRenderableBlocks([mention]).flatMap(getRenderableBlockItems).map(({ id }) => id), [mention.id]);
 });
 
-test("background answer and reaction steers draw as their answered asks, unlike blocking answers", () => {
+test("background answer steers, reaction picks included, draw as their answered asks, unlike blocking answers", () => {
   const answerSteer = (id: string, content: UserInput[]) => withWorkbenchInputState(
     { clientId: null, content, id, type: "userMessage" as const }, { kind: "steer", status: "pending" },
   );
   const background = answerSteer("background", createWorkbenchQuestionnaireResponseInput(
     { answers: { seal: { answers: ["yes"] } } },
-    { questionnaire: 3, questions: { seal: "Seal it?" }, context: null, askedAfterItemId: null },
+    { questionnaire: 3, questions: [{ id: "seal", question: "Seal it?" }], context: null, askedAfterItemId: null },
   ));
-  const reaction = answerSteer("reaction", createWorkbenchReactionResponseInput(
-    { answers: { reaction: { answers: ["up"] } } }, { reactionAsk: 1, question: "Right call?", askedAfterItemId: null },
+  const reaction = answerSteer("reaction", createWorkbenchQuestionnaireResponseInput(
+    { answers: { call: { answers: ["up"] } } },
+    { questionnaire: 1, questions: [{ id: "call", question: "Right call?", reaction: true }], context: null, askedAfterItemId: null },
   ));
   const blocking = answerSteer("blocking", createWorkbenchQuestionnaireResponseInput({ answers: { route: { answers: ["/auto"] } } }));
   assert.deepEqual(

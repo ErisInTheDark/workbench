@@ -1128,6 +1128,8 @@ export interface WorkbenchUserInputQuestion {
   allowOther: boolean;
   isSecret: boolean;
   options: WorkbenchUserInputOption[];
+  /** Answered with the fixed reaction set as its options, plus an optional note. */
+  reaction?: true;
 }
 
 export interface WorkbenchApprovalCommandContext {
@@ -1165,8 +1167,6 @@ export interface WorkbenchUserInputRequest {
   approval?: WorkbenchUserInputApprovalContext;
   /** What a permission questionnaire asks about; absent for ordinary questionnaires. */
   permission?: import("./workbench/thread/thread-permission-subject.ts").WorkbenchPermissionSubject | undefined;
-  /** A background questionnaire asking only for a one-click reaction (and optional note) to its single question. */
-  reaction?: true;
   questions: WorkbenchUserInputQuestion[];
 }
 

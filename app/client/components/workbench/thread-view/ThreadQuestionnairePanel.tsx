@@ -2,24 +2,28 @@
  * Exports:
  * - ThreadWaitingQuestionnaire: one questionnaire waiting on the user, how the agent stands to it, where it was asked, and its draft
  *   and answer intents.
- * - ThreadWaitingQuestionnaireForm: one waiting questionnaire's live form, with a kept one's todo and dismiss actions; shared by the panel and the composer.
- * - default ThreadQuestionnairePanel: the status row's questions panel: every waiting questionnaire answerable in any order
- *   through the real form, one page at a time, each with a jump to where it was asked that can pin it into the composer;
- *   hidden pages stay mounted so typing survives a switch.
+ * - ThreadWaitingQuestionnaireForm: one waiting questionnaire's live form, with a kept one's todo and dismiss actions.
+ * - ThreadQuestionnairePageLabel/ThreadQuestionnairePageMenu: the composer's questionnaire pages, listed behind a picker that
+ *   dots the page the agent is stopped on and strikes through kept ones.
+ * - ThreadQuestionnaireWaitingBadge: the sidebar footer's corner dot, marking the question the agent is stopped on.
+ * - ThreadQuestionnaireWaitingTooltip: hover naming what waits.
+ * - ThreadQuestionnaireHeaderActions: lay buttons on a questionnaire title's first line.
  */
 "use client";
 
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import type {
   WorkbenchQuestionnaireDraft, WorkbenchSubmitUserInputRequestOptions, WorkbenchUserInputRequest, WorkbenchUserInputResponse,
 } from "workbench-shared/types";
 import type { InlineMentionHighlightSources } from "../../../workbench/thread/inline-mention-highlights";
-import IconButton from "../../ui/IconButton";
+import PressDragMenu from "../../ui/PressDragMenu";
 import PrimaryButton from "../../ui/PrimaryButton";
+import StateTooltip from "../../ui/StateTooltip";
+import WorkbenchCornerBadge from "../sidebar/WorkbenchCornerBadge";
 import { tooltip } from "../../ui/tooltip-attributes";
-import { ChevronLeftIcon, ChevronRightIcon, ClipboardListIcon, XIcon } from "../workbench-icons";
+import { ChevronDownIcon, ClipboardListIcon, XIcon } from "../workbench-icons";
+import { getWorkbenchThreadStatusClassName } from "../workbench-thread-status-colors";
 import type { DraftUpdate } from "./DraftSessionController";
-import ThreadQuestionnaireJumpButton from "./ThreadQuestionnaireJumpButton";
 import ThreadUserInputRequest from "./ThreadUserInputRequest";
 
 export interface ThreadWaitingQuestionnaire {
@@ -92,52 +96,82 @@ export function ThreadWaitingQuestionnaireForm({
   );
 }
 
-export default function ThreadQuestionnairePanel({ highlightSources, items, onPin, spellCheck }: {
-  highlightSources?: InlineMentionHighlightSources;
-  items: readonly ThreadWaitingQuestionnaire[];
-  /** Jumping to where a question was asked also pins it into the composer. */
-  onPin?(key: string): void;
-  spellCheck: boolean;
-}) {
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const selectedIndex = Math.max(0, items.findIndex(({ key }) => key === selectedKey));
-  const page = (offset: number) => setSelectedKey(items[selectedIndex + offset]?.key ?? null);
-  const pager = items.length > 1 ? (
-    <span className="flex shrink-0 items-center whitespace-nowrap">
-      <IconButton disabled={selectedIndex === 0} display="hover-border" label="Previous question" onClick={() => page(-1)} size="small">
-        <ChevronLeftIcon size={16} />
-      </IconButton>
-      <span className="px-0.5 text-[0.76em] font-medium tabular-nums text-fg/muted">{selectedIndex + 1} / {items.length}</span>
-      <IconButton
-        disabled={selectedIndex === items.length - 1} display="hover-border" label="Next question" onClick={() => page(1)} size="small"
-      >
-        <ChevronRightIcon size={16} />
-      </IconButton>
-    </span>
-  ) : null;
-  const headerActions = (item: ThreadWaitingQuestionnaire) => item.askedAfterItemId || pager ? (
-    // Header actions sit on the title's first line without growing the header: 2rem buttons against a 1.02em x 1.35 title line.
-    <span className="-my-[calc((2rem_-_1.377em)/2)] flex shrink-0 items-center gap-1">
-      {item.askedAfterItemId ? (
-        <ThreadQuestionnaireJumpButton itemId={item.askedAfterItemId} onJump={onPin ? () => onPin(item.key) : undefined} />
-      ) : null}
-      {pager}
-    </span>
-  ) : undefined;
+/** One composer page as its navigation names it: `blocking` marks the one the agent waits on, `kept` one it cancelled. */
+export interface ThreadQuestionnairePageLabel {
+  page: string;
+  label: string;
+  blocking: boolean;
+  kept: boolean;
+}
 
+/** The colour the sidebar gives a thread that needs the user now. */
+const WAITING_CLASS_NAME = getWorkbenchThreadStatusClassName("needs-attention-active");
+
+/** The toggle's corner dot on its own, in the thread attention colour, marking the question the agent is stopped on. */
+function WaitingDot() {
+  return <span aria-label="The agent is waiting on this" className={`size-2 shrink-0 rounded-full bg-current ${WAITING_CLASS_NAME}`} role="img" />;
+}
+
+/**
+ * The pages as a list behind a "2 / 4" picker, the way the composer's agent and model pickers list their choices; the
+ * blocking page carries the waiting dot, a kept one reads struck through like a cancelled questionnaire.
+ */
+export function ThreadQuestionnairePageMenu({ onPage, pages, shown }: {
+  onPage(page: string): void;
+  pages: readonly ThreadQuestionnairePageLabel[];
+  shown: string | null;
+}) {
+  if (pages.length < 2) return null;
+  const index = Math.max(0, pages.findIndex(({ page }) => page === shown));
   return (
-    <div data-thread-questionnaires="true">
-      {items.map((item, index) => (
-        <div className="px-3 py-2.5" hidden={index !== selectedIndex} key={item.key}>
-          <ThreadWaitingQuestionnaireForm
-            headerActions={headerActions(item)}
-            highlightSources={highlightSources}
-            item={item}
-            presentation="compact"
-            spellCheck={spellCheck}
-          />
-        </div>
-      ))}
-    </div>
+    <PressDragMenu
+      align="start"
+      items={pages.map(item => ({
+        id: item.page,
+        checked: item.page === shown,
+        content: (
+          <span className="flex min-w-0 items-center gap-2">
+            {item.blocking ? <WaitingDot /> : null}
+            <span className={`truncate ${item.kept ? "text-fg/muted line-through" : ""}`}>{item.label}</span>
+          </span>
+        ),
+      }))}
+      label="Waiting questions"
+      onSelect={onPage}
+      tooltip={null}
+    >
+      <span className="inline-flex items-center gap-1 text-[0.82em] font-medium tabular-nums">
+        {pages[index]?.blocking ? <WaitingDot /> : null}
+        {index + 1} / {pages.length}
+      </span>
+      <ChevronDownIcon size={14} />
+    </PressDragMenu>
   );
+}
+
+/** The sidebar footer's corner dot ("something here for you") on a glyph, in the thread attention colour. */
+export function ThreadQuestionnaireWaitingBadge({ children, shown }: { children: ReactNode; shown: boolean }) {
+  return (
+    <WorkbenchCornerBadge
+      badge={<span className={`size-full rounded-full bg-current ${WAITING_CLASS_NAME}`} />}
+      icon={children}
+      shown={shown}
+    />
+  );
+}
+
+/** Hover for whatever signals the waiting question, worded like the sidebar threads tab's, with every page listed. */
+export function ThreadQuestionnaireWaitingTooltip({ pages }: { pages: readonly ThreadQuestionnairePageLabel[] }) {
+  return (
+    <StateTooltip states={[{ icon: <WaitingDot />, label: "The agent is waiting on you" }]} title="Questions">
+      <ul className="m-0 flex list-none flex-col gap-0.5 p-0 text-[0.78rem] text-fg/muted">
+        {pages.map(({ label, page }) => <li className="truncate" key={page}>{label}</li>)}
+      </ul>
+    </StateTooltip>
+  );
+}
+
+/** Header actions sit on the title's first line without growing the header: 2rem buttons against a 1.02em x 1.35 title line. */
+export function ThreadQuestionnaireHeaderActions({ children }: { children: ReactNode }) {
+  return <span className="-my-[calc((2rem_-_1.377em)/2)] flex shrink-0 items-center gap-1">{children}</span>;
 }

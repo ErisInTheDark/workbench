@@ -23,9 +23,7 @@ import {
 import Disclosure from "../../ui/Disclosure";
 import ThreadDurationText from "./ThreadDurationText";
 import ThreadMessageTimestamp from "./ThreadMessageTimestamp";
-import { WorkbenchReactions } from "workbench-shared/workbench/thread/thread-reactions";
 import ThreadQuestionnaireAnswerPairs, { ThreadAskedSummaryLine } from "./ThreadQuestionnaireAnswerPairs";
-import { ThreadReactionAnswer } from "./ThreadReactionPicker";
 import ThreadStepRow from "./ThreadStepRow";
 import ThreadSummaryText from "./ThreadSummaryText";
 import { ThreadHydratedToolCallDetails } from "./ThreadToolCallDetails";
@@ -80,7 +78,8 @@ function parseQuestionOptions (value: unknown): WorkbenchUserInputOption[] {
   });
 }
 
-function parseQuestion (value: unknown, index: number) {
+/** `legacyReaction`: the whole request was a reaction ask, from before reactions became questions. */
+function parseQuestion (value: unknown, index: number, legacyReaction: boolean) {
   const record = asRecord(value);
   if (!record) {
     return null;
@@ -94,6 +93,7 @@ function parseQuestion (value: unknown, index: number) {
     isSecret: asBoolean(record.isSecret),
     options: parseQuestionOptions(record.options),
     question: asString(record.question),
+    reaction: legacyReaction || record.options === "reaction" || record.reaction === true,
   });
 }
 
@@ -107,7 +107,8 @@ function parseQuestionnaireRequest (value: unknown, requestId: string) {
   const summary = asString(record.summary)?.trim() ?? "";
   const submitLabel = asString(record.submitLabel)?.trim() ?? "";
   const questions = Array.isArray(record.questions)
-    ? record.questions.map((entry, index) => parseQuestion(entry, index)).filter((entry): entry is WorkbenchUserInputQuestion => entry !== null)
+    ? record.questions.map((entry, index) => parseQuestion(entry, index, record.reaction === true))
+      .filter((entry): entry is WorkbenchUserInputQuestion => entry !== null)
     : [];
 
   if (!title && !summary && !questions.length) {
@@ -116,7 +117,6 @@ function parseQuestionnaireRequest (value: unknown, requestId: string) {
 
   return {
     id: requestId,
-    ...(record.reaction === true ? { reaction: true as const } : {}),
     questions,
     submitLabel,
     summary,
@@ -244,16 +244,12 @@ function ThreadQuestionnaireHistorySummary ({
   request: WorkbenchUserInputRequest | null;
   response: WorkbenchUserInputResponse | null;
 }) {
-  const reactionAnswer = request?.reaction && response ? WorkbenchReactions.read(response) : null;
-
   return (
     <div className="flex min-w-0 flex-1 flex-col">
       <ThreadAskedSummaryLine askedAfterItemId={askedAfterItemId} insideDisclosure>
         {renderQuestionnaireHistorySummary(request)}
       </ThreadAskedSummaryLine>
-      {isOpen ? null : reactionAnswer ? (
-        <ThreadReactionAnswer answeredAt={answeredAt} note={reactionAnswer.note} picked={reactionAnswer.picked} />
-      ) : (
+      {isOpen ? null : (
         <ThreadQuestionnaireAnswerPairs answeredAt={answeredAt} pairs={request ? buildQuestionnaireTranscriptPairs(request, response) : []} />
       )}
     </div>

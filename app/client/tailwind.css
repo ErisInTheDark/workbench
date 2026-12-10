@@ -6,7 +6,15 @@
 @import "./tailwind/scrollbar-utilities.css";
 @import "./tailwind/loading-utilities.css";
 
-@custom-variant coarse-touch (@media (hover: none) and (pointer: coarse));
+/* A vis PhoneFrame forces touch rules on, since a mockup page's pointer is a mouse. */
+@custom-variant coarse-touch {
+  @media (hover: none) and (pointer: coarse) {
+    @slot;
+  }
+  &:where([data-vis-coarse-touch] *) {
+    @slot;
+  }
+}
 @custom-variant code-wrap (&:where([data-thread-codeblock-wrap=true] *));
 @custom-variant thread-rows (& > li[data-thread-status-tone]);
 @custom-variant hold-filled (&:has([data-hold-filled]));
@@ -110,6 +118,21 @@
   ::highlight(search-match) {
     background-color: color-mix(in srgb, var(--attention) 30%, transparent);
     color: var(--text);
+  }
+
+  /* While the composer shows a question, the transcript around the words it was asked after steps back. */
+  [data-thread-scroll-target] :is([data-thread-jump-items], [data-thread-agent-message]) {
+    transition: opacity var(--transition-duration-surface) var(--ease-surface);
+  }
+  /*
+   * Entries without the lead dim whole; consecutive commentary shares one entry, so its other messages dim one by one.
+   * Pointing at or focusing a dimmed one brings it back to read.
+   */
+  [data-thread-scroll-target]:has([data-questionnaire-lead]) :is(
+    [data-thread-jump-items]:not(:has([data-thread-jump-items], [data-questionnaire-lead])),
+    [data-thread-agent-message]:not([data-questionnaire-lead])
+  ):not(:hover, :focus-within) {
+    opacity: 0.4;
   }
 }
 

@@ -4,8 +4,9 @@
  * - normalizeQuestionnaireSummaryLabel: collapse whitespace for compact labels. Keywords: questionnaire, label, whitespace.
  * - truncateQuestionnaireSummaryLabel: bound compact labels without truncating the full title. Keywords: questionnaire, label, truncation.
  * - getSingleQuestionnaireSummaryLabel/getQuestionnaireTopicLabel: derive compact readable labels for questionnaire requests. Keywords: questionnaire, summary, label.
- * - getQuestionnairePromptText/getQuestionnaireAnswerMarkdown: convert questionnaire prompts and answers into readable Markdown text. Keywords: questionnaire, answer, markdown.
- * - buildQuestionnaireTranscriptPairs: create prompt/answer transcript pairs for client rendering and context reorientation. Keywords: questionnaire, transcript, projection.
+ * - getQuestionnairePromptText/getQuestionnaireAnswerMarkdown: convert questionnaire prompts and answers (reaction picks by label) into readable Markdown text.
+ * - QuestionnaireTranscriptPair/buildQuestionnaireTranscriptPairs: prompt/answer transcript pairs for client rendering, a reaction
+ *   question's picks apart from its note.
  */
 
 import type {
@@ -13,6 +14,7 @@ import type {
   WorkbenchUserInputRequest,
   WorkbenchUserInputResponse,
 } from "../../types.ts";
+import { WorkbenchReactions, type WorkbenchReactionId } from "./thread-reactions.ts";
 
 export function getQuestionnaireTitle(request: {
   title: string;
@@ -68,6 +70,10 @@ export function getQuestionnaireAnswerMarkdown(question: WorkbenchUserInputQuest
   if (!answers.length) {
     return "";
   }
+  if (question.reaction) {
+    const { picked, note } = WorkbenchReactions.read(answers);
+    return [picked.map(id => WorkbenchReactions.get(id).label).join(" · "), note].filter(Boolean).join("\n\n");
+  }
 
   const optionDescriptionsByLabel = new Map(question.options.map((option) => [option.label, option.description.trim()]));
   return answers.map((answer) => {
@@ -80,20 +86,27 @@ export function getQuestionnaireAnswerMarkdown(question: WorkbenchUserInputQuest
   }).join("\n\n");
 }
 
-export function buildQuestionnaireTranscriptPairs(request: WorkbenchUserInputRequest, response: WorkbenchUserInputResponse | null) {
+/** One answered question; a reaction question's picks come apart from its note, which is all its bubble holds. */
+export interface QuestionnaireTranscriptPair {
+  /** The whole answer, as copied. */
+  answerMarkdown: string;
+  promptText: string;
+  reaction?: { picked: WorkbenchReactionId[]; note: string };
+}
+
+export function buildQuestionnaireTranscriptPairs(
+  request: WorkbenchUserInputRequest, response: WorkbenchUserInputResponse | null,
+): QuestionnaireTranscriptPair[] {
   if (!response) {
     return [];
   }
 
-  return request.questions.map((question, index) => {
+  return request.questions.flatMap((question, index) => {
     const answerMarkdown = getQuestionnaireAnswerMarkdown(question, response);
-    if (!answerMarkdown) {
-      return null;
-    }
-
-    return {
-      answerMarkdown,
-      promptText: getQuestionnairePromptText(request, question, index),
-    };
-  }).filter((pair): pair is { answerMarkdown: string; promptText: string } => pair !== null);
+    if (!answerMarkdown) return [];
+    const promptText = getQuestionnairePromptText(request, question, index);
+    return [question.reaction
+      ? { answerMarkdown, promptText, reaction: WorkbenchReactions.read(response.answers[question.id]?.answers ?? []) }
+      : { answerMarkdown, promptText }];
+  });
 }

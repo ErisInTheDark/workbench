@@ -1,6 +1,6 @@
 /*
  * No production exports. Tests protect recovery identity, classification, collisions, bare resumes, per-part display hiding and reading
- * the background answers and reactions steers carry.
+ * the background answers steers carry (old reaction asks included) and which of them are quiet.
  */
 
 import assert from "node:assert/strict";
@@ -13,7 +13,6 @@ import {
   WORKBENCH_THREAD_RECOVERY_MESSAGE,
   WORKBENCH_UNFINISHED_TURN_MESSAGE,
   createWorkbenchQuestionnaireResponseInput,
-  createWorkbenchReactionResponseInput,
   createWorkbenchThreadRecoveryId,
   createWorkbenchThreadRecoveryInput,
   createWorkbenchUnfinishedTurnInput,
@@ -21,7 +20,7 @@ import {
   isWorkbenchHiddenSystemSteerInput,
   isWorkbenchQuestionnaireResponsePart,
   isWorkbenchQuestionnaireResponseInput,
-  isWorkbenchReactionResponseInput,
+  isWorkbenchQuietAnswerInput,
   isWorkbenchThreadRecoveryEligible,
   isWorkbenchThreadRecoveryInput,
   isWorkbenchThreadRecoveryUserMessage,
@@ -55,15 +54,20 @@ test("deterministic seeds create stable provider-safe recovery ids", () => {
 test("manual recovery follows inactive Workbench lifecycle without competing with pending input", () => {
   const interruptedTurn = { completedAt: 1, durationMs: 1, error: null, id: "turn", items: [], itemsView: "full" as const, startedAt: 1, status: "interrupted" as const };
   const attention = { kind: "needsAttention", reason: "noActiveTurn", settled: false } as const;
-  assert.equal(isWorkbenchThreadRecoveryEligible({ turns: [interruptedTurn] }, attention, false), true);
-  assert.equal(isWorkbenchThreadRecoveryEligible({ turns: [interruptedTurn] }, { kind: "stopped", reason: "userMarkedStopped", settled: false }, false), true);
-  assert.equal(isWorkbenchThreadRecoveryEligible({ turns: [interruptedTurn] }, { kind: "needsAttention", reason: "interrupted", settled: false, turnId: fixtureIdentityValues.WorkbenchTurnId["turn"] }, false), true);
-  assert.equal(isWorkbenchThreadRecoveryEligible({ turns: [interruptedTurn] }, { kind: "needsAttention", reason: "providerFailed", settled: false, turnId: fixtureIdentityValues.WorkbenchTurnId["turn"], error: "Model at capacity." }, false), true);
-  assert.equal(isWorkbenchThreadRecoveryEligible({ turns: [interruptedTurn] }, attention, true), false);
-  assert.equal(isWorkbenchThreadRecoveryEligible({ turns: [interruptedTurn] }, { kind: "needsAttention", reason: "pendingInput", requestKey: "request", settled: false, turnId: fixtureIdentityValues.WorkbenchTurnId["turn"] }, false), false);
-  assert.equal(isWorkbenchThreadRecoveryEligible({ turns: [interruptedTurn] }, { kind: "completed", reason: "userCompleted", settled: false }, false), false);
-  assert.equal(isWorkbenchThreadRecoveryEligible({ turns: [interruptedTurn] }, attention, false, "comment"), false);
-  assert.equal(isWorkbenchThreadRecoveryEligible({ turns: [{ ...interruptedTurn, completedAt: null, status: "inProgress" }] }, attention, false), false);
+  const completed = { kind: "completed", reason: "userCompleted", settled: false } as const;
+  const idle = { hasPendingUserInput: false };
+  const turns = [interruptedTurn];
+  assert.equal(isWorkbenchThreadRecoveryEligible({ turns }, attention, idle), true);
+  assert.equal(isWorkbenchThreadRecoveryEligible({ turns }, { kind: "stopped", reason: "userMarkedStopped", settled: false }, idle), true);
+  assert.equal(isWorkbenchThreadRecoveryEligible({ turns }, { kind: "needsAttention", reason: "interrupted", settled: false, turnId: fixtureIdentityValues.WorkbenchTurnId["turn"] }, idle), true);
+  assert.equal(isWorkbenchThreadRecoveryEligible({ turns }, { kind: "needsAttention", reason: "providerFailed", settled: false, turnId: fixtureIdentityValues.WorkbenchTurnId["turn"], error: "Model at capacity." }, idle), true);
+  assert.equal(isWorkbenchThreadRecoveryEligible({ turns }, attention, { hasPendingUserInput: true }), false);
+  assert.equal(isWorkbenchThreadRecoveryEligible({ turns }, { kind: "needsAttention", reason: "pendingInput", requestKey: "request", settled: false, turnId: fixtureIdentityValues.WorkbenchTurnId["turn"] }, idle), false);
+  assert.equal(isWorkbenchThreadRecoveryEligible({ turns }, completed, idle), false);
+  assert.equal(isWorkbenchThreadRecoveryEligible({ turns }, completed, { ...idle, hasQueuedAnswer: true }), true, "a queued reaction can be resumed");
+  assert.equal(isWorkbenchThreadRecoveryEligible({ turns }, attention, { ...idle, controlsMode: "comment" }), false);
+  assert.equal(isWorkbenchThreadRecoveryEligible({ turns: [{ ...interruptedTurn, completedAt: null, status: "inProgress" }] }, attention,
+    { ...idle, hasQueuedAnswer: true }), false);
 });
 
 test("recovery control inputs reject extra content outside their reserved envelope", () => {
@@ -164,24 +168,50 @@ test("an answer opening a joined message hides only itself; the text after it st
   ]);
 });
 
-test("background answers and reactions read back for display; blocking answers and plain text do not", () => {
+test("background answers read back for display, quiet only when reaction picks are all they carry", () => {
   const background = createWorkbenchQuestionnaireResponseInput({ answers: { route: { answers: ["approved"] } } }, {
-    questionnaire: 4, questions: { route: "Ship it?" }, context: "recall item-1", askedAfterItemId: "item-1",
+    questionnaire: 4, questions: [{ id: "route", question: "Ship it?" }], context: "recall item-1", askedAfterItemId: "item-1",
   });
-  const [reaction] = createWorkbenchReactionResponseInput({ answers: { reaction: { answers: ["never", "  keep sqlite  "] } } }, {
-    reactionAsk: 2, question: "Swap to postgres?", askedAfterItemId: null,
+  const reactionQuestions = [{ id: "swap", question: "Swap to postgres?", reaction: true as const }];
+  const picksOnly = createWorkbenchQuestionnaireResponseInput({ answers: { swap: { answers: ["never"] } } }, {
+    questionnaire: 2, questions: reactionQuestions, context: null, askedAfterItemId: null,
   });
-  assert.ok(reaction?.type === "text");
-  const joined = [{ ...reaction, text: `${reaction.text}\n\nalso this` }];
-  assert.deepEqual(readWorkbenchSteerAnswers([...background, ...joined]), [
-    { kind: "background", questionnaire: 4, questions: { route: "Ship it?" }, response: { answers: { route: { answers: ["approved"] } } }, askedAfterItemId: "item-1" },
-    { kind: "reaction", reactionAsk: 2, question: "Swap to postgres?", picked: ["never"], note: "keep sqlite", askedAfterItemId: null },
+  const [noted] = createWorkbenchQuestionnaireResponseInput({ answers: { swap: { answers: ["never", "  keep sqlite  "] } } }, {
+    questionnaire: 2, questions: reactionQuestions, context: null, askedAfterItemId: null,
+  });
+  assert.ok(noted?.type === "text");
+  assert.deepEqual(readWorkbenchSteerAnswers([...background, ...picksOnly, noted]), [
+    {
+      questionnaire: 4, questions: { route: "Ship it?" }, reactionQuestionIds: [], response: { answers: { route: { answers: ["approved"] } } },
+      askedAfterItemId: "item-1", quiet: false,
+    },
+    {
+      questionnaire: 2, questions: { swap: "Swap to postgres?" }, reactionQuestionIds: ["swap"],
+      response: { answers: { swap: { answers: ["never"] } } }, askedAfterItemId: null, quiet: true,
+    },
+    {
+      questionnaire: 2, questions: { swap: "Swap to postgres?" }, reactionQuestionIds: ["swap"],
+      response: { answers: { swap: { answers: ["never", "  keep sqlite  "] } } }, askedAfterItemId: null, quiet: false,
+    },
   ]);
+  assert.equal(isWorkbenchQuietAnswerInput(picksOnly), true);
+  assert.equal(isWorkbenchQuietAnswerInput([noted]), false, "a typed note wakes");
+  assert.equal(isWorkbenchQuietAnswerInput(background), false);
+  const joined = [{ ...picksOnly[0]!, text: `${(picksOnly[0] as { text: string }).text}\n\nalso this` }];
   assert.deepEqual(unwrapWorkbenchSteerDisplayInput(joined).map(part => part.type === "text" && part.text), ["also this"]);
-  assert.equal(isWorkbenchHiddenSystemSteerInput([reaction]), true);
-  assert.equal(isWorkbenchReactionResponseInput([reaction]), true);
-  assert.equal(isWorkbenchReactionResponseInput(background), false);
+  assert.equal(isWorkbenchQuietAnswerInput(joined), false, "typed words beside picks wake");
+  assert.equal(isWorkbenchHiddenSystemSteerInput(picksOnly), true);
   assert.deepEqual(readWorkbenchSteerAnswers(createWorkbenchQuestionnaireResponseInput({ answers: { route: { answers: ["approved"] } } })), []);
+});
+
+test("reaction asks from before reactions became questions still read back, as quiet one-question answers", () => {
+  const body = { reactionAsk: 2, question: "Swap?", reactions: [{ reaction: "Absolutely not", meaning: "never" }], note: "keep sqlite" };
+  const legacy = [{ text: `<wb:reaction-response>\n${JSON.stringify(body)}\n</wb:reaction-response>`, text_elements: [], type: "text" as const }];
+  assert.deepEqual(readWorkbenchSteerAnswers(legacy), [{
+    questionnaire: 2, questions: { reaction: "Swap?" }, reactionQuestionIds: ["reaction"],
+    response: { answers: { reaction: { answers: ["never", "keep sqlite"] } } }, askedAfterItemId: null, quiet: true,
+  }]);
+  assert.equal(isWorkbenchQuietAnswerInput(legacy), true);
   assert.deepEqual(readWorkbenchSteerAnswers([{ text: "<wb:reaction-response>\nnot JSON\n</wb:reaction-response>", text_elements: [], type: "text" }]), []);
 });
 

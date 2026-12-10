@@ -15,6 +15,7 @@ import { WorkbenchTaskSliceRequestSchema } from "../lib/workbench/commands/task-
 import { WorkbenchMcpRequestSchema, workbenchMcpFailure } from "../lib/workbench/commands/mcp-command-definitions";
 import { mcpToolRequestDecision, mcpToolRequestQuestions, mcpToolRequestResponse } from "workbench-shared/workbench/mcp/mcp-tool-request";
 import { buildWorkbenchQuestionnaireRequest } from "workbench-shared/workbench/thread/thread-questionnaire-request";
+import { WorkbenchReactions } from "workbench-shared/workbench/thread/thread-reactions";
 import type { WorkbenchPermissionSubject } from "workbench-shared/workbench/thread/thread-permission-subject";
 import { UserAvailability } from "workbench-shared/workbench/thread/user-availability";
 import type { McpPermissionAsk } from "../mcp-servers/WorkbenchMcpServerController";
@@ -418,21 +419,19 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         };
         const blocking = async (requestKey: string | undefined, questions: WorkbenchRequestUserInputCommandInput["questions"], confirm: true | undefined) => {
           try {
-            return Response.json(await questionnaires.request({
+            const response = await questionnaires.request({
               cwd: request.cwd, callerThreadId: threadId, questions, ...requestKey ? { requestKey } : {},
               ...confirm ? { confirmBlockUntilUserAvailability: true } : {},
-            }, signal));
+            }, signal);
+            const reactionQuestionIds = buildWorkbenchQuestionnaireRequest({ id: "reactions", questions }).questions
+              .flatMap(question => question.reaction ? [question.id] : []);
+            return Response.json(WorkbenchReactions.describe(response, reactionQuestionIds));
           } catch (error) {
             if (!UserAvailability.isAway(error)) throw error;
             return Response.json({ error: error.message }, { status: 409 });
           }
         };
         if (request.action === "cancel") return await agentFacing(async () => plainText(await backgroundQuestionnaires.renderCancel(threadId, request.ids)));
-        if (request.action === "react") {
-          return await agentFacing(async () => plainText(await backgroundQuestionnaires.renderReactionAsk({
-            threadId, requestKey: request.requestKey, question: request.question,
-          })));
-        }
         if (request.action === "wait") {
           // The row stays, marked waiting, until the answer resolves it, so a reload replays this wait with the same questions.
           const waited = await backgroundQuestionnaires.beginWait(threadId, request.id).catch((error: unknown) => error instanceof Error ? error : new Error(String(error)));

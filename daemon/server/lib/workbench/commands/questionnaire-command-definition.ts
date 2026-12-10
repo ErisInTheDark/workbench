@@ -1,13 +1,11 @@
 /*
  * Exports:
- * - WorkbenchRequestUserInputSchema: validate public questionnaire fields with repairable identity, uncapped counts, background asking and
- *   away-user confirmation.
+ * - WorkbenchRequestUserInputSchema: validate public questionnaire fields (options as choices, "text" or "reaction") with repairable
+ *   identity, uncapped counts, background asking and away-user confirmation.
  * - WorkbenchRequestUserInputCommandSchema/WorkbenchRequestUserInputCommandInput: validate one trusted questionnaire request with stable replay identity.
- * - WorkbenchQuestionnaireCommandSchema/WorkbenchQuestionnaireCommandInput: validate one trusted questionnaire ask, wait, cancel or
- *   reaction ask request.
+ * - WorkbenchQuestionnaireCommandSchema/WorkbenchQuestionnaireCommandInput: validate one trusted questionnaire ask, wait or cancel request.
  * - WORKBENCH_QUESTIONNAIRE_COMMANDS: expose request_user_input (a steer-safe, reload-preserved Code Mode long wait, or a background ask
- *   returning at once), request_user_input_wait (the same long wait on a background questionnaire), request_user_input_cancel and the
- *   deferred request_user_reaction.
+ *   returning at once), request_user_input_wait (the same long wait on a background questionnaire) and request_user_input_cancel.
  */
 import { randomUUID } from "node:crypto";
 
@@ -34,15 +32,27 @@ const optionSchema = z.object({
 const questionSchema = z.object({
   header: z.string().optional().describe("Short topic label; hidden for a single question."),
   id: requiredText.optional().describe("Answer key for the response; generated when omitted."),
-  options: z.array(optionSchema),
+  options: z.union([
+    z.array(optionSchema).min(1, "Ask for free text with \"text\", not an empty list."),
+    z.literal("text"),
+    z.literal("reaction"),
+  ]).describe("Choices; \"text\" for a written answer; \"reaction\" for a one-click reaction (perfect, looks good, try again, absolutely not, huh?, defer) with an optional note."),
   question: requiredText.describe("Full question text; used as the title for a single question."),
 }).strict();
 
-const questionsSchema = z.array(questionSchema).min(1);
+/** What the daemon receives: options as a list (empty for a written answer), or a reaction question. */
+const bodyQuestionSchema = z.object({
+  header: z.string().optional(),
+  id: requiredText.optional(),
+  options: z.array(optionSchema),
+  question: requiredText,
+  reaction: z.literal(true).optional(),
+}).strict();
+
 const questionnaireId = z.number().int().positive();
 
 export const WorkbenchRequestUserInputSchema = z.object({
-  questions: questionsSchema,
+  questions: z.array(questionSchema).min(1),
   background: z.literal(true).optional().describe("Return its id at once instead of waiting; the answer arrives later as a user message."),
   ...ConfirmBlockUntilUserAvailabilityField,
 }).strict();
@@ -52,7 +62,7 @@ const caller = { callerThreadId: requiredText, cwd: requiredText };
 export const WorkbenchRequestUserInputCommandSchema = z.object({
   /** Absent from calls preserved across a reload by daemons that predate other actions. */
   action: z.literal("ask").optional(),
-  questions: questionsSchema,
+  questions: z.array(bodyQuestionSchema).min(1),
   ...caller,
   requestKey: requiredText
     .refine((value) => value.startsWith(WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX))
@@ -63,17 +73,17 @@ export const WorkbenchRequestUserInputCommandSchema = z.object({
 
 export type WorkbenchRequestUserInputCommandInput = z.infer<typeof WorkbenchRequestUserInputCommandSchema>;
 
-const reactionQuestion = requiredText.describe("The call or claim to confirm, as one question.");
-
 export const WorkbenchQuestionnaireCommandSchema = z.union([
   WorkbenchRequestUserInputCommandSchema,
   z.object({ action: z.literal("wait"), id: questionnaireId, ...caller, ...ConfirmBlockUntilUserAvailabilityBodyField }).strict(),
   z.object({ action: z.literal("cancel"), ids: z.array(questionnaireId).min(1), ...caller }).strict(),
-  z.object({
-    action: z.literal("react"), question: reactionQuestion, ...caller,
-    requestKey: requiredText.refine((value) => value.startsWith(WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX)),
-  }).strict(),
 ]);
+
+/** The tool's `options` forms as the body's: a reaction question takes the fixed reaction set once the daemon builds it. */
+function bodyQuestion({ options, ...question }: z.infer<typeof questionSchema>): z.infer<typeof bodyQuestionSchema> {
+  return options === "reaction" ? { ...question, options: [], reaction: true }
+    : { ...question, options: options === "text" ? [] : options };
+}
 
 export type WorkbenchQuestionnaireCommandInput = z.infer<typeof WorkbenchQuestionnaireCommandSchema>;
 
@@ -92,7 +102,7 @@ function parseQuestionnaireIds(args: string[]) {
 }
 
 const requestUserInput = defineWorkbenchAgentCommand({
-  description: "Ask one or more questions and wait for the user response, or with background get its id at once; options are uncapped, and an empty list requests freeform text.",
+  description: "Ask one or more questions and wait for the user response, or with background get its id at once; options are uncapped.",
   helpGroups: ["questionnaire"],
   inputSchema: WorkbenchRequestUserInputSchema,
   mcpCodeModeEligible: true,
@@ -119,7 +129,7 @@ const requestUserInput = defineWorkbenchAgentCommand({
       action: "ask",
       callerThreadId: requireCallerThreadId(callerThreadId),
       cwd,
-      questions: input.questions,
+      questions: input.questions.map(bodyQuestion),
       requestKey: `${WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX}${randomUUID()}`,
       ...input.background ? { background: true } : {},
       ...UserAvailability.body(input),
@@ -149,7 +159,7 @@ const requestUserInputWait = defineWorkbenchAgentCommand({
 });
 
 const requestUserInputCancel = defineWorkbenchAgentCommand({
-  description: "Cancel background questionnaires or reaction asks by id.",
+  description: "Cancel background questionnaires by id.",
   effects: { destructive: true, readOnly: false },
   helpGroups: ["questionnaire"],
   inputSchema: z.object({ ids: z.array(questionnaireId).min(1) }).strict(),
@@ -162,24 +172,4 @@ const requestUserInputCancel = defineWorkbenchAgentCommand({
   },
 });
 
-const requestUserReaction = defineWorkbenchAgentCommand({
-  description: "Ask the user to react to one call or claim (perfect, looks good, try again, absolutely not, huh?, defer, optional note) without waiting; returns its id at once.",
-  helpGroups: ["questionnaire"],
-  inputSchema: z.object({ question: reactionQuestion }).strict(),
-  mcpCodeModeEligible: true,
-  mcpDeferred: true,
-  parseCliArgs(args) {
-    const flags = new WorkbenchAgentCommandFlags(args, { values: ["--question"] });
-    return { question: flags.required("--question") };
-  },
-  usage: "wb request user reaction --question <text>",
-  words: ["request", "user", "reaction"],
-  buildRequest({ question }, { callerThreadId, cwd }) {
-    return postWorkbenchAgentCommand(QUESTIONNAIRE_PATH, {
-      action: "react", callerThreadId: requireCallerThreadId(callerThreadId), cwd, question,
-      requestKey: `${WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX}${randomUUID()}`,
-    }, "native");
-  },
-});
-
-export const WORKBENCH_QUESTIONNAIRE_COMMANDS = [requestUserInput, requestUserInputWait, requestUserInputCancel, requestUserReaction] as const;
+export const WORKBENCH_QUESTIONNAIRE_COMMANDS = [requestUserInput, requestUserInputWait, requestUserInputCancel] as const;

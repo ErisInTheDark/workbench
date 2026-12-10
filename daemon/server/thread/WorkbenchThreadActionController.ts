@@ -1,14 +1,14 @@
 /*
  * Exports:
  * - WorkbenchThreadActionOwners: shared identity, profile/state, project, virtual-steer and transcript owners.
- * - default WorkbenchThreadActionController: own WB actions, user messages held on receipt then routed (bouncing only on a published compaction cause; background questionnaire answers route the same way), full thread stop halting the thread's subagents, user shell stops and queue skips, user wait cuts, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, user compaction that opens before holding its questionnaire, virtual-steer routing, compaction-queue adoption, agent messages queued behind compaction or held for the user and opening the next admitted input, reactions admitted as user steers that steer a running turn or else become holds opening the next input without starting one, queued messages kept for a questionnaire's answer, and steer redelivery.
+ * - default WorkbenchThreadActionController: own WB actions, user messages held on receipt then routed (bouncing only on a published compaction cause; background questionnaire answers route the same way), full thread stop halting the thread's subagents, user shell stops and queue skips, user wait cuts, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, user compaction that opens before holding its questionnaire, virtual-steer routing, compaction-queue adoption, agent messages queued behind compaction or held for the user and opening the next admitted input, reaction-only answers admitted as user steers that steer a running turn or else become holds opening the next input without starting one, queued messages kept for a questionnaire's answer, and steer redelivery.
  */
 import { randomUUID } from "node:crypto";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { ThreadPayload, WorkbenchHarness, WorkbenchPendingUserInputRequest, WorkbenchSkillSummary } from "workbench-shared/types";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import { createWorkbenchTextInput, WorkbenchUserInputSchema, type WorkbenchUserInput } from "workbench-shared/workbench/provider/provider-input";
-import { isWorkbenchBareResumeInput, isWorkbenchReactionResponseInput } from "workbench-shared/workbench/thread/thread-recovery-message";
+import { isWorkbenchBareResumeInput, isWorkbenchQuietAnswerInput } from "workbench-shared/workbench/thread/thread-recovery-message";
 import { WorkbenchThreadCreationNotDispatchedError } from "workbench-shared/workbench/provider/provider-thread";
 import {
   workbenchThreadActions, type WorkbenchThreadActionMap, type WorkbenchThreadCreate,
@@ -105,9 +105,9 @@ function stateTarget({ identity, harness }: ActionTarget) {
   return { projectId: identity.projectId, identity: { harness, threadId: identity.threadId } };
 }
 
-/** Agent messages and reactions follow the thread into its next input; the user never has to resend them. */
+/** Agent messages and reaction-only answers follow the thread into its next input; the user never has to resend them. */
 function isAgentCarriedInput(input: Parameters<typeof readWorkbenchAgentMessageInput>[0]) {
-  return Boolean(readWorkbenchAgentMessageInput(input)) || isWorkbenchReactionResponseInput(input);
+  return Boolean(readWorkbenchAgentMessageInput(input)) || isWorkbenchQuietAnswerInput(input);
 }
 
 /** A history read reports its turns only when it covered just those turns. */
@@ -717,11 +717,11 @@ export default class WorkbenchThreadActionController {
   }
 
   /**
-   * A reaction is a user steer whose text carries it, admitted and held exactly as one, that leaves the agent's waits alone. It
-   * only ever steers: with no running turn its hold becomes a reaction hold opening the thread's next input, never starting a turn
-   * or asking for the user's attention.
+   * A reaction-only answer is a user steer whose text carries it, admitted and held exactly as one, that leaves the agent's waits
+   * alone. It only ever steers: with no running turn its hold becomes a reaction hold opening the thread's next input, never starting
+   * a turn or asking for the user's attention; the composer offers resume meanwhile.
    */
-  async routeReaction(threadId: WorkbenchThreadId, clientMessageId: string, input: WorkbenchUserInput[]) {
+  async queueQuietAnswer(threadId: WorkbenchThreadId, clientMessageId: string, input: WorkbenchUserInput[]) {
     const { identity } = await this.target(threadId);
     const turn = (await this.owners.transcript.read({ threadId: identity.threadId, turnLimit: 1 }))?.turns.at(-1);
     if (!turn) throw new Error("The thread has no turn to hold this reaction on.");

@@ -62,7 +62,7 @@ export default class WorkbenchInteractionsFeature {
     facts: Pick<WorkbenchThreadFactsFeature, "readThreadSkills" | "recordUserSkillActivations" | "backgroundQuestionnaires">;
     /** Thread actions are built after this feature; read at call time. */
     submitAnswer(threadId: WorkbenchThreadId, answer: Pick<QueuedThreadMessage, "clientMessageId" | "input" | "context">): Promise<unknown>;
-    routeReaction(threadId: WorkbenchThreadId, clientMessageId: string, input: WorkbenchUserInput[]): Promise<void>;
+    queueQuietAnswer(threadId: WorkbenchThreadId, clientMessageId: string, input: WorkbenchUserInput[]): Promise<void>;
     harnesses: WorkbenchHarnessController;
     providers: WorkbenchProviderDispatcher;
     turnLiveness: Pick<WorkbenchThreadTurnLiveness, "read">;
@@ -185,7 +185,7 @@ export default class WorkbenchInteractionsFeature {
       compactionSettled: threadId => ports.compactionSettled(threadId),
       backgroundQuestionnaires: ports.facts.backgroundQuestionnaires,
       submitAnswer: (threadId, answer) => ports.submitAnswer(threadId, answer),
-      routeReaction: (threadId, clientMessageId, input) => ports.routeReaction(threadId, clientMessageId, input),
+      queueQuietAnswer: (threadId, clientMessageId, input) => ports.queueQuietAnswer(threadId, clientMessageId, input),
       recallCommand: threadRecallAroundCommand,
     });
   }
