@@ -3,9 +3,10 @@
  * - VisBrowsePort: run a Browse script or stop a session as a vis session's thread.
  * - VisBrowseTarget: a live vis session, its thread and the render revision to show.
  * - VisDocumentTarget: a throwaway document, such as a skill component preview, with no session behind it.
+ * - VisGradeOutcome: what a live vis graded about itself after a screenshot.
  * - default WorkbenchVisBrowse: own each vis session's headless Browse session: keep its page framing the session's
  *   served render in the card's sandbox, open it, return a snapshot or whole-height screenshot of it once it settles
- *   (optionally under a VisCheckView), and stop it with the vis.
+ *   (optionally under a VisCheckView) with the page's own grade for plain screenshots, and stop it with the vis.
  *   Throwaway documents get a standalone page instead.
  */
 import { mkdir, rm, writeFile } from "node:fs/promises";
@@ -16,8 +17,9 @@ import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchBrowseAgentScriptInlineRequest, WorkbenchBrowseCommandResponse } from "workbench-shared/types";
 import { formatVisScreenshotResult, type VisCheckView, type VisColorScheme } from "workbench-shared/workbench/vis/vis-contract";
 import {
-  frameVisDocument, hostVisFrame, VIS_FRAME_MAX_HEIGHT, VIS_FRAME_SETTLE_LIMIT_MS, VIS_HOST_SETTLED_GLOBAL, type VisFrameSettle,
+  frameVisDocument, hostVisFrame, VIS_FRAME_MAX_HEIGHT, VIS_FRAME_SETTLE_LIMIT_MS, VIS_HOST_GRADE_GLOBAL, VIS_HOST_SETTLED_GLOBAL, type VisFrameSettle,
 } from "workbench-shared/workbench/vis/vis-frame";
+import { VisGradeReportSchema, type VisGradeReport } from "workbench-shared/workbench/vis/vis-grade";
 import { daemonVisPath, VIS_AUDIENCE_PARAM, VIS_CHECK_PARAM, VIS_REVISION_PARAM } from "workbench-shared/workbench/vis/vis-url";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 
@@ -41,6 +43,12 @@ export interface VisBrowseTarget extends BrowseOwner {
 
 export interface VisDocumentTarget extends BrowseOwner {
   document: string;
+}
+
+/** What a page graded about itself: its report, or none with why when known. */
+export interface VisGradeOutcome {
+  report: VisGradeReport | null;
+  error: string | null;
 }
 
 /**
@@ -107,9 +115,13 @@ export default class WorkbenchVisBrowse {
   /**
    * Reopens the current render each time, since the page may have re-rendered since the last check, and captures it
    * once it settles, so a page still booting is never mistaken for the result. `view` changes only this check's page.
+   * Screenshots of the user's own picks then ask the page to grade itself; other checks never do.
    */
-  async inspect(target: VisBrowseTarget, kind: "snapshot" | "screenshot", view: VisCheckView = {}) {
-    return await this.#check(target, this.#hostPage(target, view), kind, true, view.colorScheme);
+  async inspect(target: VisBrowseTarget, kind: "snapshot" | "screenshot", view: VisCheckView = {}): Promise<{ output: string; grade: VisGradeOutcome | null }> {
+    const output = await this.#check(target, this.#hostPage(target, view), kind, true, view.colorScheme);
+    const graded = kind === "screenshot" && !Object.keys(view.controls ?? {}).length;
+    // A failed grade must not cost the screenshot already taken.
+    return { output, grade: graded ? await this.#grade(target).catch((error: unknown) => ({ report: null, error: message(error) })) : null };
   }
 
   /** Screenshots a document on a standalone page, with no network and no session to serve it. */
@@ -192,6 +204,20 @@ export default class WorkbenchVisBrowse {
       throw new Error("The vis check page never said whether it settled.");
     }
     return { result: result.data.result.settled, height: result.data.result.height };
+  }
+
+  /** The check page relays the frame's own grade; a page that never answers counts as reporting none. */
+  async #grade(target: BrowseOwner): Promise<VisGradeOutcome> {
+    const script = `\`\`\`js\nreturn await window.${VIS_HOST_GRADE_GLOBAL}();\n\`\`\``;
+    const stdout = await this.#script(target, script, `Grading vis of ${target.path}`);
+    const answer = conformToZodSchema(z.object({
+      result: z.object({ report: z.unknown(), error: z.string().nullable() }).nullable(),
+    }), JSON.parse(stdout));
+    if (!answer.success) return { report: null, error: "The check page returned an unreadable grade." };
+    const result = answer.data.result;
+    if (!result || result.report === null) return { report: null, error: result?.error ?? null };
+    const report = VisGradeReportSchema.safeParse(result.report);
+    return report.success ? { report: report.data, error: null } : { report: null, error: "The page's grade did not match the report shape." };
   }
 
   #page(sessionId: string) {

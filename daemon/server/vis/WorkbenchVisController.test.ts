@@ -1,11 +1,12 @@
-/* No production exports. Protect vis session snapshots, render-in-flight publication, coalesced re-renders, CSS failures keeping the last render, build contexts, synced control state, browser checks, ending and resuming. */
+/* No production exports. Protect vis session snapshots, render-in-flight publication, coalesced re-renders, CSS failures keeping the last render, build contexts, synced control state, browser checks and their grades since the user's last answer, ending and resuming. */
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
-import type { VisControls } from "workbench-shared/workbench/vis/vis-contract";
+import { visLockId, type VisControls } from "workbench-shared/workbench/vis/vis-contract";
 import type { ThreadVisCommand, ThreadVisResult, ThreadVisStoredSession } from "../database/vis/WorkbenchThreadVisStore";
+import type { VisGradeOutcome } from "./WorkbenchVisBrowse";
 import WorkbenchVisController from "./WorkbenchVisController";
 import WorkbenchComponentsController from "../skills/WorkbenchComponentsController";
 import {
@@ -92,12 +93,14 @@ async function fixture(context: TestContext) {
     pending: [] as Promise<void>[],
     failure: null as Error | null,
     stopFailure: null as Error | null,
+    /** The page's grade on the next screenshots; null pages are not graded. */
+    grade: null as VisGradeOutcome | null,
     open: (target: { sessionId: string }) => settle(shown(target.sessionId).then(document => { browse.calls.push(`open ${document}`); })),
     inspect: async (target: { sessionId: string }, kind: "snapshot" | "screenshot") => {
       const document = await shown(target.sessionId);
       browse.calls.push(`${kind} ${document}`);
       if (browse.failure) throw browse.failure;
-      return `${kind} of ${document}`;
+      return { output: `${kind} of ${document}`, grade: kind === "screenshot" ? browse.grade : null };
     },
     inspectDocument: async (target: { document: string }) => {
       browse.calls.push(`screenshot ${target.document}`);
@@ -443,6 +446,25 @@ test("control changes are JSON from a live session, reach every frame of it, and
   await controller.inspect(target, "screenshot");
   assert.deepEqual(f.browse.controls.at(-1), { tab: "\"card\"" }, "the agent's browser sees the user's state");
   await assert.rejects(controller.setControl("thread", "00000000-0000-4000-8000-000000000000", "tab", "1"), /no longer live/u);
+  controller.dispose();
+});
+
+test("screenshots after the agent reads the user's answer say which unlocked questions that answer left untouched", async context => {
+  const f = await fixture(context);
+  await writeFile(f.file, "<p>x</p>");
+  const controller = f.create();
+  const { sessionId } = await f.start(controller);
+  const target = { threadId: "thread", cwd: f.root, rootPath: f.root, path: "mock.html" };
+  const question = (id: string) => ({
+    id, kind: "choice" as const, values: ["a", "b"], picked: "a", read: true,
+    probe: { changes: { a: [], b: ["stage"] }, signatures: { a: "1", b: "2" } },
+  });
+  f.browse.grade = { report: { stages: ["stage"], questions: [question("lead"), question("jump")], stable: true }, error: null };
+  assert.doesNotMatch(await controller.inspect(target, "screenshot"), /answered on/u, "no answer read yet, so nothing is untouched");
+  await controller.setControl("thread", sessionId, visLockId("jump"), "true");
+  await controller.readControls(target);
+  assert.match(await controller.inspect(target, "screenshot"), /answered on: "lead"\./u);
+  assert.doesNotMatch(await controller.inspect(target, "screenshot"), /answered on: [^\n]*"jump"/u, "a locked question is settled, not untouched");
   controller.dispose();
 });
 

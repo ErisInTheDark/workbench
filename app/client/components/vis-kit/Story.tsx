@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - holdsStories: whether a node lays out Stories itself, so a wrapper must not frame it as one mockup.
- * - MockupStage: the dashed frame around a story's or an Options preview's product surface, set apart from the vis.
+ * - MockupStage: the dashed frame around a story's or an Options preview's product surface, set apart from the vis; agent
+ *   checks grade what each option visibly changes inside it.
  * - default Story: one user story of a mockup, folding under its caption: its collapsible design questions, its
  *   collapsible tuning sliders, then its mockup stage.
  */
@@ -9,6 +10,7 @@ import { Children, Fragment, isValidElement, type ReactNode } from "react";
 import Disclosure from "../ui/Disclosure";
 import { QuestionGroup, questionIds, useLockedCount } from "./Question";
 import { useVisState } from "./vis-bridge";
+import { useVisGradeStage } from "./vis-grade";
 
 /** Whether a node lays out Stories itself (through fragments), so it brings its own stages. */
 export function holdsStories(node: ReactNode): boolean {
@@ -16,8 +18,9 @@ export function holdsStories(node: ReactNode): boolean {
     && (child.type === Story || (child.type === Fragment && holdsStories(child.props.children))));
 }
 
-export function MockupStage({ children }: { children: ReactNode }) {
-  return <div className="min-w-0 rounded-2xl border-2 border-dashed border-fg/15 p-4">{children}</div>;
+/** `name` is what an agent's grade calls this stage. */
+export function MockupStage({ children, name }: { children: ReactNode; name: string }) {
+  return <div className="min-w-0 rounded-2xl border-2 border-dashed border-fg/15 p-4" ref={useVisGradeStage(name)}>{children}</div>;
 }
 
 /** How many controls a group has, and how many of them the user locked. */
@@ -98,13 +101,13 @@ export default function Story({ children, description, id, layout = "stack", que
           <div className="@container/story">
             <div className="flex flex-col gap-4 @2xl/story:grid @2xl/story:grid-cols-[1fr_minmax(13rem,17rem)] @2xl/story:items-start">
               <div className="min-w-0 @2xl/story:order-last">{panel}</div>
-              <MockupStage>{children}</MockupStage>
+              <MockupStage name={title}>{children}</MockupStage>
             </div>
           </div>
         ) : (
           <>
             {panel}
-            <MockupStage>{children}</MockupStage>
+            <MockupStage name={title}>{children}</MockupStage>
           </>
         )}
       </Disclosure>

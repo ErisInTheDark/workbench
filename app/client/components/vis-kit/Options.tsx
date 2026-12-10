@@ -9,6 +9,7 @@ import { Children, isValidElement, type ReactElement, type ReactNode } from "rea
 import { QuestionGroup, QuestionRow } from "./Question";
 import { holdsStories, MockupStage } from "./Story";
 import { useVisState } from "./vis-bridge";
+import { useVisGradeQuestion } from "./vis-grade";
 
 interface OptionProps {
   children?: ReactNode;
@@ -40,6 +41,7 @@ export default function Options({ children, id, label }: {
   const options = Children.toArray(children).filter((child): child is ReactElement<OptionProps> => isValidElement(child) && child.type === Option);
   const values = options.map(option => valueOf(option.props));
   const [picked, setPicked] = useVisState(id ?? label, values[0] ?? "");
+  useVisGradeQuestion(id ?? label, { kind: "previews", values, initial: values[0] ?? "" });
   const shown = Math.max(0, values.indexOf(picked));
   const preview = options[shown]?.props.children;
   return (
@@ -54,7 +56,7 @@ export default function Options({ children, id, label }: {
           stale={values[shown] === picked ? null : picked}
         />
       </QuestionGroup>
-      {holdsStories(preview) ? <div className="min-w-0">{preview}</div> : <MockupStage>{preview}</MockupStage>}
+      {holdsStories(preview) ? <div className="min-w-0">{preview}</div> : <MockupStage name={label}>{preview}</MockupStage>}
     </section>
   );
 }

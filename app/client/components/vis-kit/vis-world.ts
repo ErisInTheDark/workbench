@@ -2,7 +2,8 @@
  * Exports:
  * - VisWorldInput/VisWorldDaemon/VisWorldThread: a declarative fake workspace for vis mockups: devices (the first is this
  *   tab's, each with its Git and capability rows), projects with folders per device,
- *   git facts, sidebar threads (any status, settled, archived, snoozed, event-listening, with claims, todos and plan overlaps with other threads), saved
+ *   git facts, sidebar threads (any status, settled, archived, snoozed, event-listening, with claims, todos, plan overlaps with other
+ *   threads, a questionnaire the agent waits on and live runtime facts), saved
  *   sidebar folders and stats sections.
  * - VisWorldPayload: one observation payload as the app server would publish it, minus its subscription envelope.
  * - default VisWorld: resolve an input into stable ids, answer workspace queries, daemon commands, thread actions,
@@ -37,7 +38,8 @@ import type {
 import { IDLE_DEVICE_RELOAD_OPERATION, type DeviceReloadOperation } from "workbench-shared/reload/device-reload-operation";
 import { getProjectQualifiedThreadDisplayKey, getThreadDisplayThreadKey } from "workbench-shared/workbench/thread/thread-display-layout";
 import { WorkbenchThreadSidebarThreadRowSchema, type WorkbenchThreadSidebarThreadRow } from "workbench-shared/workbench/thread/thread-sidebar-row";
-import { WorkbenchProjectThreadSummaryEntrySchema } from "workbench-shared/workbench/thread/thread-state";
+import { WorkbenchProjectThreadSummaryEntrySchema, type ThreadRuntime } from "workbench-shared/workbench/thread/thread-state";
+import type { WorkbenchUserInputRequest } from "workbench-shared/types";
 
 export interface VisWorldInput {
   /** `roots` are its project discovery folders; `dirs` are extra plain folders the folder picker lists. */
@@ -121,6 +123,10 @@ export interface VisWorldThread {
   listening?: boolean;
   /** Its plan's files that other threads claim (`active`) or plan to claim, by thread id. */
   overlaps?: Array<{ thread: string; paths: string[]; planned?: boolean }>;
+  /** The questionnaire or approval the agent waits on, as its open thread observes it. */
+  pendingQuestionnaire?: WorkbenchUserInputRequest;
+  /** Live facts its open thread observes beside the entry, such as background questionnaires. */
+  runtime?: ThreadRuntime;
 }
 
 type VisThread = { folder: Folder; row: WorkbenchThreadSidebarThreadRow; key: string; requiredTodos: number };
@@ -494,18 +500,26 @@ export default class VisWorld {
       })) };
       case "thread": {
         const thread = this.thread(query.threadId);
-        const overlaps = this.input.threads?.find(item => item.id === query.threadId)?.overlaps;
+        const input = this.input.threads?.find(item => item.id === query.threadId);
+        const overlaps = input?.overlaps;
+        const pending = input?.pendingQuestionnaire;
         const matches = (planned: boolean) => (overlaps ?? []).filter(overlap => Boolean(overlap.planned) === planned)
           .map(overlap => ({ threadId: WorkbenchThreadIdSchema.parse(overlap.thread), paths: overlap.paths }));
         // Only the facts a mockup feeds are observed; a thread without them stays as bare as before.
-        const data = thread && overlaps ? {
+        const data = thread && (overlaps || pending || input?.runtime) ? {
           claimIntersections: { plan: { active: matches(false), planned: matches(true) }, stashed: null },
           // A sidebar row's lean arc and plan are not an entry's full ones, and no mockup reads them from here yet.
-          entries: [{ ...thread.row, gitArc: null, gitArcPlan: null }], error: null, freshness: "fresh" as const, projectId: thread.folder.projectId, revision: 1,
+          entries: [pending ? {
+            ...thread.row, gitArc: null, gitArcPlan: null,
+            lifecycle: { kind: "needsAttention" as const, reason: "pendingInput" as const, requestKey: pending.id, settled: false as const },
+            pendingQuestionnaire: { itemId: null, request: pending, requestKey: pending.id, turnId: null },
+          } : { ...thread.row, gitArc: null, gitArcPlan: null }],
+          error: null, freshness: "fresh" as const, projectId: thread.folder.projectId, revision: 1,
           subscriptionId: uuid(3, 1), target: { kind: "provider" as const, threadId: thread.row.threadId },
           updateKind: "threadObservation" as const, version: 2 as const,
         } : null;
-        return { ...current, kind: "thread", data, runtime: {}, owner: thread ? {
+        const runtime = thread && input?.runtime ? { [thread.row.threadId]: input.runtime } : {};
+        return { ...current, kind: "thread", data, runtime, owner: thread ? {
           phase: "current", logicalProjectId: thread.folder.logicalProjectId,
           location: { daemonId: thread.folder.daemon.id, projectId: thread.folder.projectId },
           identity: { provider: thread.row.provider, projectId: thread.folder.projectId, threadId: thread.row.threadId },
@@ -616,6 +630,7 @@ export default class VisWorld {
     const daemon = this.daemons.find(item => item.id === (location?.daemonId ?? daemonId));
     switch (method) {
       case "voice/configuration/read": return { selection: null };
+      case "agents/list": return { data: [] };
       case "git-runtime/recheck": return daemon ? this.git(daemon) : null;
       case "git-runtime/upgrade": {
         if (!daemon) return null;

@@ -4,11 +4,14 @@
  * - VIS_FRAME_SANDBOX/VIS_STANDALONE_SANDBOX: frame sandboxes for served pages (same-origin only with the vis origin,
  *   never the app's) and for standalone documents (opaque).
  * - frameVisDocument: prepend the `window.wb` bridge, seeded with the file's synced control state, the app's palette and
- *   who it draws for (VisAudience) and whether it reports settling for a check, to a rendered vis document; standalone
+ *   who it draws for (VisAudience), whether it reports settling for a check, and the `grader` hook answering a check
+ *   page's grade request (null without one), to a rendered vis document; standalone
  *   pages also get a no-network policy.
  * - hostVisFrame: a page holding one served vis in the card's sandbox, sized by the height it reports, for headless checks,
  *   optionally overriding control values for that page only; its VIS_HOST_SETTLED_GLOBAL promise resolves (VisFrameSettle)
- *   once the frame goes quiet or VIS_FRAME_SETTLE_LIMIT_MS passes.
+ *   once the frame goes quiet or VIS_FRAME_SETTLE_LIMIT_MS passes, and its VIS_HOST_GRADE_GLOBAL function asks the frame
+ *   to grade itself, resolving to the frame's report or null after VIS_FRAME_GRADE_LIMIT_MS.
+ * - VIS_FRAME_GRADE_REQUEST_KIND/VIS_FRAME_GRADE_REPORT_KIND: the check page's grade request and the frame's answer.
  * - VIS_FRAME_QUIET_MS: how long an agent's check frame must stay unchanged after load to count as settled.
  * - visFrameControlsMessage: the card's message relaying the file's control state into a running frame.
  * - visFrameThemeMessage: the card's message repainting a running frame in the app's palette.
@@ -34,6 +37,12 @@ export const VIS_FRAME_SETTLE_LIMIT_MS = 10_000;
 export const VIS_HOST_SETTLED_GLOBAL = "workbenchVisSettled";
 /** Whether a check page's frame went quiet, or was still changing at the limit. */
 export type VisFrameSettle = "quiet" | "busy";
+export const VIS_FRAME_GRADE_REQUEST_KIND = "workbench-vis-grade";
+export const VIS_FRAME_GRADE_REPORT_KIND = "workbench-vis-grade-report";
+/** How long a check page waits for a grade; the frame stops probing well before, so it can still report what it measured. */
+export const VIS_FRAME_GRADE_LIMIT_MS = 40_000;
+/** The check page's global function asking its frame for a grade. */
+export const VIS_HOST_GRADE_GLOBAL = "workbenchVisGrade";
 
 // Standalone pages (component previews) have no origin to load from: inline code and embedded data only.
 const STANDALONE_CONTENT_POLICY = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:">`;
@@ -86,9 +95,13 @@ const BRIDGE_SCRIPT = (initial: string, theme: WorkbenchTheme | null, audience: 
   + `if(json.length>${VIS_MAX_CONTROL_VALUE_LENGTH})throw new RangeError("wb.state.set is limited to ${VIS_MAX_CONTROL_VALUE_LENGTH} characters of JSON.");`
   + `var next=Object.assign({},values);next[id]=JSON.parse(json);values=next;notify();post({kind:"${CONTROL_KIND}",id:id,value:json});},`
   + `subscribe:function(listener){listeners.push(listener);return function(){listeners=listeners.filter(function(other){return other!==listener;});};}`
-  + `});window.wb=Object.freeze({state:state,audience:${JSON.stringify(audience)}});`
+  + `});var grader=null;`
+  + `window.wb=Object.freeze({state:state,audience:${JSON.stringify(audience)},grader:function(next){grader=typeof next==="function"?next:null;}});`
   + `window.addEventListener("message",function(event){var data=event.data;if(event.source!==parent||!data)return;`
   + `if(data.kind==="${THEME_KIND}"){theme(data.theme);return;}`
+  + `if(data.kind==="${VIS_FRAME_GRADE_REQUEST_KIND}"){if(!grader){post({kind:"${VIS_FRAME_GRADE_REPORT_KIND}",report:null});return;}`
+  + `Promise.resolve().then(grader).then(function(report){post({kind:"${VIS_FRAME_GRADE_REPORT_KIND}",report:report});},`
+  + `function(error){post({kind:"${VIS_FRAME_GRADE_REPORT_KIND}",report:null,error:String(error&&error.message||error).slice(0,500)});});return;}`
   + `if(data.kind!=="${CONTROLS_KIND}"||!data.controls||typeof data.controls!=="object")return;`
   + `var next=Object.assign({},values);var changed=false;`
   + `Object.keys(data.controls).forEach(function(id){var json=data.controls[id];if(typeof json!=="string"||JSON.stringify(next[id])===json)return;`
@@ -146,6 +159,10 @@ export function hostVisFrame(url: string, controls: VisControls = {}) {
     + `frame.style.height=Math.min(${VIS_FRAME_MAX_HEIGHT},Math.max(${VIS_FRAME_MIN_HEIGHT},Math.ceil(data.height)))+"px";});`
     + `window.${VIS_HOST_SETTLED_GLOBAL}=new Promise(function(resolve){setTimeout(function(){resolve("busy");},${VIS_FRAME_SETTLE_LIMIT_MS});`
     + `addEventListener("message",function(event){if(event.source===frame.contentWindow&&event.data&&event.data.kind==="${SETTLED_KIND}")resolve("quiet");});});`
+    + `window.${VIS_HOST_GRADE_GLOBAL}=function(){return new Promise(function(resolve){var timer=setTimeout(function(){removeEventListener("message",answer);resolve(null);},${VIS_FRAME_GRADE_LIMIT_MS});`
+    + `function answer(event){if(event.source!==frame.contentWindow||!event.data||event.data.kind!=="${VIS_FRAME_GRADE_REPORT_KIND}")return;`
+    + `clearTimeout(timer);removeEventListener("message",answer);resolve({report:event.data.report===undefined?null:event.data.report,error:typeof event.data.error==="string"?event.data.error:null});}`
+    + `addEventListener("message",answer);frame.contentWindow.postMessage({kind:"${VIS_FRAME_GRADE_REQUEST_KIND}"},"*");});};`
     + `})();</script></body></html>`;
 }
 

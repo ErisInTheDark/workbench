@@ -6,7 +6,7 @@
  * - Question: one labelled design question answered by option pills or a slider; its pick is synced under `id`, which
  *   `useVisVariant(id, ...)` or `useVisValue(id, ...)` in real components reads directly, so a mockup needs no glue
  *   between the question and what it changes; a dragged slider is followed live. The user locks a settled question,
- *   which shrinks it to its pick.
+ *   which shrinks it to its pick. Agent checks grade its options (or a slider's ends).
  * - QuestionGroup: lays out one story's questions, stacked or in a row, or shrunk to their current picks on one line.
  * - questionIds: the ids of the Questions a questions node holds, through fragments.
  * - useLockedCount: how many of the given question ids the user has locked.
@@ -20,6 +20,7 @@ import RadioRow from "../ui/RadioRow";
 import { sliderAccentColour } from "../ui/slider-colours";
 import { LockIcon, UnlockIcon } from "../workbench/workbench-icons";
 import { isAgentCheck, useVisState } from "./vis-bridge";
+import { useVisGradeQuestion } from "./vis-grade";
 import { previewVisValue } from "./vis-variants";
 
 export type QuestionOption = readonly [value: string, label: ReactNode, hint?: string];
@@ -150,12 +151,14 @@ export function QuestionRow({ id, label, onPick, options, picked, stale }: {
 
 function OptionsQuestion({ id, label, options }: { id: string; label: string; options: readonly QuestionOption[] }) {
   const [picked, setPicked] = useVisState(id, options[0]?.[0] ?? "");
+  useVisGradeQuestion(id, { kind: "choice", values: options.map(([value]) => value), initial: options[0]?.[0] ?? "" });
   const shown = options.find(([value]) => value === picked)?.[0] ?? options[0]?.[0] ?? "";
   return <QuestionRow id={id} label={label} onPick={setPicked} options={options} picked={shown} stale={shown === picked ? null : picked} />;
 }
 
 function RangeQuestion({ id, label, range }: { id: string; label: string; range: QuestionRange }) {
   const [value, setValue] = useVisState(id, range.initial);
+  useVisGradeQuestion(id, { kind: "range", values: [String(range.min), String(range.max)], initial: String(range.initial) });
   const decimals = String(range.step).split(".")[1]?.length ?? 0;
   const format = (next: number) => `${Number(next.toFixed(decimals))}${range.unit ?? ""}`;
   const preview = useCallback((next: number | null) => previewVisValue(id, next), [id]);

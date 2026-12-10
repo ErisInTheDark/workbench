@@ -12,6 +12,8 @@ export interface VisBridge {
   state: ControlStateStore;
   /** `agent` in the agent's headless checks, which may show more than the user's card does. */
   audience: VisAudience;
+  /** Sets what answers a check page's grade request; without one the page reports none. */
+  grader(grade: (() => Promise<unknown>) | null): void;
 }
 
 declare global {

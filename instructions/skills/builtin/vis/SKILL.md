@@ -69,7 +69,12 @@ picks into a context by hand; users could not tell what each row of tabs asked. 
 differed on purpose while merging them into one component, dropped components that clashed with their neighbours, and
 abandoned an idea after one badly spaced render. They also described a preferred design in chat without mocking it.
 Users had to point out each one. -->
-- Before mocking, find how the product shows similar things nearby; each option fits them and never repeats what the view already says.
+<!-- Options were freehand Tailwind matching nothing in the product, or copies of a component whose meaning elsewhere
+(a status pill, an unread badge) told users something false. An earlier "every option adapts existing UI" wording made
+agents invent analogues and reject genuinely new designs; the project's UI is material and language, not a fence. Agents also
+surveyed similar widgets (icons, highlights) instead of how the surface already solves the problem (how a transcript sets
+content apart), and swapped markers round after round while every option was rejected. -->
+- Before designing, name each decision as the problem it solves on its surface (set one transcript item apart, say where a count lives), then survey how that surface and its neighbours already solve that problem: their layouts, controls and visual language. Use them as material, not limits: options may be new, but look like they belong and never repeat what the view already says. A reused component or look carries its meaning from where it lives; reuse it only where that meaning holds, or the user reads something false.
 - Change only what the request or an option covers; surrounding look and family stay. A change you think it also needs becomes an option beside the unchanged version.
 - Merging displays into one component keeps their intentional differences: the component adapts.
 - An option that looks wrong gets its execution fixed (spacing, sizing, frame, placement) before its idea is dropped.
@@ -98,10 +103,10 @@ questions to stories; `Story` owns them, collapses them, and frames the mockup a
 - A question whose answers are whole previews: one `Options` set. Previews real, not placeholder boxes.
 - Several similar things (stories, screens, states): one `Story` each, one after another down the page. Each story's `questions` holds every question it is judged by, with ids shared across stories, so a pick anywhere switches every one; never park questions outside a story. Never grid alternatives side by side; never make the things themselves tabs.
 - Each option changes what the user sees or does; relabelled or reordered copies of one design are one option.
-- Each section shows a distinct real state of its thing, reached through fake data, route or the user's own interaction, and every option visibly changes at least one section; add the section that shows it. Same preview with another caption is a failure.
+- Each section shows a distinct real state of its thing, reached through fake data, route or the user's own interaction, and every option visibly changes at least one section; add the section that shows it; cut sections no option changes. Same preview with another caption is a failure.
 - Surfaces start as the app starts them (collapsed where it collapses). Changes over time (live updates, animation) get a replay or step control on each story.
 - Outer tabs (an `Options` around the page) only for genuinely separate mockups or states (empty, error, held key).
-- Tell user in chat what differs between options.
+- Tell user in chat what differs between options and what existing UI each builds on, if any.
 <!-- Users tuning layout got binary size picks, padding sliders that missed the gap they meant, and margins nobody could
 reach; each round added one control after an angry note. Separate per-state sets for hover, focus and filled made the
 user match three sliders that good UI ties together. Tuning lives apart from design questions so a long run of sliders
@@ -129,7 +134,9 @@ unrelated note, called a pick when the answer asked for changes, and wrote plans
 also closed the task: they entered review and proposed the mockup edits as a commit, as if the mockup were the
 deliverable. The pick is input to the real build, so it routes back to inspection and a brief. -->
 - Editing real components needs the user's agreement to iterate on them, once: their instruction to do so, the `auto` skill, or one questionnaire. On it, enter the workflow's implementation mode and iterate: show renders, never plans or briefs. Those edits follow every rule real edits do, including skills their files trigger.
-- Revise by editing file; same session re-renders. Verify again, then name each change and each added or removed question in chat.
+<!-- After one round of notes, visses only shrank: agents baked locks, patched the noted thing, and never looked at
+unlocked questions again until the user complained, then added the bare minimum. -->
+- Revise by editing file; same session re-renders. Notes reopen every unlocked question, not just the one they name: each gets another look, earning new alternatives or execution fixes; a round that only shrinks is unfinished. Verify again, then name each change and each added or removed question in chat.
 - Build/CSS failures show on card and in `wb vis start` output; fix and save.
 - **The pick:** the user chooses shown options without asking for changes. Notes, change requests or "more options" start another round; never declare the pick yourself. The agreement ends at the pick: enter the workflow's inspection mode and brief building the picked design for real, mockup edits included. A pick never closes the task; never propose mockup edits alone.
 - `wb vis end <path>` when approved or abandoned.
@@ -142,16 +149,18 @@ instead of its alternatives, picks reset by renamed ids, a sign-in regression hi
 everything, and layouts the agent had screenshotted without looking at. Each item below is one of those misses. The
 questionnaire gate exists because checks that refuse a call stopped repeats where rules never did. Options cost real
 product code (variants live in real owners), which biases agents towards few; the decisions item counters it. -->
+**Hard rule: options are iterated, never shipped first-draft.** Build them, then judge the whole set: is every decision you made a `Question`, and does each have every alternative the user could want? If not, add them and judge again. Repeat until confident the user has every option they need; only then ask.
+
 **Hard rule: every round offers choices.** While a vis is live, questionnaires are denied until you file this **Gotcha Checklist**, each round:
 <proof-of-work id="vis">
 - [ ] **Request [vis.request]:** Quote the user's words for what they need to see and do. Does the vis show that as ONE surface, in the shape their words describe, before any analogue you borrowed?
-- [ ] **Notes [vis.notes]:** Quote each note since the last round. For each: what changed, and which new `Question` offers its other plausible shapes. A note names a problem, never the only answer.
-- [ ] **Decisions [vis.decisions]:** List every design decision you made that the user did not (placement, grouping, order, wording, controls, adding, removing, restoring, saving, empty and error states). Each with another plausible shape is a `Question`; say which.
+- [ ] **Notes [vis.notes]:** Quote each note since the last round. For each: what changed, and which new `Question` offers its other plausible shapes. A note names a problem, never the only answer; a note rejecting every option means the question was framed wrong: re-name its problem before building new options. Then each unlocked question: what changed in it this round, or why it stands.
+- [ ] **Decisions [vis.decisions]:** List every design decision you made that the user did not (placement, grouping, order, wording, controls, adding, removing, restoring, saving, empty and error states). Each with another plausible shape is a `Question`; say which, and name the existing UI each option builds on, if any. Then a second pass: for each `Question`, what alternative is still missing?
 - [ ] **Carried [vis.carried]:** Run `wb vis read`. Every stored id still has its control with the same option values; locked questions are baked in and removed; nothing unsettled was dropped.
 - [ ] **Real shapes [vis.real_shapes]:** For each fixture, name the real data you checked it against: counts, long values, several-of-a-kind, missing fields.
 - [ ] **Tuning [vis.tuning]:** List each spacing and size of the touched surface, idle and hover, from measured styles. Each has a `tuning` slider, or say why not.
 - [ ] **Kept behaviour [vis.kept_behaviour]:** For each real component you changed, list what it let users do before and where each is now.
-- [ ] **Looked [vis.looked]:** Name what looks wrong in your latest light and dark screenshots as a stranger would see it (hierarchy, alignment, nesting, lookalike controls), and what you fixed.
+- [ ] **Looked [vis.looked]:** Quote your latest grade notes and what you did about each, then name what looks wrong in your latest light and dark screenshots as a stranger would see it (hierarchy, alignment, nesting, lookalike controls), and what you fixed.
 </proof-of-work>
 
 ## Verify before handoff
@@ -162,6 +171,9 @@ review passes before each handoff. -->
 **Hard rule: hand over only polished rounds.** Check every option of every question on every story, in light and dark, as the user sees it, against their notes and neighbouring product UI (alignment, widths, spacing, contrast, icons, redundancy). Fix, then check again; say in chat what you could not check.
 
 - `wb vis screenshot <path>`: whole-page image of current render, sent to you; user sees it only inside that call's row. `wb vis snapshot <path>`: accessibility tree.
+<!-- Agents graded their own rounds in checklist proofs that described compliance the vis did not have (options changing
+nothing on screen, stories no option touched). The page measures itself instead; notes, not refusals, by user choice. -->
+- Screenshots end with grade notes measured in the page: options changing nothing visible, look-alike options, stories no option changes, and changes since the user's last `wb vis read`. They measure visibility only; still judge whether each option is a design the user would want to pick.
 - Both show the user's current picks unless `controls` replaces some for that check only (`{"<id>": value}`); `colorScheme` picks light or dark; `asUser` draws transcript previews collapsed as the user sees them.
 - Both run in the session's headless Browse session (`vis-…`, 870px wide: vis panel's widest), opened with the vis, stopped when it ends.
 <!-- Agents "fixed" a radius three times from screenshots: the theme scaled rounded-* by a corner factor, invisible at

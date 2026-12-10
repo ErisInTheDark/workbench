@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default ThreadRenderSurface: render standalone transcripts and their live verb inside the shared scroll owner,
- *   optionally with every activity run (and every step and card) open.
+ *   optionally with every activity run (and every step and card) open and a footer laid out like a thread view's composer.
  */
 "use client";
 
@@ -59,8 +59,11 @@ export default function ThreadRenderSurface({
   presentationSource: suppliedPresentationSource,
   skillMcpMatchers,
   expanded = false,
+  footer,
 }: {
   className?: string;
+  /** Laid out under the transcript as a thread view lays out its sticky composer. */
+  footer?: ReactNode;
   /** Every activity run, step and card starts open, for previews nobody can click; `runs` opens only the activity runs. */
   expanded?: boolean | "runs";
   /** Skill matchers presenting the transcript's MCP calls. */
@@ -129,18 +132,22 @@ export default function ThreadRenderSurface({
     >
     <ThreadScrollViewport resetKey={threadId} className={`h-full ${className}`}>
     <div
-      className="mx-auto w-full min-w-0 max-w-content px-5 py-4 text-text md:px-6"
+      // With a footer the content lays out like a thread view: the transcript above, the sticky footer below it.
+      className={`mx-auto w-full min-w-0 max-w-content px-5 py-4 text-text md:px-6 ${footer ? "grid min-h-full grid-cols-1 grid-rows-[1fr auto]" : ""}`}
       data-standalone-thread-render-surface="true"
       style={style}
     >
-      {sql?.canLoadPrevious ? (
-        <button type="button" className="mb-3 rounded px-2 py-1 text-fg/muted hover:bg-[color-mix(in_srgb,var(--text)_7%,transparent)] hover:text-text" disabled={sql.loading} onClick={sql.loadPrevious}>
-          {sql.loading ? "Loading..." : "Load older turns"}
-        </button>
-      ) : null}
-      {transcript ? (expanded ? <ExpandedRuns steps={expanded === true}>{transcript}</ExpandedRuns> : transcript)
-        : <p className="text-fg/muted">{transcriptExpired ? "Transcript expired 3 days after settlement." : emptyMessage}</p>}
-      {flags.showLiveActivity !== false && liveVerb ? <ThreadStatusRow liveVerb={liveVerb} /> : null}
+      <div className={footer ? "col-start-1 row-start-1 flex min-w-0 flex-col justify-end" : undefined}>
+        {sql?.canLoadPrevious ? (
+          <button type="button" className="mb-3 rounded px-2 py-1 text-fg/muted hover:bg-[color-mix(in_srgb,var(--text)_7%,transparent)] hover:text-text" disabled={sql.loading} onClick={sql.loadPrevious}>
+            {sql.loading ? "Loading..." : "Load older turns"}
+          </button>
+        ) : null}
+        {transcript ? (expanded ? <ExpandedRuns steps={expanded === true}>{transcript}</ExpandedRuns> : transcript)
+          : <p className="text-fg/muted">{transcriptExpired ? "Transcript expired 3 days after settlement." : emptyMessage}</p>}
+        {flags.showLiveActivity !== false && liveVerb ? <ThreadStatusRow liveVerb={liveVerb} /> : null}
+      </div>
+      {footer}
     </div>
     <ThreadScrollViewportEnd />
     </ThreadScrollViewport>

@@ -10,6 +10,7 @@
 
 import { useSyncExternalStore } from "react";
 import { useControlState } from "../ui/control-state";
+import { noteVisRead } from "./vis-grade";
 
 /** Mid-drag values by exploration id. They stay on this page: only a released pick is stored and synced. */
 const previews = new Map<string, number>();
@@ -26,16 +27,18 @@ export function previewVisValue(id: string, value: number | null) {
   for (const listener of [...listeners]) listener();
 }
 
-/** The pick is the synced control under `id`; the app provides no control store, so it always gets the first design. */
 /** A range `Question`'s picked number for an exploration id, or `fallback` outside a mockup. Prune it once the user picks. */
 export function useVisValue(id: string, fallback: number): number {
+  noteVisRead(id);
   const [picked] = useControlState<number>(id, fallback);
   const preview = useSyncExternalStore(subscribePreviews, () => previews.get(id) ?? null, () => null);
   if (preview !== null) return preview;
   return typeof picked === "number" && Number.isFinite(picked) ? picked : fallback;
 }
 
+/** The pick is the synced control under `id`; the app provides no control store, so it always gets the first design. */
 export function useVisVariant<Variant extends string>(id: string, variants: readonly [Variant, ...Variant[]]): Variant {
+  noteVisRead(id);
   const [picked] = useControlState<string>(id, variants[0]);
   return variants.find(variant => variant === picked) ?? variants[0];
 }

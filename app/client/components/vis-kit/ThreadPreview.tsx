@@ -3,11 +3,11 @@
  * - default ThreadPreview: a real Workbench transcript inside a vis page, from render-lab shorthand items; MCP calls are
  *   presented by the given skill matcher functions and draw the given skill components, as the app would, with optional
  *   transcript context (subagents, related threads), live or finished; items added later enter as they would live. The agent's
- *   headless checks see every run, step and card open.
+ *   headless checks see every run, step and card open. A footer, such as the real composer, sits under it as in a thread view.
  */
 "use client";
 
-import { createElement, useEffect, useMemo, useState, useSyncExternalStore, type ElementType } from "react";
+import { createElement, useEffect, useMemo, useState, useSyncExternalStore, type ElementType, type ReactNode } from "react";
 import type { JsonValue } from "workbench-shared/workbench/thread/workbench-thread-items";
 import ThreadTextPresentationController from "../../workbench/thread/ThreadTextPresentationController";
 import ThreadTextPresentationContext from "../workbench/ThreadTextPresentationContext";
@@ -35,7 +35,13 @@ function revisionOf(text: string) {
   return hash;
 }
 
-export default function ThreadPreview({ agentExpanded = true, components = {}, context, items, live = false, matchers = [], open = false }: {
+export default function ThreadPreview({
+  agentExpanded = true, className, components = {}, context, footer, items, live = false, matchers = [], open = false,
+}: {
+  /** Sizes the scroll viewport, such as a fixed height so a footer composer can stick. */
+  className?: string;
+  /** Real thread chrome under the transcript, such as a sticky `ThreadComposer`. */
+  footer?: ReactNode;
   /** Off: the agent's checks see the transcript as the user does, closed cards and all. */
   agentExpanded?: boolean;
   /** Activity cards start open for everyone, steps inside them as the app starts them. */
@@ -82,7 +88,9 @@ export default function ThreadPreview({ agentExpanded = true, components = {}, c
           {/* A revision, not a key: new items reach the same transcript, so they enter as they would live. */}
           <ThreadRenderLabBoundary revision={revisionOf(itemsKey)}>
             <ThreadRenderSurface
+              className={className}
               context={context}
+              footer={footer}
               // The agent's headless checks cannot click rows open, so they see every body; the user's card stays as the app.
               expanded={open ? "runs" : agentExpanded && isAgentCheck()}
               presentationSource={PRESENTATION_SOURCE}

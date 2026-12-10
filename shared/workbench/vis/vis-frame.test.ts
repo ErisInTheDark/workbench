@@ -1,12 +1,12 @@
-/* No production exports. Protect the vis frame bridge: the app's palette, injected control state, page-set controls and parent-synced controls, which frame messages become control changes (own focused frame, bounded id and JSON), frame heights, when an agent's check page counts as settled, and the control overrides a check page hands its frame. */
+/* No production exports. Protect the vis frame bridge: the app's palette, injected control state, page-set controls and parent-synced controls, which frame messages become control changes (own focused frame, bounded id and JSON), frame heights, when an agent's check page counts as settled, the control overrides a check page hands its frame, and grade requests between them. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { VIS_MAX_CONTROL_VALUE_LENGTH } from "./vis-contract";
 import {
-  acceptVisFrameControl, frameVisDocument, hostVisFrame, readVisFrameHeight, VIS_FRAME_MAX_HEIGHT, VIS_FRAME_MIN_HEIGHT,
-  VIS_FRAME_QUIET_MS, VIS_FRAME_SETTLE_LIMIT_MS, VIS_HOST_SETTLED_GLOBAL, visFrameControlsMessage, visFrameThemeMessage,
-  type VisFrameSettle,
+  acceptVisFrameControl, frameVisDocument, hostVisFrame, readVisFrameHeight, VIS_FRAME_GRADE_LIMIT_MS, VIS_FRAME_GRADE_REPORT_KIND,
+  VIS_FRAME_GRADE_REQUEST_KIND, VIS_FRAME_MAX_HEIGHT, VIS_FRAME_MIN_HEIGHT, VIS_FRAME_QUIET_MS, VIS_FRAME_SETTLE_LIMIT_MS,
+  VIS_HOST_GRADE_GLOBAL, VIS_HOST_SETTLED_GLOBAL, visFrameControlsMessage, visFrameThemeMessage, type VisFrameSettle,
 } from "./vis-frame";
 
 const control = (id: unknown, value: unknown) => ({ kind: "workbench-vis-control", id, value });
@@ -70,10 +70,10 @@ function bridge(controls: Record<string, string>, options: Parameters<typeof fra
   };
   window.window = window;
   for (const script of scripts) runInNewContext(script, window);
-  const { audience, state } = window.wb as { audience: string; state: FakeState };
+  const { audience, grader, state } = window.wb as { audience: string; grader(grade: (() => Promise<unknown>) | null): void; state: FakeState };
   const dispatch = (kind: string, source: unknown = null, data: unknown = null) => handlers.get(kind)?.forEach(handler => handler({ source, data }));
   return {
-    attributes, audience, framed, posted, state, parent, clock: time, dispatch, requests,
+    attributes, audience, framed, grader, posted, state, parent, clock: time, dispatch, requests,
     page: window as unknown as PageGlobals,
     watching: mutations.length + resources.length > 0,
     mutate: () => mutations.forEach(callback => callback()),
@@ -93,12 +93,13 @@ function host(controls: Record<string, string> = {}) {
     style: {},
     addEventListener: (kind: string, handler: () => void) => { if (kind === "load") loads.push(handler); },
   };
-  const handlers: Array<(event: { source: unknown; data: unknown }) => void> = [];
+  let handlers: Array<(event: { source: unknown; data: unknown }) => void> = [];
   const time = clock();
   const page: Record<string, unknown> = {
     document: { querySelector: () => frame },
     addEventListener: (kind: string, handler: (typeof handlers)[number]) => { if (kind === "message") handlers.push(handler); },
-    setTimeout: time.setTimeout, Math, isFinite,
+    removeEventListener: (_kind: string, handler: (typeof handlers)[number]) => { handlers = handlers.filter(other => other !== handler); },
+    setTimeout: time.setTimeout, clearTimeout: time.clearTimeout, Math, isFinite,
   };
   page.window = page;
   runInNewContext(script, page);
@@ -106,9 +107,46 @@ function host(controls: Record<string, string> = {}) {
     frame, clock: time, received,
     load: () => loads.forEach(handler => handler()),
     settled: page[VIS_HOST_SETTLED_GLOBAL] as Promise<VisFrameSettle>,
+    grade: page[VIS_HOST_GRADE_GLOBAL] as () => Promise<unknown>,
     deliver: (source: unknown, data: unknown) => handlers.forEach(handler => handler({ source, data })),
   };
 }
+
+const GRADE_REQUEST = { kind: VIS_FRAME_GRADE_REQUEST_KIND };
+const graded = (report: unknown, error?: string) => ({ kind: VIS_FRAME_GRADE_REPORT_KIND, report, ...(error ? { error } : {}) });
+const asData = (value: unknown) => JSON.parse(JSON.stringify(value));
+
+test("a frame with no grader answers a grade request at once with no report, so a check never waits out the limit", () => {
+  const { deliver, parent, posted } = bridge({}, { audience: "agent" });
+  deliver({}, GRADE_REQUEST);
+  assert.deepEqual(posted, [], "only the check page may ask");
+  deliver(parent, GRADE_REQUEST);
+  assert.deepEqual(asData(posted), [graded(null)]);
+});
+
+test("a frame's grader answers with its report, or with why it failed", async () => {
+  const { deliver, parent, posted, grader } = bridge({}, { audience: "agent" });
+  grader(async () => ({ stages: ["one"] }));
+  deliver(parent, GRADE_REQUEST);
+  grader(async () => { throw new Error("probe broke"); });
+  deliver(parent, GRADE_REQUEST);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(asData(posted), [graded({ stages: ["one"] }), graded(null, "probe broke")]);
+});
+
+test("the check page's grade takes its own frame's answer, or nothing at the limit", async () => {
+  const answered = host();
+  const answer = answered.grade();
+  assert.deepEqual(asData(answered.received), [GRADE_REQUEST]);
+  answered.deliver({}, graded({ stages: ["stranger"] }));
+  answered.deliver(answered.frame.contentWindow, graded({ stages: ["one"] }));
+  assert.deepEqual(asData(await answer), { report: { stages: ["one"] }, error: null });
+
+  const silent = host();
+  const nothing = silent.grade();
+  silent.clock.advance(VIS_FRAME_GRADE_LIMIT_MS);
+  assert.equal(await nothing, null);
+});
 
 const SETTLED = { kind: "workbench-vis-settled" };
 

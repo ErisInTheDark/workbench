@@ -7,7 +7,9 @@
  *   last render and marks one in flight, and only a finished render replaces it. Live sessions survive reloads
  *   through storage and resume on start. Each session builds in its caller's project, another folder's `.wb.json`,
  *   or Workbench's kit, keeps its file's synced control state (which outlives the session), and has a headless browser
- *   agents check it in with that state (or per-check overrides and colour scheme), whose page follows every render. Observers see only render metadata; the
+ *   agents check it in with that state (or per-check overrides and colour scheme), whose page follows every render.
+ *   Plain screenshots end with the page's grade, compared with the round the agent last read the user's answer on
+ *   (kept in memory for this generation). Observers see only render metadata; the
  *   documents and the build root they load files from are served on request. Also screenshots skill component markup
  *   and MCP matcher tests in throwaway pages.
  */
@@ -18,6 +20,7 @@ import {
   isVisPath, VIS_MAX_DOCUMENT_LENGTH, VIS_MAX_SOURCE_BYTES, VisControlIdSchema, VisControlValueSchema,
   type VisCheckView, type VisControls, type VisLiveSession, type VisProject, type VisSnapshot, type VisSnapshotKind, type VisThread,
 } from "workbench-shared/workbench/vis/vis-contract";
+import { formatVisGrade, visGradeBaseline, type VisGradeBaseline, type VisGradeReport } from "workbench-shared/workbench/vis/vis-grade";
 import type { VisVariant } from "workbench-shared/workbench/vis/vis-url";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import { renderVisDocument, visWantsCss } from "workbench-shared/workbench/vis/vis-document";
@@ -85,6 +88,10 @@ interface Live {
   again: boolean;
   /** Stop functions by watched absolute path: the file, plus whatever its last build read. */
   readonly watched: Map<string, () => void>;
+  /** The page's latest grade, from the latest plain screenshot. */
+  grade: VisGradeReport | null;
+  /** What that grade showed when the agent last read the user's answer; later grades say what changed since. */
+  answered: VisGradeBaseline | null;
 }
 
 function message(error: unknown) {
@@ -167,8 +174,12 @@ export default class WorkbenchVisController {
     if (!live.state.render) throw new Error(`${display} has not rendered yet; try again once it has.`);
     if (!this.#options.browse) throw new Error("Vis browser checks are unavailable.");
     const failure = live.state.failure;
-    const result = await this.#options.browse.inspect(this.#browseTarget(live), kind, view);
-    return failure ? `${result}The latest build failed, so this shows the last good render:\n${failure}\n` : result;
+    const { output, grade } = await this.#options.browse.inspect(this.#browseTarget(live), kind, view);
+    const built = failure ? `${output}The latest build failed, so this shows the last good render:\n${failure}\n` : output;
+    if (!grade) return built;
+    if (grade.report) live.grade = grade.report;
+    const notes = grade.error ? `Grade failed: ${grade.error}\n` : formatVisGrade(grade.report, live.answered);
+    return `${built}${notes}`;
   }
 
   /**
@@ -300,11 +311,16 @@ export default class WorkbenchVisController {
     this.#refreshBrowser(live);
   }
 
-  /** The control state of the caller's file, live or from an ended session. */
+  /**
+   * The control state of the caller's file, live or from an ended session. Reading is how the agent takes the user's
+   * answer, so a live session's latest grade becomes the round later grades compare against.
+   */
   async readControls(input: { threadId: string; cwd: string; rootPath: string; path: string }) {
     const { display } = await this.#resolve(input.rootPath, input.cwd, input.path, false);
     const { controls = {} } = await this.#options.store({ kind: "readControls", threadId: input.threadId, path: display });
-    return { path: display, controls, live: this.#findLive(input.threadId, display) !== null };
+    const live = this.#findLive(input.threadId, display);
+    if (live?.grade) live.answered = visGradeBaseline(live.grade, controls);
+    return { path: display, controls, live: live !== null };
   }
 
   read(threadId: string): VisThread {
@@ -388,7 +404,7 @@ export default class WorkbenchVisController {
   ) {
     const live: Live = {
       stored, document, file, rootPath, context, running: null, again: false, watched: new Map(),
-      cancel: new AbortController(),
+      cancel: new AbortController(), grade: null, answered: null,
       state: {
         sessionId: stored.sessionId, path: stored.path, startedAt: stored.startedAt,
         render: document === null ? null : { renderedAt, bytes: Buffer.byteLength(document) },
