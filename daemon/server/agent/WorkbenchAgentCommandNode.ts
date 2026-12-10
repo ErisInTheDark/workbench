@@ -366,7 +366,8 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         const outcome = await messages.wait(body, signal, lifetimeSignal);
         const text = outcome.kind === "message"
           ? `Agent message from ${outcome.message.senderName} (${outcome.message.senderThreadId})\n\n${outcome.message.message}\n`
-          : "Wait interrupted: a new message arrived for this thread. Read it, then call this tool again if you still need to wait.\n";
+          : `Wait interrupted: ${outcome.by ? `a message from ${outcome.by.senderName} (${outcome.by.senderThreadId})` : "a new message"}`
+            + " arrived for this thread. Read it, then call this tool again if you still need to wait.\n";
         return new Response(text, {
           headers: { "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8" },
         });

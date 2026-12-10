@@ -5,12 +5,13 @@
  * - splitWorkbenchAgentMessageInput: separate the agent messages an input carries from the rest of it.
  * - createWorkbenchAgentMessageText: build an attributed cross-agent message with agent-facing context; messages from another daemon or
  *   carrying MCP server events are marked untrusted. Keywords: agent, message, envelope.
+ * - isSameWorkbenchAgentMessage: whether two messages are the same sender's same text as their recipient reads them.
  * - readWorkbenchAgentMessageItem: read attribution from legacy or native incoming items.
  * - createWorkbenchAgentMessageOutput: encode agent information at tool authority.
  */
 
 import type { UserInput, ThreadItem, TurnToolOutput } from "./workbench-thread-items.ts";
-import { defineTagWrapper } from "./tag-wrapper.ts";
+import { defineTagWrapper, normalizeTagWrapperText } from "./tag-wrapper.ts";
 import { getWorkbenchToolOutputText, readWorkbenchToolOutput } from "./thread-tool-output.ts";
 
 /** Envelope without a user-visible simple version; written for summary-less messages and read for stored history. */
@@ -119,6 +120,12 @@ export function readWorkbenchAgentMessageText(value: string): WorkbenchAgentMess
       ...(userVisibleSimpleVersion ? { userVisibleSimpleVersion } : {}),
     }
     : null;
+}
+
+/** Delivery evidence is parsed back from wire text, so messages compare as their recipient reads them. */
+export function isSameWorkbenchAgentMessage(left: WorkbenchAgentMessage, right: WorkbenchAgentMessage) {
+  const read = (message: WorkbenchAgentMessage) => normalizeTagWrapperText(message.message).trim();
+  return left.senderThreadId === right.senderThreadId && read(left) === read(right);
 }
 
 /** A turn's opening input can carry held agent messages ahead of what started it. */

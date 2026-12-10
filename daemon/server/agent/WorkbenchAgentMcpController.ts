@@ -107,7 +107,6 @@ import {
 } from "./workbench-user-message-tool";
 
 const LEGACY_MCP_CLIENT_SCOPE = "legacy";
-const STEER_INTERRUPTION_TEXT = "Wait interrupted: a new message arrived for this thread. Read it, then call this tool again if you still need to wait.";
 const MCP_CLIENT_SCOPE_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 type WorkbenchAgentMcpRequestId = number | string;
 type WorkbenchAgentMcpRegisteredCommand = {
@@ -849,7 +848,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     if (isWorkbenchAgentMcpSteerInterruption(error)) {
       // Expected, not a failure: an empty error result reaches agents as an opaque "Unknown error".
       return {
-        content: [{ type: "text" as const, text: STEER_INTERRUPTION_TEXT }],
+        content: [{ type: "text" as const, text: error.message }],
         isError: false,
         structuredContent: { kind: "interruptedBySteer", version: 1 },
       };

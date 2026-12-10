@@ -2,7 +2,12 @@
  * Exports:
  * - WorkbenchTagWrapperValue/WorkbenchTagWrapper/DefineTagWrapperOptions: typed tag-wrapper values, operations, and definition options. Keywords: workbench, tag, wrapper, parse.
  * - defineTagWrapper: define one deterministic wb-prefixed wrapper with ordered escaped attributes. Keywords: workbench, tag, wrap, unwrap.
+ * - normalizeTagWrapperText: the line-ending normalisation every wrapper read applies.
  */
+
+export function normalizeTagWrapperText(value: string) {
+  return value.replace(/\r\n?/gu, "\n");
+}
 
 export interface WorkbenchTagWrapperValue<AttributeName extends string> {
   attributes: Record<AttributeName, string>;
@@ -68,7 +73,7 @@ export function defineTagWrapper<const AttributeName extends string>(
   const closingTag = `</${tagName}>`;
 
   const read = (value: string): WorkbenchTagWrapperValue<AttributeName> | null => {
-    const lines = value.replace(/\r\n?/gu, "\n").trim().split("\n");
+    const lines = normalizeTagWrapperText(value).trim().split("\n");
     if (lines.at(-1) !== closingTag) return null;
     const openingIndex = allowLeadingText
       ? lines.findIndex((line) => openingPattern.test(line))

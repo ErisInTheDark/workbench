@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { getEventListeners } from "node:events";
 import { test } from "node:test";
 import { WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
+import { createWorkbenchAgentMessageText, readWorkbenchAgentMessageText } from "workbench-shared/workbench/thread/thread-agent-message";
 import WorkbenchMessageWaitController from "./WorkbenchMessageWaitController";
 import { createWorkbenchAgentMcpRuntimeReloadInterruption } from "../lib/workbench/commands/workbench-agent-command-definition";
 import type { WorkbenchAgentCommandRequest } from "../lib/workbench/commands/workbench-agent-command-definition";
@@ -58,7 +59,7 @@ test("dependency reads survive detached reloads but exclude interrupted waits", 
     successor.receive("child", message("sibling"));
     assert.equal(successor.isWaitingFor(id("child"), id("parent")), false);
     assert.deepEqual(await successor.wait(input("dependency-reload", "child", []), new AbortController().signal, caller.signal),
-      { kind: "interrupted" });
+      { kind: "interrupted", by: { senderName: "luna", senderThreadId: "sibling" } });
   } finally {
     caller.abort();
     successor.dispose();
@@ -79,6 +80,22 @@ test("a steer delivered while still admitting never becomes mail, across a reloa
     assert.deepEqual(successor.undeliveredSenders("caller"), [{ senderThreadId: "first" }]);
   } finally {
     successor.dispose();
+  }
+});
+
+test("mail its model read back from the wire is delivered whatever line endings its sender used", () => {
+  const owner = new WorkbenchMessageWaitController();
+  try {
+    for (const text of ["review:\r\nCRLF body", "review:\rlone CR body"]) {
+      const sent = message("first", text);
+      owner.receive("caller", sent);
+      const read = readWorkbenchAgentMessageText(createWorkbenchAgentMessageText(sent));
+      assert.ok(read);
+      owner.delivered("caller", read);
+    }
+    assert.deepEqual(owner.undeliveredSenders("caller"), []);
+  } finally {
+    owner.dispose();
   }
 });
 
@@ -113,7 +130,7 @@ test("another sender's message interrupts a live wait and stays undelivered mail
   const waited = owner.wait(input("narrow", "caller", ["first"]), signal);
   owner.receive("caller", message("unselected", "unrelated news"));
   owner.receive("caller", message("first", "selected reply"));
-  assert.deepEqual(await waited, { kind: "interrupted" });
+  assert.deepEqual(await waited, { kind: "interrupted", by: { senderName: "luna", senderThreadId: "unselected" } });
   assert.deepEqual(await owner.wait(input("broad", "caller", ["unselected"]), signal), received("unselected", "unrelated news"));
   owner.dispose();
 });
@@ -124,7 +141,8 @@ test("another sender's undelivered mail interrupts a new wait, unless a selected
   owner.receive("caller", message("unselected", "already pending"));
   const waited = owner.wait(input("narrow", "caller", ["first"]), signal);
   owner.receive("caller", message("first", "selected reply"));
-  assert.deepEqual(await waited, { kind: "interrupted" }, "the caller has not seen the earlier mail, so it must not sit waiting");
+  assert.deepEqual(await waited, { kind: "interrupted", by: { senderName: "luna", senderThreadId: "unselected" } },
+    "the caller has not seen the earlier mail, so it must not sit waiting");
   assert.deepEqual(await owner.wait(input("again", "caller", ["first"]), signal), received("first", "selected reply"));
   assert.deepEqual(owner.undeliveredSenders("caller"), [{ senderThreadId: "unselected" }]);
   owner.receive("caller", { ...message("mcp:wb", "events"), senderServer: "wb" });

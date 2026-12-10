@@ -2102,9 +2102,9 @@ test("thread steer interruption ends declared waits but preserves questionnaires
     assert.deepEqual(waitStates, [{ threadId: workbenchThreadId, toolNames: ["subagent_wait"] }]);
     assert.equal(requestRegistry.interruptThreadWaits(workbenchThreadId), 1);
     const subagentResult = await subagentCall;
-    // An incoming message is expected, not a failure: the agent gets plain text it can act on.
+    // An incoming message is expected, not a failure: the agent gets plain text naming what interrupted it.
     assert.equal(subagentResult.isError, false);
-    assert.match(responseText(subagentResult), /new message arrived/u);
+    assert.match(responseText(subagentResult), /a user steer/u);
     assert.deepEqual(subagentResult.structuredContent, { kind: "interruptedBySteer", version: 1 });
     assert.equal(executions.get("state")?.signal.aborted, false);
     assert.equal(executions.get("json")?.signal.aborted, false);

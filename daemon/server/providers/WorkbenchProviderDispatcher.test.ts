@@ -130,7 +130,7 @@ test("accepted agent messages wake matching message waits and end others without
       await assert.rejects(send("selected", "rejected reply"), /rejected admission/u);
       rejectMessage = false;
       await send("unselected", "unrelated reply");
-      assert.deepEqual(await waiter, { kind: "interrupted" });
+      assert.deepEqual(await waiter, { kind: "interrupted", by: { senderName: "luna", senderThreadId: "unselected" } });
       assert.equal(registration.signal.aborted, false);
       // The interrupted wait returned, so the agent now receives the unrelated message.
       owner.delivered(threadId, { senderThreadId: "unselected", senderName: "luna", message: "unrelated reply" });

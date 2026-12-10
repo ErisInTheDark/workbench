@@ -282,7 +282,7 @@ function createWorkbenchAgentMcpSteerInterruption(reason: string) {
   return error;
 }
 
-export function isWorkbenchAgentMcpSteerInterruption(error: unknown) {
+export function isWorkbenchAgentMcpSteerInterruption(error: unknown): error is Error {
   return error instanceof Error && Reflect.get(error, STEER_INTERRUPTION_KEY) === true;
 }
 
