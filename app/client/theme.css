@@ -112,6 +112,9 @@
   --color-danger: var(--danger);
   --color-success: var(--success);
   --color-attention: var(--attention);
+  /* Something waits on the user (thread status, attention buttons); `--attention` is the theme's highlight colour instead. */
+  --color-thread-attention: var(--thread-attention);
+  --color-thread-attention-secondary: var(--thread-attention-secondary);
   --color-approval-skip: color-mix(in oklch, oklch(76.9% 0.188 70.08) 55%, var(--text));
   --color-approval-auto: color-mix(in oklch, oklch(68.5% 0.169 237.323) 55%, var(--text));
   --font-sans: "Aptos", "Segoe UI Variable Text", "Segoe UI", sans-serif;
@@ -153,6 +156,8 @@
   --edge-fade: color-mix(in srgb, var(--text) 12%, transparent);
   --attention: #7a5b00;
   --attention-soft: color-mix(in srgb, #d0ad12 18%, transparent);
+  --thread-attention: oklch(66.6% 0.179 58.318);
+  --thread-attention-secondary: oklch(54.1% 0.281 293.009);
 }
 
 [data-workbench-theme-preview] {
@@ -225,6 +230,8 @@
     --edge-fade: color-mix(in srgb, var(--text) 14%, transparent);
     --attention: #ffd84d;
     --attention-soft: color-mix(in srgb, #ffd84d 18%, transparent);
+    --thread-attention: oklch(87.9% 0.169 91.605);
+    --thread-attention-secondary: oklch(81.1% 0.111 293.571);
   }
 
   :root[data-workbench-theme="magical-girl"], [data-workbench-theme-preview="magical-girl"] {

@@ -31,9 +31,10 @@ import { sidebarPanelTab, type WorkbenchSidebarPanel } from "./sidebar-panel";
 import WorkbenchAvailabilityGlyph from "./WorkbenchAvailabilityGlyph";
 import WorkbenchCornerBadge, { SIDEBAR_TAB_ICON_SIZE } from "./WorkbenchCornerBadge";
 import usePanelTabIndicators, { panelTabIndicatorClassName } from "./use-panel-tab-indicators";
+import { getWorkbenchThreadStatusClassName } from "../workbench-thread-status-colors";
 
 const NO_SUBSCRIPTION = () => () => undefined;
-const ATTENTION = "text-amber-600 dark:text-amber-300";
+const ATTENTION = getWorkbenchThreadStatusClassName("needs-attention-active");
 
 const PILL_CONTENT = "inline-flex items-center gap-0.5 px-1.5 text-[0.8rem]";
 

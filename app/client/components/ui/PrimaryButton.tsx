@@ -53,11 +53,11 @@ const shapeClassNames: Record<PrimaryButtonShape, string> = {
 };
 
 const toneClassNames: Record<PrimaryButtonTone, string> = {
-  // Needs the user's attention before it can proceed normally; matches the amber "needs attention" status tone.
+  // Needs the user's attention before it can proceed normally; the thread "needs attention" status colour.
   attention: `
-    !text-amber-700 dark:!text-amber-300
-    [--primary-button-bg: color-mix(in srgb, var(--color-amber-500) 16%, var(--app-bg-solid) 84%)]
-    enabled:hover:[--primary-button-bg: color-mix(in srgb, var(--color-amber-500) 28%, var(--app-bg-solid) 72%)]
+    !text-thread-attention
+    [--primary-button-bg: color-mix(in srgb, var(--thread-attention) 16%, var(--app-bg-solid) 84%)]
+    enabled:hover:[--primary-button-bg: color-mix(in srgb, var(--thread-attention) 28%, var(--app-bg-solid) 72%)]
   `,
   default: "enabled:hover:[--primary-button-bg:var(--primary-button-hover)]",
   danger: `
