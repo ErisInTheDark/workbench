@@ -381,11 +381,11 @@ test("repeated provider catalogues admit only new identity evidence without hidi
       section: null, sectionEnteredAt: null, projectId: null, historyMode: "paginated",
       modelProvider: "openai", model: null, reasoningEffort: null, recencyAt: null,
       status: { type: "idle" }, path: null, cliVersion: "test", canAcceptDirectInput: null,
-      environments: null, originator: null, daybreakEnabled: null,
+      environments: null, originator: null, daybreakEnabled: null, daybreakProgramPropagationEnrolled: null,
       threadSource: null, agentNickname: null, agentRole: null, gitInfo: null, name: null,
       source: "cli", parentThreadId: null,
       turns: [{
-        id: native.nativeTurnId, rootTurnId: null, items: [message], itemsView: "full", status: "completed",
+        id: native.nativeTurnId, clientTurnId: null, rootTurnId: null, items: [message], itemsView: "full", status: "completed",
         error: null, startedAt: 1, completedAt: 2, durationMs: 1,
       }],
       workbenchTurnHistory: [{
@@ -478,10 +478,10 @@ for (const route of ["catalogue", "event", "recorder"] as const) {
         section: null, sectionEnteredAt: null, projectId: null, historyMode: "paginated",
         modelProvider: "openai", model: null, reasoningEffort: null, recencyAt: null,
         status: { type: "idle" }, path: null, cliVersion: "test", canAcceptDirectInput: null,
-        environments: null, originator: null, daybreakEnabled: null,
+        environments: null, originator: null, daybreakEnabled: null, daybreakProgramPropagationEnrolled: null,
         threadSource: null, agentNickname: null, agentRole: null, gitInfo: null, name: null,
         source: "cli", parentThreadId: null,
-        turns: [{ id: native.nativeTurnId, rootTurnId: null, items: [message], itemsView: "full", status: "completed",
+        turns: [{ id: native.nativeTurnId, clientTurnId: null, rootTurnId: null, items: [message], itemsView: "full", status: "completed",
           error: null, startedAt: 1, completedAt: 2, durationMs: 1 }],
       };
       const admit = () => route === "catalogue"
@@ -530,7 +530,7 @@ test("provider event batches admit starts before deltas without storing pending 
   const { database, owners, native, parent } = await setup();
   try {
     const pending = withWorkbenchTurnAdmission({
-      id: "3201f023-7830-4daf-a77b-23535c40b84b", rootTurnId: null,
+      id: "3201f023-7830-4daf-a77b-23535c40b84b", clientTurnId: null, rootTurnId: null,
       items: [], status: "inProgress" as const, itemsView: "full" as const,
       error: null, startedAt: 1, completedAt: null, durationMs: null,
     }, "providerPending");
@@ -546,7 +546,7 @@ test("provider event batches admit starts before deltas without storing pending 
       section: null, sectionEnteredAt: null, projectId: null, historyMode: "paginated",
       modelProvider: "openai", model: null, reasoningEffort: null, recencyAt: null,
       status: { type: "active", activeFlags: [] }, path: null, cliVersion: "test", canAcceptDirectInput: null,
-      environments: null, originator: null, daybreakEnabled: null,
+      environments: null, originator: null, daybreakEnabled: null, daybreakProgramPropagationEnrolled: null,
       threadSource: null, agentNickname: null, agentRole: null, gitInfo: null,
     };
     const snapshot = { ...metadata,
@@ -833,7 +833,7 @@ test("turn snapshots and consecutive deltas share committed item identity withou
     const item: ThreadItem = { type: "reasoning", id: "item-1", summary: [], content: [] };
     const [mapped] = await admitProviderThreadItems(owners, native, [item]);
     const nativeTurn = {
-      id: native.nativeTurnId, rootTurnId: null, items: [item], itemsView: "full" as const,
+      id: native.nativeTurnId, clientTurnId: null, rootTurnId: null, items: [item], itemsView: "full" as const,
       status: "inProgress" as const, error: null, startedAt: 1, completedAt: null, durationMs: null,
     };
     const projectedTurn = mapProviderTurn(owners, native, nativeTurn);
@@ -892,7 +892,7 @@ test("thread metadata maps known parents without admitting unsupported fork ance
       section: null, sectionEnteredAt: null, projectId: null, historyMode: "paginated",
       modelProvider: "openai", model: null, reasoningEffort: null, createdAt: 1, updatedAt: 1, recencyAt: null,
       status: { type: "idle" }, path: null, cwd: "C:/repo", cliVersion: "test", canAcceptDirectInput: null,
-      environments: null, originator: null, daybreakEnabled: null,
+      environments: null, originator: null, daybreakEnabled: null, daybreakProgramPropagationEnrolled: null,
       source: { subAgent: { thread_spawn: { parent_thread_id: native.nativeThreadId,
         depth: 1, agent_path: null, agent_nickname: null, agent_role: null } } },
       threadSource: null, agentNickname: null, agentRole: null, gitInfo: null, name: null, turns: [],
@@ -1017,11 +1017,11 @@ for (const evidence of ["provisional", "retained-collision", "client-only"] as c
         section: null, sectionEnteredAt: null, projectId: null, historyMode: "paginated",
         modelProvider: "openai", model: null, reasoningEffort: null, recencyAt: null,
         status: { type: "idle" }, path: null, cliVersion: "test", canAcceptDirectInput: null,
-        environments: null, originator: null, daybreakEnabled: null,
+        environments: null, originator: null, daybreakEnabled: null, daybreakProgramPropagationEnrolled: null,
         threadSource: null, agentNickname: null, agentRole: null, gitInfo: null, name: null,
         source: "cli", parentThreadId: null,
         turns: [{
-          id: native.nativeTurnId, rootTurnId: null, items: [source], itemsView: "full", status: "completed",
+          id: native.nativeTurnId, clientTurnId: null, rootTurnId: null, items: [source], itemsView: "full", status: "completed",
           error: null, startedAt: 1, completedAt: 2, durationMs: 1,
         }],
         workbenchTurnHistory: [{

@@ -38,7 +38,7 @@ function createThread(cwd: string): Thread {
     agentNickname: null,
     agentRole: null,
     canAcceptDirectInput: null,
-    environments: null, originator: null, daybreakEnabled: null,
+    environments: null, originator: null, daybreakEnabled: null, daybreakProgramPropagationEnrolled: null,
     cliVersion: "test",
     createdAt: 1,
     cwd,

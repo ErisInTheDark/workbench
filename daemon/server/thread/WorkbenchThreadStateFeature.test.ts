@@ -102,7 +102,7 @@ function providerThread(cwd: string, threadId: string, fields: Partial<ThreadRea
   return {
     cwd, id: `native:${threadId}`, projectId: null, status: { type: "idle" }, turns: [], updatedAt: 1,
     agentNickname: null, agentRole: null, canAcceptDirectInput: null, cliVersion: "", createdAt: 1,
-    environments: null, originator: null, daybreakEnabled: null,
+    environments: null, originator: null, daybreakEnabled: null, daybreakProgramPropagationEnrolled: null,
     ephemeral: false, extra: null, forkedFromId: null, attachedToThreadId: null, gitInfo: null, historyMode: "legacy",
     model: null, modelProvider: "openai", name: null, parentThreadId: null, path: null, preview: "",
     reasoningEffort: null, recencyAt: null, section: null, sectionEnteredAt: null,
@@ -993,7 +993,7 @@ test("MCP admission consumes translated metadata without additional provider rea
   const provider: ThreadReadResponse["thread"] = {
     cwd: storageRoot, id: "thread", projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("untrusted-provider-project"), status: { type: "notLoaded" }, turns: [], updatedAt: 1,
     agentNickname: null, agentRole: null, canAcceptDirectInput: null, cliVersion: "", createdAt: 1,
-    environments: null, originator: null, daybreakEnabled: null,
+    environments: null, originator: null, daybreakEnabled: null, daybreakProgramPropagationEnrolled: null,
     ephemeral: false, extra: null, forkedFromId: null, attachedToThreadId: null, gitInfo: null, historyMode: "legacy",
     model: null, modelProvider: "openai", name: null, parentThreadId: null, path: null, preview: "",
     reasoningEffort: null, recencyAt: null, section: null, sectionEnteredAt: null,

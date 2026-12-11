@@ -16,7 +16,7 @@
     "@lydell/node-pty": "1.1.0",
     "@modelcontextprotocol/client": "2.4.0",
     "@modelcontextprotocol/sdk": "1.29.0",
-    "@openai/codex": "0.170.0",
+    "@openai/codex": "0.177.1",
     "@opencode/client": "2.1.2",
     "@opencode/plugin": "2.1.2",
     "@streamparser/json": "0.0.26",

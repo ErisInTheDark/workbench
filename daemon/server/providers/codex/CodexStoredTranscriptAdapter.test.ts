@@ -82,7 +82,7 @@ test("SQL reads select the exact window and retain answered interactions without
       recencyAt: null, status: { type: "idle" }, path: null, cwd: "/repo", cliVersion: "test",
       source: "appServer", threadSource: null, agentNickname: null, agentRole: null,
       gitInfo: null, name: null, canAcceptDirectInput: null, section: null, sectionEnteredAt: null,
-      environments: null, originator: null, daybreakEnabled: null,
+      environments: null, originator: null, daybreakEnabled: null, daybreakProgramPropagationEnrolled: null,
     };
     const latest = await reader.read(metadata, { mode: "latest" });
     assert.deepEqual(latest?.thread.turns.map(turn => turn.id), [newer]);
