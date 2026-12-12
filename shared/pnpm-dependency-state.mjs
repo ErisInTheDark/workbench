@@ -1,19 +1,11 @@
 /*
  * Exports:
- * - APP_DEPENDENCY_IMPORTERS/DAEMON_DEPENDENCY_IMPORTERS: workspace importers each process shell loads.
- * - lockfileClosure: snapshot keys reachable from importers in pnpm lockfile text.
- * - readDependencyFingerprint: hash the wanted or installed closure of importers.
- * - readDependencyClosure: the wanted or installed closure of importers.
- * - fingerprintDependencyClosure: the hash readDependencyFingerprint gives a closure.
  * - hasDependencyDrift: whether installed dependencies differ from the lockfile.
+ * - readInstalledVersion: the installed version one importer resolves a dependency to, without peer suffixes.
  */
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-
-export const APP_DEPENDENCY_IMPORTERS = Object.freeze([".", "app", "shared"]);
-// The host runs from daemon/, so it shares the daemon importer.
-export const DAEMON_DEPENDENCY_IMPORTERS = Object.freeze([".", "daemon", "shared"]);
 
 const LOCKFILES = { wanted: "pnpm-lock.yaml", installed: path.join("node_modules", ".pnpm", "lock.yaml") };
 const IMPORTER_GROUPS = new Set(["dependencies", "devDependencies", "optionalDependencies"]);
@@ -85,7 +77,8 @@ function snapshotKey(name, version) {
   return version.split("(")[0].slice(1).includes("@") ? version : `${name}@${version}`;
 }
 
-export function lockfileClosure(text, importers) {
+/** Snapshot keys every importer reaches; comparing these keeps drift blind to lockfile formatting. */
+function lockfileClosure(text) {
   const graph = parse(text);
   const closure = new Set();
   const pending = [];
@@ -95,7 +88,7 @@ export function lockfileClosure(text, importers) {
       if (key && !closure.has(key)) { closure.add(key); pending.push(key); }
     }
   };
-  for (const importer of importers ?? graph.importers.keys()) visit(graph.importers.get(importer));
+  for (const dependencies of graph.importers.values()) visit(dependencies);
   while (pending.length) visit(graph.snapshots.get(pending.pop()));
   return [...closure].sort();
 }
@@ -105,28 +98,19 @@ async function readLockfile(root, which) {
   catch (error) { if (error.code === "ENOENT") return null; throw error; }
 }
 
-export function fingerprintDependencyClosure(closure) {
-  return createHash("sha256").update(closure.join("\n")).digest("hex");
+function fingerprint(text) {
+  return createHash("sha256").update(lockfileClosure(text).join("\n")).digest("hex");
 }
 
-function fingerprint(text, importers) {
-  return fingerprintDependencyClosure(lockfileClosure(text, importers));
+export async function readInstalledVersion(root, importer, name) {
+  const text = await readLockfile(root, "installed");
+  const version = text === null ? undefined : parse(text).importers.get(importer)?.get(name);
+  return version ? version.split("(")[0] : null;
 }
 
-export async function readDependencyFingerprint(root, which, importers) {
-  const text = await readLockfile(root, which);
-  return text === null ? null : fingerprint(text, importers);
-}
-
-export async function readDependencyClosure(root, which, importers) {
-  const text = await readLockfile(root, which);
-  return text === null ? null : lockfileClosure(text, importers);
-}
-
-export async function hasDependencyDrift(root, importers) {
+export async function hasDependencyDrift(root) {
   const [wanted, installed] = await Promise.all([readLockfile(root, "wanted"), readLockfile(root, "installed")]);
   if (wanted === null) return false;
   if (installed === null) return true;
-  const names = importers ?? [...parse(wanted).importers.keys()];
-  return fingerprint(wanted, names) !== fingerprint(installed, names);
+  return fingerprint(wanted) !== fingerprint(installed);
 }

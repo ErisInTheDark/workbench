@@ -16,7 +16,6 @@ import ReloadDirtController, {
   type ReloadDirtSourceState,
 } from "./ReloadDirtController.ts";
 import WorkbenchTemporaryDirectory from "../WorkbenchTemporaryDirectory.ts";
-import { fingerprintDependencyClosure, lockfileClosure } from "../pnpm-dependency-state.mjs";
 import type { ReloadDirtSnapshotRepositoryPort } from "./ReloadDirtSnapshotRepository.ts";
 import { createReloadContentController, RELOAD_DIRT_FIXTURE } from "./ReloadDirt.test.fixtures.ts";
 import { claimPreparedGitTestFixture } from "../workbench/git/git-test-fixture.ts";
@@ -612,45 +611,38 @@ test("install dirt clears as soon as installed dependencies catch up, without a 
   assert.deepEqual(await dirtyScopes(controller), []);
 });
 
-test("an installed dependency change dirties only processes whose importers load it", async (context) => {
+test("a process goes stale only when a package directory it loaded disappears", async (context) => {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-loaded-packages-dirt-");
+  context.after(() => temporary.dispose());
+  const loaded = path.join(temporary.path, "loaded@1.0.0");
+  const installedOnly = path.join(temporary.path, "installed-only@1.0.0");
+  await Promise.all([fs.mkdir(loaded), fs.mkdir(installedOnly)]);
+  const { controller } = await dependencyController(context, [
+    { kind: "loaded", scope: "client:app", loadedPackages: () => [loaded] },
+  ]);
+  await controller.start();
+  assert.deepEqual(await dirtyScopes(controller), []);
+  await fs.rm(installedOnly, { recursive: true });
+  await fs.mkdir(path.join(temporary.path, "added@1.0.0"));
+  assert.deepEqual(await dirtyScopes(controller), [], "packages the process never loaded cannot be stale in it");
+  await fs.rm(loaded, { recursive: true });
+  assert.deepEqual(await dirtyScopes(controller), ["client:app"]);
+  // Only a process restart, which loads afresh, clears it.
+  await controller.completeReload(["client:app"]);
+  assert.deepEqual(await dirtyScopes(controller), ["client:app"]);
+});
+
+test("a package source dirties its scope when the importer's installed version moves, until that scope reloads", async (context) => {
   const { controller, root } = await dependencyController(context, [
-    { kind: "loaded", scope: "client:app", importers: ["app"] },
-    { kind: "loaded", scope: "client:daemon", importers: ["daemon"] },
+    { kind: "package", scope: "client:app", importer: "app", name: "left" },
   ]);
   await writeLockfiles(root, { wanted: { app: "1.0.0" }, installed: { app: "1.0.0" } });
   await controller.start();
   assert.deepEqual(await dirtyScopes(controller), []);
+  await writeLockfiles(root, { wanted: { app: "1.0.0", added: true }, installed: { app: "1.0.0", added: true } });
+  assert.deepEqual(await dirtyScopes(controller), [], "other packages leave it clean");
   await writeLockfiles(root, { wanted: { app: "2.0.0" }, installed: { app: "2.0.0" } });
   assert.deepEqual(await dirtyScopes(controller), ["client:app"]);
-  // Only a process restart, which starts from fresh state, adopts the new installed closure.
   await controller.completeReload(["client:app"]);
-  assert.deepEqual(controller.getSnapshot().dirtyScopes.map(({ scope }) => scope), ["client:app"]);
-});
-
-test("a package added to a process's closure leaves it clean, since the process never loaded it", async (context) => {
-  const { controller, root } = await dependencyController(context, [{ kind: "loaded", scope: "client:app", importers: ["app"] }]);
-  await writeLockfiles(root, { wanted: { app: "1.0.0" }, installed: { app: "1.0.0" } });
-  await controller.start();
-  await writeLockfiles(root, { wanted: { app: "1.0.0", added: true }, installed: { app: "1.0.0", added: true } });
   assert.deepEqual(await dirtyScopes(controller), []);
-  await writeLockfiles(root, { wanted: { app: "2.0.0", added: true }, installed: { app: "2.0.0", added: true } });
-  assert.deepEqual(await dirtyScopes(controller), ["client:app"], "a replaced version may still be loaded");
-});
-
-test("a fingerprint baseline from older code is recovered from a snapshot's lockfile, so added packages stay clean", async (context) => {
-  const repository = new ControlledRepository();
-  repository.files.set("base-snapshot:pnpm-lock.yaml", lockfile({ app: "1.0.0" }));
-  const app = { ...descriptor, scope: "client:app", paths: [] };
-  const state: ReloadDirtControllerState = {
-    ...transferredState(),
-    baselines: new Map([["client:app", "base-snapshot"]]),
-    descriptors: new Map([["client:app", app]]),
-    dependencyBaselines: new Map([["client:app", fingerprintDependencyClosure(lockfileClosure(lockfile({ app: "1.0.0" }), ["app"]))]]),
-  };
-  const { controller, root } = await dependencyController(context, [{ kind: "loaded", scope: "client:app", importers: ["app"] }], { repository, state });
-  await writeLockfiles(root, { wanted: { app: "1.0.0", added: true }, installed: { app: "1.0.0", added: true } });
-  await controller.start();
-  assert.deepEqual(await dirtyScopes(controller), []);
-  await writeLockfiles(root, { wanted: { app: "2.0.0" }, installed: { app: "2.0.0" } });
-  assert.deepEqual(await dirtyScopes(controller), ["client:app"]);
 });

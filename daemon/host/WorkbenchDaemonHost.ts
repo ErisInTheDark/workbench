@@ -229,7 +229,9 @@ export default class WorkbenchDaemonHost {
         root: this.projectRootPath, environment, killTree: killProcessTreeAsync,
         log: entry => (this.activeLog ?? this.directLogger).error("host", formatProcessLog(entry)),
       });
-      const child = container.spawn(process.execPath, ["--env-file-if-exists=.env.local", "--import", "tsx", "server/index.ts"], {
+      const child = container.spawn(process.execPath, [
+        "--env-file-if-exists=.env.local", "--import", "../shared/process/loaded-packages.mjs", "--import", "tsx", "server/index.ts",
+      ], {
         cwd: daemonDirectoryPath,
         env: { UV_THREADPOOL_SIZE: DAEMON_FILE_THREADS, ...environment, WORKBENCH_DAEMON_LOOP: "1", FORCE_COLOR: "1" },
         stdio: ["ignore", "pipe", "pipe", "ipc"],
@@ -601,7 +603,7 @@ export default class WorkbenchDaemonHost {
 
   private logConfiguration(log: RunnerLog) {
     log.line("host", "starting an owned Workbench daemon.");
-    log.line("host", "command: node --import tsx server/index.ts");
+    log.line("host", "command: node --import ../shared/process/loaded-packages.mjs --import tsx server/index.ts");
     log.line("host", `working directory: ${this.daemonDirectoryPath}`);
     log.line("host", "listener: OS-assigned loopback port, reported by the owned child.");
     log.line("host", `log directory: ${this.logDirectoryPath}`);

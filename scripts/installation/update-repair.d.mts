@@ -4,6 +4,7 @@
  * - RepairActivity: the journal plus the live repair lock owner.
  * - prepareInstallationRuntime: make the managed PowerShell runtime ready without dependency repair.
  * - preparePulledInstallationRuntime: execute runtime preparation from the freshly pulled checkout.
+ * - runDetachedInstall: run the pending journal's install beside running Workbench processes, outliving the app.
  * - runRepair: resume repair without loading installed dependencies; cancellable while it owns the lock, busy while it runs.
  * - readRepairActivity: read the journal and live lock owner for watchers.
  * - requestRepairCancel: ask one exact live repair owner to cancel.
@@ -41,11 +42,9 @@ export interface RepairOptions {
   readJournal?: () => Promise<InstallationRepairJournal | null>;
   writeJournal?: (journal: InstallationRepairJournal) => Promise<void>;
   log?: (line: string) => Promise<void> | void;
-  /** `host: false` leaves the host and daemon running. */
-  stop?: (options: { host: boolean }) => Promise<void>;
+  /** Stops every Workbench process before an escalated repair; a plain install stops nothing. */
+  stop?: () => Promise<void>;
   clean?: () => Promise<void>;
-  /** Whether the daemon importers' installed dependencies differ from the lockfile. */
-  daemonDependencyDrift?: () => Promise<boolean>;
   alive?: (pid: number) => boolean;
   terminate?: (pid: number) => Promise<void>;
   verify?: (endpoint: { pid: number }, name: string) => Promise<void>;
@@ -77,6 +76,10 @@ export function preparePulledInstallationRuntime(root: string, options?: {
     signal?: AbortSignal;
   }) => Promise<unknown>;
 }): Promise<void>;
+export function runDetachedInstall(root: string, options?: {
+  dataRoot?: string;
+  spawnRepair?: (args: string[], cwd: string) => import("node:events").EventEmitter;
+}): Promise<InstallationRepairJournal | null>;
 export function runRepair(options?: RepairOptions): Promise<InstallationRepairJournal | null>;
 export function readRepairActivity(
   dataRoot?: string,

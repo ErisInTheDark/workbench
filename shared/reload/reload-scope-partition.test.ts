@@ -1,5 +1,5 @@
 /*
- * No production exports. Protects reload scope routing and the process/install replacement subsumption rules.
+ * No production exports. Protects reload scope routing and the process replacement subsumption rules.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -30,18 +30,6 @@ test("host and app process replacement subsume only their own graph", () => {
   assert.deepEqual(partitionReloadScopes(["host:http", "client:process", "server:core"]), {
     client: ["host:http", "client:process"],
     server: ["server:core"],
-  });
-});
-
-test("an app-only dependency install subsumes app scopes but leaves host and daemon reloads routed", () => {
-  const scopes = ["server:core", "host:process", "client:http", "client:process", "client:install"];
-  assert.deepEqual(partitionReloadScopes(scopes), {
-    client: ["host:process", "client:install"],
-    server: ["server:core"],
-  });
-  assert.deepEqual(partitionReloadScopes(scopes, { installRestartsHost: true }), {
-    client: ["client:install"],
-    server: [],
   });
 });
 

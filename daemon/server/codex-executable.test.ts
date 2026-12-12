@@ -1,4 +1,4 @@
-/* Exports: none. Protect that Codex runs from a staged data-root copy that outlives checkout dependency changes. */
+/* Exports: none. Protect that Codex runs from a staged data-root copy that outlives checkout dependency changes, and that restaging adopts a new pin. */
 import assert from "node:assert/strict";
 import { plainProcessLog } from "workbench-shared/process/process-log";
 import { execFile } from "node:child_process";
@@ -30,14 +30,14 @@ async function checkout(context: TestContext, version: string) {
   const location = {
     dataRoot: path.join(temporary.path, "data"),
     platform: "linux" as const, arch: "x64",
-    resolveManifest: () => {
-      if (!existsSync(manifest)) throw Object.assign(new Error("missing"), { code: "MODULE_NOT_FOUND" });
-      return manifest;
-    },
+    resolveManifest: () => existsSync(manifest) ? manifest : null,
   };
   const stage = () => stageCodexRuntime({
     ...location,
-    probe: async executable => { probes.push(executable); return `codex-cli ${version}`; },
+    probe: async executable => {
+      probes.push(executable);
+      return `codex-cli ${(await readFile(executable, "utf8")).split(" ")[1]}`;
+    },
     log: entry => { warnings.push(plainProcessLog(entry)); },
   });
   const locate = () => locateCodexRuntime(location);
@@ -69,6 +69,19 @@ test("an already staged version is reused without copying or probing again", asy
   const second = (await stage())();
   assert.equal(second, first);
   assert.equal(probes.length, 1);
+});
+
+test("staging again after an install adopts the new version and sweeps the old copy", async context => {
+  const { tree, modules, warnings, stage, dataRoot } = await checkout(context, "1.2.3");
+  const before = (await stage())();
+  await writeFile(path.join(modules, "codex", "package.json"), JSON.stringify({ name: "@openai/codex", version: "1.3.0" }));
+  await writeFile(path.join(tree, "bin", "codex"), "codex 1.3.0");
+  const after = (await stage())();
+  assert.notEqual(after, before);
+  assert.equal(await readFile(after, "utf8"), "codex 1.3.0");
+  assert.equal(existsSync(before), false);
+  assert.ok(after.startsWith(dataRoot));
+  assert.deepEqual(warnings, []);
 });
 
 test("the staged Codex binary is the pinned dependency's version", async context => {

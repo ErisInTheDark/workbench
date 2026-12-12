@@ -175,6 +175,7 @@ export interface DaemonRuntimeObjects {
       facts: import("workbench-shared/workbench/provider/provider-observation").WorkbenchProviderObservation,
     ): Promise<import("workbench-shared/workbench/thread/thread-state").WorkbenchThreadLifecycle | null>;
   };
+  codexRuntime: import("./providers/codex/CodexRuntimeNode").CodexRuntime;
   codexLifecycle: CodexLifecycleController;
   codexConfiguration: WorkbenchProvider["configuration"]["modelContext"] & {
     containsGlobalGuidance(sections: string[]): Promise<boolean[]>;

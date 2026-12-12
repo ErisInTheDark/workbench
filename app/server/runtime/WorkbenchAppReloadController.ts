@@ -2,15 +2,16 @@
  * Exports:
  * - WorkbenchAppReloadControllerState: transferable active reload batch.
  * - WorkbenchAppReloadAdmission: response-first reload or restart execution controls.
- * - default WorkbenchAppReloadController: serialize node replacement, dependency repair and process restart.
+ * - default WorkbenchAppReloadController: serialize node replacement, live dependency installs and process restart.
  */
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { WorkbenchReloadResponse, WorkbenchReloadScope } from "workbench-shared/reload/workbench-reload";
-import { InstallationRepairJournalSchema } from "workbench-shared/workbench/installation-update";
+import { InstallationRepairJournalSchema, type InstallationRepairJournal } from "workbench-shared/workbench/installation-update";
 import { readJournal, writeJournal, resolveDataRoot, isRepairPending } from "../../../scripts/installation/update-journal.mjs";
+import { runDetachedInstall } from "../../../scripts/installation/update-repair.mjs";
 
 import type WorkbenchAppReloadDirtController from "./WorkbenchAppReloadDirtController.ts";
 
@@ -36,8 +37,9 @@ export default class WorkbenchAppReloadController {
     now?: () => number;
     processScope?: WorkbenchReloadScope;
     repositoryRootPath?: string;
-    repairInstall?(fromSha?: string): Promise<void>;
     prepareInstall?(fromSha?: string): Promise<void>;
+    /** Runs the pending journal beside every running process; defaults to the checkout's detached repair. */
+    runInstall?(): Promise<InstallationRepairJournal | null>;
     schedule?: (callback: () => void) => void;
   }, state?: WorkbenchAppReloadControllerState) {
     this.state = state ?? { activeScopes: null };
@@ -51,19 +53,20 @@ export default class WorkbenchAppReloadController {
     const selected = [...new Set(scopes)];
     if (!selected.length) throw new Error("At least one app reload scope is required.");
     const install = selected.includes("client:install");
-    const restartScope = install ? "client:install" : this.options.processScope;
-    if (restartScope && selected.includes(restartScope)) {
-      if (selected.length !== 1) throw new Error(`${restartScope} must be requested by itself.`);
-      if (!restartProcess) throw new Error(`${restartScope} requires the Workbench desktop tray.`);
+    if (install && selected.length !== 1) throw new Error("client:install must be requested by itself.");
+    const processScope = this.options.processScope;
+    if (processScope && selected.includes(processScope)) {
+      if (selected.length !== 1) throw new Error(`${processScope} must be requested by itself.`);
+      if (!restartProcess) throw new Error(`${processScope} requires the Workbench desktop tray.`);
     }
     if (install) {
-      if (!this.options.repairInstall || !this.options.repositoryRootPath) throw new Error("Dependency install repair is unavailable.");
+      if (!this.options.repositoryRootPath) throw new Error("Dependency install repair is unavailable.");
       if (options?.installFromSha && !/^[0-9a-f]{40,64}$/u.test(options.installFromSha)) throw new Error("Invalid dependency rollback commit.");
     }
     if (this.reservedScopes || this.state.activeScopes) throw new Error("An app reload batch is already active.");
     const startedAt = (this.options.now ?? Date.now)();
     this.reservedScopes = selected;
-    const processRestart = install || Boolean(this.options.processScope && selected[0] === this.options.processScope);
+    const processRestart = Boolean(processScope && selected[0] === processScope);
     let active = true;
     return {
       cancel: () => {
@@ -88,13 +91,10 @@ export default class WorkbenchAppReloadController {
         active = false;
         return this.scheduleCompletion(async () => {
           if (this.reservedScopes !== selected) throw new Error("The app reload admission was replaced before execution.");
-          if (processRestart) {
+          if (processRestart || install) {
             try {
-              if (install) {
-                await (this.options.prepareInstall?.(options?.installFromSha) ?? this.prepareInstall(options?.installFromSha));
-                await this.options.repairInstall!(options?.installFromSha);
-              }
-              await restartProcess!();
+              if (install) await this.install(options?.installFromSha);
+              else await restartProcess!();
             } finally {
               if (this.reservedScopes === selected) this.reservedScopes = null;
             }
@@ -105,6 +105,15 @@ export default class WorkbenchAppReloadController {
         });
       },
     };
+  }
+
+  /** The install's dirt clears on its own once installed dependencies match; processes reload what their dirt then names. */
+  private async install(fromSha?: string) {
+    await (this.options.prepareInstall?.(fromSha) ?? this.prepareInstall(fromSha));
+    const journal = await (this.options.runInstall?.() ?? runDetachedInstall(this.options.repositoryRootPath!));
+    if (journal?.phase === "done") return;
+    const detail = journal ? `${journal.lastError ?? journal.phase} (log: ${journal.logPath})` : "its repair journal is missing";
+    throw new Error(`Installing dependencies did not finish: ${detail}`);
   }
 
   private async prepareInstall(fromSha?: string) {

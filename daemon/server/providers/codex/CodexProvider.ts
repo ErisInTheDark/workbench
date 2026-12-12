@@ -21,15 +21,17 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
   access: "agent",
   children: [],
   create: (context, { get }) => {
+    const codex = get("codexRuntime");
+    const resolveExecutable = () => codex.executable();
     const singleFile = new CodexSingleFileController(createCodexSingleFileRuntime({
       documentsDirectory: path.resolve(context.daemonPackageRoot, "../.workbench/voice-sessions"),
-      resolveExecutable: context.resolveCodexExecutable,
+      resolveExecutable,
     }));
     const reviewDirectory = WorkbenchTemporaryDirectory.resolve("codex-auto-review");
     const approvalReviewer = new CodexApprovalReviewer({
       reviewDirectory,
       createTransport: (onMessage, onFailure) => createCodexIsolatedTransport({
-        projectRoot: reviewDirectory, label: "Codex auto-review", resolveExecutable: context.resolveCodexExecutable, onMessage, onFailure,
+        projectRoot: reviewDirectory, label: "Codex auto-review", resolveExecutable, onMessage, onFailure,
       }),
     });
     const local = get("codexConfiguration");
@@ -81,7 +83,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
   description: "Reload the Codex provider definition.",
   lifecycle: "atomic",
   provides: ["codexProvider"],
-  requires: ["codexConfiguration", "codexSandboxNetwork", "codexThreadOperations", "codexNativeConfiguration", "codexTools"],
+  requires: ["codexConfiguration", "codexSandboxNetwork", "codexThreadOperations", "codexNativeConfiguration", "codexTools", "codexRuntime"],
   safeAll: true,
   scope: "server:codex/def",
 });

@@ -21,7 +21,8 @@ import WorkbenchCommandCapacity, { expensiveCommandSlots } from "../../exec/Work
 export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects, DaemonProviderNotification>()({
   access: "agent",
   children: [WorkbenchShellRunnerNode, CodexToolsNode, OpenCodeProvider, ClaudeProviderNode],
-  create: (context) => {
+  create: (context, build) => {
+    const codex = build.get("codexRuntime");
     const relayBroker = process.platform === "linux"
       ? new SandboxRelayBroker({
         root: path.resolve(context.daemonPackageRoot, ".."),
@@ -32,7 +33,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         }),
       })
       : undefined;
-    const executor = new CodexExecServer({ cwd: context.daemonPackageRoot, resolveExecutable: context.resolveCodexExecutable, relayBroker });
+    const executor = new CodexExecServer({ cwd: context.daemonPackageRoot, resolveExecutable: () => codex.executable(), relayBroker });
     const sandboxAcl = new CodexSandboxAclController();
     // Shared by every provider's shell so one machine-wide limit covers all agents' builds and test suites.
     const commandCapacity = new WorkbenchCommandCapacity({
@@ -73,7 +74,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
   destructive: true,
   lifecycle: "handoff",
   provides: ["codexExecutor", "codexSandboxAcl", "commandCapacity"],
-  requires: [],
+  requires: ["codexRuntime"],
   safeAll: false,
   scope: "server:commands/exec",
 });

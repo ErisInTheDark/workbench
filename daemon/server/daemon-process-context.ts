@@ -35,10 +35,8 @@ export interface DaemonProcessContext {
   busy: Pick<WorkbenchBusyLease, "hold">;
   dataRootPath: string;
   daemonPackageRoot: string;
-  /** Provider pins this process loaded at boot; checkout dependency installs apply only after a restart. */
+  /** Claude and OpenCode pins this process loaded at boot; checkout dependency installs apply only after a restart. */
   providerRuntimePins: ProviderRuntimePins;
-  /** Codex binary staged into the data root at boot; throws ENOENT-coded when Codex can't run. */
-  resolveCodexExecutable(): string;
   webSocketUrl: string;
   isShuttingDown(): boolean;
   isHardReloadPending(): boolean;

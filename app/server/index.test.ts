@@ -25,6 +25,7 @@ const KERNEL = new Set([
   "app/server/workbench-runtime-root.ts",
   "package/workbench-data-root.d.mts",
   "shared/WorkbenchBusyLease.d.mts",
+  "shared/process/loaded-packages.d.mts",
   "shared/http/HttpServer.ts",
   "shared/http/workbench-app-control.ts",
   "shared/http/workbench-daemon-discovery.ts",

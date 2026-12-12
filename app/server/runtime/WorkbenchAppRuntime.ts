@@ -198,7 +198,7 @@ export default class WorkbenchAppRuntime {
       }, {
         descriptor: {
           access: "operator",
-          description: "Install changed dependencies and restart the app. Host and daemon restart only when their dependencies changed.",
+          description: "Install changed dependencies while Workbench runs; processes then reload what changed under them. A failed install escalates to stopping everything.",
           destructive: true,
           safeAll: false,
           scope: "client:install",
@@ -206,7 +206,7 @@ export default class WorkbenchAppRuntime {
         // Dirt comes from installed-versus-wanted lockfile drift, declared by AppRuntimeNode.
         assets: "",
         sources: "assets",
-        subsumesAll: true,
+        standalone: true,
       }],
       requiredRegistrations,
       requiredScopes: ["client:topology"],

@@ -27,8 +27,6 @@ export interface WorkbenchAppReloadOrchestratorPorts {
   readControlDaemon(): { dirt: WorkbenchReloadDirtSnapshot | null; update: PredictedInstallationUpdate | null };
   pullDaemon(daemonId: DaemonId | undefined, request: InstallationPullOptions, signal?: AbortSignal): Promise<InstallationPullResult>;
   prepareInstallationRuntime(signal?: AbortSignal): Promise<void>;
-  /** Whether installing must stop the host and daemon because their dependencies changed. */
-  installRestartsHost(): Promise<boolean>;
   refreshAppDirt(signal?: AbortSignal): Promise<void>;
   reloadDaemon(scopes: string[], daemonId?: DaemonId, signal?: AbortSignal): Promise<void>;
   reloadHost(scopes: string[], signal?: AbortSignal): Promise<void>;
@@ -188,15 +186,31 @@ export default class WorkbenchAppReloadOrchestrator {
     await this.reloadPartition(scopes, timed, daemonId, pulled, signal);
   }
 
-  /** Daemon, then host, then app: the app batch is admitted only once everything it may depend on has reloaded. */
+  /**
+   * A dependency install runs first, beside every running process, so no code reloads ahead of its packages; the scopes
+   * it newly dirtied join the batch. Then daemon, host and app: the app batch is admitted only once everything it may
+   * depend on has reloaded.
+   */
   private async reloadPartition(
-    scopes: string[],
+    picked: string[],
     timed: <Value>(label: string, work: () => Promise<Value>) => Promise<Value>,
     daemonId?: DaemonId, pulled?: InstallationPullResult, signal?: AbortSignal,
   ) {
-    const partition = partitionReloadScopes(scopes, {
-      installRestartsHost: scopes.includes("client:install") && await this.ports.installRestartsHost(),
-    });
+    let scopes = picked;
+    if (scopes.includes("client:install")) {
+      const dirty = async () => new Set([
+        ...this.ports.readAppDirt().dirtyScopes,
+        ...(await this.ports.readDaemonDirt(daemonId, signal))?.dirtyScopes ?? [],
+      ].map(({ scope }) => scope));
+      const before = await dirty();
+      const install = this.ports.admitClient(["client:install"], pulled?.lockfileChanged ? { installFromSha: pulled.fromSha } : undefined);
+      await timed("install", async () => { await install.start(); });
+      signal?.throwIfAborted();
+      await this.ports.refreshAppDirt(signal);
+      const added = [...await dirty()].filter(scope => !before.has(scope) && scope !== "client:install");
+      scopes = [...new Set([...scopes.filter(scope => scope !== "client:install"), ...added])];
+    }
+    const partition = partitionReloadScopes(scopes);
     signal?.throwIfAborted();
     if (partition.server.length) await timed("daemon", async () => { await this.ports.reloadDaemon(partition.server, daemonId, signal); });
     const host = partition.client.filter(scope => scope.startsWith("host:"));
@@ -204,8 +218,8 @@ export default class WorkbenchAppReloadOrchestrator {
     signal?.throwIfAborted();
     const client = partition.client.filter(scope => scope.startsWith("client:"));
     if (!client.length) return;
-    const admission = this.ports.admitClient(client, pulled?.lockfileChanged ? { installFromSha: pulled.fromSha } : undefined);
-    if (client.includes("client:process") || client.includes("client:install")) this.phase("restarting");
+    const admission = this.ports.admitClient(client);
+    if (client.includes("client:process")) this.phase("restarting");
     await timed("app", async () => { await admission.start(); });
   }
 

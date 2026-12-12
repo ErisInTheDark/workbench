@@ -20,8 +20,9 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
   create: (context, build) => {
     const previous = build.handoffState as CodexServerHandoff | undefined;
     const lifecycle = build.get("codexLifecycle");
+    const codex = build.get("codexRuntime");
     const runtime = new CodexAppServerRuntime({
-      appServer: { log: logProcess, projectRoot: context.daemonPackageRoot, resolveExecutable: context.resolveCodexExecutable },
+      appServer: { log: logProcess, projectRoot: context.daemonPackageRoot, resolveExecutable: () => codex.executable() },
       onFatalExit: (reason, { retry }) => retry ? lifecycle.requestRecovery(reason) : lifecycle.stopRecovery(reason),
     }, { previousAppServer: previous?.appServer });
     const reportRetirement = (error: unknown) => {
@@ -47,7 +48,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
   description: "Restart the Codex app-server process and rebuild its bridge.",
   lifecycle: "handoff",
   provides: ["codexAppServer"],
-  requires: ["codexLifecycle"],
+  requires: ["codexLifecycle", "codexRuntime"],
   safeAll: false,
   destructive: true,
   scope: "harness:codex",

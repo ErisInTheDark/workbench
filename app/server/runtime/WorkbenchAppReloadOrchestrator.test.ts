@@ -24,7 +24,6 @@ function harness(overrides: Partial<WorkbenchAppReloadOrchestratorPorts> = {}) {
     readControlDaemon: () => ({ dirt: null, update: null }),
     pullDaemon: async () => ({ fromSha: "a".repeat(40), toSha: "b".repeat(40), lockfileChanged: false }),
     prepareInstallationRuntime: async () => { events.push("runtime"); },
-    installRestartsHost: async () => true,
     refreshAppDirt: async () => { events.push("refresh"); },
     reloadDaemon: async scopes => { events.push(`daemon:${scopes.join(",")}`); },
     reloadHost: async scopes => { events.push(`host:${scopes.join(",")}`); },
@@ -167,27 +166,46 @@ test("pull failure persists and prevents refresh or reload; a later request clea
   assert.equal(owner.read().phase, "idle");
 });
 
-test("lockfile pull refreshes then installs exclusively with the pre-pull commit", async () => {
+test("a lockfile pull installs live with the pre-pull commit before reloading anything, then finishes idle", async () => {
   const { owner, events, ports } = harness({
     pullDaemon: async () => ({ fromSha: "a".repeat(40), toSha: "b".repeat(40), lockfileChanged: true }),
   });
+  const admitClient = ports.admitClient;
   ports.admitClient = (scopes, options) => {
-    assert.deepEqual(scopes, ["client:install"]);
-    assert.deepEqual(options, { installFromSha: "a".repeat(40) });
-    return harness().ports.admitClient(scopes);
+    if (scopes.includes("client:install")) assert.deepEqual(options, { installFromSha: "a".repeat(40) });
+    else assert.equal(options, undefined);
+    return admitClient(scopes);
   };
   await owner.admitPull(undefined, true).start();
-  assert.deepEqual(events, ["runtime", "refresh"]);
-  assert.equal(owner.read().phase, "restarting");
+  assert.deepEqual(events, [
+    "runtime", "refresh", "client:client:install", "refresh", "daemon:server:workspace", "host:host:network", "client:client:http",
+  ]);
+  assert.equal(owner.read().phase, "idle");
 });
 
-test("an app-only install still reloads daemon and host scopes before restarting the app", async () => {
-  const { owner, events } = harness({
-    readAppDirt: () => dirt("host:network", "client:http", "client:install"),
-    installRestartsHost: async () => false,
+test("an install's newly dirtied scopes join the batch, so a replaced package reloads only what loaded it", async () => {
+  let installed = false;
+  const { owner, events, ports } = harness({
+    readAppDirt: () => installed ? dirt("client:http", "client:process") : dirt("client:http", "client:install"),
+    readDaemonDirt: async () => installed ? dirt("server:workspace", "server:codex/runtime") : dirt("server:workspace"),
   });
+  const admitClient = ports.admitClient;
+  ports.admitClient = scopes => {
+    const admission = admitClient(scopes);
+    return { ...admission, start: async () => { await admission.start(); installed ||= scopes.includes("client:install"); } };
+  };
   await owner.admitReloadAll().start();
-  assert.deepEqual(events, ["daemon:server:workspace", "host:host:network", "client:client:install"]);
+  assert.deepEqual(events, [
+    "client:client:install", "refresh", "daemon:server:workspace,server:codex/runtime", "client:client:process",
+  ]);
+  assert.equal(owner.read().phase, "restarting");
+
+  installed = false;
+  events.length = 0;
+  const picked = new WorkbenchAppReloadOrchestrator(ports);
+  await picked.admitReloadScopes(undefined, ["client:install"]).start();
+  assert.deepEqual(events, ["client:client:install", "refresh", "daemon:server:codex/runtime", "client:client:process"],
+    "a picked install adds only what it dirtied, never older unpicked dirt");
 });
 
 test("pull prepares the current checkout runtime even without a reload", async () => {

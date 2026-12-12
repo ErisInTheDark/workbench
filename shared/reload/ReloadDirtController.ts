@@ -2,18 +2,18 @@
  * Exports:
  * - ReloadDirtSourceDescriptor/ReloadDirtSourceState: current source ownership and dependant metadata.
  * - ReloadDirtControllerState: transferable snapshots, baselines, pending scopes and refresh lifecycle.
- * - ReloadDependencySource: dependency-backed dirt; `loaded` closures that lost a package since process start (added packages
- *   are never stale), `install` lockfile drift.
+ * - ReloadDependencySource: dependency-backed dirt; `loaded` when a package directory the process loaded disappears (added
+ *   packages are never stale), `package` when one installed package's version moves from what its scope last loaded,
+ *   `install` lockfile drift.
  * - ReloadDirtControllerOptions: snapshot, watcher, dependency, schema manifest and dynamic-source ports.
  * - ReloadDirtOwnership/ReloadDirtOwnedSources: which loaded scopes own given paths, and what one scope owns.
  * - default ReloadDirtController: reconcile source content against per-scope Git baselines, mark schema migrations a
  *   reload would apply, predict the dirt an incoming change set would cause, and answer source ownership queries.
  */
 import { type watch } from "node:fs";
+import fs from "node:fs/promises";
 
-import {
-  fingerprintDependencyClosure, hasDependencyDrift, lockfileClosure, readDependencyClosure, readDependencyFingerprint,
-} from "../pnpm-dependency-state.mjs";
+import { hasDependencyDrift, readInstalledVersion } from "../pnpm-dependency-state.mjs";
 import { logProcess } from "../process/process-log.ts";
 import type {
   WorkbenchReloadScope,
@@ -41,11 +41,8 @@ export interface ReloadDirtSourceState {
 
 export interface ReloadDirtControllerState {
   baselines: Map<WorkbenchReloadScope, string>;
-  /**
-   * Installed closures first seen by this process, kept raw so later rules can reread them; absent in states transferred from
-   * older code, and a fingerprint string in states from code that hashed them until a snapshot's lockfile recovers it.
-   */
-  dependencyBaselines?: Map<WorkbenchReloadScope, readonly string[] | string | null>;
+  /** Installed version each `package` source's scope last loaded; absent in states transferred from older code. */
+  packageVersions?: Map<WorkbenchReloadScope, string | null>;
   descriptors: Map<WorkbenchReloadScope, ReloadDirtSourceDescriptor>;
   error: string | null;
   pendingScopes: WorkbenchReloadScope[];
@@ -55,7 +52,8 @@ export interface ReloadDirtControllerState {
 }
 
 export type ReloadDependencySource =
-  | { kind: "loaded"; scope: WorkbenchReloadScope; importers: readonly string[] }
+  | { kind: "loaded"; scope: WorkbenchReloadScope; loadedPackages: () => readonly string[] }
+  | { kind: "package"; scope: WorkbenchReloadScope; importer: string; name: string }
   | { kind: "install"; scope: WorkbenchReloadScope };
 
 const DEPENDENCY_LOCKFILES = ["pnpm-lock.yaml", "node_modules/.pnpm/lock.yaml"];
@@ -119,6 +117,14 @@ function mergeDescriptorSources(
     boundaryPatterns: current.boundaryPatterns ?? previous?.boundaryPatterns,
     paths: unchanged ? previous.paths : paths,
   };
+}
+
+async function anyMissing(directories: readonly string[]) {
+  const present = await Promise.all(directories.map(directory => fs.access(directory).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => error.code !== "ENOENT",
+  )));
+  return present.includes(false);
 }
 
 function boundaryMatcher(descriptor: ReloadDirtSourceDescriptor) {
@@ -241,6 +247,8 @@ export default class ReloadDirtController {
           if (descriptor) state.descriptors.set(scope, descriptor);
           else state.descriptors.delete(scope);
           state.baselines.set(scope, snapshotCommit);
+          // The reloaded scope loaded whatever is installed now; the next check records that as its version.
+          state.packageVersions?.delete(scope);
         }
         state.snapshotCommit = snapshotCommit;
         await this.refreshNow();
@@ -426,49 +434,22 @@ export default class ReloadDirtController {
 
   private async dependencyDirt() {
     const state = this.requireState();
-    const baselines = state.dependencyBaselines ??= new Map();
+    const versions = state.packageVersions ??= new Map();
     const dirty: WorkbenchReloadScope[] = [];
     for (const source of this.options.dependencySources ?? []) {
       if (!state.descriptors.has(source.scope)) throw new Error(`Dependency reload source names unknown scope ${source.scope}.`);
       if (source.kind === "install") {
         if (await hasDependencyDrift(this.options.repoRoot)) dirty.push(source.scope);
-        continue;
+      } else if (source.kind === "package") {
+        const current = await readInstalledVersion(this.options.repoRoot, source.importer, source.name);
+        if (!versions.has(source.scope)) versions.set(source.scope, current);
+        else if (versions.get(source.scope) !== current) dirty.push(source.scope);
+      } else if (await anyMissing(source.loadedPackages())) {
+        // pnpm deletes a replaced package's directory, so only a package this process loaded can go stale.
+        dirty.push(source.scope);
       }
-      const current = await readDependencyClosure(this.options.repoRoot, "installed", source.importers);
-      if (!baselines.has(source.scope)) {
-        baselines.set(source.scope, current);
-        continue;
-      }
-      let baseline = baselines.get(source.scope) ?? null;
-      if (typeof baseline === "string") {
-        const recovered = await this.recoverClosure(baseline, source.importers);
-        if (!recovered) {
-          if (baseline !== await readDependencyFingerprint(this.options.repoRoot, "installed", source.importers)) dirty.push(source.scope);
-          continue;
-        }
-        baselines.set(source.scope, recovered);
-        baseline = recovered;
-      }
-      // Only a package the process may have loaded can be stale; one added since it started loads fresh on its first reload.
-      const installed = new Set(current ?? []);
-      if (baseline?.some((key: string) => !installed.has(key))) dirty.push(source.scope);
     }
     return dirty;
-  }
-
-  /**
-   * The closure behind a fingerprint older code recorded, read from the lockfile in a reload snapshot it may have come from; only
-   * an exact hash match proves it, so a miss returns null.
-   */
-  private async recoverClosure(fingerprint: string, importers: readonly string[]) {
-    const state = this.requireState();
-    for (const commit of new Set([...state.baselines.values(), state.snapshotCommit])) {
-      const text = await this.repository.readFile(commit, "pnpm-lock.yaml");
-      if (text === null) continue;
-      const closure = lockfileClosure(text, importers);
-      if (fingerprintDependencyClosure(closure) === fingerprint) return closure;
-    }
-    return null;
   }
 
   /**

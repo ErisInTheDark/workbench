@@ -4,6 +4,8 @@
 import http from "node:http";
 import path from "node:path";
 
+// A no-op after the host's `--import`; a directly spawned daemon still records its packages for reload dirt.
+import "../../shared/process/loaded-packages.mjs";
 import { WebSocketServer } from "ws";
 
 import resolveWorkbenchDataRoot from "workbench-shared/workbench-data-root";
@@ -25,7 +27,6 @@ import ProcessNetworkRelay from "./network/network-relay-process-state";
 import WorkbenchDaemonListener from "./WorkbenchDaemonListener";
 import type { WorkbenchDaemonEndpoint } from "workbench-shared/http/workbench-daemon-endpoint";
 import WorkbenchServiceLauncher from "../host/WorkbenchServiceLauncher.ts";
-import stageCodexRuntime from "./codex-executable";
 import { captureProviderRuntimePins, preloadProviderRuntimeClients } from "./providers/provider-runtimes";
 import WorkbenchBusyLease from "../../shared/WorkbenchBusyLease.mjs";
 import {
@@ -86,7 +87,7 @@ const reportDiagnostic = (diagnostic: DaemonDiagnosticMessage["diagnostic"]) => 
 let nextBridgeConnectionId = 0;
 const bridgeClientsByConnectionId = new Map<string, BridgeClient>();
 let featureHost: ReloadableNodeHost<DaemonProcessContext, DaemonRuntimeObjects, DaemonProviderNotification>;
-type DaemonProviderBoot = Pick<DaemonProcessContext, "providerRuntimePins" | "resolveCodexExecutable">;
+type DaemonProviderBoot = Pick<DaemonProcessContext, "providerRuntimePins">;
 
 function createFeatureHost(endpoint: WorkbenchDaemonEndpoint, providers: DaemonProviderBoot) {
   return new ReloadableNodeHost<DaemonProcessContext, DaemonRuntimeObjects, DaemonProviderNotification>(
@@ -604,13 +605,7 @@ async function startDaemon() {
   if (shuttingDown) return;
   phaseDone("loopback listener", endpoint.origin);
   // Captured before any provider code runs, so a later checkout install cannot move this process's pins.
-  const providers: DaemonProviderBoot = {
-    providerRuntimePins: captureProviderRuntimePins(),
-    resolveCodexExecutable: await stageCodexRuntime({
-      dataRoot: WORKBENCH_DATA_ROOT,
-      log: logProcess,
-    }),
-  };
+  const providers: DaemonProviderBoot = { providerRuntimePins: captureProviderRuntimePins() };
   await preloadProviderRuntimeClients();
   if (shuttingDown) return;
   phaseDone("provider runtimes");

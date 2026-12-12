@@ -2,6 +2,7 @@
  * Exports:
  * - ProviderRuntimeTarget/currentProviderRuntimeTarget: platform, arch and libc a runtime package must match.
  * - ProviderRuntimePin: npm package version plus the executable version it reports.
+ * - locateDependencyManifest: real path of a dependency's installed manifest, read past Node's resolution cache.
  * - ProviderRuntimePins/captureProviderRuntimePins: each provider's pin, read once when the daemon process starts.
  * - preloadProviderRuntimeClients: load lazily imported provider clients alongside their captured pins.
  * - ProviderRuntimeDefinition/providerRuntimeDefinitions: per-provider platform packages and executable path.
@@ -15,7 +16,7 @@
  */
 import { execFile } from "node:child_process";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -71,13 +72,22 @@ export function currentProviderRuntimeTarget(): ProviderRuntimeTarget {
   return { platform: process.platform, arch: process.arch, musl: process.platform === "linux" && !header?.glibcVersionRuntime };
 }
 
-/** Reads a dependency's manifest by location, since some packages do not export `package.json`. */
-function readDependencyManifest(name: string): Record<string, unknown> {
+/**
+ * The real path of a dependency's installed manifest, or null when it is not installed. Found by location: some packages do
+ * not export `package.json`, and Node's resolution cache would keep answering with a version an install has since replaced.
+ */
+export function locateDependencyManifest(name: string) {
   for (const directory of require.resolve.paths(name) ?? []) {
     const manifest = path.join(directory, name, "package.json");
-    if (existsSync(manifest)) return JSON.parse(readFileSync(manifest, "utf8")) as Record<string, unknown>;
+    if (existsSync(manifest)) return realpathSync(manifest);
   }
-  throw new Error(`Workbench's pinned ${name} dependency is not installed.`);
+  return null;
+}
+
+function readDependencyManifest(name: string): Record<string, unknown> {
+  const manifest = locateDependencyManifest(name);
+  if (!manifest) throw new Error(`Workbench's pinned ${name} dependency is not installed.`);
+  return JSON.parse(readFileSync(manifest, "utf8")) as Record<string, unknown>;
 }
 
 function manifestString(manifest: Record<string, unknown>, key: string, name: string) {

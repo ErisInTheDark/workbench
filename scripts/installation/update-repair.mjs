@@ -2,11 +2,12 @@
  * Exports:
  * - prepareInstallationRuntime: make the managed PowerShell runtime ready without dependency repair.
  * - preparePulledInstallationRuntime: execute runtime preparation from the freshly pulled checkout.
+ * - runDetachedInstall: run the pending journal's install beside running Workbench processes, outliving the app.
  * - runRepair: resume the durable dependency repair before any dependency loads; cancellable while it owns the lock, busy while it runs.
  * - readRepairActivity: the journal plus the live repair lock owner, for watchers.
  * - requestRepairCancel: ask one exact live repair owner to cancel.
  */
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import { appendFileSync } from "node:fs";
 import path from "node:path";
@@ -15,7 +16,6 @@ import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import WorkbenchBootstrapCommand from "../../package/WorkbenchBootstrapCommand.mjs";
 import WorkbenchToolchain from "../../package/WorkbenchToolchain.mjs";
-import { DAEMON_DEPENDENCY_IMPORTERS, hasDependencyDrift } from "../../shared/pnpm-dependency-state.mjs";
 import WorkbenchBusyLease from "../../shared/WorkbenchBusyLease.mjs";
 import WorkbenchPowerShell from "./WorkbenchPowerShell.mjs";
 import { resolveDataRoot, readJournal, writeJournal, isRepairPending, journalPath } from "./update-journal.mjs";
@@ -147,10 +147,10 @@ async function stopHost(endpoint, alive, log, signal) {
   });
 }
 
-/** `host: false` leaves the host and its daemon running: only the app's own dependencies are changing. */
-async function stopProcesses(dataRoot, { files, alive, sleep, log, terminate, verify, quitApp, host: includeHost, signal }) {
+/** Escalated repairs replace whole dependency trees, so every Workbench process must be gone first. */
+async function stopProcesses(dataRoot, { files, alive, sleep, log, terminate, verify, quitApp, signal }) {
   const pause = async () => { await sleep(POLL_MS); signal?.throwIfAborted(); };
-  const names = includeHost ? ["service", "app", "daemon"] : ["app"];
+  const names = ["service", "app", "daemon"];
   // Snapshot all publications before stopping the host, which removes daemon publications.
   const publications = await Promise.all(names.map(async name =>
     ({ name, endpoint: await publication(path.join(dataRoot, name, "runtime.json"), files) })));
@@ -368,6 +368,23 @@ export async function preparePulledInstallationRuntime(root, {
   ], { cwd: checkout, windowsHide: true, signal });
 }
 
+/**
+ * Runs the pending journal from the checkout in a detached process, so an escalation that quits the app cannot take the repair
+ * down with it; the relaunched app's launcher then resumes the same journal. Resolves with the journal it left.
+ */
+export async function runDetachedInstall(root, {
+  dataRoot = resolveDataRoot(),
+  spawnRepair = (args, cwd) => spawn(process.execPath, args, { cwd, detached: true, stdio: "ignore", windowsHide: true }),
+} = {}) {
+  const checkout = path.resolve(root);
+  const child = spawnRepair([path.join(checkout, "scripts", "installation", "update-repair.mjs"), "--install"], checkout);
+  await new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", resolve);
+  });
+  return readJournal(dataRoot);
+}
+
 async function repair(options) {
   const busy = options.busy ?? new WorkbenchBusyLease({
     dataRoot: options.dataRoot ?? resolveDataRoot(), holder: "repair", warn: line => process.stderr.write(`${line}\n`),
@@ -418,8 +435,8 @@ async function repairJournal(options) {
   const commands = options.commands ?? new WorkbenchBootstrapCommand({ output: commandOutput, errorOutput: commandOutput });
   const toolchain = options.toolchain ?? new WorkbenchToolchain({ dataRoot, commands });
   const powerShell = options.powerShell ?? new WorkbenchPowerShell({ dataRoot, commands });
-  const stop = options.stop ?? (({ host }) => stopProcesses(dataRoot, {
-    files, alive: options.alive ?? isAlive, sleep: options.sleep ?? delay, log, host, signal,
+  const stop = options.stop ?? (() => stopProcesses(dataRoot, {
+    files, alive: options.alive ?? isAlive, sleep: options.sleep ?? delay, log, signal,
     verify: options.verify ?? verifyPublication,
     quitApp: options.quitApp ?? stopApp,
     terminate: options.terminate ?? (async pid => {
@@ -436,7 +453,6 @@ async function repairJournal(options) {
       }
     }),
   }));
-  const daemonDependencyDrift = options.daemonDependencyDrift ?? (() => hasDependencyDrift(root, DAEMON_DEPENDENCY_IMPORTERS));
   const clean = options.clean ?? (() => cleanDependencies(root, files, log));
   const persist = async phase => {
     journal = { ...journal, phase, updatedAt: now() };
@@ -491,17 +507,16 @@ async function repairJournal(options) {
     await toolchain.run(["env", "install"], {
       cwd: root, onOutput: onToolchainOutput, signal, environment: REPAIR_FETCH_ENVIRONMENT,
     });
-    // Keep the recovery rung durable on resume; a second crash during stopping
+    // Keep the recovery rung durable on resume; a second crash while stopping
     // must not accidentally move a rollback/clean repair back to the first rung.
-    if (journal.phase === "pending") await persist("stopping");
     if (phase === "clean-installing" && journal.phase !== phase) await persist(phase);
-    // Only the first plain install can leave the host running; every escalation replaces everything.
-    let hostStopped = phase !== "installing" || await daemonDependencyDrift();
-    await stop({ host: hostStopped });
+    // A plain install runs beside every Workbench process, which reload what their dependency dirt then names;
+    // every escalation replaces whole trees, so it stops everything first.
+    let stopped = false;
     while (true) {
-      if (!hostStopped) {
-        hostStopped = phase !== "installing";
-        if (hostStopped) await stop({ host: true });
+      if (!stopped && phase !== "installing") {
+        stopped = true;
+        await stop();
       }
       // Only a rollback leaves the user without the update they asked for, so only it records a failure for the app
       // to hand to an agent; a clean reinstall that succeeds is fully recovered.
@@ -530,9 +545,9 @@ async function repairJournal(options) {
           if (await resumable(error, command.output)) return journal;
           await failure(error);
           if (attempt === 0 && /EBUSY|EPERM|resource busy|sharing violation/iu.test(`${error.code ?? ""} ${bounded(error)} ${command.output}`)) {
-            await log("Locked files detected; confirming Workbench exited before one retry.");
-            hostStopped = true;
-            await stop({ host: true });
+            await log("Locked files detected; stopping Workbench before one retry.");
+            stopped = true;
+            await stop();
             continue;
           }
           break;
@@ -561,11 +576,12 @@ async function main() {
       throw new Error("Managed threads cannot repair Workbench dependencies. Ask the user to run `wb repair`.");
     }
     const args = process.argv.slice(2);
-    if (args.length > 1 || args.length === 1 && args[0] !== "--runtime") {
-      throw new Error("Usage: update-repair.mjs [--runtime]");
+    if (args.length > 1 || args.length === 1 && !["--runtime", "--install"].includes(args[0])) {
+      throw new Error("Usage: update-repair.mjs [--runtime | --install]");
     }
-    const journal = args[0] === "--runtime"
-      ? await prepareInstallationRuntime()
+    // `--install` resumes the pending journal the app just wrote; no flag is `wb repair`, which forces a fresh repair.
+    const journal = args[0] === "--runtime" ? await prepareInstallationRuntime()
+      : args[0] === "--install" ? await runRepair()
       : await runRepair({ force: true });
     if (journal?.phase === "stranded") throw new Error(`Workbench update repair failed: ${journal.lastError}. Run \`wb repair\` (log: ${journal.logPath}).`);
   } catch (error) {

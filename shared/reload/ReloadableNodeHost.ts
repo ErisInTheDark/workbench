@@ -56,7 +56,8 @@ export interface ReloadableNodeHostOptions {
     /** Non-module process inputs and entries above the process module; imports are discovered. */
     assets: string;
     sources?: "process" | "assets";
-    subsumesAll?: boolean;
+    /** Its work replaces nothing else in the process, such as a live dependency install. */
+    standalone?: boolean;
   }[];
   requiredRegistrations?: readonly PropertyKey[];
   requiredScopes?: readonly DaemonReloadScope[];
@@ -229,10 +230,10 @@ export default class ReloadableNodeHost<TContext, TFeatures extends object, TNot
       });
     });
     const scopes = [...graph.map(({ scope }) => scope), ...this.processScopes.map(({ descriptor }) => descriptor.scope)];
-    return [...graph, ...this.processScopes.map(({ descriptor, subsumesAll }) => ({
+    return [...graph, ...this.processScopes.map(({ descriptor, standalone }) => ({
       ...descriptor,
-      dependantScopes: scopes.filter(scope => scope !== descriptor.scope
-        && (subsumesAll || !this.processScopes.some(item => item.descriptor.scope === scope))),
+      dependantScopes: standalone ? [] : scopes.filter(scope => scope !== descriptor.scope
+        && !this.processScopes.some(item => item.descriptor.scope === scope)),
     }))];
   }
 
@@ -273,13 +274,13 @@ export default class ReloadableNodeHost<TContext, TFeatures extends object, TNot
     return {
       descriptors,
       dependantClosure: scopes => {
-        if (this.processScopes.some(({ descriptor, subsumesAll }) => subsumesAll && scopes.includes(descriptor.scope))) {
-          return descriptors.map(({ scope }) => scope);
-        }
-        const processScopes = this.processScopes.filter(({ descriptor }) => scopes.includes(descriptor.scope));
-        if (processScopes.length) return [...topology, ...processScopes.map(({ descriptor }) => descriptor.scope)];
+        const standalone = this.processScopes
+          .filter(({ descriptor, standalone }) => standalone && scopes.includes(descriptor.scope))
+          .map(({ descriptor }) => descriptor.scope);
+        const processScopes = this.processScopes.filter(({ descriptor, standalone }) => !standalone && scopes.includes(descriptor.scope));
+        if (processScopes.length) return [...topology, ...processScopes.map(({ descriptor }) => descriptor.scope), ...standalone];
         const selected = this.selectDependants(scopes.filter(scope => definitions.has(scope)), definitions);
-        return topology.filter(scope => selected.has(scope));
+        return [...topology.filter(scope => selected.has(scope)), ...standalone];
       },
     };
   }

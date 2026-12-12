@@ -13,8 +13,8 @@ import type { ReloadableNodeBuild } from "../../runtime/ReloadableNode";
 function build(previousAppServer?: CodexAppServer) {
   return {
     get: (key: keyof DaemonRuntimeObjects) => {
-      assert.equal(key, "codexLifecycle");
-      return { requestRecovery() {} };
+      assert.ok(key === "codexLifecycle" || key === "codexRuntime");
+      return key === "codexLifecycle" ? { requestRecovery() {} } : { executable: () => "codex" };
     },
     handoffState: previousAppServer ? { appServer: previousAppServer } : undefined,
   } as unknown as ReloadableNodeBuild<DaemonRuntimeObjects>;

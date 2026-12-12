@@ -1,8 +1,10 @@
 /*
- * No production exports. Tests protect response-first reload and native process-restart admission.
+ * No production exports. Tests protect response-first reload, native process-restart admission and live dependency installs.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
+
+import type { InstallationRepairJournal } from "workbench-shared/workbench/installation-update";
 
 import WorkbenchAppReloadController from "./WorkbenchAppReloadController.ts";
 
@@ -103,49 +105,54 @@ test("a resumed reload owner reports failed replacement and accepts another batc
   assert.deepEqual(events, ["begin", "fail", "begin", "complete"]);
 });
 
-test("install admission requires the tray and persists before stopping and restarting", async () => {
+const journal = (phase: InstallationRepairJournal["phase"]): InstallationRepairJournal => ({
+  version: 1, id: "3a343847-c6cf-4c35-97f0-71873090a8da", phase, fromSha: null, toSha: "b".repeat(40),
+  logPath: "/repo/.workbench/logs/update.log", lastError: phase === "done" ? null : "vp failed", createdAt: 1, updatedAt: 1, failure: null,
+});
+
+test("install persists its journal, then installs beside the running app without restarting it", async () => {
   const events: string[] = [];
   const controller = new WorkbenchAppReloadController({
     dirt: {} as never, execute: async () => [],
     repositoryRootPath: "/repo",
     prepareInstall: async fromSha => { events.push(`journal:${fromSha}`); },
-    repairInstall: async () => { events.push("stop"); },
+    runInstall: async () => { events.push("install"); return journal("done"); },
     schedule: callback => callback(),
   });
-  assert.throws(() => controller.admit(["client:install"]), /desktop tray/u);
   assert.throws(() => controller.admit(["client:install", "client:http"], () => {}), /by itself/u);
   const admission = controller.admit(["client:install"], () => { events.push("restart"); }, { installFromSha: "a".repeat(40) });
+  assert.equal(admission.response.state, "running");
   assert.deepEqual(events, []);
   await admission.start();
-  assert.deepEqual(events, [`journal:${"a".repeat(40)}`, "stop", "restart"]);
+  assert.deepEqual(events, [`journal:${"a".repeat(40)}`, "install"]);
 });
 
-test("failed install preparation or host stop never requests native restart", async () => {
-  for (const fails of ["prepare", "stop"]) {
-    let restarted = false;
+test("a failed preparation or an unfinished install fails the admission and never restarts", async () => {
+  for (const fails of ["prepare", "stranded", "installing"] as const) {
+    let installed = false;
     const controller = new WorkbenchAppReloadController({
       dirt: {} as never, execute: async () => [], repositoryRootPath: "/repo",
       prepareInstall: async () => { if (fails === "prepare") throw new Error("journal failed"); },
-      repairInstall: async () => { if (fails === "stop") throw new Error("host failed"); },
+      runInstall: async () => { installed = true; return journal(fails === "prepare" ? "done" : fails); },
       schedule: callback => callback(),
     });
-    await assert.rejects(controller.admit(["client:install"], () => { restarted = true; }).start(), /failed/u);
-    assert.equal(restarted, false);
+    await assert.rejects(controller.admit(["client:install"], () => assert.fail("installs never restart")).start(), /failed|did not finish/u);
+    assert.equal(installed, fails !== "prepare");
   }
 });
 
-test("install owns reload admission until asynchronous host stop completes", async () => {
+test("install owns reload admission until the install completes", async () => {
   let release!: () => void;
-  let stopping!: () => void;
-  const stopped = new Promise<void>(resolve => { release = resolve; });
-  const entered = new Promise<void>(resolve => { stopping = resolve; });
+  let installing!: () => void;
+  const finished = new Promise<void>(resolve => { release = resolve; });
+  const entered = new Promise<void>(resolve => { installing = resolve; });
   const controller = new WorkbenchAppReloadController({
     dirt: {} as never, execute: async () => [], repositoryRootPath: "/repo",
     prepareInstall: async () => {},
-    repairInstall: async () => { stopping(); await stopped; },
+    runInstall: async () => { installing(); await finished; return journal("done"); },
     schedule: callback => callback(),
   });
-  const completion = controller.admit(["client:install"], () => {}).start();
+  const completion = controller.admit(["client:install"]).start();
   await entered;
   assert.throws(() => controller.admit(["client:http"]), /already active/u);
   release();

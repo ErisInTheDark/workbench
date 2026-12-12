@@ -4,6 +4,8 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+// A no-op after the launcher; a directly started host still records its packages for reload dirt.
+import "../../shared/process/loaded-packages.mjs";
 import WorkbenchProcessLogger from "../../shared/process/WorkbenchProcessLogger.ts";
 import WorkbenchRotatingLog from "../../shared/process/WorkbenchRotatingLog.ts";
 import { describeErrorCauseChain } from "../../shared/process/error-cause-chain.ts";

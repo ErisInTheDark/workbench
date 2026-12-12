@@ -6,6 +6,8 @@ import { randomUUID } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { readJournal, isRepairPending } from "../../scripts/installation/update-journal.mjs";
+// Before tsx, so reload dirt knows every package the host loads.
+import "../../shared/process/loaded-packages.mjs";
 
 try {
   if (isRepairPending(await readJournal())) {

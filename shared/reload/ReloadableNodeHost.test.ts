@@ -512,7 +512,7 @@ test("source ownership is published with its successful graph and restored after
       descriptor: { scope: "client:install", access: "operator", description: "install", safeAll: false, destructive: true },
       assets: "pnpm-lock.yaml",
       sources: "assets",
-      subsumesAll: true,
+      standalone: true,
     }],
   });
   const read = () => host.run("readSources", readSources => readSources());
@@ -522,7 +522,7 @@ test("source ownership is published with its successful graph and restored after
     assert.deepEqual(paths(await read()), ["shared/first.ts"]);
     assert.deepEqual(host.getReloadScopesForPaths(["pnpm-lock.yaml"]), ["client:install"]);
     assert.deepEqual(host.getReloadScopesForPaths(["shared/reload/kernel.ts"]), ["client:process"]);
-    assert.deepEqual((await read()).dependantClosure(["client:install"]), host.getReloadScopeCatalog().map(({ scope }) => scope));
+    assert.deepEqual((await read()).dependantClosure(["client:install"]), ["client:install"], "a live install replaces nothing else");
     assert.equal((await read()).dependantClosure(["client:process"]).includes("client:install"), false);
     source = "shared/second.ts";
     const reload = host.reload(["client:owner"]);

@@ -5,6 +5,8 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { prepareInstallationRuntime } from "../../scripts/installation/update-repair.mjs";
+// Before tsx, so reload dirt knows every package the app loads.
+import "../../shared/process/loaded-packages.mjs";
 
 try {
   if (process.env.WORKBENCH_THREAD_ID?.trim() || process.env.CODEX_THREAD_ID?.trim()) {

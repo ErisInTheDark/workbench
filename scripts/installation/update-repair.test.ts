@@ -1,7 +1,8 @@
 /*
- * No exports. Repair tests protect durable phase recovery, the dependency recovery ladder, host scoping and cancellation.
+ * No exports. Repair tests protect durable phase recovery, the dependency recovery ladder, live first installs, stopping before escalations and cancellation.
  */
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import test from "node:test";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -14,6 +15,7 @@ import {
   preparePulledInstallationRuntime,
   readRepairActivity,
   requestRepairCancel,
+  runDetachedInstall,
   runRepair as repair,
   type RepairOptions,
 } from "./update-repair.mjs";
@@ -52,9 +54,8 @@ function fixture(phase: InstallationRepairJournal["phase"] = "pending", failures
       events.push(`phase:${next.phase}`);
     },
     log: async (line: string) => { events.push(`log:${line}`); },
-    stop: async ({ host }: { host: boolean }) => { events.push(host ? "stop" : "stop app"); },
+    stop: async () => { events.push("stop"); },
     clean: async () => { events.push("clean"); },
-    daemonDependencyDrift: async () => true,
     commands: { run: async (command: string, args: string[]) => {
       events.push(`${command} ${args.join(" ")}`);
       const failure = failures.shift();
@@ -71,7 +72,7 @@ test("repair persists each recovery rung and reports recovered failures", async 
   assert.equal(result.phase, "done");
   assert.ok(result.failure);
   assert.deepEqual(f.events.filter(e => /^(stop|clean|vp |git )/u.test(e)), [
-    "stop", "vp install", `git reset --keep ${fromSha}`, "vp install", "clean", "vp install",
+    "vp install", "stop", `git reset --keep ${fromSha}`, "vp install", "clean", "vp install",
   ]);
 });
 
@@ -108,32 +109,25 @@ test("no rollback sha skips rollback, and the next launch retries a stranded rep
 });
 
 for (const phase of ["pending", "stopping", "installing", "rolling-back", "clean-installing"] as const) {
-  test(`repair resumes ${phase} only after confirming processes stopped`, async () => {
+  const escalated = phase === "rolling-back" || phase === "clean-installing";
+  test(`repair resumes ${phase} ${escalated ? "only after confirming processes stopped" : "beside running processes"}`, async () => {
     const f = fixture(phase);
     assert.equal((await runRepair(f.options))?.phase, "done");
     const work = f.events.filter(e => /^(stop|clean|vp |git )/u.test(e));
-    assert.equal(work[0], "stop");
+    assert.equal(work.includes("stop"), escalated);
+    if (escalated) assert.equal(work[0], "stop");
     assert.equal(work.includes("clean"), phase === "clean-installing");
     assert.equal(work.some(e => e.startsWith("git ")), phase === "rolling-back");
   });
 }
 
-test("locked install retries once only after a second stop confirmation", async () => {
+test("a locked live install stops every process before its one retry", async () => {
   const f = fixture("pending", ["EPERM: locked file", ""]);
   assert.equal((await runRepair(f.options))?.phase, "done");
   assert.deepEqual(f.events.filter(e => /^(stop|vp )/u.test(e)), [
-    "stop", "vp install", "stop", "vp install",
+    "vp install", "stop", "vp install",
   ]);
   assert.equal(f.journal().failure, null);
-});
-
-test("app-only dependency changes install without stopping the host, but escalations stop everything", async () => {
-  const f = fixture("pending", ["install failed", ""]);
-  f.options.daemonDependencyDrift = async () => false;
-  assert.equal((await runRepair(f.options))?.phase, "done");
-  assert.deepEqual(f.events.filter(e => /^(stop|clean|vp |git )/u.test(e)), [
-    "stop app", "vp install", "stop", `git reset --keep ${fromSha}`, "vp install",
-  ]);
 });
 
 /** Commands whose first install fails with the given output; later installs succeed. */
@@ -192,7 +186,7 @@ test("only a cancel request for the live owner's token cancels its repair", asyn
   const repairing = runRepair({
     root: temporary.path, dataRoot,
     alive: (pid: number) => pid === process.pid,
-    log: () => {}, stop: async () => {}, clean: async () => {}, daemonDependencyDrift: async () => true,
+    log: () => {}, stop: async () => {}, clean: async () => {},
     sleep: async () => { polls++; await new Promise(setImmediate); },
     commands: { run: async (_command, _args, config) => {
       installing.resolve();
@@ -219,8 +213,8 @@ test("only a cancel request for the live owner's token cancels its repair", asyn
   assert.equal(remaining.includes(`cancel-${activity.owner!.token}`), false);
 });
 
-test("failed process stop strands without installing", async () => {
-  const f = fixture();
+test("a failed stop before an escalated rung strands without installing", async () => {
+  const f = fixture("clean-installing");
   f.options.stop = async () => { throw new Error("host stop failed"); };
   assert.equal((await runRepair(f.options))?.phase, "stranded");
   assert.equal(f.events.some(e => e.startsWith("vp ")), false);
@@ -287,6 +281,24 @@ test("post-pull runtime preparation executes the freshly pulled checkout script"
   ]]);
 });
 
+test("a live install runs the checkout's pending journal in its own process and reports the journal it left", async context => {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-repair-detached-");
+  context.after(() => temporary.dispose());
+  const dataRoot = path.join(temporary.path, "data");
+  const f = fixture("done");
+  await writeJournal(f.journal(), dataRoot);
+  const root = path.resolve("fixture-checkout");
+  const calls: unknown[][] = [];
+  const result = await runDetachedInstall(root, { dataRoot, spawnRepair: (args, cwd) => {
+    calls.push([args, cwd]);
+    const child = new EventEmitter();
+    setImmediate(() => child.emit("exit", 0));
+    return child;
+  } });
+  assert.deepEqual(calls, [[[path.join(root, "scripts", "installation", "update-repair.mjs"), "--install"], root]]);
+  assert.equal(result?.phase, "done");
+});
+
 test("unavailable pinned runtimes fail repair before dependency cleanup or rollback", async () => {
   const f = fixture();
   const result = await runRepair({
@@ -335,7 +347,7 @@ test("a resumed rollback without a sha proceeds to clean repair", async () => {
 });
 
 test("publication barrier retires independent roots and waits for their exit", async () => {
-  const f = fixture();
+  const f = fixture("clean-installing");
   const pids = new Set([91, 92]);
   let slept = false;
   const files = {
@@ -361,7 +373,7 @@ test("publication barrier retires independent roots and waits for their exit", a
 });
 
 test("new process publications during shutdown strand before dependency writes", async () => {
-  const f = fixture();
+  const f = fixture("clean-installing");
   let appReads = 0;
   const files = { readFile: async (filename: string) => {
     filename = filename.replaceAll("\\", "/");
@@ -470,7 +482,7 @@ test("clean repair removes workspace dependencies but preserves other checkout c
 });
 
 test("unverified process identities cannot be terminated or installed over", async () => {
-  const f = fixture();
+  const f = fixture("clean-installing");
   let terminated = false;
   const files = { readFile: async (filename: string) => {
     if (filename.replaceAll("\\", "/").includes("/daemon/")) return '{"pid":91}';
@@ -501,7 +513,7 @@ test("all process bootstraps retry a stranded repair and end on one clear failur
     "scripts/installation/WorkbenchPowerShell.mjs",
     "scripts/installation/powershell-installer.mjs",
     "shared/windows-powershell-runtime.mjs",
-    "shared/pnpm-dependency-state.mjs",
+    "shared/process/loaded-packages.mjs",
     "shared/WorkbenchBusyLease.mjs",
     "package/vite-plus-installer.mjs",
     "package/workbench-data-root.mjs",

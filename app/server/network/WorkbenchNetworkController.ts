@@ -510,30 +510,6 @@ export default class WorkbenchNetworkController {
     await this.stopProcess();
   }
 
-  async stopHostForInstall() {
-    if (this.phase === "closed") throw new Error("App networking has closed.");
-    const client = this.client;
-    this.phase = "suspended";
-    this.session?.abort(new Error("App networking suspended for installation repair."));
-    try {
-      if (this.startup) await this.startup;
-      if (this.relaunching) await this.relaunching;
-      if (!client || client.getSnapshot().phase !== "ready") throw new Error("The Workbench host is unavailable for installation repair.");
-      const process = await client.request({ method: "service/process/read" }, this.lifetime.signal);
-      if (process.kind === "error") throw new Error(process.message);
-      if (process.kind !== "process") throw new Error("The Workbench host returned no process identity.");
-      const stopped = await client.request({ method: "service/stop", instanceId: process.instanceId }, this.lifetime.signal);
-      if (stopped.kind === "error") throw new Error(stopped.message);
-      if (stopped.kind !== "ok") throw new Error("The Workbench host did not acknowledge installation shutdown.");
-    } catch (error) {
-      this.report(error);
-      throw error;
-    } finally {
-      await this.stopProcess();
-      this.publish();
-    }
-  }
-
   private async stopProcess() {
     const child = this.client;
     this.session?.abort(new Error("App network session retired."));

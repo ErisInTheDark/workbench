@@ -24,7 +24,7 @@ const graph = (() => {
       require("./runtime/WorkbenchTransitionLeaseNode").default,
       require("./database/WorkbenchDatabaseNode").default,
       require("./providers/codex/CodexLifecycleNode").default,
-      require("./providers/codex/CodexExecServerNode").default,
+      require("./providers/codex/CodexRuntimeNode").default,
       OpenCodeServiceNode,
       ClaudeSessionNode,
     ]);

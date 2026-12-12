@@ -88,7 +88,7 @@ test("the root knows only direct roots and parents declare every dependant", () 
   assert.deepEqual([...parents.get("server:instructions")!], ["server:database"]);
   assert.deepEqual(nodes.get("server:instructions")!.requires, ["database"]);
   assert.equal(nodes.get("server:websocket")!.requires.includes("stats"), true);
-  assert.deepEqual([...parents.get("harness:codex")!], ["server:codex/lifecycle"]);
+  assert.deepEqual([...parents.get("harness:codex")!].sort(), ["server:codex/lifecycle", "server:codex/runtime"]);
   assert.equal(parents.has("harness:claude"), false);
   assert.equal(parents.get("server:claude")!.has("harness:claude"), true);
   assert.equal(nodes.get("server:turns")!.lifecycle, "handoff");

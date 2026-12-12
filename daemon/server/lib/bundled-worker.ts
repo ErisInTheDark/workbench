@@ -1,17 +1,23 @@
 /*
  * Exports:
  * - default startBundledWorker: start a worker running one TypeScript entry from an in-memory esbuild bundle instead of a
- *   per-isolate TypeScript loader; workbench-shared is inlined, packages load through Node, stacks stay source-mapped.
+ *   per-isolate TypeScript loader; workbench-shared is inlined, packages load through Node and count as this process's
+ *   loaded packages, stacks stay source-mapped.
  */
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker, type WorkerOptions } from "node:worker_threads";
 import { build, type Plugin } from "esbuild";
 
+const LOADED_PACKAGES = path.resolve(__dirname, "../../../shared/process/loaded-packages.mjs");
+
 /**
- * Waits for its bundle as the first message, then compiles it as a CommonJS module named after the entry, so Node maps its
- * stacks to the TypeScript sources and its package `require`s resolve beside the entry.
+ * Records its package loads for the process's reload dirt, waits for its bundle as the first message, then compiles it as a
+ * CommonJS module named after the entry, so Node maps its stacks to the TypeScript sources and its package `require`s resolve
+ * beside the entry.
  */
 const STUB = `
+require(${JSON.stringify(LOADED_PACKAGES)});
 const { parentPort } = require("node:worker_threads");
 parentPort.once("message", ({ entry, source }) => {
   process.setSourceMapsEnabled(true);

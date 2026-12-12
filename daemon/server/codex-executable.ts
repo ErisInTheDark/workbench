@@ -13,6 +13,7 @@ import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import {
   PROVIDER_RUNTIME_STAGING_PREFIX,
   commitProviderRuntime,
+  locateDependencyManifest,
   probeExecutableVersion,
   providerRuntimeRoot,
   providerRuntimeVersionRoot,
@@ -34,8 +35,8 @@ export interface CodexRuntimeLocateOptions {
   dataRoot: string;
   platform?: NodeJS.Platform;
   arch?: string;
-  /** Path of the pinned `@openai/codex` manifest; throws MODULE_NOT_FOUND when the package is missing. */
-  resolveManifest?: () => string;
+  /** Real path of the installed `@openai/codex` manifest, or null when the package is missing. */
+  resolveManifest?: () => string | null;
 }
 
 export interface CodexRuntimeStageOptions extends CodexRuntimeLocateOptions {
@@ -49,13 +50,11 @@ interface CodexPackage {
   tree: string;
 }
 
-function locateCodexPackage(target: { triple: string; packageName: string }, resolveManifest: () => string): CodexPackage {
-  let manifest: string;
-  try { manifest = resolveManifest(); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "MODULE_NOT_FOUND") throw error;
+function locateCodexPackage(target: { triple: string; packageName: string }, resolveManifest: () => string | null): CodexPackage {
+  const manifest = resolveManifest();
+  if (!manifest) {
     // Same classification as a missing binary: reinstalling dependencies is the only remedy.
-    throw Object.assign(new Error("Workbench's pinned @openai/codex dependency is not installed.", { cause: error }), { code: "ENOENT" });
+    throw Object.assign(new Error("Workbench's pinned @openai/codex dependency is not installed."), { code: "ENOENT" });
   }
   const { version } = JSON.parse(readFileSync(manifest, "utf8")) as { version?: unknown };
   if (typeof version !== "string" || !version) throw new Error("@openai/codex has no version in its package manifest.");
@@ -81,7 +80,7 @@ function codexRuntimeLayout(options: CodexRuntimeLocateOptions): CodexRuntimeLay
   const arch = options.arch ?? process.arch;
   const target = TARGETS[`${platform}-${arch}`];
   if (!target) throw new Error(`Codex has no native build for ${platform}-${arch}.`);
-  const source = locateCodexPackage(target, options.resolveManifest ?? (() => require.resolve("@openai/codex/package.json")));
+  const source = locateCodexPackage(target, options.resolveManifest ?? (() => locateDependencyManifest("@openai/codex")));
   return {
     target,
     source,
@@ -97,8 +96,8 @@ export function locateCodexRuntime(options: CodexRuntimeLocateOptions) {
 }
 
 /**
- * Runs once per daemon process, before any Codex spawn. Codex runs from its data-root copy so a checkout
- * dependency install never deletes or replaces a running binary, and only a restart adopts a new pin.
+ * Runs whenever `server:codex/runtime` starts, before any Codex spawn. Codex runs from its data-root copy so a checkout
+ * dependency install never deletes or replaces a running binary; reloading that scope adopts a new pin.
  * A missing package or binary still resolves to its expected path, so spawning fails with an ordinary ENOENT
  * that recovery treats as a missing installation. A failed copy keeps Codex running from the checkout.
  */
