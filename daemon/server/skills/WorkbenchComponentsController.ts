@@ -4,7 +4,7 @@
  * - WorkbenchMatcherTest: an MCP matcher test's report and component preview.
  * - WorkbenchComponentsOptions: skill, compilation, kept-result, image, kept-snapshot and preview ports.
  * - default WorkbenchComponentsController: compile active skills' extensions (matchers, one component bundle per skill,
- *   styles), each reused until an input it read changes; serve kept results and public images to components drawn in
+ *   styles), each reused until an input it read changes; serve kept results and images (public or project files) to components drawn in
  *   the browser; keep a component's snapshot while its inputs live; preview markup and test matchers against a call.
  */
 import { createHash } from "node:crypto";
@@ -30,7 +30,7 @@ import SkillMcpMatcherRuntime, {
 } from "workbench-shared/workbench/skills/SkillMcpMatcherRuntime";
 import { readSkillComponentPaths, resolveSkillComponents, type SkillComponent } from "../lib/workbench/skills/skill-components";
 import { resolveSkillMcpMatchers } from "../lib/workbench/skills/skill-mcp-matchers";
-import { fetchComponentImages, inlineComponentImages, type ComponentImageFetch } from "./component-images";
+import { fetchComponentImages, inlineComponentImages, type ComponentImageLoad, type ComponentImageLoaders } from "./component-images";
 
 const MAX_COMPILED_CACHE_BYTES = 16 * 1024 * 1024;
 
@@ -106,7 +106,10 @@ export interface WorkbenchComponentsOptions {
   render?(input: WorkbenchComponentRenderInput, threadId: string, signal?: AbortSignal): Promise<ThreadComponentNode>;
   /** The thread's kept MCP result for each name it has; missing names are absent. */
   results?(threadId: string, names: readonly string[]): Promise<Record<string, unknown>>;
-  fetchImage?: ComponentImageFetch;
+  /** A public https image's bytes. */
+  fetchImage?: ComponentImageLoad;
+  /** An image file's bytes, from inside the thread's project. */
+  readImageFile?(threadId: string, source: string, maxBytes: number): Promise<Buffer>;
   preview?(result: ThreadComponentPreview, threadId: string, signal?: AbortSignal): Promise<string>;
   quickjs?(): Promise<QuickJSWASMModule>;
   readKept(threadId: string, target: SkillComponentTarget): Promise<ThreadComponentNode | null>;
@@ -149,13 +152,13 @@ export default class WorkbenchComponentsController {
     return await this.options.results(threadId, names);
   }
 
-  async images(urls: readonly string[], signal?: AbortSignal): Promise<Record<string, string | null>> {
-    return Object.fromEntries(await fetchComponentImages(urls, this.#fetchImage(), signal));
+  async images(threadId: string, sources: readonly string[], signal?: AbortSignal): Promise<Record<string, string | null>> {
+    return Object.fromEntries(await fetchComponentImages(sources, this.#imageLoaders(threadId), signal));
   }
 
   /** Keeps the first tree a target shows, its images inlined, so it still draws once its inputs expire. */
   async keep(threadId: string, target: SkillComponentTarget, tree: unknown): Promise<void> {
-    const inlined = await this.#inline(readThreadComponentTree(tree, { remoteImages: true }));
+    const inlined = await this.#inline(threadId, readThreadComponentTree(tree, { imageSources: true }));
     await this.options.writeKept(threadId, target, inlined);
   }
 
@@ -219,7 +222,7 @@ export default class WorkbenchComponentsController {
     signal?.throwIfAborted();
     const tree = await this.options.render({ bundles: bundles.filter(bundle => bundle !== null), request }, threadId, signal);
     const css = [...new Set(styles.map(style => style?.css ?? ""))].filter(Boolean).join("\n");
-    return await this.options.preview({ tree: await this.#inline(tree, signal), css }, threadId, signal);
+    return await this.options.preview({ tree: await this.#inline(threadId, tree, signal), css }, threadId, signal);
   }
 
   /** A call that kept its result under a name previews with that kept result, not the stub its inline answer carried. */
@@ -232,12 +235,17 @@ export default class WorkbenchComponentsController {
     return Object.hasOwn(kept, keep) ? { ...props, call: { ...call, result: kept[keep] as JsonValue } } : props;
   }
 
-  #fetchImage(): ComponentImageFetch {
-    return this.options.fetchImage ?? (async () => { throw new Error("Component images are unavailable."); });
+  #imageLoaders(threadId: string): ComponentImageLoaders {
+    const unavailable = async (): Promise<never> => { throw new Error("Component images are unavailable."); };
+    const { fetchImage, readImageFile } = this.options;
+    return {
+      remote: fetchImage ?? unavailable,
+      local: readImageFile ? async (source, maxBytes) => await readImageFile(threadId, source, maxBytes) : unavailable,
+    };
   }
 
-  async #inline(tree: ThreadComponentNode, signal?: AbortSignal) {
-    return await inlineComponentImages(tree, this.#fetchImage(), signal);
+  async #inline(threadId: string, tree: ThreadComponentNode, signal?: AbortSignal) {
+    return await inlineComponentImages(tree, this.#imageLoaders(threadId), signal);
   }
 
   /** A skill's declared components that exist; a missing file leaves out only itself. */

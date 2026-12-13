@@ -22,6 +22,8 @@ workbench_mcp_matchers: [mcp-matchers.ts]
 - Agents write `<BuildList builds={[...]} />` in a message; the browser renders it in a QuickJS sandbox from the active skill, so skill edits redraw history. Attribute values: `"text"`, `{json-like expression}` (no JSX inside) or a bare flag.
 - Props must be serialisable; no event handlers. A render gets 5s. Draw icons with kit `SvgIcon` (`mode="fill"` for brand glyphs, any `viewBox`). Style with Tailwind classes and theme tokens (`text-text`, `text-fg/muted`, `bg-fg/5`); support light and dark.
 - A prop value `"@result:<name>"` becomes the result an `mcp_call` kept with `keep: "<name>"`. Kept results go when the thread settles; the first render while they lived draws after that.
+<!-- Paths over base64: tools otherwise stuff images into results, which then need keep/keepOnly to stay out of agent context. -->
+- Images (`img src`, style `url()`): `data:` URLs, public https URLs, or png/jpeg/gif/webp files inside the thread's project by absolute or project-relative path; the daemon loads them, up to 1 MB each. So tools should return image paths, never base64. Files draw as they are at each render, so write every run to new paths; the first render's snapshot keeps them.
 - Test: `wb vis test --markup '<BuildList ... />'` (MCP `vis_test`) returns a screenshot or the error.
 
 ## MCP call matchers (`workbench_mcp_matchers`)

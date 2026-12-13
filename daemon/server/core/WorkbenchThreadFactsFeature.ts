@@ -32,6 +32,7 @@ import WorkbenchVisHttpController from "../vis/WorkbenchVisHttpController";
 import WorkbenchVisListener from "../vis/WorkbenchVisListener";
 import WorkbenchComponentsController from "../skills/WorkbenchComponentsController";
 import loadQuickJS from "../skills/load-quickjs";
+import { readProjectImageFile } from "../skills/component-images";
 import type ThreadToolFileStore from "../thread-files/ThreadToolFileStore";
 import { fetchPublicHttps, readBoundedBody } from "../lib/public-https-fetch";
 import { requireWorkbenchPowerShellExecutable } from "../runtime/windows-powershell-runtime";
@@ -260,7 +261,7 @@ export default class WorkbenchThreadFactsFeature {
         return parsed.data;
       }),
       render: async (input, threadId, signal) => await withComponentInput(input, async file =>
-        readThreadComponentTree(await executeComponent(threadId, ["render", file], signal), { remoteImages: true })),
+        readThreadComponentTree(await executeComponent(threadId, ["render", file], signal), { imageSources: true })),
       results: async (threadId, names) => {
         const resolved = await target(threadId);
         if (!resolved) return {};
@@ -271,7 +272,12 @@ export default class WorkbenchThreadFactsFeature {
       fetchImage: async (url, maxBytes, signal) => {
         const bounded = AbortSignal.any([AbortSignal.timeout(COMPONENT_IMAGE_TIMEOUT_MS), ...signal ? [signal] : []]);
         const { response } = await fetchPublicHttps(url, bounded);
-        return { contentType: response.headers.get("content-type") ?? "", bytes: await readBoundedBody(response, maxBytes) };
+        return await readBoundedBody(response, maxBytes);
+      },
+      readImageFile: async (threadId, source, maxBytes) => {
+        const resolved = await target(threadId);
+        if (!resolved) throw new Error("Component images need a known thread.");
+        return await readProjectImageFile(await projectCatalog.resolveProjectById(resolved.identity.projectId), source, maxBytes);
       },
       preview: async (result, threadId, signal) => await withComponentInput(result, async file => {
         const parsed = conformToZodSchema(z.string().max(6 * 1024 * 1024), await executeComponent(threadId, ["preview", file], signal));

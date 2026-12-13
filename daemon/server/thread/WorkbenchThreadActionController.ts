@@ -281,7 +281,7 @@ export default class WorkbenchThreadActionController {
     },
     "thread/skills/extensions": input => this.owners.components.extensions(input.threadId),
     "thread/components/results": async input => ({ results: await this.owners.components.results(input.threadId, input.names) }),
-    "thread/components/images": async input => ({ images: await this.owners.components.images(input.urls) }),
+    "thread/components/images": async input => ({ images: await this.owners.components.images(input.threadId, input.sources) }),
     "thread/components/keep": async input => {
       await this.owners.components.keep(input.threadId, input.target, input.tree);
       return { ok: true };

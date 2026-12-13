@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - SkillComponentRender: a validated tree and the public images it names, as the worker returns it.
+ * - SkillComponentRender: a validated tree and the image sources it names, as the worker returns it.
  * - SkillComponentEvaluator: one session's components: load its bundles, render requests, close.
  * - SkillComponentWorkerRequest/SkillComponentWorkerResponse: the worker's message protocol.
  * - default SkillComponentWorkerClient: one component worker shared by many sessions, started on first use and
@@ -12,7 +12,7 @@ import type { ThreadComponentNode } from "workbench-shared/workbench/thread/thre
 
 export interface SkillComponentRender {
   tree: ThreadComponentNode;
-  imageUrls: string[];
+  imageSources: string[];
 }
 
 export interface SkillComponentEvaluator {

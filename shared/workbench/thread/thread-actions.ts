@@ -39,6 +39,7 @@ import {
   WorkbenchThreadGitCommitRefSchema, WorkbenchThreadGitCommitSchema,
 } from "./thread-state.ts";
 import { WorkbenchThreadSkillSchema } from "./thread-skill-state.ts";
+import { threadComponentImageSourceKind } from "./thread-component-tree.ts";
 import { VisControlIdSchema, VisControlValueSchema } from "../vis/vis-contract.ts";
 
 const threadId = z.string().trim().min(1);
@@ -294,9 +295,12 @@ export const workbenchThreadActions = {
     params: WorkbenchThreadTargetSchema.extend({ names: z.array(z.string().regex(/^[A-Za-z0-9_-]{1,64}$/u)).min(1).max(64) }),
     result: z.object({ results: z.record(z.string(), z.unknown()) }).strict(),
   },
-  /** Public https images a component draws, as data URLs; null for any that failed, were not images, or were too big. */
+  /** Image sources a component draws, as data URLs; null for any that failed, were not images, or were too big. */
   "thread/components/images": {
-    params: WorkbenchThreadTargetSchema.extend({ urls: z.array(z.string().regex(/^https:\/\/[^\s"'()\\]+$/u)).min(1).max(32) }),
+    params: WorkbenchThreadTargetSchema.extend({
+      sources: z.array(z.string().max(4_096).refine(source => threadComponentImageSourceKind(source) !== null, "Not a component image source."))
+        .min(1).max(32),
+    }),
     result: z.object({ images: z.record(z.string(), z.string().nullable()) }).strict(),
   },
   /** Keep a component's tree on its item while its inputs live; the first kept tree stays. */

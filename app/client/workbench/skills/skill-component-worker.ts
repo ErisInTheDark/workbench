@@ -4,7 +4,7 @@
  */
 import SkillComponentRuntime from "workbench-shared/workbench/skills/SkillComponentRuntime";
 import type { SkillComponentBundle } from "workbench-shared/workbench/skills/skill-component-contract";
-import { listThreadComponentImageUrls } from "workbench-shared/workbench/thread/thread-component-tree";
+import { listThreadComponentImageSources } from "workbench-shared/workbench/thread/thread-component-tree";
 import { listMarkdownComponentInvocations } from "../markdown/markdown-component-invocations";
 import loadQuickJS from "./load-quickjs";
 import type { SkillComponentWorkerRequest, SkillComponentWorkerResponse } from "./SkillComponentWorkerClient";
@@ -20,7 +20,7 @@ async function render(request: Extract<SkillComponentWorkerRequest, { type: "ren
   if (!session) throw new Error("Skill components are not loaded.");
   session.runtime ??= new SkillComponentRuntime(await loadQuickJS(), session.bundles, { nestedInvocations: listMarkdownComponentInvocations });
   const tree = session.runtime.render(request.request);
-  return { tree, imageUrls: listThreadComponentImageUrls(tree) };
+  return { tree, imageSources: listThreadComponentImageSources(tree) };
 }
 
 // One queue keeps every session's load ahead of the renders sent after it.

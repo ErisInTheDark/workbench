@@ -91,14 +91,15 @@ test("simultaneous extension reads share one stylesheet build", async context =>
 
 test("a kept snapshot is validated and carries its images inline", async () => {
   const kept: [SkillComponentTarget, ThreadComponentNode][] = [];
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   const components = controller({
     skills: async () => [],
-    fetchImage: async () => ({ contentType: "image/png", bytes: Buffer.from("png") }),
+    fetchImage: async () => png,
     writeKept: async (_threadId, target, tree) => { kept.push([target, tree]); return tree; },
   });
   const target: SkillComponentTarget = { kind: "call", itemId: "call", skillPath: "/skills/devops/SKILL.md", component: "BuildList" };
   await components.keep("thread", target, { $workbench: "element", type: "img", props: { src: "https://img.example.test/a.png" } });
-  assert.deepEqual(kept, [[target, { $workbench: "element", type: "img", props: { src: `data:image/png;base64,${Buffer.from("png").toString("base64")}` } }]]);
+  assert.deepEqual(kept, [[target, { $workbench: "element", type: "img", props: { src: `data:image/png;base64,${png.toString("base64")}` } }]]);
   await assert.rejects(components.keep("thread", target, { $workbench: "element", type: "script", props: {} }), /Unsupported component element/u);
   assert.equal(kept.length, 1);
 });

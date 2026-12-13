@@ -29,12 +29,12 @@ function harness(overrides: Partial<ThreadSkillExtensionsPorts> = {}) {
   const ports: ThreadSkillExtensionsPorts = {
     extensions: async () => { calls.extensions += 1; return next; },
     results: async names => { calls.results.push([...names]); return {}; },
-    images: async urls => { calls.images.push([...urls]); return {}; },
+    images: async sources => { calls.images.push([...sources]); return {}; },
     keep: async target => { calls.keep.push(target); },
     kept: async target => { calls.kept.push(target); return null; },
     evaluator: () => ({
       load: () => { calls.loads += 1; },
-      render: async request => { calls.renders.push(request); return { tree: node(JSON.stringify(request)), imageUrls: [] }; },
+      render: async request => { calls.renders.push(request); return { tree: node(JSON.stringify(request)), imageSources: [] }; },
       close: () => { calls.closed += 1; },
     }),
     matchers: async bundles => { const runtime = new SkillMcpMatcherRuntime(quickjs, bundles); runtimes.push(runtime); return runtime; },
@@ -164,7 +164,7 @@ test("public images resolve through the daemon once each, and ones it cannot fet
           { $workbench: "element", type: "img", props: { src: image } },
           { $workbench: "element", type: "img", props: { src: "https://img.example.test/gone.png" } },
         ] } },
-        imageUrls: [image, "https://img.example.test/gone.png"],
+        imageSources: [image, "https://img.example.test/gone.png"],
       }),
       close: () => {},
     }),
@@ -180,6 +180,29 @@ test("public images resolve through the daemon once each, and ones it cannot fet
     { $workbench: "element", type: "img", props: {} },
   ] } } });
   assert.deepEqual(calls.images, [[image, "https://img.example.test/gone.png"]]);
+});
+
+test("project image files load again each render, so a rewritten capture shows its new pixels", async () => {
+  const file = "C:/game/temp/sim/compare/base@0.png";
+  let pixels = "AAAA";
+  const { controller, until, settled, calls } = harness({
+    images: async sources => { calls.images.push([...sources]); return { [file]: `data:image/png;base64,${pixels}` }; },
+    evaluator: () => ({
+      load: () => {},
+      render: async (): Promise<SkillComponentRender> => ({
+        tree: { $workbench: "element", type: "img", props: { src: file } }, imageSources: [file],
+      }),
+      close: () => {},
+    }),
+  });
+  controller.setSkills("one", true);
+  await until(() => controller.snapshot().key !== null);
+  controller.hold("first", { kind: "inline", skillPath: "/skills/cards/SKILL.md", component: "Card", props: { run: 1 } });
+  assert.deepEqual(await settled("first"), { status: "ready", tree: { $workbench: "element", type: "img", props: { src: "data:image/png;base64,AAAA" } } });
+  pixels = "BBBB";
+  controller.hold("second", { kind: "inline", skillPath: "/skills/cards/SKILL.md", component: "Card", props: { run: 2 } });
+  assert.deepEqual(await settled("second"), { status: "ready", tree: { $workbench: "element", type: "img", props: { src: "data:image/png;base64,BBBB" } } });
+  assert.deepEqual(calls.images, [[file], [file]]);
 });
 
 test("a failed render says why, and no skills means components fail at once", async () => {

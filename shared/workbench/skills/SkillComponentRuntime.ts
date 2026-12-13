@@ -144,7 +144,7 @@ export default class SkillComponentRuntime {
         [markup, { ...this.#renderMarkup(markup, results, deadline, depth + 1) }]));
       return { ...value, props: { ...props as Props, components: nested } };
     };
-    return readThreadComponentTree(resolve(tree), { remoteImages: true });
+    return readThreadComponentTree(resolve(tree), { imageSources: true });
   }
 
   /** Attribute expressions run apart from component code, so an invocation cannot reach into a skill's context. */

@@ -7,8 +7,9 @@
  * - ThreadComponentStyleBuildSchema/ThreadCompiledStyleSchema/ThreadCompiledStyle: stylesheet build input and output.
  * - ThreadComponentPreviewSchema/ThreadComponentPreview: rendered tree and styles for a standalone preview.
  * - readThreadComponentStyle/readThreadComponentPreview: validate component data.
- * - ThreadComponentTreeOptions/readThreadComponentTree: validate a rendered node tree; template output may name public images.
- * - listThreadComponentImageUrls/inlineThreadComponentImages: find a tree's public images, then replace them with data URLs.
+ * - ThreadComponentTreeOptions/readThreadComponentTree: validate a rendered node tree; template output may name image sources.
+ * - ThreadComponentImageSourceKind/threadComponentImageSourceKind: whether a source is a public https image or a project image file.
+ * - listThreadComponentImageSources/inlineThreadComponentImages: find a tree's image sources, then replace them with data URLs.
  */
 import { z } from "workbench-shared/schema";
 import { conformToZodSchema } from "../zod-schema-conformer";
@@ -65,15 +66,29 @@ function normalizedCss(value: string) {
 const IMAGE_DATA_URL = /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=\s]+$/iu;
 /** Component links only ever leave Workbench; relative and fragment links would navigate its own tab. */
 const EXTERNAL_LINK = /^(?:https?:\/\/[^\s]+|mailto:[^\s]+)$/iu;
-const REMOTE_IMAGE_URL =/^https:\/\/[^\s"'()\\]+$/u;
+const REMOTE_IMAGE_URL = /^https:\/\/[^\s"'()\\]+$/u;
+/** An absolute or project-relative image file path; any scheme but a drive letter makes it something else. */
+const LOCAL_IMAGE_PATH = /^(?![A-Za-z][A-Za-z0-9+.-]+:)[^\0\r\n"'()<>]+\.(?:png|jpe?g|gif|webp)$/iu;
 const CSS_URL = /url\s*\(\s*([^)]*)\)/giu;
 const STYLE_KEYS = ["color", "fill", "stroke", "filter", "mask", "clipPath", "cursor"];
 const isStyleKey = (key: string) => /style$/iu.test(key) || STYLE_KEYS.includes(key);
 const unquote = (raw: string) => raw.trim().replace(/^(['"])([\s\S]*)\1$/u, "$2").trim();
 
-/** Template output may name public https images; they only ever load through the daemon, proxied live or inlined when kept. */
+export type ThreadComponentImageSourceKind = "remote" | "local";
+
+export function threadComponentImageSourceKind(source: string): ThreadComponentImageSourceKind | null {
+  if (REMOTE_IMAGE_URL.test(source)) return "remote";
+  return LOCAL_IMAGE_PATH.test(source) ? "local" : null;
+}
+
+const isImageSource = (source: string) => threadComponentImageSourceKind(source) !== null;
+
+/**
+ * Template output may name image sources: public https images and image files in the thread's project. They only ever load
+ * through the daemon, inlined live and when kept.
+ */
 export interface ThreadComponentTreeOptions {
-  remoteImages?: boolean;
+  imageSources?: boolean;
 }
 
 function validateCss(value: string, options: ThreadComponentTreeOptions = {}): void {
@@ -83,7 +98,7 @@ function validateCss(value: string, options: ThreadComponentTreeOptions = {}): v
   if ((css.match(/url\s*\(/giu)?.length ?? 0) !== urls.length) throw new Error("Invalid component style URL.");
   for (const match of urls) {
     const url = unquote(match[1]!);
-    if (!/^#[A-Za-z0-9_.:-]+$/u.test(url) && !IMAGE_DATA_URL.test(url) && !(options.remoteImages && REMOTE_IMAGE_URL.test(url))) {
+    if (!/^#[A-Za-z0-9_.:-]+$/u.test(url) && !IMAGE_DATA_URL.test(url) && !(options.imageSources && isImageSource(url))) {
       throw new Error("Component styles cannot fetch remote resources.");
     }
   }
@@ -120,7 +135,7 @@ function validateValue(value: ThreadComponentValue, options: ThreadComponentTree
         throw new Error(`Unsupported component property: ${key}`);
       }
       if (lower === "src" && typeof item === "string" && !IMAGE_DATA_URL.test(item)
-        && !(options.remoteImages && value.type === "img" && REMOTE_IMAGE_URL.test(item))) {
+        && !(options.imageSources && value.type === "img" && isImageSource(item))) {
         throw new Error("Component images cannot fetch remote resources.");
       }
       if (lower === "href" || lower === "xlinkhref") {
@@ -145,7 +160,7 @@ function replaceImages(value: ThreadComponentValue, resolve: (url: string) => st
     if (!style || !/url\s*\(/iu.test(value)) return value;
     return normalizedCss(value).replace(CSS_URL, (match, raw: string) => {
       const url = unquote(raw);
-      if (!REMOTE_IMAGE_URL.test(url)) return match;
+      if (!isImageSource(url)) return match;
       const inlined = resolve(url);
       return inlined ? `url("${inlined}")` : "none";
     });
@@ -155,7 +170,7 @@ function replaceImages(value: ThreadComponentValue, resolve: (url: string) => st
   const image = value.$workbench === "element" && value.type === "img";
   return Object.fromEntries(Object.entries(value).flatMap(([key, item]) => {
     if (key === "props" && image && item && typeof item === "object" && !Array.isArray(item)
-      && typeof item.src === "string" && REMOTE_IMAGE_URL.test(item.src)) {
+      && typeof item.src === "string" && isImageSource(item.src)) {
       const inlined = resolve(item.src);
       const { src: _src, ...rest } = item;
       return [[key, replaceImages(inlined ? { ...rest, src: inlined } : rest, resolve, style)]];
@@ -164,14 +179,14 @@ function replaceImages(value: ThreadComponentValue, resolve: (url: string) => st
   }));
 }
 
-/** Every public https image a tree names, in `img src` or style `url()`, for the daemon to fetch. */
-export function listThreadComponentImageUrls(tree: ThreadComponentNode): string[] {
-  const urls = new Set<string>();
-  replaceImages({ ...tree }, url => { urls.add(url); return url; }, false);
-  return [...urls];
+/** Every image source a tree names, in `img src` or style `url()`, for the daemon to load. */
+export function listThreadComponentImageSources(tree: ThreadComponentNode): string[] {
+  const sources = new Set<string>();
+  replaceImages({ ...tree }, source => { sources.add(source); return source; }, false);
+  return [...sources];
 }
 
-/** Swap each public https image for its inlined data URL, dropping images that could not be fetched; the result is strict. */
+/** Swap each image source for its inlined data URL, dropping images that could not be loaded; the result is strict. */
 export function inlineThreadComponentImages(tree: ThreadComponentNode, images: ReadonlyMap<string, string | null>): ThreadComponentNode {
   return readThreadComponentTree(replaceImages({ ...tree }, url => images.get(url) ?? null, false));
 }

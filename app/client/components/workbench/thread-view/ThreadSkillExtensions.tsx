@@ -49,7 +49,7 @@ export function useThreadSkillExtensionsOwner(thread: Pick<ThreadHead, "id" | "s
     return new ThreadSkillExtensionsController({
       extensions: signal => daemon.threads.skills.extensions({ threadId: thread }, { signal }),
       results: async names => (await daemon.threads.components.results({ threadId: thread, names: [...names] })).results,
-      images: async urls => (await daemon.threads.components.images({ threadId: thread, urls: [...urls] })).images,
+      images: async sources => (await daemon.threads.components.images({ threadId: thread, sources: [...sources] })).images,
       keep: async (target, tree) => { await daemon.threads.components.keep({ threadId: thread, target, tree }); },
       kept: async target => (await daemon.threads.components.kept({ threadId: thread, target })).tree,
       evaluator: () => componentWorker.open(),

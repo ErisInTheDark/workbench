@@ -5,22 +5,24 @@
  * - ThreadSkillComponentRequest: one component to draw: a message invocation, a call's own component, or one in a line.
  * - ThreadSkillComponentState: a component's render: pending, its tree, or why it could not draw.
  * - default ThreadSkillExtensionsController: one thread's active skill extensions, reloaded when its skills change:
- *   matchers (kept while unchanged), styles, and components rendered in the worker with their kept results and public
- *   images; components whose inputs expire keep a snapshot while they live and draw it once they are gone.
+ *   matchers (kept while unchanged), styles, and components rendered in the worker with their kept results and images
+ *   (public or project files); components whose inputs expire keep a snapshot while they live and draw it once they are gone.
  */
 import SkillComponentRuntime from "workbench-shared/workbench/skills/SkillComponentRuntime";
 import SkillMcpMatcherRuntime from "workbench-shared/workbench/skills/SkillMcpMatcherRuntime";
 import type { SkillMcpMatcherBundle } from "workbench-shared/workbench/skills/skill-mcp-matcher-contract";
 import type { SkillComponentTarget, SkillExtensions } from "workbench-shared/workbench/skills/skill-component-contract";
 import { listThreadComponentResultNames } from "workbench-shared/workbench/thread/thread-component-markup";
-import { inlineThreadComponentImages, readThreadComponentTree, type ThreadComponentNode } from "workbench-shared/workbench/thread/thread-component-tree";
+import {
+  inlineThreadComponentImages, readThreadComponentTree, threadComponentImageSourceKind, type ThreadComponentNode,
+} from "workbench-shared/workbench/thread/thread-component-tree";
 import type { JsonValue } from "workbench-shared/workbench/thread/workbench-thread-items";
 import type { SkillComponentEvaluator, SkillComponentRender } from "./SkillComponentWorkerClient";
 
 export interface ThreadSkillExtensionsPorts {
   extensions(signal: AbortSignal): Promise<SkillExtensions>;
   results(names: readonly string[]): Promise<Record<string, unknown>>;
-  images(urls: readonly string[]): Promise<Record<string, string | null>>;
+  images(sources: readonly string[]): Promise<Record<string, string | null>>;
   keep(target: SkillComponentTarget, tree: ThreadComponentNode): Promise<void>;
   kept(target: SkillComponentTarget): Promise<unknown>;
   evaluator(): SkillComponentEvaluator;
@@ -232,16 +234,25 @@ export default class ThreadSkillExtensionsController {
     return tree;
   }
 
-  /** A live render with its public images resolved through the daemon, so the page never loads them itself. */
-  async #ready({ tree, imageUrls }: SkillComponentRender): Promise<ThreadSkillComponentState> {
-    if (!imageUrls.length) return { status: "ready", tree };
-    const uncached = imageUrls.filter(url => !this.#images.has(url));
-    for (let start = 0; start < uncached.length; start += IMAGE_BATCH) {
-      const batch = uncached.slice(start, start + IMAGE_BATCH);
+  /**
+   * A live render with its images loaded through the daemon, so the page never loads them itself. Public images are cached;
+   * project files are read again each render, since a tool may rewrite the same path between calls.
+   */
+  async #ready({ tree, imageSources }: SkillComponentRender): Promise<ThreadSkillComponentState> {
+    if (!imageSources.length) return { status: "ready", tree };
+    const loads = new Map<string, Promise<string | null>>();
+    const unloaded = imageSources.filter(source => !this.#images.has(source));
+    for (let start = 0; start < unloaded.length; start += IMAGE_BATCH) {
+      const batch = unloaded.slice(start, start + IMAGE_BATCH);
       const fetched = this.ports.images(batch).catch(() => ({} as Record<string, string | null>));
-      for (const url of batch) this.#images.set(url, fetched.then(images => images[url] ?? null));
+      for (const source of batch) {
+        const load = fetched.then(images => images[source] ?? null);
+        loads.set(source, load);
+        if (threadComponentImageSourceKind(source) === "remote") this.#images.set(source, load);
+      }
     }
-    const images = new Map(await Promise.all(imageUrls.map(async url => [url, await this.#images.get(url)!] as const)));
+    const images = new Map(await Promise.all(imageSources.map(async source =>
+      [source, await (loads.get(source) ?? this.#images.get(source))!] as const)));
     return { status: "ready", tree: inlineThreadComponentImages(tree, images) };
   }
 
