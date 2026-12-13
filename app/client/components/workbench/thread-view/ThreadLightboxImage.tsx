@@ -1,7 +1,8 @@
 /*
  * Exports:
- * - default ThreadLightboxImage: render a thumbnail button that opens a portal-isolated, document-level image lightbox with
- *   wheel, pinch, click and button zoom, drag panning, and Escape, X or backdrop close. Keywords: thread, image, lightbox, zoom, pan.
+ * - ThreadImageLightbox: a portal-isolated, document-level image lightbox with wheel, pinch, click and button zoom, drag
+ *   panning, and Escape, X or backdrop close.
+ * - default ThreadLightboxImage: render a thumbnail button that opens ThreadImageLightbox.
  */
 "use client";
 
@@ -229,6 +230,11 @@ function ThreadLightbox({ alt, onClose, src }: { alt: string; onClose: () => voi
   );
 }
 
+export function ThreadImageLightbox({ alt, onClose, src }: { alt: string; onClose: () => void; src: string }) {
+  const lightbox = <ThreadLightbox alt={alt} src={src} onClose={onClose} />;
+  return typeof document === "undefined" ? lightbox : createPortal(lightbox, document.body);
+}
+
 export default function ThreadLightboxImage({
   alt,
   buttonClassName,
@@ -244,8 +250,6 @@ export default function ThreadLightboxImage({
   src: string;
 }) {
   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
-  const lightboxPortalHost = typeof document === "undefined" ? null : document.body;
-  const lightbox = isLightboxOpen ? <ThreadLightbox alt={alt} src={src} onClose={() => setIsLightboxOpen(false)} /> : null;
 
   return (
     <>
@@ -270,7 +274,7 @@ export default function ThreadLightboxImage({
         />
       </button>
 
-      {lightbox && lightboxPortalHost ? createPortal(lightbox, lightboxPortalHost) : lightbox}
+      {isLightboxOpen ? <ThreadImageLightbox alt={alt} src={src} onClose={() => setIsLightboxOpen(false)} /> : null}
     </>
   );
 }

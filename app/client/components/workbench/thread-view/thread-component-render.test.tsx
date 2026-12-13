@@ -2,7 +2,26 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import type { ThreadComponentNode } from "workbench-shared/workbench/thread/thread-component-tree";
 import { renderThreadComponentNode } from "./thread-component-render";
+import { ThreadComponentFrame } from "./ThreadComponentTree";
+
+const IMAGE = { $workbench: "element", type: "img", props: { src: "data:image/png;base64,AAAA", alt: "capture" } } satisfies ThreadComponentNode;
+
+function renderFramed(tree: ThreadComponentNode, inline: boolean) {
+  return renderToStaticMarkup(<ThreadComponentFrame inline={inline}>{renderThreadComponentNode(tree)}</ThreadComponentFrame>);
+}
+
+test("block component images open the lightbox", () => {
+  assert.match(renderFramed(IMAGE, false), /<img[^>]*role="button"/u);
+});
+
+test("images in summary lines and inside links keep their host's click", () => {
+  assert.doesNotMatch(renderFramed(IMAGE, true), /role="button"/u);
+  const linked = renderFramed({ $workbench: "element", type: "a", props: { href: "https://example.com", children: IMAGE } }, false);
+  assert.match(linked, /<img/u);
+  assert.doesNotMatch(linked, /role="button"/u);
+});
 
 test("component links open outside the Workbench tab", () => {
   const html = renderToStaticMarkup(renderThreadComponentNode({

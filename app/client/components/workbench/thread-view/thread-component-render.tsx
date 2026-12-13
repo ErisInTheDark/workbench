@@ -1,11 +1,15 @@
 /*
  * Exports:
- * - renderThreadComponentNode: turn a validated component tree into native React nodes.
+ * - renderThreadComponentNode: turn a validated component tree into native React nodes; images zoom where
+ *   ThreadComponentImageZoom allows, never inside links or buttons.
  */
 import { createContext, createElement, Fragment, useContext, type ElementType, type ReactElement, type ReactNode } from "react";
 import { readThreadComponentTree, type ThreadComponentNode, type ThreadComponentValue } from "workbench-shared/workbench/thread/thread-component-tree";
 import * as kit from "../../vis-kit";
+import ThreadComponentImage, { ThreadComponentImageZoom } from "./ThreadComponentImage";
 import { renderThreadMarkdown, type ThreadRenderOptions } from "./thread-markdown-render";
+
+const INTERACTIVE_HOSTS: ReadonlySet<string> = new Set(["a", "button"]);
 
 type RenderedValue = null | boolean | number | string | ReactElement | RenderedValue[] | { [key: string]: RenderedValue };
 
@@ -47,9 +51,15 @@ function renderNode(node: ThreadComponentNode, key?: string, options?: ThreadRen
   }
   const type = name ? exported as ElementType : node.type === "fragment" ? Fragment : node.type;
   const props = Object.fromEntries(Object.entries(node.props).map(([name, value]) => [name, renderValue(value, `${key ?? "node"}-${name}`, options)]));
+  const keyed = key === undefined ? {} : { key };
+  if (node.type === "img") return createElement(ThreadComponentImage, { ...props, ...keyed });
   // Like markdown links, component links never navigate the Workbench tab itself.
   const link = node.type === "a" ? { target: "_blank", rel: "noreferrer" } : {};
-  return createElement(type, { ...props, ...link, ...(key === undefined ? {} : { key }) });
+  // Images inside links and buttons keep their host's click.
+  const children = INTERACTIVE_HOSTS.has(node.type) && "children" in props
+    ? { children: createElement(ThreadComponentImageZoom.Provider, { value: false }, props.children as ReactNode) }
+    : {};
+  return createElement(type, { ...props, ...link, ...children, ...keyed });
 }
 
 export function renderThreadComponentNode(node: ThreadComponentNode, options?: ThreadRenderOptions): ReactNode {
