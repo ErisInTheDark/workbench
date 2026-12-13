@@ -44,7 +44,7 @@ import {
 import { isWorkbenchThreadSettlementAvailable, isWorkbenchThreadSnoozeAvailable, type WorkbenchThreadRouteTarget as WorkbenchThreadTarget } from "workbench-shared/workbench/thread/thread-state";
 import PrimaryButton from "../../ui/PrimaryButton";
 import {
-  ListEndIcon, PlayIcon, QuestionnaireListIcon, SendHorizontalIcon, SettleThreadIcon, SnoozedThreadIcon, SquareIcon,
+  ListEndIcon, MessageSquareIcon, PlayIcon, QuestionnaireListIcon, SendHorizontalIcon, SettleThreadIcon, SnoozedThreadIcon, SquareIcon,
 } from "../workbench-icons";
 import { useWorkbenchClientController } from "../workbench-client-context";
 import { useNetworkReach } from "../../../workbench/network/use-network-reach";
@@ -76,7 +76,7 @@ import ComposerAttachments from "./ComposerAttachments";
 import { applyAttachmentTextEdits, renumberAttachmentReferences } from "workbench-shared/workbench/thread/attachment-references";
 import ThreadQuestionnaireJumpButton from "./ThreadQuestionnaireJumpButton";
 import {
-  ThreadQuestionnaireHeaderActions, ThreadQuestionnairePageMenu, ThreadQuestionnaireWaitingBadge,
+  ThreadQuestionnaireHeaderActions, ThreadQuestionnairePager, ThreadQuestionnaireWaitingBadge,
   ThreadQuestionnaireWaitingTooltip,
   ThreadWaitingQuestionnaireForm,
 } from "./ThreadQuestionnairePanel";
@@ -93,6 +93,7 @@ import { buildPendingUserInputRequestSubmissionOptions } from "./thread-user-inp
 import { useNonTextInputShiftKey } from "../use-non-text-input-shift-key";
 import useCompactSendHold from "./use-compact-send-hold";
 import { tooltip } from "../../ui/tooltip-attributes";
+import CollapsingSlot from "../../ui/CollapsingSlot";
 
 function joinClasses (...values: Array<string | false | null | undefined>) {
   return values.filter(Boolean).join(" ");
@@ -275,7 +276,27 @@ export default function ThreadComposer ({
   // Opening the thread with nothing typed shows its questions; a message being written keeps the composer.
   const [isQuestionnaireVisible, setIsQuestionnaireVisible] = useState(() => Boolean(pendingUserInputRequest)
     || (waitingItems.length > 0 && !editing.draft.text.trim()));
-  const [questionnaireSubmitTarget, setQuestionnaireSubmitTarget] = useState<HTMLDivElement | null>(null);
+  // Each page portals its actions into its own cluster, so switching pages crossfades them like the panels above.
+  const [pageActionTargets, setPageActionTargets] = useState<ReadonlyMap<string, HTMLDivElement>>(() => new Map());
+  const pageActionTargetRefs = useRef(new Map<string, (element: HTMLDivElement | null) => void>());
+  const getPageActionTargetRef = (page: string) => {
+    let ref = pageActionTargetRefs.current.get(page);
+    if (!ref) {
+      ref = element => {
+        if (!element) pageActionTargetRefs.current.delete(page);
+        setPageActionTargets(current => {
+          if ((current.get(page) ?? null) === element) return current;
+          const next = new Map(current);
+          if (element) next.set(page, element);
+          else next.delete(page);
+          return next;
+        });
+      };
+      pageActionTargetRefs.current.set(page, ref);
+    }
+    return ref;
+  };
+  const getPageActionTarget = (page: string) => pageActionTargets.get(page) ?? null;
   const isLaunchingDraft = thread.isDraft && turns.length > 0;
   const isSending = editing.isSubmitting;
   const value = isSending || isLaunchingDraft ? "" : editing.draft.text;
@@ -293,6 +314,9 @@ export default function ThreadComposer ({
   const shownItem = waitingItems.find(({ key }) => key === shownPage) ?? null;
   const questionnaireRequestKey = pendingUserInputRequest?.requestKey ?? "";
   const showQuestionnairePanel = hasQuestionnaire && isQuestionnaireVisible;
+  const [isFooterHovered, setIsFooterHovered] = useState(false);
+  /** The mode button showed while the pointer was on the footer; it stays until the pointer leaves. */
+  const [isModeButtonHeld, setIsModeButtonHeld] = useState(false);
   const composerInputRef = useRef<PlaintextEditableHandle>(null);
   const removeAttachment = (id: string) => {
     const current = editing.session.getSnapshot().draft;
@@ -645,26 +669,41 @@ export default function ThreadComposer ({
   const waitingToggleIcon = (
     <ThreadQuestionnaireWaitingBadge shown={blockedOnUser}><QuestionnaireListIcon size={20} /></ThreadQuestionnaireWaitingBadge>
   );
-  const toggleLabel = showQuestionnairePanel ? "Show composer" : "Show questionnaire";
+  const openPage = (page: string) => {
+    choosePage?.(page);
+    setIsQuestionnaireVisible(true);
+  };
+  // The mode button leads back to the message from the pages, and from the message to the question the agent is stopped on.
+  // With neither it hides, but not from under the pointer: once shown while the footer is hovered it stays, disabled, until the
+  // pointer leaves, so the pager beside it holds still. Showing never waits.
+  const modeButtonWanted = showQuestionnairePanel || blockedOnUser;
+  if (isFooterHovered && modeButtonWanted && !isModeButtonHeld) setIsModeButtonHeld(true);
+  const modeButtonShown = modeButtonWanted || isModeButtonHeld;
+  const modeLabel = showQuestionnairePanel ? "Show composer"
+    : blockedOnUser ? "Show the question the agent is waiting on" : "No question is holding the agent";
   const waitingTooltip = blockedOnUser ? <ThreadQuestionnaireWaitingTooltip pages={pageLabels} /> : null;
-  const toggleTooltip = showQuestionnairePanel ? toggleLabel : waitingTooltip ?? toggleLabel;
-  const toggleQuestionnaire = () => setIsQuestionnaireVisible(current => !current);
-  const questionnaireToggleButton = !hasQuestionnaire ? null : (
+  const modeTooltip = showQuestionnairePanel ? modeLabel : waitingTooltip ?? modeLabel;
+  const questionnaireModeButton = !hasQuestionnaire ? null : (
+    <CollapsingSlot gap="after" shown={modeButtonShown}>
       <button
         type="button"
-        aria-label={toggleLabel}
-        {...tooltip(toggleTooltip)}
+        aria-label={modeLabel}
+        {...tooltip(modeTooltip)}
         className={joinClasses(
-          "relative inline-flex size-10 items-center justify-center rounded-full border transition",
-          showQuestionnairePanel
-            ? "border-[color-mix(in srgb, var(--text) 18%, transparent)] bg-fg/8 text-text"
-            : "border-[color-mix(in srgb, var(--text) 12%, transparent)] bg-[color-mix(in srgb, var(--bg) 96%, transparent)] [--fg-bg: color-mix(in srgb, var(--bg) 96%, var(--app-bg-solid))] text-fg/muted hover:text-text",
+          "relative inline-flex size-10 shrink-0 items-center justify-center rounded-full border transition",
+          "border-[color-mix(in srgb, var(--text) 12%, transparent)] bg-[color-mix(in srgb, var(--bg) 96%, transparent)] [--fg-bg: color-mix(in srgb, var(--bg) 96%, var(--app-bg-solid))] text-fg/muted",
+          "enabled:hover:text-text disabled:cursor-default disabled:opacity-45",
         )}
-        onClick={toggleQuestionnaire}
+        disabled={!showQuestionnairePanel && !blockedOnUser}
+        onClick={() => {
+          if (showQuestionnairePanel) setIsQuestionnaireVisible(false);
+          else if (blockedOnUser) openPage(PENDING_QUESTIONNAIRE_PAGE);
+        }}
       >
-        {showQuestionnairePanel ? <QuestionnaireListIcon size={20} /> : waitingToggleIcon}
+        {showQuestionnairePanel ? <MessageSquareIcon size={20} /> : waitingToggleIcon}
       </button>
-    );
+    </CollapsingSlot>
+  );
   const collapsedMark = blockedOnUser ? waitingToggleIcon : null;
 
   // Permission requests (MCP enable, sign-in, connect, register, subscribe, network access) are answered with their own decision controls.
@@ -676,7 +715,15 @@ export default function ThreadComposer ({
   const shownQuestionnaireRequest = isPendingPageShown ? visiblePendingUserInputRequest?.request ?? null : shownItem?.request ?? null;
   const questionnairePreviewText = showQuestionnairePanel && shownQuestionnaireRequest
     ? getThreadUserInputRequestPreviewText(shownQuestionnaireRequest) : "";
-  const pageMenu = <ThreadQuestionnairePageMenu onPage={page => choosePage?.(page)} pages={pageLabels} shown={shownPage} />;
+  const pager = (
+    <ThreadQuestionnairePager
+      atMessage={!showQuestionnairePanel}
+      onMessage={() => setIsQuestionnaireVisible(false)}
+      onPage={openPage}
+      pages={pageLabels}
+      shown={shownPage}
+    />
+  );
   // Desktop keeps the jump on the moments rail; a phone's floats just above the composer, taking no composer space.
   const floatingJumpToEnd = stickyMode ? (
     <span className="absolute right-0 bottom-[calc(100%+0.5rem)] z-10">
@@ -698,9 +745,9 @@ export default function ThreadComposer ({
   const hiddenAttachmentCount = Math.max(0, attachments.length - collapsedAttachmentPreviews.length);
   const effectiveSurface = stickyMode ? "bare" : surface;
   const hasNormalComposerSupplementalContent = attachments.length > 0 || Boolean(helperText);
-  const activeComposerMode = showQuestionnairePanel ? "questionnaire" : "composer";
-  const isComposerPanelActive = activeComposerMode === "composer";
-  const isQuestionnairePanelActive = activeComposerMode === "questionnaire";
+  const isComposerPanelActive = !showQuestionnairePanel;
+  const isPageActive = (page: string) => showQuestionnairePanel && shownPage === page;
+  const activePanelKey = showQuestionnairePanel ? `page:${shownPage}` : "composer";
   const composerForm = (
       <form
         className={joinClasses(
@@ -718,11 +765,9 @@ export default function ThreadComposer ({
               {header}
             </div>
           ) : null}
-          <SurfacePanels activeKey={activeComposerMode}>
-            {hasQuestionnaire ? (
-              <SurfacePanels.Panel active={isQuestionnairePanelActive}>
+          <SurfacePanels activeKey={activePanelKey}>
                 {visiblePendingUserInputRequest ? (
-                <div hidden={!isPendingPageShown}>
+                <SurfacePanels.Panel active={isPageActive(PENDING_QUESTIONNAIRE_PAGE)}>
                 {pendingMcpSubject ? <>
                 <ThreadPermissionRequestPanel
                   key={`${projectId}:${thread.id}:${questionnaireRequestKey}`}
@@ -730,7 +775,7 @@ export default function ThreadComposer ({
                   onOpenMcpSettings={onOpenMcpSettings}
                   subject={pendingMcpSubject}
                   reason={visiblePendingUserInputRequest.request.questions[0]?.question ?? ""}
-                  actionTarget={isPendingPageShown ? questionnaireSubmitTarget : null}
+                  actionTarget={getPageActionTarget(PENDING_QUESTIONNAIRE_PAGE)}
                   stop={showStopButton && stopControlState.action === "stop" ? {
                     run: () => { void stop(); }, pending: isStopping, disabled: isStopDisabled, label: stopPresentation.label,
                   } : null}
@@ -759,7 +804,7 @@ export default function ThreadComposer ({
                   headerActions={pageHeaderActions(waitedQuestionnaireItemId)}
                   highlightSources={highlightSources}
                   spellCheck={composerSpellCheck}
-                  submitTarget={isPendingPageShown ? questionnaireSubmitTarget : null}
+                  submitTarget={getPageActionTarget(PENDING_QUESTIONNAIRE_PAGE)}
                   onDraftChange={questionnaire.save}
                   onDraftClear={questionnaire.clear}
                   request={visiblePendingUserInputRequest.request}
@@ -778,10 +823,10 @@ export default function ThreadComposer ({
                     }
                   }}
                 />}
-                </div>
+                </SurfacePanels.Panel>
                 ) : null}
                 {waitingItems.map(item => (
-                  <div hidden={item.key !== shownPage} key={item.key}>
+                  <SurfacePanels.Panel active={isPageActive(item.key)} key={item.key}>
                     <ThreadWaitingQuestionnaireForm
                       contentClassName={stickyMode ? stickyComposerContentClassName : undefined}
                       headerActions={pageHeaderActions(item.askedAfterItemId)}
@@ -789,14 +834,12 @@ export default function ThreadComposer ({
                       item={item}
                       presentation="full"
                       spellCheck={composerSpellCheck}
-                      submitTarget={item.key === shownPage ? questionnaireSubmitTarget : null}
+                      submitTarget={getPageActionTarget(item.key)}
                     />
-                  </div>
+                  </SurfacePanels.Panel>
                 ))}
-              </SurfacePanels.Panel>
-            ) : null}
             <SurfacePanels.Panel active={isComposerPanelActive}>
-              <div className={stickyMode ? stickyComposerContentClassName : undefined}>
+              <div className={stickyMode ? `${stickyComposerContentClassName} pl-[var(--composer-lead-inset,0px)]` : undefined}>
                 <span className="sr-only">{isCommentMode ? "Write comment" : "Message thread"}</span>
                 <ComposerReferencePills
                   className="mb-2 px-1"
@@ -862,10 +905,17 @@ export default function ThreadComposer ({
               </div>
             </SurfacePanels.Panel>
           </SurfacePanels>
-          <div className="mt-3 flex min-w-0 items-center justify-between gap-3">
+          <div
+            className="mt-3 flex min-w-0 items-center justify-between gap-3"
+            onPointerEnter={() => setIsFooterHovered(true)}
+            onPointerLeave={() => {
+              setIsFooterHovered(false);
+              setIsModeButtonHeld(false);
+            }}
+          >
             <div className="flex min-w-0 shrink items-center gap-2">
-              {questionnaireToggleButton}
-              {isQuestionnairePanelActive ? pageMenu : null}
+              {questionnaireModeButton}
+              {pager}
               {isComposerPanelActive ? controlNotice : null}
             </div>
             <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
@@ -901,17 +951,23 @@ export default function ThreadComposer ({
                     {resumeButton}
                   </div>
                 </div>
-                {hasQuestionnaire ? (
+                {questionnairePages.pages.map(page => (
                   <div
-                    ref={setQuestionnaireSubmitTarget}
-                    aria-hidden={!isQuestionnairePanelActive}
+                    key={page}
+                    ref={getPageActionTargetRef(page)}
+                    aria-hidden={!isPageActive(page)}
                     className={`${actionClusterClassName} flex items-center justify-end gap-2`}
-                    data-active={isQuestionnairePanelActive ? "true" : "false"}
-                    inert={!isQuestionnairePanelActive}
+                    data-active={isPageActive(page) ? "true" : "false"}
+                    inert={!isPageActive(page)}
                   />
-                ) : null}
+                ))}
               </div>
-              {pendingMcpSubject && isQuestionnairePanelActive ? null : stopButton}
+              {/* Stop and snooze act on the agent, so they sit where the agent is: the message box and the page it is stopped on. */}
+              {stopButton ? (
+                <CollapsingSlot gap="before" shown={isComposerPanelActive || isPendingPageShown && !pendingMcpSubject}>
+                  {stopButton}
+                </CollapsingSlot>
+              ) : null}
             </div>
           </div>
         </div>

@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - default StickyComposerSurface: own independent composer and optional bottom-ui sticky layers with flow reserves, and anything floating just above the composer;
- *   a needs-attention look while the question the agent is stopped on is shown.
+ *   a needs-attention look while the question the agent is stopped on is shown. Stuck on a phone, it sets `--composer-lead-inset`
+ *   for the first row of its content to clear the corner chevron.
  * - StickyComposerSurface.BottomUi: surrounding thread chrome and its existing bottom spacing.
  */
 "use client";
@@ -9,6 +10,8 @@
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 
 import ChevronIcon from "../ChevronIcon";
+import WorkbenchStatusFrame from "../WorkbenchStatusFrame";
+import { getWorkbenchThreadStatusClassName } from "../workbench-thread-status-colors";
 import { shouldPinStickyComposer } from "./sticky-composer-pin";
 import { useThreadScrollViewportContext } from "./thread-scroll-viewport-context";
 import useHeightTransition from "./use-height-transition";
@@ -22,21 +25,32 @@ function isInteractiveTarget(currentTarget: HTMLElement, target: EventTarget | n
 
 const stickySurfaceClassName = `
   group/composer relative grid rounded-[1.15rem] border border-transparent bg-fg/4 backdrop-blur-[8px] p-3
-  transition-[border-color,padding,height] duration-surface ease-surface
+  transition-[border-color,background-color,padding,height] duration-surface ease-surface
   stuck:(content-end border-fg-alpha/20 [animation: sticky-composer-enter var(--transition-duration-surface) var(--ease-surface) both])
   data-[collapsed=true]:stuck:[padding-bottom: calc(0.75rem + min(0.75rem, var(--workbench-safe-area-bottom, 0px)))]
   coarse-touch:stuck:([margin-inline: calc(0px - var(--thread-scroll-inline-padding, 0px))] rounded-b-none)
+  max-md:stuck:[--composer-lead-inset: 3rem]
   data-[attention=true]:(
-    border-dashed border-thread-attention/55 stuck:border-thread-attention/55
+    border-transparent stuck:border-transparent
     [background-color: color-mix(in srgb, var(--thread-attention) 5%, transparent)]
   )
   motion-reduce:(transition-none stuck:animate-none)
 `;
 
+// The dashed frame fades over the surface's own edge as that edge fades out, so the switch reads as one change.
+const STATUS_FRAME_CLASS_NAME = `
+  ${getWorkbenchThreadStatusClassName("needs-attention-active")}
+  opacity-0 transition-opacity duration-surface ease-surface
+  group-data-[attention=true]/composer:opacity-100
+  motion-reduce:transition-none
+`;
+/** The surface's 1.15rem corners at the default 16px root, in the px the frame's SVG takes. */
+const STATUS_FRAME_RADIUS = 18.4;
+
 const expandedClassName = `
-  grid col-start-1 row-start-1 grid-cols-[0rem minmax(0, 1fr)] gap-y-3 gap-x-0 opacity-100
+  grid col-start-1 row-start-1 grid-cols-[0rem minmax(0, 1fr)] max-md:grid-cols-[minmax(0, 1fr)] gap-y-3 gap-x-0 opacity-100
   transition-[opacity,grid-template-columns,column-gap] transition-discrete duration-surface ease-surface
-  stuck:(grid-cols-[2.25rem minmax(0, 1fr)] gap-x-3)
+  md:stuck:(grid-cols-[2.25rem minmax(0, 1fr)] gap-x-3)
   group-data-[collapsed=true]/composer:stuck:(
     absolute col-start-auto row-start-auto inset-x-3 bottom-3 invisible opacity-0 pointer-events-none
     [transition:
@@ -47,8 +61,9 @@ const expandedClassName = `
   motion-reduce:(animate-none transition-none group-data-[collapsed=true]/composer:stuck:transition-none)
 `;
 
+// On a phone the chevron floats in the corner, beside only the first row (see --composer-lead-inset), so the rest runs full width.
 const chevronColumnClassName = `
-  min-w-0 overflow-clip [overflow-clip-margin: 0.25rem] invisible opacity-0
+  min-w-0 overflow-clip [overflow-clip-margin: 0.25rem] invisible opacity-0 max-md:(absolute top-3 left-3 z-10)
   [transition:
     opacity var(--transition-duration-surface-exit) var(--ease-surface),
     visibility 0s linear var(--transition-duration-surface-exit)
@@ -83,7 +98,7 @@ function StickyComposerSurface({
 }: {
   /** Positioned against the surface in every state, such as a control floating just above it. */
   above?: ReactNode;
-  /** The question the agent is stopped on is shown: the sidebar's dashed needs-attention edge over a faint amber fill. */
+  /** The question the agent is stopped on is shown: the sidebar's dashed needs-attention thread frame over a faint amber fill. */
   attention?: boolean;
   children: ReactNode;
   collapseLabel: string;
@@ -231,6 +246,7 @@ function StickyComposerSurface({
           data-attention={attention ? "true" : undefined}
           data-collapsed={collapsed ? "true" : "false"}
         >
+          <WorkbenchStatusFrame className={STATUS_FRAME_CLASS_NAME} dashed radius={STATUS_FRAME_RADIUS} />
           {above}
           <div className={expandedClassName}>
             <div className={chevronColumnClassName}>

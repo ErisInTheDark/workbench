@@ -34,6 +34,7 @@ import { CompletedThreadIcon, DraftThreadIcon, FolderClosedIcon, FolderOpenIcon,
 import { tooltip as tooltipFor } from "../ui/tooltip-attributes";
 import Draggable from "./drag/Draggable";
 import WorkbenchProjectLabel from "./WorkbenchProjectLabel";
+import WorkbenchStatusFrame from "./WorkbenchStatusFrame";
 import WorkbenchThreadDragTargets from "./WorkbenchThreadDragTargets";
 import WorkbenchThreadListFullRowContent from "./WorkbenchThreadListFullRowContent";
 import { describeThreadWait } from "./thread-entry-presentation";
@@ -276,9 +277,10 @@ export default function WorkbenchThreadFolder({
         <div className={`group/thread-folder relative${foreignHomeThreadDrag ? " pointer-events-none" : ""}`} draggable={draggable} onDragStart={onDragStart} onPointerDown={onPointerDown}>
           <FolderHoverOpenTarget onOpen={openFromHover} open={open} selected={isDropTargetSelected} />
           <div aria-hidden="true" className={`pointer-events-none absolute inset-0 z-0 rounded-[0.8rem] bg-accent-soft transition-opacity duration-75 ease-out ${isDropTargetSelected ? "opacity-100" : "opacity-0"}`} />
-          <svg aria-hidden="true" className={`pointer-events-none absolute inset-0 z-20 size-full opacity-0 transition-opacity duration-75 ease-out group-hover/thread-folder:opacity-100 ${status.statusClassName}`}>
-            <rect x="0.5" y="0.5" width="calc(100% - 1px)" height="calc(100% - 1px)" rx="12.8" fill="none" stroke="currentColor" strokeWidth="1" strokeOpacity={status.strokeOpacity} strokeDasharray={status.dashed ? "6 4" : undefined} vectorEffect="non-scaling-stroke" />
-          </svg>
+          <WorkbenchStatusFrame
+            className={`z-20 opacity-0 transition-opacity duration-75 ease-out group-hover/thread-folder:opacity-100 ${status.statusClassName}`}
+            dashed={status.dashed} strokeOpacity={status.strokeOpacity}
+          />
           <WorkbenchThreadDragTargets
             activePayload={activeDragPayload}
             folderLabel={`add to ${folder.title}`}

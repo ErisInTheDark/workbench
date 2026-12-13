@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - default ThreadComposerRibbon: flush profile and grouped model controls plus direct Custom profile sliders.
+ * - default ThreadComposerRibbon: flush profile and grouped model controls plus direct Custom profile sliders, swiping sideways
+ *   with faded edges when they overflow.
  */
 "use client";
 
@@ -50,7 +51,7 @@ export default function ThreadComposerRibbon({
   showsReasoningEffortControl: boolean;
 }) {
   return (
-    <TooltipWarmSection className="inline-flex min-w-0 max-w-full items-center overflow-x-auto whitespace-nowrap text-[0.78em] font-medium text-text *:shrink-0 [&>button]:touch-pan-x [&>span[aria-hidden]]:h-4">
+    <TooltipWarmSection className="inline-flex min-w-0 max-w-full items-center overflow-x-auto scroll-edge-fade-x whitespace-nowrap text-[0.78em] font-medium text-text *:shrink-0 [&>button]:touch-pan-x [&>span[aria-hidden]]:h-4">
       {targetControl ? <>{targetControl}<span className="w-px bg-[color-mix(in_srgb,var(--text)_10%,transparent)]" aria-hidden="true" /></> : null}
       {showsProfileControl && profileControl ? <>{profileControl}
       {!selectedProfileLabel ? <span className="w-px bg-[color-mix(in_srgb,var(--text)_10%,transparent)]" aria-hidden="true" /> : null}</> : null}

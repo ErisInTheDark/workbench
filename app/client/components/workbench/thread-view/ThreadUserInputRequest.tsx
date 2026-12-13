@@ -140,8 +140,8 @@ type ThreadUserInputRequestProps = (
   contentClassName?: string;
   /** Host controls at the title's right, such as paging between waiting questionnaires; history shows its status there instead. */
   headerActions?: ReactNode;
-  /** Host actions beside a live form's submit control, such as what else to do with a kept answer. */
-  submitActions?: ReactNode;};
+  /** Host actions either side of a live form's submit control, such as turning a background question into a todo or dismissing it. */
+  submitActions?: { before?: ReactNode; after?: ReactNode };};
 
 type LoadingThreadUserInputRequestProps = {
   contentClassName?: string;
@@ -385,7 +385,11 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
   const submitLabel = isSubmitting ? "Submitting..." : isAttaching ? "Attaching..."
     : autoCompactSendLabel("Submit", submitCompactCause);
   const renderSubmitButton = () => props.submitActions
-    ? <span className="flex items-center gap-2 justify-self-end">{renderSubmitControl()}{props.submitActions}</span>
+    ? (
+      <span className="flex items-center gap-2 justify-self-end">
+        {props.submitActions.before}{renderSubmitControl()}{props.submitActions.after}
+      </span>
+    )
     : renderSubmitControl();
   const renderSubmitControl = () => submitCompactCause && autoCompactSkippable && isMobileTextInput && !isSubmitting && !isAttaching ? (
     <span className="justify-self-end" data-thread-questionnaire-submit="true">
@@ -429,7 +433,7 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
         <div className={`flex items-start justify-between gap-3 ${props.headerActions ? "" : "flex-wrap"}`}>
           <div className="min-w-0 space-y-2">
             <div className="space-y-1">
-              <h3 className={`m-0 flex flex-wrap items-center gap-x-2 text-[1.02em] font-semibold leading-[1.35] text-text ${cancelledTextClassName}`}>
+              <h3 className={`m-0 flex flex-wrap items-center gap-x-2 pl-[var(--composer-lead-inset,0px)] text-[1.02em] font-semibold leading-[1.35] text-text ${cancelledTextClassName}`}>
                 {requestTitle}
                 {requester && requester !== props.agents?.threadId ? <span className="font-normal text-fg/muted">
                   for <ThreadRequester agents={props.agents ?? null} threadId={requester} />

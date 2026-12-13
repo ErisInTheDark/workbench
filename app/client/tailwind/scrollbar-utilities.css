@@ -85,6 +85,50 @@
   }
 }
 
+@property --scroll-edge-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --scroll-edge-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes scroll-edge-grow-start {
+  from { --scroll-edge-start: 0px; }
+  to { --scroll-edge-start: 1.5rem; }
+}
+
+@keyframes scroll-edge-shrink-end {
+  from { --scroll-edge-end: 1.5rem; }
+  to { --scroll-edge-end: 0px; }
+}
+
+/*
+ * scroll-edge-fade-y across a row with its scrollbar hidden: the fade alone says there is more to swipe or wheel through.
+ */
+@utility scroll-edge-fade-x {
+  scrollbar-width: none;
+  mask-image: linear-gradient(to right,
+    transparent,
+    black var(--scroll-edge-start),
+    black calc(100% - var(--scroll-edge-end)),
+    transparent);
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+
+  @supports (animation-timeline: scroll()) {
+    animation: scroll-edge-grow-start linear both, scroll-edge-shrink-end linear both;
+    animation-timeline: scroll(self inline), scroll(self inline);
+    animation-range: 0px 1.5rem, calc(100% - 1.5rem) 100%;
+  }
+}
+
 /*
  * Fades a scroller's content out under fixed chrome above and below it. A second, fully opaque layer covers the
  * scrollbar gutter on the right, so the thumb stays crisp while content beside it fades.

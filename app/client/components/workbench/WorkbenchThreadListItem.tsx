@@ -15,6 +15,7 @@ import type { WorkbenchThreadRouteTarget, WorkbenchThreadTarget } from "workbenc
 import ContextMenuCapability from "./ContextMenuCapability";
 import ThreadTooltipContent from "./WorkbenchThreadTooltipContent";
 import WorkbenchProjectLabel from "./WorkbenchProjectLabel";
+import WorkbenchStatusFrame from "./WorkbenchStatusFrame";
 import { describeThreadEntry, isLaunchingDraftEntry, isPinnedDraftSummaryEntry, type ThreadListEntry } from "./thread-entry-presentation";
 import { workbenchThreadListLabelClassName } from "./workbench-class-names";
 import {
@@ -316,9 +317,10 @@ export default function WorkbenchThreadListItem({
       role={role === "option" ? "presentation" : undefined}
       {...(motionKey ? { [SIDEBAR_MOTION_KEY_ATTRIBUTE]: motionKey } : {})}
     >
-      {showFrame ? <svg aria-hidden="true" className={`pointer-events-none absolute inset-0 z-0 size-full transition-opacity duration-75 ease-out ${statusClassName} ${selected ? "opacity-100" : `opacity-0${isDragActive ? "" : " group-hover/thread-row:opacity-100 group-has-[:focus-visible]/thread-row:opacity-100"}`}`}>
-        <rect x="0.5" y="0.5" width="calc(100% - 1px)" height="calc(100% - 1px)" rx="12.8" fill="color-mix(in srgb, var(--text) 4%, transparent)" stroke="currentColor" strokeWidth="1" strokeOpacity={strokeOpacity} strokeDasharray={hasDashedBorder ? "6 4" : undefined} vectorEffect="non-scaling-stroke" />
-      </svg> : null}
+      {showFrame ? <WorkbenchStatusFrame
+        className={`z-0 transition-opacity duration-75 ease-out ${statusClassName} ${selected ? "opacity-100" : `opacity-0${isDragActive ? "" : " group-hover/thread-row:opacity-100 group-has-[:focus-visible]/thread-row:opacity-100"}`}`}
+        dashed={hasDashedBorder} fill="color-mix(in srgb, var(--text) 4%, transparent)" strokeOpacity={strokeOpacity}
+      /> : null}
       {presentation === "row" ? <ContextMenuCapability menu={contextMenu}>
           <a
             data-workbench-sidebar-thread-link="true"

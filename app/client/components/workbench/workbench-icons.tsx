@@ -77,6 +77,7 @@
  * - MagnetIcon/MagnetOffIcon: point snapping on and off.
  * - BoldIcon/ItalicIcon/CodeIcon/Heading1Icon/Heading2Icon/Heading3Icon/TextQuoteIcon/ListOrderedIcon: markdown toolbar glyphs.
  * - MessageSquareTextIcon/SparklesIcon: markdown comment and suggest-mode glyphs (FeatherIcon is edit mode).
+ * - MessageSquareIcon: the composer's message box, beside its questionnaire pages.
  * - TagIcon: markdown mark tag glyph.
  * - GripVerticalIcon: drag handle for reorderable rows.
  * - FileIcon/FileTextIcon/FileCodeIcon/FileImageIcon: file kind glyphs for tabs and explorer rows.
@@ -1130,6 +1131,12 @@ export function GripVerticalIcon(props: IconProps) {
   return <SvgIcon {...props}>
     <circle cx="9" cy="12" r="1" /><circle cx="9" cy="5" r="1" /><circle cx="9" cy="19" r="1" />
     <circle cx="15" cy="12" r="1" /><circle cx="15" cy="5" r="1" /><circle cx="15" cy="19" r="1" />
+  </SvgIcon>;
+}
+
+export function MessageSquareIcon(props: IconProps) {
+  return <SvgIcon {...props}>
+    <path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z" />
   </SvgIcon>;
 }
 

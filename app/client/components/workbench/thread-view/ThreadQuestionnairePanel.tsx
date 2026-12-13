@@ -2,9 +2,9 @@
  * Exports:
  * - ThreadWaitingQuestionnaire: one questionnaire waiting on the user, how the agent stands to it, where it was asked, and its draft
  *   and answer intents.
- * - ThreadWaitingQuestionnaireForm: one waiting questionnaire's live form, with a kept one's todo and dismiss actions.
- * - ThreadQuestionnairePageLabel/ThreadQuestionnairePageMenu: the composer's questionnaire pages, listed behind a picker that
- *   dots the page the agent is stopped on and strikes through kept ones.
+ * - ThreadWaitingQuestionnaireForm: one waiting questionnaire's live form, with todo left of submit and dismiss right of it.
+ * - ThreadQuestionnairePageLabel/ThreadQuestionnairePager: the composer's pages (message box, then questionnaires) as arrows round a
+ *   picker whose list dots the page the agent is stopped on and strikes through kept ones.
  * - ThreadQuestionnaireWaitingBadge: the sidebar footer's corner dot, marking the question the agent is stopped on.
  * - ThreadQuestionnaireWaitingTooltip: hover naming what waits.
  * - ThreadQuestionnaireHeaderActions: lay buttons on a questionnaire title's first line.
@@ -16,12 +16,15 @@ import type {
   WorkbenchQuestionnaireDraft, WorkbenchSubmitUserInputRequestOptions, WorkbenchUserInputRequest, WorkbenchUserInputResponse,
 } from "workbench-shared/types";
 import type { InlineMentionHighlightSources } from "../../../workbench/thread/inline-mention-highlights";
+import IconButton from "../../ui/IconButton";
 import PressDragMenu from "../../ui/PressDragMenu";
 import PrimaryButton from "../../ui/PrimaryButton";
 import StateTooltip from "../../ui/StateTooltip";
 import WorkbenchCornerBadge from "../sidebar/WorkbenchCornerBadge";
 import { tooltip } from "../../ui/tooltip-attributes";
-import { ChevronDownIcon, ClipboardListIcon, XIcon } from "../workbench-icons";
+import {
+  ChevronLeftIcon, ChevronRightIcon, ClipboardListIcon, MessageSquareIcon, XIcon,
+} from "../workbench-icons";
 import { getWorkbenchThreadStatusClassName } from "../workbench-thread-status-colors";
 import type { DraftUpdate } from "./DraftSessionController";
 import ThreadUserInputRequest from "./ThreadUserInputRequest";
@@ -43,17 +46,21 @@ export interface ThreadWaitingQuestionnaire {
     response: WorkbenchUserInputResponse,
     options: Pick<WorkbenchSubmitUserInputRequestOptions, "activatedSkillPaths" | "skipAutoCompact" | "expectAutoCompact" | "supplementalInput">,
   ): Promise<void>;
-  /** Throws a kept questionnaire away, with what was written in it. */
+  /** Throws the questionnaire away unanswered, with what was written in it. */
   onDismiss?(): void;
-  /** Saves what was written in a kept questionnaire as a thread todo and removes the questionnaire. */
+  /** Keeps the questionnaire, with what was written in it, as a thread todo and removes it. */
   onConvertToTodo?(): void;
 }
 
-/** One waiting questionnaire's live form; a kept one adds turning what was written into a todo, or throwing it away. */
+/**
+ * One waiting questionnaire's live form: turning it into a todo sits left of submit (it sends the answer somewhere else), and
+ * dismissing it takes the composer's stop slot at the far right, which a page the agent is not stopped on leaves empty.
+ */
 export function ThreadWaitingQuestionnaireForm({
   contentClassName, headerActions, highlightSources, item, presentation, spellCheck, submitTarget,
 }: {
   contentClassName?: string;
+  /** The page's own header buttons, such as its jump back; laid out with the form's own. */
   headerActions?: ReactNode;
   highlightSources?: InlineMentionHighlightSources;
   item: ThreadWaitingQuestionnaire;
@@ -61,6 +68,8 @@ export function ThreadWaitingQuestionnaireForm({
   spellCheck: boolean;
   submitTarget?: HTMLElement | null;
 }) {
+  const todoLabel = item.state === "kept" ? "Turn what you wrote into a todo" : "Turn into a todo";
+  const { onConvertToTodo, onDismiss } = item;
   return (
     <ThreadUserInputRequest
       cancelled={item.state === "kept"}
@@ -76,22 +85,18 @@ export function ThreadWaitingQuestionnaireForm({
       request={item.request}
       spellCheck={spellCheck}
       submitTarget={submitTarget}
-      submitActions={item.onDismiss || item.onConvertToTodo ? (
-        // The same round buttons, in the same order, as an approval's approve, always and deny.
-        <>
-          {item.onConvertToTodo ? (
-            <PrimaryButton aria-label="Turn what you wrote into a todo" onClick={item.onConvertToTodo} shape="circle"
-              {...tooltip("Turn what you wrote into a todo")}>
-              <ClipboardListIcon size={20} />
-            </PrimaryButton>
-          ) : null}
-          {item.onDismiss ? (
-            <PrimaryButton aria-label="Dismiss question" onClick={item.onDismiss} shape="circle" {...tooltip("Dismiss question")}>
-              <XIcon size={20} />
-            </PrimaryButton>
-          ) : null}
-        </>
-      ) : undefined}
+      submitActions={{
+        before: onConvertToTodo ? (
+          <PrimaryButton aria-label={todoLabel} onClick={onConvertToTodo} shape="circle" {...tooltip(todoLabel)}>
+            <ClipboardListIcon size={20} />
+          </PrimaryButton>
+        ) : null,
+        after: onDismiss ? (
+          <PrimaryButton aria-label="Dismiss question" onClick={onDismiss} shape="circle" {...tooltip("Dismiss question")}>
+            <XIcon size={20} />
+          </PrimaryButton>
+        ) : null,
+      }}
     />
   );
 }
@@ -112,40 +117,63 @@ function WaitingDot() {
   return <span aria-label="The agent is waiting on this" className={`size-2 shrink-0 rounded-full bg-current ${WAITING_CLASS_NAME}`} role="img" />;
 }
 
+const MESSAGE_PAGE = "message";
+
 /**
- * The pages as a list behind a "2 / 4" picker, the way the composer's agent and model pickers list their choices; the
- * blocking page carries the waiting dot, a kept one reads struck through like a cancelled questionnaire.
+ * The composer's pages, the message box (page 0) and then each waiting questionnaire, as one `‹ 2 / 4 ›` control: the arrows
+ * step through every page round the picker, disabling at either end, and the picker lists them like the composer's agent and
+ * model pickers. The list dots the page the agent is stopped on, which the page itself marks with the composer's
+ * needs-attention frame, and strikes a kept one through like a cancelled questionnaire.
  */
-export function ThreadQuestionnairePageMenu({ onPage, pages, shown }: {
+export function ThreadQuestionnairePager({ atMessage, onMessage, onPage, pages, shown }: {
+  atMessage: boolean;
+  onMessage(): void;
   onPage(page: string): void;
   pages: readonly ThreadQuestionnairePageLabel[];
   shown: string | null;
 }) {
-  if (pages.length < 2) return null;
-  const index = Math.max(0, pages.findIndex(({ page }) => page === shown));
+  if (!pages.length) return null;
+  const stops = [MESSAGE_PAGE, ...pages.map(({ page }) => page)];
+  const index = atMessage ? 0 : Math.max(1, stops.indexOf(shown ?? MESSAGE_PAGE));
+  const go = (stop: string) => stop === MESSAGE_PAGE ? onMessage() : onPage(stop);
+  const arrow = (offset: number, label: string, icon: ReactNode) => {
+    const stop = stops[index + offset];
+    return (
+      <IconButton disabled={!stop} display="hover-border" label={label} onClick={() => { if (stop) go(stop); }} size="small">
+        {icon}
+      </IconButton>
+    );
+  };
   return (
-    <PressDragMenu
-      align="start"
-      items={pages.map(item => ({
-        id: item.page,
-        checked: item.page === shown,
-        content: (
-          <span className="flex min-w-0 items-center gap-2">
-            {item.blocking ? <WaitingDot /> : null}
-            <span className={`truncate ${item.kept ? "text-fg/muted line-through" : ""}`}>{item.label}</span>
-          </span>
-        ),
-      }))}
-      label="Waiting questions"
-      onSelect={onPage}
-      tooltip={null}
-    >
-      <span className="inline-flex items-center gap-1 text-[0.82em] font-medium tabular-nums">
-        {pages[index]?.blocking ? <WaitingDot /> : null}
-        {index + 1} / {pages.length}
-      </span>
-      <ChevronDownIcon size={14} />
-    </PressDragMenu>
+    <span className="flex min-w-0 items-center">
+      {arrow(-1, "Previous page", <ChevronLeftIcon size={16} />)}
+      <PressDragMenu
+        align="start"
+        items={[
+          {
+            id: MESSAGE_PAGE,
+            checked: atMessage,
+            content: <span className="flex min-w-0 items-center gap-2"><MessageSquareIcon size={14} />Message</span>,
+          },
+          ...pages.map(item => ({
+            id: item.page,
+            checked: !atMessage && item.page === shown,
+            content: (
+              <span className="flex min-w-0 items-center gap-2">
+                {item.blocking ? <WaitingDot /> : null}
+                <span className={`truncate ${item.kept ? "text-fg/muted line-through" : ""}`}>{item.label}</span>
+              </span>
+            ),
+          })),
+        ]}
+        label="Composer pages"
+        onSelect={go}
+        tooltip={null}
+      >
+        <span className="text-[0.82em] font-medium tabular-nums">{index} / {pages.length}</span>
+      </PressDragMenu>
+      {arrow(1, "Next page", <ChevronRightIcon size={16} />)}
+    </span>
   );
 }
 

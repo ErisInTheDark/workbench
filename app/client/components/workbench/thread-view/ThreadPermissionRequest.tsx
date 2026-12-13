@@ -225,7 +225,7 @@ export function ThreadPermissionRequestPanel({
   const network = subject.kind === "network" ? subject.target : null;
   return <div className="flex flex-col gap-3 px-1 py-1">
     <div className="flex items-center justify-between gap-2">
-      <h3 className="m-0 flex min-w-0 flex-wrap items-center gap-x-2 text-[1.02em] font-semibold leading-[1.35] text-text">
+      <h3 className="m-0 flex min-w-0 flex-wrap items-center gap-x-2 pl-[var(--composer-lead-inset,0px)] text-[1.02em] font-semibold leading-[1.35] text-text">
         {network ? <NetworkIcon className="shrink-0 text-fg/72" size={18} /> : null}
         {network ? NETWORK_HEADINGS[network.kind](network.hostname)
           : PANEL_TITLES[subject.kind]}
