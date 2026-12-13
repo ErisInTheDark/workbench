@@ -2,10 +2,10 @@
  * Exports:
  * - WorkbenchQuestionnaireResponseStatePort: atomic durable questionnaire settlement boundary.
  * - WorkbenchQuestionnaireResponseControllerOptions: approval owner, questionnaire waiter, harness, virtual-steer, admission, durable-state,
- *   background questionnaire, answer and quiet answer steer ports.
+ *   background questionnaire, answer, quiet answer steer and todo ports.
  * - default WorkbenchQuestionnaireResponseController: submit a background questionnaire's answer as the user's own steer naming its
  *   questionnaire and where it was asked, removing it once held (the steer is its transcript record); typed words wake the thread,
- *   reaction picks alone queue without starting a turn; admit a durable questionnaire's answer as a hold before routing (or bounce it on a
+ *   reaction picks alone queue without starting a turn; set one aside unanswered (dismissed or as a thread todo) with a quiet notice; admit a durable questionnaire's answer as a hold before routing (or bounce it on a
  *   published compaction cause), resend a failed one, and route one answer to its live approval, or once any running compaction settled, to
  *   live delivery or managed continuation (carrying virtual steers), recording skills it activates; a continuation bounced for due
  *   compaction leaves the questionnaire pending.
@@ -15,6 +15,7 @@ import type {
   WorkbenchQuestionnaireRespondRequest,
   WorkbenchQuestionnaireRespondResult,
 } from "workbench-shared/workbench/daemon/workbench-daemon-requests";
+import type { WorkbenchQuestionnaireSetAsideRequest } from "workbench-shared/workbench/daemon/requests/thread-requests";
 import {
   ProjectIdSchema,
   WorkbenchTurnIdSchema,
@@ -113,6 +114,8 @@ export interface WorkbenchQuestionnaireResponseControllerOptions {
   queueQuietAnswer(threadId: WorkbenchThreadId, clientMessageId: string, input: WorkbenchUserInput[]): Promise<void>;
   /** The command recalling a thread around one of its items. */
   recallCommand(threadId: WorkbenchThreadId, itemId: string): string;
+  /** Adds a thread todo, for a questionnaire the user keeps for later. */
+  addTodo(threadId: WorkbenchThreadId, text: string): Promise<unknown>;
 }
 
 /** Answers the user typed: those that are not one of their question's option labels. */
@@ -156,6 +159,25 @@ export default class WorkbenchQuestionnaireResponseController {
   async route(request: WorkbenchQuestionnaireRespondRequest): Promise<WorkbenchQuestionnaireRespondResult> {
     return await withSlowPhaseLog({ source: "THREAD", subject: `${request.threadId} questionnaire route` },
       mark => this.routeMarked(request, mark));
+  }
+
+  /**
+   * The user sets an open background questionnaire aside unanswered. Its todo comes first and the quiet notice before removal, so a
+   * failure at any step leaves the questionnaire open to try again. One the agent waits on is the thread's pending question instead.
+   */
+  async setAside(request: WorkbenchQuestionnaireSetAsideRequest) {
+    const threadId = WorkbenchThreadIdSchema.parse(request.threadId);
+    const background = await this.options.backgroundQuestionnaires.find(threadId, request.requestKey);
+    if (!background) throw new Error("That questionnaire is no longer open.");
+    if (background.waiting) throw new Error("The agent is waiting on that questionnaire; dismiss it from its page instead.");
+    if (request.outcome === "todo") await this.options.addTodo(threadId, request.todo);
+    await this.options.queueQuietAnswer(threadId, request.requestKey, createWorkbenchQuestionnaireResponseInput({ answers: {} }, {
+      questionnaire: background.id, questions: background.request.questions, askedAfterItemId: background.askedAfterItemId,
+      context: background.askedAfterItemId ? this.options.recallCommand(threadId, background.askedAfterItemId) : null,
+      setAside: request.outcome,
+    }));
+    await this.options.backgroundQuestionnaires.remove(threadId, request.requestKey);
+    return { ok: true as const };
   }
 
   /** Answer again with what a failed or interrupted answer hold carried. */

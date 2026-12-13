@@ -11,12 +11,13 @@ Process:
 <!-- The blocking/background choice sits at the moment of asking so agents decide it per question instead of defaulting to a
 long wait while independent approved work remains. Background asks never hold mode or status: an answer with typed words wakes the
 thread, reaction picks alone queue for its next input, so a thread may finish with asks open. Agents forgot asks a later steer had
-already answered or mooted, so stale ones lingered with no user-side dismiss; cancelling at the moment of the steer is the lifecycle
-step they skipped. thread_state lists open asks so ids survive compaction. -->
+already answered or mooted, so stale ones lingered for the user to clear; cancelling at the moment of the steer is the lifecycle
+step they skipped. The user can set an ask aside (dismiss or todo), but that is for asks they choose not to answer, not cleanup of
+the agent's mooted ones. thread_state lists open asks so ids survive compaction. -->
 2. Reason: does the answer block your next work?
    - **Blocks now:** call <tool id="request_user_input" />. In Codex, use one Code mode cell. Treat it as a Workbench Long Wait.
    - **Needed later:** add `background: true`; it returns an id at once. Continue independent approved work. The answer arrives as a user message; apply it before dependent work.
-3. **Background asks:** <tool id="request_user_input_wait" /> (Workbench Long Wait) once work depends on one. **Cancel any open ask with <tool id="request_user_input_cancel" /> the moment a steer or change of course moots it**; the user cannot dismiss it. <tool id="thread_state" /> lists open asks.
+3. **Background asks:** <tool id="request_user_input_wait" /> (Workbench Long Wait) once work depends on one. **Cancel any open ask with <tool id="request_user_input_cancel" /> the moment a steer or change of course moots it**; never leave the user to clear it. <tool id="thread_state" /> lists open asks.
 
 Constraints:
 - Must faithfully represent the plan or choice explained in commentary

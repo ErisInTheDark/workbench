@@ -158,6 +158,7 @@ class WorkbenchDaemonClient {
     },
     questionnaire: {
       respond: (params: WorkbenchDaemonParams<"questionnaire/respond">) => this.request("questionnaire/respond", params),
+      setAside: (params: WorkbenchDaemonParams<"questionnaire/setAside">) => this.request("questionnaire/setAside", params),
     },
     create: (params: WorkbenchDaemonParams<"thread/create">) => this.request("thread/create", params),
     read: (params: WorkbenchDaemonParams<"thread/metadata/read">) => this.request("thread/metadata/read", params),

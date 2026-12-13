@@ -217,6 +217,7 @@ function createController(options: {
     },
     questionnaireResponses: options.questionnaireResponses ?? {
       respond: async () => ({ ok: true, route: "provider" }),
+      setAside: async () => ({ ok: true }),
     },
     profileTargets: options.profileTargets ?? {
       readComposerProfileTarget: async (slot) => {
@@ -347,6 +348,7 @@ test("questionnaire response dispatch validates and delegates one semantic daemo
         submissions.push(input);
         return { ok: true, route: "admitted" };
       },
+      setAside: async () => ({ ok: true }),
     },
   });
   const response = await controller.handle({

@@ -187,6 +187,8 @@ export interface ThreadStoreActions {
   showSettledSubagentsSince(since: number): void;
   /** Answers the pending questionnaire, or the open background questionnaire `requestKey` names. */
   submitQuestionnaire(response: WorkbenchUserInputResponse, options?: WorkbenchSubmitUserInputRequestOptions & { requestKey?: string }): Promise<void>;
+  /** Sets an open background questionnaire aside unanswered, dismissed or kept as a thread todo carrying `todo`. */
+  setAsideQuestionnaire(requestKey: string, setAside: { outcome: "dismissed" } | { outcome: "todo"; todo: string }): Promise<void>;
   snooze(requestKey?: string): Promise<void>;
   changeAgent(value: string | null): void;
   changeModel(value: string): void;

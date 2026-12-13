@@ -87,7 +87,7 @@ export interface WorkbenchDaemonRequestOwners {
   accountLimits?: Pick<import("../providers/WorkbenchAccountLimitsController").default, "fresh">;
   settings: Pick<WorkbenchServerSettings, "readLocalCapabilities" | "updateLocalCapabilities" | "readThreadAutoCompact" | "updateThreadAutoCompact" | "readThreadAutoResume" | "updateThreadAutoResume">;
   threadIdentity: { resolve: WorkbenchHarnessController["resolveThreadIdentity"] };
-  questionnaireResponses: Pick<WorkbenchQuestionnaireResponseController, "respond">;
+  questionnaireResponses: Pick<WorkbenchQuestionnaireResponseController, "respond" | "setAside">;
 }
 
 export interface DaemonRequestContext {

@@ -59,7 +59,7 @@ export default class WorkbenchInteractionsFeature {
     projectCatalog: WorkbenchProjectCatalogController;
     threadState: WorkbenchThreadStateFeature;
     agentContext: Pick<WorkbenchAgentContextController, "collect">;
-    facts: Pick<WorkbenchThreadFactsFeature, "readThreadSkills" | "recordUserSkillActivations" | "backgroundQuestionnaires">;
+    facts: Pick<WorkbenchThreadFactsFeature, "readThreadSkills" | "recordUserSkillActivations" | "backgroundQuestionnaires" | "todos">;
     /** Thread actions are built after this feature; read at call time. */
     submitAnswer(threadId: WorkbenchThreadId, answer: Pick<QueuedThreadMessage, "clientMessageId" | "input" | "context">): Promise<unknown>;
     queueQuietAnswer(threadId: WorkbenchThreadId, clientMessageId: string, input: WorkbenchUserInput[]): Promise<void>;
@@ -187,6 +187,7 @@ export default class WorkbenchInteractionsFeature {
       submitAnswer: (threadId, answer) => ports.submitAnswer(threadId, answer),
       queueQuietAnswer: (threadId, clientMessageId, input) => ports.queueQuietAnswer(threadId, clientMessageId, input),
       recallCommand: threadRecallAroundCommand,
+      addTodo: (threadId, text) => ports.facts.todos.add(threadId, text, false),
     });
   }
 

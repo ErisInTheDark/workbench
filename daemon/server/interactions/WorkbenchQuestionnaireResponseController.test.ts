@@ -1,7 +1,7 @@
 /*
  * No production exports. Tests protect daemon-owned questionnaire response routing, waiter liveness, delivery fencing, and settlement order,
  * plus background answers delivered as messages that keep their questionnaire until accepted and are their own record, typed words
- * waking the thread and reaction picks alone queueing quietly.
+ * waking the thread and reaction picks alone queueing quietly, and background questionnaires the user sets aside unanswered.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -90,6 +90,8 @@ function createHarness(lifecycle: WorkbenchThreadLifecycle, options: {
   background?: WorkbenchBackgroundQuestionnaire;
   /** Routing the background answer as a message fails. */
   routeError?: string;
+  /** Adding a thread todo fails. */
+  todoError?: string;
 } = {}) {
   const events: string[] = [];
   let deliverable = options.deliverable ?? true;
@@ -239,6 +241,10 @@ function createHarness(lifecycle: WorkbenchThreadLifecycle, options: {
       if (options.routeError) throw new Error(options.routeError);
     },
     recallCommand: (_thread, itemId) => `recall ${itemId}`,
+    addTodo: async (_thread, text) => {
+      observe("todo", { text });
+      if (options.todoError) throw new Error(options.todoError);
+    },
   });
   return { controller, events, admitted, historyTurnId: () => historyTurnId, requests, settled: () => settled };
 }
@@ -327,6 +333,7 @@ test("admitted native turns settle questionnaire history under SQLite canonical 
       submitAnswer: unused,
       queueQuietAnswer: unused,
       recallCommand: () => "",
+      addTodo: unused,
     });
     await controller.route({ ...request(), threadId: thread.threadId });
     const stored = repository.read(thread.threadId);
@@ -687,6 +694,7 @@ test("a background answer is the user's own steer naming its questionnaire and w
   assert.ok(text?.type === "text");
   assert.deepEqual(readWorkbenchSteerAnswers(routed.input), [{
     questionnaire: 3, questions: { route: "continue?" }, reactionQuestionIds: [], response, askedAfterItemId: "item-7", quiet: false,
+    setAside: null,
   }], "the steer reads back as the answered questionnaire");
   assert.match(text.text, /"context": "recall item-7"/u);
   assert.match(text.text, /extra context$/u);
@@ -743,6 +751,43 @@ test("an answer or reaction still waiting as a held steer is refused a second se
   await assert.rejects(harness.controller.respond({ ...request(), requestKey: background.requestKey, activatedSkillPaths: undefined }),
     /already on its way/u);
   assert.deepEqual(harness.events, []);
+});
+
+const settingAside = (outcome: "dismissed" | "todo") => ({
+  projectId, threadId, requestKey: background.requestKey, ...outcome === "todo" ? { outcome, todo: "Ship it? — continue?" } : { outcome },
+});
+
+test("dismissing a background questionnaire tells the agent quietly, naming it unanswered, then removes it", async () => {
+  const harness = createHarness(working, { background, requestKey: "workbench-mcp:blocking" });
+  await harness.controller.setAside(settingAside("dismissed"));
+  assert.deepEqual(harness.events, ["quiet", "removed"]);
+  const { clientMessageId, input } = harness.requests[0]!.params as { clientMessageId: string; input: WorkbenchUserInput[] };
+  assert.equal(clientMessageId, background.requestKey);
+  assert.equal(isWorkbenchQuietAnswerInput(input), true, "never wakes the agent");
+  assert.deepEqual(readWorkbenchSteerAnswers(input), [{
+    questionnaire: 3, questions: { route: "continue?" }, reactionQuestionIds: [], response: { answers: {} },
+    askedAfterItemId: "item-7", quiet: true, setAside: "dismissed",
+  }]);
+});
+
+test("turning a background questionnaire into a todo adds the todo before telling the agent, and a failed todo keeps it open", async () => {
+  const harness = createHarness(working, { background, requestKey: "workbench-mcp:blocking" });
+  await harness.controller.setAside(settingAside("todo"));
+  assert.deepEqual(harness.events, ["todo", "quiet", "removed"]);
+  assert.deepEqual(harness.requests[0]!.params, { text: "Ship it? — continue?" });
+  assert.equal(readWorkbenchSteerAnswers((harness.requests[1]!.params as { input: WorkbenchUserInput[] }).input)[0]?.setAside, "todo");
+
+  const failing = createHarness(working, { background, requestKey: "workbench-mcp:blocking", todoError: "todo store down" });
+  await assert.rejects(failing.controller.setAside(settingAside("todo")), /todo store down/u);
+  assert.deepEqual(failing.events, ["todo"], "nothing queued, nothing removed");
+});
+
+test("only open background questionnaires the agent is not waiting on can be set aside", async () => {
+  const waited = createHarness(working, { background: { ...background, waiting: true }, requestKey: "workbench-mcp:blocking" });
+  await assert.rejects(waited.controller.setAside(settingAside("dismissed")), /waiting on/u);
+  const gone = createHarness(working, { requestKey: "workbench-mcp:blocking" });
+  await assert.rejects(gone.controller.setAside(settingAside("todo")), /no longer open/u);
+  assert.deepEqual([...waited.events, ...gone.events], []);
 });
 
 test("a waited-on background questionnaire leaves with its blocking answer", async () => {

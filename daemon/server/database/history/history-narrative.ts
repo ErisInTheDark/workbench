@@ -89,8 +89,15 @@ function renderQuestionnaire(request: WorkbenchUserInputRequest, response: Workb
   }).filter(Boolean).join("\n\n");
 }
 
-/** A background answer a steer delivered, read like the questionnaire it answers; reactions by their labels, then the note. */
+/**
+ * A background answer a steer delivered, read like the questionnaire it answers; reactions by their labels, then the note. One set
+ * aside answers every question with what the user did instead.
+ */
 function renderSteerAnswer(answer: WorkbenchSteerAnswer) {
+  if (answer.setAside) {
+    const outcome = answer.setAside === "todo" ? "*turned into a thread todo*" : "*dismissed*";
+    return Object.values(answer.questions).map(question => `**Q: ${question.trim()}**\n\nA: ${outcome}`).join("\n\n");
+  }
   return Object.entries(answer.questions).flatMap(([id, question]) => {
     const answers = answer.response.answers[id]?.answers.map(value => value.trim()).filter(Boolean) ?? [];
     if (!answers.length) return [];

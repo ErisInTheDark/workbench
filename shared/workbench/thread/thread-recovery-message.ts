@@ -3,10 +3,11 @@
  * - WORKBENCH_THREAD_RECOVERY_MESSAGE/WORKBENCH_UNFINISHED_TURN_MESSAGE/WORKBENCH_THREAD_RECOVERY_ID_PREFIX/WORKBENCH_THREAD_WORKING_STATUS_MESSAGE: reserved hidden continuation and status contracts.
  * - createWorkbenchThreadRecoveryId/createWorkbenchThreadRecoveryInput/createWorkbenchUnfinishedTurnInput/createWorkbenchQuestionnaireResponseInput: construct provider-safe hidden Workbench steers.
  * - WorkbenchBackgroundQuestionnaireAnswerContext: what a background questionnaire's answer carries beside the response, reaction
- *   meanings included.
+ *   meanings included, or that the user set it aside unanswered.
+ * - WorkbenchQuestionnaireSetAsideSchema/WorkbenchQuestionnaireSetAside: how the user set a background questionnaire aside (dismissed or todo).
  * - WorkbenchSteerAnswer/readWorkbenchSteerAnswers: background answers a steer carries (legacy reaction asks read as one), for display.
- * - isWorkbenchQuietAnswerText/isWorkbenchQuietAnswerInput: answers of only reaction picks, which queue like agent messages and never
- *   end waits.
+ * - isWorkbenchQuietAnswerText/isWorkbenchQuietAnswerInput: answers of only reaction picks, or set aside, which queue like agent messages
+ *   and never end waits.
  * - stripWorkbenchQuestionnaireResponseInput: remove valid wrapped questionnaire answers, including one opening a joined message, while preserving visible input.
  * - isWorkbenchThreadRecoveryInput/isWorkbenchBareResumeInput/isWorkbenchUnfinishedTurnInput/isWorkbenchQuestionnaireResponsePart/isWorkbenchQuestionnaireResponseInput/isWorkbenchHiddenSystemSteerInput/isWorkbenchThreadRecoveryUserMessage: recognize reserved hidden Workbench content.
  * - isWorkbenchThreadRecoveryEligible: derive the manual resume boundary from authoritative lifecycle and pending-input state.
@@ -87,7 +88,13 @@ export interface WorkbenchBackgroundQuestionnaireAnswerContext {
   context: string | null;
   /** Where it was asked, for the transcript's jump back; null without narrative. */
   askedAfterItemId: string | null;
+  /** The user set it aside unanswered instead. */
+  setAside?: WorkbenchQuestionnaireSetAside;
 }
+
+/** How the user set a background questionnaire aside unanswered: thrown away, or kept as a thread todo. */
+export const WorkbenchQuestionnaireSetAsideSchema = z.enum(["dismissed", "todo"]);
+export type WorkbenchQuestionnaireSetAside = z.infer<typeof WorkbenchQuestionnaireSetAsideSchema>;
 
 /** Each picked reaction carries what it asks of the agent, so the steer reads on its own. */
 export function createWorkbenchQuestionnaireResponseInput(
@@ -106,6 +113,7 @@ export function createWorkbenchQuestionnaireResponseInput(
       ...Object.keys(reactions).length ? { reactions } : {},
       ...background.context ? { context: background.context } : {},
       ...background.askedAfterItemId ? { askedAfterItemId: background.askedAfterItemId } : {},
+      ...background.setAside ? { setAside: background.setAside } : {},
     }
     : response;
   return [{
@@ -121,6 +129,7 @@ const BackgroundAnswerBodySchema = z.object({
   answers: WorkbenchUserInputResponseSchema.shape.answers,
   reactions: z.record(z.string(), z.unknown()).optional(),
   askedAfterItemId: z.string().optional(),
+  setAside: WorkbenchQuestionnaireSetAsideSchema.optional(),
 });
 
 /** Reaction asks before they became questions; transcripts keep them. */
@@ -139,8 +148,10 @@ export interface WorkbenchSteerAnswer {
   reactionQuestionIds: string[];
   response: WorkbenchUserInputResponse;
   askedAfterItemId: string | null;
-  /** Only reaction picks: it neither woke the agent nor ended its waits. */
+  /** Only reaction picks, or set aside: it neither woke the agent nor ended its waits. */
   quiet: boolean;
+  /** Set aside unanswered; null when answered. */
+  setAside: WorkbenchQuestionnaireSetAside | null;
 }
 
 function parseBody(body: string): unknown {
@@ -164,7 +175,7 @@ function readSteerAnswer(text: string): WorkbenchSteerAnswer | null {
       questionnaire: parsed.data.reactionAsk, questions: { [LEGACY_REACTION_QUESTION_ID]: parsed.data.question },
       reactionQuestionIds: [LEGACY_REACTION_QUESTION_ID],
       response: { answers: { [LEGACY_REACTION_QUESTION_ID]: { answers: [...picked, ...parsed.data.note ? [parsed.data.note] : []] } } },
-      askedAfterItemId: parsed.data.askedAfterItemId ?? null, quiet: true,
+      askedAfterItemId: parsed.data.askedAfterItemId ?? null, quiet: true, setAside: null,
     };
   }
   const answer = WORKBENCH_QUESTIONNAIRE_RESPONSE_TAG_WRAPPER.read(text);
@@ -174,7 +185,9 @@ function readSteerAnswer(text: string): WorkbenchSteerAnswer | null {
   const response = { answers: parsed.data.answers };
   return {
     questionnaire: parsed.data.questionnaire, questions: parsed.data.questions, reactionQuestionIds, response,
-    askedAfterItemId: parsed.data.askedAfterItemId ?? null, quiet: WorkbenchReactions.isQuiet(reactionQuestionIds, response),
+    askedAfterItemId: parsed.data.askedAfterItemId ?? null,
+    quiet: Boolean(parsed.data.setAside) || WorkbenchReactions.isQuiet(reactionQuestionIds, response),
+    setAside: parsed.data.setAside ?? null,
   };
 }
 

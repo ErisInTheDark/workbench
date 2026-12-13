@@ -455,6 +455,9 @@ export default function createObservedThreadSource(
         if (!result.ok) throw new ThreadMessageNotSentError();
         if (result.warning) ports.reportError(result.warning);
       },
+      async setAsideQuestionnaire(requestKey, setAside) {
+        await ports.daemon.threads.questionnaire.setAside({ projectId: ProjectIdSchema.parse(ports.projectId), threadId, requestKey, ...setAside });
+      },
       async snooze(requestKey) {
         const entry = requireEntry();
         const accepted = await ports.snoozeThread(entry.threadId, requestKey || undefined);

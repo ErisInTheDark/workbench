@@ -33,7 +33,7 @@ export interface WorkbenchThreadBackgroundQuestionnairesOptions {
 
 const SETTLE_RULE = "Answers with typed words arrive as user messages and wake this thread; reaction-only answers arrive with its next input. "
   + "Wait on it (request_user_input_wait) once work depends on it; cancel it (request_user_input_cancel) once a steer or change of course "
-  + "moots it, since the user cannot dismiss it.";
+  + "moots it. The user may set it aside unanswered (dismissed, or turned into a thread todo); that arrives quietly with its next input.";
 
 function plural(count: number, word: string) {
   return count === 1 ? word : `${word}s`;

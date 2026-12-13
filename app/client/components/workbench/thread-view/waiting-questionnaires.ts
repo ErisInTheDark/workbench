@@ -5,9 +5,10 @@
  * - sortWaitingQuestionnaires: split a thread's background questionnaires and their drafts into open ones, kept ones and
  *   drafts left with nothing worth keeping.
  * - PENDING_QUESTIONNAIRE_PAGE/composerQuestionnairePages: the composer's questionnaire pages in order and the one it shows.
- * - latestAgentMessageItemId: the agent's newest words, where a questionnaire it waits on was asked. * - hasQueuedQuietAnswer: whether a reaction-picks-only answer waits for the thread's next input.
+ * - latestAgentMessageItemId: the agent's newest words, where a questionnaire it waits on was asked.
+ * - hasQueuedQuietAnswer: whether a reaction-picks-only answer waits for the thread's next input.
  * - keptQuestionnaireMessage: the message sending a kept questionnaire's answer quotes each question it answers.
- * - keptQuestionnaireTodo: the todo a kept questionnaire's answer becomes.
+ * - questionnaireTodo: the todo a waiting questionnaire becomes, with what was written in it.
  */
 import type { WorkbenchQuestionnaireDraft, WorkbenchUserInputRequest, WorkbenchUserInputResponse } from "workbench-shared/types";
 import type { WorkbenchBackgroundQuestionnaire } from "workbench-shared/workbench/thread/thread-state";
@@ -107,8 +108,9 @@ export function keptQuestionnaireMessage(request: WorkbenchUserInputRequest, res
   return answersOf(request, response).map(({ question, answer }) => `${quote(question)}\n\n${answer}`).join("\n\n");
 }
 
-/** `Title — context`, as todos are written. */
-export function keptQuestionnaireTodo(request: WorkbenchUserInputRequest, response: WorkbenchUserInputResponse) {
-  const context = answersOf(request, response).map(({ question, answer }) => `${question} ${answer}`).join("\n");
-  return `${request.title.split("\n")[0]!.trim() || "Questionnaire"} — ${context || "no answer"}`.slice(0, WORKBENCH_THREAD_TODO_MAX_LENGTH);
+/** `Title — context`, as todos are written: every question, followed by whatever answer was written to it. */
+export function questionnaireTodo(request: WorkbenchUserInputRequest, response: WorkbenchUserInputResponse) {
+  const answered = new Map(answersOf(request, response).map(({ question, answer }) => [question, answer]));
+  const context = request.questions.map(({ question }) => [question, answered.get(question)].filter(Boolean).join(" ")).join("\n");
+  return `${request.title.split("\n")[0]!.trim() || "Questionnaire"} — ${context}`.slice(0, WORKBENCH_THREAD_TODO_MAX_LENGTH);
 }

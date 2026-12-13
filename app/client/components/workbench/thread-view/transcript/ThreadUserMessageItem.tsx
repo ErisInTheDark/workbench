@@ -1,8 +1,8 @@
 /*
  * Exports:
  * - default ThreadUserMessageItem: one user message as right-aligned bubbles (references, steer state, copy, undelivered-steer and
- *   reaction-picks send-now actions), led by the cards of agent messages and background answers it carries, or the agent message, screenshot steer or held
- *   questionnaire answer it is.
+ *   reaction-picks send-now actions), led by the cards of agent messages and background answers (or set-asides) it carries, or the agent
+ *   message, screenshot steer or held questionnaire answer it is.
  * - ThreadUserMessageSequence: consecutive steers merged into one bubble stamped with the last one's time; answers stay apart.
  * Keep runtime exports component-only for React Refresh.
  */
@@ -41,7 +41,9 @@ import { readQuestionnaireAnswerHoldInput } from "workbench-shared/workbench/thr
 import {
   buildQuestionnaireTranscriptPairs, getQuestionnaireTitle, getSingleQuestionnaireSummaryLabel,
 } from "workbench-shared/workbench/thread/thread-questionnaire-transcript";
-import { readWorkbenchSteerAnswers, type WorkbenchSteerAnswer } from "workbench-shared/workbench/thread/thread-recovery-message";
+import {
+  readWorkbenchSteerAnswers, type WorkbenchQuestionnaireSetAside, type WorkbenchSteerAnswer,
+} from "workbench-shared/workbench/thread/thread-recovery-message";
 import type { WorkbenchUserInputRequest } from "workbench-shared/types";
 import { saveQuestionnaireDraft } from "../../../../workbench/state/draft-persistence";
 import { useWorkbenchClientController } from "../../workbench-client-context";
@@ -126,6 +128,8 @@ function ThreadHeldAnswerItem ({ answer, item, startedAt }: {
   );
 }
 
+const SET_ASIDE_LABELS: Record<WorkbenchQuestionnaireSetAside, string> = { dismissed: "Dismissed: ", todo: "Made a todo: " };
+
 /** A background answer a steer delivers, shown as its answered questionnaire with the steer's delivery state. */
 function ThreadSteerAnswerItem ({ answer, item, startedAt, withActions }: {
   answer: WorkbenchSteerAnswer;
@@ -141,16 +145,20 @@ function ThreadSteerAnswerItem ({ answer, item, startedAt, withActions }: {
     : steerState === "unsent" ? <UndeliveredSteerActions items={[item]} />
     : answer.quiet && steerState === "pending" ? <ThreadSendNowAction /> : undefined;
   const request = backgroundAnswerRequest(item.id, answer);
+  // Set aside unanswered, there is nothing to pair: the summary names what the user did with it.
   return (
     <section className="flex flex-col py-3" data-thread-user-message-state={steerState ? `${steerState}-answer` : undefined}>
-      <div className="text-[0.92em] leading-[1.6] text-fg/muted">
+      <div className="flex flex-wrap items-center gap-2 text-[0.92em] leading-[1.6] text-fg/muted">
         <ThreadAskedSummaryLine askedAfterItemId={answer.askedAfterItemId}>
-          <span>Asked: </span>
+          <span>{answer.setAside ? SET_ASIDE_LABELS[answer.setAside] : "Asked: "}</span>
           <span className="font-medium text-text">{getSingleQuestionnaireSummaryLabel(request)}</span>
         </ThreadAskedSummaryLine>
+        {answer.setAside && steerState === "unsent" ? actions : null}
       </div>
-      <ThreadQuestionnaireAnswerPairs actions={actions} answeredAt={answeredAt} deliveryState={steerState}
-        pairs={buildQuestionnaireTranscriptPairs(request, answer.response)} />
+      {answer.setAside ? null : (
+        <ThreadQuestionnaireAnswerPairs actions={actions} answeredAt={answeredAt} deliveryState={steerState}
+          pairs={buildQuestionnaireTranscriptPairs(request, answer.response)} />
+      )}
     </section>
   );
 }

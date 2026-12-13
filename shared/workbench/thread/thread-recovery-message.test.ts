@@ -183,15 +183,15 @@ test("background answers read back for display, quiet only when reaction picks a
   assert.deepEqual(readWorkbenchSteerAnswers([...background, ...picksOnly, noted]), [
     {
       questionnaire: 4, questions: { route: "Ship it?" }, reactionQuestionIds: [], response: { answers: { route: { answers: ["approved"] } } },
-      askedAfterItemId: "item-1", quiet: false,
+      askedAfterItemId: "item-1", quiet: false, setAside: null,
     },
     {
       questionnaire: 2, questions: { swap: "Swap to postgres?" }, reactionQuestionIds: ["swap"],
-      response: { answers: { swap: { answers: ["never"] } } }, askedAfterItemId: null, quiet: true,
+      response: { answers: { swap: { answers: ["never"] } } }, askedAfterItemId: null, quiet: true, setAside: null,
     },
     {
       questionnaire: 2, questions: { swap: "Swap to postgres?" }, reactionQuestionIds: ["swap"],
-      response: { answers: { swap: { answers: ["never", "  keep sqlite  "] } } }, askedAfterItemId: null, quiet: false,
+      response: { answers: { swap: { answers: ["never", "  keep sqlite  "] } } }, askedAfterItemId: null, quiet: false, setAside: null,
     },
   ]);
   assert.equal(isWorkbenchQuietAnswerInput(picksOnly), true);
@@ -204,12 +204,26 @@ test("background answers read back for display, quiet only when reaction picks a
   assert.deepEqual(readWorkbenchSteerAnswers(createWorkbenchQuestionnaireResponseInput({ answers: { route: { answers: ["approved"] } } })), []);
 });
 
+test("a set-aside background questionnaire reads back unanswered and quiet, so it never wakes the agent", () => {
+  const questions = [{ id: "route", question: "Ship it?" }];
+  for (const setAside of ["dismissed", "todo"] as const) {
+    const input = createWorkbenchQuestionnaireResponseInput({ answers: {} }, {
+      questionnaire: 5, questions, context: "recall item-2", askedAfterItemId: "item-2", setAside,
+    });
+    assert.deepEqual(readWorkbenchSteerAnswers(input), [{
+      questionnaire: 5, questions: { route: "Ship it?" }, reactionQuestionIds: [], response: { answers: {} },
+      askedAfterItemId: "item-2", quiet: true, setAside,
+    }]);
+    assert.equal(isWorkbenchQuietAnswerInput(input), true);
+  }
+});
+
 test("reaction asks from before reactions became questions still read back, as quiet one-question answers", () => {
   const body = { reactionAsk: 2, question: "Swap?", reactions: [{ reaction: "Absolutely not", meaning: "never" }], note: "keep sqlite" };
   const legacy = [{ text: `<wb:reaction-response>\n${JSON.stringify(body)}\n</wb:reaction-response>`, text_elements: [], type: "text" as const }];
   assert.deepEqual(readWorkbenchSteerAnswers(legacy), [{
     questionnaire: 2, questions: { reaction: "Swap?" }, reactionQuestionIds: ["reaction"],
-    response: { answers: { reaction: { answers: ["never", "keep sqlite"] } } }, askedAfterItemId: null, quiet: true,
+    response: { answers: { reaction: { answers: ["never", "keep sqlite"] } } }, askedAfterItemId: null, quiet: true, setAside: null,
   }]);
   assert.equal(isWorkbenchQuietAnswerInput(legacy), true);
   assert.deepEqual(readWorkbenchSteerAnswers([{ text: "<wb:reaction-response>\nnot JSON\n</wb:reaction-response>", text_elements: [], type: "text" }]), []);

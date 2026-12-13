@@ -8,7 +8,7 @@ import type { WorkbenchQuestionnaireDraft } from "workbench-shared/types";
 import type { WorkbenchBackgroundQuestionnaire } from "workbench-shared/workbench/thread/thread-state";
 import { buildWorkbenchQuestionnaireRequest } from "workbench-shared/workbench/thread/thread-questionnaire-request";
 import {
-  PENDING_QUESTIONNAIRE_PAGE, composerQuestionnairePages, keptQuestionnaireMessage, keptQuestionnaireTodo, latestAgentMessageItemId,
+  PENDING_QUESTIONNAIRE_PAGE, composerQuestionnairePages, keptQuestionnaireMessage, latestAgentMessageItemId, questionnaireTodo,
   sortWaitingQuestionnaires,
 } from "./waiting-questionnaires";
 
@@ -94,5 +94,7 @@ test("a kept answer is sent quoting each question it answers, and becomes a titl
   const request = buildWorkbenchQuestionnaireRequest({ id: "kept", questions });
   const response = { answers: { db: { answers: ["Postgres", "custom pool"] }, notes: { answers: [" "] } } };
   assert.equal(keptQuestionnaireMessage(request, response), "> Which database?\n\nPostgres, custom pool");
-  assert.equal(keptQuestionnaireTodo(request, response), `${request.title} — Which database? Postgres, custom pool`);
+  assert.equal(questionnaireTodo(request, response), `${request.title} — Which database? Postgres, custom pool\nAnything else?`,
+    "every question stays, so the todo says what was asked");
+  assert.equal(questionnaireTodo(request, { answers: {} }), `${request.title} — Which database?\nAnything else?`, "unanswered still names them");
 });

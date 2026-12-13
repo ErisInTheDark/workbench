@@ -1,10 +1,11 @@
 /*
  * Exports:
  * - threadRequestHandlers: daemon handlers for draft launches, presentation export, thread identity lookup, questionnaire answers and
- *   Browse sessions.
+ *   set-asides, and Browse sessions.
  */
 import type { WorkbenchUserInputResponse } from "workbench-shared/types";
 import type { WorkbenchQuestionnaireRespondRequest } from "workbench-shared/workbench/daemon/workbench-daemon-requests";
+import { WorkbenchQuestionnaireSetAsideRequestSchema } from "workbench-shared/workbench/daemon/requests/thread-requests";
 import { WorkbenchThreadLaunchReadSchema, WorkbenchThreadLaunchRequestSchema } from "workbench-shared/workbench/thread/thread-launch";
 import {
   WorkbenchPresentationAttachmentChunkRequestSchema,
@@ -104,6 +105,11 @@ export const threadRequestHandlers = defineDaemonRequestHandlers({
     return await owner.readPresentationAttachmentChunk(WorkbenchPresentationAttachmentChunkRequestSchema.parse(params));
   },
   "questionnaire/respond": async (params, { owners }) => await owners.questionnaireResponses.respond(questionnaireRespondRequest(params)),
+  "questionnaire/setAside": async (params, { owners }) => {
+    const parsed = WorkbenchQuestionnaireSetAsideRequestSchema.safeParse(params);
+    if (!parsed.success) throw new InvalidParamsError("Invalid questionnaire set-aside.");
+    return await owners.questionnaireResponses.setAside(parsed.data);
+  },
   "browse/sessions/read": async (params, context) => await browse(context).listSessions(params),
   "browse/sessions/forget": async (params, context) => await browse(context).controlSession({ ...params, action: "forget" }),
   "browse/sessions/stop": async (params, context) => await browse(context).controlSession({ ...params, action: "stop" }),

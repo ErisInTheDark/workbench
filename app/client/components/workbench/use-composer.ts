@@ -22,7 +22,7 @@ import type { WorkbenchBackgroundQuestionnaire } from "workbench-shared/workbenc
 import { createWorkbenchTextInput } from "workbench-shared/workbench/provider/provider-input";
 import type { ThreadWaitingQuestionnaire } from "./thread-view/ThreadQuestionnairePanel";
 import { questionnaireDraftResponse } from "./thread-view/questionnaire-draft-response";
-import { keptQuestionnaireMessage, keptQuestionnaireTodo, sortWaitingQuestionnaires } from "./thread-view/waiting-questionnaires";
+import { keptQuestionnaireMessage, questionnaireTodo, sortWaitingQuestionnaires } from "./thread-view/waiting-questionnaires";
 import {
   createHomeThreadRoute, createLogicalExistingThreadRoute, createPinnedThreadRoute, createThreadRoute,
   isSameWorkbenchRoute, isWorkbenchRouteOwnerOfThread,
@@ -213,8 +213,9 @@ function questionnaireDraftSource(questionnaire: WorkbenchBackgroundQuestionnair
 }
 
 /**
- * The status row's questionnaires for an existing thread (`thread` is the caller's `useThread`): open background ones,
- * whose drafts carry their questions, and cancelled ones kept for a typed answer. Kept-worthless drafts are deleted.
+ * The composer's waiting questionnaires for an existing thread (`thread` is the caller's `useThread`): open background ones,
+ * whose drafts carry their questions and which the user can set aside, and cancelled ones kept for a typed answer.
+ * Kept-worthless drafts are deleted.
  */
 useComposer.waitingQuestionnaires = function useWaitingQuestionnaires(
   threadId: string, thread: ThreadController,
@@ -285,6 +286,23 @@ useComposer.waitingQuestionnaires = function useWaitingQuestionnaires(
           throw error;
         }
       },
+      // Setting it aside ends it on the daemon, which tells the agent quietly; a draft left behind clears like an answered one's.
+      onConvertToTodo: () => {
+        const draft = draftOf(questionnaire.requestKey);
+        const response = draft ? questionnaireDraftResponse(questionnaire.request, draft) : { answers: {} };
+        void reported(async () => {
+          await actions.current.setAsideQuestionnaire(questionnaire.requestKey, {
+            outcome: "todo", todo: questionnaireTodo(questionnaire.request, response),
+          });
+          if (draft) await clearQuestionnaireDraft(state, identityFor(questionnaire.requestKey));
+        }, "Unable to turn the question into a todo.").catch(() => {});
+      },
+      onDismiss: () => {
+        void reported(async () => {
+          await actions.current.setAsideQuestionnaire(questionnaire.requestKey, { outcome: "dismissed" });
+          if (draftOf(questionnaire.requestKey)) await clearQuestionnaireDraft(state, identityFor(questionnaire.requestKey));
+        }, "Unable to dismiss the question.").catch(() => {});
+      },
     }));
     const kept = sorted.kept.map((questionnaire): ThreadWaitingQuestionnaire => ({
       key: questionnaire.requestKey,
@@ -304,7 +322,7 @@ useComposer.waitingQuestionnaires = function useWaitingQuestionnaires(
       onConvertToTodo: () => {
         const response = questionnaireDraftResponse(questionnaire.request, questionnaire.draft);
         void reported(async () => {
-          await actions.current.addTodo(keptQuestionnaireTodo(questionnaire.request, response), false);
+          await actions.current.addTodo(questionnaireTodo(questionnaire.request, response), false);
           await clearQuestionnaireDraft(state, identityFor(questionnaire.requestKey));
         }, "Unable to turn the question into a todo.").catch(() => {});
       },

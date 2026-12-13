@@ -3,6 +3,8 @@
  * - threadDaemonRequests: daemon requests for draft launches, presentation export, thread identity lookup, questionnaire answers,
  *   app-only relayed calls and network grants, and Browse sessions.
  * - WorkbenchQuestionnaireRespondRequest/WorkbenchQuestionnaireRespondResult: daemon-owned questionnaire answer contract.
+ * - WorkbenchQuestionnaireSetAsideRequestSchema/WorkbenchQuestionnaireSetAsideRequest: setting a background questionnaire aside
+ *   unanswered, dismissed or as a todo.
  */
 import { z } from "workbench-shared/schema";
 import type {
@@ -59,6 +61,15 @@ export type WorkbenchQuestionnaireRespondResult =
   | { ok: true; route: "admitted" | "live" | "provider"; warning?: string }
   | { ok: false; reason: "autoCompactDue" };
 
+/** The user sets an open background questionnaire aside unanswered; a todo carries its text. */
+export const WorkbenchQuestionnaireSetAsideRequestSchema = z.discriminatedUnion("outcome", [
+  z.object({ projectId: z.string(), threadId: z.string(), requestKey: z.string(), outcome: z.literal("dismissed") }).strict(),
+  z.object({
+    projectId: z.string(), threadId: z.string(), requestKey: z.string(), outcome: z.literal("todo"), todo: z.string().trim().min(1),
+  }).strict(),
+]);
+export type WorkbenchQuestionnaireSetAsideRequest = z.infer<typeof WorkbenchQuestionnaireSetAsideRequestSchema>;
+
 type BrowseSessionParams = Omit<WorkbenchBrowseSessionControlRequest, "action">;
 const recordSchema = z.object({}).passthrough();
 
@@ -90,6 +101,9 @@ export const threadDaemonRequests = {
       z.object({ ok: z.literal(true), route: z.enum(["admitted", "live", "provider"]), warning: z.string().optional() }).strict(),
       z.object({ ok: z.literal(false), reason: z.literal("autoCompactDue") }).strict(),
     ]),
+  }),
+  "questionnaire/setAside": defineDaemonRequest<WorkbenchQuestionnaireSetAsideRequest, { ok: true }>()({
+    route: "thread", result: z.object({ ok: z.literal(true) }).strict(),
   }),
   // App-only: relayed calls and network grants are written by apps, never by browsers or other daemons.
   [RELAY_EXECUTE_METHOD]: defineDaemonRequest<RelayExecuteParams, RemoteCallOutcome>()({
