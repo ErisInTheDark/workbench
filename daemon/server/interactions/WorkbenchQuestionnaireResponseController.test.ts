@@ -265,7 +265,7 @@ function request() {
   };
 }
 
-test("admitted native turns settle questionnaire history under SQLite canonical foreign keys", async () => {
+test("an answer delivered into a native turn settles under its canonical turn and clears the waiting questionnaire", async () => {
   const database = new Database(":memory:");
   database.pragma("foreign_keys = ON");
   installWorkbenchDatabaseSchema(database);
@@ -285,7 +285,8 @@ test("admitted native turns settle questionnaire history under SQLite canonical 
       VALUES (?, 'topLevel', 'thread', 1, 1)`).run(thread.threadId);
     const repository = new WorkbenchThreadStateQuestionnaireRepository(database);
     const pending = { ...questionnaire, turnId: null, itemId: null };
-    repository.replace(thread.threadId, { pending, history: [] });
+    repository.replace(thread.threadId, pending);
+    const settled: Array<{ turnId: string; response: unknown }> = [];
     const unused = async (): Promise<never> => { throw new Error("Unexpected operation."); };
     const controller = new WorkbenchQuestionnaireResponseController({
       approvals: { owns: () => false, list: () => [], respond: unused },
@@ -320,7 +321,8 @@ test("admitted native turns settle questionnaire history under SQLite canonical 
             insertAfterItemId: accepted.insertAfterItemId, insertAfterItemIndex: accepted.insertAfterItemIndex,
             resolvedAt: input.resolvedAt, response: input.response,
           };
-          repository.replace(thread.threadId, { pending: null, history: [historyEntry] });
+          repository.replace(thread.threadId, null);
+          settled.push(historyEntry);
           return { delivery: accepted.delivery, historyEntry };
         },
       },
@@ -336,10 +338,8 @@ test("admitted native turns settle questionnaire history under SQLite canonical 
       addTodo: unused,
     });
     await controller.route({ ...request(), threadId: thread.threadId });
-    const stored = repository.read(thread.threadId);
-    assert.equal(stored.pending, null);
-    assert.equal(stored.history[0]?.turnId, turn.turnId);
-    assert.deepEqual(stored.history[0]?.response, response);
+    assert.equal(repository.read(thread.threadId), null);
+    assert.deepEqual(settled.map(({ turnId, response }) => ({ turnId, response })), [{ turnId: turn.turnId, response }]);
     assert.deepEqual(database.pragma("foreign_key_check"), []);
   } finally {
     database.close();

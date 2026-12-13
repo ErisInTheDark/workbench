@@ -1,5 +1,6 @@
 /*
- * No production exports. Protect source questionnaire facts without transcript bodies.
+ * No production exports. Protect the waiting questionnaire's source facts without transcript bodies, reaction questions included, and
+ * the release that moved answered questionnaires out of this store.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -7,11 +8,13 @@ import Database from "better-sqlite3";
 import { installWorkbenchDatabaseSchema } from "../workbench-database-schema";
 import WorkbenchThreadIdentityRepository from "../thread-identity/WorkbenchThreadIdentityRepository";
 import WorkbenchTranscriptIdentityRepository from "../transcript/WorkbenchTranscriptIdentityRepository";
-import WorkbenchThreadStateQuestionnaireRepository, { type WorkbenchThreadQuestionnaires } from "./WorkbenchThreadStateQuestionnaireRepository";
+import WorkbenchThreadStateQuestionnaireRepository from "./WorkbenchThreadStateQuestionnaireRepository";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
 import releases from "workbench-shared/workbench/database/schema/releases";
 import { WorkbenchPermissionSubject } from "workbench-shared/workbench/thread/thread-permission-subject";
+import { buildWorkbenchQuestionnaireRequest } from "workbench-shared/workbench/thread/thread-questionnaire-request";
+import type { WorkbenchDurableQuestionnaire } from "workbench-shared/workbench/thread/thread-state";
 
 const fixtureIdentityValues = {
   NativeThreadId: {
@@ -48,77 +51,64 @@ function fixture(targetVersion?: number) {
   `).run(threadId);
   const request = {
     id: "request", title: "choose", summary: "", submitLabel: "submit",
-    questions: ["empty", "missing", "ordered"].map((id) => ({
+    questions: ["first", "second"].map((id) => ({
       id, header: "", question: id, allowOther: true, isSecret: false,
       options: [{ label: "second", description: "" }, { label: "first", description: "" }],
     })),
   };
-  const value: WorkbenchThreadQuestionnaires = {
-    pending: { itemId: null, turnId: null, requestKey: "pending", request },
-    history: [{
-      itemId, turnId, threadId, requestKey: "answered", request, resolvedAt: 4,
-      insertAfterItemId: itemId, insertAfterItemIndex: 0,
-      response: { answers: { empty: { answers: [] }, ordered: { answers: ["second", "first"] } } },
-    }],
-  };
-  return { database, threadId, turnId, value, repository: new WorkbenchThreadStateQuestionnaireRepository(database) };
+  const pending: WorkbenchDurableQuestionnaire = { itemId, turnId, requestKey: "pending", request };
+  return { database, threadId, turnId, pending, repository: new WorkbenchThreadStateQuestionnaireRepository(database) };
 }
 
-test("questionnaires preserve empty versus missing answers and source anchors without materialised items", () => {
-  const { database, threadId, value, repository } = fixture();
+test("the waiting questionnaire keeps its anchors and ordering without materialised items, and clears", () => {
+  const { database, threadId, pending, repository } = fixture();
   try {
-    assert.deepEqual(repository.read(threadId), { pending: null, history: [] });
-    repository.replace(threadId, value);
-    assert.deepEqual(repository.read(threadId), value);
+    assert.equal(repository.read(threadId), null);
+    repository.replace(threadId, pending);
+    assert.deepEqual(repository.read(threadId), pending);
     assert.deepEqual(database.prepare("SELECT id FROM thread_items").all(), []);
     assert.deepEqual(database.pragma("foreign_key_check"), []);
-    const withoutPending = { pending: null, history: value.history };
-    repository.replace(threadId, withoutPending);
-    assert.deepEqual(repository.read(threadId), withoutPending);
+    repository.replace(threadId, null);
+    assert.equal(repository.read(threadId), null);
   } finally {
     database.close();
   }
 });
 
-const TOWER = "8f1d4c52-6a0e-4d3b-9b7e-2c5f0a1e9d34";
+test("a waiting reaction question reads back as one beside an ordinary question", () => {
+  const { database, threadId, pending, repository } = fixture();
+  try {
+    const request = buildWorkbenchQuestionnaireRequest({ id: "request", questions: [
+      { question: "Is the plan right?", options: null, reaction: true },
+      { question: "Which one?", options: [{ label: "first", description: "" }] },
+    ] });
+    repository.replace(threadId, { ...pending, request });
+    assert.deepEqual(repository.read(threadId), { ...pending, request });
+  } finally {
+    database.close();
+  }
+});
+
+const TOWER ="8f1d4c52-6a0e-4d3b-9b7e-2c5f0a1e9d34";
 const SUBJECTS: readonly WorkbenchPermissionSubject[] = [
   { kind: "mcpTool", server: "pd-connect", tool: "google_drive-trash-file", title: null, description: "Move a file to the **trash**." },
+  { kind: "mcpAuthorization", server: "eris", host: "accounts.example.test", url: "https://accounts.example.test/auth?state=one-time" },
   { kind: "mcpConnection", server: "scratch", url: "http://127.0.0.1:4100/mcp" },
   { kind: "mcpRegistration", server: "sim", commandLine: "node \"tools/sim server.mjs\"", scope: "global" },
   { kind: "mcpSubscription", server: "discord", event: "message.mention", description: "Pings", arguments: "{\"channel\":\"1\"}", maxPerHour: 3 },
   { kind: "network", target: { kind: "feedback", daemonId: fixtureIdentitySchemas.DaemonIdSchema.parse(TOWER), hostname: "tower", projectId: null, rootPath: null } },
 ];
 
-test("every permission subject keeps its context, pending and answered, and only on its own questionnaire", () => {
-  const { database, threadId, value, repository } = fixture();
+test("every permission subject keeps its whole context while waiting, and leaves with its questionnaire", () => {
+  const { database, threadId, pending, repository } = fixture();
   try {
     for (const permission of SUBJECTS) {
-      const asked = { ...value.history[0]!.request, permission };
-      const stored = {
-        pending: { ...value.pending!, request: asked },
-        history: [value.history[0]!, { ...value.history[0]!, requestKey: "decided", request: asked }],
-      };
-      repository.replace(threadId, stored);
-      assert.deepEqual(repository.read(threadId), stored, permission.kind);
-      repository.replace(threadId, { pending: null, history: [] });
+      const asked = { ...pending, request: { ...pending.request, permission } };
+      repository.replace(threadId, asked);
+      assert.deepEqual(repository.read(threadId), asked, permission.kind);
+      repository.replace(threadId, null);
       assert.deepEqual(database.prepare("SELECT * FROM workbench_thread_questionnaire_permissions").all(), [], permission.kind);
     }
-  } finally {
-    database.close();
-  }
-});
-
-test("a sign-in request keeps its link only while pending; answered history keeps the server and host", () => {
-  const { database, threadId, value, repository } = fixture();
-  try {
-    const link = { kind: "mcpAuthorization" as const, server: "eris", host: "accounts.example.test", url: "https://accounts.example.test/auth?state=one-time" };
-    const pending = { ...value.pending!, request: { ...value.pending!.request, permission: link } };
-    const answered = { ...value.history[0]!, request: { ...value.history[0]!.request, permission: link } };
-    repository.replace(threadId, { pending, history: [answered] });
-    const read = repository.read(threadId);
-    assert.deepEqual(read.pending, pending);
-    assert.deepEqual(read.history[0]?.request.permission, { kind: "mcpAuthorization", server: "eris", host: "accounts.example.test" });
-    assert.equal(JSON.stringify(database.prepare("SELECT * FROM workbench_thread_questionnaire_permissions").all()).match(/state=one-time/gu)?.length, 1);
   } finally {
     database.close();
   }
@@ -143,7 +133,7 @@ test("upgrading moves every kind's stored context into the permission table, unc
       questionnaire.run(id, id, index);
       database.prepare(insert).run();
     });
-    installWorkbenchDatabaseSchema(database);
+    installWorkbenchDatabaseSchema(database, { targetVersion: releases.threadQuestionnaireReactionDrop.version });
     const subjects = Object.fromEntries((database.prepare("SELECT * FROM workbench_thread_questionnaire_permissions").all() as { questionnaire_id: string; subject: string }[])
       .map(row => [row.questionnaire_id, WorkbenchPermissionSubject.read(row.subject)]));
     assert.deepEqual(subjects, {
@@ -159,8 +149,47 @@ test("upgrading moves every kind's stored context into the permission table, unc
   }
 });
 
-test("stale pending approvals are never served while answered approval history stays", () => {
-  const { database, threadId, value, repository } = fixture();
+test("upgrading drops answered questionnaires and their answers, keeps the waiting one and marks its reaction questions", () => {
+  const { database, threadId, turnId, repository } = fixture(releases.threadQuestionnaireReactionDrop.version);
+  try {
+    const questionnaire = database.prepare(`
+      INSERT INTO workbench_thread_questionnaires(id, thread_id, state, turn_id, request_key, request_id, title, summary, submit_label, resolved_at, history_index)
+      VALUES (?, '${threadId}', ?, '${turnId}', ?, 'r', 'title', '', 'Submit', ?, ?)
+    `);
+    questionnaire.run("answered", "answered", "answered", 1, 0);
+    questionnaire.run("pending", "pending", "pending", null, null);
+    const question = database.prepare(`
+      INSERT INTO workbench_thread_questionnaire_questions(questionnaire_id, question_index, question_id, header, question, allow_other, is_secret)
+      VALUES (?, ?, ?, '', ?, 1, 0)
+    `);
+    const option = database.prepare("INSERT INTO workbench_thread_questionnaire_options VALUES (?, ?, ?, ?, '')");
+    for (const id of ["answered", "pending"]) {
+      question.run(id, 0, "mood", "Keep it?");
+      ["perfect", "up", "down", "never", "confused", "defer"].forEach((label, index) => option.run(id, 0, index, label));
+      question.run(id, 1, "pick", "Which?");
+      ["up", "perfect"].forEach((label, index) => option.run(id, 1, index, label));
+    }
+    database.prepare("INSERT INTO workbench_thread_questionnaire_permissions VALUES ('answered', ?)")
+      .run(JSON.stringify({ kind: "mcpConnection", server: "scratch", url: "http://127.0.0.1:4100/mcp" }));
+    database.prepare("INSERT INTO workbench_thread_questionnaire_answer_groups VALUES ('answered', 'answered', 'mood')").run();
+    database.prepare("INSERT INTO workbench_thread_questionnaire_answers VALUES ('answered', 'mood', 0, 'up')").run();
+
+    installWorkbenchDatabaseSchema(database);
+
+    assert.deepEqual(database.prepare("SELECT DISTINCT questionnaire_id FROM workbench_thread_questionnaire_options").pluck().all(), ["pending"]);
+    assert.deepEqual(database.prepare("SELECT * FROM workbench_thread_questionnaire_permissions").all(), []);
+    assert.deepEqual(database.prepare(`SELECT name FROM sqlite_schema WHERE name IN (
+      'workbench_thread_questionnaire_answer_groups', 'workbench_thread_questionnaire_answers'
+    )`).all(), []);
+    assert.deepEqual(repository.read(threadId)?.request.questions.map(({ id, reaction }) => [id, reaction ?? false]), [["mood", true], ["pick", false]]);
+    assert.deepEqual(database.pragma("foreign_key_check"), []);
+  } finally {
+    database.close();
+  }
+});
+
+test("stale waiting approvals are never served", () => {
+  const { database, threadId, pending, repository } = fixture();
   try {
     const approval = {
       id: "approval", title: "Approve", summary: "", submitLabel: "submit",
@@ -169,31 +198,26 @@ test("stale pending approvals are never served while answered approval history s
         options: [{ label: "Allow once", description: "" }, { label: "Decline", description: "" }],
       }],
     };
-    const answered = { ...value.history[0]!, request: approval, response: { answers: { decision: { answers: ["Allow once"] } } } };
-    repository.replace(threadId, { pending: { ...value.pending!, request: approval }, history: [answered] });
-    assert.deepEqual(repository.read(threadId), { pending: null, history: [answered] });
+    repository.replace(threadId, { ...pending, request: approval });
+    assert.equal(repository.read(threadId), null);
   } finally {
     database.close();
   }
 });
 
 test("failed questionnaire replacement preserves the prior source and surrounding transactions own rollback", () => {
-  const { database, threadId, value, repository } = fixture();
+  const { database, threadId, pending, repository } = fixture();
   try {
-    repository.replace(threadId, value);
-    const answered = value.history[0]!;
+    repository.replace(threadId, pending);
     assert.throws(() => repository.replace(threadId, {
-      pending: null,
-      history: [{ ...answered, request: {
-        ...answered.request, questions: [answered.request.questions[0]!, answered.request.questions[0]!],
-      } }],
+      ...pending, request: { ...pending.request, questions: [pending.request.questions[0]!, pending.request.questions[0]!] },
     }), /UNIQUE/);
-    assert.deepEqual(repository.read(threadId), value);
+    assert.deepEqual(repository.read(threadId), pending);
     assert.throws(database.transaction(() => {
-      repository.replace(threadId, { pending: null, history: [] });
+      repository.replace(threadId, null);
       throw new Error("outer commit failed");
     }), /outer commit failed/);
-    assert.deepEqual(repository.read(threadId), value);
+    assert.deepEqual(repository.read(threadId), pending);
   } finally {
     database.close();
   }

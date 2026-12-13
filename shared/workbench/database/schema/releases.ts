@@ -160,6 +160,7 @@ const databaseReleases = Object.freeze({
   contextAccounting: release(150, "c595362c798da452e0e0208239799699a0c4dbcde625fe9c7ca8918c1ee73f4f"),
   threadReactionQuestions: release(151, "09f155849aa90f6d83f710838ee5b5fd2a5393b0d39bfb002fe5590185b3e40f"),
   threadQuestionnaireReactionDrop: release(152, "b0c6caf01dca0bd38f2439599a736d6073ffa56945339b21cc027bf1777e9972"),
+  questionnaireAnswersInTranscript: release(153, "abc0019adeb95a79187ae0863bb5d9ed320dcd132e2aa95082aa08b38acf4cb2"),
 });
 
 export default databaseReleases;

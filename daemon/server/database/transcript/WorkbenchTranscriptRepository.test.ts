@@ -1,5 +1,5 @@
 /*
- * No production exports. Tests protect stable transcript identity, live materialization, source replacement, enrichment survival, bounded hydration, atomic settlement, and stale turn-usage discovery.
+ * No production exports. Tests protect stable transcript identity, live materialization, source replacement, enrichment survival, bounded hydration, atomic settlement, questionnaire question kinds, and stale turn-usage discovery.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -16,6 +16,7 @@ import { getWorkbenchThreadItemIdentityKind } from "workbench-shared/workbench/t
 import { getWorkbenchInputState } from "workbench-shared/workbench/thread/thread-input-item";
 import { resolveSteerHistoryItemId } from "workbench-shared/workbench/thread/thread-steer-history";
 import { createWorkbenchAgentMessageText } from "workbench-shared/workbench/thread/thread-agent-message";
+import { WorkbenchReactions } from "workbench-shared/workbench/thread/thread-reactions";
 import type { WorkbenchToolOutput } from "workbench-shared/workbench/thread/thread-tool-output";
 import type { WorkbenchFileChangeItem } from "workbench-shared/workbench/thread/workbench-file-change";
 import type { WorkbenchItemId } from "workbench-shared/workbench/identity";
@@ -1393,6 +1394,33 @@ test("command approval context survives transcript persistence with legacy absen
       if (item.type !== "approval") throw new Error("Approval lost its kind.");
       assert.deepEqual(item.request.approval?.command, command);
     }
+  } finally { database.close(); }
+});
+
+test("answered reaction questions keep their kind through transcript persistence", () => {
+  const { database, repository } = createRepository();
+  try {
+    repository.settle([threadObservation(), turnObservation("turn", 0)]);
+    const identity = new WorkbenchTranscriptIdentityRepository(database).admit({
+      threadId: fixtureIdentityValues.WorkbenchThreadId.thread,
+      sources: [{ turnId: fixtureIdentityValues.WorkbenchTurnId.turn, kind: "stable", reference: "asked" }],
+    });
+    const reaction = { allowOther: true, header: "Mode", id: "mode", isSecret: false, options: WorkbenchReactions.options(), question: "Keep it?", reaction: true as const };
+    const ordinary = { allowOther: true, header: "Pick", id: "pick", isSecret: false, options: [{ label: "a", description: "" }], question: "Which?" };
+    repository.settle([{
+      kind: "questionnaire", observedAt: 4, publicItemId: identity.itemId,
+      entry: {
+        threadId: fixtureIdentityValues.WorkbenchThreadId.thread, turnId: fixtureIdentityValues.WorkbenchTurnId.turn,
+        itemId: "asked", requestKey: "asked", insertAfterItemId: null, insertAfterItemIndex: null, resolvedAt: 4,
+        request: { id: "asked", title: "", summary: "", submitLabel: "", questions: [reaction, ordinary] },
+        response: { answers: { mode: { answers: ["up"] }, pick: { answers: ["a"] } } },
+      },
+    }]);
+    const projected = projectWorkbenchTranscriptItems(repository.read({ threadId: "thread", turnLimit: 1 })!.rows);
+    if (!projected.success) throw new Error("Questionnaire projection failed.");
+    const item = projected.data.find(({ item }) => item.id === identity.itemId)!.item;
+    if (item.type !== "questionnaire") throw new Error("Questionnaire lost its kind.");
+    assert.deepEqual(item.request.questions, [reaction, ordinary]);
   } finally { database.close(); }
 });
 
@@ -3547,8 +3575,8 @@ test("stranded compaction holds end undelivered even while a questionnaire waits
       SELECT thread_id, 'topLevel', '', 0, 1 FROM thread_turns WHERE id = ?
     `).run(first);
     database.prepare(`
-      INSERT INTO workbench_thread_questionnaires (id, thread_id, state, turn_id, request_key, request_id, title, summary, submit_label)
-      VALUES ('question', ?, 'pending', ?, 'request', 'request', 'Question', '', 'Submit')
+      INSERT INTO workbench_thread_questionnaires (id, thread_id, turn_id, request_key, request_id, title, summary, submit_label)
+      VALUES ('question', ?, ?, 'request', 'request', 'Question', '', 'Submit')
     `).run(thread, first);
 
     assert.deepEqual(repository.readAbandonedHoldThreadIds(100, "compactionQueue"), [], "newer holds are still owned");
@@ -3579,8 +3607,8 @@ test("steers on a turn that ends while a questionnaire waits stay virtual until 
       SELECT thread_id, 'topLevel', '', 0, 1 FROM thread_turns WHERE id = ?
     `).run(live);
     database.prepare(`
-      INSERT INTO workbench_thread_questionnaires (id, thread_id, state, turn_id, request_key, request_id, title, summary, submit_label)
-      VALUES ('question', ?, 'pending', ?, 'request', 'request', 'Question', '', 'Submit')
+      INSERT INTO workbench_thread_questionnaires (id, thread_id, turn_id, request_key, request_id, title, summary, submit_label)
+      VALUES ('question', ?, ?, 'request', 'request', 'Question', '', 'Submit')
     `).run(thread, live);
     const steerState = () => heldSteerRows(database).map(({ state }) => state);
 
@@ -3661,8 +3689,8 @@ test("admission and answer holds outlive their turn's end, and a restart's sweep
       SELECT thread_id, 'topLevel', '', 0, 1 FROM thread_turns WHERE id = ?
     `).run(live);
     database.prepare(`
-      INSERT INTO workbench_thread_questionnaires (id, thread_id, state, turn_id, request_key, request_id, title, summary, submit_label)
-      VALUES ('question', ?, 'pending', ?, 'request', 'request', 'Question', '', 'Submit')
+      INSERT INTO workbench_thread_questionnaires (id, thread_id, turn_id, request_key, request_id, title, summary, submit_label)
+      VALUES ('question', ?, ?, 'request', 'request', 'Question', '', 'Submit')
     `).run(thread, live);
     assert.deepEqual(repository.readAbandonedHoldThreadIds(100), [], "newer holds are still routed");
     assert.deepEqual(repository.readAbandonedHoldThreadIds(200), [thread]);

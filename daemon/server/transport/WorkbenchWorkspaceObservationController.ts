@@ -85,12 +85,8 @@ function archivedRows(sidebar: WorkbenchThreadSidebarSnapshot, limit: number) {
   return { total: archived.length, rows: archived.slice(0, limit).map(entry => projectSidebarRow(entry)) };
 }
 
-/** Thread observers read questionnaire history through its own paged read, so the family value leaves it out. */
 function observedThreadEntry(entry: WorkbenchThreadSidebarEntry): WorkbenchThreadSidebarEntry {
-  const activityAt = coarseActivity(entry.activityAt);
-  if (entry.entryKind === "draft") return { ...entry, activityAt };
-  const { questionnaireHistory: _history, ...rest } = entry;
-  return { ...rest, activityAt };
+  return { ...entry, activityAt: coarseActivity(entry.activityAt) };
 }
 
 function replaceProject<Item extends { projectId: string }>(items: readonly Item[], next: Item) {

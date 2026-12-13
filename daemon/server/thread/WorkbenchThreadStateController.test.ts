@@ -889,7 +889,7 @@ test("accepted questionnaire response returns its thread to working", async () =
       settled: false,
     });
     assert.equal(current?.entryKind === "thread" ? current.pendingQuestionnaire : null, null);
-    assert.deepEqual(current?.entryKind === "thread" ? current.questionnaireHistory?.[0]?.response : null, response);
+    assert.deepEqual(result?.historyEntry.response, response);
 
     const replacement = {
       ...question,
@@ -3470,7 +3470,6 @@ test("proper questionnaires and late-response history survive controller restart
   assert.equal("result" in dismissal && (dismissal.result as { accepted?: boolean }).accepted, true);
   const dismissed = (await second.getSnapshot(fixtureProjectIds["project"])).entries.find((entry) => entry.entryKind === "thread");
   assert.equal(dismissed?.entryKind === "thread" ? dismissed.pendingQuestionnaire ?? null : null, null);
-  assert.deepEqual(dismissed?.entryKind === "thread" ? dismissed.questionnaireHistory ?? [] : null, []);
   await second.dispose();
 
   const third = createController();
@@ -3478,7 +3477,6 @@ test("proper questionnaires and late-response history survive controller restart
   await waitFor(async () => (await third.getSnapshot(fixtureProjectIds["project"])).entries.some((entry) => entry.entryKind === "thread"), "Dismissed questionnaire thread was not restored.");
   const reloadedDismissal = (await third.getSnapshot(fixtureProjectIds["project"])).entries.find((entry) => entry.entryKind === "thread");
   assert.equal(reloadedDismissal?.entryKind === "thread" ? reloadedDismissal.pendingQuestionnaire ?? null : null, null);
-  assert.deepEqual(reloadedDismissal?.entryKind === "thread" ? reloadedDismissal.questionnaireHistory ?? [] : null, []);
   const repeatedDismissal = await third.handleRequest("third", {
     threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread"),
     method: "workbench/thread-state/stop",
@@ -3564,8 +3562,7 @@ test("proper questionnaires and late-response history survive controller restart
   assert.equal(await third.getMcpGeneration(fixtureProjectIds["project"], fixtureThreadIds["thread"]), "questionnaire-admission");
   assert.deepEqual(completed?.entryKind === "thread" ? completed.pendingQuestionnaire : null, repeatedKeyQuestionnaire);
   assert.equal(completed?.lifecycle.kind, "needsAttention");
-  assert.equal(completed?.entryKind === "thread" ? completed.questionnaireHistory?.[0]?.requestKey : null, "request-key");
-  assert.deepEqual(completed?.entryKind === "thread" ? completed.questionnaireHistory?.[0] : null, {
+  assert.deepEqual(resolved?.historyEntry, {
     ...unplacedQuestionnaire,
     insertAfterItemId: null,
     insertAfterItemIndex: null,
@@ -3574,47 +3571,7 @@ test("proper questionnaires and late-response history survive controller restart
     threadId: fixtureThreadIds["thread"],
     turnId: fixtureTurnIds["turn"],
   });
-
-  const repeatedKeyResolution = await third.handleRequest("third", {
-    entry: {
-      ...repeatedKeyQuestionnaire,
-      insertAfterItemId: "item-2",
-      insertAfterItemIndex: 1,
-      resolvedAt: 4,
-      response: { answers: { route: { answers: ["Continue"] } } },
-      threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread"),
-      turnId: fixtureIdentitySchemas.WorkbenchTurnIdSchema.parse("turn"),
-    },
-    threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread"),
-    method: "workbench/thread-state/questionnaire/resolve",
-    projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"),
-  });
-  assert.equal("result" in repeatedKeyResolution && (repeatedKeyResolution.result as { accepted?: boolean }).accepted, true);
-  const repeatedKeyHistory = (await third.getSnapshot(fixtureProjectIds["project"])).entries.find((entry) => entry.entryKind === "thread");
-  assert.deepEqual(
-    repeatedKeyHistory?.entryKind === "thread"
-      ? repeatedKeyHistory.questionnaireHistory?.map((entry) => entry.itemId)
-      : null,
-    ["item", "item-2"],
-  );
   await third.dispose();
-
-  const fourth = createController();
-  await fourth.readProject(fixtureProjectIds["project"]);
-  await waitFor(async () => {
-    const entry = (await fourth.getSnapshot(fixtureProjectIds["project"])).entries.find((candidate) => candidate.entryKind === "thread");
-    return entry?.entryKind === "thread" && entry.questionnaireHistory?.[0]?.requestKey === "request-key";
-  }, "Persisted questionnaire history was not restored after controller restart.");
-  const reloaded = (await fourth.getSnapshot(fixtureProjectIds["project"])).entries.find((entry) => entry.entryKind === "thread");
-  assert.equal(reloaded?.entryKind === "thread" ? reloaded.pendingQuestionnaire ?? null : null, null);
-  assert.equal(reloaded?.entryKind === "thread" ? reloaded.questionnaireHistory?.[0]?.response.answers.route?.answers[0] : null, "Approve");
-  assert.deepEqual(
-    reloaded?.entryKind === "thread"
-      ? reloaded.questionnaireHistory?.map((entry) => entry.itemId)
-      : null,
-    ["item", "item-2"],
-  );
-  await fourth.dispose();
   await temporary.dispose();
 });
 

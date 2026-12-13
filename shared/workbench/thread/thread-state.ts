@@ -719,7 +719,6 @@ const TopLevelEntrySchema = SidebarCommonSchema.extend({
   metadata: TopLevelMetadataSchema,
   orderAt: z.number().int().nonnegative().optional(),
   pendingQuestionnaire: WorkbenchDurableQuestionnaireSchema.nullable().optional(),
-  questionnaireHistory: z.array(WorkbenchQuestionnaireHistoryEntrySchema).optional(),
   waitingFor: WorkbenchThreadWaitingForSchema.optional(),
   /** Live projection: the thread holds MCP event subscriptions, so events start its turns. */
   listening: z.literal(true).optional(),
@@ -747,7 +746,6 @@ const SubagentEntryBaseSchema = SidebarCommonSchema.extend({
   projectId: z.string().min(1).brand<"ProjectId">(),
   pendingQuestionnaire: WorkbenchDurableQuestionnaireSchema.nullable().optional(),
   provider: ThreadProviderSchema,
-  questionnaireHistory: z.array(WorkbenchQuestionnaireHistoryEntrySchema).optional(),
   threadId: WorkbenchThreadIdSchema,
   updatedAt: z.number().int().nonnegative(),
   waitingFor: WorkbenchThreadWaitingForSchema.optional(),
@@ -970,7 +968,6 @@ export const WorkbenchThreadStateRequestSchema = z.preprocess(withoutLegacyProvi
   ProjectRequestBase.extend({ threadId: WorkbenchThreadIdSchema, method: z.literal("workbench/thread-state/stop"), requestKey: z.string().min(1).optional() }),
   /** Interrupt the turn holding this questionnaire and keep waiting on it. */
   ProjectRequestBase.extend({ threadId: WorkbenchThreadIdSchema, method: z.literal("workbench/thread-state/questionnaire/hold"), requestKey: z.string().min(1) }),
-  ProjectRequestBase.extend({ entry: WorkbenchQuestionnaireHistoryEntrySchema, threadId: WorkbenchThreadIdSchema, method: z.literal("workbench/thread-state/questionnaire/resolve") }),
   ProjectRequestBase.extend({ archived: z.boolean(), threadId: WorkbenchThreadIdSchema, method: z.literal("workbench/thread-state/archive/set") }),
 ]));
 export type WorkbenchThreadStateRequest = z.infer<typeof WorkbenchThreadStateRequestSchema>;

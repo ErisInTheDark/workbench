@@ -4,6 +4,7 @@ import test from "node:test";
 
 import { WORKBENCH_THREAD_RECALL_KINDS, type WorkbenchThreadRecallKind } from "workbench-shared/types";
 import { createWorkbenchAgentMessageText } from "workbench-shared/workbench/thread/thread-agent-message";
+import { WorkbenchReactions } from "workbench-shared/workbench/thread/thread-reactions";
 import type { JsonValue, ThreadItem, UserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
 import {
   WORKBENCH_THREAD_RECOVERY_MESSAGE, createWorkbenchQuestionnaireResponseInput, createWorkbenchUnfinishedTurnInput,
@@ -13,7 +14,7 @@ import { readHistoryAnchor } from "./history-query-contract";
 
 const ALL = new Set<WorkbenchThreadRecallKind>(WORKBENCH_THREAD_RECALL_KINDS);
 
-function source(item: ThreadItem, overrides: Partial<HistoryNarrativeItem> = {}): HistoryNarrativeItem {
+function source(item: HistoryNarrativeItem["item"], overrides: Partial<HistoryNarrativeItem> = {}): HistoryNarrativeItem {
   return { harness: "codex", hiddenChecklists: [], inputKind: null, item, opensTurn: true, publicId: "item", threadId: "thread", turnId: "turn", ...overrides };
 }
 
@@ -93,6 +94,20 @@ test("background answers and reactions a steer delivers read as the questionnair
     ["user-message", "item", "and hi"],
   ]);
   assert.deepEqual(narrativeRecords(source(steer(createWorkbenchQuestionnaireResponseInput({ answers: { db: { answers: ["x"] } } }))), ALL), []);
+});
+
+test("an answered questionnaire reads its reaction question by labels and note, its ordinary question by option", () => {
+  const item = {
+    id: "asked", type: "questionnaire" as const, requestKey: "asked", resolvedAt: 1, state: "answered" as const, errorText: null,
+    request: { id: "asked", title: "", summary: "", submitLabel: "", questions: [
+      { id: "mode", header: "Mode", question: "Keep it?", allowOther: true, isSecret: false, options: WorkbenchReactions.options(), reaction: true as const },
+      { id: "pick", header: "Pick", question: "Which?", allowOther: true, isSecret: false, options: [{ label: "a", description: "first" }] },
+    ] },
+    response: { answers: { mode: { answers: ["up", "swap the args?"] }, pick: { answers: ["a"] } } },
+  };
+  assert.deepEqual(narrativeRecords(source(item), ALL).map(record => record.text), [
+    "**Q: Keep it?**\n\nA: **Looks good** — swap the args?\n\n**Q: Which?**\n\nA: **a** — first",
+  ]);
 });
 
 test("a filing reads as proof of work with its ids, leaving out hidden checklists", () => {

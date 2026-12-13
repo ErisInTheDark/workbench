@@ -409,6 +409,7 @@ function interactionItem(
       itemId,
     ).map(({ description, label }) => ({ description, label })),
     question: question.question,
+    ...(question.reaction ? { reaction: true as const } : {}),
   }));
   const answers: WorkbenchUserInputResponse["answers"] = {};
   for (const question of questions) {

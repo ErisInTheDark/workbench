@@ -37,7 +37,7 @@ export const WorkbenchSidebarSubagentClaimsSchema = z.array(z.object({
 }).strict());
 export type WorkbenchSidebarSubagentClaims = z.infer<typeof WorkbenchSidebarSubagentClaimsSchema>;
 
-const heavy = { questionnaireHistory: true, previousTitles: true, gitArc: true, gitArcPlan: true, gitCommitHistory: true, profile: true } as const;
+const heavy = { previousTitles: true, gitArc: true, gitArcPlan: true, gitCommitHistory: true, profile: true } as const;
 const lean = {
   gitArc: WorkbenchSidebarGitArcSchema.nullable().optional(),
   gitArcPlan: WorkbenchSidebarGitArcPlanSchema.nullable().optional(),
@@ -87,7 +87,6 @@ const ACTIVITY_GRANULARITY_MS = 10_000;
 export const coarseActivity = (ms: number) => ms - ms % ACTIVITY_GRANULARITY_MS;
 
 const isLean = (entry: Exclude<RowSource, { entryKind: "draft" }>) => entry.activityAt % 1_000 === 0
-  && !("questionnaireHistory" in entry)
   && !("previousTitles" in entry) && !("gitCommitHistory" in entry) && !("profile" in entry) && !(entry.gitArc && "intentName" in entry.gitArc)
   && !(entry.gitArcPlan && "intentName" in entry.gitArcPlan)
   && nullableOptional.every(field => !(field in entry) || entry[field] !== null)
@@ -110,7 +109,7 @@ export function projectSidebarRow(entry: RowSource): WorkbenchThreadSidebarRow {
 
 function leanRow(entry: Exclude<RowSource, { entryKind: "draft" }>): WorkbenchThreadSidebarRow {
   const {
-    questionnaireHistory: _history, previousTitles: _titles, gitArc, gitArcPlan, gitCommitHistory: _commits, profile: _profile,
+    previousTitles: _titles, gitArc, gitArcPlan, gitCommitHistory: _commits, profile: _profile,
     pendingQuestionnaire, compacting: _compacting, ...rest
   } = entry as Exclude<WorkbenchThreadSidebarEntry, { entryKind: "draft" }> & { compacting?: boolean };
   return {

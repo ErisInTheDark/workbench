@@ -32,7 +32,6 @@ import {
   WorkbenchPresentationManifestRequestSchema,
   type WorkbenchPresentationManifestPage,
 } from "workbench-shared/workbench/thread/thread-presentation-export";
-import { mergeQuestionnaireHistoryEntries } from "workbench-shared/workbench/thread/thread-questionnaire-identity";
 import { WORKBENCH_THREAD_WORKING_STATUS_MESSAGE } from "workbench-shared/workbench/thread/thread-recovery-message";
 import { currentThreadTitleName, recordThreadTitle } from "workbench-shared/workbench/thread/thread-title-history";
 import {
@@ -104,20 +103,17 @@ import {
 const BULK_REWRITE_THREADS = 50;
 
 /**
- * Providers never report questionnaires, so a reconciled entry keeps the existing fields exactly as loaded: an absent value
+ * Providers never report questionnaires, so a reconciled entry keeps the existing field exactly as loaded: an absent value
  * and a stored null must stay as they were, or every reconcile rewrites every thread.
  */
 function preservedQuestionnaireFields(existing: Exclude<WorkbenchThreadStateEntry, { entryKind: "draft" }>) {
-  return {
-    ...(existing.pendingQuestionnaire !== undefined ? { pendingQuestionnaire: existing.pendingQuestionnaire } : {}),
-    ...(existing.questionnaireHistory !== undefined ? { questionnaireHistory: existing.questionnaireHistory } : {}),
-  };
+  return existing.pendingQuestionnaire !== undefined ? { pendingQuestionnaire: existing.pendingQuestionnaire } : {};
 }
 
 // workbenchTitle is recorded only for workbench-owned relationships; provider inputs stay display labels.
 export type WorkbenchObservedThreadEntry = WorkbenchThreadSidebarEntry & { workbenchTitle?: string };
 
-interface StoredThreadMetadata { archived: boolean; harness: WorkbenchHarness; lifecycle: WorkbenchThreadLifecycle; mcpGeneration?: string | null; orderAt?: number; pendingQuestionnaire?: WorkbenchDurableQuestionnaire | null; pinned: boolean; questionnaireHistory?: WorkbenchQuestionnaireHistoryEntryState[]; snoozed: boolean; threadId: string; titleFallback?: string }
+interface StoredThreadMetadata { archived: boolean; harness: WorkbenchHarness; lifecycle: WorkbenchThreadLifecycle; mcpGeneration?: string | null; orderAt?: number; pendingQuestionnaire?: WorkbenchDurableQuestionnaire | null; pinned: boolean; snoozed: boolean; threadId: string; titleFallback?: string }
 type StoredThreadDraft = WorkbenchThreadDraft & { pinned?: boolean; snoozed?: boolean };
 interface StoredProjectStateV1 { drafts: StoredThreadDraft[]; threads: StoredThreadMetadata[]; version: 1 }
 interface StoredProjectStateV2 { drafts: StoredThreadDraft[]; threads: StoredThreadMetadata[]; version: 2 }
@@ -1220,8 +1216,7 @@ export default class WorkbenchThreadStateController {
     return await this.enqueue(`${input.projectId}:questionnaire:${key}`, async () => {
       const context = await this.enqueue(mutationKey, async () => {
         const current = state.entries.get(key);
-        if (!current || current.entryKind === "draft" || !matches(current.pendingQuestionnaire)
-          || current.questionnaireHistory?.some(matches)) return null;
+        if (!current || current.entryKind === "draft" || !matches(current.pendingQuestionnaire)) return null;
         return { lifecycle: current.lifecycle, questionnaire };
       });
       mark("queue");
@@ -1258,10 +1253,6 @@ export default class WorkbenchThreadStateController {
           ...current,
           lifecycle,
           pendingQuestionnaire: clearsPendingQuestionnaire ? null : current.pendingQuestionnaire,
-          questionnaireHistory: mergeQuestionnaireHistoryEntries(
-            current.questionnaireHistory ?? [],
-            [historyEntry],
-          ),
         });
         if (next.entryKind === "draft") throw new Error("Questionnaire completion cannot produce a draft entry.");
         state.entries.set(key, next);
@@ -2295,20 +2286,6 @@ export default class WorkbenchThreadStateController {
           next = { ...entry, pendingQuestionnaire: null, lifecycle };
         }
       }
-      if (request.method === "workbench/thread-state/questionnaire/resolve") {
-        if (
-          request.entry.threadId !== request.threadId
-          || entry.pendingQuestionnaire?.requestKey !== request.entry.requestKey
-        ) return { accepted: false, revision: state.revision };
-        next = {
-          ...entry,
-          pendingQuestionnaire: null,
-          questionnaireHistory: mergeQuestionnaireHistoryEntries(
-            entry.questionnaireHistory ?? [],
-            [request.entry],
-          ),
-        };
-      }
       const parsed = safeParseWorkbenchThreadStateEntry(next);
       if (!parsed.success) return { accepted: false, revision: state.revision };
       if (areDeeplyEqual(entry, parsed.data)) return { accepted: true, revision: state.revision };
@@ -2414,7 +2391,6 @@ function recordFromStoredMetadata(candidate: StoredThreadMetadata, projectId: Pr
     orderAt: candidate?.orderAt,
     pendingQuestionnaire: candidate?.pendingQuestionnaire,
     providerObserved: false,
-    questionnaireHistory: candidate?.questionnaireHistory,
     title: candidate?.titleFallback,
   }, projectId);
 }

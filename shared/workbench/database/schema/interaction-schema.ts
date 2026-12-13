@@ -4,7 +4,8 @@
  * threadWebSearchQueries: current ordered web-search query table. Keywords: database, schema, web-search.
  * threadWebSearchResults: current ordered opaque web-search result table. Keywords: database, schema, web-search.
  * threadItemInteractions: current settled interaction owner table. Keywords: database, schema, interaction.
- * threadInteractionQuestions: current ordered interaction question table. Keywords: database, schema, questionnaire.
+ * threadInteractionQuestions: current ordered interaction question table, reaction questions marked. Keywords: database, schema, questionnaire.
+ * reactionQuestionBackfill: migration statement marking a store's reaction questions from their option set.
  * threadInteractionOptions: current ordered interaction option table. Keywords: database, schema, questionnaire.
  * threadInteractionAnswers: current ordered settled answer table. Keywords: database, schema, questionnaire.
  * threadApprovalCommandContexts: current approval command context table. Keywords: database, schema, approval.
@@ -123,7 +124,37 @@ const threadInteractionQuestionsV1 = defineTable("thread_interaction_questions",
     unique([table.item_id, table.question_id]),
   ],
 }));
-const threadInteractionQuestionsHistory = initialHistory(threadInteractionQuestionsV1);
+const threadInteractionQuestionsV2 = evolveTable(threadInteractionQuestionsV1, {
+  add: { reaction: booleanInteger().notNull().default(0) },
+});
+
+/**
+ * Marks a store's existing reaction questions: before the flag was stored, a reaction question was known only by its options, which
+ * were always exactly the reaction set at this release, in order.
+ */
+export function reactionQuestionBackfill(questions: string, options: string, questionnaireColumn: string) {
+  return sqlData([`UPDATE ${questions} SET reaction = 1 WHERE (
+    SELECT group_concat(label, ',') FROM (
+      SELECT label FROM ${options} AS option
+      WHERE option.${questionnaireColumn} = ${questions}.${questionnaireColumn} AND option.question_index = ${questions}.question_index
+      ORDER BY option.option_index
+    )
+  ) = 'perfect,up,down,never,confused,defer'`]);
+}
+
+const threadInteractionQuestionsHistory = defineTableHistory({
+  versions: [
+    tableVersion({ schemaVersion: databaseReleases.initialTranscript.version, table: threadInteractionQuestionsV1, migration: createTable(threadInteractionQuestionsV1) }),
+    tableVersion({
+      schemaVersion: databaseReleases.questionnaireAnswersInTranscript.version, table: threadInteractionQuestionsV2,
+      migration: [
+        addColumns({ from: threadInteractionQuestionsV1, to: threadInteractionQuestionsV2, columns: ["reaction"] }),
+        reactionQuestionBackfill("thread_interaction_questions", "thread_interaction_options", "item_id"),
+      ],
+    }),
+  ],
+  current: threadInteractionQuestionsV2,
+});
 export const threadInteractionQuestions = threadInteractionQuestionsHistory.current;
 
 const threadInteractionOptionsV1 = defineTable("thread_interaction_options", {

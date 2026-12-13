@@ -1,15 +1,18 @@
 /*
  * Exports:
- * - defineThreadQuestionnaireSchema: preserve questionnaire source facts, including what a permission request asks about, outside transcript materialisation.
+ * - defineThreadQuestionnaireSchema: the questionnaire each thread waits on (reaction questions marked), including what a permission
+ *   request asks about; answered questionnaires live only in the transcript.
  */
 import {
-  booleanInteger, check, defineTable, enumText, foreignKey, index, integer, literal,
+  booleanInteger, check, defineTable, enumText, evolveTable, foreignKey, index, integer, literal,
   primaryKey, sql, text, unique, type TableDefinition,
 } from "workbench-shared/database/schema/schema-definition";
 import {
-  createTable, defineSubsystemHistory, defineTableHistory, tableVersion,
+  addColumns, createTable, defineSubsystemHistory, defineTableHistory, rebuildTable, retireTableHistory, sqlData, tableVersion,
 } from "workbench-shared/database/schema/schema-history";
-import { foldedIntoPermissions, permissionSubjectCopies } from "workbench-shared/workbench/database/schema/interaction-schema";
+import {
+  foldedIntoPermissions, permissionSubjectCopies, reactionQuestionBackfill,
+} from "workbench-shared/workbench/database/schema/interaction-schema";
 import releases from "workbench-shared/workbench/database/schema/releases";
 
 export function defineThreadQuestionnaireSchema(schemaVersion: number) {
@@ -20,7 +23,7 @@ export function defineThreadQuestionnaireSchema(schemaVersion: number) {
     });
   }
 
-  const questionnaires = install(defineTable("workbench_thread_questionnaires", {
+  const answeredQuestionnaires = defineTable("workbench_thread_questionnaires", {
     id: text().primaryKey(),
     thread_id: text().notNull().references("workbench_thread_states", "thread_id", { onDelete: "CASCADE" }),
     state: enumText("pending", "answered").notNull(),
@@ -53,9 +56,52 @@ export function defineThreadQuestionnaireSchema(schemaVersion: number) {
     indexes: [index("workbench_thread_questionnaires_pending_idx", [table.thread_id], {
       unique: true, where: sql`${table.state} = ${literal("pending")}`,
     })],
-  })));
+  }));
 
-  const questions = install(defineTable("workbench_thread_questionnaire_questions", {
+  /** The question a thread waits on now; answered ones live only in the transcript. */
+  const pendingQuestionnaires = defineTable("workbench_thread_questionnaires", {
+    id: text().primaryKey(),
+    thread_id: text().notNull().unique().references("workbench_thread_states", "thread_id", { onDelete: "CASCADE" }),
+    turn_id: text(),
+    item_id: text(),
+    request_key: text().notNull(),
+    request_id: text().notNull(),
+    title: text().notNull(),
+    summary: text().notNull(),
+    submit_label: text().notNull(),
+  }, (table) => ({
+    constraints: [
+      foreignKey([table.turn_id, table.thread_id], {
+        table: "thread_turns", columns: ["id", "thread_id"],
+      }),
+      foreignKey([table.item_id, table.thread_id], {
+        table: "workbench_transcript_item_identities", columns: ["id", "thread_id"],
+      }),
+    ],
+  }));
+
+  const answered = "SELECT id FROM workbench_thread_questionnaires WHERE state = 'answered'";
+  const questionnaires = defineTableHistory({
+    current: pendingQuestionnaires,
+    versions: [
+      tableVersion({ schemaVersion, table: answeredQuestionnaires, migration: createTable(answeredQuestionnaires) }),
+      tableVersion({
+        schemaVersion: releases.questionnaireAnswersInTranscript.version, table: pendingQuestionnaires,
+        // Foreign keys are off while tables rebuild, so nothing cascades: each answered questionnaire's rows go explicitly.
+        migration: [
+          sqlData([
+            `DELETE FROM workbench_thread_questionnaire_options WHERE questionnaire_id IN (${answered})`,
+            `DELETE FROM workbench_thread_questionnaire_questions WHERE questionnaire_id IN (${answered})`,
+            `DELETE FROM workbench_thread_questionnaire_permissions WHERE questionnaire_id IN (${answered})`,
+            "DELETE FROM workbench_thread_questionnaires WHERE state = 'answered'",
+          ]),
+          rebuildTable({ from: answeredQuestionnaires, to: pendingQuestionnaires }),
+        ],
+      }),
+    ],
+  });
+
+  const unmarkedQuestions = defineTable("workbench_thread_questionnaire_questions", {
     questionnaire_id: text().notNull().references("workbench_thread_questionnaires", "id", { onDelete: "CASCADE" }),
     question_index: integer().notNull().nonNegative(),
     question_id: text().notNull(),
@@ -68,7 +114,21 @@ export function defineThreadQuestionnaireSchema(schemaVersion: number) {
       primaryKey([table.questionnaire_id, table.question_index]),
       unique([table.questionnaire_id, table.question_id]),
     ],
-  })));
+  }));
+  const reactionQuestions = evolveTable(unmarkedQuestions, { add: { reaction: booleanInteger().notNull().default(0) } });
+  const questions = defineTableHistory({
+    current: reactionQuestions,
+    versions: [
+      tableVersion({ schemaVersion, table: unmarkedQuestions, migration: createTable(unmarkedQuestions) }),
+      tableVersion({
+        schemaVersion: releases.questionnaireAnswersInTranscript.version, table: reactionQuestions,
+        migration: [
+          addColumns({ from: unmarkedQuestions, to: reactionQuestions, columns: ["reaction"] }),
+          reactionQuestionBackfill("workbench_thread_questionnaire_questions", "workbench_thread_questionnaire_options", "questionnaire_id"),
+        ],
+      }),
+    ],
+  });
 
   const options = install(defineTable("workbench_thread_questionnaire_options", {
     questionnaire_id: text().notNull(),
@@ -85,7 +145,8 @@ export function defineThreadQuestionnaireSchema(schemaVersion: number) {
     ],
   })));
 
-  const answerGroups = install(defineTable("workbench_thread_questionnaire_answer_groups", {
+  const retired = releases.questionnaireAnswersInTranscript.version;
+  const answerGroups = retireTableHistory(install(defineTable("workbench_thread_questionnaire_answer_groups", {
     questionnaire_id: text().notNull(),
     questionnaire_state: enumText("answered").notNull(),
     question_id: text().notNull(),
@@ -96,9 +157,9 @@ export function defineThreadQuestionnaireSchema(schemaVersion: number) {
         table: "workbench_thread_questionnaires", columns: ["id", "state"], onDelete: "CASCADE",
       }),
     ],
-  })));
+  }))), retired);
 
-  const answers = install(defineTable("workbench_thread_questionnaire_answers", {
+  const answers = retireTableHistory(install(defineTable("workbench_thread_questionnaire_answers", {
     questionnaire_id: text().notNull(),
     question_id: text().notNull(),
     answer_index: integer().notNull().nonNegative(),
@@ -110,7 +171,7 @@ export function defineThreadQuestionnaireSchema(schemaVersion: number) {
         table: "workbench_thread_questionnaire_answer_groups", columns: ["questionnaire_id", "question_id"], onDelete: "CASCADE",
       }),
     ],
-  })));
+  }))), retired);
 
   /** The MCP server tool an enable request is about; absent for ordinary questionnaires. */
   const mcpToolTable = defineTable("workbench_thread_questionnaire_mcp_tools", {
@@ -190,10 +251,6 @@ export function defineThreadQuestionnaireSchema(schemaVersion: number) {
   const copies = permissionSubjectCopies("workbench_thread_questionnaire", "questionnaire_id", { authorizationUrl: true });
 
   return {
-    tables: {
-      questionnaires: questionnaires.current, questions: questions.current, options: options.current,
-      answerGroups: answerGroups.current, answers: answers.current, permissions: permissions.current,
-    },
     // The permission table exists before each kind's table copies into it.
     history: defineSubsystemHistory([
       questionnaires, questions, options, answerGroups, answers, permissions,

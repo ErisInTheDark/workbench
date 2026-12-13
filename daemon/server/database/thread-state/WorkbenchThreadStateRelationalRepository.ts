@@ -609,11 +609,9 @@ export default class WorkbenchThreadStateRelationalRepository {
     };
     // Live observations carry Git-derived facts the startup cache never stores; compare only the persisted subset.
     if (!isDeepStrictEqual(this.git.read(threadId), this.git.project(observations))) this.git.replace(threadId, observations);
-    const requestedQuestionnaires = {
-      pending: record.pendingQuestionnaire ?? null, history: record.questionnaireHistory ?? [],
-    };
-    if (!isDeepStrictEqual(this.questionnaires.read(threadId), requestedQuestionnaires)) {
-      this.questionnaires.replace(threadId, requestedQuestionnaires);
+    const pendingQuestionnaire = record.pendingQuestionnaire ?? null;
+    if (!isDeepStrictEqual(this.questionnaires.read(threadId), pendingQuestionnaire)) {
+      this.questionnaires.replace(threadId, pendingQuestionnaire);
     }
     if (record.titleHistory !== undefined) {
       const titles = new Map(record.titleHistory.map((entry) => [entry.title, entry.usedAt]));
@@ -660,7 +658,7 @@ export default class WorkbenchThreadStateRelationalRepository {
       const profilesByThread = new Map(profiles.map(profile => [profile.thread_id, profile]));
       const titlesByThread = Map.groupBy(titles, title => title.thread_id);
       const detailedIds = navigationOnly ? [] : ids;
-      const questionnaires = this.questionnaires.readMany(detailedIds, navigationOnly);
+      const questionnaires = this.questionnaires.readMany(detailedIds);
       const git = this.git.readMany(detailedIds);
       for (const row of batch) {
         // One thread's undecodable state leaves out only that thread; writes keep its rows until it is replaced.
@@ -668,7 +666,7 @@ export default class WorkbenchThreadStateRelationalRepository {
           result.push(this.decodeThreadState(row, {
             profile: profilesByThread.get(row.thread_id),
             titles: titlesByThread.get(row.thread_id) ?? [],
-            questionnaires: questionnaires.get(row.thread_id) ?? { pending: null, history: [] },
+            pendingQuestionnaire: questionnaires.get(row.thread_id) ?? null,
             git: git.get(row.thread_id) ?? {},
           }));
         } catch (error) {
@@ -683,7 +681,7 @@ export default class WorkbenchThreadStateRelationalRepository {
   private decodeThreadState(row: ThreadStateRow, related: {
     profile: ProfileRow | undefined;
     titles: readonly TitleRow[];
-    questionnaires: ReturnType<WorkbenchThreadStateQuestionnaireRepository["read"]>;
+    pendingQuestionnaire: ReturnType<WorkbenchThreadStateQuestionnaireRepository["read"]>;
     git: ReturnType<WorkbenchThreadStateGitRepository["read"]>;
   }): WorkbenchThreadStateRecord {
     const lifecycle = WorkbenchThreadLifecycleSchema.parse({
@@ -698,7 +696,7 @@ export default class WorkbenchThreadStateRelationalRepository {
       ...(row.resume_when_reachable ? { resumeWhenReachable: true } : {}),
       ...(row.task_slice_id === null ? {} : { sliceId: row.task_slice_id }),
     });
-    const { profile, questionnaires, titles } = related;
+    const { profile, pendingQuestionnaire, titles } = related;
     if (row.provider_id === null) throw new Error("Thread state has no provider binding.");
     const common = {
       threadId: row.thread_id, provider: WorkbenchHarnessSchema.parse(row.provider_id), title: row.title,
@@ -706,7 +704,7 @@ export default class WorkbenchThreadStateRelationalRepository {
       settledAt: row.settled_at, gitHistoryCleanedAt: row.git_history_cleaned_at, mcpGeneration: row.mcp_generation,
       titleHistory: titles.map((title) => ({ title: title.title, usedAt: title.used_at })),
       profile: profile ? decodeProfileRow(profile) : null,
-      pendingQuestionnaire: questionnaires.pending, questionnaireHistory: questionnaires.history,
+      pendingQuestionnaire,
       ...related.git,
     };
     if (row.thread_kind === "topLevel") {

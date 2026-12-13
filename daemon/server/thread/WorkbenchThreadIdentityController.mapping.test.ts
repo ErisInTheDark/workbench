@@ -204,12 +204,12 @@ test("questionnaire ports retain WB identities through resolve, publication, cle
   const ports = createWorkbenchQuestionnaireStatePorts(owners, {
     getCanonicalThreadEntry: async () => storedEntry,
     setPendingQuestionnaire: async (_projectId, threadId, questionnaire) => {
-      questionnaires.replace(threadId, { pending: questionnaire, history: [] });
+      questionnaires.replace(threadId, questionnaire);
       observed.push({ threadId, questionnaire });
       return storedEntry;
     },
     clearPendingQuestionnaire: async (_projectId, threadId) => {
-      questionnaires.replace(threadId, { pending: null, history: [] });
+      questionnaires.replace(threadId, null);
       observed.push({ threadId, questionnaire: null });
       return storedEntry;
     },
@@ -225,9 +225,9 @@ test("questionnaire ports retain WB identities through resolve, publication, cle
     const pending = observed[0]?.questionnaire;
     assert.ok(pending);
     assert.equal(pending.turnId, turn.turnId);
-    assert.equal(questionnaires.read(parent.threadId).pending?.itemId, questionnaire.itemId);
+    assert.equal(questionnaires.read(parent.threadId)?.itemId, questionnaire.itemId);
     await ports.publishPending(parent.threadId, questionnaire);
-    assert.equal(questionnaires.read(parent.threadId).pending?.itemId, questionnaire.itemId);
+    assert.equal(questionnaires.read(parent.threadId)?.itemId, questionnaire.itemId);
     assert.equal((database.prepare("SELECT COUNT(*) AS count FROM workbench_transcript_item_identities WHERE id = ?")
       .get(questionnaire.itemId) as { count: number }).count, 1);
     const published = observed.length;
@@ -236,10 +236,10 @@ test("questionnaire ports retain WB identities through resolve, publication, cle
       ...questionnaire, itemId: randomUUID(),
     }), /item admission failed/);
     assert.equal(observed.length, published);
-    assert.equal(questionnaires.read(parent.threadId).pending?.itemId, questionnaire.itemId);
+    assert.equal(questionnaires.read(parent.threadId)?.itemId, questionnaire.itemId);
     await ports.clearPending(parent.threadId, questionnaire.requestKey);
     assert.equal(observed.at(-1)?.threadId, parent.threadId);
-    assert.equal(questionnaires.read(parent.threadId).pending, null);
+    assert.equal(questionnaires.read(parent.threadId), null);
     const notices: Array<{ threadId: string; requestKey: string | null }> = [];
     const stop = ports.subscribePending(notice => notices.push(notice));
     listener?.(parent.projectId, entry);

@@ -1,27 +1,17 @@
 /*
  * Exports:
- * - default WorkbenchThreadStateQuestionnaireRepository: persist one thread's canonical questionnaire source facts, including the permission
- *   subject a permission request asks about; answered history drops a one-time sign-in link.
- * - WorkbenchThreadQuestionnaires: pending request and ordered answered history.
+ * - default WorkbenchThreadStateQuestionnaireRepository: persist the questionnaire each thread waits on, including the permission subject a
+ *   permission request asks about and which questions are reactions; answered questionnaires live only in the transcript.
  */
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import { WorkbenchPermissionSubject } from "workbench-shared/workbench/thread/thread-permission-subject";
-import {
-  WorkbenchDurableQuestionnaireSchema, WorkbenchQuestionnaireHistoryEntrySchema,
-  type WorkbenchDurableQuestionnaire, type WorkbenchQuestionnaireHistoryEntryState,
-} from "workbench-shared/workbench/thread/thread-state";
+import { WorkbenchDurableQuestionnaireSchema, type WorkbenchDurableQuestionnaire } from "workbench-shared/workbench/thread/thread-state";
 import { isWorkbenchApprovalRequest } from "workbench-shared/workbench/thread/thread-user-input-requests";
-
-export interface WorkbenchThreadQuestionnaires {
-  pending: WorkbenchDurableQuestionnaire | null;
-  history: WorkbenchQuestionnaireHistoryEntryState[];
-}
 
 type QuestionnaireRow = {
   id: string;
   thread_id: string;
-  state: "pending" | "answered";
   turn_id: string | null;
   item_id: string | null;
   request_key: string;
@@ -29,119 +19,72 @@ type QuestionnaireRow = {
   title: string;
   summary: string;
   submit_label: string;
-  insert_after_item_id: string | null;
-  insert_after_item_index: number | null;
-  resolved_at: number | null;
-  history_index: number | null;
 };
 type QuestionRow = {
   questionnaire_id: string; question_index: number; question_id: string;
-  header: string; question: string; allow_other: 0 | 1; is_secret: 0 | 1;
+  header: string; question: string; allow_other: 0 | 1; is_secret: 0 | 1; reaction: 0 | 1;
 };
 type OptionRow = { questionnaire_id: string; question_index: number; option_index: number; label: string; description: string };
-type AnswerGroupRow = { questionnaire_id: string; question_id: string };
-type AnswerRow = { questionnaire_id: string; question_id: string; answer_index: number; answer: string };
 type PermissionRow = { questionnaire_id: string; subject: string };
-interface QuestionnaireBatch {
-  questions: Map<string, QuestionRow[]>;
-  options: Map<string, OptionRow[]>;
-  permissions: Map<string, PermissionRow>;
-  groups: Map<string, AnswerGroupRow[]>;
-  answers: Map<string, AnswerRow[]>;
-}
 
 export default class WorkbenchThreadStateQuestionnaireRepository {
   constructor(private readonly database: Database.Database) {}
 
-  read(threadId: string): WorkbenchThreadQuestionnaires {
+  read(threadId: string): WorkbenchDurableQuestionnaire | null {
     return this.readMany([threadId]).get(threadId)!;
   }
 
-  readMany(threadIds: readonly string[], pendingOnly = false): Map<string, WorkbenchThreadQuestionnaires> {
-    const result = new Map<string, WorkbenchThreadQuestionnaires>();
+  readMany(threadIds: readonly string[]): Map<string, WorkbenchDurableQuestionnaire | null> {
+    const result = new Map<string, WorkbenchDurableQuestionnaire | null>();
     for (let offset = 0; offset < threadIds.length; offset += 400) {
       const ids = threadIds.slice(offset, offset + 400);
       const placeholders = ids.map(() => "?").join(",");
-      const where = `thread_id IN (${placeholders})${pendingOnly ? " AND state = 'pending'" : ""}`;
-      const selection = `SELECT id FROM workbench_thread_questionnaires WHERE ${where}`;
-      const rows = this.database.prepare(`SELECT * FROM workbench_thread_questionnaires WHERE ${where} ORDER BY history_index`)
+      const selection = `SELECT id FROM workbench_thread_questionnaires WHERE thread_id IN (${placeholders})`;
+      const rows = this.database.prepare(`SELECT * FROM workbench_thread_questionnaires WHERE thread_id IN (${placeholders})`)
         .all(...ids) as QuestionnaireRow[];
-      const questions = this.database.prepare(`SELECT * FROM workbench_thread_questionnaire_questions WHERE questionnaire_id IN (${selection}) ORDER BY question_index`)
-        .all(...ids) as QuestionRow[];
-      const options = this.database.prepare(`SELECT * FROM workbench_thread_questionnaire_options WHERE questionnaire_id IN (${selection}) ORDER BY question_index, option_index`)
-        .all(...ids) as OptionRow[];
-      const groups = this.database.prepare(`SELECT * FROM workbench_thread_questionnaire_answer_groups WHERE questionnaire_id IN (${selection})`)
-        .all(...ids) as AnswerGroupRow[];
-      const answers = this.database.prepare(`SELECT * FROM workbench_thread_questionnaire_answers WHERE questionnaire_id IN (${selection}) ORDER BY question_id, answer_index`)
-        .all(...ids) as AnswerRow[];
-      const permissions = this.database.prepare(`SELECT * FROM workbench_thread_questionnaire_permissions WHERE questionnaire_id IN (${selection})`)
-        .all(...ids) as PermissionRow[];
-      const batch: QuestionnaireBatch = {
-        questions: Map.groupBy(questions, row => row.questionnaire_id),
-        options: Map.groupBy(options, row => row.questionnaire_id),
-        permissions: new Map(permissions.map(row => [row.questionnaire_id, row])),
-        groups: Map.groupBy(groups, row => row.questionnaire_id),
-        answers: Map.groupBy(answers, row => row.questionnaire_id),
-      };
-      const byThread = Map.groupBy(rows, row => row.thread_id);
-      for (const id of ids) result.set(id, this.decode(id, byThread.get(id) ?? [], batch));
-    }
-    return result;
-  }
-
-  private decode(threadId: string, rows: readonly QuestionnaireRow[], batch: QuestionnaireBatch): WorkbenchThreadQuestionnaires {
-    const result: WorkbenchThreadQuestionnaires = { pending: null, history: [] };
-    for (const row of rows) {
-      const request = this.readRequest(row, batch);
-      const common = {
-        request, requestKey: row.request_key, turnId: row.turn_id, itemId: row.item_id,
-      };
-      if (row.state === "pending") {
+      const questions = Map.groupBy(this.database.prepare(`
+        SELECT * FROM workbench_thread_questionnaire_questions WHERE questionnaire_id IN (${selection}) ORDER BY question_index
+      `).all(...ids) as QuestionRow[], row => row.questionnaire_id);
+      const options = Map.groupBy(this.database.prepare(`
+        SELECT * FROM workbench_thread_questionnaire_options WHERE questionnaire_id IN (${selection}) ORDER BY question_index, option_index
+      `).all(...ids) as OptionRow[], row => row.questionnaire_id);
+      const permissions = new Map((this.database.prepare(`
+        SELECT * FROM workbench_thread_questionnaire_permissions WHERE questionnaire_id IN (${selection})
+      `).all(...ids) as PermissionRow[]).map(row => [row.questionnaire_id, row]));
+      for (const id of ids) result.set(id, null);
+      for (const row of rows) {
+        const request = this.readRequest(row, questions.get(row.id) ?? [], options.get(row.id) ?? [], permissions.get(row.id));
         // Approvals are live-only; rows left by older builds can never be delivered, so the next replace drops them.
         if (isWorkbenchApprovalRequest(request)) continue;
-        if (result.pending) throw new Error("Thread has multiple pending questionnaires.");
-        result.pending = WorkbenchDurableQuestionnaireSchema.parse(common);
-      } else {
-        if (row.history_index !== result.history.length) throw new Error("Questionnaire history has incomplete ordering.");
-        result.history.push(WorkbenchQuestionnaireHistoryEntrySchema.parse({
-          ...common, threadId, resolvedAt: row.resolved_at,
-          insertAfterItemId: row.insert_after_item_id, insertAfterItemIndex: row.insert_after_item_index,
-          response: this.readResponse(row.id, batch),
+        result.set(row.thread_id, WorkbenchDurableQuestionnaireSchema.parse({
+          request, requestKey: row.request_key, turnId: row.turn_id, itemId: row.item_id,
         }));
       }
     }
     return result;
   }
 
-  replace(threadId: string, value: WorkbenchThreadQuestionnaires) {
-    const pending = value.pending === null ? null : WorkbenchDurableQuestionnaireSchema.parse(value.pending);
-    const history = value.history.map((entry) => WorkbenchQuestionnaireHistoryEntrySchema.parse(entry));
-    if (history.some((entry) => entry.threadId !== threadId)) throw new Error("Questionnaire history belongs to another thread.");
+  replace(threadId: string, value: WorkbenchDurableQuestionnaire | null) {
+    const pending = value === null ? null : WorkbenchDurableQuestionnaireSchema.parse(value);
     this.database.transaction(() => {
       this.database.prepare("DELETE FROM workbench_thread_questionnaires WHERE thread_id = ?").run(threadId);
-      if (pending) this.insert(threadId, pending, null);
-      history.forEach((entry, historyIndex) => this.insert(threadId, entry, historyIndex));
+      if (pending) this.insert(threadId, pending);
     })();
   }
 
-  private insert(threadId: string, entry: WorkbenchDurableQuestionnaire | WorkbenchQuestionnaireHistoryEntryState, historyIndex: number | null) {
-    const answered = "response" in entry;
+  private insert(threadId: string, entry: WorkbenchDurableQuestionnaire) {
     const id = randomUUID();
     this.database.prepare(`
-      INSERT INTO workbench_thread_questionnaires(
-        id, thread_id, state, turn_id, item_id, request_key, request_id, title, summary, submit_label,
-        insert_after_item_id, insert_after_item_index, resolved_at, history_index
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO workbench_thread_questionnaires(id, thread_id, turn_id, item_id, request_key, request_id, title, summary, submit_label)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
-      id, threadId, answered ? "answered" : "pending", entry.turnId, entry.itemId, entry.requestKey,
+      id, threadId, entry.turnId, entry.itemId, entry.requestKey,
       entry.request.id, entry.request.title, entry.request.summary, entry.request.submitLabel,
-      answered ? entry.insertAfterItemId : null, answered ? entry.insertAfterItemIndex : null,
-      answered ? entry.resolvedAt : null, historyIndex,
     );
     const questionStatement = this.database.prepare(`
       INSERT INTO workbench_thread_questionnaire_questions(
-        questionnaire_id, question_index, question_id, header, question, allow_other, is_secret
-      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        questionnaire_id, question_index, question_id, header, question, allow_other, is_secret, reaction
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const optionStatement = this.database.prepare(`
       INSERT INTO workbench_thread_questionnaire_options(questionnaire_id, question_index, option_index, label, description)
@@ -150,34 +93,24 @@ export default class WorkbenchThreadStateQuestionnaireRepository {
     const permission = entry.request.permission;
     if (permission) {
       this.database.prepare("INSERT INTO workbench_thread_questionnaire_permissions(questionnaire_id, subject) VALUES (?, ?)")
-        .run(id, JSON.stringify(answered ? WorkbenchPermissionSubject.answered(permission) : permission));
+        .run(id, JSON.stringify(permission));
     }
     entry.request.questions.forEach((question, questionIndex) => {
-      questionStatement.run(id, questionIndex, question.id, question.header, question.question, Number(question.allowOther), Number(question.isSecret));
+      questionStatement.run(
+        id, questionIndex, question.id, question.header, question.question,
+        Number(question.allowOther), Number(question.isSecret), Number(question.reaction === true),
+      );
       question.options.forEach((option, optionIndex) => {
         optionStatement.run(id, questionIndex, optionIndex, option.label, option.description);
       });
     });
-    if (!answered) return;
-    const groupStatement = this.database.prepare(`
-      INSERT INTO workbench_thread_questionnaire_answer_groups(questionnaire_id, questionnaire_state, question_id)
-      VALUES (?, 'answered', ?)
-    `);
-    const answerStatement = this.database.prepare(`
-      INSERT INTO workbench_thread_questionnaire_answers(questionnaire_id, question_id, answer_index, answer)
-      VALUES (?, ?, ?, ?)
-    `);
-    for (const [questionId, group] of Object.entries(entry.response.answers)) {
-      groupStatement.run(id, questionId);
-      group.answers.forEach((answer, answerIndex) => answerStatement.run(id, questionId, answerIndex, answer));
-    }
   }
 
-  private readRequest(row: QuestionnaireRow, batch: QuestionnaireBatch): WorkbenchDurableQuestionnaire["request"] {
-    const questions = batch.questions.get(row.id) ?? [];
-    const options = batch.options.get(row.id) ?? [];
+  private readRequest(
+    row: QuestionnaireRow, questions: readonly QuestionRow[], options: readonly OptionRow[], permissionRow: PermissionRow | undefined,
+  ): WorkbenchDurableQuestionnaire["request"] {
     // A subject that no longer conforms drops only itself, leaving an ordinary questionnaire.
-    const permission = WorkbenchPermissionSubject.read(batch.permissions.get(row.id)?.subject);
+    const permission = WorkbenchPermissionSubject.read(permissionRow?.subject);
     return {
       id: row.request_id, title: row.title, summary: row.summary, submitLabel: row.submit_label,
       ...(permission ? { permission } : {}),
@@ -190,22 +123,9 @@ export default class WorkbenchThreadStateQuestionnaireRepository {
             if (option.option_index !== optionIndex) throw new Error("Questionnaire has incomplete option ordering.");
             return { label: option.label, description: option.description };
           }),
+          ...(question.reaction ? { reaction: true as const } : {}),
         };
       }),
-    };
-  }
-
-  private readResponse(id: string, batch: QuestionnaireBatch): WorkbenchQuestionnaireHistoryEntryState["response"] {
-    const groups = batch.groups.get(id) ?? [];
-    const rows = batch.answers.get(id) ?? [];
-    return {
-      answers: Object.fromEntries(groups.map((group) => [
-        group.question_id,
-        { answers: rows.filter((row) => row.question_id === group.question_id).map((row, answerIndex) => {
-          if (row.answer_index !== answerIndex) throw new Error("Questionnaire has incomplete answer ordering.");
-          return row.answer;
-        }) },
-      ])),
     };
   }
 }

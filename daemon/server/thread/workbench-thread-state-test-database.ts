@@ -95,19 +95,9 @@ export function createThreadStateTestDatabase(sqlite = new Database(":memory:"))
     const lifecycle = record.lifecycle;
     const turnId = getWorkbenchLifecycleTurnId(lifecycle);
     if (turnId) admitTurn(record, turnId);
-    for (const questionnaire of [record.pendingQuestionnaire, ...record.questionnaireHistory ?? []]) {
-      if (!questionnaire) continue;
-      if (questionnaire.turnId) admitTurn(record, questionnaire.turnId);
-      for (const itemId of [questionnaire.itemId, "insertAfterItemId" in questionnaire ? questionnaire.insertAfterItemId : null]) {
-        if (typeof itemId === "string" && itemId) {
-          items.admit({
-            threadId: record.threadId,
-            itemId: WorkbenchItemIdSchema.parse(itemId),
-            sources: [],
-          });
-        }
-      }
-    }
+    const questionnaire = record.pendingQuestionnaire;
+    if (questionnaire?.turnId) admitTurn(record, questionnaire.turnId);
+    if (questionnaire?.itemId) items.admit({ threadId: record.threadId, itemId: WorkbenchItemIdSchema.parse(questionnaire.itemId), sources: [] });
   };
   const database: WorkbenchThreadStateStoreDatabase & WorkbenchSubagentPersistence
     & Pick<WorkbenchDatabaseController, "recordTurnProfile" | "readLatestTurnProfile"> & {

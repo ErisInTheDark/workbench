@@ -2143,8 +2143,7 @@ export default class WorkbenchTranscriptRepository {
       WHERE turn_id = @turnId AND state = 'pending'
         AND entry_key NOT LIKE @admission AND entry_key NOT LIKE @answer
         AND NOT EXISTS (
-          SELECT 1 FROM workbench_thread_questionnaires q
-          WHERE q.thread_id = thread_held_steers.thread_id AND q.state = 'pending'
+          SELECT 1 FROM workbench_thread_questionnaires q WHERE q.thread_id = thread_held_steers.thread_id
         )
     `).run({ turnId, endedAt, admission: ADMISSION_HOLD_PATTERN, answer: ANSWER_HOLD_PATTERN });
     this.#settlementChanges?.heldSteerTurnIds.add(turnId);
@@ -2168,7 +2167,7 @@ export default class WorkbenchTranscriptRepository {
             t.state NOT IN ('admitted', 'inProgress')
             AND s.entry_key NOT LIKE @agentHold AND s.entry_key NOT LIKE @reactionHold
             AND NOT EXISTS (
-              SELECT 1 FROM workbench_thread_questionnaires q WHERE q.thread_id = s.thread_id AND q.state = 'pending'
+              SELECT 1 FROM workbench_thread_questionnaires q WHERE q.thread_id = s.thread_id
             )
           )
         )

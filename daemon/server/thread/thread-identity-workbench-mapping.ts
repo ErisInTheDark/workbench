@@ -165,13 +165,5 @@ export async function mapWorkbenchThreadStateRequest(owners: NativeTranscriptIde
       ...("turnId" in request ? { turnId: turn?.turnId ?? request.turnId } : {}),
     } as WorkbenchThreadStateRequest;
   }
-  if (request.method === "workbench/thread-state/questionnaire/resolve") {
-    result = { ...result, entry: await mapNativeQuestionnaireHistory(owners, { threadId: request.threadId }, {
-      ...request.entry,
-      itemId: request.entry.itemId ?? null,
-      insertAfterItemId: request.entry.insertAfterItemId ?? null,
-      insertAfterItemIndex: request.entry.insertAfterItemIndex ?? null,
-    }) } as WorkbenchThreadStateRequest;
-  }
   return result;
 }

@@ -410,23 +410,6 @@ test("durable questionnaire state accepts proper questions and rejects approvals
   }).success, true);
   assert.equal(WorkbenchDurableQuestionnaireSchema.safeParse({ ...pending, request: { ...request, approval: {} } }).success, false);
 
-  const entry = {
-    insertAfterItemId: "item",
-    insertAfterItemIndex: 1,
-    itemId: "item",
-    request,
-    requestKey: "request-key",
-    resolvedAt: 2,
-    response: { answers: { route: { answers: ["Approve"] } } },
-    threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread"),
-    turnId: fixtureIdentitySchemas.WorkbenchTurnIdSchema.parse("turn"),
-  };
-  assert.equal(WorkbenchThreadStateRequestSchema.safeParse({
-    entry,
-    threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread"),
-    method: "workbench/thread-state/questionnaire/resolve",
-    projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"),
-  }).success, true);
   assert.equal(WorkbenchThreadStateRequestSchema.safeParse({
     threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread"),
     method: "workbench/thread-state/stop",

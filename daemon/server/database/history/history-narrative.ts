@@ -81,12 +81,19 @@ function renderQuestionnaire(request: WorkbenchUserInputRequest, response: Workb
         ? question.question.trim() || getSingleQuestionnaireSummaryLabel(request)
         : getQuestionnaireTopicLabel(question, index))
       || `Question ${index + 1}`;
-    const rendered = answers.map((answer) => {
+    const rendered = question.reaction ? renderReactionAnswer(answers) : answers.map((answer) => {
       const description = descriptions.get(answer);
       return description ? `**${answer}** — ${description}` : `**${answer}**`;
     }).join("; ");
     return `**Q: ${prompt}**\n\nA: ${rendered}`;
   }).filter(Boolean).join("\n\n");
+}
+
+/** Reaction picks by their labels, then the note. */
+function renderReactionAnswer(answers: readonly string[]) {
+  const { picked, note } = WorkbenchReactions.read(answers);
+  const labels = picked.map(reaction => `**${WorkbenchReactions.get(reaction).label}**`).join(", ");
+  return [labels, note].filter(Boolean).join(" — ");
 }
 
 /**
@@ -101,11 +108,7 @@ function renderSteerAnswer(answer: WorkbenchSteerAnswer) {
   return Object.entries(answer.questions).flatMap(([id, question]) => {
     const answers = answer.response.answers[id]?.answers.map(value => value.trim()).filter(Boolean) ?? [];
     if (!answers.length) return [];
-    if (answer.reactionQuestionIds.includes(id)) {
-      const { picked, note } = WorkbenchReactions.read(answers);
-      const labels = picked.map(reaction => `**${WorkbenchReactions.get(reaction).label}**`).join(", ");
-      return [`**Q: ${question.trim()}**\n\nA: ${[labels, note].filter(Boolean).join(" — ")}`];
-    }
+    if (answer.reactionQuestionIds.includes(id)) return [`**Q: ${question.trim()}**\n\nA: ${renderReactionAnswer(answers)}`];
     return [`**Q: ${question.trim()}**\n\nA: ${answers.map(value => `**${value}**`).join("; ")}`];
   }).join("\n\n");
 }

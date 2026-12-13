@@ -124,7 +124,6 @@ function legacyRecord(value: unknown, projectId: ProjectId) {
     orderAt: record.orderAt,
     pendingQuestionnaire: record.pendingQuestionnaire,
     providerObserved: false,
-    questionnaireHistory: record.questionnaireHistory,
     title: record.titleFallback,
   }, projectId);
 }
@@ -180,17 +179,18 @@ export function parseProjectImport(encoded: string, projectId: ProjectId): Proje
   if (Array.isArray(source.threads)) {
     const legacyFields = new Set([
       "archived", "harness", "lifecycle", "mcpGeneration", "orderAt", "pendingQuestionnaire",
-      "pinned", "questionnaireHistory", "snoozed", "threadId", "titleFallback",
+      "pinned", "snoozed", "threadId", "titleFallback",
     ]);
     source.threads.forEach((value, index) => {
-      const record = asRecord(value);
+      // Answered questionnaires live only in the transcript, so a legacy copy of them is left behind on purpose.
+      const { questionnaireHistory: _answered, ...record } = asRecord(value);
       if (Object.keys(record).some(key => !legacyFields.has(key))) throw new Error("Thread-state import contains unsupported legacy thread facts.");
       const actual = parsed.records[index]!;
       if (actual.entryKind !== "thread") throw new Error("Legacy thread changed its kind during import.");
       preserve(record, {
         ...actual.metadata, harness: actual.provider, threadId: actual.threadId,
         lifecycle: actual.lifecycle, mcpGeneration: actual.mcpGeneration, orderAt: actual.orderAt,
-        pendingQuestionnaire: actual.pendingQuestionnaire, questionnaireHistory: actual.questionnaireHistory,
+        pendingQuestionnaire: actual.pendingQuestionnaire,
         titleFallback: actual.title,
       }, "legacy thread facts");
     });

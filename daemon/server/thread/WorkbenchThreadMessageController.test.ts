@@ -342,6 +342,11 @@ async function questionnaireFixture(childHarness: WorkbenchHarness, options: {
   };
 }
 
+/** The answered questionnaire recorded into the transcript, its only record. */
+function recordedQuestionnaire(calls: ReadonlyArray<{ method: string; params: unknown }>) {
+  return calls.find(call => call.method === "recordQuestionnaire")?.params as WorkbenchQuestionnaireHistoryEntryState | undefined;
+}
+
 for (const childHarness of installedProviderKeys) {
   test(`${childHarness} parent messages settle shared questionnaires without provider discovery or turn history`, async () => {
     const h = await questionnaireFixture(childHarness);
@@ -353,14 +358,12 @@ for (const childHarness of installedProviderKeys) {
       await h.controller.send(request);
       assert.equal((await h.read())?.pendingQuestionnaire, null);
       assert.deepEqual(await h.answer, { response: { answers: { choice: { answers: [] } } } });
-      const settled = (await h.read())?.questionnaireHistory?.[0];
+      const settled = recordedQuestionnaire(h.calls);
       assert.equal(settled?.turnId, "delivered-child");
       assert.deepEqual(settled?.response, { answers: { choice: { answers: [] } } });
-      assert.deepEqual(h.calls.find(call => call.method === "recordQuestionnaire")?.params, settled);
       const delivery = h.calls.find(call => call.method === "messageAgent")?.params as Parameters<WorkbenchProviderThreads["messageAgent"]>[0];
       assert.equal(delivery.context, undefined);
       await h.controller.send(request);
-      assert.equal((await h.read())?.questionnaireHistory?.length, 1);
       assert.equal(h.calls.filter(call => call.method === "recordQuestionnaire").length, 1);
     } finally { await h.dispose(); }
   });
@@ -372,7 +375,7 @@ for (const childHarness of installedProviderKeys) {
         callerThreadId: "reviewer", cwd: "C:/repo", message: "Resume.", userVisibleSimpleVersion: "Resume.", name: "luna",
       });
       assert.equal((await h.read())?.pendingQuestionnaire, null);
-      assert.equal((await h.read())?.questionnaireHistory?.[0]?.turnId, "delivered-child");
+      assert.equal(recordedQuestionnaire(h.calls)?.turnId, "delivered-child");
       assert.equal(h.calls.filter(call => call.method === "messageAgent").length, 1);
     } finally { await h.dispose(); }
   });
@@ -402,7 +405,6 @@ test("ID-addressed messages are admitted as steers without settling a pending qu
     const admitted = h.calls.find(call => call.method === "messageAgent")?.params as Parameters<WorkbenchProviderThreads["messageAgent"]>[0];
     assert.equal(admitted.message.senderName, "review cancellation");
     assert.equal((await h.read())?.pendingQuestionnaire?.requestKey, h.question.requestKey);
-    assert.equal((await h.read())?.questionnaireHistory?.length ?? 0, 0);
     assert.equal(h.calls.some(call => call.method === "recordQuestionnaire"), false);
   } finally { await h.dispose(); }
 });
@@ -414,7 +416,6 @@ test("failed parent message admission retains the shared questionnaire and its l
       callerThreadId: "reviewer", cwd: "C:/repo", message: "Continue.", userVisibleSimpleVersion: "Continue.", name: "luna",
     }), /delivery rejected/u);
     assert.equal((await h.read())?.pendingQuestionnaire?.requestKey, h.question.requestKey);
-    assert.equal((await h.read())?.questionnaireHistory?.length ?? 0, 0);
     assert.equal(h.calls.some(call => call.method === "recordQuestionnaire"), false);
   } finally { await h.dispose(); }
 });
@@ -426,7 +427,7 @@ test("settling a parent message's question preserves a replacement published dur
       callerThreadId: "reviewer", cwd: "C:/repo", message: "Continue.", userVisibleSimpleVersion: "Continue.", name: "luna",
     });
     assert.equal((await h.read())?.pendingQuestionnaire?.requestKey, h.replacement.requestKey);
-    assert.equal((await h.read())?.questionnaireHistory?.[0]?.requestKey, h.question.requestKey);
+    assert.equal(recordedQuestionnaire(h.calls)?.requestKey, h.question.requestKey);
     assert.deepEqual(await h.answer, { response: { answers: { choice: { answers: [] } } } });
   } finally { await h.dispose(); }
 });
@@ -438,7 +439,6 @@ test("parent messages do not settle a replacement that reused the captured reque
       callerThreadId: "reviewer", cwd: "C:/repo", message: "Continue.", userVisibleSimpleVersion: "Continue.", name: "luna",
     });
     assert.equal((await h.read()).pendingQuestionnaire?.itemId, h.replacement.itemId);
-    assert.equal((await h.read()).questionnaireHistory?.length ?? 0, 0);
     assert.equal(h.calls.some(call => call.method === "recordQuestionnaire"), false);
   } finally { await h.dispose(); }
 });

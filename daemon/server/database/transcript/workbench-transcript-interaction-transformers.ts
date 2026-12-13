@@ -143,6 +143,7 @@ export function transformQuestionnaireEntry(
       question: question.question,
       allow_other: question.allowOther ? 1 : 0,
       is_secret: question.isSecret ? 1 : 0,
+      reaction: question.reaction ? 1 : 0,
     }));
     for (const [optionIndex, option] of question.options.entries()) {
       mutations.push(insertRow(interactionTables.threadInteractionOptions, {
