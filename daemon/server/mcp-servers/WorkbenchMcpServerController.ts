@@ -767,7 +767,7 @@ export default class WorkbenchMcpServerController {
     }
     const { keptLine, notes } = await this.#keep(this.options.downloads, caller.threadId, input.keep, result);
     return {
-      text: input.keepOnly ? `${notes}${keptLine}` : `${formatMcpToolResult(result)}${linkHint}${keptLine}`,
+      text: input.keepOnly ? `${notes}${keptLine}` : `${formatMcpToolResult(result, { kept: true })}${linkHint}${keptLine}`,
       isError: false,
     };
   }
@@ -775,7 +775,7 @@ export default class WorkbenchMcpServerController {
   async #keep(downloads: NonNullable<WorkbenchMcpServerOptions["downloads"]>, threadId: string, name: string, result: CallToolResult) {
     const value = readMcpResultValue(result);
     const kept = await downloads.keep(threadId, name, value);
-    // Text beside structured content renders that same data; only text beside a JSON text part is a note, such as a wrapper's truncation warning.
+    // keepOnly shows no result view, and text beside structured content is that view; only text beside a JSON text part is a note, such as a wrapper's truncation warning.
     const notes = result.structuredContent || typeof value === "string" ? [] : result.content.flatMap(part => {
       if (part.type !== "text") return [];
       try { JSON.parse(part.text); return []; } catch { return [`${part.text}\n`]; }

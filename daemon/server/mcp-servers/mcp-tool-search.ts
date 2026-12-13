@@ -4,7 +4,7 @@
  * - formatMcpToolListing: agent-facing text for `mcp_tools`; allowed tools first, then disabled ones under one hint; a query ranks matches (a wrapped server's own search leads) and adds TypeScript-like input types.
  * - formatWorkbenchToolSection: the same ranked text for Workbench's deferred tools under server `wb`.
  * - formatWorkbenchToolDetails: full specs of chosen Workbench tools, as a query would detail them.
- * - formatMcpToolResult: agent-facing text for one `mcp_call` result, including structured content its text does not already mirror.
+ * - formatMcpToolResult: agent-facing text for one `mcp_call` result; structured content prints only without text, else as its size and unseen links.
  * - readMcpResultValue/describeMcpKeptValue: a result as keepable data, and a one-line description of kept data.
  */
 import { isDeepStrictEqual } from "node:util";
@@ -12,6 +12,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { WORKBENCH_MCP_SERVER_NAME } from "workbench-shared/workbench/mcp/mcp-server-settings";
 import type { McpServerTool } from "./McpServerConnection";
 import { formatMcpInputSchema } from "./mcp-input-schema-text";
+import { mcpResultLinks } from "./mcp-result-links";
 
 /** `search` marks a wrapped server whose tools are found by query; `ranked` tools came from its own search, best first. */
 export type McpToolListing =
@@ -119,7 +120,8 @@ export function formatMcpToolListing(listings: readonly McpToolListing[], query:
   return `${blocks.join("\n\n")}\n`;
 }
 
-export function formatMcpToolResult(result: CallToolResult) {
+/** `kept` drops the omitted-size line, since the kept line already describes the data. */
+export function formatMcpToolResult(result: CallToolResult, options: { kept?: boolean } = {}) {
   const parts = result.content.map(part => {
     switch (part.type) {
       case "text": return part.text;
@@ -131,10 +133,22 @@ export function formatMcpToolResult(result: CallToolResult) {
     }
   }).filter(Boolean);
   const structured = result.structuredContent;
-  if (structured && !result.content.some(part => part.type === "text" && mirrors(part.text, structured))) {
-    parts.push(JSON.stringify(structured, null, 2));
+  const texts = result.content.flatMap(part => part.type === "text" ? [part.text] : []);
+  if (structured && !texts.some(text => mirrors(text, structured))) {
+    if (texts.length) parts.push(...omittedStructuredContent(structured, parts.join("\n"), options.kept === true));
+    else parts.push(JSON.stringify(structured, null, 2));
   }
   return `${parts.join("\n") || "(no content)"}\n`;
+}
+
+/** Text is the agent's view of a result; structured content beside it shrinks to its size and any links the text lacks. */
+function omittedStructuredContent(structured: Record<string, unknown>, shown: string, kept: boolean) {
+  const links = mcpResultLinks({ content: [], structuredContent: structured }).filter(link => !shown.includes(link));
+  const kilobytes = Math.max(1, Math.round(Buffer.byteLength(JSON.stringify(structured)) / 1024));
+  return [
+    ...kept ? [] : [`${kilobytes}KB structured content omitted.`],
+    ...links.length ? [`Links in structured content: ${links.join(" ")}`] : [],
+  ];
 }
 
 /** A result as data: its structured content, else its first JSON text part, else its text. */

@@ -1,5 +1,5 @@
 /*
- * No production exports. Protects that `mcp_call` text keeps every structured result field an agent needs.
+ * No production exports. Protects that `mcp_call` text shows a result's data once, with links its text lacks, and keepable values.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -42,6 +42,16 @@ test("structured fields beside a text sentence reach the agent", () => {
   });
   assert.match(text, /click the link/);
   assert.match(text, /https:\/\/example\.test\/authorize/);
+});
+
+test("structured content beside a text summary is omitted, keeping only its links", () => {
+  const text = formatMcpToolResult({
+    content: [{ type: "text", text: "24 frames compared, 2 differ." }],
+    structuredContent: { frames: [{ diff: "frame-detail-payload" }], report: "https://example.test/report" },
+  });
+  assert.match(text, /2 differ/);
+  assert.doesNotMatch(text, /frame-detail-payload/);
+  assert.match(text, /https:\/\/example\.test\/report/);
 });
 
 test("structured content mirrored as text prints once", () => {
