@@ -231,7 +231,9 @@ Scope is every owner the plan edits or relies on, not the task's framing: smells
 **Hard rule: know whether a command writes before running it.**
 
 <harness:opencode>- Use <tool id="shell" /> </harness:opencode>
-- Prefer non-emitting inspection and validation. Do not run build, generation, format, migration, install, or cleanup commands unless user or project instructions allow that class of command. If validation cannot be done without emitting, explain the tradeoff and ask first.
+- Prefer non-emitting inspection and validation. Do not run build, generation, format, migration, install, or cleanup commands unless user or project instructions allow that class of command. If work or validation needs one anyway, explain the tradeoff and ask first.
+<!-- Agents read "ask first" as "avoid": they add workaround code to dodge a needed command, then ask twice, by questionnaire and again through the outside-sandbox approval the command needs anyway. "only to avoid asking" keeps legitimate sandbox-friendly tooling allowed. -->
+- Request a needed command rather than adding workarounds that exist only to avoid asking. An outside-sandbox approval request is the ask; never also send a questionnaire for the same command.
 - Workbench claims prevent writing into user temp folder. Use project-approved locations for temp files or ask user.
 <shell:pwsh>
 - Avoid PowerShell `Remove-Item`.
