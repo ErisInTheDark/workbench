@@ -2,7 +2,7 @@
  * Exports:
  * - ThreadMessageNotSentError: expected pre-dispatch cancellation that silently restores composer input. Keywords: message, draft, cancellation.
  * - isThreadMessageNotSentError: classify expected not-sent cancellation without matching text. Keywords: message, error, classification.
- * - createThreadComposerMessageInput: build existing-thread text and image input from one composer draft.
+ * - createThreadComposerMessageInput: build existing-thread text, image and file input from one composer draft.
  * - runThreadComposerSubmission: await preservation and admission, then report cleanup without inviting a duplicate send.
  */
 
@@ -12,6 +12,7 @@ import {
   createComposerReferenceMessage,
   type ComposerReference,
 } from "workbench-shared/workbench/thread/composer-reference";
+import { attachmentInput } from "./composer-attachments";
 
 export function createThreadComposerMessageInput(
   message: string,
@@ -21,7 +22,7 @@ export function createThreadComposerMessageInput(
   const input: UserInput[] = [];
   const text = createComposerReferenceMessage(references, message);
   if (text) input.push({ type: "text", text, text_elements: [] });
-  for (const attachment of attachments) input.push({ type: "image", url: attachment.url });
+  for (const attachment of attachments) input.push(attachmentInput(attachment));
   return input;
 }
 

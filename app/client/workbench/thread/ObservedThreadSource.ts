@@ -32,6 +32,7 @@ import { createOptimisticItem } from "./thread-optimistic-items";
 import ThreadGitArcClaimObserver, { type ThreadGitArcClaimObserverPorts } from "./ThreadGitArcClaimObserver";
 import ThreadGitArcProposalObserver from "./ThreadGitArcProposalObserver";
 import { ThreadMessageNotSentError } from "./thread-message-submission";
+import { isUndeliveredFilePart } from "./composer-attachments";
 import {
   createThreadTurnsSlice, EMPTY_THREAD_STORE_STATE, type ThreadHead, type ThreadStoreSource, type ThreadStoreState,
 } from "./ThreadStore";
@@ -71,8 +72,8 @@ export interface ObservedThreadSourcePorts {
   /** App-owned snooze; `requestKey` interrupts that questionnaire's turn first, keeping the questionnaire. */
   snoozeThread: (threadId: string, requestKey?: string) => Promise<boolean>;
   reportError: (message: string) => void;
-  /** Saved composer attachments are app URLs; the daemon needs the image itself. */
-  resolveAttachmentUrl: (url: string) => Promise<string>;
+  /** Saved composer attachments are app URLs; the daemon needs an image's data and a file delivered to its own disk. */
+  resolveInput: (part: UserInput) => Promise<UserInput>;
 }
 
 /** The newest-turn window size; loading older turns raises it by the same step. */
@@ -159,13 +160,17 @@ function normalizeInput(input: readonly UserInput[]): UserInput[] {
         return path ? [{ type: "localImage", path }] : [];
       }
       case "skill":
-      case "mention": {
+      case "mention":
+      case "file": {
         const name = entry.name.trim();
         const path = entry.path.trim();
         return name && path ? [{ type: entry.type, name, path }] : [];
       }
+      // Audio never comes from a composer.
+      case "audio":
+      case "localAudio":
+        return [];
     }
-    return [];
   });
 }
 
@@ -348,17 +353,31 @@ export default function createObservedThreadSource(
       submitDraft: async () => { throw new Error("An existing thread cannot launch a draft."); },
       async send(input, options = {}) {
         const entry = requireEntry();
-        const normalized = await Promise.all(normalizeInput(input).map(async part => part.type === "image"
-          ? { ...part, url: await ports.resolveAttachmentUrl(part.url) } : part));
-        if (!normalized.length) throw new Error("Message input cannot be empty.");
-        await ports.connect();
-        if (disposed) throw new ThreadMessageNotSentError();
+        const raw = normalizeInput(input);
+        if (!raw.length) throw new Error("Message input cannot be empty.");
         const clientId = crypto.randomUUID();
-        const item = createOptimisticItem({ handle: clientId, clientUserMessageId: clientId, input: normalized, placement: "initial", status: "pending" });
-        const turn = withWorkbenchTurnAdmission({
-          id: `pending:${clientId}`, items: [item], status: "inProgress", error: null,
-          startedAt: Math.floor(Date.now() / 1000), completedAt: null, durationMs: null, itemsView: "full",
-        } satisfies Turn, "providerPending");
+        const overlay = (parts: typeof raw, status: "uploading" | "pending") => {
+          const item = createOptimisticItem({ handle: clientId, clientUserMessageId: clientId, input: parts, placement: "initial", status });
+          return withWorkbenchTurnAdmission({
+            id: `pending:${clientId}`, items: [item], status: "inProgress", error: null,
+            startedAt: Math.floor(Date.now() / 1000), completedAt: null, durationMs: null, itemsView: "full",
+          } satisfies Turn, "providerPending");
+        };
+        // Files deliver to the thread before the message can name them, so the message shows as uploading meanwhile.
+        if (raw.some(isUndeliveredFilePart)) {
+          pending.set(clientId, { clientId, turn: overlay(raw, "uploading"), startedTurnId: null, admitted: false, sawHold: false });
+          select(entry);
+        }
+        let normalized: typeof raw;
+        try {
+          normalized = await Promise.all(raw.map(part => ports.resolveInput(part)));
+          await ports.connect();
+        } catch (error) {
+          if (pending.delete(clientId) && !disposed) select(entry);
+          throw error;
+        }
+        if (disposed) throw new ThreadMessageNotSentError();
+        const turn = overlay(normalized, "pending");
         pending.set(clientId, { clientId, turn, startedTurnId: null, admitted: false, sawHold: false });
         select(entry);
         try {

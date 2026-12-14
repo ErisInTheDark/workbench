@@ -62,7 +62,7 @@ export interface WorkbenchDaemonRequestOwners {
   projectStore?: Pick<import("../store/WorkbenchProjectStore").default, "read" | "update">;
   providers?: Pick<WorkbenchProviderDispatcher, "get">;
   threadActions?: Pick<WorkbenchThreadActionController, "handle">;
-  launches?: Pick<WorkbenchThreadLaunchController, "launch" | "read">;
+  launches?: Pick<WorkbenchThreadLaunchController, "launch" | "read" | "resume">;
   presentationExport?: Pick<WorkbenchThreadStateController,
     "exportPresentationPage" | "exportPresentationManifestPage" | "readPresentationAttachmentChunk">;
   agents: Pick<WorkbenchAgentSkillCatalogController, "listAgents" | "readAgent" | "readProofOfWorkChecklists" | "readSkills" | "readWorkflowModes">;

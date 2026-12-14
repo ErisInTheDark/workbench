@@ -61,7 +61,8 @@ function readUserInput(value: unknown): UserInput | null {
       return path !== null ? { path, type } : null;
     }
     case "skill":
-    case "mention": {
+    case "mention":
+    case "file": {
       const name = asString(record.name);
       const path = asString(record.path);
       return name !== null && path !== null ? { name, path, type } : null;
@@ -103,6 +104,7 @@ function cloneUserInput(input: UserInput): UserInput {
       return { path: input.path, type: input.type };
     case "skill":
     case "mention":
+    case "file":
       return { name: input.name, path: input.path, type: input.type };
   }
 }

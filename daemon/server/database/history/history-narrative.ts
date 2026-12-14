@@ -63,6 +63,7 @@ function renderUserInput(input: readonly UserInput[]) {
       case "localImage": return IMAGE_PLACEHOLDER;
       case "skill": return `Skill: ${part.name} (${part.path})`;
       case "mention": return `Mention: ${part.name} (${part.path})`;
+      case "file": return `File: ${part.name} (${part.path})`;
     }
   }).filter(Boolean).join("\n\n");
 }

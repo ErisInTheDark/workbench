@@ -16,7 +16,9 @@ import {
 import { applyWorkbenchDatabaseSchema } from "workbench-shared/database/schema/schema-history";
 
 import WorkbenchAppStateRepository from "./WorkbenchAppStateRepository.ts";
-import { appStateSchema, appStateTables } from "workbench-shared/state/workbench-app-state-schema";
+import {
+  APP_STATE_STORED_ATTACHMENT_URL, appStateSchema, appStateTables,
+} from "workbench-shared/state/workbench-app-state-schema";
 import { preserveWorkbenchDatabaseBackup } from "workbench-shared/database/workbench-database-migration";
 import { DaemonIdSchema } from "workbench-shared/workbench/identity";
 
@@ -213,35 +215,37 @@ test("model disclosure table upgrades v16 without disturbing existing app prefer
   } finally { await repository.close(); }
 });
 
-test("v15 draft rows survive binary image table upgrade with a retained rollback backup", async context => {
+test("stored draft images move into attachment chunks, keep inline ones, and the old blob tables retire", async context => {
   const databasePath = await temporaryDatabase(context);
   const old = new Database(databasePath);
-  applyWorkbenchDatabaseSchema(old, appStateSchema, { targetVersion: 15 });
+  applyWorkbenchDatabaseSchema(old, appStateSchema, { targetVersion: 38 });
   old.prepare("INSERT INTO daemon_registrations(id,kind,created_at,revision) VALUES ('retained','local',0,1)").run();
   old.prepare("INSERT INTO composer_drafts(daemon_registration_id,project_id,thread_id,text,updated_at,deleted,revision) VALUES ('retained','project','thread','saved',1,0,2)").run();
-  old.prepare("INSERT INTO composer_draft_attachments(daemon_registration_id,project_id,thread_id,id,url) VALUES ('retained','project','thread','image','data:image/png;base64,YQ==')").run();
+  old.prepare("INSERT INTO composer_draft_attachments(daemon_registration_id,project_id,thread_id,id,url,position) VALUES ('retained','project','thread','stored','workbench:stored-image',0)").run();
+  old.prepare("INSERT INTO composer_draft_attachments(daemon_registration_id,project_id,thread_id,id,url,position) VALUES ('retained','project','thread','inline','data:image/png;base64,YQ==',1)").run();
+  old.prepare("INSERT INTO composer_draft_image_content(daemon_registration_id,project_id,thread_id,attachment_id,media_type,content) VALUES ('retained','project','thread','stored','image/webp',?)").run(Buffer.from([1, 2, 3]));
+  old.prepare("INSERT INTO questionnaire_drafts(daemon_registration_id,project_id,thread_id,request_key,updated_at,deleted,revision) VALUES ('retained','project','thread','question',1,0,3)").run();
+  old.prepare("INSERT INTO questionnaire_draft_attachments(daemon_registration_id,project_id,thread_id,request_key,key,url,position) VALUES ('retained','project','thread','question','answer','workbench:stored-image',0)").run();
+  old.prepare("INSERT INTO questionnaire_draft_image_content(daemon_registration_id,project_id,thread_id,request_key,attachment_id,media_type,content) VALUES ('retained','project','thread','question','answer','image/png',?)").run(Buffer.from([9]));
   old.close();
   const repository = new WorkbenchAppStateRepository({ databasePath });
   try {
     await repository.start();
-    assert.equal(repository.query(selectRows(appStateTables.composerDraftAttachments))[0]?.url,
-      "data:image/png;base64,YQ==");
-    assert.deepEqual(repository.query(selectRows(appStateTables.composerDraftImageContent)), []);
-    repository.commit(() => [insertRow(appStateTables.composerDraftImageContent, {
-      daemon_registration_id: "retained", project_id: "project", thread_id: "thread",
-      attachment_id: "image", media_type: "image/png", content: new Uint8Array([1, 2, 3]),
-    })]);
-    assert.deepEqual(repository.query(selectRows(appStateTables.composerDraftImageContent))[0]?.content,
-      Buffer.from([1, 2, 3]));
-    const backups = path.join(path.dirname(databasePath), "backups", path.basename(databasePath));
-    const files = await fs.readdir(backups);
-    assert.equal(files.length, 1);
-    const backup = new Database(path.join(backups, files[0]!), { readonly: true });
+    const attachments = repository.query(selectRows(appStateTables.composerDraftAttachments, { orderBy: [{ column: "position" }] }));
+    assert.deepEqual(attachments.map(row => [row.id, row.url, row.kind, row.media_type, row.bytes]), [
+      ["stored", APP_STATE_STORED_ATTACHMENT_URL, "image", "image/webp", 3],
+      ["inline", "data:image/png;base64,YQ==", "image", null, null],
+    ]);
+    assert.deepEqual(repository.query(selectRows(appStateTables.composerDraftAttachmentChunks))
+      .map(row => [row.attachment_id, row.chunk_index, Buffer.from(row.content)]), [["stored", 0, Buffer.from([1, 2, 3])]]);
+    const answer = repository.query(selectRows(appStateTables.questionnaireDraftAttachments))[0];
+    assert.deepEqual([answer?.url, answer?.media_type, answer?.bytes], [APP_STATE_STORED_ATTACHMENT_URL, "image/png", 1]);
+    assert.deepEqual(repository.query(selectRows(appStateTables.questionnaireDraftAttachmentChunks))
+      .map(row => Buffer.from(row.content)), [Buffer.from([9])]);
+    const database = new Database(databasePath, { readonly: true });
     try {
-      assert.equal(backup.pragma("user_version", { simple: true }), 15);
-      assert.equal((backup.prepare("SELECT url FROM composer_draft_attachments WHERE id='image'").get() as { url: string } | undefined)?.url,
-        "data:image/png;base64,YQ==");
-    } finally { backup.close(); }
+      assert.equal(database.prepare("SELECT name FROM sqlite_master WHERE name LIKE '%draft_image_content'").all().length, 0);
+    } finally { database.close(); }
   } finally { await repository.close(); }
 });
 

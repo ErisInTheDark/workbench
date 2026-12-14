@@ -3,6 +3,8 @@
  * - projectDaemonRequests: daemon requests for the project catalogue, trees, files, stores, discovery, inaccessible-project merges,
  *   creation, search, native file actions, and the agent, skill and proof-of-work checklist catalogues.
  * - WorkbenchFileWriteResult: successful save or optimistic-write conflict.
+ * - WorkbenchProjectFileFingerprintSchema/WorkbenchProjectFileLocateResultSchema (+types): find a dropped file already in a project.
+ * - PROJECT_FILE_FINGERPRINT_SLICE_BYTES: bytes hashed from each end of a fingerprinted file.
  * - WorkbenchAgentDefinitionResponse/WorkbenchSkillCatalogResponse/WorkbenchInstructionPack: agent and skill catalogue results.
  */
 import { z } from "workbench-shared/schema";
@@ -71,6 +73,22 @@ export interface WorkbenchSkillCatalogResponse {
 
 export type WorkbenchFileWriteResult = SaveFilePayload | SaveConflictPayload;
 
+/** Bytes hashed from each end of a file for its fingerprint; a file shorter than this hashes whole at both ends. */
+export const PROJECT_FILE_FINGERPRINT_SLICE_BYTES = 64 * 1024;
+/** What a browser knows of a dropped file: its name, size, modified time and SHA-256 of its first and last slice. */
+export const WorkbenchProjectFileFingerprintSchema = z.object({
+  projectId: z.string().min(1),
+  name: z.string().min(1).max(1024),
+  bytes: z.number().int().nonnegative(),
+  modifiedAtMs: z.number().int().nonnegative(),
+  headSha256: z.string().regex(/^[a-f0-9]{64}$/u),
+  tailSha256: z.string().regex(/^[a-f0-9]{64}$/u),
+}).strict();
+export type WorkbenchProjectFileFingerprint = z.infer<typeof WorkbenchProjectFileFingerprintSchema>;
+/** The one project file matching the fingerprint, absolute on the daemon; null when none or several do. */
+export const WorkbenchProjectFileLocateResultSchema = z.object({ path: z.string().min(1).nullable() }).strict();
+export type WorkbenchProjectFileLocateResult = z.infer<typeof WorkbenchProjectFileLocateResultSchema>;
+
 const recordSchema = z.object({}).passthrough();
 const fileWriteSchema = z.union([
   z.object({ actualMtimeMs: z.number(), error: z.string(), expectedMtimeMs: z.number(), path: z.string() }).passthrough(),
@@ -93,6 +111,9 @@ export const projectDaemonRequests = {
     route: "folder", result: WorkbenchProjectFileIndexResponseSchema,
   }),
   "project/file/read": defineDaemonRequest<{ path: string; projectId: string }, FilePayload>()({ route: "folder", result: FilePayloadSchema }),
+  "project/file/locate": defineDaemonRequest<WorkbenchProjectFileFingerprint, WorkbenchProjectFileLocateResult>()({
+    route: "folder", result: WorkbenchProjectFileLocateResultSchema,
+  }),
   "project/file/reset": defineDaemonRequest<
     { expectedMtimeMs: number; force?: boolean; path: string; projectId: string }, WorkbenchFileWriteResult
   >()({ route: "folder", result: fileWriteSchema }),

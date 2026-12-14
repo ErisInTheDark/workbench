@@ -554,6 +554,7 @@ function createWorkbenchCoreFeature(
     readProjectSkills: projectId => skillCatalog.readActivatableSkills(projectId),
     database, projects: projectCatalog, actions: threadActions, threadState: threadStateFeature,
     addressedFeedback: facts.addressedFeedback,
+    files: threadFiles,
     log: logProcess,
   });
   const { snapshot: projectSnapshot, search, store: projectStore, files: projectFiles } = projects;

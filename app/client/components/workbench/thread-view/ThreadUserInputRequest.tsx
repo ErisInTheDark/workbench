@@ -2,12 +2,13 @@
  * Exports:
  * - default ThreadUserInputRequest: render full or compact questionnaires (reaction questions' options as reaction buttons), including loading, live answers, previews, and history;
  *   a compact-first answer needs Enter held, or on touch a choice from the submit menu; hosts may put controls beside the title.
+ * - ThreadUserInputRequestFiles: how a hosting composer hands a live page dropped files.
  * Local components bind a keyed editing session; approval command, path and auto-review context render through ThreadApprovalContext,
  * and a forwarded approval names the subagent it is for beside its title.
  */
 "use client";
 
-import { useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import { applyAttachmentTextEdits, renumberAttachmentReferences } from "workbench-shared/workbench/thread/attachment-references";
@@ -19,7 +20,10 @@ import type {
   WorkbenchUserInputRequest,
   WorkbenchUserInputResponse,
 } from "workbench-shared/types";
-import { readClipboardImageDataUrls } from "../../../workbench/dom/clipboard";
+import { readTransferFiles } from "../../../workbench/dom/clipboard";
+import {
+  attachmentInput, createComposerAttachments, needsSaveBeforeSend, type ProjectFileLocate,
+} from "../../../workbench/thread/composer-attachments";
 import {
   buildInlineMentionHighlights,
   getActivatedWorkbenchSkillPathsForTextValues,
@@ -90,8 +94,15 @@ function isSingleChoiceQuestion (
   return isWorkbenchApprovalDecisionQuestion(question);
 }
 
+/** How a hosting composer hands this page dropped files, and recognises ones its project already holds. */
+export interface ThreadUserInputRequestFiles {
+  locate?: ProjectFileLocate;
+  onSink: (sink: ((files: readonly File[]) => void) | null) => void;
+}
+
 type InteractiveThreadUserInputRequestProps = {
   draft: WorkbenchQuestionnaireDraft | null;
+  files?: ThreadUserInputRequestFiles;
   highlightSources?: InlineMentionHighlightSources;
   mode: "live";
   onDraftChange: (update: DraftUpdate<WorkbenchQuestionnaireDraft>) => Promise<WorkbenchQuestionnaireDraft> | WorkbenchQuestionnaireDraft;
@@ -312,14 +323,16 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
       return;
     }
 
-    const supplementalInput = responseAttachments.map(attachment => ({
-      type: "image" as const, url: attachment.url,
-    }));
     const activatedSkillPaths = highlightSources
       ? getActivatedWorkbenchSkillPathsForTextValues(Object.values(responseCustomValues), highlightSources)
       : [];
     setError("");
-    await editing.session.submitAccepted(async () => {
+    await editing.session.submitAccepted(async draft => {
+      // A file reaches the thread from its saved app content, so one not saved yet saves before the answer sends.
+      const saved = responseAttachments.some(needsSaveBeforeSend) ? await interactiveProps.onDraftChange(() => draft) : null;
+      const supplementalInput = responseAttachments
+        .map(attachment => saved?.attachments.find(({ id }) => id === attachment.id) ?? attachment)
+        .map(attachmentInput);
       await interactiveProps.onSubmit(response, {
         ...(supplementalInput.length ? { supplementalInput } : {}),
         // Always claimed, even when empty, so the daemon can check them against its own skill catalog.
@@ -351,15 +364,31 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
       return;
     }
 
-    const hasImage = Array.from(event.clipboardData.items).some((item) => item.type.startsWith("image/"));
-    if (!hasImage) {
+    const files = readTransferFiles(event.clipboardData.items);
+    if (!files.length) {
       return;
     }
 
     event.preventDefault();
-    setError("");
-    void editing.session.attachImages(() => readClipboardImageDataUrls(event.clipboardData.items));
+    attachFiles(files);
   };
+
+  const attachFiles = (files: readonly File[]) => {
+    setError("");
+    void editing.session.addAttachments(async () => {
+      const { attachments: created, refused } = await createComposerAttachments(files, { locate: interactiveProps?.files?.locate });
+      if (refused.length) setError(refused.join(" "));
+      return created;
+    });
+  };
+  const latestAttachFiles = useRef(attachFiles);
+  latestAttachFiles.current = attachFiles;
+  const onFileSink = interactiveProps?.files?.onSink;
+  useEffect(() => {
+    if (!onFileSink) return;
+    onFileSink(files => latestAttachFiles.current(files));
+    return () => onFileSink(null);
+  }, [onFileSink]);
 
   const handleLastQuestionKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Escape") compactSubmitHold.cancel();

@@ -445,8 +445,14 @@ export const WorkspaceThreadMemberSchema = z.object({
   ref: z.preprocess(fromLegacyThreadMemberRef, z.discriminatedUnion("kind", [
     /** `provider`: the thread's running provider, so rows can act on it before their summary lands. */
     z.object({ kind: z.literal("thread"), threadId: WorkbenchThreadIdSchema, provider: ProviderKeySchema }).strict(),
-    /** `launching`: the app is launching this draft, so it stands in for its thread. */
-    z.object({ kind: z.literal("draft"), draftId: z.string().min(1), launching: z.literal(true).optional() }).strict(),
+    /**
+     * `launching`: the app is launching this draft, so it stands in for its thread; `uploading` while that launch still
+     * delivers the draft's files.
+     */
+    z.object({
+      kind: z.literal("draft"), draftId: z.string().min(1),
+      launching: z.literal(true).optional(), uploading: z.literal(true).optional(),
+    }).strict(),
   ])),
   /** Direct subagents holding active claims; their own rows are not listed, so the parent row carries their claims. */
   subagentClaims: WorkbenchSidebarSubagentClaimsSchema.optional(),

@@ -2,9 +2,10 @@
  * Exports:
  * - WorkbenchDropTargetRegistration/WorkbenchDropTargetHandle/WorkbenchDropTargetSnapshot: target registration and scoped live-selection contracts. Keywords: drag, drop, pointer, target.
  * - WorkbenchDragActivitySnapshot/WorkbenchDragSnapshot: stable lifecycle and live-coordinate snapshots. Keywords: drag, activity, pointer, snapshot.
- * - default WorkbenchDragController: own pointer threshold, cached target resolution, scoped notifications, body state, click suppression, and cleanup. Keywords: controller, lifecycle, boundary.
+ * - default WorkbenchDragController: own pointer threshold, cached target resolution, scoped notifications, body state, click suppression,
+ *   OS file drags (observeFileDrags), and cleanup.
  */
-import type { WorkbenchDragPayload, WorkbenchThreadDragPreview } from "./workbench-drag";
+import { WORKBENCH_FILE_DROP_TARGET_ID, type WorkbenchDragPayload, type WorkbenchThreadDragPreview } from "./workbench-drag";
 
 export interface WorkbenchDropTargetRegistration {
   boundary: HTMLElement | null;
@@ -120,6 +121,24 @@ export default class WorkbenchDragController {
     return true;
   }
 
+  /**
+   * Follows files dragged in from outside the app through the same targets, and swallows every file drop so a miss never
+   * makes the browser open the file. Returns the cleanup.
+   */
+  observeFileDrags(view: Window = window) {
+    const listeners = {
+      dragenter: this.handleFileDragOver,
+      dragover: this.handleFileDragOver,
+      dragleave: this.handleFileDragLeave,
+      drop: this.handleFileDrop,
+    } satisfies Record<string, (event: DragEvent) => void>;
+    for (const [type, listener] of Object.entries(listeners)) view.addEventListener(type, listener as EventListener, true);
+    return () => {
+      for (const [type, listener] of Object.entries(listeners)) view.removeEventListener(type, listener as EventListener, true);
+      if (this.pending?.payload.type === "files") this.finish();
+    };
+  }
+
   cancel() { this.finish(); }
 
   dispose() {
@@ -160,6 +179,55 @@ export default class WorkbenchDragController {
   };
 
   private readonly handlePointerCancel = () => { this.finish(); };
+
+  private readonly handleFileDragOver = (event: DragEvent) => {
+    const transfer = event.dataTransfer;
+    if (!transfer?.types.includes("Files") || (this.pending && this.pending.payload.type !== "files")) return;
+    event.preventDefault();
+    if (!this.pending) {
+      const count = transfer.items.length;
+      this.allowedTargetIds = new Set([WORKBENCH_FILE_DROP_TARGET_ID]);
+      this.pending = {
+        label: count === 1 ? "1 file" : `${count} files`,
+        payload: { count, files: [], type: "files" },
+        startX: event.clientX,
+        startY: event.clientY,
+      };
+      this.installGeometryInvalidation();
+    }
+    const selected = this.resolveTarget(event.clientX, event.clientY);
+    transfer.dropEffect = selected ? "copy" : "none";
+    const selectedRegistrationId = selected?.registrationId ?? null;
+    // Dragover repeats while the pointer rests, so only a move or a new target notifies.
+    if (this.snapshot.active && this.snapshot.x === event.clientX && this.snapshot.y === event.clientY
+      && this.snapshot.selectedRegistrationId === selectedRegistrationId) return;
+    this.update({
+      active: true,
+      label: this.pending.label,
+      payload: this.pending.payload,
+      selectedRegistrationId,
+      targetPreview: selected?.preview?.(this.pending.payload) ?? null,
+      x: event.clientX,
+      y: event.clientY,
+    });
+  };
+
+  /** Only leaving the window ends it; a drag that turns out to still be inside restarts on its next dragover. */
+  private readonly handleFileDragLeave = (event: DragEvent) => {
+    if (this.pending?.payload.type === "files" && event.relatedTarget === null) this.finish();
+  };
+
+  private readonly handleFileDrop = (event: DragEvent) => {
+    const transfer = event.dataTransfer;
+    if (!transfer?.types.includes("Files")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (this.pending?.payload.type !== "files") return;
+    const target = this.resolveTarget(event.clientX, event.clientY, true);
+    const files = [...transfer.files];
+    this.finish();
+    target?.onDrop({ count: files.length, files, type: "files" }, { x: event.clientX, y: event.clientY });
+  };
   private readonly invalidateGeometry = () => { this.geometryCache = null; };
   private readonly suppressClick = (event: MouseEvent) => { event.preventDefault(); event.stopPropagation(); };
 

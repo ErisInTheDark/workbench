@@ -172,7 +172,8 @@ export default class DraftSessionController<Draft extends DraftSessionContent> {
     return this.flush();
   }
 
-  async attachImages(read: () => Promise<readonly { url: string }[]>) {
+  /** Reads finish in any order but land in the order they started, so a slow first drop never lands after a later one. */
+  async addAttachments(read: () => Promise<readonly WorkbenchThreadComposerAttachmentDraft[]>) {
     if (this.#snapshot.isSubmitting) return;
     const operation = Symbol();
     this.#attachmentReads.set(operation, null);
@@ -180,28 +181,23 @@ export default class DraftSessionController<Draft extends DraftSessionContent> {
     try {
       const input = await read();
       if (!this.#attachmentReads.has(operation)) return;
-      const images = input.map(({ url }) => ({
-        id: typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-          ? crypto.randomUUID() : `attachment:${Date.now()}:${Math.random().toString(36).slice(2)}`,
-        url,
-      }));
-      this.#attachmentReads.set(operation, images);
+      this.#attachmentReads.set(operation, [...input]);
     } catch (error) {
       if (this.#attachmentReads.has(operation)) {
         this.#attachmentReads.set(operation, []);
-        this.reportError(error, "Unable to attach the pasted image.");
+        this.reportError(error, "Unable to attach those files.");
       }
     } finally {
       const error = this.#snapshot.error;
-      const images: WorkbenchThreadComposerAttachmentDraft[] = [];
+      const attached: WorkbenchThreadComposerAttachmentDraft[] = [];
       for (const [pending, batch] of this.#attachmentReads) {
         if (batch === null) break;
-        images.push(...batch);
+        attached.push(...batch);
         this.#attachmentReads.delete(pending);
       }
-      if (images.length) this.edit((draft) => ({
+      if (attached.length) this.edit((draft) => ({
         ...draft,
-        attachments: [...draft.attachments, ...images.filter((image) => !draft.attachments.some(({ id }) => id === image.id))],
+        attachments: [...draft.attachments, ...attached.filter((item) => !draft.attachments.some(({ id }) => id === item.id))],
       }));
       this.#publish({ isAttaching: this.#attachmentReads.size > 0, error });
     }

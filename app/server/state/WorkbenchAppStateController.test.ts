@@ -15,7 +15,7 @@ import { LogicalProjectIdSchema, ProjectIdSchema } from "workbench-shared/workbe
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
 import { appStateSchema } from "workbench-shared/state/workbench-app-state-schema";
 
-import WorkbenchAppStateController from "./WorkbenchAppStateController.ts";
+import WorkbenchAppStateController, { type DraftAttachmentContent } from "./WorkbenchAppStateController.ts";
 import WorkbenchAppStateRepository from "./WorkbenchAppStateRepository.ts";
 import { conformWorkbenchClientStateResponse } from "workbench-shared/state/workbench-client-state-conformance";
 import { workspaceObservationShape } from "workbench-shared/workbench/workspace/workspace-observation";
@@ -49,6 +49,72 @@ function projectedRecords(response: WorkbenchClientStateResponse) {
     change.change === "upsert" ? [change.record] : []
   ));
 }
+
+type AttachmentOwner = Parameters<WorkbenchAppStateController["readAttachment"]>[0];
+
+async function uploadImage(controller: WorkbenchAppStateController, identity: AttachmentOwner, id: string, bytes: Uint8Array) {
+  await controller.putAttachmentChunk(identity, id, 0, bytes);
+  return await controller.completeAttachment(identity, id, { kind: "image", count: 1, mediaType: "image/png" });
+}
+
+function content(stored: DraftAttachmentContent) {
+  return Buffer.concat([...stored.chunks()]);
+}
+
+test("a file saved in chunks reads back whole under its name, stays out of inline reads, and leaves with its draft", async context => {
+  const fixture = await controllerFixture(context);
+  const identity = { kind: "composerDraft" as const, daemonRegistrationId: fixture.daemonRegistrationId,
+    projectId: "project", threadId: "thread" };
+  const projection = { attachmentsAsUrls: true, browserStateId: "shared" };
+  try {
+    await fixture.controller.mutate({ action: "put", record: { ...identity, value: { text: "zip", attachments: [], updatedAt: 1 } } });
+    await fixture.controller.putAttachmentChunk(identity, "zip", 1, Buffer.from("world"));
+    await assert.rejects(fixture.controller.completeAttachment(identity, "zip", {
+      kind: "file", count: 2, mediaType: "application/zip", name: "repo.zip",
+    }), /incomplete/u);
+    await fixture.controller.putAttachmentChunk(identity, "zip", 0, Buffer.from("hello "));
+    const saved = await fixture.controller.completeAttachment(identity, "zip", {
+      kind: "file", count: 2, mediaType: "application/zip", name: "repo.zip",
+    }, projection);
+    const record = projectedRecords(saved).find(item => item.kind === "composerDraft");
+    assert.ok(record?.kind === "composerDraft");
+    assert.deepEqual({ ...record.value.attachments[0], url: undefined }, {
+      id: "zip", kind: "file", name: "repo.zip", bytes: 11, mediaType: "application/zip", url: undefined,
+    });
+    const stored = fixture.controller.readAttachment(identity, "zip");
+    assert.equal(stored && content(stored).toString(), "hello world");
+    assert.equal(stored?.name, "repo.zip");
+    // Reads without browser URLs inline images; a file keeps its stored marker instead of a gigabyte data URL.
+    const inline = projectedRecords(fixture.controller.read()).find(item => item.kind === "composerDraft");
+    assert.ok(inline?.kind === "composerDraft" && inline.value.attachments[0]?.kind === "file"
+      && !inline.value.attachments[0].url.startsWith("data:"));
+    // A later save naming it by URL keeps it; deleting the draft removes its content, so the same draft can start fresh.
+    await fixture.controller.mutate({ action: "put", record: { ...identity, value: record.value } });
+    assert.ok(fixture.controller.readAttachment(identity, "zip"));
+    await fixture.controller.mutate({ action: "delete", identity });
+    await fixture.controller.mutate({ action: "put", record: { ...identity, value: { text: "again", attachments: [], updatedAt: 2 } } });
+    assert.equal(fixture.controller.readAttachment(identity, "zip"), null);
+    await fixture.controller.putAttachmentChunk(identity, "zip", 0, Buffer.from("x"));
+  } finally { await fixture.controller.close(); }
+});
+
+test("a project file joins a draft as a pointer and an unsaved file cannot be named before its upload", async context => {
+  const fixture = await controllerFixture(context);
+  const identity = { kind: "questionnaireDraft" as const, daemonRegistrationId: fixture.daemonRegistrationId,
+    projectId: "project", threadId: "thread", requestKey: "question" };
+  const pointer = { id: "csv", kind: "projectFile" as const, name: "big.csv", path: "C:/repo/data/big.csv", bytes: 42 };
+  const value = { attachments: [pointer], customValues: {}, selectedValues: {}, updatedAt: 1 };
+  try {
+    await fixture.controller.mutate({ action: "put", record: { ...identity, value } });
+    const record = projectedRecords(fixture.controller.read()).find(item => item.kind === "questionnaireDraft");
+    assert.ok(record?.kind === "questionnaireDraft");
+    assert.deepEqual(record.value.attachments, [pointer]);
+    assert.equal(fixture.controller.readAttachment(identity, "csv"), null);
+    await assert.rejects(fixture.controller.mutate({ action: "put", record: { ...identity, value: { ...value, attachments: [
+      { id: "zip", kind: "file", url: "blob:local", name: "repo.zip", bytes: 1, mediaType: "application/zip" },
+    ] } } }), /uploaded before/u);
+  } finally { await fixture.controller.close(); }
+});
 
 test("file draft undo history survives saves, deltas and restart, and leaves with its draft", async context => {
   const fixture = await controllerFixture(context);
@@ -97,8 +163,8 @@ test("composer attachments preserve supplied order through unchanged URLs, uploa
     await fixture.controller.mutate({ action: "put", record: {
       ...identity, value: { text: "images", attachments: attachments.slice(1), updatedAt: 2 },
     } });
-    await fixture.controller.putAttachment(identity, "b-fourth", "image/png", new Uint8Array([1]));
-    await fixture.controller.putAttachment(identity, "a-second", "image/png", new Uint8Array([2]));
+    await uploadImage(fixture.controller, identity, "b-fourth", new Uint8Array([1]));
+    await uploadImage(fixture.controller, identity, "a-second", new Uint8Array([2]));
     assert.deepEqual(read(fixture.controller), ["a-second", "m-third", "b-fourth"]);
   } finally { await fixture.controller.close(); }
   const restarted = fixture.create();
@@ -338,14 +404,14 @@ test("binary draft images follow composer and questionnaire owners through proje
           ...identity, value: { attachments: [], customValues: { answer: "saved" }, selectedValues: {}, updatedAt: 1 },
         } });
       }
-      await fixture.controller.putAttachment(identity, "image", "image/png", image);
+      await uploadImage(fixture.controller, identity, "image", image);
     }
     await fixture.controller.remapProjects({
       daemonRegistrationId: fixture.daemonRegistrationId, aliases: [{ alias: "old", projectId }],
     });
     for (const identity of identities) {
       const stored = fixture.controller.readAttachment({ ...identity, projectId }, "image");
-      assert.deepEqual(stored?.content, Buffer.from(image));
+      assert.deepEqual(stored && content(stored), Buffer.from(image));
       assert.equal(stored?.mediaType, "image/png");
     }
   } finally { await fixture.controller.close(); }
@@ -353,7 +419,8 @@ test("binary draft images follow composer and questionnaire owners through proje
   try {
     await restarted.start();
     for (const identity of identities) {
-      assert.deepEqual(restarted.readAttachment({ ...identity, projectId }, "image")?.content, Buffer.from(image));
+      const stored = restarted.readAttachment({ ...identity, projectId }, "image");
+      assert.deepEqual(stored && content(stored), Buffer.from(image));
     }
   } finally { await restarted.close(); }
 });
@@ -639,7 +706,7 @@ test("composer and questionnaire draft children hydrate with their owning draft"
   const records = projectedRecords(snapshot);
   assert.equal(snapshot.kind, "snapshot");
   assert.deepEqual(records.flatMap(record => record.kind === "composerDraft"
-    ? [[record.threadId, record.value.attachments.map(attachment => attachment.url)]] : []).sort(), [
+    ? [[record.threadId, record.value.attachments.map(attachment => "url" in attachment ? attachment.url : null)]] : []).sort(), [
     ["other-thread", ["asset://other", "asset://second"]],
     ["thread", ["asset://image"]],
   ]);

@@ -81,6 +81,10 @@ export const threadDaemonRequests = {
   "thread/launch/read": defineDaemonRequest<{ launchId: string }, { state: WorkbenchThreadLaunchState | null }>()({
     route: "app", result: z.object({ state: WorkbenchThreadLaunchStateSchema.nullable() }).strict(),
   }),
+  // Continues a recorded launch with its own saved request; null state when none is recorded.
+  "thread/launch/resume": defineDaemonRequest<{ launchId: string }, { state: WorkbenchThreadLaunchState | null }>()({
+    route: "app", result: z.object({ state: WorkbenchThreadLaunchStateSchema.nullable() }).strict(),
+  }),
   // App-owned presentation exports.
   "thread/presentation/export": defineDaemonRequest<WorkbenchPresentationExportRequest, WorkbenchPresentationExportPage>()({
     route: "app", result: WorkbenchPresentationExportPageSchema,

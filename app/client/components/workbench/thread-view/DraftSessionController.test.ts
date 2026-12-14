@@ -4,7 +4,9 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { WorkbenchComposerInputDraft, WorkbenchQuestionnaireDraft } from "workbench-shared/types";
+import type {
+  WorkbenchComposerInputDraft, WorkbenchQuestionnaireDraft, WorkbenchThreadComposerAttachmentDraft,
+} from "workbench-shared/types";
 
 import DraftSessionController, { type DraftSessionContent, type DraftSessionPorts } from "./DraftSessionController";
 
@@ -41,34 +43,37 @@ function fixture<Draft extends DraftSessionContent>(initial: Draft, empty: () =>
 }
 
 const emptyComposer = (): WorkbenchComposerInputDraft => ({ text: "", attachments: [], updatedAt: 0 });
+const image = (url: string): WorkbenchThreadComposerAttachmentDraft => ({ id: url, url });
+const urls = (items: readonly WorkbenchThreadComposerAttachmentDraft[]) =>
+  items.map(item => item.kind === "projectFile" ? item.path : item.url);
 const emptyQuestionnaire = (): WorkbenchQuestionnaireDraft => ({ customValues: {}, selectedValues: {}, attachments: [], updatedAt: 0 });
 
 test("overlapping pastes retain invocation order even when the second read finishes first", async () => {
   const store = fixture(emptyComposer(), emptyComposer);
   const session = store.create();
-  const first = deferred<readonly { url: string }[]>();
-  const second = deferred<readonly { url: string }[]>();
-  const firstRead = session.attachImages(() => first.promise);
-  const secondRead = session.attachImages(() => second.promise);
-  second.resolve([{ url: "image:second" }, { url: "image:third" }]);
+  const first = deferred<readonly WorkbenchThreadComposerAttachmentDraft[]>();
+  const second = deferred<readonly WorkbenchThreadComposerAttachmentDraft[]>();
+  const firstRead = session.addAttachments(() => first.promise);
+  const secondRead = session.addAttachments(() => second.promise);
+  second.resolve([image("image:second"), image("image:third")]);
   await secondRead;
   assert.equal(session.getSnapshot().isAttaching, true);
-  first.resolve([{ url: "image:first" }]);
+  first.resolve([image("image:first")]);
   await firstRead;
   await session.flush();
-  assert.deepEqual(store.saved.attachments.map(image => image.url), ["image:first", "image:second", "image:third"]);
+  assert.deepEqual(urls(store.saved.attachments), ["image:first", "image:second", "image:third"]);
 });
 
 test("a failed leading read releases later images without hiding its error", async context => {
   context.mock.method(console, "error", () => undefined);
   const store = fixture(emptyComposer(), emptyComposer);
   const session = store.create();
-  const first = deferred<readonly { url: string }[]>();
-  const reading = session.attachImages(() => first.promise);
-  await session.attachImages(async () => [{ url: "image:second" }]);
+  const first = deferred<readonly WorkbenchThreadComposerAttachmentDraft[]>();
+  const reading = session.addAttachments(() => first.promise);
+  await session.addAttachments(async () => [image("image:second")]);
   first.reject(new Error("First image was unreadable"));
   await reading;
-  assert.deepEqual(session.getSnapshot().draft.attachments.map(item => item.url), ["image:second"]);
+  assert.deepEqual(urls(session.getSnapshot().draft.attachments), ["image:second"]);
   assert.match(session.getSnapshot().error, /unreadable/u);
   assert.equal(session.getSnapshot().isAttaching, false);
 });
@@ -121,17 +126,17 @@ test("questionnaire edits and screenshots survive repeated navigation and unchan
 test("late images append to the originating draft's latest content after leaving", async () => {
   const store = fixture(emptyComposer(), emptyComposer);
   const original = store.create();
-  const image = deferred<string>();
-  const attaching = original.attachImages(async () => [{ url: await image.promise }]);
+  const pasted = deferred<string>();
+  const attaching = original.addAttachments(async () => [image(await pasted.promise)]);
   original.detach();
   const reopened = store.create();
   reopened.edit((draft) => ({ ...draft, text: "newer text" }));
   await reopened.flush();
-  image.resolve("image:pasted");
+  pasted.resolve("image:pasted");
   await attaching;
   await original.flush();
   assert.equal(store.saved.text, "newer text");
-  assert.deepEqual(store.saved.attachments.map(({ url }) => url), ["image:pasted"]);
+  assert.deepEqual(urls(store.saved.attachments), ["image:pasted"]);
   assert.equal(original.getSnapshot().isAttaching, false);
 });
 
@@ -314,10 +319,10 @@ test("a new screenshot can start the next draft after successful submission", as
     return true;
   });
   session.receive({ ...emptyComposer(), text: "stale echo" });
-  await session.attachImages(async () => [{ url: "image:next-message" }]);
+  await session.addAttachments(async () => [image("image:next-message")]);
   await session.flush();
   assert.equal(store.saved.text, "");
-  assert.deepEqual(store.saved.attachments.map(({ url }) => url), ["image:next-message"]);
+  assert.deepEqual(urls(store.saved.attachments), ["image:next-message"]);
 });
 
 test("failed submission retains input and attachment failure unblocks submission", async (t) => {
@@ -327,10 +332,10 @@ test("failed submission retains input and attachment failure unblocks submission
   session.edit((draft) => ({ ...draft, text: "keep after rejection" }));
   assert.equal(await session.submit(async () => false), false);
   assert.equal(session.getSnapshot().draft.text, "keep after rejection");
-  const image = deferred<string>();
-  const reading = session.attachImages(async () => [{ url: await image.promise }]);
+  const read = deferred<string>();
+  const reading = session.addAttachments(async () => [image(await read.promise)]);
   assert.equal(await session.submit(async () => true), false);
-  image.reject(new Error("image read failed"));
+  read.reject(new Error("image read failed"));
   await reading;
   assert.equal(session.getSnapshot().isAttaching, false);
   assert.match(session.getSnapshot().error, /image read failed/u);
@@ -341,10 +346,10 @@ test("failed submission retains input and attachment failure unblocks submission
 test("reset invalidates an unfinished screenshot read", async () => {
   const store = fixture(emptyComposer(), emptyComposer);
   const session = store.create();
-  const image = deferred<string>();
-  const reading = session.attachImages(async () => [{ url: await image.promise }]);
+  const read = deferred<string>();
+  const reading = session.addAttachments(async () => [image(await read.promise)]);
   await session.reset();
-  image.resolve("image:cancelled");
+  read.resolve("image:cancelled");
   await reading;
   await session.flush();
   assert.deepEqual(store.saved.attachments, []);
@@ -359,7 +364,7 @@ test("retrying after a lost acknowledgement does not append the same screenshot 
     throw new Error("acknowledgement lost");
   };
   const session = store.create();
-  await session.attachImages(async () => [{ url: "image:once" }]);
+  await session.addAttachments(async () => [image("image:once")]);
   assert.equal(await session.flush(), false);
   store.ports.save = save;
   await session.flush();

@@ -1,7 +1,6 @@
 /*
  * Exports:
  * - formatWebUrlLabel/webHost: a url as host plus path, or its bare host, for step lines and links.
- * - formatWebBytes: a byte count as B, KB or MB.
  * - ThreadExternalUrl: an external link labelled by host and path, opening in a new tab.
  * - ThreadWebSource/ThreadWebSourceList: one web source as a list item (title link, host and date, two-line snippet) and their list.
  * - ThreadWebDetailLine: one muted label and value line inside a web step's details.
@@ -16,7 +15,7 @@ import type { WebFetchResult } from "workbench-shared/workbench/web/web-tool-res
 
 import MarkdownRender from "../../ui/MarkdownRender";
 import { isFailedStep, type StepState } from "./thread-step";
-import { truncateThreadText } from "./thread-view-formatters";
+import { formatByteSize, truncateThreadText } from "./thread-view-formatters";
 
 export function formatWebUrlLabel(url: string) {
   try {
@@ -34,12 +33,6 @@ export function webHost(url: string) {
   } catch {
     return null;
   }
-}
-
-export function formatWebBytes(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 export function ThreadExternalUrl({ children, url }: { children?: ReactNode; url: string }) {
@@ -104,7 +97,7 @@ export function ThreadWebFetchDetails({ fetched }: { fetched: WebFetchResult }) 
       <ThreadWebDetailLine label="URL" value={<ThreadExternalUrl url={fetched.url} />} />
       {fetched.title ? <ThreadWebDetailLine label="Title" value={fetched.title} /> : null}
       <ThreadWebDetailLine label="Saved" value={<code className="break-all font-mono text-[0.92em]">{fetched.path}</code>} />
-      <ThreadWebDetailLine label="Type" value={`${fetched.contentType} · ${formatWebBytes(fetched.bytes)}`} />
+      <ThreadWebDetailLine label="Type" value={`${fetched.contentType} · ${formatByteSize(fetched.bytes)}`} />
     </div>
   );
 }

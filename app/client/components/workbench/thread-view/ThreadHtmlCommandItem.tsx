@@ -15,7 +15,8 @@ import MarkdownRender from "../../ui/MarkdownRender";
 import { FileTextIcon, ListIcon, SearchIcon } from "../workbench-icons";
 import ThreadStepRow from "./ThreadStepRow";
 import { isFailedStep, stepLabel, stepLabels, type StepLabels, type StepState } from "./thread-step";
-import { formatWebBytes, formatWebUrlLabel, ThreadWebFetchDetails, threadWebPlainBody } from "./thread-web-parts";
+import { formatByteSize } from "./thread-view-formatters";
+import { formatWebUrlLabel, ThreadWebFetchDetails, threadWebPlainBody } from "./thread-web-parts";
 
 type Action = WorkbenchHtmlOperation["action"];
 type AnyResult = HtmlToolResult<Action>;
@@ -141,7 +142,7 @@ export default function ThreadHtmlCommandItem({ durationMs, operation, output, s
     details = read ? <ReadDetails result={read} /> : null;
   }
   const fetched = result?.fetched ?? null;
-  if (fetched) meta = [...meta, `fetched · ${formatWebBytes(fetched.bytes)}`];
+  if (fetched) meta = [...meta, `fetched · ${formatByteSize(fetched.bytes)}`];
   const renderContent = details && !failed
     ? () => <div className="space-y-2">
       {fetched ? <ThreadWebFetchDetails fetched={fetched} /> : null}

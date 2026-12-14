@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - WorkbenchPresentationRepositoryOptions: durable shared-presentation database path.
- * - default WorkbenchPresentationRepository: own project, draft, layout, thread-snooze, thread-pin and draft-import transactions, projecting compact launch
+ * - default WorkbenchPresentationRepository: own project, draft (incl. chunked images and files, project file pointers), layout,
+ *   thread-snooze, thread-pin and draft-import transactions, projecting compact launch
  *   history and one shared frozen snapshot per revision; folder registration merges projects whose folders all re-keyed
  *   into their successor identity.
  */
@@ -28,6 +29,10 @@ import type { DaemonId } from "workbench-shared/workbench/identity";
 import { isDaemonOwnedProject } from "workbench-shared/workbench/project/workbench-project-projection";
 import type { WorkbenchHarness } from "workbench-shared/types";
 import resolveWorkbenchDataRoot from "workbench-shared/workbench-data-root";
+import {
+  DRAFT_ATTACHMENT_CHUNK_BYTES, DRAFT_ATTACHMENT_MAX_CHUNKS, DRAFT_IMAGE_MAX_BYTES, DraftAttachmentCompletionSchema,
+  type DraftAttachmentCompletion,
+} from "workbench-shared/workbench/thread/draft-attachment-upload";
 
 export interface WorkbenchPresentationRepositoryOptions {
   databasePath?: string;
@@ -154,8 +159,11 @@ export default class WorkbenchPresentationRepository {
       GROUP BY logical_project_id, daemon_id, project_id
       ORDER BY revision DESC, logical_project_id, daemon_id, project_id
     `).all() as Array<Pick<DraftRow, "logical_project_id" | "daemon_id" | "project_id" | "revision">>;
-    const attachments = db.prepare("SELECT draft_id, id, media_type, content_hash FROM presentation_draft_attachments ORDER BY draft_id, position, id")
-      .all() as Array<Pick<PresentationRows["attachments"], "draft_id" | "id" | "media_type" | "content_hash">>;
+    const attachments = db.prepare(`
+      SELECT draft_id, id, kind, media_type, content_hash, content_length, file_name, file_path
+      FROM presentation_draft_attachments ORDER BY draft_id, position, id
+    `).all() as Array<Pick<PresentationRows["attachments"],
+      "draft_id" | "id" | "kind" | "media_type" | "content_hash" | "content_length" | "file_name" | "file_path">>;
     const references = this.readReferences();
     const folders = db.prepare("SELECT * FROM presentation_folders ORDER BY scope, position, id")
       .all() as PresentationRows["folders"][];
@@ -192,9 +200,12 @@ export default class WorkbenchPresentationRepository {
         pinned: Boolean(row.pinned), snoozed: Boolean(row.snoozed),
         updatedAt: row.updated_at, revision: row.revision, phase: row.phase,
         launchId: row.launch_id, acceptedThreadId: row.accepted_thread_id,
-        attachments: attachments.filter(item => item.draft_id === row.id).map(item => ({
-          id: item.id, mediaType: item.media_type, contentHash: item.content_hash,
-        })),
+        attachments: attachments.filter(item => item.draft_id === row.id).map(item => item.kind === "projectFile"
+          ? { id: item.id, kind: item.kind, name: item.file_name, path: item.file_path, bytes: item.content_length }
+          : item.kind === "file"
+            ? { id: item.id, kind: item.kind, mediaType: item.media_type, contentHash: item.content_hash,
+              name: item.file_name, bytes: item.content_length }
+            : { id: item.id, mediaType: item.media_type, contentHash: item.content_hash }),
       })),
       folders: folders.map(row => ({
         id: row.id, scope: row.scope, logicalProjectId: row.logical_project_id,
@@ -270,6 +281,7 @@ export default class WorkbenchPresentationRepository {
       case "setThreadSnoozes": this.setThreadSnoozes(mutation); break;
       case "setThreadPins": this.setThreadPins(mutation); break;
       case "deleteAttachment": this.deleteAttachment(mutation); break;
+      case "putProjectFileAttachment": this.putProjectFileAttachment(mutation); break;
       case "reserveLaunch": this.reserveLaunch(mutation); break;
       case "completeLaunch": this.completeLaunch(mutation); break;
       case "releaseLaunch": this.releaseLaunch(mutation); break;
@@ -280,23 +292,31 @@ export default class WorkbenchPresentationRepository {
     }
   }
 
+  /** A stored image or file's content; a project file has none. */
   readAttachment(draftId: string, id: string) {
     const db = this.requireDatabase();
-    const meta = db.prepare(
-      "SELECT media_type, content_length FROM presentation_draft_attachments WHERE draft_id = ? AND id = ?",
-    ).get(draftId, id) as { media_type: string; content_length: number } | undefined;
+    const meta = db.prepare(`
+      SELECT media_type, content_length, file_name FROM presentation_draft_attachments
+      WHERE draft_id = ? AND id = ? AND kind != 'projectFile'
+    `).get(draftId, id) as { media_type: string; content_length: number; file_name: string | null } | undefined;
     if (!meta) return undefined;
+    const chunk = db.prepare("SELECT content FROM presentation_attachment_chunks WHERE draft_id = ? AND attachment_id = ? AND chunk_index = ?");
     return {
       ...meta,
-      chunks: () => db.prepare(`
-        SELECT content FROM presentation_attachment_chunks
-        WHERE draft_id = ? AND attachment_id = ? ORDER BY chunk_index
-      `).iterate(draftId, id) as Iterable<{ content: Buffer }>,
+      // One query per chunk: a streamed gigabyte must not hold the connection's open cursor across every await.
+      *chunks(): Iterable<{ content: Buffer }> {
+        for (let index = 0; ; index += 1) {
+          const row = chunk.get(draftId, id, index) as { content: Buffer } | undefined;
+          if (!row) return;
+          yield row;
+        }
+      },
     };
   }
 
   putAttachmentChunk(draftId: string, id: string, index: number, bytes: Buffer) {
-    if (!Number.isSafeInteger(index) || index < 0 || !bytes.length || bytes.length > 1024 * 1024) {
+    if (!Number.isSafeInteger(index) || index < 0 || index >= DRAFT_ATTACHMENT_MAX_CHUNKS
+      || !bytes.length || bytes.length > DRAFT_ATTACHMENT_CHUNK_BYTES) {
       throw new Error("Attachment chunk is invalid.");
     }
     const db = this.requireDatabase();
@@ -315,12 +335,8 @@ export default class WorkbenchPresentationRepository {
     })();
   }
 
-  completeAttachment(draftId: string, id: string, count: number, mediaType: string, expectedHash: string) {
-    if (!Number.isSafeInteger(count) || count < 1 || count > 1024
-      || !/^image\/(?:png|jpeg|webp|gif)$/u.test(mediaType)
-      || !/^[a-f0-9]{64}$/u.test(expectedHash)) {
-      throw new Error("Attachment completion is invalid.");
-    }
+  completeAttachment(draftId: string, id: string, input: DraftAttachmentCompletion) {
+    const completion = DraftAttachmentCompletionSchema.parse(input);
     const db = this.requireDatabase();
     this.snapshot = null;
     db.transaction(() => {
@@ -341,17 +357,21 @@ export default class WorkbenchPresentationRepository {
         length += part.content.length;
         index += 1;
       }
-      if (index !== count) throw new Error("Attachment transfer is incomplete.");
-      if (hash.digest("hex") !== expectedHash) {
+      if (index !== completion.count) throw new Error("Attachment transfer is incomplete.");
+      if (completion.kind === "image" && length > DRAFT_IMAGE_MAX_BYTES) throw new Error("Draft image exceeds its size limit.");
+      // Browsers skip hashing large files; the server's digest is the one kept either way.
+      const contentHash = hash.digest("hex");
+      if (completion.hash && contentHash !== completion.hash) {
         throw new Error("Attachment content does not match its expected digest.");
       }
       db.prepare(`
-        INSERT INTO presentation_draft_attachments(draft_id, id, media_type, content_length, content_hash, position)
-        VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM presentation_draft_attachments WHERE draft_id = ?))
+        INSERT INTO presentation_draft_attachments(draft_id, id, media_type, content_length, content_hash, position, kind, file_name)
+        VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM presentation_draft_attachments WHERE draft_id = ?), ?, ?)
         ON CONFLICT(draft_id, id) DO UPDATE SET
           media_type = excluded.media_type, content_length = excluded.content_length,
-          content_hash = excluded.content_hash
-      `).run(draftId, id, mediaType, length, expectedHash, draftId);
+          content_hash = excluded.content_hash, kind = excluded.kind, file_name = excluded.file_name
+      `).run(draftId, id, completion.mediaType, length, contentHash, draftId, completion.kind,
+        completion.kind === "file" ? completion.name : null);
       db.prepare("UPDATE presentation_drafts SET revision = ? WHERE id = ?")
         .run(this.nextRevision(), draftId);
     })();
@@ -703,6 +723,21 @@ export default class WorkbenchPresentationRepository {
       .run(input.draftId, input.attachmentId);
     if (removed) db.prepare("UPDATE presentation_drafts SET revision = ? WHERE id = ?")
       .run(this.nextRevision(), input.draftId);
+  }
+
+  private putProjectFileAttachment(input: Extract<PresentationMutation, { kind: "putProjectFileAttachment" }>) {
+    const db = this.requireDatabase();
+    const draft = this.draft(input.draftId);
+    if (!draft || draft.phase !== "unsent" || draft.revision !== input.expectedRevision) {
+      throw new Error("Draft changed before the project file was attached.");
+    }
+    const { id, name, path: filePath, bytes } = input.attachment;
+    db.prepare(`
+      INSERT INTO presentation_draft_attachments(draft_id, id, media_type, content_length, content_hash, position, kind, file_name, file_path)
+      VALUES (?, ?, '', ?, '', (SELECT COALESCE(MAX(position), -1) + 1 FROM presentation_draft_attachments WHERE draft_id = ?), 'projectFile', ?, ?)
+      ON CONFLICT(draft_id, id) DO NOTHING
+    `).run(input.draftId, id, bytes, input.draftId, name, filePath);
+    db.prepare("UPDATE presentation_drafts SET revision = ? WHERE id = ?").run(this.nextRevision(), input.draftId);
   }
 
   private reserveLaunch(input: Extract<PresentationMutation, { kind: "reserveLaunch" }>) {

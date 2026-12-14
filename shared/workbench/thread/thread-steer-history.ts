@@ -75,6 +75,7 @@ function cloneUserInput(input: UserInput): UserInput {
     case "skill":
       return { name: input.name, path: input.path, type: input.type };
     case "mention":
+    case "file":
       return { name: input.name, path: input.path, type: input.type };
   }
   throw new Error("Unsupported steer history input.");

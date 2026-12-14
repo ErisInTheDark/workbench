@@ -64,7 +64,7 @@ test("presentation attachments admit bounded bytes and reject unsupported media"
     assert.equal(upload.status, 200);
     const completed = await fetch(`${origin}/api/workbench-presentation/drafts/${draftId}/attachments/image-1/complete`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ count: 1, mediaType: "image/png", hash }),
+      body: JSON.stringify({ kind: "image", count: 1, mediaType: "image/png", hash }),
     });
     assert.equal(completed.status, 200);
     const image = await fetch(`${origin}/api/workbench-presentation/drafts/${draftId}/attachments/image-1`);
@@ -72,9 +72,20 @@ test("presentation attachments admit bounded bytes and reject unsupported media"
     assert.deepEqual(Buffer.from(await image.arrayBuffer()), bytes);
     const rejected = await fetch(`${origin}/api/workbench-presentation/drafts/${draftId}/attachments/image-1/complete`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ count: 1, mediaType: "text/html", hash }),
+      body: JSON.stringify({ kind: "image", count: 1, mediaType: "text/html", hash }),
     });
-    assert.equal(rejected.status, 400);
+    assert.equal(rejected.status, 400, "an image must be a type providers read inline");
+    const fileUpload = await fetch(`${origin}/api/workbench-presentation/drafts/${draftId}/attachments/file-1/chunks/0`, {
+      method: "PUT", body: bytes,
+    });
+    assert.equal(fileUpload.status, 200);
+    const fileCompleted = await fetch(`${origin}/api/workbench-presentation/drafts/${draftId}/attachments/file-1/complete`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "file", count: 1, mediaType: "text/html", name: "page.html" }),
+    });
+    assert.equal(fileCompleted.status, 200, "a file keeps any type and needs no client hash");
+    const file = await fetch(`${origin}/api/workbench-presentation/drafts/${draftId}/attachments/file-1`);
+    assert.deepEqual(Buffer.from(await file.arrayBuffer()), bytes);
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
     owner.close();

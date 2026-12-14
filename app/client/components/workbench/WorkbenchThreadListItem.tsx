@@ -196,7 +196,7 @@ export default function WorkbenchThreadListItem({
   tooltipDetails?: ReactNode;
 }) {
   const { openContextMenu } = useWorkbenchContextMenu();
-  const hasComposerDraft = useWorkbenchComposerDraftPresence(
+  const composerDraft = useWorkbenchComposerDraftPresence(
     projectId,
     entry.entryKind === "draft" ? null : entry.threadId,
   );
@@ -220,8 +220,12 @@ export default function WorkbenchThreadListItem({
   const feedbackCount = entry.entryKind === "thread" && (lifecycle?.kind === "completed" || lifecycle?.kind === "stopped")
     ? facts?.addressedFeedbackCount ?? 0
     : 0;
+  const { hasComposerDraft } = composerDraft;
   const hasDraftImages = entry.entryKind === "draft"
-    && (isPinnedDraftSummaryEntry(entry) ? entry.hasAttachments : entry.draft.attachments.length > 0);
+    && (isPinnedDraftSummaryEntry(entry) ? entry.hasImages : entry.draft.attachments.some(item => (item.kind ?? "image") === "image"));
+  const draftFileCount = entry.entryKind !== "draft" ? composerDraft.fileCount
+    : isPinnedDraftSummaryEntry(entry) ? entry.fileCount
+      : entry.draft.attachments.filter(item => (item.kind ?? "image") !== "image").length;
   const draftReferenceKinds = entry.entryKind !== "draft" ? []
     : isPinnedDraftSummaryEntry(entry) ? entry.referenceKinds : entry.draft.referenceKinds;
   const titleContent = <span className="inline-flex min-w-0 items-center gap-1">
@@ -243,6 +247,7 @@ export default function WorkbenchThreadListItem({
   const projectName = projectLabelParts.flatMap(part => part ? [`${part}, `] : []).join("");
   const gitWorkLabels = [
     hasComposerDraft ? "unsent draft" : "",
+    draftFileCount ? `${draftFileCount} attached ${draftFileCount === 1 ? "file" : "files"}` : "",
     heldAgentMessageCount ? heldAgentMessageLabel(heldAgentMessageCount) : "",
     requiredTodoCount ? `${requiredTodoCount} required ${requiredTodoCount === 1 ? "todo" : "todos"}` : "",
     feedbackCount ? `${feedbackCount} addressed feedback ${feedbackCount === 1 ? "report" : "reports"}` : "",
@@ -375,7 +380,7 @@ export default function WorkbenchThreadListItem({
               group-has-[:focus-visible]/thread-row:invisible group-has-[:focus-visible]/thread-row:opacity-0
             ` : ""}
           `}>
-            <WorkbenchThreadEntryBadge claimedCount={activeClaimCount} feedbackCount={feedbackCount} hasComposerDraft={hasComposerDraft} heldAgentMessageCount={heldAgentMessageCount} proposalCount={proposalCount} stashedCount={stashedClaimCount} requiredTodoCount={requiredTodoCount} />
+            <WorkbenchThreadEntryBadge claimedCount={activeClaimCount} draftFileCount={draftFileCount} feedbackCount={feedbackCount} hasComposerDraft={hasComposerDraft} heldAgentMessageCount={heldAgentMessageCount} proposalCount={proposalCount} stashedCount={stashedClaimCount} requiredTodoCount={requiredTodoCount} />
             {PriorityIcon ? <span data-role="thread-priority-icon" data-thread-priority={priority} className={`inline-flex size-4 shrink-0 items-center justify-center ${swapMotionClassName}`} key={priority}><PriorityIcon size={16} /></span> : null}
             {trailing ?? rowTime}
           </span>
@@ -414,7 +419,7 @@ export default function WorkbenchThreadListItem({
           ) : undefined}
           metadata={(
             <span className="grid items-center">
-              <WorkbenchThreadEntryBadge claimedCount={activeClaimCount} feedbackCount={feedbackCount} hasComposerDraft={hasComposerDraft} heldAgentMessageCount={heldAgentMessageCount} proposalCount={proposalCount} stashedCount={stashedClaimCount} requiredTodoCount={requiredTodoCount} />
+              <WorkbenchThreadEntryBadge claimedCount={activeClaimCount} draftFileCount={draftFileCount} feedbackCount={feedbackCount} hasComposerDraft={hasComposerDraft} heldAgentMessageCount={heldAgentMessageCount} proposalCount={proposalCount} stashedCount={stashedClaimCount} requiredTodoCount={requiredTodoCount} />
             </span>
           )}
           statusIcon={<span className={`inline-flex ${swapMotionClassName}`} key={`icon:${status}`}><Icon className={`transition-colors ${statusClassName}`} size={16} /></span>}

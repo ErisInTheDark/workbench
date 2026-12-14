@@ -3,7 +3,8 @@
  * - SubagentTabPlacement: the folder owner label a tab shows for a child running in another folder.
  * - SubagentTab/SubagentTabLink: one subagent tab and its link: status icon, lock, coloured name, claim badge, hover tooltip and
  *   copy id/lock/settle menu, dragging its id into the composer; also shown wherever else a single subagent stands for its thread.
- * - default ThreadAgentTabs: render stably ordered agent tabs with a message board tab, Lock controls, status icons, folder labels, thread tooltips, claim badges, and settled-history disclosure.
+ * - default ThreadAgentTabs: render stably ordered agent tabs with a message board tab, Lock controls, status icons, folder labels, thread tooltips, claim badges,
+ *   settled-history disclosure, and file drops landing in each unsettled tab's thread draft.
  */
 import { Fragment, type MouseEvent, type ReactNode } from "react";
 
@@ -28,6 +29,9 @@ import { CompletedThreadIcon, LockIcon, MessagesCircleIcon, NeedsAttentionThread
 import { getThreadAgentAccentHue } from "../../../workbench/thread/thread-subagents";
 import type { IdentityAccentStyle } from "../../../workbench/identity-accent-color";
 import { useThread } from "../use-thread";
+import useReferenceLanding from "../use-reference-landing";
+import { useWorkbenchShellError } from "../workbench-shell-error-context";
+import ThreadFileDropTarget from "../ThreadFileDropTarget";
 import Tabs, { Tab, type TabUnderline } from "../../ui/Tabs";
 import ThreadAgentName from "./ThreadAgentName";
 import { tooltip } from "../../ui/tooltip-attributes";
@@ -96,6 +100,7 @@ function ThreadLifecycleStatusIcon({ accentChromaPercent, lifecycle, subagent }:
 export function SubagentTabLink({
   fallbackHarness,
   href,
+  onFiles,
   onSelect,
   onTogglePin,
   onToggleSettlement,
@@ -106,6 +111,8 @@ export function SubagentTabLink({
   /** The parent's provider, shown until the child's summary names its own. */
   fallbackHarness: WorkbenchHarness;
   href: string | undefined;
+  /** Lands files dropped on the tab in its thread's draft; absent where tabs take no drops. */
+  onFiles?: (files: readonly File[]) => void;
   onSelect: () => void;
   onTogglePin: () => void;
   onToggleSettlement: (settled: boolean) => void;
@@ -121,7 +128,7 @@ export function SubagentTabLink({
   // Live claims and thread-owned holds keep a child from settling, so the option is absent, matching thread rows.
   const settleable = (tab.subagent?.lifecycle?.kind === "completed" || tab.subagent?.lifecycle?.kind === "stopped")
     && !gitArcPreventsThreadSettlement(summary?.row.gitArc) && !getWorkbenchThreadSettlementHold(summary?.facts);
-  const hasComposerDraft = useWorkbenchComposerDraftPresence(projectId, tab.id);
+  const composerDraft = useWorkbenchComposerDraftPresence(projectId, tab.id);
   const { claimed: claimedCount, stashed: stashedCount } = getWorkbenchGitArcClaimCounts(summary?.row.gitArc);
   const accentChromaPercent = selected ? 90 : 55;
   return (
@@ -173,13 +180,15 @@ export function SubagentTabLink({
               } : undefined}
               variant="inline"
             >
+              {onFiles && !settled ? <ThreadFileDropTarget onDrop={onFiles} selectionPriority={300} /> : null}
               <ThreadLifecycleStatusIcon accentChromaPercent={accentChromaPercent} lifecycle={tab.subagent?.lifecycle ?? null} subagent={tab.subagent} />
               {tab.isPinned ? <LockIcon className="shrink-0" size={16} /> : null}
               <ThreadAgentName accentChromaPercent={accentChromaPercent} subagent={tab.subagent} thread={tab.thread} />
               {tab.suffix ? <span className="text-fg/muted">{tab.suffix}</span> : null}
               {tab.placement ? <WorkbenchThreadOwnerLabel owner={tab.placement.owner} project={tab.placement.project} /> : null}
               <span className="text-[0.72rem] font-normal text-fg/muted empty:hidden">
-                <WorkbenchThreadEntryBadge claimedCount={claimedCount} hasComposerDraft={hasComposerDraft} stashedCount={stashedCount}
+                <WorkbenchThreadEntryBadge claimedCount={claimedCount} draftFileCount={composerDraft.fileCount}
+                  hasComposerDraft={composerDraft.hasComposerDraft} stashedCount={stashedCount}
                   requiredTodoCount={summary?.facts.requiredTodoCount ?? 0} />
               </span>
             </Tab>
@@ -227,7 +236,15 @@ export default function ThreadAgentTabs ({
 }) {
   const mainThread = useThread(projectId, { kind: "provider", threadId: ThreadReferenceSchema.parse(mainThreadId) });
   const mainThreadLifecycle = mainThread.entry?.lifecycle ?? null;
+  const landing = useReferenceLanding();
+  const reportError = useWorkbenchShellError();
   if (!tabs.length && !hasSettledSubagents) return null;
+  const parentThreadId = ThreadReferenceSchema.parse(mainThreadId);
+  const landFiles = (target: Parameters<typeof landing.onFiles>[1]) => (files: readonly File[]) => {
+    void landing.onFiles(projectId, target, files).catch((error: unknown) => {
+      reportError?.(error instanceof Error ? error.message.slice(0, 500) : "Unable to attach those files.");
+    });
+  };
   const unsettledTabs = tabs.filter((tab) => !tab.subagent?.lifecycle?.settled);
   const settledTabs = tabs.filter((tab) => tab.subagent?.lifecycle?.settled);
   const renderTab = (tab: SubagentTab) => (
@@ -235,6 +252,7 @@ export default function ThreadAgentTabs ({
       fallbackHarness={mainThreadHarness}
       href={getThreadHref(tab.id)}
       key={tab.id}
+      onFiles={landFiles({ kind: "subagent", parentThreadId, threadId: ThreadReferenceSchema.parse(tab.id) })}
       onSelect={() => onSelectThread(tab.id)}
       onTogglePin={() => onTogglePin(tab.id)}
       onToggleSettlement={(settled) => onToggleSettlement(tab.id, settled)}
@@ -256,6 +274,9 @@ export default function ThreadAgentTabs ({
             underline={MAIN_UNDERLINE}
             variant="inline"
           >
+            {mainThreadLifecycle?.settled ? null : (
+              <ThreadFileDropTarget onDrop={landFiles({ kind: "provider", threadId: parentThreadId })} selectionPriority={300} />
+            )}
             <ThreadLifecycleStatusIcon lifecycle={mainThreadLifecycle} />
             <span>Main agent</span>
           </Tab>

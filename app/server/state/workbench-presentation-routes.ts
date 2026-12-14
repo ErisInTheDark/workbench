@@ -5,16 +5,13 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { logProcess } from "workbench-shared/process/process-log";
 import { z } from "workbench-shared/schema";
+import {
+  DRAFT_ATTACHMENT_CHUNK_BYTES, DraftAttachmentCompletionSchema,
+} from "workbench-shared/workbench/thread/draft-attachment-upload";
 import WorkbenchPresentationController from "./WorkbenchPresentationController.ts";
 
 const MAX_JSON_BYTES = 1_000_000;
-const MAX_CHUNK_BYTES = 1024 * 1024;
 const attachmentPath = /^\/api\/workbench-presentation\/drafts\/([^/]+)\/attachments\/([^/]+)(?:\/chunks\/(\d+)|\/complete)?$/u;
-const completeInput = z.object({
-  count: z.number().int().positive().max(1024),
-  mediaType: z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]),
-  hash: z.string().regex(/^[a-f0-9]{64}$/u),
-}).strict();
 
 async function readBody(request: IncomingMessage, maximum: number) {
   const chunks: Buffer[] = [];
@@ -59,15 +56,13 @@ export default class WorkbenchPresentationRoutes {
         if (match[3] !== undefined && request.method === "PUT") {
           const index = Number(match[3]);
           this.owner.putAttachmentChunk(draftId, attachmentId, index,
-            await readBody(request, MAX_CHUNK_BYTES));
+            await readBody(request, DRAFT_ATTACHMENT_CHUNK_BYTES));
           respond(response, 200, { accepted: true });
           return true;
         }
         if (url.pathname.endsWith("/complete") && request.method === "POST") {
-          const input = completeInput.parse(JSON.parse((await readBody(request, MAX_JSON_BYTES)).toString("utf8")));
-          respond(response, 200, this.owner.completeAttachment(
-            draftId, attachmentId, input.count, input.mediaType, input.hash,
-          ));
+          const completion = DraftAttachmentCompletionSchema.parse(JSON.parse((await readBody(request, MAX_JSON_BYTES)).toString("utf8")));
+          respond(response, 200, this.owner.completeAttachment(draftId, attachmentId, completion));
           return true;
         }
         if (match[3] === undefined && !url.pathname.endsWith("/complete") && request.method === "GET") {

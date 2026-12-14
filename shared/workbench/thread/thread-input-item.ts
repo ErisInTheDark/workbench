@@ -10,7 +10,8 @@ import { z } from "workbench-shared/schema";
 const delivery = z.enum(["pending", "sent", "failed", "interrupted"]);
 
 export const WorkbenchInputStateSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("optimistic"), placement: z.enum(["initial", "steer"]), status: delivery }),
+  // `uploading`: the input's files are still travelling to the thread, so nothing is sent yet.
+  z.object({ kind: z.literal("optimistic"), placement: z.enum(["initial", "steer"]), status: z.enum(["uploading", ...delivery.options]) }),
   z.object({ kind: z.literal("steer"), status: delivery }),
 ]);
 

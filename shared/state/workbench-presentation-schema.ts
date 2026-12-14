@@ -4,7 +4,7 @@
  * - presentationSchema: protected relational history for the shared presentation database.
  */
 import {
-  blob, booleanInteger, defineTable, enumText, evolveTable, foreignKey, integer, primaryKey, text, unique,
+  blob, booleanInteger, check, defineTable, enumText, evolveTable, foreignKey, integer, literal, primaryKey, sql, text, unique,
   type SelectRow, type TableDefinition,
 } from "../database/schema/schema-definition.ts";
 import {
@@ -172,18 +172,39 @@ const attachmentTableV1 = defineTable("presentation_draft_attachments", {
   content_length: integer().notNull().nonNegative(),
   content_hash: text().notNull(),
 }, table => ({ constraints: [primaryKey([table.draft_id, table.id])] }));
-const attachmentTable = evolveTable(attachmentTableV1, {
+const attachmentTableV2 = evolveTable(attachmentTableV1, {
   add: { position: integer().notNull().nonNegative().default(0) },
 });
+/** An image or stored file has chunks; a project file is only a pointer (no chunks, empty hash). */
+const attachmentTable = defineTable("presentation_draft_attachments", {
+  draft_id: text().notNull().references("presentation_drafts", "id"),
+  id: text().notNull(),
+  media_type: text().notNull(),
+  content_length: integer().notNull().nonNegative(),
+  content_hash: text().notNull(),
+  position: integer().notNull().nonNegative().default(0),
+  kind: enumText("image", "file", "projectFile").notNull().default("image"),
+  file_name: text(),
+  file_path: text(),
+}, table => ({ constraints: [
+  primaryKey([table.draft_id, table.id]),
+  check(sql`
+    (${table.kind} = ${literal("image")} AND ${table.file_name} IS NULL AND ${table.file_path} IS NULL)
+    OR (${table.kind} = ${literal("file")} AND ${table.file_name} IS NOT NULL AND ${table.file_path} IS NULL)
+    OR (${table.kind} = ${literal("projectFile")} AND ${table.file_name} IS NOT NULL AND ${table.file_path} IS NOT NULL)
+  `),
+] }));
 const attachments = defineTableHistory({
   current: attachmentTable,
   versions: [
     tableVersion({ schemaVersion: releases.initialPresentation.version,
       table: attachmentTableV1, migration: createTable(attachmentTableV1) }),
     tableVersion({ schemaVersion: releases.attachmentOrder.version,
-      table: attachmentTable, migration: addColumns({
-        from: attachmentTableV1, to: attachmentTable, columns: ["position"],
+      table: attachmentTableV2, migration: addColumns({
+        from: attachmentTableV1, to: attachmentTableV2, columns: ["position"],
       }) }),
+    tableVersion({ schemaVersion: releases.draftFileAttachments.version,
+      table: attachmentTable, migration: rebuildTable({ from: attachmentTableV2, to: attachmentTable }) }),
   ],
 });
 const attachmentChunks = initial(defineTable("presentation_attachment_chunks", {

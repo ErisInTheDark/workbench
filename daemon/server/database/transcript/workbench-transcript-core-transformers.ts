@@ -122,7 +122,7 @@ export function transformCoreTranscriptItem(
           image_detail: part.detail ?? null,
         });
       }
-      if (part.type === "skill" || part.type === "mention") {
+      if (part.type === "skill" || part.type === "mention" || part.type === "file") {
         return insertRow(itemTables.threadUserMessageParts, {
           item_id: itemId,
           part_index: partIndex,

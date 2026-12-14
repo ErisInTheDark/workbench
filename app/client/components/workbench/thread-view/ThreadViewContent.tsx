@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - default ThreadViewContent: lay out one thread view (transcript, pending task slices, composer, status, agent tabs) and own the state its
- *   sections share, including where its references are dragged out of and its waiting questionnaires (one pinnable into the composer).
+ *   sections share, including where its references are dragged out of, its waiting questionnaires (one pinnable into the composer),
+ *   and files dropped anywhere on it, which land in its composer.
  */
 "use client";
 
@@ -19,6 +20,7 @@ import { attachComposerDraftReference } from "../../../workbench/state/draft-per
 import { filterSubagentsByParentThreadId, sortWorkbenchSubagents } from "../../../workbench/thread/thread-subagents";
 import { WorkbenchFeedbackAddressingContext, type WorkbenchFeedbackAddressing } from "../address-feedback-context";
 import ContextualProjectProvider from "../ContextualProjectProvider";
+import ThreadFileDropTarget, { ThreadFileSinkContext, useThreadFileSinkOwner } from "../ThreadFileDropTarget";
 import { useThread } from "../use-thread";
 import { useThreads } from "../use-threads";
 import { useTranscript } from "../use-transcript";
@@ -211,6 +213,7 @@ export default memo(function ThreadViewContent ({
     composerSessionRef.current = session;
     onDraftSessionChange?.(session);
   }, [onDraftSessionChange]);
+  const composerFileSink = useThreadFileSinkOwner();
   const appFeedbackAddressing = useContext(WorkbenchFeedbackAddressingContext);
   const feedbackAddressing = useMemo<WorkbenchFeedbackAddressing>(() => ({
     ...appFeedbackAddressing,
@@ -297,6 +300,7 @@ export default memo(function ThreadViewContent ({
         proposalIntents: visibleGitArcProposalPresentation.intents,
       }}>
       <ThreadWaitingQuestionnairesContext.Provider value={waitingQuestionnaires}>
+      <ThreadFileSinkContext.Provider value={composerFileSink}>
         <div
           ref={threadViewRef}
           data-thread-component-style={styleScope}
@@ -304,7 +308,7 @@ export default memo(function ThreadViewContent ({
           data-thread-codeblock-wrap={threadCodeBlockWrap ? "true" : "false"}
           data-thread-project-file-link-boundary="true"
           className={joinClasses(
-            "mx-auto min-h-full w-full min-w-0 max-w-content overflow-x-clip md:overflow-x-visible",
+            "relative mx-auto min-h-full w-full min-w-0 max-w-content overflow-x-clip md:overflow-x-visible",
             showDraftComposer
               ? "flex flex-col"
               : "grid grid-cols-1 grid-rows-[1fr auto]",
@@ -314,6 +318,8 @@ export default memo(function ThreadViewContent ({
           onClick={handleThreadViewClick}
           style={{ fontSize: `${fontSizeRem}rem` }}
         >
+        {/* Anywhere on the view lands in its composer; tabs and rows inside it take their own drops first. */}
+        <ThreadFileDropTarget onDrop={files => composerFileSink.current?.(files)} selectionPriority={0} />
         <div
           hidden={showDraftComposer}
           data-thread-transcript="true"
@@ -415,6 +421,7 @@ export default memo(function ThreadViewContent ({
           )}
           data-thread-scroll-end={initialThreadContentReady ? "true" : undefined}
         />
+      </ThreadFileSinkContext.Provider>
       </ThreadWaitingQuestionnairesContext.Provider>
       </ThreadGitArcPresentationContext.Provider>
       </ThreadStoreGitArcObservationProvider>

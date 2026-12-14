@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchThreadEntryBadge: show ordered draft, held agent message, required-todo, feedback, proposal, live-claim, and saved-stash indicators; each eases in and out, and its count ticks when it changes.
+ * - default WorkbenchThreadEntryBadge: show ordered draft, draft file, held agent message, required-todo, feedback, proposal, live-claim, and saved-stash indicators; each eases in and out, and its count ticks when it changes.
  * - heldAgentMessageLabel: name a thread's count of agent messages waiting for the user.
  */
 "use client";
@@ -11,7 +11,7 @@ import {
 } from "../../tailwind/enter-motion-classes";
 import TickText from "../ui/TickText";
 import {
-  ArchiveIcon, ClipboardListIcon, ComposerDraftIcon, GitArcProposalIcon, MegaphoneIcon, MessageCircleMoreIcon, PennantIcon,
+  ArchiveIcon, ClipboardListIcon, ComposerDraftIcon, GitArcProposalIcon, MegaphoneIcon, MessageCircleMoreIcon, PaperclipIcon, PennantIcon,
   type IconProps,
 } from "./workbench-icons";
 import { FEEDBACK_TEXT_TONE_CLASS_NAME } from "./feedback-presentation";
@@ -54,6 +54,7 @@ function Indicator({ className = "", count, Icon, label, role }: {
 
 export default function WorkbenchThreadEntryBadge({
   claimedCount,
+  draftFileCount = 0,
   feedbackCount = 0,
   hasComposerDraft,
   heldAgentMessageCount = 0,
@@ -63,6 +64,8 @@ export default function WorkbenchThreadEntryBadge({
 }: {
   /** Active claims, including any rolled up from subagents. */
   claimedCount: number;
+  /** Non-image files waiting in the thread's unsent draft; images keep their own title glyph. */
+  draftFileCount?: number;
   /** Addressed feedback shown only when the parent row's lifecycle makes cleanup relevant. */
   feedbackCount?: number;
   hasComposerDraft: boolean;
@@ -78,6 +81,7 @@ export default function WorkbenchThreadEntryBadge({
     // Hidden while nothing shows, so it adds no gap; its display lingers while the last indicator eases out.
     <span className="hidden items-center gap-1.5 has-[>[data-shown=true]]:inline-flex [transition:display_var(--transition-duration-surface)_allow-discrete]">
       <Indicator count={hasComposerDraft ? null : 0} Icon={ComposerDraftIcon} label={() => "Unsent draft"} role="thread-composer-draft" />
+      <Indicator count={draftFileCount} Icon={PaperclipIcon} label={count => plural(count, "attached file", "attached files")} role="thread-draft-files" />
       <Indicator count={heldAgentMessageCount} Icon={MessageCircleMoreIcon} label={heldAgentMessageLabel} role="thread-held-agent-messages" />
       <Indicator count={requiredTodoCount} Icon={ClipboardListIcon} label={count => `${plural(count, "required todo", "required todos")}`} role="thread-todos" />
       <Indicator className={FEEDBACK_TEXT_TONE_CLASS_NAME} count={feedbackCount} Icon={MegaphoneIcon}

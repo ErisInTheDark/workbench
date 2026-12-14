@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchBrowserStateRegistryOptions: browser-state storage and diagnostic seams.
- * - default WorkbenchBrowserStateRegistry: own browser stores, shared revision-bound workspace reads, cloning, project
+ * - default WorkbenchBrowserStateRegistry: own browser stores, shared revision-bound workspace reads, chunked draft attachments, cloning, project
  *   adoption, forgetting removed logical projects, seed refresh, refusing browser writes of app-wide preferences, and disposal.
  */
 import fs from "node:fs/promises";
@@ -24,6 +24,7 @@ import WorkbenchAppStateRepository from "./WorkbenchAppStateRepository.ts";
 import type { WorkbenchDatabaseDiagnostic } from "workbench-shared/database/workbench-database-migration";
 import type { WorkbenchProjectAlias } from "workbench-shared/types";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
+import type { DraftAttachmentCompletion } from "workbench-shared/workbench/thread/draft-attachment-upload";
 
 type WorkspaceBindings = readonly { daemonId: string; attachedLocal: boolean; aliases?: readonly WorkbenchProjectAlias[] }[];
 interface WorkspaceRead {
@@ -255,13 +256,25 @@ export default class WorkbenchBrowserStateRegistry {
     return controller.readAttachment(identity, attachmentId);
   }
 
-  async putBrowserAttachment(browserStateId: string | undefined,
-    identity: WorkbenchClientStateAttachmentIdentity, attachmentId: string,
-    mediaType: "image/png" | "image/jpeg" | "image/webp" | "image/gif", content: Uint8Array) {
+  async readBrowserDaemonId(browserStateId: string | undefined, daemonRegistrationId: string) {
     const controller = await this.#controllerFor(browserStateId);
-    return controller.putAttachment(identity, attachmentId, mediaType, content, {
+    return controller.daemonIdFor(daemonRegistrationId);
+  }
+
+  async putBrowserAttachmentChunk(browserStateId: string | undefined,
+    identity: WorkbenchClientStateAttachmentIdentity, attachmentId: string, index: number, content: Uint8Array) {
+    const controller = await this.#controllerFor(browserStateId);
+    await controller.putAttachmentChunk(identity, attachmentId, index, content);
+  }
+
+  async completeBrowserAttachment(browserStateId: string | undefined,
+    identity: WorkbenchClientStateAttachmentIdentity, attachmentId: string, completion: DraftAttachmentCompletion) {
+    const controller = await this.#controllerFor(browserStateId);
+    const response = await controller.completeAttachment(identity, attachmentId, completion, {
       attachmentsAsUrls: true, browserStateId: browserStateId ?? "shared",
     });
+    this.#notifyBrowser(browserStateId, response.revision);
+    return response;
   }
 
   async registerBrowserDaemon(browserStateId: string | undefined, daemonId: string, attachedLocal: boolean) {

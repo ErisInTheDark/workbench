@@ -31,7 +31,11 @@ test("pinned draft summaries use app facts even when the source is offline", () 
     drafts: [{
       id: draftId, logicalProjectId: localId, target: location, prompt: "app draft", updatedAt: 2,
       phase: "unsent", revision: 1, pinned: true, snoozed: false, launchId: null, acceptedThreadId: null,
-      attachments: [{ id: "image", mediaType: "image/png", contentHash: "stored" }],
+      attachments: [
+        { id: "image", mediaType: "image/png", contentHash: "stored" },
+        { id: "zip", kind: "file", mediaType: "application/zip", contentHash: "stored", name: "repo.zip", bytes: 4 },
+        { id: "notes", kind: "projectFile", name: "notes.md", path: "C:/repo/notes.md", bytes: 2 },
+      ],
       selection: { kind: "custom", settings: { harness: "codex", model: "", agentPath: null,
         reasoningEffort: null, serviceTier: null } },
     }],
@@ -45,7 +49,8 @@ test("pinned draft summaries use app facts even when the source is offline", () 
   const entries = projectLogicalSummaries(projects, sources, snapshot).get(localId)!.pinnedThreads;
   assert.equal(entries.length, 1);
   assert.equal(entries[0]?.entry.entryKind === "draft" ? entries[0].entry.draftId : null, draftId);
-  assert.equal(entries[0]?.entry.entryKind === "draft" && entries[0].entry.hasAttachments, true);
+  assert.equal(entries[0]?.entry.entryKind === "draft" && entries[0].entry.hasImages, true);
+  assert.equal(entries[0]?.entry.entryKind === "draft" && entries[0].entry.fileCount, 2);
   assert.deepEqual(projectLogicalGroups(projects, {}, new Map(), snapshot).unarchivedProjectIds, [localId]);
   snapshot.drafts[0]!.phase = "deleted";
   assert.deepEqual(projectLogicalSummaries(projects, sources, snapshot).get(localId)!.pinnedThreads, []);
@@ -444,7 +449,7 @@ test("one logical project includes thread rows from both daemon folders", () => 
     [second, { projects: [{ projectId: concrete, revision: 1, error: null,
       freshness: "fresh" as const, entries: [entry("second-thread")] }] }],
   ]);
-  const rows = projectLogicalThreadRows(projectLogicalProjects(snapshot, new Map()), sidebars, snapshot, new Set());
+  const rows = projectLogicalThreadRows(projectLogicalProjects(snapshot, new Map()), sidebars, snapshot, new Map());
   assert.deepEqual(rows.map(row => [row.logicalProjectId, row.location.daemonId,
     row.entry.entryKind === "thread" ? row.entry.threadId : null]), [
     [remoteId, first, "first-thread"], [remoteId, second, "second-thread"],
@@ -484,7 +489,7 @@ test("app snoozes place and count rows on any daemon, waiting on targets elsewhe
     provider: "codex" as const, threadId: WorkbenchThreadIdSchema.parse("waiting"),
     lifecycle: { kind: "completed" as const, reason: "providerInactive" as const, settled: false },
     metadata: { archived: false as const, pinned: false, snoozed: false },
-  }] }] }]]), snapshot, new Set());
+  }] }] }]]), snapshot, new Map());
   const waiting = rows[0]!.entry;
   assert.ok(waiting.entryKind === "thread");
   assert.equal(waiting.metadata.snoozed, true);
@@ -526,7 +531,7 @@ test("an in-flight launch's draft holds its new thread's slot until accepted; an
   }] }]]);
   const launchingDraftId = "00000000-0000-4000-8000-000000000002";
   const titles = (snapshot: PresentationSnapshot) => projectLogicalThreadRows(
-    projectLogicalProjects(snapshot, new Map()), sources, snapshot, new Set([launchingDraftId]),
+    projectLogicalProjects(snapshot, new Map()), sources, snapshot, new Map([[launchingDraftId, "connecting" as const]]),
   ).map(row => row.entry.title);
 
   const idea = draft("00000000-0000-4000-8000-000000000001", "idea", 2, null);
@@ -593,7 +598,7 @@ test("merged project rows keep priority and lifecycle layers across daemon folde
       thread("snoozed", 10, attention),
     ] }] }],
   ]);
-  const rows = projectLogicalThreadRows(projectLogicalProjects(snapshot, new Map()), sources, snapshot, new Set());
+  const rows = projectLogicalThreadRows(projectLogicalProjects(snapshot, new Map()), sources, snapshot, new Map());
   const title = (entry: { title: string }) => entry.title;
   assert.deepEqual(rows.map(row => title(row.entry)), [
     "pinned", "claimed", "draft", "attention", "working", "complete", "snoozed", "settled",
@@ -677,7 +682,7 @@ test("observed daemon facts show Home rows without becoming persisted launch tar
       }],
     }],
   }]]);
-  const rows = projectLogicalThreadRows(projects, sidebars, snapshot, new Set());
+  const rows = projectLogicalThreadRows(projects, sidebars, snapshot, new Map());
   assert.equal(rows[0]?.entry.entryKind, "thread");
   assert.equal(rows[0]?.observedOnly, true);
 });

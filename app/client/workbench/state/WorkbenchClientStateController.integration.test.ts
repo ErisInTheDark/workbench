@@ -52,7 +52,7 @@ async function fixture(context: TestContext, failAttachment = false) {
     browserStateId, workspace: connection.workspace,
     fetcher: async (input, init) => {
       const url = new URL(String(input), origin);
-      assert.ok(url.protocol === "data:" || url.pathname === "/api/workbench-client-state/attachment");
+      assert.ok(url.protocol === "data:" || url.pathname.startsWith("/api/workbench-client-state/attachment"));
       if (failAttachment && !failedAttachment && init?.method === "PUT"
         && url.searchParams.get("attachmentId") === "second") {
         failedAttachment = true;
@@ -96,13 +96,15 @@ test("large composer and questionnaire image drafts recover after an upload fail
   const saved = await saveComposerDraft(f.state, target, update, { reason: "autosave", detached: false });
   assert.equal(saved?.attachments.length, 2);
   assert.ok(f.mutations.every(mutation => JSON.stringify(mutation).length < 1_000_000));
-  const savedUrl = saved?.attachments[1]?.url;
-  assert.ok(savedUrl);
-  assert.equal(await f.state.resolveDraftAttachmentUrl(savedUrl), image);
+  const savedImage = saved?.attachments[1];
+  assert.ok(savedImage && savedImage.kind !== "projectFile");
+  assert.deepEqual(await f.state.resolveDraftInput({ type: "image", url: savedImage.url }), { type: "image", url: image });
   const answer = await saveQuestionnaireDraft(f.state, () => ({ ...identity, requestKey: "question" }), current => ({
     ...current, attachments: [{ id: "answer", url: image }],
   }));
-  assert.equal(await f.state.resolveDraftAttachmentUrl(answer.attachments[0]!.url), image);
+  const answerImage = answer.attachments[0];
+  assert.ok(answerImage && answerImage.kind !== "projectFile");
+  assert.deepEqual(await f.state.resolveDraftInput({ type: "image", url: answerImage.url }), { type: "image", url: image });
   f.push(await f.registry.readBrowser(browserStateId, undefined, true));
   assert.equal(f.state.records("composerDraft")[0]?.value.attachments.length, 2);
   assert.equal(f.state.records("questionnaireDraft")[0]?.value.attachments.length, 1);

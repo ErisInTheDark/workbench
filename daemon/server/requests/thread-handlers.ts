@@ -92,6 +92,10 @@ export const threadRequestHandlers = defineDaemonRequestHandlers({
     const owner = launches(context);
     return { state: await owner.read(WorkbenchThreadLaunchReadSchema.parse(params).launchId) };
   },
+  "thread/launch/resume": async (params, context) => {
+    const owner = launches(context);
+    return { state: await owner.resume(WorkbenchThreadLaunchReadSchema.parse(params).launchId) };
+  },
   "thread/presentation/export": async (params, context) => {
     const owner = presentationExport(context);
     return await owner.exportPresentationPage(WorkbenchPresentationExportRequestSchema.parse(params));

@@ -1,5 +1,8 @@
 /*
  * Exports:
+ * - WorkbenchThreadLaunchFileUploadSchema/WorkbenchThreadLaunchFileUpload: a first-input file the app delivers once the thread
+ *   exists; the launch sends it as a `file` part.
+ * - WorkbenchDraftLaunchStage: what an app-run draft launch is doing: delivering files, or creating and sending.
  * - WorkbenchThreadLaunchRequestSchema/WorkbenchThreadLaunchRequest: immutable first-turn intent for one concrete daemon project.
  * - WorkbenchThreadLaunchLocationSchema/WorkbenchThreadLaunchLocation: daemon-captured ordered execution roots.
  * - WorkbenchThreadLaunchReadSchema: durable launch lookup.
@@ -11,11 +14,20 @@ import { WorkbenchMessageContextSchema, WorkbenchUserInputSchema } from "../prov
 import { WorkbenchComposerProfileSelectionSchema } from "./composer-profile-selection.ts";
 import { WorkbenchThreadAddressedFeedbackSchema } from "./thread-addressed-feedback.ts";
 
+export type WorkbenchDraftLaunchStage = "uploading" | "connecting";
+
+export const WorkbenchThreadLaunchFileUploadSchema = z.object({
+  type: z.literal("fileUpload"),
+  uploadId: z.uuid(),
+  name: z.string().min(1),
+}).strict();
+export type WorkbenchThreadLaunchFileUpload = z.infer<typeof WorkbenchThreadLaunchFileUploadSchema>;
+
 export const WorkbenchThreadLaunchRequestSchema = z.object({
   launchId: z.uuid(),
   projectId: ProjectIdSchema,
   profile: WorkbenchComposerProfileSelectionSchema,
-  firstInput: z.array(WorkbenchUserInputSchema).min(1),
+  firstInput: z.array(z.union([WorkbenchUserInputSchema, WorkbenchThreadLaunchFileUploadSchema])).min(1),
   clientMessageId: z.string().min(1),
   creationContext: WorkbenchMessageContextSchema.optional(),
   messageContext: WorkbenchMessageContextSchema.optional(),

@@ -27,7 +27,7 @@ import {
 } from "../workbench-icons";
 import { getWorkbenchThreadStatusClassName } from "../workbench-thread-status-colors";
 import type { DraftUpdate } from "./DraftSessionController";
-import ThreadUserInputRequest from "./ThreadUserInputRequest";
+import ThreadUserInputRequest, { type ThreadUserInputRequestFiles } from "./ThreadUserInputRequest";
 
 export interface ThreadWaitingQuestionnaire {
   key: string;
@@ -57,9 +57,10 @@ export interface ThreadWaitingQuestionnaire {
  * dismissing it takes the composer's stop slot at the far right, which a page the agent is not stopped on leaves empty.
  */
 export function ThreadWaitingQuestionnaireForm({
-  contentClassName, headerActions, highlightSources, item, presentation, spellCheck, submitTarget,
+  contentClassName, files, headerActions, highlightSources, item, presentation, spellCheck, submitTarget,
 }: {
   contentClassName?: string;
+  files?: ThreadUserInputRequestFiles;
   /** The page's own header buttons, such as its jump back; laid out with the form's own. */
   headerActions?: ReactNode;
   highlightSources?: InlineMentionHighlightSources;
@@ -75,6 +76,7 @@ export function ThreadWaitingQuestionnaireForm({
       cancelled={item.state === "kept"}
       contentClassName={contentClassName}
       draft={item.draft}
+      files={files}
       headerActions={headerActions}
       highlightSources={highlightSources}
       mode="live"

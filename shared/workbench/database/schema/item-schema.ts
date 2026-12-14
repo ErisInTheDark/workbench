@@ -373,7 +373,37 @@ const threadUserMessagePartsV1 = defineTable("thread_user_message_parts", {
     `),
   ],
 }));
-const threadUserMessagePartsHistory = initialHistory(threadUserMessagePartsV1);
+const threadUserMessagePartsV2 = defineTable("thread_user_message_parts", {
+  item_id: integer().notNull().references("thread_item_user_messages", "item_id", { onDelete: "CASCADE" }),
+  part_index: integer().notNull(),
+  part_type: enumText("text", "image", "localImage", "skill", "mention", "file").notNull(),
+  text: text(),
+  url: text(),
+  path: text(),
+  name: text(),
+  image_detail: enumText("auto", "low", "high", "original"),
+}, (table) => ({
+  constraints: [
+    primaryKey([table.item_id, table.part_index]),
+    check(sql`
+      (${table.part_type} = ${literal("text")} AND ${table.text} IS NOT NULL AND ${table.url} IS NULL AND ${table.path} IS NULL AND ${table.name} IS NULL AND ${table.image_detail} IS NULL)
+      OR (${table.part_type} = ${literal("image")} AND ${table.text} IS NULL AND ${table.url} IS NOT NULL AND ${table.path} IS NULL AND ${table.name} IS NULL)
+      OR (${table.part_type} = ${literal("localImage")} AND ${table.text} IS NULL AND ${table.url} IS NULL AND ${table.path} IS NOT NULL AND ${table.name} IS NULL)
+      OR (${table.part_type} IN (${literal("skill")}, ${literal("mention")}, ${literal("file")}) AND ${table.text} IS NULL AND ${table.url} IS NULL AND ${table.path} IS NOT NULL AND ${table.name} IS NOT NULL AND ${table.image_detail} IS NULL)
+    `),
+  ],
+}));
+const threadUserMessagePartsHistory = defineTableHistory({
+  current: threadUserMessagePartsV2,
+  versions: [
+    ...initialHistory(threadUserMessagePartsV1).versions,
+    tableVersion({
+      schemaVersion: databaseReleases.attachedFiles.version,
+      table: threadUserMessagePartsV2,
+      migration: rebuildTable({ from: threadUserMessagePartsV1, to: threadUserMessagePartsV2 }),
+    }),
+  ],
+});
 export const threadUserMessageParts = threadUserMessagePartsHistory.current;
 
 // A held steer waits outside the transcript until delivery creates its transcript item; dismissal is final.
@@ -432,7 +462,39 @@ const threadHeldSteerPartsV1 = defineTable("thread_held_steer_parts", {
     `),
   ],
 }));
-const threadHeldSteerPartsHistory = initialHistory(threadHeldSteerPartsV1, databaseReleases.heldSteerOverlay.version);
+const threadHeldSteerPartsV2 = defineTable("thread_held_steer_parts", {
+  steer_id: integer().notNull().references("thread_held_steers", "id", { onDelete: "CASCADE" }),
+  part_index: integer().notNull(),
+  part_type: enumText("text", "image", "localImage", "audio", "localAudio", "skill", "mention", "file").notNull(),
+  text: text(),
+  url: text(),
+  path: text(),
+  name: text(),
+  image_detail: enumText("auto", "low", "high", "original"),
+}, (table) => ({
+  constraints: [
+    primaryKey([table.steer_id, table.part_index]),
+    check(sql`
+      (${table.part_type} = ${literal("text")} AND ${table.text} IS NOT NULL AND ${table.url} IS NULL AND ${table.path} IS NULL AND ${table.name} IS NULL AND ${table.image_detail} IS NULL)
+      OR (${table.part_type} = ${literal("image")} AND ${table.text} IS NULL AND ${table.url} IS NOT NULL AND ${table.path} IS NULL AND ${table.name} IS NULL)
+      OR (${table.part_type} = ${literal("localImage")} AND ${table.text} IS NULL AND ${table.url} IS NULL AND ${table.path} IS NOT NULL AND ${table.name} IS NULL)
+      OR (${table.part_type} = ${literal("audio")} AND ${table.text} IS NULL AND ${table.url} IS NOT NULL AND ${table.path} IS NULL AND ${table.name} IS NULL AND ${table.image_detail} IS NULL)
+      OR (${table.part_type} = ${literal("localAudio")} AND ${table.text} IS NULL AND ${table.url} IS NULL AND ${table.path} IS NOT NULL AND ${table.name} IS NULL AND ${table.image_detail} IS NULL)
+      OR (${table.part_type} IN (${literal("skill")}, ${literal("mention")}, ${literal("file")}) AND ${table.text} IS NULL AND ${table.url} IS NULL AND ${table.path} IS NOT NULL AND ${table.name} IS NOT NULL AND ${table.image_detail} IS NULL)
+    `),
+  ],
+}));
+const threadHeldSteerPartsHistory = defineTableHistory({
+  current: threadHeldSteerPartsV2,
+  versions: [
+    ...initialHistory(threadHeldSteerPartsV1, databaseReleases.heldSteerOverlay.version).versions,
+    tableVersion({
+      schemaVersion: databaseReleases.attachedFiles.version,
+      table: threadHeldSteerPartsV2,
+      migration: rebuildTable({ from: threadHeldSteerPartsV1, to: threadHeldSteerPartsV2 }),
+    }),
+  ],
+});
 export const threadHeldSteerParts = threadHeldSteerPartsHistory.current;
 
 const threadItemAssistantMessagesV1 = defineTable("thread_item_assistant_messages", {

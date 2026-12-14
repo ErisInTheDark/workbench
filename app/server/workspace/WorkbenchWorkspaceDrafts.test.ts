@@ -78,9 +78,18 @@ async function fixture(
   const source = { daemon, get available() { return available; },
     retain: () => { retained++; return () => { retained--; }; } };
   const owners: WorkbenchWorkspaceDrafts[] = [];
+  const deliveries: Array<{ threadId: string; uploadId: string; name: string; content: string; stages: unknown[] }> = [];
+  let deliverable = true;
   const createOwner = () => {
-    const owner = new WorkbenchWorkspaceDrafts({
+    const owner: WorkbenchWorkspaceDrafts = new WorkbenchWorkspaceDrafts({
       presentation, sources: { get: id => { assert.equal(id, daemonId); return source; } },
+      transfers: { deliver: async (target, upload) => {
+        assert.equal(target, daemonId);
+        if (!deliverable) throw new Error("daemon went away");
+        const { chunks, ...identity } = upload;
+        deliveries.push({ ...identity, content: Buffer.concat([...chunks]).toString(), stages: [...owner.inFlight()] });
+        return { name: upload.name, path: `/threads/${upload.threadId}/${upload.name}` };
+      } },
       origin: () => "https://app.example", log: entry => warnings.push(plainProcessLog(entry)), canAdmit,
     });
     owners.push(owner);
@@ -92,7 +101,8 @@ async function fixture(
     await temporary.dispose();
   });
   return {
-    owner: createOwner(), createOwner, presentation, requests, warnings, draftId,
+    owner: createOwner(), createOwner, presentation, requests, warnings, draftId, deliveries,
+    deliverable: (value: boolean) => { deliverable = value; },
     draft: () => presentation.read().drafts.find(draft => draft.id === draftId)!,
     available: (value: boolean) => { available = value; },
     handle: (value: typeof handle) => { handle = value; },
@@ -324,23 +334,91 @@ test("in-flight launches are published from start until they settle", async cont
     entered.resolve();
     return accepted.promise.then(() => ({ phase: "accepted", launchId: request.launchId, threadId: randomUUID(), turnId: randomUUID() }));
   });
-  const seen: Array<readonly string[]> = [];
+  const seen: Array<ReadonlyArray<readonly [string, string]>> = [];
   f.owner.subscribe(() => seen.push([...f.owner.inFlight()]));
   const launching = f.owner.launch(f.draftId, f.draft().revision);
   await entered.promise;
-  assert.deepEqual([...f.owner.inFlight()], [f.draftId]);
+  assert.deepEqual([...f.owner.inFlight()], [[f.draftId, "connecting"]]);
   accepted.resolve({});
   await launching;
   await f.owner.drain();
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(seen, [[f.draftId], []]);
+  assert.deepEqual(seen, [[[f.draftId, "connecting"]], []]);
+});
+
+/** A saved draft carrying one stored file and one project file pointer. */
+function attachFiles(f: Awaited<ReturnType<typeof fixture>>) {
+  const uploadId = randomUUID();
+  f.presentation.putAttachmentChunk(f.draftId, uploadId, 0, Buffer.from("zip bytes"));
+  f.presentation.completeAttachment(f.draftId, uploadId, { kind: "file", count: 1, mediaType: "application/zip", name: "repo.zip" });
+  f.presentation.mutate({ kind: "putProjectFileAttachment", draftId: f.draftId, expectedRevision: f.draft().revision,
+    attachment: { id: "csv", name: "big.csv", path: "C:/local-project/big.csv", bytes: 3 } });
+  return uploadId;
+}
+
+test("a launch carrying a file uploads it to the created thread, shown as Uploading, then resumes as Connecting", async context => {
+  const f = await fixture(context);
+  const uploadId = attachFiles(f);
+  const threadId = randomUUID();
+  let sent: z.infer<typeof WorkbenchThreadLaunchRequestSchema> | null = null;
+  const stagesAtResume: unknown[] = [];
+  f.handle(async (method, params) => {
+    if (method === "models/list") return { data: [model] };
+    if (method === "thread/launch") {
+      sent = WorkbenchThreadLaunchRequestSchema.parse(params);
+      return { phase: "created", launchId: sent.launchId, threadId };
+    }
+    assert.equal(method, "thread/launch/resume");
+    stagesAtResume.push(...f.owner.inFlight());
+    return { state: { phase: "accepted", launchId: z.object({ launchId: z.uuid() }).parse(params).launchId, threadId, turnId: randomUUID() } };
+  });
+  assert.equal((await f.owner.launch(f.draftId, f.draft().revision)).threadId, threadId);
+  const request = sent as z.infer<typeof WorkbenchThreadLaunchRequestSchema> | null;
+  assert.deepEqual(request?.firstInput.slice(1), [
+    { type: "fileUpload", uploadId, name: "repo.zip" },
+    { type: "file", name: "big.csv", path: "C:/local-project/big.csv" },
+  ]);
+  assert.deepEqual(f.deliveries, [{ threadId, uploadId, name: "repo.zip", content: "zip bytes", stages: [[f.draftId, "uploading"]] }]);
+  assert.deepEqual(stagesAtResume, [[f.draftId, "connecting"]]);
+  assert.deepEqual(f.presentation.readAcceptedLaunch(f.draftId), { threadId, harness: "codex" });
+});
+
+test("a launch stopped after creating its thread is resumed by a later owner instead of discarding its draft", async context => {
+  const f = await fixture(context);
+  attachFiles(f);
+  const threadId = randomUUID();
+  let state: WorkbenchThreadLaunchState | null = null;
+  f.handle(async (method, params) => {
+    if (method === "models/list") return { data: [model] };
+    const { launchId } = z.object({ launchId: z.uuid() }).parse(params);
+    if (method === "thread/launch") return state = { phase: "created", launchId, threadId };
+    if (method === "thread/launch/read") return { state };
+    assert.equal(method, "thread/launch/resume");
+    return { state: state = { phase: "accepted", launchId, threadId, turnId: randomUUID() } };
+  });
+  f.deliverable(false);
+  await assert.rejects(f.owner.launch(f.draftId, f.draft().revision), /waiting for its files/u);
+  assert.equal(f.draft().phase, "submitting");
+  await f.owner.dispose();
+
+  f.deliverable(true);
+  const replacement = f.createOwner();
+  replacement.start();
+  await replacement.drain();
+  await new Promise(resolve => setImmediate(resolve));
+  await replacement.drain();
+  assert.deepEqual(f.presentation.readAcceptedLaunch(f.draftId), { threadId, harness: "codex" });
+  assert.equal(f.deliveries.length, 1);
+  assert.equal(f.requests.filter(request => request.method === "thread/launch").length, 1);
 });
 
 test("launch reads stored image bytes and disposal drains the accepted operation", async context => {
   const f = await fixture(context);
   const content = Buffer.from("owned image bytes");
   f.presentation.putAttachmentChunk(f.draftId, "image", 0, content);
-  f.presentation.completeAttachment(f.draftId, "image", 1, "image/png", createHash("sha256").update(content).digest("hex"));
+  f.presentation.completeAttachment(f.draftId, "image", {
+    kind: "image", count: 1, mediaType: "image/png", hash: createHash("sha256").update(content).digest("hex"),
+  });
   const entered = Promise.withResolvers<void>();
   const accepted = Promise.withResolvers<object>();
   let launchId = "";

@@ -79,17 +79,54 @@ test("attachment admission order survives replacement, removal and reopen", asyn
     } });
     const content = Buffer.from("image");
     const hash = createHash("sha256").update(content).digest("hex");
+    const image = { kind: "image" as const, count: 1, mediaType: "image/png" as const, hash };
     for (const id of ["z-first", "a-second", "m-third"]) {
       repository.putAttachmentChunk(draftId, id, 0, content);
-      repository.completeAttachment(draftId, id, 1, "image/png", hash);
+      repository.completeAttachment(draftId, id, image);
     }
-    repository.completeAttachment(draftId, "z-first", 1, "image/png", hash);
+    repository.completeAttachment(draftId, "z-first", image);
     assert.deepEqual(repository.read().drafts[0]!.attachments.map(item => item.id), ["z-first", "a-second", "m-third"]);
     repository.mutate({ kind: "deleteAttachment", draftId, attachmentId: "a-second",
       expectedRevision: repository.read().drafts[0]!.revision });
     await repository.close();
     await repository.start();
     assert.deepEqual(repository.read().drafts[0]!.attachments.map(item => item.id), ["z-first", "m-third"]);
+  } finally {
+    await repository.close();
+    await temporary.dispose();
+  }
+});
+
+test("a file completes without a client digest, streams back by chunk, and a project file joins as a pointer", async () => {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-presentation-");
+  const repository = new WorkbenchPresentationRepository({ databasePath: path.join(temporary.path, "presentation.sqlite3") });
+  try {
+    await repository.start();
+    repository.mutate({ kind: "registerLocations", daemonId: first, hostname: "desktop", catalog: catalog("/desktop/repo") });
+    repository.mutate({ kind: "putDraft", expectedRevision: null, draft: {
+      id: draftId, logicalProjectId: repository.read().projects[0]!.id,
+      target: { daemonId: first, projectId }, prompt: "files", selection, updatedAt: 1,
+    } });
+    repository.putAttachmentChunk(draftId, "zip", 0, Buffer.from("hello "));
+    repository.putAttachmentChunk(draftId, "zip", 1, Buffer.from("world"));
+    repository.completeAttachment(draftId, "zip", { kind: "file", count: 2, mediaType: "application/zip", name: "repo.zip" });
+    repository.mutate({ kind: "putProjectFileAttachment", draftId, expectedRevision: repository.read().drafts[0]!.revision,
+      attachment: { id: "csv", name: "big.csv", path: "/desktop/repo/big.csv", bytes: 9 } });
+    assert.deepEqual(repository.read().drafts[0]!.attachments, [
+      { id: "zip", kind: "file", mediaType: "application/zip", name: "repo.zip", bytes: 11,
+        contentHash: createHash("sha256").update("hello world").digest("hex") },
+      { id: "csv", kind: "projectFile", name: "big.csv", path: "/desktop/repo/big.csv", bytes: 9 },
+    ]);
+    const stored = repository.readAttachment(draftId, "zip");
+    // Reading the next chunk while another write runs proves no cursor stays open across the stream.
+    const chunks: Buffer[] = [];
+    for (const chunk of stored?.chunks() ?? []) {
+      chunks.push(chunk.content);
+      repository.mutate({ kind: "setDraftPriority", draftId, expectedRevision: repository.read().drafts[0]!.revision,
+        pinned: chunks.length === 1, snoozed: false });
+    }
+    assert.equal(Buffer.concat(chunks).toString(), "hello world");
+    assert.equal(repository.readAttachment(draftId, "csv"), undefined);
   } finally {
     await repository.close();
     await temporary.dispose();
@@ -602,11 +639,12 @@ test("incomplete imported attachments stay hidden and receipt blocks resurrectio
     assert.throws(() => repository.mutate({ kind: "finishImportDraft", daemonId: first,
       sourceId: "old-draft", sourceRevision: 3, draftId }), /incomplete/u);
     repository.putAttachmentChunk(draftId, "old-image", 0, content);
-    repository.completeAttachment(draftId, "old-image", 1, "image/png", contentHash);
+    repository.completeAttachment(draftId, "old-image", { kind: "image", count: 1, mediaType: "image/png", hash: contentHash });
     repository.mutate({ kind: "finishImportDraft", daemonId: first,
       sourceId: "old-draft", sourceRevision: 3, draftId });
     const imported = repository.read().drafts[0]!;
-    assert.equal(imported.attachments[0]?.contentHash, contentHash);
+    const attachment = imported.attachments[0];
+    assert.equal(attachment && "contentHash" in attachment ? attachment.contentHash : null, contentHash);
     assert.deepEqual(repository.readImportReceipts(first, [{ kind: "draft", sourceId: "old-draft" }]),
       [{ kind: "draft", sourceId: "old-draft" }]);
     repository.mutate({ kind: "deleteDraft", draftId, expectedRevision: imported.revision });

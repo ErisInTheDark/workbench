@@ -2,6 +2,7 @@
  * Exports:
  * - PresentationDraftReferenceSchema/PresentationDraftReference: a composer reference a new-thread draft keeps.
  * - PresentationDraftInputSchema/PresentationDraftInput: app-owned unsent content and one concrete target.
+ * - PresentationDraftAttachmentSchema/PresentationDraftAttachment: a saved draft image, stored file or project file pointer.
  * - PresentationMutationSchema/PresentationMutation: revision-checked presentation intents, incl. hiding project folders, thread snoozes and pins.
  * - PresentationSnapshotSchema/PresentationSnapshot: app drafts, layout, hidden folders, thread snoozes and pins, and compact accepted-launch history.
  * - WorkbenchPresentationRevisionEventSchema: compact app presentation change notice.
@@ -16,6 +17,17 @@ import { ComposerReferenceSchema } from "../workbench/thread/composer-reference.
 import { WorkbenchThreadAddressedFeedbackSchema } from "../workbench/thread/thread-addressed-feedback.ts";
 
 const revision = z.number().int().nonnegative();
+const attachmentId = z.string().min(1);
+/** No `kind` is an image; images and files have stored content, a project file is a pointer into the draft's project. */
+export const PresentationDraftAttachmentSchema = z.union([
+  z.object({ id: attachmentId, kind: z.literal("file"), mediaType: z.string().min(1), contentHash: z.string().min(1),
+    name: z.string().min(1), bytes: revision }).strict(),
+  z.object({ id: attachmentId, kind: z.literal("projectFile"), name: z.string().min(1), path: z.string().min(1),
+    bytes: revision }).strict(),
+  z.object({ id: attachmentId, kind: z.literal("image").optional(), mediaType: z.string().min(1),
+    contentHash: z.string().min(1) }).strict(),
+]);
+export type PresentationDraftAttachment = z.infer<typeof PresentationDraftAttachmentSchema>;
 export const WorkbenchPresentationRevisionEventSchema = z.object({ revision }).strict();
 export const WorkbenchPresentationImportStatusSchema = z.object({
   phase: z.enum(["idle", "running", "complete", "partial", "failed"]),
@@ -73,9 +85,7 @@ const draft = PresentationDraftInputSchema.extend({
   snoozed: z.boolean().default(false),
   launchId: uuid.nullable(),
   acceptedThreadId: z.string().nullable(),
-  attachments: z.array(z.object({
-    id: z.string().min(1), mediaType: z.string().min(1), contentHash: z.string().min(1),
-  }).strict()),
+  attachments: z.array(PresentationDraftAttachmentSchema),
 });
 export const PresentationSnapshotSchema = z.object({
   revision,
@@ -139,6 +149,11 @@ export const PresentationMutationSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("deleteAttachment"), draftId: uuid,
     attachmentId: z.string().min(1), expectedRevision: revision,
+  }).strict(),
+  /** A project file has no content to upload, so it joins its draft by mutation. */
+  z.object({
+    kind: z.literal("putProjectFileAttachment"), draftId: uuid, expectedRevision: revision,
+    attachment: PresentationDraftAttachmentSchema.options[1].omit({ kind: true }),
   }).strict(),
   z.object({
     kind: z.literal("reserveLaunch"), draftId: uuid, expectedRevision: revision, launchId: uuid,

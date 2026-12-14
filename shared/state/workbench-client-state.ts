@@ -20,8 +20,9 @@
  * - WorkbenchClientStateMutation: put/delete intents.
  * - WorkbenchClientStateRecordSchema/WorkbenchClientStateIdentitySchema/WorkbenchClientStateMutationSchema: validate app-state writes.
  * - readWorkbenchLaunchSelection: prefer ordered launch selection over the legacy singleton project.
- * - WorkbenchClientStateAttachmentIdentity: composer or questionnaire image owner.
- * - workbenchClientStateAttachmentUrl: browser-scoped image URL for one saved attachment.
+ * - WorkbenchClientStateAttachmentIdentity: composer or questionnaire attachment owner.
+ * - workbenchClientStateAttachmentUrl: browser-scoped URL of one saved attachment's content; `/chunk` and `/complete` upload it.
+ * - parseWorkbenchClientStateAttachmentUrl: the owner and attachment id such a URL names, or null.
  * - WorkbenchClientStateRows: schema-derived wire rows.
  * - createEmptyWorkbenchClientStateRows: one empty row list per admitted app-state table.
  * - WorkbenchClientStateResponse: versioned snapshots and deltas.
@@ -40,6 +41,7 @@
 import { appStateClientTables } from "./workbench-app-state-schema.ts";
 import appStateReleases from "./workbench-app-state-releases.ts";
 import type { SelectRow } from "../database/schema/schema-definition.ts";
+import type { WorkbenchThreadComposerAttachmentDraft } from "../types.ts";
 import { z } from "workbench-shared/schema";
 import { GitPeerSyncModeSchema, type GitPeerSyncMode } from "../workbench/git/git-peer-contracts";
 import { USER_NAME_MAX_LENGTH, type WorkbenchThreadAnimationStyle } from "../workbench/settings/workbench-setting-definitions.ts";
@@ -193,7 +195,7 @@ export interface WorkbenchFileDraftValue {
 }
 
 export interface WorkbenchComposerDraftValue {
-  attachments: Array<{ id: string; url: string }>;
+  attachments: WorkbenchThreadComposerAttachmentDraft[];
   /** `null` is the old-client preserve sentinel; projected records always return an array. */
   references?: PresentationDraftReference[] | null;
   text: string;
@@ -208,7 +210,7 @@ export interface WorkbenchQuestionnaireDraftSource {
 }
 
 export interface WorkbenchQuestionnaireDraftValue {
-  attachments: Array<{ id: string; url: string }>;
+  attachments: WorkbenchThreadComposerAttachmentDraft[];
   customValues: Record<string, string>;
   selectedValues: Record<string, string[]>;
   /** Absent from composer drafts and from apps that predate kept questionnaires. */
@@ -355,7 +357,13 @@ const projectPreferenceKeys = [
 const logicalProjectPreferenceKeys = [
   ...projectPreferenceKeys, "markTags",
 ] as const satisfies readonly WorkbenchLogicalProjectPreference["key"][];
-const attachment = z.object({ id: address, url: z.string() });
+const attachment = z.union([
+  z.object({ id: address, kind: z.literal("file"), url: z.string(), name: z.string().min(1),
+    bytes: z.number().int().nonnegative(), mediaType: z.string().min(1) }),
+  z.object({ id: address, kind: z.literal("projectFile"), name: z.string().min(1), path: z.string().min(1),
+    bytes: z.number().int().nonnegative() }),
+  z.object({ id: address, kind: z.literal("image").optional(), url: z.string() }),
+]);
 const hiddenLimitAllowance = { harness: ProviderKeySchema, models: z.string().min(1).max(40) };
 
 export const WorkbenchClientStateRecordSchema = z.discriminatedUnion("kind", [
@@ -471,7 +479,32 @@ export function workbenchClientStateAttachmentUrl(
     threadId: identity.threadId,
     ...("requestKey" in identity ? { requestKey: identity.requestKey } : {}),
   });
-  return `/api/workbench-client-state/attachment?${query}`;
+  return `${WORKBENCH_CLIENT_STATE_ATTACHMENT_PATH}?${query}`;
+}
+
+const WORKBENCH_CLIENT_STATE_ATTACHMENT_PATH = "/api/workbench-client-state/attachment";
+const attachmentUrlQuery = z.object({
+  attachmentId: address, browserStateId: z.string().min(1),
+  daemonRegistrationId: address, projectId: address, threadId: address,
+}).and(z.union([
+  z.object({ kind: z.literal("composerDraft") }),
+  z.object({ kind: z.literal("questionnaireDraft"), requestKey: address }),
+]));
+
+export function parseWorkbenchClientStateAttachmentUrl(url: string): {
+  browserStateId: string; attachmentId: string; owner: WorkbenchClientStateAttachmentIdentity;
+} | null {
+  const parsed = new URL(url, "http://localhost");
+  if (parsed.pathname !== WORKBENCH_CLIENT_STATE_ATTACHMENT_PATH) return null;
+  const query = attachmentUrlQuery.safeParse(Object.fromEntries(parsed.searchParams));
+  if (!query.success) return null;
+  const { attachmentId, browserStateId, daemonRegistrationId, projectId, threadId } = query.data;
+  return {
+    attachmentId, browserStateId,
+    owner: query.data.kind === "composerDraft"
+      ? { kind: "composerDraft", daemonRegistrationId, projectId, threadId }
+      : { kind: "questionnaireDraft", daemonRegistrationId, projectId, threadId, requestKey: query.data.requestKey },
+  };
 }
 
 export const WORKBENCH_BROWSER_STATE_HEADER = "x-workbench-browser-state-id";

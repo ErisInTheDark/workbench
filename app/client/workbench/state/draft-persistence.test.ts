@@ -32,8 +32,8 @@ function presentationFixture() {
         pinned: prior?.pinned ?? false, snoozed: prior?.snoozed ?? false, launchId: null, acceptedThreadId: null,
         attachments: prior?.attachments ?? [] });
     },
-    uploadAttachment: async (id: string, attachmentId: string) => {
-      records.get(id)!.attachments.push({ id: attachmentId, mediaType: "image/png", contentHash: attachmentId });
+    uploadAttachment: async (id: string, attachment: { id: string }) => {
+      records.get(id)!.attachments.push({ id: attachment.id, mediaType: "image/png", contentHash: attachment.id });
     },
     attachmentUrl: (_id: string, attachmentId: string) => `image:${attachmentId}`,
     removeDraft: async (id: string) => { records.delete(id); },

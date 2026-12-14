@@ -25,7 +25,11 @@ import type {
   WorkbenchSendThreadMessageOptions,
 } from "workbench-shared/types";
 import { useWorkbenchDaemonClient } from "../WorkbenchWorkspaceContext";
-import { readClipboardImageDataUrls } from "../../../workbench/dom/clipboard";
+import { readTransferFiles } from "../../../workbench/dom/clipboard";
+import {
+  createComposerAttachments, needsSaveBeforeSend, projectFileLocator,
+} from "../../../workbench/thread/composer-attachments";
+import { useThreadFileSink } from "../ThreadFileDropTarget";
 import {
   buildInlineMentionHighlights,
   getActivatedWorkbenchSkillPaths,
@@ -43,8 +47,9 @@ import {
 } from "workbench-shared/workbench/thread/thread-recovery-message";
 import { isWorkbenchThreadSettlementAvailable, isWorkbenchThreadSnoozeAvailable, type WorkbenchThreadRouteTarget as WorkbenchThreadTarget } from "workbench-shared/workbench/thread/thread-state";
 import PrimaryButton from "../../ui/PrimaryButton";
+import IconButton from "../../ui/IconButton";
 import {
-  ListEndIcon, MessageSquareIcon, PlayIcon, QuestionnaireListIcon, SendHorizontalIcon, SettleThreadIcon, SnoozedThreadIcon, SquareIcon,
+  ListEndIcon, MessageSquareIcon, PaperclipIcon, PlayIcon, QuestionnaireListIcon, SendHorizontalIcon, SettleThreadIcon, SnoozedThreadIcon, SquareIcon,
 } from "../workbench-icons";
 import { useWorkbenchClientController } from "../workbench-client-context";
 import { useNetworkReach } from "../../../workbench/network/use-network-reach";
@@ -71,8 +76,7 @@ import {
 } from "workbench-shared/workbench/thread/composer-reference";
 import ComposerReferencePills from "./ComposerReferencePills";
 import ComposerThreadDropTarget from "./ComposerThreadDropTarget";
-import ThreadLightboxImage from "./ThreadLightboxImage";
-import ComposerAttachments from "./ComposerAttachments";
+import ComposerAttachments, { ComposerAttachmentPreview } from "./ComposerAttachments";
 import { applyAttachmentTextEdits, renumberAttachmentReferences } from "workbench-shared/workbench/thread/attachment-references";
 import ThreadQuestionnaireJumpButton from "./ThreadQuestionnaireJumpButton";
 import {
@@ -318,6 +322,7 @@ export default function ThreadComposer ({
   /** The mode button showed while the pointer was on the footer; it stays until the pointer leaves. */
   const [isModeButtonHeld, setIsModeButtonHeld] = useState(false);
   const composerInputRef = useRef<PlaintextEditableHandle>(null);
+  const filePickerRef = useRef<HTMLInputElement>(null);
   const removeAttachment = (id: string) => {
     const current = editing.session.getSnapshot().draft;
     const next = current.attachments.filter(attachment => attachment.id !== id);
@@ -497,7 +502,7 @@ export default function ThreadComposer ({
     const activatedSkillPaths = getActivatedWorkbenchSkillPaths(composerHighlights);
     setError("");
     // Always claimed, even when empty, so the daemon can check them against its own skill catalog.
-    const send = (onThreadLaunched?: WorkbenchSendThreadMessageOptions["onThreadLaunched"]) => onSendMessage(thread.id, input, {
+    const send = (onThreadLaunched?: WorkbenchSendThreadMessageOptions["onThreadLaunched"], message = input) => onSendMessage(thread.id, message, {
       activatedSkillPaths,
       ...(!thread.isDraft && shiftKey ? { skipAutoCompact: true } : {}),
       ...(!thread.isDraft && !shiftKey ? { expectAutoCompact: willAutoCompactOnSend } : {}),
@@ -508,8 +513,12 @@ export default function ThreadComposer ({
       throw sendError;
     });
     if (!thread.isDraft) {
-      await editing.session.submitAccepted(async () => {
-        await send();
+      await editing.session.submitAccepted(async draft => {
+        // A file reaches the thread from its saved app content, so one not saved yet saves before it sends.
+        const saved = draft.attachments.some(needsSaveBeforeSend)
+          ? await composer.save(() => draft, { reason: "submission", detached: false }) : null;
+        await send(undefined, saved
+          ? createThreadComposerMessageInput(trimmedValue, saved.attachments, references) : input);
         if (pickedReferences.length) onReferencesSent?.(pickedReferences);
       }, () => composer.clear(), "message");
       return;
@@ -600,15 +609,44 @@ export default function ThreadComposer ({
     if (event.key === "Enter" && compactSendHold.release(event.timeStamp)) void submit(false);
   };
 
+  const locateFile = projectFileLocator(
+    client.mounted?.threadContextFor(thread.id) ?? client.mounted?.draftContextFor(thread.id) ?? null);
+  const attachFiles = (files: readonly File[]) => {
+    setError("");
+    void editing.session.addAttachments(async () => {
+      const { attachments: created, refused } = await createComposerAttachments(files, { locate: locateFile });
+      if (refused.length) setError(refused.join(" "));
+      return created;
+    });
+  };
+  // A drop lands on the page shown: a questionnaire that takes files, or else the message, which then shows.
+  const pageFileSinks = useRef(new Map<string, (files: readonly File[]) => void>());
+  const pageFileSinkSetters = useRef(new Map<string, (sink: ((files: readonly File[]) => void) | null) => void>());
+  const pageFileSink = (page: string) => {
+    let setter = pageFileSinkSetters.current.get(page);
+    if (!setter) {
+      setter = sink => { if (sink) pageFileSinks.current.set(page, sink); else pageFileSinks.current.delete(page); };
+      pageFileSinkSetters.current.set(page, setter);
+    }
+    return setter;
+  };
+  const dropFiles = (files: readonly File[]) => {
+    const pageSink = showQuestionnairePanel ? pageFileSinks.current.get(shownPage) : undefined;
+    if (pageSink) return pageSink(files);
+    setIsQuestionnaireVisible(false);
+    attachFiles(files);
+  };
+  useThreadFileSink(dropFiles);
+
   const handlePaste = (event: ClipboardEvent<HTMLDivElement>) => {
-    const hasImage = Array.from(event.clipboardData.items).some((item) => item.type.startsWith("image/"));
-    if (!hasImage) {
+    const files = readTransferFiles(event.clipboardData.items);
+    if (!files.length) {
       return;
     }
 
     event.preventDefault();
     setError("");
-    void editing.session.attachImages(() => readClipboardImageDataUrls(event.clipboardData.items));
+    attachFiles(files);
   };
 
   const stopPresentation = {
@@ -801,6 +839,7 @@ export default function ThreadComposer ({
                   agents={agents}
                   contentClassName={stickyMode ? stickyComposerContentClassName : undefined}
                   draft={threadQuestionnaireDraft}
+                  files={{ locate: locateFile, onSink: pageFileSink(PENDING_QUESTIONNAIRE_PAGE) }}
                   headerActions={pageHeaderActions(waitedQuestionnaireItemId)}
                   highlightSources={highlightSources}
                   spellCheck={composerSpellCheck}
@@ -829,6 +868,7 @@ export default function ThreadComposer ({
                   <SurfacePanels.Panel active={isPageActive(item.key)} key={item.key}>
                     <ThreadWaitingQuestionnaireForm
                       contentClassName={stickyMode ? stickyComposerContentClassName : undefined}
+                      files={{ locate: locateFile, onSink: pageFileSink(item.key) }}
                       headerActions={pageHeaderActions(item.askedAfterItemId)}
                       highlightSources={highlightSources}
                       item={item}
@@ -914,6 +954,15 @@ export default function ThreadComposer ({
             }}
           >
             <div className="flex min-w-0 shrink items-center gap-2">
+              <IconButton display="hover-border" disabled={isInputDisabled} label="Attach files"
+                onClick={() => filePickerRef.current?.click()}>
+                <PaperclipIcon size={20} />
+              </IconButton>
+              <input ref={filePickerRef} className="hidden" multiple tabIndex={-1} type="file" onChange={event => {
+                const files = [...event.currentTarget.files ?? []];
+                event.currentTarget.value = "";
+                if (files.length) dropFiles(files);
+              }} />
               {questionnaireModeButton}
               {pager}
               {isComposerPanelActive ? controlNotice : null}
@@ -992,12 +1041,7 @@ export default function ThreadComposer ({
                 event.stopPropagation();
               }}
             >
-              <ThreadLightboxImage
-                alt={`Attached image ${index + 1}`}
-                buttonClassName="size-10 rounded-[0.75rem]"
-                imageClassName="h-full w-full object-cover"
-                src={attachment.url}
-              />
+              <ComposerAttachmentPreview attachment={attachment} className="size-10 rounded-[0.75rem]" index={index} size="small" />
             </span>
           ))}
           {hiddenAttachmentCount ? (

@@ -23,6 +23,7 @@
 - Aggregate expired `wb`/`wbex` call and failure facts before deletion. Count each removed call once.
 - Record each ended turn's work time per mode once, before its items expire. Stats never recompute timelines on read.
 - Collect only canonically unreachable transcript assets older than the one-hour admission grace. Addresses alone are not reachability.
+- Attached files live with their app draft until sent; a daemon receives an upload only for an existing thread, which owns it and deletes it on settle. Project files are referenced in place, never copied. Transcripts keep each file's name and path.
 - Treat command presentation as derived and replaceable.
 - Rematching can replace presentation.
 - Rematching cannot replace the source operation or durable subsystem facts.

@@ -26,6 +26,7 @@ export const WorkbenchUserInputSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("localAudio"), path: z.string() }),
   z.object({ type: z.literal("skill"), name: z.string(), path: z.string() }),
   z.object({ type: z.literal("mention"), name: z.string(), path: z.string() }),
+  z.object({ type: z.literal("file"), name: z.string().min(1), path: z.string().min(1) }),
 ]);
 export type WorkbenchUserInput = z.infer<typeof WorkbenchUserInputSchema>;
 

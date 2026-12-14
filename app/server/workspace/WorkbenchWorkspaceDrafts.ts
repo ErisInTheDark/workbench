@@ -2,7 +2,8 @@
  * Exports:
  * - WorkbenchLaunchedDraft: the accepted thread identity a draft launch applied.
  * - default WorkbenchWorkspaceDrafts: validate and launch saved app drafts, led by their composer references, through their durable original owner;
- *   publish which reservations are in flight, and resolve any reservation no launch is running for (complete, release, or discard).
+ *   deliver their files once the thread exists, publish which reservations are in flight and at what stage, resume a launch that
+ *   stopped after creating its thread, and resolve any other reservation no launch is running for (complete, release, or discard).
  */
 import { randomUUID } from "node:crypto";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -14,9 +15,14 @@ import { createComposerReferenceMessage } from "workbench-shared/workbench/threa
 import { readWorkbenchSkillActivationMismatch } from "workbench-shared/workbench/thread/thread-skill-mentions";
 import { resolveLinkedProfileSelection } from "workbench-shared/workbench/thread/thread-profile";
 import { matchesWorkbenchModelOption } from "workbench-shared/workbench/provider/provider-model";
-import { WorkbenchThreadLaunchRequestSchema, type WorkbenchThreadLaunchState } from "workbench-shared/workbench/thread/thread-launch";
+import {
+  WorkbenchThreadLaunchRequestSchema, type WorkbenchDraftLaunchStage, type WorkbenchThreadLaunchFileUpload,
+  type WorkbenchThreadLaunchRequest, type WorkbenchThreadLaunchState,
+} from "workbench-shared/workbench/thread/thread-launch";
 import type WorkbenchPresentationController from "../state/WorkbenchPresentationController";
+import type { PresentationDraftAttachment } from "workbench-shared/state/workbench-presentation-state";
 import type WorkbenchDaemonSource from "./WorkbenchDaemonSource";
+import type WorkbenchAttachmentTransfers from "./WorkbenchAttachmentTransfers";
 import type { DaemonId } from "workbench-shared/workbench/identity";
 import { WorkbenchRpcRequestInterruptedError } from "workbench-shared/workbench/WorkbenchRpcSocketClient";
 
@@ -25,11 +31,15 @@ export interface WorkbenchLaunchedDraft {
   harness: WorkbenchHarness;
 }
 
+/** What makes two drafts' attachments the same: stored content, or the project file pointed at. */
+const attachmentIdentity = (item: PresentationDraftAttachment) => item.kind === "projectFile" ? item.path : item.contentHash;
+
 export default class WorkbenchWorkspaceDrafts {
   private readonly launches = new Map<string, Promise<WorkbenchLaunchedDraft>>();
+  private readonly stages = new Map<string, WorkbenchDraftLaunchStage>();
   private readonly reconciling = new Map<string, Promise<void>>();
   private readonly listeners = new Set<() => void>();
-  private inFlightIds: ReadonlySet<string> = new Set();
+  private inFlightStages: ReadonlyMap<string, WorkbenchDraftLaunchStage> = new Map();
   private unsubscribe: (() => void) | null = null;
   private closed = false;
 
@@ -39,13 +49,14 @@ export default class WorkbenchWorkspaceDrafts {
       get(id: DaemonId): Pick<WorkbenchDaemonSource, "available" | "daemon" | "retain"> | null | undefined;
       subscribe?(listener: () => void): () => void;
     };
+    transfers: Pick<WorkbenchAttachmentTransfers, "deliver">;
     origin(): string | null;
     log: ProcessLogPort;
     canAdmit?(): boolean;
   }) {}
 
-  /** Reservations this owner is launching right now; only these stand in for their thread. */
-  inFlight = () => this.inFlightIds;
+  /** Reservations this owner is launching right now, by stage; only these stand in for their thread. */
+  inFlight = () => this.inFlightStages;
 
   subscribe(listener: () => void) {
     this.listeners.add(listener);
@@ -66,6 +77,9 @@ export default class WorkbenchWorkspaceDrafts {
     if (existing) return existing;
     const operation = this.performLaunch(draftId, expectedRevision, options);
     this.launches.set(draftId, operation);
+    const carriesFiles = this.options.presentation.read().drafts.find(item => item.id === draftId)
+      ?.attachments.some(item => item.kind === "file");
+    this.stages.set(draftId, carriesFiles ? "uploading" : "connecting");
     this.publishInFlight();
     void operation.then(
       () => this.settle(draftId, operation),
@@ -92,11 +106,18 @@ export default class WorkbenchWorkspaceDrafts {
   private settle(draftId: string, operation: Promise<WorkbenchLaunchedDraft>) {
     if (this.launches.get(draftId) !== operation) return;
     this.launches.delete(draftId);
+    this.stages.delete(draftId);
+    this.publishInFlight();
+  }
+
+  private setStage(draftId: string, stage: WorkbenchDraftLaunchStage) {
+    if (!this.launches.has(draftId) || this.stages.get(draftId) === stage) return;
+    this.stages.set(draftId, stage);
     this.publishInFlight();
   }
 
   private publishInFlight() {
-    this.inFlightIds = new Set(this.launches.keys());
+    this.inFlightStages = new Map(this.stages);
     for (const listener of this.listeners) listener();
   }
 
@@ -118,7 +139,25 @@ export default class WorkbenchWorkspaceDrafts {
   private async resolveOrphan(draftId: string, launchId: string, daemon: WorkbenchDaemonSource["daemon"]) {
     const state = (await daemon.launches.read({ launchId })).state;
     if (this.launches.has(draftId)) return;
+    // Its thread exists but still awaits its files and first message: finish the launch rather than lose the message.
+    if (state?.phase === "created") {
+      const draft = this.options.presentation.read().drafts.find(item => item.id === draftId);
+      // A failed resume keeps the reservation for the next reconcile; launch already logs why.
+      if (draft) await this.launch(draftId, draft.revision).catch(() => undefined);
+      return;
+    }
     this.resolveEndedLaunch(draftId, launchId, state);
+  }
+
+  /** Delivery is idempotent per upload id, so a resumed launch resends every file safely. */
+  private async deliverUploads(draftId: string, daemonId: DaemonId, threadId: string,
+    uploads: readonly WorkbenchThreadLaunchFileUpload[]) {
+    for (const upload of uploads) {
+      const stored = this.options.presentation.readAttachment(draftId, upload.uploadId);
+      if (!stored) throw new Error("A saved draft file is unavailable.");
+      const chunks = function* () { for (const chunk of stored.chunks()) yield chunk.content; };
+      await this.options.transfers.deliver(daemonId, { threadId, uploadId: upload.uploadId, name: upload.name, chunks: chunks() });
+    }
   }
 
   private endedLaunchError(draftId: string, launchId: string, state: WorkbenchThreadLaunchState | null, reason: string) {
@@ -144,7 +183,7 @@ export default class WorkbenchWorkspaceDrafts {
     const duplicated = presentation.read().drafts.some(other => other.id !== draftId && other.phase === "unsent"
       && other.target.daemonId === draft.target.daemonId && other.target.projectId === draft.target.projectId
       && other.prompt === draft.prompt && areDeeplyEqual(other.references ?? [], draft.references ?? [])
-      && areDeeplyEqual(other.attachments.map(item => item.contentHash), draft.attachments.map(item => item.contentHash)));
+      && areDeeplyEqual(other.attachments.map(attachmentIdentity), draft.attachments.map(attachmentIdentity)));
     const discard = Boolean(createdThread || duplicated);
     presentation.mutate({ kind: "releaseLaunch", draftId, launchId, ...(discard ? { discard: true as const } : {}) });
     return discard ? "discarded" as const : "released" as const;
@@ -195,9 +234,20 @@ export default class WorkbenchWorkspaceDrafts {
       }
       const references = draft.references ?? [];
       const firstText = createComposerReferenceMessage(references, draft.prompt);
-      const firstInput: UserInput[] = firstText ? [{ type: "text", text: firstText, text_elements: [] }] : [];
+      const firstInput: WorkbenchThreadLaunchRequest["firstInput"] = firstText ? [{ type: "text", text: firstText, text_elements: [] }] : [];
+      const uploads: WorkbenchThreadLaunchFileUpload[] = [];
       const addressedFeedback = references.filter(reference => reference.kind === "feedback");
       for (const attachment of draft.attachments) {
+        if (attachment.kind === "projectFile") {
+          firstInput.push({ type: "file", name: attachment.name, path: attachment.path });
+          continue;
+        }
+        if (attachment.kind === "file") {
+          const upload = { type: "fileUpload" as const, uploadId: attachment.id, name: attachment.name };
+          uploads.push(upload);
+          firstInput.push(upload);
+          continue;
+        }
         const stored = presentation.readAttachment(draftId, attachment.id);
         if (!stored) throw new Error("The saved draft image is unavailable.");
         const bytes = Buffer.concat([...stored.chunks()].map(chunk => chunk.content));
@@ -225,7 +275,7 @@ export default class WorkbenchWorkspaceDrafts {
       let state: WorkbenchThreadLaunchState | null = null;
       try {
         if (wasSubmitting) state = (await daemon.launches.read({ launchId })).state;
-        if (!state || state.phase === "prepared" || state.phase === "created") state = await daemon.launches.create(request);
+        if (!state) state = await daemon.launches.create(request);
       } catch (error) {
         // A definite pre-reservation rejection the composer reconciles; nothing was launched, so the draft reopens for edits.
         if (readWorkbenchSkillActivationMismatch(error)) {
@@ -245,6 +295,21 @@ export default class WorkbenchWorkspaceDrafts {
         if (!state) throw new WorkbenchRpcRequestInterruptedError(
           "The launch is not recorded yet. Send this same draft again to resume it.", true,
         );
+      }
+      // A launch carrying uploads waits at `created` for them; a retried or orphaned one continues from where it stopped.
+      if (state.phase === "prepared" || state.phase === "created") {
+        try {
+          if (state.phase === "created") await this.deliverUploads(draftId, target.daemonId, state.threadId, uploads);
+          this.setStage(draftId, "connecting");
+          state = (await daemon.launches.resume({ launchId })).state ?? state;
+        } catch (error) {
+          // The thread exists, so the reservation stays; reconciling resumes it once the daemon is reachable again.
+          const interrupted = new WorkbenchRpcRequestInterruptedError(
+            "The new thread is waiting for its files. Send this same draft again to resume it.", true,
+          );
+          interrupted.cause = error;
+          throw interrupted;
+        }
       }
       if (state.phase !== "accepted") {
         state = (await daemon.launches.read({ launchId })).state ?? state;

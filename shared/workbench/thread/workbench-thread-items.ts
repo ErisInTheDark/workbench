@@ -35,7 +35,9 @@ export type UserInput =
   | { type: "audio"; url: string }
   | { type: "localAudio"; path: string }
   | { type: "skill"; name: string; path: string }
-  | { type: "mention"; name: string; path: string };
+  | { type: "mention"; name: string; path: string }
+  /** A file the user attached; `path` is absolute on the thread's daemon. */
+  | { type: "file"; name: string; path: string };
 
 export type FunctionCallOutputContentItem =
   | { type: "input_text"; text: string }

@@ -18,6 +18,17 @@ test("each packet numbers its images while preserving content and canonical inpu
   assert.equal(input.length, 3);
 });
 
+test("attached files share image numbering and round-trip through one text frame", () => {
+  const image = { type: "image", url: "image:first" };
+  const file = { type: "file", name: "a \"b\" <c>.zip", path: "C:\\data & more\\a.zip" };
+  const framed = frameCodexAttachmentInput([image, file]);
+  assert.deepEqual(framed[3], {
+    type: "text", text_elements: [],
+    text: "<wb:attachment id=\"attach:2\" file=\"a &quot;b&quot; &lt;c&gt;.zip\" path=\"C:\\data &amp; more\\a.zip\" />",
+  });
+  assert.deepEqual(stripCodexAttachmentFrames(framed), [image, file]);
+});
+
 test("decoding retains ordinary prose, incomplete wrappers and wrappers around non-images", () => {
   const text = (text: string) => ({ type: "text", text, text_elements: [] });
   const opening = text('<wb:attachment id="attach:1">');

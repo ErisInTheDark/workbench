@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - projectRequestHandlers: daemon handlers for project trees, files, stores, discovery, inaccessible-project merges, creation,
+ * - projectRequestHandlers: daemon handlers for project trees, files (including locating a dropped file), stores, discovery, inaccessible-project merges, creation,
  *   file indexes, working trees,
  *   commit and stash reads, ref moves, upstream pushes and pulls, search,
  *   native file actions, and the agent and skill catalogues.
@@ -16,6 +16,8 @@ import { WorkbenchProjectFileIndexRequestSchema } from "workbench-shared/workben
 import { WorkbenchProjectStateRequestSchema } from "workbench-shared/workbench/project/project-state";
 import { ProjectStoreReadRequestSchema, ProjectStoreUpdateRequestSchema } from "workbench-shared/workbench/project/project-store";
 import ProjectTreeFileIndex from "workbench-shared/workbench/project/ProjectTreeFileIndex";
+import { WorkbenchProjectFileFingerprintSchema } from "workbench-shared/workbench/daemon/requests/project-requests";
+import { locateProjectFile } from "../project/project-file-locate";
 import { WorkbenchSearchRequestSchema } from "workbench-shared/workbench/search/workbench-search";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import {
@@ -122,6 +124,12 @@ export const projectRequestHandlers = defineDaemonRequestHandlers({
     const snapshot = await owners.projectSnapshot.readProjectSnapshot(projectId);
     const index = ProjectTreeFileIndex.fromTree(snapshot.tree);
     return { projectId, key: index.key, candidates: index.candidates };
+  },
+  "project/file/locate": async (params, { owners }) => {
+    const fingerprint = parsed(WorkbenchProjectFileFingerprintSchema.safeParse(params), "A project file fingerprint is required.");
+    const project = await owners.projects.resolveProjectById(fingerprint.projectId);
+    const snapshot = await owners.projectSnapshot.readProjectSnapshot(project.id);
+    return { path: await locateProjectFile(project, ProjectTreeFileIndex.fromTree(snapshot.tree).paths, fingerprint) };
   },
   "project/store/read": async (params, context) => {
     const store = projectStore(context);

@@ -2,10 +2,13 @@
  * Exports:
  * - ThreadDownload: one saved download, with its file name, absolute path, final url, content type and size.
  * - ThreadKeptResult: one kept tool result's name, JSON file path and size.
+ * - ThreadUpload: one file a user attached to a thread, with its name, absolute path and size.
+ * - THREAD_UPLOAD_MAX_BYTES: the largest file a user may attach.
  * - ThreadToolFileStoreOptions: cache directory, database, thread lifecycle and network ports.
- * - default ThreadToolFileStore: single owner of a thread's tool files: downloads of links servers sent or agents fetched
+ * - default ThreadToolFileStore: single owner of a thread's files: downloads of links servers sent or agents fetched
  *   (refusing local and private addresses, re-checked on every redirect, size-capped, findable again by link), kept tool results
- *   (one per name) and spilled tool output, the last two capped per thread together; all are deleted when their thread settles.
+ *   (one per name) and spilled tool output, the last two capped per thread together, and files users attached (received once
+ *   per upload id); all are deleted when their thread settles.
  */
 import { randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
@@ -18,6 +21,7 @@ import {
   deleteRows, insertRow, selectRows,
   type WorkbenchDatabaseMutation, type WorkbenchDatabaseQuery, type WorkbenchDatabaseRow,
 } from "workbench-shared/database/workbench-database-statements";
+import type { SelectRow } from "workbench-shared/database/schema/schema-definition";
 import { mcpDownloads } from "../lib/workbench/database/schema/mcp-server-schema";
 import { fetchPublicHttps, type PublicHttpsFetchPorts } from "../lib/public-https-fetch";
 
@@ -44,6 +48,12 @@ export interface ThreadKeptResult {
   bytes: number;
 }
 
+export interface ThreadUpload {
+  name: string;
+  path: string;
+  bytes: number;
+}
+
 export interface ThreadToolFileStoreOptions extends PublicHttpsFetchPorts {
   directory: string;
   database: {
@@ -59,16 +69,17 @@ export interface ThreadToolFileStoreOptions extends PublicHttpsFetchPorts {
   onError(error: unknown): void;
   maxBytes?: number;
   maxKeptBytesPerThread?: number;
+  maxUploadBytes?: number;
   now?: () => number;
 }
 
+type FileRow = SelectRow<typeof mcpDownloads>;
+type FileKind = FileRow["kind"];
+
 const MAX_BYTES = 50 * 1024 * 1024;
+export const THREAD_UPLOAD_MAX_BYTES = 1024 * 1024 * 1024;
 const NAME_LIMIT = 120;
 const KEPT_NAME = /^[A-Za-z0-9_-]{1,64}$/u;
-const KEPT_PREFIX = "kept-";
-/** `-` plus a UUID. */
-const KEPT_SUFFIX_LENGTH = 37;
-const SPILL_PREFIX = "spill-";
 const SPILL_FILE = "output.txt";
 const SOURCE_FILE = ".source.json";
 const MAX_KEPT_BYTES = 4 * 1024 * 1024;
@@ -97,15 +108,28 @@ function urlName(url: URL) {
   try { return decodeURIComponent(path.posix.basename(url.pathname)); } catch { return path.posix.basename(url.pathname); }
 }
 
+function sizeCounter(maxBytes: number, onBytes: (bytes: number) => void) {
+  let bytes = 0;
+  return new Transform({
+    transform(chunk: Buffer, _encoding, done) {
+      bytes += chunk.length;
+      onBytes(bytes);
+      done(bytes > maxBytes ? new Error(`The file is larger than ${maxBytes} bytes.`) : null, chunk);
+    },
+  });
+}
+
 export default class ThreadToolFileStore {
-  /** Threads that own downloads; mirrors the table so settle events skip a query for the many threads without any. */
+  /** Threads that own files; mirrors the table so settle events skip a query for the many threads without any. */
   readonly #owners = new Set<string>();
   #unsubscribe: (() => void) | null = null;
   readonly #releases = new Set<Promise<void>>();
+  /** Uploads being written, so a retried delivery of the same id waits for the first instead of racing it. */
+  readonly #receiving = new Map<string, { threadId: string; operation: Promise<ThreadUpload> }>();
 
   constructor(private readonly options: ThreadToolFileStoreOptions) {}
 
-  /** Follows settlement, then drops downloads whose thread already settled or vanished and folders no row owns; failures go to `onError`. */
+  /** Follows settlement, then drops files whose thread already settled or vanished and folders no row owns; failures go to `onError`. */
   start() {
     this.#track(this.#start());
   }
@@ -155,24 +179,17 @@ export default class ThreadToolFileStore {
     if (Number.isFinite(declared) && declared > maxBytes) throw new Error(`The file is larger than ${maxBytes} bytes.`);
     const contentType = (response.headers.get("content-type") ?? "application/octet-stream").split(";")[0]!.trim().toLowerCase();
     const name = this.#name(suggestedName, response, url, contentType);
-    const directory = path.join(this.options.directory, randomUUID());
+    const id = randomUUID();
+    const directory = path.join(this.options.directory, id);
     const file = path.join(directory, name);
     await mkdir(directory, { recursive: true });
     let bytes = 0;
     try {
-      const counter = new Transform({
-        transform(chunk: Buffer, _encoding, done) {
-          bytes += chunk.length;
-          done(bytes > maxBytes ? new Error(`The file is larger than ${maxBytes} bytes.`) : null, chunk);
-        },
-      });
       const body = response.body ? Readable.fromWeb(response.body as WebReadableStream) : Readable.from([]);
-      await pipeline(body, counter, createWriteStream(file), { signal });
+      await pipeline(body, sizeCounter(maxBytes, count => { bytes = count; }), createWriteStream(file), { signal });
       const source: DownloadSource = { requestedUrl: link, url: url.href, name, contentType };
       await writeFile(path.join(directory, SOURCE_FILE), JSON.stringify(source));
-      await this.options.database.executeTransaction([insertRow(mcpDownloads, {
-        id: path.basename(directory), thread_id: threadId, directory, created_at: (this.options.now ?? Date.now)(),
-      })]);
+      await this.options.database.executeTransaction([this.#row(id, threadId, directory, "download")]);
     } catch (error) {
       await rm(directory, { recursive: true, force: true });
       throw error;
@@ -203,15 +220,72 @@ export default class ThreadToolFileStore {
     return (await this.#readSource(path.dirname(resolved)))?.url ?? null;
   }
 
+  /**
+   * Save a file the user attached. Receiving an upload id again answers the saved file without reading `body`, so a retried
+   * delivery is harmless; the same id for another thread is refused. Only unsettled threads take files.
+   */
+  async receive(threadId: string, uploadId: string, suggestedName: string, body: Readable, signal: AbortSignal): Promise<ThreadUpload> {
+    const pending = this.#receiving.get(uploadId);
+    if (pending) {
+      body.resume();
+      if (pending.threadId !== threadId) throw new Error("This upload belongs to another thread.");
+      return await pending.operation;
+    }
+    const operation = this.#receive(threadId, uploadId, suggestedName, body, signal);
+    this.#receiving.set(uploadId, { threadId, operation });
+    try { return await operation; } finally { this.#receiving.delete(uploadId); }
+  }
+
+  async #receive(threadId: string, uploadId: string, suggestedName: string, body: Readable, signal: AbortSignal) {
+    const existing = (await this.options.database.query(selectRows(mcpDownloads, { where: { id: uploadId } })))[0];
+    if (existing) {
+      body.resume();
+      if (existing.thread_id !== threadId || existing.kind !== "upload") throw new Error("This upload belongs to another thread.");
+      const saved = await this.findUpload(threadId, uploadId);
+      if (!saved) throw new Error("The saved upload is missing.");
+      return saved;
+    }
+    if ((await this.options.threads.settled(threadId)) !== false) {
+      body.resume();
+      throw new Error("Files can only be attached to an unsettled thread.");
+    }
+    const name = sanitize(suggestedName) || "attachment";
+    const directory = path.join(this.options.directory, uploadId);
+    const file = path.join(directory, name);
+    await mkdir(directory, { recursive: true });
+    let bytes = 0;
+    try {
+      await pipeline(body, sizeCounter(this.options.maxUploadBytes ?? THREAD_UPLOAD_MAX_BYTES, count => { bytes = count; }),
+        createWriteStream(file), { signal });
+      await this.options.database.executeTransaction([this.#row(uploadId, threadId, directory, "upload")]);
+    } catch (error) {
+      await rm(directory, { recursive: true, force: true });
+      throw error;
+    }
+    this.#owners.add(threadId);
+    return { name, path: file, bytes };
+  }
+
+  /** A file the thread received under this upload id; null when it has none. */
+  async findUpload(threadId: string, uploadId: string): Promise<ThreadUpload | null> {
+    const row = (await this.options.database.query(selectRows(mcpDownloads, {
+      where: { id: uploadId, thread_id: threadId, kind: "upload" },
+    })))[0];
+    if (!row) return null;
+    const name = (await readdir(row.directory).catch(() => []))[0];
+    if (!name) return null;
+    const file = path.join(row.directory, name);
+    const bytes = await stat(file).then(info => info.size, () => null);
+    return bytes === null ? null : { name, path: file, bytes };
+  }
+
   /** A thread's downloads with their sources, oldest first; downloads saved before sources were recorded are skipped. */
   async #downloads(threadId: string) {
-    const rows = await this.options.database.query(selectRows(mcpDownloads, { where: { thread_id: threadId } }));
-    const entries = await Promise.all(rows
-      .filter(row => !row.id.startsWith(KEPT_PREFIX) && !row.id.startsWith(SPILL_PREFIX))
-      .map(async row => {
-        const source = await this.#readSource(row.directory);
-        return source ? [{ id: row.id, directory: row.directory, createdAt: row.created_at, source }] : [];
-      }));
+    const rows = await this.#rows(threadId, "download");
+    const entries = await Promise.all(rows.map(async row => {
+      const source = await this.#readSource(row.directory);
+      return source ? [{ id: row.id, directory: row.directory, createdAt: row.created_at, source }] : [];
+    }));
     return entries.flat().sort((left, right) => left.createdAt - right.createdAt);
   }
 
@@ -234,8 +308,8 @@ export default class ThreadToolFileStore {
     const text = typeof value === "string";
     const body = Buffer.from(text ? value : `${JSON.stringify(value, null, 2)}\n`, "utf8");
     if (body.byteLength > MAX_KEPT_BYTES) throw new Error(`The result is larger than ${MAX_KEPT_BYTES} bytes and cannot be kept.`);
-    const id = `${KEPT_PREFIX}${name}-${randomUUID()}`;
-    const file = await this.#write(threadId, id, `${name}.${text ? "txt" : "json"}`, body);
+    const id = randomUUID();
+    const file = await this.#write(threadId, id, `${name}.${text ? "txt" : "json"}`, body, { kind: "kept", keptName: name });
     const replaced = (await this.#saved(threadId)).filter(entry => entry.id !== id && entry.name === name);
     await this.#remove(replaced);
     await this.#enforceCap(threadId, id);
@@ -246,8 +320,8 @@ export default class ThreadToolFileStore {
   async spill(threadId: string, text: string): Promise<{ path: string }> {
     const body = Buffer.from(text, "utf8");
     if (body.byteLength > MAX_KEPT_BYTES) throw new Error(`The output is larger than ${MAX_KEPT_BYTES} bytes.`);
-    const id = `${SPILL_PREFIX}${randomUUID()}`;
-    const file = await this.#write(threadId, id, SPILL_FILE, body);
+    const id = randomUUID();
+    const file = await this.#write(threadId, id, SPILL_FILE, body, { kind: "spill", keptName: null });
     await this.#enforceCap(threadId, id);
     return { path: file };
   }
@@ -260,21 +334,30 @@ export default class ThreadToolFileStore {
     return entry.file.endsWith(".txt") ? body : JSON.parse(body) as unknown;
   }
 
-  async #write(threadId: string, id: string, name: string, body: Buffer) {
+  async #write(threadId: string, id: string, name: string, body: Buffer, kind: { kind: "kept" | "spill"; keptName: string | null }) {
     const directory = path.join(this.options.directory, id);
     const file = path.join(directory, name);
     await mkdir(directory, { recursive: true });
     try {
       await writeFile(file, body);
-      await this.options.database.executeTransaction([insertRow(mcpDownloads, {
-        id, thread_id: threadId, directory, created_at: (this.options.now ?? Date.now)(),
-      })]);
+      await this.options.database.executeTransaction([this.#row(id, threadId, directory, kind.kind, kind.keptName)]);
     } catch (error) {
       await rm(directory, { recursive: true, force: true });
       throw error;
     }
     this.#owners.add(threadId);
     return file;
+  }
+
+  #row(id: string, threadId: string, directory: string, kind: FileKind, keptName: string | null = null) {
+    return insertRow(mcpDownloads, {
+      id, thread_id: threadId, directory, created_at: (this.options.now ?? Date.now)(), kind, kept_name: keptName,
+    });
+  }
+
+  async #rows(threadId: string, ...kinds: FileKind[]) {
+    return (await this.options.database.query(selectRows(mcpDownloads, { where: { thread_id: threadId } })))
+      .filter(row => kinds.includes(row.kind));
   }
 
   /** The oldest saved results go past the thread's cap, never the one just written. */
@@ -292,11 +375,10 @@ export default class ThreadToolFileStore {
 
   /** A thread's kept results and spills, oldest first; spills have no name. */
   async #saved(threadId: string) {
-    const rows = await this.options.database.query(selectRows(mcpDownloads, { where: { thread_id: threadId } }));
-    const entries = await Promise.all(rows.filter(row => row.id.startsWith(KEPT_PREFIX) || row.id.startsWith(SPILL_PREFIX)).map(async row => {
-      const kept = row.id.startsWith(KEPT_PREFIX);
-      const name = kept ? row.id.slice(KEPT_PREFIX.length, -KEPT_SUFFIX_LENGTH) : null;
-      const candidates = (kept ? [`${name}.txt`, `${name}.json`] : [SPILL_FILE]).map(file => path.join(row.directory, file));
+    const rows = await this.#rows(threadId, "kept", "spill");
+    const entries = await Promise.all(rows.map(async row => {
+      const name = row.kind === "kept" ? row.kept_name : null;
+      const candidates = (name === null ? [SPILL_FILE] : [`${name}.txt`, `${name}.json`]).map(file => path.join(row.directory, file));
       const sizes = await Promise.all(candidates.map(async file => await stat(file).then(info => info.size, () => null)));
       const found = Math.max(0, sizes.findIndex(size => size !== null));
       return { id: row.id, name, file: candidates[found]!, directory: row.directory, bytes: sizes[found] ?? 0, createdAt: row.created_at };

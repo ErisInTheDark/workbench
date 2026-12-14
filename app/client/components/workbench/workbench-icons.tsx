@@ -19,6 +19,7 @@
  * - ResetIcon: counterclockwise reset arrow.
  * - DraftThreadIcon/ComposerDraftIcon/NeedsAttentionThreadIcon/CompletedThreadIcon/ProposedCommitThreadIcon/WorkingThreadIcon/StoppedThreadIcon: lifecycle and draft glyphs.
  * - ImageIcon: attached-image glyph for draft titles.
+ * - PaperclipIcon: attached-file glyph for draft counts, file drops and the composer file picker.
  * - MessagesCircleIcon: overlapping speech bubbles for the subagent message board toggle.
  * - DiscardDraftIcon/SettleThreadIcon/RestoreThreadIcon/UnsnoozeThreadIcon/SnoozedThreadIcon: sidebar action glyphs.
  * - BinIcon: discard glyph.
@@ -585,6 +586,12 @@ export function ImageIcon(props: IconProps) {
     <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
     <circle cx="9" cy="9" r="2" />
     <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
+  </SvgIcon>;
+}
+
+export function PaperclipIcon(props: IconProps) {
+  return <SvgIcon {...props}>
+    <path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551" />
   </SvgIcon>;
 }
 

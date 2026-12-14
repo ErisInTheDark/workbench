@@ -40,6 +40,8 @@ function fixture({ failMessage = false, failBeforeCreation = false, failNaming =
   const location = { rootPath: "/repo", roots: ["/repo"] };
   let creations = 0;
   let messages = 0;
+  const submitted: unknown[] = [];
+  const uploads = new Map<string, { name: string; path: string; bytes: number }>();
   const warnings: string[] = [];
   const controller = new WorkbenchThreadLaunchController({
     readProjectSkills: async () => [review],
@@ -72,9 +74,10 @@ function fixture({ failMessage = false, failBeforeCreation = false, failNaming =
         state = { phase: "created", launchId, threadId: "thread-1" };
         return { id: "thread-1" } as never;
       },
-      handle: async (method) => {
+      handle: async (method, params) => {
         if (method === "thread/message/submit") {
           messages += 1;
+          submitted.push((params as { input: unknown }).input);
           if (failMessage) throw new Error("provider outcome missing");
           return { kind: "started", turn: { id: "turn-1", items: [], status: "inProgress" } } as never;
         }
@@ -91,10 +94,12 @@ function fixture({ failMessage = false, failBeforeCreation = false, failNaming =
     addressedFeedback: {
       record: async (threadId, feedback) => { addressed.push({ threadId, ids: feedback.map(({ id }) => id) }); },
     },
+    files: { findUpload: async (threadId, uploadId) => uploads.get(`${threadId}/${uploadId}`) ?? null },
     log: entry => warnings.push(formatProcessLog(entry)),
   });
   return {
-    controller, addressed, admissions, warnings, get state() { return state; }, get creations() { return creations; },
+    controller, addressed, admissions, warnings, uploads, submitted,
+    get state() { return state; }, get creations() { return creations; },
     get messages() { return messages; }, get recorded() { return recorded; },
   };
 }
@@ -171,6 +176,32 @@ test("a listing failure only warns: the created thread still receives its first 
   assert.equal((await owner.controller.launch(request)).phase, "accepted");
   assert.equal(owner.messages, 1);
   assert.match(owner.warnings.join("\n"), /launch listing/u);
+});
+
+test("a launch carrying an upload waits at created until its thread has received the file, then sends it as a file part", async () => {
+  const uploadId = "4d0c6a59-0f6f-4b70-9d5c-5c3a56a1b7e2";
+  const withUpload = WorkbenchThreadLaunchRequestSchema.parse({
+    ...request, firstInput: [...request.firstInput, { type: "fileUpload", uploadId, name: "repo.zip" }],
+  });
+  const owner = fixture({ launch: withUpload });
+  assert.deepEqual(await owner.controller.launch(withUpload), { phase: "created", launchId, threadId: "thread-1" });
+  assert.equal(owner.messages, 0);
+
+  owner.uploads.set(`thread-1/${uploadId}`, { name: "repo.zip", path: "/cache/thread-1/repo.zip", bytes: 4 });
+  assert.equal((await owner.controller.launch(withUpload)).phase, "accepted");
+  assert.equal(owner.creations, 1);
+  assert.deepEqual(owner.submitted, [[
+    { type: "text", text: "hello", text_elements: [] },
+    { type: "file", name: "repo.zip", path: "/cache/thread-1/repo.zip" },
+  ]]);
+});
+
+test("resuming continues a recorded launch with its own saved request, and finds nothing for an unrecorded one", async () => {
+  assert.equal(await fixture().controller.resume(launchId), null);
+  const owner = fixture({ initial: { phase: "created", launchId, threadId: "thread-1" } });
+  assert.equal((await owner.controller.resume(launchId))?.phase, "accepted");
+  assert.equal(owner.creations, 0);
+  assert.equal(owner.messages, 1);
 });
 
 test("a retained created thread sends only its still-unstarted first input", async () => {

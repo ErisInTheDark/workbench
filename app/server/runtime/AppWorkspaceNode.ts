@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default AppWorkspaceNode: own cross-daemon connections, queries, draft launch, thread pins and snoozes, peer Git sync, the agent
+ * - default AppWorkspaceNode: own cross-daemon connections, queries, draft launch, attachment delivery, thread pins and snoozes, peer Git sync, the agent
  *   relay (telling daemons whenever the user's availability changes) and presentation import.
  */
 import ReloadableNode from "workbench-shared/reload/ReloadableNode";
@@ -10,6 +10,7 @@ import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import WorkbenchWorkspaceController from "../workspace/WorkbenchWorkspaceController";
 import WorkbenchWorkspaceThreads from "../workspace/WorkbenchWorkspaceThreads";
 import WorkbenchWorkspaceDrafts from "../workspace/WorkbenchWorkspaceDrafts";
+import WorkbenchAttachmentTransfers from "../workspace/WorkbenchAttachmentTransfers";
 import WorkbenchGitPeerSync from "../workspace/WorkbenchGitPeerSync";
 import WorkbenchGitPeerRelay from "../workspace/WorkbenchGitPeerRelay";
 import WorkbenchAgentRelay from "../workspace/WorkbenchAgentRelay";
@@ -50,8 +51,10 @@ export default ReloadableNode.define<AppProcessContext, AppRuntimeObjects, never
     const workspace = new WorkbenchWorkspaceController({
       sources, presentation, placements: threadPlacements, log, canProject: canAdmit,
     });
+    const attachmentTransfers = new WorkbenchAttachmentTransfers({ sources, state: build.get("state") });
     const workspaceDrafts = new WorkbenchWorkspaceDrafts({
-      sources, presentation, log, canAdmit, origin: () => context.appPort.current?.()?.appOrigin ?? null,
+      sources, presentation, transfers: attachmentTransfers, log, canAdmit,
+      origin: () => context.appPort.current?.()?.appOrigin ?? null,
     });
     const presentationImport = new WorkbenchPresentationImportController({
       sources, presentation, logger: build.get("logger"), canAdmit,
@@ -79,6 +82,7 @@ export default ReloadableNode.define<AppProcessContext, AppRuntimeObjects, never
       workspace.dispose();
       // Retire transport before draining accepted work. Uncertain launches retain
       // their durable launch ID for the replacement owner to reconcile.
+      attachmentTransfers.dispose();
       sources.dispose();
       await Promise.all([importing, launching]);
     };
@@ -100,8 +104,8 @@ export default ReloadableNode.define<AppProcessContext, AppRuntimeObjects, never
         commit: dispose,
       }),
       registrations: {
-        sources, socketTraffic, workspace, workspaceThreads, threadPlacements, workspaceDrafts, gitPeers: peerSync, presentationImport,
-        agentRelay: relay,
+        sources, socketTraffic, workspace, workspaceThreads, threadPlacements, workspaceDrafts, attachmentTransfers,
+        gitPeers: peerSync, presentationImport, agentRelay: relay,
       },
       start: () => {
         workspace.start();
@@ -117,8 +121,11 @@ export default ReloadableNode.define<AppProcessContext, AppRuntimeObjects, never
   },
   description: "Reload app-owned daemon connections, workspace queries and semantic operations.",
   lifecycle: "handoff",
-  provides: ["sources", "socketTraffic", "workspace", "workspaceThreads", "threadPlacements", "workspaceDrafts", "gitPeers", "presentationImport", "agentRelay"],
-  requires: ["database", "network", "presentation", "logger", "userAvailability"],
+  provides: [
+    "sources", "socketTraffic", "workspace", "workspaceThreads", "threadPlacements", "workspaceDrafts", "attachmentTransfers",
+    "gitPeers", "presentationImport", "agentRelay",
+  ],
+  requires: ["database", "network", "presentation", "logger", "userAvailability", "state"],
   safeAll: false,
   scope: "client:workspace",
 });

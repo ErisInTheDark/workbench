@@ -8,6 +8,9 @@ import { WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
 import type { ThreadTranscriptLocalThread, ThreadTranscriptProjectionState } from "../transcript/ThreadTranscriptProjectionController";
 import createObservedThreadSource, { type ObservedThreadSourcePorts } from "./ObservedThreadSource";
 import type { ThreadStoreState } from "./ThreadStore";
+import type { UserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
+import { getWorkbenchInputState } from "workbench-shared/workbench/thread/thread-input-item";
+import { isUndeliveredFilePart } from "./composer-attachments";
 
 const threadId = WorkbenchThreadIdSchema.parse("thread");
 
@@ -51,6 +54,7 @@ function fixture(
   let resolveSubmit!: (result: { kind: "started"; turn: { id: string } } | { kind: "steered"; turnId: string } | { kind: "queued" }) => void;
   let resolveOlder!: (turnIds: readonly string[] | null) => void;
   let published: Partial<ThreadStoreState> = {};
+  const delivery = Promise.withResolvers<void>();
   const entry = {
     activityAt: 1, title: "Thread", entryKind: "thread", provider: "codex", threadId,
     metadata: { archived: false, pinned: false, snoozed },
@@ -95,8 +99,14 @@ function fixture(
       return acceptMutation;
     },
     reportError: () => {},
-    resolveAttachmentUrl: async (url: string) => url.startsWith("/api/workbench-client-state/attachment?")
-      ? "data:image/png;base64,c2F2ZWQ=" : url,
+    resolveInput: async (part: UserInput): Promise<UserInput> => {
+      if (part.type === "image" && part.url.startsWith("/api/workbench-client-state/attachment?")) {
+        return { type: "image", url: "data:image/png;base64,c2F2ZWQ=" };
+      }
+      if (part.type !== "file" || !isUndeliveredFilePart(part)) return part;
+      await delivery.promise;
+      return { type: "file", name: part.name, path: "C:/daemon/thread-files/repo.zip" };
+    },
     projectRootPath: () => "C:/project-root",
     readGitArcProposal: async (input: { cwd: string; proposalId: string }) => {
       proposalReads.push({ cwd: input.cwd, proposalId: input.proposalId });
@@ -112,6 +122,7 @@ function fixture(
     resolveSubmit: (result: Parameters<typeof resolveSubmit>[0]) => resolveSubmit(result),
     resolveOlder: (turnIds: readonly string[] | null) => resolveOlder(turnIds),
     get published() { return published; },
+    deliverFiles: () => delivery.resolve(),
   };
 }
 
@@ -275,6 +286,26 @@ test("sending resolves saved attachment URLs into image data before the daemon s
   ]);
   await flush();
   assert.deepEqual((f.submits[0] as unknown as { input: unknown[] }).input.at(-1), { type: "image", url: "data:image/png;base64,c2F2ZWQ=" });
+  f.resolveSubmit({ kind: "steered", turnId: "turn-1" });
+  await sending;
+  f.release();
+});
+
+test("a message carrying a saved file shows uploading until the file reaches the thread, then sends its daemon path", async () => {
+  const f = fixture();
+  f.publish(projection([{ id: "turn-1" }]));
+  const saved = "/api/workbench-client-state/attachment?attachmentId=a&browserStateId=b&daemonRegistrationId=d&kind=composerDraft&projectId=p&threadId=t";
+  const sending = f.source.actions.send([{ type: "file", name: "repo.zip", path: saved }]);
+  await flush();
+  const shown = () => f.selections.at(-1)!.thread.turns[0]!.items[0]!;
+  assert.equal(f.submits.length, 0, "nothing sends before the file is delivered");
+  assert.equal(getWorkbenchInputState(shown())?.kind === "optimistic" && getWorkbenchInputState(shown())?.status, "uploading");
+  f.deliverFiles();
+  await flush();
+  assert.deepEqual((f.submits[0] as unknown as { input: unknown[] }).input, [
+    { type: "file", name: "repo.zip", path: "C:/daemon/thread-files/repo.zip" },
+  ]);
+  assert.equal(getWorkbenchInputState(shown())?.status, "pending");
   f.resolveSubmit({ kind: "steered", turnId: "turn-1" });
   await sending;
   f.release();

@@ -7,6 +7,7 @@
  */
 
 import type WorkbenchWorkspaceClient from "./app/WorkbenchWorkspaceClient";
+import type { UserInput as ThreadUserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import { defaultProviderKey } from "workbench-shared/workbench/provider/provider-registrations";
 import { ProviderKeySchema } from "workbench-shared/workbench/provider/provider-key";
@@ -57,8 +58,8 @@ export interface WorkbenchThreadClientOptions {
   observeProviderEvents?: boolean;
   snoozeThread?: (threadId: string, requestKey?: string) => Promise<boolean>;
   onStatusMessage?: (message: string) => void;
-  /** Turns a saved composer attachment URL back into the image the daemon reads. */
-  resolveAttachmentUrl?: (url: string) => Promise<string>;
+  /** Turns a saved composer attachment back into input the daemon reads: an image's data, a file's daemon path. */
+  resolveInput?: (part: ThreadUserInput) => Promise<ThreadUserInput>;
   resolveThreadIdentity?: (request: WorkbenchThreadIdentityResolveRequest) => Promise<WorkbenchThreadIdentityResolution | null>;
   /** A project's root on this daemon, the cwd of threads whose transcript has not loaded. */
   projectRootPathFor?: (projectId: string) => string | null;
@@ -359,6 +360,8 @@ function WorkbenchThreadClient(
     }));
   }
 
+  /** Drafts whose launch is delivering their files to the new thread. */
+  let uploadingDraftIds: ReadonlySet<string> = new Set();
   function installThreadStateSources({ activeProjectSnapshot }: { activeProjectSnapshot: WorkbenchThreadSidebarRowSnapshot | null }) {
     const prior = new Map(threads.map(thread => [thread.id, thread]));
     threads = (activeProjectSnapshot?.entries ?? []).flatMap((entry): ThreadSummary[] => {
@@ -371,6 +374,8 @@ function WorkbenchThreadClient(
         status: entry.lifecycle.kind === "working" ? "active" : "idle", updatedAt: activitySeconds,
       }];
     });
+    uploadingDraftIds = new Set((activeProjectSnapshot?.entries ?? []).flatMap(entry =>
+      entry.entryKind === "draft" && entry.draft.uploading ? [entry.draft.draftId] : []));
     threadsError = activeProjectSnapshot?.error ?? "";
     emit();
   }
@@ -387,6 +392,7 @@ function WorkbenchThreadClient(
           projectId,
           draftId: target.draftId,
           readDraft: () => drafts.getDocumentByThreadId(target.draftId),
+          isUploading: () => uploadingDraftIds.has(target.draftId),
           subscribe,
           readRateLimits: harness => account.getRateLimits(harness),
           watchRateLimits: harness => account.watchRateLimits(harness),
@@ -432,7 +438,7 @@ function WorkbenchThreadClient(
             return options.snoozeThread(threadId, requestKey);
           },
           reportError: message => options.onStatusMessage?.(message),
-          resolveAttachmentUrl: async url => await options.resolveAttachmentUrl?.(url) ?? url,
+          resolveInput: async part => await options.resolveInput?.(part) ?? part,
         }, publish));
       threadStores.set(key, store);
     }

@@ -4,7 +4,7 @@
  * - ComposerDraftTarget: existing-thread or app-owned unsent destination.
  * - ComposerDraftTargetContext/resolveComposerDraftTarget: resolve a composer's draft destination at write time,
  *   including the new-thread route's materialise and dematerialise handoffs.
- * - presentationDraftToInput: project saved prompt, image attachments and references into composer input.
+ * - presentationDraftToInput: project saved prompt, attachments (images, files, project files) and references into composer input.
  * - readComposerDraft: the composer record saved at exactly one owner address.
  * - attachComposerDraftReference: append one reference to a composer draft without duplicating its identity.
  * - saveComposerDraft: merge edits and materialise eligible app drafts.
@@ -14,8 +14,9 @@
  */
 import type {
   ThreadPayload, WorkbenchComposerInputDraft, WorkbenchComposerProfileTargetSelection, WorkbenchLogicalThreadRow,
-  WorkbenchQuestionnaireDraft,
+  WorkbenchQuestionnaireDraft, WorkbenchThreadComposerAttachmentDraft,
 } from "workbench-shared/types";
+import type { WorkbenchClientStateAttachmentIdentity } from "workbench-shared/state/workbench-client-state";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import { DraftIdSchema, ProjectIdSchema, ThreadReferenceSchema, type LogicalProjectId } from "workbench-shared/workbench/identity";
 import {
@@ -145,7 +146,10 @@ export function presentationDraftToInput(owner: WorkbenchPresentationClient, id:
   if (!draft || draft.phase !== "unsent") return null;
   return {
     text: draft.prompt,
-    attachments: draft.attachments.map(item => ({ id: item.id, url: owner.attachmentUrl(draft.id, item.id) })),
+    attachments: draft.attachments.map((item): WorkbenchThreadComposerAttachmentDraft => item.kind === "projectFile" ? item
+      : item.kind === "file"
+        ? { id: item.id, kind: "file", url: owner.attachmentUrl(draft.id, item.id), name: item.name, bytes: item.bytes, mediaType: item.mediaType }
+        : { id: item.id, url: owner.attachmentUrl(draft.id, item.id) }),
     references: draft.references ?? [],
     updatedAt: draft.updatedAt,
   };
@@ -198,26 +202,8 @@ export async function saveComposerDraft(
       await state.put({ ...identity, value: draft });
       return draft;
     }
-    const savedIds = new Set(current.attachments.map(item => item.id));
-    await state.put({
-      ...identity,
-      value: {
-        ...draft,
-        attachments: draft.attachments.filter(item => savedIds.has(item.id)),
-      },
-    });
-    const uploadedUrls = new Map<string, string>();
-    for (const attachment of draft.attachments) {
-      if (savedIds.has(attachment.id)) continue;
-      uploadedUrls.set(attachment.id,
-        await state.uploadDraftAttachment(identity, attachment.id, attachment.url));
-    }
-    return {
-      ...draft,
-      attachments: draft.attachments.map(item => ({
-        ...item, url: uploadedUrls.get(item.id) ?? item.url,
-      })),
-    };
+    return { ...draft, attachments: await saveAttachments(state, identity, current.attachments, draft,
+      attachments => state.put({ ...identity, value: { ...draft, attachments } })) };
   }
   else {
     const existing = target.owner.draft(target.draftId);
@@ -244,7 +230,7 @@ export async function saveComposerDraft(
     }, target.placement);
     for (const attachment of input.attachments) {
       if (target.owner.draft(target.draftId)?.attachments.some(item => item.id === attachment.id)) continue;
-      await target.owner.uploadAttachment(target.draftId, attachment.id, attachment.url);
+      await target.owner.uploadAttachment(target.draftId, attachment);
     }
     for (const attachment of target.owner.draft(target.draftId)?.attachments ?? []) {
       if (input.attachments.some(item => item.id === attachment.id)) continue;
@@ -255,9 +241,8 @@ export async function saveComposerDraft(
       });
     }
     if (target.isNew && !options.detached && options.reason !== "retarget") target.materialize();
-    return { ...input, references, attachments: input.attachments.map(item => ({
-      id: item.id, url: target.owner.attachmentUrl(target.draftId, item.id),
-    })) };
+    return { ...input, references, attachments: input.attachments.map(item => item.kind === "projectFile" ? item
+      : { ...item, url: target.owner.attachmentUrl(target.draftId, item.id) }) };
   }
 }
 
@@ -292,26 +277,31 @@ export async function saveQuestionnaireDraft(
     await state.put({ kind: "questionnaireDraft", ...identity, value: draft });
     return draft;
   }
-  const savedIds = new Set(current.attachments.map(item => item.id));
-  await state.put({
-    kind: "questionnaireDraft", ...identity,
-    value: {
-      ...draft,
-      attachments: draft.attachments.filter(item => savedIds.has(item.id)),
-    },
-  });
+  const owner = { kind: "questionnaireDraft" as const, ...identity };
+  return { ...draft, attachments: await saveAttachments(state, owner, current.attachments, draft,
+    attachments => state.put({ ...owner, value: { ...draft, attachments } })) };
+}
+
+/**
+ * Saves the record with what the app already holds (and project file pointers, which need no content), then uploads
+ * each new image or file; resolves the attachments as the app now names them.
+ */
+async function saveAttachments(
+  state: WorkbenchClientStateController,
+  owner: WorkbenchClientStateAttachmentIdentity,
+  saved: readonly WorkbenchThreadComposerAttachmentDraft[],
+  draft: { attachments: readonly WorkbenchThreadComposerAttachmentDraft[] },
+  put: (attachments: WorkbenchThreadComposerAttachmentDraft[]) => Promise<unknown>,
+) {
+  const savedIds = new Set(saved.map(item => item.id));
+  await put(draft.attachments.filter(item => savedIds.has(item.id) || item.kind === "projectFile"));
   const uploadedUrls = new Map<string, string>();
   for (const attachment of draft.attachments) {
-    if (savedIds.has(attachment.id)) continue;
-    uploadedUrls.set(attachment.id, await state.uploadDraftAttachment(
-      { kind: "questionnaireDraft", ...identity }, attachment.id, attachment.url));
+    if (savedIds.has(attachment.id) || attachment.kind === "projectFile") continue;
+    uploadedUrls.set(attachment.id, await state.uploadDraftAttachment(owner, attachment));
   }
-  return {
-    ...draft,
-    attachments: draft.attachments.map(item => ({
-      ...item, url: uploadedUrls.get(item.id) ?? item.url,
-    })),
-  };
+  return draft.attachments.map(item => item.kind === "projectFile" ? item
+    : { ...item, url: uploadedUrls.get(item.id) ?? item.url });
 }
 
 export async function clearQuestionnaireDraft(

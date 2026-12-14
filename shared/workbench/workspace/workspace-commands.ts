@@ -9,6 +9,8 @@
  * - WorkspaceThreadActionSchema: identity-addressed user actions.
  * - WorkspaceThreadActionResult/WorkspaceThreadActionResultSchema: app result for thread actions.
  * - WorkspaceDraftLaunchSchema: saved-draft launch intent.
+ * - WorkspaceAttachmentDeliverSchema/WorkspaceAttachmentDeliver/WorkspaceAttachmentDeliverResultSchema: hand a saved draft
+ *   attachment to its draft's own thread, answering the path the agent reads.
  * - WorkspaceLayoutRequest/WorkspaceLayoutRequestSchema: app-owned layout edits.
  * - WorkspaceHomeLayoutIntent/WorkspaceHomeLayoutIntentSchema: home row or project-folder move intent.
  * - WorkspaceTranscriptDemandTargetSchema/WorkspaceTranscriptDemandTarget: where a history demand loads, when not simply older.
@@ -123,6 +125,20 @@ export const WorkspaceDraftLaunchSchema = z.object({
   context: WorkbenchMessageContextSchema.optional(),
   additionalWritableRoots: z.array(z.string().min(1)).optional(),
 }).strict();
+
+/** A saved composer or questionnaire draft attachment, delivered to the thread that owns its draft. */
+export const WorkspaceAttachmentDeliverSchema = z.object({
+  browserStateId: z.string().min(1),
+  attachmentId: z.string().min(1).max(256),
+  owner: z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("composerDraft"), daemonRegistrationId: z.string().min(1), projectId: z.string().min(1),
+      threadId: z.string().min(1) }).strict(),
+    z.object({ kind: z.literal("questionnaireDraft"), daemonRegistrationId: z.string().min(1), projectId: z.string().min(1),
+      threadId: z.string().min(1), requestKey: z.string().min(1) }).strict(),
+  ]),
+}).strict();
+export type WorkspaceAttachmentDeliver = z.infer<typeof WorkspaceAttachmentDeliverSchema>;
+export const WorkspaceAttachmentDeliverResultSchema = z.object({ name: z.string().min(1), path: z.string().min(1) }).strict();
 
 export const WorkspaceThreadActionSchema = z.object({
   threadId: z.uuid(),

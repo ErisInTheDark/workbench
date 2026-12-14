@@ -235,6 +235,7 @@ class WorkbenchDaemonClient {
     locations: () => this.request("project/locations/read", {}),
     files: {
       read: (params: WorkbenchDaemonParams<"project/file/read">) => this.request("project/file/read", params),
+      locate: (params: WorkbenchDaemonParams<"project/file/locate">) => this.request("project/file/locate", params),
       reset: (params: WorkbenchDaemonParams<"project/file/reset">) => this.request("project/file/reset", params),
       save: (params: WorkbenchDaemonParams<"project/file/save">) => this.request("project/file/save", params),
     },
@@ -297,6 +298,7 @@ class WorkbenchDaemonClient {
   readonly launches = {
     create: (params: WorkbenchDaemonParams<"thread/launch">) => this.request("thread/launch", params),
     read: (params: WorkbenchDaemonParams<"thread/launch/read">) => this.request("thread/launch/read", params),
+    resume: (params: WorkbenchDaemonParams<"thread/launch/resume">) => this.request("thread/launch/resume", params),
   };
 
   readonly presentationExport = {

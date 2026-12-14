@@ -35,7 +35,8 @@ function heldSteerInput(part: SnapshotRows["threadHeldSteerParts"][number]): Use
     case "audio": return { type: "audio", url: required(part.url) };
     case "localAudio": return { type: "localAudio", path: required(part.path) };
     case "skill":
-    case "mention": return { type: part.part_type, name: required(part.name), path: required(part.path) };
+    case "mention":
+    case "file": return { type: part.part_type, name: required(part.name), path: required(part.path) };
   }
 }
 

@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchDragProvider: own the app's drag controller (tests may supply one) and render its ghost.
+ * - default WorkbenchDragProvider: own the app's drag controller (tests may supply one), follow OS file drags, and render its ghost.
  */
 "use client";
 
@@ -9,13 +9,14 @@ import { useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react"
 import WorkbenchDragController from "../../../workbench/layout/WorkbenchDragController";
 import type { WorkbenchThreadDragAction } from "../../../workbench/layout/workbench-drag";
 import {
-  BugIcon, ClipboardListIcon, FolderInputIcon, MegaphoneIcon, OpenThreadIcon, PinIcon, SnoozedThreadIcon, SparkleIcon,
+  BugIcon, ClipboardListIcon, FolderInputIcon, MegaphoneIcon, OpenThreadIcon, PaperclipIcon, PinIcon, SnoozedThreadIcon, SparkleIcon,
   TextCursorInputIcon,
 } from "../workbench-icons";
 import { GitArcWaitIcon } from "../thread-view/GitArcIcon";
 import { WorkbenchDragContext } from "./workbench-drag-context";
 
 const ACTION_ICONS = {
+  attach: PaperclipIcon,
   feedback: MegaphoneIcon,
   folder: FolderInputIcon,
   issue: BugIcon,
@@ -32,6 +33,7 @@ export default function WorkbenchDragProvider ({ children, controller: suppliedC
   const ownedController = useMemo(() => suppliedController ?? new WorkbenchDragController(), [suppliedController]);
   const snapshot = useSyncExternalStore(ownedController.subscribe, ownedController.getSnapshot, ownedController.getSnapshot);
   useEffect(() => () => { if (!suppliedController) ownedController.dispose(); }, [ownedController, suppliedController]);
+  useEffect(() => ownedController.observeFileDrags(), [ownedController]);
   return (
     <WorkbenchDragContext.Provider value={ownedController}>
       {children}

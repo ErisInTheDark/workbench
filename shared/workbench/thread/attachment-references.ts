@@ -6,8 +6,31 @@
  * - renumberAttachmentReferences: preserve attachment identity when its ordinal changes.
  * - applyAttachmentTextEdits: apply ordered, non-overlapping replacements.
  * - attachmentReferenceDragType: identify an attachment-reference drag payload.
+ * - isAttachmentPart: whether a message part takes an `#[attach:N]` number (images and attached files, in message order).
+ * - fileAttachmentFrame/parseFileAttachmentFrame: the one agent-facing text form of an attached file, and its inverse.
  */
 export const attachmentReferenceDragType = "application/x-workbench-attachment-reference";
+
+export function isAttachmentPart(part: { type: string }) {
+  return part.type === "image" || part.type === "localImage" || part.type === "file";
+}
+
+const escapeAttribute = (value: string) => value
+  .replaceAll("&", "&amp;").replaceAll("\"", "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+const unescapeAttribute = (value: string) => value
+  .replaceAll("&gt;", ">").replaceAll("&lt;", "<").replaceAll("&quot;", "\"").replaceAll("&amp;", "&");
+const FILE_FRAME = /^<wb:attachment id="attach:([1-9]\d*)" file="([^"]*)" path="([^"]*)" \/>$/u;
+
+export function fileAttachmentFrame(number: number, file: { name: string; path: string }) {
+  return `<wb:attachment id="attach:${number}" file="${escapeAttribute(file.name)}" path="${escapeAttribute(file.path)}" />`;
+}
+
+export function parseFileAttachmentFrame(text: string): { number: number; name: string; path: string } | null {
+  const match = FILE_FRAME.exec(text);
+  if (!match) return null;
+  const number = Number(match[1]);
+  return Number.isSafeInteger(number) ? { number, name: unescapeAttribute(match[2]!), path: unescapeAttribute(match[3]!) } : null;
+}
 
 export interface AttachmentReference {
   start: number;

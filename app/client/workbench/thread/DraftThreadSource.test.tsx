@@ -33,10 +33,12 @@ function fixture(id = "draft") {
     agentNickname: null, agentRole: null, tokenUsage: null, turnHistory: [], turns: [],
   };
   const listeners = new Set<() => void>();
+  let uploading = false;
   const store = new ThreadStore("project", { kind: "draft", draftId }, publish => createDraftThreadSource({
     projectId: "project",
     draftId,
     readDraft: () => draft,
+    isUploading: () => uploading,
     subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     readRateLimits: () => null,
     watchRateLimits: () => {},
@@ -46,7 +48,8 @@ function fixture(id = "draft") {
       setCurrentThreadComposerSettings: () => {},
     },
   }, publish));
-  return { store, changed: () => { for (const listener of listeners) listener(); } };
+  const changed = () => { for (const listener of listeners) listener(); };
+  return { store, changed, setUploading: (next: boolean) => { uploading = next; changed(); } };
 }
 
 const input: UserInput[] = [
@@ -108,6 +111,25 @@ test("submission immediately renders the initial input and connecting activity b
   assert.equal(getLiveThreadVerb({ context: { cwd: "." }, pendingUserInputRequest: null, turn: accepted }), "Thinking");
   assert.equal(await store.actions.submitDraft(input, async () => { submissions++; return true; }), false);
   assert.equal(submissions, 1, "an accepted draft cannot launch again");
+});
+
+test("a launch reads uploading while the app delivers its files, then connecting, then clears on acceptance", async context => {
+  const { store, setUploading } = fixture();
+  context.after(() => store.dispose());
+  const admission = Promise.withResolvers<boolean>();
+  let accept = () => {};
+  const sending = store.actions.submitDraft(input, accepted => { accept = accepted; return admission.promise; });
+  const verb = () => getLiveThreadVerb({ context: { cwd: "." }, pendingUserInputRequest: null, turn: store.getSlice("turns").turns[0]! });
+  assert.equal(verb(), "Connecting");
+  setUploading(true);
+  assert.equal(verb(), "Uploading");
+  setUploading(false);
+  assert.equal(verb(), "Connecting");
+  accept();
+  setUploading(true);
+  assert.equal(getWorkbenchInputState(store.getSlice("turns").turns[0]!.items[0]!), null, "an accepted launch keeps no upload state");
+  admission.resolve(true);
+  assert.equal(await sending, true);
 });
 
 test("the pending draft supplies the same renderable projection shape as a real thread", async context => {

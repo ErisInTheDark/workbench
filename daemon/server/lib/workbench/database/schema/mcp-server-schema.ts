@@ -15,11 +15,11 @@
  * - mcpServerAuth: optional per-server credential header, sealed per device and user.
  * - mcpServerOAuthClients/mcpServerOAuthTokens/mcpServerOAuthPending: OAuth sign-in registration and sealed tokens, each bound to its
  *   issuing authorization server, and started sign-ins awaiting their callback with the discovery they started against.
- * - mcpDownloads: files agents downloaded from server links, owned by the downloading thread until it settles.
+ * - mcpDownloads: files a thread owns until it settles, by kind: downloads, kept results, spilled output, attached uploads.
  * - mcpServerSchemaHistory: MCP server settings and download schema.
  */
 import {
-  blob, booleanInteger, defineTable, enumText, evolveTable, integer, primaryKey, text, unique,
+  blob, booleanInteger, check, defineTable, enumText, evolveTable, integer, literal, primaryKey, sql, text, unique,
   type SelectRow, type SqlFragment, type TableDefinition,
 } from "workbench-shared/database/schema/schema-definition";
 import {
@@ -367,9 +367,38 @@ const downloads = defineTable("mcp_downloads", {
   directory: text().notNull(),
   created_at: integer().notNull().nonNegative(),
 });
+/**
+ * One file a thread owns until it settles: a download, a kept tool result (by its name), spilled tool output, or a file the user
+ * attached. Before kinds had a column they rode in id prefixes (`kept-<name>-<uuid>`, `spill-<uuid>`).
+ */
+const threadFiles = defineTable("mcp_downloads", {
+  id: text().primaryKey(),
+  thread_id: text().notNull(),
+  directory: text().notNull(),
+  created_at: integer().notNull().nonNegative(),
+  kind: enumText("download", "kept", "spill", "upload").notNull(),
+  kept_name: text(),
+}, table => ({
+  constraints: [check(sql`(${table.kind} = ${literal("kept")}) = (${table.kept_name} IS NOT NULL)`)],
+}));
 const downloadHistory = defineTableHistory({
-  current: downloads,
-  versions: [tableVersion({ schemaVersion: releases.mcpDownloads.version, table: downloads, migration: createTable(downloads) })],
+  current: threadFiles,
+  versions: [
+    tableVersion({ schemaVersion: releases.mcpDownloads.version, table: downloads, migration: createTable(downloads) }),
+    tableVersion({
+      schemaVersion: releases.attachedFiles.version,
+      table: threadFiles,
+      migration: rebuildTable({
+        from: downloads, to: threadFiles,
+        map: ({ from, expression }) => ({
+          kind: expression.text`CASE WHEN ${from.id} LIKE 'kept-%' THEN 'kept' WHEN ${from.id} LIKE 'spill-%' THEN 'spill'
+            ELSE 'download' END` as SqlFragment<SelectRow<typeof threadFiles>["kind"]>,
+          kept_name: expression.text`CASE WHEN ${from.id} LIKE 'kept-%' THEN substr(${from.id}, 6, length(${from.id}) - 42)
+            ELSE NULL END`,
+        }),
+      }),
+    }),
+  ],
 });
 
 export const mcpServers = serverHistory.current;

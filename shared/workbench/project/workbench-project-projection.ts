@@ -24,6 +24,7 @@ import type {
   WorkbenchProjectThreadSummaries, WorkbenchProjectThreadSummaryCounts,
 } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkbenchThreadSidebarRowSnapshot } from "workbench-shared/workbench/thread/thread-sidebar-row";
+import type { WorkbenchDraftLaunchStage } from "workbench-shared/workbench/thread/thread-launch";
 import {
   createDraftTitle, createWorkbenchPinnedThreadSummaryEntry, WorkbenchThreadDraftSchema, type DraftReferenceKind,
 } from "workbench-shared/workbench/thread/thread-state";
@@ -184,11 +185,13 @@ export function projectLogicalThreadRows(
   projects: readonly WorkbenchLogicalProject[],
   sources: ReadonlyMap<DaemonId, { projects: readonly Pick<WorkbenchThreadSidebarRowSnapshot, "projectId" | "entries">[] }>,
   presentation: PresentationSnapshot,
-  /** Draft ids whose launch the app is running right now. */
-  inFlight: ReadonlySet<string>,
+  /** Draft ids whose launch the app is running right now, with that launch's stage. */
+  inFlight: ReadonlyMap<string, WorkbenchDraftLaunchStage>,
 ): WorkbenchLogicalThreadRow[] {
   const listedDrafts = presentation.drafts.filter(draft => draft.phase === "unsent" || draft.phase === "submitting");
-  const launching = (draft: PresentationSnapshot["drafts"][number]) => draft.phase === "submitting" && inFlight.has(draft.id);
+  const stage = (draft: PresentationSnapshot["drafts"][number]) =>
+    draft.phase === "submitting" ? inFlight.get(draft.id) ?? null : null;
+  const launching = (draft: PresentationSnapshot["drafts"][number]) => stage(draft) !== null;
   // A launching draft stands in for the thread its launch created until the launch is accepted.
   const launchingIds = new Set(listedDrafts.flatMap(draft => launching(draft) && draft.launchId ? [draft.launchId] : []));
   const placement = ThreadPlacement.from(presentation);
@@ -204,7 +207,7 @@ export function projectLogicalThreadRows(
       })),
   ));
   // A reservation no launch is running for is an orphan its launch owner resolves; until then it is a plain draft.
-  const drafts = listedDrafts.map(draft => projectPresentationDraftRow(draft, projects, launching(draft)));
+  const drafts = listedDrafts.map(draft => projectPresentationDraftRow(draft, projects, stage(draft)));
   return [...materialized, ...drafts].sort((left, right) => compareThreadSidebarEntries(left.entry, right.entry)
     || left.location.daemonId.localeCompare(right.location.daemonId)
     || left.location.projectId.localeCompare(right.location.projectId));
@@ -214,20 +217,24 @@ export function projectLogicalThreadRows(
 export function projectPresentationDraftRow(
   draft: PresentationSnapshot["drafts"][number],
   projects: readonly Pick<WorkbenchLogicalProject, "id" | "locations">[],
-  launching: boolean,
+  /** The stage of a launch the app is running for this draft, or null when none is. */
+  launch: WorkbenchDraftLaunchStage | null,
 ): WorkbenchLogicalThreadRow {
   const location = projects.find(project => project.id === draft.logicalProjectId)?.locations.find(item =>
     item.target.daemonId === draft.target.daemonId && item.target.projectId === draft.target.projectId);
   const legacy = WorkbenchThreadDraftSchema.parse({
     attachments: draft.attachments.map(item => ({
       id: item.id,
-      url: `/api/workbench-presentation/drafts/${encodeURIComponent(draft.id)}/attachments/${encodeURIComponent(item.id)}`,
+      kind: item.kind ?? "image",
+      url: item.kind === "projectFile" ? ""
+        : `/api/workbench-presentation/drafts/${encodeURIComponent(draft.id)}/attachments/${encodeURIComponent(item.id)}`,
     })),
     clientUpdatedAt: draft.updatedAt, composerSettings: draft.selection.settings, createdAt: draft.updatedAt,
     draftId: draft.id, profileId: draft.selection.kind === "profile" ? draft.selection.profileId : null,
     projectId: draft.target.projectId, prompt: draft.prompt, updatedAt: draft.updatedAt,
     ...(draft.references?.length ? { referenceKinds: draftReferenceKinds(draft.references) } : {}),
-    ...(launching ? { launching: true } : {}),
+    ...(launch ? { launching: true } : {}),
+    ...(launch === "uploading" ? { uploading: true } : {}),
   });
   return {
     logicalProjectId: draft.logicalProjectId, location: draft.target,
@@ -257,7 +264,10 @@ export function projectWorkspaceThreadMember(row: WorkbenchProjectedThreadRow): 
     ...(row.observedOnly ? { observedOnly: true } : {}),
     title: entry.title, activityAt: entry.activityAt,
     ref: entry.entryKind === "draft"
-      ? { kind: "draft", draftId: entry.draft.draftId, ...(entry.draft.launching ? { launching: true } : {}) }
+      ? {
+        kind: "draft", draftId: entry.draft.draftId,
+        ...(entry.draft.launching ? { launching: true } : {}), ...(entry.draft.uploading ? { uploading: true } : {}),
+      }
       : { kind: "thread", threadId: entry.threadId, provider: entry.provider },
   };
 }
@@ -456,7 +466,9 @@ export function projectLogicalSummaries(
           && location.target.projectId === draft.target.projectId)) continue;
       pinnedThreads.push({ location: draft.target, entry: {
         entryKind: "draft", draftId: DraftIdSchema.parse(draft.id), activityAt: draft.updatedAt,
-        hasAttachments: draft.attachments.length > 0, title: createDraftTitle(draft.prompt),
+        hasImages: draft.attachments.some(item => (item.kind ?? "image") === "image"),
+        fileCount: draft.attachments.filter(item => item.kind === "file" || item.kind === "projectFile").length,
+        title: createDraftTitle(draft.prompt),
         ...(draft.references?.length ? { referenceKinds: draftReferenceKinds(draft.references) } : {}),
         metadata: { archived: false, pinned: true, snoozed: false }, status: "draft",
       } });

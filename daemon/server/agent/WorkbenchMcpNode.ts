@@ -10,6 +10,7 @@ import WorkbenchDaemonHttpRouter from "../transport/WorkbenchDaemonHttpRouter";
 import WorkbenchTranscriptAssetController from "../transcript/WorkbenchTranscriptAssetController";
 import WorkbenchLocalImageController from "../transcript/WorkbenchLocalImageController";
 import WorkbenchVisHttpController from "../vis/WorkbenchVisHttpController";
+import ThreadFileUploadRoute from "../thread-files/ThreadFileUploadRoute";
 import { getProcessWorkbenchAgentMcpRequestRegistry } from "./workbench-agent-mcp-request-registry";
 import WorkbenchProviderDispatcher from "../providers/WorkbenchProviderDispatcher";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
@@ -107,6 +108,8 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       projectCatalog: build.get("projectCatalog"),
       projectSnapshot: build.get("projectSnapshot"),
       threadGit: build.get("threadGit"),
+      threadFileUploads: new ThreadFileUploadRoute((threadId, uploadId, name, body, signal) => build.run(
+        "threadFiles", files => files.receive(threadId, uploadId, name, body, signal), "File upload")),
       transcriptAssets: new WorkbenchTranscriptAssetController(build.get("database")),
       vis: new WorkbenchVisHttpController({ serve: (sessionId, variant) => build.run("vis", vis => vis.serve(sessionId, variant), "Vis page") }),
     });

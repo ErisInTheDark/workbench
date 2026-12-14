@@ -1,12 +1,13 @@
 /*
  * Tests:
  * - pointer threshold, boundary-gated proximity, scoped target delivery, geometry caching, final-coordinate drop, cancellation, and cleanup.
+ * - OS file drags: file-only targets, dropped file delivery, swallowed misses, and leaving the window.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
 
 import WorkbenchDragController from "./WorkbenchDragController";
-import { WORKBENCH_THREAD_ORDER_DROP_TARGET_ID } from "./workbench-drag";
+import { WORKBENCH_FILE_DROP_TARGET_ID, WORKBENCH_THREAD_ORDER_DROP_TARGET_ID } from "./workbench-drag";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 
 const fixtureIdentityValues = {
@@ -117,6 +118,58 @@ test("the controller resolves extended targets inside the closest boundary and d
     assert.equal(controller.getSnapshot().selectedRegistrationId, null);
     controller.cancel();
     first.unregister(); second.unregister(); preferred.unregister(); controller.dispose();
+  } finally {
+    if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow); else Reflect.deleteProperty(globalThis, "window");
+    if (originalDocument) Object.defineProperty(globalThis, "document", originalDocument); else Reflect.deleteProperty(globalThis, "document");
+  }
+});
+
+test("OS file drags reach only file targets, deliver the dropped files, and swallow drops that miss", () => {
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const originalDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { addEventListener: () => undefined, removeEventListener: () => undefined } });
+  Object.defineProperty(globalThis, "document", { configurable: true, value: { body: { style: {} }, elementFromPoint: () => null } });
+  const viewListeners = new Map<string, (event: DragEvent) => void>();
+  const view = {
+    addEventListener: (type: string, listener: (event: DragEvent) => void) => { viewListeners.set(type, listener); },
+    removeEventListener: (type: string) => { viewListeners.delete(type); },
+  } as unknown as Window;
+  const zip = { name: "repo.zip" } as File;
+  const fileDrag = (type: string, x: number, files: File[] = []) => {
+    let prevented = false;
+    const dataTransfer = { types: ["Files"], items: { length: 1 }, files, dropEffect: "" };
+    viewListeners.get(type)?.({
+      clientX: x, clientY: 5, dataTransfer, relatedTarget: null,
+      preventDefault: () => { prevented = true; }, stopPropagation: () => undefined,
+    } as unknown as DragEvent);
+    return { prevented, dropEffect: dataTransfer.dropEffect };
+  };
+  try {
+    const controller = new WorkbenchDragController();
+    const stop = controller.observeFileDrags(view);
+    const dropped: Array<readonly File[]> = [];
+    const element = { getBoundingClientRect: () => ({ bottom: 10, left: 0, right: 10, top: 0 }) } as unknown as HTMLElement;
+    controller.registerTarget({ boundary: null, dropTargetId: WORKBENCH_THREAD_ORDER_DROP_TARGET_ID, element, onDrop: () => assert.fail() });
+    controller.registerTarget({
+      boundary: null, dropTargetId: WORKBENCH_FILE_DROP_TARGET_ID, element,
+      onDrop: payload => { if (payload.type === "files") dropped.push(payload.files); },
+      preview: () => ({ action: "attach", label: "Composer" }),
+    });
+    assert.deepEqual(fileDrag("dragover", 5), { prevented: true, dropEffect: "copy" });
+    assert.equal(controller.getSnapshot().label, "1 file");
+    assert.deepEqual(controller.getSnapshot().targetPreview, { action: "attach", label: "Composer" });
+    fileDrag("drop", 5, [zip]);
+    assert.deepEqual(dropped, [[zip]]);
+    assert.equal(controller.getSnapshot().active, false);
+    assert.deepEqual(fileDrag("dragover", 50), { prevented: true, dropEffect: "none" });
+    assert.equal(fileDrag("drop", 50, [zip]).prevented, true, "a missed drop never reaches the browser");
+    assert.deepEqual(dropped, [[zip]]);
+    fileDrag("dragover", 5);
+    fileDrag("dragleave", 5);
+    assert.equal(controller.getSnapshot().active, false, "leaving the window ends the drag");
+    stop();
+    assert.equal(viewListeners.size, 0);
+    controller.dispose();
   } finally {
     if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow); else Reflect.deleteProperty(globalThis, "window");
     if (originalDocument) Object.defineProperty(globalThis, "document", originalDocument); else Reflect.deleteProperty(globalThis, "document");

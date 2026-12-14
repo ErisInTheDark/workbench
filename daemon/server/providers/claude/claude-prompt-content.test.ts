@@ -44,6 +44,20 @@ test("explicit attachment references add a provider map without nesting or chang
   assert.deepEqual(input, before);
 });
 
+test("attached files share attachment numbers with images in message order, so references keep pointing at the right one", async () => {
+  const content = await claudePromptContent([
+    text("unzip #[attach:1], then compare with #[attach:2]"),
+    { type: "file", name: "repo.zip", path: "C:/cache/repo.zip" },
+    { type: "image", url: "data:image/png;base64,AAAA" },
+  ]);
+  assert.ok(Array.isArray(content));
+  const texts = content.filter(block => block.type === "text").map(block => block.text);
+  assert.match(texts[0]!, /<wb:attachment id="attach:1" file="repo\.zip" path="C:\/cache\/repo\.zip" \/>/u);
+  assert.ok(texts.at(-1)!.includes("#[attach:2] = image 1 in this message"));
+  assert.equal(await claudePromptContent([{ type: "file", name: "a.txt", path: "/a.txt" }]),
+    "<wb:attachment id=\"attach:1\" file=\"a.txt\" path=\"/a.txt\" />");
+});
+
 test("removed mentions and ordinary file mentions do not annotate images, and references without images stay unchanged", async () => {
   for (const prompt of ["#[attach:removed]", "#[src/file.ts]", "#[attach:0]"]) {
     assert.deepEqual(await claudePromptContent([text(prompt), { type: "image", url: "data:image/png;base64,AAAA" }]),

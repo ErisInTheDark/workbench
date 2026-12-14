@@ -167,6 +167,7 @@ export default class WorkbenchAppEventSocketController {
     workspaceThreads?: WorkbenchWorkspaceThreads;
     threadPlacements?: WorkbenchThreadPlacementController;
     workspaceDrafts?: WorkbenchWorkspaceDrafts;
+    attachmentTransfers?: Pick<import("../workspace/WorkbenchAttachmentTransfers").default, "deliverDraftAttachment">;
     gitPeers?: Pick<WorkbenchGitPeerSync, "observe" | "transfer" | "clone">;
     agentRelay?: Pick<import("../workspace/WorkbenchAgentRelay").default, "approve" | "revoke" | "reach">;
     /** Records every browser frame for `wb socket spy`. */
@@ -398,6 +399,10 @@ export default class WorkbenchAppEventSocketController {
           return await this.options.workspaceDrafts.launch(input.params.draftId, input.params.expectedRevision, {
             ...input.params.context, additionalWritableRoots: input.params.additionalWritableRoots,
           });
+        }
+        if (input.method === "workspace/attachment/deliver") {
+          if (!this.options.attachmentTransfers) throw new Error("File delivery is unavailable.");
+          return await this.options.attachmentTransfers.deliverDraftAttachment(input.params, signal);
         }
         if (input.method === "workspace/git/peer") {
           if (!this.options.gitPeers) throw new Error("Peer sync is unavailable.");

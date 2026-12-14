@@ -1094,10 +1094,11 @@ export interface WorkbenchSendThreadMessageOptions {
   workflowIds?: string[];
 }
 
-export interface WorkbenchThreadComposerAttachmentDraft {
-  id: string;
-  url: string;
-}
+/** No `kind` is an image (older records); `url` addresses saved or still-pending content, a project file is only a pointer. */
+export type WorkbenchThreadComposerAttachmentDraft =
+  | { id: string; kind?: "image"; url: string }
+  | { id: string; kind: "file"; url: string; name: string; bytes: number; mediaType: string }
+  | { id: string; kind: "projectFile"; name: string; path: string; bytes: number };
 
 export interface WorkbenchComposerInputDraft {
   attachments: WorkbenchThreadComposerAttachmentDraft[];

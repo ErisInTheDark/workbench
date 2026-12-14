@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchAppRpcRequestSchema/WorkbenchAppRpcRequest/WorkbenchAppRpcIntent: bounded browser-to-app JSON intents (incl. peer Pull/Push,
- *   folder clones, agent network approvals and grants, and the user's away toggle).
+ *   folder clones, agent network approvals and grants, draft attachment delivery, and the user's away toggle).
  * - WorkbenchAppRuntimeResponseSchema: validated app reload and frontend projection.
  * - WorkbenchPresentationIntent/WorkbenchPresentationIntentSchema: browser-owned draft edits only.
  * - WorkbenchAppReloadAllRequestSchema/WorkbenchAppReloadScopesRequestSchema/WorkbenchAppPullRequestSchema/WorkbenchAppOperationAdmissionSchema:
@@ -19,6 +19,7 @@ import { GitPeerCloneSchema, GitPeerTransferSchema } from "../workbench/git/git-
 import { WorkspaceObserveSchema, WorkspaceReleaseSchema, WorkspaceRetargetSchema } from "../workbench/workspace/workspace-observation";
 import {
   WorkspaceCommandSchema, WorkspaceTranscriptRequestSchema, WorkspaceThreadMutationSchema, WorkspaceDraftLaunchSchema,
+  WorkspaceAttachmentDeliverSchema,
   WorkspaceLayoutRequestSchema, WorkspaceThreadActionSchema, WorkspaceNetworkApproveSchema, WorkspaceNetworkRevokeSchema,
   type LegacyWorkspaceThreadMutation,
 } from "../workbench/workspace/workspace-commands";
@@ -53,9 +54,10 @@ export const WorkbenchAppOperationAdmissionSchema = z.object({ admitted: z.liter
 const browserStateId = z.uuid().nullable();
 const id = z.number().int().positive();
 export type WorkbenchPresentationIntent = Extract<PresentationMutation,
-  { kind: "putDraft" | "deleteDraft" | "setDraftPriority" | "setLocationsHidden" | "deleteAttachment" }>;
+  { kind: "putDraft" | "deleteDraft" | "setDraftPriority" | "setLocationsHidden" | "deleteAttachment" | "putProjectFileAttachment" }>;
 export const WorkbenchPresentationIntentSchema = PresentationMutationSchema.refine(
-  value => ["putDraft", "deleteDraft", "setDraftPriority", "setLocationsHidden", "deleteAttachment"].includes(value.kind),
+  value => ["putDraft", "deleteDraft", "setDraftPriority", "setLocationsHidden", "deleteAttachment", "putProjectFileAttachment"]
+    .includes(value.kind),
   "This presentation operation belongs to the app workspace.",
 ).transform(value => value as WorkbenchPresentationIntent);
 
@@ -69,6 +71,7 @@ export const WorkbenchAppRpcRequestSchema = z.discriminatedUnion("method", [
   z.object({ id, method: z.literal("workspace/release"), params: WorkspaceReleaseSchema }).strict(),
   z.object({ id, method: z.literal("workspace/retarget"), params: WorkspaceRetargetSchema }).strict(),
   z.object({ id, method: z.literal("workspace/draft/launch"), params: WorkspaceDraftLaunchSchema }).strict(),
+  z.object({ id, method: z.literal("workspace/attachment/deliver"), params: WorkspaceAttachmentDeliverSchema }).strict(),
   z.object({ id, method: z.literal("workspace/git/peer"), params: GitPeerTransferSchema }).strict(),
   z.object({ id, method: z.literal("workspace/git/clone"), params: GitPeerCloneSchema }).strict(),
   z.object({ id, method: z.literal("workspace/network/approve"), params: WorkspaceNetworkApproveSchema }).strict(),

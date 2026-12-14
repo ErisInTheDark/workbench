@@ -260,7 +260,8 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
       snoozeThread: (threadId, requestKey) => threadAction(WorkbenchThreadIdSchema.parse(threadId),
         { kind: "snooze", snoozed: true, ...(requestKey ? { requestKey } : {}) }),
       onStatusMessage: message => warn(message),
-      ...(state ? { resolveAttachmentUrl: (url: string) => state.resolveDraftAttachmentUrl(url) } : {}),
+      ...(state ? { resolveInput: (part: import("workbench-shared/workbench/thread/workbench-thread-items").UserInput) =>
+        state.resolveDraftInput(part) } : {}),
     });
     const source = location ? projectFacts()?.sources.find(source => source.daemonId === location.daemonId) : null;
     if (source) client.acceptSourceGeneration(source.generation);
@@ -514,7 +515,8 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
         const draft = presentation.draft(member.ref.draftId);
         return draft && (draft.phase === "unsent" || draft.phase === "submitting")
           ? [materializeWorkspaceThreadRow(member,
-            projectPresentationDraftRow(draft, logical, member.ref.launching === true).entry)] : [];
+            projectPresentationDraftRow(draft, logical,
+              member.ref.uploading ? "uploading" : member.ref.launching ? "connecting" : null).entry)] : [];
       }
       const located = threadSummaries.get(member.ref.threadId);
       return located ? [materializeWorkspaceThreadRow(member, located.summary.row)] : [];

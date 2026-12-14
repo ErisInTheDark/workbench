@@ -2,7 +2,8 @@
  * Exports:
  * - default useComposer: one composer's input draft, saved and cleared at its owner's address; `.questionnaire` binds a
  *   thread's pending questionnaire and its answer draft; `.waitingQuestionnaires` binds a thread's composer-paged questionnaires
- *   (open background ones and kept cancelled ones) to their drafts and answers; `.references` attaches references to any thread's composer;
+ *   (open background ones and kept cancelled ones) to their drafts and answers; `.references` attaches references and dropped
+ *   files to any thread's composer;
  *   `.send` sends a composer's message, carrying a launched draft's view and url on to its thread; `.settings` applies
  *   composer settings.
  *   Drafts and requests are read through getters with a content key for dependencies; draft identities change only
@@ -14,7 +15,8 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncE
 
 import type {
   ThreadPayload, WorkbenchComposerInputDraft, WorkbenchComposerSettings, WorkbenchQuestionnaireDraft,
-  WorkbenchSendThreadMessageOptions, WorkbenchSubmitUserInputRequestOptions, WorkbenchUserInputResponse,
+  WorkbenchSendThreadMessageOptions, WorkbenchSubmitUserInputRequestOptions, WorkbenchThreadComposerAttachmentDraft,
+  WorkbenchUserInputResponse,
 } from "workbench-shared/types";
 import type { UserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
 import type { WorkbenchQuestionnaireDraftSource } from "workbench-shared/state/workbench-client-state";
@@ -187,9 +189,7 @@ useComposer.questionnaire = function useComposerQuestionnaire(
     if (!pending) throw new Error("The questionnaire is no longer available.");
     const loaded = "projection" in loadedTranscript && loadedTranscript.projection ? loadedTurns : null;
     const supplementalInput = options?.supplementalInput
-      ? await Promise.all(options.supplementalInput.map(async item => item.type === "image"
-        ? { ...item, url: await state.resolveDraftAttachmentUrl(item.url) }
-        : item))
+      ? await Promise.all(options.supplementalInput.map(item => state.resolveDraftInput(item)))
       : undefined;
     await actions.submitQuestionnaire(response, {
       ...buildPendingUserInputRequestSubmissionOptions(loaded, pending),
@@ -261,8 +261,7 @@ useComposer.waitingQuestionnaires = function useWaitingQuestionnaires(
       else next.delete(requestKey);
       return next;
     });
-    const resolveImages = (input: readonly UserInput[] | undefined) => Promise.all((input ?? []).map(async item =>
-      item.type === "image" ? { ...item, url: await state.resolveDraftAttachmentUrl(item.url) } : item));
+    const resolveInput = (input: readonly UserInput[] | undefined) => Promise.all((input ?? []).map(item => state.resolveDraftInput(item)));
     const clear = (requestKey: string) => reported(() => clearQuestionnaireDraft(state, identityFor(requestKey)),
       "Unable to clear questionnaire draft.");
     const open = sorted.open.map((questionnaire): ThreadWaitingQuestionnaire => ({
@@ -277,7 +276,7 @@ useComposer.waitingQuestionnaires = function useWaitingQuestionnaires(
       onSubmit: async (response, options) => {
         markSubmitted(questionnaire.requestKey, true);
         try {
-          const supplementalInput = options.supplementalInput ? await resolveImages(options.supplementalInput) : undefined;
+          const supplementalInput = options.supplementalInput ? await resolveInput(options.supplementalInput) : undefined;
           await actions.current.submitQuestionnaire(response, {
             ...options, ...(supplementalInput ? { supplementalInput } : {}), requestKey: questionnaire.requestKey,
           });
@@ -316,7 +315,8 @@ useComposer.waitingQuestionnaires = function useWaitingQuestionnaires(
       onSubmit: async (response, options) => {
         await actions.current.send([
           createWorkbenchTextInput(keptQuestionnaireMessage(questionnaire.request, response)),
-          ...await resolveImages(options.supplementalInput),
+          // The thread resolves attachments itself, showing the message as uploading while its files deliver.
+          ...options.supplementalInput ?? [],
         ], options.activatedSkillPaths ? { activatedSkillPaths: options.activatedSkillPaths } : undefined);
       },
       onConvertToTodo: () => {
@@ -439,5 +439,8 @@ useComposer.references = function useComposerReferences() {
   }, [edit, state]);
   const appendText = useCallback((ownerProjectId: string, target: WorkbenchThreadTarget, append: (text: string) => string) =>
     edit(ownerProjectId, target, draft => ({ ...draft, text: append(draft.text) })), [edit]);
-  return useMemo(() => ({ canAttach, attach, appendText }), [appendText, attach, canAttach]);
+  const attachFiles = useCallback((ownerProjectId: string, target: WorkbenchThreadTarget,
+    attachments: readonly WorkbenchThreadComposerAttachmentDraft[]) =>
+    edit(ownerProjectId, target, draft => ({ ...draft, attachments: [...draft.attachments, ...attachments] })), [edit]);
+  return useMemo(() => ({ canAttach, attach, appendText, attachFiles }), [appendText, attach, attachFiles, canAttach]);
 };

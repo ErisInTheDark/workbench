@@ -20,6 +20,10 @@ import {
   isHiddenAgentScreenshotContent,
 } from "workbench-shared/workbench/thread/thread-steer-markers";
 import { isUndeliveredInitialOptimisticInputItem } from "../../../../workbench/thread/thread-optimistic-items";
+import { isUndeliveredFilePart } from "../../../../workbench/thread/composer-attachments";
+import { FileIcon } from "../../workbench-icons";
+import ProjectFilePath from "../../ProjectFilePath";
+import { useProject } from "../../use-projects";
 import { getSubagentSummary } from "../../../../workbench/thread/thread-subagents";
 import MarkdownRender from "../../../ui/MarkdownRender";
 import { useTranscript } from "../../use-transcript";
@@ -53,6 +57,22 @@ import { questionnaireResponseDraft } from "../questionnaire-draft-response";
 
 type UserMessageItem = Extract<ThreadItem, { type: "userMessage" }>;
 
+/**
+ * A project file links like any project path. An upload's path is the thread's private copy, or before delivery the draft's
+ * content address, so it shows by name alone.
+ */
+function ThreadUserFileLine({ name, path }: { name: string; path: string }) {
+  const project = useProject.contextual();
+  const projectPath = project && !isUndeliveredFilePart({ type: "file", name, path }) ? project.displayPath(path) : path;
+  return (
+    <p className="m-0 flex min-w-0 items-center gap-1.5 text-[0.92em] leading-[1.6] text-fg/muted">
+      {projectPath === path
+        ? <><FileIcon className="shrink-0" size={16} /><span className="min-w-0 truncate text-text">{name}</span></>
+        : <ProjectFilePath className="min-w-0 max-w-full shrink" path={projectPath} />}
+    </p>
+  );
+}
+
 function ThreadUserInputLine ({ input, componentContext }: {
   input: UserInput;
   componentContext: ThreadComponentContext;
@@ -85,6 +105,8 @@ function ThreadUserInputLine ({ input, componentContext }: {
           <span className="break-all font-mono text-[0.78em]">({input.path})</span>
         </p>
       );
+    case "file":
+      return <ThreadUserFileLine name={input.name} path={input.path} />;
     default:
       return null;
   }

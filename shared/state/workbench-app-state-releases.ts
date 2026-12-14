@@ -46,6 +46,8 @@ const appStateReleases = Object.freeze({
   userAway: release(36, "a0d5cb26126a694ceb4edaee3fa4317bbad4103c7ca0f31de3af4c74cb10597f"),
   questionnaireDraftSources: release(37, "1760b00b9faf018b979d0ed3ae3f3f3740790c8f30fc0b7865526882895c9867"),
   hiddenLimitAllowances: release(38, "11c5f05ac361f042f66f0a2eda25e71fe40a6260c73470d72ef6fdb2607bc736"),
+  draftFileAttachments: release(39, "58a35aefb0364311e5e6fc2dbaff5a5b6eb7150381a931747bc7354e146e9e0b"),
+  retiredDraftImageContent: release(40, "215f1356ce70a389b1e28f7652efd27a2d7a0fb28f62f637184e30b6ad3e451a"),
 });
 
 export default appStateReleases;

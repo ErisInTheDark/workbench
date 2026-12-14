@@ -20,6 +20,7 @@ import type WebSocketTrafficBuffer from "workbench-shared/process/WebSocketTraff
 import type WorkbenchWorkspaceController from "../workspace/WorkbenchWorkspaceController";
 import type WorkbenchWorkspaceThreads from "../workspace/WorkbenchWorkspaceThreads";
 import type WorkbenchWorkspaceDrafts from "../workspace/WorkbenchWorkspaceDrafts";
+import type WorkbenchAttachmentTransfers from "../workspace/WorkbenchAttachmentTransfers";
 import type WorkbenchGitPeerSync from "../workspace/WorkbenchGitPeerSync";
 import type WorkbenchPresentationImportController from "../state/WorkbenchPresentationImportController";
 import type WorkbenchThreadPlacementController from "../state/WorkbenchThreadPlacementController";
@@ -45,6 +46,7 @@ export interface AppRuntimeObjects {
   workspaceThreads: WorkbenchWorkspaceThreads;
   threadPlacements: WorkbenchThreadPlacementController;
   workspaceDrafts: WorkbenchWorkspaceDrafts;
+  attachmentTransfers: WorkbenchAttachmentTransfers;
   gitPeers: WorkbenchGitPeerSync;
   /** Daemons' agent relays, plus users' network approvals and grant edits. */
   agentRelay: import("../workspace/WorkbenchAgentRelay").default;

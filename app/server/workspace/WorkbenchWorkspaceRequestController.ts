@@ -19,6 +19,7 @@ import { ThreadReferenceSchema } from "workbench-shared/workbench/identity";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchProjectThreadSidebars, WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-state";
 import type { LocatedThreadSummary } from "workbench-shared/workbench/thread/thread-summary";
+import type { WorkbenchDraftLaunchStage } from "workbench-shared/workbench/thread/thread-launch";
 import { ThreadNetworkAccess } from "workbench-shared/workbench/network/network-access";
 import {
   projectLogicalThreadRows, projectWorkbenchThreadMembership, projectWorkspaceThreadMember, type WorkbenchProjectedThreadRow,
@@ -1430,7 +1431,7 @@ export default class WorkbenchWorkspaceRequestController {
       }
     }
     const presentation = this.options.presentation.read();
-    const inFlight = this.options.launches?.inFlight() ?? new Set<string>();
+    const inFlight = this.options.launches?.inFlight() ?? new Map<string, WorkbenchDraftLaunchStage>();
     const rows: WorkbenchProjectedThreadRow[] = projectLogicalThreadRows(workspace.projects, sidebars, presentation, inFlight)
       .filter(row => targets.get(row.location.daemonId)?.has(row.location.projectId));
     const placement = ThreadPlacement.from(presentation);

@@ -39,6 +39,7 @@ import { useThreads } from "./use-threads";
 import { ThreadNetworkAccess } from "workbench-shared/workbench/network/network-access";
 import { useNetworkReach } from "../../workbench/network/use-network-reach";
 import { NetworkIcon } from "./workbench-icons";
+import ThreadFileDropTarget from "./ThreadFileDropTarget";
 import WorkbenchThreadComposerDropTarget from "./WorkbenchThreadComposerDropTarget";
 import WorkbenchThreadDragTargets from "./WorkbenchThreadDragTargets";
 import WorkbenchThreadListItem, { WorkbenchPendingThreadListItem } from "./WorkbenchThreadListItem";
@@ -67,8 +68,8 @@ export interface ThreadListRowContext {
   homeDisplayOrderSupported: boolean;
   isShiftPressed: boolean;
   logicalProjects?: readonly WorkbenchLogicalProject[];
-  /** Lands dragged references on rows; absent where rows take no drops. */
-  references?: Pick<ReturnType<typeof useReferenceLanding>, "canLandOn" | "onThread">;
+  /** Lands dragged references and dropped files on rows; absent where rows take no drops. */
+  references?: Pick<ReturnType<typeof useReferenceLanding>, "canLandOn" | "onFiles" | "onThread">;
   projectHref: (route: WorkbenchRoute) => string | undefined;
   projectsById: ReadonlyMap<string, WorkbenchProjectOption | WorkbenchLogicalProject>;
   readRowForPayload: (payload: WorkbenchThreadRowDragPayload) => WorkbenchLogicalThreadRow | undefined;
@@ -251,8 +252,20 @@ export default function WorkbenchThreadListRow({
       title={entry.title}
     />
   );
-  const dragTargets = rowActionDragTargets || referenceDropTarget
-    ? <>{rowActionDragTargets}{referenceDropTarget}</>
+  // A settled thread deletes its files, so only drafts and unsettled threads take them.
+  const fileTarget = target.kind === "draft"
+    || (target.kind === "provider" && entry.entryKind === "thread" && !entry.lifecycle.settled) ? target : null;
+  const fileDropTarget = readOnly || !landing || archived || !fileTarget ? null : (
+      <ThreadFileDropTarget
+        onDrop={files => {
+          void landing.onFiles(ProjectIdSchema.parse(entryProjectId), fileTarget, files).catch(error => {
+            ctx.actions.reportError(error instanceof Error ? error.message.slice(0, 500) : "Unable to attach those files.");
+          });
+        }}
+      />
+    );
+  const dragTargets = rowActionDragTargets || referenceDropTarget || fileDropTarget
+    ? <>{rowActionDragTargets}{referenceDropTarget}{fileDropTarget}</>
     : null;
   const selected = isWorkbenchThreadTargetSelected(target, ctx.currentTarget);
   const renderRow = ({ draggable, onDragStart, onPointerDown }: {

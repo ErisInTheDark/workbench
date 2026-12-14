@@ -219,6 +219,10 @@ function areUserInputsEquivalentForDedupe(left: UserInput, right: UserInput) {
       return right.type === "mention"
         && left.name === right.name
         && left.path === right.path;
+    case "file":
+      return right.type === "file"
+        && left.name === right.name
+        && left.path === right.path;
   }
 }
 

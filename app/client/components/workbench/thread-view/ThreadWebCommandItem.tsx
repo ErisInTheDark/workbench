@@ -11,8 +11,9 @@ import { BookSearchIcon, DownloadIcon } from "../workbench-icons";
 import ThreadStepRow from "./ThreadStepRow";
 import { isFailedStep, stepLabel, stepLabels, type StepState } from "./thread-step";
 import {
-  formatWebBytes, formatWebUrlLabel, shortContentType, ThreadWebFetchDetails, ThreadWebSource, ThreadWebSourceList, threadWebPlainBody,
+  formatWebUrlLabel, shortContentType, ThreadWebFetchDetails, ThreadWebSource, ThreadWebSourceList, threadWebPlainBody,
 } from "./thread-web-parts";
+import { formatByteSize } from "./thread-view-formatters";
 
 const SEARCH = stepLabels("Searching the web for", "Searched the web for", "Failed to search the web for");
 const FETCH = stepLabels("Fetching", "Fetched", "Failed to fetch");
@@ -63,7 +64,7 @@ function FetchStep({ durationMs, operation, output, state, structured }: StepPro
       icon={<DownloadIcon size={16} />}
       iconClassName={failed ? "text-danger" : undefined}
       label={stepLabel(FETCH, state)}
-      meta={result ? [shortContentType(result.contentType), formatWebBytes(result.bytes)] : []}
+      meta={result ? [shortContentType(result.contentType), formatByteSize(result.bytes)] : []}
       progress={{ durationMs, state }}
       renderContent={result && !failed ? () => <ThreadWebFetchDetails fetched={result} /> : threadWebPlainBody(state, output)}
       subject={formatWebUrlLabel(result?.url ?? operation.url)}

@@ -4,12 +4,20 @@
  * - formatThreadRelativeTimestamp: format thread timestamps as relative ("5m ago") or single-unit short ("5m") activity labels.
  * - humanizeThreadLabel: turn thread status and type labels into readable text. Keywords: workbench, thread, label.
  * - getThreadTitle: derive the best available thread title. Keywords: workbench, thread, title.
- * - truncateThreadText: shorten thread text for summaries without breaking words awkwardly. Keywords: workbench, thread, summary.
+ * - truncateThreadText: shorten thread text for summaries without breaking words awkwardly.
+ * - formatByteSize: a byte count as B, KB, MB or GB.
  */
 
 import { resolveWorkbenchThreadTitle } from "workbench-shared/workbench/thread/thread-state";
 
 const LONG_TIMESTAMP_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: "full", timeStyle: "medium" });
+
+export function formatByteSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 ** 2) return `${Math.round(bytes / 1024)} KB`;
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+}
 
 export function formatLongTimestamp (timestampMs: number) {
   const date = new Date(timestampMs);

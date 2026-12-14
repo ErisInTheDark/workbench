@@ -196,9 +196,11 @@ export type WorkbenchObservedThreadTarget = z.infer<typeof WorkbenchObservedThre
 export const DraftReferenceKindSchema = z.enum(["feedback", "updateIssue"]);
 export type DraftReferenceKind = z.infer<typeof DraftReferenceKindSchema>;
 
+/** A sidebar draft's attachment; no `kind` is an image; `url` is empty for a project file, which has no stored content. */
 export const WorkbenchThreadDraftAttachmentSchema = z.object({
   id: z.string(),
   url: z.string(),
+  kind: z.enum(["image", "file", "projectFile"]).optional(),
 }).strict();
 
 const WorkbenchThreadDraftInputSchema = z.object({
@@ -211,6 +213,8 @@ const WorkbenchThreadDraftInputSchema = z.object({
   harness: WorkbenchHarnessSchema.optional(),
   /** An app draft whose send is in flight; it stands in for its thread until the launch is accepted. */
   launching: z.literal(true).optional(),
+  /** A launching draft whose files are still being delivered to its new thread. */
+  uploading: z.literal(true).optional(),
   model: z.string().nullable().optional(),
   profileId: z.string().nullable(),
   projectId: ProjectIdSchema,
@@ -815,7 +819,9 @@ const PinnedMetadataSchema = z.object({
 const PinnedDraftSummaryEntrySchema = SidebarCommonSchema.extend({
   draftId: CanonicalUuidSchema.brand<"DraftId">(),
   entryKind: z.literal("draft"),
-  hasAttachments: z.boolean().default(false),
+  hasImages: z.boolean().default(false),
+  /** Attached non-image files, shown beside the paperclip. */
+  fileCount: z.number().int().nonnegative().default(0),
   referenceKinds: z.array(DraftReferenceKindSchema).optional(),
   metadata: PinnedMetadataSchema,
   status: z.literal("draft"),

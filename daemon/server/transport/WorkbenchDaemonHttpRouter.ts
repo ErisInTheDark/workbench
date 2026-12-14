@@ -7,6 +7,7 @@ import type http from "node:http";
 import { isLoopbackConnection } from "workbench-shared/http/loopback-connection";
 import { GIT_PEER_ROUTES } from "workbench-shared/workbench/git/git-peer-contracts";
 import { LOCAL_IMAGE_ROUTE } from "../transcript/WorkbenchLocalImageController";
+import { THREAD_FILE_UPLOAD_ROUTE } from "../thread-files/ThreadFileUploadRoute";
 
 interface HttpController {
   handleHttpRequest(request: http.IncomingMessage, response: http.ServerResponse): Promise<void>;
@@ -30,6 +31,8 @@ export interface WorkbenchDaemonHttpRouterOptions {
   projectCatalog: ProjectCatalogHttpController;
   projectSnapshot: ProjectSnapshotHttpController;
   threadGit: HttpController;
+  /** Files users attach, streamed here by the app when their message is sent. */
+  threadFileUploads?: HttpController;
   transcriptAssets?: HttpController;
   /** Vis pages and their build-root files, which the app's vis origin forwards here. */
   vis?: HttpController;
@@ -97,6 +100,12 @@ export default class WorkbenchDaemonHttpRouter {
         methods: ["GET"],
         path: "/daemon/tree",
       },
+      ...(options.threadFileUploads ? [{
+        errorMessage: "File upload failed.",
+        handle: options.threadFileUploads.handleHttpRequest.bind(options.threadFileUploads),
+        methods: ["PUT"],
+        path: THREAD_FILE_UPLOAD_ROUTE,
+      }] : []),
       ...(options.localImages ? [{
         errorMessage: "Local image request failed.",
         handle: options.localImages.handleHttpRequest.bind(options.localImages),

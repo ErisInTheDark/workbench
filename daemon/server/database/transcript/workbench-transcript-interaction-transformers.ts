@@ -224,6 +224,7 @@ export function heldSteerPartMutations(entry: WorkbenchSteerHistoryEntry, steerI
         case "localAudio": return insertRow(heldSteerTables.threadHeldSteerParts, { ...base, part_type: "localAudio", path: part.path });
         case "skill":
         case "mention":
+        case "file":
           return insertRow(heldSteerTables.threadHeldSteerParts, { ...base, part_type: part.type, path: part.path, name: part.name });
       }
       throw new Error("Unsupported held steer part.");
@@ -294,7 +295,7 @@ export function transformSteerEntry(
             image_detail: part.detail ?? null,
           });
         }
-        if (part.type === "skill" || part.type === "mention") {
+        if (part.type === "skill" || part.type === "mention" || part.type === "file") {
           return insertRow(itemTables.threadUserMessageParts, {
             item_id: itemId,
             part_index: partIndex,

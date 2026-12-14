@@ -1,7 +1,8 @@
 /*
  * Exports:
+ * - DraftAttachmentContent: a saved draft attachment's kind, type, name, size and chunked content.
  * - default WorkbenchAppStateController: own app-state bootstrap, schema capability, revision reads, serialized domain
- *   mutations, and forgetting state keyed to logical projects that no longer exist.
+ *   mutations, chunked draft attachment content, and forgetting state keyed to logical projects that no longer exist.
  */
 import {
   type WorkbenchProjectRemap,
@@ -14,7 +15,13 @@ import {
   type WorkbenchGlobalPreference,
   type WorkbenchLogicalProjectPreference,
   type WorkbenchSidebarPreference,
-} from "workbench-shared/state/workbench-client-state";import { workbenchClientStateAttachmentUrl } from "workbench-shared/state/workbench-client-state";
+} from "workbench-shared/state/workbench-client-state";
+import { workbenchClientStateAttachmentUrl } from "workbench-shared/state/workbench-client-state";
+import type { WorkbenchThreadComposerAttachmentDraft } from "workbench-shared/types";
+import {
+  DRAFT_ATTACHMENT_CHUNK_BYTES, DRAFT_ATTACHMENT_MAX_CHUNKS, DRAFT_IMAGE_MAX_BYTES, type DraftAttachmentCompletion,
+} from "workbench-shared/workbench/thread/draft-attachment-upload";
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { projectWorkbenchClientStateRows, workbenchClientStateRecordIdentity as recordIdentity } from "workbench-shared/state/workbench-client-state-projection";
 import {
@@ -27,13 +34,54 @@ import {
 } from "workbench-shared/database/workbench-database-statements";
 
 import WorkbenchAppStateRepository from "./WorkbenchAppStateRepository.ts";
-import { appStateClientTables, appStateSchema, appStateTables } from "workbench-shared/state/workbench-app-state-schema";
+import {
+  APP_STATE_STORED_ATTACHMENT_URL as STORED, appStateClientTables, appStateSchema, appStateTables,
+} from "workbench-shared/state/workbench-app-state-schema";
 
 /** List-valued preferences (`markTags`) store no scalar; their rows own child tables instead. */
 type ScalarPreference = WorkbenchGlobalPreference | WorkbenchLogicalProjectPreference | WorkbenchSidebarPreference;
-const STORED_IMAGE = "workbench:stored-image";
-type ImageMediaType = "image/png" | "image/jpeg" | "image/webp" | "image/gif";
 type BrowserProjection = { browserStateId: string; attachmentsAsUrls: boolean };
+const INLINE_IMAGE = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/]*={0,2})$/u;
+const ATTACHMENT_URL_PREFIX = "/api/workbench-client-state/attachment?";
+
+export interface DraftAttachmentContent {
+  kind: "image" | "file";
+  mediaType: string;
+  /** A file's own name; images have none. */
+  name: string | null;
+  bytes: number;
+  chunks(): Iterable<Uint8Array>;
+}
+
+interface DraftAttachmentRow {
+  id: string;
+  url: string;
+  position: number;
+  kind: "image" | "file" | "projectFile";
+  media_type: string | null;
+  file_name: string | null;
+  file_path: string | null;
+  bytes: number | null;
+}
+
+/** One draft's attachment rows and content chunks, whichever draft family owns them. */
+interface DraftAttachmentStore {
+  live(): boolean;
+  rows(): DraftAttachmentRow[];
+  chunk(attachmentId: string, index: number): Uint8Array | null;
+  putChunk(attachmentId: string, index: number, content: Uint8Array): WorkbenchDatabaseMutation;
+  /** Every chunk of one attachment, or of the whole draft. */
+  deleteChunks(attachmentId?: string): WorkbenchDatabaseMutation;
+  put(row: DraftAttachmentRow): WorkbenchDatabaseMutation;
+  move(attachmentId: string, position: number): WorkbenchDatabaseMutation;
+  /** One attachment row, or every row of the draft. */
+  remove(attachmentId?: string): WorkbenchDatabaseMutation;
+  touch(revision: number): WorkbenchDatabaseMutation;
+  /** Moves every row and chunk to the same draft under another project id; that draft must already exist. */
+  reown(projectId: string): WorkbenchDatabaseMutation[];
+}
+
+const ATTACHMENT_COLUMNS = ["url", "position", "kind", "media_type", "file_name", "file_path", "bytes"] as const;
 type GlobalPreferenceForKey<TKey extends WorkbenchGlobalPreference["key"]> = Extract<
   WorkbenchGlobalPreference,
   { key: TKey }
@@ -145,93 +193,204 @@ export default class WorkbenchAppStateController {
     return operation;
   }
 
-  readAttachment(identity: WorkbenchClientStateAttachmentIdentity, attachmentId: string) {
-    return this.#readImage(this.#canonicalProject(identity), attachmentId);
+  /** A saved attachment's content; null for a project file pointer or an attachment that is gone. */
+  readAttachment(identity: WorkbenchClientStateAttachmentIdentity, attachmentId: string): DraftAttachmentContent | null {
+    const store = this.#attachments(this.#canonicalProject(identity));
+    const row = store.rows().find(item => item.id === attachmentId);
+    if (!row || row.kind === "projectFile") return null;
+    if (row.url !== STORED) {
+      const inline = INLINE_IMAGE.exec(row.url);
+      if (!inline) return null;
+      const content = Buffer.from(inline[2]!, "base64");
+      return { kind: "image", mediaType: inline[1]!, name: null, bytes: content.length, chunks: () => [content] };
+    }
+    if (row.media_type === null || row.bytes === null) throw new Error("Saved draft attachment metadata is missing.");
+    return {
+      kind: row.kind, mediaType: row.media_type, name: row.file_name, bytes: row.bytes,
+      *chunks() {
+        for (let index = 0; ; index += 1) {
+          const chunk = store.chunk(attachmentId, index);
+          if (!chunk) return;
+          yield chunk;
+        }
+      },
+    };
   }
 
-  putAttachment(
+  /** Chunks precede their attachment row and carry no revision; only completion makes the attachment visible. */
+  putAttachmentChunk(identity: WorkbenchClientStateAttachmentIdentity, attachmentId: string, index: number, content: Uint8Array) {
+    if (!Number.isInteger(index) || index < 0 || index >= DRAFT_ATTACHMENT_MAX_CHUNKS
+      || !content.length || content.length > DRAFT_ATTACHMENT_CHUNK_BYTES) throw new Error("Attachment chunk is invalid.");
+    const operation = this.#mutationQueue.then(() => {
+      const store = this.#attachments(this.#canonicalProject(identity));
+      if (!store.live()) throw new Error("The attachment's draft is unavailable.");
+      if (store.rows().some(row => row.id === attachmentId && row.url === STORED)) throw new Error("Attachment is already complete.");
+      this.#repository.executeTransaction([store.putChunk(attachmentId, index, content)]);
+    });
+    this.#mutationQueue = operation.then(() => undefined, () => undefined);
+    return operation;
+  }
+
+  completeAttachment(
     identity: WorkbenchClientStateAttachmentIdentity,
     attachmentId: string,
-    mediaType: ImageMediaType,
-    content: Uint8Array,
+    completion: DraftAttachmentCompletion,
     projection?: BrowserProjection,
   ) {
     const operation = this.#mutationQueue.then(() => {
-      const owner = this.#canonicalProject(identity);
-      const composer = owner.kind === "composerDraft";
-      const ownerWhere = {
-        daemon_registration_id: owner.daemonRegistrationId,
-        project_id: owner.projectId,
-        thread_id: owner.threadId,
-        ...(!composer ? { request_key: owner.requestKey } : {}),
-      };
-      const parent = this.#repository.query(selectRows(
-        composer ? appStateTables.composerDrafts : appStateTables.questionnaireDrafts,
-        { where: ownerWhere, limit: 1 },
-      ))[0];
-      if (!parent || parent.deleted) throw new Error("The image draft is unavailable.");
-      const attachments = this.#repository.query(selectRows(
-        composer ? appStateTables.composerDraftAttachments : appStateTables.questionnaireDraftAttachments,
-        { where: ownerWhere },
-      ));
-      const position = Math.max(-1, ...attachments.map(row => row.position)) + 1;
-      const revision = this.#repository.commit(nextRevision => composer
-        ? [
-          upsertRow(appStateTables.composerDraftAttachments, {
-            ...ownerWhere, id: attachmentId, owner_deleted: 0, url: STORED_IMAGE, position,
-          }, { conflictColumns: ["daemon_registration_id", "project_id", "thread_id", "id"],
-            updateColumns: ["url"] }),
-          upsertRow(appStateTables.composerDraftImageContent, {
-            ...ownerWhere, attachment_id: attachmentId, media_type: mediaType, content,
-          }, { conflictColumns: ["daemon_registration_id", "project_id", "thread_id", "attachment_id"],
-            updateColumns: ["media_type", "content"] }),
-          updateRows(appStateTables.composerDrafts, { revision: nextRevision }, ownerWhere),
-        ]
-        : [
-          upsertRow(appStateTables.questionnaireDraftAttachments, {
-            ...ownerWhere, request_key: "requestKey" in owner ? owner.requestKey : "",
-            key: attachmentId, owner_deleted: 0, url: STORED_IMAGE, position,
-          }, { conflictColumns: ["daemon_registration_id", "project_id", "thread_id", "request_key", "key"],
-            updateColumns: ["url"] }),
-          upsertRow(appStateTables.questionnaireDraftImageContent, {
-            ...ownerWhere, request_key: "requestKey" in owner ? owner.requestKey : "",
-            attachment_id: attachmentId, media_type: mediaType, content,
-          }, { conflictColumns: ["daemon_registration_id", "project_id", "thread_id", "request_key", "attachment_id"],
-            updateColumns: ["media_type", "content"] }),
-          updateRows(appStateTables.questionnaireDrafts, { revision: nextRevision }, ownerWhere),
-        ]);
+      const store = this.#attachments(this.#canonicalProject(identity));
+      if (!store.live()) throw new Error("The attachment's draft is unavailable.");
+      const rows = store.rows();
+      // A retried completion finds its own stored row; an inline image of the same id is replaced in place.
+      const existing = rows.find(row => row.id === attachmentId);
+      if (existing?.url === STORED) {
+        if (existing.kind !== completion.kind) throw new Error("Attachment is already complete.");
+        return this.read(this.revision, projection);
+      }
+      if (existing && (existing.kind !== "image" || completion.kind !== "image")) throw new Error("Attachment is already complete.");
+      const digest = createHash("sha256");
+      let bytes = 0;
+      for (let index = 0; index < completion.count; index += 1) {
+        const chunk = store.chunk(attachmentId, index);
+        if (!chunk) throw new Error("Attachment transfer is incomplete.");
+        digest.update(chunk);
+        bytes += chunk.length;
+      }
+      if (store.chunk(attachmentId, completion.count)) throw new Error("Attachment transfer has extra content.");
+      if (completion.kind === "image" && bytes > DRAFT_IMAGE_MAX_BYTES) throw new Error("Draft image exceeds its size limit.");
+      if (completion.hash && digest.digest("hex") !== completion.hash) {
+        throw new Error("Attachment content does not match its expected digest.");
+      }
+      const revision = this.#repository.commit(nextRevision => [
+        store.put({
+          id: attachmentId, url: STORED, position: existing?.position ?? Math.max(-1, ...rows.map(row => row.position)) + 1,
+          kind: completion.kind, media_type: completion.mediaType,
+          file_name: completion.kind === "file" ? completion.name : null, file_path: null, bytes,
+        }),
+        store.touch(nextRevision),
+      ]);
       return this.read(revision - 1, projection);
     });
     this.#mutationQueue = operation.then(() => undefined, () => undefined);
     return operation;
   }
 
-  #readImage(identity: WorkbenchClientStateAttachmentIdentity, attachmentId: string) {
-    const composer = identity.kind === "composerDraft";
-    const ownerWhere = {
+  #attachments(identity: WorkbenchClientStateAttachmentIdentity): DraftAttachmentStore {
+    const repository = this.#repository;
+    const owner = {
       daemon_registration_id: identity.daemonRegistrationId,
       project_id: identity.projectId,
       thread_id: identity.threadId,
-      ...(!composer ? { request_key: identity.requestKey } : {}),
     };
-    const attachment = this.#repository.query(selectRows(
-      composer ? appStateTables.composerDraftAttachments : appStateTables.questionnaireDraftAttachments,
-      { where: { ...ownerWhere, ...(composer ? { id: attachmentId } : { key: attachmentId }) }, limit: 1 },
-    ))[0];
-    if (!attachment) return null;
-    if (attachment.url === STORED_IMAGE) {
-      const row = this.#repository.query(selectRows(
-        composer ? appStateTables.composerDraftImageContent : appStateTables.questionnaireDraftImageContent,
-        { where: { ...ownerWhere, attachment_id: attachmentId }, limit: 1 },
-      ))[0];
-      if (!row) throw new Error("Saved draft image content is missing.");
-      return { content: row.content, mediaType: row.media_type };
+    const columns = (row: DraftAttachmentRow) => ({
+      url: row.url, position: row.position, kind: row.kind, media_type: row.media_type,
+      file_name: row.file_name, file_path: row.file_path, bytes: row.bytes,
+    });
+    if (identity.kind === "composerDraft") {
+      const drafts = appStateTables.composerDrafts;
+      const attachments = appStateTables.composerDraftAttachments;
+      const chunks = appStateTables.composerDraftAttachmentChunks;
+      return {
+        live: () => repository.query(selectRows(drafts, { where: owner, limit: 1 }))[0]?.deleted === 0,
+        rows: () => repository.query(selectRows(attachments, { where: owner })),
+        chunk: (attachmentId, index) => repository.query(selectRows(chunks, {
+          where: { ...owner, attachment_id: attachmentId, chunk_index: index }, limit: 1,
+        }))[0]?.content ?? null,
+        putChunk: (attachmentId, index, content) => upsertRow(chunks, {
+          ...owner, owner_deleted: 0, attachment_id: attachmentId, chunk_index: index, content,
+        }, { conflictColumns: ["daemon_registration_id", "project_id", "thread_id", "attachment_id", "chunk_index"],
+          updateColumns: ["content"] }),
+        deleteChunks: attachmentId => deleteRows(chunks, { ...owner, ...(attachmentId ? { attachment_id: attachmentId } : {}) }),
+        put: row => upsertRow(attachments, { ...owner, owner_deleted: 0, id: row.id, ...columns(row) },
+          { conflictColumns: ["daemon_registration_id", "project_id", "thread_id", "id"], updateColumns: ATTACHMENT_COLUMNS }),
+        move: (attachmentId, position) => updateRows(attachments, { position }, { ...owner, id: attachmentId }),
+        remove: attachmentId => deleteRows(attachments, { ...owner, ...(attachmentId ? { id: attachmentId } : {}) }),
+        touch: revision => updateRows(drafts, { revision }, owner),
+        reown: projectId => [
+          updateRows(attachments, { project_id: projectId }, owner),
+          updateRows(chunks, { project_id: projectId }, owner),
+        ],
+      };
     }
-    const match = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/]*={0,2})$/u.exec(attachment.url);
-    return match ? {
-      content: Buffer.from(match[2]!, "base64"),
-      mediaType: match[1]! as ImageMediaType,
-    } : null;
+    const questionnaire = { ...owner, request_key: identity.requestKey };
+    const drafts = appStateTables.questionnaireDrafts;
+    const attachments = appStateTables.questionnaireDraftAttachments;
+    const chunks = appStateTables.questionnaireDraftAttachmentChunks;
+    return {
+      live: () => repository.query(selectRows(drafts, { where: questionnaire, limit: 1 }))[0]?.deleted === 0,
+      rows: () => repository.query(selectRows(attachments, { where: questionnaire }))
+        .map(({ key, ...row }) => ({ ...row, id: key })),
+      chunk: (attachmentId, index) => repository.query(selectRows(chunks, {
+        where: { ...questionnaire, attachment_id: attachmentId, chunk_index: index }, limit: 1,
+      }))[0]?.content ?? null,
+      putChunk: (attachmentId, index, content) => upsertRow(chunks, {
+        ...questionnaire, owner_deleted: 0, attachment_id: attachmentId, chunk_index: index, content,
+      }, { conflictColumns: ["daemon_registration_id", "project_id", "thread_id", "request_key", "attachment_id", "chunk_index"],
+        updateColumns: ["content"] }),
+      deleteChunks: attachmentId => deleteRows(chunks, { ...questionnaire, ...(attachmentId ? { attachment_id: attachmentId } : {}) }),
+      put: row => upsertRow(attachments, { ...questionnaire, owner_deleted: 0, key: row.id, ...columns(row) },
+        { conflictColumns: ["daemon_registration_id", "project_id", "thread_id", "request_key", "key"], updateColumns: ATTACHMENT_COLUMNS }),
+      move: (attachmentId, position) => updateRows(attachments, { position }, { ...questionnaire, key: attachmentId }),
+      remove: attachmentId => deleteRows(attachments, { ...questionnaire, ...(attachmentId ? { key: attachmentId } : {}) }),
+      touch: revision => updateRows(drafts, { revision }, questionnaire),
+      reown: projectId => [
+        updateRows(attachments, { project_id: projectId }, questionnaire),
+        updateRows(chunks, { project_id: projectId }, questionnaire),
+      ],
+    };
+  }
+
+  /** A browser projection reads saved content by URL; any other read inlines images, never files. */
+  #attachmentUrl(identity: WorkbenchClientStateAttachmentIdentity, row: DraftAttachmentRow, projection?: BrowserProjection) {
+    const stored = row.url === STORED;
+    if (row.kind === "projectFile") return row.url;
+    if (projection?.attachmentsAsUrls && (stored || INLINE_IMAGE.test(row.url))) {
+      return workbenchClientStateAttachmentUrl(projection.browserStateId, identity, row.id);
+    }
+    if (!stored || row.kind !== "image") return row.url;
+    const image = this.readAttachment(identity, row.id);
+    if (!image) throw new Error("Saved draft image content is missing.");
+    return `data:${image.mediaType};base64,${Buffer.concat([...image.chunks()]).toString("base64")}`;
+  }
+
+  /** Saved content is uploaded before a put names it; a put only orders, removes, or adds inline images and project files. */
+  #replaceAttachments(store: DraftAttachmentStore, attachments: readonly WorkbenchThreadComposerAttachmentDraft[]) {
+    const existing = store.rows();
+    const next = new Map(attachments.map(item => [item.id, item]));
+    const mutations: WorkbenchDatabaseMutation[] = [];
+    for (const row of existing) {
+      if (next.has(row.id)) continue;
+      mutations.push(store.deleteChunks(row.id), store.remove(row.id));
+    }
+    for (const [position, attachment] of [...next.values()].entries()) {
+      const current = existing.find(row => row.id === attachment.id);
+      if (attachment.kind === "projectFile") {
+        if (current?.url === STORED) mutations.push(store.deleteChunks(attachment.id));
+        mutations.push(store.put({
+          id: attachment.id, url: "", position, kind: "projectFile", media_type: null,
+          file_name: attachment.name, file_path: attachment.path, bytes: attachment.bytes,
+        }));
+        continue;
+      }
+      if (current && current.position !== position) mutations.push(store.move(attachment.id, position));
+      if (attachment.url === STORED || attachment.url.startsWith(ATTACHMENT_URL_PREFIX)) {
+        if (!current) throw new Error("The saved draft attachment is unavailable.");
+        continue;
+      }
+      if (attachment.kind === "file") throw new Error("A draft file must be uploaded before it is saved.");
+      if (current?.url === attachment.url) continue;
+      if (current?.url === STORED) mutations.push(store.deleteChunks(attachment.id));
+      mutations.push(store.put({
+        id: attachment.id, url: attachment.url, position, kind: "image",
+        media_type: null, file_name: null, file_path: null, bytes: null,
+      }));
+    }
+    return mutations;
+  }
+
+  /** The durable daemon a registration is bound to; null until it is. */
+  daemonIdFor(daemonRegistrationId: string) {
+    return this.#repository.readDaemonRegistrations().find(registration => registration.id === daemonRegistrationId)?.daemonId ?? null;
   }
 
   readProjectAliases() {
@@ -253,7 +412,9 @@ export default class WorkbenchAppStateController {
         const mapping = new Map(aliases.map(alias => [alias.alias, alias.projectId]));
         // The repository carries tombstones separately. They must not compete
         // with live records when several old addresses converge on one owner.
-        const changes = projectWorkbenchClientStateRows(this.read().rows).filter(change => change.change === "upsert");
+        // Attachments move by row below, so this read names their content instead of inlining it.
+        const changes = projectWorkbenchClientStateRows(this.read(undefined, { attachmentsAsUrls: true, browserStateId: "remap" }).rows)
+          .filter(change => change.change === "upsert");
         const identities = changes.map(change => recordIdentity(change.record));
         const moved: WorkbenchClientStateIdentity[] = [];
         const mutations: WorkbenchDatabaseMutation[] = [];
@@ -275,54 +436,14 @@ export default class WorkbenchAppStateController {
             throw new Error("Project remap conflicts with existing saved state.");
           }
           moved.push(identity);
-          mutations.push(...this.#put({ ...change.record, projectId } as WorkbenchClientStateRecord, revision));
-          if (value.kind === "composerDraft") {
-            const images = this.#repository.query(selectRows(appStateTables.composerDraftImageContent, {
-              where: {
-                daemon_registration_id: value.daemonRegistrationId,
-                project_id: value.projectId,
-                thread_id: value.threadId,
-              },
-            }));
-            for (const image of images) {
-              const where = {
-                daemon_registration_id: image.daemon_registration_id,
-                project_id: projectId,
-                thread_id: image.thread_id,
-              };
-              mutations.push(updateRows(appStateTables.composerDraftAttachments, { url: STORED_IMAGE }, {
-                ...where, id: image.attachment_id,
-              }));
-              mutations.push(insertRow(appStateTables.composerDraftImageContent, {
-                ...where, attachment_id: image.attachment_id,
-                media_type: image.media_type, content: image.content,
-              }));
-            }
-          }
-          if (value.kind === "questionnaireDraft") {
-            const images = this.#repository.query(selectRows(appStateTables.questionnaireDraftImageContent, {
-              where: {
-                daemon_registration_id: value.daemonRegistrationId,
-                project_id: value.projectId,
-                thread_id: value.threadId,
-                request_key: value.requestKey,
-              },
-            }));
-            for (const image of images) {
-              const where = {
-                daemon_registration_id: image.daemon_registration_id,
-                project_id: projectId,
-                thread_id: image.thread_id,
-                request_key: image.request_key,
-              };
-              mutations.push(updateRows(appStateTables.questionnaireDraftAttachments, { url: STORED_IMAGE }, {
-                ...where, key: image.attachment_id,
-              }));
-              mutations.push(insertRow(appStateTables.questionnaireDraftImageContent, {
-                ...where, attachment_id: image.attachment_id,
-                media_type: image.media_type, content: image.content,
-              }));
-            }
+          if (value.kind === "composerDraft" || value.kind === "questionnaireDraft") {
+            // Attachment rows and content move whole under the new draft instead of round-tripping through urls.
+            const record = value.kind === "composerDraft"
+              ? { ...value, projectId, value: { ...value.value, attachments: [] } }
+              : { ...value, projectId, value: { ...value.value, attachments: [] } };
+            mutations.push(...this.#put(record, revision), ...this.#attachments(value).reown(projectId));
+          } else {
+            mutations.push(...this.#put({ ...change.record, projectId } as WorkbenchClientStateRecord, revision));
           }
           mutations.push(...this.#delete(recordIdentity(change.record), revision));
         }
@@ -400,25 +521,15 @@ export default class WorkbenchAppStateController {
     type QuestionnaireOwner = { daemon_registration_id: string; project_id: string; thread_id: string; request_key: string };
     const questionnaireKey = (row: QuestionnaireOwner) => `${threadKey(row)}\0${row.request_key}`;
     const questionnaireOwner = (row: QuestionnaireOwner) => ({ ...threadOwner(row), request_key: row.request_key });
-    const imageUrl = (identity: WorkbenchClientStateAttachmentIdentity, id: string, stored: string) => {
-      if (projection?.attachmentsAsUrls
-        && (stored === STORED_IMAGE || /^data:image\/(?:png|jpeg|webp|gif);base64,/u.test(stored))) {
-        return workbenchClientStateAttachmentUrl(projection.browserStateId, identity, id);
-      }
-      if (stored !== STORED_IMAGE) return stored;
-      const image = this.#readImage(identity, id);
-      if (!image) throw new Error("Saved draft image content is missing.");
-      return `data:${image.mediaType};base64,${Buffer.from(image.content).toString("base64")}`;
-    };
     return {
       composerDraftAttachments: owned(composerDrafts, threadKey,
         () => this.#repository.query(selectRows(appStateClientTables.composerDraftAttachments)),
         draft => this.#repository.query(selectRows(appStateClientTables.composerDraftAttachments, { where: threadOwner(draft) })),
       ).map(row => ({
-          ...row, url: imageUrl({
+          ...row, url: this.#attachmentUrl({
             kind: "composerDraft", daemonRegistrationId: row.daemon_registration_id,
             projectId: row.project_id, threadId: row.thread_id,
-          }, row.id, row.url),
+          }, row, projection),
         })),
       composerDraftReferences: owned(composerDrafts, threadKey,
         () => this.#repository.query(selectRows(appStateClientTables.composerDraftReferences)),
@@ -459,10 +570,10 @@ export default class WorkbenchAppStateController {
         () => this.#repository.query(selectRows(appStateClientTables.questionnaireDraftAttachments)),
         draft => this.#repository.query(selectRows(appStateClientTables.questionnaireDraftAttachments, { where: questionnaireOwner(draft) })),
       ).map(row => ({
-          ...row, url: imageUrl({
+          ...row, url: this.#attachmentUrl({
             kind: "questionnaireDraft", daemonRegistrationId: row.daemon_registration_id,
             projectId: row.project_id, threadId: row.thread_id, requestKey: row.request_key,
-          }, row.key, row.url),
+          }, { ...row, id: row.key }, projection),
         })),
       questionnaireDraftSelections: owned(questionnaireDrafts, questionnaireKey,
         () => this.#repository.query(selectRows(appStateClientTables.questionnaireDraftSelections)),
@@ -618,7 +729,7 @@ export default class WorkbenchAppStateController {
             updated_at: record.value.updatedAt,
           }, { conflictColumns: ["daemon_registration_id", "project_id", "thread_id"], updateColumns: ["text", "updated_at", "deleted", "revision"] }),
           ...this.#replaceComposerReferences(record),
-          ...this.#replaceComposerAttachments(record),
+          ...this.#replaceAttachments(this.#attachments(record), record.value.attachments),
         ];
       }
       case "questionnaireDraft":
@@ -642,7 +753,7 @@ export default class WorkbenchAppStateController {
             project_id: record.projectId, request_key: record.requestKey, thread_id: record.threadId, value,
           }))),
           ...this.#insertQuestionnaireSource(record),
-          ...this.#replaceQuestionnaireAttachments(record),
+          ...this.#replaceAttachments(this.#attachments(record), record.value.attachments),
         ];
     }
   }
@@ -708,9 +819,9 @@ export default class WorkbenchAppStateController {
         }, { daemon_registration_id: identity.daemonRegistrationId, path: identity.path, project_id: identity.projectId })];
       case "composerDraft":
         return [
-          deleteRows(appStateTables.composerDraftAttachments, {
-            daemon_registration_id: identity.daemonRegistrationId, project_id: identity.projectId, thread_id: identity.threadId,
-          }),
+          // Children reference the live draft row, so they go before its tombstone.
+          this.#attachments(identity).deleteChunks(),
+          this.#attachments(identity).remove(),
           deleteRows(appStateTables.composerDraftReferences, {
             daemon_registration_id: identity.daemonRegistrationId, project_id: identity.projectId, thread_id: identity.threadId,
           }),
@@ -749,7 +860,7 @@ export default class WorkbenchAppStateController {
       deleteRows(appStateTables.questionnaireDraftQuestionOptions, where),
       deleteRows(appStateTables.questionnaireDraftQuestions, where),
       deleteRows(appStateTables.questionnaireDraftSources, where),
-      ...(includeAttachments ? [deleteRows(appStateTables.questionnaireDraftAttachments, where)] : []),
+      ...(includeAttachments ? [this.#attachments(identity).deleteChunks(), this.#attachments(identity).remove()] : []),
     ];
   }
 
@@ -772,40 +883,6 @@ export default class WorkbenchAppStateController {
         })),
       ]),
     ];
-  }
-
-  #replaceComposerAttachments(record: Extract<WorkbenchClientStateRecord, { kind: "composerDraft" }>) {
-    const where = {
-      daemon_registration_id: record.daemonRegistrationId,
-      project_id: record.projectId,
-      thread_id: record.threadId,
-    };
-    const existing = this.#repository.query(selectRows(appStateTables.composerDraftAttachments, { where }));
-    const next = new Map(record.value.attachments.map(item => [item.id, item.url]));
-    const mutations: WorkbenchDatabaseMutation[] = [];
-    for (const row of existing) {
-      if (next.has(row.id)) continue;
-      mutations.push(deleteRows(appStateTables.composerDraftAttachments, { ...where, id: row.id }));
-    }
-    for (const [position, [id, url]] of [...next].entries()) {
-      const current = existing.find(row => row.id === id);
-      if (current && current.position !== position) {
-        mutations.push(updateRows(appStateTables.composerDraftAttachments, { position }, { ...where, id }));
-      }
-      if (url.startsWith("/api/workbench-client-state/attachment?")) {
-        if (!current) throw new Error("The saved draft image reference is unavailable.");
-        continue;
-      }
-      if (current?.url === url) continue;
-      if (current?.url === STORED_IMAGE) {
-        mutations.push(deleteRows(appStateTables.composerDraftImageContent, { ...where, attachment_id: id }));
-      }
-      mutations.push(upsertRow(appStateTables.composerDraftAttachments, {
-        ...where, id, owner_deleted: 0, url, position,
-      }, { conflictColumns: ["daemon_registration_id", "project_id", "thread_id", "id"],
-        updateColumns: ["url", "position"] }));
-    }
-    return mutations;
   }
 
   #deleteFileDraftHistory(identity: Extract<WorkbenchClientStateIdentity | WorkbenchClientStateRecord, { kind: "fileDraft" }>) {
@@ -853,40 +930,5 @@ export default class WorkbenchAppStateController {
         feedback_created_at: reference.kind === "feedback" ? reference.createdAt : null,
       })),
     ];
-  }
-
-  #replaceQuestionnaireAttachments(record: Extract<WorkbenchClientStateRecord, { kind: "questionnaireDraft" }>) {
-    const where = {
-      daemon_registration_id: record.daemonRegistrationId,
-      project_id: record.projectId,
-      thread_id: record.threadId,
-      request_key: record.requestKey,
-    };
-    const existing = this.#repository.query(selectRows(appStateTables.questionnaireDraftAttachments, { where }));
-    const next = new Map(record.value.attachments.map(item => [item.id, item.url]));
-    const mutations: WorkbenchDatabaseMutation[] = [];
-    for (const row of existing) {
-      if (next.has(row.key)) continue;
-      mutations.push(deleteRows(appStateTables.questionnaireDraftAttachments, { ...where, key: row.key }));
-    }
-    for (const [position, [key, url]] of [...next].entries()) {
-      const current = existing.find(row => row.key === key);
-      if (current && current.position !== position) {
-        mutations.push(updateRows(appStateTables.questionnaireDraftAttachments, { position }, { ...where, key }));
-      }
-      if (url.startsWith("/api/workbench-client-state/attachment?")) {
-        if (!current) throw new Error("The saved draft image reference is unavailable.");
-        continue;
-      }
-      if (current?.url === url) continue;
-      if (current?.url === STORED_IMAGE) {
-        mutations.push(deleteRows(appStateTables.questionnaireDraftImageContent, { ...where, attachment_id: key }));
-      }
-      mutations.push(upsertRow(appStateTables.questionnaireDraftAttachments, {
-        ...where, key, owner_deleted: 0, url, position,
-      }, { conflictColumns: ["daemon_registration_id", "project_id", "thread_id", "request_key", "key"],
-        updateColumns: ["url", "position"] }));
-    }
-    return mutations;
   }
 }

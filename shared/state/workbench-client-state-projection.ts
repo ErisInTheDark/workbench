@@ -15,6 +15,7 @@ import type {
   WorkbenchProjectPreference,
   WorkbenchSidebarPreference,
 } from "./workbench-client-state.ts";
+import type { WorkbenchThreadComposerAttachmentDraft } from "../types.ts";
 import { LogicalProjectIdSchema } from "../workbench/identity.ts";
 import reportClientSchemaError from "../workbench/report-client-schema-error.ts";
 import type { PresentationDraftReference } from "./workbench-presentation-state.ts";
@@ -22,6 +23,22 @@ import type { PresentationDraftReference } from "./workbench-presentation-state.
 export type WorkbenchClientStateProjectionChange =
   | { change: "delete"; identity: WorkbenchClientStateIdentity; revision: number }
   | { change: "upsert"; record: WorkbenchClientStateRecord; revision: number };
+
+type DraftAttachmentRow = Pick<WorkbenchClientStateRows["composerDraftAttachments"][number],
+  "url" | "kind" | "media_type" | "file_name" | "file_path" | "bytes">;
+
+/** A row the kind CHECK should have refused drops only itself. */
+function draftAttachment(id: string, row: DraftAttachmentRow): WorkbenchThreadComposerAttachmentDraft[] {
+  if (row.kind === "image") return [{ id, url: row.url }];
+  if (row.kind === "file" && row.file_name !== null && row.bytes !== null && row.media_type !== null) {
+    return [{ id, kind: "file", url: row.url, name: row.file_name, bytes: row.bytes, mediaType: row.media_type }];
+  }
+  if (row.kind === "projectFile" && row.file_name !== null && row.file_path !== null && row.bytes !== null) {
+    return [{ id, kind: "projectFile", name: row.file_name, path: row.file_path, bytes: row.bytes }];
+  }
+  console.warn(`Dropped draft attachment ${id.slice(0, 64)}: it is missing its ${row.kind} fields.`);
+  return [];
+}
 
 function scalarValue(row: {
   key: string;
@@ -274,11 +291,11 @@ export function projectWorkbenchClientStateRows(
     });
     composerReferences.set(key, values);
   }
-  const composerAttachments = new Map<string, Array<{ id: string; url: string }>>();
+  const composerAttachments = new Map<string, WorkbenchThreadComposerAttachmentDraft[]>();
   for (const row of [...rows.composerDraftAttachments].sort((a, b) => a.position - b.position || a.id.localeCompare(b.id))) {
     const key = composerKey(row);
     const values = composerAttachments.get(key) ?? [];
-    values.push({ id: row.id, url: row.url });
+    values.push(...draftAttachment(row.id, row));
     composerAttachments.set(key, values);
   }
   for (const row of rows.composerDrafts) {
@@ -302,7 +319,7 @@ export function projectWorkbenchClientStateRows(
 
   const questionnaireAnswers = new Map<string, Record<string, string>>();
   const questionnaireSelections = new Map<string, Record<string, string[]>>();
-  const questionnaireAttachments = new Map<string, Array<{ id: string; url: string }>>();
+  const questionnaireAttachments = new Map<string, WorkbenchThreadComposerAttachmentDraft[]>();
   const questionnaireKey = (row: {
     daemon_registration_id: string;
     project_id: string;
@@ -324,7 +341,7 @@ export function projectWorkbenchClientStateRows(
   for (const row of [...rows.questionnaireDraftAttachments].sort((a, b) => a.position - b.position || a.key.localeCompare(b.key))) {
     const key = questionnaireKey(row);
     const values = questionnaireAttachments.get(key) ?? [];
-    values.push({ id: row.key, url: row.url });
+    values.push(...draftAttachment(row.key, row));
     questionnaireAttachments.set(key, values);
   }
   const groupBy = <Row extends { position: number }>(items: readonly Row[], keyOf: (row: Row) => string) => {

@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchThreadLaunchController: own one durable create-and-first-input attempt per immutable launch ID, rejecting mismatched skill activations before reserving, listing the created thread under its launch and first message, and recording addressed feedback once accepted.
+ * - default WorkbenchThreadLaunchController: own one durable create-and-first-input attempt per immutable launch ID, rejecting mismatched skill activations before reserving, listing the created thread under its launch and first message, waiting at `created` until every first-input upload reached the new thread, and recording addressed feedback once accepted.
  */
 import {
   WorkbenchThreadLaunchRequestSchema,
@@ -18,6 +18,8 @@ import type WorkbenchThreadAddressedFeedbackController from "./WorkbenchThreadAd
 import type WorkbenchThreadStateFeature from "./WorkbenchThreadStateFeature";
 import { WorkbenchThreadCreationNotDispatchedError } from "workbench-shared/workbench/provider/provider-thread";
 import type WorkbenchThreadActionController from "./WorkbenchThreadActionController";
+import type ThreadToolFileStore from "../thread-files/ThreadToolFileStore";
+import type { WorkbenchUserInput } from "workbench-shared/workbench/provider/provider-input";
 
 export default class WorkbenchThreadLaunchController {
   private readonly active = new Map<string, Promise<WorkbenchThreadLaunchState>>();
@@ -31,6 +33,7 @@ export default class WorkbenchThreadLaunchController {
     actions: Pick<WorkbenchThreadActionController, "handle" | "createForLaunch">;
     threadState: Pick<WorkbenchThreadStateFeature, "admitLaunchedThread">;
     addressedFeedback: Pick<WorkbenchThreadAddressedFeedbackController, "record">;
+    files: Pick<ThreadToolFileStore, "findUpload">;
     log: ProcessLogPort;
   }) {}
 
@@ -69,6 +72,12 @@ export default class WorkbenchThreadLaunchController {
     return (await this.owners.database.readThreadLaunch(launchId))?.state ?? null;
   }
 
+  /** Continue a recorded launch with its own saved request, so its owner need not rebuild that request byte for byte. */
+  async resume(launchId: string) {
+    const retained = await this.owners.database.readThreadLaunch(launchId);
+    return retained ? await this.launch(retained.request) : null;
+  }
+
   hasPendingWork() { return this.active.size > 0; }
 
   beginRuntimeDrain() { this.accepting = false; }
@@ -102,6 +111,21 @@ export default class WorkbenchThreadLaunchController {
     }
   }
 
+  /** The first input with every upload as the file its thread received; null while any upload is still undelivered. */
+  private async resolveFirstInput(threadId: string, firstInput: WorkbenchThreadLaunchRequest["firstInput"]) {
+    const input: WorkbenchUserInput[] = [];
+    for (const part of firstInput) {
+      if (part.type !== "fileUpload") {
+        input.push(part);
+        continue;
+      }
+      const upload = await this.owners.files.findUpload(threadId, part.uploadId);
+      if (!upload) return null;
+      input.push({ type: "file", name: upload.name, path: upload.path });
+    }
+    return input;
+  }
+
   private async run(request: WorkbenchThreadLaunchRequest,
     location: WorkbenchThreadLaunchLocation, initial: WorkbenchThreadLaunchState) {
     let state = initial;
@@ -128,6 +152,9 @@ export default class WorkbenchThreadLaunchController {
         await this.admitCreatedThread(thread, request);
       }
       if (state.phase !== "created") return state;
+      // Uploads can only reach a thread once it exists; the app delivers them, then resumes this launch.
+      const input = await this.resolveFirstInput(state.threadId, request.firstInput);
+      if (!input) return state;
       const sending = await this.owners.database.advanceThreadLaunch(request.launchId, "created", {
         phase: "sending", launchId: request.launchId, threadId: state.threadId,
       });
@@ -138,7 +165,7 @@ export default class WorkbenchThreadLaunchController {
         intent: "newTurn",
         threadId: sending.threadId,
         clientMessageId: request.clientMessageId,
-        input: request.firstInput,
+        input,
         ...(request.messageContext ? { context: request.messageContext } : {}),
       });
       if (result.kind !== "started") throw new Error("First input returned no started turn.");

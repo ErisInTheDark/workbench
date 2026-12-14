@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - DraftThreadSourcePorts: the client-owned draft document, its change signal, account limits and draft settings controls.
- * - default createDraftThreadSource: own a draft's local launch preview and feed its document and account state.
+ * - DraftThreadSourcePorts: the client-owned draft document, its launch upload stage, change signal, account limits and draft settings controls.
+ * - default createDraftThreadSource: own a draft's local launch preview (uploading, then connecting) and feed its document and account state.
  */
 import type { ThreadPayload, WorkbenchControls, WorkbenchHarness } from "workbench-shared/types";
 import type { WorkbenchAccountLimits } from "workbench-shared/workbench/provider/provider-account";
@@ -16,6 +16,8 @@ export interface DraftThreadSourcePorts {
   projectId: string;
   draftId: DraftId;
   readDraft: () => ThreadPayload | null;
+  /** The app is delivering this draft's files to its new thread, before the launch connects. */
+  isUploading: () => boolean;
   subscribe: (listener: () => void) => () => void;
   readRateLimits: (harness: WorkbenchHarness) => WorkbenchAccountLimits | null;
   watchRateLimits: (harness: WorkbenchHarness) => void;
@@ -57,9 +59,22 @@ export default function createDraftThreadSource(
   let leases = 0;
   let disposed = false;
   let launchTurn: Turn | null = null;
+  let launchInput: {
+    handle: string;
+    input: Parameters<typeof createOptimisticItem>[0]["input"];
+    status: "uploading" | "pending";
+  } | null = null;
   let stayInCreate = false;
   const sync = () => {
     if (disposed) return;
+    // Until accepted, the launch item says whether it is still delivering files or connecting.
+    const status = ports.isUploading() ? "uploading" : "pending";
+    if (launchTurn && launchInput && launchInput.status !== status) {
+      launchInput = { ...launchInput, status };
+      launchTurn = { ...launchTurn, items: [createOptimisticItem({
+        clientUserMessageId: null, handle: launchInput.handle, input: launchInput.input, placement: "initial", status,
+      })] };
+    }
     const draft = ports.readDraft();
     if (draft && leases) ports.watchRateLimits(draft.harness);
     publish({
@@ -93,6 +108,7 @@ export default function createDraftThreadSource(
         const item = createOptimisticItem({
           clientUserMessageId: null, handle: id, input, placement: "initial", status: "pending",
         });
+        launchInput = { handle: id, input, status: "pending" };
         launchTurn = {
           id, status: "inProgress", itemsView: "full", error: null,
           startedAt: Date.now() / 1000, completedAt: null, durationMs: null,
@@ -103,6 +119,7 @@ export default function createDraftThreadSource(
         const accept = () => {
           if (accepted) return;
           accepted = true;
+          launchInput = null;
           if (!disposed && launchTurn) {
             launchTurn = {
               ...launchTurn,
@@ -115,7 +132,10 @@ export default function createDraftThreadSource(
           if (await submit(accept)) accept();
           return accepted;
         } finally {
-          if (!accepted) launchTurn = null;
+          if (!accepted) {
+            launchTurn = null;
+            launchInput = null;
+          }
           sync();
         }
       },
@@ -166,6 +186,7 @@ export default function createDraftThreadSource(
     dispose() {
       disposed = true;
       launchTurn = null;
+      launchInput = null;
       unsubscribe();
     },
   };

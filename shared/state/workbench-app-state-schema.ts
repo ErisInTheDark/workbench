@@ -35,6 +35,8 @@ import {
   defineTableHistory,
   defineWorkbenchDatabaseSchema,
   rebuildTable,
+  retireTableHistory,
+  sqlData,
   tableVersion,
 } from "../database/schema/schema-history.ts";
 
@@ -1565,8 +1567,52 @@ const composerDraftAttachmentsV1 = defineTable("composer_draft_attachments", {
 const composerDraftAttachments = evolveTable(composerDraftAttachmentsV1, {
   add: { position: integer().notNull().nonNegative().default(0) },
 });
+/** What a draft attachment is: an image (url holds stored content or a legacy data url), a stored file, or a project file pointer. */
+function draftAttachmentKindColumns() {
+  return {
+    kind: enumText("image", "file", "projectFile").notNull().default("image"),
+    media_type: text(),
+    file_name: text(),
+    file_path: text(),
+    bytes: integer().nonNegative(),
+  };
+}
+
+function draftAttachmentKindCheck(table: {
+  kind: Parameters<typeof foreignKey>[0][number];
+  url: Parameters<typeof foreignKey>[0][number];
+  media_type: Parameters<typeof foreignKey>[0][number];
+  file_name: Parameters<typeof foreignKey>[0][number];
+  file_path: Parameters<typeof foreignKey>[0][number];
+  bytes: Parameters<typeof foreignKey>[0][number];
+}) {
+  return check(sql`
+    (${table.kind} = ${literal("image")} AND ${table.file_name} IS NULL AND ${table.file_path} IS NULL)
+    OR (${table.kind} = ${literal("file")} AND ${table.media_type} IS NOT NULL AND ${table.file_name} IS NOT NULL
+      AND ${table.bytes} IS NOT NULL AND ${table.file_path} IS NULL)
+    OR (${table.kind} = ${literal("projectFile")} AND ${table.url} = ${literal("")} AND ${table.media_type} IS NULL
+      AND ${table.file_name} IS NOT NULL AND ${table.file_path} IS NOT NULL AND ${table.bytes} IS NOT NULL)
+  `);
+}
+
+const composerDraftAttachmentsV3 = defineTable("composer_draft_attachments", {
+  daemon_registration_id: text().notNull(),
+  project_id: text().notNull(),
+  thread_id: text().notNull(),
+  owner_deleted: booleanInteger().notNull().default(0),
+  id: text().notNull(),
+  url: text().notNull(),
+  position: integer().notNull().nonNegative().default(0),
+  ...draftAttachmentKindColumns(),
+}, (table) => ({
+  constraints: [
+    primaryKey([table.daemon_registration_id, table.project_id, table.thread_id, table.id]),
+    ...composerOwnerConstraints(table),
+    draftAttachmentKindCheck(table),
+  ],
+}));
 const composerDraftAttachmentsHistory = defineTableHistory({
-  current: composerDraftAttachments,
+  current: composerDraftAttachmentsV3,
   versions: [
     tableVersion({ schemaVersion: appStateReleases.initialAppState.version,
       table: composerDraftAttachmentsV1, migration: createTable(composerDraftAttachmentsV1) }),
@@ -1574,7 +1620,33 @@ const composerDraftAttachmentsHistory = defineTableHistory({
       table: composerDraftAttachments, migration: addColumns({
         from: composerDraftAttachmentsV1, to: composerDraftAttachments, columns: ["position"],
       }) }),
+    tableVersion({ schemaVersion: appStateReleases.draftFileAttachments.version,
+      table: composerDraftAttachmentsV3, migration: rebuildTable({ from: composerDraftAttachments, to: composerDraftAttachmentsV3 }) }),
   ],
+});
+
+/** Saved attachment content in upload order; chunks precede their attachment row, which completion inserts. */
+const composerDraftAttachmentChunks = defineTable("composer_draft_attachment_chunks", {
+  daemon_registration_id: text().notNull(),
+  project_id: text().notNull(),
+  thread_id: text().notNull(),
+  owner_deleted: booleanInteger().notNull().default(0),
+  attachment_id: text().notNull(),
+  chunk_index: integer().notNull().nonNegative(),
+  content: blob().notNull(),
+}, table => ({
+  constraints: [
+    primaryKey([table.daemon_registration_id, table.project_id, table.thread_id, table.attachment_id, table.chunk_index]),
+    ...composerOwnerConstraints(table),
+  ],
+}));
+const composerDraftAttachmentChunksHistory = defineTableHistory({
+  current: composerDraftAttachmentChunks,
+  versions: [tableVersion({
+    migration: createTable(composerDraftAttachmentChunks),
+    schemaVersion: appStateReleases.draftFileAttachments.version,
+    table: composerDraftAttachmentChunks,
+  })],
 });
 
 const composerDraftReferences = defineTable("composer_draft_references", {
@@ -1642,14 +1714,43 @@ const composerDraftImageContent = defineTable("composer_draft_image_content", {
     }),
   ],
 }));
-const composerDraftImageContentHistory = defineTableHistory({
+/** An image or file whose content lives in its draft's attachment chunks; any other url is legacy inline image data. */
+export const APP_STATE_STORED_ATTACHMENT_URL = "workbench:stored-content";
+const LEGACY_STORED_IMAGE_URL = "workbench:stored-image";
+
+/** Moves single-blob image content into chunk 0 and onto the attachment row before the blob table retires. */
+function moveImageContentToChunks(input: { content: string; attachments: string; chunks: string; owner: readonly string[]; attachmentKey: string }) {
+  const ownerMatch = [...input.owner.map(column => [column, column]), ["attachment_id", input.attachmentKey]]
+    .map(([content, attachment]) => `c.${content} = ${input.attachments}.${attachment}`).join(" AND ");
+  return sqlData([
+    `UPDATE ${input.attachments} SET
+      media_type = (SELECT c.media_type FROM ${input.content} c WHERE ${ownerMatch}),
+      bytes = (SELECT length(c.content) FROM ${input.content} c WHERE ${ownerMatch}),
+      url = '${APP_STATE_STORED_ATTACHMENT_URL}'
+      WHERE url = '${LEGACY_STORED_IMAGE_URL}'`,
+    `INSERT INTO ${input.chunks} (${input.owner.join(", ")}, owner_deleted, attachment_id, chunk_index, content)
+      SELECT ${input.owner.join(", ")}, 0, attachment_id, 0, content FROM ${input.content}`,
+  ]);
+}
+
+const composerDraftImageContentHistory = retireTableHistory(defineTableHistory({
   current: composerDraftImageContent,
-  versions: [tableVersion({
-    migration: createTable(composerDraftImageContent),
-    schemaVersion: appStateReleases.draftImageContent.version,
-    table: composerDraftImageContent,
-  })],
-});
+  versions: [
+    tableVersion({
+      migration: createTable(composerDraftImageContent),
+      schemaVersion: appStateReleases.draftImageContent.version,
+      table: composerDraftImageContent,
+    }),
+    tableVersion({
+      migration: moveImageContentToChunks({
+        content: "composer_draft_image_content", attachments: "composer_draft_attachments",
+        chunks: "composer_draft_attachment_chunks", owner: ["daemon_registration_id", "project_id", "thread_id"], attachmentKey: "id",
+      }),
+      schemaVersion: appStateReleases.draftFileAttachments.version,
+      table: composerDraftImageContent,
+    }),
+  ],
+}), appStateReleases.retiredDraftImageContent.version);
 
 const questionnaireDraftsHistory = initialHistory(defineTable("questionnaire_drafts", {
   daemon_registration_id: registrationForeignKey(),
@@ -1733,8 +1834,25 @@ const questionnaireDraftAttachmentsV1 = defineTable("questionnaire_draft_attachm
 const questionnaireDraftAttachments = evolveTable(questionnaireDraftAttachmentsV1, {
   add: { position: integer().notNull().nonNegative().default(0) },
 });
+const questionnaireDraftAttachmentsV3 = defineTable("questionnaire_draft_attachments", {
+  daemon_registration_id: text().notNull(),
+  project_id: text().notNull(),
+  thread_id: text().notNull(),
+  request_key: text().notNull(),
+  owner_deleted: booleanInteger().notNull().default(0),
+  key: text().notNull(),
+  url: text().notNull(),
+  position: integer().notNull().nonNegative().default(0),
+  ...draftAttachmentKindColumns(),
+}, (table) => ({
+  constraints: [
+    primaryKey([table.daemon_registration_id, table.project_id, table.thread_id, table.request_key, table.key]),
+    ...questionnaireOwnerConstraints(table),
+    draftAttachmentKindCheck(table),
+  ],
+}));
 const questionnaireDraftAttachmentsHistory = defineTableHistory({
-  current: questionnaireDraftAttachments,
+  current: questionnaireDraftAttachmentsV3,
   versions: [
     tableVersion({ schemaVersion: appStateReleases.initialAppState.version,
       table: questionnaireDraftAttachmentsV1, migration: createTable(questionnaireDraftAttachmentsV1) }),
@@ -1742,7 +1860,36 @@ const questionnaireDraftAttachmentsHistory = defineTableHistory({
       table: questionnaireDraftAttachments, migration: addColumns({
         from: questionnaireDraftAttachmentsV1, to: questionnaireDraftAttachments, columns: ["position"],
       }) }),
+    tableVersion({ schemaVersion: appStateReleases.draftFileAttachments.version,
+      table: questionnaireDraftAttachmentsV3,
+      migration: rebuildTable({ from: questionnaireDraftAttachments, to: questionnaireDraftAttachmentsV3 }) }),
   ],
+});
+
+const questionnaireDraftAttachmentChunks = defineTable("questionnaire_draft_attachment_chunks", {
+  daemon_registration_id: text().notNull(),
+  project_id: text().notNull(),
+  thread_id: text().notNull(),
+  request_key: text().notNull(),
+  owner_deleted: booleanInteger().notNull().default(0),
+  attachment_id: text().notNull(),
+  chunk_index: integer().notNull().nonNegative(),
+  content: blob().notNull(),
+}, table => ({
+  constraints: [
+    primaryKey([
+      table.daemon_registration_id, table.project_id, table.thread_id, table.request_key, table.attachment_id, table.chunk_index,
+    ]),
+    ...questionnaireOwnerConstraints(table),
+  ],
+}));
+const questionnaireDraftAttachmentChunksHistory = defineTableHistory({
+  current: questionnaireDraftAttachmentChunks,
+  versions: [tableVersion({
+    migration: createTable(questionnaireDraftAttachmentChunks),
+    schemaVersion: appStateReleases.draftFileAttachments.version,
+    table: questionnaireDraftAttachmentChunks,
+  })],
 });
 
 const questionnaireDraftImageContent = defineTable("questionnaire_draft_image_content", {
@@ -1763,14 +1910,25 @@ const questionnaireDraftImageContent = defineTable("questionnaire_draft_image_co
     }),
   ],
 }));
-const questionnaireDraftImageContentHistory = defineTableHistory({
+const questionnaireDraftImageContentHistory = retireTableHistory(defineTableHistory({
   current: questionnaireDraftImageContent,
-  versions: [tableVersion({
-    migration: createTable(questionnaireDraftImageContent),
-    schemaVersion: appStateReleases.draftImageContent.version,
-    table: questionnaireDraftImageContent,
-  })],
-});
+  versions: [
+    tableVersion({
+      migration: createTable(questionnaireDraftImageContent),
+      schemaVersion: appStateReleases.draftImageContent.version,
+      table: questionnaireDraftImageContent,
+    }),
+    tableVersion({
+      migration: moveImageContentToChunks({
+        content: "questionnaire_draft_image_content", attachments: "questionnaire_draft_attachments",
+        chunks: "questionnaire_draft_attachment_chunks",
+        owner: ["daemon_registration_id", "project_id", "thread_id", "request_key"], attachmentKey: "key",
+      }),
+      schemaVersion: appStateReleases.draftFileAttachments.version,
+      table: questionnaireDraftImageContent,
+    }),
+  ],
+}), appStateReleases.retiredDraftImageContent.version);
 
 /** A status-row questionnaire's draft keeps what it answers, so the app can keep showing it once its daemon forgot it. */
 const questionnaireDraftSources = defineTable("questionnaire_draft_sources", {
@@ -1964,11 +2122,14 @@ const histories = [
   composerDraftsHistory,
   composerDraftAttachmentsHistory,
   composerDraftReferencesHistory,
+  composerDraftAttachmentChunksHistory,
+  // Reads the rebuilt attachments and new chunks above in the same release, then retires.
   composerDraftImageContentHistory,
   questionnaireDraftsHistory,
   questionnaireDraftAnswersHistory,
   questionnaireDraftSelectionsHistory,
   questionnaireDraftAttachmentsHistory,
+  questionnaireDraftAttachmentChunksHistory,
   questionnaireDraftImageContentHistory,
   questionnaireDraftSourcesHistory,
   questionnaireDraftQuestionsHistory,
@@ -2007,8 +2168,8 @@ export const appStateClientTables = Object.freeze({
 
 export const appStateTables = Object.freeze({
   ...workbenchNetworkTables,
-  composerDraftImageContent: composerDraftImageContentHistory.current,
-  questionnaireDraftImageContent: questionnaireDraftImageContentHistory.current,
+  composerDraftAttachmentChunks: composerDraftAttachmentChunksHistory.current,
+  questionnaireDraftAttachmentChunks: questionnaireDraftAttachmentChunksHistory.current,
   projectAliases: projectAliasesHistory.current,
   knownDaemons: knownDaemonsHistory.current,
   workbenchHarnesses: workbenchHarnessesHistory.current,

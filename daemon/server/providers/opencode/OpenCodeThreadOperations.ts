@@ -23,6 +23,7 @@ import type { WorkbenchUserInput } from "workbench-shared/workbench/provider/pro
 import { createWorkbenchTextInput, WorkbenchUserInputSchema } from "workbench-shared/workbench/provider/provider-input";
 import { createWorkbenchAgentMessageText } from "workbench-shared/workbench/thread/thread-agent-message";
 import { createAgentScreenshotSteerText } from "workbench-shared/workbench/thread/thread-steer-markers";
+import { fileAttachmentFrame } from "workbench-shared/workbench/thread/attachment-references";
 import type { ThreadPayload, WorkbenchComposerProfileTargetSelection, WorkbenchSteerHistoryEntry } from "workbench-shared/types";
 import type WorkbenchThreadIdentityController from "../../thread/WorkbenchThreadIdentityController";
 import type WorkbenchProjectCatalogController from "../../project/WorkbenchProjectCatalogController";
@@ -134,13 +135,15 @@ function sameModelRef(
 function prompt(input: readonly WorkbenchUserInput[]) {
   const text: string[] = [];
   const files: { uri: string; name?: string }[] = [];
-  let imageNumber = 0;
+  let attachmentNumber = 0;
   for (const part of input) {
     if (part.type === "text") text.push(part.text);
     else if (part.type === "skill" || part.type === "mention") text.push(`@${part.name} (${part.path})`);
+    // A file part is a path for the agent's own tools; a `file://` part would make OpenCode inline it.
+    else if (part.type === "file") text.push(fileAttachmentFrame(++attachmentNumber, part));
     else if (part.type === "image" || part.type === "localImage") files.push({
       uri: part.type === "image" ? part.url : pathToFileURL(part.path).href,
-      name: `#[attach:${++imageNumber}]`,
+      name: `#[attach:${++attachmentNumber}]`,
     });
     else if (part.type === "localAudio") files.push({ uri: pathToFileURL(part.path).href });
     else files.push({ uri: part.url });

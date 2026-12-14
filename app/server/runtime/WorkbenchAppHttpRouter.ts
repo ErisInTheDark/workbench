@@ -123,6 +123,7 @@ export default class WorkbenchAppHttpRouter {
     workspaceThreads?: WorkbenchWorkspaceThreads;
     threadPlacements?: WorkbenchThreadPlacementController;
     workspaceDrafts?: WorkbenchWorkspaceDrafts;
+    attachmentTransfers?: import("../workspace/WorkbenchAttachmentTransfers").default;
     gitPeers?: WorkbenchGitPeerSync;
     agentRelay?: import("../workspace/WorkbenchAgentRelay").default;
     presentationImport?: WorkbenchPresentationImportController;
@@ -199,7 +200,7 @@ export default class WorkbenchAppHttpRouter {
           settings: this.settingsRoutes, port: this.portRoutes,
           sources: options.sources, workspace: options.workspace,
           workspaceThreads: options.workspaceThreads, threadPlacements: options.threadPlacements,
-          workspaceDrafts: options.workspaceDrafts,
+          workspaceDrafts: options.workspaceDrafts, attachmentTransfers: options.attachmentTransfers,
           gitPeers: options.gitPeers, agentRelay: options.agentRelay, traffic: options.socketTraffic,
         }) : null;
     this.staticRequests = new StaticHttpRequestController({

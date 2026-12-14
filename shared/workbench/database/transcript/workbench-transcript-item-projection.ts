@@ -215,6 +215,7 @@ function userMessage(
         return { ...(part.image_detail ? { detail: part.image_detail } : {}), path: part.path, type: "localImage" };
       case "skill":
       case "mention":
+      case "file":
         if (part.path === null || part.name === null) return fail("invalidRow", "threadUserMessageParts", itemId);
         return { name: part.name, path: part.path, type: part.part_type };
     }

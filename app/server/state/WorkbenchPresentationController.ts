@@ -8,6 +8,7 @@ import {
 } from "workbench-shared/state/workbench-presentation-state";
 import type { PresentationImportSource } from "workbench-shared/state/workbench-presentation-import";
 import type { DaemonId } from "workbench-shared/workbench/identity";
+import type { DraftAttachmentCompletion } from "workbench-shared/workbench/thread/draft-attachment-upload";
 import WorkbenchPresentationRepository from "./WorkbenchPresentationRepository.ts";
 
 export default class WorkbenchPresentationController {
@@ -53,9 +54,9 @@ export default class WorkbenchPresentationController {
     this.repository.putAttachmentChunk(draftId, id, index, bytes);
   }
 
-  completeAttachment(draftId: string, id: string, count: number, mediaType: string, hash: string) {
+  completeAttachment(draftId: string, id: string, completion: DraftAttachmentCompletion) {
     this.assertOpen();
-    const result = this.repository.completeAttachment(draftId, id, count, mediaType, hash);
+    const result = this.repository.completeAttachment(draftId, id, completion);
     this.publish();
     return result;
   }

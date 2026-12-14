@@ -2,7 +2,8 @@
  * Exports:
  * - WorkbenchClientStateControllerOptions: workspace facts, browser identity and attachment transport.
  * - WorkbenchClientStateSnapshot: immutable browser projection, app-state schema capability, and visible failure.
- * - default WorkbenchClientStateController: own app-state facts, optimistic edits and browser identity.
+ * - default WorkbenchClientStateController: own app-state facts, optimistic edits, browser identity, draft attachment
+ *   uploads, and resolving saved attachments into sendable input.
  */
 import type {
   WorkbenchClientStateIdentity,
@@ -15,15 +16,20 @@ import type {
 import {
   WORKBENCH_BROWSER_STATE_HEADER,
   WorkbenchClientStateMutationSchema,
+  parseWorkbenchClientStateAttachmentUrl,
   workbenchClientStateAttachmentUrl,
 } from "workbench-shared/state/workbench-client-state";
+import type { UserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
+import { WorkspaceAttachmentDeliverResultSchema } from "workbench-shared/workbench/workspace/workspace-commands";
+import { DraftImageMediaTypeSchema } from "workbench-shared/workbench/thread/draft-attachment-upload";
+import { uploadDraftAttachmentContent } from "../thread/composer-attachments";
 import {
   projectWorkbenchClientStateRows,
   workbenchClientStateRecordIdentity,
 } from "workbench-shared/state/workbench-client-state-projection";
 
 import { conformWorkbenchClientStateResponse } from "workbench-shared/state/workbench-client-state-conformance";
-import type { WorkbenchProjectAlias } from "workbench-shared/types";
+import type { WorkbenchProjectAlias, WorkbenchThreadComposerAttachmentDraft } from "workbench-shared/types";
 import type WorkbenchWorkspaceClient from "../app/WorkbenchWorkspaceClient";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 
@@ -168,44 +174,53 @@ export default class WorkbenchClientStateController {
     return this.#attachmentsAsUrls && this.#mode === "workspace";
   }
 
+  /** Saves one image or file's content under its draft; resolves the URL the draft then names it by. */
   async uploadDraftAttachment(
     identity: WorkbenchClientStateAttachmentIdentity,
-    attachmentId: string,
-    sourceUrl: string,
+    attachment: Exclude<WorkbenchThreadComposerAttachmentDraft, { kind: "projectFile" }>,
   ) {
-    if (!this.supportsAttachmentUrls()) throw new Error("App draft image uploads are unavailable.");
+    if (!this.supportsAttachmentUrls()) throw new Error("App draft attachment uploads are unavailable.");
     const owner = this.#storageIdentity(identity);
-    const source = await this.#fetcher(sourceUrl);
-    if (!source.ok) throw new Error("The pasted draft image could not be read.");
-    const mediaType = source.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
-    if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(mediaType)) {
-      throw new Error("Draft image type is unsupported.");
-    }
-    const content = await source.arrayBuffer();
-    if (!content.byteLength || content.byteLength > 20 * 1024 * 1024) {
-      throw new Error("Draft image exceeds its size limit.");
-    }
-    const url = workbenchClientStateAttachmentUrl(this.#browserStateId ?? "shared", owner, attachmentId);
-    const response = await this.#fetcher(url, {
-      method: "PUT",
-      headers: {
-        "Content-Type": mediaType,
-        ...(this.#browserStateId ? { [WORKBENCH_BROWSER_STATE_HEADER]: this.#browserStateId } : {}),
+    const url = workbenchClientStateAttachmentUrl(this.#browserStateId ?? "shared", owner, attachment.id);
+    const [route, query] = url.split("?");
+    const headers: Record<string, string> = this.#browserStateId ? { [WORKBENCH_BROWSER_STATE_HEADER]: this.#browserStateId } : {};
+    const failed = async (response: Response) => new Error((await response.text()).slice(0, 1_000)
+      || `Draft attachment upload failed with HTTP ${response.status}.`);
+    await uploadDraftAttachmentContent(attachment, {
+      fetcher: this.#fetcher,
+      putChunk: async (index, body) => {
+        const response = await this.#fetcher(`${route}/chunk?${query}&index=${index}`, { method: "PUT", headers, body });
+        if (!response.ok) throw await failed(response);
       },
-      body: content,
+      complete: async completion => {
+        const response = await this.#fetcher(`${route}/complete?${query}`, {
+          method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(completion),
+        });
+        if (!response.ok) throw await failed(response);
+        this.#apply(this.#parseResponse(await response.json()));
+      },
     });
-    if (!response.ok) throw new Error((await response.text()).slice(0, 1_000)
-      || `Draft image upload failed with HTTP ${response.status}.`);
-    this.#apply(this.#parseResponse(await response.json()));
     return url;
   }
 
-  async resolveDraftAttachmentUrl(url: string) {
-    if (!url.startsWith("/api/workbench-client-state/attachment?")) return url;
-    const response = await this.#fetcher(url);
+  /**
+   * The part a provider can take: a saved image becomes its data URL, and a saved file is delivered to the thread that
+   * owns its draft, becoming that daemon's path. Anything else is already final.
+   */
+  async resolveDraftInput(part: UserInput): Promise<UserInput> {
+    if (part.type === "file") {
+      const saved = parseWorkbenchClientStateAttachmentUrl(part.path);
+      if (!saved || !this.#workspace) return part;
+      const delivered = WorkspaceAttachmentDeliverResultSchema.parse(await this.#workspace.rpc.requestRaw({
+        method: "workspace/attachment/deliver", params: saved,
+      }));
+      return { type: "file", name: delivered.name, path: delivered.path };
+    }
+    if (part.type !== "image" || !part.url.startsWith("/api/workbench-client-state/attachment?")) return part;
+    const response = await this.#fetcher(part.url);
     if (!response.ok) throw new Error("The saved draft image is unavailable.");
     const mediaType = response.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
-    if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(mediaType)) {
+    if (!DraftImageMediaTypeSchema.safeParse(mediaType).success) {
       throw new Error("The saved draft image type is unsupported.");
     }
     const bytes = new Uint8Array(await response.arrayBuffer());
@@ -213,7 +228,7 @@ export default class WorkbenchClientStateController {
     for (let offset = 0; offset < bytes.length; offset += 32_768) {
       parts.push(String.fromCharCode(...bytes.subarray(offset, offset + 32_768)));
     }
-    return `data:${mediaType};base64,${btoa(parts.join(""))}`;
+    return { ...part, url: `data:${mediaType};base64,${btoa(parts.join(""))}` };
   }
 
   rememberThreadIdentityAlias(projectId: string, storedThreadId: string, threadId: string, daemonRegistrationId = this.#daemonRegistrationId) {

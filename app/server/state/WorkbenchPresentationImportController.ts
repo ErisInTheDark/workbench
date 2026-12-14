@@ -13,9 +13,10 @@ import type WorkbenchDaemonSources from "../workspace/WorkbenchDaemonSources";
 import type WorkbenchDaemonSource from "../workspace/WorkbenchDaemonSource";
 import type { DaemonWorkspaceQuery, DaemonWorkspaceObservation } from "workbench-shared/workbench/workspace/workspace-observation";
 import type WorkbenchPresentationController from "./WorkbenchPresentationController";
-
-const ATTACHMENT_CHUNK_BYTES = 1024 * 1024;
-const MAX_ATTACHMENT_CHUNKS = 1024;
+import {
+  DRAFT_ATTACHMENT_CHUNK_BYTES as ATTACHMENT_CHUNK_BYTES, DRAFT_ATTACHMENT_MAX_CHUNKS as MAX_ATTACHMENT_CHUNKS,
+  DraftImageMediaTypeSchema,
+} from "workbench-shared/workbench/thread/draft-attachment-upload";
 const expectedImportFailures = new Set([
   "Imported draft location is unavailable.",
   "Legacy draft has an unsupported external image URL.",
@@ -332,8 +333,10 @@ export default class WorkbenchPresentationImportController {
               throw new Error("Legacy image content did not match its source.");
             }
             if (!chunkIndex || chunkIndex > MAX_ATTACHMENT_CHUNKS) throw new Error("Legacy image exceeds the app attachment limit.");
-            this.options.presentation.completeAttachment(id, attachment.id, chunkIndex,
-              attachment.mediaType, attachment.contentHash);
+            this.options.presentation.completeAttachment(id, attachment.id, {
+              kind: "image", count: chunkIndex,
+              mediaType: DraftImageMediaTypeSchema.parse(attachment.mediaType), hash: attachment.contentHash,
+            });
           }
           this.options.presentation.mutate(finish);
           imported++;

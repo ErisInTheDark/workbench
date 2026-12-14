@@ -1,14 +1,14 @@
 /*
  * Exports:
  * - WORKBENCH_*_DROP_TARGET_ID: shared accepted-target identifiers for thread ordering, priority, row actions, thread reference drops,
- *   new-thread seeding, and composer text insertion.
+ *   new-thread seeding, composer text insertion, and files dropped in from outside the app.
  * - WORKBENCH_REFERENCE_DROP_TARGET_IDS: every target a dragged reference may land on.
  * - WorkbenchThreadDragAction/WorkbenchThreadDragPreview: icon-led action context for the cursor ghost.
  * - WorkbenchDraggedReference: a composer reference that can leave its thread: feedback with its daemon, update issues, and todos.
- * - WorkbenchThreadDragSection/WorkbenchThreadRowDragPayload/WorkbenchReferenceDragPayload/WorkbenchDragPayload: pointer-drag payloads
- *   for threads, folders, references, and bare thread identities.
- * - isWorkbenchThreadRowDragPayload/isWorkbenchReferenceDragPayload/canMoveWorkbenchThreadRowToSection: classify drags and preserve
- *   placement boundaries.
+ * - WorkbenchThreadDragSection/WorkbenchThreadRowDragPayload/WorkbenchReferenceDragPayload/WorkbenchFilesDragPayload/WorkbenchDragPayload:
+ *   drag payloads for threads, folders, references, bare thread identities, and OS files.
+ * - isWorkbenchThreadRowDragPayload/isWorkbenchReferenceDragPayload/isWorkbenchFilesDragPayload/canMoveWorkbenchThreadRowToSection:
+ *   classify drags and preserve placement boundaries.
  * - workbenchDragThreadId: the existing thread a payload names, if any.
  */
 
@@ -24,8 +24,10 @@ export const WORKBENCH_THREAD_ROW_ACTION_DROP_TARGET_ID = "workbench/thread-row-
 export const WORKBENCH_THREAD_REFERENCE_DROP_TARGET_ID = "workbench/thread-reference";
 export const WORKBENCH_NEW_THREAD_DROP_TARGET_ID = "workbench/new-thread";
 export const WORKBENCH_COMPOSER_TEXT_DROP_TARGET_ID = "workbench/composer-text";
+export const WORKBENCH_FILE_DROP_TARGET_ID = "workbench/files";
 export const WORKBENCH_REFERENCE_DROP_TARGET_IDS = [WORKBENCH_THREAD_REFERENCE_DROP_TARGET_ID, WORKBENCH_NEW_THREAD_DROP_TARGET_ID] as const;
-export type WorkbenchThreadDragAction = "feedback" | "folder" | "issue" | "main" | "mention" | "newThread" | "pinned" | "snoozed" | "todo" | "wait";
+export type WorkbenchThreadDragAction =
+  | "attach" | "feedback" | "folder" | "issue" | "main" | "mention" | "newThread" | "pinned" | "snoozed" | "todo" | "wait";
 export interface WorkbenchThreadDragPreview {
   action: WorkbenchThreadDragAction;
   label: string;
@@ -72,10 +74,21 @@ export type WorkbenchDragPayload =
   | {
     readonly threadId: string;
     readonly type: "thread";
+  }
+  | {
+    /** Files dragged in from outside the app. The browser hides them until drop, so hover payloads carry an empty list. */
+    readonly count: number;
+    readonly files: readonly File[];
+    readonly type: "files";
   };
 
 export type WorkbenchThreadRowDragPayload = Extract<WorkbenchDragPayload, { readonly type: "home-thread-row" | "thread-row" }>;
 export type WorkbenchReferenceDragPayload = Extract<WorkbenchDragPayload, { readonly type: "reference" }>;
+export type WorkbenchFilesDragPayload = Extract<WorkbenchDragPayload, { readonly type: "files" }>;
+
+export function isWorkbenchFilesDragPayload(payload: WorkbenchDragPayload | null): payload is WorkbenchFilesDragPayload {
+  return payload?.type === "files";
+}
 
 export function isWorkbenchThreadRowDragPayload(payload: WorkbenchDragPayload | null): payload is WorkbenchThreadRowDragPayload {
   return payload?.type === "thread-row" || payload?.type === "home-thread-row";

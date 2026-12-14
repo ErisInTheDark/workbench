@@ -10,7 +10,9 @@ import { WorkbenchShellResultSchema } from "workbench-shared/workbench/commands/
 import type { ThreadPayload, WorkbenchPendingUserInputRequest, WorkbenchSkillSummary } from "workbench-shared/types";
 import type { SkillMcpMatchers } from "workbench-shared/workbench/skills/SkillMcpMatcherRuntime";
 import type { WorkspaceFileLinkRoot } from "../../../workbench/markdown/markdown-links";
-import { isPendingInitialOptimisticInputItem } from "../../../workbench/thread/thread-optimistic-items";
+import {
+  isPendingInitialOptimisticInputItem, isUploadingOptimisticInputItem,
+} from "../../../workbench/thread/thread-optimistic-items";
 import {
   getNativeToolDisplay, getThreadCommandDisplay, getThreadCommandExecutionOutcome,
   getWorkbenchMcpCommandRoute, getWorkbenchMcpShellCommandItem, isGitArcWaitProposalMatcherClaim,
@@ -114,6 +116,7 @@ export function getLiveThreadVerb({ context, pendingUserInputRequest, turn }: {
 }): string | null {
   if (!turn || pendingUserInputRequest) return null;
   const compacting = turn.items.some(item => item.type === "contextCompaction" && item.status === "inProgress");
+  if (turn.items.some(isUploadingOptimisticInputItem) && !compacting) return "Uploading";
   if (turn.items.some(isPendingInitialOptimisticInputItem) && !compacting) return "Connecting";
   if (turn.items.findLast(item => !isWorkbenchPendingSteerUserMessage(item))?.type === "reasoning") return "Thinking";
   const running = newestRunningCallVerb(turn.items, context);

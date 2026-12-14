@@ -1,12 +1,13 @@
 /*
  * No production exports. Protects that downloads save exactly what was fetched, never reach local or private addresses (even
  * through redirects), stop at the size cap without leaving partial files, are found again by link, and live only until their
- * thread settles, including across restarts.
+ * thread settles, including across restarts; and that attached files are received once per upload id by their own thread.
  */
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { Readable } from "node:stream";
 import test from "node:test";
 import Database from "better-sqlite3";
 import { compileWorkbenchDatabaseStatement, type WorkbenchDatabaseRow } from "workbench-shared/database/workbench-database-statements";
@@ -228,6 +229,30 @@ test("settling a thread deletes its downloads, and only its own", async () => {
     await store.dispose();
     assert.deepEqual(await files(), ["b.txt"]);
     assert.deepEqual(rows(), [{ thread_id: "thread-b" }]);
+  } finally { await close(); }
+});
+
+test("an attached file is received once per upload id, only by its unsettled thread, and goes when the thread settles", async () => {
+  const { store, settle, settledThreads, files, close } = await setup({}, {}, { maxUploadBytes: 8 });
+  try {
+    settledThreads.set(THREAD, false).set("thread-b", false).set("settled", true);
+    store.start();
+    await store.idle();
+    const saved = await store.receive(THREAD, "upload-1", "../repo.zip", Readable.from([Buffer.from("zip")]), signal());
+    assert.deepEqual({ name: saved.name, bytes: saved.bytes }, { name: "repo.zip", bytes: 3 });
+    assert.equal(await readFile(saved.path, "utf8"), "zip");
+    const again = await store.receive(THREAD, "upload-1", "repo.zip", Readable.from([Buffer.from("ignored")]), signal());
+    assert.equal(again.path, saved.path, "a retried delivery answers the saved file");
+    assert.deepEqual(await store.findUpload(THREAD, "upload-1"), saved);
+    assert.equal(await store.findUpload("thread-b", "upload-1"), null);
+    await assert.rejects(store.receive("thread-b", "upload-1", "x", Readable.from([]), signal()), /another thread/u);
+    await assert.rejects(store.receive("settled", "upload-2", "x", Readable.from([]), signal()), /unsettled/u);
+    await assert.rejects(store.receive(THREAD, "upload-3", "big.bin", Readable.from([Buffer.from("123456789")]), signal()),
+      /larger than/u);
+    assert.deepEqual(await files(), ["repo.zip"], "refused and oversized uploads leave nothing behind");
+    settle(THREAD);
+    await store.dispose();
+    assert.deepEqual(await files(), []);
   } finally { await close(); }
 });
 
