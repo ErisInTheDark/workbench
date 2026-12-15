@@ -32,8 +32,8 @@ export interface WorkbenchQuestionnaireControllerOptions {
     pendingQuestionnaire?: WorkbenchQuestionnaire | null;
   }>;
   subscribePending(listener: (state: { projectId: ProjectId; requestKey: string | null; threadId: WorkbenchThreadId }) => void): () => void;
-  /** Whether some connected app marks the user available; new questions to an away user fail unless they confirm blocking. */
-  userAvailable(): boolean;
+  /** Whether new questions from this thread fail for an away user unless they confirm blocking. */
+  userAway(threadId: WorkbenchThreadId): Promise<boolean>;
 }
 
 export interface WorkbenchAnsweredQuestionnaire extends WorkbenchQuestionnaire {
@@ -112,23 +112,15 @@ export default class WorkbenchQuestionnaireController {
     /** What this permission request asks the user to allow. */
     permission?: WorkbenchPermissionSubject;
   }, signal: AbortSignal): Promise<WorkbenchUserInputResponse> {
-    this.assertActive();
-    signal.throwIfAborted();
-    if (this.pendingByThreadId.has(input.callerThreadId)) {
-      throw new Error("This thread already has a pending questionnaire.");
-    }
-
+    this.assertCanAsk(input.callerThreadId, signal);
     const { projectId, turnId, pendingQuestionnaire } = await this.options.resolveThread(input.cwd, input.callerThreadId);
-    this.assertActive();
-    signal.throwIfAborted();
-    if (this.pendingByThreadId.has(input.callerThreadId)) {
-      throw new Error("This thread already has a pending questionnaire.");
-    }
-
     const requestKey = input.requestKey
       ?? (this.options.createRequestKey ?? (() => `${WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX}${randomUUID()}`))();
     const restored = pendingQuestionnaire?.requestKey === requestKey ? pendingQuestionnaire : null;
-    if (!restored && !input.confirmBlockUntilUserAvailability && !this.options.userAvailable()) throw UserAvailability.away();
+    if (!restored && !input.confirmBlockUntilUserAvailability && await this.options.userAway(input.callerThreadId)) {
+      throw UserAvailability.away();
+    }
+    this.assertCanAsk(input.callerThreadId, signal);
     const questionnaire: WorkbenchQuestionnaire = {
       itemId: restored?.itemId ?? randomUUID(),
       request: buildWorkbenchQuestionnaireRequest({ id: requestKey, questions: input.questions, permission: input.permission }),
@@ -252,6 +244,12 @@ export default class WorkbenchQuestionnaireController {
 
   private assertActive() {
     if (this.disposed) throw new Error("The questionnaire controller was disposed.");
+  }
+
+  private assertCanAsk(threadId: WorkbenchThreadId, signal: AbortSignal) {
+    this.assertActive();
+    signal.throwIfAborted();
+    if (this.pendingByThreadId.has(threadId)) throw new Error("This thread already has a pending questionnaire.");
   }
 
   async interruptRetainingQuestionnaire(threadId: WorkbenchThreadId, requestKey: string, interrupt: () => Promise<boolean>) {

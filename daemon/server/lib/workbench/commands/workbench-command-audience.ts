@@ -62,8 +62,12 @@ export async function refuseWorkbenchCommandCaller(
   return refuseWorkbenchCommand(definition, { ...caller, subagent: false, capabilities: await readCapabilities() });
 }
 
+const BACKGROUND_QUESTIONNAIRE_RECOVERY = "Background questionnaires belong to sidebar threads; ask with request_user_input or message your parent.";
+
 const PARENT_ONLY_RECOVERY: Readonly<Record<string, string>> = {
   git_arc_propose: "git_arc_propose is unavailable to child threads. Keep claims and report changes to the parent; the parent lands them.",
+  request_user_input_wait: BACKGROUND_QUESTIONNAIRE_RECOVERY,
+  request_user_input_cancel: BACKGROUND_QUESTIONNAIRE_RECOVERY,
 };
 
 const REFUSAL_TEXT: Record<WorkbenchCommandRefusal, (toolName: string, harness: string) => string> = {

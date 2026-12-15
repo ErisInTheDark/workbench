@@ -68,7 +68,7 @@ function harness(options: {
     },
     recordOutcome: async entry => { outcomes.push(entry); },
     resolveProject: async () => projectId,
-    userAvailable: () => !options.away,
+    userAway: async () => options.away === true,
     ...options.claimed ? { coveredByClaims: async (_thread, paths) => paths.every(candidate => options.claimed!.includes(candidate)) } : {},
   }, options.handoff);
   const open = (requestKey: string, subject = command()) => controller.open({

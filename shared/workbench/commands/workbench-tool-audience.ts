@@ -27,6 +27,9 @@ export const WORKBENCH_PARENT_ONLY_TOOLS: readonly string[] = [
   "subagent_shell_policy",
   // A slice runs as the slicing thread's subagent, and subagents cannot have their own.
   "task_slice",
+  // Background questionnaires belong to sidebar threads; a subagent's parent manages it.
+  "request_user_input_wait",
+  "request_user_input_cancel",
 ];
 const parentOnly = new Set(WORKBENCH_PARENT_ONLY_TOOLS);
 

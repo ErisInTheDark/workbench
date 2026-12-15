@@ -85,7 +85,7 @@ function createHarness(options: {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    userAvailable: () => !options.away,
+    userAway: async () => options.away === true,
   });
   return {
     clearCount: () => clearCount,

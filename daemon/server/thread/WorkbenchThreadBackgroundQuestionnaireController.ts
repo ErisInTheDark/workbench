@@ -31,10 +31,6 @@ export interface WorkbenchThreadBackgroundQuestionnairesOptions {
   now?(): number;
 }
 
-const SETTLE_RULE = "Answers with typed words arrive as user messages and wake this thread; reaction-only answers arrive with its next input. "
-  + "Wait on it (request_user_input_wait) once work depends on it; cancel it (request_user_input_cancel) once a steer or change of course "
-  + "moots it. The user may set it aside unanswered (dismissed, or turned into a thread todo); that arrives quietly with its next input.";
-
 function plural(count: number, word: string) {
   return count === 1 ? word : `${word}s`;
 }
@@ -48,7 +44,7 @@ export default class WorkbenchThreadBackgroundQuestionnaireController {
       const told = result.questionnaires.filter(({ id }) => result.retell.includes(id));
       return told.length ? [{
         text: [
-          `Background ${plural(told.length, "questionnaire")} still open. ${SETTLE_RULE}`,
+          `Background ${plural(told.length, "questionnaire")} still open:`,
           ...told.map(({ id, request }) => `- ${id}: ${request.title}`),
         ].join("\n"),
         admitted: async () => {
@@ -88,10 +84,15 @@ export default class WorkbenchThreadBackgroundQuestionnaireController {
     return result.added!;
   }
 
-  /** Agent-facing text for an ask with `background`. */
-  async renderAsk(input: { threadId: string; requestKey: string; questions: readonly WorkbenchQuestionnaireInputQuestion[] }) {
-    const added = await this.ask(input);
-    return `Background questionnaire ${added.id} sent; keep working. ${SETTLE_RULE}\n`;
+  /** Agent-facing text for an ask with `background`, or for a blocking ask sent in the background because the user is away. */
+  async renderAsk(
+    input: { threadId: string; requestKey: string; questions: readonly WorkbenchQuestionnaireInputQuestion[] },
+    { userAway = false }: { userAway?: boolean } = {},
+  ) {
+    const { id } = await this.ask(input);
+    return userAway
+      ? `The user is away, so this was sent as background questionnaire ${id} instead. Keep doing your other work; only if you are truly blocked on its answer, wait on it with request_user_input_wait.\n`
+      : `Background questionnaire ${id} sent; keep working.\n`;
   }
 
   /** The agent now waits on it, so it is the thread's pending questionnaire too; it stays listed until answered. */

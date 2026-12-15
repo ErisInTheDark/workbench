@@ -45,6 +45,8 @@ const EXPECTED_PARENT_ONLY_TOOLS = [
   "subagent_approval",
   "subagent_shell_policy",
   "task_slice",
+  "request_user_input_wait",
+  "request_user_input_cancel",
 ] as const;
 
 /** A prepared shell whose run is opaque to the MCP layer; the injected `executeShell` supplies its result. */
@@ -1229,6 +1231,8 @@ test("stale parent-only tools cannot dispatch for a canonical child caller", asy
       subagent_approval: { threadId: "child", decision: "deny" },
       subagent_shell_policy: {},
       task_slice: { title: "match", brief: "Add match." },
+      request_user_input_wait: { id: 1 },
+      request_user_input_cancel: { ids: [1] },
     };
     for (const name of EXPECTED_PARENT_ONLY_TOOLS) {
       const result = await client.callTool({

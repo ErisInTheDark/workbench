@@ -52,8 +52,8 @@ export interface WorkbenchApprovalControllerOptions {
   review(input: { threadId: WorkbenchThreadId; subject: WorkbenchApprovalSubject }, signal: AbortSignal): Promise<ApprovalReviewVerdict>;
   /** Whether the thread's approved claims already cover every path a file write touches; absent means never. */
   coveredByClaims?(threadId: WorkbenchThreadId, paths: readonly string[]): Promise<boolean>;
-  /** Whether some connected app marks the user available; hosted approvals an away user would have to answer fail. */
-  userAvailable(): boolean;
+  /** Whether this thread's hosted approvals fail for an away user unless they confirm blocking. */
+  userAway(threadId: WorkbenchThreadId): Promise<boolean>;
 }
 
 export type WorkbenchApprovalOpenResult =
@@ -261,10 +261,14 @@ export default class WorkbenchApprovalController {
     }
     // Native provider requests cannot confirm blocking, so only hosted ones fail for an away user. Failing rather than declining
     // keeps a parent's forwarded request from settling its child's as denied.
-    if (waiter && !confirmedBlocking && !this.options.userAvailable()) {
-      this.forget(entry);
-      waiter.reject(UserAvailability.away());
-      return { kind: "closed" };
+    if (waiter && !confirmedBlocking) {
+      const away = await this.options.userAway(input.threadId);
+      if (!isCurrent()) return { kind: "closed" };
+      if (away) {
+        this.forget(entry);
+        waiter.reject(UserAvailability.away());
+        return { kind: "closed" };
+      }
     }
 
     entry.request = buildWorkbenchApprovalPresentation({

@@ -417,33 +417,37 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
             return plainText(`${error instanceof Error ? error.message : String(error)}\n`, 400);
           }
         };
-        const blocking = async (requestKey: string | undefined, questions: WorkbenchRequestUserInputCommandInput["questions"], confirm: true | undefined) => {
-          try {
-            const response = await questionnaires.request({
-              cwd: request.cwd, callerThreadId: threadId, questions, ...requestKey ? { requestKey } : {},
-              ...confirm ? { confirmBlockUntilUserAvailability: true } : {},
-            }, signal);
-            const reactionQuestionIds = buildWorkbenchQuestionnaireRequest({ id: "reactions", questions }).questions
-              .flatMap(question => question.reaction ? [question.id] : []);
-            return Response.json(WorkbenchReactions.describe(response, reactionQuestionIds));
-          } catch (error) {
-            if (!UserAvailability.isAway(error)) throw error;
-            return Response.json({ error: error.message }, { status: 409 });
-          }
+        const blocking = async (requestKey: string | undefined, questions: WorkbenchRequestUserInputCommandInput["questions"], confirmed: boolean) => {
+          const response = await questionnaires.request({
+            cwd: request.cwd, callerThreadId: threadId, questions, ...requestKey ? { requestKey } : {},
+            ...confirmed ? { confirmBlockUntilUserAvailability: true } : {},
+          }, signal);
+          const reactionQuestionIds = buildWorkbenchQuestionnaireRequest({ id: "reactions", questions }).questions
+            .flatMap(question => question.reaction ? [question.id] : []);
+          return Response.json(WorkbenchReactions.describe(response, reactionQuestionIds));
         };
         if (request.action === "cancel") return await agentFacing(async () => plainText(await backgroundQuestionnaires.renderCancel(threadId, request.ids)));
         if (request.action === "wait") {
           // The row stays, marked waiting, until the answer resolves it, so a reload replays this wait with the same questions.
           const waited = await backgroundQuestionnaires.beginWait(threadId, request.id).catch((error: unknown) => error instanceof Error ? error : new Error(String(error)));
           if (waited instanceof Error) return plainText(`${waited.message}\n`, 400);
-          return await blocking(waited.requestKey, waited.request.questions, request.confirmBlockUntilUserAvailability);
+          // Waiting is the agent's own call that it is blocked, so an away user never refuses it.
+          return await blocking(waited.requestKey, waited.request.questions, true);
         }
+        const requestKey = request.requestKey;
         if (request.background) {
-          const requestKey = request.requestKey;
           if (!requestKey) throw new Error("A background questionnaire needs its request key.");
           return await agentFacing(async () => plainText(await backgroundQuestionnaires.renderAsk({ threadId, requestKey, questions: request.questions })));
         }
-        return await blocking(request.requestKey, request.questions, request.confirmBlockUntilUserAvailability);
+        try {
+          return await blocking(requestKey, request.questions, false);
+        } catch (error) {
+          if (!UserAvailability.isAway(error)) throw error;
+          if (!requestKey) return Response.json({ error: error.message }, { status: 409 });
+          return await agentFacing(async () => plainText(await backgroundQuestionnaires.renderAsk(
+            { threadId, requestKey, questions: request.questions }, { userAway: true },
+          )));
+        }
       },
       executeThreadGitRequest: async (body, signal) => {
         signal.throwIfAborted();

@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default WorkbenchInteractionsFeature: build questionnaires, approval review, live approvals (daemon-thread patches inside
- *   approved machine claims auto-allow; both gate on connected apps' user availability), the admission holds user messages and answers wait in, questionnaire-held steers and
+ *   approved machine claims auto-allow; both gate a sidebar thread's asks on connected apps' user availability), the admission holds user messages and answers wait in, questionnaire-held steers and
  *   questionnaire responses (background answers routed through thread messages, reactions through thread reaction holds), and read a
  *   thread's shown approval prompt.
  */
@@ -75,6 +75,13 @@ export default class WorkbenchInteractionsFeature {
     log: ProcessLogPort;
   }) {
     const { identities, lookup, projectCatalog, threadState, agentContext, transcript } = ports;
+    // Subagents never wait on the user's presence: their parent manages them.
+    const userAway = async (threadId: WorkbenchThreadId) => {
+      if (getProcessNetworkRelay().userAvailable()) return false;
+      const identity = await identities.resolve({ threadId });
+      const entry = identity ? await threadState.controller.getCanonicalThreadEntry(identity.projectId, identity.threadId) : null;
+      return entry?.entryKind !== "subagent";
+    };
     this.questionnaires = new WorkbenchQuestionnaireController({
       beforeAnswer: async (threadId, signal) => {
         const harness = await lookup.harness(threadId);
@@ -85,7 +92,7 @@ export default class WorkbenchInteractionsFeature {
         return ProjectIdSchema.parse(resolved.project.id);
       }),
       log: ports.log,
-      userAvailable: () => getProcessNetworkRelay().userAvailable(),
+      userAway,
     });
     const approvalReview = this.approvalReview = new WorkbenchApprovalReviewController({
       database: ports.database,
@@ -111,7 +118,7 @@ export default class WorkbenchInteractionsFeature {
         transcript.acceptApprovalOutcome(entry);
       },
       resolveProject: async threadId => (await identities.resolve({ threadId }))?.projectId ?? null,
-      userAvailable: () => getProcessNetworkRelay().userAvailable(),
+      userAway,
       resolveApprovalMode: async threadId => {
         const identity = await identities.resolve({ threadId });
         // Approval modes only exist in daemon projects; normal projects always ask.

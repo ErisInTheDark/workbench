@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchRequestUserInputSchema: validate public questionnaire fields (options as choices, "text" or "reaction") with repairable
- *   identity, uncapped counts, background asking and away-user confirmation.
+ *   identity, uncapped counts and background asking.
  * - WorkbenchRequestUserInputCommandSchema/WorkbenchRequestUserInputCommandInput: validate one trusted questionnaire request with stable replay identity.
  * - WorkbenchQuestionnaireCommandSchema/WorkbenchQuestionnaireCommandInput: validate one trusted questionnaire ask, wait or cancel request.
  * - WORKBENCH_QUESTIONNAIRE_COMMANDS: expose request_user_input (a steer-safe, reload-preserved Code Mode long wait, or a background ask
@@ -12,9 +12,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "workbench-shared/schema";
 
 import { WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX } from "workbench-shared/workbench/thread/thread-questionnaire-identity";
-import {
-  CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG, ConfirmBlockUntilUserAvailabilityBodyField, ConfirmBlockUntilUserAvailabilityField, UserAvailability,
-} from "workbench-shared/workbench/thread/user-availability";
+import { ConfirmBlockUntilUserAvailabilityBodyField } from "workbench-shared/workbench/thread/user-availability";
 import { WorkbenchAgentCommandFlags, WorkbenchCommandArgumentError, preservePowerShellTrailingPaths } from "./workbench-agent-command-arguments";
 import {
   defineWorkbenchAgentCommand,
@@ -54,10 +52,11 @@ const questionnaireId = z.number().int().positive();
 export const WorkbenchRequestUserInputSchema = z.object({
   questions: z.array(questionSchema).min(1),
   background: z.literal(true).optional().describe("Return its id at once instead of waiting; the answer arrives later as a user message."),
-  ...ConfirmBlockUntilUserAvailabilityField,
 }).strict();
 
 const caller = { callerThreadId: requiredText, cwd: requiredText };
+/** Ignored: only calls preserved across a reload from before an away user stopped refusing agent asks still carry it. */
+const preservedConfirmation = ConfirmBlockUntilUserAvailabilityBodyField;
 
 export const WorkbenchRequestUserInputCommandSchema = z.object({
   /** Absent from calls preserved across a reload by daemons that predate other actions. */
@@ -68,14 +67,14 @@ export const WorkbenchRequestUserInputCommandSchema = z.object({
     .refine((value) => value.startsWith(WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX))
     .optional(),
   background: z.literal(true).optional(),
-  ...ConfirmBlockUntilUserAvailabilityBodyField,
+  ...preservedConfirmation,
 }).strict();
 
 export type WorkbenchRequestUserInputCommandInput = z.infer<typeof WorkbenchRequestUserInputCommandSchema>;
 
 export const WorkbenchQuestionnaireCommandSchema = z.union([
   WorkbenchRequestUserInputCommandSchema,
-  z.object({ action: z.literal("wait"), id: questionnaireId, ...caller, ...ConfirmBlockUntilUserAvailabilityBodyField }).strict(),
+  z.object({ action: z.literal("wait"), id: questionnaireId, ...caller, ...preservedConfirmation }).strict(),
   z.object({ action: z.literal("cancel"), ids: z.array(questionnaireId).min(1), ...caller }).strict(),
 ]);
 
@@ -108,9 +107,7 @@ const requestUserInput = defineWorkbenchAgentCommand({
   mcpCodeModeEligible: true,
   mcpRuntimeDrainPolicy: "preserve-across-reload",
   parseCliArgs(args) {
-    const flags = new WorkbenchAgentCommandFlags(args, {
-      boolean: [CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG, BACKGROUND_FLAG], values: ["--questions-json"],
-    });
+    const flags = new WorkbenchAgentCommandFlags(args, { boolean: [BACKGROUND_FLAG], values: ["--questions-json"] });
     const source = flags.required("--questions-json");
     let questions: unknown;
     try {
@@ -118,11 +115,9 @@ const requestUserInput = defineWorkbenchAgentCommand({
     } catch {
       throw new Error("wb request user input requires --questions-json to contain a JSON array.");
     }
-    return WorkbenchRequestUserInputSchema.parse({
-      questions, ...flags.has(BACKGROUND_FLAG) ? { background: true } : {}, ...UserAvailability.cliInput(flags),
-    });
+    return WorkbenchRequestUserInputSchema.parse({ questions, ...flags.has(BACKGROUND_FLAG) ? { background: true } : {} });
   },
-  usage: `wb request user input --questions-json <json-array> [${BACKGROUND_FLAG}] [${CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG}]`,
+  usage: `wb request user input --questions-json <json-array> [${BACKGROUND_FLAG}]`,
   words: ["request", "user", "input"],
   buildRequest(input, { callerThreadId, cwd }) {
     return postWorkbenchAgentCommand(QUESTIONNAIRE_PATH, {
@@ -132,7 +127,6 @@ const requestUserInput = defineWorkbenchAgentCommand({
       questions: input.questions.map(bodyQuestion),
       requestKey: `${WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX}${randomUUID()}`,
       ...input.background ? { background: true } : {},
-      ...UserAvailability.body(input),
     }, input.background ? "native" : "json");
   },
 });
@@ -140,20 +134,19 @@ const requestUserInput = defineWorkbenchAgentCommand({
 const requestUserInputWait = defineWorkbenchAgentCommand({
   description: "Wait for the user's answer to one background questionnaire, which then blocks the thread like an ordinary questionnaire.",
   helpGroups: ["questionnaire"],
-  inputSchema: z.object({ id: questionnaireId, ...ConfirmBlockUntilUserAvailabilityField }).strict(),
+  inputSchema: z.object({ id: questionnaireId }).strict(),
   mcpCodeModeEligible: true,
   mcpRuntimeDrainPolicy: "preserve-across-reload",
   parseCliArgs(args) {
-    const flags = new WorkbenchAgentCommandFlags(args, { boolean: [CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG], values: ["--id"] });
-    const id = flags.required("--id");
+    const id = new WorkbenchAgentCommandFlags(args, { values: ["--id"] }).required("--id");
     if (!/^\d+$/u.test(id)) throw new WorkbenchCommandArgumentError("argumentMustBeInteger", "--id", "Questionnaire ids must be positive integers.");
-    return { id: Number(id), ...UserAvailability.cliInput(flags) };
+    return { id: Number(id) };
   },
-  usage: `wb request user input wait --id <id> [${CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG}]`,
+  usage: "wb request user input wait --id <id>",
   words: ["request", "user", "input", "wait"],
   buildRequest(input, { callerThreadId, cwd }) {
     return postWorkbenchAgentCommand(QUESTIONNAIRE_PATH, {
-      action: "wait", callerThreadId: requireCallerThreadId(callerThreadId), cwd, id: input.id, ...UserAvailability.body(input),
+      action: "wait", callerThreadId: requireCallerThreadId(callerThreadId), cwd, id: input.id,
     }, "json");
   },
 });
