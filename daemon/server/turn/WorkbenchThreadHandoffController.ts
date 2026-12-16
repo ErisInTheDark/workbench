@@ -1,13 +1,15 @@
 /*
  * Exports:
  * - WorkbenchThreadHandoffPorts: provider-neutral turn, session, transcript, instruction and handoff-part ports.
- * - default WorkbenchThreadHandoffController: own agent-driven context compaction for every provider: context pressure (reminders each
- *   model step, then a forced compaction), the compaction session the `compaction_*` tools build (in the live turn or a hidden compaction
- *   turn), completion with a durable handoff before any interrupt, the move to a fresh native session, and the turn that continues the work.
+ * - default WorkbenchThreadHandoffController: own agent-driven context compaction for every provider: context pressure (one notice,
+ *   paced warnings and kept-short results past it, then a forced compaction at the selected window), the compaction session the
+ *   `compaction_*` tools build (in the live turn or a hidden compaction turn), completion with a durable handoff before any interrupt,
+ *   the move to a fresh native session, and the turn that continues the work.
  *   On a cold provider cache it builds the handoff itself and runs the hidden turn on the fresh session, recovering context there;
  *   a failed hidden turn resumes once while warm, then recovers the same way. The fresh session runs on the provider the thread's
- *   selection names, so compaction is also how a thread switches provider. Also answers whether a thread is compacting now, and
- *   whether a starting hidden turn must keep the applied profile because it runs on the session being compacted.
+ *   selection names, so compaction is also how a thread switches provider. Also answers whether a thread is compacting now, whether
+ *   its large results are kept short, and whether a starting hidden turn must keep the applied profile because it runs on the session
+ *   being compacted.
  */
 import { randomUUID } from "node:crypto";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -15,7 +17,7 @@ import { WorkbenchItemIdSchema, type WorkbenchItemId, type WorkbenchThreadId, ty
 import type { WorkbenchHarness } from "workbench-shared/types";
 import type { ContextCompactionProviderSwitch, UserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
 import {
-  COMPACTION_FORCE_HEADROOM_TOKENS, COMPACTION_INCLUDED_RESULT_CHARACTERS, COMPACTION_NARRATIVE_PAGES,
+  COMPACTION_INCLUDED_RESULT_CHARACTERS, COMPACTION_KEPT_RESULT_TOKENS, COMPACTION_NARRATIVE_PAGES,
   createCompactionContinueInput, createCompactionRequestInput, readCompactionPressure, wrapCompactionHandoff, wrapCompactionHandoffSection,
   wrapCompactionRecovery, wrapCompactionReminder, wrapCompactionResult, type CompactionWindow, type ContextCompactionHandoff,
 } from "workbench-shared/workbench/thread/thread-compaction-handoff";
@@ -27,7 +29,8 @@ import type { WorkbenchTranscriptTurnSettlement } from "../database/transcript/w
 
 const INSTRUCTIONS = {
   request: "wb/compaction/request.md",
-  reminder: "wb/compaction/reminder.md",
+  notice: "wb/compaction/notice.md",
+  warning: "wb/compaction/warning.md",
   procedure: "wb/compaction/procedure.md",
   continue: "wb/compaction/continue.md",
   resume: "wb/compaction/resume.md",
@@ -70,7 +73,7 @@ export interface WorkbenchThreadHandoffPorts {
   threadState(threadId: WorkbenchThreadId): Promise<string>;
   /** One of the thread's transcript items as its agent reads it; throws when the thread has no such stored item. */
   readResult(threadId: WorkbenchThreadId, itemId: string): Promise<string>;
-  /** The model's full window and where reminders start; null when the full window is unknown. */
+  /** The model's full window and the selected window it compacts at; null when the full window is unknown. */
   readWindow(threadId: WorkbenchThreadId): Promise<CompactionWindow | null>;
   now(): number;
   itemId?(): string;
@@ -118,6 +121,8 @@ function fill(template: string, slots: Readonly<Record<string, string>>) {
 
 export default class WorkbenchThreadHandoffController {
   readonly #sessions = new Map<WorkbenchThreadId, Session>();
+  /** Threads past the compaction notice, with the last notice or warning mark told; context back under the notice clears it. */
+  readonly #marks = new Map<WorkbenchThreadId, number>();
   /** Threads Workbench is stopping to compact by force. */
   readonly #forcing = new Set<WorkbenchThreadId>();
   /** Threads whose hidden compaction turn is starting, until its session is open; tool calls from that turn wait for it. */
@@ -156,7 +161,7 @@ export default class WorkbenchThreadHandoffController {
     return this.#warm.has(threadId);
   }
 
-  /** Each live model step: remind past the notice threshold until compaction starts, and compact by force past the last headroom. */
+  /** Each live model step: one notice, then a warning per new mark, until compaction starts; at the edge compact by force. */
   observeUsage(event: WorkbenchTranscriptContextUsage) {
     const checking = this.#observeUsage(event).catch(error => {
       if (this.#isCurrent()) throw error;
@@ -176,18 +181,29 @@ export default class WorkbenchThreadHandoffController {
     const fullTokens = window && reported ? Math.min(window.fullTokens, reported) : window?.fullTokens ?? reported;
     if (!fullTokens) return;
     const pressure = readCompactionPressure(event.contextTokens, { fullTokens, selectedTokens: window?.selectedTokens ?? null });
-    if (pressure === "none") return;
-    if (pressure === "force") {
+    if (pressure.kind === "none") {
+      this.#marks.delete(threadId);
+      return;
+    }
+    if (pressure.kind === "force") {
       this.#track(this.#force(threadId));
       return;
     }
-    const template = await this.ports.instruction(threadId, INSTRUCTIONS.reminder);
+    if (pressure.mark <= (this.#marks.get(threadId) ?? -1)) return;
+    this.#marks.set(threadId, pressure.mark);
+    const template = await this.ports.instruction(threadId, INSTRUCTIONS[pressure.kind]);
     if (!this.#isCurrent()) return;
     await this.ports.offer(threadId, wrapCompactionReminder(fill(template, {
-      "context.tokens": String(event.contextTokens),
-      "window.tokens": String(fullTokens),
-      "force.tokens": String(fullTokens - COMPACTION_FORCE_HEADROOM_TOKENS),
+      "used.tokens": String(pressure.usedTokens),
+      "left.tokens": String(pressure.leftTokens),
+      "edge.tokens": String(pressure.edgeTokens),
+      "kept.tokens": String(COMPACTION_KEPT_RESULT_TOKENS),
     })));
+  }
+
+  /** Past the compaction notice, large results reach the agent cut short so one step cannot overrun the edge. */
+  keepsResults(threadId: WorkbenchThreadId) {
+    return this.#marks.has(threadId);
   }
 
   /** `compaction_start`: open the item in the live turn, or mark the hidden compaction turn's work begun. Returns the procedure. */

@@ -1,5 +1,5 @@
 /*
- * No production exports. Tests protect agent-driven compaction: reminders and force by context pressure, the handoff built from the
+ * No production exports. Tests protect agent-driven compaction: one notice, paced warnings, kept results and force by context pressure, the handoff built from the
  * agent's tools (or defaults when its turn just ends), completion recorded before the turn stops, the move to a fresh session with a
  * continuation only when the agent was stopped mid-task, a hidden compaction turn completing only at its own end however late the
  * provider reports it, a failed hidden compaction turn resuming once then recovering, that compaction work turns are known, the
@@ -96,7 +96,8 @@ function fixture({
     },
     instruction: async (_threadId, path) => path.endsWith("recovered-handoff.md") ? "Recover.\n\n{narrative}\n\n{state}"
       : path.endsWith("handoff.md") ? "Compacted.\n\n{narrative}\n\n{results}\n\n{notes}\n\n{state}"
-      : path.endsWith("reminder.md") ? "at {context.tokens} of {window.tokens}, forced at {force.tokens}"
+      : path.endsWith("notice.md") ? "notice: {used.tokens} used, {left.tokens} left, edge {edge.tokens}"
+      : path.endsWith("warning.md") ? "warning: {used.tokens} used, {left.tokens} left, edge {edge.tokens}"
       : path.endsWith("procedure.md") ? `body of ${path}; starts at {narrative.start}` : `body of ${path}`,
     narrative: async (_threadId, start) => {
       narratives.push(start);
@@ -129,23 +130,42 @@ function fixture({
   };
 }
 
-test("reminders start at the notice threshold and the force threshold stops the turn to compact between turns", async () => {
+test("one notice, then a warning per new 10k mark, and the selected window stops the turn to compact", async () => {
   const f = fixture({ selectedTokens: 400_000 });
-  await f.owner.observeUsage({ threadId, contextTokens: 399_999, modelContextWindow: null });
-  assert.deepEqual(f.offers, []);
-  await f.owner.observeUsage({ threadId, contextTokens: 400_000, modelContextWindow: null });
-  await f.owner.observeUsage({ threadId, contextTokens: 410_000, modelContextWindow: null });
-  assert.equal(f.offers.length, 2, "every step past the notice repeats the reminder");
-  assert.match(f.offers[0]!, /^<wb:compaction-reminder>\nat 400000 of 1000000, forced at 950000/u);
+  const observe = (contextTokens: number) => f.owner.observeUsage({ threadId, contextTokens, modelContextWindow: null });
+  await observe(349_999);
+  assert.equal(f.offers.length, 0);
+  assert.equal(f.owner.keepsResults(threadId), false);
+  for (const tokens of [350_000, 360_000, 369_999]) await observe(tokens);
+  assert.deepEqual(f.offers, ["<wb:compaction-reminder>\nnotice: 350000 used, 50000 left, edge 400000\n</wb:compaction-reminder>"]);
+  assert.equal(f.owner.keepsResults(threadId), true, "past the notice, large results are kept short");
+  for (const tokens of [370_000, 375_000, 380_000, 395_000]) await observe(tokens);
+  assert.deepEqual(f.offers.slice(1).map(offer => offer.split("\n")[1]), [
+    "warning: 370000 used, 30000 left, edge 400000",
+    "warning: 380000 used, 20000 left, edge 400000",
+    "warning: 395000 used, 5000 left, edge 400000",
+  ]);
 
-  await f.owner.observeUsage({ threadId, contextTokens: 950_000, modelContextWindow: null });
+  await observe(400_000);
   await f.until("continue after live:true");
   assert.deepEqual(f.events, ["interrupt", "compact", "continue after live:true"]);
 });
 
+test("context falling below the notice re-arms it and stops keeping results short", async () => {
+  const f = fixture({ selectedTokens: 400_000 });
+  const observe = (contextTokens: number) => f.owner.observeUsage({ threadId, contextTokens, modelContextWindow: null });
+  await observe(375_000);
+  assert.deepEqual(f.offers.map(offer => offer.split("\n")[1]?.split(":")[0]), ["warning"], "a step past the warning line skips the notice");
+  await observe(20_000);
+  assert.equal(f.owner.keepsResults(threadId), false);
+  await observe(350_000);
+  assert.equal(f.offers.length, 2);
+  assert.match(f.offers[1]!, /notice: 350000 used/u);
+});
+
 test("a smaller window the provider reports for the step forces before the catalogue's full window would", async () => {
   const f = fixture({ fullTokens: 1_000_000 });
-  await f.owner.observeUsage({ threadId, contextTokens: 430_000, modelContextWindow: 475_000 });
+  await f.owner.observeUsage({ threadId, contextTokens: 450_000, modelContextWindow: 475_000 });
   await f.until("continue after live:true");
   assert.deepEqual(f.events, ["interrupt", "compact", "continue after live:true"]);
 });

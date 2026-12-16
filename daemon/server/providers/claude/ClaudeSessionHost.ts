@@ -6,6 +6,7 @@
  * - ClaudeSession: the process surface a live turn drives.
  * - ENDED_CLAUDE_SESSION: inert session for a turn whose process is already gone.
  * - CLAUDE_SESSION_HOOK_EVENTS: native hook events every process registers.
+ * - CLAUDE_READ_TOOL_NAME: Claude's native file read, the only tool its PostToolUse hook reaches.
  * - ClaudeSessionHookStep/ClaudeSessionHookContext: one hook's answer or wait, and what the bridge learns about the call.
  * - ClaudeSessionHandlers: the attached bridge generation's session policy: output observation and native hooks.
  * - ClaudeSessionLaunch: one live process launch request.
@@ -81,7 +82,11 @@ export const ENDED_CLAUDE_SESSION: ClaudeSession = {
 };
 
 /** Native hook events every process registers; each reaches the attached bridge. Grow additively. */
-export const CLAUDE_SESSION_HOOK_EVENTS = ["PreToolUse", "PostToolBatch", "Stop"] as const satisfies readonly HookEvent[];
+export const CLAUDE_SESSION_HOOK_EVENTS = ["PreToolUse", "PostToolUse", "PostToolBatch", "Stop"] as const satisfies readonly HookEvent[];
+/** Claude's native file read, the one native tool whose results can grow context sharply. */
+export const CLAUDE_READ_TOOL_NAME = "Read";
+/** Events only one tool needs, so other calls skip the round trip to the bridge. */
+const HOOK_TOOL_MATCHERS: Partial<Record<HookEvent, string>> = { PostToolUse: CLAUDE_READ_TOOL_NAME };
 
 /** A hook's answer, or a wait the host performs outside the bridge before asking again with its result. */
 export type ClaudeSessionHookStep = { output: HookJSONOutput } | { wait: Promise<unknown> };
@@ -290,6 +295,7 @@ export default class ClaudeSessionHost {
       }
     };
     const hooks = Object.fromEntries(CLAUDE_SESSION_HOOK_EVENTS.map(event => [event, [{
+      ...(HOOK_TOOL_MATCHERS[event] ? { matcher: HOOK_TOOL_MATCHERS[event] } : {}),
       hooks: [(input: HookInput, toolUseId: string | undefined, { signal }: { signal: AbortSignal }) => this.hook(scope, input, toolUseId, signal)],
     }]])) satisfies Partial<Record<HookEvent, HookCallbackMatcher[]>>;
     let exit: Promise<void> | null = null;

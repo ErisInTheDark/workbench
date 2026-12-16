@@ -5,8 +5,8 @@
  * - claudeToolBatchCalls/claudeToolResults: the ordered call ids one Claude message issues with its native file edits, and the call outcomes one reports.
  * - createClaudeSessionHandlers: the bridge's session policy for live processes: track tool batches and unseen plain text from output,
  *   hint after plain assistant text, refuse a questionnaire whose introducing text went unseen, deny native Read where the thread's
- *   mode denies `read`, skip native edits after an earlier failed non-edit call in their batch, deny native edits whose path no active
- *   claim covers or a pending proposal holds, and end finished batches.
+ *   mode denies `read`, cut large native Reads short past the compaction notice, skip native edits after an earlier failed non-edit
+ *   call in their batch, deny native edits whose path no active claim covers or a pending proposal holds, and end finished batches.
  */
 import path from "node:path";
 import { logProcess } from "workbench-shared/process/process-log";
@@ -16,7 +16,8 @@ import { BATCH_TURN_INTERRUPTION_TEXT, SKIPPED_AFTER_FAILURE_TEXT } from "workbe
 import type { WorkbenchAgentBatchTurn, WorkbenchAgentMcpRequestRegistry } from "../../agent/workbench-agent-mcp-request-registry";
 import { describeHeldClaimDenial, type WorkbenchFileClaimCheckResult } from "../../lib/workbench/file-claim-check";
 import type ClaudeCommentaryNudge from "./ClaudeCommentaryNudge";
-import type { ClaudeSessionHandlers, ClaudeSessionHookContext, ClaudeSessionHookStep } from "./ClaudeSessionHost";
+import { keepClaudeRead } from "./claude-read-keep";
+import { CLAUDE_READ_TOOL_NAME, type ClaudeSessionHandlers, type ClaudeSessionHookContext, type ClaudeSessionHookStep } from "./ClaudeSessionHost";
 
 export interface ClaudeSessionTurn {
   cwd: string;
@@ -32,6 +33,8 @@ export interface ClaudeSessionPolicyOptions {
   recordNativeToolDenial(turnId: WorkbenchTurnId, toolUseId: string): void;
   /** Why the thread's workflow mode denies a tool, by its deny token, or null. */
   readModeToolDenial(request: { threadId: WorkbenchThreadId; toolName: string }): Promise<string | null>;
+  /** The thread is past its compaction notice, so large native results reach the model cut short. */
+  keepsResults(threadId: WorkbenchThreadId): boolean;
   /** The thread's provider tool batch, which orders serial wb shells and skips calls after a failure. */
   toolBatch: Pick<WorkbenchAgentMcpRequestRegistry, "awaitBatchTurn" | "declareToolBatch" | "endToolBatch" | "settleToolUse">;
 }
@@ -79,6 +82,20 @@ export function createClaudeSessionHandlers(options: ClaudeSessionPolicyOptions)
       const message = error instanceof Error ? error.message.slice(0, 500) : "unknown failure";
       logProcess({ source: "CLAUDE", subject: "workflow mode check", status: "failed", detail: "read denied", error: message });
       return deny(`Workflow mode check failed. ${message}`);
+    }
+  };
+
+  /** A failure answers nothing, so the model still receives the whole read. */
+  const keepReadHook = async (turn: ClaudeSessionTurn, input: Extract<HookInput, { hook_event_name: "PostToolUse" }>) => {
+    try {
+      if (!options.keepsResults(turn.threadId)) return answer();
+      const kept = await keepClaudeRead(input.tool_response);
+      return kept ? answer({
+        hookSpecificOutput: { hookEventName: "PostToolUse", updatedToolOutput: kept.output, additionalContext: kept.note },
+      }) : answer();
+    } catch (error) {
+      logProcess({ source: "CLAUDE", subject: "kept read", status: "failed", detail: "read delivered whole", error });
+      return answer();
     }
   };
 
@@ -143,9 +160,11 @@ export function createClaudeSessionHandlers(options: ClaudeSessionPolicyOptions)
             const refusal = turn.commentary.beforeQuestionnaire();
             return refusal ? deny(refusal) : answer();
           }
-          if (input.tool_name === "Read") return await readHook(turn);
+          if (input.tool_name === CLAUDE_READ_TOOL_NAME) return await readHook(turn);
           if (CLAUDE_FILE_EDIT_TOOL_NAMES.has(input.tool_name)) return await editHook(turn, input, context);
           return answer();
+        case "PostToolUse":
+          return input.tool_name === CLAUDE_READ_TOOL_NAME ? await keepReadHook(turn, input) : answer();
         default:
           return answer();
       }

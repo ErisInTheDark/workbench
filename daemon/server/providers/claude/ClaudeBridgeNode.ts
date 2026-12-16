@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default ClaudeBridgeNode: own reloadable Claude turn logic, placement of Workbench-built instructions, input-time agent context, lifecycle publication, the session policy live processes reach through the harness (native hooks, commentary hints, edit claim gating, tool batch ordering), model configuration probes, and canonical transcript adapter while preserving the parent harness's live processes.
+ * - default ClaudeBridgeNode: own reloadable Claude turn logic, placement of Workbench-built instructions, input-time agent context, lifecycle publication, the session policy live processes reach through the harness (native hooks, commentary hints, edit claim gating, kept-short reads past the compaction notice, tool batch ordering), model configuration probes, and canonical transcript adapter while preserving the parent harness's live processes.
  */
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import ReloadableNode from "../../runtime/ReloadableNode";
@@ -67,6 +67,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       checkFileClaims: ({ cwd, threadId, paths }) => gitArc.checkActiveClaimPaths(cwd, threadId, paths),
       recordNativeToolDenial: (turnId, toolUseId) => transcript.recordNativeToolDenial(turnId, toolUseId),
       readModeToolDenial: ({ threadId, toolName }) => threadWorkflow.readToolDenial(threadId, toolName),
+      keepsResults: threadId => build.get("threadHandoffs").keepsResults(threadId),
       toolBatch: getProcessWorkbenchAgentMcpRequestRegistry(),
     });
     let detachHooks: (() => Promise<void>) | null = null;
@@ -127,7 +128,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
   requires: [
     "claudeSessions", "gitArc", "projectCatalog", "questionnaires", "threadIdentity", "transcriptIdentity", "database",
     "threadState", "transcript", "transcriptReader", "transcriptReconciliation", "providerObservations", "agentContext",
-    "threadWorkflow", "threadInstructions",
+    "threadWorkflow", "threadInstructions", "threadHandoffs",
   ],
   safeAll: true,
   scope: "server:claude",

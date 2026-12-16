@@ -1,4 +1,4 @@
-/* No production exports. Tests protect the bridge's Claude session policy: commentary hint delivery, refusing questionnaires with unseen context, the Edit/Write claim gate behind its batch wait, mode-denied native reads, and tool batches built from session output. */
+/* No production exports. Tests protect the bridge's Claude session policy: commentary hint delivery, refusing questionnaires with unseen context, the Edit/Write claim gate behind its batch wait, mode-denied native reads, large reads kept short past the compaction notice, and tool batches built from session output. */
 import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
@@ -28,6 +28,7 @@ function policy(overrides: Partial<ClaudeSessionPolicyOptions> & { batchTurn?: W
     checkFileClaims: async ({ paths }) => { checked.push(paths); return allowed; },
     recordNativeToolDenial: (_turn, toolUseId) => { denied.push(toolUseId); },
     readModeToolDenial: async ({ toolName }) => { asked.push(toolName); return null; },
+    keepsResults: () => false,
     toolBatch: {
       awaitBatchTurn: async () => batchTurn,
       declareToolBatch: () => undefined, settleToolUse: () => undefined, endToolBatch: () => { ended += 1; },
@@ -175,6 +176,22 @@ test("native Read follows the mode's read denial, and a failed mode check denies
   assert.deepEqual(await read(async () => "Review mode denies read."), { asked: ["read"], decision: "deny" });
   assert.deepEqual(await read(async () => null), { asked: ["read"], decision: undefined });
   assert.equal((await read(async () => { throw new Error("offline"); })).decision, "deny");
+});
+
+test("a large Read is kept short only while its thread is past the compaction notice, and a failure keeps the original", async context => {
+  context.mock.method(console, "error", () => undefined);
+  const content = Array.from({ length: 4_000 }, (_, index) => `const value${index} = compute(${index}, "padding text here");`).join("\n");
+  const response = { type: "text", file: { filePath: "a.ts", content, numLines: 4_000, startLine: 1, totalLines: 4_000 } };
+  const read = (tool = "Read") => ({ hook_event_name: "PostToolUse", tool_name: tool, tool_input: {}, tool_response: response, tool_use_id: "tool-1" });
+  type Kept = { hookSpecificOutput?: { updatedToolOutput?: { file: { numLines: number } }; additionalContext?: string } };
+  assert.deepEqual(await policy().hook(read()), {}, "before the notice reads arrive whole");
+  const kept = policy({ keepsResults: id => id === threadId });
+  const output = await kept.hook(read()) as Kept;
+  assert.ok((output.hookSpecificOutput?.updatedToolOutput?.file.numLines ?? 4_000) < 4_000);
+  assert.match(output.hookSpecificOutput?.additionalContext ?? "", /offset and limit/u);
+  assert.deepEqual(await kept.hook(read("Edit")), {}, "only Read results are rewritten");
+  const broken = policy({ keepsResults: () => { throw new Error("offline"); } });
+  assert.deepEqual(await broken.hook(read()), {});
 });
 
 test("tools that merely resemble Edit or Write are not judged", async () => {
