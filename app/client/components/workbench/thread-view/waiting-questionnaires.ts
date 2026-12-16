@@ -2,8 +2,8 @@
  * Exports:
  * - hasTypedQuestionnaireAnswer: whether a questionnaire draft holds words or attachments worth keeping, not option picks alone.
  * - KeptQuestionnaire: a cancelled background questionnaire the app keeps for what the user wrote in it.
- * - sortWaitingQuestionnaires: split a thread's background questionnaires and their drafts into open ones, kept ones and
- *   drafts left with nothing worth keeping.
+ * - sortWaitingQuestionnaires: split a thread's background questionnaires and all its questionnaire drafts into open ones, kept
+ *   ones and drafts left with nothing worth keeping.
  * - PENDING_QUESTIONNAIRE_PAGE/composerQuestionnairePages: the composer's questionnaire pages in order and the one it shows.
  * - latestAgentMessageItemId: the agent's newest words, where a questionnaire it waits on was asked.
  * - hasQueuedQuietAnswer: whether a reaction-picks-only answer waits for the thread's next input.
@@ -33,8 +33,9 @@ export interface KeptQuestionnaire {
 }
 
 /**
- * A draft carrying its questions outlives the questionnaire it answers. While the daemon still has that questionnaire, or it is
- * the thread's pending one, or its answer is on its way, it is open; afterwards it is kept only for typed words or attachments.
+ * While the daemon still has a draft's questionnaire, or it is the thread's pending one, or its answer is on its way, the draft is
+ * left alone. Afterwards a draft carrying its questions is kept only for typed words or attachments; a blocking questionnaire's
+ * draft carries none, so it can never show again and is stale.
  */
 export function sortWaitingQuestionnaires({ background, drafts, pendingRequestKey, submitted }: {
   background: readonly WorkbenchBackgroundQuestionnaire[];
@@ -48,8 +49,8 @@ export function sortWaitingQuestionnaires({ background, drafts, pendingRequestKe
   const stale: string[] = [];
   for (const { requestKey, value } of drafts) {
     const source = value.source;
-    if (!source || asked.has(requestKey) || requestKey === pendingRequestKey || submitted.has(requestKey)) continue;
-    if (!hasTypedQuestionnaireAnswer(value)) {
+    if (asked.has(requestKey) || requestKey === pendingRequestKey || submitted.has(requestKey)) continue;
+    if (!source || !hasTypedQuestionnaireAnswer(value)) {
       stale.push(requestKey);
       continue;
     }

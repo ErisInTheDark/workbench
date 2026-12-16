@@ -229,7 +229,7 @@ useComposer.waitingQuestionnaires = function useWaitingQuestionnaires(
     const owner = client.mounted?.threadDraftIdentityFor(threadId);
     return owner ? state.records("questionnaireDraft").flatMap(({ daemonRegistrationId, projectId, requestKey, threadId: draftThreadId, value }) =>
       daemonRegistrationId === owner.daemonRegistrationId && projectId === owner.projectId && draftThreadId === owner.threadId
-        && value.source ? [{ requestKey, value }] : []) : [];
+        ? [{ requestKey, value }] : []) : [];
   }, [client.mounted, state, threadId]);
   const drafts = useRetained(subscribe, readDrafts).value;
   const [submitted, setSubmitted] = useState<ReadonlySet<string>>(() => new Set());

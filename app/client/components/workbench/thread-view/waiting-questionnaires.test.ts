@@ -35,7 +35,6 @@ test("a draft is kept only once its questionnaire is gone, and only for typed wo
       { requestKey: "typed", value: draft({ customValues: { notes: "use WAL" } }) },
       { requestKey: "image", value: draft({ attachments: [{ id: "a", url: "data:image/png;base64,AA==" }] }) },
       { requestKey: "picked", value: draft({ selectedValues: { db: ["Postgres"] }, customValues: { notes: "  " } }) },
-      { requestKey: "composer", value: draft({ source: null, customValues: { notes: "not a status-row draft" } }) },
     ],
   });
   assert.deepEqual(sorted.open.map(({ requestKey }) => requestKey), ["open"]);
@@ -43,6 +42,19 @@ test("a draft is kept only once its questionnaire is gone, and only for typed wo
   assert.deepEqual(sorted.kept[0]!.request.questions.map(({ question }) => question), ["Which database?", "Anything else?"]);
   assert.equal(sorted.kept[0]!.askedAfterItemId, "lead-in");
   assert.deepEqual(sorted.stale, ["picked"]);
+});
+
+test("a blocking questionnaire's draft, which keeps no questions, stays while it is pending and is stale once it is gone", () => {
+  const sorted = sortWaitingQuestionnaires({
+    background: [],
+    pendingRequestKey: "waited",
+    submitted: none,
+    drafts: [
+      { requestKey: "waited", value: draft({ source: null, customValues: { notes: "typing" } }) },
+      { requestKey: "withdrawn", value: draft({ source: null, customValues: { notes: "how is it still not" } }) },
+    ],
+  });
+  assert.deepEqual([sorted.open, sorted.kept, sorted.stale], [[], [], ["withdrawn"]]);
 });
 
 test("a questionnaire the thread waits on, or whose answer is on its way, is neither open in the row nor kept", () => {
