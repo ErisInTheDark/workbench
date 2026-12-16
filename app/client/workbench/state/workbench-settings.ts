@@ -57,6 +57,9 @@ import {
 } from "workbench-shared/workbench/settings/workbench-setting-definitions";
 
 import { DEFAULT_MARK_TAGS, MarkTag } from "workbench-shared/workbench/settings/mark-tags";
+import {
+  DEFAULT_HIDDEN_THREAD_DETAILS, ThreadDetails, type ThreadDetailHidden,
+} from "workbench-shared/workbench/settings/thread-details";
 
 import WorkbenchClientStateController from "./WorkbenchClientStateController";
 
@@ -164,6 +167,11 @@ function normalizeMarkTags(value: unknown): readonly MarkTag[] {
   return value === undefined ? DEFAULT_MARK_TAGS : MarkTag.normalizeList(value);
 }
 
+/** An unwritten list keeps the defaults; a written one, even empty, is the user's. */
+function normalizeThreadDetailsHidden(value: unknown): readonly ThreadDetailHidden[] {
+  return value === undefined ? DEFAULT_HIDDEN_THREAD_DETAILS : ThreadDetails.normalize(value);
+}
+
 function normalizeGlobalWorkbenchSettings(value: unknown): WorkbenchGlobalSettings {
   const candidate = isRecord(value) ? value : {};
   const legacy = legacyFileOpenPolicy(candidate.fileOpenBehavior);
@@ -183,6 +191,7 @@ function normalizeGlobalWorkbenchSettings(value: unknown): WorkbenchGlobalSettin
     threadAnimationPerParagraph: typeof candidate.threadAnimationPerParagraph === "boolean" ? candidate.threadAnimationPerParagraph : false,
     threadCodeBlockWrap: typeof candidate.threadCodeBlockWrap === "boolean" ? candidate.threadCodeBlockWrap : false,
     threadCodeDetails: typeof candidate.threadCodeDetails === "boolean" ? candidate.threadCodeDetails : false,
+    threadDetailsHidden: normalizeThreadDetailsHidden(candidate.threadDetailsHidden),
     threadModeDenials: typeof candidate.threadModeDenials === "boolean" ? candidate.threadModeDenials : false,
     threadUnknownToolCalls: typeof candidate.threadUnknownToolCalls === "boolean" ? candidate.threadUnknownToolCalls : false,
     userName: normalizeUserName(candidate.userName),
@@ -244,6 +253,7 @@ export function createDefaultGlobalWorkbenchSettings(): WorkbenchGlobalSettings 
     threadAnimationPerParagraph: false,
     threadCodeBlockWrap: false,
     threadCodeDetails: false,
+    threadDetailsHidden: DEFAULT_HIDDEN_THREAD_DETAILS,
     threadModeDenials: false,
     threadUnknownToolCalls: false,
     userName: "",
@@ -556,6 +566,7 @@ export function resolveWorkbenchSettings(
     threadAnimationPerParagraph: globalSettings.threadAnimationPerParagraph,
     threadCodeBlockWrap: projectSettings.threadCodeBlockWrap.enabled ? projectSettings.threadCodeBlockWrap.value : globalSettings.threadCodeBlockWrap,
     threadCodeDetails: projectSettings.threadCodeDetails.enabled ? projectSettings.threadCodeDetails.value : globalSettings.threadCodeDetails,
+    threadDetailsHidden: globalSettings.threadDetailsHidden,
     threadModeDenials: globalSettings.threadModeDenials,
     threadUnknownToolCalls: globalSettings.threadUnknownToolCalls,
     userName: projectSettings.userName.enabled ? projectSettings.userName.value : globalSettings.userName,

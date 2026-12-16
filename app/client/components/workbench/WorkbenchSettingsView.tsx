@@ -36,6 +36,7 @@ import WorkbenchSettingsPreferences from "./WorkbenchSettingsPreferences";
 import WorkbenchProjectPreferenceSettings from "./WorkbenchProjectPreferenceSettings";
 import WorkbenchThemeSetting from "./WorkbenchThemeSetting";
 import WorkbenchThreadAnimationSetting from "./WorkbenchThreadAnimationSetting";
+import WorkbenchThreadDetailsSetting from "./WorkbenchThreadDetailsSetting";
 import WorkbenchWindowsSandboxSettings from "./WorkbenchWindowsSandboxSettings";
 import WorkbenchWebSearchSettings from "./WorkbenchWebSearchSettings";
 import { WorkbenchOperationsContext } from "./WorkbenchWorkspaceContext";
@@ -269,6 +270,7 @@ export default function WorkbenchSettingsView({
           <WorkbenchThemeSetting logicalProjectId={null} onError={onError} />
           {preferences(["editorFontSize"])}
           <WorkbenchThreadAnimationSetting onError={onError} />
+          <WorkbenchThreadDetailsSetting onError={onError} />
         </FormSection>
         <WorkbenchProjectPreferenceSettings id="settings-editing" projects={projects} onError={onError} />
         <FormSection id="settings-git" title="Git">

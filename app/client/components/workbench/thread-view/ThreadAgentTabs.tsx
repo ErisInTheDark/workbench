@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - SubagentTabPlacement: the folder owner label a tab shows for a child running in another folder.
- * - SubagentTab/SubagentTabLink: one subagent tab and its link: status icon, lock, coloured name, claim badge, hover tooltip and
+ * - SubagentTab/SubagentTabLink: one subagent tab and its link: status icon, lock, coloured name, claim badge (minus details its
+ *   status hides per the thread details setting), hover tooltip and
  *   copy id/lock/settle menu, dragging its id into the composer; also shown wherever else a single subagent stands for its thread.
  * - default ThreadAgentTabs: render stably ordered agent tabs with a message board tab, Lock controls, status icons, folder labels, thread tooltips, claim badges,
  *   settled-history disclosure, and file drops landing in each unsettled tab's thread draft.
@@ -11,6 +12,7 @@ import { Fragment, type MouseEvent, type ReactNode } from "react";
 import type { ThreadPayload, WorkbenchHarness, WorkbenchSubagentSummary } from "workbench-shared/types";
 import type { RelatedThread } from "../../../workbench/thread/ThreadStore";
 import { ProjectIdSchema, ThreadReferenceSchema, WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
+import { ThreadDetails } from "workbench-shared/workbench/settings/thread-details";
 import { getWorkbenchGitArcClaimCounts } from "workbench-shared/workbench/thread/thread-git-arc-counts";
 import {
   getWorkbenchThreadSettlementHold, gitArcPreventsThreadSettlement, type WorkbenchThreadLifecycle,
@@ -28,6 +30,7 @@ import { threadHoverTooltip } from "../thread-hover-tooltip";
 import { CompletedThreadIcon, LockIcon, MessagesCircleIcon, NeedsAttentionThreadIcon, RestoreThreadIcon, SettleThreadIcon, StoppedThreadIcon, UnlockIcon, WorkingThreadIcon } from "../workbench-icons";
 import { getThreadAgentAccentHue } from "../../../workbench/thread/thread-subagents";
 import type { IdentityAccentStyle } from "../../../workbench/identity-accent-color";
+import { useSettings } from "../use-settings";
 import { useThread } from "../use-thread";
 import useReferenceLanding from "../use-reference-landing";
 import { useWorkbenchShellError } from "../workbench-shell-error-context";
@@ -130,6 +133,8 @@ export function SubagentTabLink({
     && !gitArcPreventsThreadSettlement(summary?.row.gitArc) && !getWorkbenchThreadSettlementHold(summary?.facts);
   const composerDraft = useWorkbenchComposerDraftPresence(projectId, tab.id);
   const { claimed: claimedCount, stashed: stashedCount } = getWorkbenchGitArcClaimCounts(summary?.row.gitArc);
+  const hiddenDetails = ThreadDetails.hiddenFor(useSettings().get("threadDetailsHidden"), "subagentTabs",
+    ThreadDetails.statusOf(tab.subagent?.lifecycle?.kind ?? null));
   const accentChromaPercent = selected ? 90 : 55;
   return (
     <ContextMenuCapability
@@ -188,7 +193,7 @@ export function SubagentTabLink({
               {tab.placement ? <WorkbenchThreadOwnerLabel owner={tab.placement.owner} project={tab.placement.project} /> : null}
               <span className="text-[0.72rem] font-normal text-fg/muted empty:hidden">
                 <WorkbenchThreadEntryBadge claimedCount={claimedCount} draftFileCount={composerDraft.fileCount}
-                  hasComposerDraft={composerDraft.hasComposerDraft} stashedCount={stashedCount}
+                  hasComposerDraft={composerDraft.hasComposerDraft} hidden={hiddenDetails} stashedCount={stashedCount}
                   requiredTodoCount={summary?.facts.requiredTodoCount ?? 0} />
               </span>
             </Tab>

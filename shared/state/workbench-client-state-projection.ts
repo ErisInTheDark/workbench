@@ -112,6 +112,7 @@ export function projectWorkbenchClientStateRows(
   }
   const byPosition = <Row extends { position: number }>(left: Row, right: Row) => left.position - right.position;
   const globalMarkTags = [...rows.globalMarkTags].sort(byPosition).map(({ color, name }) => ({ color, name }));
+  const globalThreadHiddenDetails = rows.globalThreadHiddenDetails.map(({ detail, status, surface }) => ({ detail, status, surface }));
   for (const row of rows.globalPreferences) {
     const identity = { key: row.key, kind: "globalPreference" as const };
     if (row.deleted) remove(row.revision, identity);
@@ -119,7 +120,9 @@ export function projectWorkbenchClientStateRows(
       kind: "globalPreference",
       preference: row.key === "markTags"
         ? { key: row.key, value: globalMarkTags }
-        : { key: row.key, value: scalarValue(row) } as WorkbenchGlobalPreference,
+        : row.key === "threadDetailsHidden"
+          ? { key: row.key, value: globalThreadHiddenDetails }
+          : { key: row.key, value: scalarValue(row) } as WorkbenchGlobalPreference,
     });
   }
   for (const row of rows.projectPreferences) {

@@ -18,6 +18,7 @@
 import type { GitPeerSyncMode } from "../git/git-peer-contracts";
 import type { WorkbenchFileKind } from "../project/tree-utils";
 import type { MarkTag } from "./mark-tags";
+import type { ThreadDetailHidden } from "./thread-details";
 
 export type WorkbenchTheme = "default" | "magical-girl" | "winter";
 export type WorkbenchThreadAnimationStyle = "soft" | "calm" | "ink" | "pop" | "glide" | "glow" | "typewriter";
@@ -29,9 +30,11 @@ export type WorkbenchSettingKey =
   | "theme" | "editorFontFamily" | "editorSpellCheck" | "composerSpellCheck"
   | "editorFontSize" | WorkbenchFileOpenSettingKey | "gitPeerSyncMode"
   | "showUnopenableFiles" | "threadAnimationStyle" | "threadAnimationPerParagraph" | "threadCodeBlockWrap" | "threadCodeDetails"
-  | "threadModeDenials" | "threadUnknownToolCalls" | "userName" | "markTags";
+  | "threadModeDenials" | "threadUnknownToolCalls" | "userName" | "markTags" | "threadDetailsHidden";
 
-const GLOBAL_ONLY_SETTING_KEYS = ["threadAnimationStyle", "threadAnimationPerParagraph", "threadModeDenials", "threadUnknownToolCalls"] as const;
+const GLOBAL_ONLY_SETTING_KEYS = [
+  "threadAnimationStyle", "threadAnimationPerParagraph", "threadModeDenials", "threadUnknownToolCalls", "threadDetailsHidden",
+] as const;
 /** Personal preferences that projects never override. */
 export type WorkbenchGlobalOnlySettingKey = typeof GLOBAL_ONLY_SETTING_KEYS[number];
 export type WorkbenchProjectSettingKey = Exclude<WorkbenchSettingKey, WorkbenchGlobalOnlySettingKey>;
@@ -64,6 +67,8 @@ export interface WorkbenchGlobalSettings {
   threadAnimationPerParagraph: boolean;
   threadCodeBlockWrap: boolean;
   threadCodeDetails: boolean;
+  /** Details sidebar rows and subagent tabs leave out, per status. */
+  threadDetailsHidden: readonly ThreadDetailHidden[];
   /** Show tool calls a workflow mode or lock refused. */
   threadModeDenials: boolean;
   /** Show calls to tools the provider does not have. */
@@ -86,7 +91,7 @@ export type WorkbenchSettingDefinition<K extends WorkbenchSettingKey = Workbench
   options?: Array<{ description: string; label: string; value: WorkbenchGlobalSettings[K] }>;
   /** Shown by an empty text control. */
   placeholder?: string;
-  type: "boolean" | "markTags" | "number" | "select" | "text";
+  type: "boolean" | "markTags" | "number" | "select" | "text" | "threadDetails";
 };
 
 export const WORKBENCH_SETTING_DEFINITIONS: { [K in WorkbenchSettingKey]: WorkbenchSettingDefinition<K> } = {
@@ -155,6 +160,10 @@ export const WORKBENCH_SETTING_DEFINITIONS: { [K in WorkbenchSettingKey]: Workbe
   },
   threadCodeBlockWrap: { description: "Controls whether thread markdown code blocks wrap long lines instead of using horizontal scrolling.", key: "threadCodeBlockWrap", label: "Wrap thread code blocks", type: "boolean" },
   threadCodeDetails: { description: "", key: "threadCodeDetails", label: "Code details", type: "boolean" },
+  threadDetailsHidden: {
+    description: "Choose what thread rows and subagent tabs show beside each status.",
+    key: "threadDetailsHidden", label: "Thread details", type: "threadDetails",
+  },
   threadModeDenials: { description: "", key: "threadModeDenials", label: "Mode denials", type: "boolean" },
   threadUnknownToolCalls: { description: "", key: "threadUnknownToolCalls", label: "Unknown tool calls", type: "boolean" },
   editorSpellCheck: { description: "Controls browser spellcheck in the rich markdown editor.", key: "editorSpellCheck", label: "Editor spellcheck", type: "boolean" },

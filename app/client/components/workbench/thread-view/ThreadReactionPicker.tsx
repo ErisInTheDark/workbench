@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default ThreadReactionPicker: a reaction question's options as labelled reaction chips; perfect, looks good, try again and absolutely not
+ * - default ThreadReactionPicker: a reaction question's options as labelled reaction ChoicePills; perfect, looks good, try again and absolutely not
  *   join into one pill allowing one pick, the rest combine freely; ctrl/cmd+click sends one reaction at once.
  * - ThreadReactionChips: an answered reaction question's picks as the same chips, read-only, wearing its delivery state.
  */
@@ -11,14 +11,12 @@ import {
   WORKBENCH_REACTION_GROUPS, WorkbenchReactions, type WorkbenchReactionId,
 } from "workbench-shared/workbench/thread/thread-reactions";
 
-import IconButton, { iconButtonClassName } from "../../ui/IconButton";
+import ChoicePill from "../../ui/ChoicePill";
 import { ThreadSteerPillDecoration, type ThreadSteerState } from "./ThreadSteerDecoration";
 import type { IconProps } from "../SvgIcon";
 import { BanIcon, ClockIcon, FaceConfusedIcon, StarIcon, ThumbsDownIcon, ThumbsUpIcon } from "../workbench-icons";
 
-type Tone = "positive" | "negative" | "neutral";
-
-const LOOKS: Record<WorkbenchReactionId, { Icon: ComponentType<IconProps>; tone: Tone }> = {
+const LOOKS: Record<WorkbenchReactionId, { Icon: ComponentType<IconProps>; tone: "positive" | "negative" | "neutral" }> = {
   perfect: { Icon: StarIcon, tone: "positive" },
   up: { Icon: ThumbsUpIcon, tone: "positive" },
   down: { Icon: ThumbsDownIcon, tone: "negative" },
@@ -26,20 +24,6 @@ const LOOKS: Record<WorkbenchReactionId, { Icon: ComponentType<IconProps>; tone:
   confused: { Icon: FaceConfusedIcon, tone: "neutral" },
   defer: { Icon: ClockIcon, tone: "neutral" },
 };
-
-// Important: IconButton's own idle, hover and pressed colours share this specificity.
-const PICKED: Record<Tone, string> = {
-  positive: "bg-success/15! text-success! border-success/50!",
-  negative: "bg-danger/15! text-danger! border-danger/50!",
-  neutral: "bg-fg/10! text-text! border-fg/30!",
-};
-const HOVER: Record<Tone, string> = {
-  positive: "hover:text-success!",
-  negative: "hover:text-danger!",
-  neutral: "",
-};
-
-const CHIP = "w-auto! gap-1.5 px-2.5 text-[0.82em]";
 
 /** An answered reaction question's picks, read-only, wearing the steer's delivery state as buttons do. */
 export function ThreadReactionChips({ deliveryState = null, picked }: { deliveryState?: ThreadSteerState; picked: readonly WorkbenchReactionId[] }) {
@@ -52,10 +36,7 @@ export function ThreadReactionChips({ deliveryState = null, picked }: { delivery
         const { label } = WorkbenchReactions.get(id);
         return (
           <span
-            className={`
-              ${iconButtonClassName({ size: "small", display: "bordered", pendingHalo: deliveryState !== null })} ${PICKED[tone]}
-              h-6! w-auto! gap-1 px-2 text-[0.76em]
-            `}
+            className={ChoicePill.className({ kind: "reaction", pendingHalo: deliveryState !== null, size: "compact", tone }, true)}
             key={id}
           >
             <ThreadSteerPillDecoration state={deliveryState} />
@@ -85,27 +66,22 @@ export default function ThreadReactionPicker({ disabled = false, onChange, onSen
     const { label } = WorkbenchReactions.get(id);
     const active = picked.includes(id);
     return (
-      <IconButton
+      <ChoicePill
+        aria-label={label}
         aria-pressed={active}
-        className={`
-          ${CHIP}
-          ${active ? PICKED[tone] : HOVER[tone]}
-          ${joined ? `-my-px first:-ml-px last:-mr-px ${active ? "" : "border-transparent!"}` : ""}
-        `}
+        className={joined ? `-my-px first:-ml-px last:-mr-px ${active ? "" : "border-transparent!"}` : ""}
         disabled={disabled}
-        display="bordered"
         key={id}
-        label={label}
+        look={{ kind: "reaction", tone }}
         onClick={event => {
           if (onSend && (event.ctrlKey || event.metaKey)) onSend(id);
           else onChange(WorkbenchReactions.toggle(picked, id));
         }}
-        size="small"
-        tooltip={null}
+        selected={active}
       >
         <Icon size={12} />
         <span>{label}</span>
-      </IconButton>
+      </ChoicePill>
     );
   };
 

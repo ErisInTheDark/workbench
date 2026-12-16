@@ -55,6 +55,9 @@ import { WorkbenchProjectAliasSchema } from "../workbench/project/project-state.
 import { DaemonIdSchema, LogicalProjectIdSchema, type LogicalProjectId } from "../workbench/identity.ts";
 import { ProviderKeySchema } from "../workbench/provider/provider-key.ts";
 import {
+  THREAD_DETAIL_IDS, THREAD_DETAIL_STATUSES, THREAD_DETAIL_SURFACES, type ThreadDetailHidden,
+} from "../workbench/settings/thread-details.ts";
+import {
   StatsPricingSchema,
   WorkbenchStatsRangeSchema,
   type StatsPricing,
@@ -129,6 +132,7 @@ export type WorkbenchGlobalPreference =
   | { key: "transcriptProjectionMode"; value: WorkbenchTranscriptModeValue }
   | { key: "userName"; value: string }
   | { key: "markTags"; value: readonly MarkTag[] }
+  | { key: "threadDetailsHidden"; value: readonly ThreadDetailHidden[] }
   | { key: "statsPricing"; value: StatsPricing }
   | { key: "statsRange"; value: WorkbenchStatsRange }
   | { key: "threadAnimationStyle"; value: WorkbenchThreadAnimationStyle };
@@ -306,6 +310,11 @@ const MarkTagsSchema = z.array(z.object({
   name: z.string().trim().min(1).max(MARK_TAG_NAME_MAX_LENGTH),
 }).strict()).max(MARK_TAG_LIMIT)
   .refine(tags => new Set(tags.map(tag => tag.name)).size === tags.length, "Mark tag names must be unique.");
+const ThreadDetailsHiddenSchema = z.array(z.object({
+  surface: z.enum(THREAD_DETAIL_SURFACES),
+  status: z.enum(THREAD_DETAIL_STATUSES),
+  detail: z.enum(THREAD_DETAIL_IDS),
+}).strict()).max(THREAD_DETAIL_SURFACES.length * THREAD_DETAIL_STATUSES.length * THREAD_DETAIL_IDS.length);
 const GlobalPreferenceSchema = z.union([
   preferenceBoolean,
   z.object({ key: z.literal("editorFontFamily"), value: z.enum(["mono", "sans", "serif"]) }),
@@ -319,6 +328,7 @@ const GlobalPreferenceSchema = z.union([
   z.object({ key: z.literal("transcriptProjectionMode"), value: z.enum(["compare", "json", "sqlite"]) }),
   z.object({ key: z.literal("userName"), value: UserNameSchema }),
   z.object({ key: z.literal("markTags"), value: MarkTagsSchema }),
+  z.object({ key: z.literal("threadDetailsHidden"), value: ThreadDetailsHiddenSchema }),
   z.object({ key: z.literal("threadAnimationStyle"), value: ThreadAnimationStyleSchema }),
   z.object({ key: z.literal("statsPricing"), value: StatsPricingSchema }),
   z.object({ key: z.literal("statsRange"), value: WorkbenchStatsRangeSchema }),
@@ -434,7 +444,7 @@ export const WorkbenchClientStateIdentitySchema = z.discriminatedUnion("kind", [
     "harness", "theme", "transcriptProjectionMode", "gitPeerSyncMode",
     "openMarkdownFilesWith", "openSvgFilesWith", "openOtherFilesWith", "userName", "markTags", "threadAnimationStyle",
     "threadAnimationPerParagraph", "threadModeDenials", "threadUnknownToolCalls", "composerLimitsDetailed",
-    "statsPricing", "statsRange", "userAway",
+    "statsPricing", "statsRange", "userAway", "threadDetailsHidden",
   ]) }),
   z.object({ kind: z.literal("logicalProjectPreference"), logicalProjectId: LogicalProjectIdSchema,
     key: z.enum(logicalProjectPreferenceKeys) }),

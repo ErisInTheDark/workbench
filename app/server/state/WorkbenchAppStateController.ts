@@ -38,7 +38,7 @@ import {
   APP_STATE_STORED_ATTACHMENT_URL as STORED, appStateClientTables, appStateSchema, appStateTables,
 } from "workbench-shared/state/workbench-app-state-schema";
 
-/** List-valued preferences (`markTags`) store no scalar; their rows own child tables instead. */
+/** List-valued preferences (`markTags`, `threadDetailsHidden`) store no scalar; their rows own child tables instead. */
 type ScalarPreference = WorkbenchGlobalPreference | WorkbenchLogicalProjectPreference | WorkbenchSidebarPreference;
 type BrowserProjection = { browserStateId: string; attachmentsAsUrls: boolean };
 const INLINE_IMAGE = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/]*={0,2})$/u;
@@ -86,6 +86,22 @@ type GlobalPreferenceForKey<TKey extends WorkbenchGlobalPreference["key"]> = Ext
   WorkbenchGlobalPreference,
   { key: TKey }
 >;
+
+/** A list-valued global preference's child rows, replaced whole on every write. */
+function globalListInserts(preference: WorkbenchGlobalPreference): WorkbenchDatabaseMutation[] {
+  if (preference.key === "markTags") return preference.value.map((tag, position) => insertRow(appStateTables.globalMarkTags, {
+    color: tag.color, name: tag.name, owner_deleted: 0, owner_key: "markTags", position,
+  }));
+  if (preference.key === "threadDetailsHidden") return preference.value.map(({ detail, status, surface }) =>
+    insertRow(appStateTables.globalThreadHiddenDetails, { detail, owner_deleted: 0, owner_key: "threadDetailsHidden", status, surface }));
+  return [];
+}
+
+function clearGlobalList(key: WorkbenchGlobalPreference["key"]): WorkbenchDatabaseMutation[] {
+  if (key === "markTags") return [deleteRows(appStateTables.globalMarkTags, { owner_key: key })];
+  if (key === "threadDetailsHidden") return [deleteRows(appStateTables.globalThreadHiddenDetails, { owner_key: key })];
+  return [];
+}
 
 function scalarColumns(preference: ScalarPreference) {
   return {
@@ -152,6 +168,9 @@ export default class WorkbenchAppStateController {
       where: { key }, limit: 1,
     }));
     if (key === "markTags") rows.globalMarkTags = this.#repository.query(selectRows(appStateClientTables.globalMarkTags));
+    if (key === "threadDetailsHidden") {
+      rows.globalThreadHiddenDetails = this.#repository.query(selectRows(appStateClientTables.globalThreadHiddenDetails));
+    }
     for (const change of projectWorkbenchClientStateRows(rows)) {
       if (
         change.change === "upsert"
@@ -546,6 +565,9 @@ export default class WorkbenchAppStateController {
         ? this.#repository.query(selectRows(appStateClientTables.globalMarkTags))
         : [],
       globalPreferences,
+      globalThreadHiddenDetails: globalPreferences.some(row => row.key === "threadDetailsHidden" && !row.deleted)
+        ? this.#repository.query(selectRows(appStateClientTables.globalThreadHiddenDetails))
+        : [],
       modelPreferences: changed(this.#repository.query(selectRows(appStateClientTables.modelPreferences))),
       modelGroupDisclosures: changed(this.#repository.query(selectRows(appStateClientTables.modelGroupDisclosures))),
       hiddenLimitAllowances: changed(this.#repository.query(selectRows(appStateClientTables.hiddenLimitAllowances))),
@@ -616,21 +638,17 @@ export default class WorkbenchAppStateController {
             harness: record.harness, models: record.models, deleted: 0, revision,
           }, { conflictColumns: ["harness", "models"], updateColumns: ["deleted", "revision"] }),
         ];
-      case "globalPreference": {
-        const tags = record.preference.key === "markTags" ? record.preference.value : null;
+      case "globalPreference":
         return [
-          ...(tags ? [deleteRows(appStateTables.globalMarkTags, { owner_key: "markTags" })] : []),
+          ...clearGlobalList(record.preference.key),
           upsertRow(appStateTables.globalPreferences, {
             ...scalarColumns(record.preference),
             deleted: 0,
             key: record.preference.key,
             revision,
           }, { conflictColumns: ["key"], updateColumns: ["boolean_value", "integer_value", "text_value", "deleted", "revision"] }),
-          ...(tags ?? []).map((tag, position) => insertRow(appStateTables.globalMarkTags, {
-            color: tag.color, name: tag.name, owner_deleted: 0, owner_key: "markTags", position,
-          })),
+          ...globalListInserts(record.preference),
         ];
-      }
       case "logicalProjectPreference": {
         const tags = record.preference.key === "markTags" ? record.preference.value : null;
         return [
@@ -774,7 +792,7 @@ export default class WorkbenchAppStateController {
         })];
       case "globalPreference":
         return [
-          ...(identity.key === "markTags" ? [deleteRows(appStateTables.globalMarkTags, { owner_key: "markTags" })] : []),
+          ...clearGlobalList(identity.key),
           updateRows(appStateTables.globalPreferences, {
             boolean_value: null, deleted: 1, integer_value: null, revision, text_value: null,
           }, { key: identity.key }),

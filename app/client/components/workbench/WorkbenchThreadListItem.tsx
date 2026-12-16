@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - default WorkbenchThreadListItem: render a thread row or disclosure body with shared status (optionally led by a label), optional action slot, navigation and context menu.
+ * - default WorkbenchThreadListItem: render a thread row or disclosure body with shared status (optionally led by a label), the details its
+ *   status shows per the thread details setting, optional action slot, navigation and context menu.
  * - WorkbenchPendingThreadListItem: render a placed row's title and activity with a loading status until its summary lands, with an identity-only context menu.
  * Status derivation is shared through thread-entry-presentation.
  */
@@ -12,6 +13,7 @@ import type { WorkbenchLogicalProject, WorkbenchProjectOption } from "workbench-
 import type { ProjectId } from "workbench-shared/workbench/identity";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import type { WorkbenchThreadRouteTarget, WorkbenchThreadTarget } from "workbench-shared/workbench/thread/thread-state";
+import { ThreadDetails } from "workbench-shared/workbench/settings/thread-details";
 import ContextMenuCapability from "./ContextMenuCapability";
 import ThreadTooltipContent from "./WorkbenchThreadTooltipContent";
 import WorkbenchProjectLabel from "./WorkbenchProjectLabel";
@@ -31,6 +33,7 @@ import {
 } from "./workbench-icons";
 import { useWorkbenchComposerDraftPresence } from "./WorkbenchComposerDraftPresenceProvider";
 import WorkbenchThreadEntryBadge, { heldAgentMessageLabel } from "./WorkbenchThreadEntryBadge";
+import { useSettings } from "./use-settings";
 import { useThread } from "./use-thread";
 import WorkbenchDraftTitleIcons from "./WorkbenchDraftTitleIcons";
 import { useWorkbenchSubagentClaims } from "./use-workbench-subagent-claims";
@@ -208,8 +211,10 @@ export default function WorkbenchThreadListItem({
     activityAt, claimCount, group, Icon, lifecycle, questionnaireCount, showProposedCommit,
     stashCount, stashed, status, statusClassName, statusTone, tooltipStatus, waiting,
   } = describeThreadEntry(entry, { attentionLabel, facts, hasTooltipDetails: Boolean(tooltipDetails) });
+  const hiddenDetails = ThreadDetails.hiddenFor(useSettings().get("threadDetailsHidden"), "rows", ThreadDetails.statusOf(lifecycle?.kind ?? null));
   // Row text is pointer-transparent under the link overlay; the row tooltip's own time carries the full form.
-  const rowTime = <WorkbenchRelativeTime className="font-mono" format="short" tick timestampMs={activityAt} tooltip={false} />;
+  const rowTime = hiddenDetails.has("time") ? null
+    : <WorkbenchRelativeTime className="font-mono" format="short" tick timestampMs={activityAt} tooltip={false} />;
   const subagentClaims = useWorkbenchSubagentClaims(entry.entryKind === "thread" ? entry.threadId : null);
   const activeClaimCount = claimCount + subagentClaims.reduce((total, child) => total + child.claimCount, 0);
   const proposalCount = entry.entryKind === "draft"
@@ -381,7 +386,7 @@ export default function WorkbenchThreadListItem({
               group-has-[:focus-visible]/thread-row:invisible group-has-[:focus-visible]/thread-row:opacity-0
             ` : ""}
           `}>
-            <WorkbenchThreadEntryBadge claimedCount={activeClaimCount} draftFileCount={draftFileCount} feedbackCount={feedbackCount} hasComposerDraft={hasComposerDraft} heldAgentMessageCount={heldAgentMessageCount} proposalCount={proposalCount} questionnaireCount={questionnaireCount} stashedCount={stashedClaimCount} requiredTodoCount={requiredTodoCount} />
+            <WorkbenchThreadEntryBadge claimedCount={activeClaimCount} draftFileCount={draftFileCount} feedbackCount={feedbackCount} hasComposerDraft={hasComposerDraft} heldAgentMessageCount={heldAgentMessageCount} hidden={hiddenDetails} proposalCount={proposalCount} questionnaireCount={questionnaireCount} stashedCount={stashedClaimCount} requiredTodoCount={requiredTodoCount} />
             {PriorityIcon ? <span data-role="thread-priority-icon" data-thread-priority={priority} className={`inline-flex size-4 shrink-0 items-center justify-center ${swapMotionClassName}`} key={priority}><PriorityIcon size={16} /></span> : null}
             {trailing ?? rowTime}
           </span>
@@ -420,7 +425,7 @@ export default function WorkbenchThreadListItem({
           ) : undefined}
           metadata={(
             <span className="grid items-center">
-              <WorkbenchThreadEntryBadge claimedCount={activeClaimCount} draftFileCount={draftFileCount} feedbackCount={feedbackCount} hasComposerDraft={hasComposerDraft} heldAgentMessageCount={heldAgentMessageCount} proposalCount={proposalCount} questionnaireCount={questionnaireCount} stashedCount={stashedClaimCount} requiredTodoCount={requiredTodoCount} />
+              <WorkbenchThreadEntryBadge claimedCount={activeClaimCount} draftFileCount={draftFileCount} feedbackCount={feedbackCount} hasComposerDraft={hasComposerDraft} heldAgentMessageCount={heldAgentMessageCount} hidden={hiddenDetails} proposalCount={proposalCount} questionnaireCount={questionnaireCount} stashedCount={stashedClaimCount} requiredTodoCount={requiredTodoCount} />
             </span>
           )}
           statusIcon={<span className={`inline-flex ${swapMotionClassName}`} key={`icon:${status}`}><Icon className={`transition-colors ${statusClassName}`} size={16} /></span>}

@@ -234,6 +234,33 @@ test("mark tag lists keep their order and colours, replace whole, ride deltas an
   } finally { await restarted.close(); }
 });
 
+test("hidden thread details replace whole, survive restart, keep an emptied list and clear on delete", async context => {
+  const fixture = await controllerFixture(context);
+  type Hidden = { detail: "stash" | "todos" | "claims"; status: "working" | "finished"; surface: "rows" | "subagentTabs" };
+  const record = (value: Hidden[]) => ({ kind: "globalPreference" as const, preference: { key: "threadDetailsHidden" as const, value } });
+  const hidden = (response: WorkbenchClientStateResponse) => projectedRecords(response).flatMap(candidate =>
+    candidate.kind === "globalPreference" && candidate.preference.key === "threadDetailsHidden"
+      ? [[...candidate.preference.value].sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)))] : []);
+  const first: Hidden[] = [{ detail: "stash", status: "working", surface: "rows" }, { detail: "todos", status: "finished", surface: "subagentTabs" }];
+  try {
+    const saved = await fixture.controller.mutate({ action: "put", record: record(first) });
+    assert.equal(conformWorkbenchClientStateResponse(saved).success, true);
+    assert.deepEqual(hidden(saved), [first], "the acknowledgement delta carries the list");
+    await fixture.controller.mutate({ action: "put", record: record([{ detail: "claims", status: "finished", surface: "rows" }]) });
+    assert.deepEqual(hidden(fixture.controller.read()), [[{ detail: "claims", status: "finished", surface: "rows" }]], "a put replaces the whole list");
+    await fixture.controller.mutate({ action: "put", record: record([]) });
+  } finally { await fixture.controller.close(); }
+  const restarted = fixture.create();
+  try {
+    await restarted.start();
+    assert.deepEqual(hidden(restarted.read()), [[]], "an emptied list means show everything, not defaults");
+    await restarted.mutate({ action: "delete", identity: { kind: "globalPreference", key: "threadDetailsHidden" } });
+    assert.deepEqual(hidden(restarted.read()), [], "a deleted preference falls back to defaults");
+    await restarted.mutate({ action: "put", record: record([{ detail: "stash", status: "working", surface: "rows" }]) });
+    assert.deepEqual(hidden(restarted.read()), [[{ detail: "stash", status: "working", surface: "rows" }]], "no stale entries return");
+  } finally { await restarted.close(); }
+});
+
 test("last project selection preserves order and replaces explicit, empty and unfiltered states", async context => {
   const fixture = await controllerFixture(context);
   const first = LogicalProjectIdSchema.parse("112f7e1e-81b6-4c30-bdc0-f83475981001");

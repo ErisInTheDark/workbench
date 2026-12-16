@@ -14,6 +14,7 @@ import type { PresentationSnapshot } from "workbench-shared/state/workbench-pres
 import { getWorkbenchHomeThreadKey } from "workbench-shared/workbench/thread/home-thread-display-order";
 import { projectWorkbenchThreadMembership } from "workbench-shared/workbench/project/workbench-project-projection";
 import WorkbenchClientStateController from "../../workbench/state/WorkbenchClientStateController";
+import { writeGlobalWorkbenchSetting } from "../../workbench/state/workbench-settings";
 import ThreadSidebarClient from "../../workbench/thread/ThreadSidebarClient";
 import {
   WorkbenchThreadSidebarEntrySchema,
@@ -139,6 +140,12 @@ function withActiveDrag(payload: WorkbenchDragPayload | null, list: ReactElement
   return createElement(WorkbenchDragProvider, { children: list, controller });
 }
 
+/** Rows here prove indicators render, so no status hides any by default. Memory writes apply synchronously. */
+function showingEveryDetail(controller: WorkbenchClientStateController) {
+  void writeGlobalWorkbenchSetting(controller, "threadDetailsHidden", []);
+  return controller;
+}
+
 function renderThreads(
   entries: ThreadEntry[],
   activeDragPayload: WorkbenchDragPayload | null = null,
@@ -150,7 +157,7 @@ function renderThreads(
     referencesSupported?: boolean;
   } = {},
 ) {
-  const clientState = new WorkbenchClientStateController({ mode: "memory" });
+  const clientState = showingEveryDetail(new WorkbenchClientStateController({ mode: "memory" }));
   if (options.referencesSupported) {
     const snapshot = { ...clientState.getSnapshot(), schemaVersion: appStateReleases.composerDraftReferences.version };
     Object.assign(clientState, { getSnapshot: () => snapshot });
@@ -418,7 +425,7 @@ async function renderThreadItemWithComposerDraft(
   value: { attachments: Array<{ id: string; url: string }>; text: string; updatedAt: number },
   rowProjectId = "project",
 ) {
-  const controller = new WorkbenchClientStateController({ mode: "memory" });
+  const controller = showingEveryDetail(new WorkbenchClientStateController({ mode: "memory" }));
   await controller.put({
     daemonRegistrationId: "memory",
     kind: "composerDraft",

@@ -1,12 +1,13 @@
 /*
  * Exports:
- * - default RadioRow: render a compact or comfortable pill row of mutually exclusive Workbench modes, truncating or
+ * - default RadioRow: render a compact or comfortable ChoicePill row of mutually exclusive Workbench modes, truncating or
  *   wrapping long rows.
  */
 "use client";
 
 import { useRef, type KeyboardEvent, type ReactNode } from "react";
 
+import ChoicePill from "./ChoicePill";
 import { tooltip } from "./tooltip-attributes";
 import type { TooltipPlacement } from "./tooltip-geometry";
 
@@ -71,31 +72,23 @@ export default function RadioRow<T extends string>({
       {options.map((option, index) => {
         const selected = option.value === value;
         return (
-            <button
+            <ChoicePill
               {...tooltip(option.tooltip, { placement: tooltipPlacement })}
               key={option.value}
-              type="button"
               aria-checked={selected}
               aria-label={option.ariaLabel}
-              className={`
-                inline-flex min-w-0 items-center gap-1 rounded-full border font-medium leading-none transition
-                focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft disabled:cursor-not-allowed disabled:opacity-45
-                ${size === "comfortable" ? "px-2.5 py-1.5 text-detail" : "px-2 py-1 text-[0.78em]"}
-                ${selected
-                  ? "border-[color-mix(in_srgb,var(--text)_22%,transparent)] bg-[color-mix(in_srgb,var(--bg)_82%,transparent)] text-text"
-                  : "border-transparent hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)] hover:text-text"}
-                ${wrap && !selected ? "bg-fg/5" : ""}
-              `}
               disabled={disabled || option.disabled}
+              look={{ kind: "option", size, idle: wrap ? "fill" : "plain" }}
               onClick={() => onChange(option.value)}
               onKeyDown={(event) => selectFromKeyboard(event, index)}
               ref={(node) => { optionRefs.current[index] = node; }}
               role="radio"
+              selected={selected}
               tabIndex={index === selectedIndex ? 0 : -1}
             >
               {option.icon ?? null}
               <span className={`-my-[0.15em] py-[0.15em] ${wrap ? "whitespace-nowrap" : "truncate"}`}>{option.label}</span>
-            </button>
+            </ChoicePill>
         );
       })}
     </div>

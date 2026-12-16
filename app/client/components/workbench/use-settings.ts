@@ -13,6 +13,7 @@ import type { WorkbenchThreadRouteTarget } from "workbench-shared/workbench/thre
 import {
   isWorkbenchGlobalOnlySettingKey,
   WORKBENCH_FILE_OPEN_SETTING_KEYS,
+  type WorkbenchProjectSettingKey,
 } from "workbench-shared/workbench/settings/workbench-setting-definitions";
 import {
   readGlobalWorkbenchSettings,
@@ -37,6 +38,7 @@ const KEY_RELEASES: Partial<Record<WorkbenchSettingKey, number>> = {
   threadAnimationStyle: appStateReleases.threadAnimationStyle.version,
   threadAnimationPerParagraph: appStateReleases.threadAnimationPerParagraph.version,
   threadCodeDetails: appStateReleases.threadCodeDetails.version,
+  threadDetailsHidden: appStateReleases.threadDetailsHidden.version,
   threadModeDenials: appStateReleases.threadHiddenDetails.version,
   threadUnknownToolCalls: appStateReleases.threadHiddenDetails.version,
   userName: appStateReleases.userName.version,
@@ -68,8 +70,11 @@ function useBoundSettings(logicalProjectId: LogicalProjectId | null, unresolved 
     unavailable,
     async set<K extends WorkbenchSettingKey>(key: K, value: WorkbenchGlobalSettings[K]) {
       if (unavailable(key)) throw new Error("The settings owner or schema is unavailable.");
+      // The guard narrows the key but not the value read through it; a project key's value is a project value.
       await (logicalProjectId && !isWorkbenchGlobalOnlySettingKey(key)
-        ? writeLogicalProjectWorkbenchSetting(controller, logicalProjectId, key, { enabled: true, value })
+        ? writeLogicalProjectWorkbenchSetting(controller, logicalProjectId, key, {
+          enabled: true, value: value as WorkbenchGlobalSettings[WorkbenchProjectSettingKey],
+        })
         : writeGlobalWorkbenchSetting(controller, key, value));
     },
     async reset(key: WorkbenchSettingKey) {
