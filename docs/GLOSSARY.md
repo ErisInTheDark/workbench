@@ -76,3 +76,4 @@
 | scratch folder | A thread's private folder under the daemon data root, writable in its sandbox; removed when the thread is archived, or a subagent settled |
 | thread grant | A standing permission one thread holds after the user's Always answer (event subscription or delegated action); listed and revocable in its status row |
 | delegated action | Something a personal agent did in another thread for the user through `act_*` tools (answer, approve, message, review, manage, launch); recorded in the target thread with a byline naming the agent |
+| design mode | Workflow mode the vis skill declares, entered like Implement: a live design session with the user, the originating task held as reference only; left for inspection at the pick |

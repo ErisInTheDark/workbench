@@ -79,7 +79,7 @@ export const ThreadStateSchema = z.object({
 export type ThreadState = z.infer<typeof ThreadStateSchema>;
 export type ThreadToolGuard = NonNullable<ThreadState["guards"]>[number];
 
-export const ModeIconSchema = z.enum(["search", "clipboard", "pen", "flag"]);
+export const ModeIconSchema = z.enum(["search", "clipboard", "pen", "flag", "palette"]);
 export type ModeIcon = z.infer<typeof ModeIconSchema>;
 
 export const MODE_EDIT_DENIALS = ["edit", "edit:claims"] as const;

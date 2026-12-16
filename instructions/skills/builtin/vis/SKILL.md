@@ -3,21 +3,62 @@ name: vis
 description: Use when showing the user a visual draft (mockup, layout, chart, comparison), asking them to pick between visual options, or configuring a project's `.wb.json` vis build/css.
 ---
 
-## Session
+## Design mode
 
-<!-- Managed agents on harnesses that block the wb CLI get an error pointing at mcp_call; naming both routes avoids that wasted call. -->
-Run commands through your shell (`wb vis --help`), or via `mcp_call` server `wb` (`vis_*` tools) where the wb CLI is blocked.
+<!-- Vis work used to happen inside the task's own modes, so agents treated each round as a gate between them and the
+"real" work: they cleared it with the least design they could, patched the latest note and handed over. A dedicated
+mode sets the task aside, so design rounds are the work. It mirrors Implement: a briefed, approved session, entered
+only from Brief. Agents also treated mockup component edits as exploratory scaffolding and skipped the frontend skills
+those files trigger, wrote plans mid-iteration, and after a pick closed the task by proposing the mockup edits as a
+commit, as if the mockup were the deliverable; the mode denies proposing, and the pick routes back through a brief. -->
+<mode name="Design" icon="palette" color="#446ee2" proofs="approval" reset-on="Design" from="Brief Design" after="message" deny="git_arc_propose" />
 
-<!-- Agents restarted sessions to force a rebuild when a screenshot looked stale; the session already re-renders. -->
-- `wb vis start [--project <.|folder|kit>] <path>` shows file live in user's thread until `wb vis end <path>`. Edits re-render automatically; last good render stays while next builds. Never restart a session to refresh it.
-- Write file in cwd project (`.html`, `.svg`, `.tsx`, `.jsx`). Gitignored location (e.g. `.workbench/`) unless user wants it kept.
-- One live session per file. End sessions when done; settling ends leftovers.
-- Start snapshot and end snapshot appear in transcript. User may end session themselves.
-- `wb vis test --markup '<Component ... />'` screenshots active skill-component markup or returns an error. A prop value `"@result:<name>"` becomes the result kept by `mcp_call` `keep: "<name>"`.
+Design mode is a live design session with the user. Brief the session (what the vis shows, which real surfaces it edits), then enter Design on the user's approval; stay until the pick or until the user drops the vis.
 
-## Pick a context (`--project`)
+- The task you came from is set aside: it is reference for what the design must serve, never work to get back to. No plans, briefs or other implementation here; every turn is a design round.
+- Be proactive: each round is a whole, considered design presentation that answers every note and offers what the user has not thought to ask for.
+- Editing real components is the session's work, under claims, following every rule real edits do, including skills their files trigger.
+- At the pick, leave for the workflow's inspection mode and brief the real build.
 
-| value | builds with | use for |
+## Each round
+
+### 1. Read
+
+<!-- A vis rebuilds its frame on every edit, so page-local state resets; synced controls are what lets the agent keep
+iterating without wiping the user's picks, and lets the agent read picks without a send step. -->
+- What the user sets syncs to Workbench and survives your edits: `Question` and `Options` picks (id, else `Options` label), plain-text-summary `Disclosure`s (or `stateId`), and `useVisState(id, initial)` for anything else. Plain `useState` resets on every edit.
+- Ids hold the user's state: never rename one or change its option values; a changed question gets a new id.
+- Users lock questions they have settled; `wb vis read` lists them. Bake a locked pick into its owner and remove the question.
+<!-- Agents read state only on "done": an answer with notes sent them straight to editing, so locks and picks the user
+had set that round went unseen until the user asked. The answer is the notes plus the state, whatever it says, and
+however it arrives (a resumed or recovered turn included). -->
+- No send buttons. `wb vis read <path>` returns the state as JSON by control id. Ask via questionnaire whether they're done (plus freeform notes). **EVERY answer, notes or done: read before any edit**; picks and locks are part of it.
+- The user drags story titles and question labels into notes as `#[vis:story/<id>]` / `#[vis:question/<id>]`: that story or question of the live vis.
+- Builds without the kit: `window.wb.state` with `get(id)`, `set(id, json)` (≤16 KB), `subscribe(fn)`; `window.wb.dragReference(pointerdownEvent, { kind, id, label })` makes a title draggable.
+
+### 2. Frame
+
+<!-- Agents restyled surfaces nobody asked about (an event card dressed as a git arc card), flattened displays that
+differed on purpose while merging them into one component, dropped components that clashed with their neighbours, and
+abandoned an idea after one badly spaced render. They also described a preferred design in chat without mocking it.
+Users had to point out each one. -->
+<!-- Options were freehand Tailwind matching nothing in the product, or copies of a component whose meaning elsewhere
+(a status pill, an unread badge) told users something false. An earlier "every option adapts existing UI" wording made
+agents invent analogues and reject genuinely new designs; the project's UI is material and language, not a fence. Agents also
+surveyed similar widgets (icons, highlights) instead of how the surface already solves the problem (how a transcript sets
+content apart), and swapped markers round after round while every option was rejected. -->
+- Before designing, name each decision as the problem it solves on its surface (set one transcript item apart, say where a count lives), then survey how that surface and its neighbours already solve that problem: their layouts, controls and visual language. Use them as material, not limits: options may be new, but look like they belong and never repeat what the view already says. A reused component or look carries its meaning from where it lives; reuse it only where that meaning holds, or the user reads something false.
+- Change only what the request or an option covers; surrounding look and family stay. A change you think it also needs becomes an option beside the unchanged version.
+- Merging displays into one component keeps their intentional differences: the component adapts.
+- An option that looks wrong gets its execution fixed (spacing, sizing, frame, placement) before its idea is dropped.
+- Never describe a design in chat that the vis doesn't show.
+<!-- Asked for a field "like the composer one, but compact", agents invented animations and new models instead of porting
+it; asked to add margin sliders, they replaced the padding sliders the user was tuning with fixed heights. -->
+- Asked for existing UI "like X", port X's classes and behaviour exactly; only its sizes become tuning. Asked to add a control, add it; never replace controls the user is using.
+
+### 3. Build
+
+| `--project` | builds with | use for |
 |---|---|---|
 | `.` (default) | caller project's `.wb.json` | product UI mockups (required when the project has a vis build) |
 | relative folder | that folder's `.wb.json` | another project's components |
@@ -25,9 +66,7 @@ Run commands through your shell (`wb vis --help`), or via `mcp_call` server `wb`
 
 **Hard rule: mock product UI in project context, built from its real components.** Use `kit` only to present info or choices, or when the project has no vis build. Show proposed UI inside the real surface around it, mark what is new, and make each frame a `Story` captioned with the user story it serves.
 
-Project context without needed `.wb.json` command fails with a clear error: configure it (below) or use `kit`.
-
-## Build it
+Project context without needed `.wb.json` command fails with a clear error: configure it (Reference) or use `kit`.
 
 - Prefer `.tsx` default export. Kit context: import from `"workbench/kit"` plus React and relative files only. Project context: import project files as its build allows.
 <!-- Agents met contexts or prop drilling they could not satisfy and redrew the component from copied class names, or
@@ -63,27 +102,7 @@ picks into a context by hand; users could not tell what each row of tabs asked. 
   - state: `useVisState(id, initial)`
 - Transcript (`workbench/kit/thread`): `ThreadPreview items matchers? components?`, real Workbench transcript from render-lab shorthand items (command strings, `{ type: "userMessage" | "agentMessage", text }`, `{ type: "mcpToolCall", server, tool, arguments, result?, status?, error? }`); pass a skill's matcher files and components to preview its MCP calls. Your checks show every card and step open unless `asUser`; the user's view stays collapsed like the app
 
-## Design each option
-
-<!-- Agents restyled surfaces nobody asked about (an event card dressed as a git arc card), flattened displays that
-differed on purpose while merging them into one component, dropped components that clashed with their neighbours, and
-abandoned an idea after one badly spaced render. They also described a preferred design in chat without mocking it.
-Users had to point out each one. -->
-<!-- Options were freehand Tailwind matching nothing in the product, or copies of a component whose meaning elsewhere
-(a status pill, an unread badge) told users something false. An earlier "every option adapts existing UI" wording made
-agents invent analogues and reject genuinely new designs; the project's UI is material and language, not a fence. Agents also
-surveyed similar widgets (icons, highlights) instead of how the surface already solves the problem (how a transcript sets
-content apart), and swapped markers round after round while every option was rejected. -->
-- Before designing, name each decision as the problem it solves on its surface (set one transcript item apart, say where a count lives), then survey how that surface and its neighbours already solve that problem: their layouts, controls and visual language. Use them as material, not limits: options may be new, but look like they belong and never repeat what the view already says. A reused component or look carries its meaning from where it lives; reuse it only where that meaning holds, or the user reads something false.
-- Change only what the request or an option covers; surrounding look and family stay. A change you think it also needs becomes an option beside the unchanged version.
-- Merging displays into one component keeps their intentional differences: the component adapts.
-- An option that looks wrong gets its execution fixed (spacing, sizing, frame, placement) before its idea is dropped.
-- Never describe a design in chat that the vis doesn't show.
-<!-- Asked for a field "like the composer one, but compact", agents invented animations and new models instead of porting
-it; asked to add margin sliders, they replaced the padding sliders the user was tuning with fixed heights. -->
-- Asked for existing UI "like X", port X's classes and behaviour exactly; only its sizes become tuning. Asked to add a control, add it; never replace controls the user is using.
-
-## Show options
+### 4. Offer
 
 <!-- Agents invented their own layouts for "pick between options": side-by-side grids squashed every preview to a column,
 one tab per component hid the comparison, and send buttons made users answer twice. These shapes cover every case;
@@ -106,64 +125,18 @@ questions to stories; `Story` owns them, collapses them, and frames the mockup a
 - Each section shows a distinct real state of its thing, reached through fake data, route or the user's own interaction, and every option visibly changes at least one section; add the section that shows it; cut sections no option changes. Same preview with another caption is a failure.
 - Surfaces start as the app starts them (collapsed where it collapses). Changes over time (live updates, animation) get a replay or step control on each story.
 - Outer tabs (an `Options` around the page) only for genuinely separate mockups or states (empty, error, held key).
-- Tell user in chat what differs between options and what existing UI each builds on, if any.
 <!-- Users tuning layout got binary size picks, padding sliders that missed the gap they meant, and margins nobody could
 reach; each round added one control after an angry note. Separate per-state sets for hover, focus and filled made the
 user match three sliders that good UI ties together. Tuning lives apart from design questions so a long run of sliders
 never buries the picks. -->
 - **Tuning:** once a round touches a surface's look, give each story `tuning`: one range `Question` for every spacing and size of the touched surface (padding per axis, margins, gaps, heights, text and icon sizes, radii). Find them by measuring the computed box chain from each edited element out to the surface edge, never from class names. States: idle and hover each get a set; focus and active (pressed, filled, picked) extend hover and share its set unless the design truly differs. Owners read them with `useVisValue` into CSS variables, defaults at today's values. At the pick, bake values and drop the sliders.
-
-## User state
-
-<!-- A vis rebuilds its frame on every edit, so page-local state resets; synced controls are what lets the agent keep
-iterating without wiping the user's picks, and lets the agent read picks without a send step. -->
-- What the user sets syncs to Workbench and survives your edits: `Question` and `Options` picks (id, else `Options` label), plain-text-summary `Disclosure`s (or `stateId`), and `useVisState(id, initial)` for anything else. Plain `useState` resets on every edit.
-- Ids hold the user's state: never rename one or change its option values; a changed question gets a new id.
-- Users lock questions they have settled; `wb vis read` lists them. Bake a locked pick into its owner and remove the question.
-<!-- Agents read state only on "done": an answer with notes sent them straight to editing, so locks and picks the user
-had set that round went unseen until the user asked. The answer is the notes plus the state, whatever it says, and
-however it arrives (a resumed or recovered turn included). -->
-- No send buttons. `wb vis read <path>` returns the state as JSON by control id. Ask via questionnaire whether they're done (plus freeform notes). **EVERY answer, notes or done: read before any edit**; picks and locks are part of it.
-- Builds without the kit: `window.wb.state` with `get(id)`, `set(id, json)` (≤16 KB), `subscribe(fn)`.
-
-## Rounds
-
-<!-- Agents treated mockup component edits as exploratory scaffolding and skipped the frontend skills those files trigger.
-They answered detailed notes with one design and zero tabs, dropped question sets and story controls while fixing an
-unrelated note, called a pick when the answer asked for changes, and wrote plans mid-iteration. After a pick, agents
-also closed the task: they entered review and proposed the mockup edits as a commit, as if the mockup were the
-deliverable. The pick is input to the real build, so it routes back to inspection and a brief. -->
-- Editing real components needs the user's agreement to iterate on them, once: their instruction to do so, the `auto` skill, or one questionnaire. On it, enter the workflow's implementation mode and iterate: show renders, never plans or briefs. Those edits follow every rule real edits do, including skills their files trigger.
 <!-- After one round of notes, visses only shrank: agents baked locks, patched the noted thing, and never looked at
 unlocked questions again until the user complained, then added the bare minimum. -->
-- Revise by editing file; same session re-renders. Notes reopen every unlocked question, not just the one they name: each gets another look, earning new alternatives or execution fixes; a round that only shrinks is unfinished. Verify again, then name each change and each added or removed question in chat.
-- Build/CSS failures show on card and in `wb vis start` output; fix and save.
-- **The pick:** the user chooses shown options without asking for changes. Notes, change requests or "more options" start another round; never declare the pick yourself. The agreement ends at the pick: enter the workflow's inspection mode and brief building the picked design for real, mockup edits included. A pick never closes the task; never propose mockup edits alone.
-- `wb vis end <path>` when approved or abandoned.
+- Notes reopen every unlocked question, not just the one they name: each gets another look, earning new alternatives or execution fixes; a round that only shrinks is unfinished.
 
-<!-- Six prose reworks of this skill each added round rules ("every round offers choices", "notes settle only the question
-they answer", "keep ids stable") and agents kept breaking all of them: they patched the latest note and handed over,
-never listing what they had quietly decided. Users got rounds with two questions, then many questions about the wrong
-things, a separate editor for a request whose own words described one surface, a note answered with one new design
-instead of its alternatives, picks reset by renamed ids, a sign-in regression hidden by fixtures with one item of
-everything, and layouts the agent had screenshotted without looking at. Each item below is one of those misses. The
-questionnaire gate exists because checks that refuse a call stopped repeats where rules never did. Options cost real
-product code (variants live in real owners), which biases agents towards few; the decisions item counters it. -->
 **Hard rule: options are iterated, never shipped first-draft.** Build them, then judge the whole set: is every decision you made a `Question`, and does each have every alternative the user could want? If not, add them and judge again. Repeat until confident the user has every option they need; only then ask.
 
-**Hard rule: every round offers choices.** While a vis is live, questionnaires are denied until you file this **Gotcha Checklist**, each round:
-<proof-of-work id="vis">
-- [ ] **Request [vis.request]:** Quote the user's words for what they need to see and do. Does the vis show that as ONE surface, in the shape their words describe, before any analogue you borrowed?
-- [ ] **Notes [vis.notes]:** Quote each note since the last round. For each: what changed, and which new `Question` offers its other plausible shapes. A note names a problem, never the only answer; a note rejecting every option means the question was framed wrong: re-name its problem before building new options. Then each unlocked question: what changed in it this round, or why it stands.
-- [ ] **Decisions [vis.decisions]:** List every design decision you made that the user did not (placement, grouping, order, wording, controls, adding, removing, restoring, saving, empty and error states). Each with another plausible shape is a `Question`; say which, and name the existing UI each option builds on, if any. Then a second pass: for each `Question`, what alternative is still missing?
-- [ ] **Carried [vis.carried]:** Run `wb vis read`. Every stored id still has its control with the same option values; locked questions are baked in and removed; nothing unsettled was dropped.
-- [ ] **Real shapes [vis.real_shapes]:** For each fixture, name the real data you checked it against: counts, long values, several-of-a-kind, missing fields.
-- [ ] **Tuning [vis.tuning]:** List each spacing and size of the touched surface, idle and hover, from measured styles. Each has a `tuning` slider, or say why not.
-- [ ] **Kept behaviour [vis.kept_behaviour]:** For each real component you changed, list what it let users do before and where each is now.
-- [ ] **Looked [vis.looked]:** Quote your latest grade notes and what you did about each, then name what looks wrong in your latest light and dark screenshots as a stranger would see it (hierarchy, alignment, nesting, lookalike controls), and what you fixed.
-</proof-of-work>
-
-## Verify before handoff
+### 5. Check
 
 <!-- Checks used to show only the user's picks, painted blank past the first screen and opened every transcript card, so
 agents handed over unchecked options, inverted light modes and noise the user saw collapsed. Users asked for real
@@ -180,8 +153,53 @@ nothing on screen, stories no option touched). The page measures itself instead;
 screenshot resolution. The vis session's frame is cross-origin, so its own Browse session cannot read styles. -->
 - Pixel details (radii, gaps, margins, hover states) need measured computed styles; screenshots are too coarse and theme utilities may scale values. Open the vis frame's URL in your own Browse session; read `getComputedStyle`, hover with `mouse hover <x> <y>`.
 - Blank render means a runtime error: wrap frames in an error boundary that prints it. A blank page with no boundary output means a module-level throw: move fixture setup into a component.
+- Build/CSS failures show on card and in `wb vis start` output; fix and save.
 
-## Configure a project (`.wb.json`)
+### 6. Present
+
+- Revise by editing file; same session re-renders. Name each change and each added or removed question in chat.
+- Tell user in chat what differs between options and what existing UI each builds on, if any.
+
+<!-- Six prose reworks of this skill each added round rules ("every round offers choices", "notes settle only the question
+they answer", "keep ids stable") and agents kept breaking all of them: they patched the latest note and handed over,
+never listing what they had quietly decided. Users got rounds with two questions, then many questions about the wrong
+things, a separate editor for a request whose own words described one surface, a note answered with one new design
+instead of its alternatives, picks reset by renamed ids, a sign-in regression hidden by fixtures with one item of
+everything, and layouts the agent had screenshotted without looking at. Each item below is one of those misses. The
+questionnaire gate exists because checks that refuse a call stopped repeats where rules never did. Options cost real
+product code (variants live in real owners), which biases agents towards few; the decisions item counters it. -->
+**Hard rule: every round offers choices.** While a vis is live, questionnaires are denied until you file this **Gotcha Checklist**, each round:
+<proof-of-work id="vis">
+- [ ] **Request [vis.request]:** Quote the user's words for what they need to see and do. Does the vis show that as ONE surface, in the shape their words describe, before any analogue you borrowed?
+- [ ] **Notes [vis.notes]:** Quote each note since the last round. For each: what changed, and which new `Question` offers its other plausible shapes. A note names a problem, never the only answer; a note rejecting every option means the question was framed wrong: re-name its problem before building new options. Then each unlocked question: what changed in it this round, or why it stands.
+- [ ] **Decisions [vis.decisions]:** List every design decision you made that the user did not (placement, grouping, order, wording, controls, adding, removing, restoring, saving, empty and error states). Each with another plausible shape is a `Question`; say which, and name the existing UI each option builds on, if any. Then a second pass: for each `Question`, what alternative is still missing?
+- [ ] **Carried [vis.carried]:** Run `wb vis read`. Every stored id still has its control with the same option values; locked questions are baked in and removed; nothing unsettled was dropped.
+- [ ] **Real shapes [vis.real_shapes]:** For each fixture, name the real data you checked it against: counts, long values, several-of-a-kind, missing fields.
+- [ ] **Tuning [vis.tuning]:** List each spacing and size of the touched surface, idle and hover, from measured styles. Each has a `tuning` slider, or say why not.
+- [ ] **Kept behaviour [vis.kept_behaviour]:** For each real component you changed, list what it let users do before and where each is now.
+- [ ] **Looked [vis.looked]:** Quote your latest grade notes and what you did about each, then name what looks wrong in your latest light and dark screenshots as a stranger would see it (hierarchy, alignment, nesting, lookalike controls), and what you fixed.
+</proof-of-work>
+
+### 7. Pick
+
+- **The pick:** the user chooses shown options without asking for changes. Notes, change requests or "more options" start another round; never declare the pick yourself. The session ends at the pick: leave Design for the workflow's inspection mode and brief building the picked design for real, mockup edits included. A pick never closes the task; never propose mockup edits alone.
+- `wb vis end <path>` when approved or abandoned.
+
+## Reference
+
+### Session
+
+<!-- Managed agents on harnesses that block the wb CLI get an error pointing at mcp_call; naming both routes avoids that wasted call. -->
+Run commands through your shell (`wb vis --help`), or via `mcp_call` server `wb` (`vis_*` tools) where the wb CLI is blocked.
+
+<!-- Agents restarted sessions to force a rebuild when a screenshot looked stale; the session already re-renders. -->
+- `wb vis start [--project <.|folder|kit>] <path>` shows file live in user's thread until `wb vis end <path>`. Edits re-render automatically; last good render stays while next builds. Never restart a session to refresh it.
+- Write file in cwd project (`.html`, `.svg`, `.tsx`, `.jsx`). Gitignored location (e.g. `.workbench/`) unless user wants it kept.
+- One live session per file. End sessions when done; settling ends leftovers.
+- Start snapshot and end snapshot appear in transcript. User may end session themselves.
+- `wb vis test --markup '<Component ... />'` screenshots active skill-component markup or returns an error. A prop value `"@result:<name>"` becomes the result kept by `mcp_call` `keep: "<name>"`.
+
+### Configure a project (`.wb.json`)
 
 Root `.wb.json` (JSON schema: `wb.schema.json` in the `@inthedark/wb` package):
 

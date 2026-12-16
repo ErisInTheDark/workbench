@@ -9,7 +9,7 @@ import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thr
 import { findWorkflowMode, type ModeIcon } from "workbench-shared/workbench/thread/workflow-modes";
 import { formatThreadStateChangeMode } from "../../../workbench/markdown/markdown-parse";
 import { resolveThreadTextColor } from "../../../workbench/markdown/thread-emphasis-markup";
-import { CircleDotIcon, ClipboardListIcon, FlagIcon, SearchIcon, SquarePenIcon } from "../workbench-icons";
+import { CircleDotIcon, ClipboardListIcon, FlagIcon, PaletteIcon, SearchIcon, SquarePenIcon } from "../workbench-icons";
 import { getThreadTextColorStyle } from "./thread-markdown-emphasis-colors";
 import { ThreadProofOfWorkList, useThreadProofOfWork } from "./ThreadProofOfWorkItem";
 import { ThreadWorkflowModeCatalogueContext } from "./use-workflow-mode-catalogue";
@@ -17,6 +17,7 @@ import { ThreadWorkflowModeCatalogueContext } from "./use-workflow-mode-catalogu
 const MODE_ICONS: Record<ModeIcon, typeof FlagIcon> = {
   clipboard: ClipboardListIcon,
   flag: FlagIcon,
+  palette: PaletteIcon,
   pen: SquarePenIcon,
   search: SearchIcon,
 };
