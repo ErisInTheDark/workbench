@@ -57,7 +57,7 @@ export function sortWaitingQuestionnaires({ background, drafts, pendingRequestKe
     const questions = source.questions.map(question => ({ ...question, reaction: WorkbenchReactions.areOptions(question.options) }));
     kept.push({
       requestKey, draft: value, askedAfterItemId: source.askedAfterItemId,
-      request: buildWorkbenchQuestionnaireRequest({ id: requestKey, questions }),
+      request: buildWorkbenchQuestionnaireRequest({ id: requestKey, questions, waiting: false }),
     });
   }
   return {

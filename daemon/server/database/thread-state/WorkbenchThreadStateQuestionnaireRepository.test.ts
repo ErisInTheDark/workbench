@@ -81,7 +81,7 @@ test("a waiting reaction question reads back as one beside an ordinary question"
     const request = buildWorkbenchQuestionnaireRequest({ id: "request", questions: [
       { question: "Is the plan right?", options: null, reaction: true },
       { question: "Which one?", options: [{ label: "first", description: "" }] },
-    ] });
+    ], waiting: true });
     repository.replace(threadId, { ...pending, request });
     assert.deepEqual(repository.read(threadId), { ...pending, request });
   } finally {

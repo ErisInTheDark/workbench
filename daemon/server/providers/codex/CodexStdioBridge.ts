@@ -483,6 +483,7 @@ function normalizeQuestionnaireRequest(
       options: question.options ?? [],
       question: question.question,
     })),
+    waiting: true,
   });
 }
 

@@ -2,7 +2,7 @@
  * Exports:
  * - WorkbenchQuestionnaireInputQuestion: loose questionnaire question accepted from model or wire input. Keywords: questionnaire, input, repair.
  * - repairQuestionnaireQuestion: fill missing question identity and clean options into the durable question shape; a reaction question takes the fixed reaction set.
- * - buildWorkbenchQuestionnaireRequest: assemble a durable questionnaire request, optionally about one permission subject, from loose input under shared presentation policy.
+ * - buildWorkbenchQuestionnaireRequest: assemble a durable questionnaire request, optionally about one permission subject, from loose input under shared presentation policy; only a request the agent waits on says it is paused.
  * - buildWorkbenchApprovalRequest: assemble the fixed approval decision request from shared approval vocabulary. Keywords: questionnaire, approval, request.
  */
 
@@ -23,7 +23,7 @@ import {
 } from "./thread-user-input-requests.ts";
 
 const QUESTIONNAIRE_SUBMIT_LABEL = "Submit";
-const QUESTIONNAIRE_MULTI_QUESTION_SUMMARY = "The agent is paused until you provide a response.";
+const QUESTIONNAIRE_WAITING_SUMMARY = "The agent is paused until you provide a response.";
 const QUESTIONNAIRE_FALLBACK_TITLE = "Questionnaire";
 
 export type WorkbenchQuestionnaireInputQuestion = {
@@ -87,6 +87,8 @@ export function buildWorkbenchQuestionnaireRequest(input: {
   id: string;
   questions: readonly WorkbenchQuestionnaireInputQuestion[];
   permission?: WorkbenchPermissionSubject | undefined;
+  /** The agent is blocked on the answer; only then may the request say it is paused. */
+  waiting: boolean;
 }): WorkbenchUserInputRequest {
   const questions = input.questions
     .map((question, index) => repairQuestionnaireQuestion(index, question))
@@ -97,7 +99,7 @@ export function buildWorkbenchQuestionnaireRequest(input: {
     ...(input.permission ? { permission: input.permission } : {}),
     questions: repaired,
     submitLabel: QUESTIONNAIRE_SUBMIT_LABEL,
-    summary: repaired.length > 1 ? QUESTIONNAIRE_MULTI_QUESTION_SUMMARY : "",
+    summary: input.waiting && repaired.length > 1 ? QUESTIONNAIRE_WAITING_SUMMARY : "",
     title: getQuestionnaireTitle({ title: QUESTIONNAIRE_FALLBACK_TITLE, questions: repaired }),
   };
 }

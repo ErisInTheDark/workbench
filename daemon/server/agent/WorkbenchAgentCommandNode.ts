@@ -422,7 +422,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
             cwd: request.cwd, callerThreadId: threadId, questions, ...requestKey ? { requestKey } : {},
             ...confirmed ? { confirmBlockUntilUserAvailability: true } : {},
           }, signal);
-          const reactionQuestionIds = buildWorkbenchQuestionnaireRequest({ id: "reactions", questions }).questions
+          const reactionQuestionIds = buildWorkbenchQuestionnaireRequest({ id: "reactions", questions, waiting: true }).questions
             .flatMap(question => question.reaction ? [question.id] : []);
           return Response.json(WorkbenchReactions.describe(response, reactionQuestionIds));
         };
@@ -694,6 +694,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
                   itemId: randomUUID(), requestKey: request.requestKey, turnId: WorkbenchTurnIdSchema.parse(turnId),
                   request: buildWorkbenchQuestionnaireRequest({
                     id: request.requestKey, questions: mcpToolRequestQuestions(request.justification, "subscribe"), permission,
+                    waiting: false,
                   }),
                   response: mcpToolRequestResponse("always"), resolvedAt, threadId: identity.threadId,
                   insertAfterItemId: null, insertAfterItemIndex: null,

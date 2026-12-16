@@ -166,6 +166,7 @@ export default class WorkbenchThreadBackgroundQuestionnaireStore {
             options: (optionsOf.get(`${key(row.thread_id, row.id)}\u0000${question.position}`) ?? [])
               .map(({ label, description }) => ({ label, description })),
           })),
+          waiting: row.waiting === 1,
         }),
         askedAfterItemId: row.asked_after_item_id,
         createdAt: row.created_at,

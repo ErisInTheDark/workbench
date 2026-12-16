@@ -76,7 +76,7 @@ export default class WorkbenchThreadBackgroundQuestionnaireController {
     if (thread.entry.entryKind === "subagent") {
       throw new Error("Background questionnaires are for sidebar threads; a subagent messages its parent and keeps working.");
     }
-    const request = buildWorkbenchQuestionnaireRequest({ id: input.requestKey, questions: input.questions });
+    const request = buildWorkbenchQuestionnaireRequest({ id: input.requestKey, questions: input.questions, waiting: false });
     const result = await this.#change(thread.threadId, {
       kind: "ask", threadId: thread.threadId, requestKey: input.requestKey, questions: request.questions,
       askedAfterItemId: await this.options.latestNarrativeItemId(thread.threadId), at: this.options.now?.() ?? Date.now(),

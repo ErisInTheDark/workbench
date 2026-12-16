@@ -36,6 +36,7 @@ test("questionnaire requests keep every question and clean option labels", () =>
       { question: "four?", options: [] },
       { question: "five?", options: [{ label: " ", description: "" }, { label: "keep", description: "d" }] },
     ],
+    waiting: true,
   });
   assert.equal(request.questions.length, 5);
   assert.deepEqual(request.questions.map(question => question.id), [
@@ -45,15 +46,17 @@ test("questionnaire requests keep every question and clean option labels", () =>
 });
 
 test("single-question requests keep the compact display contract", () => {
-  const single = buildWorkbenchQuestionnaireRequest({ id: "a", questions: [{ question: "go?", options: [] }] });
+  const single = buildWorkbenchQuestionnaireRequest({ id: "a", questions: [{ question: "go?", options: [] }], waiting: true });
   assert.equal(single.title, "go?");
   assert.equal(single.summary, "");
-  const multi = buildWorkbenchQuestionnaireRequest({
-    id: "b",
-    questions: [{ question: "one?", options: [] }, { question: "two?", options: [] }],
-  });
-  assert.ok(multi.summary.trim());
-  assert.ok(multi.title.trim());
+});
+
+test("only a multi-question request the agent waits on says the agent is paused", () => {
+  const questions = [{ question: "one?", options: [] }, { question: "two?", options: [] }];
+  const waiting = buildWorkbenchQuestionnaireRequest({ id: "b", questions, waiting: true });
+  assert.ok(waiting.summary.trim());
+  assert.ok(waiting.title.trim());
+  assert.equal(buildWorkbenchQuestionnaireRequest({ id: "c", questions, waiting: false }).summary, "");
 });
 
 test("approval requests stay recognizable by shared approval decision routing", () => {

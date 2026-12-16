@@ -18,7 +18,7 @@ const questions = [
 ];
 const source = { askedAfterItemId: "lead-in", questions };
 const asked = (requestKey: string, waiting = false): WorkbenchBackgroundQuestionnaire => ({
-  id: 1, requestKey, request: buildWorkbenchQuestionnaireRequest({ id: requestKey, questions }), askedAfterItemId: "lead-in", createdAt: 1, waiting,
+  id: 1, requestKey, request: buildWorkbenchQuestionnaireRequest({ id: requestKey, questions, waiting }), askedAfterItemId: "lead-in", createdAt: 1, waiting,
 });
 const draft = (values: Partial<WorkbenchQuestionnaireDraft>): WorkbenchQuestionnaireDraft => ({
   attachments: [], customValues: {}, selectedValues: {}, source, updatedAt: 1, ...values,
@@ -73,7 +73,7 @@ test("the composer pages what the agent waits on first, keeps the reader's page 
 });
 
 test("a kept reaction question is still a reaction question", () => {
-  const reaction = buildWorkbenchQuestionnaireRequest({ id: "r", questions: [{ question: "Right call?", options: null, reaction: true }] }).questions;
+  const reaction = buildWorkbenchQuestionnaireRequest({ id: "r", questions: [{ question: "Right call?", options: null, reaction: true }], waiting: false }).questions;
   const sorted = sortWaitingQuestionnaires({
     background: [], pendingRequestKey: null, submitted: none,
     drafts: [{ requestKey: "kept", value: draft({ source: { askedAfterItemId: null, questions: reaction }, customValues: { "question-1": "hmm" } }) }],
@@ -91,7 +91,7 @@ test("the lead-in is the agent's newest words, even in an earlier turn than the 
 });
 
 test("a kept answer is sent quoting each question it answers, and becomes a titled todo", () => {
-  const request = buildWorkbenchQuestionnaireRequest({ id: "kept", questions });
+  const request = buildWorkbenchQuestionnaireRequest({ id: "kept", questions, waiting: false });
   const response = { answers: { db: { answers: ["Postgres", "custom pool"] }, notes: { answers: [" "] } } };
   assert.equal(keptQuestionnaireMessage(request, response), "> Which database?\n\nPostgres, custom pool");
   assert.equal(questionnaireTodo(request, response), `${request.title} — Which database? Postgres, custom pool\nAnything else?`,

@@ -123,7 +123,9 @@ export default class WorkbenchQuestionnaireController {
     this.assertCanAsk(input.callerThreadId, signal);
     const questionnaire: WorkbenchQuestionnaire = {
       itemId: restored?.itemId ?? randomUUID(),
-      request: buildWorkbenchQuestionnaireRequest({ id: requestKey, questions: input.questions, permission: input.permission }),
+      request: buildWorkbenchQuestionnaireRequest({
+        id: requestKey, questions: input.questions, permission: input.permission, waiting: true,
+      }),
       requestKey,
       turnId: restored?.turnId ?? turnId,
     };

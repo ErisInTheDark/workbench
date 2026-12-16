@@ -33,7 +33,7 @@ async function fixture(context: TestContext) {
 const questions = buildWorkbenchQuestionnaireRequest({ id: "key", questions: [
   { header: "Database", id: "db", question: "Which database?", options: [{ label: "Postgres", description: "Relational" }, { label: "SQLite", description: "" }] },
   { header: "Notes", question: "Anything else?", options: [] },
-] }).questions;
+], waiting: false }).questions;
 
 test("an asked questionnaire reads back with the same request it was asked with, numbered within its thread", async context => {
   const { store, threadId, otherThreadId } = await fixture(context);
@@ -43,7 +43,7 @@ test("an asked questionnaire reads back with the same request it was asked with,
 
   assert.deepEqual(first, {
     id: 1, requestKey: "mcp:a", askedAfterItemId: "item-7", createdAt: 5, waiting: false,
-    request: buildWorkbenchQuestionnaireRequest({ id: "mcp:a", questions }),
+    request: buildWorkbenchQuestionnaireRequest({ id: "mcp:a", questions, waiting: false }),
   });
   assert.equal(foreign.id, 1, "each thread numbers its own questionnaires");
   assert.equal(second.id, 2);
@@ -65,7 +65,10 @@ test("removal, waiting and clearing touch only the commanded thread's questionna
   assert.deepEqual(removed.questionnaires.map(({ requestKey }) => requestKey), ["mcp:b"]);
   assert.deepEqual(store.execute({ kind: "removeKey", threadId, requestKey: "mcp:c" }).removed, [], "another thread's key is not this thread's");
 
-  assert.equal(store.execute({ kind: "setWaiting", threadId, id: 2, waiting: true }).questionnaires[0]!.waiting, true);
+  assert.equal(removed.questionnaires[0]!.request.summary, "", "the agent is not paused on a questionnaire it does not wait on");
+  const waiting = store.execute({ kind: "setWaiting", threadId, id: 2, waiting: true }).questionnaires[0]!;
+  assert.equal(waiting.waiting, true);
+  assert.ok(waiting.request.summary.trim(), "once waited on, the agent is paused on it");
   assert.deepEqual(store.execute({ kind: "clear", threadId }).questionnaires, []);
   assert.deepEqual(store.execute({ kind: "list", threadId: otherThreadId }).questionnaires.map(({ requestKey }) => requestKey), ["mcp:c"]);
 });
@@ -83,14 +86,14 @@ test("reaction questions read back as reaction questions beside ordinary ones, a
   const { store, threadId } = await fixture(context);
   const mixed = buildWorkbenchQuestionnaireRequest({ id: "key", questions: [
     { question: "Kept the pager in the header?", options: null, reaction: true }, ...questions,
-  ] }).questions;
+  ], waiting: false }).questions;
   const keys = Array.from({ length: 8 }, (_, index) => `mcp:${index}`);
   for (const [index, requestKey] of keys.entries()) {
     store.execute({ kind: "ask", threadId, requestKey, questions: mixed, askedAfterItemId: null, at: index });
   }
   const open = store.readMany([threadId]).get(threadId)!;
   assert.deepEqual(open.map(({ requestKey }) => requestKey), keys);
-  assert.deepEqual(open[0]!.request, buildWorkbenchQuestionnaireRequest({ id: "mcp:0", questions: mixed }));
+  assert.deepEqual(open[0]!.request, buildWorkbenchQuestionnaireRequest({ id: "mcp:0", questions: mixed, waiting: false }));
   assert.deepEqual(open[0]!.request.questions.map(question => question.reaction ?? false), [true, false, false]);
 });
 

@@ -704,7 +704,7 @@ test("a background answer is the user's own steer naming its questionnaire and w
 
 const reactionAsk: WorkbenchBackgroundQuestionnaire = {
   ...background,
-  request: buildWorkbenchQuestionnaireRequest({ id: background.requestKey, questions: [{ id: "route", question: "continue?", options: null, reaction: true }] }),
+  request: buildWorkbenchQuestionnaireRequest({ id: background.requestKey, questions: [{ id: "route", question: "continue?", options: null, reaction: true }], waiting: false }),
 };
 const reacting = (answers: string[]) => ({
   ...request(), requestKey: reactionAsk.requestKey, response: { answers: { route: { answers } } }, supplementalInput: undefined,
