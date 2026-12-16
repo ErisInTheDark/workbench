@@ -6,14 +6,14 @@
  * - isSyntheticSteerHistoryItem: detect Workbench-injected steer history user messages.
  * - isWorkbenchSyntheticSteerUserMessage: detect Workbench-only steer user messages that must not become durable anchors.
  * - isWorkbenchPendingSteerUserMessage: detect Workbench-only steer messages still queued for the active turn.
- * - applySteerHistoryToThread: strip prior synthetic steer items and show held steers at the loaded thread tail; dismissed steers stay hidden.
- * - createUndeliveredSteerItems: the held-steer items to show beside a thread's items, in dispatch order, skipping delivered ones.
+ * - createUndeliveredSteerItems: the held-steer items to show beside a thread's items, in dispatch order, skipping delivered and
+ *   dismissed ones, with timeline entries stamping each with when it was sent.
  */
 
 import type { ThreadItem, UserInput } from "./workbench-thread-items.ts";
 import { areUserInputsEquivalentForUserMessageDedupe } from "./thread-item-normalization.ts";
-import type { ThreadPayloadData, WorkbenchSteerHistoryEntry } from "../../types.ts";
-import { projectWorkbenchThreadItemTimelines } from "./thread-item-timeline.ts";
+import type { WorkbenchSteerHistoryEntry } from "../../types.ts";
+import type { WorkbenchThreadItemTimelineEntry } from "./thread-item-timeline.ts";
 import { getWorkbenchInputState, withWorkbenchInputState } from "./thread-input-item.ts";
 
 export const SYNTHETIC_STEER_HISTORY_ITEM_ID_PREFIX = "workbench:steer-history:";
@@ -134,71 +134,12 @@ function sortSteerHistoryEntries(entries: WorkbenchSteerHistoryEntry[]) {
 
 export function createUndeliveredSteerItems(items: readonly ThreadItem[], entries: readonly WorkbenchSteerHistoryEntry[]) {
   const baseItems = stripSyntheticSteerHistoryItems([...items]);
-  return sortSteerHistoryEntries([...entries])
-    .filter((entry): entry is RenderableSteerHistoryEntry => shouldRenderSteerHistoryEntry(baseItems, entry))
-    .map(createSyntheticSteerHistoryItem);
-}
-
-function applySteerHistoryToItems(items: ThreadItem[], entries: WorkbenchSteerHistoryEntry[]) {
-  const baseItems = stripSyntheticSteerHistoryItems(items);
-  const syntheticItems = createUndeliveredSteerItems(baseItems, entries);
-  if (!syntheticItems.length) {
-    return baseItems.length === items.length ? items : baseItems;
-  }
-
-  return [
-    ...baseItems,
-    ...syntheticItems,
-  ];
-}
-
-export function applySteerHistoryToThread<Payload extends ThreadPayloadData<string> & { isDraft: boolean }>(
-  thread: Payload,
-  entries: WorkbenchSteerHistoryEntry[],
-) {
-  const entriesByTurnId = new Map<string, WorkbenchSteerHistoryEntry[]>();
-  const tailTurnId = thread.turns.at(-1)?.id;
-  for (const entry of entries) {
-    if (entry.threadId !== thread.id) {
-      continue;
-    }
-
-    const displayTurnId = entry.status === "sent" || entry.status === "dismissed"
-      ? entry.turnId
-      : tailTurnId ?? entry.turnId;
-    const turnEntries = entriesByTurnId.get(displayTurnId) ?? [];
-    turnEntries.push(entry);
-    entriesByTurnId.set(displayTurnId, turnEntries);
-  }
-
-  let didChange = false;
-  const nextTurns = thread.turns.map((turn) => {
-    const nextItems = applySteerHistoryToItems(turn.items, entriesByTurnId.get(turn.id) ?? []);
-    if (nextItems === turn.items) {
-      return turn;
-    }
-
-    didChange = true;
-    return {
-      ...turn,
-      items: nextItems,
-    };
-  });
-
-  const projected = didChange
-    ? { ...thread, turns: nextTurns }
-    : thread;
-  return projectWorkbenchThreadItemTimelines(projected, (turn) => (
-    (entriesByTurnId.get(turn.id) ?? []).flatMap((entry) => {
-      const item = findCanonicalUserMessage(turn.items, entry)
-        ?? turn.items.find((candidate) => candidate.id === resolveSteerHistoryItemId(entry));
-      return item ? [{
-        completedAt: null,
-        firstSeenAt: entry.attemptedAt,
-        itemId: item.id,
-        lastSeenAt: null,
-        startedAt: null,
-      }] : [];
-    })
-  ));
+  const shown = sortSteerHistoryEntries([...entries])
+    .filter((entry): entry is RenderableSteerHistoryEntry => shouldRenderSteerHistoryEntry(baseItems, entry));
+  return {
+    items: shown.map(createSyntheticSteerHistoryItem),
+    timeline: shown.map((entry): WorkbenchThreadItemTimelineEntry => ({
+      completedAt: null, firstSeenAt: entry.attemptedAt, itemId: resolveSteerHistoryItemId(entry), lastSeenAt: null, startedAt: null,
+    })),
+  };
 }

@@ -4,13 +4,7 @@
  * - normalizeWorkbenchThreadItemTimeline: validate and normalize raw item timeline metadata from hydrated payloads.
  * - findWorkbenchThreadItemTimelineEntry: resolve one item's timeline entry by canonical id or alias.
  * - upsertWorkbenchThreadItemTimelineEntry: merge one live lifecycle observation into the owned item timeline.
- * - getThreadItemTimelineDurationMs: compute a duration for a set of thread items from timeline metadata.
- * - projectWorkbenchThreadItemTimelines: add overlay timing to hydrated turn history without replacing existing observations.
- */
-
-import type { Turn } from "./workbench-thread-turn.ts";
-import type { ThreadPayloadData, WorkbenchThreadTurnHistoryEntry } from "../../types.ts";
-import { areDeeplyEqual } from "../deep-equality.ts";
+ * - getThreadItemTimelineDurationMs: compute a duration for a set of thread items from timeline metadata. */
 
 export interface WorkbenchThreadItemTimelineEntry {
   aliases?: string[];
@@ -136,51 +130,6 @@ export function upsertWorkbenchThreadItemTimelineEntry(
   };
 
   return currentTimeline.map((entry, index) => index === existingIndex ? mergedEntry : entry);
-}
-
-export function projectWorkbenchThreadItemTimelines<Payload extends ThreadPayloadData<string> & { isDraft: boolean }>(
-  thread: Payload,
-  entriesForTurn: (turn: Turn) => readonly WorkbenchThreadItemTimelineEntry[],
-): Payload {
-  const updates = new Map<string, WorkbenchThreadTurnHistoryEntry>();
-  let hasTiming = false;
-  for (const turn of thread.turns) {
-    const entries = entriesForTurn(turn);
-    hasTiming ||= entries.length > 0;
-    const history = thread.turnHistory.find((entry) => entry.turnId === turn.id);
-    if (!entries.length && history) continue;
-    let itemTimeline = history?.itemTimeline ?? [];
-    for (const entry of entries) {
-      itemTimeline = upsertWorkbenchThreadItemTimelineEntry(itemTimeline, entry);
-    }
-    if (history && areDeeplyEqual(itemTimeline, history.itemTimeline ?? [])) continue;
-    updates.set(turn.id, {
-      ...(history ?? {
-        completedAt: turn.completedAt,
-        durationMs: turn.durationMs,
-        itemCount: turn.items.length,
-        itemIds: turn.items.map((item) => item.id),
-        loadState: "loaded",
-        startedAt: turn.startedAt,
-        status: turn.status,
-        turnId: turn.id,
-      }),
-      itemTimeline,
-    });
-  }
-  if (!hasTiming || !updates.size) return thread;
-  const turnHistory = thread.turnHistory.map((entry) => {
-    const update = updates.get(entry.turnId);
-    updates.delete(entry.turnId);
-    return update ?? entry;
-  });
-  for (let index = thread.turns.length - 1; index >= 0; index -= 1) {
-    const missing = updates.get(thread.turns[index]!.id);
-    if (!missing) continue;
-    const nextIndex = turnHistory.findIndex((entry) => entry.turnId === thread.turns[index + 1]?.id);
-    turnHistory.splice(nextIndex < 0 ? turnHistory.length : nextIndex, 0, missing);
-  }
-  return { ...thread, turnHistory };
 }
 
 function getEntryStartMs(entry: WorkbenchThreadItemTimelineEntry) {

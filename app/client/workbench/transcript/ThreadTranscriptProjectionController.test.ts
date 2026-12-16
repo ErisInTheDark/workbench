@@ -11,7 +11,6 @@ import { WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
 import { withWorkbenchTurnAdmission } from "workbench-shared/workbench/thread/thread-admission";
 import { getWorkbenchInputState, withWorkbenchInputState } from "workbench-shared/workbench/thread/thread-input-item";
 import { isWorkbenchPendingSteerUserMessage } from "workbench-shared/workbench/thread/thread-steer-history";
-import { projectWorkbenchThreadItemTimelines } from "workbench-shared/workbench/thread/thread-item-timeline";
 import { createOptimisticItem, type OptimisticInputPlacement, type OptimisticInputStatus } from "../thread/thread-optimistic-items";
 import {
   emptyTranscriptSnapshotRows,
@@ -103,9 +102,19 @@ function withLocalInputs(source: ThreadPayload, inputs: readonly LocalInput[], t
     ...source,
     turns: source.turns.map(turn => turn.id === turnId ? { ...turn, items: [...initials, ...turn.items, ...steers] } : turn),
   };
-  return projectWorkbenchThreadItemTimelines(placed, turn => turn.id === turnId ? items.map(item => ({
-    completedAt: null, firstSeenAt: 42, itemId: item.id, lastSeenAt: null, startedAt: null,
-  })) : []);
+  const turn = placed.turns.find(candidate => candidate.id === turnId)!;
+  const timeline = items.map(item => ({ completedAt: null, firstSeenAt: 42, itemId: item.id, lastSeenAt: null, startedAt: null }));
+  const history = placed.turnHistory.find(entry => entry.turnId === turnId) ?? {
+    completedAt: turn.completedAt, durationMs: turn.durationMs, itemCount: turn.items.length, itemIds: turn.items.map(item => item.id),
+    loadState: "loaded" as const, startedAt: turn.startedAt, status: turn.status, turnId,
+  };
+  const next = { ...history, itemTimeline: [...history.itemTimeline ?? [], ...timeline] };
+  return {
+    ...placed,
+    turnHistory: placed.turnHistory.some(entry => entry.turnId === turnId)
+      ? placed.turnHistory.map(entry => entry.turnId === turnId ? next : entry)
+      : [...placed.turnHistory, next],
+  };
 }
 
 function emptyRows(): WorkbenchTranscriptSnapshotRows {
@@ -750,6 +759,8 @@ test("held steers render pending at the thread tail until their delivered messag
     const pending = steerItem();
     assert.ok(pending?.type === "userMessage" && isWorkbenchPendingSteerUserMessage(pending), "Admission shows the held steer at the tail");
     assert.equal(view.projection().display.segments.flatMap(segment => segment.items).filter(item => item.id === heldId).length, 1);
+    assert.equal(view.projection().turns.at(-1)!.itemTimeline.find(entry => entry.itemId === heldId)?.firstSeenAt, 5,
+      "The held steer shows when it was sent, not when its turn began");
 
     const delivered = streamBaseline("thread");
     assert.ok(delivered.kind === "structure");

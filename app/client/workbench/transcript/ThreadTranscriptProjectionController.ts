@@ -370,11 +370,14 @@ export default class ThreadTranscriptProjectionController {
     const tailTurnId = projection.turns.at(-1)?.id;
     const overlayClients = new Set(this.#selection.thread.turns.filter(isLocallyProjectedTurn).flatMap(turn => turn.items.flatMap(item =>
       item.type === "userMessage" && item.clientId ? [item.clientId] : [])));
-    const heldItems = tailTurnId
+    const held = tailTurnId
       ? createUndeliveredSteerItems(canonicalItems as ThreadItem[], projection.steerEntries.filter(entry => entry.threadId === projection.thread.id))
-        .filter(item => !canonicalIds.has(item.id) && !(item.clientId && (canonicalClients.has(item.clientId) || overlayClients.has(item.clientId))))
-      : [];
-    const steers = tailTurnId && heldItems.length ? [{ turnId: tailTurnId, items: heldItems }] : [];
+      : { items: [], timeline: [] };
+    const heldItems = held.items
+      .filter(item => !canonicalIds.has(item.id) && !(item.clientId && (canonicalClients.has(item.clientId) || overlayClients.has(item.clientId))));
+    const steers = tailTurnId && heldItems.length ? [{
+      turnId: tailTurnId, items: heldItems, timeline: held.timeline.filter(event => heldItems.some(item => item.id === event.itemId)),
+    }] : [];
     // Local pre-admission input is not provider transcript truth. Keep it visible until admission.
     const pending = this.#selection.thread.turns.filter(turn =>
       isLocallyProjectedTurn(turn) && !projection.turns.some(existing => existing.id === turn.id));
@@ -413,7 +416,11 @@ export default class ThreadTranscriptProjectionController {
     for (const entry of steers) {
       const index = turns.findIndex(turn => turn.id === entry.turnId);
       const turn = turns[index]!;
-      turns[index] = { ...turn, items: [...turn.items, ...entry.items.filter(item => !turn.items.some(existing => existing.id === item.id))] };
+      const items = entry.items.filter(item => !turn.items.some(existing => existing.id === item.id));
+      turns[index] = {
+        ...turn, items: [...turn.items, ...items],
+        itemTimeline: [...turn.itemTimeline, ...entry.timeline.filter(event => items.some(item => item.id === event.itemId))],
+      };
     }
     const virtualHead = initials.flatMap(entry => entry.items.map(payload => ({ turnId: entry.turnId, payload })));
     const virtualTail = [
