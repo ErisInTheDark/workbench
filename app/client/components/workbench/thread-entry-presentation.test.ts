@@ -43,7 +43,7 @@ test("ordinary waits retain their existing label regardless of lifecycle shape",
   assert.equal(describeThreadEntry(active).status, "Waiting");
 });
 
-test("background questionnaires tint working, waiting and finished threads without changing their status, and count every question the user owes", () => {
+test("background questionnaires tint working, waiting and finished threads without changing their status, and count only background questions", () => {
   const working = WorkbenchThreadSidebarRowSchema.parse({
     ...base,
     lifecycle: {
@@ -71,7 +71,8 @@ test("background questionnaires tint working, waiting and finished threads witho
   });
   const urgent = describeThreadEntry(blocked, { facts: { backgroundQuestionnaireCount: 1 } });
   assert.equal(urgent.statusTone, "needs-attention-active", "a blocking question keeps its own urgency");
-  assert.equal(urgent.questionnaireCount, 2, "the blocking question counts alongside the background ones");
+  assert.equal(urgent.questionnaireCount, 1, "the blocking question shows in the status, not the count");
+  assert.equal(describeThreadEntry(blocked).questionnaireCount, 0);
 });
 
 test("completed threads read as committed only with accepted commits, without outranking other statuses", () => {
