@@ -1,5 +1,6 @@
 <!--
-Opening of the hidden turn Workbench starts when a compaction turn failed partway, such as a provider error. Results and notes the
+Opening of the hidden turn Workbench starts when a compaction turn failed or was interrupted partway, such as a provider error or a
+service restart. Results and notes the
 agent already recorded are kept, so it must not start over; resuming once on the warm session is cheaper than Workbench's own
 recovery handoff, which only carries narrative and thread state.
 -->

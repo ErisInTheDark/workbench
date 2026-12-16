@@ -3,7 +3,7 @@
  * - WorkbenchCoreTranscript: the transcript registration surface core owners use.
  * - WorkbenchHandoffParts: what compaction handoffs are built from, supplied by later-built owners.
  * - default WorkbenchTurnRuntimeFeature: build turn admission, liveness, compaction, auto-compaction, agent-driven handoff compaction, transcript reading and
- *   reconciliation, unfinished-turn continuation, auto resume and orphaned-turn settlement, and own runtime fact fan-out (including live shell queues, output and yields)
+ *   reconciliation, unfinished-turn continuation, notices to turns a provider resumed itself, auto resume and orphaned-turn settlement, and own runtime fact fan-out (including live shell queues, output and yields)
  *   plus the `threadRuntime` registration.
  */
 import { randomUUID } from "node:crypto";
@@ -12,6 +12,7 @@ import {
 } from "workbench-shared/workbench/identity";
 import { matchesWorkbenchModelOption } from "workbench-shared/workbench/provider/provider-model";
 import { readCompactionWindow } from "workbench-shared/workbench/thread/thread-compaction-handoff";
+import { wrapWorkbenchProviderRestartNotice } from "workbench-shared/workbench/thread/thread-recovery-message";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import providerRegistrations, { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import { WorkbenchHarnessSchema, type ThreadRuntime, type WorkbenchThreadLifecycle } from "workbench-shared/workbench/thread/thread-state";
@@ -264,6 +265,14 @@ export default class WorkbenchTurnRuntimeFeature {
       interrupt: async (harness, threadId) => { await lookup.provider(harness).threads.interrupt(threadId); },
       admitHiddenTurn: async (harness, turn) => await providers().admitHiddenTurn(installedProvider(harness), turn),
       reportFailed: async (projectId, _harness, threadId) => await lookup.requireThreadState().controller.reportRecoveryFailed(projectId, threadId),
+      tellResumedAfterRestart: async (_harness, { threadId, turnId }) => {
+        const parts = ports.handoffParts();
+        const text = [
+          await parts.instruction(threadId, "wb/provider-restart.md"),
+          await this.handoffs.restartNotice(threadId, turnId),
+        ].filter(Boolean).join("\n\n");
+        await parts.offer(threadId, wrapWorkbenchProviderRestartNotice(text));
+      },
       log,
     });
     const continuations = this.continuations;

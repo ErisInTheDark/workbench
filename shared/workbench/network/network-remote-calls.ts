@@ -4,7 +4,7 @@
  * - SiblingRosterEntrySchema/SiblingRosterEntry: one child of a parent, as the parent last pushed it to a sibling's daemon.
  * - RemoteCallSchema/RemoteCall: every call a daemon executes for another daemon's thread; anything else is refused.
  * - RemoteCallOutcomeSchema/RemoteCallOutcome: a call's text or data, a denial naming the grant it needs, or a failure.
- * - RemoteChildRowSchema/RemoteChildRow: a remote child's lifecycle and claim waits as its daemon reports them.
+ * - RemoteChildRowSchema/RemoteChildRow: a remote child's lifecycle, compaction and claim waits as its daemon reports them.
  * - RemoteChildActivitySchema/RemoteChildActivity: a remote child's live activity, derived by its own daemon.
  * - RemoteTakenBackChildSchema/RemoteTakenBackChild: a taken-back child's folder and profile, for the parent's record.
  * - RemoteChildApprovalSchema/RemoteChildApproval: one pending user decision of a remote child: a shown outside-sandbox request or a permission request.
@@ -135,6 +135,8 @@ export const RemoteChildRowSchema = z.object({
   output: z.string().max(200_000).nullable(),
   /** The child waits on a questionnaire rather than having finished. */
   needsInteraction: z.boolean(),
+  /** The child is compacting in a hidden turn, which moves no lifecycle, so its turn has not ended. */
+  compacting: z.boolean().optional(),
 }).strict();
 export type RemoteChildRow = z.infer<typeof RemoteChildRowSchema>;
 

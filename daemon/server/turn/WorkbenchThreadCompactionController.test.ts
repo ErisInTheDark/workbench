@@ -1,4 +1,4 @@
-/* No exports. Protect shared compaction admission (hidden-turn and live), the queue opening on request, failure settlement, in-admission queue delivery, messages kept for a questionnaire's answer, generation handoff and stranded holds. */
+/* No exports. Protect shared compaction admission (hidden-turn and live), the queue opening on request, failure and stop settlement, in-admission queue delivery, messages kept for a questionnaire's answer, generation handoff and stranded holds. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { WorkbenchItemIdSchema } from "workbench-shared/workbench/identity";
@@ -7,6 +7,7 @@ import WorkbenchThreadAdmissionController, { WorkbenchAdmissionDrainingError } f
 import WorkbenchThreadCompactionController, {
   type CompactionQueueHandoff, type QueuedThreadMessage,
 } from "./WorkbenchThreadCompactionController";
+import { WorkbenchCompactionStoppedError } from "./WorkbenchThreadHandoffController";
 
 const threadId = "00000000-0000-4000-8000-000000000001";
 const turnId = "00000000-0000-4000-8000-000000000002";
@@ -214,6 +215,21 @@ test("failed compaction leaves queued messages undelivered instead of sending th
   await f.resolved;
   assert.deepEqual(f.steers.map(steer => steer.status), ["pending", "failed"]);
   assert.match(f.steers[1]!.error ?? "", /compaction failed/iu);
+});
+
+test("a stopped compaction leaves queued messages undelivered for resend, without an error", async () => {
+  for (const mode of ["turn", "live"] as const) {
+    const f = fixture();
+    const live = Promise.withResolvers<void>();
+    const held = heldCompaction(f, new WorkbenchCompactionStoppedError());
+    const operation = mode === "turn" ? f.owner.compact(threadId, f.provider) : f.owner.compactLive(threadId, f.provider, live.promise);
+    if (mode === "turn") await held.entered; else await f.queueOpened;
+    assert.equal(await f.owner.enqueue(threadId, message("first", "one"), async () => assert.fail("must not deliver")), true);
+    if (mode === "turn") held.release(); else live.reject(new WorkbenchCompactionStoppedError());
+    await assert.rejects(operation, { name: "WorkbenchCompactionStoppedError" });
+    await f.resolved;
+    assert.deepEqual(f.steers.map(steer => [steer.status, steer.error]), [["pending", null], ["interrupted", null]], mode);
+  }
 });
 
 test("failed delivery after compaction leaves queued messages undelivered with the cause", async () => {

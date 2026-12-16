@@ -2,8 +2,9 @@
  * No production exports. Tests protect agent-driven compaction: one notice, paced warnings, kept results and force by context pressure, the handoff built from the
  * agent's tools (or defaults when its turn just ends), completion recorded before the turn stops, the move to a fresh session with a
  * continuation only when the agent was stopped mid-task, a hidden compaction turn completing only at its own end however late the
- * provider reports it, a failed hidden compaction turn resuming once then recovering, that compaction work turns are known, the
- * cold-cache route that never replays the old session and recovers on the fresh one, and the move to the selection's provider.
+ * provider reports it, a failed or interrupted hidden compaction turn resuming once then recovering, a stop failing the compaction,
+ * restart context only for the open hidden turn, that compaction work turns are known, the cold-cache route that never replays the
+ * old session and recovers on the fresh one, and the move to the selection's provider.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -260,22 +261,55 @@ test("a hidden compaction turn that ends without the tools still hands off", asy
   assert.ok(quiet.records.at(-1)?.handoff, "a mechanical handoff carries narrative and state");
 });
 
-test("a failed hidden compaction turn resumes once on a warm cache, keeping what the agent recorded", async () => {
+test("a failed or interrupted hidden compaction turn resumes once on a warm cache, keeping what the agent recorded", async () => {
+  for (const ending of ["failed", "interrupted"] as const) {
+    const f = fixture();
+    const work = f.owner.compactInTurn(threadId, Object.freeze({ threadId }));
+    await f.opened();
+    await f.owner.start(threadId);
+    f.owner.note(threadId, "recorded before the turn ended");
+    await f.endTurn(ending, workTurn);
+    assert.match(f.openings[1] ?? "", /body of wb\/compaction\/resume\.md/u, ending);
+    assert.equal(f.owner.isCompactionTurn(threadId, resumeTurn), true, "the resume turn is compaction work too");
+    assert.equal(f.events.includes("replaceSession"), false, "a resume stays on the warm session");
+    await f.endTurn("completed", resumeTurn);
+    await work;
+    const completed = f.records.at(-1)!;
+    assert.deepEqual([completed.phase, completed.turnId], ["completed", workTurn], "the item stays on its own turn");
+    assert.equal(sectionText(completed.handoff!.text, "notes"), "recorded before the turn ended");
+    assert.deepEqual(f.events.filter(event => event === "replaceSession"), ["replaceSession"]);
+  }
+});
+
+test("a stop fails an open compaction, keeps the thread's session, and a later turn end changes nothing", async () => {
+  for (const mode of ["turn", "live"] as const) {
+    const f = fixture();
+    const work = mode === "turn" ? f.owner.compactInTurn(threadId, Object.freeze({ threadId })) : null;
+    const rejected = work ? assert.rejects(work, { name: "WorkbenchCompactionStoppedError" }) : null;
+    if (work) await f.opened();
+    else await f.owner.start(threadId);
+    await f.owner.stop(threadId);
+    await f.endTurn("interrupted", mode === "turn" ? workTurn : liveTurn);
+    await rejected;
+    await f.settled();
+    assert.equal(f.owner.isCompacting(threadId), false, mode);
+    assert.equal(f.records.at(-1)!.phase, "failed", mode);
+    assert.equal(f.openings.length, mode === "turn" ? 1 : 0, "a stopped compaction never resumes");
+    assert.equal(f.events.includes("replaceSession"), false, "the thread stays on its session");
+    if (mode === "live") assert.equal(f.events.includes("queue delivered"), false);
+  }
+});
+
+test("a provider restart notice adds compaction context only for the open hidden compaction turn", async () => {
   const f = fixture();
+  assert.equal(await f.owner.restartNotice(threadId, workTurn), null, "no compaction open");
   const work = f.owner.compactInTurn(threadId, Object.freeze({ threadId }));
   await f.opened();
-  await f.owner.start(threadId);
-  f.owner.note(threadId, "recorded before the provider error");
-  await f.endTurn("failed", workTurn);
-  assert.match(f.openings[1]!, /body of wb\/compaction\/resume\.md/u);
-  assert.equal(f.owner.isCompactionTurn(threadId, resumeTurn), true, "the resume turn is compaction work too");
-  assert.equal(f.events.includes("replaceSession"), false, "a resume stays on the warm session");
-  await f.endTurn("completed", resumeTurn);
+  assert.equal(await f.owner.restartNotice(threadId, workTurn), "body of wb/compaction/restarted.md");
+  assert.equal(await f.owner.restartNotice(threadId, liveTurn), null, "another turn of the thread");
+  await f.endTurn("completed", workTurn);
   await work;
-  const completed = f.records.at(-1)!;
-  assert.deepEqual([completed.phase, completed.turnId], ["completed", workTurn], "the item stays on its own turn");
-  assert.equal(sectionText(completed.handoff!.text, "notes"), "recorded before the provider error");
-  assert.deepEqual(f.events.filter(event => event === "replaceSession"), ["replaceSession"]);
+  assert.equal(await f.owner.restartNotice(threadId, workTurn), null, "compaction finished");
 });
 
 test("a hidden compaction turn failing again, or once the cache is cold, recovers context on the fresh session", async () => {

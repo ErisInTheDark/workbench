@@ -2,9 +2,9 @@
  * Exports:
  * - WorkbenchOpenCodeClient: typed client for the user's companion-capable shared OpenCode service.
  * - OpenCodeWorkbenchConfig: where the service loads Workbench's generated provider config from, or why it can't.
- * - OpenCodeServiceControllerOptions: injectable service discovery and client construction.
+ * - OpenCodeServiceControllerOptions: injectable service discovery, client construction and stop settle window.
  * - default OpenCodeServiceController: own reload-safe companion service startup, suspension until rollback, replacement of
- *   an unreachable service, and model warming.
+ *   an unreachable service, stops that end running sessions first so OpenCode never resumes them itself, and model warming.
  */
 import { logProcess, type ProcessLogPort } from "workbench-shared/process/process-log";
 import type { OpenCodeClient } from "@opencode/client";
@@ -36,7 +36,12 @@ export interface OpenCodeServiceControllerOptions {
   resolveRuntime: (dataRoot: string) => { executable: string; version: string };
   pluginSource?: string;
   log?: ProcessLogPort;
+  /** Bounds how long a stop waits for its running sessions to settle; defaults to `OPENCODE_STOP_SETTLE_MS`. */
+  createStopSettleSignal?: () => AbortSignal;
 }
+
+/** A wedged service must not block its own replacement; sessions still running past this resume once it boots again. */
+const OPENCODE_STOP_SETTLE_MS = 10_000;
 
 function serviceEnvironment(
   environment: NodeJS.ProcessEnv,
@@ -313,30 +318,49 @@ export default class OpenCodeServiceController {
     }
   }
 
-  private async stopOwnedService() {
+  /** `client` reaches the service being stopped, so its running sessions end before it does. */
+  private async stopOwnedService(client: WorkbenchOpenCodeClient | null = null) {
     if (!this.active) return;
     this.stopping ??= Promise.resolve().then(async () => {
+      if (client) await this.interruptRunningSessions(client);
       await this.stopService?.({ file: this.serviceFile, pty: "handoff" });
       this.active = false;
     }).finally(() => { this.stopping = null; });
     await this.stopping;
   }
 
+  /**
+   * OpenCode keeps a stopped service's running sessions claimed and resumes them itself on its next boot, telling the agent only
+   * to continue. Interrupting first ends them as ordinary turns, so Workbench continues them instead.
+   */
+  private async interruptRunningSessions(client: WorkbenchOpenCodeClient) {
+    const signal = this.options.createStopSettleSignal?.() ?? AbortSignal.timeout(OPENCODE_STOP_SETTLE_MS);
+    try {
+      signal.throwIfAborted();
+      const running = Object.keys(await client.session.active({ signal }));
+      const settled = await Promise.allSettled(running.map(async sessionID => {
+        await client.session.interrupt({ sessionID }, { signal });
+        await client.session.wait({ sessionID }, { signal });
+      }));
+      const unsettled = settled.filter(result => result.status === "rejected").length;
+      if (unsettled) throw new Error(`${unsettled} of ${running.length} session(s) did not settle; OpenCode resumes them when it next boots.`);
+    } catch (error) {
+      (this.options.log ?? logProcess)({ source: "OPENCODE", subject: "session interruption before stop", status: "failed", error });
+    }
+  }
+
   private async retireGeneration(reason: Error, options: { drain: boolean; renew: boolean }) {
     const shouldResume = this.active || this.client !== null || this.acquiring !== null;
     const acquiring = this.acquiring;
+    const client = this.client;
     const catalogues = [...this.modelCatalogs.values()].flatMap(entry => entry.kind === "loading" ? [entry.reading] : []);
     this.lifetime.abort(reason);
     this.client = null;
     if (!options.drain) this.acquiring = null;
     this.modelCatalogs.clear();
-    if (options.drain) {
-      await Promise.allSettled([
-        ...(acquiring ? [acquiring] : []),
-        ...catalogues,
-      ]);
-    }
-    await this.stopOwnedService();
+    const acquired = options.drain && acquiring ? await acquiring.catch(() => null) : null;
+    if (options.drain) await Promise.allSettled(catalogues);
+    await this.stopOwnedService(client ?? acquired);
     if (options.renew) this.lifetime = new AbortController();
     return shouldResume;
   }

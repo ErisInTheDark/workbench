@@ -1,9 +1,9 @@
 /*
  * Exports:
  * - WorkbenchTurnContinuationTarget: one thread turn a hidden continuation follows.
- * - WorkbenchTurnContinuationOptions: lifecycle reads, interruption, hidden-turn admission and failure ports.
+ * - WorkbenchTurnContinuationOptions: lifecycle reads, interruption, hidden-turn admission, restart notice and failure ports.
  * - WorkbenchTurnAutoResume: what one auto resume sends, and its outcome callbacks.
- * - default WorkbenchTurnContinuationController: start hidden Workbench turns for every provider, waking agents whose turn ended unfinished, refreshing live turns on request and carrying out auto resumes; a stop cancels them.
+ * - default WorkbenchTurnContinuationController: start hidden Workbench turns for every provider, waking agents whose turn ended unfinished, refreshing live turns on request and carrying out auto resumes; a stop cancels them. Tells a turn its provider resumed itself after a restart what happened.
  */
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchHarness } from "workbench-shared/types";
@@ -31,6 +31,8 @@ export interface WorkbenchTurnContinuationOptions {
   interrupt(harness: WorkbenchHarness, threadId: WorkbenchThreadId): Promise<void>;
   admitHiddenTurn(harness: WorkbenchHarness, turn: WorkbenchProviderHiddenTurn): Promise<"started" | "superseded" | "held">;
   reportFailed(projectId: ProjectId, harness: WorkbenchHarness, threadId: WorkbenchThreadId): Promise<unknown>;
+  /** Tell a turn its provider resumed itself after a restart what happened, steering the running turn. */
+  tellResumedAfterRestart(harness: WorkbenchHarness, target: WorkbenchTurnContinuationTarget): Promise<void>;
   log: ProcessLogPort;
 }
 
@@ -74,6 +76,12 @@ export default class WorkbenchTurnContinuationController {
 
   /** React to a settled lifecycle observation; continuation itself runs later on the recovery coordinator. */
   observe(harness: WorkbenchHarness, facts: WorkbenchProviderObservation, lifecycle: WorkbenchThreadLifecycle | null) {
+    const resumed = facts.resumedAfterRestart;
+    if (resumed && !this.generation.signal.aborted) {
+      void this.options.tellResumedAfterRestart(harness, resumed).catch((error: unknown) => {
+        this.options.log({ source: "THREAD", subject: `${resumed.threadId} provider restart notice`, status: "failed", detail: harness, error });
+      });
+    }
     const event = facts.lifecycle?.event;
     if (!facts.lifecycle || event?.kind !== "turnCompleted" || event.status !== "completed") return;
     if (this.generation.signal.aborted || !this.options.coordinator.shouldContinue(lifecycle)) return;

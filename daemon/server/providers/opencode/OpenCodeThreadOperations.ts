@@ -2,7 +2,8 @@
  * Exports:
  * - OpenCodeThreadOperationsOptions: provider-local dependencies for native session operations.
  * - OpenCodeNativeActivity: one connection-recovery observation from native session state.
- * - default OpenCodeThreadOperations: own OpenCode thread admission, session relocation and interruption, canonical history, and session usage hydration.
+ * - default OpenCodeThreadOperations: own OpenCode thread admission, session relocation and interruption, canonical history, session usage
+ *   hydration, and turns OpenCode resumed itself after a restart (reported for the thread's session, interrupted in a session it left).
  */
 import { pathToFileURL } from "node:url";
 import { logProcess } from "workbench-shared/process/process-log";
@@ -10,7 +11,7 @@ import { randomUUID } from "node:crypto";
 import { describeErrorCauseChain } from "workbench-shared/process/error-cause-chain";
 import type { SessionInboxInfo, SessionInfo, SessionMessageInfo, SessionMessageUser } from "@opencode/client";
 import {
-  NativeThreadIdSchema, ThreadReferenceSchema, WorkbenchItemIdSchema, WorkbenchThreadIdSchema,
+  NativeThreadIdSchema, NativeTurnIdSchema, ThreadReferenceSchema, WorkbenchItemIdSchema, WorkbenchThreadIdSchema,
   type ProjectId, type WorkbenchThreadId, type WorkbenchTurnId, WorkbenchTurnIdSchema, TurnReferenceSchema,
 } from "workbench-shared/workbench/identity";
 import type { WorkbenchProviderThreads, WorkbenchProviderTranscriptReconcile } from "workbench-shared/workbench/provider/provider-thread";
@@ -32,9 +33,11 @@ import type WorkbenchThreadStateFeature from "../../thread/WorkbenchThreadStateF
 import type OpenCodeManagedSessionController from "./OpenCodeManagedSessionController";
 import type { WorkbenchOpenCodeClient } from "./OpenCodeServiceController";
 import OpenCodeTranscriptAdapter, {
+  isOpenCodeTurnRoot,
   openCodeTokenBreakdown,
   subtractOpenCodeTokenBreakdowns,
 } from "./OpenCodeTranscriptAdapter";
+import { isWorkbenchProviderRestartNotice } from "workbench-shared/workbench/thread/thread-recovery-message";
 import type WorkbenchTranscriptReader from "../../transcript/WorkbenchTranscriptReader";
 import type { WorkbenchProviderCaller, WorkbenchToolTranscript, WorkbenchToolTranscriptReference, ProviderToolResult } from "../provider-execution";
 import type { ToolResultSpill } from "../../database/transcript/workbench-transcript-types";
@@ -115,7 +118,12 @@ export interface OpenCodeNativeActivity {
   outcome: SessionInfo["outcome"] | null;
   idleAt: number | null;
   maintenance: boolean;
+  /** OpenCode resumed this turn itself after its service restarted; the agent has not been told yet. */
+  resumedAfterRestart: boolean;
 }
+
+/** Messages read per page while looking back for a restart notice; a resume is found within its turn's newest messages. */
+const RESTART_NOTICE_PAGE = 20;
 
 function modelRef(model: string, effort: string | null | undefined) {
   const separator = model.indexOf("/");
@@ -192,6 +200,8 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
   private readonly pendingSteers = new Map<string, Map<string, WorkbenchSteerHistoryEntry>>();
   private readonly pendingSteerSessions = new Map<string, Set<string>>();
   private readonly requestedInterruptions = new Set<string>();
+  /** Restart notices already reported or acted on; Workbench's own notice answers them durably once it reaches the session. */
+  private readonly answeredRestartNotices = new Set<string>();
 
   readonly history = {
     materialize: async (threadId: string, turnId: string | null, signal: AbortSignal) => {
@@ -875,6 +885,62 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
     return observations;
   }
 
+  /**
+   * Whether OpenCode resumed this session's turn itself after its service restarted, with its own "continue" notice no Workbench
+   * notice has answered yet: `resumed` once per notice while the session is its thread's current one; a session its thread left is
+   * `interrupted` instead, since nobody there can be told. Executions Workbench is admitting are its own.
+   */
+  async restartResumption(sessionID: string, signal = this.options.signal): Promise<"resumed" | "interrupted" | null> {
+    if (this.executions.get(sessionID)?.admission) return null;
+    try {
+      return await this.readRestartResumption(sessionID, signal);
+    } catch (error) {
+      if (signal.aborted) throw error;
+      // Only the notice is lost; the turn itself must still be adopted.
+      logProcess({ source: "OPENCODE", subject: `session ${sessionID} restart resumption check`, status: "failed", error });
+      return null;
+    }
+  }
+
+  private async readRestartResumption(sessionID: string, signal: AbortSignal): Promise<"resumed" | "interrupted" | null> {
+    const client = await this.options.acquire();
+    const walk = await this.unansweredRestartNotice(client, sessionID, signal);
+    if (!walk) return null;
+    const session = this.sessions.get(sessionID) ?? await client.session.get({ sessionID }, { signal });
+    const native = {
+      harness: "opencode" as const, nativeLocation: session.location.directory, nativeThreadId: NativeThreadIdSchema.parse(sessionID),
+    };
+    const bound = this.options.identities.findNativeThread(native);
+    const left = !bound && walk.rootId !== null
+      && this.options.identities.findNativeTurn({ ...native, nativeTurnId: NativeTurnIdSchema.parse(walk.rootId) });
+    if (this.answeredRestartNotices.has(walk.noticeId) || (!bound && !left)) return null;
+    this.answeredRestartNotices.add(walk.noticeId);
+    if (bound) return "resumed";
+    await client.session.interrupt({ sessionID }, { signal });
+    logProcess({ source: "OPENCODE", subject: `session ${sessionID} resumed after restart`, status: "refused", detail: "its thread left this session; interrupted" });
+    return "interrupted";
+  }
+
+  /** The newest restart notice back to the turn root, unless a Workbench notice or a newer turn already answered it. */
+  private async unansweredRestartNotice(client: WorkbenchOpenCodeClient, sessionID: string, signal: AbortSignal) {
+    let noticeId: string | null = null;
+    let cursor: string | null = null;
+    do {
+      const page = await client.message.list(
+        { sessionID, limit: RESTART_NOTICE_PAGE, ...cursor === null ? { order: "desc" as const } : { cursor } },
+        { signal },
+      );
+      for (const message of page.data) {
+        if (isOpenCodeTurnRoot(message)) return noticeId ? { noticeId, rootId: message.id } : null;
+        if (message.type !== "synthetic" || noticeId) continue;
+        if (isWorkbenchProviderRestartNotice(message.text)) return null;
+        if (message.metadata?.notice === "restart") noticeId = message.id;
+      }
+      cursor = page.data.length ? page.cursor.next ?? null : null;
+    } while (cursor !== null);
+    return noticeId ? { noticeId, rootId: null } : null;
+  }
+
   private async sessionActivity(
     client: WorkbenchOpenCodeClient,
     sessionID: string,
@@ -884,6 +950,8 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
     wasTouched: (sessionID: string) => boolean,
   ): Promise<OpenCodeNativeActivity | null> {
     if (wasTouched(sessionID)) return null;
+    const resumption = nativeActive ? await this.restartResumption(sessionID, signal) : null;
+    if (resumption === "interrupted" || wasTouched(sessionID)) return null;
     if (!this.executions.has(sessionID) && !this.sessions.has(sessionID)) {
       const session = await client.session.get({ sessionID }, { signal });
       const admitted = this.options.identities.findNativeThread({
@@ -916,6 +984,7 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
       active: nativeActive && turn?.status === "inProgress",
       outcome: identity.outcome, idleAt: identity.idleAt,
       maintenance: identity.maintenance && !interruptedRoot,
+      resumedAfterRestart: resumption === "resumed",
     };
   }
 

@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchThreadActionOwners: shared identity, profile/state, project, virtual-steer and transcript owners.
- * - default WorkbenchThreadActionController: own WB actions, user messages held on receipt then routed (bouncing only on a published compaction cause; background questionnaire answers route the same way), full thread stop halting the thread's subagents, user shell stops and queue skips, user wait cuts, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, user compaction that opens before holding its questionnaire, virtual-steer routing, compaction-queue adoption, agent messages queued behind compaction or held for the user and opening the next admitted input, reaction-only answers admitted as user steers that steer a running turn or else become holds opening the next input without starting one, queued messages kept for a questionnaire's answer, and steer redelivery.
+ * - default WorkbenchThreadActionController: own WB actions, user messages held on receipt then routed (bouncing only on a published compaction cause; background questionnaire answers route the same way), full thread stop failing the thread's compaction and halting its subagents, user shell stops and queue skips, user wait cuts, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, user compaction that opens before holding its questionnaire, virtual-steer routing, compaction-queue adoption, agent messages queued behind compaction or held for the user and opening the next admitted input, reaction-only answers admitted as user steers that steer a running turn or else become holds opening the next input without starting one, queued messages kept for a questionnaire's answer, and steer redelivery.
  */
 import { randomUUID } from "node:crypto";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -22,6 +22,7 @@ import type { DaemonTranscriptRegistration } from "../daemon-runtime-objects";
 import type { WorkbenchAgentMcpRequestRegistry } from "../agent/workbench-agent-mcp-request-registry";
 import type WorkbenchTurnSettlementController from "../turn/WorkbenchTurnSettlementController";
 import type WorkbenchTurnContinuationController from "../turn/WorkbenchTurnContinuationController";
+import type WorkbenchThreadHandoffController from "../turn/WorkbenchThreadHandoffController";
 import type { WorkbenchThreadLaunchLocation } from "workbench-shared/workbench/thread/thread-launch";
 import type WorkbenchApprovalController from "../interactions/WorkbenchApprovalController";
 import type WorkbenchProviderDispatcher from "../providers/WorkbenchProviderDispatcher";
@@ -78,6 +79,8 @@ export interface WorkbenchThreadActionOwners {
   settlement: Pick<WorkbenchTurnSettlementController, "settleIfOrphaned">;
   /** Workbench-started hidden turns (refresh, unfinished continuation) that a stop must win against. */
   continuations: Pick<WorkbenchTurnContinuationController, "cancel">;
+  /** A stop fails the thread's running compaction, so its queued messages are never delivered. */
+  handoffs: Pick<WorkbenchThreadHandoffController, "stop">;
   providers: Pick<WorkbenchProviderDispatcher, "get" | "submitWithinAdmission">;
   projects: Pick<WorkbenchProjectCatalogController, "resolveProjectById">;
   identities: Pick<WorkbenchThreadIdentityController, "resolve" | "resolveTurn">;
@@ -490,6 +493,7 @@ export default class WorkbenchThreadActionController {
   async stopThread(threadId: WorkbenchThreadId, cause: SubagentStopCause = "parentStopped") {
     const target = await this.target(threadId);
     await this.owners.continuations.cancel(target.identity.threadId);
+    await this.owners.handoffs.stop(target.identity.threadId);
     const turn = await target.provider.threads.latestTurn(target.identity.threadId);
     if (turn?.status === "inProgress") await this.interruptThread(target);
     const entry = await this.owners.state.getCanonicalThreadEntry(target.identity.projectId, target.identity.threadId);
@@ -502,6 +506,7 @@ export default class WorkbenchThreadActionController {
   private async stop(input: WorkbenchThreadStop, connectionId?: string): Promise<{ ok: true }> {
     const target = await this.target(input.threadId);
     await this.owners.continuations.cancel(target.identity.threadId);
+    await this.owners.handoffs.stop(target.identity.threadId);
     // Only names the turn a stop moment marks; the stop itself never waits on it.
     const turn = await target.provider.threads.latestTurn(target.identity.threadId).catch(() => null);
     await this.interruptThread(target);

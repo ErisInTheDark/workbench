@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchCoreSubagentsFeature: build subagent relationships and settle/handover, promotion, user decision forwarding (approvals and permission questionnaires), parent notices of waiting children, agent messages and their waits, subagent turn queues, the live facts an unsettled list shows, the account limits profile listings show, and the shell policy stops children owe their parents.
+ * - default WorkbenchCoreSubagentsFeature: build subagent relationships and settle/handover, promotion, user decision forwarding (approvals and permission questionnaires), parent notices of waiting children, agent messages and their waits (never ending while a child compacts), subagent turn queues, the live facts an unsettled list shows, the account limits profile listings show, and the shell policy stops children owe their parents.
  */
 import { ThreadReferenceSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema, type WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import { getProcessWorkbenchAgentMcpRequestRegistry } from "../agent/workbench-agent-mcp-request-registry";
@@ -19,6 +19,7 @@ import type WorkbenchQuestionnaireResponseController from "../interactions/Workb
 import type { ChildUserDecision } from "../subagents/subagent-approvals";
 import { WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX } from "workbench-shared/workbench/thread/thread-questionnaire-identity";
 import WorkbenchSubagentFeature from "../subagents/WorkbenchSubagentFeature";
+import type { WorkbenchSubagentCompaction } from "../subagents/WorkbenchSubagentController";
 import WorkbenchSubagentQueueController, { type WorkbenchSubagentQueueHandoff } from "../subagents/WorkbenchSubagentQueueController";
 import type WorkbenchThreadActionController from "../thread/WorkbenchThreadActionController";
 import type WorkbenchTaskSliceController from "../thread/WorkbenchTaskSliceController";
@@ -55,6 +56,7 @@ export default class WorkbenchCoreSubagentsFeature {
     threadState: WorkbenchThreadStateFeature;
     facts: Pick<WorkbenchThreadFactsFeature, "settlementHold" | "todos" | "networkHistory" | "instructionSelection" | "agentContext">;
     gitArc: Pick<WorkbenchGitArcFeature, "executeRequest" | "waits">;
+    compaction: WorkbenchSubagentCompaction;
     /** Built after this feature, read at call time. */
     approvals: () => Pick<WorkbenchApprovalController, "list" | "pendingFor" | "decide" | "request">;
     questionnaires: () => Pick<WorkbenchQuestionnaireController, "canDeliver" | "deliver" | "request">;
@@ -84,6 +86,7 @@ export default class WorkbenchCoreSubagentsFeature {
         subscribePending: listener => this.messages.subscribePending(listener),
       },
       gitWaits: ports.gitArc.waits,
+      compaction: ports.compaction,
       identities,
       // Queues are built last in this feature; a note asked for before then has nothing to report.
       queueReleaseNote: threadId => (this.queues as WorkbenchSubagentQueueController | undefined)?.takeReleaseNote(threadId) ?? null,

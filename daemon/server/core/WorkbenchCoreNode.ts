@@ -375,6 +375,10 @@ function createWorkbenchCoreFeature(
     network, workbenchOrigin: context.localDaemonOrigin,
     database, transcript, identities: threadIdentity, lookup, projectCatalog, profileStore, threadState: threadStateFeature, facts, gitArc,
     accountLimits,
+    compaction: {
+      isCompacting: async threadId => (await summaries.read(threadId))?.summary.facts.compacting === true,
+      subscribe: listener => summaries.subscribe(listener),
+    },
     approvals: () => interactions.approvals,
     questionnaires: () => interactions.questionnaires,
     questionnaireResponses: () => interactions.questionnaireResponses,
@@ -525,6 +529,7 @@ function createWorkbenchCoreFeature(
     shells: getProcessWorkbenchAgentMcpRequestRegistry(),
     settlement: turnSettlement,
     continuations,
+    handoffs: threadHandoffs,
     providers, projects: projectCatalog, identities: threadIdentity,
     profiles: threadStateFeature, state: threadStateController,
     skills: facts.skills, components: facts.components, goals: facts.goals, todos: facts.todos, addressedFeedback: facts.addressedFeedback, vis,

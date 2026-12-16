@@ -1,4 +1,4 @@
-/* Exports: none. Protect OpenCode admission, thread interruption, questionnaire history and message pagination. */
+/* Exports: none. Protect OpenCode admission, thread interruption, questionnaire history, message pagination and turns OpenCode resumed itself. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -12,6 +12,7 @@ import type { WorkbenchQuestionnaireHistoryEntryState, WorkbenchThreadLifecycle 
 import {
   createWorkbenchQuestionnaireResponseInput,
   WORKBENCH_THREAD_WORKING_STATUS_MESSAGE,
+  wrapWorkbenchProviderRestartNotice,
 } from "workbench-shared/workbench/thread/thread-recovery-message";
 import type OpenCodeManagedSessionController from "./OpenCodeManagedSessionController";
 import OpenCodeTranscriptAdapter from "./OpenCodeTranscriptAdapter";
@@ -1583,6 +1584,52 @@ test("connection recovery retires only the interrupted turn's undelivered queue 
   // One session's failure must not reject the connection-wide reconciliation.
   assert.deepEqual(await owner.reconcileActivity(new AbortController().signal, () => false), []);
   assert.ok(warnings.some(message => message.includes(nativeThreadId) && message.includes("native cancel failed")));
+});
+
+test("a turn OpenCode resumed itself after a restart is reported once, and one in a session its thread left is interrupted", async t => {
+  const warnings: string[] = [];
+  t.mock.method(console, "error", (message: string) => { warnings.push(message); });
+  const restartNotice = (id: string) => ({
+    id, type: "synthetic", time: { created: 5 }, metadata: { notice: "restart" },
+    text: "The server restarted while you were working. Continue from where you left off without repeating completed work.",
+  });
+  const root = (id: string) => ({ id, type: "user", time: { created: 1 }, text: "work" });
+  const told = { id: "msg_told", type: "synthetic", time: { created: 6 }, text: wrapWorkbenchProviderRestartNotice("told") };
+  let current = [restartNotice("msg_notice"), { id: "msg_step", type: "assistant", time: { created: 4 } }, root("msg_root")];
+  const interrupted: string[] = [];
+  const owner = operations({
+    session: {
+      active: async () => ({ [nativeThreadId]: { type: "running" }, "left-session": { type: "running" } }),
+      get: async ({ sessionID }: { sessionID: string }) => ({ ...session, id: sessionID }),
+      interrupt: async ({ sessionID }: { sessionID: string }) => { interrupted.push(sessionID); },
+    },
+    message: {
+      list: async ({ sessionID }: { sessionID: string }) => ({
+        data: sessionID === nativeThreadId ? current : [restartNotice("msg_left_notice"), root("msg_left_root")], cursor: {},
+      }),
+    },
+  }, { record: async () => ({ threadId, latestTurnId: turnId, latestTurnState: "inProgress" }) });
+  const options = Reflect.get(owner, "options") as { identities: object };
+  Object.assign(options, { identities: {
+    ...options.identities,
+    findNativeTurn: ({ nativeThreadId: session, nativeTurnId: root }: { nativeThreadId: string; nativeTurnId: string }) =>
+      session === "left-session" && root === "msg_left_root" ? { threadId, turnId } : undefined,
+  } });
+  owner.markExecutionStarted(nativeThreadId);
+  const signal = new AbortController().signal;
+
+  const resumed = await owner.reconcileActivity(signal, () => false);
+  assert.deepEqual(resumed.map(fact => [fact.sessionID, fact.active, fact.resumedAfterRestart]), [[nativeThreadId, true, true]]);
+  assert.deepEqual(interrupted, ["left-session"], "nobody can be told in a session the thread left");
+  assert.ok(warnings.some(message => message.includes("left-session")));
+  assert.deepEqual((await owner.reconcileActivity(signal, () => false)).map(fact => fact.resumedAfterRestart), [false], "told once");
+
+  current = [restartNotice("msg_next"), root("msg_next_root")];
+  assert.equal(await owner.restartResumption(nativeThreadId), "resumed", "a later resume after another restart");
+  current = [told, restartNotice("msg_old_generation"), root("msg_root")];
+  assert.equal(await owner.restartResumption(nativeThreadId), null, "Workbench's notice answers it, even from an earlier generation");
+  current = [root("msg_new_turn"), restartNotice("msg_before_turn")];
+  assert.equal(await owner.restartResumption(nativeThreadId), null, "a turn Workbench admitted since");
 });
 
 test("native idle history prevents a stale active snapshot from reopening a turn", async () => {

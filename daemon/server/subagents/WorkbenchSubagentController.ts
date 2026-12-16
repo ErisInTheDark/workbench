@@ -1,7 +1,8 @@
 /*
  * Exports:
- * - WorkbenchSubagentControllerOptions: provider operations, durable store, message/claim-wait observations, settle handover ports and validated project dependencies.
- * - default WorkbenchSubagentController: own durable parent-child metadata, authorization, cross-harness lifecycle, per-child settlement with optional handover and the lanes left working after it, promotion into top-level threads and the user taking a promoted child back, forwarding or denying children's user decisions (approvals and permission requests), parents' shell policies and the children a shell audit reads, the live facts an unsettled list shows, the quota usage a profile listing shows, and waits that end on caller abort or runtime drain, reporting shell policy stops; children in other folders or on other daemons go through WorkbenchRemoteSubagents.
+ * - WorkbenchSubagentControllerOptions: provider operations, durable store, message/claim-wait/compaction observations, settle handover ports and validated project dependencies.
+ * - WorkbenchSubagentCompaction: whether a child is compacting now, and its changes.
+ * - default WorkbenchSubagentController: own durable parent-child metadata, authorization, cross-harness lifecycle, per-child settlement with optional handover and the lanes left working after it, promotion into top-level threads and the user taking a promoted child back, forwarding or denying children's user decisions (approvals and permission requests), parents' shell policies and the children a shell audit reads, the live facts an unsettled list shows, the quota usage a profile listing shows, and waits that end on caller abort or runtime drain (never while a child compacts), reporting shell policy stops; children in other folders or on other daemons go through WorkbenchRemoteSubagents.
  */
 import { randomUUID } from "node:crypto";
 
@@ -138,6 +139,13 @@ export interface WorkbenchSubagentControllerOptions {
   taskSlices?: () => Pick<WorkbenchTaskSliceController, "wait"> | null;
   /** One provider's account limits, for the quota usage a profile listing shows; absent lists profiles without usage. */
   readLimits?: SubagentLimitsRead;
+  /** Whether a child is compacting now, and each change of it; absent treats no child as compacting. */
+  compaction?: WorkbenchSubagentCompaction;
+}
+
+export interface WorkbenchSubagentCompaction {
+  isCompacting(threadId: WorkbenchThreadId): Promise<boolean>;
+  subscribe(listener: (threadId: string) => void): () => void;
 }
 
 function renderTaskSliceWaitOutput(sliceId: string, title: string, state: WorkbenchTaskSliceState, runName: string | null) {
@@ -216,6 +224,7 @@ export default class WorkbenchSubagentController {
   private readonly promoteThread: WorkbenchSubagentControllerOptions["promoteThread"];
   private readonly decisions: WorkbenchSubagentControllerOptions["decisions"];
   private readonly readLimits: WorkbenchSubagentControllerOptions["readLimits"];
+  private readonly compaction: WorkbenchSubagentControllerOptions["compaction"];
   /** Aborts every wait when the runtime drains, so long waits re-enter the next generation. */
   private readonly lifetime = new AbortController();
   private active = true;
@@ -247,8 +256,10 @@ export default class WorkbenchSubagentController {
     decisions,
     taskSlices,
     readLimits,
+    compaction,
   }: WorkbenchSubagentControllerOptions) {
     this.readLimits = readLimits;
+    this.compaction = compaction;
     this.remote = remote;
     this.network = network;
     this.promoteThread = promoteThread;
@@ -775,10 +786,11 @@ export default class WorkbenchSubagentController {
         for (const record of records) {
           const entry = await this.threadState!.getEntry(record.projectId, record.threadId);
           if (signal.aborted) throw signal.reason;
-          if (entry?.entryKind === "subagent" && (entry.pinned || entry.lifecycle.kind !== "working")) return { kind: "lifecycle", entry, record };
+          if (entry?.entryKind === "subagent" && await this.childTurnEnded(entry)) return { kind: "lifecycle", entry, record };
         }
         return null;
       };
+      const reselect = () => { void selectReady().then(value => { if (value) selected.resolve(value); }, selected.reject); };
       const selected = Promise.withResolvers<Ready>();
       const onAbort = () => selected.reject(signal.reason);
       const unsubscribeMessages = this.messageWaits?.subscribePending(() => {
@@ -794,18 +806,22 @@ export default class WorkbenchSubagentController {
         if (entry.entryKind !== "subagent" || projectId !== records[0]!.projectId || !recordIds.has(entry.threadId)) return;
         if (!entry.pinned && entry.lifecycle.kind === "working") return;
         const record = records.find(candidate => candidate.threadId === entry.threadId);
-        if (record) selected.resolve({ kind: "lifecycle", entry, record });
+        if (!record) return;
+        void this.childTurnEnded(entry).then(ended => { if (ended) selected.resolve({ kind: "lifecycle", entry, record }); }, selected.reject);
       });
+      // A compaction ending moves no lifecycle, so its end must wake the wait itself.
+      const unsubscribeCompaction = this.compaction?.subscribe(threadId => { if (recordIds.has(threadId)) reselect(); });
       signal.addEventListener("abort", onAbort, { once: true });
       let ready: Ready;
       try {
         if (signal.aborted) onAbort();
-        else void selectReady().then(value => { if (value) selected.resolve(value); }, selected.reject);
+        else reselect();
         ready = await selected.promise;
       } finally {
         unsubscribeMessages?.();
         unsubscribeClaims?.();
         unsubscribeState();
+        unsubscribeCompaction?.();
         signal.removeEventListener("abort", onAbort);
       }
       if (ready.kind === "message") return messageWaitOutput(ready.record);
@@ -907,7 +923,7 @@ export default class WorkbenchSubagentController {
             ? { ...result, output: formatUntrustedRemoteOutput({ hostname: record.location.hostname, source: `subagent ${record.name}` }, result.output) }
             : result;
         }
-        if (row && (row.pinned || row.lifecycle.kind !== "working")) {
+        if (row && (row.pinned || (row.lifecycle.kind !== "working" && !row.compacting))) {
           if (row.pinned) return { output: `Subagent ${record.name} (${threadId}) was locked by the user.` };
           const text = row.output ?? "";
           const output = record.location!.daemonId === self ? text
@@ -919,7 +935,7 @@ export default class WorkbenchSubagentController {
         }
         if (record.location || !this.threadState) continue;
         const entry = await this.threadState.getEntry(record.projectId, record.threadId);
-        if (entry?.entryKind !== "subagent" || (!entry.pinned && entry.lifecycle.kind === "working")) continue;
+        if (entry?.entryKind !== "subagent" || !await this.childTurnEnded(entry)) continue;
         if (entry.pinned) return { output: `Subagent ${record.name} (${threadId}) was locked by the user.` };
         const thread = await this.provider(this.threadProvider(record.threadId)).threads.readLatest(record.threadId);
         const pending = entry.lifecycle.kind === "needsAttention" && entry.lifecycle.reason === "pendingInput"
@@ -940,6 +956,8 @@ export default class WorkbenchSubagentController {
         this.threadState?.subscribe((_projectId, entry) => {
           if (entry.entryKind !== "draft" && records.some(record => record.threadId === entry.threadId)) woken.resolve();
         }) ?? (() => undefined),
+        this.compaction?.subscribe(threadId => { if (records.some(record => record.threadId === threadId)) woken.resolve(); })
+          ?? (() => undefined),
       ];
       try { await Promise.race([woken.promise, delay(REMOTE_WAIT_POLL_MS, signal)]); }
       finally { for (const stop of stops) stop(); }
@@ -958,6 +976,12 @@ export default class WorkbenchSubagentController {
     const thread = await this.provider(caller.harness).threads.read(caller.callerThreadId, { background: true });
     return { threadId: caller.callerThreadId, cwd: caller.cwd, projectId: caller.project.id,
       title: thread?.name?.trim() || thread?.agentNickname?.trim() || "agent" };
+  }
+
+  /** A wait answers once the child's turn ended; a hidden compaction moves no lifecycle, so the child is still working through it. */
+  private async childTurnEnded(entry: Extract<WorkbenchThreadSidebarEntry, { entryKind: "subagent" }>) {
+    if (entry.pinned) return true;
+    return entry.lifecycle.kind !== "working" && !await this.compaction?.isCompacting(entry.threadId);
   }
 
   /** A child's output with the shell policy stops its parent has not heard about. */

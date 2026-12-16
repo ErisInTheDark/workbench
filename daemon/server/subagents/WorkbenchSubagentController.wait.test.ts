@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - No production exports; protect subagent readiness, parent-message dependencies, subscription cleanup, and shared questionnaire reads.
+ * - No production exports; protect subagent readiness (never while a child compacts), parent-message dependencies, subscription cleanup, and shared questionnaire reads.
  */
 import assert from "node:assert/strict";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
@@ -244,6 +244,70 @@ for (const order of ["child-first", "parent-first", "during-read", "cancel", "re
     assert.equal((await childWait)?.kind, "message");
   });
 }
+
+test("a child compacting after its turn ended keeps the wait open until the compaction ends", async context => {
+  const cwd = process.cwd();
+  const projectId = testProjectIds.independent;
+  const childId = fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("compacting-child");
+  const record = summary({ cwd, projectId, name: "Mira", threadId: childId });
+  const identity = (threadId: string) => ({
+    threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId), projectId, projectRoot: cwd, bindings: [],
+  });
+  const entry: WorkbenchThreadSidebarEntry = {
+    ...record, entryKind: "subagent", provider: "codex", threadId: childId, activityAt: 1, pinned: false,
+    lifecycle: { kind: "needsAttention", reason: "interrupted", settled: false, turnId: fixtureIdentitySchemas.WorkbenchTurnIdSchema.parse("ended-turn") },
+  };
+  let compacting = true;
+  const compactionListeners = new Set<(threadId: string) => void>();
+  let stateListener: ((projectId: string, entry: WorkbenchThreadSidebarEntry) => void) | undefined;
+  const subscribed = Promise.withResolvers<void>();
+  const controller = new WorkbenchSubagentController({
+    identities: { resolve: async ({ threadId }) => identity(threadId), knownThread: identity, provider: () => "codex" },
+    publicThreadId: async threadId => fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId),
+    provider: () => ({ threads: { readLatest: async () => thread(childId, cwd, false) } }) as never,
+    stopThread: async () => { throw new Error("A wait must not stop children."); },
+    onRelationshipCommitted: async () => {},
+    resolveProjectFromCwd: async () => ({ cwd, project: { id: projectId }, root: {} }) as AgentEndpointProjectResolution,
+    profileStore: { read: async () => ({ profiles: [] }), mutate: async () => ({ profiles: [] }) },
+    subagentStore: {
+      getOwnedMany: async () => [record],
+      list: async () => ({ subagents: [record], nextCursor: null }),
+      remove: async () => {}, replace: async () => {},
+      reserve: async input => ({ ...input, directSubagentIndex: 0 }), ...noShellPolicy,
+    },
+    threadState: {
+      getEntry: async () => entry,
+      mutate: async () => { throw new Error("A wait must not change lifecycle."); },
+      subscribe: listener => {
+        stateListener = listener;
+        subscribed.resolve();
+        return () => { stateListener = undefined; };
+      },
+    },
+    compaction: {
+      isCompacting: async () => compacting,
+      subscribe: listener => {
+        compactionListeners.add(listener);
+        return () => { compactionListeners.delete(listener); };
+      },
+    },
+  });
+  context.after(() => controller.dispose());
+  let response: { result?: unknown } | undefined;
+  const wait = controller.handleRequest({
+    id: 1, method: "workbench/subagent/wait", params: { callerThreadId, cwd, threadIds: [childId], yieldUntil: Date.now() + 60_000 },
+  });
+  void wait.then(value => { response = value; });
+  await subscribed.promise;
+  stateListener?.(projectId, entry);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(response, undefined, "the ended turn's lifecycle is stale while its hidden compaction runs");
+  compacting = false;
+  for (const listener of compactionListeners) listener(childId);
+  const result = (await wait).result as { output: string };
+  assert.match(result.output, /Turn was interrupted/u);
+  assert.equal(compactionListeners.size, 0);
+});
 
 test("caller abort ends a wait still resolving its children", async context => {
   const cwd = process.cwd();

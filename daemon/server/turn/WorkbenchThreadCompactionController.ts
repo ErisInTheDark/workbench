@@ -5,7 +5,7 @@
  * - CompactionQueueHandoff: queued messages a retiring generation hands to the current one.
  * - heldSteerInput: convert message input to held-steer history input with explicit placeholders.
  * - default WorkbenchThreadCompactionController: own canonical compaction admission (the agent's hidden compaction turn runs inside it),
- *   failure settlement and the compaction queue: opened the moment a compaction is requested, in-admission delivery that opens the
+ *   failure and stop settlement and the compaction queue: opened the moment a compaction is requested, in-admission delivery that opens the
  *   fresh session before any triggering hidden turn, messages kept for a questionnaire still awaiting its answer, adoption of admission
  *   holds, generation handoff, stranded-hold retirement, and waiting for a thread's running compaction to settle.
  */
@@ -20,6 +20,7 @@ import type { WorkbenchThreadMessage } from "workbench-shared/workbench/thread/t
 import type { WorkbenchMessageContext } from "workbench-shared/workbench/provider/provider-input";
 import type { UserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { isWorkbenchBareResumeInput } from "workbench-shared/workbench/thread/thread-recovery-message";
+import { isWorkbenchCompactionStopped } from "./WorkbenchThreadHandoffController";
 import {
   WorkbenchThreadIdSchema, WorkbenchTurnIdSchema, type WorkbenchItemId, type WorkbenchThreadId, type WorkbenchTurnId,
 } from "workbench-shared/workbench/identity";
@@ -74,7 +75,7 @@ interface CompactionQueue {
   native: boolean;
 }
 
-type CompactionOutcome = "completed" | "failed" | "aborted";
+type CompactionOutcome = "completed" | "failed" | "stopped" | "aborted";
 
 interface HeldMessage {
   message: QueuedThreadMessage;
@@ -374,6 +375,7 @@ export default class WorkbenchThreadCompactionController {
   }
 
   private outcomeOf(error: unknown, signal?: AbortSignal): CompactionOutcome {
+    if (isWorkbenchCompactionStopped(error)) return "stopped";
     return signal?.aborted || this.retiring || error instanceof WorkbenchAdmissionDrainingError ? "aborted" : "failed";
   }
 
@@ -394,7 +396,7 @@ export default class WorkbenchThreadCompactionController {
 
   /**
    * Completed compaction delivers the queue in its own admission, except what a questionnaire still awaiting its answer keeps;
-   * failure leaves it undelivered; retirement hands it off.
+   * failure leaves it undelivered; a stop leaves it undelivered without error, so agent messages resend later; retirement hands it off.
    */
   private async settle(
     threadId: string,
@@ -413,6 +415,10 @@ export default class WorkbenchThreadCompactionController {
     if (!held.length) return;
     if (outcome === "failed") {
       await this.resolveHeld(threadId, held.map(({ copy }) => copy), "failed", COMPACTION_FAILED_ERROR);
+      return;
+    }
+    if (outcome === "stopped") {
+      await this.resolveHeld(threadId, held.map(({ copy }) => copy), "interrupted", null);
       return;
     }
     if (outcome === "completed" && ticket && !this.retiring) {

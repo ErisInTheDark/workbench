@@ -13,6 +13,9 @@ const modelApi = {
   default: async () => ({ data: null }),
 };
 
+/** A service running no sessions, so stopping it has nothing to interrupt. */
+const idleSessions = { active: async () => ({}) };
+
 test("a failed stop retains service ownership for the next cleanup attempt", async () => {
   let stops = 0;
   const controller = new OpenCodeServiceController({ resolveRuntime: testRuntime,
@@ -20,7 +23,7 @@ test("a failed stop retains service ownership for the next cleanup attempt", asy
     ensureService: async () => ({ url: "http://127.0.0.1:4096" }),
     createClient: () => ({
       model: modelApi,
-      plugin: { list: async () => ({ data: [{ id: "workbench", state: { status: "active" } }] }) },
+      plugin: { list: async () => ({ data: [{ id: "workbench", state: { status: "active" } }] }) }, session: idleSessions,
     }) as never,
     stopService: async () => { if (++stops === 1) throw new Error("stop failed"); },
   });
@@ -30,6 +33,60 @@ test("a failed stop retains service ownership for the next cleanup attempt", asy
     assert.equal(await controller.suspend(), true);
     assert.equal(stops, 2);
   } finally { await controller.dispose(); }
+});
+
+function sessionClient(order: string[], wait: (sessionID: string, signal?: AbortSignal) => Promise<void>) {
+  return {
+    model: modelApi,
+    plugin: { list: async () => ({ data: [{ id: "workbench", state: { status: "active" } }] }) },
+    session: {
+      active: async () => ({ first: {}, second: {} }),
+      interrupt: async ({ sessionID }: { sessionID: string }) => { order.push(`interrupt ${sessionID}`); return { interrupted: true }; },
+      wait: async ({ sessionID }: { sessionID: string }, options?: { signal?: AbortSignal }) => {
+        await wait(sessionID, options?.signal);
+        order.push(`idle ${sessionID}`);
+      },
+    },
+  };
+}
+
+test("stopping an owned service first interrupts and settles its running sessions, so OpenCode has none to resume", async () => {
+  const order: string[] = [];
+  const controller = new OpenCodeServiceController({ resolveRuntime: testRuntime,
+    prepareServiceDirectory: async () => {},
+    ensureService: async () => ({ url: "http://127.0.0.1:4096" }),
+    createClient: () => sessionClient(order, async () => {}) as never,
+    stopService: async () => { order.push("stop"); },
+  });
+  await controller.acquire();
+  assert.equal(await controller.suspend(), true);
+  assert.deepEqual(order.slice(-1), ["stop"]);
+  assert.deepEqual(order.slice(0, -1).sort(), ["idle first", "idle second", "interrupt first", "interrupt second"]);
+  for (const sessionID of ["first", "second"]) {
+    assert.ok(order.indexOf(`interrupt ${sessionID}`) < order.indexOf(`idle ${sessionID}`));
+  }
+  await controller.dispose();
+});
+
+test("a session that never settles still lets the service stop", async () => {
+  const order: string[] = [];
+  const logs: string[] = [];
+  const controller = new OpenCodeServiceController({ resolveRuntime: testRuntime,
+    prepareServiceDirectory: async () => {},
+    ensureService: async () => ({ url: "http://127.0.0.1:4096" }),
+    createClient: () => sessionClient(order, async (sessionID, signal) => {
+      if (sessionID === "first") return;
+      await new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(signal.reason), { once: true }));
+    }) as never,
+    stopService: async () => { order.push("stop"); },
+    createStopSettleSignal: () => AbortSignal.abort(new Error("settle window elapsed")),
+    log: entry => logs.push(plainProcessLog(entry)),
+  });
+  await controller.acquire();
+  assert.equal(await controller.suspend(), true);
+  assert.deepEqual(order.slice(-1), ["stop"]);
+  assert.ok(logs.some(line => /session interruption before stop/u.test(line)));
+  await controller.dispose();
 });
 
 test("overlapping suspension and disposal share the same service stop", async () => {
@@ -43,7 +100,7 @@ test("overlapping suspension and disposal share the same service stop", async ()
     ensureService: async () => ({ url: "http://127.0.0.1:4096" }),
     createClient: () => ({
       model: modelApi,
-      plugin: { list: async () => ({ data: [{ id: "workbench", state: { status: "active" } }] }) },
+      plugin: { list: async () => ({ data: [{ id: "workbench", state: { status: "active" } }] }) }, session: idleSessions,
     }) as never,
     stopService: async () => {
       if (++stops > 1) throw new Error("duplicate stop");
@@ -67,6 +124,7 @@ test("coalesces acquisition through the dedicated Workbench OpenCode service", a
   let ensureOptions: EnsureOptions | undefined;
   const client = {
     model: modelApi,
+    session: idleSessions,
     plugin: {
       list: async () => ({ data: [{ id: "workbench", state: { status: "active" } }] }),
     },
@@ -158,6 +216,7 @@ test("allows failed dedicated-service acquisition to be retried", async () => {
   let attempts = 0;
   const client = {
     model: modelApi,
+    session: idleSessions,
     plugin: {
       list: async () => ({ data: [{ id: "workbench", state: { status: "active" } }] }),
     },
@@ -184,6 +243,7 @@ test("suspends active service ownership and refuses acquisition until resumed", 
   const clients = [1, 2].map(id => ({
     id,
     model: modelApi,
+    session: idleSessions,
     plugin: {
       list: async () => ({ data: [{ id: "workbench", state: { status: "active" } }] }),
     },
@@ -223,7 +283,7 @@ test("an unreachable service is replaced on the next acquisition, ignoring stale
   const clients = [1, 2].map(id => ({
     id,
     model: modelApi,
-    plugin: { list: async () => ({ data: [{ id: "workbench", state: { status: "active" } }] }) },
+    plugin: { list: async () => ({ data: [{ id: "workbench", state: { status: "active" } }] }) }, session: idleSessions,
   }));
   const controller = new OpenCodeServiceController({ resolveRuntime: testRuntime,
     prepareServiceDirectory: async () => undefined,
@@ -246,7 +306,7 @@ test("an unreachable service is replaced on the next acquisition, ignoring stale
 test("coalesces model catalogues by directory and invalidates provider changes", async () => {
   let lists = 0;
   const client = {
-    plugin: { list: async () => ({ data: [{ id: "workbench", state: { status: "active" } }] }) },
+    plugin: { list: async () => ({ data: [{ id: "workbench", state: { status: "active" } }] }) }, session: idleSessions,
     model: {
       list: async () => {
         lists++;
@@ -279,7 +339,7 @@ test("explicit model refresh replaces a ready catalogue and shares the next nati
   let lists = 0;
   const next = Promise.withResolvers<{ data: Array<{ id: string }> }>();
   const client = {
-    plugin: { list: async () => ({ data: [{ id: "workbench", state: { status: "active" } }] }) },
+    plugin: { list: async () => ({ data: [{ id: "workbench", state: { status: "active" } }] }) }, session: idleSessions,
     model: {
       list: async () => ++lists === 1 ? { data: [{ id: "old" }] } : next.promise,
       default: async () => ({ data: null }),
@@ -308,7 +368,7 @@ test("service acquisition warms models before a picker asks, and an empty warm r
   const first = Promise.withResolvers<{ data: Array<{ id: string }> }>();
   let lists = 0;
   const client = {
-    plugin: { list: async () => ({ data: [{ id: "workbench", state: { status: "active" } }] }) },
+    plugin: { list: async () => ({ data: [{ id: "workbench", state: { status: "active" } }] }) }, session: idleSessions,
     model: {
       list: async () => ++lists === 1 ? first.promise : { data: [{ id: "ready" }] },
       default: async () => ({ data: null }),
@@ -336,7 +396,7 @@ test("a failed background model warmup warns without losing the live service or 
     prepareServiceDirectory: async () => undefined,
     ensureService: async () => ({ url: "http://127.0.0.1:4096" }),
     createClient: () => ({
-      plugin: { list: async () => ({ data: [{ id: "workbench", state: { status: "active" } }] }) },
+      plugin: { list: async () => ({ data: [{ id: "workbench", state: { status: "active" } }] }) }, session: idleSessions,
       model: {
         list: async () => {
           if (++lists === 1) throw new Error("private credential value");
@@ -397,6 +457,7 @@ test("preserves existing inline OpenCode config while adding the companion", asy
     },
     createClient: () => ({
       model: modelApi,
+      session: idleSessions,
       plugin: {
         list: async () => ({ data: [{ id: "workbench", state: { status: "active" } }] }),
       },
@@ -427,7 +488,7 @@ test("raises OpenCode's tool output cut unless the user's inline config already 
       },
       createClient: () => ({
         model: modelApi,
-        plugin: { list: async () => ({ data: [{ id: "workbench", state: { status: "active" } }] }) },
+        plugin: { list: async () => ({ data: [{ id: "workbench", state: { status: "active" } }] }) }, session: idleSessions,
       } as never),
       stopService: async () => undefined,
     });
@@ -452,7 +513,7 @@ test("layers Workbench's generated provider config over the user's, unless the u
       },
       createClient: () => ({
         model: modelApi,
-        plugin: { list: async () => ({ data: [{ id: "workbench", state: { status: "active" } }] }) },
+        plugin: { list: async () => ({ data: [{ id: "workbench", state: { status: "active" } }] }) }, session: idleSessions,
       } as never),
       stopService: async () => undefined,
     });
@@ -500,6 +561,7 @@ test("waits for configured companion readiness instead of sampling plugin state 
     ensureService: async () => ({ url: "http://127.0.0.1:4096" }),
     createClient: () => ({
       model: modelApi,
+      session: idleSessions,
       config: {
         get: async () => [{
           type: "document",
@@ -539,6 +601,7 @@ test("warns when companion configuration inspection fails but plugin readiness r
     ensureService: async () => ({ url: "http://127.0.0.1:4096" }),
     createClient: () => ({
       model: modelApi,
+      session: idleSessions,
       config: {
         get: async () => { throw new Error("config unavailable"); },
       },
@@ -578,7 +641,7 @@ test("aborts acquisition and disposes without waiting for service discovery", as
     ensureService: async () => await pending,
     createClient: () => ({
       model: modelApi,
-      plugin: { list: async () => ({ data: [{ id: "workbench", state: { status: "active" } }] }) },
+      plugin: { list: async () => ({ data: [{ id: "workbench", state: { status: "active" } }] }) }, session: idleSessions,
     } as never),
     stopService: async () => undefined,
   });

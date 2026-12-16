@@ -5,7 +5,8 @@
  * - adoptablePromotedThread: a promoted thread's title and profile, if it may become a subagent again.
  * - default WorkbenchRemoteSubagents: own subagents whose parent and child live in different folders or daemons: the parent side
  *   lists profiles with their quota usage, creates, reads, stops, halts (with their stopping parent), settles, promotes, takes back, decides user decisions (approvals and permission requests), audits commands and pushes sibling rosters and shell
- *   policies through relayed calls; the child side executes those calls and tells the parent's daemon when a child changes. The
+ *   policies through relayed calls; the child side executes those calls and tells the parent's daemon when a child changes, compaction
+ *   included. The
  *   child's daemon owns its lifecycle and enforces pushed shell policy; the parent's owns the relationship and the policy.
  */
 import { randomUUID } from "node:crypto";
@@ -39,6 +40,7 @@ import type WorkbenchSubagentStore from "./WorkbenchSubagentStore";
 import type WorkbenchGitArcWaitController from "../git/WorkbenchGitArcWaitController";
 import type WorkbenchMessageWaitController from "../agent/WorkbenchMessageWaitController";
 import { awaitSubagentSettleReadiness } from "./subagent-settle-readiness";
+import type { WorkbenchSubagentCompaction } from "./WorkbenchSubagentController";
 
 type FolderTarget = Extract<NetworkTarget, { kind: "folder" }>;
 type Outcome = { text: string | null; data: unknown };
@@ -102,6 +104,8 @@ export default class WorkbenchRemoteSubagents {
     /** One child thread's live facts, for its parent's list. */
     readChildActivity(threadId: WorkbenchThreadId): Promise<WorkbenchSubagentActivityFacts>;
     gitWaits?: Pick<WorkbenchGitArcWaitController, "read" | "subscribe">;
+    /** A compacting child is still working; absent reports none compacting. */
+    compaction?: WorkbenchSubagentCompaction;
     messageWaits?: Pick<WorkbenchMessageWaitController, "isWaitingFor">;
     provider(harness: WorkbenchHarness): Pick<WorkbenchProvider, "threads" | "interactions">;
     profiles(): Promise<{ profiles: WorkbenchComposerProfile[] }>;
@@ -139,16 +143,19 @@ export default class WorkbenchRemoteSubagents {
       reported.set(entry.threadId, key);
       this.notifyParent(entry);
     }));
-    if (ports.gitWaits) this.#stops.push(ports.gitWaits.subscribe(threadId => {
-      void this.reportClaimWaitChange(threadId).catch(error => {
-        if (!this.#notices.signal.aborted) ports.log({
-          source: "SUBAGENT", subject: "remote parent claim-wait notice", status: "failed", error,
+    for (const [changes, notice] of [[ports.gitWaits, "claim-wait"], [ports.compaction, "compaction"]] as const) {
+      if (changes) this.#stops.push(changes.subscribe(threadId => {
+        void this.reportChange(WorkbenchThreadIdSchema.parse(threadId)).catch(error => {
+          if (!this.#notices.signal.aborted) ports.log({
+            source: "SUBAGENT", subject: `remote parent ${notice} notice`, status: "failed", error,
+          });
         });
-      });
-    }));
+      }));
+    }
   }
 
-  private async reportClaimWaitChange(threadId: WorkbenchThreadId) {
+  /** A change that moves no lifecycle (claim waits, compaction) still wakes the parent's waits. */
+  private async reportChange(threadId: WorkbenchThreadId) {
     const resolved = await this.ports.resolveThread(threadId);
     if (!resolved) return;
     const entry = await this.ports.threadState.getEntry(resolved.projectId, threadId);
@@ -474,8 +481,10 @@ export default class WorkbenchRemoteSubagents {
       const note = thread ? this.endedTurnNote(threadId, `${entry.lifecycle.kind}:${entry.activityAt}`) : null;
       if (working) this.#endedTurnNotes.delete(threadId);
       const rendered = !thread ? null : pending ? renderSubagentQuestionnaireOutput(thread, pending.request) : renderSubagentTurnOutput(thread, entry.lifecycle);
+      const compacting = await this.ports.compaction?.isCompacting(threadId) ?? false;
       return {
         threadId, lifecycle: entry.lifecycle, activityAt: entry.activityAt, pinned: entry.pinned, needsInteraction: Boolean(pending),
+        ...compacting ? { compacting } : {},
         claimWait: working ? this.ports.gitWaits?.read(threadId) ?? null : null,
         output: rendered === null ? null : [rendered, note].filter(Boolean).join("\n\n"),
       };

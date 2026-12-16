@@ -100,6 +100,7 @@ function fixture(providerWarning?: string) {
     },
     settlement: { settleIfOrphaned: async () => { stopOrder.push("settle"); return false; } },
     continuations: { cancel: async () => undefined },
+    handoffs: { stop: async () => undefined },
     providers: {
       get: key => { assert.equal(key, "codex"); return provider; },
       submitWithinAdmission: (async (key: string, input: Parameters<WorkbenchProvider["threads"]["submit"]>[0], ticket: WorkbenchThreadAdmissionTicket) => {
@@ -444,6 +445,20 @@ test("a stop settles Workbench hidden-turn admissions before interrupting, so a 
   admitting.resolve();
   await stopping;
   assert.deepEqual(f.stopOrder, ["cancel", "admitted", "interrupt", "settle", "mutation"]);
+});
+
+test("user and parent stops fail the thread's compaction before interrupting, so the interrupted turn never resumes it", async () => {
+  for (const stop of ["user", "parent"] as const) {
+    const f = fixture();
+    f.owners.handoffs.stop = async threadId => {
+      assert.equal(threadId, "wb-thread");
+      f.stopOrder.push("compaction stopped");
+    };
+    if (stop === "user") await f.controller.handle("thread/stop", { threadId: "wb-thread", intent: "stop" });
+    else await f.controller.stopThread(WorkbenchThreadIdSchema.parse("wb-thread"));
+    assert.equal(f.stopOrder.indexOf("compaction stopped"), 0, stop);
+    assert.ok(f.stopOrder.includes("interrupt"), stop);
+  }
 });
 
 for (const turn of [null, { id: "wb-turn", status: "interrupted" }]) {

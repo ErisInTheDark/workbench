@@ -1,11 +1,11 @@
 /*
- * No production exports. Tests protect direct live text recording, maintenance executions owning no user turn, one terminal canonical settlement, and usage hydration at every ended execution.
+ * No production exports. Tests protect direct live text recording, maintenance executions owning no user turn, one terminal canonical settlement, usage hydration at every ended execution, and turns OpenCode resumed itself.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { OpenCodeEvent } from "@opencode/client";
 import { ProjectIdSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
-import type { WorkbenchTranscriptNotification } from "workbench-shared/workbench/provider/provider-observation";
+import type { WorkbenchProviderObservation, WorkbenchTranscriptNotification } from "workbench-shared/workbench/provider/provider-observation";
 import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
 import OpenCodeEventController from "./OpenCodeEventController";
 import type OpenCodeTranscriptAdapter from "./OpenCodeTranscriptAdapter";
@@ -392,6 +392,39 @@ test("connection reconciliation restores active work and settles missed terminal
     "models/updated", "record:completed", "settled", "turnCompleted", "turn/completed", "thread/status/changed",
   ]);
   assert.deepEqual(projects, [projectId]);
+});
+
+test("a turn OpenCode resumed itself is adopted with that fact, at the connection baseline or when its execution starts late", async () => {
+  const projectId = ProjectIdSchema.parse("00000000-0000-4000-8000-000000000003");
+  const resumed: Array<WorkbenchProviderObservation["resumedAfterRestart"]> = [];
+  const started: string[] = [];
+  let resumption: "resumed" | "interrupted" | null = "resumed";
+  const controller = new OpenCodeEventController({
+    threads: {
+      ...executionLifecycle,
+      currentTurn: () => ({ threadId, turnId }),
+      syncNative: async () => ({ threadId, latestTurnId: turnId, turn: turn("inProgress") }),
+      markExecutionStarted: sessionID => { started.push(sessionID); },
+      restartResumption: async () => resumption,
+      reconcileActivity: async () => [{
+        sessionID: "session", threadId, projectId, turn: turn("inProgress"),
+        active: true, outcome: null, idleAt: null, maintenance: false, resumedAfterRestart: true,
+      }],
+    },
+    transcript: { appendText: () => undefined, recordItem: async () => "item" as never, recordTurnState: async () => undefined },
+    observe: async facts => { if (facts.lifecycle?.event.kind === "acceptedIntent") resumed.push(facts.resumedAfterRestart); },
+  });
+  await controller.reconcileConnection(new AbortController().signal, () => false);
+  const start = (seq: number) => controller.accept(event({
+    id: `start-${seq}`, created: seq, type: "session.execution.started", durable: { ...durable, seq }, data: { sessionID: "session" },
+  }));
+  await start(1);
+  resumption = null;
+  await start(2);
+  resumption = "interrupted";
+  await start(3);
+  assert.deepEqual(resumed, [{ threadId, turnId }, { threadId, turnId }, undefined]);
+  assert.deepEqual(started, ["session", "session", "session"], "an interrupted session left by its thread is never adopted");
 });
 
 test("connection reconciliation isolates one session's failure and scopes single-session rebaselines", async t => {

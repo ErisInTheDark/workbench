@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - OpenCodeEventControllerOptions: provider-local event, transcript, and lifecycle ports.
- * - default OpenCodeEventController: translate OpenCode events (commentary-tool input as exact commentary; synthetic hint deliveries as no user intent) into direct live facts and one terminal canonical settlement with usage-limit or transient failure causes; apply per-session activity baselines.
+ * - default OpenCodeEventController: translate OpenCode events (commentary-tool input as exact commentary; synthetic hint deliveries as no user intent) into direct live facts and one terminal canonical settlement with usage-limit or transient failure causes; apply per-session activity baselines; mark turns OpenCode resumed itself after a restart, never adopting one in a session its thread left.
  */
 import { logProcess } from "workbench-shared/process/process-log";
 import type { OpenCodeEvent, SessionInfo, SessionStructuredError, SessionToolFailed, SessionToolSuccess } from "@opencode/client";
@@ -53,6 +53,7 @@ export interface OpenCodeEventControllerOptions {
     reconcileActivity?(
       signal: AbortSignal, wasTouched: (sessionID: string) => boolean, sessionID?: string,
     ): ReturnType<OpenCodeThreadOperations["reconcileActivity"]>;
+    restartResumption?(sessionID: string): ReturnType<OpenCodeThreadOperations["restartResumption"]>;
   } & Pick<OpenCodeThreadOperations, "acceptExecutionEvent">;
   transcript: Pick<OpenCodeTranscriptAdapter, "appendText" | "recordItem" | "recordTurnState">
     & Partial<Pick<OpenCodeTranscriptAdapter, "previewToolPatch">>;
@@ -150,6 +151,7 @@ export default class OpenCodeEventController {
       await this.options.observe({
         projectId: fact.projectId, turnStarted: null, displayLabel: null,
         lifecycle: { threadId: fact.threadId, event: { kind: "acceptedIntent", turnId } },
+        ...fact.resumedAfterRestart ? { resumedAfterRestart: { threadId: fact.threadId, turnId } } : {},
       });
       this.broadcastThreadStatus(fact.threadId, { activeFlags: [], type: "active" });
       this.broadcastTurn("turn/started", fact.threadId, fact.turn);
@@ -229,6 +231,9 @@ export default class OpenCodeEventController {
       }
       case "session.execution.started": {
         if (!this.options.threads.acceptExecutionEvent(sessionID, event.durable.seq)) return;
+        // OpenCode resumes claimed turns by itself when its service boots, sometimes only after Workbench reconnects.
+        const resumption = await this.options.threads.restartResumption?.(sessionID) ?? null;
+        if (resumption === "interrupted") return;
         this.options.threads.markExecutionStarted(sessionID);
         const identity = await this.options.threads.syncNative(sessionID);
         if (identity.maintenance) return;
@@ -245,6 +250,7 @@ export default class OpenCodeEventController {
             event: { kind: "acceptedIntent", turnId: active.turnId },
           },
           displayLabel: null,
+          ...resumption === "resumed" ? { resumedAfterRestart: active } : {},
         });
         this.broadcastThreadStatus(active.threadId, { activeFlags: [], type: "active" });
         return;

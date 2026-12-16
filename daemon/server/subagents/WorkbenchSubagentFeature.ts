@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchSubagentFeatureContext: current-generation project, relationship, settle handover, promotion, user decision, parent
- *   message, stop, listening, next-input notice, shell policy stop, command audit, account limits and thread-state ports.
+ *   message, stop, listening, next-input notice, shell policy stop, command audit, account limits, compaction and thread-state ports.
  * - default WorkbenchSubagentFeature: own the reloadable subagent controller, its cross-folder and cross-daemon children, the
  *   durable relationship-store wrapper, the children a shell audit reads, the user taking a promoted child back, telling
  *   parents when a child waits on them, and halting a stopped or out-of-usage thread's subagents.
@@ -19,7 +19,7 @@ import type { SubagentLimitsRead } from "../lib/workbench/subagent/subagent-prof
 import WorkbenchSubagentController from "./WorkbenchSubagentController";
 import WorkbenchSubagentStore from "./WorkbenchSubagentStore";
 import type WorkbenchThreadIdentityController from "../thread/WorkbenchThreadIdentityController";
-import type { WorkbenchSubagentControllerOptions } from "./WorkbenchSubagentController";
+import type { WorkbenchSubagentCompaction, WorkbenchSubagentControllerOptions } from "./WorkbenchSubagentController";
 import type { WorkbenchSubagentPersistence } from "../database/thread-state/workbench-thread-state-persistence";
 import type { ProjectId, ThreadReference, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import type { NetworkHistoryEntry, NetworkTarget } from "workbench-shared/workbench/network/network-access";
@@ -56,6 +56,8 @@ export interface WorkbenchSubagentFeatureContext {
   moveTodos: NonNullable<WorkbenchSubagentControllerOptions["moveTodos"]>;
   messageWaits: NonNullable<WorkbenchSubagentControllerOptions["messageWaits"]>;
   gitWaits: NonNullable<WorkbenchSubagentControllerOptions["gitWaits"]>;
+  /** Whether a thread is compacting now: its hidden compaction turn moves no lifecycle, so waits read this too. */
+  compaction: WorkbenchSubagentCompaction;
   threadState: {
     getEntry(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<WorkbenchThreadSidebarEntry | null>;
     mutate(request: WorkbenchThreadStateRequest): Promise<{ accepted: boolean }>;
@@ -116,6 +118,7 @@ export default class WorkbenchSubagentFeature {
       auditCommands: context.auditCommands,
       readChildActivity: context.readChildActivity,
       gitWaits: context.gitWaits,
+      compaction: context.compaction,
       messageWaits: context.messageWaits,
       threadState: context.threadState,
       stopThread: context.stopThread,
@@ -147,6 +150,7 @@ export default class WorkbenchSubagentFeature {
       threadState: context.threadState,
       messageWaits: context.messageWaits,
       gitWaits: context.gitWaits,
+      compaction: context.compaction,
       promoteThread: threadId => context.promoteThread(threadId, null),
       decisions: context.decisions,
       taskSlices: context.taskSlices,

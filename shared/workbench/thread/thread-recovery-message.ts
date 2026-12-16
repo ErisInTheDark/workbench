@@ -1,6 +1,7 @@
 /*
  * Exports:
  * - WORKBENCH_THREAD_RECOVERY_MESSAGE/WORKBENCH_UNFINISHED_TURN_MESSAGE/WORKBENCH_THREAD_RECOVERY_ID_PREFIX/WORKBENCH_THREAD_WORKING_STATUS_MESSAGE: reserved hidden continuation and status contracts.
+ * - wrapWorkbenchProviderRestartNotice/isWorkbenchProviderRestartNotice: Workbench's notice to a turn its provider resumed itself.
  * - createWorkbenchThreadRecoveryId/createWorkbenchThreadRecoveryInput/createWorkbenchUnfinishedTurnInput/createWorkbenchQuestionnaireResponseInput: construct provider-safe hidden Workbench steers.
  * - WorkbenchBackgroundQuestionnaireAnswerContext: what a background questionnaire's answer carries beside the response, reaction
  *   meanings included, or that the user set it aside unanswered.
@@ -44,6 +45,19 @@ const WORKBENCH_QUESTIONNAIRE_RESPONSE_TAG_WRAPPER = defineTagWrapper("wb:questi
 const WORKBENCH_REACTION_RESPONSE_TAG_WRAPPER = defineTagWrapper("wb:reaction-response", {
   attributes: [],
 });
+
+const WORKBENCH_PROVIDER_RESTART_TAG_WRAPPER = defineTagWrapper("wb:provider-restart", {
+  attributes: [],
+});
+
+/** Workbench's notice to a turn its provider resumed itself after a restart; providers recognise it as that resume answered. */
+export function wrapWorkbenchProviderRestartNotice(text: string) {
+  return WORKBENCH_PROVIDER_RESTART_TAG_WRAPPER.wrap(text, {});
+}
+
+export function isWorkbenchProviderRestartNotice(text: string) {
+  return WORKBENCH_PROVIDER_RESTART_TAG_WRAPPER.read(text) !== null;
+}
 
 function isWorkbenchResumeWrapper(value: string) {
   return WORKBENCH_RESUME_TAG_WRAPPER.read(value) !== null;

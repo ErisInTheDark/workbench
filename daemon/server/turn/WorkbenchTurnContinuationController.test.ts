@@ -1,4 +1,4 @@
-/* No production exports. Tests protect which turns core continues or refreshes, the in-lane supersession check, and failure reporting. */
+/* No production exports. Tests protect which turns core continues or refreshes, telling turns their provider resumed itself, the in-lane supersession check, and failure reporting. */
 import assert from "node:assert/strict";
 import { formatProcessLog } from "workbench-shared/process/process-log";
 import test from "node:test";
@@ -30,6 +30,7 @@ function fixture(options: {
   latest?: () => { id: string; status: string } | null;
   live?: () => boolean;
   admit?: WorkbenchTurnContinuationOptions["admitHiddenTurn"];
+  tell?: WorkbenchTurnContinuationOptions["tellResumedAfterRestart"];
 } = {}) {
   const coordinator = new WorkbenchTurnRecoveryController(() => undefined);
   const events: string[] = [];
@@ -50,6 +51,7 @@ function fixture(options: {
       return "started";
     }),
     reportFailed: async (_projectId, harness, failed) => { failures.push(`${harness}:${failed}`); },
+    tellResumedAfterRestart: options.tell ?? (async () => assert.fail("nothing resumed itself")),
     log: entry => { logs.push(formatProcessLog(entry)); },
   });
   return { owner, coordinator, events, failures, logs, idle: () => coordinator.waitForIdle() };
@@ -66,6 +68,24 @@ test("only a completed turn that left its thread unfinished is continued, with t
   owner.observe("opencode", completion(), unfinished);
   await idle();
   assert.deepEqual(events, ["unfinished"]);
+});
+
+test("a turn its provider resumed itself after a restart is told so once, and a failed tell is only logged", async () => {
+  const told = Promise.withResolvers<string>();
+  const { owner, logs, events } = fixture({ tell: async (harness, target) => {
+    told.resolve(`${harness}:${target.threadId}:${target.turnId}`);
+    throw new Error("no live turn to steer");
+  } });
+  const accepted = (resumed: boolean): WorkbenchProviderObservation => ({
+    turnStarted: null, displayLabel: null, lifecycle: { threadId, event: { kind: "acceptedIntent", turnId } },
+    ...resumed ? { resumedAfterRestart: { threadId, turnId } } : {},
+  });
+  owner.observe("opencode", accepted(false), working);
+  owner.observe("opencode", accepted(true), working);
+  assert.equal(await told.promise, `opencode:${threadId}:${turnId}`);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(logs.some(line => line.includes("no live turn to steer")));
+  assert.deepEqual(events, [], "telling starts no hidden turn");
 });
 
 test("a continuation superseded by lifecycle, a newer turn or its turn reopening is skipped without reporting", async () => {

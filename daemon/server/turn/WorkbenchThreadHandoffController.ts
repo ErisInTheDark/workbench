@@ -1,12 +1,14 @@
 /*
  * Exports:
  * - WorkbenchThreadHandoffPorts: provider-neutral turn, session, transcript, instruction and handoff-part ports.
+ * - WorkbenchCompactionStoppedError / isWorkbenchCompactionStopped: a stop ended the compaction, matched by stable name.
  * - default WorkbenchThreadHandoffController: own agent-driven context compaction for every provider: context pressure (one notice,
  *   paced warnings and kept-short results past it, then a forced compaction at the selected window), the compaction session the
  *   `compaction_*` tools build (in the live turn or a hidden compaction turn), completion with a durable handoff before any interrupt,
  *   the move to a fresh native session, and the turn that continues the work.
  *   On a cold provider cache it builds the handoff itself and runs the hidden turn on the fresh session, recovering context there;
- *   a failed hidden turn resumes once while warm, then recovers the same way. The fresh session runs on the provider the thread's
+ *   a failed or interrupted hidden turn resumes once while warm, then recovers the same way. A stop fails the compaction. Also gives
+ *   compaction context for a hidden turn its provider resumed itself after a restart. The fresh session runs on the provider the thread's
  *   selection names, so compaction is also how a thread switches provider. Also answers whether a thread is compacting now, whether
  *   its large results are kept short, and whether a starting hidden turn must keep the applied profile because it runs on the session
  *   being compacted.
@@ -37,7 +39,18 @@ const INSTRUCTIONS = {
   handoff: "wb/compaction/handoff.md",
   recover: "wb/compaction/recover.md",
   recoveredHandoff: "wb/compaction/recovered-handoff.md",
+  restarted: "wb/compaction/restarted.md",
 } as const;
+
+/** A stop ended the compaction; recognised by its stable name across reloaded generations. */
+export class WorkbenchCompactionStoppedError extends Error {
+  override readonly name = "WorkbenchCompactionStoppedError";
+  constructor() { super("The compaction was stopped."); }
+}
+
+export function isWorkbenchCompactionStopped(error: unknown) {
+  return error instanceof Error && error.name === "WorkbenchCompactionStoppedError";
+}
 
 export interface WorkbenchThreadHandoffPorts {
   /** The owning reload generation remains available, including before its disposal begins. */
@@ -261,7 +274,22 @@ export default class WorkbenchThreadHandoffController {
       : "Compaction complete. End your turn now; your work continues on a fresh session with the handoff.";
   }
 
-  /** A compaction's turn ended: completion with what was recorded, or, when a hidden turn failed, a resume or recovery. */
+  /** A user or parent stop ends an open compaction as failed, so its queue is never delivered and the thread keeps its session. */
+  async stop(threadId: WorkbenchThreadId) {
+    await this.#opening.get(threadId);
+    const session = this.#sessions.get(threadId);
+    if (!session || session.closing) return;
+    await this.#fail(session, new WorkbenchCompactionStoppedError());
+  }
+
+  /** Compaction context for a turn its provider resumed itself after a restart; null unless it is the open hidden compaction turn. */
+  async restartNotice(threadId: WorkbenchThreadId, turnId: WorkbenchTurnId) {
+    const session = this.#sessions.get(threadId);
+    if (session?.mode !== "turn" || session.closing || session.turnId !== turnId) return null;
+    return await this.ports.instruction(threadId, INSTRUCTIONS.restarted);
+  }
+
+  /** A compaction's turn ended: completion with what was recorded, or, when a hidden turn failed or was interrupted, a resume or recovery. */
   async observeTurnSettled(event: WorkbenchTranscriptTurnSettlement) {
     const ended = this.#endedWhileOpening.get(event.threadId);
     if (ended) {
@@ -270,7 +298,7 @@ export default class WorkbenchThreadHandoffController {
     }
     const session = this.#sessions.get(event.threadId);
     if (!session || session.closing || session.turnId !== event.turnId) return;
-    if (session.mode === "turn" && event.state === "failed") {
+    if (session.mode === "turn" && event.state !== "completed") {
       await this.#retry(session).catch(error => this.#fail(session, error));
       return;
     }
@@ -342,12 +370,13 @@ export default class WorkbenchThreadHandoffController {
   }
 
   /**
-   * A hidden compaction turn failed. While the cache is warm it resumes once on the same session, keeping what was recorded; otherwise
-   * Workbench builds the handoff itself and recovers context on the fresh session. Only a failed recovery turn fails the compaction.
+   * A hidden compaction turn failed or was interrupted. While the cache is warm it resumes once on the same session, keeping what was
+   * recorded; otherwise Workbench builds the handoff itself and recovers context on the fresh session. Only a recovery turn ending
+   * early fails the compaction.
    */
   async #retry(session: Session) {
     const { threadId } = session;
-    if (session.recovery || !session.admission) throw new Error("The compaction turn failed.");
+    if (session.recovery || !session.admission) throw new Error("The compaction turn ended before it finished.");
     const admission = session.admission;
     if (!session.resumed && !await this.ports.cacheCold(threadId)) {
       session.resumed = true;
