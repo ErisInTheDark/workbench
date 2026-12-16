@@ -29,7 +29,8 @@
 - Where instructions declare a refill checklist (a coordination skill), every `subagent_wait` is refused until it is answered since the previous successful wait.
 - While a thread has a live vis, `request_user_input` is refused until the declared vis checklist is answered after its previous questionnaire; not-applicable never resolves an item.
 - Workflow state reads a Workbench tool the same whether called directly or through `mcp_call` on server `wb`.
-- A thread's workflow selection is recorded at creation; messages without `workflowIds` keep it. Cross-folder subagents start on the default workflow.
+- A thread runs its recorded workflow selection, else its kind's default: subagent, daemon for top-level daemon-project threads, otherwise default. Messages without `workflowIds` keep it. Cross-folder subagents start on the default workflow.
+- A scratch folder exists only while its thread is unarchived (subagents: unsettled); Workbench recreates it empty on next use.
 - Promotion is owned by the child's daemon: an unsettled subagent becomes a top-level thread, its parent relationship ends, and a former remote parent stays in its network history. Only the user undoes it, from the promoting parent's own promote item; a child on another daemon admits it only while its network history still holds that parent.
 - Until promoted, cross-folder and cross-daemon subagents keep subagent semantics; the child's daemon owns its lifecycle and lists it as its own sidebar row, the parent's daemon owns the relationship, a parent's unsettled remote children hold its task status like local ones, and handover never crosses folders. A child's sibling roster is the parent's latest pushed snapshot; stale rosters reject, never admit.
 - A subagent is a thread: its drafts, composer context and file scope belong to its own owner, never its parent's.

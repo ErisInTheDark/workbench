@@ -150,9 +150,13 @@ export interface WorkbenchAgentMcpControllerOptions {
   readLocalCapabilities?: () => Promise<WorkbenchLocalCapabilitySettings>;
   /** Whether the caller works at the Workbench repository root, the only audience of root-only commands. */
   isWorkbenchRootCaller?: (caller: WorkbenchProviderCaller) => boolean;
+  /** Whether the caller works on this machine's daemon project, which may also read across projects. */
+  isDaemonCaller?: (caller: WorkbenchProviderCaller) => boolean;
   tools: (provider: string) => WorkbenchProviderTools;
   /** Workbench approval for outside-sandbox commands on the Workbench-hosted shell. */
   approveHostedShell?: WorkbenchToolAdmissionOptions["approve"];
+  /** The thread's scratch folder, created on demand; hosted shells may write it. Absent leaves only the cwd writable. */
+  ensureScratch?: (threadId: string) => Promise<string>;
   /** Defaults to the registry's generation-reentrant executor; tests inject their own. */
   executeCommand?: (request: WorkbenchAgentCommandRequest, signal: AbortSignal) => Promise<Response>;
   /** Defaults to the registry's exec-node shell runner; tests inject their own. */
@@ -277,11 +281,13 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
   private readonly injectedScheduleProgress: WorkbenchAgentMcpControllerOptions["scheduleProgress"];
   private readonly tools: WorkbenchAgentMcpControllerOptions["tools"];
   private readonly approveHostedShell: WorkbenchAgentMcpControllerOptions["approveHostedShell"];
+  private readonly ensureScratch: WorkbenchAgentMcpControllerOptions["ensureScratch"];
   /** Injected runner only; detached shells otherwise run through the registry's exec-node runner. */
   private readonly injectedExecuteShell: WorkbenchAgentMcpControllerOptions["executeShell"];
   private readonly runtimeOwner = {};
   private readonly isSubagentCaller: NonNullable<WorkbenchAgentMcpControllerOptions["isSubagentCaller"]>;
   private readonly isWorkbenchRootCaller: NonNullable<WorkbenchAgentMcpControllerOptions["isWorkbenchRootCaller"]>;
+  private readonly isDaemonCaller: NonNullable<WorkbenchAgentMcpControllerOptions["isDaemonCaller"]>;
   private readonly readLocalCapabilities: NonNullable<WorkbenchAgentMcpControllerOptions["readLocalCapabilities"]>;
   private readonly readModeToolDenial: NonNullable<WorkbenchAgentMcpControllerOptions["readModeToolDenial"]>;
   private readonly checkToolGuards: NonNullable<WorkbenchAgentMcpControllerOptions["checkToolGuards"]>;
@@ -300,10 +306,12 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     daemonOrigin,
     tools,
     approveHostedShell,
+    ensureScratch,
     requestRegistry = getProcessWorkbenchAgentMcpRequestRegistry(),
     scheduleProgress,
     isSubagentCaller = async () => false,
     isWorkbenchRootCaller = () => false,
+    isDaemonCaller = () => false,
     readLocalCapabilities = async () => DEFAULT_WORKBENCH_LOCAL_CAPABILITY_SETTINGS,
     readModeToolDenial = async () => null,
     checkToolGuards = async () => null,
@@ -331,9 +339,11 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     this.injectedScheduleProgress = scheduleProgress;
     this.tools = tools;
     this.approveHostedShell = approveHostedShell;
+    this.ensureScratch = ensureScratch;
     this.injectedExecuteShell = executeShell;
     this.isSubagentCaller = isSubagentCaller;
     this.isWorkbenchRootCaller = isWorkbenchRootCaller;
+    this.isDaemonCaller = isDaemonCaller;
     this.readLocalCapabilities = readLocalCapabilities;
   }
 
@@ -955,7 +965,9 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     const approve = this.approveHostedShell ?? (async () => {
       throw new Error("Workbench approval is unavailable for outside-sandbox commands.");
     });
-    return await WorkbenchToolAdmissionController.prepareShell({ tools, approve }, input, metadata, signal, context);
+    return await WorkbenchToolAdmissionController.prepareShell({
+      tools, approve, ...this.ensureScratch ? { scratch: this.ensureScratch } : {},
+    }, input, metadata, signal, context);
   }
 
   private async shellResult(shell: WorkbenchPreparedShell, run: WorkbenchShellRunResult): Promise<CallToolResult> {
@@ -1176,6 +1188,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
         cwd,
         knownToolIds: new Set(this.listInstructionTools().map(tool => tool.id)),
         workbenchRoot,
+        ...this.isDaemonCaller(caller) ? { machineScope: true as const } : {},
         workbenchOrigin: this.daemonOrigin,
         checkGuards: async (guardedTool, guardedInput) => await this.checkToolGuards(caller.threadId, guardedTool, guardedInput),
       });

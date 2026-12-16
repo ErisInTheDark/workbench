@@ -135,11 +135,12 @@ export const WORKBENCH_TRANSCRIPT_COMMANDS = HISTORY_QUERY_ACTIONS.map(action =>
     effects: { readOnly: true, idempotent: true, openWorld: false },
     helpGroups: ["transcript"],
     mcpDeferred: true,
-    // Cross-project reads without named threads are Workbench maintenance, so only the Workbench root may make them.
-    rootOnlyInput: ["allProjects", "project"],
+    // Cross-project reads without named threads are Workbench maintenance, so only the Workbench root and this machine's own
+    // daemon threads may make them.
+    machineScopeInput: ["allProjects", "project"],
     words: ["transcript", action],
     usage: `wb transcript ${action}${USAGE[action]} [options]`,
-    workbenchRootUsage: `wb transcript ${action}${USAGE[action]} [--all-projects | --project <id>] [options]`,
+    machineScopeUsage: `wb transcript ${action}${USAGE[action]} [--all-projects | --project <id>] [options]`,
     inputSchema,
     parseCliArgs: args => inputSchema.parse(readCliFields(action, args)),
     buildRequest(input, { callerThreadId, cwd }) {

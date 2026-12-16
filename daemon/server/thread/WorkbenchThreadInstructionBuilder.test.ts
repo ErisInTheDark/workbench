@@ -60,6 +60,7 @@ function builder(context: TestContext, root: string) {
       roots.push(projectId);
       return [{ id: "project", isPrimary: true, name: "project", relativePath: ".", rootPath: root }];
     },
+    readWorkflowIds: async () => ["daemon"],
     readInstructionTools: () => readTools(),
     readLocalCapabilities: async () => ({ browseRawCommandsEnabled: false }),
     workbenchOrigin: "http://127.0.0.1:4500",
@@ -135,6 +136,17 @@ test("delivered instructions rebuild the thread's pinned input and tell whether 
   const edited = await owner.delivered("thread");
   assert.equal(edited?.matches, false);
   assert.match(edited?.rebuilt.developerInstructions ?? "", /edited rule/u);
+});
+
+test("a thread's build without workflows runs the thread's own, never a provider-guessed default", async context => {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-instruction-builder-workflows-");
+  context.after(() => temporary.dispose());
+  const { owner } = builder(context, temporary.path);
+  const request = { harness: "codex" as const, model: "model", projectId: "project", cwd: temporary.path, threadId: "thread" };
+  await owner.build(request);
+  assert.deepEqual((await owner.delivered("thread"))?.context.workflowIds, ["daemon"]);
+  await owner.build({ ...request, workflowIds: ["default"] });
+  assert.deepEqual((await owner.delivered("thread"))?.context.workflowIds, ["default"], "a sent selection wins");
 });
 
 test("a thread's skill list stays as its prefix froze it, keeps what the agent was told, and refreezes after compaction", async context => {

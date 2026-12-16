@@ -9,6 +9,7 @@ import path from "node:path";
 import { createGitArcFailureFromError, formatGitArcFailureReceipt } from "workbench-shared/workbench/git/git-arc-failures";
 import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rejections";
 import { isSamePath } from "workbench-shared/same-path";
+import { isDaemonWorkspacePath } from "../../daemon-workspace-paths";
 import { WorkbenchCommandArgumentError } from "../commands/workbench-agent-command-arguments";
 import { HISTORY_ITEM_KINDS, HISTORY_NARRATIVE_KINDS } from "../../../database/history/history-query-contract";
 
@@ -306,16 +307,16 @@ function orderCommands(commands: readonly WorkbenchAgentCommandDefinition[], ord
   const indexes = new Map(order.map((key, index) => [key, index]));
   return [...commands].sort((left, right) => (indexes.get(commandKey(left)) ?? Number.MAX_SAFE_INTEGER) - (indexes.get(commandKey(right)) ?? Number.MAX_SAFE_INTEGER));
 }
-function commandUsage(command: WorkbenchAgentCommandDefinition, isWorkbenchRoot: boolean) {
-  return isWorkbenchRoot && command.workbenchRootUsage ? command.workbenchRootUsage : command.usage;
+function commandUsage(command: WorkbenchAgentCommandDefinition, machineScope: boolean) {
+  return machineScope && command.machineScopeUsage ? command.machineScopeUsage : command.usage;
 }
-function renderRootHelp(commands = listWorkbenchAgentCommands(), isWorkbenchRoot = false) {
+function renderRootHelp(commands = listWorkbenchAgentCommands(), machineScope = false) {
   commands = commands.filter((command) => !command.hideFromRootHelp);
   commands = orderCommands(commands, ROOT_HELP_COMMAND_ORDER);
   const helpGroups = HELP_GROUPS.filter((group) => commands.some((command) => command.helpGroups.includes(group.key)));
   return [
     "Usage:", "  wb --help", "  wb <command> [options]", "", "Commands:",
-    ...commands.map((command) => `  ${commandUsage(command, isWorkbenchRoot)}`),
+    ...commands.map((command) => `  ${commandUsage(command, machineScope)}`),
     "", "Help commands:",
     ...helpGroups.map((group) => `  wb ${group.words.join(" ")} --help`), "",
     "Project ownership is derived from the current working directory.", "",
@@ -338,12 +339,12 @@ function renderGroupHelp(
   includeUnsafe = false,
   allCommands = listWorkbenchAgentCommands(),
   reloadCatalog: readonly DaemonReloadScopeDescriptor[] = [],
-  isWorkbenchRoot = false,
+  machineScope = false,
 ) {
   const commands = orderCommands(allCommands.filter((command) => command.helpGroups.includes(group.key)), group.commandOrder ?? []);
   const commandSection = group.key === "reload" ? renderReloadOptions(reloadCatalog, includeUnsafe) : group.options ?? [
     "Commands:",
-    ...commands.flatMap((command, index) => [...(index ? [""] : []), `  ${commandUsage(command, isWorkbenchRoot)}`, `    ${command.description}`]),
+    ...commands.flatMap((command, index) => [...(index ? [""] : []), `  ${commandUsage(command, machineScope)}`, `    ${command.description}`]),
   ].join("\n");
   return [
     "Usage:", `  ${group.usage}`, "", commandSection,
@@ -402,6 +403,8 @@ export async function parseWorkbenchAgentCliCommand(
 ): Promise<WorkbenchAgentCliParseResult> {
   const isWorkbenchRoot = projectRoot !== null && isSamePath(cwd, projectRoot);
   const audience = { harness: callerHarness, subagent, workbenchRoot: callerThreadId === null || isWorkbenchRoot };
+  const daemonCaller = isDaemonWorkspacePath(cwd);
+  const machineScope = audience.workbenchRoot || daemonCaller;
   // Refused commands still match, so the caller learns why instead of seeing an unknown command.
   const commands = listWorkbenchAgentCommands(reloadCatalog, "cli");
   const isLegacyCheckpointCommand = (argv[0] === "git" && argv[1] === "checkpoint") || argv[0] === "checkpoint";
@@ -411,7 +414,7 @@ export async function parseWorkbenchAgentCliCommand(
     const helpAudience = { ...audience, capabilities: await readCapabilities() };
     const visible = commands.filter((command) => refuseWorkbenchCommand(command, helpAudience) === null);
     const group = matchHelpGroup(helpPath(workbenchArgs));
-    return { help: group ? renderGroupHelp(group, argv.includes("--unsafe"), visible, reloadCatalog, isWorkbenchRoot) : renderRootHelp(visible, isWorkbenchRoot), kind: "help" };
+    return { help: group ? renderGroupHelp(group, argv.includes("--unsafe"), visible, reloadCatalog, machineScope) : renderRootHelp(visible, machineScope), kind: "help" };
   }
   const matched = commands.flatMap((definition) => (
     [definition.words, ...(definition.aliases ?? [])].map((words) => ({ definition, words }))
@@ -456,6 +459,7 @@ export async function parseWorkbenchAgentCliCommand(
       kind: "request",
       request: await matched.definition.buildRequestFromCli(argv.slice(matched.words.length), {
         callerHarness, callerThreadId, cwd, workbenchOrigin, allowStoreRead, workbenchRoot: audience.workbenchRoot,
+        ...daemonCaller ? { machineScope: true as const } : {},
         knownToolIds: new Set(listWorkbenchInstructionTools(commands).map(tool => tool.id)),
         ...(callerThreadId && checkToolGuards
           ? { checkGuards: async (toolName: string, input: object) => await checkToolGuards(callerThreadId, toolName, input) }

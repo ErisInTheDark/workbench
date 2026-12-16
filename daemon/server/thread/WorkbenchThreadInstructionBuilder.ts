@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchThreadInstructionRequest: what a provider knows about one launch; the builder supplies roots, origin and tools.
- * - WorkbenchThreadInstructionBuilderPorts: project roots, tool catalogue, capabilities, local origin and the thread's pins.
+ * - WorkbenchThreadInstructionBuilderPorts: project roots, the thread's workflows, tool catalogue, capabilities, local origin and the thread's pins.
  * - default WorkbenchThreadInstructionBuilder: own building a managed thread's instructions (with its frozen skill list) and activated
  *   skill bodies, pinning what each build delivers (later, for builds made before the thread had an id), rendering agent message tool markup (and templated messages' selectors) for a recipient, rendering one Library instruction file
  *   for a thread, rebuilding a stored prefix's hash, and showing what a thread was last given.
@@ -39,6 +39,8 @@ export interface WorkbenchThreadInstructionRequest {
 
 export interface WorkbenchThreadInstructionBuilderPorts {
   readRoots(projectId: string): Promise<readonly WorkbenchProjectRoot[]>;
+  /** The thread's recorded workflows, or its kind's default. */
+  readWorkflowIds(threadId: string): Promise<readonly string[]>;
   readInstructionTools(): Promise<readonly WorkbenchInstructionTool[]>;
   readLocalCapabilities(): Promise<WorkbenchLocalCapabilitySettings>;
   workbenchOrigin: string;
@@ -134,8 +136,11 @@ export default class WorkbenchThreadInstructionBuilder {
   }
 
   async #context(request: WorkbenchThreadInstructionRequest) {
+    // Builds without workflows (fresh sessions after compaction) keep the thread's own, never a provider-guessed default.
+    const workflowIds = request.workflowIds ?? (request.threadId ? await this.ports.readWorkflowIds(request.threadId) : undefined);
     return {
       ...request,
+      ...workflowIds ? { workflowIds } : {},
       managedThread: true,
       roots: request.roots ?? (request.projectId ? await this.ports.readRoots(request.projectId) : undefined),
       workbenchOrigin: request.workbenchOrigin ?? this.ports.workbenchOrigin,

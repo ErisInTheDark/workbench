@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default WorkbenchCoreNode: own the core generation's lifecycle (start, drain, reload handoff, dispose order) and registrations, wiring the
- *   feature clusters under ./core with the provider dispatcher (including per-recipient agent message rendering), thread state, thread summaries, the thread busy lease, thread actions, launches, daemon requests,
+ *   feature clusters under ./core with the provider dispatcher (including per-recipient agent message rendering), thread state, thread summaries, the thread busy lease, thread files and scratch folders, thread actions, launches, daemon requests,
  *   MCP servers, browse cleanup and the MCP registry's undelivered-message read, project-merge absorption into thread identity and
  *   state, plus supervisor registrations and direct child declarations (including provider runtime installs).
  * Local helpers: construct reloadable modules and the core feature lifecycle.
@@ -50,6 +50,7 @@ import { readDeviceIdentity } from "../store/device-identity";
 import type { WorkbenchApprovalHandoff } from "../interactions/WorkbenchApprovalController";
 import WorkbenchMcpServerController from "../mcp-servers/WorkbenchMcpServerController";
 import ThreadToolFileStore from "../thread-files/ThreadToolFileStore";
+import ThreadScratchFolders from "../thread-files/ThreadScratchFolders";
 import WorkbenchWebNode from "../lib/workbench/web/WorkbenchWebNode";
 import McpPackageInstaller from "../mcp-servers/McpPackageInstaller";
 import McpProjectServerLifetime from "../mcp-servers/McpProjectServerLifetime";
@@ -173,6 +174,8 @@ function createWorkbenchCoreFeature(
         rootPath: root.rootPath, isPrimary: root.rootPath === project.rootPath,
       }));
     },
+    // Facts are built after the builder they use, so they are read at call time.
+    readWorkflowIds: async threadId => (await facts.instructionSelection.readSelection(WorkbenchThreadIdSchema.parse(threadId))).workflowIds,
     readInstructionTools: () => run("mcp", mcp => mcp.listInstructionTools(), "Thread instruction tool catalogue"),
     readLocalCapabilities: () => settings.readLocalCapabilities(),
     workbenchOrigin: context.localDaemonOrigin,
@@ -412,6 +415,19 @@ function createWorkbenchCoreFeature(
     },
     onError: error => logProcess({ source: "MCP", subject: "download cleanup", status: "failed", error }),
   });
+  const threadScratch = new ThreadScratchFolders({
+    directory: path.join(context.dataRootPath, "daemon", "scratch"),
+    threads: {
+      onClosed: listener => threadStateController.subscribe((_projectId, entry) => {
+        if (entry.entryKind !== "draft" && ThreadScratchFolders.closes(entry)) listener(entry.threadId);
+      }),
+      closed: async threadId => {
+        const entry = await lookup.entry(threadId);
+        return entry ? ThreadScratchFolders.closes(entry) : null;
+      },
+    },
+    onError: error => logProcess({ source: "THREAD", subject: "scratch folder cleanup", status: "failed", error }),
+  });
   const mcpPackages = new McpPackageInstaller({
     root: path.join(context.dataRootPath, "daemon", "mcp-servers", "packages"),
     log: logProcess,
@@ -631,6 +647,7 @@ function createWorkbenchCoreFeature(
     threadRuntime: turns.threadRuntime,
     threadSummaries: summaries,
     threadFiles,
+    threadScratch,
     projectFiles,
     providerObservations: {
       observe: async (harness, observed) => {
@@ -767,6 +784,7 @@ function createWorkbenchCoreFeature(
       await mcpPackages.dispose();
       await mcpServers.dispose();
       await threadFiles.dispose();
+      await threadScratch.dispose();
       reportPhase("stats disposal");
       await stats.dispose();
       reportPhase("questionnaire disposal");
@@ -797,6 +815,7 @@ function createWorkbenchCoreFeature(
         await projectCatalog.start();
         ready("project catalogue");
         threadFiles.start();
+        threadScratch.start();
         ready("core");
         return;
       }
@@ -805,6 +824,7 @@ function createWorkbenchCoreFeature(
       ready("project catalogue");
       // Settlement lookups resolve threads through the catalog, so cleanup waits for it.
       threadFiles.start();
+      threadScratch.start();
       reportPhase("composer profile startup");
       await profileStore.start();
       reportPhase("browse session cleanup startup");

@@ -362,16 +362,18 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
       const listing = sidebar.getListing();
       return {
         route: navigation.getSnapshot().route, presentationMode: true, browseLocation,
+        attachedDaemonId: network.snapshot().snapshot?.daemon?.daemonId ?? null,
         logicalProjects: projectFactsStore.getProjects(), physicalProjects: projectClient.getSnapshot().projects,
         groups: projectFactsStore.getGroups(), logicalSummaries: projectFacts()?.summaries ?? {},
         rows: listing.rows, rowsLoading: listing.status.loading,
         sidebars: sidebar.getProjectThreadSidebars(), summaries: sidebar.getProjectThreadSummaries(),
       };
     },
-    attachedDaemonId: () => network.snapshot().snapshot?.daemon?.daemonId ?? null,
     observe: query => workspace.observe(query),
   });
   lifetime.addUnsubscribe(navigation.subscribe(() => projectSelection.refresh()));
+  // The attached daemon's chat project joins the selection once the network names it.
+  lifetime.addUnsubscribe(network.subscribe(() => projectSelection.refresh()));
   const projectFileIndexStore = new WorkbenchProjectFileIndexStore(async location =>
     workspace.daemon({ kind: "folder", location }).projects.fileIndex({ projectId: location.projectId }));
 

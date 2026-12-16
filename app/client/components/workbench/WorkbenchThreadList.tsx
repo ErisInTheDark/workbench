@@ -1,12 +1,15 @@
 /*
  * Exports:
  * - default WorkbenchThreadList: render pinned, main, snoozed-working, snoozed, and settled sections from listing structure or folder sidebars,
- *   with a create-new-thread row that also opens a new thread seeded with a dropped reference. Settled rows load while
+ *   with New task (also opening a new task seeded with a dropped reference; unavailable while only chats are selected) and
+ *   New chat create rows. Settled rows load while
  *   that section shows, placeholders holding their room until they land.
  */
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import {
+  useEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type ReactNode,
+} from "react";
 import type { PresentationSnapshot } from "workbench-shared/state/workbench-presentation-state";
 import type {
   WorkbenchControls, WorkbenchLogicalProject, WorkbenchProjectOption, WorkbenchThreadListingSlot,
@@ -22,6 +25,7 @@ import {
 } from "workbench-shared/workbench/identity";
 import { createHomeThreadRoute, createLogicalThreadRoute, isWorkbenchThreadTargetSelected } from "workbench-shared/workbench/navigation/workbench-route";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
+import { isDaemonProject } from "workbench-shared/workbench/project/workbench-project-projection";
 import type {
   WorkspaceThreadPlacement, WorkspaceThreadPlacementItem,
 } from "workbench-shared/workbench/workspace/workspace-observation";
@@ -56,7 +60,9 @@ import { useWorkbenchDrag } from "./drag/workbench-drag-context";
 import Disclosure from "../ui/Disclosure";
 import { useNonTextInputShiftKey } from "./use-non-text-input-shift-key";
 import { workbenchOptionHoverClassName, workbenchOptionRowClassName, workbenchOptionSelectedClassName, workbenchThreadListButtonClassName, workbenchThreadListLabelClassName } from "./workbench-class-names";
-import { CheckIcon, EllipsisIcon, SnoozedThreadIcon, SparkleIcon } from "./workbench-icons";
+import { CheckIcon, EllipsisIcon, MessageCircleIcon, SnoozedThreadIcon, SparkleIcon } from "./workbench-icons";
+import { tooltip } from "../ui/tooltip-attributes";
+import type { ChatProject } from "../../workbench/project/project-selection";
 import { useWorkbenchSidebarPreferences } from "./workbench-sidebar-preferences-context";
 import WorkbenchThreadFolder from "./WorkbenchThreadFolder";
 import WorkbenchThreadListRow, { targetForRowEntry, type ThreadListRowContext, type ThreadListRowEntry } from "./WorkbenchThreadListRow";
@@ -142,6 +148,11 @@ function itemThreadCount (item: ListDisplayItem) {
   return item.threadKeys.length;
 }
 
+/** Daemon projects hold chats; tasks never start there. */
+function isChatProject (project: WorkbenchProjectOption | WorkbenchLogicalProject) {
+  return "matchKey" in project ? isDaemonProject(project.matchKey) : project.kind === "daemon";
+}
+
 function itemKey (item: ListDisplayItem) {
   return item.itemKind === "folder"
     ? getWorkbenchHomeFolderKey(item.projectId, item.folder.folderId)
@@ -153,9 +164,10 @@ export default function WorkbenchThreadList ({
   actions,
   attachedDaemonId = null,
   canCreateThread,
+  chatTarget = null,
   controls,
   createTarget = null,
-  createThreadLabel = "Create new thread",
+  createThreadLabel = "New task",
   currentTarget,
   folderSidebars,
   getThreadHref,
@@ -171,6 +183,8 @@ export default function WorkbenchThreadList ({
   actions: ThreadActions;
   attachedDaemonId?: string | null;
   canCreateThread?: boolean;
+  /** Where New chat launches; absent hides it. */
+  chatTarget?: ChatProject | null;
   controls?: WorkbenchControls | null;
   createTarget?: {
     location: ProjectLocationReference | null;
@@ -491,20 +505,61 @@ export default function WorkbenchThreadList ({
     />
   );
 
-  const resolvedCreateProject =
-    createTarget?.project ?? projectsById.get(selectedOwnerProjectId) ?? null;
+  const ownerProject = projectsById.get(selectedOwnerProjectId);
+  // Tasks never start in the chat project; with only it selected, New task waits for a project.
+  const resolvedCreateProject = createTarget?.project
+    ?? (ownerProject && !isChatProject(ownerProject) ? ownerProject : null);
   const canCreate = canCreateThread ?? Boolean(client.mounted && (!client.mounted.presentationClient
     || resolvedCreateProject && "matchKey" in resolvedCreateProject
     && resolvedCreateProject.locations.some(location => location.project)));
   const createLocation = createTarget?.location ?? (resolvedCreateProject && "matchKey" in resolvedCreateProject
     ? resolvedCreateProject.locations.find(location => location.project)?.target ?? null : null);
   const createProjectId = createLocation?.projectId ?? resolvedCreateProject?.id ?? "";
-  const blankThreadSelected = resolvedCreateProject?.id === selectedOwnerProjectId
-    && isWorkbenchThreadTargetSelected({ kind: "new" }, currentTarget);
+  const newTargetSelected = isWorkbenchThreadTargetSelected({ kind: "new" }, currentTarget);
+  const blankThreadSelected = resolvedCreateProject?.id === selectedOwnerProjectId && newTargetSelected;
+  const blankChatSelected = chatTarget?.project.id === selectedOwnerProjectId && newTargetSelected;
   const createThread = () => onCreateThread(createProjectId, createLocation ? { location: createLocation } : undefined);
+  const createChat = chatTarget
+    ? () => onCreateThread(chatTarget.location.projectId, { location: chatTarget.location }) : null;
+  const createRowClassName = (selected: boolean) => `
+    ${workbenchOptionRowClassName} min-h-9 w-full md:min-h-8
+    ${selected ? `${workbenchOptionSelectedClassName} font-semibold text-text` : `${workbenchOptionHoverClassName} border-transparent text-fg/muted hover:text-text`}
+  `;
+  const followCreateLink = (create: () => void) => (event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    create();
+  };
+  const chatRow = chatTarget && createChat ? (
+    <a
+      aria-current={blankChatSelected ? "page" : undefined}
+      className={createRowClassName(blankChatSelected)}
+      href={projectHref(createLogicalThreadRoute(null, chatTarget.project.id, chatTarget.location, { kind: "new" }))}
+      onClick={followCreateLink(createChat)}
+      onPointerDown={(event) => { event.stopPropagation(); }}
+    >
+      <span className="inline-flex min-w-0 items-center gap-2">
+        <MessageCircleIcon className="shrink-0" size={16} />
+        <span className={`${workbenchThreadListLabelClassName}${blankChatSelected ? " font-semibold" : ""}`}>New chat</span>
+      </span>
+    </a>
+  ) : null;
+  const unavailableTaskRow = chatRow ? (
+    <span
+      aria-disabled="true"
+      className={`${createRowClassName(false)} cursor-default opacity-50 hover:text-fg/muted`}
+      {...tooltip("Select a project to start a task")}
+    >
+      <span className="inline-flex min-w-0 items-center gap-2">
+        <SparkleIcon className="shrink-0" size={16} />
+        <span className={workbenchThreadListLabelClassName}>{createThreadLabel}</span>
+      </span>
+    </span>
+  ) : null;
   return (
     <DropTargetBoundary className="space-y-1">
-      {resolvedCreateProject && canCreate ? <div className="relative mt-1">
+      <div className={chatRow ? "mt-1 grid grid-cols-2 gap-1" : "mt-1"}>
+      {resolvedCreateProject && canCreate ? <div className="relative">
         {isWorkbenchReferenceDragPayload(activeDragPayload) ? (
           <DropTarget
             className="pointer-events-none absolute inset-0 z-30 rounded-[0.8rem]"
@@ -535,25 +590,20 @@ export default function WorkbenchThreadList ({
           ? createLogicalThreadRoute(null, resolvedCreateProject.id, createLocation, { kind: "new" })
           : createHomeThreadRoute(resolvedCreateProject.id, { kind: "new" }))}
         aria-current={blankThreadSelected ? "page" : undefined}
-        className={`
-          ${workbenchOptionRowClassName} min-h-9 w-full md:min-h-8
-          ${blankThreadSelected ? `${workbenchOptionSelectedClassName} font-semibold text-text` : `${workbenchOptionHoverClassName} border-transparent text-fg/muted hover:text-text`}
-        `}
-        onClick={(event) => {
-          if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-          event.preventDefault();
-          createThread();
-        }}
+        className={createRowClassName(blankThreadSelected)}
+        onClick={followCreateLink(createThread)}
         onPointerDown={(event) => { event.stopPropagation(); }}
       >
         <span className="inline-flex min-w-0 items-center gap-2">
           <SparkleIcon className="shrink-0" size={16} />
           <span className={`${workbenchThreadListLabelClassName}${blankThreadSelected ? " font-semibold" : ""}`}>{createThreadLabel}</span>
         </span>
-      </a></div> : canCreate ? null : <div className="px-2 py-2 text-[0.78rem] text-fg/muted">
+      </a></div> : unavailableTaskRow ?? (canCreate ? null : <div className="px-2 py-2 text-[0.78rem] text-fg/muted">
         {client.mounted?.presentationClient && logicalProjects?.length
           ? "Project folder unavailable" : "Waiting for project identities"}
-      </div>}
+      </div>)}
+      {chatRow}
+      </div>
       <div ref={motion.container} role="tablist" aria-label="Threads" className="relative min-w-0">
         <div ref={motion.overlay} aria-hidden="true" className="pointer-events-none absolute inset-0 z-20" />
         {list.pinnedItems.length ? renderSection(list.pinnedItems, "pinned") : priorityTarget("pinned")}

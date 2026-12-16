@@ -125,6 +125,7 @@ export default function WorkbenchSidebarPane ({
       createProjectHref={projectHref(createNewProjectRoute())}
       createProjectSelected={route.view === "new-project"}
       homeSelected={route.view === "home"}
+      lockedProjectId={selection.chatProject?.project.id ?? null}
       projects={physicalProjects}
     />
   );
@@ -191,6 +192,7 @@ export default function WorkbenchSidebarPane ({
                 >
                   <WorkbenchThreadSidebar
                     attachedDaemonId={client.mounted?.networkClient?.snapshot().snapshot?.daemon?.daemonId ?? null}
+                    chatTarget={selection.chatProject}
                     createProjectId={selection.createProjectId}
                     emptySelectionMessage={route.selectedProjectIds === null
                       ? selection.pending ? "Loading projects..." : "No projects have unarchived threads."

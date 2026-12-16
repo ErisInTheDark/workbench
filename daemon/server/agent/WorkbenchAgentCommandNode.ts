@@ -289,6 +289,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         await managedThread("workbench/thread/status", { callerThreadId: threadId, cwd, status });
       },
       readOpenBackgroundQuestionnaires: threadId => build.get("backgroundQuestionnaires").read(threadId),
+      readScratch: async threadId => await build.run("threadScratch", scratch => scratch.ensure(threadId), "Scratch folder"),
       readTurnItems: async (threadId, signal) => {
         const snapshot = await transcript.read({ threadId, turnLimit: 1 });
         signal.throwIfAborted();

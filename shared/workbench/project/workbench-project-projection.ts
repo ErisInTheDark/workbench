@@ -3,10 +3,11 @@
  * - projectLogicalProjects: build display identities from app-owned projects and daemon-qualified catalogs; this app's
  *   hidden folders move to `hiddenLocations`, folders a connected daemon stopped cataloguing drop out, and identities
  *   left without folders are not listed, so every downstream projection sees only live visible folders.
- * - isDaemonProject: whether a logical project is a daemon's own scratch workspace.
+ * - isDaemonProject: whether a logical project is a daemon's own workspace, holding its chats.
  * - isDaemonOwnedProject: whether a logical project's folders are each daemon's own and can't be hidden.
  * - preferredLogicalLaunchLocation: choose a project's last used launch target without changing its combined view.
  * - preferredSelectedLaunchTarget: choose the newest accepted thread's available selected project and folder.
+ * - preferredTaskLaunchTarget: the same choice skipping daemon projects, for new tasks.
  * - projectLogicalSummaries/LogicalProjectSummary: combine source-qualified thread summaries and the app's pinned rows without rewriting ids.
  * - projectLogicalGroups: combine daemon placement and app drafts into ordered cross-daemon project groups.
  * - projectLogicalThreadRows/projectLogicalThreadDisplayOrder/projectLogicalHomeDisplayOrder/projectLogicalPinnedDisplayOrder: retain sources and app-owned layouts.
@@ -415,6 +416,15 @@ export function preferredSelectedLaunchTarget(
     if (location) return { project, location };
   }
   return null;
+}
+
+/** Tasks never launch in daemon projects, which hold chats, so a recent chat cannot become the next task's target. */
+export function preferredTaskLaunchTarget(
+  projects: readonly WorkbenchLogicalProject[],
+  selectedProjectIds: readonly string[],
+  presentation: Pick<PresentationSnapshot, "recentLaunches"> | null | undefined,
+) {
+  return preferredSelectedLaunchTarget(projects.filter(project => !isDaemonProject(project.matchKey)), selectedProjectIds, presentation);
 }
 
 /**

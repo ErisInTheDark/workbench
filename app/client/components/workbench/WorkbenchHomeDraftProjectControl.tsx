@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - default WorkbenchHomeDraftProjectControl: the home draft composer's project pill; choosing a project moves the draft (and its
- *   open editor session) there, reporting failures through the shell error banner.
+ * - default WorkbenchHomeDraftProjectControl: the home draft composer's project pill, or Chat | project track while the chat project
+ *   is selected; choosing a project moves the draft (and its open editor session) there, reporting failures through the shell error banner.
  */
 "use client";
 
@@ -25,13 +25,16 @@ import type DraftSessionController from "./thread-view/DraftSessionController";
 import { draftSessionOwner } from "./thread-view/DraftSessionController";
 import { useWorkbenchClientController } from "./workbench-client-context";
 import { useWorkbenchShellError } from "./workbench-shell-error-context";
+import WorkbenchDraftTargetControl from "./WorkbenchDraftTargetControl";
 import WorkbenchProjectControl from "./WorkbenchProjectControl";
 
 type DraftProject = WorkbenchProjectOption | WorkbenchLogicalProject;
 
 export default function WorkbenchHomeDraftProjectControl ({
-  draftSession, project, projects, route, routeRef, thread,
+  chatProjectId = null, draftSession, project, projects, route, routeRef, thread,
 }: {
+  /** The chat project, offered as the Chat choice beside the project picker when selected. */
+  chatProjectId?: string | null;
   draftSession: RefObject<DraftSessionController<WorkbenchComposerInputDraft> | null>;
   /** The project the draft lives in now. */
   project: DraftProject;
@@ -89,10 +92,19 @@ export default function WorkbenchHomeDraftProjectControl ({
     }
   };
 
-  return (
+  const select = (nextProjectId: string) => { void moveDraft(nextProjectId); };
+  return chatProjectId && projects.some(({ id }) => id === chatProjectId) ? (
+    <WorkbenchDraftTargetControl
+      chatProjectId={chatProjectId}
+      disabled={isPending}
+      onSelect={select}
+      project={project}
+      projects={projects}
+    />
+  ) : (
     <WorkbenchProjectControl
       disabled={isPending || projects.length < 2}
-      onSelect={nextProjectId => { void moveDraft(nextProjectId); }}
+      onSelect={select}
       project={project}
       projects={projects}
     />

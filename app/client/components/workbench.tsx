@@ -40,7 +40,7 @@ import {
 import { projectFolderOptions } from "workbench-shared/workbench/project/project-folder-address";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import { isSvgFile } from "workbench-shared/workbench/project/tree-utils";
-import { preferredSelectedLaunchTarget } from "workbench-shared/workbench/project/workbench-project-projection";
+import { preferredTaskLaunchTarget } from "workbench-shared/workbench/project/workbench-project-projection";
 import type { WorkbenchThreadRouteTarget as WorkbenchThreadTarget } from "workbench-shared/workbench/thread/thread-state";
 import { useThread } from "./workbench/use-thread";
 import type { WorkbenchThreadSidebarRow as WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-sidebar-row";
@@ -430,24 +430,29 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
         : createPinnedThreadRoute(viewedProjectId, targetProjectId, target));
     return true;
   }, [explorer.currentProjectId, navigateToRoute, route]);
-  /** The new-thread composer for the selection's preferred launch target: where Workbench starts when nothing is open. */
+  /** The new-task composer for the selection's preferred launch target: where Workbench starts when nothing is open. */
   const newThreadRoute = useCallback((): WorkbenchRoute | null => {
     if (workbenchClient.mounted?.presentationClient) {
       const presentation = workbenchClient.mounted.presentationClient.snapshot().data;
       const preferred = presentation
-        ? preferredSelectedLaunchTarget(logicalProjects, selectionProjectIds, presentation)
+        ? preferredTaskLaunchTarget(logicalProjects, selectionProjectIds, presentation)
         : null;
       return preferred?.project && preferred.location
         ? createLogicalThreadRoute(preferred.project.id, preferred.project.id, preferred.location, { kind: "new" })
         : null;
     }
-    return selectedPhysicalProjects[0] ? createThreadRoute(selectedPhysicalProjects[0].id, { kind: "new" }) : null;
+    const taskProject = selectedPhysicalProjects.find(project => project.kind !== "daemon");
+    return taskProject ? createThreadRoute(taskProject.id, { kind: "new" }) : null;
   }, [logicalProjects, selectedPhysicalProjects, selectionProjectIds, workbenchClient.mounted]);
+  const chatProject = projectSelection.chatProject;
   const searchActionContext = useMemo<WorkbenchActionContext>(() => ({
     createThread: () => {
       const destination = newThreadRoute();
       if (destination) navigateToRoute(destination);
     },
+    createChat: chatProject
+      ? () => navigateToRoute(createLogicalThreadRoute(null, chatProject.project.id, chatProject.location, { kind: "new" }))
+      : null,
     getSidebarThreadLinks: () => Array.from(document.querySelector("aside")?.querySelectorAll<HTMLElement>("[data-workbench-sidebar-thread-link='true']") ?? [])
       .filter((link) => !link.closest("[hidden]")),
     hasDesktopSidebar: !isMobile,
@@ -460,7 +465,7 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
     },
     zoomIn: () => updateEditorFontSize(activeSettings.get("editorFontSize") + 0.08),
     zoomOut: () => updateEditorFontSize(activeSettings.get("editorFontSize") - 0.08),
-  }), [isEffectiveDesktopSidebarCollapsed, isMobile, navigateToRoute, newThreadRoute, activeSettings, search,
+  }), [chatProject, isEffectiveDesktopSidebarCollapsed, isMobile, navigateToRoute, newThreadRoute, activeSettings, search,
     sidebarPreferences, updateEditorFontSize, viewedProjectId]);
   useWorkbenchSearch.onActivate((result) => {
     switch (result.kind) {
@@ -710,6 +715,7 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
     : explorer.projects.find(project => project.id === threadProject?.id);
   const projectRotator = isHomeDraftRoute && homeRotatorProject ? (
     <WorkbenchHomeDraftProjectControl
+      chatProjectId={route.logical ? projectSelection.chatProject?.project.id ?? null : null}
       draftSession={activeDraftSessionRef}
       project={homeRotatorProject}
       projects={homeDraftProjects}
@@ -958,6 +964,8 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
                           project={routeThreadContext?.project ?? routeDraftContext?.project} />
                       ) : null}
                       draftLeadingContent={projectRotator}
+                      draftTitle={logicalThreadProject && logicalThreadProject.id === projectSelection.chatProject?.project.id
+                        ? "New chat" : "New task"}
                       machineSettings={machineSettings}
                       draftTargetControl={route.logical && logicalThreadProject && threadForThreadView?.isDraft ? (
                         <WorkbenchProjectLocationMenu

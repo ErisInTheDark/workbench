@@ -105,7 +105,12 @@ test("Codex admission saves the configured selection, never resends on snapshot 
     const instance = CodexBridgeNode.create({
       isShuttingDown: () => false, isHardReloadPending: () => false, broadcastProviderNotification() {},
     } as unknown as DaemonProcessContext, {
-      get: key => registrations[key], run: () => { throw new Error("Unexpected graph operation"); },
+      get: key => registrations[key],
+      // Only the turn's scratch folder may cross the graph.
+      run: (async (key: string, operation: (owner: { ensure(threadId: string): Promise<string> }) => unknown) => {
+        if (key !== "threadScratch") throw new Error("Unexpected graph operation");
+        return await operation({ ensure: async threadId => `C:/scratch/${threadId}` });
+      }) as never,
       getSourceState: () => { throw new Error("Unexpected source read"); },
       handoffState: undefined, isReplacing: () => false, lease: { isCurrent: () => true }, mode: "initial",
     });

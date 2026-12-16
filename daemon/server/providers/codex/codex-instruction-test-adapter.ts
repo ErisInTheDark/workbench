@@ -11,6 +11,7 @@ import WorkbenchCodexInstructionAdapter from "./WorkbenchCodexInstructionAdapter
 export function createTestCodexInstructionAdapter(bridgeUrl: string, workbenchRoot: string) {
   return new WorkbenchCodexInstructionAdapter(bridgeUrl, workbenchRoot, new WorkbenchThreadInstructionBuilder({
     readRoots: async () => [],
+    readWorkflowIds: async () => ["default"],
     readInstructionTools: async () => listWorkbenchInstructionTools(listWorkbenchAgentCommands()),
     readLocalCapabilities: async () => ({ browseRawCommandsEnabled: false }),
     workbenchOrigin: "http://127.0.0.1:4500",

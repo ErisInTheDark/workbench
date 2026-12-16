@@ -145,11 +145,13 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         if (response.error) throw new Error(response.error.message);
       });
       signal.throwIfAborted();
-      await persist(() => threadState.setProviderMcpGeneration(state.projectId, threadIdentity.knownThread(ThreadReferenceSchema.parse(thread.id)).threadId, generation));
+      const workbenchThreadId = threadIdentity.knownThread(ThreadReferenceSchema.parse(thread.id)).threadId;
+      await persist(() => threadState.setProviderMcpGeneration(state.projectId, workbenchThreadId, generation));
+      const scratch = await build.run("threadScratch", folders => folders.ensure(workbenchThreadId), "Scratch folder");
       signal.throwIfAborted();
       applyServerCodexPermissions(
         request,
-        project.roots.map((root) => root.rootPath),
+        [...project.roots.map((root) => root.rootPath), scratch],
         networkAccess,
       );
       applyServerCodexApprovalPolicy(request, project.kind);

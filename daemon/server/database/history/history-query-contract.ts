@@ -108,10 +108,10 @@ export type HistoryQuery = z.output<typeof HistoryQuerySchema>;
 export const HISTORY_SCOPES = ["thread", "subagents", "project"] as const;
 export type HistoryScope = typeof HISTORY_SCOPES[number];
 
-const WORKBENCH_ROOT_ONLY = "only threads at the Workbench repository root";
+const MACHINE_SCOPE_ONLY = "only threads at the Workbench repository root or on this machine's daemon project";
 const commandFields = {
   provider: z.boolean().default(false),
-  allProjects: z.boolean().default(false).describe(`Read every project; ${WORKBENCH_ROOT_ONLY}`),
+  allProjects: z.boolean().default(false).describe(`Read every project; ${MACHINE_SCOPE_ONLY}`),
   scope: z.enum(HISTORY_SCOPES).nullable().default(null)
     .describe("Without thread ids: thread (default) reads your own thread, subagents adds your direct subagents, project your whole project"),
 };
@@ -120,7 +120,7 @@ export const HistoryCommandFieldsSchema = z.object({
   ...queryFields,
   ...commandFields,
   threads: queryFields.threads.describe("Exact Workbench thread ids; any thread Thread Recall can reach. Without ids, scope decides"),
-  project: queryFields.project.describe(`Read this project; ${WORKBENCH_ROOT_ONLY}`),
+  project: queryFields.project.describe(`Read this project; ${MACHINE_SCOPE_ONLY}`),
 }).strict();
 export type HistoryCommandField = keyof typeof HistoryCommandFieldsSchema.shape;
 

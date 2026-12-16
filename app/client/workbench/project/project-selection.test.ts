@@ -29,10 +29,30 @@ function facts(overrides: Partial<ProjectSelectionFacts>): ProjectSelectionFacts
   return {
     route: { selectedProjectIds: null, logical: undefined }, logicalProjects: [first, second], physicalProjects: [],
     groups: { phase: "pending", data: null }, logicalSummaries: {}, rows: [], rowsLoading: false,
-    sidebars: { projects: [] }, summaries: { projects: [] }, presentationMode: true, browseLocation: null,
+    sidebars: { projects: [] }, summaries: { projects: [] }, presentationMode: true, browseLocation: null, attachedDaemonId: null,
     ...overrides,
   };
 }
+function daemonProject(owner: string, index: number): WorkbenchLogicalProject {
+  const project = logical(index);
+  const target = { daemonId: DaemonIdSchema.parse(owner), projectId: ProjectIdSchema.parse("daemon") };
+  return { ...project, matchKey: `daemon://${owner}`,
+    locations: [{ ...project.locations[0]!, target, daemonId: target.daemonId, project: { ...project.locations[0]!.project!, id: target.projectId, kind: "daemon" } }] };
+}
+
+test("the attached daemon's chat project stays selected even when the route chose other projects", () => {
+  const otherDaemon = "00000000-0000-4000-8000-000000000002";
+  const here = daemonProject(daemonId, 3);
+  const there = daemonProject(otherDaemon, 4);
+  const selection = resolveProjectSelection(facts({
+    logicalProjects: [first, second, here, there], attachedDaemonId: daemonId,
+    route: { selectedProjectIds: [first.id], logical: undefined },
+  }));
+  assert.deepEqual(selection.selectionProjectIds, [first.id, here.id]);
+  assert.deepEqual(selection.chatProject?.location, here.locations[0]!.target);
+  assert.equal(selection.createProjectId, "p1");
+  assert.equal(resolveProjectSelection(facts({ logicalProjects: [first, here], attachedDaemonId: null })).chatProject, null);
+});
 
 test("current groups decide the default selection over listed rows", () => {
   const selection = resolveProjectSelection(facts({

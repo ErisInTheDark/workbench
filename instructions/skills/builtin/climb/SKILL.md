@@ -108,19 +108,7 @@ repeat mistakes stop at scripts, not at more rules. when the user corrects the s
 </docs>
 
 ## notes
-<!-- A coordinator after compaction is only its notes: missing lines were lost decisions, stale ones were followed as rules ("never touch X" outliving its reason), vague ones were re-asked. Notes written as an afterthought behind other work failed this way; the care has to match what rides on them. -->
-**your notes are your brain.** after compaction you know only what they hold; anything missing, stale or vague is lost or wrong. treat every note edit like brain surgery: deliberate, exact, complete, never rushed, never deferred behind other work
-- an uncommitted wiki in a gitignored notes folder; every file listed as a process document:
-  - **HOME**: goal, policies, rules, Task Thread index, open asks, in flight (live children, held files, what each report triggers)
-  - **prefs**: user preferences (code, design, process) distilled in your words, rewritten as evidence grows; never quotes
-  - **queue**: the only list of owed work, yours included: `id | title | agent | status`; the id prefix names its Task Thread, which holds details; done rows leave at once
-  - **Task Thread** note: Narrative, Status, Remaining (queue ids), Design (terse contracts)
-  - **recipes**: procedures per kind of work (eg speed work, ports, migrations), read before starting that kind
-  - **concepts**: cross-feature owners the project's glossary and owner docs lack, with search keywords
-  - briefs, triage notes, generated output
-- critical notes (HOME, prefs, queue, recipes, concepts, briefs) hold only current rules and state, in your words, succinct. no provenance: no dates, refs, quotes or histories. each "never X" names the condition it holds under, so it goes when that does
-- the Narrative is the only provenance: every user message, steer and questionnaire answer gets a row `call | exchange (you -> user, user's words quoted) | ref | entails` on arrival, before acting; then rewrite the critical rule or recipe step it implies, never append an event
-- edit in place; each touch audits the whole note for stale, duplicate or contradicting lines
-- CRITICAL: notes for approved work must be COMPLETE; partial work from insufficient notes is unacceptable
-<!-- These notes already carry narrative and decision provenance, so a workflow's narrative recovery point would only make the coordinator walk recall for what its notes hold. -->
-- before compacting, write in-flight state into HOME. after compaction, HOME and the Task Thread notes it links are your recovery point: reread them, then walk recall only past their last update
+<link href="./../../../wb/recipes/notes.md" />
+
+- HOME's in flight also lists live children, held files and what each report triggers
+- briefs, triage notes and generated output live beside the notes; briefs follow critical-note rules

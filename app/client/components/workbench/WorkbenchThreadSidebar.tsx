@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchThreadSidebar: feed the combined thread list for the selected projects (the listing for logical lists, project sidebars for folder lists) with bounded project errors and creation guards.
+ * - default WorkbenchThreadSidebar: feed the combined thread list for the selected projects (the listing for logical lists, project sidebars for folder lists) with bounded project errors, creation guards and the New chat target.
  */
 "use client";
 
@@ -21,6 +21,7 @@ import { useWorkbenchClientController } from "./workbench-client-context";
 import { useThreads } from "./use-threads";
 import WorkbenchThreadSidebarActionsProvider from "./WorkbenchThreadSidebarActions";
 import { resolveSidebarCreateTarget } from "./workbench-sidebar-create-project";
+import type { ChatProject } from "../../workbench/project/project-selection";
 
 function findRow(
   logicalProject: WorkbenchLogicalProject,
@@ -52,6 +53,7 @@ function FolderSidebarThreadList({ sidebarProjectId, ...props }: ComponentProps<
 
 interface WorkbenchThreadSidebarProps {
   attachedDaemonId?: string | null;
+  chatTarget?: ChatProject | null;
   createProjectId?: string;
   currentTarget: WorkbenchThreadTarget | null;
   emptySelectionMessage?: string;
@@ -73,6 +75,7 @@ interface WorkbenchThreadSidebarProps {
 
 export default memo(function WorkbenchThreadSidebar({
   attachedDaemonId,
+  chatTarget = null,
   createProjectId,
   currentTarget,
   emptySelectionMessage,
@@ -122,6 +125,8 @@ export default memo(function WorkbenchThreadSidebar({
           canCreateThread: logicalProject
             ? Boolean(client.mounted && (selectedLocation || logicalProject.locations.some(location => location.project)))
             : undefined,
+          // A single-project view creates in that project only.
+          chatTarget: !logicalProject || logicalProject.id === chatTarget?.project.id ? chatTarget : null,
           controls,
           createTarget,
           currentTarget,

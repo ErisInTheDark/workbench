@@ -21,6 +21,7 @@ import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-confor
 import type { DaemonProcessContext } from "../daemon-process-context";
 import type { DaemonDatabaseRegistration, DaemonRuntimeObjects } from "../daemon-runtime-objects";
 import WatchedProjectSkills from "../lib/workbench/skills/WatchedProjectSkills";
+import { DAEMON_PROJECT_ID } from "../lib/daemon-workspace-paths";
 import type WorkbenchThreadInstructionBuilder from "../thread/WorkbenchThreadInstructionBuilder";
 import type WorkbenchThreadInstructionPins from "../thread/WorkbenchThreadInstructionPins";
 import type WorkbenchServerSettings from "../lib/workbench/settings/WorkbenchServerSettings";
@@ -123,7 +124,12 @@ export default class WorkbenchThreadFactsFeature {
     );
     this.instructionSelection = new WorkbenchThreadInstructionSelectionController({
       store: command => database.executeThreadInstructionSelection(command),
-      readThreadKind: async threadId => (await lookup.entry(threadId))?.entryKind ?? null,
+      readThreadKind: async threadId => {
+        const entry = await lookup.entry(threadId);
+        if (!entry) return null;
+        if (entry.entryKind === "subagent") return "subagent";
+        return (await lookup.identity(threadId))?.projectId === DAEMON_PROJECT_ID ? "daemon" : "thread";
+      },
       readSkills: threadId => this.readThreadSkills(threadId),
       recordSkillActivations: (threadId, paths) => skills.recordActivations(threadId, paths, "user"),
       now: Date.now,

@@ -4,16 +4,17 @@ import { formatProcessLog } from "workbench-shared/process/process-log";
 import test from "node:test";
 import { WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
 import type { WorkbenchInstructionSelection } from "workbench-shared/workbench/provider/provider-input";
-import WorkbenchThreadInstructionSelectionController from "./WorkbenchThreadInstructionSelectionController";
+import WorkbenchThreadInstructionSelectionController, { type WorkbenchThreadInstructionKind } from "./WorkbenchThreadInstructionSelectionController";
 
 const threadId = WorkbenchThreadIdSchema.parse("thread");
 
 const review = { name: "review", description: "", path: "C:/skills/review/SKILL.md", relativePath: "skills/review/SKILL.md" };
 
-function fixture(kind: "thread" | "subagent", options: { stored?: WorkbenchInstructionSelection; failWrites?: boolean } = {}) {
+function fixture(kind: WorkbenchThreadInstructionKind, options: { stored?: WorkbenchInstructionSelection; failWrites?: boolean } = {}) {
   const warnings: string[] = [];
   const activations: string[][] = [];
   let stored = options.stored ?? null;
+  const setKind = (next: WorkbenchThreadInstructionKind) => { kind = next; };
   const owner = new WorkbenchThreadInstructionSelectionController({
     store: async command => {
       if (command.kind === "record") {
@@ -28,7 +29,7 @@ function fixture(kind: "thread" | "subagent", options: { stored?: WorkbenchInstr
     now: () => 1,
     log: entry => { warnings.push(formatProcessLog(entry)); },
   });
-  return { owner, warnings, activations, stored: () => stored };
+  return { owner, warnings, activations, setKind, stored: () => stored };
 }
 
 test("input resolves the skills it names, with or without its own selection, and activating them records them", async () => {
@@ -51,6 +52,22 @@ test("a thread with no recorded selection launches with its kind's default workf
   assert.deepEqual(await fixture("subagent").owner.resolve(threadId, { activatedSkillPaths: ["skills/a"] }), {
     workflowIds: ["subagent"], activatedSkillPaths: ["skills/a"],
   });
+  assert.deepEqual(await fixture("daemon").owner.resolve(threadId, { subagentName: "Marigold" }), {
+    subagentName: "Marigold", workflowIds: ["daemon"],
+  });
+  assert.deepEqual(await fixture("daemon", { stored: { subagentName: "Marigold" } }).owner.readSelection(threadId), {
+    subagentName: "Marigold", workflowIds: ["daemon"],
+  }, "a recorded selection that never chose workflows still runs its kind's default");
+});
+
+test("a promoted subagent's selection resets to its new kind's default, replacing the subagent workflow", async () => {
+  const { owner, setKind, stored } = fixture("subagent", { stored: { workflowIds: ["subagent"] } });
+  setKind("daemon");
+  await owner.resetToKindDefault(threadId);
+  assert.deepEqual(stored(), { workflowIds: ["daemon"] });
+  setKind("thread");
+  await owner.resetToKindDefault(threadId);
+  assert.deepEqual(await owner.resolve(threadId, undefined), { workflowIds: ["default"] });
 });
 
 test("an explicit empty workflow choice is a selection: it launches as sent and is remembered", async () => {

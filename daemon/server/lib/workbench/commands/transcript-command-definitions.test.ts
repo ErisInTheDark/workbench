@@ -35,13 +35,14 @@ test("each transcript tool builds the same request from CLI options and from JSO
   }
 });
 
-test("reading beyond the caller's project takes a Workbench root thread, over CLI and MCP alike", async () => {
-  const atRoot = { ...context, workbenchRoot: true };
+test("reading beyond the caller's project takes a Workbench root or daemon thread, over CLI and MCP alike", async () => {
   const wider: [string[], object][] = [[["--project", "p"], { project: "p" }], [["--all-projects"], { allProjects: true }]];
   for (const [cli, json] of wider) {
     await assert.rejects(command("projects").buildRequestFromCli(cli, context), /Workbench repository root/u);
     await assert.rejects(command("projects").buildRequestFromJson(json, context), /Workbench repository root/u);
-    assert.deepEqual((await command("projects").buildRequestFromJson(json, atRoot)).body, (await command("projects").buildRequestFromCli(cli, atRoot)).body);
+    for (const allowed of [{ ...context, workbenchRoot: true }, { ...context, machineScope: true as const }]) {
+      assert.deepEqual((await command("projects").buildRequestFromJson(json, allowed)).body, (await command("projects").buildRequestFromCli(cli, allowed)).body);
+    }
   }
 });
 

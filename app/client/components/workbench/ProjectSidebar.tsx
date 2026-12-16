@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default ProjectSidebar: render the home and new project links, selected project groups, reveal controls, status
+ * - default ProjectSidebar: render the home and new project links, selected project groups (the chat project's row locked), reveal controls, status
  *   summaries, daemon failure, the collapsed selection icons and tooltip, and each logical project's "Folders" visibility menu.
  */
 "use client";
@@ -110,7 +110,7 @@ function SelectedProjectIcons({ entries }: { entries: readonly DisplaySidebarPro
   );
 }
 
-/** A sidebar navigation option styled like the thread section's "Create new thread" row. */
+/** A sidebar navigation option styled like the thread section's "New task" row. */
 function ProjectSectionLink({ href, icon: Icon, label, selected }: {
   href?: string;
   icon: ComponentType<IconProps>;
@@ -145,6 +145,7 @@ export default function ProjectSidebar ({
   createProjectHref,
   createProjectSelected,
   homeSelected,
+  lockedProjectId = null,
   onToggleProject,
   projects,
 }: {
@@ -160,6 +161,8 @@ export default function ProjectSidebar ({
   createProjectHref?: string;
   createProjectSelected: boolean;
   homeSelected: boolean;
+  /** The always-selected chat project, whose row never toggles. */
+  lockedProjectId?: string | null;
   /** A plain click toggles the project in the selection; its link (middle-click, new tab) opens just that project. */
   onToggleProject (projectId: string): void;
   projects: readonly WorkbenchProjectOption[];
@@ -276,6 +279,7 @@ export default function ProjectSidebar ({
                 active={entry.project.id === activeProjectId}
                 contextMenu={folderMenus.get(entry.project.id) ?? null}
                 entry={entry}
+                locked={entry.project.id === lockedProjectId}
                 onProjectLinkClick={(event, projectId) => {
                   if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
                   event.preventDefault();

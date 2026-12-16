@@ -13,7 +13,7 @@ import { isPathInside } from "./comparable-path";
 
 export const DAEMON_PROJECT_ID = "daemon";
 
-// Providers and Workbench tools all require a cwd; daemon threads get a private scratch folder instead of a repo.
+// Providers and Workbench tools all require a cwd; daemon threads share this folder instead of a repo.
 export const daemonWorkspaceRoot = path.join(resolveWorkbenchDataRoot(), "daemon", "workspace");
 
 export function isDaemonWorkspacePath(filePath: string) {

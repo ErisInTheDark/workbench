@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchMcpNode: own the wb MCP server, its caller-audience, local-capability, hosted-shell approval and subagent shell policy ports, and HTTP router (including served vis pages) after core and topology parents are active.
+ * - default WorkbenchMcpNode: own the wb MCP server, its caller-audience, local-capability, hosted-shell approval, scratch folder and subagent shell policy ports, and HTTP router (including served vis pages) after core and topology parents are active.
  */
 import type { DaemonProcessContext } from "../daemon-process-context";
 import type { DaemonProviderNotification, DaemonRuntimeObjects } from "../daemon-runtime-objects";
@@ -15,7 +15,9 @@ import { getProcessWorkbenchAgentMcpRequestRegistry } from "./workbench-agent-mc
 import WorkbenchProviderDispatcher from "../providers/WorkbenchProviderDispatcher";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import { WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
+import { ThreadReferenceSchema } from "workbench-shared/workbench/identity";
 import { isSamePath } from "workbench-shared/same-path";
+import { isDaemonWorkspacePath } from "../lib/daemon-workspace-paths";
 import WorkbenchServerSettings from "../lib/workbench/settings/WorkbenchServerSettings";
 import { matchSubagentShellRule, renderSubagentShellPolicyStopReason } from "../lib/workbench/subagent/subagent-shell-policy";
 
@@ -84,6 +86,9 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         return (await threadState.controller.getCanonicalThreadEntry(project.project.id, caller.threadId))?.entryKind === "subagent";
       },
       isWorkbenchRootCaller: caller => isSamePath(caller.cwd, context.legacyMigrationProjectRoot),
+      isDaemonCaller: caller => isDaemonWorkspacePath(caller.cwd),
+      ensureScratch: async threadId => await build.run(
+        "threadScratch", scratch => scratch.ensure(threadIdentity.knownThread(ThreadReferenceSchema.parse(threadId)).threadId), "Scratch folder"),
       readLocalCapabilities: () => settings.readLocalCapabilities(),
       readModeToolDenial: async (threadId, toolName, input) => await build.get("threadWorkflow").readToolDenial(threadId, toolName, input),
       checkToolGuards: async (threadId, toolName, input) => await build.get("toolGuards").check(threadId, toolName, input),

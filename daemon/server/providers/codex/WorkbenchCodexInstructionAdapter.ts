@@ -141,10 +141,7 @@ export default class WorkbenchCodexInstructionAdapter implements WorkbenchCodexI
     });
     return {
       ...message,
-      [WORKBENCH_PROMPT_CONTEXT_FIELD]: {
-        ...caller, ...ownership, agentPath: settings.agentPath,
-        workflowIds: caller?.workflowIds ?? [configuration.subagentName ? "subagent" : "default"],
-      },
+      [WORKBENCH_PROMPT_CONTEXT_FIELD]: { ...caller, ...ownership, agentPath: settings.agentPath },
       params: configuredParams,
     };
   }

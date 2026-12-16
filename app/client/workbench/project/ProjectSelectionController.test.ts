@@ -24,7 +24,7 @@ function facts(overrides: Partial<ProjectSelectionFacts> = {}): ProjectSelection
     route: { selectedProjectIds: null, logical: undefined }, logicalProjects: [first, second], physicalProjects: [],
     groups: { phase: "current", data: { orderedProjectIds: [first.id, second.id], unarchivedProjectIds: [first.id, second.id], unsettledProjectIds: [] } },
     logicalSummaries: {}, rows: [], rowsLoading: false,
-    sidebars: { projects: [] }, summaries: { projects: [] }, presentationMode: true, browseLocation: null,
+    sidebars: { projects: [] }, summaries: { projects: [] }, presentationMode: true, browseLocation: null, attachedDaemonId: null,
     ...overrides,
   };
 }
@@ -40,7 +40,7 @@ test("a refresh re-derives the one selection, notifies only when it changes, and
     release: () => {},
   };
   const selection = new ProjectSelectionController({
-    facts: () => current, attachedDaemonId: () => null,
+    facts: () => current,
     observe: query => { demanded.push(query); return handle; },
   });
   let heard = 0;

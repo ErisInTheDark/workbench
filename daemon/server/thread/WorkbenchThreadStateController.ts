@@ -451,8 +451,10 @@ export default class WorkbenchThreadStateController {
             const previous = new Map(state.entries);
             if (!this.active || !this.synchronizeSettlementTimestamps(state)) return;
             try {
-              await this.persist(projectId, state, this.changedEntryKeys(previous, state));
-              this.publish(projectId, state);
+              const keys = [...this.changedEntryKeys(previous, state)];
+              await this.persist(projectId, state, keys);
+              // Archiving is an entry change subscribers follow, such as scratch folder cleanup.
+              this.publish(projectId, state, keys.flatMap(key => state.entries.get(key) ?? []));
             } catch (error) {
               state.error = `thread-archive: ${sanitizeError(error)}`;
               state.freshness = "partial";
@@ -1946,15 +1948,20 @@ export default class WorkbenchThreadStateController {
       revision: state.revision,
     };
   }
-  private publish(projectId: ProjectId, state: ProjectState, changedEntry?: WorkbenchThreadStateEntry) {
+  private publish(
+    projectId: ProjectId, state: ProjectState, changed?: WorkbenchThreadStateEntry | readonly WorkbenchThreadStateEntry[],
+  ) {
     if (!this.active) return;
     state.revision += 1;
     for (const listener of this.projectSubscribers) {
       try { listener(projectId); }
       catch (error) { this.options.log?.({ source: "THREAD", subject: `project ${projectId} observer`, status: "failed", error }); }
     }
-    const projected = changedEntry ? projectWorkbenchThreadStateEntry(changedEntry) : null;
-    if (projected) for (const listener of this.subscribers) listener(projectId, projected);
+    const entries: readonly WorkbenchThreadStateEntry[] = !changed ? [] : "entryKind" in changed ? [changed] : changed;
+    for (const entry of entries) {
+      const projected = projectWorkbenchThreadStateEntry(entry);
+      if (projected) for (const listener of this.subscribers) listener(projectId, projected);
+    }
   }
 
   private reconcile(projectId: ProjectId, state: ProjectState) {

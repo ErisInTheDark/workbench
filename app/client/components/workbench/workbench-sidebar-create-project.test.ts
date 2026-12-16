@@ -130,6 +130,22 @@ test("unselected logical projects never own sidebar creation", () => {
   assert.equal(resolved?.project, selected);
 });
 
+test("a recent chat never becomes the next task's target", () => {
+  const a = logical("a");
+  const chats = { ...logical("daemon"), matchKey: `daemon://${daemonId}` };
+  const state = presentation([a, chats]);
+  state.recentLaunches = [{ logicalProjectId: chats.id, target: chats.locations[0]!.target, revision: 5 }];
+  const resolved = resolveSidebarCreateTarget({
+    createProjectId: "daemon", logicalProject: null, logicalProjects: [a, chats], presentation: state,
+    projects: [physical("a"), physical("daemon")], selectedProjectIds: [a.id, chats.id],
+  });
+  assert.equal(resolved?.project, a);
+  assert.equal(resolveSidebarCreateTarget({
+    createProjectId: "daemon", logicalProject: null, logicalProjects: [chats], presentation: state,
+    projects: [physical("daemon")], selectedProjectIds: [chats.id],
+  }), null);
+});
+
 test("physical-only mode resolves the selected physical project", () => {
   const projects = [physical("a"), physical("b")];
   const resolved = resolveSidebarCreateTarget({

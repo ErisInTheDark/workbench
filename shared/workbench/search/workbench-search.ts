@@ -21,7 +21,8 @@ export const WORKBENCH_SEARCH_ACTIONS = [
     title: `View thread ${index + 1}`,
     shortcut: `Ctrl+${index === 9 ? 0 : index + 1}`,
   })),
-  { id: "create-thread", title: "Create thread", shortcut: "Ctrl+M" },
+  { id: "create-thread", title: "New task", shortcut: "Ctrl+M" },
+  { id: "create-chat", title: "New chat", shortcut: "" },
   { id: "home", title: "Home", shortcut: "Ctrl+H" },
   { id: "settings", title: "Settings", shortcut: "Ctrl+O" },
 ] as const;

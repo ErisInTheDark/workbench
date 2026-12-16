@@ -7,6 +7,8 @@ import type { WorkbenchSearchActionId } from "workbench-shared/workbench/search/
 
 export interface WorkbenchActionContext {
   createThread(): void;
+  /** Null until this device's chat project is known. */
+  createChat: (() => void) | null;
   getSidebarThreadLinks(): readonly Pick<HTMLElement, "click">[];
   hasDesktopSidebar?: boolean;
   hasProject: boolean;
@@ -36,6 +38,10 @@ export function runWorkbenchAction(actionId: WorkbenchSearchActionId, context: W
     case "create-thread":
       if (!context.hasProject) return false;
       context.createThread();
+      return true;
+    case "create-chat":
+      if (!context.createChat) return false;
+      context.createChat();
       return true;
     case "home": context.home(); return true;
     case "settings": context.openSettings(); return true;

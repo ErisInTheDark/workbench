@@ -51,6 +51,7 @@ export const WORKBENCH_CORE_FEATURE_KEYS = [
   "threadRuntime",
   "threadSummaries",
   "threadFiles",
+  "threadScratch",
 ] as const satisfies readonly (keyof DaemonRuntimeObjects)[];
 
 interface WorkbenchCoreFeatureOptions {

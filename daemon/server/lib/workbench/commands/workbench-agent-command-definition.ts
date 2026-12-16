@@ -8,7 +8,7 @@
  * - WorkbenchCommandAudienceRule: declarative harness, root-only and local-capability gates a definition places on its callers.
  * - WorkbenchLocalCapability: a local capability setting a command can require.
  * - defineWorkbenchAgentCommand: preserve schema inference at the registry boundary, render `messageFile` templates into their text field,
- *   refuse root-only input from other callers, invalid tool markup in agent-facing input and calls the caller's guards on the tool
+ *   refuse machine-scope input from callers neither at the Workbench root nor on the daemon project, invalid tool markup in agent-facing input and calls the caller's guards on the tool
  *   that runs refuse, keep
  *   capability-gated commands deferred and CLI-open commands read-only and idempotent.
  * - getWorkbenchAgentCommandToolName: canonical MCP command name.
@@ -90,6 +90,8 @@ export interface WorkbenchAgentCommandContext {
   knownToolIds: ReadonlySet<string>;
   /** May use root-only commands and input: a managed thread at the Workbench repository root, or an unmanaged caller. */
   workbenchRoot: boolean;
+  /** May use machine-scope input though not at the Workbench root: a thread on this machine's daemon project. */
+  machineScope?: true;
   workbenchOrigin: string | null;
   /** The caller's tool guards on one call's rendered input: null lets it through, otherwise the refusal. */
   checkGuards?: (toolName: string, input: object) => Promise<string | null>;
@@ -169,8 +171,8 @@ export interface WorkbenchAgentCommandDefinition {
   /** Tool ids its MCP result reveals in full, once per agent context, because calling it means the agent needs them next. */
   mcpRevealsTools?: readonly string[];
   usage: string;
-  /** Usage shown instead of `usage` to callers at the Workbench repository root, documenting root-only options. */
-  workbenchRootUsage?: string;
+  /** Usage shown instead of `usage` to callers allowed machine-scope input, documenting those options. */
+  machineScopeUsage?: string;
   words: readonly string[];
 }
 
@@ -197,14 +199,14 @@ interface TypedWorkbenchAgentCommandDefinition<TSchema extends z.ZodType<object>
   mcpWorkdir?: true;
   mcpRevealsTools?: readonly string[];
   parseCliArgs(args: string[]): z.input<TSchema>;
-  /** Input fields only Workbench-root callers may set; anyone else setting one is refused. */
-  rootOnlyInput?: readonly (keyof z.output<TSchema> & string)[];
+  /** Input fields reaching across projects: only Workbench-root and daemon-project callers may set them; anyone else is refused. */
+  machineScopeInput?: readonly (keyof z.output<TSchema> & string)[];
   /** Agent-facing text fields whose `<tool id>` markup must parse and name a known tool before anything is sent. */
   toolReferenceInput?: readonly (keyof z.output<TSchema> & string)[];
   /** The text field a `messageFile` template renders into before checks and guards; the schema spreads `MessageTemplateFields`. */
   templateInput?: string;
   usage: string;
-  workbenchRootUsage?: string;
+  machineScopeUsage?: string;
   words: readonly string[];
 }
 
@@ -227,8 +229,11 @@ export function defineWorkbenchAgentCommand<TSchema extends z.ZodType<object>>(
   }
   const buildValidatedRequest = async (input: unknown, context: WorkbenchAgentCommandContext) => {
     const parsed = await withRenderedTemplate(definition.inputSchema.parse(input), definition.templateInput, context.cwd);
-    const rootOnly = context.workbenchRoot ? undefined : definition.rootOnlyInput?.find(field => Boolean(parsed[field]));
-    if (rootOnly) throw new Error(`${rootOnly} is available only to threads at the Workbench repository root.`);
+    const crossProject = context.workbenchRoot || context.machineScope
+      ? undefined : definition.machineScopeInput?.find(field => Boolean(parsed[field]));
+    if (crossProject) {
+      throw new Error(`${crossProject} is available only to threads at the Workbench repository root or on this machine's daemon project.`);
+    }
     const markupProblems = (definition.toolReferenceInput ?? []).flatMap((field) => {
       const value: unknown = parsed[field];
       const problems = typeof value === "string" ? findWorkbenchToolReferenceProblems(value, context.knownToolIds) : [];
@@ -270,7 +275,7 @@ export function defineWorkbenchAgentCommand<TSchema extends z.ZodType<object>>(
     mcpWorkdir: definition.mcpWorkdir,
     mcpRevealsTools: definition.mcpRevealsTools,
     usage: definition.usage,
-    workbenchRootUsage: definition.workbenchRootUsage,
+    machineScopeUsage: definition.machineScopeUsage,
     words: definition.words,
   };
 }

@@ -161,8 +161,7 @@ export default class WorkbenchCoreSubagentsFeature {
         if (!identity) throw new Error("the subagent is not on this daemon.");
         const { accepted } = await threadState.controller.promoteSubagent(identity.projectId, identity.threadId);
         if (!accepted) throw new Error("only an unsettled subagent can be promoted.");
-        // A proper thread runs the default workflow; its next message launches with it.
-        await facts.instructionSelection.record(threadId, { workflowIds: ["default"] });
+        await facts.instructionSelection.resetToKindDefault(WorkbenchThreadIdSchema.parse(identity.threadId));
         if (formerParent) await facts.networkHistory.record(threadId, formerParent);
         else await facts.networkHistory.refresh(threadId);
       },

@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - default WorkbenchProjectListItem: canonical compact project row with status counts or a ticking relative time (easing
- *   between them) and an optional context menu, or a non-navigating preview of the same row that keeps its project tooltip.
+ *   between them), an optional context menu and an optional locked (always selected) state, or a non-navigating preview of
+ *   the same row that keeps its project tooltip.
  */
 "use client";
 
@@ -35,7 +36,7 @@ function ProjectTooltipContent({ entry }: { entry: DisplaySidebarProject }) {
       <div className="min-w-0">
         <p className="m-0 break-words text-[0.9rem] font-medium leading-[1.45] text-text">{logical ? project.displayName ?? project.label : project.name || project.id}</p>
         {logical && isDaemonProject(project.matchKey) ? (
-          <p className="m-0 text-[0.72rem] text-fg/muted">{project.label}&apos;s own workspace for threads outside any repository.</p>
+          <p className="m-0 text-[0.72rem] text-fg/muted">{project.label}&apos;s chats and other threads outside any repository.</p>
         ) : null}
         <p className="m-0 whitespace-pre-wrap break-all font-mono text-[0.72rem] leading-[1.45] text-fg/muted">
           {logical ? project.locations.map(location => `${location.hostname}: ${location.rootPath}`).join("\n")
@@ -84,6 +85,8 @@ type ProjectRowProps = {
   entry: DisplaySidebarProject;
   href?: string;
   id?: string;
+  /** A selected row that cannot be deselected, such as this device's chats; clicking it does nothing. */
+  locked?: boolean;
   /** Hosts that act on the row themselves (search results) handle the click; others follow the href. */
   onProjectLinkClick?(event: MouseEvent<HTMLAnchorElement>, projectId: string, logical?: boolean): void;
   presentation?: "row";
@@ -114,6 +117,7 @@ function ProjectRow({
   entry,
   href,
   id,
+  locked = false,
   onProjectLinkClick,
   role,
   selected = false,
@@ -125,10 +129,12 @@ function ProjectRow({
   const menus = useContext(WorkbenchContextMenuContext);
   const { project } = entry;
   const logical = "matchKey" in project;
+  const name = logical ? project.label : project.name || project.id;
+  const linkLabel = role === "option" ? `Open ${name}` : locked ? `${name}, always selected for chats` : `${selected ? "Deselect" : "Select"} ${name}`;
   const contextMenuButton = contextMenu ? (
     <button
       type="button"
-      aria-label={`More actions for ${logical ? project.label : project.name || project.id}`}
+      aria-label={`More actions for ${name}`}
       className="pointer-events-auto absolute right-0 top-1/2 z-30 hidden size-11 -translate-y-1/2 items-center justify-center rounded-lg text-fg/muted transition coarse-touch:inline-flex hover:bg-accent-soft hover:text-accent focus-visible:bg-accent-soft focus-visible:text-accent focus-visible:outline-none"
       onClick={(event) => {
         const rect = event.currentTarget.getBoundingClientRect();
@@ -164,12 +170,17 @@ function ProjectRow({
           />
         </svg>
         <a
-          aria-label={`${role === "option" ? "Open" : selected ? "Deselect" : "Select"} ${logical ? project.label : project.name || project.id}`}
+          aria-label={linkLabel}
           aria-selected={role === "option" ? selected : undefined}
-          className="absolute inset-0 z-20 cursor-pointer rounded-[0.8rem] border border-transparent outline-none focus-visible:ring-2 focus-visible:ring-accent-soft"
+          className={`
+            absolute inset-0 z-20 rounded-[0.8rem] border border-transparent outline-none focus-visible:ring-2 focus-visible:ring-accent-soft
+            ${locked ? "cursor-default" : "cursor-pointer"}
+          `}
           href={href ?? projectHref(logical ? createLogicalProjectRoute(project.id) : createProjectRoute(project.id))}
           id={id}
-          onClick={onProjectLinkClick ? (event) => onProjectLinkClick(event, project.id, logical) : undefined}
+          onClick={locked
+            ? (event) => { if (event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey) event.preventDefault(); }
+            : onProjectLinkClick ? (event) => onProjectLinkClick(event, project.id, logical) : undefined}
           role={role}
           tabIndex={tabIndex}
         />

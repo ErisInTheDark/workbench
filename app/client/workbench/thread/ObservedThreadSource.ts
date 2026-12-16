@@ -387,8 +387,8 @@ export default function createObservedThreadSource(
             input: normalized,
             threadId: entry.threadId,
             context: ports.messageContext({
-              // A subagent keeps the workflow it was created with; a user's steer must not reset it.
-              workflowIds: options.workflowIds ?? (entry.entryKind === "subagent" ? undefined : ["default"]),
+              // Without a chosen workflow the daemon keeps the thread's recorded one, or its kind's default.
+              ...(options.workflowIds ? { workflowIds: options.workflowIds } : {}),
               ...(options.instructionInjections ? { instructionInjections: options.instructionInjections } : {}),
               ...(options.activatedSkillPaths ? { activatedSkillPaths: options.activatedSkillPaths } : {}),
             }),

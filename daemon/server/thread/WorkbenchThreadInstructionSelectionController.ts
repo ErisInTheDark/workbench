@@ -1,8 +1,9 @@
 /*
  * Exports:
  * - WorkbenchThreadInstructionSelectionPorts: durable store, thread kind, skill catalog, activation recording and warning ports.
+ * - WorkbenchThreadInstructionKind: the thread kinds that choose a default workflow.
  * - defaultThreadInstructionSelection: the workflows a thread with no recorded selection runs, by thread kind.
- * - default WorkbenchThreadInstructionSelectionController: remember each thread's chosen instructions, supply them to messages that carry none, and activate the skills a message names before it is admitted.
+ * - default WorkbenchThreadInstructionSelectionController: remember each thread's chosen instructions, supply them to messages that carry none, reset them to its kind's default, and activate the skills a message names before it is admitted.
  */
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchSkillSummary } from "workbench-shared/types";
@@ -16,8 +17,8 @@ import type { ThreadInstructionSelectionCommand } from "../database/thread-state
 
 export interface WorkbenchThreadInstructionSelectionPorts {
   store(command: ThreadInstructionSelectionCommand): Promise<WorkbenchInstructionSelection | null>;
-  /** Whether the thread is a Workbench subagent; null when the thread is unknown. */
-  readThreadKind(threadId: WorkbenchThreadId): Promise<"thread" | "subagent" | null>;
+  /** Null when the thread is unknown. */
+  readThreadKind(threadId: WorkbenchThreadId): Promise<WorkbenchThreadInstructionKind | null>;
   /** Skills the thread can activate. */
   readSkills(threadId: WorkbenchThreadId): Promise<readonly WorkbenchSkillSummary[]>;
   recordSkillActivations(threadId: WorkbenchThreadId, paths: readonly string[]): Promise<void>;
@@ -25,17 +26,27 @@ export interface WorkbenchThreadInstructionSelectionPorts {
   log: ProcessLogPort;
 }
 
-export function defaultThreadInstructionSelection(kind: "thread" | "subagent" | null): WorkbenchInstructionSelection {
-  return { workflowIds: [kind === "subagent" ? "subagent" : "default"] };
+/** A subagent, a top-level thread in a daemon project, or any other top-level thread. */
+export type WorkbenchThreadInstructionKind = "subagent" | "daemon" | "thread";
+
+const DEFAULT_WORKFLOW_BY_KIND = { subagent: "subagent", daemon: "daemon", thread: "default" } as const satisfies Record<WorkbenchThreadInstructionKind, string>;
+
+function defaultWorkflowIds(kind: WorkbenchThreadInstructionKind | null): string[] {
+  return [DEFAULT_WORKFLOW_BY_KIND[kind ?? "thread"]];
 }
 
+export function defaultThreadInstructionSelection(kind: WorkbenchThreadInstructionKind | null) {
+  return { workflowIds: defaultWorkflowIds(kind) } satisfies WorkbenchInstructionSelection;
+}
 
 export default class WorkbenchThreadInstructionSelectionController {
   constructor(private readonly ports: WorkbenchThreadInstructionSelectionPorts) {}
 
-  /** The thread's recorded selection, or its kind's default. */
-  async readSelection(threadId: WorkbenchThreadId): Promise<WorkbenchInstructionSelection> {
-    return await this.ports.store({ kind: "read", threadId }) ?? defaultThreadInstructionSelection(await this.ports.readThreadKind(threadId));
+  /** The thread's recorded selection; workflows it never chose are its kind's default. */
+  async readSelection(threadId: WorkbenchThreadId): Promise<WorkbenchInstructionSelection & { workflowIds: string[] }> {
+    const recorded = await this.ports.store({ kind: "read", threadId });
+    if (recorded?.workflowIds) return { ...recorded, workflowIds: recorded.workflowIds };
+    return { ...recorded, workflowIds: defaultWorkflowIds(await this.ports.readThreadKind(threadId)) };
   }
 
   /**
@@ -57,14 +68,20 @@ export default class WorkbenchThreadInstructionSelectionController {
   private async withRecordedWorkflows(threadId: WorkbenchThreadId, sent: WorkbenchInstructionSelection | null) {
     if (sent?.workflowIds) return sent;
     const recorded = await this.readSelection(threadId);
-    if (!sent) return recorded;
-    const workflowIds = recorded.workflowIds
-      ?? defaultThreadInstructionSelection(await this.ports.readThreadKind(threadId)).workflowIds;
-    return { ...sent, workflowIds };
+    return sent ? { ...sent, workflowIds: recorded.workflowIds } : recorded;
   }
 
-  /** Record an accepted message's selection and activations; the message already landed, so failed writes only warn. */
-  /** After admission: remember the selection the message launched with. */
+  /** After a thread changes kind (a promoted subagent): its next message launches with the new kind's default; the change already landed, so a failed write only warns. */
+  async resetToKindDefault(threadId: WorkbenchThreadId) {
+    try {
+      const selection = defaultThreadInstructionSelection(await this.ports.readThreadKind(threadId));
+      await this.ports.store({ kind: "record", threadId, selection, at: this.ports.now() });
+    } catch (error) {
+      this.ports.log({ source: "THREAD", subject: `${threadId} instruction selection reset`, status: "failed", error });
+    }
+  }
+
+  /** After admission: remember the selection the message launched with; the message already landed, so failed writes only warn. */
   async record(threadId: WorkbenchThreadId, context: WorkbenchMessageContext | undefined) {
     const sent = readWorkbenchInstructionSelection(context);
     if (!sent) return;

@@ -1,7 +1,9 @@
 /*
  * Exports:
- * - ProjectSelectionFacts: the project, group, listing and sidebar facts a project selection derives from.
- * - ProjectSelection: the route's displayed projects, project tiers, selected ids and projects, and create-thread project.
+ * - ProjectSelectionFacts: the project, group, listing, sidebar and attached daemon facts a project selection derives from.
+ * - ChatProject: the attached daemon's logical daemon project and location, where new chats launch.
+ * - ProjectSelection: the route's displayed projects, project tiers, selected ids (always including the chat project) and projects,
+ *   create-thread project and chat project.
  * - NO_PROJECT_SELECTION: the selection without a mounted client.
  * - resolveProjectSelection: derive the project selection from the route and its facts, falling back to listed rows and sidebars while groups are not current.
  */
@@ -13,6 +15,7 @@ import type { WorkbenchRoute } from "workbench-shared/workbench/navigation/workb
 import type { WorkbenchProjectThreadSummaries } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkbenchProjectThreadRowSidebars } from "workbench-shared/workbench/thread/thread-sidebar-row";
 import type { ProjectGroupFacts } from "./ProjectFactsStore";
+import { isDaemonProject } from "workbench-shared/workbench/project/workbench-project-projection";
 import { resolveSelectedProjectIds } from "../../components/workbench/project-sidebar-groups";
 
 export interface ProjectSelectionFacts {
@@ -28,6 +31,14 @@ export interface ProjectSelectionFacts {
   /** Logical projects own thread creation when the app presentation is mounted. */
   presentationMode: boolean;
   browseLocation: ProjectLocationReference | null;
+  /** The app's same-device daemon; its daemon project holds chats and stays selected. Null until known. */
+  attachedDaemonId: string | null;
+}
+
+/** The logical daemon project of the app's same-device daemon, where new chats launch. */
+export interface ChatProject {
+  project: WorkbenchLogicalProject;
+  location: ProjectLocationReference;
 }
 
 export interface ProjectSelection {
@@ -43,18 +54,31 @@ export interface ProjectSelection {
   selectedLogicalProjects: readonly WorkbenchLogicalProject[];
   selectedPhysicalProjects: readonly WorkbenchProjectOption[];
   createProjectId: string;
+  /** Null until the attached daemon and its daemon project are known. */
+  chatProject: ChatProject | null;
 }
 
 /** No mounted client: nothing is displayed or selected. */
 export const NO_PROJECT_SELECTION: ProjectSelection = {
   displayedLogicalProjects: [], orderedProjectIds: [], unarchivedProjectIds: [], unsettledProjectIds: [],
   selectionProjectIds: [], pending: false, selectedLogicalProject: null, selectedLogicalProjects: [],
-  selectedPhysicalProjects: [], createProjectId: "",
+  selectedPhysicalProjects: [], createProjectId: "", chatProject: null,
 };
+
+function resolveChatProject(projects: readonly WorkbenchLogicalProject[] | undefined, daemonId: string | null): ChatProject | null {
+  if (!daemonId) return null;
+  for (const project of projects ?? []) {
+    if (!isDaemonProject(project.matchKey)) continue;
+    const location = project.locations.find(item => item.daemonId === daemonId && item.project);
+    if (location) return { project, location: location.target };
+  }
+  return null;
+}
 
 export function resolveProjectSelection(facts: ProjectSelectionFacts): ProjectSelection {
   const { route, logicalProjects, physicalProjects } = facts;
   const displayedLogicalProjects = logicalProjects.length || !physicalProjects.length ? logicalProjects : undefined;
+  const chatProject = resolveChatProject(displayedLogicalProjects, facts.attachedDaemonId);
   const groups = displayedLogicalProjects && (facts.groups.phase === "current" || facts.groups.phase === "stale")
     ? facts.groups.data : null;
   const unarchivedProjectIds = [...new Set<string>(groups?.unarchivedProjectIds
@@ -70,7 +94,9 @@ export function resolveProjectSelection(facts: ProjectSelectionFacts): ProjectSe
         .map(project => project.id)
       : facts.summaries.projects.filter(summary => summary.unsettledThreads.length).map(summary => summary.projectId)))];
   const displayedIds = (displayedLogicalProjects ?? physicalProjects).map(project => project.id);
-  const selectionProjectIds = resolveSelectedProjectIds(displayedIds, route.selectedProjectIds, new Set(unarchivedProjectIds));
+  const chosenProjectIds = resolveSelectedProjectIds(displayedIds, route.selectedProjectIds, new Set(unarchivedProjectIds));
+  const selectionProjectIds = chatProject && !chosenProjectIds.includes(chatProject.project.id)
+    ? [...chosenProjectIds, chatProject.project.id] : chosenProjectIds;
   const selectedLogicalProjects = selectionProjectIds.flatMap(id => {
     const project = displayedLogicalProjects?.find(candidate => candidate.id === id);
     return project?.locations.some(location => location.project) ? [project] : [];
@@ -94,5 +120,6 @@ export function resolveProjectSelection(facts: ProjectSelectionFacts): ProjectSe
       ? (selectedLogicalProject ?? selectedLogicalProjects[0])?.locations
         .find(location => location.project)?.target.projectId ?? facts.browseLocation?.projectId ?? ""
       : selectedPhysicalProjects[0]?.id || "",
+    chatProject,
   };
 }

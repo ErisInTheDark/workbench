@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - WorkbenchThreadStateCommandPorts: caller, workflow, stored settings, process document, turn transcript, title, status and open
- *   background questionnaire ports.
+ * - WorkbenchThreadStateCommandPorts: caller, workflow, stored settings, process document, turn transcript, title, status, open
+ *   background questionnaire and scratch folder ports.
  * - default WorkbenchThreadStateCommandController: answer one thread_state call: file its proofs, refuse its mode or status
  *   (also while background questionnaires are open, except re-entering the current mode) without applying anything else, or list process documents (naming any the new list drops), replace tool guards, retitle,
  *   set status and back documents up on a mode switch; every answer reports the full state, open asks included.
@@ -41,6 +41,8 @@ export interface WorkbenchThreadStateCommandPorts {
   setStatus(caller: { cwd: string; threadId: string }, status: "completed" | "blocked"): Promise<void>;
   /** The thread's open background questionnaires, listed for the agent. */
   readOpenBackgroundQuestionnaires(threadId: string): Promise<readonly WorkbenchBackgroundQuestionnaire[]>;
+  /** The thread's scratch folder, created when missing. */
+  readScratch(threadId: string): Promise<string>;
 }
 
 const TEXT_HEADERS = { "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8" };
@@ -149,13 +151,18 @@ export default class WorkbenchThreadStateCommandController {
     const shownMode = entered && effective && entered.toLowerCase() === effective.toLowerCase()
       ? entered
       : `${entered ?? "none"}${effective ? `, so ${effective}'s rules apply` : ""}`;
-    const [title, status] = await Promise.all([this.ports.readTitle(caller), this.ports.readStatus(threadId)]);
+    const [title, status, scratch] = await Promise.all([
+      this.ports.readTitle(caller), this.ports.readStatus(threadId),
+      // The call may already have applied; a missing folder must not turn its report into a failure.
+      this.ports.readScratch(threadId).catch((error: unknown) => `unavailable (${errorMessage(error)})`),
+    ]);
     const report = [
       applied
         ? (state.mode ? `Entered ${state.mode}.` : "Applied.")
         : `Not applied${proof ? "; proofs filed" : ""}:\n${failure ?? refusals.join("\n")}`,
       `Mode: ${shownMode}. Status: ${status}${applied && state.status ? ` (${state.status} applies when the turn ends)` : ""}. Title: ${title || "none"}.`,
       `Process documents: ${documents.length ? documents.join(", ") : "none"}.`,
+      `Scratch: ${scratch}.`,
       ...removed.length ? [`Removed from process documents, so no longer hidden from commits: ${removed.join(", ")}.`] : [],
       ...guards.length ? ["Tool guards:", ...guards.map(guard => `- ${guard.tools.join(", ")}: ${guard.command}`)] : [],
       ...openAsks.length

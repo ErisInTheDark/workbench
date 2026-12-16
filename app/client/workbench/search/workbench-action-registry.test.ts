@@ -14,6 +14,7 @@ function context() {
   const calls: string[] = [];
   const value: WorkbenchActionContext = {
     createThread: () => calls.push("create"),
+    createChat: null,
     getSidebarThreadLinks: () => Array.from({ length: 10 }, (_, index) => ({
       click: () => calls.push(`thread:${index + 1}`),
     })),

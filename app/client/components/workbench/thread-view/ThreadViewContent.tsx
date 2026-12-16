@@ -60,6 +60,7 @@ export default memo(function ThreadViewContent ({
   composerSpellCheck,
   draftLeadingContent = null,
   draftTargetControl = null,
+  draftTitle = "New task",
   threadOwnerContent = null,
   onDraftSessionChange,
   mobileFullBleed = false,
@@ -92,6 +93,8 @@ export default memo(function ThreadViewContent ({
   composerSpellCheck: boolean;
   draftLeadingContent?: ReactNode;
   draftTargetControl?: ReactNode;
+  /** The new-thread composer's heading: a chat or a task. */
+  draftTitle?: string;
   threadOwnerContent?: ReactNode;
   onDraftSessionChange?: (session: DraftSessionController<WorkbenchComposerInputDraft> | null) => void;
   mobileFullBleed?: boolean;
@@ -348,7 +351,7 @@ export default memo(function ThreadViewContent ({
             <div className={showDraftComposer ? "w-full" : "contents"}>
               {showDraftComposer ? <header className="pb-4">
                 <h2 className="m-0 text-[1.55em] font-semibold leading-[1.1] tracking-tight text-text">
-                  Create new thread
+                  {draftTitle}
                 </h2>
               </header> : null}
               <ThreadViewComposer

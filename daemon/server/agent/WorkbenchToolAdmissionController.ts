@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - WorkbenchToolAdmissionOptions: bind authoritative identity, policy, approval and execution owners.
- * - default WorkbenchToolAdmissionController: admit one provider tool call without owning pending interactions; `prepareShell` prepares every shell tool call.
+ * - default WorkbenchToolAdmissionController: admit one provider tool call without owning pending interactions; `prepareShell` prepares every
+ *   shell tool call, writable in the caller's cwd and scratch folder.
  */
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -64,6 +65,8 @@ export default class WorkbenchToolAdmissionController {
     tools: Pick<WorkbenchProviderTools, "caller" | "prepareExecution">;
     approve: WorkbenchToolAdmissionOptions["approve"];
     canonicalize?: WorkbenchToolAdmissionOptions["canonicalize"];
+    /** The caller's scratch folder, created on demand and writable beside its cwd; absent leaves only the cwd writable. */
+    scratch?: (threadId: string) => Promise<string>;
   }, input: WorkbenchShellInput, metadata: ProviderToolMetadata, signal: AbortSignal, context?: ProviderToolRequestContext): Promise<WorkbenchPreparedShell> {
     const { tools } = owners;
     if (!tools.prepareExecution) throw new Error("This provider cannot run Workbench-admitted commands.");
@@ -74,7 +77,7 @@ export default class WorkbenchToolAdmissionController {
       caller,
       resolve: async resolveSignal => ({
         caller: await tools.caller(metadata, resolveSignal, context),
-        writableRoots: [caller.cwd], network: false,
+        writableRoots: [caller.cwd, ...owners.scratch ? [await owners.scratch(caller.threadId)] : []], network: false,
       }),
       approve: owners.approve,
       prepare,

@@ -14,8 +14,6 @@ type SelectionQuery = Extract<WorkspaceQuery, { kind: "projectSelection" }>;
 
 export interface ProjectSelectionPorts {
   facts(): ProjectSelectionFacts;
-  /** The attached daemon, which owns folder-sidebar selections; null until known. */
-  attachedDaemonId(): string | null;
   observe(query: SelectionQuery): WorkspaceQueryHandle<"projectSelection">;
 }
 
@@ -38,8 +36,9 @@ export default class ProjectSelectionController {
   /** Re-derives from the current facts; listeners hear only a changed selection, and demand follows it. */
   refresh() {
     if (this.disposed) return;
-    const next = resolveProjectSelection(this.ports.facts());
-    const query = this.demandQuery(next);
+    const facts = this.ports.facts();
+    const next = resolveProjectSelection(facts);
+    const query = this.demandQuery(next, facts.attachedDaemonId);
     if (!this.demand) this.demand = this.ports.observe(query);
     else this.demand.retarget(query);
     if (areDeeplyEqual(this.snapshot, next)) return;
@@ -54,8 +53,8 @@ export default class ProjectSelectionController {
     this.listeners.clear();
   }
 
-  private demandQuery(selection: ProjectSelection): SelectionQuery {
-    const daemonId = this.ports.attachedDaemonId();
+  /** The attached daemon owns folder-sidebar selections. */
+  private demandQuery(selection: ProjectSelection, daemonId: string | null): SelectionQuery {
     const logical = selection.displayedLogicalProjects !== undefined;
     const projects = selection.selectionProjectIds.flatMap<WorkspaceProjectReference>(id => logical
       ? [{ kind: "logical", projectId: LogicalProjectIdSchema.parse(id) }]

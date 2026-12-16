@@ -210,6 +210,8 @@ export interface DaemonRuntimeObjects {
   repo: import("./git/WorkbenchRepoController").default;
   /** A thread's tool files: downloads, fetched pages, kept results and spilled output. */
   threadFiles: import("./thread-files/ThreadToolFileStore").default;
+  /** Each thread's scratch folder, writable in its sandbox until the thread closes. */
+  threadScratch: import("./thread-files/ThreadScratchFolders").default;
   webSearchBackend: import("./lib/workbench/web/web-search-backend").WebSearchBackend;
   web: import("./lib/workbench/web/WorkbenchWebController").default;
   html: import("./lib/workbench/html/WorkbenchHtmlController").default;

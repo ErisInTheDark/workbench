@@ -20,7 +20,8 @@ import { defineWorkbenchAgentCommand, postWorkbenchAgentCommand } from "./workbe
 const page = z.number().int().min(1).max(1_000_000).default(1);
 const range = WorkbenchClaimStatsRangeSchema.default("7d");
 const cwd = z.string().trim().min(1);
-const allProjects = z.boolean().default(false).describe("Read every project; only threads at the Workbench repository root.");
+const allProjects = z.boolean().default(false)
+  .describe("Read every project; only threads at the Workbench repository root or on this machine's daemon project.");
 
 const claimsInputSchema = z.object({
   file: z.string().trim().min(1).max(2_000).nullable().default(null),
@@ -86,8 +87,8 @@ export const WORKBENCH_STATS_COMMANDS = [defineWorkbenchAgentCommand({
 }), defineWorkbenchAgentCommand({
   words: ["stats", "feedback"],
   usage: FEEDBACK_USAGE,
-  workbenchRootUsage: `${FEEDBACK_USAGE} [--channel wb --all-projects]`,
-  rootOnlyInput: ["allProjects"],
+  machineScopeUsage: `${FEEDBACK_USAGE} [--channel wb --all-projects]`,
+  machineScopeInput: ["allProjects"],
   description: "List agent feedback for this project, most important first, with each author's model and effort.",
   effects: { readOnly: true, idempotent: true },
   mcpDeferred: true,
@@ -114,9 +115,9 @@ export const WORKBENCH_STATS_COMMANDS = [defineWorkbenchAgentCommand({
 }), defineWorkbenchAgentCommand({
   words: ["stats", "tools"],
   usage: TOOLS_USAGE,
-  // Cross-project reads are Workbench maintenance, so only the Workbench root may make them.
-  workbenchRootUsage: `${TOOLS_USAGE} [--all-projects]`,
-  rootOnlyInput: ["allProjects"],
+  // Cross-project reads are Workbench maintenance, so only the Workbench root and this machine's own daemon threads may make them.
+  machineScopeUsage: `${TOOLS_USAGE} [--all-projects]`,
+  machineScopeInput: ["allProjects"],
   description: "Rank wb tools by calls per 100 always-on prompt tokens (spec plus docs), lowest value first, with tool waste per thread.",
   effects: { readOnly: true, idempotent: true },
   mcpDeferred: true,
@@ -137,8 +138,8 @@ export const WORKBENCH_STATS_COMMANDS = [defineWorkbenchAgentCommand({
 }), defineWorkbenchAgentCommand({
   words: ["stats", "runs"],
   usage: RUNS_USAGE,
-  workbenchRootUsage: `${RUNS_USAGE} [--all-projects]`,
-  rootOnlyInput: ["allProjects"],
+  machineScopeUsage: `${RUNS_USAGE} [--all-projects]`,
+  machineScopeInput: ["allProjects"],
   description: "Compare models, and each model's efforts, on finished workflow loops through Inspect to Review, each loop its own run (subagents included): typical work time (waits excluded), cost, steers and phase split, weighted toward runs that edited more files, from saved figures.",
   effects: { readOnly: true, idempotent: true },
   mcpDeferred: true,

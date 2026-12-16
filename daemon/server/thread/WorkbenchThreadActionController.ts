@@ -27,6 +27,7 @@ import type WorkbenchApprovalController from "../interactions/WorkbenchApprovalC
 import type WorkbenchProviderDispatcher from "../providers/WorkbenchProviderDispatcher";
 import type WorkbenchProjectCatalogController from "../project/WorkbenchProjectCatalogController";
 import type WorkbenchThreadIdentityController from "./WorkbenchThreadIdentityController";
+import { defaultThreadInstructionSelection } from "./WorkbenchThreadInstructionSelectionController";
 import type WorkbenchThreadStateFeature from "./WorkbenchThreadStateFeature";
 import type WorkbenchThreadStateController from "./WorkbenchThreadStateController";
 import type WorkbenchTranscriptReader from "../transcript/WorkbenchTranscriptReader";
@@ -329,9 +330,12 @@ export default class WorkbenchThreadActionController {
         error instanceof Error ? error.message : "Thread creation could not be prepared.", { cause: error });
     }
     const { project, captured, provider } = prepared;
+    // The prefix builds from creation's workflows, so a sender that names none gets its kind's default here, not at first message.
+    const workflowIds = input.context?.workflowIds
+      ?? defaultThreadInstructionSelection(project.kind === "daemon" ? "daemon" : "thread").workflowIds;
     return provider.threads.create({
       cwd: location?.rootPath ?? captured.cwd, profile: captured.selection,
-      ...(input.context ? { context: input.context } : {}),
+      context: { ...input.context, workflowIds },
       projectLocation: { id: project.id, rootPath: project.rootPath, ...(launchId ? { launchId } : {}) },
       projectRoots: location?.roots ?? project.roots.map(root => root.rootPath),
       additionalWritableRoots: input.additionalWritableRoots,

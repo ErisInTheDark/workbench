@@ -8,7 +8,7 @@ import type { PresentationSnapshot } from "workbench-shared/state/workbench-pres
 import type { WorkbenchProjectOption } from "workbench-shared/types";
 import { DaemonIdSchema, DraftIdSchema, LogicalProjectIdSchema, ProjectIdSchema, ProjectIdentityKeySchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
 import {
-  materializeWorkspaceThreadRow, preferredLogicalLaunchLocation, preferredSelectedLaunchTarget,
+  materializeWorkspaceThreadRow, preferredLogicalLaunchLocation, preferredSelectedLaunchTarget, preferredTaskLaunchTarget,
   projectLogicalGroups, projectLogicalProjects, projectLogicalSummaries, projectLogicalThreadRows,
   projectWorkbenchThreadMembership,
 } from "./workbench-project-projection";
@@ -424,6 +424,13 @@ test("selected launch target ignores newer accepted threads outside the selected
     location: firstTarget,
   });
   assert.equal(preferredSelectedLaunchTarget(projects, [], snapshot), null);
+
+  const withChats = projects.map(project => project.id === localId ? { ...project, matchKey: `daemon://${second}` } : project);
+  assert.deepEqual(preferredTaskLaunchTarget(withChats, [remoteId, localId], snapshot), {
+    project: projects.find(project => project.id === remoteId),
+    location: firstTarget,
+  });
+  assert.equal(preferredTaskLaunchTarget(withChats, [localId], snapshot), null);
 });
 
 test("one logical project includes thread rows from both daemon folders", () => {
