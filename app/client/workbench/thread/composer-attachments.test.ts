@@ -62,3 +62,14 @@ test("file content uploads in ordered chunks before completing with its name and
   assert.deepEqual(chunks, [[0, DRAFT_ATTACHMENT_CHUNK_BYTES], [1, 3]]);
   assert.deepEqual(completion, { kind: "file", count: 2, mediaType: "application/octet-stream", name: "big.bin" });
 });
+
+test("the browser's own fetch reads the content, which refuses any receiver but the window", async () => {
+  function browserFetch(this: unknown) {
+    if (this !== undefined && this !== globalThis) throw new TypeError("Failed to execute 'fetch' on 'Window': Illegal invocation");
+    return Promise.resolve(new Response(new Blob(["png"])));
+  }
+  await uploadDraftAttachmentContent(
+    { id: "a", kind: "file", url: "blob:a.txt", name: "a.txt", bytes: 3, mediaType: "text/plain" },
+    { fetcher: browserFetch as typeof fetch, putChunk: async () => undefined, complete: async () => undefined },
+  );
+});

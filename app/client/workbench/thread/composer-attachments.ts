@@ -103,7 +103,9 @@ export async function uploadDraftAttachmentContent(attachment: StoredAttachment,
   putChunk(index: number, body: Blob): Promise<void>;
   complete(completion: DraftAttachmentCompletion): Promise<void>;
 }) {
-  const source = await transport.fetcher(attachment.url, { signal: transport.signal });
+  // Browsers refuse fetch called on any receiver but the window, so never call it as `transport.fetcher(...)`.
+  const { fetcher } = transport;
+  const source = await fetcher(attachment.url, { signal: transport.signal });
   if (!source.ok) throw new Error(`${attachmentLabel(attachment) ?? "The draft image"} could not be read.`);
   const blob = await source.blob();
   const count = Math.ceil(blob.size / DRAFT_ATTACHMENT_CHUNK_BYTES);
