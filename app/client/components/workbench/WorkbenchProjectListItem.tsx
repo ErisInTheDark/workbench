@@ -69,7 +69,7 @@ function ProjectRowContent({ active, entry }: { active: boolean; entry: DisplayS
         {WorkbenchThreadStatusCounts.hasCounts(counts) ? <WorkbenchThreadStatusCounts counts={counts} key="counts" />
           : activityAt === null ? null : (
             <span className={`inline-block ${textSwapMotionClassName}`} key="time">
-              <WorkbenchRelativeTime tick timestampMs={activityAt} tooltip={false} />
+              <WorkbenchRelativeTime className="font-mono" format="short" tick timestampMs={activityAt} tooltip={false} />
             </span>
           )}
       </span>

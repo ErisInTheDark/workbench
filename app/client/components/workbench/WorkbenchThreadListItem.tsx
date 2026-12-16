@@ -59,7 +59,7 @@ export function WorkbenchPendingThreadListItem({ activityAt, compact = false, co
   project?: WorkbenchProjectOption | WorkbenchLogicalProject;
   title: string;
 }) {
-  const time = <WorkbenchRelativeTime className="font-mono" tick timestampMs={activityAt} tooltip={false} />;
+  const time = <WorkbenchRelativeTime className="font-mono" format="short" tick timestampMs={activityAt} tooltip={false} />;
   return (
     <li className="group/thread-row relative isolate m-0 min-h-11 list-none md:min-h-0" aria-busy="true"
       {...(motionKey ? { [SIDEBAR_MOTION_KEY_ATTRIBUTE]: motionKey } : {})}>
@@ -209,7 +209,7 @@ export default function WorkbenchThreadListItem({
     stashCount, stashed, status, statusClassName, statusTone, tooltipStatus, waiting,
   } = describeThreadEntry(entry, { attentionLabel, facts, hasTooltipDetails: Boolean(tooltipDetails) });
   // Row text is pointer-transparent under the link overlay; the row tooltip's own time carries the full form.
-  const rowTime = <WorkbenchRelativeTime className="font-mono" tick timestampMs={activityAt} tooltip={false} />;
+  const rowTime = <WorkbenchRelativeTime className="font-mono" format="short" tick timestampMs={activityAt} tooltip={false} />;
   const subagentClaims = useWorkbenchSubagentClaims(entry.entryKind === "thread" ? entry.threadId : null);
   const activeClaimCount = claimCount + subagentClaims.reduce((total, child) => total + child.claimCount, 0);
   const proposalCount = entry.entryKind === "draft"

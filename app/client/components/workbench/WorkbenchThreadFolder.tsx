@@ -240,7 +240,7 @@ export default function WorkbenchThreadFolder({
       </span>}
       statusLabel={<span className={`truncate transition-colors ${status.statusClassName} ${textSwapMotionClassName}`} key={`label:${status.label}`}>{status.label}</span>}
       metadata={priorityMarker}
-      timestamp={latestActivityAt === null ? null : <WorkbenchRelativeTime tick timestampMs={latestActivityAt} tooltip={false} />}
+      timestamp={latestActivityAt === null ? null : <WorkbenchRelativeTime className="font-mono" format="short" tick timestampMs={latestActivityAt} tooltip={false} />}
       title={(
         <span className="flex min-w-0 items-center gap-1.5">
           {open
