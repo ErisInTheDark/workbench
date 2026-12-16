@@ -450,7 +450,7 @@ test("a Claude turn adopted across a database reload is known to the replacement
     await owner.adopt([{
       turn: {
         scope: "previous-generation", cwd: "C:/repo", projectId, threadId, turnId,
-        launchedContextWindow: null, commentary: { strayText: false, hintedLastStop: false },
+        launchedContextWindow: null, commentary: { strayText: false, unsentText: false, blindAsks: [], hintedLastStop: false },
         undelivered: [], total: empty, last: null, contextWindow: null,
       },
       transcript: {} as never,

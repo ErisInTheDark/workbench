@@ -1,8 +1,9 @@
-/* No production exports. Tests protect when Claude's plain assistant text earns the commentary hint. */
+/* No production exports. Tests protect when Claude's plain assistant text earns the commentary hint or refuses a questionnaire. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import ClaudeCommentaryNudge, { CLAUDE_COMMENTARY_HINT } from "./ClaudeCommentaryNudge";
+import { CLAUDE_COMMENTARY_TOOL_NAME } from "./claude-commentary-tool";
+import ClaudeCommentaryNudge, { CLAUDE_COMMENTARY_HINT, CLAUDE_QUESTIONNAIRE_CONTEXT_HINT, CLAUDE_QUESTIONNAIRE_TOOL_NAME } from "./ClaudeCommentaryNudge";
 
 type Block = { type: "text"; text: string } | { type: "tool_use"; id: string; name: string; input: object };
 
@@ -43,6 +44,22 @@ test("two stops in a row are never both hinted, so a model ignoring the hint sti
   assert.equal(nudge.beforeStop("Done, really."), null);
   assert.equal(nudge.beforeStop("<wb:end />"), null);
   assert.equal(nudge.beforeStop("Later prose."), CLAUDE_COMMENTARY_HINT, "a quiet stop re-arms the hint");
+});
+
+test("a questionnaire is refused only when no commentary call sent the plain text before it, judged in block order across split messages", () => {
+  const say: Block = { type: "text", text: "Sending the plan." };
+  const message: Block = { type: "tool_use", id: "toolu_m", name: CLAUDE_COMMENTARY_TOOL_NAME, input: {} };
+  const ask = (id: string): Block => ({ type: "tool_use", id, name: CLAUDE_QUESTIONNAIRE_TOOL_NAME, input: {} });
+  const sent = new ClaudeCommentaryNudge();
+  sent.observe(assistant([say]));
+  sent.observe(assistant([message]));
+  sent.observe(assistant([ask("a")]));
+  assert.equal(sent.beforeQuestionnaire("a"), null);
+  const late = new ClaudeCommentaryNudge();
+  late.observe(assistant([say, ask("a"), message]));
+  assert.equal(late.beforeQuestionnaire("a"), CLAUDE_QUESTIONNAIRE_CONTEXT_HINT, "a message after the ask arrives too late");
+  late.observe(assistant([ask("b")]));
+  assert.equal(late.beforeQuestionnaire("b"), null, "one refusal answers the text, so the retry goes through");
 });
 
 test("a stop owns the final text, so it is not hinted again after the continuation's first batch", () => {

@@ -15,7 +15,7 @@ import type { WorkbenchThreadId, WorkbenchTurnId } from "workbench-shared/workbe
 import { BATCH_TURN_INTERRUPTION_TEXT, SKIPPED_AFTER_FAILURE_TEXT } from "workbench-shared/workbench/thread/tool-batch-turn-results";
 import type { WorkbenchAgentBatchTurn, WorkbenchAgentMcpRequestRegistry } from "../../agent/workbench-agent-mcp-request-registry";
 import { describeHeldClaimDenial, type WorkbenchFileClaimCheckResult } from "../../lib/workbench/file-claim-check";
-import type ClaudeCommentaryNudge from "./ClaudeCommentaryNudge";
+import { CLAUDE_QUESTIONNAIRE_TOOL_NAME, type default as ClaudeCommentaryNudge } from "./ClaudeCommentaryNudge";
 import { keepClaudeRead } from "./claude-read-keep";
 import { CLAUDE_READ_TOOL_NAME, type ClaudeSessionHandlers, type ClaudeSessionHookContext, type ClaudeSessionHookStep } from "./ClaudeSessionHost";
 
@@ -39,7 +39,6 @@ export interface ClaudeSessionPolicyOptions {
   toolBatch: Pick<WorkbenchAgentMcpRequestRegistry, "awaitBatchTurn" | "declareToolBatch" | "endToolBatch" | "settleToolUse">;
 }
 
-const CLAUDE_QUESTIONNAIRE_TOOL_NAME = "mcp__wb__request_user_input";
 const NATIVE_READ_DENY_TOKEN = "read";
 const CLAUDE_FILE_EDIT_TOOL_NAMES = new Set(["Edit", "Write"]);
 const BATCH_TURNS: ReadonlySet<unknown> = new Set<WorkbenchAgentBatchTurn>(["ready", "skipped", "interrupted"]);
@@ -157,7 +156,7 @@ export function createClaudeSessionHandlers(options: ClaudeSessionPolicyOptions)
           return hint("Stop", turn.commentary.beforeStop(input.last_assistant_message));
         case "PreToolUse":
           if (input.tool_name === CLAUDE_QUESTIONNAIRE_TOOL_NAME) {
-            const refusal = turn.commentary.beforeQuestionnaire();
+            const refusal = turn.commentary.beforeQuestionnaire(context.toolUseId ?? input.tool_use_id);
             return refusal ? deny(refusal) : answer();
           }
           if (input.tool_name === CLAUDE_READ_TOOL_NAME) return await readHook(turn);

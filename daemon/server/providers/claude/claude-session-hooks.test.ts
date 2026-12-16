@@ -67,16 +67,28 @@ test("plain assistant text the session showed reaches Claude as hint context aft
   assert.equal(f.ended(), 2, "each finished batch ends");
 });
 
+const ask = (f: ReturnType<typeof policy>) => f.hook({ hook_event_name: "PreToolUse", tool_name: "mcp__wb__request_user_input", tool_input: {}, tool_use_id: "tool-1" });
+const blocks = (...content: object[]) => ({ type: "assistant", parent_tool_use_id: null, message: { id: "msg", content } }) as unknown as SDKMessage;
+const call = (name: string, id = "t") => ({ type: "tool_use", id, name, input: {} });
+
 test("a questionnaire is refused only while the text introducing it went unseen", async () => {
   const f = policy();
-  const ask = () => f.hook({ hook_event_name: "PreToolUse", tool_name: "mcp__wb__request_user_input", tool_input: {}, tool_use_id: "ask" });
-  assert.equal(decision(await ask()), undefined, "a questionnaire after messaged context goes through");
-  f.handlers.observe("scope", text("Here is the plan."));
-  const refused = await ask();
+  assert.equal(decision(await ask(f)), undefined, "a questionnaire after no plain text goes through");
+  f.handlers.observe("scope", blocks({ type: "text", text: "Here is the plan." }, call("mcp__wb__request_user_input", "tool-1")));
+  const refused = await ask(f);
   assert.equal(decision(refused), "deny");
   assert.equal(refused.hookSpecificOutput?.permissionDecisionReason, CLAUDE_QUESTIONNAIRE_CONTEXT_HINT);
-  assert.equal(decision(await ask()), undefined, "asking again after resending goes through");
+  assert.equal(decision(await ask(f)), undefined, "asking again goes through");
   assert.equal(f.commentary.afterToolBatch(), null, "the refusal already said why, so the batch adds no second hint");
+});
+
+test("a questionnaire whose batch messages the user after the plain text goes through, and the text still earns its hint", async () => {
+  const f = policy();
+  f.handlers.observe("scope", blocks(
+    { type: "text", text: "Sending the note and its ask." }, call("mcp__wb__message_user"), call("mcp__wb__request_user_input", "tool-1"),
+  ));
+  assert.equal(decision(await ask(f)), undefined);
+  assert.equal(f.commentary.afterToolBatch(), CLAUDE_COMMENTARY_HINT);
 });
 
 test("a session this generation holds no turn for gets no decision and changes nothing", async () => {
