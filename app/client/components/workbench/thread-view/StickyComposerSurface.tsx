@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default StickyComposerSurface: own independent composer and optional bottom-ui sticky layers with flow reserves, and anything floating just above the composer;
- *   a needs-attention look while the question the agent is stopped on is shown. Stuck on a phone, it sets `--composer-lead-inset`
+ *   a needs-attention look while the question the agent is stopped on is shown. Stuck, it sets `--composer-lead-inset`
  *   for the first row of its content to clear the corner chevron.
  * - StickyComposerSurface.BottomUi: surrounding thread chrome and its existing bottom spacing.
  */
@@ -29,7 +29,7 @@ const stickySurfaceClassName = `
   stuck:(content-end border-fg-alpha/20 [animation: sticky-composer-enter var(--transition-duration-surface) var(--ease-surface) both])
   data-[collapsed=true]:stuck:[padding-bottom: calc(0.75rem + min(0.75rem, var(--workbench-safe-area-bottom, 0px)))]
   coarse-touch:stuck:([margin-inline: calc(0px - var(--thread-scroll-inline-padding, 0px))] rounded-b-none)
-  max-md:stuck:[--composer-lead-inset: 3rem]
+  stuck:[--composer-lead-inset: 3rem]
   data-[attention=true]:(
     border-transparent stuck:border-transparent
     [background-color: color-mix(in srgb, var(--thread-attention) 5%, transparent)]
@@ -48,9 +48,8 @@ const STATUS_FRAME_CLASS_NAME = `
 const STATUS_FRAME_RADIUS = 18.4;
 
 const expandedClassName = `
-  grid col-start-1 row-start-1 grid-cols-[0rem minmax(0, 1fr)] max-md:grid-cols-[minmax(0, 1fr)] gap-y-3 gap-x-0 opacity-100
-  transition-[opacity,grid-template-columns,column-gap] transition-discrete duration-surface ease-surface
-  md:stuck:(grid-cols-[2.25rem minmax(0, 1fr)] gap-x-3)
+  grid col-start-1 row-start-1 grid-cols-[minmax(0, 1fr)] gap-y-3 opacity-100
+  transition-[opacity] transition-discrete duration-surface ease-surface
   group-data-[collapsed=true]/composer:stuck:(
     absolute col-start-auto row-start-auto inset-x-3 bottom-3 invisible opacity-0 pointer-events-none
     [transition:
@@ -61,9 +60,9 @@ const expandedClassName = `
   motion-reduce:(animate-none transition-none group-data-[collapsed=true]/composer:stuck:transition-none)
 `;
 
-// On a phone the chevron floats in the corner, beside only the first row (see --composer-lead-inset), so the rest runs full width.
-const chevronColumnClassName = `
-  min-w-0 overflow-clip [overflow-clip-margin: 0.25rem] invisible opacity-0 max-md:(absolute top-3 left-3 z-10)
+// The chevron floats in the corner, beside only the first row (see --composer-lead-inset), so the rest runs full width.
+const chevronCornerClassName = `
+  absolute top-3 left-3 z-10 invisible opacity-0
   [transition:
     opacity var(--transition-duration-surface-exit) var(--ease-surface),
     visibility 0s linear var(--transition-duration-surface-exit)
@@ -249,7 +248,7 @@ function StickyComposerSurface({
           <WorkbenchStatusFrame className={STATUS_FRAME_CLASS_NAME} dashed radius={STATUS_FRAME_RADIUS} />
           {above}
           <div className={expandedClassName}>
-            <div className={chevronColumnClassName}>
+            <div className={chevronCornerClassName}>
               <button
                 aria-expanded={!collapsed}
                 aria-label={collapseControlLabel}
