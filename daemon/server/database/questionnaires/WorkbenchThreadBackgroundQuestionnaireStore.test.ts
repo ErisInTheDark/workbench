@@ -73,6 +73,17 @@ test("removal, waiting and clearing touch only the commanded thread's questionna
   assert.deepEqual(store.execute({ kind: "list", threadId: otherThreadId }).questionnaires.map(({ requestKey }) => requestKey), ["mcp:c"]);
 });
 
+test("a thread never reuses an id, even after its asks are answered or cleared", async context => {
+  const { store, threadId, otherThreadId } = await fixture(context);
+  const ask = (thread: string, requestKey: string) => store.execute({ kind: "ask", threadId: thread, requestKey, questions, askedAfterItemId: null, at: 1 }).added!.id;
+  assert.equal(ask(threadId, "mcp:a"), 1);
+  store.execute({ kind: "removeKey", threadId, requestKey: "mcp:a" });
+  assert.equal(ask(threadId, "mcp:b"), 2, "an answered ask's id stays spent");
+  store.execute({ kind: "clear", threadId });
+  assert.equal(ask(threadId, "mcp:c"), 3, "clearing spends nothing back");
+  assert.equal(ask(otherThreadId, "mcp:d"), 1, "each thread counts its own");
+});
+
 test("only a fresh session needs telling, until it acknowledges", async context => {
   const { store, threadId } = await fixture(context);
   assert.deepEqual(store.execute({ kind: "ask", threadId, requestKey: "mcp:a", questions, askedAfterItemId: null, at: 1 }).retell, []);

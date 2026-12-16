@@ -360,7 +360,7 @@ function createWorkbenchCoreFeature(
     log: logProcess,
   });
   facts.endVisOnSettlement(listener => threadStateController.subscribe(listener));
-  facts.clearBackgroundQuestionnairesOnEnd(listener => threadStateController.subscribe(listener));
+  facts.clearBackgroundQuestionnairesOnSettle(listener => threadStateController.subscribe(listener));
   const network = new WorkbenchCoreNetworkFeature({
     database,
     questionnaires: () => interactions.questionnaires,

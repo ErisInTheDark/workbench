@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - threadBackgroundQuestionnaireSchemaHistory: questionnaires an agent asked without waiting, numbered within their thread, with
- *   their questions (reaction questions marked) and options.
+ *   their questions (reaction questions marked) and options, and each thread's highest id ever given.
  */
 import {
   booleanInteger, defineTable, evolveTable, foreignKey, integer, primaryKey, text,
@@ -72,6 +72,12 @@ const options = defineTable("workbench_thread_background_questionnaire_options",
   ],
 }));
 
+/** The highest id a thread has ever given a background questionnaire, so answered or cleared ids are never given again. */
+const serials = defineTable("workbench_thread_background_questionnaire_serials", {
+  thread_id: text().primaryKey().references("workbench_threads", "id", { onDelete: "CASCADE" }),
+  last_id: integer().notNull().nonNegative(),
+});
+
 const version = releases.threadBackgroundQuestionnaires.version;
 
 export const threadBackgroundQuestionnaireSchemaHistory = defineSubsystemHistory([
@@ -109,4 +115,8 @@ export const threadBackgroundQuestionnaireSchemaHistory = defineSubsystemHistory
     ],
   }),
   defineTableHistory({ current: options, versions: [tableVersion({ schemaVersion: version, table: options, migration: createTable(options) })] }),
+  defineTableHistory({
+    current: serials,
+    versions: [tableVersion({ schemaVersion: releases.threadQuestionnaireSerials.version, table: serials, migration: createTable(serials) })],
+  }),
 ]);

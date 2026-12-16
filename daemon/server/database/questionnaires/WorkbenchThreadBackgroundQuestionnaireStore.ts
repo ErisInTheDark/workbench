@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - ThreadBackgroundQuestionnaireCommand: atomic reads and edits of one thread's background questionnaires; ids are serials within a thread.
+ * - ThreadBackgroundQuestionnaireCommand: atomic reads and edits of one thread's background questionnaires; ids are serials within a thread,
+ *   never given twice even after answers or clears.
  * - ThreadBackgroundQuestionnaireResult: the thread's open background questionnaires after one command, what it changed, and which a fresh
  *   session still has to be told about.
  * - default WorkbenchThreadBackgroundQuestionnaireStore: own questionnaires agents asked without waiting in SQLite, with their questions
@@ -83,8 +84,12 @@ export default class WorkbenchThreadBackgroundQuestionnaireStore {
         case "list":
           break;
         case "ask": {
-          const id = (this.database.prepare("SELECT COALESCE(MAX(id), 0) + 1 AS next FROM workbench_thread_background_questionnaires WHERE thread_id = ?")
-            .get(command.threadId) as { next: number }).next;
+          const id = (this.database.prepare(`SELECT MAX(
+              COALESCE((SELECT last_id FROM workbench_thread_background_questionnaire_serials WHERE thread_id = ?), 0),
+              COALESCE((SELECT MAX(id) FROM workbench_thread_background_questionnaires WHERE thread_id = ?), 0)
+            ) + 1 AS next`).get(command.threadId, command.threadId) as { next: number }).next;
+          this.database.prepare(`INSERT INTO workbench_thread_background_questionnaire_serials (thread_id, last_id) VALUES (?, ?)
+            ON CONFLICT (thread_id) DO UPDATE SET last_id = excluded.last_id`).run(command.threadId, id);
           // The session that asked knows it; only a later fresh session needs telling.
           this.database.prepare(`INSERT INTO workbench_thread_background_questionnaires (${QUESTIONNAIRE_COLUMNS})
             VALUES (?, ?, ?, ?, ?, 0, 0)`)

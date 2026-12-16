@@ -435,9 +435,10 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
           return await blocking(waited.requestKey, waited.request.questions, true);
         }
         const requestKey = request.requestKey;
+        const context = request.context ? { context: request.context } : {};
         if (request.background) {
           if (!requestKey) throw new Error("A background questionnaire needs its request key.");
-          return await agentFacing(async () => plainText(await backgroundQuestionnaires.renderAsk({ threadId, requestKey, questions: request.questions })));
+          return await agentFacing(async () => plainText(await backgroundQuestionnaires.renderAsk({ threadId, requestKey, questions: request.questions, ...context })));
         }
         try {
           return await blocking(requestKey, request.questions, false);
@@ -445,7 +446,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
           if (!UserAvailability.isAway(error)) throw error;
           if (!requestKey) return Response.json({ error: error.message }, { status: 409 });
           return await agentFacing(async () => plainText(await backgroundQuestionnaires.renderAsk(
-            { threadId, requestKey, questions: request.questions }, { userAway: true },
+            { threadId, requestKey, questions: request.questions, ...context }, { userAway: true },
           )));
         }
       },

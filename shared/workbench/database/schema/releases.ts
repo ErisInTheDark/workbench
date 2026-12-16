@@ -162,6 +162,7 @@ const databaseReleases = Object.freeze({
   threadQuestionnaireReactionDrop: release(152, "b0c6caf01dca0bd38f2439599a736d6073ffa56945339b21cc027bf1777e9972"),
   questionnaireAnswersInTranscript: release(153, "abc0019adeb95a79187ae0863bb5d9ed320dcd132e2aa95082aa08b38acf4cb2"),
   attachedFiles: release(154, "856646c1c4d77c58d21395c37c20e452bfa85090f658d59254311177766e1adc"),
+  threadQuestionnaireSerials: release(155, "25e3dba32d5808f1c2808b5ea6e66ea3945f5003f5a8fb203b787ee1dccac71e"),
 });
 
 export default databaseReleases;

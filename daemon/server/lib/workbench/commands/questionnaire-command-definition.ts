@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchRequestUserInputSchema: validate public questionnaire fields (options as choices, "text" or "reaction") with repairable
- *   identity, uncapped counts and background asking.
+ *   identity, uncapped counts, background asking and the message an ask follows.
  * - WorkbenchRequestUserInputCommandSchema/WorkbenchRequestUserInputCommandInput: validate one trusted questionnaire request with stable replay identity.
  * - WorkbenchQuestionnaireCommandSchema/WorkbenchQuestionnaireCommandInput: validate one trusted questionnaire ask, wait or cancel request.
  * - WORKBENCH_QUESTIONNAIRE_COMMANDS: expose request_user_input (a steer-safe, reload-preserved Code Mode long wait, or a background ask
@@ -21,6 +21,7 @@ import {
 
 const QUESTIONNAIRE_PATH = "/api/request-user-input";
 const BACKGROUND_FLAG = "--background";
+const CONTEXT_FLAG = "--context";
 
 const requiredText = z.string().trim().min(1);
 const optionSchema = z.object({
@@ -49,9 +50,13 @@ const bodyQuestionSchema = z.object({
 
 const questionnaireId = z.number().int().positive();
 
+const contextRef = requiredText.max(200);
+
 export const WorkbenchRequestUserInputSchema = z.object({
   questions: z.array(questionSchema).min(1),
   background: z.literal(true).optional().describe("Return its id at once instead of waiting; the answer arrives later as a user message."),
+  context: contextRef.optional()
+    .describe("Ref of your message this ask follows, as thread_recall prints it; defaults to your latest message. A background ask links back to it."),
 }).strict();
 
 const caller = { callerThreadId: requiredText, cwd: requiredText };
@@ -67,6 +72,7 @@ export const WorkbenchRequestUserInputCommandSchema = z.object({
     .refine((value) => value.startsWith(WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX))
     .optional(),
   background: z.literal(true).optional(),
+  context: contextRef.optional(),
   ...preservedConfirmation,
 }).strict();
 
@@ -107,7 +113,7 @@ const requestUserInput = defineWorkbenchAgentCommand({
   mcpCodeModeEligible: true,
   mcpRuntimeDrainPolicy: "preserve-across-reload",
   parseCliArgs(args) {
-    const flags = new WorkbenchAgentCommandFlags(args, { boolean: [BACKGROUND_FLAG], values: ["--questions-json"] });
+    const flags = new WorkbenchAgentCommandFlags(args, { boolean: [BACKGROUND_FLAG], values: ["--questions-json", CONTEXT_FLAG] });
     const source = flags.required("--questions-json");
     let questions: unknown;
     try {
@@ -115,9 +121,12 @@ const requestUserInput = defineWorkbenchAgentCommand({
     } catch {
       throw new Error("wb request user input requires --questions-json to contain a JSON array.");
     }
-    return WorkbenchRequestUserInputSchema.parse({ questions, ...flags.has(BACKGROUND_FLAG) ? { background: true } : {} });
+    const context = flags.optional(CONTEXT_FLAG);
+    return WorkbenchRequestUserInputSchema.parse({
+      questions, ...flags.has(BACKGROUND_FLAG) ? { background: true } : {}, ...context ? { context } : {},
+    });
   },
-  usage: `wb request user input --questions-json <json-array> [${BACKGROUND_FLAG}]`,
+  usage: `wb request user input --questions-json <json-array> [${BACKGROUND_FLAG}] [${CONTEXT_FLAG} <ref>]`,
   words: ["request", "user", "input"],
   buildRequest(input, { callerThreadId, cwd }) {
     return postWorkbenchAgentCommand(QUESTIONNAIRE_PATH, {
@@ -127,6 +136,7 @@ const requestUserInput = defineWorkbenchAgentCommand({
       questions: input.questions.map(bodyQuestion),
       requestKey: `${WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX}${randomUUID()}`,
       ...input.background ? { background: true } : {},
+      ...input.context ? { context: input.context } : {},
     }, input.background ? "native" : "json");
   },
 });

@@ -1,5 +1,6 @@
 /*
- * No production exports. Tests protect who may ask in the background, replayed asks, cancelling, waiting and the re-tell after compaction.
+ * No production exports. Tests protect who may ask in the background, which message an ask follows, replayed asks, cancelling, waiting
+ * and the re-tell after compaction.
  */
 import assert from "node:assert/strict";
 import path from "node:path";
@@ -8,6 +9,7 @@ import Database from "better-sqlite3";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import { NativeThreadIdSchema } from "workbench-shared/workbench/identity";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
+import type { WorkbenchThreadRecallKind } from "workbench-shared/types";
 import type { WorkbenchBackgroundQuestionnaire, WorkbenchThreadLifecycle } from "workbench-shared/workbench/thread/thread-state";
 import { installWorkbenchDatabaseSchema } from "../database/workbench-database-schema";
 import WorkbenchThreadIdentityRepository from "../database/thread-identity/WorkbenchThreadIdentityRepository";
@@ -17,6 +19,9 @@ import WorkbenchThreadBackgroundQuestionnaireController from "./WorkbenchThreadB
 type Entry = { entryKind: "thread" | "subagent"; lifecycle: WorkbenchThreadLifecycle };
 
 const working = { agent: { agentStatus: "working" }, kind: "working", reason: "acceptedIntent", settled: false } as const;
+
+/** The thread's narrative records, oldest first, as the history query would read them. */
+type NarrativeRecord = { itemId: string; kind: WorkbenchThreadRecallKind };
 
 async function fixture(context: TestContext, entry: Entry = { entryKind: "thread", lifecycle: working }) {
   const temporary = await WorkbenchTemporaryDirectory.create("background-questionnaires-");
@@ -30,14 +35,17 @@ async function fixture(context: TestContext, entry: Entry = { entryKind: "thread
   }).threadId;
   const store = new WorkbenchThreadBackgroundQuestionnaireStore(database);
   const published: WorkbenchBackgroundQuestionnaire[][] = [];
+  const narrative: NarrativeRecord[] = [{ itemId: "lead-in", kind: "commentary" }];
   const controller = new WorkbenchThreadBackgroundQuestionnaireController({
     store: async command => store.execute(command),
     thread: async () => ({ threadId, entry }),
-    latestNarrativeItemId: async () => "lead-in",
+    readNarrativeRecord: async (_thread, query) => ("ref" in query
+      ? narrative.find(record => record.itemId === query.ref)
+      : narrative.findLast(record => query.latestOf.includes(record.kind))) ?? null,
     changed: (_thread, questionnaires) => { published.push(questionnaires); },
     now: () => 9,
   });
-  return { controller, threadId, published };
+  return { controller, threadId, published, narrative };
 }
 
 const questions = [{ question: "Which database?", options: [{ label: "Postgres", description: "" }] }];
@@ -50,6 +58,22 @@ test("an ask remembers the agent's lead-in, publishes the list, and a replayed a
   assert.deepEqual(published.at(-1)?.map(({ id }) => id), [1]);
   assert.deepEqual(await controller.ask({ threadId, requestKey: "mcp:a", questions }), asked);
   assert.deepEqual((await controller.read(threadId)).map(({ requestKey }) => requestKey), ["mcp:a"]);
+});
+
+test("an ask follows the agent's own message, so proofs filed between stay out of its link", async context => {
+  const { controller, threadId, narrative } = await fixture(context);
+  narrative.push({ itemId: "proofs", kind: "proof-of-work" });
+  assert.equal((await controller.ask({ threadId, requestKey: "mcp:a", questions })).askedAfterItemId, "lead-in");
+  narrative.push({ itemId: "steer", kind: "user-steer" });
+  await assert.rejects(controller.ask({ threadId, requestKey: "mcp:b", questions }), /follows the message that explains it/u, "the user spoke last");
+});
+
+test("context links an ask to the agent message it names, and refuses anything else", async context => {
+  const { controller, threadId, narrative } = await fixture(context);
+  narrative.push({ itemId: "summary", kind: "commentary" }, { itemId: "steer", kind: "user-steer" });
+  assert.equal((await controller.ask({ threadId, requestKey: "mcp:a", questions, context: "lead-in" })).askedAfterItemId, "lead-in");
+  await assert.rejects(controller.ask({ threadId, requestKey: "mcp:b", questions, context: "steer" }), /names none of your messages/u);
+  await assert.rejects(controller.ask({ threadId, requestKey: "mcp:c", questions, context: "gone" }), /names none of your messages/u);
 });
 
 test("subagents cannot ask in the background; a turn that already reported its status still can", async context => {

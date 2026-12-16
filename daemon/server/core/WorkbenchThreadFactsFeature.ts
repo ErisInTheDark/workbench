@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default WorkbenchThreadFactsFeature: build the thread-owned facts (activatable skills, components, instruction selection, goals, todos,
- *   background questionnaires (cleared when their thread stops or settles), addressed feedback, network history, vis sessions, sandboxed runs as a thread and agent context, which opens a fresh session with its
+ *   background questionnaires (cleared when their thread settles), addressed feedback, network history, vis sessions, sandboxed runs as a thread and agent context, which opens a fresh session with its
  *   pending compaction handoff),
  *   fan their changes out to runtime observers and thread summaries, reset what a fresh native session was told, and answer which
  *   thread-owned work holds settlement.
@@ -50,7 +50,7 @@ import WorkbenchThreadInstructionSelectionController from "../thread/WorkbenchTh
 import WorkbenchThreadSkillsController from "../thread/WorkbenchThreadSkillsController";
 import WorkbenchThreadTodoController from "../thread/WorkbenchThreadTodoController";
 import WorkbenchThreadBackgroundQuestionnaireController from "../thread/WorkbenchThreadBackgroundQuestionnaireController";
-import { HistoryQuerySchema } from "../database/history/history-query-contract";
+import { HistoryQueryError, HistoryQuerySchema } from "../database/history/history-query-contract";
 import type WorkbenchCoreThreadLookup from "./WorkbenchCoreThreadLookup";
 
 /** Bounds one component image fetch; kept snapshots and browser image requests have no caller signal. */
@@ -196,9 +196,19 @@ export default class WorkbenchThreadFactsFeature {
         const identity = await lookup.identity(threadId);
         return identity ? { threadId: identity.threadId, entry: await lookup.entry(identity.threadId) } : null;
       },
-      latestNarrativeItemId: async threadId => (await database.queryHistory(HistoryQuerySchema.parse({
-        action: "read", view: "narrative", threads: [threadId], limit: 1,
-      }))).records.at(-1)?.itemId ?? null,
+      readNarrativeRecord: async (threadId, query) => {
+        // Recall prints refs as `ref:<id>`; agents may paste either form.
+        const ref = "ref" in query ? query.ref.replace(/^ref:/u, "") : null;
+        const page = await database.queryHistory(HistoryQuerySchema.parse({
+          action: "read", view: "narrative", threads: [threadId],
+          ...("ref" in query ? { around: ref, context: 0 } : { kinds: query.latestOf, limit: 1 }),
+        })).catch((error: unknown) => {
+          if (ref && HistoryQueryError.is(error)) return null;
+          throw error;
+        });
+        const record = ref ? page?.records.find(entry => entry.ref === ref) : page?.records.at(-1);
+        return record ? { itemId: record.itemId, kind: record.kind } : null;
+      },
       changed: (threadId, questionnaires) => {
         ports.setSummaryFacts(threadId, { backgroundQuestionnaireCount: questionnaires.filter(({ waiting }) => !waiting).length });
         ports.publishRuntime(threadId, { backgroundQuestionnaires: questionnaires });
@@ -398,11 +408,10 @@ export default class WorkbenchThreadFactsFeature {
     if (this.#lease.isCurrent()) await this.backgroundQuestionnaires.observeCompaction(threadId);
   }
 
-  /** Stopping or settling a thread drops its background questionnaires; interruption keeps them. */
-  clearBackgroundQuestionnairesOnEnd(subscribe: (listener: (projectId: string, entry: WorkbenchThreadSidebarEntry) => void) => () => void) {
+  /** Settling a thread drops its background questionnaires; a stop or interruption keeps them for the resumed agent. */
+  clearBackgroundQuestionnairesOnSettle(subscribe: (listener: (projectId: string, entry: WorkbenchThreadSidebarEntry) => void) => () => void) {
     this.#stops.push(subscribe((_projectId, entry) => {
-      if (!this.#lease.isCurrent() || entry.entryKind === "draft") return;
-      if (entry.lifecycle.kind !== "stopped" && !entry.lifecycle.settled) return;
+      if (!this.#lease.isCurrent() || entry.entryKind === "draft" || !entry.lifecycle.settled) return;
       void this.backgroundQuestionnaires.clear(entry.threadId).catch(error => logProcess({
         source: "THREAD", subject: `${entry.threadId} background questionnaire clear`, status: "failed", error,
       }));

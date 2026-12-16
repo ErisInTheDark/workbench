@@ -19,7 +19,8 @@ the agent's mooted ones. thread_state lists open asks so ids survive compaction.
 <docs tools="request_user_input_wait">
 2. Reason: does the answer block your next work?
    - **Blocks now:** call <tool id="request_user_input" />. In Codex, use one Code mode cell. Treat it as a Workbench Long Wait.
-   - **Needed later:** add `background: true`; it returns an id at once. Continue independent approved work. The answer arrives as a user message; apply it before dependent work.
+<!-- The user jumps from a background ask back to its context; asks sent after a combined summary or a later steer linked to the wrong spot, so the daemon refuses an ask whose latest record is not the agent's own message, and `context` names the right one when something came between. -->
+   - **Needed later:** add `background: true` directly after the message explaining it, or name that message with `context`; it returns an id at once. Continue independent approved work. The answer arrives as a user message; apply it before dependent work.
 3. **Background asks:** <tool id="request_user_input_wait" /> (Workbench Long Wait) once work depends on one. **Cancel any open ask with <tool id="request_user_input_cancel" /> the moment a steer or change of course moots it**; never leave the user to clear it. <tool id="thread_state" /> lists open asks.
 </docs>
 <else>
