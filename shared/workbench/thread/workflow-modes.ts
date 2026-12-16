@@ -18,8 +18,8 @@
  * - coordinationWaitNeeds: the coordination items still owed since the latest settle.
  * - TRIAGE_CHECKLIST/triageSettleNeeds: the checklist each settle needs answered first, and its items still owed.
  * - REFILL_CHECKLIST/refillWaitNeeds: the checklist each subagent wait needs answered first where instructions declare it, and its items still owed.
- * - VIS_CHECKLIST/QUESTIONNAIRE_TOOL/visRoundNeeds: the checklist a live vis needs answered before each questionnaire, the tool
- *   that asks, and the vis items still owed since the previous questionnaire.
+ * - QUESTIONNAIRE_TOOL/questionnaireNeeds: the tool that asks, and the items of a mode's `asks` checklist still owed since the
+ *   previous questionnaire.
  * - awaitsFirstMode: whether a workflow declaring modes has never entered one.
  * - compactionRecoveryNeeds/describeCompactionRecovery: the compaction checklist items the latest compaction still owes, and their readable form.
  * - ThreadWorkflowSettings/readThreadStateSettings: a thread's stored process documents and tool guards, and what one recorded
@@ -58,7 +58,6 @@ export const COMPACTION_CHECKLIST = "compaction";
 export const COORDINATION_CHECKLIST = "coordination";
 export const TRIAGE_CHECKLIST = "triage";
 export const REFILL_CHECKLIST = "refill";
-export const VIS_CHECKLIST = "vis";
 export const QUESTIONNAIRE_TOOL = "request_user_input";
 
 export const ThreadStateSchema = z.object({
@@ -105,6 +104,8 @@ export const WorkflowModeSchema = z.object({
   /** Entered only after a message to `MODE_AFTER`'s audience since the current mode was entered. */
   after: ModeAfterSchema.nullable(),
   status: z.literal("completed").nullable(),
+  /** The checklist each questionnaire asked in this mode needs filed since the previous one; pinned modes predating it ask freely. */
+  asks: ProofFamilySchema.nullable().default(null),
   deny: z.array(z.string().trim().min(1)),
 }).strict();
 export type WorkflowMode = z.infer<typeof WorkflowModeSchema>;
@@ -302,11 +303,13 @@ export function refillWaitNeeds(ledger: readonly WorkflowLedgerEntry[], catalogu
 }
 
 /**
- * The vis checklist items a questionnaire still needs answered since the previous one; a thread that never asked owes them
- * over its whole ledger, so the first round is checked too. Empty when it may ask.
+ * The `checklist` items a questionnaire still needs answered since the previous one; a thread that never asked owes them
+ * over its whole ledger, so the first one is checked too. Empty when it may ask.
  */
-export function visRoundNeeds(ledger: readonly WorkflowLedgerEntry[], catalogue: readonly ProofOfWorkChecklist[]): readonly string[] {
-  return unanswered(sinceLatest(ledger, "questionnaire") ?? ledger, catalogue, VIS_CHECKLIST);
+export function questionnaireNeeds(
+  ledger: readonly WorkflowLedgerEntry[], catalogue: readonly ProofOfWorkChecklist[], checklist: string,
+): readonly string[] {
+  return unanswered(sinceLatest(ledger, "questionnaire") ?? ledger, catalogue, checklist);
 }
 
 export function describeCompactionRecovery(proofs: readonly string[]) {

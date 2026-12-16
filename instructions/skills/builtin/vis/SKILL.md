@@ -11,7 +11,7 @@ mode sets the task aside, so design rounds are the work. It mirrors Implement: a
 only from Brief. Agents also treated mockup component edits as exploratory scaffolding and skipped the frontend skills
 those files trigger, wrote plans mid-iteration, and after a pick closed the task by proposing the mockup edits as a
 commit, as if the mockup were the deliverable; the mode denies proposing, and the pick routes back through a brief. -->
-<mode name="Design" icon="palette" color="#446ee2" proofs="approval" reset-on="Design" from="Brief Design" after="message" deny="git_arc_propose" />
+<mode name="Design" icon="palette" color="#446ee2" proofs="approval" reset-on="Design" from="Brief Design" after="message" asks="vis" deny="git_arc_propose" />
 
 Design mode is a live design session with the user. Brief the session (what the vis shows, which real surfaces it edits), then enter Design on the user's approval; stay until the pick or until the user drops the vis.
 
@@ -166,9 +166,11 @@ never listing what they had quietly decided. Users got rounds with two questions
 things, a separate editor for a request whose own words described one surface, a note answered with one new design
 instead of its alternatives, picks reset by renamed ids, a sign-in regression hidden by fixtures with one item of
 everything, and layouts the agent had screenshotted without looking at. Each item below is one of those misses. The
-questionnaire gate exists because checks that refuse a call stopped repeats where rules never did. Options cost real
-product code (variants live in real owners), which biases agents towards few; the decisions item counters it. -->
-**Hard rule: every round offers choices.** While a vis is live, questionnaires are denied until you file this **Gotcha Checklist**, each round:
+questionnaire gate exists because checks that refuse a call stopped repeats where rules never did. It once held every
+questionnaire while a vis was live, so plan approvals and harness checks paid for a round they were not; Design mode's
+`asks` scopes it to design rounds. Options cost real product code (variants live in real owners), which biases agents
+towards few; the decisions item counters it. -->
+**Hard rule: every round offers choices.** File this **Gotcha Checklist** before each round's questionnaire:
 <proof-of-work id="vis">
 - [ ] **Request [vis.request]:** Quote the user's words for what they need to see and do. Does the vis show that as ONE surface, in the shape their words describe, before any analogue you borrowed?
 - [ ] **Notes [vis.notes]:** Quote each note since the last round. For each: what changed, and which new `Question` offers its other plausible shapes. A note names a problem, never the only answer; a note rejecting every option means the question was framed wrong: re-name its problem before building new options. Then each unlocked question: what changed in it this round, or why it stands.

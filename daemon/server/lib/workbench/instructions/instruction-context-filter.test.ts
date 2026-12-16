@@ -133,10 +133,16 @@ test("modes render as one agent sentence without their icon or colour and declar
   assert.deepEqual(collectWorkbenchInstructionModes(value), [
     {
       name: "Brief", icon: "clipboard", color: "purple", proofs: ["plan", "quality"], resetOn: ["Review"], from: ["Inspect", "Brief"], after: "message",
-      status: null, deny: ["edit:claims"],
+      status: null, asks: null, deny: ["edit:claims"],
     },
-    { name: "Review", icon: "flag", color: "#16a34a", proofs: ["review"], resetOn: ["Brief"], from: [], after: null, status: "completed", deny: ["shell", "edit:claims"] },
+    {
+      name: "Review", icon: "flag", color: "#16a34a", proofs: ["review"], resetOn: ["Brief"], from: [], after: null, status: "completed", asks: null,
+      deny: ["shell", "edit:claims"],
+    },
   ]);
+  const design = "<mode name=\"Design\" from=\"Brief\" asks=\"vis\" deny=\"git_arc_propose\" />";
+  assert.deepEqual(collectWorkbenchInstructionModes(design).map(mode => [mode.asks, mode.deny]), [["vis", ["git_arc_propose"]]]);
+  assert.match(filter(design).output ?? "", /each questionnaire asked in it requires the vis checklist, filed since your previous questionnaire; it denies/u);
   assert.deepEqual(filter("<mode name=\"Brief\" proofs=\"Plan\" />").warnings.map(warning => warning.message), ["Malformed instruction selector"]);
   assert.deepEqual(collectWorkbenchInstructionModes("<mode name=\"Implement\" after=\"parent-message\" />").map(mode => mode.after), ["parent-message"]);
 });

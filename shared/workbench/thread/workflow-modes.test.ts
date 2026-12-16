@@ -1,8 +1,8 @@
 /*
  * No production exports. Tests mode transitions: fresh proofs per loop, cross-turn filings, missing items, ungated modes, retired defer arguments,
  * entry sources, user and parent message preconditions, undeclared and unentered modes, the completed-status pairing, compaction recovery, the
- * coordination items a wait owes after a settle, the triage items each settle owes, the declared refill items each wait owes, the vis items
- * a questionnaire owes each round, and what refused, legacy, parent-message, recall, settle, wait and questionnaire calls contribute to the
+ * coordination items a wait owes after a settle, the triage items each settle owes, the declared refill items each wait owes, the items
+ * a mode's checklist owes each questionnaire, and what refused, legacy, parent-message, recall, settle, wait and questionnaire calls contribute to the
  * ledger, and the settings a recorded thread_state call converts to.
  */
 import assert from "node:assert/strict";
@@ -11,7 +11,7 @@ import type { ProofOfWork, ProofOfWorkChecklist } from "./proof-of-work";
 import {
   awaitsFirstMode, compactionRecoveryNeeds, effectiveWorkflowMode, evaluateThreadStateTransition, gatedProofWindows,
   coordinationWaitNeeds, readFiledProofs, readModeEntered, readThreadStateSettings, readWorkflowLedgerEntries, refillWaitNeeds,
-  triageSettleNeeds, visRoundNeeds,
+  questionnaireNeeds, triageSettleNeeds,
   type ThreadState, type WorkflowLedgerEntry, type WorkflowMode,
 } from "./workflow-modes";
 
@@ -20,7 +20,7 @@ const plan: ProofOfWorkChecklist = {
 };
 const review: ProofOfWorkChecklist = { id: "review", hidden: false, items: [{ id: "review.coverage", label: "Coverage" }] };
 const defined = (name: string, rest: Partial<WorkflowMode> = {}): WorkflowMode => ({
-  name, icon: null, color: null, proofs: [], resetOn: [], from: [], after: null, status: null, deny: [], ...rest,
+  name, icon: null, color: null, proofs: [], resetOn: [], from: [], after: null, status: null, asks: null, deny: [], ...rest,
 });
 const modes: WorkflowMode[] = [
   defined("Brief", { proofs: ["plan"], resetOn: ["Review"] }),
@@ -201,11 +201,11 @@ test("only completed questionnaires join the ledger", () => {
   assert.deepEqual([asked(), asked(true)], [[{ kind: "questionnaire" }], []]);
 });
 
-test("a vis round owes the vis items answered since the previous questionnaire, or ever before the first", () => {
+test("a questionnaire owes its checklist answered since the previous questionnaire, or ever before the first", () => {
   const vis: ProofOfWorkChecklist = { id: "vis", hidden: false, items: [{ id: "vis.notes", label: "Notes" }, { id: "vis.looked", label: "Looked" }] };
   const asked: WorkflowLedgerEntry = { kind: "questionnaire" };
   const checked = proof({ proofs: { "vis.notes": "two notes, two questions", "vis.looked": "light and dark" } });
-  const needs = (ledger: WorkflowLedgerEntry[], catalogue = [vis]) => visRoundNeeds(ledger, catalogue);
+  const needs = (ledger: WorkflowLedgerEntry[], catalogue = [vis]) => questionnaireNeeds(ledger, catalogue, "vis");
   assert.deepEqual(needs([]), ["vis.notes", "vis.looked"], "the first round is owed too");
   assert.deepEqual(needs([checked]), []);
   assert.deepEqual(needs([checked, asked]), ["vis.notes", "vis.looked"], "each round needs its own");

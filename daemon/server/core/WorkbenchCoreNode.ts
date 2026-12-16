@@ -227,7 +227,6 @@ function createWorkbenchCoreFeature(
   });
   const threadWorkflow = new WorkbenchThreadWorkflowReader({
     isCompacting: threadId => threadHandoffs.isCompacting(WorkbenchThreadIdSchema.parse(threadId)),
-    hasLiveVis: threadId => vis.read(threadId).sessions.length > 0,
     readSelection: async threadId => await facts.instructionSelection.readSelection(WorkbenchThreadIdSchema.parse(threadId)),
     readSkills: async threadId => await facts.skills.read(threadId),
     readProjectRoot: async threadId => (await lookup.identity(threadId))?.projectRoot ?? null,

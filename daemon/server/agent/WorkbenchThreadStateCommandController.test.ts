@@ -14,9 +14,11 @@ import WorkbenchThreadStateCommandController from "./WorkbenchThreadStateCommand
 const review: ProofOfWorkChecklist = { id: "review", hidden: false, items: [{ id: "review.coverage", label: "Coverage" }] };
 const compaction: ProofOfWorkChecklist = { id: "compaction", hidden: false, items: [{ id: "compaction.narrative", label: "Narrative" }] };
 const reviewMode: WorkflowMode = {
-  name: "Review", icon: "flag", color: null, proofs: ["review"], resetOn: ["Brief"], from: [], after: null, status: "completed", deny: [],
+  name: "Review", icon: "flag", color: null, proofs: ["review"], resetOn: ["Brief"], from: [], after: null, status: "completed", asks: null, deny: [],
 };
-const implementMode: WorkflowMode = { name: "Implement", icon: "pen", color: null, proofs: [], resetOn: [], from: [], after: "message", status: null, deny: [] };
+const implementMode: WorkflowMode = {
+  name: "Implement", icon: "pen", color: null, proofs: [], resetOn: [], from: [], after: "message", status: null, asks: null, deny: [],
+};
 
 function ask(id: number, title: string): WorkbenchBackgroundQuestionnaire {
   return {

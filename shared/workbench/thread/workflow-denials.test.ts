@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  describeCompactionEditDenial, describeCoordinationWaitDenial, describeModeEditDenial, describeModeToolDenial, describeVisRoundDenial,
+  describeCompactionEditDenial, describeCoordinationWaitDenial, describeModeEditDenial, describeModeToolDenial, describeQuestionnaireDenial,
   isWorkflowDenialText, PRE_MODE_DENIAL,
 } from "./workflow-denials";
 
@@ -16,7 +16,7 @@ test("every workflow denial is recognised bare and wrapped", () => {
     describeModeEditDenial("Inspect", "edits to Git-visible files", ["src/a.ts"]),
     describeCompactionEditDenial(["compaction.narrative"]),
     describeCoordinationWaitDenial(["coordination.lanes", "coordination.refill"]),
-    describeVisRoundDenial(["vis.notes", "vis.looked"]),
+    describeQuestionnaireDenial("Design", "vis", ["vis.notes", "vis.looked"]),
   ];
   for (const denial of denials) {
     for (const text of [denial, `Workbench shell failed: ${denial}`, `PreToolUse:Read hook error: ${denial}`]) {

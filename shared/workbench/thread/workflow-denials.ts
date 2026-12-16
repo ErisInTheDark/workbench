@@ -5,14 +5,14 @@
  * - describeCompactionEditDenial: why an unrecovered compaction refuses edits.
  * - describeCompactingToolDenial: why a long wait or user MCP server call is refused while the thread compacts.
  * - describeCoordinationWaitDenial: why a subagent wait after a settle is refused until the coordination checklist is filed.
- * - describeVisRoundDenial: why a questionnaire during a live vis is refused until the vis checklist is filed.
+ * - describeQuestionnaireDenial: why a questionnaire is refused until the current mode's `asks` checklist is filed.
  * - describeTriageSettleDenial: why a settle is refused until the triage checklist is filed.
  * - describeRefillWaitDenial: why a subagent wait is refused until a declared refill checklist is filed.
  * - isWorkflowDenialText: whether tool output carries any of these refusals, including inside a wrapper's own failure text.
  */
 import {
   COORDINATION_CHECKLIST, describeCompactionRecovery, PRE_MODE_TOOLS, QUESTIONNAIRE_TOOL, REFILL_CHECKLIST, SUBAGENT_WAIT_TOOL, THREAD_STATE_TOOL,
-  TRIAGE_CHECKLIST, VIS_CHECKLIST,
+  TRIAGE_CHECKLIST,
 } from "./workflow-modes.ts";
 
 export const PRE_MODE_DENIAL = `No mode entered yet; only ${[...PRE_MODE_TOOLS].join(", ")} run. Enter a mode with ${THREAD_STATE_TOOL} first.`;
@@ -37,8 +37,8 @@ export function describeCoordinationWaitDenial(ids: readonly string[]) {
   return `${SUBAGENT_WAIT_TOOL} needs the ${COORDINATION_CHECKLIST} checklist (${ids.join(", ")}) filed after your latest settle. File it with ${THREAD_STATE_TOOL} first.`;
 }
 
-export function describeVisRoundDenial(ids: readonly string[]) {
-  return `${QUESTIONNAIRE_TOOL} needs the ${VIS_CHECKLIST} checklist (${ids.join(", ")}) filed after your previous questionnaire while a vis is live. File it with ${THREAD_STATE_TOOL} first.`;
+export function describeQuestionnaireDenial(mode: string, checklist: string, ids: readonly string[]) {
+  return `${QUESTIONNAIRE_TOOL} needs the ${checklist} checklist (${ids.join(", ")}) filed after your previous questionnaire in ${mode} mode. File it with ${THREAD_STATE_TOOL} first.`;
 }
 
 export function describeTriageSettleDenial(toolName: string, ids: readonly string[]) {

@@ -1,7 +1,7 @@
 /*
  * No production exports. Tests pinned instruction layers over current files, and mode denials: claimed edits vs gitignored ones,
  * process document exemptions, tool and arc worktree denials, the pre-mode, compaction-recovery and compacting locks, the coordination gate on waits after a settle,
- * the triage gate on settles, the declared refill gate on every wait, the vis round gate on questionnaires, the first declared mode standing in
+ * the triage gate on settles, the declared refill gate on every wait, a mode's questionnaire checklist gate, the first declared mode standing in
  * for an undeclared one, and that thread_state is never denied.
  */
 import assert from "node:assert/strict";
@@ -14,19 +14,20 @@ import WorkbenchThreadInstructionPins from "./WorkbenchThreadInstructionPins";
 import WorkbenchThreadWorkflowReader from "./WorkbenchThreadWorkflowReader";
 
 const root = path.resolve("project");
-const review: WorkflowMode = { name: "Review", icon: "flag", color: null, proofs: [], resetOn: [], from: [], after: null, status: null, deny: ["shell", "edit:claims"] };
+const review: WorkflowMode = {
+  name: "Review", icon: "flag", color: null, proofs: [], resetOn: [], from: [], after: null, status: null, asks: null, deny: ["shell", "edit:claims"],
+};
 const locked: WorkflowMode = { ...review, name: "Locked", deny: ["edit"] };
 const nothingPinned = { base: null, skills: new Map() };
 
 const noSettings = { readGuards: async () => [], readProcessDocuments: async () => [] };
 
 function reader(
-  ledger: WorkflowLedgerEntry[], modes: WorkflowMode[] = [review, locked], checklists: ProofOfWorkChecklist[] = [], compacting = false, liveVis = false,
+  ledger: WorkflowLedgerEntry[], modes: WorkflowMode[] = [review, locked], checklists: ProofOfWorkChecklist[] = [], compacting = false,
   processDocuments: string[] = [],
 ) {
   return new WorkbenchThreadWorkflowReader({
     isCompacting: () => compacting,
-    hasLiveVis: () => liveVis,
     readSelection: async () => ({ workflowIds: ["default"] }),
     readSkills: async () => [],
     readProjectRoot: async () => root,
@@ -57,7 +58,6 @@ function pinned(skillPaths: string[]) {
   });
   const workflow = new WorkbenchThreadWorkflowReader({
     isCompacting: () => false,
-    hasLiveVis: () => false,
     readSelection: async () => ({ workflowIds: ["default"] }),
     readSkills: async () => skillPaths.map((skillPath, index) => ({ path: skillPath, name: `skill${index}`, source: "user" as const, activatedAt: index })),
     readProjectRoot: async () => root,
@@ -101,7 +101,7 @@ const ignored = path.join(root, ".workbench/notes.md");
 const notes = path.join(root, "docs/plan.md");
 
 test("edit:claims denies claimed Git-visible edits but not gitignored ones or process documents", async () => {
-  const workflow = reader([{ kind: "mode", mode: "Review" }], undefined, undefined, false, false, ["docs/plan.md"]);
+  const workflow = reader([{ kind: "mode", mode: "Review" }], undefined, undefined, false, ["docs/plan.md"]);
   const denial = await workflow.readEditDenial("t", [claimed, ignored, notes], [claimed, notes]);
   assert.equal([claimed, ignored, notes].map(candidate => denial?.includes(candidate)).join(), "true,false,false");
   assert.equal(await workflow.readEditDenial("t", [ignored, notes], [notes]), null);
@@ -130,7 +130,7 @@ test("an unrecovered compaction denies every edit and worktree tool until its ch
   const open: WorkflowMode = { ...review, name: "Open", deny: [] };
   const checklist = { id: "compaction", hidden: false, items: [{ id: "compaction.narrative", label: "Narrative" }] };
   const compacted = (...after: WorkflowLedgerEntry[]) => reader(
-    [{ kind: "mode", mode: "Open" }, { kind: "compaction" }, ...after], [open], [checklist], false, false, ["docs/plan.md"],
+    [{ kind: "mode", mode: "Open" }, { kind: "compaction" }, ...after], [open], [checklist], false, ["docs/plan.md"],
   );
   assert.notEqual(await compacted().readEditDenial("t", [notes], []), null, "process documents are locked too");
   assert.notEqual(await compacted().readToolDenial("t", "git_arc_restore"), null, "the checklist is owed");
@@ -190,19 +190,20 @@ test("a declared refill checklist gates every wait until answered since the prev
   assert.equal(await reader([{ kind: "mode", mode: "Open" }, { kind: "wait" }], [open]).readToolDenial("t", "subagent_wait"), null, "skill not active, no gate");
 });
 
-test("while a vis is live, a questionnaire waits for the vis checklist answered since the previous one; other tools stay open", async () => {
+test("in a mode that asks a checklist, a questionnaire waits for it answered since the previous one; other modes and tools stay open", async () => {
   const open: WorkflowMode = { ...review, name: "Open", deny: [] };
+  const design: WorkflowMode = { ...open, name: "Design", asks: "vis" };
   const vis = { id: "vis", hidden: false, items: [{ id: "vis.notes", label: "Notes" }, { id: "vis.looked", label: "Looked" }] };
   const checked = { kind: "proof", proof: { proofs: { "vis.notes": "two notes, two questions", "vis.looked": "light and dark" } } } as const;
-  const round = (liveVis: boolean, ...after: WorkflowLedgerEntry[]) => reader(
-    [{ kind: "mode", mode: "Open" }, checked, { kind: "questionnaire" }, ...after], [open], [vis], false, liveVis,
+  const round = (mode: string, ...after: WorkflowLedgerEntry[]) => reader(
+    [{ kind: "mode", mode }, checked, { kind: "questionnaire" }, ...after], [open, design], [vis],
   );
-  assert.match(await round(true).readToolDenial("t", "request_user_input") ?? "", /vis\.notes, vis\.looked/u, "last round's proofs are stale");
-  assert.equal(await round(true).readToolDenial("t", "shell"), null);
-  assert.equal(await round(true, checked).readToolDenial("t", "request_user_input"), null);
-  assert.equal(await round(false).readToolDenial("t", "request_user_input"), null, "no live vis, no gate");
+  assert.match(await round("Design").readToolDenial("t", "request_user_input") ?? "", /vis\.notes, vis\.looked.*Design mode/u, "last round's proofs are stale");
+  assert.equal(await round("Design").readToolDenial("t", "shell"), null);
+  assert.equal(await round("Design", checked).readToolDenial("t", "request_user_input"), null);
+  assert.equal(await round("Open").readToolDenial("t", "request_user_input"), null, "a mode without asks, no gate");
   assert.equal(
-    await reader([{ kind: "mode", mode: "Open" }], [open], [], false, true).readToolDenial("t", "request_user_input"), null, "skill not active, no gate",
+    await reader([{ kind: "mode", mode: "Design" }], [design], []).readToolDenial("t", "request_user_input"), null, "undeclared checklist, no gate",
   );
 });
 
