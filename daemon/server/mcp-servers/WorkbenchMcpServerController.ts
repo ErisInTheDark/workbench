@@ -59,6 +59,7 @@ import McpServerEvents, {
   canonicalMcpEventArguments, type McpEventSubscription, type McpEventSubscriptionEdit, type McpServerEventsOptions,
 } from "./McpServerEvents";
 import { formatMcpEventListing } from "./mcp-event-listing";
+import { ThreadGrant, type ThreadGrantSubject } from "workbench-shared/workbench/thread/thread-grants";
 import type WorkbenchEventSources from "./workbench-events/WorkbenchEventSources";
 
 export interface WorkbenchMcpServerOptions {
@@ -81,12 +82,14 @@ export interface WorkbenchMcpServerOptions {
   events?: Pick<McpServerEventsOptions, "deliver" | "present" | "isLive" | "held" | "wait" | "changed" | "filter">;
   /** Workbench's own events, offered as server `wb`; absent where they are not offered. */
   workbenchEvents?: Pick<WorkbenchEventSources, "accept" | "present" | "port" | "coalesces">;
+  /** Each thread's standing grants: a granted event subscription asks nobody, and Always grants one; absent, every subscription asks. */
+  grants?: { read(threadId: string): Promise<ThreadGrant[]>; record(threadId: string, subject: ThreadGrantSubject): Promise<unknown> };
   user?: () => string;
   homeDirectory?: () => string;
   now?: () => number;
 }
 
-/** Ask the user about one permission subject; only subscriptions can be answered `always`. */
+/** Ask the user about one permission subject; only subscriptions can be answered `always`, which grants the asking thread. */
 export type McpPermissionAsk = (subject: WorkbenchPermissionSubject) => Promise<McpToolRequestDecision>;
 
 export interface McpServerCaller {
@@ -114,8 +117,6 @@ interface StoredServer {
   folderProjectId?: string;
   allowAll: boolean;
   allowedTools: string[];
-  /** Events agents subscribe to without asking. */
-  allowedEvents: string[];
   /** `value` is null when the credential was sealed on another device or OS user. */
   header: { name: string; value: string | null } | null;
   /** Redirect URI of the registered OAuth client, and whether tokens are stored. */
@@ -284,16 +285,16 @@ export default class WorkbenchMcpServerController {
     return names;
   }
 
-  async #setAllowed(serverId: string, kind: "tool" | "event", names: readonly string[]) {
+  async #setAllowedTools(serverId: string, names: readonly string[]) {
     await this.options.database.executeTransaction([
-      deleteRows(mcpServerAllowed, { server_id: serverId, kind }),
-      ...[...new Set(names)].map(name => insertRow(mcpServerAllowed, { server_id: serverId, kind, name })),
+      deleteRows(mcpServerAllowed, { server_id: serverId, kind: "tool" }),
+      ...[...new Set(names)].map(name => insertRow(mcpServerAllowed, { server_id: serverId, kind: "tool", name })),
     ]);
   }
 
-  async #allowedEvents(serverId: string) {
-    return (await this.options.database.query(selectRows(mcpServerAllowed, { where: { server_id: serverId, kind: "event" }, orderBy: [{ column: "name" }] })))
-      .map(row => row.name);
+  /** The caller thread's standing grants; none where grants are not offered, so every subscription asks. */
+  async #grants(threadId: string) {
+    return await this.options.grants?.read(threadId) ?? [];
   }
 
   /** Resume stored event subscriptions; call once the daemon can deliver messages. */
@@ -360,13 +361,12 @@ export default class WorkbenchMcpServerController {
       ? new Map<string, McpServerSource>()
       : new Map((await this.#servers()).map(server => [server.id, server.source]));
     const subscriptions = await this.#events?.list({ all: true }) ?? [];
-    const eventsOf = (serverId: string, allowed: string[]) => ({
-      allowed,
+    const eventsOf = (serverId: string) => ({
       subscriptions: subscriptions.filter(subscription => subscription.serverId === serverId).length,
       failure: this.#events?.failure(serverId)?.slice(0, 300) ?? null,
     });
     const workbench = this.#events && this.options.workbenchEvents && !params.id
-      ? { workbench: { events: eventsOf(WORKBENCH_MCP_SERVER_NAME, await this.#allowedEvents(WORKBENCH_MCP_SERVER_NAME)) } }
+      ? { workbench: { events: eventsOf(WORKBENCH_MCP_SERVER_NAME) } }
       : {};
     return { ...workbench, servers: servers.map((server, index): McpServerSnapshot => {
       const catalog = catalogs[index]!;
@@ -375,7 +375,7 @@ export default class WorkbenchMcpServerController {
         projectId: server.scope.kind === "project" ? server.scope.projectId : null,
         allowAll: server.allowAll, allowedTools: server.allowedTools,
         auth: server.header ? { kind: "header", header: server.header.name } : server.oauth.signedIn ? { kind: "oauth" } : null,
-        events: eventsOf(server.id, server.allowedEvents),
+        events: eventsOf(server.id),
         catalog: catalog.status === "ready"
           ? {
             status: "ready", tools: catalog.tools.map(tool => ({ name: tool.name, title: tool.title ?? null, description: tool.description })),
@@ -455,9 +455,8 @@ export default class WorkbenchMcpServerController {
       await this.#events?.removeByUser({ subscriptionId: update.subscription });
       return await this.read({ configuredOnly: true });
     }
-    if ((update.action === "setEvents" || update.action === "clearSubscriptions") && update.id === WORKBENCH_MCP_SERVER_NAME) {
-      if (update.action === "setEvents") await this.#setAllowed(WORKBENCH_MCP_SERVER_NAME, "event", update.events);
-      else await this.#events?.removeByUser({ serverId: WORKBENCH_MCP_SERVER_NAME });
+    if (update.action === "clearSubscriptions" && update.id === WORKBENCH_MCP_SERVER_NAME) {
+      await this.#events?.removeByUser({ serverId: WORKBENCH_MCP_SERVER_NAME });
       return await this.read({ configuredOnly: true });
     }
     const server = servers.find(candidate => candidate.id === update.id);
@@ -487,10 +486,7 @@ export default class WorkbenchMcpServerController {
         await this.options.database.executeTransaction([updateRows(mcpServers, { allow_all: update.allowAll ? 1 : 0 }, { id: server.id })]);
         break;
       case "setTools":
-        await this.#setAllowed(server.id, "tool", update.tools);
-        break;
-      case "setEvents":
-        await this.#setAllowed(server.id, "event", update.events);
+        await this.#setAllowedTools(server.id, update.tools);
         break;
       case "clearSubscriptions":
         await this.#events?.removeByUser({ serverId: server.id });
@@ -529,7 +525,7 @@ export default class WorkbenchMcpServerController {
     const id = randomUUID();
     const source: McpServerSource = { kind: "http", url };
     const probe = this.#connection({
-      id, name: "", source, scope, allowAll: false, allowedTools: [], allowedEvents: [], header: null, oauth: { redirectUri: null, signedIn: false },
+      id, name: "", source, scope, allowAll: false, allowedTools: [], header: null, oauth: { redirectUri: null, signedIn: false },
     });
     const reported = await probe.serverName().catch(() => null);
     // Read after the probe: another add may have claimed a name meanwhile.
@@ -866,19 +862,21 @@ export default class WorkbenchMcpServerController {
     return `Added ${name} ${where}, with every tool enabled. ${status} List its tools with mcp_tools and call them with mcp_call.\n`;
   }
 
-  /** Event types a server offers, which ones agents may subscribe to without asking, and the caller's subscriptions to it. */
+  /** Event types a server offers, which ones the caller's thread may subscribe to without asking, and its subscriptions to it. */
   async listEvents(input: { server: string }, caller: McpServerCaller, signal: AbortSignal) {
     const { server, port, owner } = await this.#eventServer(input.server, caller);
     const types = await port.list(signal);
     if (!types) throw new Error(`${server.name} offers no MCP events.`);
     const subscriptions = (await owner.list({ threadId: caller.threadId })).filter(subscription => subscription.serverId === server.id);
-    return formatMcpEventListing({ server: server.name, types, allowed: server.allowedEvents, subscriptions });
+    const grants = await this.#grants(caller.threadId);
+    const allowed = types.map(type => type.name).filter(event => ThreadGrant.holds(grants, { kind: "eventSubscription", server: server.name, event }));
+    return formatMcpEventListing({ server: server.name, types, allowed, subscriptions });
   }
 
   /**
-   * Subscribe the caller's thread to one event with these arguments, asking the user first unless they always allow that event; the
-   * server must accept the subscription before it is stored. Push delivery is preferred over poll; webhook-only events are refused.
-   * Workbench's own events (`wb`) have their arguments validated, and normalised as stored, before the user is asked.
+   * Subscribe the caller's thread to one event with these arguments, asking the user first unless the thread holds a grant for that
+   * event; the server must accept the subscription before it is stored. Push delivery is preferred over poll; webhook-only events are
+   * refused. Workbench's own events (`wb`) have their arguments validated, and normalised as stored, before the user is asked.
    */
   async subscribe(
     input: {
@@ -888,7 +886,7 @@ export default class WorkbenchMcpServerController {
     caller: McpServerCaller,
     ask: McpPermissionAsk,
     signal: AbortSignal,
-    /** Records an always-allowed subscription as an approved decision, since nobody was asked. */
+    /** Records a granted subscription as an approved decision, since nobody was asked. */
     noteAllowed?: (subject: WorkbenchPermissionSubject) => Promise<void>,
   ) {
     const { server, port, owner, folderProjectId } = await this.#eventServer(input.server, caller);
@@ -910,17 +908,15 @@ export default class WorkbenchMcpServerController {
       server: server.name, event: type.name, description: type.description, arguments: canonicalMcpEventArguments(args),
       maxPerHour: input.maxPerHour, keepAwake, filter, deliveryDetails, title, presentation,
     });
-    const allowed = server.allowedEvents.includes(type.name);
+    const grant = { kind: "eventSubscription", server: server.name, event: type.name } as const;
+    const allowed = ThreadGrant.holds(await this.#grants(caller.threadId), grant);
     if (!allowed) {
       const decision = await ask(subject);
       if (decision === "deny") return `The user did not subscribe this thread to ${label}.\n`;
-      // Re-read so a choice made in settings while the user decided is kept.
       if (server.id !== WORKBENCH_MCP_SERVER_NAME && !(await this.#servers()).some(candidate => candidate.id === server.id)) {
         throw new Error(`${server.name} was removed while waiting for the user.`);
       }
-      if (decision === "always" && !(await this.#allowedEvents(server.id)).includes(type.name)) {
-        await this.options.database.executeTransaction([insertRow(mcpServerAllowed, { server_id: server.id, kind: "event", name: type.name })]);
-      }
+      if (decision === "always") await this.options.grants?.record(caller.threadId, grant);
     }
     signal.throwIfAborted();
     const { subscription, renewed } = await owner.subscribe({
@@ -930,7 +926,7 @@ export default class WorkbenchMcpServerController {
     const id = WorkbenchThreadEventSubscription.shortId(subscription.id);
     if (allowed) {
       await noteAllowed?.(subject).catch((error: unknown) => logProcess({
-        source: "MCP", subject: "always-allowed subscription record", status: "failed", detail: label, error,
+        source: "MCP", subject: "granted subscription record", status: "failed", detail: label, error,
       }));
     }
     const limit = `up to ${input.maxPerHour} event${input.maxPerHour === 1 ? "" : "s"} an hour`;
@@ -995,7 +991,7 @@ export default class WorkbenchMcpServerController {
     if (name === WORKBENCH_MCP_SERVER_NAME) {
       const id = WORKBENCH_MCP_SERVER_NAME;
       return {
-        server: { id, name, allowedEvents: await this.#allowedEvents(id) },
+        server: { id, name },
         port: this.#workbenchEvents().port(caller.projectId), owner, folderProjectId: caller.projectId,
       };
     }
@@ -1135,7 +1131,7 @@ export default class WorkbenchMcpServerController {
   #threadServer(row: { thread_id: string; name: string; url: string }): StoredServer {
     return {
       id: threadServerId(row.thread_id, row.name), name: row.name, source: { kind: "http", url: row.url },
-      scope: { kind: "thread", threadId: row.thread_id }, allowAll: true, allowedTools: [], allowedEvents: [], header: null,
+      scope: { kind: "thread", threadId: row.thread_id }, allowAll: true, allowedTools: [], header: null,
       oauth: { redirectUri: null, signedIn: false },
     };
   }
@@ -1338,8 +1334,7 @@ export default class WorkbenchMcpServerController {
       return [{
         id: server.id, name: server.name, source, scope: projectId ? { kind: "project", projectId } : { kind: "global" },
         allowAll: server.allow_all === 1,
-        allowedTools: allowed.filter(row => row.server_id === server.id && row.kind === "tool").map(row => row.name),
-        allowedEvents: allowed.filter(row => row.server_id === server.id && row.kind === "event").map(row => row.name),
+        allowedTools: allowed.filter(row => row.server_id === server.id).map(row => row.name),
         header: header && key ? {
           name: header.header_name,
           value: openProjectStoreValue(key, SECRET_SCOPE, credentialKey(server.id, header.header_name), header),

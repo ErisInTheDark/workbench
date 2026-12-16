@@ -4,8 +4,8 @@
  * - isPinnedDraftSummaryEntry: identify pinned draft summaries, which carry no full draft.
  * - isLaunchingDraftEntry: identify draft rows standing in for their launching thread.
  * - describeThreadWait: identify explicit compaction or ordinary waiting presentation.
- * - describeThreadEntry: derive a thread entry's group, lifecycle status, icon, tone (tinted while background questionnaires wait),
- *   claim and background questionnaire counts, and activity time.
+ * - describeThreadEntry: derive a thread entry's group, status (labelled by shared thread-status), icon, tone (tinted while background
+ *   questionnaires wait), claim and background questionnaire counts, and activity time.
  */
 import type { ComponentType } from "react";
 import {
@@ -15,6 +15,7 @@ import {
 import type { WorkbenchThreadSidebarRow as WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-sidebar-row";
 import { getWorkbenchGitArcClaimCounts, getWorkbenchGitArcPlanScopeCount } from "workbench-shared/workbench/thread/thread-git-arc-counts";
 import type { ThreadSummaryFacts } from "workbench-shared/workbench/thread/thread-summary";
+import { describeThreadStatus, THREAD_STATUS_LABELS } from "workbench-shared/workbench/thread/thread-status";
 import { formatRateLimitResetTime } from "../../workbench/rate-limit-display";
 import {
   getNeedsAttentionThreadStatusTone,
@@ -48,7 +49,8 @@ export function describeThreadWait(entry: ThreadListEntry, facts: ThreadSummaryF
   const compacting = entry.entryKind !== "draft" && Boolean(facts.compacting);
   const waiting = entry.entryKind !== "draft" && (Boolean(entry.waitingFor) || compacting);
   const forEvents = !compacting && entry.entryKind !== "draft" && entry.waitingFor === "events";
-  return { compacting, label: compacting ? "Compacting" : forEvents ? "Waiting for events" : "Waiting", waiting };
+  const kind = compacting ? "compacting" : forEvents ? "waitingForEvents" : "waiting";
+  return { compacting, label: THREAD_STATUS_LABELS[kind], waiting };
 }
 
 /** `hasTooltipDetails` says whether the caller adds attention details, which name the tooltip status "Needs attention". */
@@ -65,35 +67,15 @@ export function describeThreadEntry(entry: ThreadListEntry, { attentionLabel = "
   const { claimed: claimCount, stashed: stashCount } = getWorkbenchGitArcClaimCounts(gitArc);
   const stashed = !claimCount && stashCount > 0;
   const hasProposedCommit = Boolean(gitArc?.proposals.some(({ status }) => status === "proposed"));
-  const wait = describeThreadWait(entry, facts);
-  const failed = lifecycle?.kind === "needsAttention" && lifecycle.reason === "providerFailed" ? lifecycle : null;
-  const resumeAt = failed?.resumeAt;
-  const reconnecting = failed?.resumeWhenReachable === true;
-  const waiting = wait.waiting || resumeAt !== undefined || reconnecting;
-  const showProposedCommit = !waiting && lifecycle?.kind === "completed" && hasProposedCommit;
+  const described = entry.entryKind === "draft" ? null : describeThreadStatus(entry, facts, attentionLabel);
+  const waiting = described?.waiting ?? false;
+  const showProposedCommit = described?.showProposedCommit ?? false;
   // A launching draft stands in for its working thread, so it already reads as one.
   const launching = isLaunchingDraftEntry(entry);
-  const status = resumeAt !== undefined && !wait.waiting
-    ? `Resumes ${formatRateLimitResetTime(resumeAt)}`
-    : reconnecting && !wait.waiting
-    ? "Reconnecting"
-    : waiting
-    ? wait.label
-    : showProposedCommit
-    ? "Proposed commit"
-    : launching
-      ? "Working"
-    : entry.entryKind === "draft"
-      ? "Draft"
-      : lifecycle?.kind === "needsAttention"
-        ? attentionLabel.trim() || "Needs attention"
-        : lifecycle?.kind === "working"
-          ? "Working"
-          : lifecycle?.kind === "stopped"
-            ? "Stopped"
-            : entry.entryKind === "thread"
-              ? entry.hasAcceptedCommits ? "Committed" : "Done"
-              : "Completed";
+  const status = launching ? "Working"
+    : !described ? "Draft"
+      : described.kind === "resumes" ? `Resumes ${formatRateLimitResetTime(described.resumeAt!)}`
+        : described.attention || THREAD_STATUS_LABELS[described.kind];
   const hasAttentionDetails = entry.entryKind !== "draft" && Boolean(
     attentionLabel.trim() || hasProposedCommit
     || ("gitArcPlan" in entry && getWorkbenchGitArcPlanScopeCount(entry.gitArcPlan))

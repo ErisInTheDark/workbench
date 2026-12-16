@@ -45,6 +45,10 @@ interface WorkbenchAgentDirectPort {
   executeThreadGitRequest?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeThreadRecallRequest?: (request: WorkbenchAgentCliRequest, signal: AbortSignal) => Promise<Response>;
   executeThreadSummary?: (body: object, signal: AbortSignal) => Promise<Response>;
+  /** `thread list` and `thread show`. */
+  executeThreadFinder?: (action: "list" | "show", body: object, signal: AbortSignal) => Promise<Response>;
+  /** `act` calls: a personal agent acting for the user. */
+  executeDelegation?: (body: object, signal: AbortSignal) => Promise<Response>;
   /** `wb network request`: a long wait on the user's network prompts. */
   executeNetworkRequest?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeTokenCount?: (body: object, signal: AbortSignal) => Promise<Response>;
@@ -428,6 +432,14 @@ export default class WorkbenchAgentCommandController {
     if (request.path === "/api/thread-summary" && request.body) {
       if (!this.direct.executeThreadSummary) throw new Error("Thread summaries are not configured.");
       return await this.direct.executeThreadSummary(request.body, signal);
+    }
+    if ((request.path === "/api/thread-list" || request.path === "/api/thread-show") && request.body) {
+      if (!this.direct.executeThreadFinder) throw new Error("Thread finding is not configured.");
+      return await this.direct.executeThreadFinder(request.path === "/api/thread-list" ? "list" : "show", request.body, signal);
+    }
+    if (request.path === "/api/act" && request.body) {
+      if (!this.direct.executeDelegation) throw new Error("Acting for the user is not configured.");
+      return await this.direct.executeDelegation(request.body, signal);
     }
     if (request.path === "/api/network" && request.body) {
       if (!this.direct.executeNetworkRequest) throw new Error("Agent networking is not configured.");

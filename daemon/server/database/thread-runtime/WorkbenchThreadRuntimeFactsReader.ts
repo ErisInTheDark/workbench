@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchThreadRuntimeFacts: one thread's stored runtime facts: goal, skills, todos, background questionnaires, addressed feedback,
- *   task slices, network history, usage and latest turn.
+ *   task slices, network history, thread grants, usage and latest turn.
  * - default WorkbenchThreadRuntimeFactsReader: read many threads' runtime facts in one transaction through their owning stores.
  */
 import type Database from "better-sqlite3";
@@ -22,6 +22,8 @@ import WorkbenchThreadAddressedFeedbackStore from "../feedback/WorkbenchThreadAd
 import WorkbenchTaskSliceStore from "../task-slice/WorkbenchTaskSliceStore.ts";
 import type { WorkbenchTaskSlice } from "workbench-shared/workbench/thread/thread-task-slice";
 import WorkbenchNetworkHistoryStore from "../../network/WorkbenchNetworkHistoryStore.ts";
+import WorkbenchThreadGrantStore from "../../thread/WorkbenchThreadGrantStore.ts";
+import type { ThreadGrant } from "workbench-shared/workbench/thread/thread-grants";
 import type WorkbenchTranscriptRepository from "../transcript/WorkbenchTranscriptRepository.ts";
 
 export interface WorkbenchThreadRuntimeFacts {
@@ -33,6 +35,7 @@ export interface WorkbenchThreadRuntimeFacts {
   addressedFeedback: WorkbenchThreadAddressedFeedback[];
   taskSlices: WorkbenchTaskSlice[];
   networkHistory: NetworkHistoryEntry[];
+  grants: ThreadGrant[];
   tokenUsage: ThreadTokenUsage | null;
   latestTurn: Turn | null;
 }
@@ -54,6 +57,7 @@ export default class WorkbenchThreadRuntimeFactsReader {
       const feedback = new WorkbenchThreadAddressedFeedbackStore(this.database).readMany(ids);
       const slices = new WorkbenchTaskSliceStore(this.database).readMany(ids);
       const network = new WorkbenchNetworkHistoryStore(this.database).readMany(ids);
+      const grants = new WorkbenchThreadGrantStore(this.database).readMany(ids);
       const usage = this.transcript.readContextUsages(ids);
       const turns = this.transcript.readLatestTurns(ids);
       return threadIds.map(threadId => {
@@ -67,6 +71,7 @@ export default class WorkbenchThreadRuntimeFactsReader {
           addressedFeedback: feedback.get(threadId) ?? [],
           taskSlices: slices.get(threadId) ?? [],
           networkHistory: network.get(threadId) ?? [],
+          grants: grants.get(threadId) ?? [],
           tokenUsage: usage.get(threadId)?.tokenUsage ?? null,
           latestTurn: turn ? projectWorkbenchTranscriptTurnRow(turn) : null,
         };

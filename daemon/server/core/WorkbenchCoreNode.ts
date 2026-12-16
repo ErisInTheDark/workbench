@@ -296,6 +296,7 @@ function createWorkbenchCoreFeature(
     database, transcript, identities: threadIdentity, projectCatalog, projectCreation, transitions: worktreeGitTransitions, writeStamps, agentContext, threadWorkflow,
     // Git arc ingress is live before task slices are built; nothing fences until then.
     taskSlices: () => taskSlicesBuilt,
+    scratchFolder: threadId => threadScratch.path(threadId),
     threadState: () => threadState,
     publishThreadState: operation => run("threadState", operation, "Git arc publication"),
     subagents: () => collaboration.subagents,
@@ -460,7 +461,7 @@ function createWorkbenchCoreFeature(
     },
   }));
   const mcpServers = new WorkbenchMcpServerController({
-    database, readDeviceIdentity, downloads: threadFiles, packages: mcpPackages, workbenchEvents,
+    database, readDeviceIdentity, downloads: threadFiles, packages: mcpPackages, workbenchEvents, grants: facts.grants,
     resolveProject: async projectId => {
       const project = await projectCatalog.resolveProjectById(projectId);
       const location = projectCatalog.getFacts().locations?.data.find(entry => entry.project.id === project.id);
@@ -603,6 +604,7 @@ function createWorkbenchCoreFeature(
     projectCreation,
     projectSnapshot,
     questionnaireResponses,
+    threadGrants: facts.grants,
     search,
     settings,
     stats,
@@ -646,8 +648,12 @@ function createWorkbenchCoreFeature(
     accountLimits,
     threadRuntime: turns.threadRuntime,
     threadSummaries: summaries,
+    workspaceSearch: search,
     threadFiles,
     threadScratch,
+    questionnaireResponses,
+    threadGrants: facts.grants,
+    launches,
     projectFiles,
     providerObservations: {
       observe: async (harness, observed) => {

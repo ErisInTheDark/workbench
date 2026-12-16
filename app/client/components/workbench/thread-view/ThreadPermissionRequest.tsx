@@ -2,13 +2,13 @@
  * Exports:
  * - McpToolCard: recessed card naming one MCP server tool, with its markdown description clamped to three lines until expanded.
  * - ThreadPermissionRequestSubject: a pending permission subject, with network targets marked by whether this app reaches their daemon.
- * - ThreadPermissionRequestPanel: the composer's pending permission request; Approve, Always (event subscriptions only) and Deny
+ * - ThreadPermissionRequestPanel: the composer's pending permission request; Approve, Always (event subscriptions and delegated actions) and Deny
  *   (Shift: Stop) render into the composer's action slot. Network requests show the target as the app draws it and what each side gets
  *   instead of the agent's reason; approval stays disabled when this app cannot reach the target's daemon. Register requests warn that
  *   the command runs unsandboxed. A forwarded request names its subagent beside the title; event subscriptions draw as their card
  *   and carry a help button opening MCP server settings.
- * - ThreadPermissionDecisionCard: the transcript's record of an answered permission request; a subscription's record shows its
- *   heading closed and opens on tap to the rest.
+ * - ThreadPermissionDecisionCard: the transcript's record of an answered permission request, naming the personal agent that decided
+ *   it for the user; a subscription's record shows its heading closed and opens on tap to the rest.
  * - ThreadMcpDownloadCard: the transcript's record of an `mcp_download`: status and server, then the file name and source URL.
  * - ThreadMcpEditSubscriptionCard: a completed or running `mcp_edit_subscription`, drawn as the subscribe record is, its line naming
  *   what changed; failed attempts folded before it open on request.
@@ -20,6 +20,10 @@ import { createPortal } from "react-dom";
 import type { NetworkTarget } from "workbench-shared/workbench/network/network-access";
 import type { McpToolRequestDecision } from "workbench-shared/workbench/mcp/mcp-tool-request";
 import type { WorkbenchPermissionSubject } from "workbench-shared/workbench/thread/thread-permission-subject";
+import { ThreadGrant } from "workbench-shared/workbench/thread/thread-grants";
+import type { ThreadDelegate } from "workbench-shared/workbench/thread/thread-delegation";
+import ThreadDelegateAttribution from "./ThreadDelegateAttribution";
+
 import Chip from "../../ui/Chip";
 import ClampedText from "../../ui/ClampedText";
 import IconButton from "../../ui/IconButton";
@@ -51,6 +55,7 @@ export type ThreadPermissionRequestSubject =
 const PANEL_TITLES = {
   mcpTool: "Enable MCP tool", mcpAuthorization: "Sign in to MCP server", mcpConnection: "Connect MCP server",
   mcpRegistration: "Add MCP server", mcpSubscription: "Subscribe to MCP event", network: "Allow agent network access",
+  delegation: "Act for you",
 } as const;
 const DECISION_LABELS = {
   mcpTool: { approved: "Enabled MCP tool", denied: "Denied MCP tool" },
@@ -59,7 +64,13 @@ const DECISION_LABELS = {
   mcpRegistration: { approved: "Added MCP server", denied: "Didn't add MCP server" },
   mcpSubscription: { approved: "Subscribed to MCP event", denied: "Denied MCP event" },
   network: { approved: "Allowed network access", denied: "Denied network access" },
+  delegation: { approved: "Let the agent act for you", denied: "Didn't let the agent act for you" },
 } as const;
+/** Kinds whose Always grants the asking thread, with what the button says. */
+const ALWAYS_LABELS: Partial<Record<WorkbenchPermissionSubject["kind"], string>> = {
+  mcpSubscription: "Always allow this event for this thread",
+  delegation: "Always let this thread do this for you",
+};
 const SUBSCRIPTION_HELP = "Each event starts or steers this thread, marked untrusted. Remove subscriptions any time in MCP server settings.";
 const UNREACHABLE_NETWORK_TARGET = "You don't have access to the daemon this agent wants to network with. Either gain access or approve this prompt from another device.";
 
@@ -123,6 +134,19 @@ function McpRegistrationCard({ registration, rounded = true }: { registration: S
   </div>;
 }
 
+/** What a personal agent asks to do for the user: the kind of action, exactly what it will do, and the thread it acts on. */
+function DelegationCard({ delegation, rounded = true }: { delegation: Subject<"delegation">; rounded?: boolean }) {
+  return <div className={`flex flex-col gap-1.5 bg-recess px-3.5 py-3 ${rounded ? "rounded-[0.9rem]" : ""}`}>
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+      <span className="min-w-0 text-base font-semibold text-text">{ThreadGrant.label({ kind: "delegation", action: delegation.action })}</span>
+      {delegation.targetTitle !== undefined ? <Chip className="max-w-full shrink-0" icon={BotIcon}>
+        <span className="truncate">{delegation.targetTitle || "Untitled thread"}</span>
+      </Chip> : null}
+    </div>
+    <p className="m-0 whitespace-pre-wrap break-words text-sm text-fg/muted">{delegation.detail}</p>
+  </div>;
+}
+
 function SubjectCard({ subject, agents, rounded, onOpen }: {
   subject: ThreadPermissionRequestSubject;
   agents: ThreadPermissionAgents | null;
@@ -136,6 +160,7 @@ function SubjectCard({ subject, agents, rounded, onOpen }: {
     case "mcpSubscription": return <McpSubscriptionCard agents={agents} subscription={subject} rounded={rounded} />;
     case "network": return <NetworkTargetCard compact={rounded === false} target={subject.target} rounded={rounded} />;
     case "mcpAuthorization": return <McpAuthorizationCard authorization={subject} rounded={rounded} onOpen={onOpen} />;
+    case "delegation": return <DelegationCard delegation={subject} rounded={rounded} />;
   }
 }
 
@@ -178,7 +203,7 @@ export function ThreadPermissionRequestPanel({
   reason: string;
   /** The composer's action slot, where Send normally sits. */
   actionTarget: HTMLElement | null;
-  /** `always` is offered only for event subscriptions. */
+  /** `always` is offered only for event subscriptions and delegated actions. */
   onDecide: (decision: McpToolRequestDecision) => Promise<void>;
   /** The composer's stop action, offered in place of Deny while Shift is held; null when the turn cannot be stopped. */
   stop: { run: () => void; pending: boolean; disabled: boolean; label: string } | null;
@@ -209,8 +234,8 @@ export function ThreadPermissionRequestPanel({
       disabled={Boolean(deciding) || unreachable} pendingHalo={deciding === "approve"} onClick={() => { void decide("approve"); }}>
       <CheckIcon size={20} />
     </PrimaryButton>
-    {subject.kind === "mcpSubscription" ? <PrimaryButton type="button" shape="circle" aria-label="Always allow this event"
-      {...tooltip("Always allow this event")} disabled={Boolean(deciding)} pendingHalo={deciding === "always"} onClick={() => { void decide("always"); }}>
+    {ALWAYS_LABELS[subject.kind] ? <PrimaryButton type="button" shape="circle" aria-label={ALWAYS_LABELS[subject.kind]}
+      {...tooltip(ALWAYS_LABELS[subject.kind])} disabled={Boolean(deciding)} pendingHalo={deciding === "always"} onClick={() => { void decide("always"); }}>
       <CheckCheckIcon size={20} />
     </PrimaryButton> : null}
     {shift && stop
@@ -392,16 +417,25 @@ function RunningEdit({ deliveryDetails, label, outcome }: { deliveryDetails: str
   </RecordFrame>;
 }
 
-export function ThreadPermissionDecisionCard({ subject, agents = null, reason, approved }: {
+export function ThreadPermissionDecisionCard({ subject, agents = null, reason, approved, delegate = null }: {
   subject: ThreadPermissionRequestSubject;
   agents?: ThreadPermissionAgents | null;
   reason: string;
   approved: boolean;
+  /** The personal agent that decided for the user. */
+  delegate?: ThreadDelegate | null;
 }) {
   const labels = DECISION_LABELS[subject.kind];
   const status = <span className={`inline-flex shrink-0 items-center gap-1 font-medium ${approved ? "text-success" : "text-danger"}`}>
     {approved ? <CheckIcon size={14} /> : <XIcon size={14} />}{approved ? labels.approved : labels.denied}
   </span>;
+  // The agent is named under the card, which keeps its own one-line header.
+  if (delegate) {
+    return <div className="flex flex-col gap-1">
+      <ThreadPermissionDecisionCard subject={subject} agents={agents} reason={reason} approved={approved} />
+      <ThreadDelegateAttribution align="left" delegate={delegate} />
+    </div>;
+  }
   const rest = <>
     {subject.requester && subject.requester !== agents?.threadId ? <span className="shrink-0 text-fg/muted">
       for <ThreadRequester agents={agents} threadId={subject.requester} />

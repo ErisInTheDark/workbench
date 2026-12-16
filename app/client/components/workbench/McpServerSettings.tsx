@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default McpServerSettings: one daemon's user-added MCP servers as status cards, for every project and per project; sign in or set an
- *   API key, pick allowed tools, review always-allowed events and remove event subscriptions, edit a stdio (npm or cli) server's
+ *   API key, pick allowed tools and remove event subscriptions, edit a stdio (npm or cli) server's
  *   arguments and sealed environment, and add servers by URL, npm package or command; Workbench's own events get a row of their own
  *   once agents use them.
  * - McpServerCard: one server's status card; away from the computer running Workbench, a sign-in it needs says where to do it.
@@ -189,15 +189,10 @@ function ToolList({ server, controller, busy }: ServerProps) {
 
 type EventProps = { serverId: string; events: McpServerEventsSnapshot; controller: McpServerSettingsController; busy: boolean };
 
-/** Events agents subscribe to without asking, the standing subscriptions with a way to end them all, and a retrying feed's failure. */
+/** The standing subscriptions with a way to end them all, and a retrying feed's failure. */
 function EventList({ serverId, events, controller, busy }: EventProps) {
-  const { allowed, subscriptions, failure } = events;
-  const row = "w-full items-start rounded-lg text-sm [&>[aria-hidden]]:mt-[0.2rem]";
+  const { subscriptions, failure } = events;
   return <div className="mt-2.5 flex flex-col gap-1.5 border-t border-fg/8 pt-2.5">
-    {allowed.length ? <p className={panelLabel}>Agents subscribe to these events without asking:</p> : null}
-    {allowed.map(name => <WorkbenchCheckbox key={name} className={row} checked disabled={busy}
-      label={<code className="text-[0.9em] text-text">{name}</code>}
-      onChange={() => { void controller.update({ action: "setEvents", id: serverId, events: allowed.filter(event => event !== name) }); }} />)}
     <div className="flex flex-wrap items-center justify-between gap-2 px-1">
       <span className="text-[0.85em] text-fg/muted">
         {subscriptions} thread subscription{subscriptions === 1 ? "" : "s"}; they listen while Workbench is awake, and ones set to keep it awake do.
@@ -209,9 +204,9 @@ function EventList({ serverId, events, controller, busy }: EventProps) {
   </div>;
 }
 
-/** The chip opening a server's event list, shown once it has subscriptions, always-allowed events or a failing feed. */
+/** The chip opening a server's event list, shown once it has subscriptions or a failing feed. */
 function EventChip({ events, open, onToggle }: { events: McpServerEventsSnapshot; open: boolean; onToggle(): void }) {
-  if (!events.subscriptions && !events.allowed.length && !events.failure) return null;
+  if (!events.subscriptions && !events.failure) return null;
   return <button type="button" aria-expanded={open} onClick={onToggle}
     className={`
       inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[0.82em] hover:bg-fg/6
@@ -222,10 +217,10 @@ function EventChip({ events, open, onToggle }: { events: McpServerEventsSnapshot
   </button>;
 }
 
-/** Workbench's own events (server `wb`): listed once agents subscribe to them or the user always allows one. */
+/** Workbench's own events (server `wb`): listed once agents subscribe to them. */
 function WorkbenchEventsCard({ events, controller, busy }: Omit<EventProps, "serverId">) {
   const [open, setOpen] = useState(false);
-  if (!events.subscriptions && !events.allowed.length && !events.failure) return null;
+  if (!events.subscriptions && !events.failure) return null;
   return <WorkbenchSettingsStatusRow tone={events.failure ? "failed" : "ready"} label="Workbench events" status="Built in"
     detail="Timers, thread completion, feedback, proposals and scripts, as server wb"
     body={open ? <EventList serverId={WORKBENCH_MCP_SERVER_NAME} events={events} controller={controller} busy={busy} /> : null}>

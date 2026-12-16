@@ -16,7 +16,7 @@ function deferred<T>() {
 
 function server(id: string): McpServerSnapshot {
   return { id, name: id, source: { kind: "http", url: `https://${id}.example/mcp` }, projectId: null, allowAll: false, allowedTools: [], auth: null,
-    events: { allowed: [], subscriptions: 0, failure: null }, catalog: { status: "pending" } };
+    events: { subscriptions: 0, failure: null }, catalog: { status: "pending" } };
 }
 
 function setup() {

@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default WorkbenchThreadFactsFeature: build the thread-owned facts (activatable skills, components, instruction selection, goals, todos,
- *   background questionnaires (cleared when their thread settles), addressed feedback, network history, vis sessions, sandboxed runs as a thread and agent context, which opens a fresh session with its
+ *   background questionnaires (cleared when their thread settles), addressed feedback, network history, thread grants, vis sessions, sandboxed runs as a thread and agent context, which opens a fresh session with its
  *   pending compaction handoff),
  *   fan their changes out to runtime observers and thread summaries, reset what a fresh native session was told, and answer which
  *   thread-owned work holds settlement.
@@ -16,6 +16,7 @@ import { installedProviderKeys } from "workbench-shared/workbench/provider/provi
 import type { ThreadRuntime, WorkbenchThreadSettlementHold, WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-state";
 import type { ThreadSummaryFacts } from "workbench-shared/workbench/thread/thread-summary";
 import { ThreadNetworkAccess, type NetworkHistoryEntry, type NetworkTarget } from "workbench-shared/workbench/network/network-access";
+import { ThreadGrant, type ThreadGrantSubject } from "workbench-shared/workbench/thread/thread-grants";
 import { readThreadComponentTree, ThreadCompiledComponentSchema, ThreadCompiledStyleSchema } from "workbench-shared/workbench/thread/thread-component-tree";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import type { DaemonProcessContext } from "../daemon-process-context";
@@ -75,6 +76,13 @@ export default class WorkbenchThreadFactsFeature {
     record(threadId: string, target: NetworkTarget): Promise<NetworkHistoryEntry[]>;
     revoke(threadId: string, entryId: string): Promise<NetworkHistoryEntry[]>;
     refresh(threadId: string): Promise<NetworkHistoryEntry[]>;
+  };
+  /** Standing permissions the user's Always answers gave each thread; changes publish to its runtime so the status row can revoke them. */
+  readonly grants: {
+    read(threadId: string): Promise<ThreadGrant[]>;
+    holds(threadId: string, subject: ThreadGrantSubject): Promise<boolean>;
+    record(threadId: string, subject: ThreadGrantSubject): Promise<ThreadGrant[]>;
+    revoke(threadId: string, grantId: string): Promise<ThreadGrant[]>;
   };
   readonly vis: WorkbenchVisController;
   /** Serves vis pages to this daemon's headless checks, on an origin that reaches no daemon API. */
@@ -375,6 +383,20 @@ export default class WorkbenchThreadFactsFeature {
       })),
       revoke: async (threadId, entryId) => await historyChanged(threadId, await database.executeThreadNetworkHistory({
         kind: "revoke", threadId, entryId, revokedAt: Date.now(),
+      })),
+    };
+    const grantsChanged = (threadId: string, grants: ThreadGrant[]) => {
+      ports.publishRuntime(threadId, { grants });
+      return grants;
+    };
+    this.grants = {
+      read: async threadId => await database.executeThreadGrants({ kind: "read", threadId }),
+      holds: async (threadId, subject) => ThreadGrant.holds(await database.executeThreadGrants({ kind: "read", threadId }), subject),
+      record: async (threadId, subject) => grantsChanged(threadId, await database.executeThreadGrants({
+        kind: "record", threadId, id: randomUUID(), grantedAt: Date.now(), subject,
+      })),
+      revoke: async (threadId, grantId) => grantsChanged(threadId, await database.executeThreadGrants({
+        kind: "revoke", threadId, grantId, revokedAt: Date.now(),
       })),
     };
     // A compaction's handoff opens the fresh session it moved the thread to, right after the skills and goal it re-sends.

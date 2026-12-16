@@ -59,6 +59,8 @@ export default class WorkbenchCoreGitFeature {
     threadWorkflow: Pick<WorkbenchThreadWorkflowReader, "readEditDenial">;
     /** Built after this feature, read at call time. */
     taskSlices: NonNullable<WorkbenchGitArcFeatureOptions["taskSliceFences"]>;
+    /** Read at call time; the scratch owner is built after this feature. */
+    scratchFolder: NonNullable<WorkbenchGitArcFeatureOptions["scratchFolder"]>;
     /** Built after this feature, read at call time. */
     threadState: () => WorkbenchThreadStateFeature | null;
     /**
@@ -86,6 +88,7 @@ export default class WorkbenchCoreGitFeature {
       identities,
       workflow: ports.threadWorkflow,
       taskSliceFences: ports.taskSlices,
+      scratchFolder: ports.scratchFolder,
       legacyDiffStore: database,
       proposalDiffStore: {
         read: async identity => await database.readGitArcProposalDiff(identity),

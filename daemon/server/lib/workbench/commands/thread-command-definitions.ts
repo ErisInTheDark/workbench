@@ -1,8 +1,14 @@
 /*
  * Exports:
- * - WORKBENCH_THREAD_COMMANDS: thread refresh, recall and summary definitions shared by CLI and MCP.
+ * - WORKBENCH_THREAD_COMMANDS: thread refresh, recall, summary, list and show definitions shared by CLI and MCP.
+ * - THREAD_LIST_STATUSES/ThreadListStatus/THREAD_LIST_HAS: the statuses and counted details `thread list` filters by.
  */
 import { z } from "workbench-shared/schema";
+import { parseCommandTimestamp } from "./transcript-command-definitions";
+
+export const THREAD_LIST_STATUSES = ["needs-attention", "working", "waiting", "proposed-commit", "done", "stopped", "settled", "archived"] as const;
+export type ThreadListStatus = typeof THREAD_LIST_STATUSES[number];
+export const THREAD_LIST_HAS = ["questionnaires", "approvals", "todos", "feedback", "proposals", "claims", "stash", "held-messages", "task-slices"] as const;
 
 import { WORKBENCH_THREAD_RECALL_KINDS } from "workbench-shared/types";
 import { WorkbenchAgentCommandFlags } from "./workbench-agent-command-arguments";
@@ -141,4 +147,69 @@ const summary = defineWorkbenchAgentCommand({
   },
 });
 
-export const WORKBENCH_THREAD_COMMANDS = [refresh, recallSearch, recall, summary] as const;
+const listInput = z.object({
+  query: z.string().trim().min(1).max(500).optional(),
+  statuses: z.array(z.enum(THREAD_LIST_STATUSES)).min(1).optional(),
+  has: z.array(z.enum(THREAD_LIST_HAS)).min(1).optional(),
+  subagents: z.boolean().optional(),
+  projectIds: z.array(requiredText).min(1).max(64).optional(),
+  allProjects: z.boolean().optional(),
+  since: z.number().int().nonnegative().optional(),
+  until: z.number().int().nonnegative().optional(),
+  limit: z.number().int().min(1).max(50).optional(),
+  cursor: requiredText.optional(),
+}).strict();
+
+const list = defineWorkbenchAgentCommand({
+  description: "List this daemon's threads with sidebar status and counts, most urgent first, or ranked by --query words like app search (titles and messages, \"phrases\", -exclusions). Defaults to open top-level threads of your project.",
+  effects: { idempotent: true, readOnly: true },
+  helpGroups: ["thread"],
+  mcpDeferred: true,
+  words: ["thread", "list"],
+  usage: `wb thread list [--query <words>] [--status ${THREAD_LIST_STATUSES.join("|")}]... [--has ${THREAD_LIST_HAS.join("|")}]... [--subagents] [--since <t>] [--until <t>] [--limit <n>] [--cursor <c>]`,
+  machineScopeUsage: `wb thread list [--query <words>] [--status ${THREAD_LIST_STATUSES.join("|")}]... [--has ${THREAD_LIST_HAS.join("|")}]... [--subagents] [--project <id>... | --all-projects] [--since <t>] [--until <t>] [--limit <n>] [--cursor <c>]`,
+  // Cross-project listings are machine maintenance, like other cross-project reads.
+  machineScopeInput: ["allProjects", "projectIds"],
+  inputSchema: listInput,
+  parseCliArgs(args) {
+    const flags = new WorkbenchAgentCommandFlags(args, {
+      repeatable: ["--query", "--status", "--has", "--project"], values: ["--since", "--until", "--limit", "--cursor"],
+      boolean: ["--subagents", "--all-projects"], leadingDashValues: ["--query"],
+    });
+    const query = flags.repeated("--query").join(" ");
+    const statuses = flags.repeated("--status");
+    const has = flags.repeated("--has");
+    const projectIds = flags.repeated("--project");
+    const limit = flags.optionalNonNegativeInteger("--limit");
+    const since = parseCommandTimestamp(flags.optional("--since"));
+    const until = parseCommandTimestamp(flags.optional("--until"));
+    return listInput.parse({
+      ...query ? { query } : {}, ...statuses.length ? { statuses } : {}, ...has.length ? { has } : {},
+      ...flags.has("--subagents") ? { subagents: true } : {}, ...projectIds.length ? { projectIds } : {},
+      ...flags.has("--all-projects") ? { allProjects: true } : {}, ...since !== undefined ? { since } : {}, ...until !== undefined ? { until } : {},
+      ...limit !== null ? { limit } : {}, ...flags.optional("--cursor") ? { cursor: flags.optional("--cursor") } : {},
+    });
+  },
+  buildRequest(input, { callerThreadId, cwd }) {
+    return postWorkbenchAgentCommand("/api/thread-list", { ...input, callerThreadId: requireCallerThreadId(callerThreadId), cwd });
+  },
+});
+
+const show = defineWorkbenchAgentCommand({
+  description: "Show threads' status rows on this daemon: status, waiting and background questionnaires with their questions and request keys, pending approvals, goal, todos, task slices, Git arc proposals, subscriptions, grants, skills and running shells.",
+  effects: { idempotent: true, readOnly: true },
+  helpGroups: ["thread"],
+  mcpDeferred: true,
+  words: ["thread", "show"],
+  usage: "wb thread show --thread <id>...",
+  inputSchema: z.object({ threadIds: z.array(requiredText).min(1).max(10) }).strict(),
+  parseCliArgs(args) {
+    const flags = new WorkbenchAgentCommandFlags(args, { repeatable: ["--thread"] });
+    return { threadIds: flags.repeated("--thread") };
+  },
+  buildRequest({ threadIds }, { callerThreadId, cwd }) {
+    return postWorkbenchAgentCommand("/api/thread-show", { threadIds, callerThreadId: requireCallerThreadId(callerThreadId), cwd });
+  },
+});
+
+export const WORKBENCH_THREAD_COMMANDS = [refresh, recallSearch, recall, summary, list, show] as const;

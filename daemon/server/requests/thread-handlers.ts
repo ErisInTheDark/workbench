@@ -1,11 +1,13 @@
 /*
  * Exports:
  * - threadRequestHandlers: daemon handlers for draft launches, presentation export, thread identity lookup, questionnaire answers and
- *   set-asides, and Browse sessions.
+ *   set-asides, thread grant revocation, and Browse sessions.
  */
 import type { WorkbenchUserInputResponse } from "workbench-shared/types";
 import type { WorkbenchQuestionnaireRespondRequest } from "workbench-shared/workbench/daemon/workbench-daemon-requests";
-import { WorkbenchQuestionnaireSetAsideRequestSchema } from "workbench-shared/workbench/daemon/requests/thread-requests";
+import {
+  WorkbenchQuestionnaireSetAsideRequestSchema, WorkbenchThreadGrantRevokeRequestSchema,
+} from "workbench-shared/workbench/daemon/requests/thread-requests";
 import { WorkbenchThreadLaunchReadSchema, WorkbenchThreadLaunchRequestSchema } from "workbench-shared/workbench/thread/thread-launch";
 import {
   WorkbenchPresentationAttachmentChunkRequestSchema,
@@ -113,6 +115,13 @@ export const threadRequestHandlers = defineDaemonRequestHandlers({
     const parsed = WorkbenchQuestionnaireSetAsideRequestSchema.safeParse(params);
     if (!parsed.success) throw new InvalidParamsError("Invalid questionnaire set-aside.");
     return await owners.questionnaireResponses.setAside(parsed.data);
+  },
+  "thread/grants/revoke": async (params, { owners }) => {
+    const parsed = WorkbenchThreadGrantRevokeRequestSchema.safeParse(params);
+    if (!parsed.success) throw new InvalidParamsError("Invalid thread grant revoke.");
+    if (!owners.threadGrants) throw new Error("Thread grants are unavailable.");
+    await owners.threadGrants.revoke(parsed.data.threadId, parsed.data.grantId);
+    return { ok: true as const };
   },
   "browse/sessions/read": async (params, context) => await browse(context).listSessions(params),
   "browse/sessions/forget": async (params, context) => await browse(context).controlSession({ ...params, action: "forget" }),

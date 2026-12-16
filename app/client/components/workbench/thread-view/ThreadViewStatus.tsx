@@ -123,6 +123,10 @@ export default function ThreadViewStatus ({
             await workspace.revokeNetworkTarget({ threadId, entryId: target.id, target: target.target });
           },
         } : null}
+        grants={entry && !isDraftThreadView && active.head?.grants?.length ? {
+          grants: active.head.grants,
+          onRevoke: async grant => await active.actions.revokeGrant(grant.id),
+        } : null}
         events={entry && !isDraftThreadView && active.head?.eventSubscriptions?.length ? {
           subscriptions: active.head.eventSubscriptions,
           onRemove: async subscription => {

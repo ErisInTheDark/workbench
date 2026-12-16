@@ -247,9 +247,17 @@ export interface DaemonRuntimeObjects {
   };
   /** Every observed thread's canonical summary: lean row plus live facts. */
   threadSummaries: import("./thread/WorkbenchThreadSummaryIndex").default;
+  /** Workspace search: the app's search box and agents' thread finding share it. */
+  workspaceSearch: Pick<import("./project/WorkbenchSearchController").default, "search">;
   projectStore: import("./store/WorkbenchProjectStore").default;
   questionnaires: WorkbenchQuestionnaireController;
+  /** Routes the user's answers to questionnaires, approvals and permission asks; personal agents answer through it too. */
+  questionnaireResponses: import("./interactions/WorkbenchQuestionnaireResponseController").default;
   approvals: import("./interactions/WorkbenchApprovalController").default;
+  /** Standing permissions each thread holds from the user's Always answers. */
+  threadGrants: import("./core/WorkbenchThreadFactsFeature").default["grants"];
+  /** Durable create-and-first-message launches of new threads. */
+  launches: import("./thread/WorkbenchThreadLaunchController").default;
   reloadController: WorkbenchDaemonReloadController;
   reloadDirt: WorkbenchReloadDirtController;
   messages: import("./thread/WorkbenchThreadMessageController").default;

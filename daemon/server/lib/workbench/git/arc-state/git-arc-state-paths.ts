@@ -25,7 +25,7 @@
  *   threads/<thread>/outcomes/<fanned>   arc outcome blob per source checkpoint
  *   threads/<thread>/checkpoints/<fanned> gitlink per checkpoint in the thread's timeline
  *   threads/<thread>/roots/<field>       gitlinks keeping every commit the entry names reachable
- *   threads/<thread>/<node>              claim-loss, stash, edit-session, process-documents
+ *   threads/<thread>/<node>              claim-loss, stash, edit-session, process-documents, process-documents-scratch
  *   threads/<thread>/proposals/<fanned>  proposal node: `meta` blob + `content` gitlink
  *   claims/<trie>                        holder index: marker blob lists holder thread ids
  *   layers/<fanned seq>                  stack layer blob
@@ -71,7 +71,7 @@ export function isClaimComponent(name: string) {
 }
 
 /** Single-purpose nodes a thread may hold besides its entry, tries and proposals. */
-export type GitArcThreadNode = "claim-loss" | "edit-session" | "process-documents" | "stash";
+export type GitArcThreadNode = "claim-loss" | "edit-session" | "process-documents" | "process-documents-scratch" | "stash";
 
 export function threadStatePath(
   threadId: string,

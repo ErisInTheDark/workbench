@@ -152,6 +152,7 @@ export default function createDraftThreadSource(
       showSettledSubagentsSince: () => {},
       submitQuestionnaire: unsupported("answer a question"),
       setAsideQuestionnaire: unsupported("set a question aside"),
+      revokeGrant: unsupported("revoke a grant"),
       snooze: unsupported("snooze a thread"),
       changeAgent: value => ports.controls.setCurrentThreadAgent(ports.draftId, value),
       changeModel: value => ports.controls.setCurrentThreadModel(ports.draftId, value),

@@ -44,6 +44,7 @@ export const LEGACY_REGISTRY_TOMBSTONE = `${JSON.stringify({ entries: [], movedT
 
 const NODE_OF_REF: Readonly<Record<string, GitArcThreadNode>> = {
   "arc-stash": "stash", "claim-loss": "claim-loss", "edit-session": "edit-session", "process-documents": "process-documents",
+  "process-documents-scratch": "process-documents-scratch",
 };
 const THREAD_NODES = Object.values(NODE_OF_REF);
 const TREE_MODE = "40000";

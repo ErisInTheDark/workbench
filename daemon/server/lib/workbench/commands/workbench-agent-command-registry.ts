@@ -23,6 +23,7 @@ import { WORKBENCH_SKILL_COMMANDS } from "./skill-command-definition";
 import { WORKBENCH_DEBUG_COMMANDS } from "./debug-command-definitions";
 import { WORKBENCH_SUBAGENT_COMMANDS } from "./subagent-command-definitions";
 import { WORKBENCH_THREAD_COMMANDS } from "./thread-command-definitions";
+import { WORKBENCH_ACT_COMMANDS } from "./act-command-definitions";
 import { WORKBENCH_TOKEN_COMMANDS } from "./token-command-definition";
 import { WORKBENCH_TRANSCRIPT_COMMANDS } from "./transcript-command-definitions";
 import { SHELL_AUDIT_COMMAND } from "./shell-audit-command-definition";
@@ -58,6 +59,7 @@ const WORKBENCH_AGENT_COMMANDS: readonly WorkbenchAgentCommandDefinition[] = Obj
   ...WORKBENCH_NETWORK_COMMANDS,
   ...WORKBENCH_SUBAGENT_COMMANDS,
   ...WORKBENCH_THREAD_COMMANDS,
+  ...WORKBENCH_ACT_COMMANDS,
   ...WORKBENCH_TOKEN_COMMANDS,
   ...WORKBENCH_TRANSCRIPT_COMMANDS,
   SHELL_AUDIT_COMMAND,

@@ -34,6 +34,7 @@ import { WorkbenchMessageContextSchema, WorkbenchUserInputSchema } from "../prov
 import { WorkbenchThreadGoalObjectiveSchema, WorkbenchThreadGoalSchema } from "./thread-goal.ts";
 import { WorkbenchThreadTodoSchema, WorkbenchThreadTodoTextSchema } from "./thread-todo.ts";
 import { WORKBENCH_APPROVAL_OUTCOMES, type WorkbenchApprovalOutcomeEntry } from "../provider/provider-approval.ts";
+import { ThreadDelegateSchema } from "./thread-delegation.ts";
 import {
   WorkbenchDurableQuestionnaireSchema, WorkbenchQuestionnaireHistoryEntrySchema,
   WorkbenchThreadGitCommitRefSchema, WorkbenchThreadGitCommitSchema,
@@ -172,7 +173,7 @@ export interface WorkbenchThreadPageResult {
 }
 const approvalOutcome = z.object({
   threadId, turnId: z.string().min(1), itemId: z.string().min(1),
-  outcome: z.enum(WORKBENCH_APPROVAL_OUTCOMES), resolvedAt: z.number(),
+  outcome: z.enum(WORKBENCH_APPROVAL_OUTCOMES), resolvedAt: z.number(), delegate: ThreadDelegateSchema.optional(),
 });
 const pageEnvelope = z.object({
   thread: WorkbenchThreadPayloadSchema,

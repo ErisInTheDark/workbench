@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - threadDaemonRequests: daemon requests for draft launches, presentation export, thread identity lookup, questionnaire answers,
- *   app-only relayed calls and network grants, and Browse sessions.
+ *   thread grant revocation, app-only relayed calls and network grants, and Browse sessions.
+ * - WorkbenchThreadGrantRevokeRequestSchema/WorkbenchThreadGrantRevokeRequest: revoking one thread grant.
  * - WorkbenchQuestionnaireRespondRequest/WorkbenchQuestionnaireRespondResult: daemon-owned questionnaire answer contract.
  * - WorkbenchQuestionnaireSetAsideRequestSchema/WorkbenchQuestionnaireSetAsideRequest: setting a background questionnaire aside
  *   unanswered, dismissed or as a todo.
@@ -16,6 +17,7 @@ import type {
   WorkbenchUserInputResponse,
 } from "../../../types.ts";
 import type { WorkbenchUserInput } from "../../provider/provider-input.ts";
+import type { ThreadDelegate } from "../../thread/thread-delegation.ts";
 import { WorkbenchThreadLaunchStateSchema, type WorkbenchThreadLaunchRequest, type WorkbenchThreadLaunchState } from "../../thread/thread-launch.ts";
 import {
   WorkbenchPresentationAttachmentChunkSchema,
@@ -54,6 +56,8 @@ export interface WorkbenchQuestionnaireRespondRequest {
   supplementalInput?: WorkbenchUserInput[];
   threadId: string;
   turnId?: string | null;
+  /** Set in-process only, by a personal agent answering for the user; request handlers never read it from the wire. */
+  delegate?: ThreadDelegate;
 }
 
 /** A bounced answer left the questionnaire pending; the thread now reports it will compact. */
@@ -69,6 +73,10 @@ export const WorkbenchQuestionnaireSetAsideRequestSchema = z.discriminatedUnion(
   }).strict(),
 ]);
 export type WorkbenchQuestionnaireSetAsideRequest = z.infer<typeof WorkbenchQuestionnaireSetAsideRequestSchema>;
+
+/** The user revokes one standing grant from its thread's status row. */
+export const WorkbenchThreadGrantRevokeRequestSchema = z.object({ projectId: z.string(), threadId: z.string(), grantId: z.string().min(1) }).strict();
+export type WorkbenchThreadGrantRevokeRequest = z.infer<typeof WorkbenchThreadGrantRevokeRequestSchema>;
 
 type BrowseSessionParams = Omit<WorkbenchBrowseSessionControlRequest, "action">;
 const recordSchema = z.object({}).passthrough();
@@ -107,6 +115,9 @@ export const threadDaemonRequests = {
     ]),
   }),
   "questionnaire/setAside": defineDaemonRequest<WorkbenchQuestionnaireSetAsideRequest, { ok: true }>()({
+    route: "thread", result: z.object({ ok: z.literal(true) }).strict(),
+  }),
+  "thread/grants/revoke": defineDaemonRequest<WorkbenchThreadGrantRevokeRequest, { ok: true }>()({
     route: "thread", result: z.object({ ok: z.literal(true) }).strict(),
   }),
   // App-only: relayed calls and network grants are written by apps, never by browsers or other daemons.

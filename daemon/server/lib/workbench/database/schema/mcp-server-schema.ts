@@ -7,7 +7,7 @@
  * - mcpServerLaunchArgs/mcpServerLaunchEnv: ordered arguments and sealed environment variables of each stdio (npm or cli) server.
  * - mcpServerProjects: the daemon project a project-scoped server belongs to.
  * - mcpThreadServers: server URLs agents connected for their current turn, with the user's approval.
- * - mcpServerAllowed: individually allowed tools, and events agents subscribe to without asking, per server (including `wb`).
+ * - mcpServerAllowed: individually allowed tools per server (including `wb`).
  * - mcpEventSubscriptions/mcpEventFeeds/mcpEventReceipts: threads' standing event subscriptions with their wake filters and delivery
  *   details, each upstream
  *   feed's cursor, and received events from storage until delivery (kept a day after for dedupe).
@@ -185,20 +185,30 @@ const allowedV1 = defineTable("mcp_server_allowed", {
   kind: enumText("tool", "event").notNull(),
   name: text().notNull(),
 }, table => ({ constraints: [primaryKey([table.server_id, table.kind, table.name])] }));
+const allowedV2 = defineTable("mcp_server_allowed", {
+  server_id: text().notNull(),
+  kind: enumText("tool", "event").notNull(),
+  name: text().notNull(),
+}, table => ({ constraints: [primaryKey([table.server_id, table.kind, table.name])] }));
 /**
- * A tool agents may call, or an event agents may subscribe to without asking, on one server. Server `wb` (Workbench's own events) has
- * no server row, so nothing references the server table: removing a server deletes its rows itself.
+ * A tool agents may call on one server. Server `wb` (Workbench's own events) has no server row, so nothing references the server
+ * table: removing a server deletes its rows itself. Events subscribed without asking were per-server rows here; they became grants
+ * of the thread that asked, and the old rows were dropped rather than kept as standing permission nobody granted a thread.
  */
 const allowed = defineTable("mcp_server_allowed", {
   server_id: text().notNull(),
-  kind: enumText("tool", "event").notNull(),
+  kind: enumText("tool").notNull(),
   name: text().notNull(),
 }, table => ({ constraints: [primaryKey([table.server_id, table.kind, table.name])] }));
 const allowedHistory = defineTableHistory({
   current: allowed,
   versions: [
     tableVersion({ schemaVersion: releases.mcpEvents.version, table: allowedV1, migration: createTable(allowedV1) }),
-    tableVersion({ schemaVersion: releases.mcpWorkbenchEvents.version, table: allowed, migration: rebuildTable({ from: allowedV1, to: allowed }) }),
+    tableVersion({ schemaVersion: releases.mcpWorkbenchEvents.version, table: allowedV2, migration: rebuildTable({ from: allowedV1, to: allowedV2 }) }),
+    tableVersion({
+      schemaVersion: releases.threadGrants.version, table: allowed,
+      migration: [sqlData(["DELETE FROM mcp_server_allowed WHERE kind = 'event'"]), rebuildTable({ from: allowedV2, to: allowed })],
+    }),
   ],
 });
 

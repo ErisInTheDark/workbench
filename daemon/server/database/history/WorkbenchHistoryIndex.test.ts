@@ -81,7 +81,7 @@ test("transcript upserts of an indexed message never abort the writer and reinde
   } finally { database.close(); }
 });
 
-test("retained narrative outlives expired items, then dies with archiving and never shows archived threads", () => {
+test("retained narrative outlives expired items, is kept only for unarchived threads, and dies with archiving", () => {
   const database = createSearchTestDatabase();
   try {
     seedSearchThread(database, { id: "settled", title: "Settled", userText: "walrus plan", assistantText: "walrus answer" });
@@ -91,7 +91,7 @@ test("retained narrative outlives expired items, then dies with archiving and ne
     const changes = new WorkbenchHistoryChangeLog(database);
     const index = new WorkbenchHistoryIndex(database);
     while (index.backfillStep());
-    assert.deepEqual([...index.matchThreads('"walrus"').keys()], ["settled"]);
+    assert.deepEqual([...index.matchThreads('"walrus"').keys()].sort(), ["archived", "settled"], "live text matches whatever the thread's placement");
 
     database.transaction(() => {
       retainSearchNarrative(database, "SELECT id FROM thread_turns", []);
@@ -107,7 +107,6 @@ test("retained narrative outlives expired items, then dies with archiving and ne
     assert.ok(rebuilt.matchThreads('"answer"').has("settled"), "a rebuilt index backfills retained text");
 
     database.prepare("UPDATE workbench_top_level_thread_states SET archived = 1 WHERE thread_id = 'settled'").run();
-    assert.equal(index.matchThreads('"walrus"').size, 0);
     assert.equal(purgeArchivedSearchNarrative(database), 2);
     index.apply(changes.drain());
     database.prepare("UPDATE workbench_top_level_thread_states SET archived = 0 WHERE thread_id = 'settled'").run();

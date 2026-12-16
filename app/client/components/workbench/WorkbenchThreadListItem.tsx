@@ -32,7 +32,8 @@ import {
   type IconProps,
 } from "./workbench-icons";
 import { useWorkbenchComposerDraftPresence } from "./WorkbenchComposerDraftPresenceProvider";
-import WorkbenchThreadEntryBadge, { heldAgentMessageLabel } from "./WorkbenchThreadEntryBadge";
+import WorkbenchThreadEntryBadge, { THREAD_ROW_INDICATORS } from "./WorkbenchThreadEntryBadge";
+import { threadRowCountLabel, threadRowCounts, type ThreadRowCounts } from "workbench-shared/workbench/thread/thread-status";
 import { useSettings } from "./use-settings";
 import { useThread } from "./use-thread";
 import WorkbenchDraftTitleIcons from "./WorkbenchDraftTitleIcons";
@@ -108,6 +109,8 @@ const THREAD_ACTIONS: Record<ThreadAction, { Icon: ThreadStatusIcon; label: stri
 };
 
 /** The thread observation that lists a row's claimed paths; subagents observe through their parent. */
+const EMPTY_ROW_COUNTS: ThreadRowCounts = { questionnaires: 0, heldAgentMessages: 0, todos: 0, feedback: 0, proposals: 0, claims: 0, stash: 0 };
+
 function claimsTargetFor(entry: ThreadListEntry): WorkbenchThreadRouteTarget | null {
   if (entry.entryKind === "draft") return null;
   return entry.entryKind === "subagent"
@@ -205,10 +208,8 @@ export default function WorkbenchThreadListItem({
   );
   const target = targetForEntry(entry);
   const facts = useThread.summary(entry.entryKind === "draft" ? null : entry.threadId)?.summary.facts;
-  const requiredTodoCount = facts?.requiredTodoCount ?? 0;
-  const heldAgentMessageCount = facts?.heldAgentMessageCount ?? 0;
   const {
-    activityAt, claimCount, group, Icon, lifecycle, questionnaireCount, showProposedCommit,
+    activityAt, claimCount, group, Icon, lifecycle, showProposedCommit,
     stashCount, stashed, status, statusClassName, statusTone, tooltipStatus, waiting,
   } = describeThreadEntry(entry, { attentionLabel, facts, hasTooltipDetails: Boolean(tooltipDetails) });
   const hiddenDetails = ThreadDetails.hiddenFor(useSettings().get("threadDetailsHidden"), "rows", ThreadDetails.statusOf(lifecycle?.kind ?? null));
@@ -216,15 +217,8 @@ export default function WorkbenchThreadListItem({
   const rowTime = hiddenDetails.has("time") ? null
     : <WorkbenchRelativeTime className="font-mono" format="short" tick timestampMs={activityAt} tooltip={false} />;
   const subagentClaims = useWorkbenchSubagentClaims(entry.entryKind === "thread" ? entry.threadId : null);
-  const activeClaimCount = claimCount + subagentClaims.reduce((total, child) => total + child.claimCount, 0);
-  const proposalCount = entry.entryKind === "draft"
-    ? 0
-    : entry.gitArc?.proposals.filter(({ status: proposalStatus }) => proposalStatus === "proposed").length ?? 0;
-  const stashedClaimCount = stashCount;
-  // Once the work is done, the feedback still holding settlement is what the row should explain.
-  const feedbackCount = entry.entryKind === "thread" && (lifecycle?.kind === "completed" || lifecycle?.kind === "stopped")
-    ? facts?.addressedFeedbackCount ?? 0
-    : 0;
+  const counts = entry.entryKind === "draft" ? null
+    : threadRowCounts(entry, facts, subagentClaims.reduce((total, child) => total + child.claimCount, 0));
   const { hasComposerDraft } = composerDraft;
   const hasDraftImages = entry.entryKind === "draft"
     && (isPinnedDraftSummaryEntry(entry) ? entry.hasImages : entry.draft.attachments.some(item => (item.kind ?? "image") === "image"));
@@ -250,17 +244,15 @@ export default function WorkbenchThreadListItem({
   const projectLabelParts = logicalLabel ? [logicalLabel.name, logicalLabel.text]
     : project && !("matchKey" in project) ? [project.name || project.id, WorkbenchProjectLabel.getDisplayPath(project)] : [];
   const projectName = projectLabelParts.flatMap(part => part ? [`${part}, `] : []).join("");
-  const gitWorkLabels = [
-    questionnaireCount ? `${questionnaireCount} ${questionnaireCount === 1 ? "questionnaire" : "questionnaires"}` : "",
-    hasComposerDraft ? "unsent draft" : "",
-    draftFileCount ? `${draftFileCount} attached ${draftFileCount === 1 ? "file" : "files"}` : "",
-    heldAgentMessageCount ? heldAgentMessageLabel(heldAgentMessageCount) : "",
-    requiredTodoCount ? `${requiredTodoCount} required ${requiredTodoCount === 1 ? "todo" : "todos"}` : "",
-    feedbackCount ? `${feedbackCount} addressed feedback ${feedbackCount === 1 ? "report" : "reports"}` : "",
-    proposalCount ?`${proposalCount} ${proposalCount === 1 ? "proposal" : "proposals"}` : "",
-    activeClaimCount ? `${activeClaimCount} claimed ${activeClaimCount === 1 ? "file" : "files"}` : "",
-    stashedClaimCount ? `${stashedClaimCount} stashed ${stashedClaimCount === 1 ? "file" : "files"}` : "",
-  ].filter(Boolean);
+  const badgeCounts: ThreadRowCounts & { draft: number; draftFiles: number } = {
+    ...counts ?? EMPTY_ROW_COUNTS, draft: hasComposerDraft ? 1 : 0, draftFiles: draftFileCount,
+  };
+  const gitWorkLabels = THREAD_ROW_INDICATORS.flatMap(({ id }) => badgeCounts[id] ? [threadRowCountLabel(id, badgeCounts[id])] : []);
+  const badge = <WorkbenchThreadEntryBadge
+    claimedCount={badgeCounts.claims} draftFileCount={draftFileCount} feedbackCount={badgeCounts.feedback} hasComposerDraft={hasComposerDraft}
+    heldAgentMessageCount={badgeCounts.heldAgentMessages} hidden={hiddenDetails} proposalCount={badgeCounts.proposals}
+    questionnaireCount={badgeCounts.questionnaires} stashedCount={badgeCounts.stash} requiredTodoCount={badgeCounts.todos}
+  />;
   const rowName = `${projectName}${entry.title}${hasDraftImages ? ", includes image" : ""}, ${status}${gitWorkLabels.length ? `, ${gitWorkLabels.join(", ")}` : ""}${group === "snoozed" ? ", snoozed" : ""}${pinned ? ", pinned" : ""}, ${formatLongTimestamp(activityAt)}`;
   const dimmed = !selected && (dimmedOverride ?? (group === "snoozed" || group === "settled" || archived));
   const restingDraft = entry.entryKind === "draft" && !isLaunchingDraftEntry(entry);
@@ -386,7 +378,7 @@ export default function WorkbenchThreadListItem({
               group-has-[:focus-visible]/thread-row:invisible group-has-[:focus-visible]/thread-row:opacity-0
             ` : ""}
           `}>
-            <WorkbenchThreadEntryBadge claimedCount={activeClaimCount} draftFileCount={draftFileCount} feedbackCount={feedbackCount} hasComposerDraft={hasComposerDraft} heldAgentMessageCount={heldAgentMessageCount} hidden={hiddenDetails} proposalCount={proposalCount} questionnaireCount={questionnaireCount} stashedCount={stashedClaimCount} requiredTodoCount={requiredTodoCount} />
+            {badge}
             {PriorityIcon ? <span data-role="thread-priority-icon" data-thread-priority={priority} className={`inline-flex size-4 shrink-0 items-center justify-center ${swapMotionClassName}`} key={priority}><PriorityIcon size={16} /></span> : null}
             {trailing ?? rowTime}
           </span>
@@ -425,7 +417,7 @@ export default function WorkbenchThreadListItem({
           ) : undefined}
           metadata={(
             <span className="grid items-center">
-              <WorkbenchThreadEntryBadge claimedCount={activeClaimCount} draftFileCount={draftFileCount} feedbackCount={feedbackCount} hasComposerDraft={hasComposerDraft} heldAgentMessageCount={heldAgentMessageCount} hidden={hiddenDetails} proposalCount={proposalCount} questionnaireCount={questionnaireCount} stashedCount={stashedClaimCount} requiredTodoCount={requiredTodoCount} />
+              {badge}
             </span>
           )}
           statusIcon={<span className={`inline-flex ${swapMotionClassName}`} key={`icon:${status}`}><Icon className={`transition-colors ${statusClassName}`} size={16} /></span>}

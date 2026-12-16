@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default ThreadDynamicToolCallItem: render generic tool calls (a native read of an image showing that file as it is now) and code-mode executions as step rows, Workbench questionnaire history and MCP and network permission decisions.
+ * - default ThreadDynamicToolCallItem: render generic tool calls (a native read of an image showing that file as it is now) and code-mode executions as step rows, Workbench questionnaire history and MCP and network permission decisions, naming the personal agent that answered for the user.
  */
 "use client";
 
@@ -36,6 +36,7 @@ import ThreadUserInputRequest from "./ThreadUserInputRequest";
 import { ThreadPermissionDecisionCard, type ThreadPermissionRequestSubject } from "./ThreadPermissionRequest";
 import { isMcpToolRequestApproved } from "workbench-shared/workbench/mcp/mcp-tool-request";
 import { WorkbenchPermissionSubject } from "workbench-shared/workbench/thread/thread-permission-subject";
+import { ThreadDelegateSchema, type ThreadDelegate } from "workbench-shared/workbench/thread/thread-delegation";
 import { useTranscript } from "../use-transcript";
 import { formatDynamicToolInvocation, formatToolCallOutput } from "./format-thread-tool-call";
 import { humanizeThreadLabel } from "./thread-view-formatters";
@@ -230,9 +231,16 @@ function renderQuestionnaireHistorySummary (request: WorkbenchUserInputRequest |
   );
 }
 
+/** The personal agent a stored interaction names as having answered for the user. */
+function parseDelegate (argumentsValue: unknown) {
+  const parsed = ThreadDelegateSchema.safeParse(asRecord(argumentsValue)?.delegate);
+  return parsed.success ? parsed.data : null;
+}
+
 function ThreadQuestionnaireHistorySummary ({
   answeredAt,
   askedAfterItemId,
+  delegate,
   isOpen,
   request,
   response,
@@ -240,6 +248,7 @@ function ThreadQuestionnaireHistorySummary ({
   answeredAt: number | null;
   /** Where a background questionnaire was asked; the summary offers a jump back to it. */
   askedAfterItemId: string | null;
+  delegate: ThreadDelegate | null;
   isOpen: boolean;
   request: WorkbenchUserInputRequest | null;
   response: WorkbenchUserInputResponse | null;
@@ -250,7 +259,8 @@ function ThreadQuestionnaireHistorySummary ({
         {renderQuestionnaireHistorySummary(request)}
       </ThreadAskedSummaryLine>
       {isOpen ? null : (
-        <ThreadQuestionnaireAnswerPairs answeredAt={answeredAt} pairs={request ? buildQuestionnaireTranscriptPairs(request, response) : []} />
+        <ThreadQuestionnaireAnswerPairs answeredAt={answeredAt} delegate={delegate}
+          pairs={request ? buildQuestionnaireTranscriptPairs(request, response) : []} />
       )}
     </div>
   );
@@ -275,6 +285,7 @@ function ThreadQuestionnaireToolCallItem ({
   const { response } = parseQuestionnaireResponse(item);
   const statusLabel = response ? "Answered" : "Unanswered";
   const [isOpen, setIsOpen] = useState(item.status !== "completed" || !response);
+  const delegate = parseDelegate(item.arguments);
 
   return (
     <Disclosure
@@ -289,6 +300,7 @@ function ThreadQuestionnaireToolCallItem ({
         <ThreadQuestionnaireHistorySummary
           answeredAt={response ? answeredAt : null}
           askedAfterItemId={asString(asRecord(item.arguments)?.askedAfterItemId) ?? null}
+          delegate={delegate}
           isOpen={isOpen}
           request={request}
           response={response}
@@ -372,9 +384,11 @@ function ThreadCodeModeItem ({ item }: { item: DynamicToolCallItem }) {
 function ThreadPermissionHistoryItem ({ item, subject }: { item: DynamicToolCallItem; subject: ThreadPermissionRequestSubject }) {
   const transcript = useTranscript();
   const request = parseQuestionnaireRequest(item.arguments, `history:${item.id}`);
+  const delegate = parseDelegate(item.arguments);
+  const approved = isMcpToolRequestApproved(parseQuestionnaireResponse(item).response);
   return <div className="py-2">
     <ThreadPermissionDecisionCard agents={{ threadId: transcript.threadId, subagents: transcript.subagents }} subject={subject}
-      reason={request?.questions[0]?.question ?? ""} approved={isMcpToolRequestApproved(parseQuestionnaireResponse(item).response)} />
+      reason={request?.questions[0]?.question ?? ""} approved={approved} delegate={delegate} />
   </div>;
 }
 

@@ -120,6 +120,7 @@ function headOf(entry: ThreadEntry, runtime: ThreadRuntime | undefined, cwd: str
     addressedFeedback: runtime?.addressedFeedback ?? [],
     taskSlices: runtime?.taskSlices ?? [],
     networkHistory: runtime?.networkHistory ?? [],
+    grants: runtime?.grants ?? [],
     eventSubscriptions: runtime?.eventSubscriptions ?? [],
     shellQueue: runtime?.shellQueue ?? [],
     yieldedShells: runtime?.backgroundShells ?? [],
@@ -473,6 +474,9 @@ export default function createObservedThreadSource(
         });
         if (!result.ok) throw new ThreadMessageNotSentError();
         if (result.warning) ports.reportError(result.warning);
+      },
+      async revokeGrant(grantId) {
+        await ports.daemon.threads.grants.revoke({ projectId: ProjectIdSchema.parse(ports.projectId), threadId, grantId });
       },
       async setAsideQuestionnaire(requestKey, setAside) {
         await ports.daemon.threads.questionnaire.setAside({ projectId: ProjectIdSchema.parse(ports.projectId), threadId, requestKey, ...setAside });

@@ -88,6 +88,8 @@ export interface WorkbenchDaemonRequestOwners {
   settings: Pick<WorkbenchServerSettings, "readLocalCapabilities" | "updateLocalCapabilities" | "readThreadAutoCompact" | "updateThreadAutoCompact" | "readThreadAutoResume" | "updateThreadAutoResume">;
   threadIdentity: { resolve: WorkbenchHarnessController["resolveThreadIdentity"] };
   questionnaireResponses: Pick<WorkbenchQuestionnaireResponseController, "respond" | "setAside">;
+  /** Standing grants threads hold; the status row revokes them. */
+  threadGrants?: { revoke(threadId: string, grantId: string): Promise<unknown> };
 }
 
 export interface DaemonRequestContext {

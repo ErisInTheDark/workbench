@@ -75,6 +75,8 @@ import { WorkbenchThreadSkillSchema } from "./thread-skill-state.ts";
 import { ProviderKeySchema as WorkbenchHarnessSchema } from "../provider/provider-key.ts";
 import { DaemonIdSchema, DraftIdSchema, ProjectIdSchema, ThreadReferenceSchema, WorkbenchThreadIdSchema, type ProjectId, type WorkbenchTurnId } from "../identity.ts";
 import { NetworkHistoryEntrySchema } from "../network/network-access.ts";
+import { ThreadGrantSchema } from "./thread-grants.ts";
+import { ThreadDelegateSchema } from "./thread-delegation.ts";
 import { WorkbenchPermissionSubjectSchema } from "./thread-permission-subject.ts";
 import { WorkbenchThreadEventSubscriptionSchema } from "./thread-event-subscription.ts";
 
@@ -636,6 +638,8 @@ export const ThreadRuntimeSchema = z.object({
   taskSlices: z.array(WorkbenchTaskSliceSchema).optional(),
   /** Remote threads, folders and feedback sources the user approved for this thread, including revoked ones. */
   networkHistory: z.array(NetworkHistoryEntrySchema).optional(),
+  /** Standing permissions the user's Always answers gave this thread, including revoked ones; absent from daemons that predate them. */
+  grants: z.array(ThreadGrantSchema).optional(),
   /** MCP event subscriptions the thread holds; absent from daemons that predate them. */
   eventSubscriptions: z.array(WorkbenchThreadEventSubscriptionSchema).optional(),
 });
@@ -649,6 +653,8 @@ export const WorkbenchQuestionnaireHistoryEntrySchema = WorkbenchDurableQuestion
   response: WorkbenchUserInputResponseSchema,
   threadId: z.string().min(1),
   turnId: z.string().min(1).brand<"WorkbenchTurnId">(),
+  /** The personal agent thread that answered for the user; absent when the user answered. */
+  delegate: ThreadDelegateSchema.optional(),
 }).strict();
 export type WorkbenchQuestionnaireHistoryEntryState = z.infer<typeof WorkbenchQuestionnaireHistoryEntrySchema>;
 

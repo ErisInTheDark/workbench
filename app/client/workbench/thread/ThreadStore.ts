@@ -28,6 +28,7 @@ import type { WorkbenchThreadTodo } from "workbench-shared/workbench/thread/thre
 import type { WorkbenchThreadAddressedFeedback } from "workbench-shared/workbench/thread/thread-addressed-feedback";
 import type { WorkbenchTaskSlice } from "workbench-shared/workbench/thread/thread-task-slice";
 import type { NetworkHistoryEntry } from "workbench-shared/workbench/network/network-access";
+import type { ThreadGrant } from "workbench-shared/workbench/thread/thread-grants";
 import type { WorkbenchThreadEventSubscription } from "workbench-shared/workbench/thread/thread-event-subscription";
 import type {
   WorkbenchBackgroundQuestionnaire, WorkbenchBackgroundShell, WorkbenchObservedClaimIntersections, WorkbenchShellOutputEntry, WorkbenchShellQueueEntry,
@@ -77,6 +78,8 @@ interface ThreadHeadFields {
   taskSlices?: readonly WorkbenchTaskSlice[];
   /** Remote threads, folders and feedback the user let this thread reach, including revoked ones. */
   networkHistory?: readonly NetworkHistoryEntry[];
+  /** Standing permissions the user's Always answers gave this thread, including revoked ones. */
+  grants?: readonly ThreadGrant[];
   /** MCP event subscriptions whose events start this thread's turns. */
   eventSubscriptions?: readonly WorkbenchThreadEventSubscription[];
   /** Live wb shells that waited in the expensive queue; drafts and older daemons have none. */
@@ -189,6 +192,8 @@ export interface ThreadStoreActions {
   submitQuestionnaire(response: WorkbenchUserInputResponse, options?: WorkbenchSubmitUserInputRequestOptions & { requestKey?: string }): Promise<void>;
   /** Sets an open background questionnaire aside unanswered, dismissed or kept as a thread todo carrying `todo`. */
   setAsideQuestionnaire(requestKey: string, setAside: { outcome: "dismissed" } | { outcome: "todo"; todo: string }): Promise<void>;
+  /** Ends one standing grant; later asks it covered ask the user again. */
+  revokeGrant(grantId: string): Promise<void>;
   snooze(requestKey?: string): Promise<void>;
   changeAgent(value: string | null): void;
   changeModel(value: string): void;

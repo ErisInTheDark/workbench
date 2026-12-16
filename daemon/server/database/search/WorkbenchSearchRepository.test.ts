@@ -1,6 +1,6 @@
 /*
  * No exports. Tests protect search-owner ranking, archive exclusion, identifier/typo fallbacks and reported corrections,
- * kind/scope filters, kind arrangement and the 500ms query budget.
+ * kind/scope filters, thread placement filters and paging, kind arrangement and the 500ms query budget.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -114,6 +114,34 @@ test("requested kinds and project-only scope narrow results, and one kind may fi
     assert.ok(files.every(result => result.kind === "file"));
     assert.deepEqual(search({ kinds: ["thread"] }).map(result => result.id).sort(), ["thread:elsewhere", "thread:here"]);
     assert.deepEqual(search({ kinds: ["thread"], projectOnly: true }).map(result => result.id), ["thread:here"]);
+  } finally { database.close(); }
+});
+
+test("thread filters reach archived and settled threads by title and live text, and paging walks thread hits in score order", () => {
+  const database = createSearchTestDatabase();
+  try {
+    seedSearchThread(database, { activityAt: 3, id: "open", title: "Open lantern", userText: "lantern", assistantText: "ok" });
+    seedSearchThread(database, { activityAt: 2, id: "settled", title: "Settled work", userText: "lantern repair", assistantText: "ok" });
+    seedSearchThread(database, { activityAt: 1, id: "archived", title: "Archived work", userText: "lantern polish", assistantText: "ok" });
+    placeSearchThread(database, "open", { archived: false, lifecycle: { kind: "completed", settled: false } });
+    placeSearchThread(database, "settled", { archived: false, lifecycle: { kind: "completed", settled: true } });
+    placeSearchThread(database, "archived", { archived: true, lifecycle: { kind: "completed", settled: true } });
+    const repository = backfilledSearch(database);
+    const threads = (request: Partial<WorkbenchSearchRequest>) => repository.search({ projectId: null, query: "lantern", kinds: ["thread"], ...request })
+      .results.flatMap(result => result.kind === "thread" ? [result.threadId] : []).sort();
+
+    assert.deepEqual(threads({}), ["open", "settled"], "the app's defaults stay: archived hidden, settled shown");
+    assert.deepEqual(threads({ threads: { archived: "include" } }), ["archived", "open", "settled"]);
+    assert.deepEqual(threads({ threads: { archived: "only" } }), ["archived"]);
+    assert.deepEqual(threads({ threads: { settled: "exclude" } }), ["open"]);
+    assert.deepEqual(threads({ query: "\"Archived work\"", threads: { archived: "only" } }), ["archived"], "titles find archived threads");
+
+    const first = repository.search({ projectId: null, query: "", threads: { archived: "include" }, limit: 2 });
+    const second = repository.search({ projectId: null, query: "", threads: { archived: "include" }, offset: 2, limit: 2 });
+    assert.equal(first.more, true);
+    assert.equal(second.more, false);
+    assert.deepEqual([...first.results, ...second.results].map(result => result.id),
+      ["thread:open", "thread:settled", "thread:archived"], "recency orders an empty query and pages never overlap");
   } finally { database.close(); }
 });
 

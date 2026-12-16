@@ -1,13 +1,16 @@
 /*
  * Exports:
  * - default ThreadQuestionnaireAnswerPairs: each question's prompt above its markdown answer bubble, a reaction question's picks as
- *   chips above its note's; an undelivered answer wears the steer delivery decoration, with its actions beside the last bubble.
+ *   chips above its note's; an undelivered answer wears the steer delivery decoration, with its actions beside the last bubble, and a
+ *   personal agent's answer names it under the last bubble.
  * - ThreadAskedSummaryLine: an answered questionnaire's summary line, with a jump back to where a background one was asked.
  */
 "use client";
 
 import type { ReactNode } from "react";
 import type { QuestionnaireTranscriptPair } from "workbench-shared/workbench/thread/thread-questionnaire-transcript";
+import type { ThreadDelegate } from "workbench-shared/workbench/thread/thread-delegation";
+import ThreadDelegateAttribution from "./ThreadDelegateAttribution";
 
 import MarkdownRender from "../../ui/MarkdownRender";
 import ThreadBubbleCopyButton from "./ThreadBubbleCopyButton";
@@ -46,17 +49,22 @@ export function ThreadAskedSummaryLine({ askedAfterItemId, children, insideDiscl
 export default function ThreadQuestionnaireAnswerPairs ({
   actions,
   answeredAt,
+  delegate = null,
   deliveryState = null,
   pairs,
 }: {
   actions?: ReactNode;
   answeredAt: number | null;
+  /** The personal agent that answered for the user, named under the last answer. */
+  delegate?: ThreadDelegate | null;
   deliveryState?: ThreadSteerState;
   pairs: readonly QuestionnaireTranscriptPair[];
 }) {
   if (!pairs.length) {
     return null;
   }
+  const answeredSeconds = answeredAt === null ? null : answeredAt / 1_000;
+  const timestamp = <ThreadMessageTimestamp align="right" timestampSeconds={answeredSeconds} />;
 
   return (
     <div className="mt-2 flex w-full flex-col gap-2">
@@ -87,7 +95,9 @@ export default function ThreadQuestionnaireAnswerPairs ({
                 <ThreadBubbleCopyButton actions={isLast ? actions : undefined} markdown={pair.answerMarkdown} side="right" />
               </div>
             ) : null}
-            <ThreadMessageTimestamp align="right" timestampSeconds={answeredAt === null ? null : answeredAt / 1_000} />
+            {isLast && delegate ? (
+              <ThreadDelegateAttribution delegate={delegate} timestampSeconds={answeredSeconds} />
+            ) : timestamp}
           </div>
         );
       })}

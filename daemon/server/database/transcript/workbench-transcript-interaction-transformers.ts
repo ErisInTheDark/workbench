@@ -119,6 +119,8 @@ export function transformQuestionnaireEntry(
       state: "answered",
       error_text: null,
       resolved_at: entry.resolvedAt,
+      delegate_thread_id: entry.delegate?.threadId ?? null,
+      delegate_title: entry.delegate?.title ?? null,
     }, {
       conflictColumns: ["item_id"],
       updateColumns: [
@@ -131,6 +133,8 @@ export function transformQuestionnaireEntry(
         "state",
         "error_text",
         "resolved_at",
+        "delegate_thread_id",
+        "delegate_title",
       ],
     }),
   ];

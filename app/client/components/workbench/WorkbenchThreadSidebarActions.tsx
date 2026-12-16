@@ -29,18 +29,14 @@ import { getNeedsAttentionThreadStatusTone } from "./workbench-thread-status-col
 import { getThreadStopIntent, type ThreadRowAction } from "./thread-row-actions";
 import { isLaunchingDraftEntry, isPinnedDraftSummaryEntry, type ThreadListEntry } from "./thread-entry-presentation";
 import {
-  ArchiveIcon,
-  CompletedThreadIcon,
   DiscardDraftIcon,
   FolderInputIcon,
-  NeedsAttentionThreadIcon,
   OpenThreadIcon,
   PinIcon,
   RestoreThreadIcon,
-  SettleThreadIcon,
   SnoozedThreadIcon,
-  StoppedThreadIcon,
 } from "./workbench-icons";
+import { lifecycleControl, THREAD_CONCLUDE_CONTROLS, THREAD_LIFECYCLE_GROUP_LABELS, THREAD_STATUS_CONTROLS } from "./thread-lifecycle-controls";
 import WorkbenchComposerDraftPresenceProvider from "./WorkbenchComposerDraftPresenceProvider";
 import type { WorkbenchContextMenuDefinition } from "./WorkbenchContextMenuContext";
 import { useWorkbenchClientController } from "./workbench-client-context";
@@ -349,31 +345,25 @@ function WorkbenchThreadSidebarActionsProvider({
         controls: [{
           checked: entry.lifecycle.kind === "needsAttention",
           disabled: group === "archived" || entry.lifecycle.kind === "working",
-          icon: <NeedsAttentionThreadIcon size={16} />,
-          id: "needs-attention",
-          label: "Needs attention",
+          ...lifecycleControl(THREAD_STATUS_CONTROLS, "needs-attention"),
           onSelect: () => selectStatus("needsAttention"),
           tone: getNeedsAttentionThreadStatusTone(!entry.metadata.snoozed),
         }, {
           checked: entry.lifecycle.kind === "completed",
           disabled: group === "archived" || (providerOwned && !canComplete),
-          icon: <CompletedThreadIcon size={16} />,
-          id: "completed",
-          label: "Completed",
+          ...lifecycleControl(THREAD_STATUS_CONTROLS, "completed"),
           onSelect: () => selectStatus("completed"),
           tone: "completed",
         }, {
           checked: entry.lifecycle.kind === "stopped",
           disabled: group === "archived" || (providerOwned && !thread && !source),
-          icon: <StoppedThreadIcon size={16} />,
-          id: "stopped",
-          label: "Stopped",
+          ...lifecycleControl(THREAD_STATUS_CONTROLS, "stopped"),
           onSelect: () => selectStatus("stopped"),
           tone: "stopped",
         }],
         id: "status",
         kind: "control-group",
-        label: "Status",
+        label: THREAD_LIFECYCLE_GROUP_LABELS.status,
         presentation: "connected",
       });
     }
@@ -385,29 +375,23 @@ function WorkbenchThreadSidebarActionsProvider({
       items.push({ id: "conclude-separator", kind: "separator" }, {
         controls: group === "archived" ? [{
           checked: false,
-          icon: <RestoreThreadIcon size={16} />,
-          id: "restore",
-          label: "Restore",
+          ...lifecycleControl(THREAD_CONCLUDE_CONTROLS, "restore"),
           onSelect: () => mutateEntry(entry, ownerProjectId, "restore"),
         }] : [
           {
             checked: false,
-            icon: <SettleThreadIcon size={16} />,
-            id: "settle",
-            label: "Settle",
+            ...lifecycleControl(THREAD_CONCLUDE_CONTROLS, "settle"),
             onSelect: () => mutateEntry(entry, ownerProjectId, "settle"),
           },
           {
             checked: false,
-            icon: <ArchiveIcon size={16} />,
-            id: "archive",
-            label: "Archive",
+            ...lifecycleControl(THREAD_CONCLUDE_CONTROLS, "archive"),
             onSelect: () => mutateEntry(entry, ownerProjectId, "archive/set", true),
           },
         ],
         id: "conclude",
         kind: "control-group",
-        label: "Conclude",
+        label: THREAD_LIFECYCLE_GROUP_LABELS.conclude,
         presentation: "actions",
       });
     }

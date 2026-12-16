@@ -69,6 +69,8 @@ export const RelayRequestSchema = z.discriminatedUnion("kind", [
   }).strict(),
   z.object({ kind: z.literal("gitPeerFetch"), question: GitPeerFetchQuestionSchema }).strict(),
   z.object({ kind: z.literal("gitArcSend"), request: GitArcSendRequestSchema }).strict(),
+  /** A personal agent the user let approve: write the grants a pending network prompt on the asking daemon's thread asks for. */
+  z.object({ kind: z.literal("networkGrant"), threadId: WorkbenchThreadIdSchema, requestKey: z.string().trim().min(1).max(256) }).strict(),
 ]);
 export type RelayRequest = z.infer<typeof RelayRequestSchema>;
 
@@ -78,6 +80,7 @@ export const relayResultSchemas = {
   execute: RemoteCallOutcomeSchema,
   gitPeerFetch: GitPeerFetchOutcomeSchema,
   gitArcSend: GitArcSendOutcomeSchema,
+  networkGrant: z.object({ granted: z.literal(true) }).strict(),
 } as const;
 
 export const RelayExecuteParamsSchema = z.object({ caller: RemoteCallerSchema, call: RelayedCallSchema }).strict();

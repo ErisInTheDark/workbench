@@ -1,21 +1,19 @@
 /*
  * Exports:
- * - threadAttentionLabels/threadAttentionLabel: questionnaire and task slice labels from sidebar rows, for every thread or one.
+ * - threadAttentionLabels/threadAttentionLabel: shared thread-status attention labels from sidebar rows, for every thread or one.
  * - isThreadStatusActive/isThreadStatusWaitingOnUserInput: read a runtime thread status's active and waiting flags.
  */
 import type { WorkbenchProjectThreadSummaries } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkbenchProjectThreadRowSidebars } from "workbench-shared/workbench/thread/thread-sidebar-row";
-import { getQuestionnaireTitle } from "workbench-shared/workbench/thread/thread-questionnaire-transcript";
+import { threadAttentionLabel as describeAttention } from "workbench-shared/workbench/thread/thread-status";
 
 /** Visit every labelled sidebar thread. */
 function visitAttention(sidebars: WorkbenchProjectThreadRowSidebars, visit: (threadId: string, label: string) => void) {
   for (const project of sidebars.projects) {
     for (const entry of project.entries) {
       if (entry.entryKind === "draft") continue;
-      if (entry.pendingQuestionnaire) visit(entry.threadId, getQuestionnaireTitle(entry.pendingQuestionnaire.request));
-      // Live approval prompts are not durable; their lifecycle still says the thread waits on input.
-      else if (entry.lifecycle.kind === "needsAttention" && entry.lifecycle.reason === "pendingInput") visit(entry.threadId, "Questionnaire");
-      else if (entry.lifecycle.kind === "needsAttention" && entry.lifecycle.reason === "taskSlice") visit(entry.threadId, "Waiting on your task slice");
+      const label = describeAttention(entry);
+      if (label) visit(entry.threadId, label);
     }
   }
 }

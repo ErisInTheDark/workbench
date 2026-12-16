@@ -524,6 +524,7 @@ test("upgrading keeps stored subscriptions, their receipts and removal notices, 
     installWorkbenchDatabaseSchema(database, { targetVersion: databaseReleases.proposalSizes.version });
     database.prepare("INSERT INTO mcp_servers (id, name, transport, allow_all, created_at) VALUES ('discord-id', 'discord', 'cli', 0, 1)").run();
     database.prepare("INSERT INTO mcp_server_allowed (server_id, kind, name) VALUES ('discord-id', 'event', 'message.mention')").run();
+    database.prepare("INSERT INTO mcp_server_allowed (server_id, kind, name) VALUES ('discord-id', 'tool', 'send')").run();
     database.prepare(`
       INSERT INTO mcp_event_subscriptions (id, server_id, folder_project_id, thread_id, event_name, arguments, feed_key, delivery, max_per_hour, created_at)
       VALUES ('s1', 'discord-id', NULL, 't1', 'message.mention', '{}', 'key', 'push', 3, 1)
@@ -541,7 +542,8 @@ test("upgrading keeps stored subscriptions, their receipts and removal notices, 
       [{ id: "s1", keep_awake: 0, filter: null, title: null, event_description: null }]);
     assert.deepEqual(database.prepare("SELECT event_id FROM mcp_event_receipts").all(), [{ event_id: "m1" }]);
     assert.deepEqual(database.prepare("SELECT id, kind, detail FROM mcp_event_removal_notices").all(), [{ id: "n1", kind: "removed", detail: null }]);
-    assert.deepEqual(database.prepare("SELECT server_id FROM mcp_server_allowed").all(), [{ server_id: "discord-id" }]);
+    // Server-wide event always-allows became per-thread grants, so none survive; allowed tools stay.
+    assert.deepEqual(database.prepare("SELECT server_id, name FROM mcp_server_allowed").all(), [{ server_id: "discord-id", name: "send" }]);
     database.prepare(`
       INSERT INTO mcp_event_subscriptions (id, server_id, thread_id, event_name, arguments, feed_key, delivery, max_per_hour, created_at)
       VALUES ('s2', 'wb', 't1', 'timer', '{}', 'wb-key', 'push', 3, 1)

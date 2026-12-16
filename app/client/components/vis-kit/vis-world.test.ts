@@ -1,6 +1,7 @@
 /* No production exports. Protect that every vis world payload passes the real observation conformance untouched, and that peer rows follow the declared sync and device pairing. */
 import assert from "node:assert/strict";
 import test from "node:test";
+import { GitCheckpointProposalSchema } from "workbench-shared/workbench/git/checkpoint-contracts";
 import { WorkingTreeReadSchema } from "workbench-shared/workbench/git/working-tree-contracts";
 import { ProjectFolderListSchema } from "workbench-shared/workbench/project/project-creation";
 import { VoiceConfigurationSchema } from "workbench-shared/workbench/voice/voice-session-contract";
@@ -21,6 +22,10 @@ const world = new VisWorld({
     { name: "notes", folders: [{ daemon: "desk", path: "/notes", branch: null }] },
   ],
   sync: [{ from: "desk:/git/wb", to: "laptop:/git/wb", ahead: 2, behind: 1 }],
+  threads: [{ folder: "desk:/git/wb", id: "20000000-0000-4000-8000-000000000001", title: "Agent", proposals: [
+    { proposalId: "p-1", title: "land it", status: "committed", committedSha: "f6d02ba",
+      changes: [{ path: "a.ts", kind: "add", additions: 3, deletions: 0 }, { path: "b.ts", kind: "update", additions: 1, deletions: 1 }] },
+  ] }],
 });
 
 const desk = world.location("desk:/git/wb");
@@ -58,6 +63,8 @@ test("modelled commands return their daemon results' shapes", () => {
   const listing = ProjectFolderListSchema.parse(world.command("project/folders/list", { path: "/git" }, null, deskId));
   assert.deepEqual(listing.entries.map(entry => [entry.name, entry.isGitRepository]), [["wb", true]]);
   assert.equal(listing.parentPath, "/");
+  const proposal = GitCheckpointProposalSchema.parse(world.command("git/arc/proposal/read", { proposalId: "p-1" }, null, null));
+  assert.deepEqual([proposal.status, proposal.committedSha, proposal.paths], ["committed", "f6d02ba", ["a.ts", "b.ts"]]);
 });
 
 test("peer rows mirror declared sync, asleep devices and other branches from both sides", () => {

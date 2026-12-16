@@ -4,7 +4,8 @@
  *   read summaries, answered once every thread is found, forward calls to their target
  *   daemon, fetch peer branches, send arc transfers) stamping each with the daemon whose connection asked; describe this app's reach and
  *   its user's availability to every daemon;
- *   and carry out users' network approvals and pill revocations, which write grants onto the daemons that enforce them.
+ *   and carry out users' network approvals (their own, or a personal agent's relayed for them) and pill revocations, which write
+ *   grants onto the daemons that enforce them.
  */
 import type { DaemonId } from "workbench-shared/workbench/identity";
 import type { WorkbenchLogicalProject, WorkbenchLogicalProjectLocation } from "workbench-shared/types";
@@ -83,6 +84,12 @@ export default class WorkbenchAgentRelay {
           // The asking connection's daemon is both the sender and the calling thread's daemon.
           return { kind: "answered", result: await this.options.sendArc(origin.id, request.request) };
         }
+        case "networkGrant": {
+          accept();
+          // The asking daemon answers its own prompt; it may only have grants written for its own threads.
+          await this.grantNetwork(request.threadId, request.requestKey, { daemonId: origin.id, answer: false });
+          return { kind: "answered", result: { granted: true } };
+        }
         case "execute": {
           const target = this.options.sources.get(request.targetDaemonId);
           if (!target || target.getSnapshot().connection === "revoked") {
@@ -108,9 +115,20 @@ export default class WorkbenchAgentRelay {
     }
   }
 
-  /** A user approved a pending network prompt: write the grant onto the target (and the reply grant back), then answer it. */
+  /** A user approved a pending network prompt: write its grants, then answer it. */
   async approve(threadId: string, requestKey: string) {
-    return await this.options.threads.withThread(threadId, async (source, owner) => {
+    await this.grantNetwork(threadId, requestKey, { daemonId: null, answer: true });
+    return { approved: true as const };
+  }
+
+  /**
+   * Write the grant a pending network prompt asks for onto its target (and the reply grant back). The user's own approval also
+   * answers it; a relayed one leaves answering to the asking daemon, whose thread it must be.
+   */
+  private async grantNetwork(threadId: string, requestKey: string, by: { daemonId: DaemonId | null; answer: boolean }) {
+    const daemonId = by.daemonId;
+    await this.options.threads.withThread(threadId, async (source, owner) => {
+      if (daemonId && source.id !== daemonId) throw new Error("That network prompt is not on the asking daemon.");
       const summary = (await this.summaries([owner.identity.threadId]))[owner.identity.threadId];
       const pending = summary?.summary.row.pendingQuestionnaire;
       const permission = pending?.requestKey === requestKey ? pending.request.permission : undefined;
@@ -133,11 +151,11 @@ export default class WorkbenchAgentRelay {
           callerTitle: target.title, targetThreadId: owner.identity.threadId, targetProjectId: null, targetLabel: caller.title,
         });
       }
+      if (!by.answer) return;
       await source.daemon.threads.questionnaire.respond({
         projectId: owner.location.projectId, threadId: owner.identity.threadId, harness: owner.identity.provider,
         requestKey, response: NetworkAccessDecision.response(true), insertAfterItemId: null, insertAfterItemIndex: null,
       });
-      return { approved: true as const };
     }, this.options.signal);
   }
 

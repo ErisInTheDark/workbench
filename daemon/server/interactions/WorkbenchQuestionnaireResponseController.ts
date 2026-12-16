@@ -32,6 +32,7 @@ import type {
 import {
   createWorkbenchQuestionnaireResponseInput, isWorkbenchQuietAnswerInput,
 } from "workbench-shared/workbench/thread/thread-recovery-message";
+import { createDelegatedInputText, type ThreadDelegate } from "workbench-shared/workbench/thread/thread-delegation";
 import {
   isWorkbenchMcpQuestionnaireRequestKey,
 } from "workbench-shared/workbench/thread/thread-questionnaire-identity";
@@ -68,6 +69,7 @@ export interface WorkbenchQuestionnaireResponseStatePort {
       resolvedAt: number;
       response: WorkbenchUserInputResponse;
       threadId: ReturnType<typeof WorkbenchThreadIdSchema.parse>;
+      delegate?: ThreadDelegate;
     },
     deliver: (context: {
       lifecycle: WorkbenchThreadLifecycle;
@@ -246,6 +248,10 @@ export default class WorkbenchQuestionnaireResponseController {
         context: background.askedAfterItemId ? this.options.recallCommand(threadId, background.askedAfterItemId) : null,
       }),
       request.supplementalInput ?? [],
+      // A delegated answer names its agent in the steer that carries it.
+      request.delegate ? [{
+        type: "text", text: createDelegatedInputText(`Answered questionnaire #${background.id}.`, request.delegate, "answer"), text_elements: [],
+      }] : [],
     ]);
     if (isWorkbenchQuietAnswerInput(input)) {
       await this.options.queueQuietAnswer(threadId, request.requestKey, input);
@@ -300,6 +306,7 @@ export default class WorkbenchQuestionnaireResponseController {
       resolvedAt: Date.now(),
       response: input.response,
       threadId,
+      ...input.delegate ? { delegate: input.delegate } : {},
     }, async ({ lifecycle, questionnaire }) => {
       await this.checkSkillActivations(input, questionnaire.request);
       mark("skills");

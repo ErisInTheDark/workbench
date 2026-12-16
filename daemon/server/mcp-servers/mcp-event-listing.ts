@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - formatMcpEventListing: agent-facing text of a server's event types (delivery, argument schema, always-allowed) and the calling
- *   thread's subscriptions to it, each with its short id, title and settings.
+ * - formatMcpEventListing: agent-facing text of a server's event types (delivery, argument schema, whether the calling thread's grant
+ *   subscribes without asking) and the calling thread's subscriptions to it, each with its short id, title and settings.
  */
 import { WorkbenchThreadEventSubscription } from "workbench-shared/workbench/thread/thread-event-subscription";
 import type { McpEventType } from "./mcp-events-protocol";
@@ -11,12 +11,13 @@ import { formatMcpInputSchema } from "./mcp-input-schema-text";
 export function formatMcpEventListing(input: {
   server: string;
   types: readonly McpEventType[];
+  /** Events the calling thread's grants let it subscribe to without asking. */
   allowed: readonly string[];
   subscriptions: readonly McpEventSubscription[];
 }) {
   const usable = (type: McpEventType) => type.delivery.includes("push") || type.delivery.includes("poll");
   const types = input.types.map(type => [
-    `## ${type.name}${input.allowed.includes(type.name) ? " (always allowed)" : ""}${usable(type) ? "" : " (webhook only; cannot subscribe)"}`,
+    `## ${type.name}${input.allowed.includes(type.name) ? " (granted: subscribes without asking)" : ""}${usable(type) ? "" : " (webhook only; cannot subscribe)"}`,
     ...type.description ? [type.description] : [],
     `Arguments: ${formatMcpInputSchema(type.inputSchema)}`,
   ].join("\n"));

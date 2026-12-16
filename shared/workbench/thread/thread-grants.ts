@@ -1,0 +1,52 @@
+/*
+ * Exports:
+ * - DELEGATED_ACTIONS/DelegatedAction: what a personal agent may do for the user once allowed.
+ * - DELEGATED_MANAGE_OPERATIONS/DelegatedManageOperation: what its `manage` action may do to a thread.
+ * - ThreadGrantSubjectSchema/ThreadGrantSubject: what one standing grant allows its thread: one event subscription, or one delegated action.
+ * - ThreadGrantSchema/ThreadGrant: a grant the user's Always answer gave one thread, with its revocation.
+ * - ThreadGrant: subject keys, labels and lookup shared by the store, the asking owners and the status row.
+ */
+import { z } from "workbench-shared/schema";
+
+export const DELEGATED_ACTIONS = ["answer", "approve", "message", "review", "manage", "launch"] as const;
+export type DelegatedAction = typeof DELEGATED_ACTIONS[number];
+/** What `manage` does to a thread: the sidebar's lifecycle actions and the statuses the user sets. */
+export const DELEGATED_MANAGE_OPERATIONS = ["archive", "restore", "settle", "stop", "done", "needs-attention"] as const;
+export type DelegatedManageOperation = typeof DELEGATED_MANAGE_OPERATIONS[number];
+
+export const ThreadGrantSubjectSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("eventSubscription"), server: z.string().min(1), event: z.string().min(1) }).strict(),
+  z.object({ kind: z.literal("delegation"), action: z.enum(DELEGATED_ACTIONS) }).strict(),
+]);
+export type ThreadGrantSubject = z.infer<typeof ThreadGrantSubjectSchema>;
+
+export const ThreadGrantSchema = z.object({
+  id: z.string().min(1),
+  subject: ThreadGrantSubjectSchema,
+  grantedAt: z.number().int().nonnegative(),
+  revokedAt: z.number().int().nonnegative().nullable(),
+}).strict();
+export type ThreadGrant = z.infer<typeof ThreadGrantSchema>;
+
+const ACTION_LABELS: Record<DelegatedAction, string> = {
+  answer: "Answer questionnaires for you",
+  approve: "Decide approvals for you",
+  message: "Message threads as you",
+  review: "Accept or rescind proposals for you",
+  manage: "Archive, restore, settle, stop and mark threads for you",
+  launch: "Start tasks and chats for you",
+};
+
+export const ThreadGrant = {
+  /** One key per subject, so a repeated Always reactivates its grant instead of adding another. */
+  key(subject: ThreadGrantSubject) {
+    return subject.kind === "eventSubscription" ? `event:${subject.server}:${subject.event}` : `delegation:${subject.action}`;
+  },
+  label(subject: ThreadGrantSubject) {
+    return subject.kind === "eventSubscription" ? `Subscribe to ${subject.server}/${subject.event} without asking` : ACTION_LABELS[subject.action];
+  },
+  holds(grants: readonly ThreadGrant[], subject: ThreadGrantSubject) {
+    const key = ThreadGrant.key(subject);
+    return grants.some(grant => grant.revokedAt === null && ThreadGrant.key(grant.subject) === key);
+  },
+};

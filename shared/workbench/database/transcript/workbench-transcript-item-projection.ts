@@ -21,6 +21,7 @@ import { withWorkbenchInputState } from "../../thread/thread-input-item.ts";
 import type { WorkbenchToolOutput } from "../../thread/thread-tool-output.ts";
 import type { WorkbenchTranscriptSnapshot } from "./workbench-transcript-contract.ts";
 import { WorkbenchPermissionSubject } from "../../thread/thread-permission-subject.ts";
+import type { ThreadDelegate } from "../../thread/thread-delegation.ts";
 
 export interface WorkbenchProjectedInteractionItem {
   errorText: string | null;
@@ -31,6 +32,8 @@ export interface WorkbenchProjectedInteractionItem {
   response: WorkbenchUserInputResponse;
   state: "answered" | "cancelled" | "failed";
   type: "approval" | "questionnaire";
+  /** The personal agent thread that answered for the user; absent when the user answered. */
+  delegate?: ThreadDelegate;
 }
 
 export type WorkbenchProjectedGenericItem = Extract<ThreadItem, { type: "generic" }>;
@@ -464,6 +467,7 @@ function interactionItem(
     response: { answers },
     state: owner.state,
     type,
+    ...owner.delegate_thread_id === null ? {} : { delegate: { threadId: owner.delegate_thread_id, title: owner.delegate_title ?? "" } },
   };
 }
 

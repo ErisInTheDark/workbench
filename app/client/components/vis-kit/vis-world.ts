@@ -127,6 +127,11 @@ export interface VisWorldThread {
   pendingQuestionnaire?: WorkbenchUserInputRequest;
   /** Live facts its open thread observes beside the entry, such as background questionnaires. */
   runtime?: ThreadRuntime;
+  /** Git arc proposals its cards load by id; committed ones carry the commit they landed as. */
+  proposals?: Array<{
+    proposalId: string; title: string; description?: string; status: "proposed" | "committed" | "rescinded"; committedSha?: string;
+    changes?: Array<{ path: string; kind: "add" | "update" | "delete"; additions: number; deletions: number }>;
+  }>;
 }
 
 type VisThread = { folder: Folder; row: WorkbenchThreadSidebarThreadRow; key: string; requiredTodos: number };
@@ -498,6 +503,14 @@ export default class VisWorld {
           summary: { facts: thread.requiredTodos ? { requiredTodoCount: thread.requiredTodos } : {}, row: thread.row },
         } : null];
       })) };
+      case "threadOwner": {
+        const thread = this.thread(query.threadId);
+        const threadId = WorkbenchThreadIdSchema.safeParse(query.threadId);
+        return { ...current, kind: "threadOwner", data: thread && threadId.success ? {
+          phase: "current", identity: { threadId: threadId.data, projectId: thread.folder.projectId, provider: "claude" as const },
+          location: { daemonId: thread.folder.daemon.id, projectId: thread.folder.projectId }, logicalProjectId: thread.folder.logicalProjectId,
+        } : { phase: "unavailable", failure: null } };
+      }
       case "thread": {
         const thread = this.thread(query.threadId);
         const input = this.input.threads?.find(item => item.id === query.threadId);
@@ -629,6 +642,20 @@ export default class VisWorld {
   command(method: string, params: Record<string, unknown>, location: ProjectLocationReference | null, daemonId: string | null): object | null {
     const daemon = this.daemons.find(item => item.id === (location?.daemonId ?? daemonId));
     switch (method) {
+      case "git/arc/proposal/read": {
+        const proposal = this.input.threads?.flatMap(thread => thread.proposals ?? [])
+          .find(candidate => candidate.proposalId === params.proposalId);
+        return proposal ? {
+          amendTargetSha: null, baseCommit: null, committedSha: proposal.committedSha ?? null, description: proposal.description ?? "",
+          changes: (proposal.changes ?? []).map(change => ({
+            additions: change.additions, deletions: change.deletions, diff: "", path: change.path,
+            kind: change.kind === "update" ? { type: "update" as const, move_path: null } : { type: change.kind },
+          })),
+          includeNewerAvailable: false, mode: "commit",
+          paths: (proposal.changes ?? []).map(change => change.path), proposalId: proposal.proposalId, status: proposal.status,
+          supersededByProposalId: null, supersededBySha: null, title: proposal.title, unavailableReason: null,
+        } : null;
+      }
       case "voice/configuration/read": return { selection: null };
       case "agents/list": return { data: [] };
       case "git-runtime/recheck": return daemon ? this.git(daemon) : null;

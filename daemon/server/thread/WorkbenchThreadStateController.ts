@@ -9,6 +9,7 @@
  *   long-wait and MCP-event listening projections), owned project stores, project-merge absorption, and on-demand accepted-commit refs and details.
  */
 import type { WorkbenchHarness } from "workbench-shared/types";
+import type { ThreadDelegate } from "workbench-shared/workbench/thread/thread-delegation";
 import { createHash } from "node:crypto";
 import { z } from "workbench-shared/schema";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -1192,6 +1193,8 @@ export default class WorkbenchThreadStateController {
       resolvedAt: number;
       response: WorkbenchUserInputResponse;
       threadId: WorkbenchThreadId;
+      /** The personal agent thread answering for the user. */
+      delegate?: ThreadDelegate;
     },
     deliver: (context: {
       lifecycle: WorkbenchThreadLifecycle;
@@ -1234,6 +1237,7 @@ export default class WorkbenchThreadStateController {
         response: input.response,
         threadId: input.threadId,
         turnId: accepted.turnId,
+        ...input.delegate ? { delegate: input.delegate } : {},
       };
       return await this.enqueue(mutationKey, async () => {
         mark("settle-queue");

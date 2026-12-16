@@ -1764,6 +1764,38 @@ test("nested worktree files follow the worktree's own ignore rules, not the cont
   });
 });
 
+test("a thread's scratch folder needs no claim, while unclaimed project files still do", async context => {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-scratch-claims-");
+  context.after(async () => await temporary.dispose());
+  const base = await realpath(temporary.path);
+  const repo = path.join(base, "repo");
+  const scratch = path.join(base, "scratch", "thread-one");
+  await mkdir(repo);
+  await mkdir(scratch, { recursive: true });
+  const git = async (...args: string[]) => await execFileAsync("git", ["-C", repo, ...args], { windowsHide: true });
+  await git("init", "-q");
+  await writeFile(path.join(repo, "mine.ts"), "export {};\n", "utf8");
+  await git("add", ".");
+  await git("-c", "user.name=fixture", "-c", "user.email=fixture@example.com", "commit", "-q", "-m", "base");
+  const root = { id: "repo", name: "repo", root: repo, rootPath: repo };
+  const project: AgentEndpointProjectResolution = {
+    cwd: repo, project: { id: fixtureIdentitySchemas.ProjectIdSchema.parse("repo"), kind: "git", root: repo, rootPath: repo, roots: [root] }, root,
+  };
+  const controller = new WorkbenchWorkspaceGitArcController(new WorkbenchGitCheckpointControllerImpl(), new WorkbenchThreadTransitionCoordinator(), async rootPath => rootPath);
+  await controller.execute(project, GitCheckpointRequestSchema.parse({ action: "planStart", cwd: repo, intentName: "mine", paths: ["mine.ts"], threadId: "thread-one" }));
+  const script = path.join(scratch, "tools", "cost.mjs");
+  const loose = path.join(repo, "loose.ts");
+
+  assert.deepEqual(withoutClaimedPaths(await controller.checkActiveClaimPaths(project, "thread-one", [script, loose], { freeRoots: [scratch] })), {
+    allowed: false, pendingProposals: [], uncoveredPaths: [loose],
+  });
+  assert.deepEqual(withoutClaimedPaths(await controller.checkActiveClaimPaths(project, "thread-one", [script], { freeRoots: [scratch] })), {
+    allowed: true, pendingProposals: [], uncoveredPaths: [],
+  });
+  assert.deepEqual(withoutClaimedPaths(await controller.checkActiveClaimPaths(project, "thread-one", [path.join(base, "scratch", "thread-two", "x.md")], { freeRoots: [scratch] })).uncoveredPaths,
+    [path.join(base, "scratch", "thread-two", "x.md")], "another thread's scratch is not this one's");
+});
+
 test("claim checks tell a shell tool which paths it may write, claim, or must leave alone", async context => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-claim-check-");
   context.after(async () => await temporary.dispose());

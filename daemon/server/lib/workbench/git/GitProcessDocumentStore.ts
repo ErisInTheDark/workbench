@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - default GitProcessDocumentStore: keep one thread's process documents out of commits through its own `info/exclude` block,
- *   back them up as a parentless ref chain outside branch history, and restore them from it.
+ *   back them up as a parentless ref chain outside branch history, and restore them from it; documents in the thread's
+ *   scratch folder back up and restore through their own chain.
  */
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -58,15 +59,49 @@ export default class GitProcessDocumentStore {
   async backup({ threadId }: GitArcIdentity, paths: readonly string[]) {
     const relativePaths = this.relative(paths);
     await this.hide(threadId, relativePaths);
+    return await this.commit(threadStorageRef(threadId, "process-documents"), relativePaths.map(relativePath => ({
+      treePath: relativePath, absolute: this.repository.resolvePath(relativePath),
+    })));
+  }
+
+  /** Writes the selected documents back from a backup. Paths no longer ignored were unlisted and may hold committed work, so they refuse. */
+  async restore({ threadId }: GitArcIdentity, revision: number, paths: readonly string[]) {
+    const relativePaths = this.relative(paths);
+    return await this.write(threadStorageRef(threadId, "process-documents"), revision, relativePaths.map(relativePath => ({
+      treePath: relativePath, absolute: this.repository.resolvePath(relativePath),
+    })), this.repository.root, async () => {
+      if (this.repository.machine) return;
+      const ignored = new Set(await this.repository.listIgnoredPaths(relativePaths));
+      const unlisted = relativePaths.filter(candidate => !ignored.has(candidate));
+      if (unlisted.length) throw new Error(`Not listed as process documents: ${unlisted.join(", ")}.`);
+    });
+  }
+
+  /**
+   * Documents in the thread's scratch folder sit outside every repository, so nothing hides them; their own chain's tree is
+   * relative to the folder, so no project path can collide with them.
+   */
+  async backupScratch({ threadId }: GitArcIdentity, scratch: string, paths: readonly string[]) {
+    return await this.commit(threadStorageRef(threadId, "process-documents-scratch"), scratchFiles(scratch, paths));
+  }
+
+  async restoreScratch({ threadId }: GitArcIdentity, scratch: string, revision: number, paths: readonly string[]) {
+    const documents = scratchFiles(scratch, paths);
+    const restored = await this.write(threadStorageRef(threadId, "process-documents-scratch"), revision, documents, scratch);
+    // Tree paths mean nothing outside the chain, so callers see the files' own paths.
+    const absolute = documents.map(({ absolute }) => absolute);
+    return { ...restored, restoredPaths: absolute, scopePaths: absolute };
+  }
+
+  private async commit(ref: string, documents: readonly BackedUpFile[]) {
     const files = new Map<string, GitTreeFile>();
-    for (const relativePath of relativePaths) {
-      const bytes = await fs.readFile(this.repository.resolvePath(relativePath)).catch((error: NodeJS.ErrnoException) => {
+    for (const { absolute, treePath } of documents) {
+      const bytes = await fs.readFile(absolute).catch((error: NodeJS.ErrnoException) => {
         if (error.code === "ENOENT") return null;
         throw error;
       });
-      if (bytes) files.set(relativePath, { bytes, mode: FILE_MODE });
+      if (bytes) files.set(treePath, { bytes, mode: FILE_MODE });
     }
-    const ref = threadStorageRef(threadId, "process-documents");
     const tip = await this.repository.readRef(ref);
     const tree = await this.repository.writeTreeWithFiles(null, files);
     if (tip ? (await this.repository.readCommit(tip)).tree === tree : !files.size) return null;
@@ -75,31 +110,38 @@ export default class GitProcessDocumentStore {
     return commit;
   }
 
-  /** Writes the selected documents back from a backup. Paths no longer ignored were unlisted and may hold committed work, so they refuse. */
-  async restore({ threadId }: GitArcIdentity, revision: number, paths: readonly string[]) {
-    const relativePaths = this.relative(paths);
-    const ref = threadStorageRef(threadId, "process-documents");
+  /** `admissible` refuses before anything is written, once the backup is known to exist. */
+  private async write(ref: string, revision: number, documents: readonly BackedUpFile[], root: string, admissible?: () => Promise<void>) {
     const tip = await this.repository.readRef(ref);
     if (!tip) throw new Error("This thread has no process document backups here.");
     // From the tip's id: with Git arc state on, the backup ref is not one Git can resolve.
     const commit = await this.repository.run(["rev-parse", "-q", "--verify", `${tip}~${revision}^{commit}`]).then(output => output.trim())
       .catch(() => { throw new Error(`This thread has no process document backup ${revision} before its latest.`); });
-    if (!this.repository.machine) {
-      const ignored = new Set(await this.repository.listIgnoredPaths(relativePaths));
-      const unlisted = relativePaths.filter(candidate => !ignored.has(candidate));
-      if (unlisted.length) throw new Error(`Not listed as process documents: ${unlisted.join(", ")}.`);
-    }
-    const files = await this.repository.readTreeFiles(commit, relativePaths);
-    const absent = relativePaths.filter(candidate => !files.get(candidate));
+    await admissible?.();
+    const treePaths = documents.map(({ treePath }) => treePath);
+    const files = await this.repository.readTreeFiles(commit, treePaths);
+    const absent = treePaths.filter(candidate => !files.get(candidate));
     if (absent.length) throw new Error(`Not in that process document backup: ${absent.join(", ")}.`);
-    for (const relativePath of relativePaths) {
-      const absolute = this.repository.resolvePath(relativePath);
+    for (const { absolute, treePath } of documents) {
       await fs.mkdir(path.dirname(absolute), { recursive: true });
-      await fs.writeFile(absolute, files.get(relativePath)!.bytes);
+      await fs.writeFile(absolute, files.get(treePath)!.bytes);
     }
     return {
-      checkpointCommit: commit, checkpointRef: ref, intentName: null, repoRoot: this.repository.root,
-      restored: true as const, restoredPaths: relativePaths, scopePaths: relativePaths,
+      checkpointCommit: commit, checkpointRef: ref, intentName: null, repoRoot: root,
+      restored: true as const, restoredPaths: treePaths, scopePaths: treePaths,
     };
   }
+}
+
+interface BackedUpFile { absolute: string; treePath: string }
+
+function scratchFiles(scratch: string, paths: readonly string[]): BackedUpFile[] {
+  return paths.map(candidate => {
+    const absolute = path.resolve(scratch, candidate);
+    const treePath = path.relative(scratch, absolute).replaceAll("\\", "/");
+    if (!treePath || treePath.startsWith("../") || treePath === ".." || path.isAbsolute(treePath)) {
+      throw new Error(`Not inside the thread's scratch folder: ${candidate}.`);
+    }
+    return { absolute, treePath };
+  });
 }

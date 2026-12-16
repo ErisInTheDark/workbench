@@ -3,7 +3,7 @@
  * - WorkbenchApprovalControllerOptions: lifecycle, presentation, saved-rule, delivery, and outcome ports.
  * - WorkbenchApprovalOpenResult: whether an opened approval was decided automatically, shown, or closed meanwhile.
  * - WorkbenchApprovalHandoff: opaque pending-approval state a successor controller adopts across core reloads.
- * - default WorkbenchApprovalController: own every live approval across providers, auto-allow patches inside approved claims, apply the thread's approval mode, fail hosted ones an away user would have to answer, wait in-process for Workbench-hosted ones (a reload's replay of the same invocation re-attaches instead of asking again), and expose shown requests a parent agent may decide for its child; transports only adapt native requests and decisions.
+ * - default WorkbenchApprovalController: own every live approval across providers, auto-allow patches inside approved claims, apply the thread's approval mode, fail hosted ones an away user would have to answer, wait in-process for Workbench-hosted ones (a reload's replay of the same invocation re-attaches instead of asking again), and expose shown requests a parent agent may decide for its child or a personal agent for the user; transports only adapt native requests and decisions.
  */
 import { randomUUID } from "node:crypto";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -24,6 +24,7 @@ import {
   WORKBENCH_APPROVAL_DECLINE_LABEL,
 } from "workbench-shared/workbench/thread/thread-user-input-requests";
 import { UserAvailability } from "workbench-shared/workbench/thread/user-availability";
+import type { ThreadDelegate } from "workbench-shared/workbench/thread/thread-delegation";
 import type WorkbenchCommandApprovalController from "./WorkbenchCommandApprovalController";
 import {
   canonicalApprovalWorkdir, COMMAND_APPROVAL_CONFIRMATION, hasApprovalConfirmation, matchesApprovalPrefix, parseApprovalCommand,
@@ -338,9 +339,12 @@ export default class WorkbenchApprovalController {
       ? () => this.options.commandApprovals.save(entry.remember!.projectId, entry.remember!.workdir, remembered.prefix) : null);
   }
 
-  /** Decide a shown approval without its questionnaire, as a parent agent does for its child; nothing is remembered. */
-  async decide(input: { threadId: string; requestKey: string; decision: WorkbenchApprovalDecision }) {
-    return await this.settle(this.shownEntry(input.threadId, input.requestKey), input.decision, null);
+  /**
+   * Decide a shown approval without its questionnaire, as a parent agent does for its child or a personal agent for the user, who
+   * then shows as `delegate` on the outcome; nothing is remembered.
+   */
+  async decide(input: { threadId: string; requestKey: string; decision: WorkbenchApprovalDecision; delegate?: ThreadDelegate }) {
+    return await this.settle(this.shownEntry(input.threadId, input.requestKey), input.decision, null, input.delegate);
   }
 
   private shownEntry(threadId: string, requestKey: string) {
@@ -349,7 +353,9 @@ export default class WorkbenchApprovalController {
     return entry;
   }
 
-  private async settle(entry: PendingApproval, decision: WorkbenchApprovalDecision, remember: (() => Promise<unknown>) | null) {
+  private async settle(
+    entry: PendingApproval, decision: WorkbenchApprovalDecision, remember: (() => Promise<unknown>) | null, delegate?: ThreadDelegate,
+  ) {
     const gone = () => new Error("That approval is no longer pending.");
     const isCurrent = () => this.pending.get(key(entry.harness, entry.requestKey)) === entry && !this.shared.ended;
     entry.status = "responding";
@@ -379,7 +385,7 @@ export default class WorkbenchApprovalController {
     await this.resolveVisibly(entry);
     if (entry.waiter) entry.waiter.resolve(decision);
     else if (!awaitingReplay && !await this.options.deliver(entry.harness, { threadId: entry.threadId, requestKey: entry.requestKey, decision })) throw gone();
-    await this.recordOutcome(entry, decision.kind === "decline" ? "denied" : "approved");
+    await this.recordOutcome(entry, decision.kind === "decline" ? "denied" : "approved", delegate);
     return { ok: true as const };
   }
 
@@ -457,11 +463,12 @@ export default class WorkbenchApprovalController {
     return null;
   }
 
-  private async recordOutcome(entry: PendingApproval, outcome: WorkbenchApprovalOutcome) {
+  private async recordOutcome(entry: PendingApproval, outcome: WorkbenchApprovalOutcome, delegate?: ThreadDelegate) {
     if (!entry.itemId || !entry.turnId) return;
     try {
       await this.options.recordOutcome({
         threadId: entry.threadId, turnId: entry.turnId, itemId: entry.itemId, outcome, resolvedAt: Date.now(),
+        ...delegate ? { delegate } : {},
       });
     } catch (error) {
       this.options.log({ source: "APPROVAL", subject: "outcome record", status: "failed", error });

@@ -1,9 +1,9 @@
 /*
  * Exports:
  * - MCP_TOOL_REQUEST_QUESTION_ID/MCP_TOOL_REQUEST_APPROVE/MCP_TOOL_REQUEST_ALWAYS/MCP_TOOL_REQUEST_DENY: the fixed decision an MCP
- *   permission request carries; only subscribe requests offer Always.
- * - McpToolRequestDecision: approve once, always (subscribe only) or deny.
- * - mcpToolRequestQuestions: the questionnaire questions an enable, sign-in, connect, register or subscribe request is stored as.
+ *   permission request carries; only subscribe and delegate requests offer Always, which grants the asking thread.
+ * - McpToolRequestDecision: approve once, always (subscribe and delegate only) or deny.
+ * - mcpToolRequestQuestions: the questionnaire questions an enable, sign-in, connect, register, subscribe or delegate request is stored as.
  * - mcpToolRequestResponse: the response a decision answers with.
  * - mcpToolRequestDecision: the decision a response carries; anything unrecognised denies.
  * - isMcpToolRequestApproved: whether a response approves the request, once or always.
@@ -24,7 +24,11 @@ const DECISIONS = {
   register: { header: "MCP server", approve: "Add the server with every tool enabled; it stays until removed.", deny: "Don't add it." },
   subscribe: {
     header: "MCP event", approve: "Subscribe this thread with these arguments.", deny: "Don't subscribe.",
-    always: "Subscribe now, and let agents subscribe to this event without asking.",
+    always: "Subscribe now, and let this thread subscribe to this event without asking.",
+  },
+  delegate: {
+    header: "Act for you", approve: "Let this agent do this once.", deny: "Don't let it.",
+    always: "Do it now, and let this thread take this kind of action for you without asking.",
   },
 } as const;
 

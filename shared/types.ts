@@ -1210,6 +1210,8 @@ export interface WorkbenchQuestionnaireHistoryEntry {
   request: WorkbenchUserInputRequest;
   response: WorkbenchUserInputResponse;
   resolvedAt: number;
+  /** The personal agent thread that answered for the user; absent when the user answered. */
+  delegate?: { threadId: string; title: string };
 }
 
 /** `dismissed` is the user's final word on an undelivered steer; dismissed steers are never rendered. */

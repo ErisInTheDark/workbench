@@ -2,7 +2,7 @@
  * Exports:
  * - createSearchTestDatabase: in-memory current-schema database with foreign keys on.
  * - seedSearchThread: settle one thread (default or given project) with a user message and an agent message through the transcript owner.
- * - placeSearchThread: give a seeded thread top-level placement (archived or not) and optional settlement.
+ * - placeSearchThread: give a seeded thread top-level placement (archived or not), optional retention settlement and lifecycle.
  * - createLinkedHistoryIndex: a history index fed by a change log on the same connection, as if writer and search worker shared it.
  */
 import Database from "better-sqlite3";
@@ -65,12 +65,19 @@ export function seedSearchThread(database: Database.Database, input: {
   }]);
 }
 
-export function placeSearchThread(database: Database.Database, threadId: string, placement: { archived: boolean; settledAt?: number }) {
+export function placeSearchThread(database: Database.Database, threadId: string, placement: {
+  archived: boolean; settledAt?: number; lifecycle?: { kind: "completed" | "stopped"; settled: boolean };
+}) {
   database.prepare(`INSERT INTO workbench_thread_states (thread_id, thread_kind, title, activity_at, provider_observed)
     VALUES (?, 'topLevel', 'thread', 1, 1)`).run(threadId);
   database.prepare("INSERT INTO workbench_top_level_thread_states (thread_id, thread_kind, archived) VALUES (?, 'topLevel', ?)")
     .run(threadId, Number(placement.archived));
   if (placement.settledAt !== undefined) {
     database.prepare("INSERT INTO workbench_thread_retention (thread_id, settled_at) VALUES (?, ?)").run(threadId, placement.settledAt);
+  }
+  if (placement.lifecycle) {
+    const reason = placement.lifecycle.kind === "completed" ? "providerInactive" : "userMarkedStopped";
+    database.prepare(`INSERT INTO workbench_thread_lifecycle (thread_id, lifecycle_kind, reason, settled, updated_at)
+      VALUES (?, ?, ?, ?, 1)`).run(threadId, placement.lifecycle.kind, reason, Number(placement.lifecycle.settled));
   }
 }

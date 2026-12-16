@@ -16,8 +16,8 @@
  * - McpServerToolNameSchema/McpEventNameSchema: one tool or MCP event name a server offers.
  * - McpServerSettingsReadParamsSchema/McpServerSettingsReadParams: saved-only or targeted live settings reads.
  * - McpServerSettingsSnapshotSchema/McpServerSettingsSnapshot/McpServerSnapshot: configured servers, their project scope, allow rules, event subscriptions and live catalogues, plus Workbench's own events; credential values are never included.
- * - McpServerEventsSnapshot: one server's always-allowed events, standing subscription count and retrying feed failure.
- * - McpServerSettingsUpdateSchema/McpServerSettingsUpdate: one server add (by URL, npm package or command, globally or for one project), removal, rename, stdio arguments, credential, allow-rule, always-allowed events, subscription clearing, refresh or sign-out change.
+ * - McpServerEventsSnapshot: one server's standing subscription count and retrying feed failure.
+ * - McpServerSettingsUpdateSchema/McpServerSettingsUpdate: one server add (by URL, npm package or command, globally or for one project), removal, rename, stdio arguments, credential, allow-rule, subscription clearing, refresh or sign-out change.
  * - McpServerSignInStart{Params,Result}Schema/McpServerSignInStart{Params,Result}: begin OAuth sign-in and receive its authorization URL.
  * - McpServerSignInFinish{Params,Result}Schema/McpServerSignInFinish{Params,Result}: finish the provider's callback and report its outcome.
  */
@@ -154,9 +154,8 @@ const catalog = z.discriminatedUnion("status", [
   z.object({ status: z.literal("error"), detail: z.string().max(300) }).strict(),
 ]);
 
-/** MCP events: ones agents subscribe to without asking, how many thread subscriptions stand, and a retrying feed's last failure. */
+/** MCP events: how many thread subscriptions stand, and a retrying feed's last failure. */
 const events = z.object({
-  allowed: z.array(McpEventNameSchema),
   subscriptions: z.number().int().nonnegative(),
   failure: z.string().max(300).nullable(),
 }).strict();
@@ -215,9 +214,7 @@ export const McpServerSettingsUpdateSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("setAuth"), id, auth: credential.nullable() }).strict(),
   z.object({ action: z.literal("setAllowAll"), id, allowAll: z.boolean() }).strict(),
   z.object({ action: z.literal("setTools"), id, tools: z.array(McpServerToolNameSchema).max(1000) }).strict(),
-  /** Events agents may subscribe to without asking; `wb` names Workbench's own events. */
-  z.object({ action: z.literal("setEvents"), id: eventServerId, events: z.array(McpEventNameSchema).max(1000) }).strict(),
-  /** Remove every thread's subscriptions to the server's events. */
+  /** Remove every thread's subscriptions to the server's events; `wb` names Workbench's own events. */
   z.object({ action: z.literal("clearSubscriptions"), id: eventServerId }).strict(),
   /** Remove one thread subscription, from that thread's status row. */
   z.object({ action: z.literal("removeSubscription"), subscription: z.uuid() }).strict(),

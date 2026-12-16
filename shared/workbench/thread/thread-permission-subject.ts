@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - WorkbenchPermissionSubjectSchema/WorkbenchPermissionSubject: what one permission questionnaire asks about: an MCP tool to enable, a
- *   server link to open, a server to connect or register, an MCP event subscription, or a remote network target; a forwarded one
+ *   server link to open, a server to connect or register, an MCP event subscription, a remote network target, or an action a personal
+ *   agent takes for the user; a forwarded one
  *   names the subagent it is for.
  * - WorkbenchPermissionSubject: namespace conforming a received subject, and keeping only what answered history may keep.
  */
@@ -10,6 +11,7 @@ import { z } from "workbench-shared/schema";
 import { NetworkTargetSchema } from "../network/network-access.ts";
 import { conformToZodSchema } from "../zod-schema-conformer.ts";
 import { WorkbenchEventPresentationSchema } from "./thread-event-subscription.ts";
+import { DELEGATED_ACTIONS } from "./thread-grants.ts";
 
 /** The subagent thread a forwarded request is for; absent when the asking thread asks for itself. */
 const requester = z.string().min(1).optional();
@@ -48,6 +50,14 @@ export const WorkbenchPermissionSubjectSchema = z.discriminatedUnion("kind", [
   }).strict(),
   /** The remote thread, folder or feedback source a network prompt asks to reach. */
   z.object({ kind: z.literal("network"), target: NetworkTargetSchema, requester }).strict(),
+  /**
+   * One action a personal agent asks to take for the user: what it will do (`detail`), on which thread (`targetTitle`) or project.
+   * Always grants the asking thread that action until revoked.
+   */
+  z.object({
+    kind: z.literal("delegation"), action: z.enum(DELEGATED_ACTIONS), detail: z.string().min(1),
+    targetThreadId: z.string().min(1).optional(), targetTitle: z.string().optional(), requester,
+  }).strict(),
 ]);
 export type WorkbenchPermissionSubject = z.infer<typeof WorkbenchPermissionSubjectSchema>;
 

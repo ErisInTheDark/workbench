@@ -2,8 +2,8 @@
  * Exports:
  * - getThreadStatusAttention: the panel a thread opens by itself: pending proposals (kept open while its turn waits on acceptance), then required todos or addressed feedback, then dirty claims.
  * - default ThreadStatusArea: compose a thread's status row from its live verb, skills, live vis (and its theatre width),
- *   Git arc work (claim intersections, proposals, claims, stash, accepted commits), event subscriptions (and whether they are paused)
- *   and goal/todos with addressed feedback.
+ *   Git arc work (claim intersections, proposals, claims, stash, accepted commits), network access, standing grants, event
+ *   subscriptions (and whether they are paused) and goal/todos with addressed feedback.
  */
 "use client";
 
@@ -28,9 +28,11 @@ import { WorkbenchThreadEventHold } from "workbench-shared/workbench/thread/thre
 import { useThread } from "../use-thread";
 import ThreadEventSubscriptionPanel from "./ThreadEventSubscriptionPanel";
 import {
-  CalendarClockIcon, CheckCheckIcon, ClipboardListIcon, FlagFilledIcon, FlagIcon, GitArcIcon, GitArcProposalIcon, MegaphoneIcon,
+  CalendarClockIcon, CheckCheckIcon, ClipboardListIcon, FlagFilledIcon, FlagIcon, GitArcIcon, GitArcProposalIcon, KeyRoundIcon, MegaphoneIcon,
   NetworkIcon, SlashIcon, WallpaperIcon,
 } from "../workbench-icons";
+import type { ThreadGrant } from "workbench-shared/workbench/thread/thread-grants";
+import ThreadGrantsPanel from "./ThreadGrantsPanel";
 import { GitArcClaimIcon, GitArcUnclaimIcon } from "./GitArcIcon";
 import ThreadGitArcIntersectionCard from "./ThreadGitArcIntersectionCard";
 import ThreadSkillPills, { skillPillToneClassName } from "./ThreadSkillPills";
@@ -74,6 +76,7 @@ export default function ThreadStatusArea({
   gitCommitHistory,
   liveVerb,
   network = null,
+  grants = null,
   events = null,
   skills,
   threadId,
@@ -84,6 +87,8 @@ export default function ThreadStatusArea({
 }: {
   /** Remote targets the user let this thread reach; absent for drafts. */
   network?: { history: readonly NetworkHistoryEntry[]; onRevoke(entry: NetworkHistoryEntry): Promise<void> } | null;
+  /** Standing permissions the thread holds from the user's Always answers; absent for drafts. */
+  grants?: { grants: readonly ThreadGrant[]; onRevoke(grant: ThreadGrant): Promise<void> } | null;
   /** MCP event subscriptions the thread holds; absent for drafts. */
   events?: {
     subscriptions: readonly WorkbenchThreadEventSubscription[];
@@ -165,6 +170,8 @@ export default function ThreadStatusArea({
 
   const activeNetworkCount = network?.history.filter(entry => entry.revokedAt === null).length ?? 0;
   const activeNetwork = activeNetworkCount ? network : null;
+  const activeGrantCount = grants?.grants.filter(grant => grant.revokedAt === null).length ?? 0;
+  const activeGrants = activeGrantCount ? grants : null;
   const panels: ThreadStatusPanel[] = [
     ...(skills?.skills.length ? [{
       id: "skills",
@@ -210,6 +217,12 @@ export default function ThreadStatusArea({
       label: `Network access to ${activeNetworkCount} remote targets`,
       render: () => <ThreadNetworkPanel history={activeNetwork.history} onRevoke={activeNetwork.onRevoke} />,
       segments: [{ key: "network", content: <><NetworkIcon size={14} />{count(activeNetworkCount)}</> }],
+    }] : []),
+    ...(activeGrants ? [{
+      id: "grants",
+      label: `${activeGrantCount} standing ${activeGrantCount === 1 ? "grant" : "grants"}`,
+      render: () => <ThreadGrantsPanel grants={activeGrants.grants} onRevoke={activeGrants.onRevoke} />,
+      segments: [{ key: "grants", content: <><KeyRoundIcon size={14} />{count(activeGrantCount)}</> }],
     }] : []),
     ...(subscriptions.length ? [{
       id: "events",

@@ -7,6 +7,7 @@
  */
 import { z } from "workbench-shared/schema";
 import { CommandActionSchema } from "../thread/thread-state.ts";
+import type { ThreadDelegate } from "../thread/thread-delegation.ts";
 
 const text = z.string().max(100_000);
 /** The subagent thread a forwarded request is for; absent when the asking thread asks for itself. */
@@ -47,4 +48,6 @@ export interface WorkbenchApprovalOutcomeEntry {
   itemId: string;
   outcome: WorkbenchApprovalOutcome;
   resolvedAt: number;
+  /** The personal agent thread that decided for the user; absent when the user, a policy or a reviewer decided. */
+  delegate?: ThreadDelegate;
 }

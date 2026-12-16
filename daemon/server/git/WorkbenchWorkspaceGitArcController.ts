@@ -270,6 +270,8 @@ export default class WorkbenchWorkspaceGitArcController {
     project: AgentEndpointProjectResolution,
     threadId: string,
     absolutePaths: readonly string[],
+    /** Folders the thread writes without claims, such as its own scratch folder. */
+    { freeRoots = [] }: { freeRoots?: readonly string[] } = {},
   ): Promise<WorkbenchFileClaimCheckResult> {
     const members = await this.resolveRepoMembers(project);
     const [memberStates, ignoredPaths] = await Promise.all([
@@ -289,7 +291,7 @@ export default class WorkbenchWorkspaceGitArcController {
     const holdsOtherRoot = (absolute: string) => roots.some(({ root }) => comparable(root) !== absolute && isInside(root, absolute));
     const coverage = absolutePaths.map((candidate) => {
       const absolute = comparable(candidate);
-      if (daemonScratch(candidate)) return { candidate, state: "free" } as const;
+      if (daemonScratch(candidate) || freeRoots.some(root => isInside(absolute, root))) return { candidate, state: "free" } as const;
       if (!roots.some((root) => isInside(absolute, root.root))) return { candidate, state: "uncovered" } as const;
       const nests = holdsOtherRoot(absolute);
       if (ignoredPaths.has(absolute) && !nests) return { candidate, state: "free" } as const;
@@ -557,15 +559,26 @@ export default class WorkbenchWorkspaceGitArcController {
     }));
   }
 
-  async backupProcessDocuments(project: AgentEndpointProjectResolution, threadId: string, paths: readonly string[]) {
+  /** Scratch documents back up into the caller's repository, the one its unnamed requests target. */
+  async backupProcessDocuments(
+    project: AgentEndpointProjectResolution, threadId: string, paths: readonly string[], scratch: { root: string; paths: readonly string[] } | null = null,
+  ) {
     const members = await this.resolveRepoMembers(project);
     const placed = this.placeProcessDocuments(project, members, paths);
-    const selected = members.filter(({ repoRoot }) => placed.has(repoRoot));
+    const scratchMember = scratch?.paths.length ? await this.scratchMember(project, members, threadId) : null;
+    const selected = members.filter(({ repoRoot }) => placed.has(repoRoot) || repoRoot === scratchMember?.repoRoot);
     if (!selected.length) return [];
     const values = await this.runMembers(selected, async member => await this.local.backupProcessDocuments({
-      cwd: member.repoRoot, paths: placed.get(member.repoRoot)!, threadId,
+      cwd: member.repoRoot, paths: placed.get(member.repoRoot) ?? [], threadId,
+      ...member.repoRoot === scratchMember?.repoRoot ? { scratch: scratch! } : {},
     }));
-    return values.flatMap(({ result }) => result ? [result] : []);
+    return values.flatMap(({ result }) => result);
+  }
+
+  /** Where scratch process documents back up; null when the caller's root has no repository, like any unbacked document. */
+  private async scratchMember(project: AgentEndpointProjectResolution, members: readonly RepoMember[], threadId: string) {
+    if (project.project.kind !== "daemon") return members.find(({ roots }) => roots.some(({ id }) => id === project.root.id)) ?? null;
+    return members.some(isMachineMember) ? await this.callerMember(project, members, { threadId }) : null;
   }
 
   /** Drops each repository's landed proposals for live threads, from the durable proposal ids its own roots hold. */
@@ -671,7 +684,8 @@ export default class WorkbenchWorkspaceGitArcController {
   async execute(
     project: AgentEndpointProjectResolution,
     request: GitCheckpointRequest,
-    options: { modifiedSince?: number; signal?: AbortSignal; stackFamily?: GitArcStackFamily } = {},
+    /** `scratch`: the caller's scratch folder, whose process documents a backup restore reaches. */
+    options: { modifiedSince?: number; scratch?: string; signal?: AbortSignal; stackFamily?: GitArcStackFamily } = {},
   ) {
     const members = await this.resolveRepoMembers(project);
     switch (request.action) {
@@ -785,7 +799,7 @@ export default class WorkbenchWorkspaceGitArcController {
       case "proposalCommit":
       case "proposalRescind": return await this.executeProposalOperation(project, members, request);
       case "proposalCommitMany": throw new Error("Batched acceptance reports per-proposal failures through its own ingress.");
-      case "restore": return await this.executeRestore(project, members, request);
+      case "restore": return await this.executeRestore(project, members, request, options.scratch);
       case "readDiffArtifact": return await this.local.readLegacyDiffArtifact({ artifactId: request.diffArtifactId, threadId: request.threadId });
     }
   }
@@ -1915,6 +1929,39 @@ export default class WorkbenchWorkspaceGitArcController {
     project: AgentEndpointProjectResolution,
     members: readonly RepoMember[],
     request: Extract<GitCheckpointRequest, { action: "restore" }>,
+    scratch?: string,
+  ) {
+    const revision = request.checkpointCommit ? parseProcessDocumentRevision(request.checkpointCommit) : null;
+    const inScratch = (candidate: string) => revision !== null && Boolean(scratch) && path.isAbsolute(candidate) && isInside(path.resolve(candidate), scratch!);
+    const scratchPaths = (request.paths ?? []).filter(inScratch);
+    const projectPaths = (request.paths ?? []).filter(candidate => !inScratch(candidate));
+    if (!scratchPaths.length) return this.aggregateResults(project, await this.restoreProjectPaths(project, members, request));
+    const restoredScratch = await this.restoreScratchDocuments(project, members, request.threadId, scratch!, revision!, scratchPaths);
+    if (!projectPaths.length && !request.roots.length) return restoredScratch;
+    const restored = this.aggregateResults(project, await this.restoreProjectPaths(project, members, { ...request, paths: projectPaths }));
+    // Scratch paths are already absolute; qualifying them against a repository root would garble them.
+    return {
+      ...restored,
+      restoredPaths: [...restored.restoredPaths, ...restoredScratch.restoredPaths],
+      scopePaths: [...restored.scopePaths, ...restoredScratch.scopePaths],
+    };
+  }
+
+  private async restoreScratchDocuments(
+    project: AgentEndpointProjectResolution, members: readonly RepoMember[], threadId: string, scratch: string, revision: number, paths: readonly string[],
+  ) {
+    const member = await this.scratchMember(project, members, threadId);
+    if (!member) throw new GitArcRejectionError({ reason: "rootNotRepository", rootId: project.root.id }, "This thread has no process document backups here.");
+    const [value] = await this.runMembers([member], async () => await this.local.restoreScratchProcessDocuments({
+      cwd: member.repoRoot, paths, revision, scratch, threadId,
+    }), undefined, "write", { project, threadId });
+    return value!.result;
+  }
+
+  private async restoreProjectPaths(
+    project: AgentEndpointProjectResolution,
+    members: readonly RepoMember[],
+    request: Extract<GitCheckpointRequest, { action: "restore" }>,
   ) {
     const groups = this.groupRootPaths(project, members, request.paths ?? [], request.roots);
     const refs = this.refsByRepo(project, members, request.refs);
@@ -1942,7 +1989,7 @@ export default class WorkbenchWorkspaceGitArcController {
         ...(group?.paths.length ? { paths: group.paths } : {}), threadId: request.threadId,
       });
     }, undefined, "write", { project, threadId: request.threadId });
-    return this.aggregateResults(project, values);
+    return values;
   }
 
   private aggregateLifecycle(

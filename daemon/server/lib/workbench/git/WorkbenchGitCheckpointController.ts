@@ -1452,9 +1452,25 @@ export default class WorkbenchGitCheckpointController {
     await this.processDocuments(new WorkbenchGitRepository(await resolveRepoRoot(cwd))).admit({ threadId }, paths);
   }
 
-  async backupProcessDocuments({ cwd, paths, threadId }: { cwd: string; paths: readonly string[]; threadId: string }) {
+  /** The backup commits written: project documents' chain, then the scratch folder's; empty when nothing changed. */
+  async backupProcessDocuments({ cwd, paths, scratch, threadId }: {
+    cwd: string; paths: readonly string[]; scratch?: { root: string; paths: readonly string[] }; threadId: string;
+  }) {
+    return await GitObjectReadSession.run(async () => {
+      const store = this.processDocuments(new WorkbenchGitRepository(await resolveRepoRoot(cwd)));
+      const commits = [
+        paths.length ? await store.backup({ threadId }, paths) : null,
+        scratch?.paths.length ? await store.backupScratch({ threadId }, scratch.root, scratch.paths) : null,
+      ];
+      return commits.filter((commit): commit is string => commit !== null);
+    });
+  }
+
+  async restoreScratchProcessDocuments({ cwd, paths, revision, scratch, threadId }: {
+    cwd: string; paths: readonly string[]; revision: number; scratch: string; threadId: string;
+  }) {
     return await GitObjectReadSession.run(async () => (
-      await this.processDocuments(new WorkbenchGitRepository(await resolveRepoRoot(cwd))).backup({ threadId }, paths)
+      await this.processDocuments(new WorkbenchGitRepository(await resolveRepoRoot(cwd))).restoreScratch({ threadId }, scratch, revision, paths)
     ));
   }
 

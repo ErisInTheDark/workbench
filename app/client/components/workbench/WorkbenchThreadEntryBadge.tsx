@@ -1,9 +1,8 @@
 /*
  * Exports:
- * - THREAD_ROW_INDICATORS: every row indicator in display order: id, icon, tone, name and accessible count label.
+ * - THREAD_ROW_INDICATORS: every row indicator in display order: id, icon, tone, name and accessible count label (shared thread-status words).
  * - ThreadRowIndicatorId: one indicator's id: a thread detail other than the activity time.
  * - default WorkbenchThreadEntryBadge: show ordered questionnaire, draft, draft file, held agent message, required-todo, feedback, proposal, live-claim, and saved-stash indicators, leaving out hidden ones; each eases in and out, and its monospace count ticks when it changes.
- * - heldAgentMessageLabel: name a thread's count of agent messages waiting for the user.
  */
 "use client";
 
@@ -12,6 +11,7 @@ import {
   presenceHiddenClassName, presenceMotionClassName, presenceShownClassName,
 } from "../../tailwind/enter-motion-classes";
 import type { ThreadDetailId } from "workbench-shared/workbench/settings/thread-details";
+import { threadRowCountLabel } from "workbench-shared/workbench/thread/thread-status";
 import TickText from "../ui/TickText";
 import {
   ArchiveIcon, ClipboardListIcon, ComposerDraftIcon, GitArcProposalIcon, MegaphoneIcon, MessageCircleMoreIcon,
@@ -20,43 +20,27 @@ import {
 import { FEEDBACK_TEXT_TONE_CLASS_NAME } from "./feedback-presentation";
 import { getWorkbenchThreadStatusClassName } from "./workbench-thread-status-colors";
 
-export function heldAgentMessageLabel(count: number) {
-  return `${count} waiting agent ${count === 1 ? "message" : "messages"}`;
-}
-
-const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+const counted = (id: Exclude<ThreadDetailId, "time">) => (count: number) => threadRowCountLabel(id, count);
 
 export const THREAD_ROW_INDICATORS = [
   {
     id: "questionnaires", name: "Questionnaires", Icon: MessageCircleQuestionMarkIcon, className: getWorkbenchThreadStatusClassName("asking"),
-    label: (count: number) => plural(count, "questionnaire", "questionnaires"), role: "thread-questionnaires",
+    label: counted("questionnaires"), role: "thread-questionnaires",
   },
   { id: "draft", name: "Unsent draft", Icon: ComposerDraftIcon, className: "", label: () => "Unsent draft", role: "thread-composer-draft" },
+  { id: "draftFiles", name: "Attached files", Icon: PaperclipIcon, className: "", label: counted("draftFiles"), role: "thread-draft-files" },
   {
-    id: "draftFiles", name: "Attached files", Icon: PaperclipIcon, className: "",
-    label: (count: number) => plural(count, "attached file", "attached files"), role: "thread-draft-files",
+    id: "heldAgentMessages", name: "Agent messages", Icon: MessageCircleMoreIcon, className: "", label: counted("heldAgentMessages"),
+    role: "thread-held-agent-messages",
   },
-  { id: "heldAgentMessages", name: "Agent messages", Icon: MessageCircleMoreIcon, className: "", label: heldAgentMessageLabel, role: "thread-held-agent-messages" },
+  { id: "todos", name: "Required todos", Icon: ClipboardListIcon, className: "", label: counted("todos"), role: "thread-todos" },
   {
-    id: "todos", name: "Required todos", Icon: ClipboardListIcon, className: "",
-    label: (count: number) => plural(count, "required todo", "required todos"), role: "thread-todos",
+    id: "feedback", name: "Feedback", Icon: MegaphoneIcon, className: FEEDBACK_TEXT_TONE_CLASS_NAME, label: counted("feedback"),
+    role: "thread-feedback",
   },
-  {
-    id: "feedback", name: "Feedback", Icon: MegaphoneIcon, className: FEEDBACK_TEXT_TONE_CLASS_NAME,
-    label: (count: number) => plural(count, "addressed feedback report", "addressed feedback reports"), role: "thread-feedback",
-  },
-  {
-    id: "proposals", name: "Proposals", Icon: GitArcProposalIcon, className: "",
-    label: (count: number) => plural(count, "proposal", "proposals"), role: "thread-git-proposal",
-  },
-  {
-    id: "claims", name: "Claimed files", Icon: PennantIcon, className: "",
-    label: (count: number) => plural(count, "claimed file", "claimed files"), role: "thread-file-claim",
-  },
-  {
-    id: "stash", name: "Stashed files", Icon: ArchiveIcon, className: "",
-    label: (count: number) => plural(count, "stashed file", "stashed files"), role: "thread-file-stash",
-  },
+  { id: "proposals", name: "Proposals", Icon: GitArcProposalIcon, className: "", label: counted("proposals"), role: "thread-git-proposal" },
+  { id: "claims", name: "Claimed files", Icon: PennantIcon, className: "", label: counted("claims"), role: "thread-file-claim" },
+  { id: "stash", name: "Stashed files", Icon: ArchiveIcon, className: "", label: counted("stash"), role: "thread-file-stash" },
 ] as const satisfies readonly {
   id: Exclude<ThreadDetailId, "time">; name: string; Icon: ComponentType<IconProps>; className: string; label: (count: number) => string; role: string;
 }[];

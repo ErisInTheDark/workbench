@@ -22,6 +22,7 @@ import { SUBAGENT_IDENTITIES_KEY, type WorkbenchSubagentIdentity } from "workben
 import type { WorkbenchApprovalDecision, WorkbenchApprovalSubject } from "workbench-shared/workbench/provider/provider-approval";
 import { isDaemonWorkspacePath } from "../lib/daemon-workspace-paths";
 import { isPathWithinRoot } from "../lib/project-paths";
+import { parseProcessDocumentRevision } from "workbench-shared/workbench/git/git-arc-storage";
 import { isMachineGitWorktree } from "../lib/workbench/git/machine-git-worktrees";
 import { isMachineGitArcRoot, withMachineGitArcRoots } from "./machine-git-arc-roots";
 import GitArcAcceptanceProgress, { type GitArcAcceptance } from "./GitArcAcceptanceProgress";
@@ -88,6 +89,8 @@ export interface WorkbenchGitArcFeatureOptions {
   identities: WorkbenchThreadIdentityController;
   /** Edits the caller's workflow mode denies, checked after claims so gitignored paths are told apart. */
   workflow?: Pick<import("../thread/WorkbenchThreadWorkflowReader").default, "readEditDenial">;
+  /** The managed thread's scratch folder path, whose listed process documents back up through their own chain. */
+  scratchFolder?(threadId: WorkbenchThreadId): string;
   /** Claimed paths the thread's pending task slices hold away from it; built after this feature, read at call time. */
   taskSliceFences?: () => Pick<import("../thread/WorkbenchTaskSliceController").default, "heldPaths"> | null;
   proposalDiffStore?: GitArcProposalDiffStore;
@@ -540,23 +543,36 @@ export default class WorkbenchGitArcFeature {
   async checkActiveClaimPaths(cwd: string, threadId: WorkbenchThreadId, paths: readonly string[]) {
     const project = await this.resolveProject(cwd, threadId);
     const owner = await this.gitThreadIdentity(project, threadId);
-    const result = await this.workspaceController.checkActiveClaimPaths(project, owner.threadId, paths);
-    const modeDenial = await this.options.workflow?.readEditDenial(threadId, paths, result.claimedPaths ?? []);
+    // The thread's scratch folder is its own, outside every repository: no claim, mode or slice governs it.
+    const scratch = this.options.scratchFolder?.(threadId) ?? null;
+    const result = await this.workspaceController.checkActiveClaimPaths(project, owner.threadId, paths, { freeRoots: scratch ? [scratch] : [] });
+    const governed = this.splitScratch(threadId, paths).project;
+    const modeDenial = governed.length ? await this.options.workflow?.readEditDenial(threadId, governed, result.claimedPaths ?? []) : null;
     if (modeDenial) return { ...result, allowed: false, modeDenial };
-    const taskSlices = result.allowed ? await this.options.taskSliceFences?.()?.heldPaths(owner.threadId, paths) ?? [] : [];
+    const taskSlices = result.allowed ? await this.options.taskSliceFences?.()?.heldPaths(owner.threadId, governed) ?? [] : [];
     return taskSlices.length ? { ...result, allowed: false, taskSlices } : result;
   }
 
+  /** Documents in the thread's scratch folder live outside every repository, so only the rest need hiding. */
   async admitProcessDocuments(cwd: string, threadId: WorkbenchThreadId, paths: readonly string[]) {
     const project = await this.resolveProject(cwd, threadId);
     const owner = await this.gitThreadIdentity(project, threadId);
-    await this.workspaceController.admitProcessDocuments(project, owner.threadId, paths);
+    await this.workspaceController.admitProcessDocuments(project, owner.threadId, this.splitScratch(threadId, paths).project);
   }
 
   async backupProcessDocuments(cwd: string, threadId: WorkbenchThreadId, paths: readonly string[]) {
     const project = await this.resolveProject(cwd, threadId);
     const owner = await this.gitThreadIdentity(project, threadId);
-    return await this.workspaceController.backupProcessDocuments(project, owner.threadId, paths);
+    const split = this.splitScratch(threadId, paths);
+    return await this.workspaceController.backupProcessDocuments(project, owner.threadId, split.project, split.scratch);
+  }
+
+  /** Splits listed documents into the thread's scratch folder's, named by absolute path, and everything else. */
+  private splitScratch(threadId: WorkbenchThreadId, paths: readonly string[]) {
+    const root = this.options.scratchFolder?.(threadId) ?? null;
+    const inScratch = (candidate: string) => Boolean(root) && path.isAbsolute(candidate) && isPathWithinRoot(path.resolve(candidate), root!);
+    const scratch = paths.filter(inScratch).map(candidate => path.resolve(candidate));
+    return { project: paths.filter(candidate => !inScratch(candidate)), scratch: scratch.length ? { root: root!, paths: scratch } : null };
   }
 
   async listReloadScopeClaims(_cwd: string) {
@@ -785,6 +801,11 @@ export default class WorkbenchGitArcFeature {
           throw new GitArcFailureException(await this.createFailure(project.project.id, effectiveRequest, error));
         }
       }
+      // A backup restore naming scratch documents goes through the workspace owner, which reaches their chain.
+      const scratchRestore = effectiveRequest.action === "restore" && effectiveRequest.checkpointCommit
+        && parseProcessDocumentRevision(effectiveRequest.checkpointCommit) !== null
+        ? this.splitScratch(owner.threadId, effectiveRequest.paths ?? []).scratch?.root ?? null
+        : null;
       if (mutatesGitArcState(effectiveRequest)) this.fencePendingCardReads(project.cwd);
       const stackFamily = STACK_FAMILY_ACTIONS.has(effectiveRequest.action)
         ? await this.options.resolveStackFamily?.({ projectId: project.project.id, threadId: owner.threadId })
@@ -835,9 +856,10 @@ export default class WorkbenchGitArcFeature {
               ? Response.json(await this.commitProposals(project, effectiveRequest))
               : effectiveRequest.action === "readDiffArtifact"
               ? await this.dispatch(effectiveRequest)
-              : usesWorkspaceController(project, effectiveRequest)
+              : usesWorkspaceController(project, effectiveRequest) || scratchRestore
                 ? responseOf(await this.workspaceController.execute(project, effectiveRequest, {
                   modifiedSince: modifiedSince ?? undefined, signal: this.lifecycleSignal(signal), stackFamily,
+                  ...scratchRestore ? { scratch: scratchRestore } : {},
                 }))
                 : mutatesGitArcState(effectiveRequest)
                   ? await this.options.transitions.run(project.cwd, async () => {

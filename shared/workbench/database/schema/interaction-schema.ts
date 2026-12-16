@@ -3,7 +3,7 @@
  * threadItemWebSearches: current web-search item augmentation table. Keywords: database, schema, web-search.
  * threadWebSearchQueries: current ordered web-search query table. Keywords: database, schema, web-search.
  * threadWebSearchResults: current ordered opaque web-search result table. Keywords: database, schema, web-search.
- * threadItemInteractions: current settled interaction owner table. Keywords: database, schema, interaction.
+ * threadItemInteractions: current settled interaction owner table, with the personal agent that answered for the user. Keywords: database, schema, interaction.
  * threadInteractionQuestions: current ordered interaction question table, reaction questions marked. Keywords: database, schema, questionnaire.
  * reactionQuestionBackfill: migration statement marking a store's reaction questions from their option set.
  * threadInteractionOptions: current ordered interaction option table. Keywords: database, schema, questionnaire.
@@ -107,7 +107,18 @@ const threadItemInteractionsV1 = defineTable("thread_item_interactions", {
     }),
   ],
 }));
-const threadItemInteractionsHistory = initialHistory(threadItemInteractionsV1);
+/** `delegate_*` name the personal agent thread that answered for the user; null when the user answered. */
+const threadItemInteractionsV2 = evolveTable(threadItemInteractionsV1, { add: { delegate_thread_id: text(), delegate_title: text() } });
+const threadItemInteractionsHistory = defineTableHistory({
+  versions: [
+    tableVersion({ schemaVersion: databaseReleases.initialTranscript.version, table: threadItemInteractionsV1, migration: createTable(threadItemInteractionsV1) }),
+    tableVersion({
+      schemaVersion: databaseReleases.threadGrants.version, table: threadItemInteractionsV2,
+      migration: addColumns({ from: threadItemInteractionsV1, to: threadItemInteractionsV2, columns: ["delegate_thread_id", "delegate_title"] }),
+    }),
+  ],
+  current: threadItemInteractionsV2,
+});
 export const threadItemInteractions = threadItemInteractionsHistory.current;
 
 const threadInteractionQuestionsV1 = defineTable("thread_interaction_questions", {

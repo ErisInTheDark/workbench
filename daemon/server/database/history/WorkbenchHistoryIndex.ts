@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - NarrativeThreadMatch: a thread's best-ranked narrative document for one FTS expression.
- * - SEARCHABLE_THREADS: join + filter keeping only threads workspace search may show (not archived).
+ * - SEARCHABLE_THREADS: join + filter keeping only threads whose expiring text is retained for search (not archived).
  * - historyClauseExpression/historyAnyOf: FTS5 expressions for one parsed search clause or a set of literal terms.
  * - historyItemExpression: restrict an expression to the columns item search reads.
  * - retainSearchNarrative: copy expiring user/agent message text of searchable threads into the durable retained narrative before transcript retention deletes it.
@@ -178,7 +178,6 @@ export default class WorkbenchHistoryIndex {
         )
         SELECT owned.thread_id AS threadId, MIN(owned.rank) AS rank, owned.message_key AS messageKey
         FROM owned JOIN workbench_threads AS threads ON threads.id = owned.thread_id
-        ${SEARCHABLE_THREADS}
         GROUP BY owned.thread_id
       `),
       // Tool text makes the vocabulary huge; only spellings within correction distance can matter.
@@ -224,7 +223,7 @@ export default class WorkbenchHistoryIndex {
     return live.cursor <= live.end || retained.cursor <= retained.end;
   }
 
-  /** Best narrative document per searchable thread for an FTS5 expression. */
+  /** Best narrative document per thread for an FTS5 expression, archived threads included; callers decide which threads they show. */
   matchThreads(expression: string) {
     this.refresh();
     const matches = new Map<string, NarrativeThreadMatch>();

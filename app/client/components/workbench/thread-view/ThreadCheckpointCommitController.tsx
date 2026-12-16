@@ -33,6 +33,8 @@ import type { ThreadGitArcProposalObservation, ThreadGitArcProposalVariant } fro
 export interface ThreadCheckpointCommitControllerProps {
   cwd: string | null;
   disclosure?: ThreadCommitDisclosure;
+  /** The caller already discloses this one commit, so its body shows without another chevron. */
+  expanded?: boolean;
   intent: GitCheckpointCommitCommandIntent | null;
   proposalId: string | null;
   sourceItemId: string;
@@ -55,6 +57,7 @@ function failedCardState(
 function ThreadCheckpointCommitController({
   cwd,
   disclosure,
+  expanded,
   intent,
   proposalId,
   sourceItemId,
@@ -458,6 +461,7 @@ function ThreadCheckpointCommitController({
         selectedUnclaimedPaths: unclaimedSelection?.proposalId === proposalId ? unclaimedSelection.changes.map(change => change.path) : [],
       }}
       disclosure={disclosure}
+      expanded={expanded}
       message={{
         availability: {
           description: commitMode === "amend" ? amendDescriptionHydrated.current : commitDescriptionHydrated.current,
@@ -479,13 +483,16 @@ export default function ThreadCheckpointCommitControllerRoot(props: ThreadCheckp
   const proposalObservation = useThreadGitArcProposalObservation(props.proposalId);
   const resolvedIntent = props.intent ?? (props.proposalId ? presentation?.proposalIntents?.get(props.proposalId) ?? null : null);
   if (!props.cwd) {
+    // With nowhere to load from, a known stored message still shows as itself.
+    const known = proposalObservation.summary ?? props.summary;
     return (
       <ThreadCheckpointCommitCard
         density="compact"
-        message={{ description: resolvedIntent?.description ?? "", title: resolvedIntent?.title ?? "Commit proposal" }}
+        expanded={props.expanded}
+        message={known ? undefined : { description: resolvedIntent?.description ?? "", title: resolvedIntent?.title ?? "Commit proposal" }}
         paths={resolvedIntent?.paths ?? []}
         sourceItemId={props.sourceItemId}
-        state={{ status: "idle" }}
+        state={known ? { status: "summary", summary: known } : { status: "idle" }}
       />
     );
   }

@@ -1,12 +1,12 @@
 /*
  * Exports:
- * - default WorkbenchSearchRepository: ranked workspace search over document names and the history index's thread narrative.
+ * - default WorkbenchSearchRepository: ranked workspace search over document names and the history index's thread narrative; thread hits
+ *   follow the request's thread filter (unarchived by default) and page in score order when asked.
  */
 import type Database from "better-sqlite3";
 import WorkbenchProjectRepository from "../project/WorkbenchProjectRepository.ts";
 import type WorkbenchHistoryIndex from "../history/WorkbenchHistoryIndex.ts";
 import {
-  SEARCHABLE_THREADS,
   historyAnyOf,
   historyClauseExpression,
   type NarrativeThreadMatch,
@@ -32,6 +32,8 @@ import {
   type WorkbenchSearchResponse,
   type WorkbenchSearchResult,
   type WorkbenchSearchActionId,
+  type WorkbenchSearchPlacementScope,
+  type WorkbenchSearchThreadFilter,
 } from "workbench-shared/workbench/search/workbench-search";
 
 interface SearchDocumentRow {
@@ -90,12 +92,13 @@ export default class WorkbenchSearchRepository {
   ) {}
 
   search(request: WorkbenchSearchRequest): WorkbenchSearchResponse {
-    const projectId = request.projectId === null ? null
-      : new WorkbenchProjectRepository(this.database).resolveStoredReference(request.projectId);
+    const projects = new WorkbenchProjectRepository(this.database);
+    const projectId = request.projectId === null ? null : projects.resolveStoredReference(request.projectId);
     const clauses = parseSearchQuery(request.query);
     const positives = clauses.filter(clause => !clause.excluded);
     const negatives = clauses.filter(clause => clause.excluded);
-    const wanted = (kind: WorkbenchSearchKind) => !request.kinds || request.kinds.includes(kind);
+    const paged = request.offset !== undefined || request.limit !== undefined;
+    const wanted = (kind: WorkbenchSearchKind) => paged ? kind === "thread" : !request.kinds || request.kinds.includes(kind);
     const candidates = [
       ...this.readDocuments(projectId).flatMap(row => {
         const result = this.toDocumentResult(row, projectId);
@@ -103,12 +106,22 @@ export default class WorkbenchSearchRepository {
           || (!positives.length && (result.kind === "file" || result.kind === "projectSetting"))) return [];
         return [{ lift: DOCUMENT_LIFT, names: documentNames(row), result }];
       }),
-      ...!wanted("thread") ? [] : this.readThreadTitles()
+      ...!wanted("thread") ? [] : this.readThreadTitles(request.threads ?? {}, projects)
         .filter(row => !request.projectOnly || !projectId || row.project_id === projectId)
         .map(row => this.toThreadCandidate(row, projectId)),
     ];
-    const arrange = <Result extends WorkbenchSearchResult>(results: readonly Result[]) =>
-      arrangeWorkbenchSearchResults(results, result => result, request.kinds).slice(0, WORKBENCH_SEARCH_RESULT_LIMIT);
+    const offset = request.offset ?? 0;
+    const limit = request.limit ?? WORKBENCH_SEARCH_RESULT_LIMIT;
+    let more = false;
+    const arrange = <Result extends WorkbenchSearchResult>(results: readonly Result[]) => {
+      if (!paged) return arrangeWorkbenchSearchResults(results, result => result, request.kinds).slice(0, WORKBENCH_SEARCH_RESULT_LIMIT);
+      const ordered = results.map((result, index) => ({ index, result }))
+        .sort((left, right) => (right.result.score ?? 0) - (left.result.score ?? 0) || left.index - right.index)
+        .map(({ result }) => result);
+      more = ordered.length > offset + limit;
+      return ordered.slice(offset, offset + limit);
+    };
+    const page = (response: WorkbenchSearchResponse): WorkbenchSearchResponse => paged ? { ...response, more } : response;
 
     const excludedThreads = new Set(negatives.flatMap(clause => {
       const expression = historyClauseExpression(clause);
@@ -118,10 +131,10 @@ export default class WorkbenchSearchRepository {
       && !(candidate.result.kind === "thread" && excludedThreads.has(candidate.result.threadId)));
 
     if (!positives.length) {
-      return { results: arrange(included.map(candidate => ({
+      return page({ results: arrange(included.map(candidate => ({
         ...candidate.result,
         score: candidate.result.kind === "thread" ? 0.99 * candidate.lift / (1 + THREAD_FRESHNESS_LIFT + CURRENT_PROJECT_LIFT) : 0,
-      }))) };
+      }))) });
     }
 
     const nameEvidence = included.map(candidate => positives.map(clause => matchSearchName(clause, candidate.names)));
@@ -159,7 +172,7 @@ export default class WorkbenchSearchRepository {
         excerpt: { role: message.role === "user" ? "user" as const : "agent" as const, text: searchExcerpt(message.text, narrative.needles) },
       } : result;
     });
-    return narrative.corrections.length ? { corrections: narrative.corrections, results } : { results };
+    return page(narrative.corrections.length ? { corrections: narrative.corrections, results } : { results });
   }
 
   /**
@@ -227,7 +240,27 @@ export default class WorkbenchSearchRepository {
     `).all(projectId, projectId, projectId) as SearchDocumentRow[];
   }
 
-  private readThreadTitles() {
+  /** Archive placement lives on top-level state, threads without one fall back to their own flag; unplaced threads count as top-level. */
+  private readThreadTitles(filter: WorkbenchSearchThreadFilter, projects: WorkbenchProjectRepository) {
+    const where: string[] = [];
+    const parameters: unknown[] = [];
+    const placement = (column: string, scope: WorkbenchSearchPlacementScope) => {
+      if (scope !== "include") where.push(`${column} = ${scope === "only" ? 1 : 0}`);
+    };
+    placement("COALESCE(top_state.archived, threads.archived)", filter.archived ?? "exclude");
+    placement("COALESCE(lifecycle.settled, 0)", filter.settled ?? "include");
+    if (filter.subagents === false) where.push("COALESCE(state.thread_kind, 'topLevel') = 'topLevel'");
+    if (filter.lifecycle) {
+      where.push(`lifecycle.lifecycle_kind IN (${filter.lifecycle.map(() => "?").join(", ")})`);
+      parameters.push(...filter.lifecycle);
+    }
+    if (filter.projectIds) {
+      const ids = filter.projectIds.map(id => projects.resolveStoredReference(id));
+      where.push(`threads.project_id IN (${ids.map(() => "?").join(", ")})`);
+      parameters.push(...ids);
+    }
+    if (filter.activeSince !== undefined) { where.push("threads.activity_at >= ?"); parameters.push(filter.activeSince); }
+    if (filter.activeUntil !== undefined) { where.push("threads.activity_at <= ?"); parameters.push(filter.activeUntil); }
     return this.database.prepare(`
       SELECT
         threads.id,
@@ -242,9 +275,12 @@ export default class WorkbenchSearchRepository {
           LIMIT 1
         ), 'codex') AS harness_id
       FROM workbench_threads AS threads
-      ${SEARCHABLE_THREADS}
+      LEFT JOIN workbench_top_level_thread_states AS top_state ON top_state.thread_id = threads.id
+      LEFT JOIN workbench_thread_states AS state ON state.thread_id = threads.id
+      LEFT JOIN workbench_thread_lifecycle AS lifecycle ON lifecycle.thread_id = threads.id
+      ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
       ORDER BY threads.activity_at DESC
-    `).all() as ThreadTitleRow[];
+    `).all(...parameters) as ThreadTitleRow[];
   }
 
   private toDocumentResult(row: SearchDocumentRow, projectId: string | null): WorkbenchSearchResult | null {

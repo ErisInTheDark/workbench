@@ -160,6 +160,9 @@ class WorkbenchDaemonClient {
       respond: (params: WorkbenchDaemonParams<"questionnaire/respond">) => this.request("questionnaire/respond", params),
       setAside: (params: WorkbenchDaemonParams<"questionnaire/setAside">) => this.request("questionnaire/setAside", params),
     },
+    grants: {
+      revoke: (params: WorkbenchDaemonParams<"thread/grants/revoke">) => this.request("thread/grants/revoke", params),
+    },
     create: (params: WorkbenchDaemonParams<"thread/create">) => this.request("thread/create", params),
     read: (params: WorkbenchDaemonParams<"thread/metadata/read">) => this.request("thread/metadata/read", params),
     page: (params: WorkbenchDaemonParams<"thread/page/read">) => this.request("thread/page/read", params),

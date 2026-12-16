@@ -40,6 +40,9 @@ import WorkbenchRunStatsCommandController from "./WorkbenchRunStatsCommandContro
 import WorkbenchToolStatsCommandController from "./WorkbenchToolStatsCommandController";
 import WorkbenchFeedbackCommandController from "./WorkbenchFeedbackCommandController";
 import WorkbenchThreadStateCommandController from "./WorkbenchThreadStateCommandController";
+import WorkbenchThreadFinderController from "./WorkbenchThreadFinderController";
+import WorkbenchDelegationController from "./WorkbenchDelegationController";
+import { createDelegationPorts } from "./delegation-ports";
 import { projectWorkbenchTranscriptItems } from "workbench-shared/workbench/database/transcript/workbench-transcript-item-projection";
 import WorkbenchFileRemovalController from "../project/WorkbenchFileRemovalController";
 import WorkbenchTranscriptCommandController from "../transcript/WorkbenchTranscriptCommandController";
@@ -220,6 +223,45 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
     });
     const transcript = build.get("transcript");
     const reloadDirt = build.get("reloadDirt");
+    const projectName = (projectId: string) => projectCatalog.getCurrentSnapshot().data.find(({ id }) => id === projectId)?.name ?? null;
+    const threadFinder = new WorkbenchThreadFinderController({
+      resolveCaller: async (threadId, cwd) => {
+        const { identity, resolution } = await nativeTarget(threadId, cwd);
+        return { threadId: identity.threadId, projectId: resolution.project.id };
+      },
+      search: async request => await build.get("workspaceSearch").search(request),
+      readSummary: async threadId => await build.get("threadSummaries").read(threadId),
+      readEntry: async (projectId, threadId) => {
+        const entry = await threadState.controller.getCanonicalThreadEntry(projectId, threadId);
+        return entry && entry.entryKind !== "draft" ? entry : null;
+      },
+      readRuntime: async entry => (await build.get("threadRuntime").readMany([entry])).get(entry.threadId) ?? null,
+      pendingApprovals: threadId => build.get("approvals").pendingFor(threadId),
+      projectName,
+      now: () => Date.now(),
+    });
+    const delegation = new WorkbenchDelegationController(createDelegationPorts({
+      resolveCaller: async (threadId, cwd) => {
+        const caller = await networkCaller(threadId, cwd);
+        return { threadId: caller.threadId, projectId: caller.projectId, title: caller.title };
+      },
+      heldThread: async threadId => {
+        const identity = await heldThread(threadId);
+        return identity ? { threadId: identity.threadId, projectId: identity.projectId } : null;
+      },
+      projects: () => projectCatalog.getCurrentSnapshot().data,
+      projectRoot: async projectId => (await projectCatalog.resolveProjectById(projectId)).rootPath,
+      relayNetworkGrant: async (threadId, requestKey, signal) => {
+        await network.relay.request({ kind: "networkGrant", threadId: WorkbenchThreadIdSchema.parse(threadId), requestKey }, signal);
+      },
+      executeGitArc: async (body, signal) => await gitArc.executeRequest(body, signal),
+      threadState, questionnaires,
+      questionnaireResponses: build.get("questionnaireResponses"),
+      approvals: build.get("approvals"),
+      grants: build.get("threadGrants"),
+      threadActions: build.get("threadActions"),
+      launches: build.get("launches"),
+    }));
     const resolveSkillRequest = async (request: { cwd: string; name: string; threadId: string }) => {
       const { identity, binding, resolution: resolved } = await nativeTarget(request.threadId, request.cwd);
       const profile = await threadState.controller.readComposerProfileTarget({
@@ -525,6 +567,8 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         const { summaries } = await network.relay.request({ kind: "summary", threadIds: request.threadIds }, signal);
         return plainText(formatRemoteSummaries(request.threadIds, summaries));
       },
+      executeThreadFinder: async (action, body) => action === "list" ? await threadFinder.list(body) : await threadFinder.show(body),
+      executeDelegation: async (body, signal) => await delegation.execute(body, signal),
       executeTokenCount: async (body, signal) => await tokens.execute(body, signal),
       executeShellAudit: async (body, signal) => await shellAudit.execute(body, signal),
       executeTranscriptQuery: async (body, signal) => {
@@ -928,7 +972,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
   description: "Reload shared wb CLI and MCP command execution without replacing core state.",
   lifecycle: "atomic",
   provides: ["agentCommand"],
-  requires: ["backgroundQuestionnaires", "daemonRequests", "database", "gitArc", "harnesses", "html", "mcpServers", "messages", "network", "repo", "projectCatalog", "projectStore", "questionnaires", "reloadDirt", "stats", "subagents", "subagentQueues", "taskSlices", "threadGit", "threadHandoffs", "threadInstructions", "threadSkills", "threadState", "threadTodos", "threadWorkflow", "threadWorkflowSettings", "toolGuards", "transcript", "threadIdentity", "vis", "web"],
+  requires: ["approvals", "backgroundQuestionnaires","daemonRequests", "database", "gitArc", "harnesses", "html", "launches", "mcpServers", "messages", "network", "repo", "projectCatalog", "projectStore", "questionnaireResponses", "questionnaires", "reloadDirt", "stats", "subagents", "subagentQueues", "taskSlices", "threadActions", "threadGit", "threadGrants", "threadHandoffs", "threadInstructions", "threadRuntime", "threadSkills", "threadState", "threadSummaries", "threadTodos", "threadWorkflow", "threadWorkflowSettings", "toolGuards", "transcript", "threadIdentity", "vis", "web", "workspaceSearch"],
   safeAll: true,
   scope: "server:commands",
 });

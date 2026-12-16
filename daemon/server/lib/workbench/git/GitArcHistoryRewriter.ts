@@ -114,7 +114,7 @@ export default class GitArcHistoryRewriter {
       .filter(({ ref }) => !excludedRefs.has(ref));
     // Edit sessions and process document backups are parentless snapshot chains outside branch history, so rewrites never touch them.
     const missingRefs = refs.filter(({ objectType, ref }) => (
-      objectType === "missing" && /\/(?:(?:arc-outcomes|checkpoint-proposals|checkpoints)\/|claim-loss$|arc-stash$|edit-session$|process-documents$)/u.test(ref)
+      objectType === "missing" && /\/(?:(?:arc-outcomes|checkpoint-proposals|checkpoints)\/|claim-loss$|arc-stash$|edit-session$|process-documents(?:-scratch)?$)/u.test(ref)
     ));
     for (const entry of missingRefs.slice(0, 20)) {
       warnings.push(`Skipped unreadable Workbench ref ${entry.ref}: missing object ${entry.value}`);

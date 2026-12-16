@@ -2,8 +2,9 @@
  * Exports:
  * - default ThreadUserMessageItem: one user message as right-aligned bubbles (references, steer state, copy, undelivered-steer and
  *   reaction-picks send-now actions), led by the cards of agent messages and background answers (or set-asides) it carries, or the agent
- *   message, screenshot steer or held questionnaire answer it is.
- * - ThreadUserMessageSequence: consecutive steers merged into one bubble stamped with the last one's time; answers stay apart.
+ *   message, screenshot steer or held questionnaire answer it is; words or answers a personal agent sent for the user name that agent.
+ * - ThreadUserMessageSequence: consecutive steers merged into one bubble stamped with the last one's time; answers and personal
+ *   agents' messages stay apart.
  * Keep runtime exports component-only for React Refresh.
  */
 "use client";
@@ -14,6 +15,9 @@ import {
   readWorkbenchAgentMessageInput, splitWorkbenchAgentMessageInput, type WorkbenchAgentMessage,
 } from "workbench-shared/workbench/thread/thread-agent-message";
 import { unwrapWorkbenchSteerDisplayInput } from "workbench-shared/workbench/thread/thread-steer-display";
+import { readDelegatedInput, readDelegatedInputText, type ThreadDelegate } from "workbench-shared/workbench/thread/thread-delegation";
+import ThreadDelegateAttribution from "../ThreadDelegateAttribution";
+import ThreadDelegatedActionRecord from "../ThreadDelegatedActionRecord";
 import {
   getAgentScreenshotSteerImages,
   isAgentScreenshotSteerUserMessage,
@@ -153,8 +157,10 @@ function ThreadHeldAnswerItem ({ answer, item, startedAt }: {
 const SET_ASIDE_LABELS: Record<WorkbenchQuestionnaireSetAside, string> = { dismissed: "Dismissed: ", todo: "Made a todo: " };
 
 /** A background answer a steer delivers, shown as its answered questionnaire with the steer's delivery state. */
-function ThreadSteerAnswerItem ({ answer, item, startedAt, withActions }: {
+function ThreadSteerAnswerItem ({ answer, delegate, item, startedAt, withActions }: {
   answer: WorkbenchSteerAnswer;
+  /** The personal agent that answered for the user. */
+  delegate: ThreadDelegate | null;
   item: UserMessageItem;
   startedAt: number | null;
   /** The message's undelivered-steer actions sit on one card only. */
@@ -178,7 +184,7 @@ function ThreadSteerAnswerItem ({ answer, item, startedAt, withActions }: {
         {answer.setAside && steerState === "unsent" ? actions : null}
       </div>
       {answer.setAside ? null : (
-        <ThreadQuestionnaireAnswerPairs actions={actions} answeredAt={answeredAt} deliveryState={steerState}
+        <ThreadQuestionnaireAnswerPairs actions={actions} answeredAt={answeredAt} delegate={delegate} deliveryState={steerState}
           pairs={buildQuestionnaireTranscriptPairs(request, answer.response)} />
       )}
     </section>
@@ -235,17 +241,31 @@ export default function ThreadUserMessageItem ({
 
   const steerState = getUserMessageDeliveryState(item);
   const isPendingInitial = isUndeliveredInitialOptimisticInputItem(item);
+  const steerAnswers = readWorkbenchSteerAnswers(item.content);
+  // A personal agent's words read as the user's, named under them; beside answers they only restate the answer, which names the agent.
+  const delegated = readDelegatedInput(item.content);
+  const delegate = delegated?.delegate ?? null;
+  // What the agent did to this thread draws as its own record of that change.
+  if (delegated?.actions.length && !steerAnswers.length) {
+    return <>{delegated.actions.map((action, index) => (
+      <ThreadDelegatedActionRecord action={action} delegate={delegated.delegate} itemId={`${item.id}:${index}`} key={index} startedAt={startedAt} />
+    ))}</>;
+  }
+  const content = !delegated ? item.content
+    : steerAnswers.length ? item.content.filter(part => part.type !== "text" || !readDelegatedInputText(part.text)) : delegated.parts;
   // Held agent messages can open the message; they show as their senders' cards ahead of the user's own words.
-  const { messages: carried, rest: ownInput } = splitWorkbenchAgentMessageInput(item.content);
+  const { messages: carried, rest: ownInput } = splitWorkbenchAgentMessageInput(content);
   // `=====` lines split one stored message into several bubbles; the agent still receives the whole message.
   const { bubbles, references } = layoutUserMessageBubbles(unwrapWorkbenchSteerDisplayInput(ownInput));
   const combined = getUserMessageCopyMarkdown(unwrapWorkbenchSteerDisplayInput(ownInput)).replaceAll("\r\n", "\n");
   const sources = mapThreadComponentSources(combined, (sourceItems ?? []).map(source => ({
     itemId: source.id,
-    sourceText: getUserMessageCopyMarkdown(unwrapWorkbenchSteerDisplayInput(splitWorkbenchAgentMessageInput(source.content).rest)),
+    sourceText: getUserMessageCopyMarkdown(unwrapWorkbenchSteerDisplayInput(
+      splitWorkbenchAgentMessageInput(readDelegatedInput(source.content)?.parts ?? source.content).rest,
+    )),
   })));
-  const answerCards = readWorkbenchSteerAnswers(item.content).map((answer, index) => (
-    <ThreadSteerAnswerItem answer={answer} item={item} key={`${item.id}:answer:${index}`} startedAt={startedAt}
+  const answerCards = steerAnswers.map((answer, index) => (
+    <ThreadSteerAnswerItem answer={answer} delegate={delegate} item={item} key={`${item.id}:answer:${index}`} startedAt={startedAt}
       withActions={!bubbles.length && index === 0} />
   ));
   const carriedCards = groupBySender(carried).map((messages, index) => (
@@ -304,7 +324,9 @@ export default function ThreadUserMessageItem ({
             />
           </div>
         ))}
-        <ThreadMessageTimestamp align="right" className="-mt-1" timestampSeconds={startedAt} />
+        {delegate ? (
+          <ThreadDelegateAttribution delegate={delegate} timestampSeconds={startedAt} />
+        ) : <ThreadMessageTimestamp align="right" className="-mt-1" timestampSeconds={startedAt} />}
       </section>
     </>
   );
@@ -337,7 +359,9 @@ function mergeSteerUserMessages(items: readonly UserMessageItem[]): UserMessageI
 
 /** Answers, held or delivered, keep their own card; the steers between them merge as usual. */
 export function ThreadUserMessageSequence ({ items, startedAt }: { items: readonly UserMessageItem[]; startedAt: number | null }) {
-  const standsAlone = (item: UserMessageItem) => readHeldAnswer(item) !== null || readWorkbenchSteerAnswers(item.content).length > 0;
+  // A personal agent's message keeps its own bubble so its attribution names only its words.
+  const standsAlone = (item: UserMessageItem) => readHeldAnswer(item) !== null || readWorkbenchSteerAnswers(item.content).length > 0
+    || readDelegatedInput(item.content) !== null;
   const runs: UserMessageItem[][] = [];
   for (const item of items) {
     const last = runs.at(-1);

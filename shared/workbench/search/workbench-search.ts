@@ -4,6 +4,8 @@
  * - WorkbenchSearchKind/Schema: the kinds of thing search finds.
  * - WorkbenchSearchRequest/Response/Result/Correction and schemas: typed workspace-search RPC contract; results carry an
  *   optional cross-source score, thread hits an optional explaining excerpt, responses the typo corrections they applied.
+ * - WorkbenchSearchThreadFilter/WorkbenchSearchPlacementScope and schema: which threads a search may find (projects, archived and
+ *   settled placement, subagents, lifecycle, activity window), shared by app search and agent thread listing.
  * - WORKBENCH_SEARCH_RESULT_LIMIT: most hits one response carries.
  * - WORKBENCH_SEARCH_KIND_LIMITS: per-kind result caps that keep every kind of hit reachable.
  * - arrangeWorkbenchSearchResults: filter hits to the requested kinds and group them into kind sections ordered by their best score.
@@ -67,6 +69,24 @@ export const WorkbenchSearchResultSchema = z.discriminatedUnion("kind", [
 export const WorkbenchSearchKindSchema = z.enum(["thread", "file", "project", "projectSetting", "action"]);
 export type WorkbenchSearchKind = z.infer<typeof WorkbenchSearchKindSchema>;
 
+const PlacementScopeSchema = z.enum(["exclude", "include", "only"]);
+export type WorkbenchSearchPlacementScope = z.infer<typeof PlacementScopeSchema>;
+
+/** Which threads a search may find; absent fields keep the app search's defaults. */
+export const WorkbenchSearchThreadFilterSchema = z.object({
+  projectIds: z.array(z.string().min(1)).min(1).max(256).optional(),
+  /** Default `exclude`. */
+  archived: PlacementScopeSchema.optional(),
+  /** Default `include`. */
+  settled: PlacementScopeSchema.optional(),
+  /** Default true. */
+  subagents: z.boolean().optional(),
+  lifecycle: z.array(z.enum(["working", "needsAttention", "completed", "stopped"])).min(1).optional(),
+  activeSince: z.number().int().nonnegative().optional(),
+  activeUntil: z.number().int().nonnegative().optional(),
+}).strict();
+export type WorkbenchSearchThreadFilter = z.infer<typeof WorkbenchSearchThreadFilterSchema>;
+
 export const WorkbenchSearchRequestSchema = z.object({
   /** Only these kinds; absent means every kind. */
   kinds: z.array(WorkbenchSearchKindSchema).min(1).optional(),
@@ -74,12 +94,18 @@ export const WorkbenchSearchRequestSchema = z.object({
   /** Threads only from `projectId`; files and settings are always project-scoped. */
   projectOnly: z.boolean().optional(),
   query: z.string(),
+  threads: WorkbenchSearchThreadFilterSchema.optional(),
+  /** Paging (either field) returns only thread hits in score order, skipping `offset` of them. */
+  offset: z.number().int().nonnegative().optional(),
+  limit: z.number().int().min(1).max(WORKBENCH_SEARCH_RESULT_LIMIT).optional(),
 }).strict();
 export const WorkbenchSearchCorrectionSchema = z.object({ from: z.string(), to: z.string() }).strict();
 export const WorkbenchSearchResponseSchema = z.object({
   /** Query words that matched nothing and were searched as these nearby spellings instead. */
   corrections: z.array(WorkbenchSearchCorrectionSchema).max(16).optional(),
   results: z.array(WorkbenchSearchResultSchema).max(WORKBENCH_SEARCH_RESULT_LIMIT),
+  /** More hits follow this page; present only when a request paged. */
+  more: z.boolean().optional(),
 }).strict();
 
 export type WorkbenchSearchRequest = z.infer<typeof WorkbenchSearchRequestSchema>;

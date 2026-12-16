@@ -66,7 +66,7 @@
 | tool docs | `<docs tools="a b">` instruction regions for specific wb tools; render only when a listed tool is visible to the caller; Stats → Tools charges their tokens evenly to those tools |
 | MCP server | User-configured external MCP server (http, npm or cli), global or scoped to one project; agents may add cli ones with `mcp_register` after user approval; agents reach its allowed tools only through `mcp_tools`/`mcp_call`, identically across providers |
 | thread MCP server | MCP server URL an agent connected with `mcp_connect` after user approval; only its thread sees it, until the turn ends |
-| MCP event | Occurrence an MCP server reports through the MCP events extension (SEP-3415; draft-sketch servers still work); delivered as an untrusted message to threads subscribed with `mcp_subscribe` after user approval or an always-allow. Server `wb` offers Workbench's own: timers, thread completion, untriaged feedback, Git arc proposals and sandboxed script polls |
+| MCP event | Occurrence an MCP server reports through the MCP events extension (SEP-3415; draft-sketch servers still work); delivered as an untrusted message to threads subscribed with `mcp_subscribe` after user approval or the thread's grant. Server `wb` offers Workbench's own: timers, thread completion, untriaged feedback, Git arc proposals and sandboxed script polls |
 | listening thread | Thread holding MCP event subscriptions; idle it shows waiting for events, events start its turns, and snooze survives them |
 | network grant | A target daemon's record letting one thread on another daemon reach one exact thread, folder or feedback source there; written only by an app executing the user's approval |
 | relay standby | An app's connection to an awake daemon held only so its agents can relay through the app; never keeps the daemon awake |
@@ -74,3 +74,5 @@
 | trust probe | `verify.<label>.wb.inthedark.boo`, never-browsed SAN on every private leaf; browser HTTPS proof fetches it so click-through exceptions cannot fake root trust |
 | chat | UI name for a top-level thread in the app's same-device daemon project; runs the daemon workflow |
 | scratch folder | A thread's private folder under the daemon data root, writable in its sandbox; removed when the thread is archived, or a subagent settled |
+| thread grant | A standing permission one thread holds after the user's Always answer (event subscription or delegated action); listed and revocable in its status row |
+| delegated action | Something a personal agent did in another thread for the user through `act_*` tools (answer, approve, message, review, manage, launch); recorded in the target thread with a byline naming the agent |

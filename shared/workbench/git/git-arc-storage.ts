@@ -144,7 +144,8 @@ export const GIT_ARC_THREAD_REFS = "refs/worktree/workbench/threads";
 /** Provider-keyed storage from before owners were keyed by thread id alone; only the storage converter and history rewrites read it. */
 export const LEGACY_GIT_ARC_AGENT_REFS = "refs/worktree/agents";
 
-export type GitArcThreadRefKind = "arc-stash" | "claim-loss" | "edit-session" | "process-documents";
+/** `process-documents-scratch` backs up documents in the thread's scratch folder, its tree relative to that folder. */
+export type GitArcThreadRefKind = "arc-stash" | "claim-loss" | "edit-session" | "process-documents" | "process-documents-scratch";
 
 function threadPrefix(threadId: string) {
   return `${GIT_ARC_THREAD_REFS}/${normalizeThreadId(threadId)}`;

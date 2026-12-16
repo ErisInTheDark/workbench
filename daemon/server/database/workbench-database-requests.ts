@@ -14,6 +14,7 @@ import { networkRequests } from "./requests/network.ts";
 import { projectRequests } from "./requests/projects.ts";
 import { statsRequests } from "./requests/stats.ts";
 import { threadFactRequests } from "./requests/thread-facts.ts";
+import { threadGrantRequests } from "./requests/thread-grants.ts";
 import { threadStateRequests } from "./requests/thread-state.ts";
 import { transcriptRequests } from "./requests/transcript.ts";
 
@@ -25,6 +26,7 @@ export const workbenchDatabaseRequests = {
   ...projectRequests,
   ...statsRequests,
   ...threadFactRequests,
+  ...threadGrantRequests,
   ...threadStateRequests,
   ...transcriptRequests,
 };

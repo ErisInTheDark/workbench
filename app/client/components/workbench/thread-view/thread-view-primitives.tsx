@@ -2,7 +2,7 @@
  * Exports:
  * - ThreadTextBlock: render wrapped plain thread text with optional monospace styling.
  * - ThreadCommandStageParts: one summary stage's display parts (text, code, paths, threads, inline skill components) in a row.
- * - ThreadApprovalGlyph: shield marking a tool's approval request or outcome.
+ * - ThreadApprovalGlyph: shield marking a tool's approval request or outcome, naming the personal agent that decided it for the user.
  * - ThreadExpensiveGlyph: weight marking a wb shell command that queues for a machine-wide expensive slot.
  * - ThreadCommandSummary: render the compact command summary label used in thread turns, led by any approval, expensive and background-shell glyphs; `line` fits one step-row line.
  */
@@ -228,7 +228,7 @@ export function ThreadCommandStageParts ({
 
 interface SummaryGlyph { Icon: typeof ShieldCheckIcon; label: string; detail?: string }
 
-const APPROVAL_GLYPHS: Record<ThreadItemApprovalState, SummaryGlyph> = {
+const APPROVAL_GLYPHS: Record<ThreadItemApprovalState["kind"], SummaryGlyph> = {
   pending: { Icon: ShieldQuestionIcon, label: "Requesting approval" },
   approved: { Icon: ShieldCheckIcon, label: "Approved" },
   autoApproved: { Icon: ShieldCogCornerIcon, label: "Auto-approved", detail: "By a saved preference" },
@@ -244,8 +244,10 @@ function ThreadSummaryGlyph ({ Icon, label, detail }: SummaryGlyph) {
   );
 }
 
+/** A personal agent's decision keeps its glyph and names the agent in the tooltip. */
 export function ThreadApprovalGlyph ({ state }: { state: ThreadItemApprovalState }) {
-  return <ThreadSummaryGlyph {...APPROVAL_GLYPHS[state]} />;
+  const glyph = APPROVAL_GLYPHS[state.kind];
+  return <ThreadSummaryGlyph {...glyph} {...state.delegate ? { detail: `Via ${state.delegate.title || "a personal agent"}` } : {}} />;
 }
 
 export function ThreadExpensiveGlyph () {

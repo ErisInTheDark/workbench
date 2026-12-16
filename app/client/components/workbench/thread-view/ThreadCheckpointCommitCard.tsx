@@ -409,8 +409,8 @@ export default function ThreadCheckpointCommitCard({
           <span>Committed</span>
           {committedSha ? <span className="font-mono text-text">{committedSha.slice(0, 8)}</span> : null}
         </span>
-      ) : proposal?.status === "superseded" ? (
-        <span className="text-[0.78em] text-fg/muted">Superseded</span>
+      ) : proposal?.status === "superseded" || proposal?.status === "rescinded" ? (
+        <span className="text-[0.78em] text-fg/muted">{proposal.status === "superseded" ? "Superseded" : "Rescinded"}</span>
       ) : committedOutsideProposal ? (
         <span
           className="inline-flex items-center gap-2 text-[0.78em] text-fg/muted"
