@@ -1,7 +1,12 @@
 /* No production exports. Protect that `wb vis read` tells the agent which questions the user locked, apart from open ones. */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatVisControls, visLockId } from "./vis-contract";
+import { formatVisControls, visLockId, visReferenceText } from "./vis-contract";
+
+test("a dragged reference stays one token whatever its id holds", () => {
+  assert.equal(visReferenceText({ kind: "question", id: "delegate-look" }), "#[vis:question/delegate-look]");
+  assert.equal(visReferenceText({ kind: "story", id: "Odd ]title\nhere" }), "#[vis:story/Odd title here]");
+});
 
 function read(controls: Record<string, string>) {
   const [open, locked = ""] = formatVisControls({ controls, live: true, path: "a.tsx" }).split("Locked by the user");

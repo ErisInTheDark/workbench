@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - default PlaintextEditable: plaintext input with autofocus, overlays, portal-isolated mention suggestions and an optional single-line mode.
+ * - default PlaintextEditable: plaintext input with autofocus, overlays, portal-isolated mention suggestions, an optional single-line mode,
+ *   and optionally text drops from in-app drags.
  * - PlaintextEditableHandle: focus, insert (at the caret or a drop point) or apply guarded in-place text edits.
  * - PlaintextHighlight: one overlay range and its classes.
  * - threadPlaintextEditableClassName: shared Tailwind styling for thread text editors.
@@ -28,6 +29,7 @@ import type { VoiceSelection } from "workbench-shared/workbench/voice/voice-docu
 import { attachmentReferenceDragType, attachmentReferences, type AttachmentTextEdit } from "workbench-shared/workbench/thread/attachment-references";
 import { applyPlaintextEdits, mapPlaintextOffset, selectPlaintextRange } from "./plaintext-edits";
 import { getCaretRangeFromPoint } from "../../../workbench/dom/selection/selection-dom";
+import ComposerTextDropTarget from "./ComposerTextDropTarget";
 
 export interface PlaintextEditableHandle {
   focus(offset?: number): void;
@@ -233,6 +235,7 @@ function InlineMentionSuggestionsPopup ({
 }
 
 export default function PlaintextEditable ({
+  acceptsDraggedText = false,
   ariaLabel,
   autoFocus = false,
   attachmentCount,
@@ -259,6 +262,8 @@ export default function PlaintextEditable ({
   spellCheck = false,
   value,
 }: {
+  /** Things dragged in-app that text can take (threads, vis story and question titles) insert their text where dropped. */
+  acceptsDraggedText?: boolean;
   ariaLabel?: string;
   autoFocus?: boolean;
   attachmentCount?: number;
@@ -359,6 +364,12 @@ export default function PlaintextEditable ({
       if (!onEditError) throw error;
       onEditError(error instanceof Error ? error : new Error("Unable to insert the attachment reference."));
     } finally { applyingEdits.current = false; }
+  };
+  /** Where a drop at this viewport point would insert, matching `insertTextAt`; null off the text. */
+  const caretRectAt = (point: { x: number; y: number }) => {
+    const element = elementRef.current;
+    const range = element ? getCaretRangeFromPoint(point.x, point.y) : null;
+    return range && element!.contains(range.startContainer) ? getCollapsedRangeRect(range) : null;
   };
   const insertTextAt = (point: { x: number; y: number }, text: string) => {
     const element = elementRef.current;
@@ -548,6 +559,7 @@ export default function PlaintextEditable ({
     <>
       <div ref={containerRef} className="group/voice-field relative" onPointerEnter={syncVoiceFontSize} onFocusCapture={syncVoiceFontSize}>
         <VoiceInputControl voice={{ ...voice, begin: () => { if (!isComposingRef.current) voice.begin(); } }} />
+        {acceptsDraggedText && !readOnly && !disabled ? <ComposerTextDropTarget caretAt={caretRectAt} onDrop={(text, point) => insertTextAt(point, text)} /> : null}
         <div
           aria-hidden="true"
           className={joinClasses(

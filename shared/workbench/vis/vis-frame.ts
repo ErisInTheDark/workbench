@@ -17,16 +17,24 @@
  * - visFrameThemeMessage: the card's message repainting a running frame in the app's palette.
  * - acceptVisFrameControl: the control change a frame message may forward to Workbench, or null.
  * - readVisFrameHeight: the clamped content height a frame message reports, or null.
+ * - VisReferenceDrag/VisReferenceDragPhase/readVisFrameReferenceDrag/VIS_REFERENCE_DRAG_THRESHOLD_PX: one phase of a story or
+ *   question the user drags out of the frame (`wb.dragReference`), forwarded pointer by pointer since native drags cannot
+ *   leave a cross-origin frame.
  * - VIS_FRAME_MIN_HEIGHT/VIS_FRAME_MAX_HEIGHT: bounds of a reported frame height, in CSS pixels.
  */
 import type { WorkbenchTheme } from "../settings/workbench-setting-definitions";
-import { VIS_MAX_CONTROL_ID_LENGTH, VIS_MAX_CONTROL_VALUE_LENGTH, type VisControls } from "./vis-contract";
+import {
+  VIS_MAX_CONTROL_ID_LENGTH, VIS_MAX_CONTROL_VALUE_LENGTH, VisReferenceKindSchema, type VisControls, type VisReference,
+} from "./vis-contract";
 
 const CONTROL_KIND = "workbench-vis-control";
 const CONTROLS_KIND = "workbench-vis-controls";
 const HEIGHT_KIND = "workbench-vis-height";
 const THEME_KIND = "workbench-vis-theme";
 const SETTLED_KIND = "workbench-vis-settled";
+const REFERENCE_DRAG_KIND = "workbench-vis-reference-drag";
+export const VIS_REFERENCE_DRAG_THRESHOLD_PX = 5;
+const MAX_REFERENCE_LABEL_LENGTH = 200;
 export const VIS_FRAME_MIN_HEIGHT = 48;
 /** Pages sized from the viewport grow with every report; the cap ends that loop. */
 export const VIS_FRAME_MAX_HEIGHT = 6_000;
@@ -78,6 +86,25 @@ const SETTLE_SCRIPT = `var nativeSet=window.setTimeout,nativeClear=window.clearT
   + `window.addEventListener("load",function(){loaded=true;bump();});`;
 
 /**
+ * Browsers never let a native drag leave a cross-origin frame, so the page forwards the pointer instead: past
+ * VIS_REFERENCE_DRAG_THRESHOLD_PX it captures the pointer, which keeps its events coming while it is over the card's page,
+ * and posts each phase in frame coordinates. The click that ends a drag is swallowed, so a dragged title never toggles.
+ */
+const DRAG_SCRIPT = `var dragging=false;function dragReference(event,reference){`
+  + `if(dragging||!event||event.button!==0||event.pointerType==="touch"||!reference)return;`
+  + `var target=event.currentTarget||event.target,pointer=event.pointerId,x0=event.clientX,y0=event.clientY,active=false;dragging=true;`
+  + `var ref={kind:String(reference.kind),id:String(reference.id),label:String(reference.label)};`
+  + `function send(phase,e){post({kind:"${REFERENCE_DRAG_KIND}",phase:phase,x:e.clientX,y:e.clientY,width:window.innerWidth,reference:ref});}`
+  + `function move(e){if(e.pointerId!==pointer)return;if(!active){if(Math.hypot(e.clientX-x0,e.clientY-y0)<${VIS_REFERENCE_DRAG_THRESHOLD_PX})return;`
+  + `active=true;try{target.setPointerCapture(pointer);}catch(error){}send("start",e);}e.preventDefault();send("move",e);}`
+  + `function swallow(c){c.preventDefault();c.stopPropagation();}`
+  + `function stop(e,phase){if(e.pointerId!==pointer)return;dragging=false;window.removeEventListener("pointermove",move,true);`
+  + `window.removeEventListener("pointerup",up,true);window.removeEventListener("pointercancel",cancel,true);if(!active)return;send(phase,e);`
+  + `window.addEventListener("click",swallow,true);setTimeout(function(){window.removeEventListener("click",swallow,true);},0);}`
+  + `function up(e){stop(e,"end");}function cancel(e){stop(e,"cancel");}`
+  + `window.addEventListener("pointermove",move,true);window.addEventListener("pointerup",up,true);window.addEventListener("pointercancel",cancel,true);}`;
+
+/**
  * `wb.state` holds the file's synced controls. A page's own `set` updates it at once and posts the JSON text to the card,
  * which stores it; state the card relays (another device, a later reload) replaces it. Values are copy-on-write, so
  * an unchanged control keeps its identity for React's external-store reads. Embedded pages also report their content
@@ -95,8 +122,8 @@ const BRIDGE_SCRIPT = (initial: string, theme: WorkbenchTheme | null, audience: 
   + `if(json.length>${VIS_MAX_CONTROL_VALUE_LENGTH})throw new RangeError("wb.state.set is limited to ${VIS_MAX_CONTROL_VALUE_LENGTH} characters of JSON.");`
   + `var next=Object.assign({},values);next[id]=JSON.parse(json);values=next;notify();post({kind:"${CONTROL_KIND}",id:id,value:json});},`
   + `subscribe:function(listener){listeners.push(listener);return function(){listeners=listeners.filter(function(other){return other!==listener;});};}`
-  + `});var grader=null;`
-  + `window.wb=Object.freeze({state:state,audience:${JSON.stringify(audience)},grader:function(next){grader=typeof next==="function"?next:null;}});`
+  + `});var grader=null;${DRAG_SCRIPT}`
+  + `window.wb=Object.freeze({state:state,audience:${JSON.stringify(audience)},grader:function(next){grader=typeof next==="function"?next:null;},dragReference:dragReference});`
   + `window.addEventListener("message",function(event){var data=event.data;if(event.source!==parent||!data)return;`
   + `if(data.kind==="${THEME_KIND}"){theme(data.theme);return;}`
   + `if(data.kind==="${VIS_FRAME_GRADE_REQUEST_KIND}"){if(!grader){post({kind:"${VIS_FRAME_GRADE_REPORT_KIND}",report:null});return;}`
@@ -197,6 +224,34 @@ export function acceptVisFrameControl(input: { fromOwnFrame: boolean; frameFocus
     return null;
   }
   return { id, value };
+}
+
+export type VisReferenceDragPhase = "start" | "move" | "end" | "cancel";
+export interface VisReferenceDrag {
+  phase: VisReferenceDragPhase;
+  /** Pointer position in the frame's own viewport. */
+  x: number;
+  y: number;
+  /** The frame viewport's width in its own pixels, so the card can scale the position onto a scaled frame. */
+  width: number;
+  reference: VisReference & { label: string };
+}
+const DRAG_PHASES: readonly VisReferenceDragPhase[] = ["start", "move", "end", "cancel"];
+
+/** One phase of a story or question the user drags out of the card's own frame; a drag only inserts text where the user drops it. */
+export function readVisFrameReferenceDrag(input: { fromOwnFrame: boolean; data: unknown }): VisReferenceDrag | null {
+  if (!input.fromOwnFrame) return null;
+  const message = messageOf(input.data, REFERENCE_DRAG_KIND);
+  const phase = DRAG_PHASES.find(candidate => candidate === message?.phase);
+  const { x, y, width, reference } = message ?? {};
+  if (!phase || typeof x !== "number" || !Number.isFinite(x) || typeof y !== "number" || !Number.isFinite(y)) return null;
+  if (typeof width !== "number" || !Number.isFinite(width) || width <= 0) return null;
+  if (typeof reference !== "object" || reference === null) return null;
+  const { kind, id, label } = reference as Record<string, unknown>;
+  const parsedKind = VisReferenceKindSchema.safeParse(kind);
+  if (!parsedKind.success || typeof id !== "string" || !id.trim() || id.length > VIS_MAX_CONTROL_ID_LENGTH) return null;
+  if (typeof label !== "string" || !label.trim() || label.length > MAX_REFERENCE_LABEL_LENGTH) return null;
+  return { phase, x, y, width, reference: { kind: parsedKind.data, id, label } };
 }
 
 /** A height is harmless, so it needs only the card's own frame, not focus. */

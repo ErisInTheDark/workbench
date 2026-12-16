@@ -3,13 +3,13 @@
  * - holdsStories: whether a node lays out Stories itself, so a wrapper must not frame it as one mockup.
  * - MockupStage: the dashed frame around a story's or an Options preview's product surface, set apart from the vis; agent
  *   checks grade what each option visibly changes inside it.
- * - default Story: one user story of a mockup, folding under its caption: its collapsible design questions, its
- *   collapsible tuning sliders, then its mockup stage.
+ * - default Story: one user story of a mockup, folding under its caption (whose title the user drags into notes as a
+ *   reference): its collapsible design questions, its collapsible tuning sliders, then its mockup stage.
  */
 import { Children, Fragment, isValidElement, type ReactNode } from "react";
 import Disclosure from "../ui/Disclosure";
 import { QuestionGroup, questionIds, useLockedCount } from "./Question";
-import { useVisState } from "./vis-bridge";
+import { useVisState, visReferenceDragProps } from "./vis-bridge";
 import { useVisGradeStage } from "./vis-grade";
 
 /** Whether a node lays out Stories itself (through fragments), so it brings its own stages. */
@@ -92,7 +92,12 @@ export default function Story({ children, description, id, layout = "stack", que
         summaryClassName="-ml-4 items-start! gap-0! [&>svg]:mt-1.5"
         summary={
           <header>
-            <h2 className="text-lg font-semibold text-text">{title}</h2>
+            <h2
+              className="cursor-grab select-none text-lg font-semibold text-text active:cursor-grabbing"
+              {...visReferenceDragProps({ kind: "story", id: id ?? title, label: title })}
+            >
+              {title}
+            </h2>
             {description ? <p className="mt-0.5 text-sm text-fg/muted">{description}</p> : null}
           </header>
         }

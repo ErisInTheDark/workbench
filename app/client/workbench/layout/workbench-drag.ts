@@ -6,10 +6,11 @@
  * - WorkbenchThreadDragAction/WorkbenchThreadDragPreview: icon-led action context for the cursor ghost.
  * - WorkbenchDraggedReference: a composer reference that can leave its thread: feedback with its daemon, update issues, and todos.
  * - WorkbenchThreadDragSection/WorkbenchThreadRowDragPayload/WorkbenchReferenceDragPayload/WorkbenchFilesDragPayload/WorkbenchDragPayload:
- *   drag payloads for threads, folders, references, bare thread identities, and OS files.
+ *   drag payloads for threads, folders, references, bare thread identities, vis story and question titles, and OS files.
  * - isWorkbenchThreadRowDragPayload/isWorkbenchReferenceDragPayload/isWorkbenchFilesDragPayload/canMoveWorkbenchThreadRowToSection:
  *   classify drags and preserve placement boundaries.
  * - workbenchDragThreadId: the existing thread a payload names, if any.
+ * - workbenchDragText: the text a payload inserts where it is dropped into text.
  */
 
 import type { PresentationDraftReference } from "workbench-shared/state/workbench-presentation-state";
@@ -17,6 +18,7 @@ import type { ComposerReference } from "workbench-shared/workbench/thread/compos
 import type { WorkbenchThreadDisplaySection } from "workbench-shared/workbench/thread/thread-display-order";
 import type { ThreadDisplayKey } from "workbench-shared/workbench/identity";
 import type { WorkbenchThreadTarget } from "workbench-shared/workbench/thread/thread-state";
+import { visReferenceText, type VisReference } from "workbench-shared/workbench/vis/vis-contract";
 
 export const WORKBENCH_THREAD_ORDER_DROP_TARGET_ID = "workbench/thread-order";
 export const WORKBENCH_THREAD_PRIORITY_DROP_TARGET_ID = "workbench/thread-priority";
@@ -76,6 +78,11 @@ export type WorkbenchDragPayload =
     readonly type: "thread";
   }
   | {
+    /** A story or question title dragged out of a vis frame. */
+    readonly reference: VisReference;
+    readonly type: "vis-reference";
+  }
+  | {
     /** Files dragged in from outside the app. The browser hides them until drop, so hover payloads carry an empty list. */
     readonly count: number;
     readonly files: readonly File[];
@@ -101,6 +108,12 @@ export function isWorkbenchReferenceDragPayload(payload: WorkbenchDragPayload | 
 export function workbenchDragThreadId(payload: WorkbenchDragPayload | null): string | null {
   if (payload?.type === "thread") return payload.threadId;
   return isWorkbenchThreadRowDragPayload(payload) && payload.target.kind === "provider" ? payload.target.threadId : null;
+}
+
+/** What dropping the payload into text inserts: a thread's id, or a vis reference; null for payloads text cannot take. */
+export function workbenchDragText(payload: WorkbenchDragPayload | null): string | null {
+  if (payload?.type === "vis-reference") return visReferenceText(payload.reference);
+  return workbenchDragThreadId(payload);
 }
 
 export function canMoveWorkbenchThreadRowToSection(

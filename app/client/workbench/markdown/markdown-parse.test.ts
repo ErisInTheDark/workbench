@@ -25,6 +25,11 @@ test("attachment mentions are not filesystem links and code examples remain lite
   ]);
 });
 
+test("dragged vis references stay plain text, never filesystem links", () => {
+  const nodes = parseInlineMarkdown("see #[vis:question/delegate-look] and #[vis:story/Proposals]", { profile: "thread" });
+  assert.deepEqual(nodes.filter(node => node.type !== "text"), []);
+});
+
 test("thread sections split prose at top-level plans and mode changes only", () => {
   const markdown = [
     "intro **text**",

@@ -19,6 +19,7 @@
 import type { CooperativeWorkBudget } from "../state/cooperative-work";
 import type { WorkbenchSkillSummary } from "workbench-shared/types";
 import { resolveWorkbenchSkillMention, workbenchSkillMentionAliases } from "workbench-shared/workbench/thread/thread-skill-mentions";
+import { VIS_REFERENCE_PREFIX } from "workbench-shared/workbench/vis/vis-contract";
 import {
   type WorkspaceFileLinkRoot,
   normalizeWorkbenchPath,
@@ -974,6 +975,11 @@ export async function buildInlineMentionCandidatesCooperatively(
   return sources;
 }
 
+/** `#[attach:N]` and `#[vis:…]` share file-link brackets but name no file. */
+function isReferenceToken(value: string) {
+  return value.startsWith("attach:") || value.startsWith(VIS_REFERENCE_PREFIX);
+}
+
 function stripTrailingPunctuation(value: string) {
   return value.replace(TRAILING_PUNCTUATION_PATTERN, "");
 }
@@ -1022,7 +1028,7 @@ function parseInlineMentionTokens(text: string): ParsedInlineMentionToken[] {
       const closeIndex = text.indexOf("]", index + 2);
       const lineEndIndex = getLineEndIndex(text, index + 2);
       if (closeIndex !== -1 && closeIndex <= lineEndIndex) {
-        if (text.slice(index + 2, closeIndex).startsWith("attach:")) {
+        if (isReferenceToken(text.slice(index + 2, closeIndex))) {
           index = closeIndex;
           continue;
         }
@@ -1100,7 +1106,7 @@ function parseActiveInlineMentionToken(text: string, caretOffset: number): Parse
     }
 
     const rawValueStart = explicitBoundary ? index + 2 : index + 1;
-    if (explicitBoundary && text.slice(rawValueStart, caretOffset).startsWith("attach:")) return null;
+    if (explicitBoundary && isReferenceToken(text.slice(rawValueStart, caretOffset))) return null;
     if (rawValueStart > caretOffset) {
       continue;
     }

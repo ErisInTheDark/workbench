@@ -252,6 +252,7 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
     });
   };
   const answerEditorProps = (id: string) => ({
+    acceptsDraggedText: true,
     attachmentCount: attachments.length,
     onEditError: (error: Error) => editing.session.reportError(error, "Unable to edit attachment references."),
     ref: (editor: PlaintextEditableHandle | null) => {

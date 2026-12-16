@@ -2,12 +2,13 @@
  * Tests:
  * - pointer threshold, boundary-gated proximity, scoped target delivery, geometry caching, final-coordinate drop, cancellation, and cleanup.
  * - OS file drags: file-only targets, dropped file delivery, swallowed misses, and leaving the window.
+ * - forwarded drags: target selection and drop from reported positions, one at a time, stale handles inert.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
 
 import WorkbenchDragController from "./WorkbenchDragController";
-import { WORKBENCH_FILE_DROP_TARGET_ID, WORKBENCH_THREAD_ORDER_DROP_TARGET_ID } from "./workbench-drag";
+import { WORKBENCH_COMPOSER_TEXT_DROP_TARGET_ID, WORKBENCH_FILE_DROP_TARGET_ID, WORKBENCH_THREAD_ORDER_DROP_TARGET_ID } from "./workbench-drag";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 
 const fixtureIdentityValues = {
@@ -169,6 +170,50 @@ test("OS file drags reach only file targets, deliver the dropped files, and swal
     assert.equal(controller.getSnapshot().active, false, "leaving the window ends the drag");
     stop();
     assert.equal(viewListeners.size, 0);
+    controller.dispose();
+  } finally {
+    if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow); else Reflect.deleteProperty(globalThis, "window");
+    if (originalDocument) Object.defineProperty(globalThis, "document", originalDocument); else Reflect.deleteProperty(globalThis, "document");
+  }
+});
+
+test("forwarded drags select and drop on targets like pointer drags, and a cancelled or replaced handle does nothing", () => {
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const originalDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { addEventListener: () => undefined, removeEventListener: () => undefined } });
+  Object.defineProperty(globalThis, "document", { configurable: true, value: { body: { style: {} }, elementFromPoint: () => null } });
+  try {
+    const controller = new WorkbenchDragController();
+    const dropped: string[] = [];
+    controller.registerTarget({
+      boundary: null, dropTargetId: WORKBENCH_COMPOSER_TEXT_DROP_TARGET_ID,
+      element: { getBoundingClientRect: () => ({ bottom: 10, left: 0, right: 10, top: 0 }) } as unknown as HTMLElement,
+      onDrop: (payload, point) => { if (payload.type === "vis-reference") dropped.push(`${payload.reference.id}@${point.x}`); },
+    });
+    const options = {
+      dropTargetIds: [WORKBENCH_COMPOSER_TEXT_DROP_TARGET_ID], label: "Look",
+      payload: { type: "vis-reference" as const, reference: { kind: "question" as const, id: "look" } },
+    };
+    const drag = controller.beginForwarded(options)!;
+    assert.equal(controller.beginForwarded(options), null, "one drag at a time");
+    drag.move(50, 50);
+    assert.equal(controller.getSnapshot().selectedRegistrationId, null);
+    drag.move(5, 5);
+    assert.notEqual(controller.getSnapshot().selectedRegistrationId, null);
+    drag.drop(6, 5);
+    assert.deepEqual(dropped, ["look@6"]);
+    assert.equal(controller.getSnapshot().active, false);
+    drag.drop(6, 5);
+    assert.deepEqual(dropped, ["look@6"], "a finished handle drops nothing");
+
+    const cancelled = controller.beginForwarded(options)!;
+    cancelled.move(5, 5);
+    cancelled.cancel();
+    assert.equal(controller.getSnapshot().active, false);
+    const next = controller.beginForwarded(options)!;
+    cancelled.drop(5, 5);
+    assert.deepEqual(dropped, ["look@6"], "an old handle never drops the next drag");
+    next.cancel();
     controller.dispose();
   } finally {
     if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow); else Reflect.deleteProperty(globalThis, "window");

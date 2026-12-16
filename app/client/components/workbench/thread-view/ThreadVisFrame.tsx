@@ -4,19 +4,23 @@
  *   reaches its own origin (storage, its project's files) but never the app's or the internet; a standalone document
  *   (such as a code block preview) runs opaque with no network instead. Its `window.wb` bridge
  *   starts from the file's stored control state, painted in the app's theme; the frame takes the height its page reports,
- *   follows control state set elsewhere, and forwards its own control changes to `onControl` only while focused.
+ *   follows control state set elsewhere, and forwards its own control changes to `onControl` only while focused. With
+ *   `referenceDrags`, story and question titles dragged out of the page follow the app's drag into text fields.
  *   Fullscreen lifts it over the whole page, with a close button, without reloading its page.
  */
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { VisControls } from "workbench-shared/workbench/vis/vis-contract";
+import { visReferenceText, type VisControls } from "workbench-shared/workbench/vis/vis-contract";
 import {
-  acceptVisFrameControl, frameVisDocument, readVisFrameHeight, VIS_FRAME_SANDBOX, VIS_STANDALONE_SANDBOX,
-  visFrameControlsMessage, visFrameThemeMessage,
+  acceptVisFrameControl, frameVisDocument, readVisFrameHeight, readVisFrameReferenceDrag, VIS_FRAME_SANDBOX, VIS_STANDALONE_SANDBOX,
+  visFrameControlsMessage, visFrameThemeMessage, type VisReferenceDrag,
 } from "workbench-shared/workbench/vis/vis-frame";
 import { VIS_THEME_PARAM } from "workbench-shared/workbench/vis/vis-url";
 import useDocumentTheme from "../../../workbench/app/use-document-theme";
+import { WORKBENCH_COMPOSER_TEXT_DROP_TARGET_ID } from "../../../workbench/layout/workbench-drag";
+import type { WorkbenchForwardedDrag } from "../../../workbench/layout/WorkbenchDragController";
+import { useWorkbenchDrag } from "../drag/workbench-drag-context";
 import IconButton from "../../ui/IconButton";
 import { XIcon } from "../workbench-icons";
 
@@ -43,9 +47,11 @@ type ThreadVisFramePage = { src: string } | { document: string };
 
 /** `className` styles the frame's box; its height follows the page's content. */
 export default function ThreadVisFrame({
-  className = "", controls = NO_CONTROLS, fullscreen = false, onControl, onExitFullscreen, page, title,
+  className = "", controls = NO_CONTROLS, fullscreen = false, onControl, onExitFullscreen, page, referenceDrags = false, title,
 }: {
   className?: string;
+  /** Story and question titles the page lets the user drag become vis references in text fields they are dropped on. */
+  referenceDrags?: boolean;
   /** The file's stored control state; snapshots show their page without it. */
   controls?: VisControls;
   page: ThreadVisFramePage;
@@ -113,9 +119,40 @@ export default function ThreadVisFrame({
   }, [controls]);
   /** The page starts from the state stored when it was served; this catches it up on anything since, and the theme. */
   const onLoad = () => {
+    // A page that reloads mid-drag never reports how it ended.
+    forwardedRef.current?.cancel();
+    forwardedRef.current = null;
     postToFrame(frameRef.current, visFrameControlsMessage(currentRef.current), originRef.current);
     postToFrame(frameRef.current, visFrameThemeMessage(themeRef.current), originRef.current);
   };
+  const dragController = useWorkbenchDrag.optional();
+  const dragControllerRef = useRef(dragController);
+  dragControllerRef.current = referenceDrags ? dragController : null;
+  const forwardedRef = useRef<WorkbenchForwardedDrag | null>(null);
+  /** The page reports pointer positions in its own viewport pixels; the frame's box scales and places them on this page. */
+  const followReferenceDrag = (drag: VisReferenceDrag, frame: HTMLIFrameElement) => {
+    const box = frame.getBoundingClientRect();
+    const scale = box.width / drag.width;
+    const x = box.left + drag.x * scale;
+    const y = box.top + drag.y * scale;
+    if (drag.phase === "start") {
+      const reference = { kind: drag.reference.kind, id: drag.reference.id };
+      forwardedRef.current?.cancel();
+      // The ghost shows the very text the drop inserts, as a text drag would.
+      forwardedRef.current = dragControllerRef.current?.beginForwarded({
+        dropTargetIds: [WORKBENCH_COMPOSER_TEXT_DROP_TARGET_ID],
+        label: visReferenceText(reference),
+        payload: { type: "vis-reference", reference },
+      }) ?? null;
+    }
+    const forwarded = forwardedRef.current;
+    if (!forwarded) return;
+    if (drag.phase === "end" || drag.phase === "cancel") forwardedRef.current = null;
+    if (drag.phase === "end") forwarded.drop(x, y);
+    else if (drag.phase === "cancel") forwarded.cancel();
+    else forwarded.move(x, y);
+  };
+  useEffect(() => () => { forwardedRef.current?.cancel(); }, []);
   useEffect(() => {
     const receive = (event: MessageEvent) => {
       const frame = frameRef.current;
@@ -123,6 +160,11 @@ export default function ThreadVisFrame({
       const reported = readVisFrameHeight({ fromOwnFrame, data: event.data });
       if (reported !== null) {
         setHeight(reported);
+        return;
+      }
+      const drag = readVisFrameReferenceDrag({ fromOwnFrame, data: event.data });
+      if (drag) {
+        followReferenceDrag(drag, frame!);
         return;
       }
       if (!onControlRef.current) return;

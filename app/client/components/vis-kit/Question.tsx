@@ -6,7 +6,7 @@
  * - Question: one labelled design question answered by option pills or a slider; its pick is synced under `id`, which
  *   `useVisVariant(id, ...)` or `useVisValue(id, ...)` in real components reads directly, so a mockup needs no glue
  *   between the question and what it changes; a dragged slider is followed live. The user locks a settled question,
- *   which shrinks it to its pick. Agent checks grade its options (or a slider's ends).
+ *   which shrinks it to its pick; its label drags into notes as a reference. Agent checks grade its options (or a slider's ends).
  * - QuestionGroup: lays out one story's questions, stacked or in a row, or shrunk to their current picks on one line.
  * - questionIds: the ids of the Questions a questions node holds, through fragments.
  * - useLockedCount: how many of the given question ids the user has locked.
@@ -19,7 +19,7 @@ import PressDragSlider from "../ui/PressDragSlider";
 import RadioRow from "../ui/RadioRow";
 import { sliderAccentColour } from "../ui/slider-colours";
 import { LockIcon, UnlockIcon } from "../workbench/workbench-icons";
-import { isAgentCheck, useVisState } from "./vis-bridge";
+import { isAgentCheck, useVisState, visReferenceDragProps } from "./vis-bridge";
 import { useVisGradeQuestion } from "./vis-grade";
 import { previewVisValue } from "./vis-variants";
 
@@ -57,13 +57,14 @@ function QuestionFrame({ children, id, kind, label, onLock, picked, stale }: {
 }) {
   const mode = useContext(QuestionModeContext);
   const [locked, setLocked] = useVisState(visLockId(id), false);
+  const drag = { className: "cursor-grab select-none active:cursor-grabbing", ...visReferenceDragProps({ kind: "question", id, label }) };
 
   if (mode === "line") return <QuestionPick label={label} locked={locked} picked={picked} />;
   if (locked) {
     // One run of text, so a narrow column wraps it like a sentence.
     return (
       <div className="min-w-0 text-[0.8rem] leading-5">
-        <span className="text-fg/muted">{label}</span>{" "}
+        <span {...drag} className={`text-fg/muted ${drag.className}`}>{label}</span>{" "}
         <span className="font-medium text-text">{picked}</span>
         <IconButton
           className="-my-0.5 ml-0.5 align-middle"
@@ -108,7 +109,7 @@ function QuestionFrame({ children, id, kind, label, onLock, picked, stale }: {
           ${column && kind === "pills" ? "@md/questions:pt-1.5" : ""}
         `}
       >
-        <span>{label}</span>
+        <span {...drag}>{label}</span>
         {lock}
       </span>
       <div className="flex min-w-0 flex-col gap-0.5">

@@ -1,10 +1,10 @@
-/* No production exports. Protect the vis frame bridge: the app's palette, injected control state, page-set controls and parent-synced controls, which frame messages become control changes (own focused frame, bounded id and JSON), frame heights, when an agent's check page counts as settled, the control overrides a check page hands its frame, and grade requests between them. */
+/* No production exports. Protect the vis frame bridge: the app's palette, injected control state, page-set controls and parent-synced controls, which frame messages become control changes (own focused frame, bounded id and JSON), frame heights, forwarded reference drags, when an agent's check page counts as settled, the control overrides a check page hands its frame, and grade requests between them. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { VIS_MAX_CONTROL_VALUE_LENGTH } from "./vis-contract";
 import {
-  acceptVisFrameControl, frameVisDocument, hostVisFrame, readVisFrameHeight, VIS_FRAME_GRADE_LIMIT_MS, VIS_FRAME_GRADE_REPORT_KIND,
+  acceptVisFrameControl, frameVisDocument, hostVisFrame, readVisFrameHeight, readVisFrameReferenceDrag, VIS_REFERENCE_DRAG_THRESHOLD_PX, VIS_FRAME_GRADE_LIMIT_MS, VIS_FRAME_GRADE_REPORT_KIND,
   VIS_FRAME_GRADE_REQUEST_KIND, VIS_FRAME_MAX_HEIGHT, VIS_FRAME_MIN_HEIGHT, VIS_FRAME_QUIET_MS, VIS_FRAME_SETTLE_LIMIT_MS,
   VIS_HOST_GRADE_GLOBAL, VIS_HOST_SETTLED_GLOBAL, visFrameControlsMessage, visFrameThemeMessage, type VisFrameSettle,
 } from "./vis-frame";
@@ -56,8 +56,11 @@ function bridge(controls: Record<string, string>, options: Parameters<typeof fra
   const resources: Array<() => void> = [];
   const requests: Array<{ resolve(value: unknown): void; reject(error: unknown): void }> = [];
   const time = clock();
+  const removeEventListener = (kind: string, handler: (event: { source: unknown; data: unknown }) => void) => {
+    handlers.set(kind, (handlers.get(kind) ?? []).filter(other => other !== handler));
+  };
   const window: Record<string, unknown> = {
-    addEventListener, parent, document: { documentElement }, JSON, Object, Array,
+    addEventListener, removeEventListener, parent, document: { documentElement }, JSON, Object, Array, innerWidth: 400,
     setTimeout: time.setTimeout, clearTimeout: time.clearTimeout,
     fetch: () => new Promise((resolve, reject) => { requests.push({ resolve, reject }); }),
     XMLHttpRequest: class {
@@ -70,10 +73,17 @@ function bridge(controls: Record<string, string>, options: Parameters<typeof fra
   };
   window.window = window;
   for (const script of scripts) runInNewContext(script, window);
-  const { audience, grader, state } = window.wb as { audience: string; grader(grade: (() => Promise<unknown>) | null): void; state: FakeState };
+  const { audience, dragReference, grader, state } = window.wb as {
+    audience: string; dragReference(event: object, reference: object): void; grader(grade: (() => Promise<unknown>) | null): void; state: FakeState;
+  };
   const dispatch = (kind: string, source: unknown = null, data: unknown = null) => handlers.get(kind)?.forEach(handler => handler({ source, data }));
+  /** Delivers a DOM-shaped event to the page's window listeners. */
+  const fire = (kind: string, event: object) => {
+    const sent = { preventDefault() {}, stopPropagation() {}, ...event };
+    [...handlers.get(kind) ?? []].forEach(handler => (handler as unknown as (event: object) => void)(sent));
+  };
   return {
-    attributes, audience, framed, grader, posted, state, parent, clock: time, dispatch, requests,
+    attributes, audience, dragReference, fire, framed, grader, posted, state, parent, clock: time, dispatch, requests,
     page: window as unknown as PageGlobals,
     watching: mutations.length + resources.length > 0,
     mutate: () => mutations.forEach(callback => callback()),
@@ -302,6 +312,43 @@ test("malformed ids, non-JSON and oversized values are dropped", () => {
   ]) {
     assert.equal(acceptVisFrameControl({ fromOwnFrame: true, frameFocused: true, data }), null);
   }
+});
+
+test("a dragged title posts nothing until it moves past the threshold, then each phase with its reference, and swallows the ending click", () => {
+  const page = bridge({});
+  const captured: number[] = [];
+  const pointer = (x: number, extra: object = {}) => ({ pointerId: 1, clientX: x, clientY: 0, ...extra });
+  page.dragReference(
+    { button: 0, pointerType: "mouse", ...pointer(0), currentTarget: { setPointerCapture: (id: number) => captured.push(id) } },
+    { kind: "question", id: "look", label: "Look" },
+  );
+  page.fire("pointermove", pointer(VIS_REFERENCE_DRAG_THRESHOLD_PX - 1));
+  page.fire("pointermove", pointer(40, { pointerId: 2 }));
+  assert.deepEqual(page.posted, [], "a click-sized wobble or another pointer starts nothing");
+  page.fire("pointermove", pointer(20));
+  page.fire("pointerup", pointer(30));
+  const drags = page.posted.map(message => readVisFrameReferenceDrag({ fromOwnFrame: true, data: asData(message) }));
+  assert.deepEqual(drags.map(drag => [drag?.phase, drag?.x, drag?.width]), [["start", 20, 400], ["move", 20, 400], ["end", 30, 400]]);
+  assert.deepEqual(drags[0]?.reference, { kind: "question", id: "look", label: "Look" });
+  assert.deepEqual(captured, [1]);
+  let swallowed = false;
+  page.fire("click", { preventDefault: () => { swallowed = true; } });
+  assert.equal(swallowed, true, "the click ending a drag never toggles what was dragged");
+  page.clock.advance(0);
+  swallowed = false;
+  page.fire("click", { preventDefault: () => { swallowed = true; } });
+  assert.equal(swallowed, false, "later clicks reach the page");
+});
+
+test("reference drags come only from the card's own frame, with a known kind and bounded id and label", () => {
+  const drag = (reference: object) => ({ kind: "workbench-vis-reference-drag", phase: "move", x: 1, y: 2, width: 400, reference });
+  const good = { kind: "story", id: "Proposals", label: "Proposals" };
+  assert.deepEqual(readVisFrameReferenceDrag({ fromOwnFrame: true, data: drag(good) })?.reference, good);
+  assert.equal(readVisFrameReferenceDrag({ fromOwnFrame: false, data: drag(good) }), null);
+  assert.equal(readVisFrameReferenceDrag({ fromOwnFrame: true, data: drag({ ...good, kind: "file" }) }), null);
+  assert.equal(readVisFrameReferenceDrag({ fromOwnFrame: true, data: drag({ ...good, label: "x".repeat(201) }) }), null);
+  assert.equal(readVisFrameReferenceDrag({ fromOwnFrame: true, data: { ...drag(good), phase: "teleport" } }), null);
+  assert.equal(readVisFrameReferenceDrag({ fromOwnFrame: true, data: { ...drag(good), width: 0 } }), null, "no width, no way to place it");
 });
 
 test("frame heights come only from the card's own frame and stay within bounds", () => {

@@ -2,8 +2,11 @@
  * Exports:
  * - VisBridge: the `window.wb` object Workbench injects into every vis frame.
  * - isAgentCheck: whether this render is an agent's headless check rather than the user's card.
+ * - visReferenceDragProps: pointer props making a story or question title draggable into the thread's text fields.
  * - useVisState: state the user sets in a vis, synced by id: it survives the agent's edits and `wb vis read` returns it.
  */
+import type { PointerEvent as ReactPointerEvent } from "react";
+import type { VisReference } from "workbench-shared/workbench/vis/vis-contract";
 import type { VisAudience } from "workbench-shared/workbench/vis/vis-frame";
 import { useControlState, type ControlStateStore } from "../ui/control-state";
 
@@ -14,6 +17,15 @@ export interface VisBridge {
   audience: VisAudience;
   /** Sets what answers a check page's grade request; without one the page reports none. */
   grader(grade: (() => Promise<unknown>) | null): void;
+  /** Called on pointerdown: once the pointer moves, the user drags this story or question into the thread's text fields. */
+  dragReference(event: PointerEvent, reference: VisReference & { label: string }): void;
+}
+
+/** Pointerdown props making a story or question title draggable into the thread's text fields; inert outside a vis. */
+export function visReferenceDragProps(reference: VisReference & { label: string }) {
+  return {
+    onPointerDown: (event: ReactPointerEvent) => { window.wb?.dragReference(event.nativeEvent, reference); },
+  };
 }
 
 declare global {

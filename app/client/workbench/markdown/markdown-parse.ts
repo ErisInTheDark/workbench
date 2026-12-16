@@ -24,6 +24,7 @@ import {
     type InlineMentionHighlightSources,
 } from "../thread/inline-mention-highlights";
 import { attachmentReferences } from "workbench-shared/workbench/thread/attachment-references";
+import { VIS_REFERENCE_PREFIX } from "workbench-shared/workbench/vis/vis-contract";
 import { readThreadComponentMarkup } from "workbench-shared/workbench/thread/thread-component-markup";
 import { createCodeFenceTracker, isCodeFenceCloseLine, parseCodeFenceOpenLine, parseListLine, type ParsedCodeFenceOpenLine } from "workbench-shared/workbench/thread/markdown-code-fences";
 import {
@@ -597,7 +598,7 @@ function parseExplicitProjectFileMention(markdown: string, index: number, option
   }
 
   const rawValue = markdown.slice(index + 2, closeIndex).trim();
-  if (!rawValue) {
+  if (!rawValue || rawValue.startsWith(VIS_REFERENCE_PREFIX)) {
     return null;
   }
 

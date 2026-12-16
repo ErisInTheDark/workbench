@@ -75,7 +75,6 @@ import {
   composerReferenceKey, type ComposerReference,
 } from "workbench-shared/workbench/thread/composer-reference";
 import ComposerReferencePills from "./ComposerReferencePills";
-import ComposerThreadDropTarget from "./ComposerThreadDropTarget";
 import ComposerAttachments, { ComposerAttachmentPreview } from "./ComposerAttachments";
 import { applyAttachmentTextEdits, renumberAttachmentReferences } from "workbench-shared/workbench/thread/attachment-references";
 import ThreadQuestionnaireJumpButton from "./ThreadQuestionnaireJumpButton";
@@ -893,10 +892,9 @@ export default function ThreadComposer ({
                   }}
                   references={references}
                 />
-                <div className="relative">
-                <ComposerThreadDropTarget onDrop={(threadId, point) => composerInputRef.current?.insertTextAt(point, threadId)} />
                 <PlaintextEditable
                   ref={composerInputRef}
+                  acceptsDraggedText
                   attachmentCount={attachments.length}
                   onEditError={error => editing.session.reportError(error, "Unable to edit attachment references.")}
                   id={`thread-composer:${thread.id}`}
@@ -926,7 +924,6 @@ export default function ThreadComposer ({
                   onKeyUp={handleKeyUp}
                   onPaste={handlePaste}
                 />
-                </div>
                 {hasNormalComposerSupplementalContent ? (
                   <div className="mt-3 space-y-3">
                     {attachments.length ? <ComposerAttachments attachments={attachments} disabled={isInputDisabled || isComposing}

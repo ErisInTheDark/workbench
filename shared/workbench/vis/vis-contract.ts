@@ -15,6 +15,8 @@
  * - VisColorSchemeSchema/VisColorScheme: the colour scheme an agent's check emulates.
  * - VisCheckView: one agent check's control overrides and colour scheme.
  * - visLockId: the control id holding whether the user locked a question as settled.
+ * - VisReferenceKindSchema/VisReferenceKind/VisReference/VIS_REFERENCE_PREFIX/visReferenceText: one story or question the user
+ *   drags out of a vis into a note, written `#[vis:story/<id>]` or `#[vis:question/<id>]`.
  * - formatVisControls: the `wb vis read` text for one file's control state, locked questions listed apart.
  * - formatVisScreenshotResult/parseVisScreenshotImage: the `wb vis screenshot` text and the stored image it names.
  */
@@ -134,6 +136,18 @@ const VIS_LOCK_PREFIX = "lock:";
 /** The control holding whether the user locked the question `id` as settled. */
 export function visLockId(id: string) {
   return `${VIS_LOCK_PREFIX}${id}`;
+}
+
+export const VisReferenceKindSchema = z.enum(["story", "question"]);
+export type VisReferenceKind = z.infer<typeof VisReferenceKindSchema>;
+export interface VisReference { kind: VisReferenceKind; id: string }
+
+/** Prefix of a vis reference inside `#[…]`, which is otherwise file-link syntax. */
+export const VIS_REFERENCE_PREFIX = "vis:";
+
+/** The note text naming one story or question of the live vis; `]` and line breaks would end the token early. */
+export function visReferenceText({ kind, id }: VisReference) {
+  return `#[${VIS_REFERENCE_PREFIX}${kind}/${id.replace(/\s*[\]\r\n]+\s*/gu, " ").trim()}]`;
 }
 
 /** `wb vis read` output: the file's synced control state, labelled as page-set rather than verified user input. */

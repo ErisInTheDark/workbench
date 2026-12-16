@@ -2,8 +2,9 @@
  * Exports:
  * - WorkbenchDropTargetRegistration/WorkbenchDropTargetHandle/WorkbenchDropTargetSnapshot: target registration and scoped live-selection contracts. Keywords: drag, drop, pointer, target.
  * - WorkbenchDragActivitySnapshot/WorkbenchDragSnapshot: stable lifecycle and live-coordinate snapshots. Keywords: drag, activity, pointer, snapshot.
+ * - WorkbenchForwardedDrag: the position and ending reports of a drag whose pointer another frame owns.
  * - default WorkbenchDragController: own pointer threshold, cached target resolution, scoped notifications, body state, click suppression,
- *   OS file drags (observeFileDrags), and cleanup.
+ *   OS file drags (observeFileDrags), forwarded drags (beginForwarded), and cleanup.
  */
 import { WORKBENCH_FILE_DROP_TARGET_ID, type WorkbenchDragPayload, type WorkbenchThreadDragPreview } from "./workbench-drag";
 
@@ -29,6 +30,13 @@ export interface WorkbenchDropTargetHandle {
   registrationId: number;
   subscribe: (listener: () => void) => () => void;
   unregister: () => void;
+}
+
+/** Reports for a drag started with `beginForwarded`, in page coordinates. */
+export interface WorkbenchForwardedDrag {
+  move(x: number, y: number): void;
+  drop(x: number, y: number): void;
+  cancel(): void;
 }
 
 export interface WorkbenchDragActivitySnapshot {
@@ -139,6 +147,28 @@ export default class WorkbenchDragController {
     };
   }
 
+  /**
+   * A drag whose pointer this window never sees, such as one a cross-origin vis frame forwards: the caller reports each
+   * position in page coordinates and how it ended. Null while another drag runs; a handle outlived by its drag does nothing.
+   */
+  beginForwarded(options: { dropTargetIds: readonly string[]; label: string; payload: WorkbenchDragPayload }): WorkbenchForwardedDrag | null {
+    if (this.pending || this.snapshot.active) return null;
+    this.allowedTargetIds = new Set(options.dropTargetIds);
+    const pending = { label: options.label, payload: options.payload, startX: 0, startY: 0 };
+    this.pending = pending;
+    const current = () => this.pending === pending;
+    return {
+      move: (x, y) => { if (current()) this.moveTo(x, y); },
+      drop: (x, y) => {
+        if (!current()) return;
+        const target = this.snapshot.active ? this.resolveTarget(x, y, true) : null;
+        this.finish();
+        target?.onDrop(pending.payload, { x, y });
+      },
+      cancel: () => { if (current()) this.finish(); },
+    };
+  }
+
   cancel() { this.finish(); }
 
   dispose() {
@@ -152,21 +182,27 @@ export default class WorkbenchDragController {
     if (!this.pending) return;
     if (!this.snapshot.active && Math.hypot(event.clientX - this.pending.startX, event.clientY - this.pending.startY) < 5) return;
     event.preventDefault();
+    this.moveTo(event.clientX, event.clientY);
+  };
+
+  /** Activates the pending drag on its first move, then follows it to (x, y). */
+  private moveTo(x: number, y: number) {
+    if (!this.pending) return;
     if (!this.snapshot.active) {
       this.installBodyState();
       this.installGeometryInvalidation();
     }
-    const selected = this.resolveTarget(event.clientX, event.clientY);
+    const selected = this.resolveTarget(x, y);
     this.update({
       active: true,
       label: this.pending.label,
       payload: this.pending.payload,
       selectedRegistrationId: selected?.registrationId ?? null,
       targetPreview: selected?.preview?.(this.pending.payload) ?? null,
-      x: event.clientX,
-      y: event.clientY,
+      x,
+      y,
     });
-  };
+  }
 
   private readonly handlePointerUp = (event: PointerEvent) => {
     const wasActive = this.snapshot.active;

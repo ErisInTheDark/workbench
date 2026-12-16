@@ -63,6 +63,7 @@ export default function ThreadVisPage({
       onControl={onControl}
       onExitFullscreen={onExitFullscreen}
       page={{ src }}
+      referenceDrags
       title={title}
     />
   );
