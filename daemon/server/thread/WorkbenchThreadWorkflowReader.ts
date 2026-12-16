@@ -4,7 +4,7 @@
  *   settings come from.
  * - WorkbenchThreadWorkflow: a thread's resolved overlays, ledger, current mode, process documents and tool guards.
  * - default WorkbenchThreadWorkflowReader: own reading a thread's workflow state from the instructions it was given, and the edit and
- *   tool denials its lock state, running compaction, coordination gate, vis round gate and current mode impose.
+ *   tool denials its lock state, running compaction, coordination, refill and triage gates, vis round gate and current mode impose.
  */
 import path from "node:path";
 import { z } from "workbench-shared/schema";
@@ -13,12 +13,12 @@ import type { WorkbenchInstructionSelection } from "workbench-shared/workbench/p
 import type { WorkbenchThreadSkill } from "workbench-shared/workbench/thread/thread-skill-state";
 import {
   describeCompactingToolDenial, describeCompactionEditDenial, describeCoordinationWaitDenial, describeModeEditDenial, describeModeToolDenial,
-  describeVisRoundDenial, PRE_MODE_DENIAL,
+  describeRefillWaitDenial, describeTriageSettleDenial, describeVisRoundDenial, PRE_MODE_DENIAL,
 } from "workbench-shared/workbench/thread/workflow-denials";
 import { WORKBENCH_MCP_CALL_TOOL } from "workbench-shared/workbench/mcp/mcp-server-settings";
 import {
-  awaitsFirstMode, compactionRecoveryNeeds, currentWorkflowMode, effectiveWorkflowMode,
-  findWorkflowMode, coordinationWaitNeeds, PRE_MODE_TOOLS, QUESTIONNAIRE_TOOL, SUBAGENT_WAIT_TOOL, THREAD_STATE_TOOL, visRoundNeeds,
+  awaitsFirstMode, compactionRecoveryNeeds, currentWorkflowMode, effectiveWorkflowMode, findWorkflowMode, coordinationWaitNeeds, isSettleCall,
+  PRE_MODE_TOOLS, QUESTIONNAIRE_TOOL, refillWaitNeeds, SUBAGENT_WAIT_TOOL, THREAD_STATE_TOOL, triageSettleNeeds, visRoundNeeds,
   type ThreadToolGuard, type WorkflowLedgerEntry, type WorkflowMode,
 } from "workbench-shared/workbench/thread/workflow-modes";
 import {
@@ -150,7 +150,7 @@ export default class WorkbenchThreadWorkflowReader {
   }
 
   /**
-   * thread_state can never be denied, so a lock, the coordination or vis round gate or a denying mode can always be left. A compacting thread's long
+   * thread_state can never be denied, so a lock, a checklist gate or a denying mode can always be left. A compacting thread's long
    * waits and user MCP server calls are refused. Edit denials and the compaction lock also
    * cover Git arc tools that write the worktree; `read` names native file-read tools. Process documents are editable in every
    * mode, so restoring one from its backups is too, though the locks still hold.
@@ -168,6 +168,10 @@ export default class WorkbenchThreadWorkflowReader {
     if (lock) return lock;
     const coordination = toolName === SUBAGENT_WAIT_TOOL ? coordinationWaitNeeds(state.ledger, state.overlays.checklists) : [];
     if (coordination.length) return describeCoordinationWaitDenial(coordination);
+    const refill = toolName === SUBAGENT_WAIT_TOOL ? refillWaitNeeds(state.ledger, state.overlays.checklists) : [];
+    if (refill.length) return describeRefillWaitDenial(refill);
+    const triage = isSettleCall(toolName, input) ? triageSettleNeeds(state.ledger, state.overlays.checklists) : [];
+    if (triage.length) return describeTriageSettleDenial(toolName, triage);
     const round = toolName === QUESTIONNAIRE_TOOL && this.ports.hasLiveVis(threadId) ? visRoundNeeds(state.ledger, state.overlays.checklists) : [];
     if (round.length) return describeVisRoundDenial(round);
     const definition = effectiveWorkflowMode(state.ledger, state.overlays.modes);

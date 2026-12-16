@@ -1,15 +1,17 @@
 /*
  * No production exports. Tests mode transitions: fresh proofs per loop, cross-turn filings, missing items, ungated modes, retired defer arguments,
  * entry sources, user and parent message preconditions, undeclared and unentered modes, the completed-status pairing, compaction recovery, the
- * coordination items a wait owes after a settle, the vis items a questionnaire owes each round, and what refused, legacy, parent-message,
- * recall, settle and questionnaire calls contribute to the ledger, and the settings a recorded thread_state call converts to.
+ * coordination items a wait owes after a settle, the triage items each settle owes, the declared refill items each wait owes, the vis items
+ * a questionnaire owes each round, and what refused, legacy, parent-message, recall, settle, wait and questionnaire calls contribute to the
+ * ledger, and the settings a recorded thread_state call converts to.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ProofOfWork, ProofOfWorkChecklist } from "./proof-of-work";
 import {
   awaitsFirstMode, compactionRecoveryNeeds, effectiveWorkflowMode, evaluateThreadStateTransition, gatedProofWindows,
-  coordinationWaitNeeds, readFiledProofs, readModeEntered, readThreadStateSettings, readWorkflowLedgerEntries, visRoundNeeds,
+  coordinationWaitNeeds, readFiledProofs, readModeEntered, readThreadStateSettings, readWorkflowLedgerEntries, refillWaitNeeds,
+  triageSettleNeeds, visRoundNeeds,
   type ThreadState, type WorkflowLedgerEntry, type WorkflowMode,
 } from "./workflow-modes";
 
@@ -163,6 +165,35 @@ test("a wait after a settle owes the coordination items answered since the lates
   assert.deepEqual(needs([settled, counted]), []);
   assert.deepEqual(needs([settled, counted, settled]), ["coordination.lanes", "coordination.refill"], "each settle needs its own");
   assert.deepEqual(needs([settled], []), [], "an undeclared checklist owes nothing");
+});
+
+test("a settle owes the triage items answered since the previous settle, or ever before the first", () => {
+  const triage: ProofOfWorkChecklist = { id: "triage", hidden: false, items: [{ id: "triage.findings", label: "Findings" }] };
+  const settled: WorkflowLedgerEntry = { kind: "settle" };
+  const triaged = proof({ proofs: { "triage.findings": "Posy: 2 kept, 1 dropped" } });
+  const needs = (ledger: WorkflowLedgerEntry[], catalogue = [triage]) => triageSettleNeeds(ledger, catalogue);
+  assert.deepEqual(needs([]), ["triage.findings"], "the first settle is owed too");
+  assert.deepEqual(needs([triaged]), []);
+  assert.deepEqual(needs([triaged, settled]), ["triage.findings"], "each settle needs its own");
+  assert.deepEqual(needs([settled, proof({ notApplicable: ["triage.findings"] })]), ["triage.findings"], "not-applicable never resolves it");
+  assert.deepEqual(needs([settled], []), [], "an undeclared checklist owes nothing");
+});
+
+test("only successful subagent waits join the ledger as waits", () => {
+  const waited = (failed = false) => readWorkflowLedgerEntries({ threadId: "own", tool: "subagent_wait", args: { names: ["posy"], yield_ms: 1 }, failed });
+  assert.deepEqual([waited(), waited(true)], [[{ kind: "wait" }], []]);
+});
+
+test("a wait owes a declared refill checklist answered since the previous wait, or ever before the first", () => {
+  const refill: ProofOfWorkChecklist = { id: "refill", hidden: false, items: [{ id: "refill.rows", label: "Rows" }] };
+  const waited: WorkflowLedgerEntry = { kind: "wait" };
+  const counted = proof({ proofs: { "refill.rows": "lanes full; row 3 runs as Posy" } });
+  const needs = (ledger: WorkflowLedgerEntry[], catalogue = [refill]) => refillWaitNeeds(ledger, catalogue);
+  assert.deepEqual(needs([]), ["refill.rows"], "the first wait is owed too");
+  assert.deepEqual(needs([counted]), []);
+  assert.deepEqual(needs([counted, waited]), ["refill.rows"], "each wait needs its own");
+  assert.deepEqual(needs([waited, counted]), []);
+  assert.deepEqual(needs([waited], []), [], "only threads whose instructions declare it owe it");
 });
 
 test("only completed questionnaires join the ledger", () => {

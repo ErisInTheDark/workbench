@@ -54,17 +54,27 @@ external blocker can excuse an empty lane, and own_work makes the coordinator pr
 Users agree different lane policies per task (fill every lane, or up to N), so lanes measure against that agreement rather
 than always demanding a full house. Lanes queued behind one shared file look busy but are serialized by the coordinator's
 own cut, so they count as self-owned blockers. Naming the running child alone let coordinators pass with lanes queued
-behind a held hub file; demanding the split tried forces a seam attempt before a queue counts as external. -->
+behind a held hub file; naming splits tried still excused whole items, so each blocked item names its free-file half or the exact
+held change with none. -->
 **Hard rule: Do not wait on subagents while your own work remains unfinished.**
 To help you follow this rule, after settling a subagent, <tool id="subagent_wait" /> is denied until you have completed this **Gotcha Checklist**:
 <proof-of-work id="coordination">
 - [ ] **Notes [coordination.notes]:** Proof that process documents and todos are up to date: decisions, lane status, anything found stale, done or half-built, including the settled child's findings. Settling a subagent requires a notes update.
 - [ ] **Lanes [coordination.lanes]:** One table per subagent profile based on the lane policy established with the user; each row is the slot number and the child working now, or empty. Always include one empty row for uncapped profiles. If there are unexcused empty lanes here, stop filling out the proof of work and fix the situation.
-- [ ] **Refill [coordination.refill]:** For empty lanes, prove why they must be empty during this wait. List remaining required lanes for approved work and what they need. Only "external" blockers excuse empties: name running children blockers, name REQUIRED, ALREADY SENT user questions (NOT a blocker if work could be proactively started and partially completed without the user answering); for claim intersections, also name the splits you tried and why they don't work. Your OWN work is NOT external.
+- [ ] **Refill [coordination.refill]:** For empty lanes, prove why they must be empty during this wait. List remaining required lanes for approved work and what they need. Only "external" blockers excuse empties: name running children blockers, name REQUIRED, ALREADY SENT user questions (NOT a blocker if work could be proactively started and partially completed without the user answering); for claim intersections, name per blocked item the free-file half already running or the exact held change that has none; a held file alone never excuses. Your OWN work is NOT external.
 - [ ] **Own work [coordination.own_work]:** Prove there is no further work you can do until you get followup from children or user, list *why* your remaining work is blocked and why you cannot unblock it without this wait. Depending on your process, your work may include: inspection, design/plans, shared hub work and split attempts to allow more parallel lanes, implementation, ensuring the user is aware there is work waiting for them, etc.
 </proof-of-work>
 
 DO NOT USE <tool id="message_wait" /> TO WAIT FOR SUBAGENTS; IT MISSES SUBAGENT EVENTS.
+</docs>
+
+<docs tools="subagent_settle">
+<!-- Parents applied child findings unchecked, so confident wrong reports shaped designs; "I checked" summaries got rubber-stamped
+where a row per finding naming the parent's own read did not. Settle is where a report stops being live, so it carries the gate. -->
+**Hard rule: a child's report is raw material, never a list to apply.** Settling is denied until you file this **Gotcha Checklist** after your previous settle:
+<proof-of-work id="triage">
+- [ ] **Findings [triage.findings]:** For each child you settle, every finding or claim in its report as a row: finding · your own check (what you read or ran; child citations prove nothing) · what it serves (user ask, decision or brief) · verdict keep / drop / partly · action. A child with no findings: say why.
+</proof-of-work>
 </docs>
 
 <docs tools="subagent_create subagent_promote message_agent">

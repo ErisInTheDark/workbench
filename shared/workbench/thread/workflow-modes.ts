@@ -8,13 +8,16 @@
  * - WorkflowModeSchema/WorkflowMode: one instruction-declared mode: its icon, colour, proofs due on entry, resets, entry sources, message precondition, status pairing and denials.
  * - WorkflowLedgerSource/WorkflowLedgerEntry/readWorkflowLedgerEntries: what one recorded Workbench call contributed to a thread's workflow;
  *   user-visible agent messages join the ledger as user message entries, successful messages to the parent as parent ones,
- *   completed compactions as compaction entries, successful settles (or stops that settle) as settle entries, and
- *   answered questionnaires as questionnaire entries.
+ *   completed compactions as compaction entries, successful settles (or stops that settle) as settle entries, successful subagent
+ *   waits as wait entries, and answered questionnaires as questionnaire entries.
+ * - isSettleCall: whether a call settles subagents (a settle, or a stop asked to settle).
  * - PRE_MODE_TOOLS: the only tools a thread runs before it first enters a declared mode.
  * - COMPACTION_CHECKLIST: the checklist family a compaction needs resolved before edits or checklist-gated modes.
  * - COORDINATION_CHECKLIST/SUBAGENT_SETTLE_TOOLS/SUBAGENT_WAIT_TOOL: the checklist a settle needs answered before the next subagent wait,
  *   and the tools that settle and wait.
  * - coordinationWaitNeeds: the coordination items still owed since the latest settle.
+ * - TRIAGE_CHECKLIST/triageSettleNeeds: the checklist each settle needs answered first, and its items still owed.
+ * - REFILL_CHECKLIST/refillWaitNeeds: the checklist each subagent wait needs answered first where instructions declare it, and its items still owed.
  * - VIS_CHECKLIST/QUESTIONNAIRE_TOOL/visRoundNeeds: the checklist a live vis needs answered before each questionnaire, the tool
  *   that asks, and the vis items still owed since the previous questionnaire.
  * - awaitsFirstMode: whether a workflow declaring modes has never entered one.
@@ -53,6 +56,8 @@ export const PRE_MODE_TOOLS: ReadonlySet<string> = new Set([
 ]);
 export const COMPACTION_CHECKLIST = "compaction";
 export const COORDINATION_CHECKLIST = "coordination";
+export const TRIAGE_CHECKLIST = "triage";
+export const REFILL_CHECKLIST = "refill";
 export const VIS_CHECKLIST = "vis";
 export const QUESTIONNAIRE_TOOL = "request_user_input";
 
@@ -118,10 +123,16 @@ export type WorkflowLedgerEntry =
   | { readonly kind: "message"; readonly audience: MessageAudience }
   | { readonly kind: "compaction" }
   | { readonly kind: "settle" }
+  | { readonly kind: "wait" }
   | { readonly kind: "questionnaire" };
 
 const ParentMessageSchema = z.object({ parent: z.literal(true) }).passthrough();
 const StopSettleSchema = z.object({ settle: z.literal(true) }).passthrough();
+
+/** A settle, or a stop asked to settle. */
+export function isSettleCall(tool: string, args: unknown) {
+  return tool === SETTLE_TOOL || (tool === STOP_TOOL && StopSettleSchema.safeParse(args).success);
+}
 
 function proofOf(state: ThreadState): ProofOfWork | null {
   const parsed = ProofOfWorkSchema.safeParse({
@@ -153,9 +164,9 @@ export function readWorkflowLedgerEntries({ threadId, tool, args, failed }: Work
   }
   if (failed) return [];
   if (tool === MESSAGE_AGENT_TOOL) return ParentMessageSchema.safeParse(args).success ? [{ kind: "message", audience: "parent" }] : [];
-  if (tool === SETTLE_TOOL) return [{ kind: "settle" }];
+  if (isSettleCall(tool, args)) return [{ kind: "settle" }];
+  if (tool === SUBAGENT_WAIT_TOOL) return [{ kind: "wait" }];
   if (tool === QUESTIONNAIRE_TOOL) return [{ kind: "questionnaire" }];
-  if (tool === STOP_TOOL) return StopSettleSchema.safeParse(args).success ? [{ kind: "settle" }] : [];
   if (tool === LEGACY_MODE_TOOL) {
     const parsed = z.object({ mode: z.string().trim().min(1) }).strict().safeParse(args);
     return parsed.success ? [{ kind: "mode", mode: parsed.data.mode }] : [];
@@ -275,6 +286,19 @@ export function compactionRecoveryNeeds(
 export function coordinationWaitNeeds(ledger: readonly WorkflowLedgerEntry[], catalogue: readonly ProofOfWorkChecklist[]): readonly string[] {
   const after = sinceLatest(ledger, "settle");
   return after ? unanswered(after, catalogue, COORDINATION_CHECKLIST) : [];
+}
+
+/** The triage checklist items a settle still needs answered since the previous settle, or ever before the first. Empty when it may settle. */
+export function triageSettleNeeds(ledger: readonly WorkflowLedgerEntry[], catalogue: readonly ProofOfWorkChecklist[]): readonly string[] {
+  return unanswered(sinceLatest(ledger, "settle") ?? ledger, catalogue, TRIAGE_CHECKLIST);
+}
+
+/**
+ * The refill checklist items a wait still needs answered since the previous wait, or ever before the first. Only instructions that
+ * declare it (a coordination skill) gate waits this way. Empty when it may wait.
+ */
+export function refillWaitNeeds(ledger: readonly WorkflowLedgerEntry[], catalogue: readonly ProofOfWorkChecklist[]): readonly string[] {
+  return unanswered(sinceLatest(ledger, "wait") ?? ledger, catalogue, REFILL_CHECKLIST);
 }
 
 /**

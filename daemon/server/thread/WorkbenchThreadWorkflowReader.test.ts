@@ -1,6 +1,7 @@
 /*
  * No production exports. Tests pinned instruction layers over current files, and mode denials: claimed edits vs gitignored ones,
- * process document exemptions, tool and arc worktree denials, the pre-mode, compaction-recovery and compacting locks, the coordination gate on waits after a settle, the vis round gate on questionnaires, the first declared mode standing in
+ * process document exemptions, tool and arc worktree denials, the pre-mode, compaction-recovery and compacting locks, the coordination gate on waits after a settle,
+ * the triage gate on settles, the declared refill gate on every wait, the vis round gate on questionnaires, the first declared mode standing in
  * for an undeclared one, and that thread_state is never denied.
  */
 import assert from "node:assert/strict";
@@ -165,6 +166,28 @@ test("after a settle, subagent_wait waits for the coordination checklist answere
   assert.equal(await settled().readToolDenial("t", "subagent_create"), null);
   assert.equal(await settled(counted).readToolDenial("t", "subagent_wait"), null);
   assert.equal(await reader([{ kind: "mode", mode: "Open" }, { kind: "settle" }], [open]).readToolDenial("t", "subagent_wait"), null, "undeclared, no gate");
+});
+
+test("a settle, or a stop that settles, waits for the triage checklist answered since the previous settle; plain stops stay open", async () => {
+  const open: WorkflowMode = { ...review, name: "Open", deny: [] };
+  const triage = { id: "triage", hidden: false, items: [{ id: "triage.findings", label: "Findings" }] };
+  const triaged = { kind: "proof", proof: { proofs: { "triage.findings": "Posy: 2 kept, 1 dropped" } } } as const;
+  const settled = (...after: WorkflowLedgerEntry[]) => reader([{ kind: "mode", mode: "Open" }, triaged, { kind: "settle" }, ...after], [open], [triage]);
+  assert.match(await settled().readToolDenial("t", "subagent_settle", { names: ["posy"] }) ?? "", /triage\.findings/u, "the last settle's triage is spent");
+  assert.match(await settled().readToolDenial("t", "subagent_stop", { names: ["posy"], settle: true }) ?? "", /triage\.findings/u);
+  assert.equal(await settled().readToolDenial("t", "subagent_stop", { names: ["posy"] }), null);
+  assert.equal(await settled(triaged).readToolDenial("t", "subagent_settle", { names: ["posy"] }), null);
+  assert.equal(await reader([{ kind: "mode", mode: "Open" }], [open]).readToolDenial("t", "subagent_settle", { names: ["posy"] }), null, "undeclared, no gate");
+});
+
+test("a declared refill checklist gates every wait until answered since the previous one", async () => {
+  const open: WorkflowMode = { ...review, name: "Open", deny: [] };
+  const refill = { id: "refill", hidden: false, items: [{ id: "refill.rows", label: "Rows" }] };
+  const counted = { kind: "proof", proof: { proofs: { "refill.rows": "lanes full" } } } as const;
+  const waited = (...after: WorkflowLedgerEntry[]) => reader([{ kind: "mode", mode: "Open" }, counted, { kind: "wait" }, ...after], [open], [refill]);
+  assert.match(await waited().readToolDenial("t", "subagent_wait") ?? "", /refill\.rows/u, "the last wait's count is spent");
+  assert.equal(await waited(counted).readToolDenial("t", "subagent_wait"), null);
+  assert.equal(await reader([{ kind: "mode", mode: "Open" }, { kind: "wait" }], [open]).readToolDenial("t", "subagent_wait"), null, "skill not active, no gate");
 });
 
 test("while a vis is live, a questionnaire waits for the vis checklist answered since the previous one; other tools stay open", async () => {
