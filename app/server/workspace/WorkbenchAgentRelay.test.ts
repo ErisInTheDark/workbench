@@ -2,12 +2,13 @@
  * No production exports. Tests protect the app relay's trust rules: a relayed call's origin comes from the asking connection,
  * nothing is dispatched to a daemon the app does not reach, approval writes the target's grant before answering the prompt, and
  * folder addresses reach other projects only by name, after the caller's own project. Summaries of found threads never wait on sleeping daemons.
+ * App views and draft attachments answer only the app's own attached daemon.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DaemonIdSchema, ProjectIdSchema, WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
 import type { NetworkTarget } from "workbench-shared/workbench/network/network-access";
-import { RelayResolvedSchema } from "workbench-shared/workbench/network/network-relay-contracts";
+import { RelayResolvedSchema, type RelayRequest } from "workbench-shared/workbench/network/network-relay-contracts";
 import { z } from "workbench-shared/schema";
 import WorkbenchAgentRelay from "./WorkbenchAgentRelay";
 
@@ -51,9 +52,13 @@ function projects(...groups: Folder[][]) {
   })) as never;
 }
 
-function relay(sources: ReturnType<typeof source>[], workspaceProjects: never = [] as never) {
+function relay(sources: ReturnType<typeof source>[], workspaceProjects: never = [] as never, log: string[] = []) {
   return new WorkbenchAgentRelay({
-    sources: { all: () => sources as never, get: id => (sources.find(item => item.id === id) ?? null) as never },
+    sources: { all: () => sources as never, get: id => (sources.find(item => item.id === id) ?? null) as never, attached: sources[0] ?? null },
+    appView: {
+      read: async daemonId => { log.push(`view:${daemonId}`); return { threads: [], newThreadDrafts: [] }; },
+      attachment: async daemonId => { log.push(`attachment:${daemonId}`); return { name: "a.png", path: "/files/a.png" }; },
+    },
     threads: { withThread: async (_id: string, action: (source: never, owner: never) => Promise<unknown>) => await action(sources[0] as never, {
       phase: "current", identity: { threadId, harness: "codex" }, location: { daemonId: originId, projectId: ProjectIdSchema.parse("p") }, logicalProjectId: null,
     } as never) } as never,
@@ -161,6 +166,21 @@ test("a bare host never reaches another project", async () => {
 
 test("daemon projects stay out of reach", async () => {
   assert.equal(await resolveFolder("home:wb/daemon"), "failed");
+});
+
+test("only this app's attached daemon reads its app view and draft attachments; any other is sent on before anything is read", async () => {
+  const log: string[] = [];
+  const home = source(originId, "home", log);
+  const tower = source(targetId, "tower", log);
+  const app = relay([home, tower], [] as never, log);
+  const view: RelayRequest = { kind: "appView", request: { threadIds: [threadId], newThreadDrafts: true } };
+  const attachment: RelayRequest = { kind: "appAttachment", request: { threadId: "t", attachmentId: "a", callerThreadId: threadId } };
+  assert.equal((await app.answer(tower as never, view, () => log.push("accepted"))).kind, "unreachable");
+  assert.equal((await app.answer(tower as never, attachment, () => log.push("accepted"))).kind, "unreachable");
+  assert.equal(log.length, 0, "nothing is accepted or read for another device's daemon");
+  assert.equal((await app.answer(home as never, view, () => log.push("accepted"))).kind, "answered");
+  assert.equal((await app.answer(home as never, attachment, () => log.push("accepted"))).kind, "answered");
+  assert.deepEqual(log, ["accepted", `view:${originId}`, "accepted", `attachment:${originId}`]);
 });
 
 test("approval refuses a prompt that is no longer pending and writes nothing", async () => {

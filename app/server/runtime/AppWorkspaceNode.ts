@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - default AppWorkspaceNode: own cross-daemon connections, queries, draft launch, attachment delivery, thread pins and snoozes, peer Git sync, the agent
- *   relay (telling daemons whenever the user's availability changes) and presentation import.
+ *   relay (telling daemons whenever the user's availability changes, and showing its own daemon's agents this app's view of their
+ *   threads) and presentation import.
  */
 import ReloadableNode from "workbench-shared/reload/ReloadableNode";
 import WorkbenchDaemonSources from "../workspace/WorkbenchDaemonSources";
@@ -14,6 +15,7 @@ import WorkbenchAttachmentTransfers from "../workspace/WorkbenchAttachmentTransf
 import WorkbenchGitPeerSync from "../workspace/WorkbenchGitPeerSync";
 import WorkbenchGitPeerRelay from "../workspace/WorkbenchGitPeerRelay";
 import WorkbenchAgentRelay from "../workspace/WorkbenchAgentRelay";
+import WorkbenchAgentAppView from "../workspace/WorkbenchAgentAppView";
 import WorkbenchPresentationImportController from "../state/WorkbenchPresentationImportController";
 import WorkbenchThreadPlacementController from "../state/WorkbenchThreadPlacementController";
 import type { AppProcessContext } from "./app-process-context";
@@ -62,8 +64,12 @@ export default ReloadableNode.define<AppProcessContext, AppRuntimeObjects, never
     const gitPeerRelay = new WorkbenchGitPeerRelay({ sources });
     const peerSync = new WorkbenchGitPeerSync({ sources, workspace, relay: gitPeerRelay, log });
     const relayLifetime = new AbortController();
+    const appView = new WorkbenchAgentAppView({
+      presentation, state: build.get("state"),
+      deliver: (daemonId, upload) => attachmentTransfers.deliver(daemonId, upload, relayLifetime.signal),
+    });
     const relay = agentRelay = new WorkbenchAgentRelay({
-      sources, threads: workspaceThreads, workspace,
+      sources, threads: workspaceThreads, workspace, appView,
       fetchPeer: (daemonId, question) => peerSync.fetchForAgent(daemonId, question),
       sendArc: (daemonId, request) => peerSync.sendArcForAgent(daemonId, request),
       userAvailable: () => availability.available(),

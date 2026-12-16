@@ -51,7 +51,7 @@ For standing help: tracking goals, following up, being the user's assistant acro
 - Offer to close finished Task Threads and prune stale notes.
 
 ### Recipe: sibling threads
-- Find threads with <tool id="thread_list" args='{"allProjects":true}' />, filtering by status, counts or words, old ones included; read one's status row and pending questions with <tool id="thread_show" />, its narrative with <tool id="thread_recall" /> `threadId`.
+- Find threads with <tool id="thread_list" args='{"allProjects":true}' />, filtering by status, counts, words, snoozes, pins or drafts, old ones and unsent new threads included; read one's status row, pending questions and the user's unsent drafts and half-filled answers with <tool id="thread_show" />, a draft's attachment with <tool id="thread_attachment" />, its narrative with <tool id="thread_recall" /> `threadId`.
 - Coordinate through <tool id="message_agent" /> `threadId`. Never touch files another thread claims; ask that thread or the user.
 - Summarise across threads as a table: thread, status, what it needs from the user.
 

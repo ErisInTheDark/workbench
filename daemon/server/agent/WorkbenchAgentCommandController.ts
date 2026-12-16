@@ -27,6 +27,10 @@ import WorkbenchAgentCommandLiveScenarioController from "./WorkbenchAgentCommand
 const MAX_REQUEST_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_VIS_RENDER_BODY_BYTES = 24 * 1024 * 1024;
 const RELOAD_POLL_INTERVAL_MS = 250;
+type ThreadFinderAction = "list" | "show" | "attachment";
+const THREAD_FINDER_ROUTES: Readonly<Record<string, ThreadFinderAction | undefined>> = {
+  "/api/thread-list": "list", "/api/thread-show": "show", "/api/thread-attachment": "attachment",
+};
 interface WorkbenchAgentDirectPort {
   executeMessageWaitRequest?: (body: object, signal: AbortSignal, lifetimeSignal?: AbortSignal) => Promise<Response>;
   executeSubagentQueueRequest?: (body: object, signal: AbortSignal) => Promise<Response>;
@@ -45,8 +49,8 @@ interface WorkbenchAgentDirectPort {
   executeThreadGitRequest?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeThreadRecallRequest?: (request: WorkbenchAgentCliRequest, signal: AbortSignal) => Promise<Response>;
   executeThreadSummary?: (body: object, signal: AbortSignal) => Promise<Response>;
-  /** `thread list` and `thread show`. */
-  executeThreadFinder?: (action: "list" | "show", body: object, signal: AbortSignal) => Promise<Response>;
+  /** `thread list`, `thread show` and `thread attachment`. */
+  executeThreadFinder?: (action: ThreadFinderAction, body: object, signal: AbortSignal) => Promise<Response>;
   /** `act` calls: a personal agent acting for the user. */
   executeDelegation?: (body: object, signal: AbortSignal) => Promise<Response>;
   /** `wb network request`: a long wait on the user's network prompts. */
@@ -433,9 +437,10 @@ export default class WorkbenchAgentCommandController {
       if (!this.direct.executeThreadSummary) throw new Error("Thread summaries are not configured.");
       return await this.direct.executeThreadSummary(request.body, signal);
     }
-    if ((request.path === "/api/thread-list" || request.path === "/api/thread-show") && request.body) {
+    const finderAction = THREAD_FINDER_ROUTES[request.path];
+    if (finderAction && request.body) {
       if (!this.direct.executeThreadFinder) throw new Error("Thread finding is not configured.");
-      return await this.direct.executeThreadFinder(request.path === "/api/thread-list" ? "list" : "show", request.body, signal);
+      return await this.direct.executeThreadFinder(finderAction, request.body, signal);
     }
     if (request.path === "/api/act" && request.body) {
       if (!this.direct.executeDelegation) throw new Error("Acting for the user is not configured.");

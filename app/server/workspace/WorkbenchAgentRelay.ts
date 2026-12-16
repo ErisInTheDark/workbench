@@ -2,7 +2,8 @@
  * Exports:
  * - default WorkbenchAgentRelay: answer daemons' agent relay requests (resolve targets, including other projects' named folders,
  *   read summaries, answered once every thread is found, forward calls to their target
- *   daemon, fetch peer branches, send arc transfers) stamping each with the daemon whose connection asked; describe this app's reach and
+ *   daemon, fetch peer branches, send arc transfers, and for this app's own attached daemon only, its app view and draft
+ *   attachments) stamping each with the daemon whose connection asked; describe this app's reach and
  *   its user's availability to every daemon;
  *   and carry out users' network approvals (their own, or a personal agent's relayed for them) and pill revocations, which write
  *   grants onto the daemons that enforce them.
@@ -21,6 +22,7 @@ import type { GitPeerFetchOutcome, GitPeerFetchQuestion } from "workbench-shared
 import type { GitArcSendOutcome, GitArcSendRequest } from "workbench-shared/workbench/git/git-arc-transfer-contracts";
 import type WorkbenchDaemonSource from "./WorkbenchDaemonSource";
 import type WorkbenchWorkspaceThreads from "./WorkbenchWorkspaceThreads";
+import type WorkbenchAgentAppView from "./WorkbenchAgentAppView";
 
 /** How long a relayed call may wait for a sleeping or reconnecting target daemon to come up. */
 const TARGET_CONNECT_TIMEOUT_MS = 30_000;
@@ -33,8 +35,9 @@ function bounded(error: unknown) {
 
 export default class WorkbenchAgentRelay {
   constructor(private readonly options: {
-    sources: { all(): Source[]; get(id: DaemonId): Source | null };
+    sources: { all(): Source[]; get(id: DaemonId): Source | null; readonly attached: Pick<Source, "id"> | null };
     threads: Pick<WorkbenchWorkspaceThreads, "withThread">;
+    appView: Pick<WorkbenchAgentAppView, "read" | "attachment">;
     workspace: { getSnapshot(): { projects: readonly WorkbenchLogicalProject[] } };
     fetchPeer(daemonId: DaemonId, question: GitPeerFetchQuestion): Promise<GitPeerFetchOutcome>;
     sendArc(daemonId: DaemonId, request: GitArcSendRequest): Promise<GitArcSendOutcome>;
@@ -83,6 +86,17 @@ export default class WorkbenchAgentRelay {
           accept();
           // The asking connection's daemon is both the sender and the calling thread's daemon.
           return { kind: "answered", result: await this.options.sendArc(origin.id, request.request) };
+        }
+        case "appView":
+        case "appAttachment": {
+          // App state belongs to its device: only this app's own attached daemon reads it; others ask their own app.
+          if (origin.id !== this.options.sources.attached?.id) {
+            return { kind: "unreachable", failure: "This Workbench app runs on another device." };
+          }
+          accept();
+          return { kind: "answered", result: request.kind === "appView"
+            ? await this.options.appView.read(origin.id, request.request)
+            : await this.options.appView.attachment(origin.id, request.request) };
         }
         case "networkGrant": {
           accept();

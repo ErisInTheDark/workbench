@@ -238,6 +238,8 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       readRuntime: async entry => (await build.get("threadRuntime").readMany([entry])).get(entry.threadId) ?? null,
       pendingApprovals: threadId => build.get("approvals").pendingFor(threadId),
       projectName,
+      readAppView: async (request, signal) => await network.relay.request({ kind: "appView", request }, signal),
+      fetchAttachment: async (request, signal) => await network.relay.request({ kind: "appAttachment", request }, signal),
       now: () => Date.now(),
     });
     const delegation = new WorkbenchDelegationController(createDelegationPorts({
@@ -567,7 +569,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         const { summaries } = await network.relay.request({ kind: "summary", threadIds: request.threadIds }, signal);
         return plainText(formatRemoteSummaries(request.threadIds, summaries));
       },
-      executeThreadFinder: async (action, body) => action === "list" ? await threadFinder.list(body) : await threadFinder.show(body),
+      executeThreadFinder: async (action, body, signal) => await threadFinder[action](body, signal),
       executeDelegation: async (body, signal) => await delegation.execute(body, signal),
       executeTokenCount: async (body, signal) => await tokens.execute(body, signal),
       executeShellAudit: async (body, signal) => await shellAudit.execute(body, signal),

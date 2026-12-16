@@ -31,7 +31,7 @@ type ResultOf<Kind extends RelayRequest["kind"]> = z.infer<(typeof relayResultSc
  * Reads can try the next app after an unacknowledged deadline; anything else must not, since a late-accepting app
  * may already have dispatched it.
  */
-const RETRYABLE_AFTER_SILENCE = new Set<RelayRequest["kind"]>(["resolve", "summary", "gitPeerFetch"]);
+const RETRYABLE_AFTER_SILENCE = new Set<RelayRequest["kind"]>(["resolve", "summary", "gitPeerFetch", "appView"]);
 
 interface Lookup<Result> {
   merge(found: Result, next: Result): Result;

@@ -122,7 +122,7 @@ export const PresentationSnapshotSchema = z.object({
   }).strict()).optional(),
   /** App-owned thread snoozes; daemons never decide snooze placement. */
   threadSnoozes: z.array(ThreadSnoozeSchema).optional(),
-  /** App-owned thread pins; daemons never see them. */
+  /** App-owned thread pins; daemons never store them, and their agents read them only through the app view. */
   threadPins: z.array(WorkbenchThreadIdSchema).optional(),
 }).strict();
 export type PresentationSnapshot = z.infer<typeof PresentationSnapshotSchema>;

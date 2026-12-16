@@ -1,7 +1,9 @@
 /*
  * Exports:
  * - WorkbenchBrowserStateRegistryOptions: browser-state storage and diagnostic seams.
- * - default WorkbenchBrowserStateRegistry: own browser stores, shared revision-bound workspace reads, chunked draft attachments, cloning, project
+ * - StoredThreadDraft: one thread's composer or questionnaire draft and the browser store holding it.
+ * - default WorkbenchBrowserStateRegistry: own browser stores, shared revision-bound workspace reads, every open store's thread drafts
+ *   for agents, chunked draft attachments, cloning, project
  *   adoption, forgetting removed logical projects, seed refresh, refusing browser writes of app-wide preferences, and disposal.
  */
 import fs from "node:fs/promises";
@@ -19,12 +21,19 @@ import {
   type WorkbenchGlobalPreference,
 } from "workbench-shared/state/workbench-client-state";
 
+import { projectWorkbenchClientStateRows } from "workbench-shared/state/workbench-client-state-projection";
 import WorkbenchAppStateController from "./WorkbenchAppStateController.ts";
 import WorkbenchAppStateRepository from "./WorkbenchAppStateRepository.ts";
 import type { WorkbenchDatabaseDiagnostic } from "workbench-shared/database/workbench-database-migration";
 import type { WorkbenchProjectAlias } from "workbench-shared/types";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import type { DraftAttachmentCompletion } from "workbench-shared/workbench/thread/draft-attachment-upload";
+
+export interface StoredThreadDraft {
+  /** Undefined for the shared store. */
+  browserStateId: string | undefined;
+  record: Extract<WorkbenchClientStateRecord, { kind: "composerDraft" | "questionnaireDraft" }>;
+}
 
 type WorkspaceBindings = readonly { daemonId: string; attachedLocal: boolean; aliases?: readonly WorkbenchProjectAlias[] }[];
 interface WorkspaceRead {
@@ -248,6 +257,26 @@ export default class WorkbenchBrowserStateRegistry {
       this.#enqueueSeedMutation(mutation);
     }
     return response;
+  }
+
+  /**
+   * Every composer and questionnaire draft for `threadIds` on `daemonId`, from the shared store and each browser store opened since
+   * the app started, with the store holding it.
+   */
+  async readThreadDrafts(daemonId: string, threadIds: ReadonlySet<string>): Promise<StoredThreadDraft[]> {
+    if (this.#disposed) throw new BrowserStateRetiredError();
+    await this.#seedQueue;
+    const stores = [[undefined, this.#sharedController] as const, ...this.#controllers.entries()];
+    return stores.flatMap(([browserStateId, controller]) => {
+      const rows = controller.read(undefined, { attachmentsAsUrls: true, browserStateId: browserStateId ?? "shared" }, { bindings: false }).rows;
+      return projectWorkbenchClientStateRows(rows).flatMap((change): StoredThreadDraft[] => {
+        if (change.change !== "upsert") return [];
+        const { record } = change;
+        if (record.kind !== "composerDraft" && record.kind !== "questionnaireDraft") return [];
+        if (!threadIds.has(record.threadId) || controller.daemonIdFor(record.daemonRegistrationId) !== daemonId) return [];
+        return [{ browserStateId, record }];
+      });
+    });
   }
 
   async readBrowserAttachment(browserStateId: string | undefined,
