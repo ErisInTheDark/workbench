@@ -1,4 +1,4 @@
-/* No exports. Protect ordinary waiting, explicit compaction and completed commit status presentation. */
+/* No exports. Protect ordinary waiting, explicit compaction, background questionnaire and completed commit status presentation. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { WorkbenchThreadSidebarRowSchema } from "workbench-shared/workbench/thread/thread-sidebar-row";
@@ -41,6 +41,37 @@ test("ordinary waits retain their existing label regardless of lifecycle shape",
     },
   });
   assert.equal(describeThreadEntry(active).status, "Waiting");
+});
+
+test("background questionnaires tint working, waiting and finished threads without changing their status, and count every question the user owes", () => {
+  const working = WorkbenchThreadSidebarRowSchema.parse({
+    ...base,
+    lifecycle: {
+      agent: { agentStatus: "working", turnId: "00000000-0000-4000-8000-000000000002" },
+      kind: "working", reason: "acceptedIntent", settled: false,
+    },
+  });
+  const asking = describeThreadEntry(working, { facts: { backgroundQuestionnaireCount: 2 } });
+  assert.equal(asking.status, "Working");
+  assert.equal(asking.statusTone, "asking");
+  assert.equal(asking.questionnaireCount, 2);
+  assert.equal(describeThreadEntry(working).statusTone, "working");
+  const waiting = WorkbenchThreadSidebarRowSchema.parse({ ...working, waitingFor: "subagents" });
+  assert.equal(describeThreadEntry(waiting, { facts: { backgroundQuestionnaireCount: 1 } }).statusTone, "asking");
+  const done = WorkbenchThreadSidebarRowSchema.parse({ ...base, lifecycle: { kind: "completed", reason: "providerInactive", settled: false } });
+  assert.equal(describeThreadEntry(done, { facts: { backgroundQuestionnaireCount: 1 } }).statusTone, "asking");
+
+  const blocked = WorkbenchThreadSidebarRowSchema.parse({
+    ...base,
+    lifecycle: { kind: "needsAttention", reason: "pendingInput", requestKey: "request", settled: false },
+    pendingQuestionnaire: {
+      itemId: null, requestKey: "request", turnId: null,
+      request: { id: "request", questions: [{ allowOther: true, header: "", id: "q", isSecret: false, options: [], question: "Go?" }], submitLabel: "Send", summary: "", title: "Go?" },
+    },
+  });
+  const urgent = describeThreadEntry(blocked, { facts: { backgroundQuestionnaireCount: 1 } });
+  assert.equal(urgent.statusTone, "needs-attention-active", "a blocking question keeps its own urgency");
+  assert.equal(urgent.questionnaireCount, 2, "the blocking question counts alongside the background ones");
 });
 
 test("completed threads read as committed only with accepted commits, without outranking other statuses", () => {

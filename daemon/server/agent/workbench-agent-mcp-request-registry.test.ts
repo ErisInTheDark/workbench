@@ -269,69 +269,50 @@ test("steers interrupt a shell only while it waits in the expensive queue", () =
   stop();
 });
 
-test("a yield_ms shell queued for an expensive slot is a thread wait, as is a call held behind it", async () => {
+test("only a shell queued for an expensive slot shows its thread waiting; running shells, shell waits and calls held behind them never do", async () => {
   const registry = new WorkbenchAgentMcpRequestRegistry();
   const owner = {};
   const threadId = WorkbenchThreadIdSchema.parse("thread");
   const signal = new AbortController().signal;
-  const waits: string[][] = [];
-  const stop = registry.subscribeThreadWaits(state => { if (state.threadId === threadId) waits.push(state.toolNames); });
-  try {
-    registry.declareToolBatch(threadId, "message", ["yielding", "after"]);
-    const yielding = registry.register("client-1", 1, {
-      owner, toolName: "shell", yields: true, toolUseKey: "yielding", shellItem: { threadId, references: ["yielding"] },
-    });
-    yielding.shellQueue!.queued(0);
-    assert.deepEqual(waits.at(-1), ["shell"], "its yield clock has not started, so the agent only waits");
-    const behind = track(registry.awaitBatchTurn("after", signal, "message_user"));
-    await settle();
-    assert.deepEqual(waits.at(-1), ["message_user", "shell"], "a call held behind the queued shell waits too");
-    yielding.shellQueue!.admitted(5);
-    assert.deepEqual(waits.at(-1), [], "once admitted the agent works on past it");
-    registry.settleToolUse("yielding", false);
-    await settle();
-    assert.equal(behind.value, "ready");
-    yielding.unregister();
-  } finally {
-    registry.endToolBatch(threadId);
-    stop();
-  }
-});
-
-test("a batch call behind a yield_ms shell never shows its thread as waiting; behind a plain shell it does", async () => {
-  const registry = new WorkbenchAgentMcpRequestRegistry();
-  const owner = {};
-  const threadId = WorkbenchThreadIdSchema.parse("thread");
-  const signal = new AbortController().signal;
-  const waits: string[][] = [];
-  const stop = registry.subscribeThreadWaits(state => { if (state.threadId === threadId) waits.push(state.toolNames); });
-  try {
-    registry.declareToolBatch(threadId, "message-1", ["yielding", "after-yield"]);
-    const behindYield = track(registry.awaitBatchTurn("after-yield", signal));
-    await settle();
-    const yielding = registry.register("client-1", 1, {
-      owner, toolName: "shell", yields: true, toolUseKey: "yielding", shellItem: { threadId, references: ["yielding"] },
-    });
-    assert.deepEqual(waits.at(-1), [], "the agent means to work on past its yield_ms shell");
+  const notified: string[][] = [];
+  const stop = registry.subscribeThreadWaits(state => { if (state.threadId === threadId) notified.push(state.toolNames); });
+  const current = () => {
     const replayed: string[][] = [];
-    registry.subscribeThreadWaits(state => replayed.push(state.toolNames))();
-    assert.deepEqual(replayed, [], "a new subscriber sees no wait either");
-    registry.settleToolUse("yielding", false);
-    await settle();
-    assert.equal(behindYield.value, "ready");
-    yielding.unregister();
-
-    registry.declareToolBatch(threadId, "message-2", ["plain", "after-plain"]);
-    const plain = registry.register("client-1", 2, {
+    registry.subscribeThreadWaits(state => { if (state.threadId === threadId) replayed.push(state.toolNames); })();
+    return replayed.at(-1) ?? [];
+  };
+  try {
+    registry.declareToolBatch(threadId, "message-1", ["plain", "after-plain", "edit"], ["edit"]);
+    const plain = registry.register("client-1", 1, {
       owner, toolName: "shell", toolUseKey: "plain", shellItem: { threadId, references: ["plain"] },
     });
-    const behindPlain = track(registry.awaitBatchTurn("after-plain", signal));
+    const behindShell = track(registry.awaitBatchTurn("after-plain", signal, "shell"));
+    const behindEdit = track(registry.awaitBatchTurn("edit", signal, "Edit", 0));
     await settle();
-    assert.deepEqual(waits.at(-1), ["shell"], "a call behind a plain shell still waits");
+    assert.deepEqual(current(), [], "calls held behind a running shell, native edits included, are no thread wait");
+    registry.settleToolUse("plain", false);
     registry.endToolBatch(threadId);
     await settle();
-    assert.equal(behindPlain.value, "ready");
+    assert.equal(behindShell.value, "ready");
+    assert.equal(behindEdit.value, "ready");
     plain.unregister();
+
+    const queued = registry.register("client-1", 2, {
+      owner, toolName: "shell", yields: true, shellItem: { threadId, references: ["queued"] },
+    });
+    queued.shellQueue!.queued(10);
+    assert.deepEqual(current(), ["shell"], "a shell waiting for an expensive slot is the thread's wait");
+    queued.shellQueue!.admitted(15);
+    assert.deepEqual(current(), [], "once admitted it is work");
+    queued.unregister();
+
+    const shellWait = registry.register("client-1", 3, { owner, toolName: "shell_wait", steerInterruptible: true, ownWork: true });
+    shellWait.setWorkbenchThreadId(threadId);
+    assert.deepEqual(current(), [], "waiting on the thread's own shell is no thread wait");
+    assert.equal(registry.interruptThreadWaits(threadId), 1, "but a steer still ends it");
+    assert.equal(isWorkbenchAgentMcpSteerInterruption(shellWait.signal.reason), true);
+    shellWait.unregister();
+    assert.ok(notified.every(names => names.every(name => name === "shell")), "nothing but the queued shell ever notified a wait");
   } finally {
     registry.endToolBatch(threadId);
     stop();
@@ -601,12 +582,11 @@ test("a batch's end, its replacement, a steer or the caller release a waiting ca
   registry.declareToolBatch(threadId, "message-1", ["a", "b"]);
   const ended = track(registry.awaitBatchTurn("b", signal));
   await settle();
-  assert.deepEqual(waits.at(-1), ["shell"], "a waiting shell is a thread wait");
+  assert.deepEqual(waits, [], "a call held behind earlier calls is no thread wait");
   assert.equal(registry.interruptThreadWaits(otherThreadId), 0, "another thread's steer reaches nothing here");
   registry.endToolBatch(threadId);
   await settle();
   assert.equal(ended.value, "ready");
-  assert.deepEqual(waits.at(-1), []);
 
   registry.declareToolBatch(threadId, "message-2", ["c", "d"]);
   const replaced = track(registry.awaitBatchTurn("d", signal));

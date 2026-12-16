@@ -199,7 +199,10 @@ export default class WorkbenchThreadFactsFeature {
       latestNarrativeItemId: async threadId => (await database.queryHistory(HistoryQuerySchema.parse({
         action: "read", view: "narrative", threads: [threadId], limit: 1,
       }))).records.at(-1)?.itemId ?? null,
-      changed: (threadId, questionnaires) => ports.publishRuntime(threadId, { backgroundQuestionnaires: questionnaires }),
+      changed: (threadId, questionnaires) => {
+        ports.setSummaryFacts(threadId, { backgroundQuestionnaireCount: questionnaires.filter(({ waiting }) => !waiting).length });
+        ports.publishRuntime(threadId, { backgroundQuestionnaires: questionnaires });
+      },
     });
     const visBrowseLifetime = this.#visBrowseLifetime;
     const workbenchRoot = path.resolve(import.meta.dirname, "..", "..", "..");

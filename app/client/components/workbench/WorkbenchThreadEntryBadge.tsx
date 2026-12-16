@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchThreadEntryBadge: show ordered draft, draft file, held agent message, required-todo, feedback, proposal, live-claim, and saved-stash indicators; each eases in and out, and its count ticks when it changes.
+ * - default WorkbenchThreadEntryBadge: show ordered questionnaire, draft, draft file, held agent message, required-todo, feedback, proposal, live-claim, and saved-stash indicators; each eases in and out, and its monospace count ticks when it changes.
  * - heldAgentMessageLabel: name a thread's count of agent messages waiting for the user.
  */
 "use client";
@@ -11,10 +11,11 @@ import {
 } from "../../tailwind/enter-motion-classes";
 import TickText from "../ui/TickText";
 import {
-  ArchiveIcon, ClipboardListIcon, ComposerDraftIcon, GitArcProposalIcon, MegaphoneIcon, MessageCircleMoreIcon, PaperclipIcon, PennantIcon,
-  type IconProps,
+  ArchiveIcon, ClipboardListIcon, ComposerDraftIcon, GitArcProposalIcon, MegaphoneIcon, MessageCircleMoreIcon,
+  MessageCircleQuestionMarkIcon, PaperclipIcon, PennantIcon, type IconProps,
 } from "./workbench-icons";
 import { FEEDBACK_TEXT_TONE_CLASS_NAME } from "./feedback-presentation";
+import { getWorkbenchThreadStatusClassName } from "./workbench-thread-status-colors";
 
 export function heldAgentMessageLabel(count: number) {
   return `${count} waiting agent ${count === 1 ? "message" : "messages"}`;
@@ -47,7 +48,7 @@ function Indicator({ className = "", count, Icon, label, role }: {
       data-shown={shown}
     >
       <Icon size={16} />
-      {count === null ? null : <TickText text={String(last.current)} />}
+      {count === null ? null : <TickText className="font-mono" text={String(last.current)} />}
     </span>
   );
 }
@@ -59,6 +60,7 @@ export default function WorkbenchThreadEntryBadge({
   hasComposerDraft,
   heldAgentMessageCount = 0,
   proposalCount = 0,
+  questionnaireCount = 0,
   stashedCount,
   requiredTodoCount = 0,
 }: {
@@ -73,6 +75,8 @@ export default function WorkbenchThreadEntryBadge({
   heldAgentMessageCount?: number;
   /** Lifecycle proposals, including proposals grouped into sealed stack layers. */
   proposalCount?: number;
+  /** Questionnaires waiting on the user: background ones plus any the agent blocks on. */
+  questionnaireCount?: number;
   stashedCount: number;
   /** Required follow-up todos the thread still holds; optional ones stay in the thread's own panel. */
   requiredTodoCount?: number;
@@ -80,6 +84,8 @@ export default function WorkbenchThreadEntryBadge({
   return (
     // Hidden while nothing shows, so it adds no gap; its display lingers while the last indicator eases out.
     <span className="hidden items-center gap-1.5 has-[>[data-shown=true]]:inline-flex [transition:display_var(--transition-duration-surface)_allow-discrete]">
+      <Indicator className={getWorkbenchThreadStatusClassName("asking")} count={questionnaireCount} Icon={MessageCircleQuestionMarkIcon}
+        label={count => plural(count, "questionnaire", "questionnaires")} role="thread-questionnaires" />
       <Indicator count={hasComposerDraft ? null : 0} Icon={ComposerDraftIcon} label={() => "Unsent draft"} role="thread-composer-draft" />
       <Indicator count={draftFileCount} Icon={PaperclipIcon} label={count => plural(count, "attached file", "attached files")} role="thread-draft-files" />
       <Indicator count={heldAgentMessageCount} Icon={MessageCircleMoreIcon} label={heldAgentMessageLabel} role="thread-held-agent-messages" />

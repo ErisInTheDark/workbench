@@ -4,7 +4,7 @@
  * - ThreadBackgroundQuestionnaireResult: the thread's open background questionnaires after one command, what it changed, and which a fresh
  *   session still has to be told about.
  * - default WorkbenchThreadBackgroundQuestionnaireStore: own questionnaires agents asked without waiting in SQLite, with their questions
- *   and options in typed rows, reading many threads' at once.
+ *   and options in typed rows, reading many threads' at once and counting every thread's ones not waited on.
  */
 import type Database from "better-sqlite3";
 import type { WorkbenchUserInputQuestion } from "workbench-shared/types";
@@ -53,6 +53,13 @@ const QUESTIONNAIRE_COLUMNS = "thread_id, id, request_key, asked_after_item_id, 
 
 export default class WorkbenchThreadBackgroundQuestionnaireStore {
   constructor(private readonly database: Database.Database) {}
+
+  /** How many open background questionnaires each thread holds that its agent is not waiting on; threads without any are absent. */
+  openCounts(): Record<string, number> {
+    const rows = this.database.prepare(`SELECT thread_id, COUNT(*) AS count FROM workbench_thread_background_questionnaires
+      WHERE waiting = 0 GROUP BY thread_id`).all() as Array<{ thread_id: string; count: number }>;
+    return Object.fromEntries(rows.map(({ thread_id: threadId, count }) => [threadId, count]));
+  }
 
   /** Each listed thread's open background questionnaires in one read, in serial order; threads without any are absent. */
   readMany(threadIds: readonly string[]): Map<string, WorkbenchBackgroundQuestionnaire[]> {

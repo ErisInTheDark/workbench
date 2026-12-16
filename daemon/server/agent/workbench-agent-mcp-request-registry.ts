@@ -73,6 +73,8 @@ interface WorkbenchAgentMcpRequestEntry {
   startedAt: number;
   /** Fixed for long waits; a shell is interruptible only while a call still waits on it in the expensive queue. */
   steerInterruptible?: boolean;
+  /** It waits on its thread's own work (`shell_wait`), so steers end it but its thread never shows as waiting. */
+  ownWork?: boolean;
   /** Set once its call yielded: the shell runs on, keyed by `shellId`, until it ends or its turn does. */
   background?: { shellId: string; discard: boolean };
   /** The parent's shell policy rule capping how long this subagent's command may run. */
@@ -177,9 +179,9 @@ function hasOpenYieldWindow(entry: WorkbenchAgentMcpRequestEntry) {
   return entry.yieldWindow !== undefined && !entry.yieldWindow.signal.aborted && !entry.controller.signal.aborted && !isQueuedShell(entry);
 }
 
-/** An admitted `yield_ms` shell, which its agent means to work on past; while queued its yield clock has not started. */
-function isYieldingShell(entry: WorkbenchAgentMcpRequestEntry) {
-  return entry.background !== undefined || (entry.yieldWindow !== undefined && !isQueuedShell(entry));
+/** Batch calls held behind earlier calls and waits on the thread's own work never count; only a real long wait does. */
+function marksThreadWait(entry: WorkbenchAgentMcpRequestEntry) {
+  return entry.steerInterruptible === true && entry.ownWork !== true;
 }
 
 function takesSteer(entry: WorkbenchAgentMcpRequestEntry) {
@@ -201,6 +203,7 @@ interface WorkbenchAgentMcpRequestRegistrationOptions {
   /** The shell's transcript item: its thread when known, every reference that names the item, and any policy cap on its run. */
   shellItem?: { threadId?: WorkbenchThreadId; references: readonly string[]; command?: string; limit?: WorkbenchAgentMcpShellLimit };
   steerInterruptible?: boolean;
+  ownWork?: boolean;
   toolName: string;
   /** The provider's call id ordering this call in its tool batch. */
   toolUseKey?: string;
@@ -415,6 +418,7 @@ export class WorkbenchAgentMcpRequestRegistry {
       policy: options.policy ?? null,
       startedAt: this.now(),
       steerInterruptible: options.steerInterruptible,
+      ...(options.ownWork ? { ownWork: true } : {}),
       toolName: options.toolName,
       ...(options.shellItem?.references.length
         ? { shellItemReferences: [...options.shellItem.references], stopReferences: [...options.shellItem.references] } : {}),
@@ -426,8 +430,6 @@ export class WorkbenchAgentMcpRequestRegistry {
     };
     requests.set(requestId, entry);
     this.state.requestsByClient.set(clientScope, requests);
-    // Batch calls already queued behind this shell stop counting as waits once it is known to yield.
-    if (entry.toolUseKey && entry.yieldWindow && entry.workbenchThreadId) this.notifyThreadWaits(entry.workbenchThreadId);
     if (ownerState.phase !== "active" && phaseCancels(entry.policy, ownerState.phase)) {
       entry.controller.abort(new Error("Workbench MCP tool call was cancelled for runtime reload."));
     }
@@ -826,28 +828,13 @@ export class WorkbenchAgentMcpRequestRegistry {
   }
 
   private listThreadWaitStates() {
-    const toolNamesByThreadId = new Map<string, Set<string>>();
+    const threadIds = new Set<WorkbenchThreadId>();
     for (const requests of this.state.requestsByClient.values()) {
       for (const entry of requests.values()) {
-        if (!entry.steerInterruptible || !entry.workbenchThreadId) continue;
-        const toolNames = toolNamesByThreadId.get(entry.workbenchThreadId) ?? new Set<string>();
-        toolNames.add(entry.toolName);
-        toolNamesByThreadId.set(entry.workbenchThreadId, toolNames);
+        if (entry.workbenchThreadId && marksThreadWait(entry)) threadIds.add(entry.workbenchThreadId);
       }
     }
-    for (const waiter of this.state.batchTurnWaiters) {
-      const { threadId, toolName } = waiter;
-      if (threadId && !this.waitsBehindYieldingShell(waiter)) {
-        toolNamesByThreadId.set(threadId, (toolNamesByThreadId.get(threadId) ?? new Set<string>()).add(toolName));
-      }
-    }
-    return [...toolNamesByThreadId]
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([threadId, toolNames]) => ({
-        identityKind: "workbench" as const,
-        threadId: WorkbenchThreadIdSchema.parse(threadId),
-        toolNames: [...toolNames].sort((left, right) => left.localeCompare(right)),
-      }));
+    return [...threadIds].sort((left, right) => left.localeCompare(right)).map(threadId => this.threadWaitState(threadId));
   }
 
   private notifyThreadWaits(threadId: WorkbenchThreadId) {
@@ -919,7 +906,6 @@ export class WorkbenchAgentMcpRequestRegistry {
           this.state.batchTurnWaiters.delete(waiter);
           signal.removeEventListener("abort", abort);
           grace?.removeEventListener("abort", abort);
-          if (threadId) this.notifyThreadWaits(threadId);
           resolve(value);
         };
         const abort = () => finish(false);
@@ -927,24 +913,9 @@ export class WorkbenchAgentMcpRequestRegistry {
         this.state.batchTurnWaiters.add(waiter);
         signal.addEventListener("abort", abort, { once: true });
         if (!found) grace?.addEventListener("abort", abort, { once: true });
-        if (threadId) this.notifyThreadWaits(threadId);
       });
       if (interrupted) return "interrupted";
     }
-  }
-
-  /** A batch call held by an earlier `yield_ms` shell waits on work its agent means to continue past, not a long wait. */
-  private waitsBehindYieldingShell(waiter: WorkbenchAgentBatchTurnWaiter) {
-    const found = this.findToolBatch(waiter.key);
-    if (!found) return false;
-    const pending = new Set(found.batch.keys.slice(0, found.index).filter(key => !found.batch.settled.has(key)));
-    if (!pending.size) return false;
-    for (const requests of this.state.requestsByClient.values()) {
-      for (const entry of requests.values()) {
-        if (entry.toolUseKey && pending.has(entry.toolUseKey) && isYieldingShell(entry)) return true;
-      }
-    }
-    return false;
   }
 
   private findToolBatch(key: string) {
@@ -1018,11 +989,8 @@ export class WorkbenchAgentMcpRequestRegistry {
     const toolNames = new Set<string>();
     for (const requests of this.state.requestsByClient.values()) {
       for (const entry of requests.values()) {
-        if (entry.steerInterruptible && entry.workbenchThreadId === threadId) toolNames.add(entry.toolName);
+        if (entry.workbenchThreadId === threadId && marksThreadWait(entry)) toolNames.add(entry.toolName);
       }
-    }
-    for (const waiter of this.state.batchTurnWaiters) {
-      if (waiter.threadId === threadId && !this.waitsBehindYieldingShell(waiter)) toolNames.add(waiter.toolName);
     }
     return {
       identityKind: "workbench",

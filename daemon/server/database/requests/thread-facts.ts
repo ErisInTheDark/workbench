@@ -53,15 +53,20 @@ export const threadFactRequests = {
   executeThreadWorkflowSettings: defineDatabaseRequest({
     run: ({ database }, command: ThreadWorkflowSettingsCommand) => new WorkbenchThreadWorkflowSettingsStore(database).execute(command),
   }),
-  /** Every thread's stored summary facts (required todo, addressed feedback, pending slice and held agent message counts, networked daemons) in one read. */
+  /**
+   * Every thread's stored summary facts (required todo, addressed feedback, background questionnaire, pending slice and held agent
+   * message counts, networked daemons) in one read.
+   */
   readThreadSummaryFactSeeds: defineDatabaseRequest({
     read: "core",
     run: ({ database, transcripts }) => {
       const facts = new Map<string, ThreadSummaryFacts>();
-      const seed = (counts: Record<string, number>, key: "addressedFeedbackCount" | "heldAgentMessageCount" | "pendingTaskSliceCount" | "requiredTodoCount") => {
+      type CountFact = "addressedFeedbackCount" | "backgroundQuestionnaireCount" | "heldAgentMessageCount" | "pendingTaskSliceCount" | "requiredTodoCount";
+      const seed = (counts: Record<string, number>, key: CountFact) => {
         for (const [threadId, count] of Object.entries(counts)) facts.set(threadId, { ...facts.get(threadId), [key]: count });
       };
       seed(new WorkbenchThreadTodoStore(database).requiredCounts(), "requiredTodoCount");
+      seed(new WorkbenchThreadBackgroundQuestionnaireStore(database).openCounts(), "backgroundQuestionnaireCount");
       seed(new WorkbenchThreadAddressedFeedbackStore(database).counts(), "addressedFeedbackCount");
       seed(new WorkbenchTaskSliceStore(database).pendingCounts(), "pendingTaskSliceCount");
       seed(transcripts.heldAgentMessageCounts(), "heldAgentMessageCount");

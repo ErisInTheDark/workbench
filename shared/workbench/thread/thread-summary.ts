@@ -19,6 +19,8 @@ import {
 export const ThreadSummaryFactsSchema = z.object({
   /** Feedback reports this thread addresses; until each is resolved or detached they keep it from settling. */
   addressedFeedbackCount: z.number().int().nonnegative().optional(),
+  /** Background questionnaires waiting on the user that the agent is not waiting on. */
+  backgroundQuestionnaireCount: z.number().int().nonnegative().optional(),
   /** Context compaction is running now. */
   compacting: z.boolean().optional(),
   /** Agent messages waiting for the user's next turn instead of compacting their thread. */
@@ -54,6 +56,7 @@ export function createThreadSummary(entry: ThreadSource, facts: ThreadSummaryFac
   return {
     facts: {
       ...(facts.addressedFeedbackCount ? { addressedFeedbackCount: facts.addressedFeedbackCount } : {}),
+      ...(facts.backgroundQuestionnaireCount ? { backgroundQuestionnaireCount: facts.backgroundQuestionnaireCount } : {}),
       ...(facts.compacting ? { compacting: true } : {}),
       ...(facts.heldAgentMessageCount ? { heldAgentMessageCount: facts.heldAgentMessageCount } : {}),
       ...(facts.networkDaemonIds?.length ? { networkDaemonIds: [...facts.networkDaemonIds] } : {}),

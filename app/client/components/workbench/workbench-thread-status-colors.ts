@@ -1,12 +1,13 @@
 /*
  * Exports:
- * - WorkbenchThreadStatusTone/WorkbenchThreadStatusControlTone: shared visual tone contracts for thread lifecycle presentation. Keywords: thread, status, color, tone.
- * - getNeedsAttentionThreadStatusTone: map attention urgency to amber or purple. Keywords: thread, attention, snooze.
- * - getWorkbenchThreadStatusClassName/getWorkbenchThreadStatusControlClassName: own shared text and context-control color classes. Keywords: thread, status, color, Tailwind.
+ * - WorkbenchThreadStatusTone/WorkbenchThreadStatusControlTone: shared visual tone contracts for thread lifecycle presentation; `asking`
+ *   marks a thread whose background questionnaires wait on the user.
+ * - getNeedsAttentionThreadStatusTone: map attention urgency to amber or purple.
+ * - getWorkbenchThreadStatusClassName/getWorkbenchThreadStatusControlClassName: own shared text and context-control color classes.
  */
 
-export type WorkbenchThreadStatusTone = "completed" | "needs-attention" | "needs-attention-active" | "stopped" | "waiting" | "working";
-export type WorkbenchThreadStatusControlTone = Exclude<WorkbenchThreadStatusTone, "waiting" | "working">;
+export type WorkbenchThreadStatusTone = "asking" | "completed" | "needs-attention" | "needs-attention-active" | "stopped" | "waiting" | "working";
+export type WorkbenchThreadStatusControlTone = Exclude<WorkbenchThreadStatusTone, "asking" | "waiting" | "working">;
 
 export function getNeedsAttentionThreadStatusTone(highPriority: boolean): "needs-attention" | "needs-attention-active" {
   return highPriority ? "needs-attention-active" : "needs-attention";
@@ -16,7 +17,7 @@ export function getWorkbenchThreadStatusClassName(tone: WorkbenchThreadStatusTon
   if (tone === "working") return "text-sky-600 dark:text-sky-300";
   if (tone === "waiting" || tone === "stopped") return "text-fg/muted";
   if (tone === "needs-attention-active") return "text-thread-attention";
-  if (tone === "needs-attention") return "text-thread-attention-secondary";
+  if (tone === "needs-attention" || tone === "asking") return "text-thread-attention-secondary";
   return "text-emerald-600 dark:text-emerald-300";
 }
 

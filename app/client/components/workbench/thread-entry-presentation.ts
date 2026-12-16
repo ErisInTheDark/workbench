@@ -4,7 +4,8 @@
  * - isPinnedDraftSummaryEntry: identify pinned draft summaries, which carry no full draft.
  * - isLaunchingDraftEntry: identify draft rows standing in for their launching thread.
  * - describeThreadWait: identify explicit compaction or ordinary waiting presentation.
- * - describeThreadEntry: derive a thread entry's group, lifecycle status, icon, tone, claim counts, and activity time.
+ * - describeThreadEntry: derive a thread entry's group, lifecycle status, icon, tone (tinted while background questionnaires wait),
+ *   claim and questionnaire counts, and activity time.
  */
 import type { ComponentType } from "react";
 import {
@@ -102,7 +103,9 @@ export function describeThreadEntry(entry: ThreadListEntry, { attentionLabel = "
   );
   const tooltipStatus = lifecycle?.kind === "needsAttention" && hasTooltipDetails && hasAttentionDetails ? "Needs attention" : status;
   const Icon: ComponentType<IconProps> = launching ? WorkingThreadIcon : entry.entryKind === "draft" ? DraftThreadIcon : waiting ? WorkingThreadIcon : showProposedCommit ? ProposedCommitThreadIcon : lifecycle?.kind === "needsAttention" ? NeedsAttentionThreadIcon : lifecycle?.kind === "working" ? WorkingThreadIcon : lifecycle?.kind === "stopped" ? StoppedThreadIcon : CompletedThreadIcon;
-  const statusTone: WorkbenchThreadStatusTone = waiting
+  const backgroundQuestionnaireCount = entry.entryKind === "draft" ? 0 : facts?.backgroundQuestionnaireCount ?? 0;
+  const questionnaireCount = backgroundQuestionnaireCount + ("pendingQuestionnaire" in entry && entry.pendingQuestionnaire ? 1 : 0);
+  const lifecycleTone: WorkbenchThreadStatusTone = waiting
     ? "waiting"
     : launching || lifecycle?.kind === "working"
       ? "working"
@@ -111,12 +114,15 @@ export function describeThreadEntry(entry: ThreadListEntry, { attentionLabel = "
       : lifecycle?.kind === "stopped"
         ? "stopped"
         : "completed";
+  // Background questionnaires only tint the row: its status, placement and a blocking question's urgency stay.
+  const statusTone = backgroundQuestionnaireCount && ["waiting", "working", "completed"].includes(lifecycleTone) ? "asking" : lifecycleTone;
   return {
     activityAt: entry.activityAt,
     claimCount,
     group,
     Icon,
     lifecycle,
+    questionnaireCount,
     showProposedCommit,
     stashCount,
     stashed,

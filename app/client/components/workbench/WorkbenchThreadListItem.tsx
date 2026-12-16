@@ -59,7 +59,7 @@ export function WorkbenchPendingThreadListItem({ activityAt, compact = false, co
   project?: WorkbenchProjectOption | WorkbenchLogicalProject;
   title: string;
 }) {
-  const time = <WorkbenchRelativeTime tick timestampMs={activityAt} tooltip={false} />;
+  const time = <WorkbenchRelativeTime className="font-mono" tick timestampMs={activityAt} tooltip={false} />;
   return (
     <li className="group/thread-row relative isolate m-0 min-h-11 list-none md:min-h-0" aria-busy="true"
       {...(motionKey ? { [SIDEBAR_MOTION_KEY_ATTRIBUTE]: motionKey } : {})}>
@@ -205,11 +205,11 @@ export default function WorkbenchThreadListItem({
   const requiredTodoCount = facts?.requiredTodoCount ?? 0;
   const heldAgentMessageCount = facts?.heldAgentMessageCount ?? 0;
   const {
-    activityAt, claimCount, group, Icon, lifecycle, showProposedCommit,
+    activityAt, claimCount, group, Icon, lifecycle, questionnaireCount, showProposedCommit,
     stashCount, stashed, status, statusClassName, statusTone, tooltipStatus, waiting,
   } = describeThreadEntry(entry, { attentionLabel, facts, hasTooltipDetails: Boolean(tooltipDetails) });
   // Row text is pointer-transparent under the link overlay; the row tooltip's own time carries the full form.
-  const rowTime = <WorkbenchRelativeTime tick timestampMs={activityAt} tooltip={false} />;
+  const rowTime = <WorkbenchRelativeTime className="font-mono" tick timestampMs={activityAt} tooltip={false} />;
   const subagentClaims = useWorkbenchSubagentClaims(entry.entryKind === "thread" ? entry.threadId : null);
   const activeClaimCount = claimCount + subagentClaims.reduce((total, child) => total + child.claimCount, 0);
   const proposalCount = entry.entryKind === "draft"
@@ -246,6 +246,7 @@ export default function WorkbenchThreadListItem({
     : project && !("matchKey" in project) ? [project.name || project.id, WorkbenchProjectLabel.getDisplayPath(project)] : [];
   const projectName = projectLabelParts.flatMap(part => part ? [`${part}, `] : []).join("");
   const gitWorkLabels = [
+    questionnaireCount ? `${questionnaireCount} ${questionnaireCount === 1 ? "questionnaire" : "questionnaires"}` : "",
     hasComposerDraft ? "unsent draft" : "",
     draftFileCount ? `${draftFileCount} attached ${draftFileCount === 1 ? "file" : "files"}` : "",
     heldAgentMessageCount ? heldAgentMessageLabel(heldAgentMessageCount) : "",
@@ -380,7 +381,7 @@ export default function WorkbenchThreadListItem({
               group-has-[:focus-visible]/thread-row:invisible group-has-[:focus-visible]/thread-row:opacity-0
             ` : ""}
           `}>
-            <WorkbenchThreadEntryBadge claimedCount={activeClaimCount} draftFileCount={draftFileCount} feedbackCount={feedbackCount} hasComposerDraft={hasComposerDraft} heldAgentMessageCount={heldAgentMessageCount} proposalCount={proposalCount} stashedCount={stashedClaimCount} requiredTodoCount={requiredTodoCount} />
+            <WorkbenchThreadEntryBadge claimedCount={activeClaimCount} draftFileCount={draftFileCount} feedbackCount={feedbackCount} hasComposerDraft={hasComposerDraft} heldAgentMessageCount={heldAgentMessageCount} proposalCount={proposalCount} questionnaireCount={questionnaireCount} stashedCount={stashedClaimCount} requiredTodoCount={requiredTodoCount} />
             {PriorityIcon ? <span data-role="thread-priority-icon" data-thread-priority={priority} className={`inline-flex size-4 shrink-0 items-center justify-center ${swapMotionClassName}`} key={priority}><PriorityIcon size={16} /></span> : null}
             {trailing ?? rowTime}
           </span>
@@ -419,7 +420,7 @@ export default function WorkbenchThreadListItem({
           ) : undefined}
           metadata={(
             <span className="grid items-center">
-              <WorkbenchThreadEntryBadge claimedCount={activeClaimCount} draftFileCount={draftFileCount} feedbackCount={feedbackCount} hasComposerDraft={hasComposerDraft} heldAgentMessageCount={heldAgentMessageCount} proposalCount={proposalCount} stashedCount={stashedClaimCount} requiredTodoCount={requiredTodoCount} />
+              <WorkbenchThreadEntryBadge claimedCount={activeClaimCount} draftFileCount={draftFileCount} feedbackCount={feedbackCount} hasComposerDraft={hasComposerDraft} heldAgentMessageCount={heldAgentMessageCount} proposalCount={proposalCount} questionnaireCount={questionnaireCount} stashedCount={stashedClaimCount} requiredTodoCount={requiredTodoCount} />
             </span>
           )}
           statusIcon={<span className={`inline-flex ${swapMotionClassName}`} key={`icon:${status}`}><Icon className={`transition-colors ${statusClassName}`} size={16} /></span>}

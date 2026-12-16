@@ -784,7 +784,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     let registration: ReturnType<WorkbenchAgentMcpRequestRegistry["register"]>;
     try {
       registration = this.requestRegistry.register(scope.clientScope, call.requestId, {
-        owner: this.runtimeOwner, policy: "preserve-across-reload", steerInterruptible: true, toolName: call.name,
+        owner: this.runtimeOwner, policy: "preserve-across-reload", steerInterruptible: true, ownWork: true, toolName: call.name,
       });
     } catch (error) {
       return await this.finishedStep(tools, started.reference, this.shellWaitFailure(error, call.signal));
