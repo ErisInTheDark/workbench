@@ -50,6 +50,26 @@ test("runs keep their schedule: the next run waits the interval minus how long t
   await stream.done;
 });
 
+test("a run may outlast its interval, and the next one then starts as soon as it ends", async () => {
+  const fixture = createTestEventEnvironment();
+  const args = scriptEventSource.accept({ command: "node slow.mjs", every: "5m", timeout: "12m" }, { threadId: "t1" }, 0);
+  fixture.queueScript(async signal => {
+    await fixture.environment.wait(7 * MINUTE, signal);
+    return { exitCode: 0, output: "" };
+  });
+  fixture.queueScript(async () => ({ exitCode: 0, output: "" }));
+  const stream = recordEventStream(scriptEventSource, args, fixture.environment);
+  await settleEvents();
+  fixture.advance(5 * MINUTE);
+  await settleEvents();
+  fixture.advance(7 * MINUTE);
+  await settleEvents();
+  assert.equal(fixture.scriptRuns.length, 2);
+  assert.equal(stream.events.length, 0);
+  stream.stop();
+  await stream.done;
+});
+
 test("a run reaching its timeout is stopped and fires as timed out with what it printed", async () => {
   const fixture = createTestEventEnvironment();
   const args = scriptEventSource.accept({ command: "node oracle.mjs", every: "5m", timeout: "2m" }, { threadId: "t1" }, 0);
@@ -71,13 +91,13 @@ test("a run reaching its timeout is stopped and fires as timed out with what it 
   await stream.done;
 });
 
-test("script intervals stay between 30 seconds and a day, and timeouts between 10 seconds and the interval", () => {
+test("script intervals stay between 30 seconds and a day, and timeouts between 10 seconds and a day", () => {
   assert.throws(() => scriptEventSource.accept({ command: "true", every: "10s" }, { threadId: "t1" }, 0), /30s to 1d/u);
   assert.throws(() => scriptEventSource.accept({ command: "true", every: "2d" }, { threadId: "t1" }, 0), /30s to 1d/u);
-  assert.throws(() => scriptEventSource.accept({ command: "true", every: "5m", timeout: "5s" }, { threadId: "t1" }, 0), /10s/u);
-  assert.throws(() => scriptEventSource.accept({ command: "true", every: "5m", timeout: "6m" }, { threadId: "t1" }, 0), /every/u);
+  assert.throws(() => scriptEventSource.accept({ command: "true", every: "5m", timeout: "5s" }, { threadId: "t1" }, 0), /10s to 1d/u);
+  assert.throws(() => scriptEventSource.accept({ command: "true", every: "5m", timeout: "2d" }, { threadId: "t1" }, 0), /10s to 1d/u);
   assert.deepEqual(
-    scriptEventSource.accept({ command: "true", every: "1h", timeout: "1h" }, { threadId: "t1" }, 0),
-    { command: "true", every: "1h", timeout: "1h", thread: "t1" },
+    scriptEventSource.accept({ command: "true", every: "5m", timeout: "1h" }, { threadId: "t1" }, 0),
+    { command: "true", every: "5m", timeout: "1h", thread: "t1" },
   );
 });

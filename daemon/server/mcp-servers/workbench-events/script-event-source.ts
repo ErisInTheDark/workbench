@@ -16,18 +16,15 @@ const ScriptArgumentsSchema = z.object({
   command: z.string().min(1).max(4000).describe("Shell command run in this thread's sandbox: its folder writable, no network."),
   every: WorkbenchEventIntervalSchema.describe("How often to start it, such as 1h."),
   timeout: workbenchEventDurationBetween("timeout", "10s", "1d").optional()
-    .describe(`How long one run may take before it is stopped, at most every; defaults to ${DEFAULT_TIMEOUT}, or every when shorter.`),
+    .describe(`How long one run may take before it is stopped; defaults to ${DEFAULT_TIMEOUT}.`),
   /** Set at subscribe time: scripts run as their own subscriber, never as another thread sharing the feed. */
   thread: z.string().min(1).optional(),
-}).strict()
-  .refine(args => args.timeout === undefined || parseWorkbenchEventDuration(args.timeout) <= parseWorkbenchEventDuration(args.every),
-    "timeout must not exceed every.");
+}).strict();
 type ScriptArguments = z.infer<typeof ScriptArgumentsSchema>;
 
 /** Stored arguments leave the default out, so subscribing again with the same arguments names the same feed. */
 function effectiveTimeout(args: ScriptArguments) {
-  if (args.timeout !== undefined) return args.timeout;
-  return parseWorkbenchEventDuration(DEFAULT_TIMEOUT) <= parseWorkbenchEventDuration(args.every) ? DEFAULT_TIMEOUT : args.every;
+  return args.timeout ?? DEFAULT_TIMEOUT;
 }
 
 type ScriptOutcome = { exitCode: number | null; output: string; timedOut?: true };
@@ -64,7 +61,7 @@ async function runOnce(
 
 export default defineWorkbenchEventSource({
   name: "script",
-  description: "Runs command as this thread in its sandbox on a fixed schedule, every interval. Exit 0 means nothing to report; any other exit, or failing to run, fires with the exit code and output. A run is stopped at timeout (default 1m, never more than every) and fires with timedOut and what it printed. Change every or timeout with mcp_edit_subscription; subscribing with different arguments starts a second runner.",
+  description: "Runs command as this thread in its sandbox on a fixed schedule, every interval. Exit 0 means nothing to report; any other exit, or failing to run, fires with the exit code and output. A run is stopped at timeout (default 1m) and fires with timedOut and what it printed. Change every or timeout with mcp_edit_subscription; subscribing with different arguments starts a second runner.",
   arguments: ScriptArgumentsSchema,
   payload: z.object({ exitCode: z.number().nullable(), output: z.string(), timedOut: z.literal(true).optional() }),
   normalize: (args, caller) => ({ ...args, thread: caller.threadId }),
