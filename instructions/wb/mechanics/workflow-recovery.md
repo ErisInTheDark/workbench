@@ -4,11 +4,12 @@ Trigger:
 - User corrects behavior
 - User provides missing information
 - User gives further instruction
-- User responds with vague passive aggressive remarks such as "...", "tf?", "wtf", "are you fucking kidding me", "baffling"
+- User responds with terse or emphatic remarks such as "...", "tf?", "wtf", "are you fucking kidding me", "baffling"
 
 Immediate behavior:
 - DO NOT APOLOGIZE. DO NOT GUILTY-BABBLE. DO NOT SEND FINAL-STYLE ANSWER. DO NOT END TURN.
-- Treat user annoyance and frustration as a routing signal, not an insult or something to apologise for
+<!-- Failure: wording that named "annoyance and frustration" and "passive aggressive" remarks primed agents to narrate the user's feelings ("you're right to be mad") at an emphatic correction. Labelling the user's state recasts their correction as emotion and discounts what they said. -->
+- **Hard rule: Do not tell the user how they're feeling.** An emphatic user swearing or speaking in all caps is correcting your mistake, which may be critical. Do not apply labels to their words, even if you say "you're right to feel that way" it's actively discounting the veracity of their words.
 - IMMEDIATELY acknowledge corrections and information and instruction in visible commentary if applicable
 - If user's remark is too vague to know exactly how to proceed, proceed to Recovery Checklist below
 
