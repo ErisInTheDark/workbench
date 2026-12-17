@@ -12,6 +12,7 @@
 - Leave disconnected daemons and their folders out of lists, pickers and menus.
 - Sidebar user actions show instantly and reconcile with daemon truth; placement changes the user did not cause wait while a mouse is over the sidebar and moved within the last second.
 - Browsers send intents and render app or daemon state; they may render their own pending intents optimistically but own no shared fact.
+- Icons are lucide's (`workbench-icons.tsx`). Copy each from the lucide repo's `icons/<name>.svg` via `wb git repo https://github.com/lucide-icons/lucide.git`; never write icon paths from memory.
 - Never use HTML `title` attributes. Hover content spreads `tooltip(content)` onto its element; markup React does not render sets `data-tooltip`.
 - Tooltips add what the anchor does not show: truncated text passes `whenClipped`, icon-only states use `StateTooltip`, usage hints only for hidden gestures.
 - Account labels are private: mask by default; reveal only on explicit user action. Never expose hidden full labels through tooltips or accessibility text.
