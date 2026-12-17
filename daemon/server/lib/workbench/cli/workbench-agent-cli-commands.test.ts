@@ -302,6 +302,24 @@ test("proposal targeting uses amend for pending or committed content and reword 
   assert.equal(reword.request.body?.amend, false);
   assert.equal(reword.request.body?.paths, undefined);
 });
+test("proposal path files resolve array or { paths } files like inline paths", async () => {
+  const context = { cwd: temporaryDirectoryPath, callerThreadId: "thread-1", callerHarness: "codex" as const, knownToolIds: new Set<string>(), workbenchOrigin: null, workbenchRoot: false };
+  const paths = ["one.ts", "two.ts"];
+  await writeFile(path.join(temporaryDirectoryPath, "array-paths.json"), JSON.stringify(paths));
+  await writeFile(path.join(temporaryDirectoryPath, "object-paths.json"), JSON.stringify({ paths }));
+  await writeFile(path.join(temporaryDirectoryPath, "extra-paths.json"), JSON.stringify({ paths, surprise: true }));
+  const propose = listWorkbenchAgentCommands().find(({ words }) => words.join("_") === "git_arc_propose")!;
+  const inline = await propose.buildRequestFromJson({ paths, title: "sweep" }, context);
+  for (const pathsFile of ["array-paths.json", "object-paths.json"]) {
+    const fromFile = await propose.buildRequestFromJson({ pathsFile, title: "sweep" }, context);
+    assert.deepEqual(fromFile.body, inline.body);
+    const fromCli = await parseWorkbenchAgentCliCommand(["git", "arc", "propose", "--title", "sweep", "--paths-file", pathsFile], context);
+    assert.equal(fromCli.kind, "request");
+    assert.deepEqual(fromCli.kind === "request" ? fromCli.request.body : null, inline.body);
+  }
+  await assert.rejects(propose.buildRequestFromJson({ paths: ["inline.ts"], pathsFile: "array-paths.json", title: "sweep" }, context));
+  await assert.rejects(propose.buildRequestFromJson({ pathsFile: "extra-paths.json", title: "sweep" }, context));
+});
 const reloadCatalog = [
   { access: "agent" as const, description: "Core", safeAll: true, scope: "server:core" },
   { access: "agent" as const, description: "Browse", safeAll: true, scope: "server:browse" },
