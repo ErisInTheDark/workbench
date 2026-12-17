@@ -374,15 +374,16 @@ export function preferredLogicalLaunchLocation(
   project: WorkbenchLogicalProject,
   presentation: PresentationSnapshot,
 ): ProjectLocationReference | null {
-  const registered = (target: ProjectLocationReference) => project.locations.some(location =>
-    location.target.daemonId === target.daemonId && location.target.projectId === target.projectId);
+  const available = (target: ProjectLocationReference) => project.locations.some(location =>
+    location.project !== null
+    && location.target.daemonId === target.daemonId && location.target.projectId === target.projectId);
   const latest = [
     ...(presentation.recentLaunches ?? []).filter(item => item.logicalProjectId === project.id
-      && registered(item.target)),
-    ...presentation.defaults.filter(item => registered(item.target)),
+      && available(item.target)),
+    ...presentation.defaults.filter(item => available(item.target)),
     ...presentation.drafts.filter(item => item.logicalProjectId === project.id
       && item.phase !== "deleted" && item.phase !== "importing"
-      && registered(item.target)),
+      && available(item.target)),
   ]
     .sort((left, right) => right.revision - left.revision
       || left.target.daemonId.localeCompare(right.target.daemonId)
@@ -407,8 +408,8 @@ export function preferredSelectedLaunchTarget(
       || left.target.projectId.localeCompare(right.target.projectId));
   for (const launch of accepted) {
     const project = selectedProjectsById.get(launch.logicalProjectId);
-    const location = project?.locations.find(item =>
-      item.target.daemonId === launch.target.daemonId && item.target.projectId === launch.target.projectId);
+    const location = project?.locations.find(item => item.project !== null
+      && item.target.daemonId === launch.target.daemonId && item.target.projectId === launch.target.projectId);
     if (project && location) return { project, location: location.target };
   }
   for (const project of selectedProjects) {

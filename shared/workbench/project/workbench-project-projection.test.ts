@@ -377,6 +377,56 @@ test("launch suggestion follows the latest used target inside one logical projec
   ), firstTarget);
 });
 
+test("launch suggestions skip a registered folder that is unavailable", () => {
+  const availableTarget = { daemonId: first, projectId: concrete };
+  const offlineTarget = { daemonId: second, projectId: concrete };
+  const snapshot: PresentationSnapshot = {
+    revision: 30,
+    daemons: [],
+    projects: [{ id: remoteId, matchKey: "remote://example.test/team/repo", label: "repo" }],
+    locations: [
+      { target: availableTarget, logicalProjectId: remoteId, identityKey: "remote://example.test/team/repo", name: "repo", rootPath: "C:/repo" },
+      { target: offlineTarget, logicalProjectId: remoteId, identityKey: "remote://example.test/team/repo", name: "repo", rootPath: "/home/repo" },
+    ],
+    defaults: [{ target: availableTarget, revision: 5,
+      selection: {} as PresentationSnapshot["defaults"][number]["selection"] }],
+    drafts: [],
+    recentLaunches: [{ target: offlineTarget, logicalProjectId: remoteId, revision: 10 }],
+    folders: [], members: [], divergences: [], sourceMappings: [],
+  };
+  const single = projectLogicalProjects(snapshot, new Map([[first, [catalog("C:/repo")]]]))[0]!;
+  assert.equal(single.locations.find(location => location.target.daemonId === second)?.project, null);
+  assert.deepEqual(preferredLogicalLaunchLocation(single, snapshot), availableTarget);
+
+  const localProject = { id: localId, matchKey: "local://C:/local", label: "local" };
+  const selectedSnapshot: PresentationSnapshot = {
+    ...snapshot,
+    projects: [...snapshot.projects, localProject],
+    locations: [
+      ...snapshot.locations,
+      { target: offlineTarget, logicalProjectId: localId, identityKey: localProject.matchKey, name: "local", rootPath: "/home/repo" },
+    ],
+    defaults: [],
+    recentLaunches: [
+      { target: availableTarget, logicalProjectId: remoteId, revision: 10 },
+      { target: offlineTarget, logicalProjectId: localId, revision: 12 },
+    ],
+  };
+  const offline = projectLogicalProjects(selectedSnapshot, new Map([[first, [catalog("C:/repo")]]]));
+  assert.deepEqual(preferredSelectedLaunchTarget(offline, [remoteId, localId], selectedSnapshot), {
+    project: offline.find(project => project.id === remoteId),
+    location: availableTarget,
+  });
+  const online = projectLogicalProjects(selectedSnapshot, new Map([
+    [first, [catalog("C:/repo")]],
+    [second, [{ ...catalog("/home/repo"), id: offlineTarget.projectId }]],
+  ]));
+  assert.deepEqual(preferredSelectedLaunchTarget(online, [remoteId, localId], selectedSnapshot), {
+    project: online.find(project => project.id === localId),
+    location: offlineTarget,
+  });
+});
+
 test("selected launch target ignores newer accepted threads outside the selected projects", () => {
   const firstTarget = { daemonId: first, projectId: concrete };
   const secondTarget = { daemonId: second, projectId: ProjectIdSchema.parse("c597a4b6-7af9-41f1-83ea-a53aed6f3b0b") };

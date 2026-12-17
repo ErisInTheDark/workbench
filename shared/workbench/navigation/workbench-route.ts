@@ -13,6 +13,7 @@
  * - createHomeRoute/createProjectSelectionRoute/createToggledProjectSelectionRoute/withProjectSelection/createProjectRoute/createFileRoute/createThreadRoute/createPinnedThreadRoute/createHomeThreadRoute/createSettingsRoute/createNewProjectRoute/createStatsRoute/createGitRoute/createInvalidWorkbenchRoute: construct routes.
  * - createGitObjectRoute: a git tab showing one object (changes, commit or stash) of its own folder, optionally one file.
  * - createLogicalProjectRoute/createLogicalFileRoute/createLogicalGitRoute/createLogicalThreadRoute/createLogicalExistingThreadRoute: internal project, target and UUID routes.
+ * - withLogicalThreadDestination: a logical thread route at a new owner or folder that keeps the current sidebar selection.
  * - getWorkbenchThreadTargetRootId/getWorkbenchThreadTargetSelectedId/isWorkbenchThreadTargetSelected: derive hydration and selection identities.
  * - parseWorkbenchRouteFromLocation/parseWorkbenchRouteFromPath: parse URL state without changing history.
  * - salvageWorkbenchPath: the nearest valid path to a broken one, keeping its valid tabs, selection and folder.
@@ -214,6 +215,19 @@ export function createLogicalThreadRoute(
     location: location ? ProjectLocationReferenceSchema.parse(location) : null,
     browseLocation: browseLocation ? ProjectLocationReferenceSchema.parse(browseLocation) : null,
   } };
+}
+
+/** A logical thread destination that keeps the sidebar selection, even when no single project is selected. */
+export function withLogicalThreadDestination(
+  route: WorkbenchRoute,
+  ownerLogicalProjectId: string,
+  location: ProjectLocationReference | null,
+  target: string | WorkbenchThreadRouteTarget,
+): WorkbenchRoute {
+  return withProjectSelection(
+    createLogicalThreadRoute(route.logical?.projectId ?? null, ownerLogicalProjectId, location, target),
+    route.selectedProjectIds,
+  );
 }
 
 export function createLogicalExistingThreadRoute(

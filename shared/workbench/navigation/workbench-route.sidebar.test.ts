@@ -20,6 +20,7 @@ import {
   isWorkbenchRouteOwnerOfThread,
   isWorkbenchThreadTargetSelected,
   parseWorkbenchRouteFromPath,
+  withLogicalThreadDestination,
   withProjectSelection,
 } from "./workbench-route.ts";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
@@ -148,6 +149,24 @@ test("sidebar folder selection rides the url between the selection and the view"
   assert.equal(none.folderAddress ?? null, null);
   assert.equal(parseWorkbenchRouteFromPath("/alpha/*/@/").view, "invalid");
   assert.equal(parseWorkbenchRouteFromPath("/@/location/502902c0-9512-40be-bb06-c65d86ef2029/repo").view, "invalid");
+});
+
+test("a multi-project thread folder switch keeps the sidebar selection", () => {
+  const first = fixtureIdentitySchemas.LogicalProjectIdSchema.parse("112f7e1e-81b6-4c30-bdc0-f83475981001");
+  const second = fixtureIdentitySchemas.LogicalProjectIdSchema.parse("a12f7e1e-81b6-4c30-bdc0-f83475981002");
+  const draftId = fixtureIdentitySchemas.DraftIdSchema.parse("123e4567-e89b-42d3-a456-426614174000");
+  const location = { daemonId: fixtureIdentitySchemas.DaemonIdSchema.parse("502902c0-9512-40be-bb06-c65d86ef2029"),
+    projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("folder") };
+  const current = withProjectSelection(createLogicalThreadRoute(null, first, null, { kind: "new" }), [first, second]);
+  const next = withLogicalThreadDestination(current, first, location, { kind: "new" });
+  assert.equal(current.logical?.projectId, null);
+  assert.deepEqual(next.selectedProjectIds, [first, second]);
+  assert.equal(next.logical?.threadOwnerProjectId, first);
+  assert.deepEqual(next.logical?.location, location);
+  const unfiltered = withLogicalThreadDestination(createLogicalThreadRoute(null, first, null, { kind: "new" }),
+    first, location, { draftId, kind: "draft" });
+  assert.equal(unfiltered.selectedProjectIds, null);
+  assert.deepEqual(unfiltered.threadTarget, { draftId, kind: "draft" });
 });
 
 test("home thread routes preserve the owning project without selecting it", () => {

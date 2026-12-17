@@ -22,7 +22,7 @@ import { DraftIdSchema, ProjectIdSchema, ThreadReferenceSchema, type LogicalProj
 import {
   countDraftPromptTokens, hasWorkbenchThreadDraftContent, type WorkbenchThreadRouteTarget,
 } from "workbench-shared/workbench/thread/thread-state";
-import { createLogicalThreadRoute, type WorkbenchRoute } from "workbench-shared/workbench/navigation/workbench-route";
+import { createLogicalThreadRoute, withProjectSelection, type WorkbenchRoute } from "workbench-shared/workbench/navigation/workbench-route";
 import { projectLogicalThreadDisplayOrder } from "workbench-shared/workbench/project/workbench-project-projection";
 import { defaultProviderKey } from "workbench-shared/workbench/provider/provider-registrations";
 import type WorkbenchClientStateController from "./WorkbenchClientStateController";
@@ -127,16 +127,17 @@ export function resolveComposerDraftTarget(
           : current.logical.location?.daemonId !== location.daemonId
             || current.logical.location.projectId !== location.projectId)
         || context.currentThread()?.id !== draftId) return;
-      context.navigate(createLogicalThreadRoute(current.logical.threadOwnerProjectId
-        ? current.logical.projectId : logicalProjectId, logicalProjectId, null, { draftId, kind: "draft" }));
+      context.navigate(withProjectSelection(createLogicalThreadRoute(current.logical.threadOwnerProjectId
+        ? current.logical.projectId : logicalProjectId, logicalProjectId, null, { draftId, kind: "draft" }),
+      current.selectedProjectIds));
     },
     dematerialize: () => {
       const current = context.route();
       if (current.view !== "thread" || current.threadTarget?.kind !== "draft"
         || current.threadTarget.draftId !== draftId || !current.logical
         || current.logical.threadOwnerProjectId !== logicalProjectId) return;
-      context.navigate(createLogicalThreadRoute(current.logical.projectId,
-        logicalProjectId, current.logical.location ?? location, { kind: "new" }));
+      context.navigate(withProjectSelection(createLogicalThreadRoute(current.logical.projectId,
+        logicalProjectId, current.logical.location ?? location, { kind: "new" }), current.selectedProjectIds));
     },
   };
 }

@@ -34,6 +34,7 @@ import {
     isSameDraftRouteIntent,
     isWorkbenchRouteOwnerOfThread,
     isWorkbenchThreadTargetSelected,
+    withLogicalThreadDestination,
     withProjectSelection,
     type WorkbenchRoute,
 } from "workbench-shared/workbench/navigation/workbench-route";
@@ -992,8 +993,8 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
                                 const draft = owner.draft(draftId);
                                 if (draft) await controls.retargetPresentationDraft(draftId, location);
                                 if (!isSameDraftRouteIntent(submittedRoute, currentRouteRef.current, draftId)) return false;
-                                const nextRoute = createLogicalThreadRoute(logicalRoute.projectId,
-                                  logicalOwnerProjectId, draft ? null : location,
+                                const nextRoute = withLogicalThreadDestination(submittedRoute, logicalOwnerProjectId,
+                                  draft ? null : location,
                                   draft ? { kind: "draft", draftId } : { kind: "new" });
                                 if (draft) navigateToRoute(nextRoute, { replace: true });
                                 else await controls.applyRoute(nextRoute);
