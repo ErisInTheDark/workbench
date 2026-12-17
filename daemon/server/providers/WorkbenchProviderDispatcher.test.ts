@@ -95,6 +95,39 @@ test("hold policies: `user` holds for a due compaction or awaited questionnaire,
     "a subagent's question ends only when its parent's message settles it");
 });
 
+test("an agent message holds during a usage-limit wait instead of reaching its provider or compaction queue", async () => {
+  const effects: string[] = [];
+  const provider = { threads: {
+    messageAgent: async () => { effects.push("provider"); return { kind: "started", turnId: "turn" }; },
+    compactNow: async () => { effects.push("compact"); },
+  } } as unknown as WorkbenchProvider;
+  const admission = new WorkbenchThreadAdmissionController();
+  const compact = new WorkbenchThreadAutoCompactController(admission, compaction, {
+    readSettings: async () => THREAD_AUTO_COMPACT_DEFAULTS,
+    readEvidence: async () => ({ harness: "claude", nextHarness: null, activityAt: 0, contextTokens: 200_000 }),
+    readRuntime: async () => ({ latestTurn: { id: "previous" }, status: "idle", turnLive: false }),
+    publish: () => {},
+    now: () => 30 * 60_000,
+    log: () => {},
+  });
+  const dispatcher = new WorkbenchProviderDispatcher(async (_definition, operation) => operation(provider), {
+    messageAdmission: compact.run.bind(compact),
+    usageLimitedWaiting: async () => true,
+    holdAgentMessage: async () => { effects.push("hold"); },
+  });
+  try {
+    const result = await dispatcher.get("claude").threads.messageAgent({
+      threadId: WorkbenchThreadIdSchema.parse("limited"), cwd: "C:/repo",
+      message: { senderThreadId: "sender", senderName: "clover", message: "hello" },
+    });
+    assert.deepEqual(result, { kind: "held" });
+    assert.deepEqual(effects, ["hold"]);
+  } finally {
+    await compact.dispose();
+    await admission.dispose();
+  }
+});
+
 test("accepted agent messages wake matching message waits and end others without registry cancellation, while user steers still cancel", async () => {
   const definition = listWorkbenchAgentCommands().find(command => getWorkbenchAgentCommandToolName(command) === "message_wait");
   assert.ok(definition);

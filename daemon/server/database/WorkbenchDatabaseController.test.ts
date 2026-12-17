@@ -887,6 +887,18 @@ async function checkTransactions(controller: WorkbenchDatabaseController) {
         updateColumns: ["title", "updated_at"],
       }),
     ]);
+    assert.equal(await controller.readUsageLimitedProvider("thread", 0), null);
+    await controller.recordThreadUsageLimit("thread", "claude", 200);
+    await controller.recordThreadUsageLimit("thread", "claude", 150);
+    assert.equal(await controller.readUsageLimitedProvider("thread", 199), "claude", "a reset on one provider never moves earlier");
+    assert.equal(await controller.readUsageLimitedProvider("thread", 200), null, "the window ends at its reset");
+    await controller.recordThreadUsageLimit("thread", "codex", 100);
+    assert.equal(await controller.readUsageLimitedProvider("thread", 99), "codex", "a limit on another provider replaces it");
+    assert.equal(await controller.readUsageLimitedProvider("thread", 150), null);
+    await controller.clearProviderUsageLimits("claude");
+    assert.equal(await controller.readUsageLimitedProvider("thread", 99), "codex", "clearing one provider leaves others");
+    await controller.clearProviderUsageLimits("codex");
+    assert.equal(await controller.readUsageLimitedProvider("thread", 99), null);
     assert.deepEqual(
       await controller.query(selectRows(coreTables.workbenchThreads, { where: { id: "thread" } })),
       [{

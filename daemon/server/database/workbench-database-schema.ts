@@ -83,6 +83,7 @@ import { execRootSchemaHistory } from "../lib/workbench/database/schema/exec-roo
 import { mcpServerSchemaHistory } from "../lib/workbench/database/schema/mcp-server-schema.ts";
 import { networkGrantSchemaHistory } from "../lib/workbench/database/schema/network-grant-schema.ts";
 import { threadGrantSchemaHistory } from "../lib/workbench/database/schema/thread-grant-schema.ts";
+import { threadUsageLimitSchemaHistory } from "../lib/workbench/database/schema/thread-usage-limit-schema.ts";
 import { remoteSubagentSchemaHistory } from "../lib/workbench/database/schema/remote-subagent-schema.ts";
 import { subagentShellPolicySchemaHistory } from "../lib/workbench/database/schema/subagent-shell-policy-schema.ts";
 import { threadInstructionOverlaySchemaHistory } from "../lib/workbench/database/schema/thread-instruction-overlay-schema.ts";
@@ -178,6 +179,7 @@ export function defineRelationalThreadStateSchema(schemaVersion: number) {
       threadBackgroundQuestionnaireSchemaHistory,
       threadWorkflowSettingsSchemaHistory,
       threadGrantSchemaHistory,
+      threadUsageLimitSchemaHistory,
     ],
   });
 }

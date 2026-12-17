@@ -1,9 +1,10 @@
 /*
  * Exports:
  * - threadStateRequests: database requests for relational thread state (project documents, records, drafts, profiles, layouts,
- *   archive facts, Git commits), immutable turn profiles, subagent relationships and parents' shell policies; each runs in its own transaction.
+ *   archive facts, Git commits), immutable turn profiles, subagent relationships, parents' shell policies and each thread's durable usage-limited provider and reset time; each runs in its own transaction.
  */
-import type { WorkbenchSubagentRelationship } from "workbench-shared/types";
+import type { WorkbenchHarness, WorkbenchSubagentRelationship } from "workbench-shared/types";
+import { WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
 import type { SiblingRosterEntry } from "workbench-shared/workbench/network/network-remote-calls";
 import type { DaemonId, ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import type { WorkbenchSubagentReservation } from "../../subagents/workbench-subagent-record.ts";
@@ -171,5 +172,32 @@ export const threadStateRequests = {
   readSubagentShellLimitRules: defineDatabaseRequest({
     read: "core",
     run: (context, threadId: WorkbenchThreadId) => subagents(context, repository => repository.readShellLimitRules(threadId)),
+  }),
+  readUsageLimitedProvider: defineDatabaseRequest({
+    ...stateRead,
+    run: (context, threadId: string, now: number): WorkbenchHarness | null => {
+      const row = context.database.prepare(
+        "SELECT harness FROM workbench_thread_usage_limits WHERE thread_id = ? AND limited_until > ?",
+      ).get(threadId, now) as { harness: string } | undefined;
+      return row ? WorkbenchHarnessSchema.parse(row.harness) : null;
+    },
+  }),
+  /** A reset on the same provider only ever moves later; a limit on another provider replaces it, the thread having moved there. */
+  recordThreadUsageLimit: defineDatabaseRequest({
+    ordering: "threadStateWrite",
+    run: (context, threadId: string, harness: WorkbenchHarness, limitedUntil: number) => {
+      context.database.prepare(`
+        INSERT INTO workbench_thread_usage_limits (thread_id, harness, limited_until) VALUES (?, ?, ?)
+        ON CONFLICT(thread_id) DO UPDATE SET
+          limited_until = CASE WHEN harness = excluded.harness THEN MAX(limited_until, excluded.limited_until) ELSE excluded.limited_until END,
+          harness = excluded.harness
+      `).run(threadId, harness, limitedUntil);
+    },
+  }),
+  clearProviderUsageLimits: defineDatabaseRequest({
+    ordering: "threadStateWrite",
+    run: (context, harness: WorkbenchHarness) => {
+      context.database.prepare("DELETE FROM workbench_thread_usage_limits WHERE harness = ?").run(harness);
+    },
   }),
 };

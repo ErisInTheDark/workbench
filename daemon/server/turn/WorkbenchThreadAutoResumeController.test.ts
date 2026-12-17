@@ -49,6 +49,7 @@ function harness(options: {
   const resumed: string[] = [];
   const held: string[] = [];
   const outOfUsage: string[] = [];
+  const usageLimits = new Map<string, number>();
   const onFailed = new Map<string, () => void>();
   const timers = new Set<{ at: number; run: () => void }>();
   const warnings: string[] = [];
@@ -85,6 +86,12 @@ function harness(options: {
       threads.get(thread.threadId)!.lifecycle = resume === null ? lifecycle
         : resume === "whenReachable" ? { ...lifecycle, resumeWhenReachable: true } : { ...lifecycle, resumeAt: resume };
     },
+    recordUsageLimit: async (thread, limitedUntil) => {
+      usageLimits.set(thread.threadId, Math.max(usageLimits.get(thread.threadId) ?? 0, limitedUntil));
+    },
+    clearUsageLimits: async harness => {
+      for (const id of [...usageLimits.keys()]) if (read(id)?.harness === harness) usageLimits.delete(id);
+    },
     resume: async (thread, _turn, outcome) => {
       onFailed.set(thread.threadId, outcome.onFailed);
       if (options.dueCause && outcome.whenCompactionDue(options.dueCause) === "hold") {
@@ -102,7 +109,7 @@ function harness(options: {
   });
   const settle = async () => { for (let index = 0; index < 20; index += 1) await new Promise(resolve => { setImmediate(resolve); }); };
   return {
-    controller, resumed, held, outOfUsage, threads, onFailed, settle, state, warnings,
+    controller, resumed, held, outOfUsage, usageLimits, threads, onFailed, settle, state, warnings,
     fail(id: string, usageLimit?: { resumeAt: number | null }) {
       threads.get(id)!.lifecycle = failed();
       controller.observe({ turnStarted: null, displayLabel: null, lifecycle: {
@@ -458,6 +465,60 @@ test("a thread waiting for reachability survives a restart, and a held or disabl
   await disabled.advance(MINUTE);
   assert.deepEqual(disabled.resumed, []);
   assert.deepEqual(disabled.threads.get("a")!.lifecycle, failed());
+});
+
+test("a usage-limit reset is recorded even when auto resume is off, gives up, or is held", async () => {
+  const resetAt = START + 300 * MINUTE;
+  const off = harness({ threads: { a: failed() }, limits: capped(resetAt), enabled: false });
+  off.fail("a");
+  await off.settle();
+  assert.equal(off.usageLimits.get("a"), resetAt);
+
+  const gaveUp = harness({ threads: { a: failed() }, limits: capped(resetAt), statuses: Array<string>(7).fill("failed") });
+  gaveUp.fail("a");
+  await gaveUp.settle();
+  assert.equal(gaveUp.usageLimits.get("a"), resetAt);
+
+  const waiting = harness({ threads: { a: failed() }, limits: capped(resetAt), expiredCache: "wait", cacheExpiresAt: START + 60 * MINUTE });
+  waiting.fail("a");
+  await waiting.settle();
+  assert.equal(waiting.usageLimits.get("a"), resetAt);
+
+  const moved = harness({ threads: { a: failed(START + 10 * MINUTE), b: failed(START + 10 * MINUTE) } });
+  await moved.controller.start();
+  await moved.advance(10.5 * MINUTE + 1_000);
+  const later = moved.now() + 120 * MINUTE;
+  moved.fail(moved.resumed[0]!, { resumeAt: later });
+  await moved.advance(MINUTE);
+  const peer = ["a", "b"].find(id => id !== moved.resumed[0])!;
+  assert.equal(moved.usageLimits.get(peer), later);
+
+  const movedToLaterReset = harness({ threads: { a: failed() }, limits: capped(START + 10 * MINUTE) });
+  movedToLaterReset.fail("a");
+  movedToLaterReset.state.limits = capped(START + 120 * MINUTE);
+  await movedToLaterReset.advance(11 * MINUTE);
+  assert.equal(movedToLaterReset.usageLimits.get("a"), START + 120 * MINUTE);
+  assert.deepEqual(movedToLaterReset.resumed, []);
+  movedToLaterReset.state.limits = null;
+  movedToLaterReset.controller.accountChanged("claude");
+  await movedToLaterReset.settle();
+  assert.equal(movedToLaterReset.usageLimits.has("a"), false, "another account may have quota");
+});
+
+test("a usage limit with no stated reset records no window, even when it re-gates its peers", async () => {
+  const guessed = harness({ threads: { a: failed() } });
+  guessed.fail("a", { resumeAt: null });
+  await guessed.settle();
+  assert.equal(guessed.threads.get("a")!.lifecycle.kind, "needsAttention");
+  assert.ok("resumeAt" in guessed.threads.get("a")!.lifecycle, "auto resume still retries on its own guess");
+  assert.equal(guessed.usageLimits.size, 0);
+
+  const peers = harness({ threads: { a: failed(START + 10 * MINUTE), b: failed(START + 10 * MINUTE) } });
+  await peers.controller.start();
+  await peers.advance(10.5 * MINUTE + 1_000);
+  peers.fail(peers.resumed[0]!, { resumeAt: null });
+  await peers.advance(MINUTE);
+  assert.equal(peers.usageLimits.size, 0);
 });
 
 test("countEndedAlike counts only the unbroken latest run", () => {

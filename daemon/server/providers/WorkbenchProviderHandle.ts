@@ -8,7 +8,8 @@
  * - default WorkbenchProviderHandle: forward operations through the current definition lease, move a merged thread's native session
  *   before its next turn, supply thread instruction selections, admit compaction-queue deliveries and the hidden compaction turn inside
  *   their compaction's admission, hold agent messages for the user instead of compacting (MCP events compact instead) or dropping their
- *   held questionnaire, open admitted user and hidden-turn input with those held messages, queue other agent messages that find
+ *   held questionnaire, open admitted user and hidden-turn input with those held messages, hold agent messages during a known
+ *   usage-limit wait and open admitted user input with queued usage-limit steers, queue other agent messages that find
  *   compaction due at the head of its queue, wake waits after accepted steers other than reaction-only answers,
  *   and probe whether the provider's service is reachable.
  */
@@ -78,6 +79,14 @@ export interface WorkbenchProviderHandleOptions {
     threadId: string,
     input: WorkbenchUserInput[],
     admit: (input: WorkbenchUserInput[]) => Promise<{ result: T; delivered: boolean }>,
+  ) => Promise<T>;
+  /** Whether the thread waits out a known usage-limit window, so wakes hold instead of reaching its provider. */
+  usageLimitedWaiting?: (threadId: string) => Promise<boolean>;
+  /** Inside the thread's admission: open `input` with pending usage-limit queue holds once the wait is over, retiring them after delivery. */
+  withHeldUsageLimitSteers?: <T>(
+    threadId: string,
+    input: WorkbenchUserInput[],
+    admit: (input: WorkbenchUserInput[]) => Promise<T>,
   ) => Promise<T>;
   /** Inside the thread's admission: a started turn would drop a questionnaire that only an answer can continue. */
   awaitsQuestionnaireAnswer?: (threadId: string) => Promise<boolean>;
@@ -161,6 +170,15 @@ export default class WorkbenchProviderHandle implements ForwardedWorkbenchProvid
   ) {
     const carry = message.intent === "steer" ? undefined : this.options.withHeldAgentMessages;
     return carry ? carry(message.threadId, message.input, admit) : admit(message.input).then(({ result }) => result);
+  }
+
+  private withHeldUsageLimitSteers<T>(
+    threadId: string,
+    input: WorkbenchUserInput[],
+    admit: (input: WorkbenchUserInput[]) => Promise<T>,
+  ) {
+    const carry = this.options.withHeldUsageLimitSteers;
+    return carry ? carry(threadId, input, admit) : admit(input);
   }
 
   private publishMessageAdmission(
@@ -266,28 +284,38 @@ export default class WorkbenchProviderHandle implements ForwardedWorkbenchProvid
       const holdMessage = hold
         ? async (): Promise<WorkbenchAgentMessageResult> => { await hold(input.threadId, input.message); return { kind: "held" }; }
         : undefined;
+      const usageLimitHold = this.options.usageLimitedWaiting && this.options.holdAgentMessage
+        ? async (): Promise<WorkbenchAgentMessageResult | null> => {
+            if (!await this.options.usageLimitedWaiting!(input.threadId)) return null;
+            await this.options.holdAgentMessage!(input.threadId, input.message);
+            return { kind: "held" };
+          }
+        : undefined;
       if (await this.options.queueAgentMessage?.(input.threadId, input.message, { holds: holdMessage !== undefined })) return { kind: "queued" };
       const tracking = await this.options.trackAgentMessage?.(input.threadId, input.message);
       let steered = false;
       let result: WorkbenchAgentMessageResult;
       try {
+        const compactOptions: AutoCompactRunOptions<WorkbenchAgentMessageResult> = holdMessage && policy === "user"
+          ? { hold: holdMessage, ...(usageLimitHold ? { beforeAdmission: usageLimitHold } : {}) }
+          : {
+              queueWhenDue: {
+                message: {
+                  clientMessageId: randomUUID(), intent: "continue", ...(input.context ? { context: input.context } : {}),
+                  input: [createWorkbenchTextInput(createWorkbenchAgentMessageText(input.message))],
+                },
+                deliver: (merged, options) => this.submitUserMessage({ ...merged, threadId: input.threadId }, options),
+                queued: { kind: "queued" },
+                ...(holdMessage ? { heldInstead: async () => await this.options.awaitsQuestionnaireAnswer?.(input.threadId) ?? false } : {}),
+              },
+              ...(usageLimitHold ? { beforeAdmission: usageLimitHold } : {}),
+            };
         result = await this.run(providerRegistrations[this.key], provider => this.admitMessage<WorkbenchAgentMessageResult>(
           input.threadId, provider,
           async () => holdMessage && await this.options.awaitsQuestionnaireAnswer?.(input.threadId)
             ? await holdMessage()
             : await this.withSelection(input.threadId, input.context, context => provider.threads.messageAgent({ ...input, ...(context ? { context } : {}) })),
-          // Anything not held for its user opens the fresh session together with what queues behind a compaction it finds due.
-          holdMessage && policy === "user" ? { hold: holdMessage } : {
-            queueWhenDue: {
-              message: {
-                clientMessageId: randomUUID(), intent: "continue", ...(input.context ? { context: input.context } : {}),
-                input: [createWorkbenchTextInput(createWorkbenchAgentMessageText(input.message))],
-              },
-              deliver: (merged, options) => this.submitUserMessage({ ...merged, threadId: input.threadId }, options),
-              queued: { kind: "queued" },
-              ...(holdMessage ? { heldInstead: async () => await this.options.awaitsQuestionnaireAnswer?.(input.threadId) ?? false } : {}),
-            },
-          },
+          compactOptions,
         ), `${this.key}: threads.messageAgent`);
         steered = result.kind === "steered";
       } finally {
@@ -319,9 +347,11 @@ export default class WorkbenchProviderHandle implements ForwardedWorkbenchProvid
     const { skipAutoCompact: _policy, expectAutoCompact: _expected, ...providerInput } = input;
     const result = this.admitted(input.threadId, await this.run(providerRegistrations[this.key], provider => (
       this.admitMessage(input.threadId, provider, () => this.withHeldAgentMessages(input, async carried => ({
-        result: await this.withSelection(input.threadId, input.context, context => (
-          provider.threads.submit({ ...providerInput, input: carried, ...(context ? { context } : {}) })
-        ), providerInput.input),
+        result: await this.withHeldUsageLimitSteers(input.threadId, carried, queued => (
+          this.withSelection(input.threadId, input.context, context => (
+            provider.threads.submit({ ...providerInput, input: queued, ...(context ? { context } : {}) })
+          ), providerInput.input)
+        )),
         delivered: true,
       })), options)
     ), `${this.key}: threads.submit`), { input: input.input });

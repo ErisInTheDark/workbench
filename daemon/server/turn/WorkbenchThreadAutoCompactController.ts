@@ -4,8 +4,8 @@
  * - ThreadAutoCompactTarget: observed thread identity for status publication.
  * - ThreadAutoCompactRuntime: latest turn, status and liveness a decision weighs.
  * - AutoCompactAdmissionOptions/AutoCompactDueError: a send's compaction policy and expectation, and the bounce when it expected none.
- * - AutoCompactRunOptions: one admission's policy, held lane ticket, per-cause choice, hold run instead of compacting a due thread, and
- *   the queued message a compacting admission becomes instead.
+ * - AutoCompactRunOptions: one admission's policy, held lane ticket, pre-admission answer that skips compaction and delivery,
+ *   per-cause choice, hold run instead of compacting a due thread, and the queued message a compacting admission becomes instead.
  * - QueuedMessageDelivery: admit one message directly, or inside the admission whose ticket it carries.
  * - default WorkbenchThreadAutoCompactController: own observed eligibility and its cause (singly or from batched facts; size, idle,
  *   stale-prefix or provider-switch due; skipped sends still switch) and
@@ -84,10 +84,12 @@ export interface AutoCompactAdmissionOptions {
  * One admission's options: its compaction policy, the lane ticket it already holds, `whenDue` choosing by cause, and `hold`,
  * which a held thread runs inside the admission instead of compacting, returning what it returns. Without `whenDue`, `hold` holds every cause.
  * `queueWhenDue` makes a compacting admission join the compaction's queue as its first message, so it opens the fresh session together
- * with everything queued after it; the sender gets `queued` at once.
+ * with everything queued after it; the sender gets `queued` at once. `beforeAdmission` runs inside the lane before compaction is
+ * decided; a non-null result answers the sender and skips compaction, delivery and refresh.
  */
 export type AutoCompactRunOptions<T> = AutoCompactAdmissionOptions & {
   admission?: WorkbenchThreadAdmissionTicket;
+  beforeAdmission?: () => Promise<T | null>;
   whenDue?: (cause: ThreadAutoCompactCause) => ThreadAutoCompactAction;
   hold?: () => Promise<T>;
   queueWhenDue?: {
@@ -237,6 +239,11 @@ export default class WorkbenchThreadAutoCompactController {
       const signal = this.lifetime.signal;
       signal.throwIfAborted();
       await this.compaction.retireStranded(threadId);
+      const preempted = await options.beforeAdmission?.() ?? null;
+      if (preempted !== null) {
+        answered.resolve(preempted);
+        return;
+      }
       // Choosing by cause needs the exact answer even when the thread is already due for size; a skipping send only asks about switches.
       const cause = (await this.decide(threadId, provider, undefined, options.whenDue ? "always" : "unlessDue", options.skipAutoCompact)).cause;
       mark("decision");
@@ -289,7 +296,7 @@ export default class WorkbenchThreadAutoCompactController {
     provider: AdmissionProvider,
     message: QueuedThreadMessage,
     deliver: QueuedMessageDelivery,
-    options: AutoCompactAdmissionOptions & { mark?: (phase: string) => void } = {},
+    options: AutoCompactAdmissionOptions & { mark?: (phase: string) => void; beforeAdmission?: () => Promise<WorkbenchThreadMessageSubmitResult | null> } = {},
   ): Promise<WorkbenchThreadMessageSubmitResult> {
     this.lifetime.signal.throwIfAborted();
     const joinedQueue = await this.queueBehindCompaction(threadId, message, deliver);
@@ -300,6 +307,7 @@ export default class WorkbenchThreadAutoCompactController {
         ...(options.skipAutoCompact ? { skipAutoCompact: true } : {}),
         ...(options.expectAutoCompact !== undefined ? { expectAutoCompact: options.expectAutoCompact } : {}),
         ...(options.mark ? { mark: options.mark } : {}),
+        ...(options.beforeAdmission ? { beforeAdmission: options.beforeAdmission } : {}),
         queueWhenDue: { message, deliver, queued: { kind: "queued" } },
       });
     } catch (error) {

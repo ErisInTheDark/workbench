@@ -19,8 +19,9 @@ const AnswerHoldSchema = z.object({ request: WorkbenchUserInputRequestSchema, re
  * `admission`: received, not yet routed. `answer`: an admitted questionnaire answer. `compaction`: waiting in a compaction queue.
  * `questionnaire`: a virtual steer for a held questionnaire's continuation. `agentHold`: an agent message kept for the user's next turn.
  * `reactionHold`: a reaction kept for the thread's next input.
+ * `usageLimit`: sent while the thread waits out a known usage-limit reset time.
  */
-export type HeldSteerOwner = "admission" | "answer" | "compaction" | "questionnaire" | "agentHold" | "reactionHold";
+export type HeldSteerOwner = "admission" | "answer" | "compaction" | "questionnaire" | "agentHold" | "reactionHold" | "usageLimit";
 
 export const HELD_STEER_ENTRY_PREFIXES = {
   admission: "admission:",
@@ -29,6 +30,7 @@ export const HELD_STEER_ENTRY_PREFIXES = {
   questionnaire: "questionnaire:",
   agentHold: "agent-hold:",
   reactionHold: "reaction-hold:",
+  usageLimit: "usage-limit:",
 } as const satisfies Record<HeldSteerOwner, string>;
 
 export function heldSteerEntryKey(owner: HeldSteerOwner, id: string) {

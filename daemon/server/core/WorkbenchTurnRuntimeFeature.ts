@@ -3,7 +3,7 @@
  * - WorkbenchCoreTranscript: the transcript registration surface core owners use.
  * - WorkbenchHandoffParts: what compaction handoffs are built from, supplied by later-built owners.
  * - default WorkbenchTurnRuntimeFeature: build turn admission, liveness, compaction, auto-compaction, agent-driven handoff compaction, transcript reading and
- *   reconciliation, unfinished-turn continuation, notices to turns a provider resumed itself, auto resume and orphaned-turn settlement, and own runtime fact fan-out (including live shell queues, output and yields)
+ *   reconciliation, unfinished-turn continuation, notices to turns a provider resumed itself, auto resume (with its durable usage-limit reset fact) and orphaned-turn settlement, and own runtime fact fan-out (including live shell queues, output and yields)
  *   plus the `threadRuntime` registration.
  */
 import { randomUUID } from "node:crypto";
@@ -171,7 +171,11 @@ export default class WorkbenchTurnRuntimeFeature {
       readSwitch: async threadId => lookup.requireThreadState().readProviderSwitch(threadId, await providerKey(threadId), async (harness, model) =>
         (await providers().get(installedProvider(harness)).configuration.models.read())
           .find(option => matchesWorkbenchModelOption(option, model))?.displayName ?? null),
-      cacheCold: threadId => autoCompact.cacheCold(threadId),
+      replayUnavailable: async threadId => {
+        const entry = await lookup.entry(threadId);
+        const limited = entry && await database.readUsageLimitedProvider(entry.threadId, Date.now());
+        return (limited !== null && limited === entry?.provider) || await autoCompact.cacheCold(threadId);
+      },
       observeFreshSession: threadId => ports.observeFreshSession(threadId),
       revealTools: (threadId, toolIds) => ports.toolReveals.reveal(threadId, toolIds),
       startCompactionTurn: async (threadId, input, ticket) => WorkbenchTurnIdSchema.parse(
@@ -311,6 +315,10 @@ export default class WorkbenchTurnRuntimeFeature {
         const identity = await lookup.identity(thread.threadId);
         if (identity) await lookup.requireThreadState().controller.reportAutoResume(identity.projectId, thread.threadId, turnId, resume);
       },
+      recordUsageLimit: async ({ harness, threadId }, limitedUntil) => {
+        await database.recordThreadUsageLimit(threadId, harness, limitedUntil);
+      },
+      clearUsageLimits: async harness => { await database.clearProviderUsageLimits(harness); },
       resume: async ({ harness, threadId }, turnId, { whenCompactionDue, onHeld, onFailed }) => {
         const steers = await ports.run("threadActions", actions => actions.undeliveredUserSteers(threadId, turnId), "auto resume steers");
         continuations.autoResume(harness, { threadId, turnId }, {

@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchThreadActionOwners: shared identity, profile/state, project, virtual-steer and transcript owners.
- * - default WorkbenchThreadActionController: own WB actions, user messages held on receipt then routed (bouncing only on a published compaction cause; background questionnaire answers route the same way), full thread stop failing the thread's compaction and halting its subagents, user shell stops and queue skips, user wait cuts, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, user compaction that opens before holding its questionnaire, virtual-steer routing, compaction-queue adoption, agent messages queued behind compaction or held for the user and opening the next admitted input, reaction-only answers admitted as user steers that steer a running turn or else become holds opening the next input without starting one, queued messages kept for a questionnaire's answer, and steer redelivery.
+ * - default WorkbenchThreadActionController: own WB actions, user messages held on receipt then routed (bouncing only on a published compaction cause; background questionnaire answers route the same way, and messages while the selected provider waits out a stated usage-limit reset queue as usage-limit holds that open the next admitted input once it no longer does, a bare resume being refused meanwhile), full thread stop failing the thread's compaction and halting its subagents, user shell stops and queue skips, user wait cuts, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, user compaction that opens before holding its questionnaire, virtual-steer routing, compaction-queue adoption, agent messages queued behind compaction or held for the user and opening the next admitted input, reaction-only answers admitted as user steers that steer a running turn or else become holds opening the next input without starting one, queued messages kept for a questionnaire's answer, and steer redelivery.
  */
 import { randomUUID } from "node:crypto";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -66,6 +66,8 @@ export interface WorkbenchThreadActionOwners {
   admission: Pick<WorkbenchThreadAdmissionController, "run">;
   /** Resends a failed admitted questionnaire answer. */
   questionnaireAnswers: Pick<WorkbenchQuestionnaireResponseController, "resendAnswer">;
+  /** The provider the thread waits out a stated usage-limit reset on, independent of whether auto resume stays armed. */
+  usageLimits: { limitedProvider(threadId: string): Promise<WorkbenchHarness | null> };
   autoCompact: Pick<WorkbenchThreadAutoCompactController, "observe" | "submit" | "adopt" | "queueBehindCompaction" | "knownCause">;
   compaction: Pick<WorkbenchThreadCompactionController, "compact">;
   approvals: Pick<WorkbenchApprovalController, "list">;
@@ -373,6 +375,9 @@ export default class WorkbenchThreadActionController {
     const turn = (await this.owners.transcript.read({ threadId, turnLimit: 1 }))?.turns.at(-1);
     mark("turn");
     if (!turn) return await route(message, input.expectAutoCompact);
+    if (isWorkbenchBareResumeInput(input.input) && await this.selectedProviderUsageLimited(identity)) {
+      throw new Error("This thread's provider is still usage limited. Switch provider to resume now, or wait for its reset.");
+    }
     // Only the cause the sender could have seen bounces; one found later compacts with the message waiting in the thread.
     if (!input.skipAutoCompact && input.expectAutoCompact === false && this.owners.autoCompact.knownCause(threadId)
       && !await this.owners.questionnaireSteers.awaitsAnswer(threadId)) {
@@ -407,7 +412,15 @@ export default class WorkbenchThreadActionController {
     }
     if (await this.owners.questionnaireSteers.hold(threadId, message)) return { kind: "queued" };
     options.mark("questionnaire-hold");
-    const result = await this.owners.autoCompact.submit(threadId, this.runningProvider(threadId), message, this.delivery(threadId), options);
+    const result = await this.owners.autoCompact.submit(threadId, this.runningProvider(threadId), message, this.delivery(threadId), {
+      ...options,
+      beforeAdmission: async () => {
+        const target = await this.target(threadId);
+        if (!await this.selectedProviderUsageLimited(target.identity)) return null;
+        await this.recordUsageLimitHold(target, message);
+        return { kind: "queued" };
+      },
+    });
     options.mark("delivered");
     return result;
   }
@@ -560,12 +573,13 @@ export default class WorkbenchThreadActionController {
   }
 
   /** Only an undelivered steer can be resent or dismissed; a pending one is still held for delivery. */
-  private async undeliveredSteer({ threadId, itemId }: WorkbenchThreadSteerTarget) {
+  private async undeliveredSteer({ threadId, itemId }: WorkbenchThreadSteerTarget, options: { includePendingUsageLimit?: boolean } = {}) {
     const { identity } = await this.target(threadId);
     const entry = (await this.owners.transcripts.heldSteers(identity.threadId))
       .find(candidate => candidate.itemId === itemId);
     if (!entry) throw new Error("The steer is no longer in this thread's history.");
-    if (entry.status !== "failed" && entry.status !== "interrupted") {
+    const pendingUsageLimit = options.includePendingUsageLimit && entry.status === "pending" && heldSteerOwner(entry) === "usageLimit";
+    if (entry.status !== "failed" && entry.status !== "interrupted" && !pendingUsageLimit) {
       throw new Error("Only an undelivered steer can be resent or dismissed.");
     }
     return { identity, entry, itemId: WorkbenchItemIdSchema.parse(itemId) };
@@ -673,15 +687,18 @@ export default class WorkbenchThreadActionController {
   async undeliveredUserSteers(threadId: string, turnId: string) {
     const { identity } = await this.target(threadId);
     return (await this.owners.transcripts.heldSteers(identity.threadId))
-      .filter(entry => (entry.status === "failed" || entry.status === "interrupted") && entry.turnId === turnId
-        && entry.itemId && !isAgentCarriedInput(entry.input) && !isQuestionnaireAnswerHold(entry))
-      .sort((left, right) => left.attemptedAt - right.attemptedAt)
+      .filter(entry => entry.itemId && !isAgentCarriedInput(entry.input) && !isQuestionnaireAnswerHold(entry)
+        && (((entry.status === "failed" || entry.status === "interrupted") && entry.turnId === turnId)
+          || (entry.status === "pending" && heldSteerOwner(entry) === "usageLimit")))
+      .sort((left, right) => left.attemptedAt - right.attemptedAt || (left.dispatchSequence ?? 0) - (right.dispatchSequence ?? 0))
       .map(entry => ({ itemId: entry.itemId!, input: WorkbenchUserInputSchema.array().parse(entry.input) }));
   }
 
   /** The resume carrying these steers was accepted, so their resend and dismiss controls go. */
   async retireUserSteers(threadId: string, itemIds: readonly string[]) {
-    for (const itemId of itemIds) await this.recordDismissed(await this.undeliveredSteer({ threadId, itemId }));
+    for (const itemId of itemIds) {
+      await this.recordDismissed(await this.undeliveredSteer({ threadId, itemId }, { includePendingUsageLimit: true }));
+    }
   }
 
   /**
@@ -716,6 +733,43 @@ export default class WorkbenchThreadActionController {
     return result;
   }
 
+  /** Whether the provider the thread's selection names waits out a stated usage-limit reset; selecting another provider escapes it. */
+  async usageLimited(threadId: string) {
+    const { identity } = await this.target(threadId);
+    return await this.selectedProviderUsageLimited(identity);
+  }
+
+  private async selectedProviderUsageLimited({ projectId, threadId }: ActionTarget["identity"]) {
+    const limited = await this.owners.usageLimits.limitedProvider(threadId);
+    if (limited === null) return false;
+    const entry = await this.owners.state.getCanonicalThreadEntry(projectId, threadId);
+    return entry !== null && entry.entryKind !== "draft" && (entry.profile?.settings.harness ?? entry.provider) === limited;
+  }
+
+  /**
+   * Once the selected provider is no longer limited, the next admitted input opens with pending usage-limit holds oldest first,
+   * a bare resume giving way to them; they retire only after `admit` accepts the input.
+   */
+  async withHeldUsageLimitSteers<T>(
+    threadId: string,
+    input: WorkbenchUserInput[],
+    admit: (input: WorkbenchUserInput[]) => Promise<T>,
+  ): Promise<T> {
+    const { identity } = await this.target(threadId);
+    if (await this.selectedProviderUsageLimited(identity)) return await admit(input);
+    const held = (await this.owners.transcripts.heldSteers(identity.threadId))
+      .filter(entry => entry.status === "pending" && heldSteerOwner(entry) === "usageLimit" && entry.itemId
+        && !isAgentCarriedInput(entry.input) && !isQuestionnaireAnswerHold(entry))
+      .sort((left, right) => left.attemptedAt - right.attemptedAt || (left.dispatchSequence ?? 0) - (right.dispatchSequence ?? 0));
+    if (!held.length) return await admit(input);
+    const carried = held.flatMap(entry => WorkbenchUserInputSchema.array().parse(entry.input));
+    const result = await admit(isWorkbenchBareResumeInput(input) ? carried : [...carried, ...input]);
+    for (const entry of held) {
+      await this.recordDismissed({ identity, entry, itemId: WorkbenchItemIdSchema.parse(entry.itemId) });
+    }
+    return result;
+  }
+
   /**
    * Keep an agent message for the user's next running turn instead of compacting their thread: it shows pending at the
    * thread's tail, and finished work asks for the user's attention. Runs inside the thread's admission, so a turn the
@@ -746,7 +800,7 @@ export default class WorkbenchThreadActionController {
             threadId: identity.threadId, clientMessageId, intent: "steer", expectedTurnId: latest.id, input,
           }, ticket);
         } else {
-          await this.recordHold(target, "reactionHold", input, heldItemId);
+          await this.recordHold(target, "reactionHold", input, { publicItemId: heldItemId });
         }
       });
     });
@@ -757,9 +811,10 @@ export default class WorkbenchThreadActionController {
     await this.owners.state.reportAgentMessageHeld(target.identity.projectId, target.identity.threadId);
   }
 
-  /** A reaction hold adopts the admission hold it was received as, so one bubble stays pending. */
+  /** A reaction or usage-limit hold adopts the admission hold it was received as, so one bubble stays pending. */
   private async recordHold(
-    { identity }: ActionTarget, owner: "agentHold" | "reactionHold", input: QueuedThreadMessage["input"], publicItemId?: WorkbenchItemId,
+    { identity }: ActionTarget, owner: "agentHold" | "reactionHold" | "usageLimit", input: QueuedThreadMessage["input"],
+    options: { publicItemId?: WorkbenchItemId; clientUserMessageId?: string | null; dispatchSequence?: number | null } = {},
   ) {
     const turn = (await this.owners.transcript.read({ threadId: identity.threadId, turnLimit: 1 }))?.turns.at(-1);
     if (!turn) throw new Error("The thread has no turn to hold this message on.");
@@ -769,14 +824,24 @@ export default class WorkbenchThreadActionController {
       kind: "steer",
       entry: {
         threadId: identity.threadId, turnId,
-        entryKey: heldSteerEntryKey(owner, randomUUID()), input: heldSteerInput(input),
+        entryKey: heldSteerEntryKey(owner, options.clientUserMessageId ?? randomUUID()), input: heldSteerInput(input),
         status: "pending", attemptedAt: now, resolvedAt: null, requestId: null, canonicalItemId: null,
-        clientUserMessageId: null, dispatchSequence: null, error: null,
+        clientUserMessageId: options.clientUserMessageId ?? null, dispatchSequence: options.dispatchSequence ?? null, error: null,
       },
-      ...(publicItemId ? { publicItemId } : {}),
+      ...(options.publicItemId ? { publicItemId: options.publicItemId } : {}),
       observedAt: now,
     }], { source: "workbench" });
     return turnId;
+  }
+
+  private async recordUsageLimitHold(target: ActionTarget, message: QueuedThreadMessage) {
+    const pending = (await this.owners.transcripts.heldSteers(target.identity.threadId))
+      .filter(entry => entry.status === "pending" && heldSteerOwner(entry) === "usageLimit").length;
+    await this.recordHold(target, "usageLimit", message.input, {
+      ...(message.heldItemId ? { publicItemId: message.heldItemId } : {}),
+      clientUserMessageId: message.clientMessageId,
+      dispatchSequence: pending,
+    });
   }
 
   /** Undelivered agent messages and reactions, and their holds, oldest first. */

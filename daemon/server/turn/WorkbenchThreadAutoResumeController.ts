@@ -4,7 +4,9 @@
  * - countEndedAlike: how many of a thread's latest turns in a row ended this way.
  * - default WorkbenchThreadAutoResumeController: own when threads auto resume: attribute failed turns to usage limits by the provider's
  *   word or the cap of the quota the thread's model spends (reporting each such failure, so its subagents stop), wait for that quota, spread resumes out, re-gate that quota's threads when
- *   one fails on the limit again; resume failures the provider calls transient once it is reachable again; and apply the user's
+ *   one fails on the limit again; record each provider-stated usage-limit reset durably for its provider, independent of whether auto resume stays armed,
+ *   clearing a provider's on account change;
+ *   resume failures the provider calls transient once it is reachable again; and apply the user's
  *   settings, except to threads listening for MCP events, which always resume and compact. The thread's lifecycle is the durable arm,
  *   so this only holds timing, rebuilt each generation.
  */
@@ -77,8 +79,8 @@ export function countEndedAlike(statuses: readonly string[], status: "failed" | 
 
 export default class WorkbenchThreadAutoResumeController {
   private readonly tracked = new Map<WorkbenchThreadId, Tracked>();
-  /** No resume on this quota source before this time: one failed on the limit, so its peers would too. */
-  private readonly gates = new Map<string, number>();
+  /** No resume on this quota source before `at`: one failed on the limit, so its peers would too. `known` when a provider stated it. */
+  private readonly gates = new Map<string, { at: number; known: boolean }>();
   private readonly lastResumeAt = new Map<WorkbenchHarness, number>();
   private readonly schedule: (callback: () => void, delayMs: number) => unknown;
   private readonly cancel: (timer: unknown) => void;
@@ -105,6 +107,10 @@ export default class WorkbenchThreadAutoResumeController {
     outOfUsage(thread: AutoResumeThread): void;
     /** Saves what this failed turn's resume waits for, or null to leave it a plain thread error. */
     setResume(thread: AutoResumeThread, turnId: WorkbenchTurnId, resume: WorkbenchAutoResumeArm | null): Promise<void>;
+    /** Records a reset time the provider stated for the thread's provider, independently of whether auto resume stays armed. */
+    recordUsageLimit(thread: AutoResumeThread, limitedUntil: number): Promise<void>;
+    /** A different account on this provider may have quota: no thread stays limited on it. */
+    clearUsageLimits(harness: WorkbenchHarness): Promise<void>;
     /** Whether this thread's cache will have expired by then, going by its size and activity now. */
     cacheExpiredBy(threadId: WorkbenchThreadId, at: number): Promise<boolean>;
     /** Starts the resume; `onFailed` means it never ran, `onHeld` that a due compaction left it for the user. Throws only when not scheduled. */
@@ -159,6 +165,9 @@ export default class WorkbenchThreadAutoResumeController {
     for (const key of [...this.gates.keys()]) if (key.startsWith(`${harness}\0`)) this.gates.delete(key);
     const now = this.ports.now();
     for (const tracked of this.tracked.values()) if (tracked.harness === harness) tracked.dueAt = now;
+    void this.ports.clearUsageLimits(harness).catch(error => {
+      this.ports.log({ source: "THREAD", subject: `${harness} usage limits clear`, status: "failed", error });
+    });
     this.kick();
   }
 
@@ -229,12 +238,13 @@ export default class WorkbenchThreadAutoResumeController {
     if (!signal && !cap) return;
     this.ports.outOfUsage(thread);
     const settings = await readSettings();
-    if (!settings.enabled) return;
     const attempts = await this.attempts(threadId, "failed");
-    if (attempts >= GIVE_UP_AFTER.usageLimit) return;
     const now = this.ports.now();
-    const resumeAt = signal?.resumeAt ?? cap?.resumeAt ?? now + Math.min(RETRY_BASE_MS * 2 ** Math.max(0, attempts - 1), RETRY_MAX_MS);
-    this.gate(source, resumeAt);
+    const stated = signal?.resumeAt ?? cap?.resumeAt ?? null;
+    const resumeAt = stated ?? now + Math.min(RETRY_BASE_MS * 2 ** Math.max(0, attempts - 1), RETRY_MAX_MS);
+    if (stated !== null) await this.ports.recordUsageLimit(thread, stated);
+    if (!settings.enabled || attempts >= GIVE_UP_AFTER.usageLimit) return;
+    this.gate(source, resumeAt, stated !== null);
     // Waiting for its user after the reset, this thread must never promise a time it will not keep.
     if (settings.expiredCache === "wait" && await this.ports.cacheExpiredBy(threadId, resumeAt + RESET_GRACE_MS)) return;
     await this.ports.setResume(thread, turnId, resumeAt);
@@ -247,8 +257,10 @@ export default class WorkbenchThreadAutoResumeController {
     return countEndedAlike(await this.ports.readTurnStatuses(threadId), status);
   }
 
-  private gate(source: QuotaSource, resumeAt: number) {
-    this.gates.set(source.key, Math.max(this.gates.get(source.key) ?? 0, resumeAt));
+  private gate(source: QuotaSource, at: number, known: boolean) {
+    const current = this.gates.get(source.key);
+    if (!current || at > current.at) this.gates.set(source.key, { at, known });
+    else if (at === current.at && known) current.known = true;
   }
 
   /** Run a pass now, or straight after the running one; one timer and one pass ever run. */
@@ -269,7 +281,7 @@ export default class WorkbenchThreadAutoResumeController {
   }
 
   private earliest(tracked: Tracked) {
-    return Math.max(tracked.dueAt, (this.gates.get(tracked.source.key) ?? -Infinity) + RESET_GRACE_MS, (this.lastResumeAt.get(tracked.harness) ?? -Infinity) + RESUME_SPACING_MS);
+    return Math.max(tracked.dueAt, (this.gates.get(tracked.source.key)?.at ?? -Infinity) + RESET_GRACE_MS, (this.lastResumeAt.get(tracked.harness) ?? -Infinity) + RESUME_SPACING_MS);
   }
 
   private scheduleNext(minimumDelayMs: number) {
@@ -291,8 +303,9 @@ export default class WorkbenchThreadAutoResumeController {
       // A peer failed on the limit after this was scheduled, so this thread's saved time was too early.
       const resumeAt = this.resumeAt(thread);
       const gate = this.gates.get(tracked.source.key);
-      if (cause === "usageLimit" && gate !== undefined && resumeAt !== null && resumeAt < gate) {
-        await this.ports.setResume(thread, turnId, gate);
+      if (cause === "usageLimit" && gate !== undefined && resumeAt !== null && resumeAt < gate.at) {
+        if (gate.known) await this.ports.recordUsageLimit(thread, gate.at);
+        await this.ports.setResume(thread, turnId, gate.at);
       }
       if (!settings.enabled) {
         this.tracked.delete(tracked.threadId);
@@ -326,9 +339,10 @@ export default class WorkbenchThreadAutoResumeController {
   private async moveToLaterReset(thread: AutoResumeThread, turnId: WorkbenchTurnId, tracked: Tracked) {
     const reset = (await this.usageCap(thread.harness, tracked.source))?.resumeAt;
     if (!reset || reset <= this.ports.now()) return false;
+    await this.ports.recordUsageLimit(thread, reset);
     await this.ports.setResume(thread, turnId, reset);
     tracked.dueAt = reset + RESET_GRACE_MS;
-    this.gate(tracked.source, reset);
+    this.gate(tracked.source, reset, true);
     return true;
   }
 

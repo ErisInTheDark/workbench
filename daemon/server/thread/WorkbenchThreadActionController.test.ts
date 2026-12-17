@@ -77,9 +77,14 @@ function fixture(providerWarning?: string) {
       },
     },
     questionnaireAnswers: { resendAnswer: unused },
+    usageLimits: { limitedProvider: async () => null },
     autoCompact: {
       observe: async () => "noCache",
-      submit: async (_threadId, _provider, message, deliver, options) => deliver(message, options ?? {}),
+      submit: async (_threadId, _provider, message, deliver, options) => {
+        const preempted = await options?.beforeAdmission?.();
+        if (preempted !== null && preempted !== undefined) return preempted;
+        return deliver(message, options ?? {});
+      },
       adopt: unused,
       queueBehindCompaction: unused,
       knownCause: () => history.knownCause,
@@ -900,6 +905,103 @@ test("overlapping turn starts resend each stranded agent message once", async ()
     f.controller.resendUndeliveredAgentMessages("wb-thread", "new-turn"),
   ]);
   assert.equal(f.messages.length, 1);
+});
+
+test("messages and background answers queue as usage-limit holds before the reset without reaching the provider", async () => {
+  const f = fixture();
+  type RecordedSteer = { kind: string; publicItemId?: string; entry: {
+    entryKey: string; status: string; clientUserMessageId: string | null; dispatchSequence: number | null;
+  } };
+  const steers = () => (f.recorded as RecordedSteer[]).filter(observation => observation.kind === "steer");
+  f.history.turnId = "wb-turn";
+  f.owners.state.getCanonicalThreadEntry = async () => ({ entryKind: "thread", provider: "codex", lifecycle: { kind: "stopped", reason: "userMarkedStopped", settled: false } }) as never;
+  f.owners.usageLimits.limitedProvider = async () => "codex";
+  f.owners.transcripts.heldSteers = async () => steers()
+    .filter(observation => observation.entry.entryKey.startsWith(HELD_STEER_ENTRY_PREFIXES.usageLimit))
+    .map(({ entry, publicItemId }) => ({ ...entry, itemId: publicItemId })) as never;
+  const input = [{ type: "text" as const, text: "queued", text_elements: [] }];
+  await f.controller.handle("thread/message/submit", { threadId: "wb-thread", clientMessageId: "message", intent: "continue", input });
+  await f.admitted.at(-1)!.route();
+  await f.controller.submitAnswer(WorkbenchThreadIdSchema.parse("wb-thread"), { clientMessageId: "answer", input });
+  await f.admitted.at(-1)!.route();
+  assert.deepEqual(f.messages, []);
+  const holds = steers().map(({ entry, publicItemId }) => ({
+    entryKey: entry.entryKey, publicItemId, status: entry.status,
+    client: entry.clientUserMessageId, sequence: entry.dispatchSequence,
+  }));
+  assert.deepEqual(holds, [
+    { entryKey: `${HELD_STEER_ENTRY_PREFIXES.usageLimit}message`, publicItemId: "item:admission:message", status: "pending", client: "message", sequence: 0 },
+    { entryKey: `${HELD_STEER_ENTRY_PREFIXES.usageLimit}answer`, publicItemId: "item:admission:answer", status: "pending", client: "answer", sequence: 1 },
+  ]);
+
+  await assert.rejects(f.controller.handle("thread/message/submit", {
+    threadId: "wb-thread", clientMessageId: "resume", intent: "continue", input: createWorkbenchThreadRecoveryInput(),
+  }), /usage limited/);
+  assert.equal(f.admitted.length, 2, "a refused resume holds nothing");
+});
+
+test("selecting another provider escapes its usage limit: messages go through instead of queuing", async () => {
+  const f = fixture();
+  f.history.turnId = "wb-turn";
+  f.owners.state.getCanonicalThreadEntry = async () => ({
+    entryKind: "thread", provider: "codex", profile: { settings: { harness: "claude" } },
+    lifecycle: { kind: "needsAttention", reason: "providerFailed", settled: false },
+  }) as never;
+  f.owners.usageLimits.limitedProvider = async () => "codex";
+  const input = [{ type: "text" as const, text: "switched", text_elements: [] }];
+  await f.controller.handle("thread/message/submit", { threadId: "wb-thread", clientMessageId: "message", intent: "continue", input });
+  await f.admitted.at(-1)!.route();
+  assert.equal(f.messages.length, 1);
+  assert.deepEqual(f.recorded, []);
+  assert.equal(await f.controller.usageLimited("wb-thread"), false);
+});
+
+test("after the reset, the next user input opens with pending usage-limit holds and retires them only on success", async () => {
+  const f = fixture();
+  const held = (itemId: string, attempt: number) => ({
+    ...heldSteer("pending"), itemId, entryKey: `${HELD_STEER_ENTRY_PREFIXES.usageLimit}${itemId}`, attemptedAt: attempt, dispatchSequence: 0,
+  });
+  const old = held("old", 1);
+  const newer = { ...held("newer", 2), dispatchSequence: 1 };
+  f.owners.transcripts.heldSteers = async () => [newer, old] as never;
+  const input = [{ type: "text" as const, text: "next", text_elements: [] }];
+  const carried = await f.controller.withHeldUsageLimitSteers("wb-thread", input, async received => texts(received));
+  assert.deepEqual(carried, ["use the DX language features", "use the DX language features", "next"]);
+  assert.deepEqual((f.recorded as Array<{ publicItemId: string; entry: { status: string } }>)
+    .map(entry => [entry.publicItemId, entry.entry.status]), [["old", "dismissed"], ["newer", "dismissed"]]);
+
+  const resumed = fixture();
+  resumed.owners.transcripts.heldSteers = async () => [old] as never;
+  assert.deepEqual(await resumed.controller.withHeldUsageLimitSteers("wb-thread", createWorkbenchThreadRecoveryInput(), async received => texts(received)),
+    ["use the DX language features"], "a bare resume gives way to the queued messages");
+
+  const failed = fixture();
+  failed.owners.transcripts.heldSteers = async () => [old] as never;
+  await assert.rejects(failed.controller.withHeldUsageLimitSteers("wb-thread", input, async () => { throw new Error("provider unavailable"); }), /provider unavailable/);
+  assert.deepEqual(failed.recorded, []);
+
+  const limited = fixture();
+  limited.owners.transcripts.heldSteers = async () => [old] as never;
+  limited.owners.state.getCanonicalThreadEntry = async () => ({ entryKind: "thread", provider: "codex" }) as never;
+  limited.owners.usageLimits.limitedProvider = async () => "codex";
+  assert.deepEqual(await limited.controller.withHeldUsageLimitSteers("wb-thread", input, async received => texts(received)), ["next"],
+    "holds wait while the selected provider is still limited");
+  assert.deepEqual(limited.recorded, []);
+});
+
+test("auto resume carries pending usage-limit holds in order and retires them, while retire accepts pending holds", async () => {
+  const f = fixture();
+  const pending = {
+    ...heldSteer("pending"), itemId: "queued", entryKey: `${HELD_STEER_ENTRY_PREFIXES.usageLimit}queued`,
+    attemptedAt: 20, dispatchSequence: 1, turnId: "other-turn",
+  };
+  const failed = { ...heldSteer("failed"), itemId: "failed", turnId: "wb-turn", attemptedAt: 10 };
+  f.owners.transcripts.heldSteers = async () => [pending, failed] as never;
+  const undelivered = await f.controller.undeliveredUserSteers("wb-thread", "wb-turn");
+  assert.deepEqual(undelivered.map(entry => entry.itemId), ["failed", "queued"]);
+  await f.controller.retireUserSteers("wb-thread", ["queued"]);
+  assert.deepEqual((f.recorded as Array<{ publicItemId: string; entry: { status: string } }>)
+    .map(entry => [entry.publicItemId, entry.entry.status]), [["queued", "dismissed"]]);
 });
 
 test("failed interruption preserves the pending questionnaire", async () => {

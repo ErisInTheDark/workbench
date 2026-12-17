@@ -70,7 +70,7 @@ function fixture({
       log("replaceSession");
     },
     readSwitch: async () => switching ? { target: "codex", providerSwitch } : { target: "claude", providerSwitch: null },
-    cacheCold: async () => isCold,
+    replayUnavailable: async () => isCold,
     observeFreshSession: async () => { log("freshSession"); },
     revealTools: async (_threadId, toolIds) => `revealed ${toolIds.join(",")}`,
     startCompactionTurn: async (startedThreadId, input) => {

@@ -265,6 +265,8 @@ function createWorkbenchCoreFeature(
     },
     holdAgentMessage: async (threadId, message) => await threadActions.holdAgentMessage(threadId, message),
     withHeldAgentMessages: (threadId, input, admit) => threadActions.withHeldAgentMessages(threadId, input, admit),
+    usageLimitedWaiting: async threadId => await threadActions.usageLimited(threadId),
+    withHeldUsageLimitSteers: (threadId, input, admit) => threadActions.withHeldUsageLimitSteers(threadId, input, admit),
     // A queue delivers by starting or steering a turn, which must never drop a held questionnaire.
     queueAgentMessage: async (threadId, message, { holds }) => (!holds || !await interactions.questionnaireSteers.awaitsAnswer(threadId))
       && await threadActions.queueAgentMessage(threadId, message, holds),
@@ -520,6 +522,7 @@ function createWorkbenchCoreFeature(
     admissions: inputAdmissions,
     admission,
     questionnaireAnswers: questionnaireResponses,
+    usageLimits: { limitedProvider: threadId => database.readUsageLimitedProvider(threadId, Date.now()) },
     autoCompact,
     compaction,
     approvals,

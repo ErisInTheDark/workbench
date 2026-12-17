@@ -3592,6 +3592,30 @@ test("stranded compaction holds end undelivered even while a questionnaire waits
   }
 });
 
+test("usage-limit queue holds survive their turn's end and cold-start sweep until a later wake delivers them", () => {
+  const { database, repository } = createRepository();
+  try {
+    const thread = fixtureIdentityValues.WorkbenchThreadId.thread;
+    const live = fixtureIdentitySchemas.WorkbenchTurnIdSchema.parse("live");
+    repository.settle([threadObservation(), liveTurn("live", 0)]);
+    repository.settle([{ kind: "steer", entry: {
+      attemptedAt: 110, canonicalItemId: null, clientUserMessageId: "client",
+      entryKey: `${HELD_STEER_ENTRY_PREFIXES.usageLimit}client`, error: null,
+      input: [{ type: "text", text: "wait", text_elements: [] }], requestId: null, resolvedAt: null,
+      status: "pending", threadId: thread, turnId: live, dispatchSequence: 0,
+    }, observedAt: 110 }]);
+    repository.settle([{ ...turnObservation("live", 0), state: "interrupted", endedAt: 150 }]);
+    assert.deepEqual(heldSteerRows(database).map(({ entry_key, state }) => `${entry_key}:${state}`),
+      [`${HELD_STEER_ENTRY_PREFIXES.usageLimit}client:pending`]);
+    assert.deepEqual(repository.readAbandonedHoldThreadIds(200), []);
+    repository.settle([{ kind: "abandonedHolds", threadId: thread, before: 200, endedAt: 250 }]);
+    assert.deepEqual(heldSteerRows(database).map(({ entry_key, state }) => `${entry_key}:${state}`),
+      [`${HELD_STEER_ENTRY_PREFIXES.usageLimit}client:pending`]);
+  } finally {
+    database.close();
+  }
+});
+
 test("steers on a turn that ends while a questionnaire waits stay virtual until the questionnaire leaves", () => {
   const { database, repository } = createRepository();
   try {

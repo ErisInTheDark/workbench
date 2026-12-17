@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchTranscriptRepository: own atomic item admission and body settlement, held steers (virtual while a questionnaire waits; admission holds adopted by the owner that routes them) and whether a running agent still awaits one, agent messages held for the user, context compaction, abandoned-hold retirement, usage facts, stale-usage discovery and turn native-session listing, provider evidence reconciliation, turn-anchored capture gaps, bounded reads, batched latest-turn and usage reads, and the thread moments each settlement records, with their reads and backfill.
+ * - default WorkbenchTranscriptRepository: own atomic item admission and body settlement, held steers (virtual while a questionnaire waits; admission holds adopted by the owner that routes them; usage-limit queue holds survive their turn's end and cold start) and whether a running agent still awaits one, agent messages held for the user, context compaction, abandoned-hold retirement, usage facts, stale-usage discovery and turn native-session listing, provider evidence reconciliation, turn-anchored capture gaps, bounded reads, batched latest-turn and usage reads, and the thread moments each settlement records, with their reads and backfill.
  */
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
@@ -110,6 +110,7 @@ const REACTION_HOLD_PATTERN = `${HELD_STEER_ENTRY_PREFIXES.reactionHold}%`;
 const COMPACTION_HOLD_PATTERN = `${HELD_STEER_ENTRY_PREFIXES.compaction}%`;
 const ADMISSION_HOLD_PATTERN = `${HELD_STEER_ENTRY_PREFIXES.admission}%`;
 const ANSWER_HOLD_PATTERN = `${HELD_STEER_ENTRY_PREFIXES.answer}%`;
+const USAGE_LIMIT_HOLD_PATTERN = `${HELD_STEER_ENTRY_PREFIXES.usageLimit}%`;
 
 type TableRow<Table extends CurrentTableDefinition> = SelectRow<Table>;
 type TranscriptThreadRow = TableRow<typeof coreTables.workbenchThreads>;
@@ -2135,24 +2136,26 @@ export default class WorkbenchTranscriptRepository {
   /**
    * A turn that ends can no longer deliver the steers it still holds; they become undelivered, not lost.
    * While its thread holds a pending questionnaire they stay pending as virtual steers, delivered with the answer.
-   * Admission and answer holds belong to the router delivering them, never to the turn they were recorded on.
+   * Admission and answer holds belong to the router delivering them, and usage-limit holds belong to the wait,
+   * never to the turn they were recorded on.
    */
   #interruptHeldSteers(turnId: string, endedAt: number) {
     this.#database.prepare(`
       UPDATE thread_held_steers SET state = 'interrupted', resolved_at = @endedAt
       WHERE turn_id = @turnId AND state = 'pending'
-        AND entry_key NOT LIKE @admission AND entry_key NOT LIKE @answer
+        AND entry_key NOT LIKE @admission AND entry_key NOT LIKE @answer AND entry_key NOT LIKE @usageLimit
         AND NOT EXISTS (
           SELECT 1 FROM workbench_thread_questionnaires q WHERE q.thread_id = thread_held_steers.thread_id
         )
-    `).run({ turnId, endedAt, admission: ADMISSION_HOLD_PATTERN, answer: ANSWER_HOLD_PATTERN });
+    `).run({ turnId, endedAt, admission: ADMISSION_HOLD_PATTERN, answer: ANSWER_HOLD_PATTERN, usageLimit: USAGE_LIMIT_HOLD_PATTERN });
     this.#settlementChanges?.heldSteerTurnIds.add(turnId);
   }
 
   /**
    * Running turns own their holds until they settle; on a settled turn a hold is a virtual steer while its thread
    * holds a pending questionnaire, an agent message or reaction waiting for the next turn, and otherwise a leftover nobody
-   * will deliver. Admission and answer holds have no owner left once their daemon is gone, whatever their turn.
+   * will deliver. Admission and answer holds have no owner left once their daemon is gone, whatever their turn; usage-limit
+   * holds stay pending until a later wake delivers them.
    */
   #abandonedHolds(before: number, threadId: string | null) {
     const steers = this.#database.prepare(`
@@ -2165,7 +2168,7 @@ export default class WorkbenchTranscriptRepository {
           s.entry_key LIKE @admission OR s.entry_key LIKE @answer
           OR (
             t.state NOT IN ('admitted', 'inProgress')
-            AND s.entry_key NOT LIKE @agentHold AND s.entry_key NOT LIKE @reactionHold
+            AND s.entry_key NOT LIKE @agentHold AND s.entry_key NOT LIKE @reactionHold AND s.entry_key NOT LIKE @usageLimit
             AND NOT EXISTS (
               SELECT 1 FROM workbench_thread_questionnaires q WHERE q.thread_id = s.thread_id
             )
@@ -2174,7 +2177,7 @@ export default class WorkbenchTranscriptRepository {
       ORDER BY s.id
     `).all({
       before, threadId, agentHold: AGENT_HOLD_PATTERN, reactionHold: REACTION_HOLD_PATTERN, admission: ADMISSION_HOLD_PATTERN,
-      answer: ANSWER_HOLD_PATTERN,
+      answer: ANSWER_HOLD_PATTERN, usageLimit: USAGE_LIMIT_HOLD_PATTERN,
     }) as Array<{ id: number; thread_id: string; turn_id: string }>;
     const compactions = this.#database.prepare(`
       SELECT i.*

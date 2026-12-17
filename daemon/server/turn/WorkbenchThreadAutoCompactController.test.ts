@@ -620,6 +620,25 @@ test("an admission with a queue fallback admits normally when nothing is due", a
   await f.owner.dispose();
 });
 
+test("beforeAdmission answers inside the lane before compaction, delivery and refresh", async () => {
+  const f = fixture();
+  let decided = false;
+  const calls: string[] = [];
+  const result = await f.owner.run("thread", f.provider, async () => { decided = true; return "admitted"; }, {
+    beforeAdmission: async () => { calls.push("before"); return "preempted"; },
+  });
+  assert.equal(result, "preempted");
+  assert.deepEqual(calls, ["before"]);
+  assert.equal(decided, false);
+  assert.deepEqual(f.calls, []);
+  const submitted = await f.owner.submit("thread", f.provider, { clientMessageId: "m", input: [], intent: "continue" },
+    async () => { calls.push("deliver"); return { kind: "steered", turnId: "turn" }; },
+    { beforeAdmission: async () => { calls.push("before"); return { kind: "queued" }; } });
+  assert.deepEqual(submitted, { kind: "queued" });
+  assert.deepEqual(calls, ["before", "before"]);
+  await f.owner.dispose();
+});
+
 test("the cause a sender saw is known without deciding again", async () => {
   const f = fixture();
   assert.equal(f.owner.knownCause("thread"), null, "unobserved threads report nothing");

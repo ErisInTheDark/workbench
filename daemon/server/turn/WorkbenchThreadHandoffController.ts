@@ -6,7 +6,7 @@
  *   paced warnings and kept-short results past it, then a forced compaction at the selected window), the compaction session the
  *   `compaction_*` tools build (in the live turn or a hidden compaction turn), completion with a durable handoff before any interrupt,
  *   the move to a fresh native session, and the turn that continues the work.
- *   On a cold provider cache it builds the handoff itself and runs the hidden turn on the fresh session, recovering context there;
+ *   When the current session cannot be replayed (a cold provider cache, or a usage-limited provider) it builds the handoff itself and runs the hidden turn on the fresh session, recovering context there;
  *   a failed or interrupted hidden turn resumes once while warm, then recovers the same way. A stop fails the compaction. Also gives
  *   compaction context for a hidden turn its provider resumed itself after a restart. The fresh session runs on the provider the thread's
  *   selection names, so compaction is also how a thread switches provider. Also answers whether a thread is compacting now, whether
@@ -62,8 +62,8 @@ export interface WorkbenchThreadHandoffPorts {
   replaceSession(threadId: WorkbenchThreadId, provider: WorkbenchHarness): Promise<void>;
   /** The provider the thread's fresh session runs on: its selection's; with the applied profiles when that moves the thread. */
   readSwitch(threadId: WorkbenchThreadId): Promise<{ target: WorkbenchHarness; providerSwitch: ContextCompactionProviderSwitch | null }>;
-  /** Whether replaying the thread's current native session would miss the provider's cache. */
-  cacheCold(threadId: WorkbenchThreadId): Promise<boolean>;
+  /** Whether the thread's current native session cannot serve a hidden turn: its provider's cache would miss, or it is usage limited. */
+  replayUnavailable(threadId: WorkbenchThreadId): Promise<boolean>;
   /** The thread now runs on a fresh native session: what its context was told is reset before anything reaches it. */
   observeFreshSession(threadId: WorkbenchThreadId): Promise<void>;
   /** Full specs of the tools the thread's current context has not yet been shown; empty when it has seen them all. */
@@ -308,13 +308,13 @@ export default class WorkbenchThreadHandoffController {
   /**
    * Compact between turns inside the caller's admission, resolving once the thread runs on a fresh native session holding its handoff.
    * A warm cache runs a hidden compaction turn on the current session for the agent's handoff. A cold one would replay that whole
-   * session uncached, so Workbench builds the handoff itself, moves to the fresh session first, and the hidden turn recovers context there.
+   * session uncached, and a usage-limited provider cannot run it at all, so Workbench builds the handoff itself, moves to the fresh session first, and the hidden turn recovers context there.
    * The fresh session runs on the provider the thread's selection names, so a staged provider switch happens here.
    */
   async compactInTurn(threadId: WorkbenchThreadId, admission: WorkbenchThreadAdmissionTicket) {
     if (this.#sessions.has(threadId)) throw new Error("This thread is already compacting.");
     const { target, providerSwitch } = await this.ports.readSwitch(threadId);
-    const recovery = await this.ports.cacheCold(threadId) ? await this.#recoveryHandoff(threadId) : null;
+    const recovery = await this.ports.replayUnavailable(threadId) ? await this.#recoveryHandoff(threadId) : null;
     if (recovery) await this.#moveTo(threadId, target);
     const input = recovery ? await this.#recoveryInput(threadId, recovery)
       : createCompactionRequestInput(await this.ports.instruction(threadId, INSTRUCTIONS.request));
@@ -378,7 +378,7 @@ export default class WorkbenchThreadHandoffController {
     const { threadId } = session;
     if (session.recovery || !session.admission) throw new Error("The compaction turn ended before it finished.");
     const admission = session.admission;
-    if (!session.resumed && !await this.ports.cacheCold(threadId)) {
+    if (!session.resumed && !await this.ports.replayUnavailable(threadId)) {
       session.resumed = true;
       try {
         const input = createCompactionRequestInput(await this.ports.instruction(threadId, INSTRUCTIONS.resume));
