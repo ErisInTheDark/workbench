@@ -47,14 +47,18 @@ Users had to point out each one. -->
 agents invent analogues and reject genuinely new designs; the project's UI is material and language, not a fence. Agents also
 surveyed similar widgets (icons, highlights) instead of how the surface already solves the problem (how a transcript sets
 content apart), and swapped markers round after round while every option was rejected. -->
-- Before designing, name each decision as the problem it solves on its surface (set one transcript item apart, say where a count lives), then survey how that surface and its neighbours already solve that problem: their layouts, controls and visual language. Use them as material, not limits: options may be new, but look like they belong and never repeat what the view already says. A reused component or look carries its meaning from where it lives; reuse it only where that meaning holds, or the user reads something false.
+<!-- Surveying only the surface and its neighbours missed answers living elsewhere: row actions revealed on hover (sidebar rows swap
+their time for the action), headings over a sub-list (picker divider headings, sidebar groups), danger on a bordered control
+(choice pills). Agents also borrowed across families (a borderless button's danger fill for a bordered icon button). -->
+- Before designing, name each decision as the problem it solves on its surface (set one transcript item apart, say where a count lives), then survey how that surface, its neighbours and any app surface facing the same problem already solve it: their layouts, controls and visual language. Use them as material, not limits: options may be new, but look like they belong and never repeat what the view already says. A reused component or look carries its meaning and family (bordered or borderless, row or card) from where it lives; reuse it only where both hold, or the user reads something false.
 - Change only what the request or an option covers; surrounding look and family stay. A change you think it also needs becomes an option beside the unchanged version.
 - Merging displays into one component keeps their intentional differences: the component adapts.
 - An option that looks wrong gets its execution fixed (spacing, sizing, frame, placement) before its idea is dropped.
 - Never describe a design in chat that the vis doesn't show.
 <!-- Asked for a field "like the composer one, but compact", agents invented animations and new models instead of porting
-it; asked to add margin sliders, they replaced the padding sliders the user was tuning with fixed heights. -->
-- Asked for existing UI "like X", port X's classes and behaviour exactly; only its sizes become tuning. Asked to add a control, add it; never replace controls the user is using.
+it; asked to add margin sliders, they replaced the padding sliders the user was tuning with fixed heights. Picking a hold
+animation's analogue themselves, agents built from its name and missed its second beat. -->
+- Asked for existing UI "like X", or choosing X as an option's source, read X's whole behaviour, then port its classes and behaviour exactly; only its sizes become tuning. Asked to add a control, add it; never replace controls the user is using.
 
 ### 3. Build
 
@@ -174,7 +178,7 @@ towards few; the decisions item counters it. -->
 <proof-of-work id="vis">
 - [ ] **Request [vis.request]:** Quote the user's words for what they need to see and do. Does the vis show that as ONE surface, in the shape their words describe, before any analogue you borrowed?
 - [ ] **Notes [vis.notes]:** Quote each note since the last round. For each: what changed, and which new `Question` offers its other plausible shapes. A note names a problem, never the only answer; a note rejecting every option means the question was framed wrong: re-name its problem before building new options. Then each unlocked question: what changed in it this round, or why it stands.
-- [ ] **Decisions [vis.decisions]:** List every design decision you made that the user did not (placement, grouping, order, wording, controls, adding, removing, restoring, saving, empty and error states). Each with another plausible shape is a `Question`; say which, and name the existing UI each option builds on, if any. Then a second pass: for each `Question`, what alternative is still missing?
+- [ ] **Decisions [vis.decisions]:** List every design decision you made that the user did not (placement, grouping, order, wording, controls, adding, removing, restoring, saving, empty and error states). Each with another plausible shape is a `Question`; say which, and name the file each option builds on, or the search that found none. Then a second pass: for each `Question`, what alternative is still missing?
 - [ ] **Carried [vis.carried]:** Run `wb vis read`. Every stored id still has its control with the same option values; locked questions are baked in and removed; nothing unsettled was dropped.
 - [ ] **Real shapes [vis.real_shapes]:** For each fixture, name the real data you checked it against: counts, long values, several-of-a-kind, missing fields.
 - [ ] **Tuning [vis.tuning]:** List each spacing and size of the touched surface, idle and hover, from measured styles. Each has a `tuning` slider, or say why not.
