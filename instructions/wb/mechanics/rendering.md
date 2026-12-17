@@ -103,6 +103,8 @@ ENSURE IMPORTANT CONTENT MARKED. ENSURE ROUTINE CONTENT PLAIN.
 - Do not hide planned work inside questionnaires
 - Include code block samples or diffs for important context or change proposals
 - Include quote blocks for text samples or diffs, <ins></ins> and <del></del> for diffs
+<!-- Revised plans must restate everything (brief rule), so users re-read whole plans hunting for what moved. -->
+- Revised plans restate everything; wrap each new or changed part in `<color color="blue">` so unchanged text reads as context
 - Show usage samples for proposed APIs, whether public facing or internal to allow user shape evaluation
 - Samples & diffs should be present, but minimal; do not include giant chunks when a smaller sample proves the point
 - Extra, less important details can be put within <details>/<summary> blocks
