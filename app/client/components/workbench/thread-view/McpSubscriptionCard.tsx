@@ -6,7 +6,7 @@
  * - SubscriptionNotes: a subscription's delivery details as a quote clamped until tapped.
  * - presentSubscriptionSections: the card sections a subscription has something to draw in.
  * - default McpSubscriptionCard: the subscription as one recessed card (or, `flush`, a bare row with plain facts): heading and
- *   limits, then what it wakes on, its filter and notes; inside a record or behind a disclosure, all but its head show only once open. Workbench's own events show their icon, a
+ *   limits (including whether it holds events while paused), then what it wakes on, its filter and notes; inside a record or behind a disclosure, all but its head show only once open. Workbench's own events show their icon, a
  *   plain summary and what their arguments mean.
  */
 "use client";
@@ -35,6 +35,7 @@ export namespace McpSubscription {
       server: subscription.server, event: subscription.event, arguments: subscription.arguments, maxPerHour: subscription.maxPerHour,
       description: subscription.description ?? "",
       ...subscription.keepAwake ? { keepAwake: true as const } : {},
+      ...subscription.holdWhilePaused ? { holdWhilePaused: true as const } : {},
       ...subscription.filter ? { filter: subscription.filter } : {},
       ...subscription.deliveryDetails ? { deliveryDetails: subscription.deliveryDetails } : {},
       ...subscription.title ? { title: subscription.title } : {},
@@ -153,6 +154,7 @@ export default function McpSubscriptionCard({
     ...presentation?.timeout ? [{ icon: HourglassIcon, text: `up to ${presentation.timeout} per run` }] : [],
     ...presentation?.at ? [{ icon: ClockIcon, text: eventTimeLabel(presentation.at) }] : [],
     ...subscription.keepAwake ? [{ text: "keeps the daemon awake" }] : [],
+    ...subscription.holdWhilePaused ? [{ text: "holds events while paused" }] : [],
     ...workbench ? [] : [{ icon: ZapIcon, text: `up to ${subscription.maxPerHour}/hour` }],
   ];
   return <div

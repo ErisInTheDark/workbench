@@ -93,6 +93,7 @@ export default function ThreadStatusArea({
   events?: {
     subscriptions: readonly WorkbenchThreadEventSubscription[];
     onRemove(subscription: WorkbenchThreadEventSubscription): Promise<void>;
+    onPause(subscription: WorkbenchThreadEventSubscription, paused: boolean): Promise<void>;
   } | null;
   gitArc: Omit<ThreadGitArcWorkProps, "threadId"> | null;
   gitCommitHistory?: WorkbenchThreadGitCommitHistory;
@@ -167,6 +168,7 @@ export default function ThreadStatusArea({
   const subscriptions = events?.subscriptions ?? [];
   const eventHold = WorkbenchThreadEventHold.of(threadLifecycle);
   const listeningSummary = WorkbenchThreadEventHold.summary(subscriptions, eventHold);
+  const pausedCount = subscriptions.filter(subscription => subscription.paused).length;
 
   const activeNetworkCount = network?.history.filter(entry => entry.revokedAt === null).length ?? 0;
   const activeNetwork = activeNetworkCount ? network : null;
@@ -226,8 +228,12 @@ export default function ThreadStatusArea({
     }] : []),
     ...(subscriptions.length ? [{
       id: "events",
-      label: `${subscriptions.length} event subscriptions${eventHold ? `, ${WorkbenchThreadEventHold.label(eventHold).toLowerCase()}` : ""}`,
-      render: () => <ThreadEventSubscriptionPanel hold={eventHold} onRemove={events!.onRemove} subscriptions={subscriptions} />,
+      label: [
+        `${subscriptions.length} event subscriptions`,
+        ...pausedCount ? [`${pausedCount} paused`] : [],
+        ...eventHold ? [WorkbenchThreadEventHold.label(eventHold).toLowerCase()] : [],
+      ].join(", "),
+      render: () => <ThreadEventSubscriptionPanel hold={eventHold} onPause={events!.onPause} onRemove={events!.onRemove} subscriptions={subscriptions} />,
       segments: [{ key: "events", content: <><CalendarClockIcon size={14} />{count(subscriptions.length)}</> }],
     }] : []),
     ...(todos ? [{

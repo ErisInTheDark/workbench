@@ -41,7 +41,10 @@ export const WorkbenchPermissionSubjectSchema = z.discriminatedUnion("kind", [
    */
   z.object({
     kind: z.literal("mcpSubscription"), server: z.string().min(1), event: z.string().min(1), description: z.string(),
-    arguments: z.string(), maxPerHour: z.number().int().positive(), keepAwake: z.literal(true).optional(), filter: z.string().min(1).optional(),
+    arguments: z.string(), maxPerHour: z.number().int().positive(), keepAwake: z.literal(true).optional(),
+    /** Events arriving while the user has it paused would wait for resume instead of dropping. */
+    holdWhilePaused: z.literal(true).optional(),
+    filter: z.string().min(1).optional(),
     deliveryDetails: z.string().min(1).optional(),
     /** The agent's short name for what the subscription is for. */
     title: z.string().min(1).optional(),

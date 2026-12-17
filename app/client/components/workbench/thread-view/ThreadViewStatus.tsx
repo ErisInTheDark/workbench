@@ -133,6 +133,10 @@ export default function ThreadViewStatus ({
             if (!daemon) throw new Error("Workbench is not connected.");
             await daemon.mcpServers.update({ action: "removeSubscription", subscription: subscription.id });
           },
+          onPause: async (subscription, paused) => {
+            if (!daemon) throw new Error("Workbench is not connected.");
+            await daemon.mcpServers.update({ action: "pauseSubscription", subscription: subscription.id, paused });
+          },
         } : null}
         vis={!isDraftThreadView && vis?.sessions.length ? { sessions: vis.sessions, ...visActions } : null}
         todos={entry && !isDraftThreadView ? {

@@ -497,7 +497,7 @@ export default class WorkbenchThreadFinderController {
       ...arc.proposals.map(proposal => `  proposal ${proposal.proposalId}: ${proposal.status}${proposal.rootId ? ` (root ${proposal.rootId})` : ""}`),
     ] : []));
     lines.push(...section("Event subscriptions", (runtime?.eventSubscriptions ?? []).map(subscription =>
-      `  ${subscription.server}/${subscription.event} up to ${subscription.maxPerHour}/h`)));
+      `  ${subscription.server}/${subscription.event} up to ${subscription.maxPerHour}/h${subscription.paused ? ", paused by the user" : ""}`)));
     lines.push(...section("Network grants", (runtime?.networkHistory ?? []).filter(grant => grant.revokedAt === null)
       .map(grant => `  ${NetworkGrant.targetLabel(grant.target)} on ${grant.target.hostname}`)));
     lines.push(...section("Thread grants", (runtime?.grants ?? []).filter(grant => grant.revokedAt === null)

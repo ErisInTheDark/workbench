@@ -165,6 +165,7 @@ const databaseReleases = Object.freeze({
   threadQuestionnaireSerials: release(155, "25e3dba32d5808f1c2808b5ea6e66ea3945f5003f5a8fb203b787ee1dccac71e"),
   threadGrants: release(156, "114af734a369827a963c3703541f2c80d403deaa9c55443fedbf507bc3664b69"),
   threadUsageLimit: release(157, "0c39eb256ed71c98a6ca5ee59c480a481db5c10004a22d2943d1d7e8ad870f99"),
+  mcpEventPause: release(158, "cb9a4fe7f9a9750505cbc7ca0e81875303e5c59b82a5d688c8f082db362612ab"),
 });
 
 export default databaseReleases;

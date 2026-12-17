@@ -218,6 +218,8 @@ export const McpServerSettingsUpdateSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("clearSubscriptions"), id: eventServerId }).strict(),
   /** Remove one thread subscription, from that thread's status row. */
   z.object({ action: z.literal("removeSubscription"), subscription: z.uuid() }).strict(),
+  /** Pause or resume one thread subscription, from that thread's status row. */
+  z.object({ action: z.literal("pauseSubscription"), subscription: z.uuid(), paused: z.boolean() }).strict(),
   z.object({ action: z.literal("refresh"), id }).strict(),
   z.object({ action: z.literal("signOut"), id }).strict(),
   z.object({

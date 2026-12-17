@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchThreadEventHold: why a thread's MCP events wait instead of starting its turns (stopped, or waiting out a usage limit),
- *   and how views say so.
+ *   and how views say so, leaving out subscriptions the user paused.
  */
 import { getWorkbenchAutoResumeCause, type WorkbenchThreadLifecycle } from "./thread-state.ts";
 import { WorkbenchThreadEventSubscription } from "./thread-event-subscription.ts";
@@ -18,12 +18,17 @@ function label(hold: Hold) {
   return hold === "stopped" ? "Paused while stopped" : "Paused until usage resets";
 }
 
-/** The live status line: the listening summary, or what is paused and why. */
+/**
+ * The live status line over the subscriptions the user has not paused: the listening summary, or what waits and why; with every
+ * one paused, says so.
+ */
 function summary(subscriptions: readonly WorkbenchThreadEventSubscription[], hold: Hold | null) {
-  if (!hold) return WorkbenchThreadEventSubscription.summary(subscriptions);
-  const [first, ...rest] = subscriptions;
-  if (!first) return null;
-  return `${label(hold)}: ${first.server} ${WorkbenchThreadEventSubscription.eventLabel(first)}${rest.length ? ` · +${rest.length} more` : ""}`;
+  if (!subscriptions.length) return null;
+  const running = subscriptions.filter(subscription => !subscription.paused);
+  if (!running.length) return "All event subscriptions paused";
+  if (!hold) return WorkbenchThreadEventSubscription.summary(running);
+  const [first, ...rest] = running;
+  return `${label(hold)}: ${first!.server} ${WorkbenchThreadEventSubscription.eventLabel(first!)}${rest.length ? ` · +${rest.length} more` : ""}`;
 }
 
 export type WorkbenchThreadEventHold = Hold;

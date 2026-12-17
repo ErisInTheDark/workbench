@@ -71,6 +71,7 @@ function describePermission(permission: WorkbenchPermissionSubject) {
     case "mcpSubscription": return [
       `Subscribe to MCP event ${permission.server}/${permission.event} with ${permission.arguments}, up to ${permission.maxPerHour} an hour`,
       permission.keepAwake ? "keeping the daemon awake" : "",
+      permission.holdWhilePaused ? "holding events while paused" : "",
       permission.filter ? `filtered by: ${permission.filter}` : "",
     ].filter(Boolean).join(", ");
     case "network": return "";

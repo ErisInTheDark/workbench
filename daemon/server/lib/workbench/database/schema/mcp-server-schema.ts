@@ -8,10 +8,10 @@
  * - mcpServerProjects: the daemon project a project-scoped server belongs to.
  * - mcpThreadServers: server URLs agents connected for their current turn, with the user's approval.
  * - mcpServerAllowed: individually allowed tools per server (including `wb`).
- * - mcpEventSubscriptions/mcpEventFeeds/mcpEventReceipts: threads' standing event subscriptions with their wake filters and delivery
- *   details, each upstream
- *   feed's cursor, and received events from storage until delivery (kept a day after for dedupe).
- * - mcpEventNotices: subscriptions the user removed and events filters let threads sleep through, until their thread's next input.
+ * - mcpEventSubscriptions/mcpEventFeeds/mcpEventReceipts: threads' standing event subscriptions with their wake filters, delivery
+ *   details and pause state, each upstream feed's cursor, and received events from storage until delivery (kept a day after for dedupe).
+ * - mcpEventNotices: subscriptions the user removed, paused or resumed and events filters let threads sleep through, until their
+ *   thread's next input.
  * - mcpServerAuth: optional per-server credential header, sealed per device and user.
  * - mcpServerOAuthClients/mcpServerOAuthTokens/mcpServerOAuthPending: OAuth sign-in registration and sealed tokens, each bound to its
  *   issuing authorization server, and started sign-ins awaiting their callback with the discovery they started against.
@@ -246,7 +246,14 @@ const eventSubscriptionsV3 = evolveTable(eventSubscriptionsV2, { add: { delivery
  * subscriber's own text delivered with each batch, editable while subscribed. `title` is the subscriber's short name for it, and
  * `event_description` the event's description as the user approved it, so later views need no server; both are null on older rows.
  */
-const eventSubscriptions = evolveTable(eventSubscriptionsV3, { add: { title: text(), event_description: text() } });
+const eventSubscriptionsV4 = evolveTable(eventSubscriptionsV3, { add: { title: text(), event_description: text() } });
+/**
+ * `paused` while the user paused it. `hold_while_paused`: the subscriber asked to keep events that arrive while paused for its
+ * resume; otherwise they drop.
+ */
+const eventSubscriptions = evolveTable(eventSubscriptionsV4, {
+  add: { paused: booleanInteger().notNull().default(0), hold_while_paused: booleanInteger().notNull().default(0) },
+});
 
 /** How far one upstream feed has delivered: the last cursor its server sent, null when it never sent one. */
 const eventFeeds = defineTable("mcp_event_feeds", {
@@ -276,13 +283,17 @@ const eventRemovalNotices = defineTable("mcp_event_removal_notices", {
   arguments: text().notNull(),
   created_at: integer().notNull().nonNegative(),
 });
-/**
- * What a thread's next input must tell it about its subscriptions, kept until then; neither kind wakes the thread. `removed`: the user
- * removed a subscription. `sleptThrough`: its filter let the thread sleep through events, which `detail` holds with the filter's verdict;
- * kept apart from receipts so they outlive the subscription.
- */
-const eventNotices = evolveTable(eventRemovalNotices, {
+const eventNoticesV2 = evolveTable(eventRemovalNotices, {
   add: { kind: enumText("removed", "sleptThrough").notNull().default("removed"), detail: text() },
+});
+/**
+ * What a thread's next input must tell it about its subscriptions, kept until then; no kind wakes the thread. `removed`, `paused`,
+ * `resumed`: the user removed, paused or resumed a subscription. `sleptThrough`: its filter let the thread sleep through events, which
+ * `detail` holds with the filter's verdict; kept apart from receipts so they outlive the subscription.
+ */
+const eventNotices = evolveTable(eventNoticesV2, {
+  drop: ["kind"],
+  add: { kind: enumText("removed", "paused", "resumed", "sleptThrough").notNull().default("removed") },
 });
 
 const eventSubscriptionHistory = defineTableHistory({
@@ -298,8 +309,16 @@ const eventSubscriptionHistory = defineTableHistory({
       migration: addColumns({ from: eventSubscriptionsV2, to: eventSubscriptionsV3, columns: ["delivery_details"] }),
     }),
     tableVersion({
-      schemaVersion: releases.mcpEventTitles.version, table: eventSubscriptions,
-      migration: addColumns({ from: eventSubscriptionsV3, to: eventSubscriptions, columns: ["title", "event_description"] }),
+      schemaVersion: releases.mcpEventTitles.version, table: eventSubscriptionsV4,
+      migration: addColumns({ from: eventSubscriptionsV3, to: eventSubscriptionsV4, columns: ["title", "event_description"] }),
+    }),
+    tableVersion({
+      schemaVersion: releases.mcpEventPause.version, table: eventSubscriptions,
+      // Missing another server's event (a mention) matters; missing a tick of Workbench's own timers and polls does not.
+      migration: [
+        addColumns({ from: eventSubscriptionsV4, to: eventSubscriptions, columns: ["paused", "hold_while_paused"] }),
+        sqlData(["UPDATE mcp_event_subscriptions SET hold_while_paused = 1 WHERE server_id <> 'wb'"]),
+      ],
     }),
   ],
 });
@@ -308,9 +327,10 @@ const eventNoticeHistory = defineTableHistory({
   versions: [
     tableVersion({ schemaVersion: releases.mcpEventRemovalNotices.version, table: eventRemovalNotices, migration: createTable(eventRemovalNotices) }),
     tableVersion({
-      schemaVersion: releases.mcpWorkbenchEvents.version, table: eventNotices,
-      migration: addColumns({ from: eventRemovalNotices, to: eventNotices, columns: ["kind", "detail"] }),
+      schemaVersion: releases.mcpWorkbenchEvents.version, table: eventNoticesV2,
+      migration: addColumns({ from: eventRemovalNotices, to: eventNoticesV2, columns: ["kind", "detail"] }),
     }),
+    tableVersion({ schemaVersion: releases.mcpEventPause.version, table: eventNotices, migration: rebuildTable({ from: eventNoticesV2, to: eventNotices }) }),
   ],
 });
 const eventFeedHistory = created(eventFeeds, releases.mcpEvents.version);

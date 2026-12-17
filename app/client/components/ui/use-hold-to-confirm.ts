@@ -2,6 +2,7 @@
  * Exports:
  * - HoldToConfirmHandlers: the button events a hold-to-confirm control composes with its own handlers.
  * - holdProgressStyle: the eased `transform` style that fills a hold's progress over `holdMs` while holding and empties at once.
+ * - holdRingStyle: the same fill as a `stroke-dashoffset`, for a progress ring.
  * - default useHoldToConfirm: turn a button's click into a press-and-hold (pointer, Enter or Space) that confirms when its
  *   progress transition finishes; letting go early, leaving focus or Escape cancels.
  */
@@ -24,13 +25,21 @@ export interface HoldToConfirmHandlers {
   onPointerUp?: (event: ReactPointerEvent<HTMLButtonElement>) => void;
 }
 
-export function holdProgressStyle(holding: boolean, holdMs: number | null) {
-  return {
-    transform: holding ? "scaleX(1)" : "scaleX(0)",
-    transitionDuration: holding ? `${holdMs ?? 0}ms` : "0ms",
-    transitionTimingFunction: "var(--ease-hold)",
-  };
+function holdTiming(holding: boolean, holdMs: number | null) {
+  return { transitionDuration: holding ? `${holdMs ?? 0}ms` : "0ms", transitionTimingFunction: "var(--ease-hold)" };
 }
+
+export function holdProgressStyle(holding: boolean, holdMs: number | null) {
+  return { transform: holding ? "scaleX(1)" : "scaleX(0)", ...holdTiming(holding, holdMs) };
+}
+
+/** The same fill for an SVG stroke drawn with `pathLength={1}`: it draws round as the hold fills. */
+export function holdRingStyle(holding: boolean, holdMs: number | null) {
+  return { strokeDashoffset: holding ? 0 : 1, ...holdTiming(holding, holdMs) };
+}
+
+/** Properties whose transition ending means a hold filled. */
+const PROGRESS_PROPERTIES = new Set(["transform", "stroke-dashoffset"]);
 
 function isConfirmationKey(key: string) {
   return key === "Enter" || key === " ";
@@ -149,9 +158,9 @@ export default function useHoldToConfirm(holdMs: number | null | undefined, disa
 
   /** Spread onto the element whose `transform` transition shows progress; it fills over the hold while `holding`. */
   const progressProps = {
-    onTransitionEnd: (event: TransitionEvent<HTMLElement>) => {
+    onTransitionEnd: (event: TransitionEvent<Element>) => {
       const source = holdSourceRef.current;
-      if (event.propertyName !== "transform" || !source) return;
+      if (!PROGRESS_PROPERTIES.has(event.propertyName) || !source) return;
       if (source === "pointer") {
         pointerHoldCompletedRef.current = true;
         return;
@@ -162,5 +171,8 @@ export default function useHoldToConfirm(holdMs: number | null | undefined, disa
     style: holdProgressStyle(holding !== null, confirmationMs),
   };
 
-  return { buttonProps, confirmationMs, enabled, holding, progressProps };
+  /** The same, for a ring's stroke (see `holdRingStyle`). */
+  const ringProps = { onTransitionEnd: progressProps.onTransitionEnd, style: holdRingStyle(holding !== null, confirmationMs) };
+
+  return { buttonProps, confirmationMs, enabled, holding, progressProps, ringProps };
 }

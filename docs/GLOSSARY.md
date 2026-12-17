@@ -68,7 +68,7 @@
 | MCP server | User-configured external MCP server (http, npm or cli), global or scoped to one project; agents may add cli ones with `mcp_register` after user approval; agents reach its allowed tools only through `mcp_tools`/`mcp_call`, identically across providers |
 | thread MCP server | MCP server URL an agent connected with `mcp_connect` after user approval; only its thread sees it, until the turn ends |
 | MCP event | Occurrence an MCP server reports through the MCP events extension (SEP-3415; draft-sketch servers still work); delivered as an untrusted message to threads subscribed with `mcp_subscribe` after user approval or the thread's grant. Server `wb` offers Workbench's own: timers, thread completion, untriaged feedback, Git arc proposals and sandboxed script polls |
-| listening thread | Thread holding MCP event subscriptions; idle it shows waiting for events, events start its turns, and snooze survives them |
+| listening thread | Thread holding running (unpaused) MCP event subscriptions; idle it shows waiting for events, events start its turns, and snooze survives them |
 | network grant | A target daemon's record letting one thread on another daemon reach one exact thread, folder or feedback source there; written only by an app executing the user's approval |
 | relay standby | An app's connection to an awake daemon held only so its agents can relay through the app; never keeps the daemon awake |
 | sibling roster | A cross-folder child's copy of its unsettled siblings, pushed by its parent's daemon; authorizes sibling messages without asking the parent |

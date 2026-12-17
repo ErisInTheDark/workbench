@@ -47,7 +47,12 @@ export const WorkbenchThreadEventSubscriptionSchema = z.object({
   /** The event's description as the user approved it; absent on older subscriptions and from daemons that predate it. */
   description: z.string().optional(),
   /** Present on Workbench's own events. */
-  presentation: WorkbenchEventPresentationSchema.optional(),}).strict();
+  presentation: WorkbenchEventPresentationSchema.optional(),
+  /** The user paused it: its events start no turns until resumed. Absent means running. */
+  paused: z.literal(true).optional(),
+  /** Events arriving while paused wait for resume instead of dropping. */
+  holdWhilePaused: z.literal(true).optional(),
+}).strict();
 export type WorkbenchThreadEventSubscription = z.infer<typeof WorkbenchThreadEventSubscriptionSchema>;
 
 /**

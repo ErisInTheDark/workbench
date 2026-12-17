@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - formatMcpEventListing: agent-facing text of a server's event types (delivery, argument schema, whether the calling thread's grant
- *   subscribes without asking) and the calling thread's subscriptions to it, each with its short id, title and settings.
+ *   subscribes without asking) and the calling thread's subscriptions to it, each with its short id, title, settings and pause.
  */
 import { WorkbenchThreadEventSubscription } from "workbench-shared/workbench/thread/thread-event-subscription";
 import type { McpEventType } from "./mcp-events-protocol";
@@ -25,6 +25,8 @@ export function formatMcpEventListing(input: {
     `- id ${WorkbenchThreadEventSubscription.shortId(subscription.id)}${subscription.title === null ? "" : ` ${JSON.stringify(subscription.title)}`}: `,
     `${subscription.event} ${subscription.arguments}, up to ${subscription.maxPerHour}/hour`,
     ...subscription.keepAwake ? [", keeps the daemon awake"] : [],
+    ...subscription.holdWhilePaused ? [", holds events while paused"] : [],
+    ...subscription.paused ? [", paused by the user"] : [],
     ...subscription.filter === null ? [] : [`, filter ${JSON.stringify(subscription.filter)}`],
     ...subscription.deliveryDetails === null ? [] : [`\n  delivery details: ${subscription.deliveryDetails.replace(/\n/gu, "\n  ")}`],
   ].join(""));

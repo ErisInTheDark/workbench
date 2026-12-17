@@ -1,13 +1,16 @@
 /*
  * Exports:
- * - default IconButton: circular or multi-glyph pill action or link with shared border, focus, pressed and invalid styling.
+ * - default IconButton: circular or multi-glyph pill action or link with shared border, focus, pressed and invalid styling,
+ *   and an optional hold-to-confirm ring.
  * - iconButtonClassName: the same look for controls that render their own trigger element.
  */
 "use client";
 
 import type { ComponentPropsWithRef, ReactNode } from "react";
 import WorkbenchSpinningBorder from "../workbench/WorkbenchSpinningBorder";
+import HoldConfirmationRing from "./HoldConfirmationRing";
 import { tooltip as tooltipFor, type TooltipOptions } from "./tooltip-attributes";
+import useHoldToConfirm from "./use-hold-to-confirm";
 
 type IconButtonProps = {
   label: string;
@@ -21,6 +24,8 @@ type IconButtonProps = {
   /** `bare` draws no border or hover fill, for controls whose surroundings show hover and selection. */
   display?: "bordered" | "hover-border" | "bare";
   pendingHalo?: boolean;
+  /** Buttons only: clicks run once a press is held this long, shown by a ring filling round its edge. */
+  holdToConfirmMs?: number;
 } & (
   | (Omit<ComponentPropsWithRef<"button">, "aria-label" | "title"> & { as?: "button" })
   | (Omit<ComponentPropsWithRef<"a">, "aria-label" | "title"> & { as: "a" })
@@ -57,14 +62,45 @@ export function iconButtonClassName({
 
 export default function IconButton({
   label, tooltip = label, tooltipOptions, shape = "circle", size = "medium", tone = "default", display = "bordered", pendingHalo = false,
-  className = "", children, ...props
+  holdToConfirmMs, className = "", children, ...props
 }: IconButtonProps) {
-  const classes = `${iconButtonClassName({ shape, size, tone, display, pendingHalo })} ${className}`;
-  const content = <>{pendingHalo ? <WorkbenchSpinningBorder radius="50cqb" /> : null}{children}</>;
+  const hold = useHoldToConfirm(props.as === "a" ? null : holdToConfirmMs, Boolean(props.as !== "a" && props.disabled));
+  // ChoicePill's negative choice: the bordered danger look; bare buttons keep only the red icon.
+  const dangerClasses = tone === "danger" && display !== "bare" ? `
+    [&:not(:disabled)]:hover:(!border-danger/50 !bg-danger/15 !text-danger)
+    data-[holding=true]:(!border-danger/50 !bg-danger/15)
+  ` : "";
+  const holdClasses = hold.enabled
+    ? `
+      relative isolate touch-none select-none [-webkit-touch-callout:none]
+      ${tone === "danger" ? "[--hold-ring-color:var(--danger)] data-[holding=true]:text-danger" : "[--hold-ring-color:var(--text)] data-[holding=true]:text-text"}
+      hold-filled:(duration-200 ease-hold [&>svg]:![color:var(--app-bg-solid)])
+    `
+    : "";
+  const classes = `${iconButtonClassName({ shape, size, tone, display, pendingHalo })} ${dangerClasses} ${holdClasses} ${className}`;
+  const content = <>
+    {pendingHalo ? <WorkbenchSpinningBorder radius="50cqb" /> : null}
+    {hold.enabled ? <HoldConfirmationRing holding={hold.holding !== null} progress={hold.ringProps} /> : null}
+    {children}
+  </>;
   if (props.as === "a") {
     const { as, ref, ...linkProps } = props;
     return <a {...linkProps} {...tooltipFor(tooltip, { ...tooltipOptions, ref })} aria-label={label} className={classes}>{content}</a>;
   }
-  const { as, ref, type = "button", ...buttonProps } = props;
-  return <button {...buttonProps} {...tooltipFor(tooltip, { ...tooltipOptions, ref })} type={type} aria-label={label} className={classes}>{content}</button>;
+  const { as, ref, type = "button", onBlur, onClick, onKeyDown, onKeyUp, onPointerCancel, onPointerDown, onPointerUp, ...buttonProps } = props;
+  const { ref: holdRef, ...holdHandlers } = hold.buttonProps({ onBlur, onClick, onKeyDown, onKeyUp, onPointerCancel, onPointerDown, onPointerUp });
+  const bothRefs = (element: HTMLButtonElement | null) => {
+    holdRef.current = element;
+    if (typeof ref === "function") ref(element);
+    else if (ref) ref.current = element;
+  };
+  return <button
+    {...buttonProps}
+    {...holdHandlers}
+    {...tooltipFor(tooltip, { ...tooltipOptions, ref: bothRefs })}
+    data-holding={hold.holding ? "true" : undefined}
+    type={type}
+    aria-label={label}
+    className={classes}
+  >{content}</button>;
 }

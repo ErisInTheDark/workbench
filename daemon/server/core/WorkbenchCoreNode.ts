@@ -486,7 +486,8 @@ function createWorkbenchCoreFeature(
         void Promise.all(threadIds.map(async threadId => {
           const eventSubscriptions = await mcpServers.threadSubscriptions(threadId);
           turns.publish(threadId, { eventSubscriptions });
-          threadStateController.setThreadListening(WorkbenchThreadIdSchema.parse(threadId), eventSubscriptions.length > 0);
+          // Paused subscriptions start no turns, so they leave a thread waiting on nothing.
+          threadStateController.setThreadListening(WorkbenchThreadIdSchema.parse(threadId), eventSubscriptions.some(subscription => !subscription.paused));
         })).catch((error: unknown) => logProcess({ source: "MCP", subject: "event subscription publication", status: "failed", error }));
       },
     },
