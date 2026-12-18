@@ -328,6 +328,39 @@ test("a pinned last toucher keeps its own change: no earlier proposal writes the
   assert.match(await diff("4"), /^-3\n\+4$/mu);
 });
 
+/** The span stack without `dropped`, every other proposal in its own layer. */
+function spanWithout(state: StackEditorFixtureState["spanDown"], dropped: "sibling" | "middle"): GitArcHistoryPlan {
+  const kept = (["target", "sibling", "middle", "source", "extra"] as const).filter(name => name !== dropped);
+  return {
+    onConflict: "defer", pinned: [], drop: [state[dropped]],
+    layers: kept.map(name => ({ title: name, proposals: [{ from: [state[name]], title: name, description: "" }] })),
+  };
+}
+
+test("a drop removes only its own hunks from a file a later proposal also changes", async () => {
+  const { run, state, tipFiles } = await branch("spanDown");
+  const view = await run({ operation: "start", from: null, plan: spanWithout(state, "sibling") });
+  assert.equal(view.phase, "finished");
+  assert.deepEqual(view.top, { differing: ["doc.txt"], unexplained: [] });
+  await run({ operation: "apply" });
+  assert.deepEqual(await tipFiles(["doc.txt"]), { "doc.txt": "intro\n1\n2\n3\n4\n5\n6\n7 src\noutro\n" });
+});
+
+test("a drop whose hunks later proposals edited against pauses at the last toucher to remove them by hand", async () => {
+  const { run, scratch, state, tipFiles } = await branch("spanDown");
+  const paused = await run({ operation: "start", from: null, plan: spanWithout(state, "middle") });
+  assert.equal(paused.phase, "paused");
+  assert.equal(paused.paused?.title, "extra");
+  assert.deepEqual(paused.paused?.files, ["span.txt"]);
+  assert.match(await fs.readFile(scratch("span.txt"), "utf8"), /^<{7}/mu);
+  await fs.writeFile(scratch("span.txt"), "1 t\n2\n3 s\n4\n5\n6 s\n7\n8\n9 x\n");
+  const done = await run({ operation: "resolve", strategies: [], forget: [] });
+  assert.equal(done.phase, "finished");
+  assert.deepEqual(done.top, { differing: ["middle.txt", "span.txt"], unexplained: [] });
+  await run({ operation: "apply" });
+  assert.deepEqual(await tipFiles(["span.txt"]), { "span.txt": "1 t\n2\n3 s\n4\n5\n6 s\n7\n8\n9 x\n" });
+});
+
 test("a replan that pins a later toucher of a hoisted file pauses with the reason instead of hoisting past the pin", async () => {
   const { run, state } = await branch("spanDown");
   await run({ operation: "start", plan: sourceBelowMiddle(state, "pause"), from: null });

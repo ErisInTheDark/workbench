@@ -30,19 +30,22 @@ test("finds one commit owner across permanent history and live proposal evidence
   assert.deepEqual(findCommitThreadId([
     { gitArc: arc, threadId: "thread-one" },
     { gitArc: arc, threadId: "thread-two" },
-  ], commit), { kind: "ambiguous", threadIds: ["thread-one", "thread-two"] });
+  ], [commit]), { kind: "ambiguous", threadIds: ["thread-one", "thread-two"] });
   assert.deepEqual(findCommitThreadId([
     { gitArc: arc, threadId: "thread-one" },
     { gitArc: arc, threadId: "thread-one" },
-  ], commit), { kind: "found", threadId: "thread-one" });
+  ], [commit]), { kind: "found", threadId: "thread-one" });
   assert.deepEqual(findCommitThreadId(
     [{ gitArc: arc, threadId: "thread-one" }],
-    "c".repeat(40),
+    ["c".repeat(40)],
   ), { kind: "missing" });
-  assert.deepEqual(findCommitThreadId([{ gitArc: null, threadId: "thread-three" }], "c".repeat(40), ["thread-three"]),
+  assert.deepEqual(findCommitThreadId([{ gitArc: null, threadId: "thread-three" }], ["c".repeat(40)], ["thread-three"]),
     { kind: "found", threadId: "thread-three" });
-  assert.deepEqual(findCommitThreadId([{ gitArc: arc, threadId: "thread-one" }], commit, ["thread-three"]),
+  assert.deepEqual(findCommitThreadId([{ gitArc: arc, threadId: "thread-one" }], [commit], ["thread-three"]),
     { kind: "ambiguous", threadIds: ["thread-one", "thread-three"] });
+  // A rewritten commit still finds the proposal accepted as one of the commits it was made from.
+  assert.deepEqual(findCommitThreadId([{ gitArc: arc, threadId: "thread-one" }], ["d".repeat(40), commit]),
+    { kind: "found", threadId: "thread-one" });
 });
 
 test("a commit's owner lookup names the turn at its author date and how to read it", async () => {

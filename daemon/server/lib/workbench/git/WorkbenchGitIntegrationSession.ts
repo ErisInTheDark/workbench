@@ -13,7 +13,7 @@ import { promisify } from "node:util";
 import { z } from "workbench-shared/schema";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
-import GitArcHistoryRewriter from "./GitArcHistoryRewriter";
+import GitArcHistoryRewriter, { oneToOneOrigins } from "./GitArcHistoryRewriter";
 import { hasGitConflictMarkers } from "./git-conflict-markers";
 import WorkbenchGitIntegration, { listDirtyPaths } from "./WorkbenchGitIntegration";
 import WorkbenchGitRepository, { GIT_STATE_GENERATION_REF, type GitTreeFile } from "./WorkbenchGitRepository";
@@ -309,7 +309,7 @@ export default class WorkbenchGitIntegrationSession {
     }
     const generation = await repository.readRef(GIT_STATE_GENERATION_REF);
     const rewritten = new Map(Object.entries(session.rewritten));
-    const arcPlan = rewritten.size ? await new GitArcHistoryRewriter(repository).prepare(rewritten) : null;
+    const arcPlan = rewritten.size ? await new GitArcHistoryRewriter(repository).prepare(rewritten, { origins: oneToOneOrigins(rewritten) }) : null;
     const carried = blockers.carried;
     const before = await repository.readTreeFiles(session.oldHead, carried);
     const captured = new Map<string, Buffer | null>();

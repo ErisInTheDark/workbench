@@ -108,7 +108,7 @@ export const threadStateRequests = {
   }),
   findThreadGitCommitOwners: defineDatabaseRequest({
     read: "core",
-    run: (context, projectId: ProjectId, commitSha: string) => inTransaction(context, state => state.findGitCommitOwners(projectId, commitSha)),
+    run: (context, projectId: ProjectId, commitShas: readonly string[]) => inTransaction(context, state => state.findGitCommitOwners(projectId, commitShas)),
   }),
   readSubagents: defineDatabaseRequest({
     read: "core",

@@ -11,6 +11,7 @@
  * - GitArcFileReplayOutcome: what the step's sources produced.
  * - settleFile: whether a file's three sides need a merge, or one side wins outright.
  * - sameEntry: whether two entries are the same file (or both absent).
+ * - conflictTriple: a conflicting merge's identity by its inputs, which remembered hand resolutions key on.
  */
 import type GitArcPathMerges from "./GitArcPathMerges";
 import type { GitArcPathSides } from "./GitArcPathMerges";
@@ -176,7 +177,7 @@ export default class GitArcFileReplay {
           this.#next.set(file, this.#next.get(file)! - 1);
           this.#current.set(file, sides.ours);
         }
-        conflicts.push({ file, sides, source: through, structural: true, triple: triple(file, sides) });
+        conflicts.push({ file, sides, source: through, structural: true, triple: conflictTriple(file, sides) });
       }
     }
     if (divergent.size) {
@@ -189,7 +190,7 @@ export default class GitArcFileReplay {
           continue;
         }
         marked.set(file, merged.entries.get(file) ?? null);
-        conflicts.push({ file, sides, source: link.source, structural: false, triple: triple(file, sides) });
+        conflicts.push({ file, sides, source: link.source, structural: false, triple: conflictTriple(file, sides) });
       }
     }
     const favoring = new Map<string, { sides: GitArcPathSides; source: number }>();
@@ -243,6 +244,6 @@ export default class GitArcFileReplay {
   }
 }
 
-function triple(file: string, sides: GitArcPathSides) {
+export function conflictTriple(file: string, sides: GitArcPathSides) {
   return `${file}\0${[sides.base, sides.ours, sides.theirs].map(entry => entry?.id ?? NO_BLOB).join(":")}`;
 }

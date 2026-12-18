@@ -189,8 +189,8 @@ export default class WorkbenchThreadStateRelationalRepository {
     this.git.recordCommitTimes(threadId, times);
   }
 
-  findGitCommitOwners(projectId: ProjectId, commitSha: string) {
-    return this.git.findCommitOwners(this.projects.requireStoredReference(projectId), commitSha);
+  findGitCommitOwners(projectId: ProjectId, commitShas: readonly string[]) {
+    return this.git.findCommitOwners(this.projects.requireStoredReference(projectId), commitShas);
   }
 
   readTitleHistories(projectId: ProjectId): WorkbenchStoredThreadTitleHistory[] {

@@ -191,14 +191,18 @@ export default class WorkbenchThreadStateGitRepository {
     })();
   }
 
-  /** Threads of one stored project whose permanent history holds the commit. */
-  findCommitOwners(storedProjectId: string, commitSha: string) {
-    return (this.database.prepare(`
-      SELECT DISTINCT commits.thread_id FROM workbench_thread_git_commits commits
-      JOIN workbench_threads thread ON thread.id = commits.thread_id
-      WHERE thread.project_id = ? AND commits.commit_sha = ?
-      ORDER BY commits.thread_id
-    `).all(storedProjectId, commitSha) as Array<{ thread_id: string }>).map(({ thread_id }) => thread_id);
+  /** Threads of one stored project whose permanent history holds any of the commits. */
+  findCommitOwners(storedProjectId: string, commitShas: readonly string[]) {
+    const owners = new Set<string>();
+    for (let offset = 0; offset < commitShas.length; offset += 400) {
+      const shas = commitShas.slice(offset, offset + 400);
+      for (const { thread_id } of this.database.prepare(`
+        SELECT DISTINCT commits.thread_id FROM workbench_thread_git_commits commits
+        JOIN workbench_threads thread ON thread.id = commits.thread_id
+        WHERE thread.project_id = ? AND commits.commit_sha IN (${shas.map(() => "?").join(",")})
+      `).all(storedProjectId, ...shas) as Array<{ thread_id: string }>) owners.add(thread_id);
+    }
+    return [...owners].sort();
   }
 
   /** An unreadable cached observation reads as absent, which the next live observation replaces; its siblings still load. */

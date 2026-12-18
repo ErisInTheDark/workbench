@@ -1,9 +1,13 @@
 /*
  * Exports:
- * - default GitArcHistoryRewriter: remap affected arc objects, reusing content when parent trees are unchanged.
+ * - default GitArcHistoryRewriter: remap affected arc objects, reusing content when parent trees are unchanged; resolve
+ *   rewritten commits forward through aliases and back through origins.
  * - GitArcHistoryRewritePlan: prepared ref updates, deletes, commit aliases and bounded warnings.
- * - GitArcHistoryRewriteOptions: refs excluded from remapping, and whether settled proposal states stay frozen.
+ * - GitArcHistoryRewriteOptions: refs excluded from remapping, whether settled proposal states stay frozen, and for
+ *   rewrites that are not one-to-one, which commit holds each old commit's change, its origins, and whether stored
+ *   commit identities stay as they were.
  * - remapGitArcClaimLossHead: preserve frozen stash bases and remap ordinary loss boundaries.
+ * - oneToOneOrigins: the origins an amend or replay records, each new commit from the one it replaced.
  * - COMMIT_REWRITE_MAP_REF: durable commit alias ref; with Git arc state on, aliases live in its rewrites trie instead.
  */
 import GitArcRegistry, { REGISTRY_REF } from "./GitArcRegistry";
@@ -53,6 +57,19 @@ export interface GitArcHistoryRewriteOptions {
   excludeRefs?: Iterable<string>;
   /** Stack edits only rewrite unlanded tips, so settled proposal states are history that could only fail to merge. */
   freezeSettledProposals?: boolean;
+  /** Where each old branch commit's own change now lives, which `resolveAlias` answers; the branch map by default. */
+  aliases?: ReadonlyMap<string, string>;
+  /** Each new branch commit's old commits, which owner lookups walk back; only branch rewrites record them. */
+  origins?: ReadonlyMap<string, readonly string[]>;
+  /** False keeps stored commit identities (accepted, amended, superseding commits) for aliases and origins to answer. */
+  remapCommitFacts?: boolean;
+}
+
+/** The origins of a one-to-one branch rewrite: each new commit came from the one it replaced. */
+export function oneToOneOrigins(branchCommits: ReadonlyMap<string, string>) {
+  const origins = new Map<string, string[]>();
+  for (const [from, to] of branchCommits) if (from !== to) origins.set(to, [...origins.get(to) ?? [], from]);
+  return origins;
 }
 
 function replaceCheckpointSuffix(ref: string, shortCommit: string) {
@@ -92,6 +109,21 @@ export default class GitArcHistoryRewriter {
     return current;
   }
 
+  /** `commit` and every commit branch rewrites made it from, transitively, for finding who owns rewritten history. */
+  async originClosure(commit: string) {
+    if (!gitArcStateEnabled()) return [commit];
+    const view = await GitObjectReadSession.run(async () => (await GitArcStateTransaction.forOperation(this.repository)).view);
+    const found = new Set([commit]);
+    for (const pending = [commit]; pending.length;) {
+      for (const origin of await view.origins(pending.pop()!)) {
+        if (found.has(origin)) continue;
+        found.add(origin);
+        pending.push(origin);
+      }
+    }
+    return [...found];
+  }
+
   /** Prepares inside the caller's read scope (or one of its own), where the registry and aliases stage one state. */
   async prepare(
     branchCommits: ReadonlyMap<string, string>,
@@ -105,6 +137,12 @@ export default class GitArcHistoryRewriter {
     options: GitArcHistoryRewriteOptions,
   ): Promise<GitArcHistoryRewritePlan> {
     const commits = new Map(branchCommits);
+    // Rewritten Workbench objects always map by identity too; branch commits only when the rewrite is one-to-one.
+    const facts = options.remapCommitFacts === false ? new Map<string, string>() : commits;
+    const rewrote = (from: string, to: string) => {
+      commits.set(from, to);
+      if (facts !== commits) facts.set(from, to);
+    };
     const updates: GitRefUpdate[] = [];
     const deletes: Array<{ oldValue: string; ref: string }> = [];
     const warnings: string[] = [];
@@ -172,7 +210,7 @@ export default class GitArcHistoryRewriter {
       const newParent = oldParent === null ? undefined : commits.get(oldParent);
       if (!newParent && !namesRewrittenCommit(tokens)) return;
       const metadata = parseMarkedMetadata<CheckpointMetadata>(oldCommit.message, CHECKPOINT_METADATA_MARKER);
-      const remappedMetadata = metadata ? remapCheckpointMetadata(metadata, commits) : null;
+      const remappedMetadata = metadata ? remapCheckpointMetadata(metadata, commits, facts) : null;
       const metadataChanged = Boolean(
         metadata && remappedMetadata && checkpointMessage(metadata) !== checkpointMessage(remappedMetadata),
       );
@@ -196,7 +234,7 @@ export default class GitArcHistoryRewriter {
         remappedMetadata ? checkpointMessage(remappedMetadata) : oldCommit.message,
         oldCommit,
       );
-      commits.set(entry.value, next);
+      rewrote(entry.value, next);
       preparedTrees.set(next, tree);
       const nextRef = replaceCheckpointSuffix(entry.ref, next.slice(0, 8));
       if (nextRef === entry.ref) updates.push({ newValue: next, oldValue: entry.value, ref: entry.ref });
@@ -265,7 +303,7 @@ export default class GitArcHistoryRewriter {
         JSON.stringify({ ...stored.data, head }),
         oldCommit,
       );
-      commits.set(entry.value, next);
+      rewrote(entry.value, next);
       preparedTrees.set(next, oldCommit.tree);
       updates.push({ newValue: next, oldValue: entry.value, ref: entry.ref });
     }
@@ -290,16 +328,16 @@ export default class GitArcHistoryRewriter {
       const metadata = parseMarkedMetadata<ProposalMetadata>(oldCommit.message, PROPOSAL_METADATA_MARKER);
       if (options.freezeSettledProposals && metadata && metadata.status !== "proposed") continue;
       if (!newParent && !metadata) continue;
-      const remapped = metadata ? remapProposalMetadata(metadata, commits) : null;
+      const remapped = metadata ? remapProposalMetadata(metadata, commits, facts) : null;
       const metadataChanged = remapped && proposalMessage(remapped) !== proposalMessage(metadata!);
       if (!newParent && !metadataChanged) continue;
       const parent = newParent ?? oldParent;
       // A committed proposal mirrors its commit's tree, so that commit's rewrite already carries any resolved conflicts.
       const committed = metadata?.committedSha ?? null;
-      const rewrittenCommit = committed === null ? undefined : commits.get(committed);
+      const rewrittenCommit = committed === null ? undefined : facts.get(committed);
       // An amend's tree holds its target's content, so a rewritten target (which includes any rewritten parent) must flow in.
       const oldTarget = metadata?.amendTargetSha ?? null;
-      const newTarget = oldTarget === null ? undefined : commits.get(oldTarget);
+      const newTarget = oldTarget === null ? undefined : facts.get(oldTarget);
       const tree = committed !== null && rewrittenCommit && oldCommit.tree === treeOf(committed)
         ? treeOf(rewrittenCommit)
         : oldTarget !== null && newTarget
@@ -308,7 +346,7 @@ export default class GitArcHistoryRewriter {
         ? await this.repository.mergeTree(oldParent, newParent, entry.value)
         : oldCommit.tree;
       const next = await this.repository.createCommitFromTree(tree, parent, remapped ? proposalMessage(remapped) : oldCommit.message, oldCommit);
-      commits.set(entry.value, next);
+      rewrote(entry.value, next);
       preparedTrees.set(next, tree);
       updates.push({ newValue: next, oldValue: entry.value, ref: entry.ref });
     }
@@ -323,7 +361,7 @@ export default class GitArcHistoryRewriter {
       if (contents === undefined) throw new Error(`Git object ${entry.value} is missing.`);
       if (!namesRewrittenCommit(commitTokens(contents))) continue;
       const outcome = JSON.parse(contents) as ArcOutcome;
-      const remapped = remapArcOutcome(outcome, commits);
+      const remapped = remapArcOutcome(outcome, commits, facts);
       if (areDeeplyEqual(remapped, outcome)) continue;
       const blob = await this.repository.writeBlob(`${JSON.stringify(remapped)}\n`);
       const nextRef = entry.ref.replace(/\/[^/]+$/u, `/${remapped.sourceCheckpoint}`);
@@ -354,10 +392,14 @@ export default class GitArcHistoryRewriter {
       : await new GitArcRegistry(this.repository).prepareCommitRemap(commits);
     if (registryUpdate) updates.push(registryUpdate);
 
+    // Branch commits alias to where their own change lives, which a reorder can put before their position.
+    const aliases = new Map([...commits].filter(([oldCommit]) => !branchCommits.has(oldCommit)));
+    for (const [oldCommit, next] of options.aliases ?? branchCommits) aliases.set(oldCommit, next);
     if (gitArcStateEnabled()) {
       // Aliases chain (old -> rewritten -> rewritten again), so a rewrite stages only its own commits.
       const transaction = await GitArcStateTransaction.forOperation(this.repository);
-      for (const [oldCommit, next] of commits) if (oldCommit !== next) await transaction.setAlias(oldCommit, next);
+      await transaction.setAliases(new Map([...aliases].filter(([oldCommit, next]) => oldCommit !== next)));
+      if (options.origins) await transaction.addOrigins(options.origins);
       // The registry reported an earlier snapshot of this same transaction; only its latest publishes.
       const stateUpdate = await transaction.commit("arc state");
       const latest = updates.filter(({ ref }) => ref !== GIT_ARC_STATE_REF);
@@ -367,8 +409,8 @@ export default class GitArcHistoryRewriter {
     const priorMapObject = await this.repository.readBlobAtRef(COMMIT_REWRITE_MAP_REF);
     const priorMapBlob = priorMapObject?.blob ?? null;
     const priorMap = priorMapObject ? JSON.parse(priorMapObject.contents) as Record<string, string> : {};
-    const nextMap = Object.fromEntries(Object.entries(priorMap).map(([oldCommit, current]) => [oldCommit, commits.get(current) ?? current]));
-    for (const [oldCommit, next] of commits) if (oldCommit !== next) nextMap[oldCommit] = next;
+    const nextMap = Object.fromEntries(Object.entries(priorMap).map(([oldCommit, current]) => [oldCommit, aliases.get(current) ?? current]));
+    for (const [oldCommit, next] of aliases) if (oldCommit !== next) nextMap[oldCommit] = next;
     const mapBlob = await this.repository.writeBlob(`${JSON.stringify(nextMap)}\n`);
     updates.push({ newValue: mapBlob, oldValue: priorMapBlob, ref: COMMIT_REWRITE_MAP_REF });
     return { commits, deletes, updates, warnings };

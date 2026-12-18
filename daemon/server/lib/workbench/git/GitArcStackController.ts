@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default GitArcStackController: own stack layer tips, chain reads, baseline tips and the sealed baseline they shape, a subagent's inherited tips, rebases onto HEAD, arc drift, seal/reopen operations (sealing amendments as fresh commits, moving following children), checks that layer changes spare other threads' held work, and which layer owners take back guards on disown.
+ * - default GitArcStackController: own stack layer tips, chain reads, baseline tips and the sealed baseline they shape, a subagent's inherited tips, rebases onto HEAD, arc drift, seal/reopen operations (sealing amendments as fresh commits, moving following children), checks that layer changes and branch rewrites spare other threads' held work, and which layer owners take back guards on disown.
  * - GitArcPreparedStackRevision: atomic ref and commit updates for one chain rebase.
  * - GitArcStackLayer: one readable stack tip with its sealed layer facts.
  * - GitArcStackStatusResolver: derived proposal status supplied by the proposal owner.
@@ -663,6 +663,21 @@ export default class GitArcStackController {
       const held = [...new Set((await this.heldStackWork(entry, chain)).flatMap(({ paths }) => paths))];
       if (!held.length) continue;
       const changed = await this.repository.listChangedPaths(rewritten, layerCommits.get(rewritten)!, held);
+      if (changed.length) blockers.push(`${entry.threadId} (${changed.join(", ")})`);
+    }
+    if (blockers.length) {
+      throw new GitArcRejectionError({ reason: "stackLayerInUse" }, `This rewrite changes files other threads hold: ${blockers.join("; ")}.`);
+    }
+  }
+
+  /** A branch rewrite turning `from` into `to` beneath every other thread: the files they hold must read the same. */
+  async requireHeldPathsUnchanged(identity: StackIdentity, from: string, to: string) {
+    const blockers: string[] = [];
+    for (const entry of (await this.registry().list()).filter(candidate => !sameThread(candidate, identity))) {
+      const chain = entry.stackTip ? await this.readChain(entry.stackTip) : [];
+      const held = [...new Set((await this.heldStackWork(entry, chain)).flatMap(({ paths }) => paths))];
+      if (!held.length) continue;
+      const changed = await this.repository.listChangedPaths(from, to, held);
       if (changed.length) blockers.push(`${entry.threadId} (${changed.join(", ")})`);
     }
     if (blockers.length) {

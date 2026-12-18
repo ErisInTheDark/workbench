@@ -1,13 +1,16 @@
 /*
  * Exports:
  * - WORKBENCH_GIT_COMMANDS: typed commit-selection and commit definitions, plus deferred history amend, commit-owner lookup,
- *   the resumable `wb git integrate` session and `wb git transfer` arc work sends and receives between folders.
+ *   the resumable `wb git history` commit reshape and `wb git integrate` sessions, and `wb git transfer` arc work sends
+ *   and receives between folders.
  */
 import { z } from "workbench-shared/schema";
+import { GitArcHistoryStrategySchema, GitCommitHistoryPlanSchema } from "workbench-shared/workbench/git/git-arc-history";
 import {
   CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG, ConfirmBlockUntilUserAvailabilityField, UserAvailability,
 } from "workbench-shared/workbench/thread/user-availability";
 
+import { readCwdJsonFile } from "./cwd-json-file";
 import { preservePowerShellTrailingPaths, WorkbenchAgentCommandFlags } from "./workbench-agent-command-arguments";
 import { defineWorkbenchAgentCommand, postWorkbenchAgentCommand } from "./workbench-agent-command-definition";
 
@@ -208,6 +211,142 @@ function integrateStep(operation: "view" | "resolve" | "wait" | "apply" | "end",
   });
 }
 
+function historyRequest(operation: string, callerThreadId: string | null, cwd: string, fields: Record<string, unknown> = {}) {
+  return postWorkbenchAgentCommand("/api/git", { action: "history", operation, cwd, threadId: requireCallerThreadId(callerThreadId), ...fields });
+}
+
+const planFileField = requiredText.describe("JSON plan file relative to and inside the caller cwd.");
+
+const historyStart = defineWorkbenchAgentCommand({
+  description: "Start a commit history session: rebuild unpushed linear commits, from the named oldest one to HEAD, in memory into the commits a plan file names (each from listed commits, a path partition of HEAD, or \"rest\"; drops, pinned commits, a conflict strategy), pausing on conflicts in scratch files. Dropped commits leave history as their own hunks only and stay in the worktree uncommitted. Without a plan the current commits are kept, so one spot can be reworked. Nothing moves before apply.",
+  helpGroups: ["git"],
+  mcpDeferred: true,
+  mcpWorkdir: true,
+  words: ["git", "history", "start"],
+  usage: "wb git history start (--from <commit> | --plan-file <cwd-json>)",
+  inputSchema: z.object({
+    planFile: planFileField.optional(),
+    from: requiredText.optional().describe("Oldest commit to rewrite when the plan names none."),
+  }).strict(),
+  parseCliArgs(args) {
+    const flags = new WorkbenchAgentCommandFlags(args, { values: ["--plan-file", "--from"] });
+    return { planFile: flags.optional("--plan-file") ?? undefined, from: flags.optional("--from") ?? undefined };
+  },
+  async buildRequest(input, { callerThreadId, cwd }) {
+    const plan = input.planFile ? await readCwdJsonFile(cwd, input.planFile, GitCommitHistoryPlanSchema, "commit history plan") : undefined;
+    return historyRequest("start", callerThreadId, cwd, { ...plan ? { plan } : {}, ...input.from ? { from: input.from } : {} });
+  },
+});
+
+const historyStrategyFlags = ["--pause", "--defer", "--defer-whole", "--hoist", "--hoist-whole"] as const;
+
+const historyResolve = defineWorkbenchAgentCommand({
+  description: "Continue the paused commit history session: read resolved scratch files back (they must hold no conflict markers), or settle paused files by strategy (--defer carries overlapping hunks to the last commit touching the file, --hoist to the first; the -whole forms move the file's whole change), remembering every hand resolution. --forget drops a remembered resolution that was wrong.",
+  helpGroups: ["git"],
+  mcpDeferred: true,
+  mcpWorkdir: true,
+  words: ["git", "history", "resolve"],
+  usage: "wb git history resolve [--defer|--defer-whole|--hoist|--hoist-whole|--pause <file>]... [--forget <file>]...",
+  inputSchema: z.object({
+    strategies: z.array(z.object({ path: requiredText, strategy: GitArcHistoryStrategySchema }).strict()).default([]),
+    forget: z.array(requiredText).default([]),
+  }).strict(),
+  parseCliArgs(args) {
+    const flags = new WorkbenchAgentCommandFlags(args, { repeatable: [...historyStrategyFlags, "--forget"] });
+    return {
+      strategies: historyStrategyFlags.flatMap(flag => flags.repeated(flag).map(file => ({ path: file, strategy: GitArcHistoryStrategySchema.parse(flag.slice(2)) }))),
+      forget: flags.repeated("--forget"),
+    };
+  },
+  buildRequest(input, { callerThreadId, cwd }) {
+    return historyRequest("resolve", callerThreadId, cwd, { strategies: input.strategies, forget: input.forget });
+  },
+});
+
+const historyRewind = defineWorkbenchAgentCommand({
+  description: "Walk the commit history session back: drop the numbered step and every later one, and hold before it so a replan, strategy or forgotten resolution can change course. Earlier steps stay exactly as built.",
+  helpGroups: ["git"],
+  mcpDeferred: true,
+  mcpWorkdir: true,
+  words: ["git", "history", "rewind"],
+  usage: "wb git history rewind <step>",
+  inputSchema: z.object({ step: z.number().int().positive() }).strict(),
+  parseCliArgs(args) {
+    if (args.length !== 1 || !/^\d+$/u.test(args[0]!)) throw new Error("wb git history rewind takes one step number.");
+    return { step: Number(args[0]) };
+  },
+  buildRequest(input, { callerThreadId, cwd }) {
+    return historyRequest("rewind", callerThreadId, cwd, { step: input.step });
+  },
+});
+
+const historyReplan = defineWorkbenchAgentCommand({
+  description: "Swap the commit history session's plan for another plan file, reusing every built step whose inputs are unchanged and every remembered resolution, so only new merges pause.",
+  helpGroups: ["git"],
+  mcpDeferred: true,
+  mcpWorkdir: true,
+  words: ["git", "history", "replan"],
+  usage: "wb git history replan --plan-file <cwd-json>",
+  inputSchema: z.object({ planFile: planFileField }).strict(),
+  parseCliArgs(args) {
+    return { planFile: new WorkbenchAgentCommandFlags(args, { values: ["--plan-file"] }).required("--plan-file") };
+  },
+  async buildRequest(input, { callerThreadId, cwd }) {
+    const plan = await readCwdJsonFile(cwd, input.planFile, GitCommitHistoryPlanSchema, "commit history plan");
+    return historyRequest("replan", callerThreadId, cwd, { plan });
+  },
+});
+
+const historyDiff = defineWorkbenchAgentCommand({
+  description: "Show one rebuilt commit of a finished commit history session as a unified diff against the commit before it, with the hunks it carries or absorbs and the resolutions it reused.",
+  effects: { readOnly: true, idempotent: true },
+  helpGroups: ["git"],
+  mcpDeferred: true,
+  mcpWorkdir: true,
+  words: ["git", "history", "diff"],
+  usage: "wb git history diff <number-or-title>",
+  inputSchema: z.object({ commit: requiredText }).strict(),
+  parseCliArgs(args) {
+    if (args.length !== 1) throw new Error("wb git history diff takes one commit number or title.");
+    return { commit: args[0]! };
+  },
+  buildRequest(input, { callerThreadId, cwd }) {
+    return historyRequest("diff", callerThreadId, cwd, { commit: input.commit });
+  },
+});
+
+function historyStep(operation: "view" | "apply" | "undo" | "end", description: string) {
+  return defineWorkbenchAgentCommand({
+    description,
+    ...(operation === "view" ? { effects: { readOnly: true, idempotent: true } } : {}),
+    helpGroups: ["git"],
+    mcpDeferred: true,
+    mcpWorkdir: true,
+    words: ["git", "history", operation],
+    usage: `wb git history ${operation}`,
+    inputSchema: z.object({}).strict(),
+    parseCliArgs(args) {
+      if (args.length) throw new Error(`wb git history ${operation} takes no arguments.`);
+      return {};
+    },
+    buildRequest(_input, { callerThreadId, cwd }) {
+      return historyRequest(operation, callerThreadId, cwd);
+    },
+  });
+}
+
+const HISTORY_COMMANDS = [
+  historyStart,
+  historyStep("view", "Show the commit history session: steps done, the paused step's scratch files, and once finished the rebuilt commits with totals, carried hunks, reused resolutions, the top tree check and anything apply would refuse."),
+  historyResolve,
+  historyRewind,
+  historyReplan,
+  historyDiff,
+  historyStep("apply", "Move the branch to the finished commit history session's commits in one ref transaction, other threads' arcs following: refused when HEAD moved or was pushed since start, the rebuilt top differs anywhere but dropped hunks, another thread holds a changed file, or a pending amend targets a rewritten commit. Dropped hunks stay in the worktree, uncommitted. Records an undo point."),
+  historyStep("undo", "Put the branch, index and Workbench Git state back exactly as they were before the last commit history apply; refused once any ref it moved changed since."),
+  historyStep("end", "Discard the commit history session and its scratch files; the branch stays as it is."),
+] as const;
+
 const transferSend = defineWorkbenchAgentCommand({
   description: "Send copies of this thread's pending stack layers, unsealed proposals and dirty claimed files to another folder of this project, on any device, after the user approves; prints the transfer id that folder's `wb git transfer receive` takes. This thread's own arc is unchanged.",
   helpGroups: ["git"],
@@ -267,7 +406,7 @@ function transferStep(operation: "receive" | "discard", description: string) {
 }
 
 export const WORKBENCH_GIT_COMMANDS = [
-  selectionCommand("add"), selectionCommand("unstage"), commit, amend, thread, integrateStart,
+  selectionCommand("add"), selectionCommand("unstage"), commit, amend, thread, ...HISTORY_COMMANDS, integrateStart,
   integrateStep("view", "Show this thread's integration: progress, conflicted scratch files, and dirty files that would block apply."),
   integrateStep("resolve", "Read resolved scratch files back into the conflicted step and continue building the integration."),
   integrateStep("wait", "Wait until other threads' dirty claimed files no longer block applying this thread's integration."),

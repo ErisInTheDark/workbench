@@ -262,6 +262,14 @@ export default class GitArcStateTransaction {
     await this.#apply(new Map([[threadStatePath(threadId), node ? { id: node.id, mode: node.mode } : null]]));
   }
 
+  /** Stages `from`'s whole state, for undoing an operation nothing has changed the state after. */
+  async restoreState(from: GitArcStateTree) {
+    const [current, restored] = await Promise.all([this.#view.children(""), from.children("")]);
+    const edits = new Map<string, GitTreeEdit>(current.map(entry => [entry.name, null]));
+    for (const entry of restored) edits.set(entry.name, { id: entry.id, mode: entry.mode });
+    await this.#apply(edits);
+  }
+
   /** Proposals outlive their thread's entry (released arcs keep them until retention); counters follow only an entry. */
   async setProposal(threadId: string, metadata: ProposalMetadata, contentCommit: string) {
     const entry = await this.#view.entry(threadId);
@@ -364,6 +372,16 @@ export default class GitArcStateTransaction {
     const edits = new Map<string, GitTreeEdit>();
     for (const [from, to] of aliases) {
       edits.set(`rewrites/${fannedKey(from)}`, to ? { id: await this.#blob(Buffer.from(`${to}\n`)), mode: BLOB_MODE } : null);
+    }
+    await this.#apply(edits);
+  }
+
+  /** Adds each rewritten branch commit's origins to any it already has, as one tree write. */
+  async addOrigins(origins: ReadonlyMap<string, readonly string[]>) {
+    const edits = new Map<string, GitTreeEdit>();
+    for (const [commit, from] of origins) {
+      const merged = [...new Set([...await this.#view.origins(commit), ...from])].filter(origin => origin !== commit).sort();
+      if (merged.length) edits.set(`origins/${fannedKey(commit)}`, { id: await this.#blob(Buffer.from(`${merged.join("\n")}\n`)), mode: BLOB_MODE });
     }
     await this.#apply(edits);
   }

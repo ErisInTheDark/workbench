@@ -225,6 +225,11 @@ export default class GitArcStateTree {
     return (await this.blob(`rewrites/${fannedKey(commit)}`))?.toString("utf8").trim() || null;
   }
 
+  /** Commits a branch rewrite made `commit` from: one for an amend or replay, several for a squash. */
+  async origins(commit: string) {
+    return ((await this.blob(`origins/${fannedKey(commit)}`))?.toString("utf8") ?? "").split("\n").filter(Boolean);
+  }
+
   /** A state blob's bytes; callers share the buffer and must not write to it. */
   async #blobContents(node: GitTreeEntry, where: string) {
     const cached = stateBlobs.get(node.id);

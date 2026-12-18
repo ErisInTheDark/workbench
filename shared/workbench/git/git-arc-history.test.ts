@@ -5,7 +5,7 @@ import test from "node:test";
 import { formatGitArcHistoryText, parseGitArcHistoryText, type GitArcHistoryReport } from "./git-arc-history";
 
 const EMPTY: Omit<GitArcHistoryReport, "phase"> = {
-  source: null, rebuilt: null, steps: null, unplaced: [], paused: null, layers: [], top: null, refusals: [], movedThreads: [], releasedClaims: [], undoable: false,
+  source: null, rebuilt: null, steps: null, unplaced: [], paused: null, layers: [], top: null, refusals: [], movedThreads: [], releasedClaims: [], uncommitted: [], undoable: false,
 };
 
 test("every report phase reads back exactly from its agent text, whatever its titles and paths hold", () => {
@@ -26,7 +26,7 @@ test("every report phase reads back exactly from its agent text, whatever its ti
       refusals: ["no dropped proposal explains span.txt"],
     },
     { ...EMPTY, phase: "finished", top: { differing: [], unexplained: [] } },
-    { ...EMPTY, phase: "applied", source: { proposals: 953, layers: 552 }, rebuilt: { proposals: 30, layers: 30 }, movedThreads: ["t1", "t2"], releasedClaims: ["x.ts"], undoable: true },
+    { ...EMPTY, phase: "applied", source: { proposals: 953, layers: 552 }, rebuilt: { proposals: 30, layers: 30 }, movedThreads: ["t1", "t2"], releasedClaims: ["x.ts"], uncommitted: ["dropped.ts"], undoable: true },
     { ...EMPTY, phase: "undone", movedThreads: ["t1"] },
     { ...EMPTY, phase: "ended" },
   ];

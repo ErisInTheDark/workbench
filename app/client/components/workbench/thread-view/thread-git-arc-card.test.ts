@@ -33,7 +33,7 @@ test("a history card names where the session stands, keeps it in view while clos
   const report: GitArcHistoryReport = {
     phase: "paused", source: { proposals: 978, layers: 552 }, rebuilt: { proposals: 65, layers: 65 }, steps: { done: 56, total: 65 }, unplaced: [],
     paused: { step: 57, title: "biomes (17)", merging: "539be2b7", reason: null, scratchRoot: ".workbench/arc-history/t", files: ["src/Puddles.ts"] },
-    layers: [], top: null, refusals: [], movedThreads: [], releasedClaims: [], undoable: false,
+    layers: [], top: null, refusals: [], movedThreads: [], releasedClaims: [], uncommitted: [], undoable: false,
   };
   const paused = card("history", { intent: intent("history", { historyStep: "resolve" }), historyReport: report });
   assert.equal(paused.label, "Paused stack history");

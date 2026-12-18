@@ -201,39 +201,51 @@ function mapped(value: string | null, commits: ReadonlyMap<string, string>) {
   return value === null ? null : commits.get(value) ?? value;
 }
 
-export function remapCheckpointMetadata(metadata: CheckpointMetadata, commits: ReadonlyMap<string, string>): CheckpointMetadata {
+/*
+ * `commits` maps positions: where a base, parent or head now sits in rewritten history. `facts` maps identities: which
+ * commit an accepted, amended or superseding commit now is. They match for one-to-one rewrites; a reshape that squashes
+ * or reorders commits keeps identities unmapped and leaves them to its aliases and origins.
+ */
+
+export function remapCheckpointMetadata(
+  metadata: CheckpointMetadata, commits: ReadonlyMap<string, string>, facts: ReadonlyMap<string, string> = commits,
+): CheckpointMetadata {
   const restored = metadata.restoredFromStash;
   return {
     ...metadata,
-    amendedFrom: mapped(metadata.amendedFrom, commits),
+    amendedFrom: mapped(metadata.amendedFrom, facts),
     ...(typeof restored === "object" ? { restoredFromStash: { ...restored, head: mapped(restored.head, commits) } } : {}),
   };
 }
 
-export function remapProposalMetadata(metadata: ProposalMetadata, commits: ReadonlyMap<string, string>): ProposalMetadata {
+export function remapProposalMetadata(
+  metadata: ProposalMetadata, commits: ReadonlyMap<string, string>, facts: ReadonlyMap<string, string> = commits,
+): ProposalMetadata {
   return {
     ...metadata,
-    amendTargetSha: mapped(metadata.amendTargetSha, commits),
+    amendTargetSha: mapped(metadata.amendTargetSha, facts),
     baseCommit: mapped(metadata.baseCommit, commits),
-    committedSha: mapped(metadata.committedSha, commits),
+    committedSha: mapped(metadata.committedSha, facts),
     liveBaseCommit: mapped(metadata.liveBaseCommit, commits),
     sourceCheckpoint: mapped(metadata.sourceCheckpoint, commits)!,
     ...(metadata.stackBase ? { stackBase: mapped(metadata.stackBase, commits)! } : {}),
-    supersededBySha: mapped(metadata.supersededBySha, commits),
+    supersededBySha: mapped(metadata.supersededBySha, facts),
   };
 }
 
-export function remapArcOutcome(outcome: ArcOutcome, commits: ReadonlyMap<string, string>): ArcOutcome {
+export function remapArcOutcome(
+  outcome: ArcOutcome, commits: ReadonlyMap<string, string>, facts: ReadonlyMap<string, string> = commits,
+): ArcOutcome {
   return {
     ...outcome,
     ...(outcome.acceptedProposals ? {
       acceptedProposals: outcome.acceptedProposals.map((proposal) => ({
         ...proposal,
-        commitSha: mapped(proposal.commitSha, commits)!,
+        commitSha: mapped(proposal.commitSha, facts)!,
         headSha: mapped(proposal.headSha, commits)!,
       })),
     } : {}),
-    committedSha: mapped(outcome.committedSha, commits),
+    committedSha: mapped(outcome.committedSha, facts),
     sourceCheckpoint: mapped(outcome.sourceCheckpoint, commits)!,
     successorCheckpoint: mapped(outcome.successorCheckpoint, commits),
   };

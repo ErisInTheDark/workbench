@@ -5,8 +5,12 @@
  *   listed source proposals' own changes (optionally only some paths), a path partition taken from the old top, or the
  *   proposals left unplaced; plus drops, pinned proposals and the default conflict strategy.
  * - GitArcHistoryPlanProposal: one new proposal of a plan.
+ * - GitCommitHistoryPlanSchema/GitCommitHistoryPlan: the commits a commit history session builds from an unpushed range,
+ *   each made like a stack plan's proposal from listed commits, a path partition or "rest"; plus drops, pins and strategy.
+ * - gitCommitHistoryStackPlan: a commit plan as the stack-shaped plan the shared rebuild runs, one layer per commit.
  * - GitArcHistoryReportSchema/GitArcHistoryReport: where a session stands: progress, the paused step and its scratch
  *   files, the rebuilt layers with totals and notes, the top tree check, apply refusals, and what an apply moved.
+ * - GitHistorySubject/ARC_HISTORY_SUBJECT/COMMIT_HISTORY_SUBJECT: which session kind a report's text speaks for.
  * - formatGitArcHistoryText/parseGitArcHistoryText: the agent-read text of a report, and the report read back from it.
  * - gitArcHistoryApplyRefuses: whether apply would refuse the session a report describes.
  */
@@ -51,6 +55,25 @@ export const GitArcHistoryPlanSchema = z.object({
 }).strict();
 export type GitArcHistoryPlan = z.infer<typeof GitArcHistoryPlanSchema>;
 
+export const GitCommitHistoryPlanSchema = z.object({
+  /** Oldest commit the session rewrites; it and every later first-parent commit up to HEAD join the range. */
+  from: nonEmptyString.optional(),
+  onConflict: GitArcHistoryStrategySchema.default("pause"),
+  /** Commits kept exactly as their own change: never folded with others, split, or carried into or out of. */
+  pinned: z.array(nonEmptyString).default([]),
+  commits: z.array(GitArcHistoryPlanProposalSchema).min(1),
+  /** Commits whose own change leaves history and stays in the worktree. */
+  drop: z.array(nonEmptyString).default([]),
+}).strict();
+export type GitCommitHistoryPlan = z.infer<typeof GitCommitHistoryPlanSchema>;
+
+export function gitCommitHistoryStackPlan(plan: GitCommitHistoryPlan): GitArcHistoryPlan {
+  return {
+    onConflict: plan.onConflict, pinned: plan.pinned, drop: plan.drop,
+    layers: plan.commits.map(commit => ({ title: commit.title, proposals: [commit] })),
+  };
+}
+
 const sizeSchema = z.object({ proposals: count, layers: count }).strict();
 
 const ReportProposalSchema = z.object({
@@ -92,9 +115,27 @@ export const GitArcHistoryReportSchema = z.object({
   refusals: z.array(nonEmptyString),
   movedThreads: z.array(nonEmptyString),
   releasedClaims: z.array(nonEmptyString),
+  /** Files a commit session's drops left changed in the worktree but no longer committed. */
+  uncommitted: z.array(nonEmptyString).default([]),
   undoable: z.boolean(),
 }).strict();
 export type GitArcHistoryReport = z.infer<typeof GitArcHistoryReportSchema>;
+
+export interface GitHistorySubject {
+  /** Heads the text: `<name> <phase>`. */
+  name: "arc history" | "commit history";
+  command: "wb git arc history" | "wb git history";
+  /** What the session reshapes. */
+  shape: "stack" | "branch";
+  /** What ends undo, completing "undo restores the old <shape> until …". */
+  undoLimit: string;
+}
+export const ARC_HISTORY_SUBJECT: GitHistorySubject = {
+  name: "arc history", command: "wb git arc history", shape: "stack", undoLimit: "you, or a moved thread, build on the new one",
+};
+export const COMMIT_HISTORY_SUBJECT: GitHistorySubject = {
+  name: "commit history", command: "wb git history", shape: "branch", undoLimit: "anything changes a ref the apply moved",
+};
 
 const STRATEGY_HINT = "`resolve --defer|--defer-whole|--hoist|--hoist-whole <file>`";
 
@@ -103,27 +144,30 @@ export function gitArcHistoryApplyRefuses(report: GitArcHistoryReport) {
   return report.refusals.length > 0 || (report.top?.unexplained.length ?? 0) > 0;
 }
 
-function hints(report: GitArcHistoryReport) {
+function hints(report: GitArcHistoryReport, { command, shape, undoLimit }: GitHistorySubject) {
   switch (report.phase) {
     case "paused": return [
-      `${report.paused?.reason ? `No strategy can settle it: ${report.paused.reason}. ` : ""}Edit the conflicted files under ${report.paused?.scratchRoot ?? "the scratch folder"} until no conflict markers remain (delete one to delete that file), then \`wb git arc history resolve\`, or settle files with ${STRATEGY_HINT}.`,
+      `${report.paused?.reason ? `No strategy can settle it: ${report.paused.reason}. ` : ""}Edit the conflicted files under ${report.paused?.scratchRoot ?? "the scratch folder"} until no conflict markers remain (delete one to delete that file), then \`${command} resolve\`, or settle files with ${STRATEGY_HINT}.`,
     ];
-    case "held": return ["Replan, set strategies or forget resolutions, then `wb git arc history resolve` to continue."];
+    case "held": return [`Replan, set strategies or forget resolutions, then \`${command} resolve\` to continue.`];
     case "finished": return [gitArcHistoryApplyRefuses(report)
       ? "Apply refuses until those are fixed (unexplained files changed the top tree): rewind and fix the resolution or plan that caused them."
-      : "Top tree check passed. Run `wb git arc history apply`."];
-    case "applied": return [report.undoable
-      ? "`wb git arc history undo` restores the old stack until you, or a moved thread, build on the new one."
-      : "Undo needs Git arc state storage, so this apply cannot be undone."];
-    case "undone": return ["The stack is back to its shape before the apply."];
-    case "ended": return ["The session is gone; the stack is unchanged."];
+      : `Top tree check passed. Run \`${command} apply\`.`];
+    case "applied": return [
+      ...report.uncommitted.length ? ["Dropped changes stay in the worktree, uncommitted: adopt or restore the files listed."] : [],
+      report.undoable
+        ? `\`${command} undo\` restores the old ${shape} until ${undoLimit}.`
+        : "Undo needs Git arc state storage, so this apply cannot be undone.",
+    ];
+    case "undone": return [`The ${shape} is back to its shape before the apply.`];
+    case "ended": return [`The session is gone; the ${shape} is unchanged.`];
   }
 }
 
 /** Sections print one value per line, escaped or as one JSON object, so titles and paths cannot forge sections. */
-export function formatGitArcHistoryText(input: GitArcHistoryReport) {
+export function formatGitArcHistoryText(input: GitArcHistoryReport, subject: GitHistorySubject = ARC_HISTORY_SUBJECT) {
   const report = GitArcHistoryReportSchema.parse(input);
-  const lines = [`arc history ${report.phase}`];
+  const lines = [`${subject.name} ${report.phase}`];
   const list = (name: string, values: readonly string[]) => {
     if (values.length) lines.push(`${name} ${values.length}`, ...values.map(escapeGitArcValue));
   };
@@ -145,8 +189,9 @@ export function formatGitArcHistoryText(input: GitArcHistoryReport) {
   list("refusals", report.refusals);
   list("moved", report.movedThreads);
   list("released", report.releasedClaims);
+  list("uncommitted", report.uncommitted);
   if (report.undoable) lines.push("undoable");
-  lines.push("end history", ...hints(report));
+  lines.push("end history", ...hints(report, subject));
   return `${lines.join("\n")}\n`;
 }
 
@@ -156,7 +201,7 @@ export function parseGitArcHistoryText(output: string): GitArcHistoryReport | nu
   if (start < 0) return null;
   const result: Record<string, unknown> = {
     phase: lines[start]!.slice("arc history ".length), source: null, rebuilt: null, steps: null, unplaced: [], paused: null,
-    layers: [], top: null, refusals: [], movedThreads: [], releasedClaims: [], undoable: false,
+    layers: [], top: null, refusals: [], movedThreads: [], releasedClaims: [], uncommitted: [], undoable: false,
   };
   let index = start + 1;
   const take = (value: string) => {
@@ -169,7 +214,9 @@ export function parseGitArcHistoryText(output: string): GitArcHistoryReport | nu
     const [proposals, layers] = value.split(" ").map(Number);
     return { proposals, layers };
   };
-  const lists: Record<string, string> = { unplaced: "unplaced", refusals: "refusals", moved: "movedThreads", released: "releasedClaims" };
+  const lists: Record<string, string> = {
+    unplaced: "unplaced", refusals: "refusals", moved: "movedThreads", released: "releasedClaims", uncommitted: "uncommitted",
+  };
   try {
     while (index < lines.length) {
       const line = lines[index++]!;

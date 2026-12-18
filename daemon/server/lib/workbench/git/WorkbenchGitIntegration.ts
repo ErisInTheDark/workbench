@@ -6,7 +6,7 @@
  * - WorkbenchGitIntegrationOptions: whether a user-chosen rebase may rewrite commits only peer devices hold.
  * - listDirtyPaths: every dirty or untracked worktree path, rename sources included, ignoring content-identical stat dirt.
  */
-import GitArcHistoryRewriter, { type GitArcHistoryRewritePlan } from "./GitArcHistoryRewriter";
+import GitArcHistoryRewriter, { oneToOneOrigins, type GitArcHistoryRewritePlan } from "./GitArcHistoryRewriter";
 import GitArcPublishState from "./GitArcPublishState";
 import WorkbenchGitPeerTransport from "./WorkbenchGitPeerTransport";
 import WorkbenchGitRepository, { GIT_STATE_GENERATION_REF, type GitCommitIdentity } from "./WorkbenchGitRepository";
@@ -132,7 +132,7 @@ export default class WorkbenchGitIntegration {
       parent = await repository.createCommitFromTree(merged.tree, parent, metadata.message, metadata);
       branchCommits.set(commit, parent);
     }
-    const arcPlan = await new GitArcHistoryRewriter(repository).prepare(branchCommits);
+    const arcPlan = await new GitArcHistoryRewriter(repository).prepare(branchCommits, { origins: oneToOneOrigins(branchCommits) });
     return { ...facts, kind: "replay", headRef, oldHead, newHead: parent, generation, arcPlan };
   }
 

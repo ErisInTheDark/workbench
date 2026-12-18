@@ -204,9 +204,9 @@ export default class WorkbenchCoreGitFeature {
       readOwner,
       transitions,
       discoverProject: async rootPath => await projectCatalog.discoverCreatedProject(rootPath),
-      commitThreads: async (projectId, sha) => {
+      commitThreads: async (projectId, shas) => {
         const owners = [];
-        for (const threadId of await database.findThreadGitCommitOwners(ProjectIdSchema.parse(projectId), sha)) {
+        for (const threadId of await database.findThreadGitCommitOwners(ProjectIdSchema.parse(projectId), shas)) {
           const owner = await readOwner(threadId);
           if (owner) owners.push(owner);
         }

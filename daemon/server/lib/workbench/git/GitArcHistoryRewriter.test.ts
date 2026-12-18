@@ -1,5 +1,6 @@
 /*
- * Exports: none. Tests protect frozen stash merge bases and process document backups during history remapping.
+ * Exports: none. Tests protect frozen stash merge bases, process document backups and recorded origins during history
+ * remapping.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -14,6 +15,7 @@ import GitProcessDocumentStore from "./GitProcessDocumentStore";
 import GitTestFixtureCache from "./GitTestFixtureCache";
 import { CONTROLLER_BASE_FIXTURE } from "./GitArcControllerTestFixtures";
 import WorkbenchGitCheckpointController from "./WorkbenchGitCheckpointController";
+import WorkbenchGitHistoryRewriter from "./WorkbenchGitHistoryRewriter";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
 
 test("history remapping preserves frozen stash bases and advances ordinary loss boundaries", () => {
@@ -49,6 +51,21 @@ test("history replacement leaves process document backups alone, and reports one
     .map(entry => entry.ref === ref ? { ...entry, objectType: "missing" as const, value: missing } : entry);
   const damaged = await new GitArcHistoryRewriter(repository).prepare(new Map([[previous, next]]));
   assert.ok(damaged.warnings.some(warning => warning.includes(ref)));
+});
+
+test("every amend records its origin, so a twice-rewritten commit still leads back to the one first accepted", async context => {
+  const fixture = await new GitTestFixtureCache().copyFresh(CONTROLLER_BASE_FIXTURE);
+  context.after(fixture.dispose);
+  const repository = await WorkbenchGitRepository.open(fixture.root);
+  const accepted = await repository.currentHead();
+  assert.ok(accepted);
+  const amend = async (message: string) => await GitObjectReadSession.run(async () => (
+    await new WorkbenchGitHistoryRewriter(repository).amend({ message, metadataOnly: true, paths: [], target: (await repository.currentHead())! })
+  ).commit);
+  const first = await amend("reworded once");
+  const second = await amend("reworded twice");
+  const closure = await GitObjectReadSession.run(async () => await new GitArcHistoryRewriter(repository).originClosure(second));
+  assert.deepEqual(new Set(closure), new Set([second, first, accepted]));
 });
 
 test("history replacement remaps the caller checkpoint but keeps adopted frozen work intact", async context => {

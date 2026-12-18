@@ -252,10 +252,11 @@ test("accepted commit times live on permanent history, and the first known time 
     assert.deepEqual(timesOf(), [committedAt, backfilled]);
     assert.deepEqual(repository.readCommits([otherThreadId]).get(otherThreadId)?.map((commit) => commit.committedAt), [undefined]);
 
-    // Durable owners are found by sha within the thread's project.
+    // Durable owners are found by any sha of a rewrite's origins within the thread's project.
     const { project_id: projectId } = database.prepare("SELECT project_id FROM workbench_threads WHERE id = ?").get(threadId) as { project_id: string };
-    assert.deepEqual(repository.findCommitOwners(projectId, "f".repeat(40)), [threadId, otherThreadId].sort());
-    assert.deepEqual(repository.findCommitOwners(projectId, "e".repeat(40)), [threadId]);
+    assert.deepEqual(repository.findCommitOwners(projectId, ["f".repeat(40)]), [threadId, otherThreadId].sort());
+    assert.deepEqual(repository.findCommitOwners(projectId, ["e".repeat(40)]), [threadId]);
+    assert.deepEqual(repository.findCommitOwners(projectId, ["0".repeat(40), "e".repeat(40)]), [threadId]);
   } finally {
     database.close();
   }

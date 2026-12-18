@@ -2,7 +2,8 @@
  * Exports:
  * - default WorkbenchGitCheckoutController: own a folder's commit and stash reads and its user ref moves (stash restore
  *   and drop, branch switch and creation, linked worktree creation, undoing HEAD, pulling its upstream) under the worktree
- *   Git transition, reporting threads a move would disturb instead of stranding their claims or proposals.
+ *   Git transition, reporting threads a move would disturb instead of stranding their claims or proposals, and a
+ *   commit's owning threads through the commits rewrites made it from.
  */
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -13,6 +14,7 @@ import type {
 import type { GitPeerIntegrationResult } from "workbench-shared/workbench/git/git-peer-contracts";
 import type { WorkingTreeDiff, WorkingTreePreview } from "workbench-shared/workbench/git/working-tree-contracts";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
+import GitArcHistoryRewriter from "../lib/workbench/git/GitArcHistoryRewriter";
 import GitArcRegistry, { getGitArcLiveClaimPaths, type GitArcRegistryEntry } from "../lib/workbench/git/GitArcRegistry";
 import type { GitArcThreadIdentityResolver } from "../lib/workbench/git/git-arc-thread-identity";
 import WorkbenchGitIntegration from "../lib/workbench/git/WorkbenchGitIntegration";
@@ -33,8 +35,8 @@ interface Options {
   discoverProject(rootPath: string): Promise<string | null>;
   /** Fetch the project's upstream now, sharing the background fetcher's per-repository fetch. */
   fetchUpstream(projectId: string): Promise<void>;
-  /** Threads whose accepted proposals became this commit. */
-  commitThreads?(projectId: string, sha: string): Promise<GitCheckoutOwner[]>;
+  /** Threads whose accepted proposals became any of these commits: one, and the commits rewrites made it from. */
+  commitThreads?(projectId: string, shas: readonly string[]): Promise<GitCheckoutOwner[]>;
   listClaims?(git: WorkbenchGitRepository): Promise<GitArcRegistryEntry[]>;
 }
 
@@ -81,9 +83,12 @@ export default class WorkbenchGitCheckoutController {
 
   async detail(projectId: string, object: GitObjectRef): Promise<GitObjectDetail> {
     const git = await this.open(projectId);
-    const detail = await this.options.transitions.read(git.root, async () => await new WorkbenchGitRefs(git).objectDetail(object));
-    const threads = object.kind === "commit" && this.options.commitThreads
-      ? await this.options.commitThreads(projectId, object.sha).catch(() => []) : [];
+    const { detail, origins } = await this.options.transitions.read(git.root, async () => ({
+      detail: await new WorkbenchGitRefs(git).objectDetail(object),
+      origins: object.kind === "commit" ? await new GitArcHistoryRewriter(git).originClosure(object.sha) : [],
+    }));
+    const threads = origins.length && this.options.commitThreads
+      ? await this.options.commitThreads(projectId, origins).catch(() => []) : [];
     return { ...detail, threads };
   }
 

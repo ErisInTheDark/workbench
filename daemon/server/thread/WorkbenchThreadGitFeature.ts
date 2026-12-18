@@ -5,8 +5,9 @@
  * - WorkbenchThreadGitArcSend: one exported arc transfer the agent command host asks the user about and relays.
  * - WorkbenchThreadGitRequestPorts: per-request cancellation, peer fetch and arc send supplied by the agent command host.
  * - CommitThreadLookup/findCommitThreadId: classify committed proposal ownership across thread arc summaries.
- * - default WorkbenchThreadGitFeature: own validated thread-scoped mutations, committed-proposal owner lookup,
- *   `wb git integrate` sessions and `wb git transfer` sends, receives and staged-transfer housekeeping.
+ * - default WorkbenchThreadGitFeature: own validated thread-scoped mutations, committed-proposal owner lookup through
+ *   rewrite origins, `wb git history` and `wb git integrate` sessions and `wb git transfer` sends, receives and
+ *   staged-transfer housekeeping.
  */
 import type http from "node:http";
 import { ThreadReferenceSchema, type WorkbenchThreadId, type ProjectId } from "workbench-shared/workbench/identity";
@@ -19,8 +20,14 @@ import type {
   WorkbenchThreadGitCommitResult,
   WorkbenchThreadGitSelectionResult,
 } from "../lib/workbench/git/WorkbenchThreadGit";
+import { z } from "workbench-shared/schema";
+import {
+  COMMIT_HISTORY_SUBJECT, formatGitArcHistoryText, GitArcHistoryStrategySchema, GitCommitHistoryPlanSchema,
+} from "workbench-shared/workbench/git/git-arc-history";
 import WorkbenchGitRepository from "../lib/workbench/git/WorkbenchGitRepository";
+import GitArcHistoryRewriter from "../lib/workbench/git/GitArcHistoryRewriter";
 import GitArcTransfer from "../lib/workbench/git/GitArcTransfer";
+import GitCommitHistorySession, { type GitCommitHistoryOperation } from "../lib/workbench/git/GitCommitHistorySession";
 import type { GitArcThreadIdentityResolver } from "../lib/workbench/git/git-arc-thread-identity";
 import WorkbenchGitIntegrationSession, { type WorkbenchGitIntegrationClaim } from "../lib/workbench/git/WorkbenchGitIntegrationSession";
 import type { GitPeerFetchOutcome, GitPeerFetchQuestion } from "workbench-shared/workbench/git/git-peer-contracts";
@@ -30,10 +37,24 @@ import type WorkbenchThreadIdentityController from "./WorkbenchThreadIdentityCon
 
 const MAX_REQUEST_BODY_BYTES = 2 * 1024 * 1024;
 
-type ThreadGitAction = "add" | "amend" | "commit" | "integrate" | "thread" | "transfer" | "unstage";
+type ThreadGitAction = "add" | "amend" | "commit" | "history" | "integrate" | "thread" | "transfer" | "unstage";
 const INTEGRATE_OPERATIONS = ["start", "view", "resolve", "wait", "apply", "end"] as const;
 type IntegrateOperation = typeof INTEGRATE_OPERATIONS[number];
 const TRANSFER_OPERATIONS = ["send", "list", "receive", "discard"] as const;
+
+const requiredText = z.string().trim().min(1);
+const HistoryRequestSchema = z.discriminatedUnion("operation", [
+  z.object({ operation: z.literal("start"), plan: GitCommitHistoryPlanSchema.nullable().default(null), from: requiredText.nullable().default(null) }),
+  z.object({
+    operation: z.literal("resolve"),
+    strategies: z.array(z.object({ path: requiredText, strategy: GitArcHistoryStrategySchema }).strict()).default([]),
+    forget: z.array(requiredText).default([]),
+  }),
+  z.object({ operation: z.literal("rewind"), step: z.number().int().positive() }),
+  z.object({ operation: z.literal("replan"), plan: GitCommitHistoryPlanSchema }),
+  z.object({ operation: z.literal("diff"), commit: requiredText }),
+  z.object({ operation: z.enum(["view", "apply", "undo", "end"]) }),
+]);
 
 /** One exported arc transfer, ready for the user's approval and the app relay. */
 export interface WorkbenchThreadGitArcSend {
@@ -99,8 +120,8 @@ export interface WorkbenchThreadGitFeatureOptions {
 }
 
 function readAction(value: unknown): ThreadGitAction | null {
-  return value === "add" || value === "amend" || value === "commit" || value === "integrate" || value === "thread"
-    || value === "transfer" || value === "unstage"
+  return value === "add" || value === "amend" || value === "commit" || value === "history" || value === "integrate"
+    || value === "thread" || value === "transfer" || value === "unstage"
     ? value
     : null;
 }
@@ -160,15 +181,19 @@ function readPaths(value: unknown) {
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
 }
 
-/** `durableOwners` are threads whose permanent history holds the commit; records add live proposal evidence. */
+/**
+ * `commitShas` are the commit and every commit rewrites made it from; `durableOwners` are threads whose permanent history
+ * holds any of them; records add live proposal evidence.
+ */
 export function findCommitThreadId(
   records: readonly CommitThreadRecord[],
-  commitSha: string,
+  commitShas: readonly string[],
   durableOwners: readonly string[] = [],
 ): CommitThreadLookup {
   const owners = new Set<string>(durableOwners);
+  const shas = new Set(commitShas);
   for (const record of records) {
-    if (record.gitArc?.proposals.some(proposal => proposal.summary?.committedSha === commitSha)) owners.add(record.threadId);
+    if (record.gitArc?.proposals.some(proposal => shas.has(proposal.summary?.committedSha ?? ""))) owners.add(record.threadId);
   }
   const threadIds = [...owners].sort((left, right) => left.localeCompare(right));
   if (!threadIds.length) return { kind: "missing" };
@@ -233,6 +258,7 @@ export default class WorkbenchThreadGitFeature {
       const targetWorktree = readString(body.targetWorktree) || undefined;
       if (!action) throw new Error("A valid thread Git action is required.");
       const resolved = await this.options.resolveProjectFromCwd(cwd, readString(body.threadId) || undefined);
+      if (action === "history") return await this.history(body, resolved);
       if (action === "integrate") return await this.integrate(body, resolved, ports);
       if (action === "transfer") return await this.transfer(body, resolved, ports);
       if (action === "thread") {
@@ -247,14 +273,15 @@ export default class WorkbenchThreadGitFeature {
           const commit = await repository.resolveRevision(commitish);
           const resolvedCommit = commit ? await repository.readCommitAt(commit) : null;
           if (!resolvedCommit) throw new Error(`Git commit is unavailable: ${commitish}`);
+          const shas = await new GitArcHistoryRewriter(repository).originClosure(resolvedCommit.commit);
           const [document, durableOwners] = await Promise.all([
             selectionStore.readThreadStateProject(projectId),
-            selectionStore.findThreadGitCommitOwners(projectId, resolvedCommit.commit),
+            selectionStore.findThreadGitCommitOwners(projectId, shas),
           ]);
           const match = findCommitThreadId(document.records.map(record => ({
             gitArc: record.gitArc,
             threadId: record.threadId,
-          })), resolvedCommit.commit, durableOwners);
+          })), shas, durableOwners);
           if (match.kind === "missing") throw new Error(`No Workbench thread owns commit ${resolvedCommit.commit}.`);
           if (match.kind === "ambiguous") {
             throw new Error(`Commit ${resolvedCommit.commit} belongs to multiple Workbench threads: ${match.threadIds.join(", ")}`);
@@ -298,6 +325,23 @@ export default class WorkbenchThreadGitFeature {
         status: 400,
       });
     }
+  }
+
+  /** `wb git history`: builds under the worktree transition's read side; apply and undo hold it exclusively. */
+  private async history(body: Record<string, unknown>, resolved: { cwd: string; project?: { id: ProjectId } }) {
+    const parsed = HistoryRequestSchema.parse(body);
+    const threadId = readString(body.threadId);
+    if (!threadId) throw new Error("A managed Workbench thread id is required.");
+    const identity = await this.options.identities.resolve({ threadId: ThreadReferenceSchema.parse(threadId), projectId: resolved.project?.id });
+    if (!identity) throw new Error("The managed thread has no Git storage identity.");
+    const repository = await WorkbenchGitRepository.open(resolved.cwd);
+    const session = new GitCommitHistorySession(repository, identity.threadId);
+    const request: GitCommitHistoryOperation = parsed;
+    const run = async () => await session.run(request);
+    const result = request.operation === "apply" || request.operation === "undo"
+      ? await this.options.transitions.run(repository.root, run)
+      : await this.options.transitions.read(repository.root, run);
+    return textResponse(typeof result === "string" ? result : formatGitArcHistoryText(result, COMMIT_HISTORY_SUBJECT));
   }
 
   /** `wb git integrate`: builds read-only under the worktree transition; only apply holds it exclusively. */

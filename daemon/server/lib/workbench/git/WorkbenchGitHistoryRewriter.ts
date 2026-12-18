@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - default WorkbenchGitHistoryRewriter: amend unpushed commits in a linear local stack without touching worktree files;
- *   classify amendability, deriving it without Git reads for commits an acceptance just created.
+ *   classify amendability, deriving it without Git reads for commits an acceptance just created; read an unpushed linear
+ *   range and publish any rewrite of it (branch, arc refs, aliases, origins) in one ref transaction.
  * - WorkbenchGitHistoryRewriteResult: target/tip replacements, selected commit replacements, committed paths and bounded warnings.
  * - WorkbenchGitIdentityOverride: canonical author/committer fields overlaid onto selected commits.
  * - WorkbenchGitCommitAmendability: whether one exact commit can use the history rewriter.
@@ -9,7 +10,7 @@
  * - WorkbenchGitHistoryMutationContext: prepared history and arc changes before atomic publication.
  * - WorkbenchGitHistoryAdditionalMutation: extra ref mutations included in history publication.
  */
-import GitArcHistoryRewriter from "./GitArcHistoryRewriter";
+import GitArcHistoryRewriter, { oneToOneOrigins, type GitArcHistoryRewriteOptions } from "./GitArcHistoryRewriter";
 import GitArcPublishState from "./GitArcPublishState";
 import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rejections";
 import { replaceCoAuthorTrailers } from "./git-commit-trailers";
@@ -70,8 +71,11 @@ export default class WorkbenchGitHistoryRewriter {
     return headRef ? { resolvedTarget: commit, status: "available" } : { reason: DETACHED_HEAD_REASON, status: "unavailable" };
   }
 
-  /** Resolves targets in input order; the range starts at the oldest target and ends at HEAD. */
-  private async readAmendRange(targets: readonly string[], preparedHead?: WorkbenchGitPreparedHead) {
+  /**
+   * Resolves targets in input order, following aliases for rewritten ones; the range runs from the oldest target to HEAD
+   * along first parents, refusing detached HEAD, merges and signed commits.
+   */
+  async readLinearRange(targets: readonly string[], preparedHead?: WorkbenchGitPreparedHead) {
     const headRef = preparedHead ? preparedHead.ref : await this.repository.symbolicHead();
     if (!headRef) throw new GitArcRejectionError({ reason: "detachedHead" }, DETACHED_HEAD_REASON);
     const head = preparedHead ? preparedHead.commit : await this.repository.currentHead();
@@ -97,12 +101,12 @@ export default class WorkbenchGitHistoryRewriter {
       return { commit, metadata };
     });
     if (commits.some(({ metadata }) => metadata.parents.length > 1)) {
-      throw new Error("Amend ranges containing merge commits are not supported.");
+      throw new Error("Rewrite ranges containing merge commits are not supported.");
     }
     if (commits.some(({ metadata }) => metadata.signed)) {
-      throw new Error("Amend ranges containing signed commits are not supported.");
+      throw new Error("Rewrite ranges containing signed commits are not supported.");
     }
-    return { arcRewriter, commits, head, headRef, resolvedTargets };
+    return { commits, head, headRef, resolvedTargets };
   }
 
   async classifyAmendability(target: string, options: {
@@ -110,7 +114,7 @@ export default class WorkbenchGitHistoryRewriter {
     refresh?: boolean;
   } = {}): Promise<WorkbenchGitCommitAmendability> {
     try {
-      const [resolvedTarget] = (await this.readAmendRange([target], options.preparedHead)).resolvedTargets as [string];
+      const [resolvedTarget] = (await this.readLinearRange([target], options.preparedHead)).resolvedTargets as [string];
       const publishState = await new GitArcPublishState(this.repository).classifyCommit(resolvedTarget, {
         refresh: options.preparedHead ? false : options.refresh,
       });
@@ -157,7 +161,7 @@ export default class WorkbenchGitHistoryRewriter {
     target: string;
     targetTree?: string;
   }): Promise<WorkbenchGitHistoryRewriteResult> {
-    const { arcRewriter, commits, head, headRef, resolvedTargets } = await this.readAmendRange([target, ...identityTargets]);
+    const { commits, head, headRef, resolvedTargets } = await this.readLinearRange([target, ...identityTargets]);
     const resolvedTarget = resolvedTargets[0]!;
     if (expectedHead && head !== this.repository.normalizeCommit(expectedHead)) {
       throw new Error("Repository HEAD changed after this amend proposal was created.");
@@ -205,19 +209,51 @@ export default class WorkbenchGitHistoryRewriter {
       .filter(({ commit }) => selected.has(commit))
       .map(({ commit }) => ({ commit: branchCommits.get(commit)!, original: commit }));
 
-    const arcPlan = await arcRewriter.prepare(branchCommits, { excludeRefs: excludeArcRefs });
-    const additional = mutatePlan ? await mutatePlan({
-      amendedCommit,
-      arcPlan,
+    const { warnings } = await this.publish({
       branchCommits,
+      expectedStateGeneration: generation,
       headRef,
       newHead: newParent,
+      normalizePaths: metadataOnly ? null : livePaths,
       oldHead: head,
-      targetTree,
-    }) : null;
+      prepare: { excludeRefs: excludeArcRefs, origins: oneToOneOrigins(branchCommits) },
+      mutatePlan: mutatePlan ? async arcPlan => await mutatePlan({
+        amendedCommit, arcPlan, branchCommits, headRef, newHead: newParent!, oldHead: head, targetTree,
+      }) : undefined,
+    });
+    return {
+      amendedCommit,
+      amendedCommits,
+      commit: newParent,
+      committedPaths,
+      rewrittenCommitCount: branchCommits.size,
+      warnings,
+    };
+  }
+
+  /**
+   * Moves `headRef` from `oldHead` to `newHead` with every arc ref the rewrite remaps, in one ref transaction guarded by
+   * the state generation read before the rewrite was built. `normalizePaths` resets those index entries to `newHead`
+   * first (rolled back if publication fails); null leaves the index alone. Returns the updates applied for undo.
+   */
+  async publish({
+    branchCommits, expectedStateGeneration, headRef, mutatePlan, newHead, normalizePaths, oldHead, prepare,
+  }: {
+    /** Where each old branch commit's history now sits, for rebasing arc refs. */
+    branchCommits: ReadonlyMap<string, string>;
+    expectedStateGeneration: string | null;
+    headRef: string;
+    mutatePlan?: (arcPlan: GitArcHistoryRewritePlan) => Promise<WorkbenchGitHistoryAdditionalMutation>;
+    newHead: string;
+    normalizePaths: string[] | null;
+    oldHead: string;
+    prepare: GitArcHistoryRewriteOptions;
+  }) {
+    const arcPlan = await new GitArcHistoryRewriter(this.repository).prepare(branchCommits, prepare);
+    const additional = mutatePlan ? await mutatePlan(arcPlan) : null;
     const replacedRefs = new Set(additional?.replaceRefs ?? []);
     const plannedUpdates = [
-      { newValue: newParent, oldValue: head, ref: headRef },
+      { newValue: newHead, oldValue: oldHead, ref: headRef },
       ...arcPlan.updates.filter(({ ref }) => !replacedRefs.has(ref)),
       ...(additional?.updates ?? []),
     ];
@@ -237,24 +273,12 @@ export default class WorkbenchGitHistoryRewriter {
     const updateRefs = new Set(updatesByRef.keys());
     const duplicateDelete = plannedDeletes.find(({ ref }) => updateRefs.has(ref));
     if (duplicateDelete) throw new Error(`Commit rewrite prepared both deletion and update for ${duplicateDelete.ref}.`);
-    if (metadataOnly) {
-      await this.repository.updateRefs([...updatesByRef.values()], plannedDeletes, { expectedStateGeneration: generation });
-    } else {
-      await this.repository.publishRefsAfterIndexNormalization({
-        deletes: plannedDeletes,
-        expectedStateGeneration: generation,
-        indexCommit: newParent,
-        paths: livePaths,
-        updates: [...updatesByRef.values()],
-      });
-    }
-    return {
-      amendedCommit,
-      amendedCommits,
-      commit: newParent,
-      committedPaths,
-      rewrittenCommitCount: branchCommits.size,
-      warnings: arcPlan.warnings,
-    };
+    const updates = [...updatesByRef.values()];
+    const applied = normalizePaths?.length
+      ? await this.repository.publishRefsAfterIndexNormalization({
+        deletes: plannedDeletes, expectedStateGeneration, indexCommit: newHead, paths: normalizePaths, updates,
+      })
+      : await this.repository.updateRefs(updates, plannedDeletes, { expectedStateGeneration });
+    return { deletes: plannedDeletes, updates: applied, warnings: arcPlan.warnings };
   }
 }

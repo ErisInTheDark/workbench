@@ -1714,7 +1714,7 @@ export default class WorkbenchGitRepository {
     const previousIndexTree = await this.writeIndexTree();
     await this.resetMixedPaths(indexCommit, paths);
     try {
-      await this.updateRefs(updates, deletes, { expectedStateGeneration });
+      return await this.updateRefs(updates, deletes, { expectedStateGeneration });
     } catch (publicationError) {
       try {
         await this.resetMixedPaths(previousIndexTree, paths);

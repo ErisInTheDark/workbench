@@ -30,12 +30,13 @@
  *   claims/<trie>                        holder index: marker blob lists holder thread ids
  *   layers/<fanned seq>                  stack layer blob
  *   rewrites/<fanned commit>             rewritten commit id blob
+ *   origins/<fanned commit>              newline-separated commits a branch rewrite made this commit from
  */
 import { normalizeThreadId } from "workbench-shared/workbench/git/git-arc-storage";
 
 export const GIT_ARC_STATE_REF = "refs/worktree/workbench/state";
 /** Bumped whenever what arc code writes into the state changes shape, so cached test fixtures rebuild under it. */
-export const GIT_ARC_STATE_LAYOUT_VERSION = 2;
+export const GIT_ARC_STATE_LAYOUT_VERSION = 3;
 export const GIT_ARC_LEGACY_ARCHIVE_REF = "refs/worktree/workbench/legacy-archive";
 /** Commits whose trees hold gitlinks Workbench keeps alive; Git's own reachability never follows gitlinks. */
 export const GIT_ARC_GITLINK_ROOT_REFS: readonly string[] = [GIT_ARC_STATE_REF, GIT_ARC_LEGACY_ARCHIVE_REF];
