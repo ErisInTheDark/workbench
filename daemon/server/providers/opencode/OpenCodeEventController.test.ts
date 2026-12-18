@@ -225,6 +225,34 @@ test("live tool events carry the assistant message that issued them as the model
   ]);
 });
 
+test("live step events record when each model response was requested, first answered and ended", async () => {
+  const responses: Parameters<OpenCodeTranscriptAdapter["recordModelResponse"]>[0][] = [];
+  const owner = new OpenCodeEventController({
+    observe: async () => undefined,
+    threads: { ...executionLifecycle, currentTurn: () => ({ threadId, turnId }), syncNative: async () => ({ threadId, turn: turn() }) },
+    transcript: { appendText: () => undefined, recordTurnState: async () => undefined, recordItem: async () => "item" as never,
+      recordModelResponse: async input => { responses.push(input); } },
+  });
+  await owner.accept(event({ type: "session.step.started", created: 11,
+    data: { sessionID: "session", assistantMessageID: "a1", agent: "build", model: { id: "m", providerID: "p" }, started: 10 } }));
+  await owner.accept(event({ type: "session.step.streamed", created: 20, data: { sessionID: "session", assistantMessageID: "a1" } }));
+  await owner.accept(event({ type: "session.step.ended", created: 30,
+    data: { sessionID: "session", assistantMessageID: "a1", finish: "stop", tokens: {} } }));
+  await owner.accept(event({ type: "session.step.started", created: 40,
+    data: { sessionID: "session", assistantMessageID: "a2", agent: "build", model: { id: "m", providerID: "p" }, started: 40 } }));
+  await owner.accept(event({ type: "session.step.failed", created: 50,
+    data: { sessionID: "session", assistantMessageID: "a2", error: { type: "aborted", message: "Step interrupted" } } }));
+  assert.deepEqual(responses.map(({ modelResponse, requestedAt, firstOutputAt, completedAt }) =>
+    [modelResponse, requestedAt, firstOutputAt, completedAt]), [
+    ["a1", 10, null, null],
+    ["a1", null, 20, null],
+    ["a1", null, null, 30],
+    ["a2", 40, null, null],
+    ["a2", null, null, 50],
+  ]);
+  assert.ok(responses.every(response => response.threadId === threadId && response.turnId === turnId));
+});
+
 test("direct wb tool events stay hidden and own no settlement", async () => {
   for (const name of ["wbex_compaction_start", "wbex_git_arc_status", "wb_thread_state"]) {
     await assertDirectWorkbenchToolHidden(name);

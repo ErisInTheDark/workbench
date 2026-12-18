@@ -1,8 +1,8 @@
 /*
  * Exports:
  * - ThreadTimelineRange: the time bounds and context window one timeline read honours.
- * - ThreadActivity/ThreadActivityCall: what a thread is doing now (each unfinished call, newest edit, current mode and newest message
- *   to its parent), for the live subagent list.
+ * - ThreadActivity/ThreadActivityCall: what a thread is doing now (each unfinished call, newest edit, current mode, newest message
+ *   to its parent and an unanswered model request), for the live subagent list and wait yields.
  * - default WorkbenchThreadTimelineRepository: one bounded classified read of a thread's recent work, one turn's classified items, and live activity facts.
  */
 import type Database from "better-sqlite3";
@@ -45,6 +45,8 @@ export interface ThreadActivity {
   lastParentMessageAt: number | null;
   /** Unfinished calls of the thread's live turns, oldest first. */
   runningCalls: ThreadActivityCall[];
+  /** Since when (epoch ms) the newest model request of a live turn has had no output; null when not waiting. */
+  modelWait: { since: number } | null;
 }
 
 export interface ThreadActivityCall {
@@ -262,6 +264,7 @@ export default class WorkbenchThreadTimelineRepository {
         "SELECT COUNT(*) AS count FROM thread_turn_payload_retention r JOIN thread_turns t ON t.id = r.turn_id WHERE t.thread_id = ?",
       ).get(threadId) as { count: number }).count,
       harness: thread.harness_id as WorkbenchHarness | null,
+      modelWait: range.until === null && (range.window ?? 0) === 0 ? this.#modelWait(threadId) : null,
       responses: this.#responses(turns),
       threadId,
       title: thread.title,
@@ -303,7 +306,7 @@ export default class WorkbenchThreadTimelineRepository {
    * left in progress never reads as current work.
    */
   readActivity(threadId: string): ThreadActivity {
-    const empty: ThreadActivity = { lastEditAt: null, lastParentMessageAt: null, mode: null, runningCalls: [] };
+    const empty: ThreadActivity = { lastEditAt: null, lastParentMessageAt: null, mode: null, modelWait: null, runningCalls: [] };
     if (!this.database.prepare("SELECT 1 FROM workbench_threads WHERE id = ?").get(threadId)) return empty;
     const running = this.database.prepare(`
       SELECT i.public_id, p.command, tool.tool_name, callable.arguments_json,
@@ -347,6 +350,7 @@ export default class WorkbenchThreadTimelineRepository {
       lastEditAt: edit.at,
       lastParentMessageAt: parentMessage.at,
       mode: mode ? { name: mode.name, since: mode.since } : null,
+      modelWait: this.#modelWait(threadId),
       runningCalls: running.map((row): ThreadActivityCall => row.command !== null
         ? { itemId: row.public_id, kind: "shell", label: row.command, since: row.since }
         : {
@@ -354,6 +358,22 @@ export default class WorkbenchThreadTimelineRepository {
           label: readWorkbenchDeferredCall(row.tool_name ?? "", parseArguments(row.arguments_json))?.tool ?? row.tool_name ?? "",
         }),
     };
+  }
+
+  /**
+   * Only the newest response of a live turn counts: a settled turn's unanswered request, or an older one a later response
+   * superseded, is history rather than current waiting.
+   */
+  #modelWait(threadId: string): ThreadActivity["modelWait"] {
+    const newest = this.database.prepare(`
+      SELECT mr.requested_at, mr.first_output_at, mr.completed_at
+      FROM thread_turn_model_responses mr
+      JOIN thread_turns tr ON tr.id = mr.turn_id
+      WHERE tr.thread_id = @threadId AND tr.state IN ('admitted', 'inProgress')
+      ORDER BY tr.turn_index DESC, COALESCE(mr.requested_at, mr.first_output_at, mr.completed_at) DESC LIMIT 1`).get({ threadId }) as
+      { completed_at: number | null; first_output_at: number | null; requested_at: number | null } | undefined;
+    return newest?.requested_at != null && newest.first_output_at === null && newest.completed_at === null
+      ? { since: newest.requested_at } : null;
   }
 
   /** Command read actions per process item, so a read-only shell counts as a read rather than a shell. */

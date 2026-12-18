@@ -7,7 +7,9 @@ import { testProjectIds } from "workbench-shared/workbench/test-identities";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 
-import type { ThreadPayload, WorkbenchPendingUserInputRequest, WorkbenchSubagentRelationship, WorkbenchUserInputRequest } from "workbench-shared/types";
+import type {
+  ThreadPayload, WorkbenchPendingUserInputRequest, WorkbenchSubagentActivityFacts, WorkbenchSubagentRelationship, WorkbenchUserInputRequest,
+} from "workbench-shared/types";
 import type WorkbenchProvider from "../providers/WorkbenchProvider";
 import type { AgentEndpointProjectResolution } from "../lib/workbench/project/agent-endpoint-project";
 import WorkbenchSubagentController from "./WorkbenchSubagentController";
@@ -22,7 +24,7 @@ const inactiveThreadId = "inactive-child";
 const questionnaireThreadId = "questionnaire-child";
 const noShellPolicy = { readShellPolicy: async () => [], writeShellPolicy: async () => {} };
 
-function activeWaitFixture() {
+function activeWaitFixture(activity?: WorkbenchSubagentActivityFacts) {
   const cwd = process.cwd();
   const projectId = testProjectIds.independent;
   const childId = fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("active-child");
@@ -64,6 +66,7 @@ function activeWaitFixture() {
         return () => { lifecycleListener = undefined; };
       },
     },
+    ...activity ? { readChildActivity: async () => activity } : {},
   });
   return {
     controller, childId, subscribed,
@@ -123,6 +126,20 @@ test("yielding releases wait subscriptions, leaves the child working and permits
     fixture.controller.beginRuntimeDrain();
     await wait;
   }
+});
+
+test("a yielded wait reports each selected child still waiting on its model, so a queued lane never reads as dead", async context => {
+  context.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+  const fixture = activeWaitFixture({ lastEditAt: null, runningCalls: [], modelWait: { since: 1_000_000 - 4 * 60_000 } });
+  context.after(() => fixture.controller.dispose());
+  const wait = fixture.controller.handleRequest({
+    id: 1, method: "workbench/subagent/wait", params: { ...fixture.params, yieldUntil: 1_001_000 },
+  });
+  await fixture.subscribed.promise;
+  context.mock.timers.tick(1000);
+  const { output, yielded } = (await wait).result as { output: string; yielded: boolean };
+  assert.equal(yielded, true);
+  assert.match(output, /Mira[\s\S]*Waiting for model: 4m 1s/u);
 });
 
 for (const order of ["child-first", "parent-first", "during-read", "cancel", "reload", "provider-only"] as const) {

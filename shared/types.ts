@@ -959,6 +959,11 @@ export interface WorkbenchSubagentActivityFacts {
   lastParentMessageAt?: number | null;
   /** Unfinished calls of the child's live turns, oldest first; `since` is epoch ms, `itemId` its transcript item. */
   runningCalls: Array<{ itemId: string; kind: "shell" | "tool"; label: string; since: number }>;
+  /**
+   * Since when (epoch ms) a live turn's newest model request has had no output; null when not waiting, absent from daemons
+   * or providers that predate it.
+   */
+  modelWait?: { since: number } | null;
 }
 
 /** A child's live facts, or why its own daemon could not report them. */

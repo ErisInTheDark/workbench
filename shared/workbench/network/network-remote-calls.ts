@@ -171,6 +171,7 @@ export const RemoteChildActivitySchema = z.object({
   lastEditAt: z.number().int().nonnegative().nullable(),
   mode: z.object({ name: z.string().min(1).max(200), since: z.number().int().nonnegative() }).strict().nullable().optional(),
   lastParentMessageAt: z.number().int().nonnegative().nullable().optional(),
+  modelWait: z.object({ since: z.number().int().nonnegative() }).strict().nullable().optional(),
 }).strict();
 export type RemoteChildActivity = z.infer<typeof RemoteChildActivitySchema>;
 

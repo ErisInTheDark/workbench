@@ -433,6 +433,33 @@ test("a newest edit is found even behind many more recent reads", () => {
   } finally { db.close(); }
 });
 
+test("activity reports a live turn waiting on its newest model response's first output", () => {
+  const { addTurn, db } = fixture();
+  try {
+    const response = (turn: string, id: string, requestedAt: number, firstOutputAt: number | null, completedAt: number | null) => {
+      db.prepare(`INSERT INTO thread_turn_model_responses(turn_id, model_response, requested_at, first_output_at, completed_at)
+        VALUES (?, ?, ?, ?, ?)`).run(turn, id, requestedAt, firstOutputAt, completedAt);
+    };
+    const modelWait = () => new WorkbenchThreadTimelineRepository(db).readActivity("thread").modelWait;
+    addTurn("settled", 0, "interrupted");
+    response("settled", "s1", 50, null, null);
+    assert.equal(modelWait(), null, "a settled turn's unanswered response is history, not current waiting");
+    addTurn("live", 1, "inProgress", null);
+    response("live", "r1", 100, 120, 200);
+    response("live", "r2", 300, null, null);
+    assert.deepEqual(modelWait(), { since: 300 });
+    const repository = new WorkbenchThreadTimelineRepository(db);
+    assert.equal(repository.read("thread", { since: null, until: null, window: null })?.modelWait?.since, 300,
+      "the timeline of current work reports the same wait");
+    assert.equal(repository.read("thread", { since: null, until: 250, window: null })?.modelWait, null,
+      "a read bounded in the past is history, never a current wait");
+    db.prepare("UPDATE thread_turn_model_responses SET first_output_at = 340 WHERE model_response = 'r2'").run();
+    assert.equal(modelWait(), null, "first output ends the wait");
+    response("live", "r0", 10, null, null);
+    assert.equal(modelWait(), null, "an older unanswered response never outranks the newest one");
+  } finally { db.close(); }
+});
+
 test("activity never reports a command a settled turn left in progress", () => {
   const { addTurn, db, shell } = fixture();
   try {
@@ -445,7 +472,9 @@ test("activity never reports a command a settled turn left in progress", () => {
 test("activity for an unknown thread is empty rather than a failure", () => {
   const { db } = fixture();
   try {
-    assert.deepEqual(new WorkbenchThreadTimelineRepository(db).readActivity("missing"), { lastEditAt: null, lastParentMessageAt: null, mode: null, runningCalls: [] });
+    assert.deepEqual(new WorkbenchThreadTimelineRepository(db).readActivity("missing"), {
+      lastEditAt: null, lastParentMessageAt: null, mode: null, modelWait: null, runningCalls: [],
+    });
     assert.equal(new WorkbenchThreadTimelineRepository(db).read("missing", { since: null, until: null, window: null }), null);
   } finally { db.close(); }
 });

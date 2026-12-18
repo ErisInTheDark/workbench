@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - OpenCodeEventControllerOptions: provider-local event, transcript, and lifecycle ports.
- * - default OpenCodeEventController: translate OpenCode events (commentary-tool input as exact commentary; synthetic hint deliveries as no user intent) into direct live facts and one terminal canonical settlement with usage-limit or transient failure causes; apply per-session activity baselines; mark turns OpenCode resumed itself after a restart, never adopting one in a session its thread left.
+ * - default OpenCodeEventController: translate OpenCode events (commentary-tool input as exact commentary; synthetic hint deliveries as no user intent; step boundaries as live model response timing) into direct live facts and one terminal canonical settlement with usage-limit or transient failure causes; apply per-session activity baselines; mark turns OpenCode resumed itself after a restart, never adopting one in a session its thread left.
  */
 import { logProcess } from "workbench-shared/process/process-log";
 import type { OpenCodeEvent, SessionInfo, SessionStructuredError, SessionToolFailed, SessionToolSuccess } from "@opencode/client";
@@ -56,7 +56,7 @@ export interface OpenCodeEventControllerOptions {
     restartResumption?(sessionID: string): ReturnType<OpenCodeThreadOperations["restartResumption"]>;
   } & Pick<OpenCodeThreadOperations, "acceptExecutionEvent">;
   transcript: Pick<OpenCodeTranscriptAdapter, "appendText" | "recordItem" | "recordTurnState">
-    & Partial<Pick<OpenCodeTranscriptAdapter, "previewToolPatch">>;
+    & Partial<Pick<OpenCodeTranscriptAdapter, "previewToolPatch" | "recordModelResponse">>;
 }
 
 interface ToolState {
@@ -253,6 +253,21 @@ export default class OpenCodeEventController {
           ...resumption === "resumed" ? { resumedAfterRestart: active } : {},
         });
         this.broadcastThreadStatus(active.threadId, { activeFlags: [], type: "active" });
+        return;
+      }
+      case "session.step.started":
+      case "session.step.streamed":
+      case "session.step.ended":
+      case "session.step.failed": {
+        if (!this.options.transcript.recordModelResponse) return;
+        const active = await this.active(sessionID);
+        await this.options.transcript.recordModelResponse({
+          ...active,
+          modelResponse: event.data.assistantMessageID,
+          requestedAt: event.type === "session.step.started" ? event.data.started : null,
+          firstOutputAt: event.type === "session.step.streamed" ? event.created : null,
+          completedAt: event.type === "session.step.ended" || event.type === "session.step.failed" ? event.created : null,
+        });
         return;
       }
       case "session.text.started": {

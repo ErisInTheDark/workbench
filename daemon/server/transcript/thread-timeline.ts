@@ -117,6 +117,8 @@ export interface ThreadTimelineFacts {
   /** Turns whose stored payload expired, so their items are absent rather than empty. */
   expiredTurns: number;
   harness: WorkbenchHarness | null;
+  /** Since when (epoch ms) current work has waited on a model request with no output; null otherwise or for a past read. */
+  modelWait: { since: number } | null;
   /** Recorded model response timing for the window's turns; responses the provider never timed are absent. */
   responses: readonly ThreadTimelineResponse[];
   threadId: string;
@@ -205,6 +207,7 @@ export interface ThreadTimelineAnalysis {
   cwd: string | null;
   expiredTurns: number;
   harness: WorkbenchHarness | null;
+  modelWait: ThreadTimelineFacts["modelWait"];
   phases: ThreadTimelinePhase[];
   steps: ThreadTimelineStep[];
   threadId: string;
@@ -456,6 +459,7 @@ export function analyseThreadTimeline(facts: ThreadTimelineFacts): ThreadTimelin
     cwd: facts.cwd,
     expiredTurns: facts.expiredTurns,
     harness: facts.harness,
+    modelWait: facts.modelWait,
     phases: phases.filter(phase => phase.wallMs > 0 || phase.steps > 0 || phase.calls > 0 || phase.tokens.input > 0),
     steps,
     threadId: facts.threadId,
@@ -623,8 +627,9 @@ function renderContextGrowth(analysis: ThreadTimelineAnalysis) {
   })];
 }
 
-export function renderThreadTimeline(analysis: ThreadTimelineAnalysis, options: { summary: boolean }) {
+export function renderThreadTimeline(analysis: ThreadTimelineAnalysis, options: { summary: boolean; now?: number }) {
   const { totals } = analysis;
+  const now = options.now ?? Date.now();
   const window = analysis.window;
   const lines = [
     `${analysis.title} | ${analysis.threadId.slice(0, 8)} | ${analysis.harness ?? "provider unrecorded"} | ${formatDuration(analysis.timing.workMs)} work | ${formatDuration(analysis.wallMs)} wall | `
@@ -635,6 +640,7 @@ export function renderThreadTimeline(analysis: ThreadTimelineAnalysis, options: 
       + (analysis.contextSpan ? `, context ${compact(analysis.contextSpan.first)} -> ${compact(analysis.contextSpan.last)}` : ", context unreported")] : [],
     `excluded: ${formatDuration(analysis.timing.waitMs)} Workbench waits / ${formatDuration(analysis.timing.idleMs)} between-turn idle`,
     ...renderLatency(totals.latency),
+    ...analysis.modelWait ? [`waiting for first output: ${formatDuration(now - analysis.modelWait.since)} (requested ${clock(analysis.modelWait.since)})`] : [],
     ...analysis.timing.unmeasuredWaits ? [`${analysis.timing.unmeasuredWaits} waits lack timing; work time may include them`] : [],
     ...analysis.truncated ? ["older items are outside this window"] : [],
     ...analysis.expiredTurns ? [`${analysis.expiredTurns} turns expired; their item history is unavailable`] : [],

@@ -5,7 +5,7 @@
  * - subtractOpenCodeTokenBreakdowns: derive one turn or baseline from cumulative usage.
  * - openCodeToolContentItems: preserve provider tool content or its bounded structured failure.
  * - isOpenCodeTurnRoot: distinguish a new user turn from an in-turn Workbench steer.
- * - default OpenCodeTranscriptAdapter: translate canonical OpenCode sessions/messages (commentary-tool input as exact commentary) into ordered WB transcript facts, report compaction lifecycle, and record hydrated turn usage and per-step response timing.
+ * - default OpenCodeTranscriptAdapter: translate canonical OpenCode sessions/messages (commentary-tool input as exact commentary) into ordered WB transcript facts, report compaction lifecycle, and record hydrated turn usage and per-step response timing, live or reconciled.
  */
 import type {
   SessionInfo, SessionMessageAssistant, SessionMessageInfo, SessionMessageUser,
@@ -349,6 +349,17 @@ export default class OpenCodeTranscriptAdapter {
       kind: "turnTokenUsage", threadId, turnId: usage.turnId, cumulative: usage.cumulative,
       observedAt, usageDataVersion: WORKBENCH_STATS_USAGE_DATA_VERSION,
     }], { source: "provider" });
+  }
+
+  /**
+   * Record one live step boundary as it happens, so a request still waiting for output is visible before the step ends;
+   * unknown times stay null and the repository keeps each time's earliest report.
+   */
+  async recordModelResponse(input: {
+    threadId: WorkbenchThreadId; turnId: WorkbenchTurnId; modelResponse: string;
+    requestedAt: number | null; firstOutputAt: number | null; completedAt: number | null;
+  }) {
+    await this.owners.transcript.record([{ kind: "modelResponse", ...input, usage: null }], { source: "provider" });
   }
 
   /** Report a compaction start or end; Workbench folds OpenCode's compaction message echo into the same item. */

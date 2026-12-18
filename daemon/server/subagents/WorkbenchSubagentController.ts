@@ -2,7 +2,7 @@
  * Exports:
  * - WorkbenchSubagentControllerOptions: provider operations, durable store, message/claim-wait/compaction observations, settle handover ports and validated project dependencies.
  * - WorkbenchSubagentCompaction: whether a child is compacting now, and its changes.
- * - default WorkbenchSubagentController: own durable parent-child metadata, authorization, cross-harness lifecycle, per-child settlement with optional handover and the lanes left working after it, promotion into top-level threads and the user taking a promoted child back, forwarding or denying children's user decisions (approvals and permission requests), parents' shell policies and the children a shell audit reads, the live facts an unsettled list shows, the quota usage a profile listing shows, and waits that end on caller abort or runtime drain (never while a child compacts), reporting shell policy stops; children in other folders or on other daemons go through WorkbenchRemoteSubagents.
+ * - default WorkbenchSubagentController: own durable parent-child metadata, authorization, cross-harness lifecycle, per-child settlement with optional handover and the lanes left working after it, promotion into top-level threads and the user taking a promoted child back, forwarding or denying children's user decisions (approvals and permission requests), parents' shell policies and the children a shell audit reads, the live facts an unsettled list and a yielded wait show, the quota usage a profile listing shows, and waits that end on caller abort or runtime drain (never while a child compacts), reporting shell policy stops; children in other folders or on other daemons go through WorkbenchRemoteSubagents.
  */
 import { randomUUID } from "node:crypto";
 
@@ -26,6 +26,7 @@ import {
   renderSubagentSettleOutput,
   renderSubagentTurnOutput,
   renderSubagentWaitResultOutput,
+  renderSubagentYieldOutput,
   type SubagentSettleHandover,
   type SubagentSettleReceipt,
 } from "../lib/workbench/subagent/subagent-output";
@@ -163,6 +164,13 @@ function requiredString(record: Record<string, unknown>, key: string) {
   const value = typeof record[key] === "string" ? record[key].trim() : "";
   if (!value) throw new Error(`${key} is required.`);
   return value;
+}
+
+/** A wait names children by id or name, besides or instead of task slices. */
+function selectsChildren(params: Record<string, unknown>) {
+  return (Array.isArray(params.threadIds) && params.threadIds.length > 0) || typeof params.threadId === "string"
+    || (Array.isArray(params.threadNames) && params.threadNames.length > 0) || (Array.isArray(params.names) && params.names.length > 0)
+    || typeof params.threadName === "string" || typeof params.name === "string";
 }
 
 function requiredThreadIds(record: Record<string, unknown>) {
@@ -417,13 +425,16 @@ export default class WorkbenchSubagentController {
 
   /**
    * Every direct child of the caller, settled or not, joined with its lifecycle here or on its own daemon. `joinActivity`
-   * adds the live facts only an unsettled list shows, and only for the children that list displays.
+   * adds the live facts only an unsettled list shows, and only for the children that list displays; `only` narrows to those children.
    */
-  private async summaries(params: Record<string, unknown>, signal: AbortSignal, joinActivity = false): Promise<WorkbenchSubagentSummary[]> {
+  private async summaries(
+    params: Record<string, unknown>, signal: AbortSignal, joinActivity = false, only?: ReadonlySet<WorkbenchThreadId>,
+  ): Promise<WorkbenchSubagentSummary[]> {
     const cwd = requiredString(params, "cwd");
     const parentThreadId = this.readThreadId(params, typeof params.parentThreadId === "string" ? "parentThreadId" : "callerThreadId");
     const project = await this.resolveProjectFromCwd(cwd, { endpointName: "Workbench subagent list", ownerThreadId: parentThreadId });
-    const relationships = (await this.subagentStore.list({ parentThreadId, projectId: project.project.id })).subagents;
+    const relationships = (await this.subagentStore.list({ parentThreadId, projectId: project.project.id })).subagents
+      .filter(record => !only || only.has(record.threadId));
     const wantsRemote = Boolean(this.remote) && relationships.some(record => record.location);
     const caller = wantsRemote ? await this.remoteCaller(params) : null;
     const remoteRows = wantsRemote
@@ -715,13 +726,27 @@ export default class WorkbenchSubagentController {
     const yielded = new Error("Subagent wait yielded.");
     const timer = setTimeout(() => expiry.abort(yielded), Math.max(0, deadline - Date.now()));
     const signal = AbortSignal.any([caller, expiry.signal]);
+    const canonical = this.canonicalParams(params);
     try {
-      return await untilAborted(this.canonicalParams(params).then(canonical => this.waitIncludingSlices(canonical, signal)), signal);
+      return await untilAborted(canonical.then(resolved => this.waitIncludingSlices(resolved, signal)), signal);
     } catch (error) {
       if (error !== yielded || caller.aborted) throw error;
-      return { yielded: true, output: "No selected child became ready before the yield time. Inspect progress or wait again." };
+      return { yielded: true, output: await this.yieldOutput(await canonical, caller) };
     } finally {
       clearTimeout(timer);
+    }
+  }
+
+  /** The selected children's live progress; a failed read still yields, saying why progress is missing. */
+  private async yieldOutput(params: Record<string, unknown>, signal: AbortSignal) {
+    const fallback = "No selected child became ready before the yield time. Inspect progress or wait again.";
+    if (!selectsChildren(params)) return fallback;
+    try {
+      const selected = new Set((await this.ownedRecords(params)).map(record => record.threadId));
+      return renderSubagentYieldOutput(await this.summaries(params, signal, true, selected));
+    } catch (error) {
+      signal.throwIfAborted();
+      return `${fallback}\nProgress could not be read: ${error instanceof Error ? error.message : String(error)}`;
     }
   }
 
@@ -731,9 +756,7 @@ export default class WorkbenchSubagentController {
     if (!sliceIds.length) return await this.wait(params, signal);
     const taskSlices = this.taskSlices?.();
     if (!taskSlices) throw new Error("Task slices are unavailable on this daemon.");
-    const hasChildren = (Array.isArray(params.threadIds) && params.threadIds.length > 0) || typeof params.threadId === "string"
-      || (Array.isArray(params.threadNames) && params.threadNames.length > 0) || (Array.isArray(params.names) && params.names.length > 0)
-      || typeof params.threadName === "string" || typeof params.name === "string";
+    const hasChildren = selectsChildren(params);
     const loser = new AbortController();
     const shared = AbortSignal.any([signal, loser.signal]);
     const slices = taskSlices.wait(requiredString(params, "callerThreadId"), sliceIds, shared, hasChildren)

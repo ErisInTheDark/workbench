@@ -51,7 +51,7 @@ function output(turn: string, at: number, endsAt: number): ThreadTimelineEvent {
 function facts(events: readonly ThreadTimelineEvent[], overrides: Partial<ThreadTimelineFacts> = {}): ThreadTimelineFacts {
   return {
     baselineUsage: null, compactions: 0, context: null, cwd: null, events, expiredTurns: 0, harness: "opencode",
-    responses: [], threadId: "thread", title: "Lovage", truncated: false, turns: [], window: null, ...overrides,
+    modelWait: null, responses: [], threadId: "thread", title: "Lovage", truncated: false, turns: [], window: null, ...overrides,
   };
 }
 

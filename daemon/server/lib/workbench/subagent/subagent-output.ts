@@ -3,10 +3,12 @@
  * - createEmptySubagentQuestionnaireResponse: resolve every pending question without a selection.
  * - renderSubagentQuestionnaireOutput/renderSubagentTurnOutput: render paused and settled WB turns, leading with the lifecycle's thread error or interruption; a user decision (approval or permission) shows what it asks and the parent's forward/deny route.
  * - renderSubagentWaitResultOutput: identify which child triggered a multiplexed wait while preserving singular output.
+ * - renderSubagentYieldOutput: a yielded wait's live progress per selected child, including an unanswered model request.
  * - SubagentSettleHandover/SubagentLanes/SubagentSettleReceipt: what a settle moved to the parent, every child's outcome, and the lanes left.
  * - countSubagentLanes: per profile, how many unsettled children work now, which wait on their parent's answer, and which are idle.
  * - renderSubagentListOutput/renderSubagentSettleOutput: render relationship lists, unsettled rows' lock, calls running over two
- *   minutes by transcript item and, while working or needing attention, their last edit; and per-child settlement receipts with lanes.
+ *   minutes by transcript item, an unanswered model request and, while working or needing attention, their last edit; and
+ *   per-child settlement receipts with lanes.
  * - renderSubagentClaimWait: group a child's blocked paths by their owning agent.
  * - renderSubagentProfilesOutput: list subagent profiles for a parent agent (the user's own only with all), each naming its
  *   quota, then what each shown quota has left.
@@ -160,12 +162,33 @@ function renderActivity(activity: WorkbenchSubagentActivity | undefined, status:
   const ago = (at: number | null) => at === null ? "none" : `${formatDuration(now - at)} ago`;
   return [
     ...calls.length ? ["Running over 2m:", ...calls.map(call => describeCall(call, now))] : [],
+    ...activity.modelWait ? [`Waiting for model: ${formatDuration(now - activity.modelWait.since)} (no output yet)`] : [],
     ...status === "working" || status === "needsAttention" ? [
       ...activity.mode ? [`Mode: ${activity.mode.name} (${formatDuration(now - activity.mode.since)})`] : [],
       `Last edit: ${ago(activity.lastEditAt)}`,
       ...activity.lastParentMessageAt === undefined ? [] : [`Last message to you: ${ago(activity.lastParentMessageAt)}`],
     ] : [],
   ];
+}
+
+const MODEL_WAIT_HINT = "waiting for model: its provider has not started answering; slow providers can take minutes, so this alone does not mean the subagent is stuck";
+
+function waitsForModel(subagent: WorkbenchSubagentSummary) {
+  return subagent.activity?.kind === "reported" && Boolean(subagent.activity.modelWait);
+}
+
+/** A yielded wait's progress for each selected child still working, so a queued child never reads as dead. */
+export function renderSubagentYieldOutput(children: readonly WorkbenchSubagentSummary[], now = Date.now()) {
+  const progress = children.flatMap(child => {
+    const status = child.lifecycle?.kind ?? "working";
+    const lines = renderActivity(child.activity, status, now);
+    return lines.length ? [[`${child.name}:`, ...lines.map(line => `  ${line}`)].join("\n")] : [];
+  });
+  return [
+    `No selected child became ready before the yield time. ${progress.length ? "Wait again, or act on their progress:" : "Wait again."}`,
+    ...progress,
+    ...children.some(waitsForModel) ? [MODEL_WAIT_HINT] : [],
+  ].join("\n\n");
 }
 
 const CLAIM_OWNERS = 10;
@@ -220,6 +243,7 @@ export function renderSubagentListOutput(
   if (!settled && subagents.some(subagent => longCalls(subagent.activity, now).length)) {
     hints.push(`running over 2m: inspect a call with ${formatTool("transcript_show")}, passing the child's thread id and the call's item id`);
   }
+  if (!settled && subagents.some(waitsForModel)) hints.push(MODEL_WAIT_HINT);
   if (settled) hints.push("in order to resume a settled thread, use `--id <id>` instead of `--name <name>`");
   if (settled && nextCursor) hints.push(`Next cursor: ${nextCursor}`);
   return [...rows, ...hints].join("\n\n");
