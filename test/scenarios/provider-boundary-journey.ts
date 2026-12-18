@@ -3,7 +3,8 @@
  * - ProviderBoundaryToolNames: provider-native names for shared Workbench capabilities.
  * - PROVIDER_SEARCH_PROOF/PROVIDER_SEARCH_PROOF_FILE: isolated project fixture read through WB search.
  * - PROVIDER_SHELL_PROOF_FILE: isolated project file written through the provider shell boundary.
- * - SCENARIO_COMPLETION: thread_state arguments that complete a default-workflow task.
+ * - SCENARIO_NAMES/SCENARIO_READ: the candidates every top-level thread_state call names itself from, and a read carrying them.
+ * - SCENARIO_COMPLETION/SCENARIO_SUBAGENT_COMPLETION: thread_state arguments that complete a top-level or subagent default-workflow task.
  * - SCENARIO_IMPLEMENT: thread_state steps entering implementation for scripted file edits.
  * - fakeCodexTool: script a Workbench tool through Codex code mode.
  * - fakeOpenCodeTool: script a Workbench tool through OpenCode's execute tool.
@@ -20,14 +21,22 @@ import type { FakeThreadAction } from "./FakeThreadModelServer";
 export const PROVIDER_SEARCH_PROOF = "workbench-provider-search-proof";
 export const PROVIDER_SEARCH_PROOF_FILE = ".workbench-provider-search-proof";
 export const PROVIDER_SHELL_PROOF_FILE = ".workbench-provider-shell-proof";
+/**
+ * A top-level thread names itself on its first thread_state call, and listing its name again is accepted, so every top-level
+ * call carries these. Enough for every top-level thread one scenario daemon holds unsettled; subagents never pass them.
+ */
+export const SCENARIO_NAMES = Array.from({ length: 64 }, (_, index) => `agent-${index + 1}`);
+/** A top-level thread_state read. */
+export const SCENARIO_READ = { names: SCENARIO_NAMES };
 /** The default workflow completes only alongside Review, which needs its checklist resolved. */
-export const SCENARIO_COMPLETION = {
+export const SCENARIO_SUBAGENT_COMPLETION = {
   notApplicable: [
     "review.request_coverage", "review.actual_behavior", "review.preserved_behavior", "review.validation_strength", "review.completion_accuracy",
   ],
   mode: "Review",
   status: "completed",
 };
+export const SCENARIO_COMPLETION = { ...SCENARIO_SUBAGENT_COMPLETION, names: SCENARIO_NAMES };
 /** Threads start under Inspect's rules, so scripted edits first pass Brief and Implement with every item not applicable; Implement also needs a message sent after entering Brief. */
 export const SCENARIO_IMPLEMENT = [
   {
@@ -40,6 +49,7 @@ export const SCENARIO_IMPLEMENT = [
       "quality.compiler_safety",
     ],
     mode: "Brief",
+    names: SCENARIO_NAMES,
   },
   { notApplicable: ["approval.user_approved"], mode: "Implement" },
 ];
@@ -180,7 +190,7 @@ export function createProviderBoundaryJourney(
           outside_sandbox: true,
         })]),
         // Claude's plain text earns a hint after its tool batch and at a prose stop, which continues the turn once.
-        provider === "claude" ? { ...call("thread_state", {}), text: "Checking the task.", bare: true } : call("thread_state", {}),
+        provider === "claude" ? { ...call("thread_state", SCENARIO_READ), text: "Checking the task.", bare: true } : call("thread_state", SCENARIO_READ),
         {
           ...call("rg", { args: ["-n", PROVIDER_SEARCH_PROOF, PROVIDER_SEARCH_PROOF_FILE] }),
           ...(provider === "claude" ? { requiredPromptText: [CLAUDE_COMMENTARY_HINT] } : {}),

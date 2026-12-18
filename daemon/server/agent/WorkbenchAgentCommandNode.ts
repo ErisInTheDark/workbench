@@ -332,6 +332,17 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       setStatus: async ({ cwd, threadId }, status) => {
         await managedThread("workbench/thread/status", { callerThreadId: threadId, cwd, status });
       },
+      readAgentName: async (threadId) => {
+        const identity = await heldThread(threadId);
+        const entry = identity ? await threadState.controller.getCanonicalThreadEntry(identity.projectId, identity.threadId) : null;
+        if (entry?.entryKind === "subagent") return { kind: "subagent", name: entry.name };
+        return { kind: "topLevel", name: entry?.entryKind === "thread" ? entry.name ?? null : null };
+      },
+      claimAgentName: async (threadId, candidates) => {
+        const identity = await heldThread(threadId);
+        if (!identity) return { kind: "missing" };
+        return await threadState.controller.claimAgentName(identity.projectId, identity.threadId, candidates);
+      },
       readOpenBackgroundQuestionnaires: threadId => build.get("backgroundQuestionnaires").read(threadId),
       readScratch: async threadId => await build.run("threadScratch", scratch => scratch.ensure(threadId), "Scratch folder"),
       readTurnItems: async (threadId, signal) => {

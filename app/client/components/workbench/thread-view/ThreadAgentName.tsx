@@ -2,12 +2,15 @@
  * Keywords: thread, subagent, nickname, role, hue.
  * Exports:
  * - default ThreadAgentName: render identity-coloured nicknames with distinct role labels.
+ * - useLeadingAgentName: a thread's agent name when the agent names setting lets it lead titles.
+ * - ThreadAgentNamedTitle: an agent's name leading its thread's muted title.
  */
 "use client";
 
 import type { ReactNode } from "react";
 import { getThreadAgentAccentHue, getThreadAgentLabelParts, type ThreadAgentIdentitySubject } from "../../../workbench/thread/thread-subagents";
 import type { IdentityAccentStyle } from "../../../workbench/identity-accent-color";
+import { useSettings } from "../use-settings";
 
 export default function ThreadAgentName ({
   accentChromaPercent,
@@ -50,5 +53,20 @@ export default function ThreadAgentName ({
       >{label.nickname}</span>
       {hasDistinctRole ? <span className={roleClassName}> ({label.role})</span> : null}
     </span>
+  );
+}
+
+/** The name when the user's setting lets agent names lead titles in rows, tabs and thread links. */
+export function useLeadingAgentName(name: string | null | undefined) {
+  return useSettings().get("agentNames") === "prominent" ? name ?? undefined : undefined;
+}
+
+export function ThreadAgentNamedTitle({ name, title }: { name: string; title: ReactNode }) {
+  return (
+    <>
+      <span className="font-medium">{name}</span>
+      {" "}
+      <span className="text-fg/muted">{title}</span>
+    </>
   );
 }

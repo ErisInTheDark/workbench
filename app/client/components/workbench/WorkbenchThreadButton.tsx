@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - default WorkbenchThreadButton: inline compact thread row (status, title, time, tooltip), a status-and-title chip for running text, or a
- *   custom label link with the thread tooltip, linking to a thread in any project with a text fallback.
+ *   custom label link with the thread tooltip, linking to a thread in any project with a text fallback. A named agent's thread shows as
+ *   the chip led by its name wherever the agent names setting lets names lead titles.
  */
 "use client";
 
@@ -14,6 +15,7 @@ import { useThread } from "./use-thread";
 import WorkbenchClientContext from "./workbench-client-context";
 import { threadHoverTooltip } from "./thread-hover-tooltip";
 import WorkbenchThreadListItem from "./WorkbenchThreadListItem";
+import { ThreadAgentNamedTitle, useLeadingAgentName } from "./thread-view/ThreadAgentName";
 
 interface WorkbenchThreadButtonProps {
   /** Shown while the thread's row is loading or unknown. */
@@ -40,25 +42,28 @@ function LoadedWorkbenchThreadButton({ fallback, inline = false, label, relation
     ? child?.summary.row.entryKind === "subagent" ? child.summary.row.parentThreadId : null
     : threadId;
   const thread = useThread.summary(targetId);
+  const row = thread?.summary.row;
+  const name = useLeadingAgentName(row?.entryKind === "thread" ? row.name : undefined);
   if (!thread) return <>{fallback}</>;
   const entry = thread.summary.row;
   const projectId = thread.location.projectId;
   const route = createThreadRoute(projectId, entry.entryKind === "subagent"
     ? { kind: "subagent", parentThreadId: entry.parentThreadId, threadId: entry.threadId }
     : { kind: "provider", threadId: entry.threadId });
+  const hover = threadHoverTooltip({ thread: { projectId, threadId: entry.threadId }, title: entry.title });
   if (label) {
     return (
       <a
         className="rounded-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft"
         data-thread-button="label"
         href={projectHref(route)}
-        {...threadHoverTooltip({ thread: { projectId, threadId: entry.threadId }, title: entry.title })}
+        {...hover}
       >
         {label}
       </a>
     );
   }
-  if (inline) {
+  if (inline || name) {
     const shown = describeThreadEntry(entry, {});
     return (
       <a
@@ -68,10 +73,10 @@ function LoadedWorkbenchThreadButton({ fallback, inline = false, label, relation
         "
         data-thread-button="inline"
         href={projectHref(route)}
-        {...threadHoverTooltip({ thread: { projectId, threadId: entry.threadId }, title: entry.title })}
+        {...hover}
       >
         <shown.Icon className={`shrink-0 self-center ${shown.statusClassName ?? ""}`} size={14} />
-        <span className="min-w-0 truncate">{entry.title || "Thread"}</span>
+        <span className="min-w-0 truncate">{name ? <ThreadAgentNamedTitle name={name} title={entry.title} /> : entry.title || "Thread"}</span>
       </a>
     );
   }

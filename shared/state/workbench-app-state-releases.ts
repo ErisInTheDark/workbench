@@ -49,6 +49,7 @@ const appStateReleases = Object.freeze({
   draftFileAttachments: release(39, "58a35aefb0364311e5e6fc2dbaff5a5b6eb7150381a931747bc7354e146e9e0b"),
   retiredDraftImageContent: release(40, "215f1356ce70a389b1e28f7652efd27a2d7a0fb28f62f637184e30b6ad3e451a"),
   threadDetailsHidden: release(41, "da7458b8758f78f4e61a93e2f04fc4d21eb2a4f2c5af27efae172be0f43563d8"),
+  agentNames: release(42, "fc7350caf37412af3f7f97305fa5f256f60cc270933bd525046e8ff42177d413"),
 });
 
 export default appStateReleases;

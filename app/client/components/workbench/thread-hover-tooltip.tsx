@@ -25,6 +25,7 @@ function LoadedThreadTooltip({ agentName, projectId, threadId, title }: ThreadId
     <ThreadTooltipContent
       activityAt={shown.activityAt}
       agentName={agentName}
+      ownName={entry.entryKind === "thread" ? entry.name : undefined}
       claimCount={shown.claimCount}
       claimsTarget={entry.entryKind === "subagent"
         ? { kind: "subagent", parentThreadId: entry.parentThreadId, threadId }

@@ -1,9 +1,12 @@
 /*
  * Exports:
- * - WorkbenchThreadStateCommandPorts: caller, workflow, stored settings, process document, turn transcript, title, status, open
- *   background questionnaire and scratch folder ports.
- * - default WorkbenchThreadStateCommandController: answer one thread_state call: file its proofs, refuse its mode or status
- *   (also while background questionnaires are open, except re-entering the current mode) without applying anything else, or list process documents (naming any the new list drops), replace tool guards, retitle,
+ * - WorkbenchThreadStateCommandPorts: caller, workflow, stored settings, process document, turn transcript, title, status, agent
+ *   name, open background questionnaire and scratch folder ports.
+ * - WorkbenchThreadAgentName: the caller's kind and agent name, null until a top-level thread names itself.
+ * - default WorkbenchThreadStateCommandController: answer one thread_state call: file its proofs, refuse it while an unnamed
+ *   top-level thread passes no names, refuse its mode or status
+ *   (also while background questionnaires are open, except re-entering the current mode) without applying anything else, or
+ *   lock its agent name, list process documents (naming any the new list drops), replace tool guards, retitle,
  *   set status and back documents up on a mode switch; every answer reports the full state, open asks included.
  */
 import { logProcess } from "workbench-shared/process/process-log";
@@ -19,8 +22,35 @@ import type { WorkbenchBackgroundQuestionnaire } from "workbench-shared/workbenc
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { WorkbenchThreadStateRequestSchema } from "../lib/workbench/commands/thread-state-command-definition";
 import type { WorkbenchThreadWorkflow } from "../thread/WorkbenchThreadWorkflowReader";
+import type { WorkbenchThreadAgentNameClaim } from "../database/thread-state/WorkbenchThreadAgentNameStore";
 
 interface WorkbenchThreadStateCaller { cwd: string; threadId: string }
+
+export interface WorkbenchThreadAgentName { kind: "topLevel" | "subagent"; name: string | null }
+
+const sameName = (left: string, right: string) => left.toLocaleLowerCase() === right.toLocaleLowerCase();
+
+/** Why the call's naming cannot apply; empty when it can. */
+function namingRefusals(agent: WorkbenchThreadAgentName, names: readonly string[] | undefined) {
+  if (agent.kind === "subagent") return names ? ["Subagents are named by their parent; leave out names."] : [];
+  if (agent.name === null) {
+    return names ? [] : [
+      "Name yourself first: pass names, at least 10 candidates; the first no other unsettled top-level thread on this daemon holds becomes your permanent name.",
+    ];
+  }
+  return names && !names.some(name => sameName(name, agent.name!))
+    ? [`Your name is permanently ${agent.name}; leave out names or include it.`] : [];
+}
+
+function claimFailure(claim: WorkbenchThreadAgentNameClaim) {
+  switch (claim.kind) {
+    case "named": case "kept": return null;
+    case "taken": return "Names: other unsettled top-level threads on this daemon hold every candidate; pass at least 10 others.";
+    case "locked": return `Names: your name is permanently ${claim.name}.`;
+    case "subagent": return "Names: subagents are named by their parent.";
+    case "missing": return "Names: this thread has no stored state yet; retry.";
+  }
+}
 
 export interface WorkbenchThreadStateCommandPorts {
   resolveCaller(caller: WorkbenchThreadStateCaller, signal: AbortSignal): Promise<{ threadId: string }>;
@@ -38,6 +68,9 @@ export interface WorkbenchThreadStateCommandPorts {
   /** Throws the owner's explanation when the guarded title does not match. */
   setTitle(caller: { cwd: string; threadId: string }, title: string, currentTitle: string | undefined): Promise<void>;
   readStatus(threadId: string): Promise<string>;
+  /** A subagent's name comes from its parent; a top-level thread's is null until it names itself. */
+  readAgentName(threadId: string): Promise<WorkbenchThreadAgentName>;
+  claimAgentName(threadId: string, candidates: readonly string[]): Promise<WorkbenchThreadAgentNameClaim>;
   setStatus(caller: { cwd: string; threadId: string }, status: "completed" | "blocked"): Promise<void>;
   /** The thread's open background questionnaires, listed for the agent. */
   readOpenBackgroundQuestionnaires(threadId: string): Promise<readonly WorkbenchBackgroundQuestionnaire[]>;
@@ -90,8 +123,9 @@ export default class WorkbenchThreadStateCommandController {
     const proof = filed?.data ?? null;
     const { threadId } = await this.ports.resolveCaller(callerInput, signal);
     const caller = { cwd: callerInput.cwd, threadId };
-    const [workflow, items, openAsks] = await Promise.all([
+    const [workflow, items, openAsks, agent] = await Promise.all([
       this.ports.readWorkflow(threadId), this.ports.readTurnItems(threadId, signal), this.ports.readOpenBackgroundQuestionnaires(threadId),
+      this.ports.readAgentName(threadId),
     ]);
     signal.throwIfAborted();
     const { checklists, modes } = workflow.overlays;
@@ -104,6 +138,7 @@ export default class WorkbenchThreadStateCommandController {
       logProcess({ source: "THREAD", subject: `mode ${state.mode}`, status: "invalid", detail: `requires undeclared checklists: ${transition.undeclared.join(", ")}` });
     }
     const refusals = [
+      ...namingRefusals(agent, state.names),
       ...unknown.length ? [`Unknown checklist ids: ${unknown.join(", ")}.`] : [],
       ...transition.unknown ? [`Unknown mode "${state.mode}"; declared: ${modes.map(mode => mode.name).join(", ")}.`] : [],
       ...transition.unresolved.length ? [
@@ -124,7 +159,14 @@ export default class WorkbenchThreadStateCommandController {
     ];
 
     let failure: string | null = null;
-    if (!refusals.length && state.processDocuments) {
+    let name = agent.name;
+    // The name locks first, so a call whose candidates are all taken applies nothing else.
+    if (!refusals.length && state.names && agent.kind === "topLevel" && name === null) {
+      const claim = await this.ports.claimAgentName(threadId, state.names);
+      failure = claimFailure(claim);
+      if (claim.kind === "named" || claim.kind === "kept") name = claim.name;
+    }
+    if (!refusals.length && !failure && state.processDocuments) {
       try { await this.ports.admitProcessDocuments(callerInput, state.processDocuments); }
       catch (error) { failure = `Process documents: ${errorMessage(error)}`; }
     }
@@ -160,6 +202,7 @@ export default class WorkbenchThreadStateCommandController {
       applied
         ? (state.mode ? `Entered ${state.mode}.` : "Applied.")
         : `Not applied${proof ? "; proofs filed" : ""}:\n${failure ?? refusals.join("\n")}`,
+      ...name === null ? [] : [`Name: ${name}.`],
       `Mode: ${shownMode}. Status: ${status}${applied && state.status ? ` (${state.status} applies when the turn ends)` : ""}. Title: ${title || "none"}.`,
       `Process documents: ${documents.length ? documents.join(", ") : "none"}.`,
       `Scratch: ${scratch}.`,

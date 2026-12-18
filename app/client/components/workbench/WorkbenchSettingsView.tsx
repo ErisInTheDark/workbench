@@ -271,6 +271,7 @@ export default function WorkbenchSettingsView({
           {preferences(["editorFontSize"])}
           <WorkbenchThreadAnimationSetting onError={onError} />
           <WorkbenchThreadDetailsSetting onError={onError} />
+          {preferences(["agentNames"])}
         </FormSection>
         <WorkbenchProjectPreferenceSettings id="settings-editing" projects={projects} onError={onError} />
         <FormSection id="settings-git" title="Git">

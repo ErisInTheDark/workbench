@@ -65,6 +65,19 @@ export function defineThreadDomainSchema(schemaVersion: number) {
     });
   }
 
+  // A subagent's name lives with every other thread's agent name now.
+  function dropNameCopy<Table extends TableDefinition>(history: TableHistory<Table>) {
+    const previous = history.versions.at(-1)!.table;
+    const current = evolveTable(previous, { drop: ["name"] });
+    return defineTableHistory<TableDefinition>({
+      current,
+      versions: [...history.versions, tableVersion({
+        schemaVersion: databaseReleases.subagentNameOwner.version, table: current,
+        migration: rebuildTable({ from: previous, to: current }),
+      })],
+    });
+  }
+
   function releaseSettledNames(history: typeof relationships) {
     const previous = history.versions.at(-1)!.table;
     const current = evolveTable(previous, {
@@ -357,6 +370,30 @@ export function defineThreadDomainSchema(schemaVersion: number) {
     ],
   })));
 
+  // A reservation has no thread yet, so its name waits here until activation moves it to the thread's agent name.
+  const reservedTable = defineTable("workbench_reserved_subagent_relationships", {
+    relationship_id: text().primaryKey(),
+    relationship_kind: enumText("reserved").notNull(),
+    name: text().notNull(),
+  }, (table) => ({
+    constraints: [foreignKey([table.relationship_id, table.relationship_kind], {
+      table: "workbench_subagent_relationships", columns: ["id", "relationship_kind"], onDelete: "CASCADE",
+    })],
+  }));
+  const reservedRelationships = defineTableHistory({
+    current: reservedTable,
+    versions: [
+      tableVersion({ schemaVersion: databaseReleases.threadAgentNames.version, table: reservedTable, migration: createTable(reservedTable) }),
+      tableVersion({
+        schemaVersion: databaseReleases.threadAgentNameCopies.version, table: reservedTable,
+        migration: sqlData([`INSERT OR IGNORE INTO workbench_reserved_subagent_relationships (relationship_id, relationship_kind, name)
+          SELECT relationship.id, 'reserved', metadata.name FROM workbench_subagent_relationships relationship
+          JOIN workbench_subagent_relationship_metadata metadata ON metadata.relationship_id = relationship.id
+          WHERE relationship.relationship_kind = 'reserved'`]),
+      }),
+    ],
+  });
+
   const importReceipt = install(defineTable("workbench_thread_state_import", {
     id: integer().primaryKey(),
     completed_at: integer().notNull().nonNegative(),
@@ -364,7 +401,7 @@ export function defineThreadDomainSchema(schemaVersion: number) {
 
   const histories = {
     states, topLevel, subagents, retention, snoozeDependencies, turnProfiles, profiles, projectProfiles,
-    drafts, attachments, parents, relationships, relationshipMetadata, activeRelationships, importReceipt,
+    drafts, attachments, parents, relationships, relationshipMetadata, activeRelationships, reservedRelationships, importReceipt,
   };
   // Drafts live in app presentation state now; legacy daemon drafts can never belong to a daemon project.
   const profileHistories = new Set<unknown>([profiles, projectProfiles]);
@@ -378,7 +415,9 @@ export function defineThreadDomainSchema(schemaVersion: number) {
     if (history === importReceipt) return [name, retireTableHistory(history, databaseReleases.retireLegacyImportReceipts.version)];
     if (history === snoozeDependencies) return [name, retireTableHistory(history, databaseReleases.appOwnedSnooze.version)];
     if (history === relationships) return [name, releaseSettledNames(ownProjectReferences(relationships))];
-    if (history === states || history === relationshipMetadata) return [name, dropProviderCopy<TableDefinition>(history)];
+    if (history === states) return [name, dropProviderCopy<TableDefinition>(history)];
+    if (history === relationshipMetadata) return [name, dropNameCopy(dropProviderCopy<TableDefinition>(history))];
+    if (history === subagents) return [name, dropNameCopy<TableDefinition>(history)];
     const owned = "project_id" in history.current.columns ? ownProjectReferences<TableDefinition>(history) : history;
     const configured = profileHistories.has(history) ? addApprovalMode(owned) : owned;
     if (history === profiles) {
@@ -397,13 +436,13 @@ export function defineThreadDomainSchema(schemaVersion: number) {
   }
   return {
     tables: {
-      states: finalHistories.get("states")!.current, topLevel: topLevel.current, subagents: subagents.current,
+      states: finalHistories.get("states")!.current, topLevel: topLevel.current, subagents: finalHistories.get("subagents")!.current,
       retention: retention.current,
       profiles: finalHistories.get("profiles")!.current, projectProfiles: finalHistories.get("projectProfiles")!.current,
       turnProfiles: finalHistories.get("turnProfiles")!.current,
       drafts: finalHistories.get("drafts")!.current, attachments: attachments.current, parents: parents.current,
       relationships: finalHistories.get("relationships")!.current, relationshipMetadata: finalHistories.get("relationshipMetadata")!.current,
-      activeRelationships: activeRelationships.current,
+      activeRelationships: activeRelationships.current, reservedRelationships: reservedRelationships.current,
     },
     history: defineSubsystemHistory([...finalHistories.values()]),
   };

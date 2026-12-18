@@ -92,6 +92,7 @@ import {
   workbenchComposerProfileFromDraft,
 } from "./WorkbenchThreadDraftStore";
 import type { WorkbenchThreadStatePersistence } from "./WorkbenchThreadStateStore";
+import type { WorkbenchThreadAgentNameClaim } from "../database/thread-state/WorkbenchThreadAgentNameStore";
 import {
   conformStoredWorkbenchThreadStateRecord,
   parseWorkbenchThreadStateEntry,
@@ -109,6 +110,16 @@ const BULK_REWRITE_THREADS = 50;
  */
 function preservedQuestionnaireFields(existing: Exclude<WorkbenchThreadStateEntry, { entryKind: "draft" }>) {
   return existing.pendingQuestionnaire !== undefined ? { pendingQuestionnaire: existing.pendingQuestionnaire } : {};
+}
+
+/** A subagent entry as a top-level thread: parent-relationship fields go; its turn, Git work, questions and agent name stay. */
+function topLevelFromSubagent(entry: Extract<WorkbenchThreadStateEntry, { entryKind: "subagent" }>) {
+  const {
+    createdAt: _createdAt, cwd: _cwd, directSubagentIndex: _index, parentThreadId: _parent,
+    parentDaemonId: _parentDaemon, parentHostname: _parentHost, pinned: _pinned, profileId: _profileId,
+    profileName: _profileName, projectId: _projectId, updatedAt: _updatedAt, ...thread
+  } = entry;
+  return { ...thread, entryKind: "thread" as const, metadata: { archived: false as const, pinned: false, snoozed: false } };
 }
 
 // workbenchTitle is recorded only for workbench-owned relationships; provider inputs stay display labels.
@@ -206,6 +217,8 @@ export interface WorkbenchThreadStateControllerOptions {
     requests: Array<{ commitShas: string[]; rootId: string }>,
   ) => Promise<ReadonlyMap<string, string>>;
   renameThread?: (projectId: ProjectId, threadId: WorkbenchThreadId, title: string) => Promise<string>;
+  /** Locks a top-level thread's permanent agent name in storage; the controller then carries it on the entry. */
+  claimAgentName?: (threadId: WorkbenchThreadId, candidates: readonly string[], at: number) => Promise<WorkbenchThreadAgentNameClaim>;
   interruptQuestionnaire?: (projectId: ProjectId, threadId: WorkbenchThreadId, questionnaire: WorkbenchDurableQuestionnaire) => Promise<boolean>;
   reconcileProject: (
     projectId: ProjectId,
@@ -1410,6 +1423,24 @@ export default class WorkbenchThreadStateController {
     return await this.enqueue(`${projectId}:thread:${key}`, async () => await this.setTitleOwned(projectId, state, key, title));
   }
 
+  async claimAgentName(projectId: ProjectId, threadId: WorkbenchThreadId, candidates: readonly string[]) {
+    const claimAgentName = this.options.claimAgentName;
+    if (!claimAgentName) throw new Error("Agent naming is unavailable.");
+    projectId = this.canonicalProjectId(projectId);
+    const state = await this.getProject(projectId);
+    const key = getThreadDisplayThreadKey(threadId);
+    return await this.enqueue(`${projectId}:thread:${key}`, async () => {
+      const claim = await claimAgentName(threadId, candidates, this.now());
+      const entry = state.entries.get(key);
+      if ((claim.kind === "named" || claim.kind === "kept") && entry?.entryKind === "thread" && entry.name !== claim.name) {
+        state.entries.set(key, parseWorkbenchThreadStateEntry({ ...entry, name: claim.name }));
+        await this.persist(projectId, state, [key]);
+        this.publish(projectId, state, state.entries.get(key));
+      }
+      return claim;
+    });
+  }
+
   private async renameThread(request: Extract<WorkbenchThreadStateRequest, { method: "workbench/thread-state/title/set" }>) {
     const renameThread = this.options.renameThread;
     if (!renameThread) throw new Error("Thread title mutation is unavailable.");
@@ -2060,10 +2091,6 @@ export default class WorkbenchThreadStateController {
           ),
         };
       }
-      // Providers never know accepted history; only the project read and live arcs supply it.
-      if (entry.entryKind === "thread" && existing?.entryKind === "thread" && existing.hasAcceptedCommits) {
-        entry = { ...entry, hasAcceptedCommits: true };
-      }
       if (areDeeplyEqual(state.entries.get(key), entry)) return;
       state.entries.set(key, entry);
       changed = true;
@@ -2107,26 +2134,25 @@ export default class WorkbenchThreadStateController {
         } : { ...providerEntry, mcpGeneration: null, providerObserved: true }), workbenchTitle);
         continue;
       }
-      const metadata = existing?.entryKind === "thread" && existing.metadata.archived
-        ? { archived: true as const, pinned: false as const, snoozed: false as const }
-        : { archived: false as const, pinned: false, snoozed: false };
       const lifecycle = providerLifecycle(key, providerEntry, existing);
-      const launchId = providerEntry.launchId ?? (existing?.entryKind === "thread" ? existing.launchId : undefined);
-      install(key, parseWorkbenchThreadStateEntry(existing ? {
-        ...providerEntry,
-        ...(launchId ? { launchId } : {}),
-        gitHistoryCleanedAt: existing.gitHistoryCleanedAt,
+      const base = existing?.entryKind === "subagent" ? topLevelFromSubagent(existing) : existing;
+      // A provider observes only these facts; everything else on the entry is daemon-owned and stays.
+      install(key, parseWorkbenchThreadStateEntry(base ? {
+        ...base,
+        provider: providerEntry.provider,
+        ...(providerEntry.launchId ? { launchId: providerEntry.launchId } : {}),
+        ...(providerEntry.gitArc !== undefined ? { gitArc: providerEntry.gitArc } : {}),
+        ...(providerEntry.gitArcPlan !== undefined ? { gitArcPlan: providerEntry.gitArcPlan } : {}),
+        ...(existing?.entryKind === "thread" && existing.orderAt !== undefined || providerEntry.orderAt === undefined
+          ? {} : { orderAt: providerEntry.orderAt }),
         lifecycle: gitArcPreventsThreadSettlement(providerEntry.gitArc) && lifecycle.settled
           ? { ...lifecycle, settled: false as const }
           : lifecycle,
-        mcpGeneration: existing.mcpGeneration,
-        profile: existing.profile,
-        metadata,
-        ...(existing.entryKind === "thread" && existing.orderAt !== undefined ? { orderAt: existing.orderAt } : {}),
-        ...preservedQuestionnaireFields(existing),
+        metadata: base.metadata.archived
+          ? { archived: true as const, pinned: false as const, snoozed: false as const }
+          : { archived: false as const, pinned: false, snoozed: false },
         providerObserved: true,
-        settledAt: existing.settledAt,
-        title: providerEntry.title === "New thread" ? existing.title : providerEntry.title,
+        title: providerEntry.title === "New thread" ? base.title : providerEntry.title,
       } : { ...providerEntry, mcpGeneration: null, providerObserved: true }), workbenchTitle);
     }
     if (!complete) return changed;
@@ -2310,8 +2336,8 @@ export default class WorkbenchThreadStateController {
   }
 
   /**
-   * One way: an unsettled subagent becomes a top-level thread, keeping its turn, Git work and questions. The subagent lock
-   * is dropped, since top-level pins are app-owned; ending the parent relationship is the caller's.
+   * One way: an unsettled subagent becomes a top-level thread, keeping its turn, Git work, questions and agent name. The
+   * subagent lock is dropped, since top-level pins are app-owned; ending the parent relationship is the caller's.
    */
   async promoteSubagent(projectId: ProjectId, threadId: WorkbenchThreadId) {
     projectId = this.canonicalProjectId(projectId);
@@ -2320,14 +2346,7 @@ export default class WorkbenchThreadStateController {
     return await this.enqueue(`${projectId}:thread:${key}`, async () => {
       const entry = state.entries.get(key);
       if (entry?.entryKind !== "subagent" || entry.lifecycle.settled) return { accepted: false };
-      const {
-        createdAt: _createdAt, cwd: _cwd, directSubagentIndex: _index, name: _name, parentThreadId: _parent,
-        parentDaemonId: _parentDaemon, parentHostname: _parentHost, pinned: _pinned, profileId: _profileId,
-        profileName: _profileName, projectId: _projectId, updatedAt: _updatedAt, ...thread
-      } = entry;
-      const parsed = safeParseWorkbenchThreadStateEntry({
-        ...thread, entryKind: "thread", metadata: { archived: false, pinned: false, snoozed: false },
-      });
+      const parsed = safeParseWorkbenchThreadStateEntry(topLevelFromSubagent(entry));
       if (!parsed.success) return { accepted: false };
       state.entries.set(key, parsed.data);
       await this.persist(projectId, state, [key], { promotedThreadIds: [threadId] });

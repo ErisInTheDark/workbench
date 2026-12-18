@@ -675,6 +675,34 @@ test("dismissal protects the recorded title rather than a drifted provider label
   }
 });
 
+test("provider observations keep a top-level thread's agent name", async () => {
+  const controller = new WorkbenchThreadStateController({
+    storageRoot: "agent-name-provider-observation",
+    getProjectCatalog: () => ({ data: [], rootPath: "" }),
+    reconcileProject: async () => [],
+    claimAgentName: async (_threadId, candidates) => ({ kind: "named", name: candidates[0]! }),
+  });
+  const threadId = fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("named-agent-thread");
+  const observed = () => {
+    const entry = normalizeProviderSidebarEntry("codex", { id: threadId, name: "Task", updatedAt: 1 });
+    assert.ok(entry && entry.entryKind === "thread");
+    return entry;
+  };
+  const entry = async () => (await controller.getSnapshot(fixtureProjectIds["project"])).entries.find(
+    (candidate) => candidate.entryKind !== "draft" && candidate.threadId === threadId,
+  );
+  try {
+    await controller.readProject(fixtureProjectIds["project"]);
+    await controller.ensureProviderEntry(fixtureProjectIds["project"], observed());
+    await controller.claimAgentName(fixtureProjectIds["project"], threadId, ["lumi"]);
+    await controller.ensureProviderEntry(fixtureProjectIds["project"], observed());
+    const named = await entry();
+    assert.equal(named?.entryKind === "thread" ? named.name : null, "lumi");
+  } finally {
+    await controller.dispose();
+  }
+});
+
 function testPersistence(storageRoot: string) {
   const existing = testPersistenceByRoot.get(storageRoot);
   if (existing) return existing;

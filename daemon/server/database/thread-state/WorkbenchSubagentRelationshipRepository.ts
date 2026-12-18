@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - default WorkbenchSubagentRelationshipRepository: transactionally own parent allocation and child membership, including children
- *   on other daemons, remote-parented children's sibling rosters, and parents' shell policies with the rules each child is capped by.
+ * - default WorkbenchSubagentRelationshipRepository: transactionally own parent allocation and child membership, including reserved
+ *   names until they become the child thread's agent name, children on other daemons, remote-parented children's sibling rosters, and parents' shell policies with the rules each child is capped by.
  */
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
@@ -35,13 +35,16 @@ type RelationshipRow = {
   child_settled_at: number | null;
 };
 
+// A child's name is its reservation's until activation, then its thread's agent name, or the parent's record of a remote child.
 const SELECT_RELATIONSHIPS = `
-  SELECT relationship.*, metadata.cwd, metadata.name, metadata.title,
+  SELECT relationship.*, metadata.cwd, COALESCE(reserved.name, agent.name, remote.name) AS name, metadata.title,
     metadata.profile_id, metadata.profile_name, COALESCE(active.thread_id, remote.thread_id) AS thread_id,
     remote.child_daemon_id, remote.child_hostname, remote.child_project_id, remote.settled_at AS child_settled_at
   FROM workbench_subagent_relationships relationship
   LEFT JOIN workbench_subagent_relationship_metadata metadata ON metadata.relationship_id = relationship.id
+  LEFT JOIN workbench_reserved_subagent_relationships reserved ON reserved.relationship_id = relationship.id
   LEFT JOIN workbench_active_subagent_relationships active ON active.relationship_id = relationship.id
+  LEFT JOIN workbench_thread_agent_names agent ON agent.thread_id = active.thread_id
   LEFT JOIN workbench_remote_subagent_relationships remote ON remote.relationship_id = relationship.id
 `;
 
@@ -79,8 +82,9 @@ export default class WorkbenchSubagentRelationshipRepository {
   /** Local children of parents on other daemons, as relationships seen from the child's side. */
   private readRemoteParented(projectId: ProjectId): WorkbenchSubagentRelationship[] {
     const rows = this.database.prepare(`
-      SELECT child.*, state.title FROM workbench_remote_subagent_thread_states child
+      SELECT child.*, agent.name, state.title FROM workbench_remote_subagent_thread_states child
       JOIN workbench_thread_states state ON state.thread_id = child.thread_id
+      JOIN workbench_thread_agent_names agent ON agent.thread_id = child.thread_id
       JOIN workbench_threads thread ON thread.id = child.thread_id
       WHERE thread.project_id = ? ORDER BY child.created_at, child.thread_id
     `).all(projectId) as Array<{
@@ -147,6 +151,7 @@ export default class WorkbenchSubagentRelationshipRepository {
         || reserved.project_id !== record.projectId || reserved.direct_subagent_index !== record.directSubagentIndex) {
         throw new Error("Subagent activation does not match its reservation.");
       }
+      this.database.prepare("DELETE FROM workbench_reserved_subagent_relationships WHERE relationship_id = ?").run(reservationId);
       this.database.prepare(`
         UPDATE workbench_subagent_relationships SET relationship_kind = 'active', name_key = ?, created_at = ?, updated_at = ?
         WHERE id = ?
@@ -316,31 +321,41 @@ export default class WorkbenchSubagentRelationshipRepository {
     );
     this.writeMetadata(id, record);
     if (record.kind === "active") this.writeMembership(id, record);
+    else {
+      this.database.prepare(`
+        INSERT INTO workbench_reserved_subagent_relationships(relationship_id, relationship_kind, name) VALUES (?, 'reserved', ?)
+      `).run(id, record.name);
+    }
   }
 
-  /** A local child references its thread; a remote child is named by its daemon. */
+  /** A local child references its thread, whose agent name is permanent once set; a remote child is named by its daemon. */
   private writeMembership(id: string, record: WorkbenchSubagentRelationship) {
     if (!record.location) {
       this.database.prepare(`
         INSERT INTO workbench_active_subagent_relationships(relationship_id, relationship_kind, thread_id)
         VALUES (?, 'active', ?)
       `).run(id, record.threadId);
+      this.database.prepare(`
+        INSERT OR IGNORE INTO workbench_thread_agent_names(thread_id, name, named_at) VALUES (?, ?, ?)
+      `).run(record.threadId, record.name, record.updatedAt);
       return;
     }
     this.database.prepare(`
       INSERT INTO workbench_remote_subagent_relationships(
-        relationship_id, relationship_kind, child_daemon_id, child_hostname, child_project_id, thread_id, settled_at
-      ) VALUES (?, 'active', ?, ?, ?, ?, ?)
-    `).run(id, record.location.daemonId, record.location.hostname, record.location.projectId, record.threadId, record.location.settledAt);
+        relationship_id, relationship_kind, child_daemon_id, child_hostname, child_project_id, thread_id, settled_at, name
+      ) VALUES (?, 'active', ?, ?, ?, ?, ?, ?)
+    `).run(
+      id, record.location.daemonId, record.location.hostname, record.location.projectId, record.threadId,
+      record.location.settledAt, record.name,
+    );
   }
 
   private writeMetadata(id: string, record: Omit<WorkbenchSubagentRelationship, "threadId" | "location">) {
     this.database.prepare(`
-      INSERT INTO workbench_subagent_relationship_metadata(relationship_id, cwd, name, title, profile_id, profile_name)
-      VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(relationship_id) DO UPDATE SET
-        cwd = excluded.cwd, name = excluded.name,
-        title = excluded.title, profile_id = excluded.profile_id, profile_name = excluded.profile_name
-    `).run(id, record.cwd, record.name, record.title, record.profileId, record.profileName);
+      INSERT INTO workbench_subagent_relationship_metadata(relationship_id, cwd, title, profile_id, profile_name)
+      VALUES (?, ?, ?, ?, ?) ON CONFLICT(relationship_id) DO UPDATE SET
+        cwd = excluded.cwd, title = excluded.title, profile_id = excluded.profile_id, profile_name = excluded.profile_name
+    `).run(id, record.cwd, record.title, record.profileId, record.profileName);
   }
 
   private readRow(row: RelationshipRow): WorkbenchStoredSubagent {

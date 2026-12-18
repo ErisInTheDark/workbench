@@ -180,7 +180,7 @@ export default function ThreadWorkbenchCommandItem({
     </div>;
   }
   if (operation.kind === "threadTitle") {
-    return <ThreadTitleCommandItem failureText={output} outcome={outcome} title={operation.title} />;
+    return <ThreadTitleCommandItem failureText={output} naming={operation.naming} outcome={outcome} title={operation.title} />;
   }
   if (operation.kind === "threadStatus") {
     return <ThreadStatusCommandItem failureText={output} outcome={outcome} status={operation.status} />;

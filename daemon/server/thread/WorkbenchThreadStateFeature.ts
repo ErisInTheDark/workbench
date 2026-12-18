@@ -77,7 +77,8 @@ export interface WorkbenchThreadStateFeatureContext {
   readComposerProfiles?: () => Promise<WorkbenchComposerProfileStorePayload>;
   recordComposerProfileUsage?: (profileId: string, at: number) => Promise<void>;
   recordComposerModelUsage?: (harness: WorkbenchHarness, modelId: string, at: number) => Promise<void>;
-  database: WorkbenchThreadStateStoreDatabase & Pick<WorkbenchDatabaseController, "recordTurnProfile" | "readLatestTurnProfile">;
+  database: WorkbenchThreadStateStoreDatabase
+    & Pick<WorkbenchDatabaseController, "recordTurnProfile" | "readLatestTurnProfile" | "claimThreadAgentName">;
   /** Keyed by project id: one root can belong to several projects, so a root path cannot name the project. */
   gitArcs: {
     blocksThreadSettlement(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<boolean>;
@@ -267,6 +268,7 @@ export default class WorkbenchThreadStateFeature {
       ),
       ...(context.settlementHold ? { settlementHold: (threadId: WorkbenchThreadId) => context.settlementHold!(threadId) } : {}),
       runGitArcOwnershipTransition: async (threadId, operation) => await context.transitions.ownership([threadId], operation),
+      claimAgentName: (threadId, candidates, at) => context.database.claimThreadAgentName(threadId, candidates, at),
       threadStateStore: new WorkbenchThreadStateStore(context.database),
     });
     this.unsubscribeItemActivity = context.itemActivity?.subscribeItemActivity(async (activity) => {

@@ -732,11 +732,11 @@ test("schema constraints reject invalid thread state and mismatched item augment
         ('historical-child', 'subagent', 'Child', 2, 1),
         ('replacement-child', 'subagent', 'Replacement', 4, 1);
       INSERT INTO workbench_subagent_thread_states
-        VALUES ('historical-child', 'subagent', 'parent', 'C:/project', 'child', 'profile', 'Profile', 0, 1, 2, 0);
+        VALUES ('historical-child', 'subagent', 'parent', 'C:/project', 'profile', 'Profile', 0, 1, 2, 0);
     `);
     assert.doesNotThrow(() => database.exec(`
       INSERT INTO workbench_subagent_thread_states
-        VALUES ('replacement-child', 'subagent', 'parent', 'C:/project', 'child', 'profile', 'Profile', 0, 3, 4, 0);
+        VALUES ('replacement-child', 'subagent', 'parent', 'C:/project', 'profile', 'Profile', 0, 3, 4, 0);
     `));
     assert.throws(() => database.prepare(`
       INSERT INTO workbench_threads(

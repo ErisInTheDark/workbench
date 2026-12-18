@@ -1,10 +1,11 @@
 /*
  * Exports:
- * - threadFactRequests: database requests for thread-owned facts: skills, instruction selection and pinned layers, goals, vis, todos, background questionnaires, addressed feedback, task slices, workflow settings,
+ * - threadFactRequests: database requests for thread-owned facts: skills, instruction selection and pinned layers, goals, vis, todos, background questionnaires, addressed feedback, task slices, workflow settings, agent names,
  *   summary fact seeds (including networked daemons and held agent messages) and batched runtime facts.
  */
 import type { ThreadSummaryFacts } from "workbench-shared/workbench/thread/thread-summary";
-import { DaemonIdSchema } from "workbench-shared/workbench/identity";
+import { DaemonIdSchema, type WorkbenchThreadId } from "workbench-shared/workbench/identity";
+import WorkbenchThreadAgentNameStore from "../thread-state/WorkbenchThreadAgentNameStore.ts";
 import WorkbenchNetworkHistoryStore from "../../network/WorkbenchNetworkHistoryStore.ts";
 import WorkbenchSubagentRelationshipRepository from "../thread-state/WorkbenchSubagentRelationshipRepository.ts";
 import WorkbenchThreadAddressedFeedbackStore, { type ThreadAddressedFeedbackCommand } from "../feedback/WorkbenchThreadAddressedFeedbackStore.ts";
@@ -52,6 +53,11 @@ export const threadFactRequests = {
   }),
   executeThreadWorkflowSettings: defineDatabaseRequest({
     run: ({ database }, command: ThreadWorkflowSettingsCommand) => new WorkbenchThreadWorkflowSettingsStore(database).execute(command),
+  }),
+  claimThreadAgentName: defineDatabaseRequest({
+    run: ({ database }, threadId: WorkbenchThreadId, candidates: readonly string[], at: number) => (
+      new WorkbenchThreadAgentNameStore(database).claim(threadId, candidates, at)
+    ),
   }),
   /**
    * Every thread's stored summary facts (required todo, addressed feedback, background questionnaire, pending slice and held agent

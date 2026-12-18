@@ -7,6 +7,7 @@ import Database from "better-sqlite3";
 import { installWorkbenchDatabaseSchema } from "../database/workbench-database-schema";
 import WorkbenchThreadStateRelationalRepository from "../database/thread-state/WorkbenchThreadStateRelationalRepository";
 import WorkbenchTurnProfileRepository from "../database/thread-state/WorkbenchTurnProfileRepository";
+import WorkbenchThreadAgentNameStore from "../database/thread-state/WorkbenchThreadAgentNameStore";
 import type WorkbenchDatabaseController from "../database/WorkbenchDatabaseController";
 import WorkbenchSubagentRelationshipRepository from "../database/thread-state/WorkbenchSubagentRelationshipRepository";
 import WorkbenchTranscriptIdentityRepository from "../database/transcript/WorkbenchTranscriptIdentityRepository";
@@ -100,9 +101,10 @@ export function createThreadStateTestDatabase(sqlite = new Database(":memory:"))
     if (questionnaire?.itemId) items.admit({ threadId: record.threadId, itemId: WorkbenchItemIdSchema.parse(questionnaire.itemId), sources: [] });
   };
   const database: WorkbenchThreadStateStoreDatabase & WorkbenchSubagentPersistence
-    & Pick<WorkbenchDatabaseController, "recordTurnProfile" | "readLatestTurnProfile"> & {
+    & Pick<WorkbenchDatabaseController, "recordTurnProfile" | "readLatestTurnProfile" | "claimThreadAgentName"> & {
     commitThreadState(changes: WorkbenchThreadStateCommit): Promise<void>;
   } = {
+    claimThreadAgentName: async (threadId, candidates, at) => new WorkbenchThreadAgentNameStore(sqlite).claim(threadId, candidates, at),
     recordTurnProfile: async (threadId, turnId, profile) => {
       new WorkbenchTurnProfileRepository(sqlite).record(threadId, turnId, profile);
     },

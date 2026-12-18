@@ -25,6 +25,8 @@ import ThreadGenericItem from "../ThreadGenericItem";
 import ThreadIncomingAgentMessageGroup from "../ThreadIncomingAgentMessageGroup";
 import ThreadMessageTimestamp from "../ThreadMessageTimestamp";
 import ThreadModeDivider from "../ThreadModeDivider";
+import { readThreadStateName } from "../ThreadTitleCommandItem";
+import { formatToolCallOutput } from "../format-thread-tool-call";
 import ThreadProofOfWorkItem from "../ThreadProofOfWorkItem";
 import ThreadSkillMcpCard from "../ThreadSkillMcpCard";
 import ThreadSleepItem from "../ThreadSleepItem";
@@ -45,6 +47,12 @@ import ThreadUserMessageItem, { ThreadUserMessageSequence } from "./ThreadUserMe
 import { getActiveItemStartedAtMs } from "./transcript-blocks";
 
 type Timeline = readonly WorkbenchThreadItemTimelineEntry[] | undefined;
+
+/** The name a thread_state call that offered names took, as its result reports it. */
+function readNamedInCall(item: Extract<ThreadRenderableBlock, { kind: "modeSwitch" }>["items"][number] | undefined) {
+  if (item?.type !== "mcpToolCall" || !readThreadStateCall(item)?.state.names) return null;
+  return readThreadStateName(formatToolCallOutput({ content: item.result?.content, fallback: null }));
+}
 type ActivityRunBlock = Extract<ThreadRenderableBlock, { kind: "activityRun" }>;
 type ItemBlock = Extract<ThreadRenderableBlock, { kind: "item" }>;
 type CardHistoryBlock = Extract<ThreadRenderableBlock, { kind: "cardHistory" }>;
@@ -275,6 +283,7 @@ function ThreadRenderableBlockViewComponent ({
       return (
         <ThreadModeDivider
           mode={block.mode}
+          name={readNamedInCall(block.items[0])}
           proofs={[...block.earlier, ...block.items]}
           processDocuments={readThreadStateCall(block.items[0])?.state.processDocuments ?? null}
           title={readThreadStateCall(block.items[0])?.state.title ?? null}

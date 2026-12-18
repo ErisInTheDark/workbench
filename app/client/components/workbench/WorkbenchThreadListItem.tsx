@@ -47,6 +47,7 @@ import LoaderIcon from "./LoaderIcon";
 import { getThreadRowActions, type ThreadRowAction } from "./thread-row-actions";
 import { SIDEBAR_MOTION_KEY_ATTRIBUTE } from "./sidebar/SidebarMotionController";
 import { swapMotionClassName, textSwapMotionClassName } from "../../tailwind/enter-motion-classes";
+import { ThreadAgentNamedTitle, useLeadingAgentName } from "./thread-view/ThreadAgentName";
 
 /**
  * A placed row whose thread summary has not landed: its title and activity show at once, a spinner holds the status
@@ -227,9 +228,13 @@ export default function WorkbenchThreadListItem({
       : entry.draft.attachments.filter(item => (item.kind ?? "image") !== "image").length;
   const draftReferenceKinds = entry.entryKind !== "draft" ? []
     : isPinnedDraftSummaryEntry(entry) ? entry.referenceKinds : entry.draft.referenceKinds;
+  const ownName = entry.entryKind === "thread" && "name" in entry ? entry.name : undefined;
+  const leadingName = useLeadingAgentName(ownName);
   const titleContent = <span className="inline-flex min-w-0 items-center gap-1">
     <WorkbenchDraftTitleIcons hasImages={hasDraftImages} referenceKinds={draftReferenceKinds} />
-    <span className={`truncate ${textSwapMotionClassName}`} key={entry.title}>{entry.title}</span>
+    <span className={`truncate ${textSwapMotionClassName}`} key={entry.title}>
+      {leadingName ? <ThreadAgentNamedTitle name={leadingName} title={entry.title} /> : entry.title}
+    </span>
   </span>;
   const archived = entry.entryKind === "thread" && group === "archived";
   // A settled thread keeps its stored pin only for restoring, so it never shows as pinned.
@@ -253,7 +258,7 @@ export default function WorkbenchThreadListItem({
     heldAgentMessageCount={badgeCounts.heldAgentMessages} hidden={hiddenDetails} proposalCount={badgeCounts.proposals}
     questionnaireCount={badgeCounts.questionnaires} stashedCount={badgeCounts.stash} requiredTodoCount={badgeCounts.todos}
   />;
-  const rowName = `${projectName}${entry.title}${hasDraftImages ? ", includes image" : ""}, ${status}${gitWorkLabels.length ? `, ${gitWorkLabels.join(", ")}` : ""}${group === "snoozed" ? ", snoozed" : ""}${pinned ? ", pinned" : ""}, ${formatLongTimestamp(activityAt)}`;
+  const rowName = `${projectName}${leadingName ? `${leadingName} ` : ""}${entry.title}${hasDraftImages ? ", includes image" : ""}, ${status}${gitWorkLabels.length ? `, ${gitWorkLabels.join(", ")}` : ""}${group === "snoozed" ? ", snoozed" : ""}${pinned ? ", pinned" : ""}, ${formatLongTimestamp(activityAt)}`;
   const dimmed = !selected && (dimmedOverride ?? (group === "snoozed" || group === "settled" || archived));
   const restingDraft = entry.entryKind === "draft" && !isLaunchingDraftEntry(entry);
   const hasDashedBorder = restingDraft || (!waiting && (lifecycle?.kind === "needsAttention" || lifecycle?.kind === "stopped"));
@@ -328,7 +333,7 @@ export default function WorkbenchThreadListItem({
           <a
             data-workbench-sidebar-thread-link="true"
             {...tooltip(isDragActive || !(showTooltip || trailing === undefined) ? null : showTooltip
-              ? <ThreadTooltipContent activityAt={activityAt} claimCount={claimCount} claimsTarget={claimsTargetFor(entry)} extraDetails={tooltipDetails} Icon={Icon} projectId={projectId} snoozed={group === "snoozed"} status={tooltipStatus} statusClassName={statusClassName} stashed={stashed} subagentClaims={subagentClaims} title={entry.title} identity={entry.entryKind === "draft" ? undefined : { threadId: entry.threadId }} />
+              ? <ThreadTooltipContent activityAt={activityAt} claimCount={claimCount} ownName={ownName} claimsTarget={claimsTargetFor(entry)} extraDetails={tooltipDetails} Icon={Icon} projectId={projectId} snoozed={group === "snoozed"} status={tooltipStatus} statusClassName={statusClassName} stashed={stashed} subagentClaims={subagentClaims} title={entry.title} identity={entry.entryKind === "draft" ? undefined : { threadId: entry.threadId }} />
               // Without the rich tooltip, the row still offers the full time its pointer-transparent timestamp cannot.
               : `Last activity: ${formatLongTimestamp(activityAt)}`, { interactive: showTooltip, placement: showTooltip ? "right" : "top", ref: anchorRef })}
             draggable={draggable}

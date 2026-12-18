@@ -332,7 +332,8 @@ export type WorkbenchSpecializedOperation =
   | { kind: "subagent"; operation: WorkbenchSubagentOperation }
   | { kind: "threadRecall"; operation: WorkbenchThreadRecallOperation }
   | { kind: "threadStatus"; status: "blocked" | "completed" }
-  | { kind: "threadTitle"; title: string }
+  /** `naming`: the call also offered names, so its result names the agent. A naming call without a title has none. */
+  | { kind: "threadTitle"; title: string | null; naming: boolean }
   | { kind: "mcpDownload"; server: string; url: string; name: string | null }
   /** `changed` names what the edit sets, as its card says it; `deliveryDetails` is the new notes when it sets any. */
   | { kind: "mcpEditSubscription"; changed: string[]; deliveryDetails: string | null };
@@ -1012,7 +1013,8 @@ export function getWorkbenchCommandRoute(
           : simple("workbench-cli.thread-state", actionTarget("Clearing ", target), actionTarget("Cleared ", target));
       }
       const title = readString(args.title);
-      if (title) return specialized("workbench-cli.task-title-set", { kind: "threadTitle", title }, "Naming task");
+      const naming = Array.isArray(args.names);
+      if (title || naming) return specialized("workbench-cli.task-title-set", { kind: "threadTitle", title: title || null, naming }, "Naming task");
       const mode = readString(args.mode);
       if (mode) return simple("workbench-cli.thread-state", actionTarget("Entering ", mode), actionTarget("Entered ", mode));
       if (args.proofs || args.notApplicable) {
@@ -1137,7 +1139,7 @@ export function getWorkbenchCommandRoute(
       return simple("workbench-cli.task-title-get", actionTarget("Checking ", "task title"), actionTarget("Checked ", "task title"));
     case "task_set": {
       const title = readString(args.title);
-      return title ? specialized("workbench-cli.task-title-set", { kind: "threadTitle", title }, "Naming task") : null;
+      return title ? specialized("workbench-cli.task-title-set", { kind: "threadTitle", title, naming: false }, "Naming task") : null;
     }
     case "task_completed":
       return specialized("workbench-cli.task-status", { kind: "threadStatus", status: "completed" }, "Marking task completed");

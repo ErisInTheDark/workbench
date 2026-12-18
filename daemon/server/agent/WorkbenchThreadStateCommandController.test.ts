@@ -2,14 +2,16 @@
  * No production exports. Tests thread_state ordering: a refused, undeclared, unpaired, unannounced or unrecovered mode or status applies
  * nothing else (open background questionnaires never refuse one, and every report lists them), a refused title
  * stops the status, an accepted call retitles before setting status, only an applied call stores its lists, and process documents are admitted
- * first, name any the new list drops, and are backed up on a mode switch.
+ * first, name any the new list drops, and are backed up on a mode switch. An unnamed top-level thread is refused until it names
+ * itself, the name locks before anything else applies, and a locked name never changes.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ProofOfWorkChecklist } from "workbench-shared/workbench/thread/proof-of-work";
 import type { WorkbenchBackgroundQuestionnaire } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkflowLedgerEntry, WorkflowMode } from "workbench-shared/workbench/thread/workflow-modes";
-import WorkbenchThreadStateCommandController from "./WorkbenchThreadStateCommandController";
+import type { WorkbenchThreadAgentNameClaim } from "../database/thread-state/WorkbenchThreadAgentNameStore";
+import WorkbenchThreadStateCommandController, { type WorkbenchThreadAgentName } from "./WorkbenchThreadStateCommandController";
 
 const review: ProofOfWorkChecklist = { id: "review", hidden: false, items: [{ id: "review.coverage", label: "Coverage" }] };
 const compaction: ProofOfWorkChecklist = { id: "compaction", hidden: false, items: [{ id: "compaction.narrative", label: "Narrative" }] };
@@ -30,6 +32,8 @@ function ask(id: number, title: string): WorkbenchBackgroundQuestionnaire {
 function fixture(ledger: WorkflowLedgerEntry[] = [], {
   titleFails = false, listed = [] as readonly string[], admitFails = false, backupFails = false, backedUp = true,
   openQuestionnaires = [] as readonly WorkbenchBackgroundQuestionnaire[],
+  agent = { kind: "topLevel", name: "lumi" } as WorkbenchThreadAgentName,
+  claim = (candidates: readonly string[]): WorkbenchThreadAgentNameClaim => ({ kind: "named", name: candidates[0]! }),
 } = {}) {
   const applied: string[] = [];
   const controller = new WorkbenchThreadStateCommandController({
@@ -59,6 +63,12 @@ function fixture(ledger: WorkflowLedgerEntry[] = [], {
     setStatus: async (_caller, status) => { applied.push(`status:${status}`); },
     readOpenBackgroundQuestionnaires: async () => openQuestionnaires,
     readScratch: async () => "C:/scratch/thread",
+    readAgentName: async () => agent,
+    claimAgentName: async (_threadId, candidates) => {
+      const result = claim(candidates);
+      if (result.kind === "named") applied.push(`name:${result.name}`);
+      return result;
+    },
   });
   const call = async (state: object) => {
     const response = await controller.execute({ cwd: "C:/project", threadId: "thread", state }, new AbortController().signal);
@@ -197,6 +207,48 @@ test("an unchanged backup stays quiet and a failed one is reported without holdi
   assert.equal(failed.status, 200);
   assert.match(failed.body, /Entered Implement/u);
   assert.match(failed.body, /backup failed: disk full/u);
+});
+
+const NAMES = ["stella", "piper", "nova", "mimi", "suki", "bree", "dot", "fern", "wren", "lumi"];
+const unnamed: WorkbenchThreadAgentName = { kind: "topLevel", name: null };
+
+test("an unnamed top-level thread is refused until it names itself, and naming applies before the rest of the call", async () => {
+  const bare = fixture(announced, { agent: unnamed });
+  const refused = await bare.call({ mode: "Implement", title: "New" });
+  assert.equal(refused.status, 400);
+  assert.match(refused.body, /Name yourself first/u);
+  assert.doesNotMatch(refused.body, /Name: /u);
+  assert.deepEqual(bare.applied, []);
+  const naming = fixture(announced, { agent: unnamed });
+  const named = await naming.call({ names: NAMES, mode: "Implement", title: "New" });
+  assert.equal(named.status, 200);
+  assert.deepEqual(naming.applied, ["name:stella", "title:New"]);
+  assert.match(named.body, /^Name: stella\.$/mu);
+});
+
+test("candidates all taken apply nothing else, and a refused mode never locks a name", async () => {
+  const taken = fixture(announced, { agent: unnamed, claim: () => ({ kind: "taken" }) });
+  const result = await taken.call({ names: NAMES, title: "New" });
+  assert.equal(result.status, 400);
+  assert.match(result.body, /hold every candidate/u);
+  assert.deepEqual(taken.applied, []);
+  const gated = fixture(announced, { agent: unnamed });
+  assert.equal((await gated.call({ names: NAMES, mode: "Fixing" })).status, 400);
+  assert.deepEqual(gated.applied, []);
+});
+
+test("a locked name stays: listing it again is accepted, other lists are refused, and subagents never pass names", async () => {
+  const listed = fixture(announced);
+  assert.equal((await listed.call({ names: NAMES.map(name => name.toUpperCase()) })).status, 200);
+  assert.deepEqual(listed.applied, []);
+  const other = fixture(announced);
+  const refused = await other.call({ names: NAMES.slice(0, 9).concat("zara"), title: "New" });
+  assert.equal(refused.status, 400);
+  assert.match(refused.body, /permanently lumi/u);
+  assert.deepEqual(other.applied, []);
+  const child = fixture(announced, { agent: { kind: "subagent", name: "mira" } });
+  assert.match((await child.call({})).body, /^Name: mira\.$/mu);
+  assert.equal((await child.call({ names: NAMES })).status, 400);
 });
 
 test("invalid proofs are rejected before anything runs", async () => {

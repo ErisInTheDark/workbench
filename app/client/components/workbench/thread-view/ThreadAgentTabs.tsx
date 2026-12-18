@@ -241,6 +241,7 @@ export default function ThreadAgentTabs ({
 }) {
   const mainThread = useThread(projectId, { kind: "provider", threadId: ThreadReferenceSchema.parse(mainThreadId) });
   const mainThreadLifecycle = mainThread.entry?.lifecycle ?? null;
+  const mainName = mainThread.entry?.entryKind === "thread" ? mainThread.entry.name ?? null : null;
   const landing = useReferenceLanding();
   const reportError = useWorkbenchShellError();
   if (!tabs.length && !hasSettledSubagents) return null;
@@ -283,7 +284,7 @@ export default function ThreadAgentTabs ({
               <ThreadFileDropTarget onDrop={landFiles({ kind: "provider", threadId: parentThreadId })} selectionPriority={300} />
             )}
             <ThreadLifecycleStatusIcon lifecycle={mainThreadLifecycle} />
-            <span>Main agent</span>
+            {mainName ? <ThreadAgentName thread={{ agentNickname: mainName }} /> : <span>Main agent</span>}
           </Tab>
         )}
       </ThreadIdDraggable>

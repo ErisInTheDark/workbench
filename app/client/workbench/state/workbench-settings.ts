@@ -176,6 +176,7 @@ function normalizeGlobalWorkbenchSettings(value: unknown): WorkbenchGlobalSettin
   const candidate = isRecord(value) ? value : {};
   const legacy = legacyFileOpenPolicy(candidate.fileOpenBehavior);
   return {
+    agentNames: candidate.agentNames === "tooltips" ? "tooltips" : "prominent",
     composerSpellCheck: typeof candidate.composerSpellCheck === "boolean" ? candidate.composerSpellCheck : false,
     editorFontFamily: normalizeEditorFontFamily(candidate.editorFontFamily),
     editorFontSize: clampEditorFontSize(candidate.editorFontSize),
@@ -238,6 +239,7 @@ function normalizeProjectOverride<K extends WorkbenchProjectSettingKey>(
 
 export function createDefaultGlobalWorkbenchSettings(): WorkbenchGlobalSettings {
   return {
+    agentNames: "prominent",
     composerSpellCheck: false,
     editorFontFamily: "sans",
     editorFontSize: DEFAULT_EDITOR_FONT_SIZE,
@@ -551,6 +553,7 @@ export function resolveWorkbenchSettings(
   projectSettings: WorkbenchProjectSettings,
 ): WorkbenchResolvedSettings {
   return {
+    agentNames: globalSettings.agentNames,
     composerSpellCheck: projectSettings.composerSpellCheck.enabled ? projectSettings.composerSpellCheck.value : globalSettings.composerSpellCheck,
     editorFontFamily: projectSettings.editorFontFamily.enabled ? projectSettings.editorFontFamily.value : globalSettings.editorFontFamily,
     editorFontSize: projectSettings.editorFontSize.enabled ? projectSettings.editorFontSize.value : globalSettings.editorFontSize,

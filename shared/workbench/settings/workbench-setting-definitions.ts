@@ -2,6 +2,7 @@
  * Exports:
  * - WorkbenchTheme: available themes.
  * - WorkbenchThreadAnimationStyle: how streamed thread text, items and blocks animate in.
+ * - WorkbenchAgentNamesPlacement: how prominently agents' names show.
  * - WorkbenchEditorFontFamily: editor font choices.
  * - WorkbenchViewableFileOpenDestination: where a file kind with a Workbench view opens.
  * - WorkbenchOtherFileOpenDestination: where files without a Workbench view open.
@@ -22,6 +23,7 @@ import type { ThreadDetailHidden } from "./thread-details";
 
 export type WorkbenchTheme = "default" | "magical-girl" | "winter";
 export type WorkbenchThreadAnimationStyle = "soft" | "calm" | "ink" | "pop" | "glide" | "glow" | "typewriter";
+export type WorkbenchAgentNamesPlacement = "prominent" | "tooltips";
 export type WorkbenchEditorFontFamily = "sans" | "serif" | "mono";
 export type WorkbenchViewableFileOpenDestination = "workbench" | "vscode";
 export type WorkbenchOtherFileOpenDestination = "vscode" | "none";
@@ -30,10 +32,11 @@ export type WorkbenchSettingKey =
   | "theme" | "editorFontFamily" | "editorSpellCheck" | "composerSpellCheck"
   | "editorFontSize" | WorkbenchFileOpenSettingKey | "gitPeerSyncMode"
   | "showUnopenableFiles" | "threadAnimationStyle" | "threadAnimationPerParagraph" | "threadCodeBlockWrap" | "threadCodeDetails"
-  | "threadModeDenials" | "threadUnknownToolCalls" | "userName" | "markTags" | "threadDetailsHidden";
+  | "threadModeDenials" | "threadUnknownToolCalls" | "userName" | "markTags" | "threadDetailsHidden" | "agentNames";
 
 const GLOBAL_ONLY_SETTING_KEYS = [
   "threadAnimationStyle", "threadAnimationPerParagraph", "threadModeDenials", "threadUnknownToolCalls", "threadDetailsHidden",
+  "agentNames",
 ] as const;
 /** Personal preferences that projects never override. */
 export type WorkbenchGlobalOnlySettingKey = typeof GLOBAL_ONLY_SETTING_KEYS[number];
@@ -50,6 +53,8 @@ export const WORKBENCH_FILE_OPEN_SETTING_KEYS = {
 } as const satisfies Record<WorkbenchFileKind | "other", WorkbenchFileOpenSettingKey>;
 
 export interface WorkbenchGlobalSettings {
+  /** Where agents' names show: leading titles in rows, tabs and thread links, or only in hover cards. */
+  agentNames: WorkbenchAgentNamesPlacement;
   composerSpellCheck: boolean;
   editorFontFamily: WorkbenchEditorFontFamily;
   editorFontSize: number;
@@ -95,6 +100,13 @@ export type WorkbenchSettingDefinition<K extends WorkbenchSettingKey = Workbench
 };
 
 export const WORKBENCH_SETTING_DEFINITIONS: { [K in WorkbenchSettingKey]: WorkbenchSettingDefinition<K> } = {
+  agentNames: {
+    description: "", key: "agentNames", label: "Agent names", type: "select",
+    options: [
+      { description: "Names lead titles in thread rows, tabs and thread links.", label: "Before titles", value: "prominent" },
+      { description: "Rows, tabs and thread links show titles; hover cards still name the agent.", label: "In hover cards only", value: "tooltips" },
+    ],
+  },
   gitPeerSyncMode: {
     description: "Default for Pull, across devices and from upstream. Hold Shift to use the other mode once.",
     key: "gitPeerSyncMode", label: "Git sync", type: "select",

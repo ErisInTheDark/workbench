@@ -488,9 +488,11 @@ test("only a promotion turns a subagent's stored state top-level, for local and 
       projectId: testProjectIds.project, records: [top(localId!, "local"), top(remoteId!, "remote")],
       promotedThreadIds: [localId!, remoteId!],
     });
+    // A promoted thread keeps the name its parent gave it, and a stored name never changes.
+    repository.writeRecords([{ ...top(localId!, "local"), name: "renamed" }]);
     const kinds = repository.readRecords({ selection: "threads", threadIds: [localId!, remoteId!] })
-      .map(record => [record.threadId, record.entryKind] as const);
-    assert.deepEqual(new Map(kinds), new Map([[localId, "thread"], [remoteId, "thread"]]));
+      .map(record => [record.threadId, `${record.entryKind}:${record.name}`] as const);
+    assert.deepEqual(new Map(kinds), new Map([[localId, `thread:${localId}`], [remoteId, `thread:${remoteId}`]]));
     assert.deepEqual(database.prepare(`SELECT COUNT(*) AS count FROM workbench_subagent_thread_states`).get(), { count: 0 });
     assert.deepEqual(database.prepare(`SELECT COUNT(*) AS count FROM workbench_remote_subagent_thread_states`).get(), { count: 0 });
     assert.deepEqual(database.pragma("foreign_key_check"), []);
@@ -604,10 +606,11 @@ test("live reads retain parent-status inputs without decoding settled history", 
       if (threadId === child) {
         database.prepare(`
           INSERT INTO workbench_subagent_thread_states(
-            thread_id, thread_kind, parent_thread_id, cwd, name, profile_id, profile_name,
+            thread_id, thread_kind, parent_thread_id, cwd, profile_id, profile_name,
             direct_subagent_index, created_at, updated_at, pinned
-          ) VALUES (?, 'subagent', ?, 'C:/project', 'child', 'profile', 'profile', 0, 1, 1, 0)
+          ) VALUES (?, 'subagent', ?, 'C:/project', 'profile', 'profile', 0, 1, 1, 0)
         `).run(threadId, live);
+        database.prepare("INSERT INTO workbench_thread_agent_names(thread_id, name, named_at) VALUES (?, 'child', 1)").run(threadId);
       } else {
         database.prepare(`
           INSERT INTO workbench_top_level_thread_states(thread_id, thread_kind, archived)

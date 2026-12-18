@@ -31,6 +31,7 @@ import { tooltip } from "../../ui/tooltip-attributes";
 import WorkbenchGitTabLabel from "../git/WorkbenchGitTabLabel";
 import { WorkbenchGitTarget } from "workbench-shared/workbench/navigation/git-route-target";
 import WorkbenchShellTab, { type WorkbenchShellTabFrameProps } from "./WorkbenchShellTab";
+import { ThreadAgentNamedTitle, useLeadingAgentName } from "../thread-view/ThreadAgentName";
 
 export interface WorkbenchTabKindProps {
   frame: WorkbenchShellTabFrameProps;
@@ -130,6 +131,7 @@ function ThreadTab({ frame, route }: WorkbenchTabKindProps) {
   const iconClassName = shown?.statusClassName ?? (draft?.launching ? getWorkbenchThreadStatusClassName("working") : undefined);
   const projectId = thread?.location.projectId ?? null;
   const location = thread?.location ?? draft?.location ?? null;
+  const name = useLeadingAgentName(entry?.entryKind === "thread" ? entry.name : undefined);
   return (
     <WorkbenchShellTab
       {...frame}
@@ -137,7 +139,7 @@ function ThreadTab({ frame, route }: WorkbenchTabKindProps) {
       icon={<Icon className={iconClassName} size={ICON_SIZE} />}
       label={renaming && rename
         ? <ThreadTitleInput className="w-[12rem]" onDone={() => setRenaming(false)} onSave={rename} title={title} />
-        : title}
+        : name ? <ThreadAgentNamedTitle name={name} title={title} /> : title}
       onSelectedActivate={rename ? () => setRenaming(true) : undefined}
       hover={threadHoverTooltip({ thread: entryThreadId && projectId && !renaming ? { projectId, threadId: entryThreadId } : null, title })}
       project={location ? <TabProjectRow location={location} /> : null}

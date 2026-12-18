@@ -288,8 +288,10 @@ export default class WorkbenchThreadMessageController {
     const requestedProject = await this.options.resolveProjectFromCwd(request.cwd, { endpointName: "Workbench message", ownerThreadId: request.callerThreadId });
     const caller = await this.resolveThread(request.callerThreadId, "Workbench message caller", requestedProject.project);
     const relationships = (await this.options.listSubagents(caller.projectId)).subagents;
-    const callerName = caller.thread.name?.trim() || caller.thread.agentNickname?.trim() || "agent";
-    if (await this.sendAcrossDaemons(request, { ...caller, name: callerName }, relationships)) return {};
+    const callerTitle = caller.thread.name?.trim() || caller.thread.agentNickname?.trim() || "agent";
+    const callerEntry = await this.options.threadState.getEntry(caller.projectId, caller.threadId);
+    const callerName = (callerEntry?.entryKind !== "draft" ? callerEntry?.name : undefined) ?? callerTitle;
+    if (await this.sendAcrossDaemons(request, { ...caller, name: callerTitle, senderName: callerName }, relationships)) return {};
     const target = await this.resolveTarget(request, caller.threadId, relationships);
     if (target.threadId === caller.threadId) throw new Error("A thread cannot message itself.");
 
@@ -323,7 +325,7 @@ export default class WorkbenchThreadMessageController {
    */
   private async sendAcrossDaemons(
     request: WorkbenchThreadMessageRequest,
-    caller: { threadId: WorkbenchThreadId; projectId: ProjectId; name: string; thread: { cwd: string } },
+    caller: { threadId: WorkbenchThreadId; projectId: ProjectId; name: string; senderName: string; thread: { cwd: string } },
     relationships: readonly WorkbenchSubagentRelationship[],
   ) {
     const network = this.options.network;
@@ -354,7 +356,7 @@ export default class WorkbenchThreadMessageController {
       const remoteRecord = relationships.find(record => record.location && record.location.daemonId !== self && record.location.settledAt === null
         && record.parentThreadId === parentThreadId && record.threadId !== caller.threadId && record.name.toLocaleLowerCase() === name);
       if (remoteRecord) return await family(remoteRecord.location!.daemonId, remoteRecord.threadId,
-        remoteRecord.parentThreadId === caller.threadId ? PARENT_AGENT_NAME : callerRelationship?.name ?? caller.name);
+        remoteRecord.parentThreadId === caller.threadId ? PARENT_AGENT_NAME : callerRelationship?.name ?? caller.senderName);
       if (!callerRelationship?.parent) return false;
       const localSibling = relationships.some(record => record.parentThreadId === callerRelationship.parentThreadId
         && record.threadId !== caller.threadId && record.name.toLocaleLowerCase() === name);
@@ -366,7 +368,7 @@ export default class WorkbenchThreadMessageController {
     if (!request.threadId) return false;
     if (await this.options.identities.resolve({ threadId: ThreadReferenceSchema.parse(request.threadId) })) return false;
     await network.messageThread({ threadId: caller.threadId, cwd: caller.thread.cwd, title: caller.name, projectId: caller.projectId },
-      request.threadId, { ...message(), senderName: callerRelationship?.name ?? caller.name }, this.lifetime.signal);
+      request.threadId, { ...message(), senderName: callerRelationship?.name ?? caller.senderName }, this.lifetime.signal);
     return true;
   }
 

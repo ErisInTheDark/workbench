@@ -44,7 +44,9 @@ import type { SelectRow } from "../database/schema/schema-definition.ts";
 import type { WorkbenchThreadComposerAttachmentDraft } from "../types.ts";
 import { z } from "workbench-shared/schema";
 import { GitPeerSyncModeSchema, type GitPeerSyncMode } from "../workbench/git/git-peer-contracts";
-import { USER_NAME_MAX_LENGTH, type WorkbenchThreadAnimationStyle } from "../workbench/settings/workbench-setting-definitions.ts";
+import {
+  USER_NAME_MAX_LENGTH, type WorkbenchAgentNamesPlacement, type WorkbenchThreadAnimationStyle,
+} from "../workbench/settings/workbench-setting-definitions.ts";
 import {
   MARK_TAG_COLORS,
   MARK_TAG_LIMIT,
@@ -135,7 +137,8 @@ export type WorkbenchGlobalPreference =
   | { key: "threadDetailsHidden"; value: readonly ThreadDetailHidden[] }
   | { key: "statsPricing"; value: StatsPricing }
   | { key: "statsRange"; value: WorkbenchStatsRange }
-  | { key: "threadAnimationStyle"; value: WorkbenchThreadAnimationStyle };
+  | { key: "threadAnimationStyle"; value: WorkbenchThreadAnimationStyle }
+  | { key: "agentNames"; value: WorkbenchAgentNamesPlacement };
 
 export type WorkbenchProjectPreference =
   | { enabled: boolean; key: "composerSpellCheck" | "editorSpellCheck" | "showUnopenableFiles" | "threadCodeBlockWrap" | "threadCodeDetails"; value: boolean }
@@ -330,6 +333,7 @@ const GlobalPreferenceSchema = z.union([
   z.object({ key: z.literal("markTags"), value: MarkTagsSchema }),
   z.object({ key: z.literal("threadDetailsHidden"), value: ThreadDetailsHiddenSchema }),
   z.object({ key: z.literal("threadAnimationStyle"), value: ThreadAnimationStyleSchema }),
+  z.object({ key: z.literal("agentNames"), value: z.enum(["prominent", "tooltips"]) }),
   z.object({ key: z.literal("statsPricing"), value: StatsPricingSchema }),
   z.object({ key: z.literal("statsRange"), value: WorkbenchStatsRangeSchema }),
 ]);
@@ -444,7 +448,7 @@ export const WorkbenchClientStateIdentitySchema = z.discriminatedUnion("kind", [
     "harness", "theme", "transcriptProjectionMode", "gitPeerSyncMode",
     "openMarkdownFilesWith", "openSvgFilesWith", "openOtherFilesWith", "userName", "markTags", "threadAnimationStyle",
     "threadAnimationPerParagraph", "threadModeDenials", "threadUnknownToolCalls", "composerLimitsDetailed",
-    "statsPricing", "statsRange", "userAway", "threadDetailsHidden",
+    "statsPricing", "statsRange", "userAway", "threadDetailsHidden", "agentNames",
   ]) }),
   z.object({ kind: z.literal("logicalProjectPreference"), logicalProjectId: LogicalProjectIdSchema,
     key: z.enum(logicalProjectPreferenceKeys) }),

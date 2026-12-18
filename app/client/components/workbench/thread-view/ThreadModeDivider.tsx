@@ -1,15 +1,15 @@
 /*
  * Exports:
  * - default ThreadModeDivider: the heading a workflow mode switch opens across the thread: a hairline and glow
- *   fading down behind what follows and out at both edges, in the mode's declared colour, with its declared icon and name, a retitle and any
- *   process documents beside it, opening onto the proofs filed on the way in. Tags, mode_set and thread_state all draw it.
+ *   fading down behind what follows and out at both edges, in the mode's declared colour, with its declared icon and name, a retitle, the
+ *   agent's chosen name and any process documents beside it, opening onto the proofs filed on the way in. Tags, mode_set and thread_state all draw it.
  */
 import { useContext, type CSSProperties, type ReactNode } from "react";
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { findWorkflowMode, type ModeIcon } from "workbench-shared/workbench/thread/workflow-modes";
 import { formatThreadStateChangeMode } from "../../../workbench/markdown/markdown-parse";
 import { resolveThreadTextColor } from "../../../workbench/markdown/thread-emphasis-markup";
-import { CircleDotIcon, ClipboardListIcon, FlagIcon, PaletteIcon, SearchIcon, SquarePenIcon } from "../workbench-icons";
+import { BotIcon, CircleDotIcon, ClipboardListIcon, FlagIcon, PaletteIcon, SearchIcon, SquarePenIcon } from "../workbench-icons";
 import { getThreadTextColorStyle } from "./thread-markdown-emphasis-colors";
 import { ThreadProofOfWorkList, useThreadProofOfWork } from "./ThreadProofOfWorkItem";
 import { ThreadWorkflowModeCatalogueContext } from "./use-workflow-mode-catalogue";
@@ -29,10 +29,12 @@ function readModeColor(color: string | null | undefined): { className: string; s
   return { className: paint.className ?? "", style: paint.style };
 }
 
-export default function ThreadModeDivider({ actions, mode, processDocuments = null, proofs = [], title }: {
+export default function ThreadModeDivider({ actions, mode, name = null, processDocuments = null, proofs = [], title }: {
   /** Controls a markdown section offers beside its mode line. */
   actions?: ReactNode;
   mode: string;
+  /** The name the agent took in the same call. */
+  name?: string | null;
   /** Process documents the switch set; empty when it cleared them. */
   processDocuments?: readonly string[] | null;
   /** Filing calls whose proofs the line opens onto. */
@@ -52,7 +54,12 @@ export default function ThreadModeDivider({ actions, mode, processDocuments = nu
         </span>
         {title ? (
           <span className="inline-flex min-w-0 items-center gap-1.5 opacity-70">
-            <span>·</span><FlagIcon size={14} /><span className="truncate">{title}</span>
+            <span>·</span><FlagIcon size={14} /><span className="truncate">{name ? <><span className="font-semibold">{name}</span> {title}</> : title}</span>
+          </span>
+        ) : null}
+        {name && !title ? (
+          <span className="inline-flex min-w-0 items-center gap-1.5 opacity-70" data-thread-state-change-name="true">
+            <span>·</span><BotIcon size={14} /><span className="truncate">named {name}</span>
           </span>
         ) : null}
         {processDocuments ? (

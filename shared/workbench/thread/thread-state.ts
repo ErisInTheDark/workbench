@@ -719,6 +719,8 @@ const TopLevelEntrySchema = SidebarCommonSchema.extend({
   gitArc: WorkbenchGitArcLifecycleStateSchema.nullable().optional(),
   gitArcPlan: WorkbenchGitArcPlanStateSchema.nullable().optional(),
   gitCommitHistory: WorkbenchThreadGitCommitHistorySchema.optional(),
+  /** The agent's name, as subagent entries carry theirs; absent until the agent names itself. */
+  name: z.string().trim().min(1).optional(),
   /** Derived from accepted history on read and latched from live committed proposals; never stored. */
   hasAcceptedCommits: z.literal(true).optional(),
   provider: ThreadProviderSchema,

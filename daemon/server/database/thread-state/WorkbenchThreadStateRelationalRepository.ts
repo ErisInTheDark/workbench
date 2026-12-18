@@ -84,7 +84,7 @@ const PROJECT_PROFILE_TABLES = {
 // A subagent's state lives in exactly one of the local or remote-parent tables; `child` reads whichever holds it.
 const SELECT_THREAD_STATES = `
   SELECT state.*, ${threadProviderSql("state.thread_id")} AS provider_id, thread.project_id, top.archived, top.order_at,
-    child.parent_thread_id, child.parent_daemon_id, child.parent_hostname, child.cwd, child.name, child.profile_id,
+    child.parent_thread_id, child.parent_daemon_id, child.parent_hostname, child.cwd, agent.name, child.profile_id,
     child.profile_name, child.direct_subagent_index, child.created_at, child.updated_at, child.pinned AS child_pinned,
     lifecycle.lifecycle_kind, lifecycle.reason, lifecycle.settled, lifecycle.turn_id,
     lifecycle.request_key, lifecycle.agent_status, lifecycle.error_text, lifecycle.resume_at, lifecycle.resume_when_reachable,
@@ -94,14 +94,15 @@ const SELECT_THREAD_STATES = `
   LEFT JOIN workbench_thread_lifecycle lifecycle ON lifecycle.thread_id = state.thread_id
   LEFT JOIN workbench_top_level_thread_states top ON top.thread_id = state.thread_id
   LEFT JOIN (
-    SELECT thread_id, parent_thread_id, NULL AS parent_daemon_id, NULL AS parent_hostname, cwd, name, profile_id, profile_name,
+    SELECT thread_id, parent_thread_id, NULL AS parent_daemon_id, NULL AS parent_hostname, cwd, profile_id, profile_name,
       direct_subagent_index, created_at, updated_at, pinned
     FROM workbench_subagent_thread_states
     UNION ALL
-    SELECT thread_id, parent_thread_id, parent_daemon_id, parent_hostname, cwd, name, profile_id, profile_name,
+    SELECT thread_id, parent_thread_id, parent_daemon_id, parent_hostname, cwd, profile_id, profile_name,
       direct_subagent_index, created_at, updated_at, pinned
     FROM workbench_remote_subagent_thread_states
   ) child ON child.thread_id = state.thread_id
+  LEFT JOIN workbench_thread_agent_names agent ON agent.thread_id = state.thread_id
   LEFT JOIN workbench_thread_retention retention ON retention.thread_id = state.thread_id
 `;
 
@@ -558,7 +559,7 @@ export default class WorkbenchThreadStateRelationalRepository {
       if (owner.project_id !== this.projects.resolveStoredReference(record.projectId)) throw new Error("Subagent state belongs to another project.");
       const facts = {
         thread_id: threadId, thread_kind: threadKind, parent_thread_id: record.parentThreadId,
-        cwd: record.cwd, name: record.name, profile_id: record.profileId, profile_name: record.profileName,
+        cwd: record.cwd, profile_id: record.profileId, profile_name: record.profileName,
         direct_subagent_index: record.directSubagentIndex ?? 0, created_at: record.createdAt,
         updated_at: record.updatedAt, pinned: Number(record.pinned),
       };
@@ -568,6 +569,11 @@ export default class WorkbenchThreadStateRelationalRepository {
           ...facts, parent_daemon_id: record.parentDaemonId, parent_hostname: record.parentHostname ?? "",
         });
       } else this.writeDomainFact("workbench_subagent_thread_states", ["thread_id"], facts);
+    }
+    // An agent name is permanent: the first stored one wins over any later record.
+    if (record.name !== undefined) {
+      this.database.prepare("INSERT OR IGNORE INTO workbench_thread_agent_names(thread_id, name, named_at) VALUES (?, ?, ?)")
+        .run(threadId, record.name, record.activityAt);
     }
   }
 
@@ -711,6 +717,7 @@ export default class WorkbenchThreadStateRelationalRepository {
       if (row.archived === null) throw new Error("Top-level thread metadata is incomplete.");
       return settleWorkbenchQuestionnaireWait({
         ...common, entryKind: "thread" as const, ...(row.order_at === null ? {} : { orderAt: row.order_at }),
+        ...(row.name === null ? {} : { name: row.name }),
         metadata: row.archived
           ? { archived: true as const, pinned: false as const, snoozed: false as const }
           : { archived: false as const, pinned: false, snoozed: false },

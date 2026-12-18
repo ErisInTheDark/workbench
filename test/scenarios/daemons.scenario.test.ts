@@ -15,7 +15,7 @@ import { WorkspaceThreadActionResultSchema } from "../../shared/workbench/worksp
 import IsolatedWorkbench from "./IsolatedWorkbench";
 import FakeThreadModelServer, { type FakeThreadAction } from "./FakeThreadModelServer";
 import ProviderThreadJourney from "./ProviderThreadJourney";
-import { fakeCodexTool, SCENARIO_COMPLETION } from "./provider-boundary-journey";
+import { fakeCodexTool, SCENARIO_COMPLETION, SCENARIO_NAMES, SCENARIO_SUBAGENT_COMPLETION } from "./provider-boundary-journey";
 
 const STALL_MS = 120_000;
 
@@ -44,10 +44,11 @@ async function codexProfile(): Promise<WorkbenchComposerProfile> {
  * One scripted turn. Its last tool marks the task completed, so its end never wakes an unfinished-turn continuation.
  * `incoming` must be in the message that started it.
  */
-function turn({ incoming = [], steps = [], text }: {
-  incoming?: readonly string[]; steps?: readonly FakeThreadAction[]; text: string;
+function turn({ incoming = [], steps = [], subagent = false, text }: {
+  incoming?: readonly string[]; steps?: readonly FakeThreadAction[]; subagent?: boolean; text: string;
 }): FakeThreadAction[] {
-  const [first, ...rest] = [...steps, { tool: { nameSuffix: "thread_state", arguments: SCENARIO_COMPLETION } }, { text }] as FakeThreadAction[];
+  const completion = subagent ? SCENARIO_SUBAGENT_COMPLETION : SCENARIO_COMPLETION;
+  const [first, ...rest] = [...steps, { tool: { nameSuffix: "thread_state", arguments: completion } }, { text }] as FakeThreadAction[];
   return [incoming.length ? { ...first!, requiredPromptText: incoming } : first!, ...rest];
 }
 
@@ -246,6 +247,10 @@ test("threads on two daemons network only through the app relay and the target's
     // while they work. T and its local child Ada share A's fake, each on its own lane.
     mark("a folder grant lets T list B's profiles and create Bea there");
     const tool = (nameSuffix: string, args: Record<string, unknown>): FakeThreadAction => ({ tool: { nameSuffix, arguments: args } });
+    // Every settle needs the triage checklist filed since the previous one.
+    const triage = (child: string) => tool("thread_state", { proofs: {
+      "triage.findings": `${child} reported no findings: its fixture task only proves it ran.`,
+    } });
     fakeA.enqueueLane("Message U.", [
       tool("subagent_profiles", { folder: "tower" }),
       tool("subagent_create", {
@@ -261,19 +266,20 @@ test("threads on two daemons network only through the app relay and the target's
       fakeCodexTool("subagent_wait", { names: ["Ada"], yield_ms: 60_000 }),
       fakeCodexTool("subagent_wait", { names: ["Bea"], yield_ms: 60_000 }),
       tool("subagent_promote", { names: ["Bea"] }),
+      triage("Ada"),
       tool("subagent_settle", { names: ["Ada"] }),
       ...turn({ text: "Children settled." }),
     ]);
     fakeB.enqueue([
-      ...turn({ incoming: ["Say done."], text: "Bea is done." }),
+      ...turn({ incoming: ["Say done."], subagent: true, text: "Bea is done." }),
       ...turn({ incoming: ["Message Ada."], steps: [tool("message_agent", { name: "Ada", message: "hi Ada", userVisibleSimpleVersion: "Hi." })],
-        text: "Bea messaged Ada." }),
+        subagent: true, text: "Bea messaged Ada." }),
     ]);
     fakeA.enqueueLane("Wait for Bea.", [
-      ...turn({ incoming: ["Wait for Bea."], text: "Ada waits." }),
-      ...turn({ text: "Ada heard Bea." }),
+      ...turn({ incoming: ["Wait for Bea."], subagent: true, text: "Ada waits." }),
+      ...turn({ subagent: true, text: "Ada heard Bea." }),
       ...turn({ steps: [tool("message_agent", { parent: true, message: "Bea reached me.", userVisibleSimpleVersion: "Bea reached me." })],
-        text: "Ada told T." }),
+        subagent: true, text: "Ada told T." }),
     ]);
     const orchestration = await tJourney.submit("Orchestrate children across daemons.");
     const folderPrompt = await tJourney.pending("decision");
@@ -331,7 +337,7 @@ test("threads on two daemons network only through the app relay and the target's
     const promoted = (await tJourney.durable()).turns.flatMap(turn => turn.items.map(item => ({ turnId: turn.id, item })))
       .find(({ item }) => (item as { tool?: unknown }).tool === "subagent_promote");
     assert.ok(promoted, "T's transcript must hold its promote item");
-    fakeA.enqueueLane("Message U.", turn({ incoming: ["your subagent again"], steps: [tool("subagent_settle", { names: ["Bea"] })], text: "Bea settled again." }));
+    fakeA.enqueueLane("Message U.", turn({ incoming: ["your subagent again"], steps: [triage("Bea"), tool("subagent_settle", { names: ["Bea"] })], text: "Bea settled again." }));
     await a.daemon.threads.subagent.takeBack({ threadId: tId, turnId: promoted.turnId, itemId: promoted.item.id, childThreadId: bea });
     const relinked = await poll(() => b.threadSummary(bea, signal), summary => summary?.summary.row.entryKind === "subagent", signal, fakes);
     assert.equal(relinked?.summary.row.entryKind === "subagent" && relinked.summary.row.parentThreadId, tId, "Bea must be T's subagent again");
@@ -343,7 +349,7 @@ test("threads on two daemons network only through the app relay and the target's
 
     mark("a remote child's Git claim wait wakes its parent without ending the child");
     fakeB.enqueue(turn({ steps: [
-      tool("thread_state", { mode: "Inspect" }),
+      tool("thread_state", { mode: "Inspect", names: SCENARIO_NAMES }),
       tool("git_plan_start", { intentName: "hold claim-wait fixture", addPaths: ["claim-wait-proof.txt"] }),
     ], text: "Holding the fixture claim." }));
     const blockerId = await b.launchDraft(projectB.id, selection(profile), "Hold a fixture claim.");
@@ -354,7 +360,7 @@ test("threads on two daemons network only through the app relay and the target's
       tool("thread_state", { mode: "Inspect" }),
       tool("git_plan_claims", { intentName: "wait for fixture claim", addPaths: ["claim-wait-proof.txt"] }),
       fakeCodexTool("git_arc_wait", {}),
-      ...turn({ steps: [tool("git_arc_release", {})], text: "Cora acquired and released the claim." }),
+      ...turn({ steps: [tool("git_arc_release", {})], subagent: true, text: "Cora acquired and released the claim." }),
     ]);
     fakeA.enqueueLane("Message U.", [
       tool("thread_state", { proofs: {
@@ -371,6 +377,7 @@ test("threads on two daemons network only through the app relay and the target's
       tool("subagent_list", {}),
       fakeCodexTool("message_wait", { threadIds: [strangerId] }),
       fakeCodexTool("subagent_wait", { names: ["Cora"], yield_ms: 60_000 }),
+      triage("Cora"),
       tool("subagent_settle", { names: ["Cora"] }),
       ...turn({ text: "Observed and resolved the remote claim wait." }),
     ]);

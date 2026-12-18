@@ -166,6 +166,9 @@ const databaseReleases = Object.freeze({
   threadGrants: release(156, "114af734a369827a963c3703541f2c80d403deaa9c55443fedbf507bc3664b69"),
   threadUsageLimit: release(157, "0c39eb256ed71c98a6ca5ee59c480a481db5c10004a22d2943d1d7e8ad870f99"),
   mcpEventPause: release(158, "cb9a4fe7f9a9750505cbc7ca0e81875303e5c59b82a5d688c8f082db362612ab"),
+  threadAgentNames: release(159, "5039110a580bfc69865debe9203cf943bff317c39c438fcbfc375a1a86b0cfc9"),
+  threadAgentNameCopies: release(160, "2187b67ea9eca2ddc2f7815464dfdd97097d08599f94a58c4a200390a79074d4"),
+  subagentNameOwner: release(161, "0dfb03f98a5af31003a73ed313c111e72cce3a3f49a4ddb2dd02a03dcb0b049d"),
 });
 
 export default databaseReleases;

@@ -556,13 +556,13 @@ test("subagents reach unsettled siblings by name without reaching other parents'
   await outsider.controller.dispose();
 });
 
-test("messages from relationship callers to arbitrary peers use the caller thread title", async () => {
+test("messages to arbitrary peers carry the caller's agent name", async () => {
   const { calls, controller } = fixture();
   await controller.send({
     callerThreadId: "child", cwd: "C:/repo", userVisibleSimpleVersion: "Summary.", message:"Peer review ready.", threadId: "target",
   });
   const delivery = calls[0]?.params as Parameters<WorkbenchProviderThreads["messageAgent"]>[0];
-  assert.equal(delivery.message.senderName, "child review");
+  assert.equal(delivery.message.senderName, "luna");
   await controller.dispose();
 });
 

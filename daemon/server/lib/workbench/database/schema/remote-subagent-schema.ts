@@ -4,9 +4,11 @@
  *   holds the relationship; the child's daemon holds the child's subagent state and its parent-pushed sibling roster.
  */
 import {
-  booleanInteger, check, defineTable, enumText, foreignKey, index, integer, primaryKey, sql, text, unique,
+  booleanInteger, check, defineTable, enumText, evolveTable, foreignKey, index, integer, primaryKey, sql, text, unique,
 } from "workbench-shared/database/schema/schema-definition";
-import { createTable, defineSubsystemHistory, defineTableHistory, tableVersion } from "workbench-shared/database/schema/schema-history";
+import {
+  createTable, defineSubsystemHistory, defineTableHistory, rebuildTable, tableVersion,
+} from "workbench-shared/database/schema/schema-history";
 import releases from "workbench-shared/workbench/database/schema/releases";
 
 // Parent side: an active relationship whose child thread lives on another daemon, so it cannot reference a local thread.
@@ -62,11 +64,35 @@ const siblings = defineTable("workbench_remote_subagent_siblings", {
   name_key: text().notNull(),
 }, table => ({ constraints: [primaryKey([table.thread_id, table.sibling_daemon_id, table.sibling_thread_id])] }));
 
-const install = <Table extends Parameters<typeof createTable>[0]>(table: Table) => defineTableHistory({
-  current: table,
-  versions: [tableVersion({ schemaVersion: releases.crossDaemonNetworking.version, table, migration: createTable(table) })],
+// That child is no thread of this daemon, so its name cannot live with local agent names.
+const namedRemoteRelationships = evolveTable(remoteRelationships, { add: { name: text().notNull() } });
+// The child's name lives with every other local thread's agent name.
+const unnamedRemoteChildren = evolveTable(remoteChildren, { drop: ["name"] });
+
+const install = <Table extends Parameters<typeof createTable>[0]>(table: Table) => tableVersion({
+  schemaVersion: releases.crossDaemonNetworking.version, table, migration: createTable(table),
 });
 
 export const remoteSubagentSchemaHistory = defineSubsystemHistory([
-  install(remoteRelationships), install(remoteChildren), install(siblings),
+  defineTableHistory({
+    current: namedRemoteRelationships,
+    versions: [install(remoteRelationships), tableVersion({
+      schemaVersion: releases.threadAgentNames.version, table: namedRemoteRelationships,
+      migration: rebuildTable({
+        from: remoteRelationships, to: namedRemoteRelationships,
+        map: ({ from, expression }) => ({
+          name: expression.text`COALESCE((SELECT metadata.name FROM workbench_subagent_relationship_metadata metadata
+            WHERE metadata.relationship_id = workbench_remote_subagent_relationships.${from.relationship_id}), '')`,
+        }),
+      }),
+    })],
+  }),
+  defineTableHistory({
+    current: unnamedRemoteChildren,
+    versions: [install(remoteChildren), tableVersion({
+      schemaVersion: releases.subagentNameOwner.version, table: unnamedRemoteChildren,
+      migration: rebuildTable({ from: remoteChildren, to: unnamedRemoteChildren }),
+    })],
+  }),
+  defineTableHistory({ current: siblings, versions: [install(siblings)] }),
 ]);

@@ -4,7 +4,7 @@
  *   tab's, each with its Git and capability rows), projects with folders per device,
  *   git facts, sidebar threads (any status, settled, archived, snoozed, event-listening, with claims, todos, plan overlaps with other
  *   threads, a questionnaire the agent waits on and live runtime facts), saved
- *   sidebar folders and stats sections.
+ *   sidebar folders and stats sections; threads may carry their agent's name.
  * - VisWorldPayload: one observation payload as the app server would publish it, minus its subscription envelope.
  * - default VisWorld: resolve an input into stable ids, answer workspace queries, daemon commands, thread actions,
  *   layout edits, the away toggle, git ref changes and reloads with schema-shaped payloads, change threads, folder git facts, device reload
@@ -111,6 +111,8 @@ export interface VisWorldThread {
   folder: string;
   id: string;
   title: string;
+  /** The agent's own name; unnamed when omitted. */
+  name?: string;
   status?: "working" | "needsAttention" | "completed" | "stopped";
   settled?: boolean;
   archived?: boolean;
@@ -387,6 +389,7 @@ export default class VisWorld {
     const threadId = WorkbenchThreadIdSchema.parse(thread.id);
     const row = WorkbenchThreadSidebarThreadRowSchema.parse({
       activityAt: now - (thread.minutesAgo ?? 1) * 60_000, entryKind: "thread", title: thread.title,
+      ...(thread.name ? { name: thread.name } : {}),
       provider: "codex", threadId, lifecycle: lifecycleFor(thread.status ?? "completed", Boolean(thread.settled)),
       metadata: thread.archived ? { archived: true, pinned: false, snoozed: false }
         : { archived: false, pinned: Boolean(thread.pinned), snoozed: Boolean(thread.snoozed) },
@@ -519,7 +522,7 @@ export default class VisWorld {
         const matches = (planned: boolean) => (overlaps ?? []).filter(overlap => Boolean(overlap.planned) === planned)
           .map(overlap => ({ threadId: WorkbenchThreadIdSchema.parse(overlap.thread), paths: overlap.paths }));
         // Only the facts a mockup feeds are observed; a thread without them stays as bare as before.
-        const data = thread && (overlaps || pending || input?.runtime) ? {
+        const data = thread && (overlaps || pending || input?.runtime || input?.name) ? {
           claimIntersections: { plan: { active: matches(false), planned: matches(true) }, stashed: null },
           // A sidebar row's lean arc and plan are not an entry's full ones, and no mockup reads them from here yet.
           entries: [pending ? {

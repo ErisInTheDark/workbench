@@ -28,7 +28,7 @@ import { runProviderSwitch } from "./provider-switch-journey";
 import { parseThreadTestArguments, type ThreadTestMode } from "../thread-test-arguments";
 import {
   createProviderBoundaryJourney, PROVIDER_SEARCH_PROOF, PROVIDER_SEARCH_PROOF_FILE, PROVIDER_SHELL_PROOF_FILE,
-  fakeCodexTool, fakeOpenCodeDirectTool, SCENARIO_COMPLETION, SCENARIO_IMPLEMENT, type ProviderBoundaryToolNames,
+  fakeCodexTool, fakeOpenCodeDirectTool, SCENARIO_COMPLETION, SCENARIO_IMPLEMENT, SCENARIO_READ, type ProviderBoundaryToolNames,
 } from "./provider-boundary-journey";
 import { OPENCODE_COMMENTARY_TOOL_NAME } from "../../daemon/server/providers/opencode/opencode-workbench-rpc";
 import { CLAUDE_COMMENTARY_TOOL_NAME } from "../../daemon/server/providers/claude/claude-commentary-tool";
@@ -315,7 +315,7 @@ function codexFirstPrompt() {
     "1. Report the prefix proof from project instructions in commentary.",
     "2. Call code-mode exec with JavaScript that awaits `tools.mcp__wb__shell({command: \"node .workbench/transcript-gate.mjs\"})` until it finishes.",
     "3. Wait for that command to finish. The scenario releases it. Do not bypass the gate.",
-    "4. Call the direct Workbench MCP mcp__wbex__thread_state tool with {} to read this task's title.",
+    `4. Call the direct Workbench MCP mcp__wbex__thread_state tool with exactly ${JSON.stringify(SCENARIO_READ)} to read this task's title.`,
     "5. Report the title and prefix proof together in commentary.",
     `6. Call the direct Workbench MCP mcp__wbex__thread_state tool with exactly ${JSON.stringify(SCENARIO_COMPLETION)}, then end with an empty final response. This completion is authorised.`,
     "Do not edit files, spawn agents, ask questions or make plans.",
@@ -600,7 +600,7 @@ test("selected providers complete the shared thread boundary journey in one clon
       tools: {
         search: "Workbench MCP rg",
         shell: "Workbench MCP shell",
-        taskGet: "the direct Workbench MCP mcp__wbex__thread_state tool with {}",
+        taskGet: `the direct Workbench MCP mcp__wbex__thread_state tool with exactly ${JSON.stringify(SCENARIO_READ)}`,
         taskComplete: "the direct Workbench MCP mcp__wbex__thread_state tool",
         questionnaire: "Workbench MCP request_user_input (NOT the native Codex questionnaire)",
       },
@@ -642,7 +642,7 @@ test("selected providers complete the shared thread boundary journey in one clon
       tools: {
         search: "tools.wb.rg through execute",
         shell: "tools.wb.shell through execute",
-        taskGet: "the direct wbex_thread_state tool with {} (not through execute)",
+        taskGet: `the direct wbex_thread_state tool with exactly ${JSON.stringify(SCENARIO_READ)} (not through execute)`,
         taskComplete: "the direct wbex_thread_state tool (not through execute)",
         questionnaire: "tools.wb.request_user_input through execute",
       },
@@ -691,7 +691,7 @@ test("selected providers complete the shared thread boundary journey in one clon
       tools: {
         search: "mcp__wb__rg",
         shell: "mcp__wb__shell",
-        taskGet: "mcp__wb__thread_state with {}",
+        taskGet: `mcp__wb__thread_state with exactly ${JSON.stringify(SCENARIO_READ)}`,
         taskComplete: "mcp__wb__thread_state",
         questionnaire: "mcp__wb__request_user_input",
       },
@@ -701,7 +701,7 @@ test("selected providers complete the shared thread boundary journey in one clon
       },
       verifyTaskIdentity: (items, title) => {
         const taskGet = items.find(item => item.type === "mcpToolCall" && item.tool === "thread_state"
-          && JSON.stringify(item.arguments) === "{}");
+          && JSON.stringify(item.arguments) === JSON.stringify(SCENARIO_READ));
         assert.ok(taskGet?.type === "mcpToolCall" && taskGet.status === "completed", "Claude must complete a WB thread_state read");
         assert.ok(JSON.stringify(taskGet.result).includes(title),
           "Claude's MCP thread_state read must resolve the managed WB thread identity");
@@ -733,7 +733,7 @@ test("selected providers complete the shared thread boundary journey in one clon
       assert.ok(codexGate);
       fakeModel.enqueue([
         fakeCodexTool("shell", { command: "node .workbench/transcript-gate.mjs" }, prefixProof),
-        { tool: { nameSuffix: "thread_state", arguments: {} } },
+        { tool: { nameSuffix: "thread_state", arguments: SCENARIO_READ } },
         { tool: { nameSuffix: "thread_state", arguments: SCENARIO_COMPLETION } },
         { text: `${title} ${prefixProof}` },
       ]);
@@ -813,7 +813,7 @@ test("selected providers complete the shared thread boundary journey in one clon
 
     const [bash] = await new WorkbenchBootstrapCommand().resolve("bash");
     const cliTaskGet = IsolatedWorkbench.command(bash, [
-      path.join(runtime.project, "wb"), "thread", "state",
+      path.join(runtime.project, "wb"), "thread", "state", ...SCENARIO_READ.names.flatMap(name => ["--name", name]),
     ], runtime.project, {
       ...process.env,
       WORKBENCH_DATA_ROOT: runtime.dataRootPath,

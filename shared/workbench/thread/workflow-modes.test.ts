@@ -3,7 +3,7 @@
  * entry sources, user and parent message preconditions, undeclared and unentered modes, the completed-status pairing, compaction recovery, the
  * coordination items a wait owes after a settle, the triage items each settle owes, the declared refill items each wait owes, the items
  * a mode's checklist owes each questionnaire, and what refused, legacy, parent-message, recall, settle, wait and questionnaire calls contribute to the
- * ledger, and the settings a recorded thread_state call converts to.
+ * ledger, the settings a recorded thread_state call converts to, and the naming candidates a call may offer.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -11,9 +11,16 @@ import type { ProofOfWork, ProofOfWorkChecklist } from "./proof-of-work";
 import {
   awaitsFirstMode, compactionRecoveryNeeds, effectiveWorkflowMode, evaluateThreadStateTransition, gatedProofWindows,
   coordinationWaitNeeds, readFiledProofs, readModeEntered, readThreadStateSettings, readWorkflowLedgerEntries, refillWaitNeeds,
-  questionnaireNeeds, triageSettleNeeds,
+  questionnaireNeeds, ThreadStateSchema, triageSettleNeeds,
   type ThreadState, type WorkflowLedgerEntry, type WorkflowMode,
 } from "./workflow-modes";
+
+test("naming offers at least ten candidates that differ ignoring case", () => {
+  const names = ["lumi", "stella", "piper", "nova", "mimi", "suki", "bree", "dot", "fern", "wren"];
+  assert.equal(ThreadStateSchema.safeParse({ names }).success, true);
+  assert.equal(ThreadStateSchema.safeParse({ names: names.slice(1) }).success, false);
+  assert.equal(ThreadStateSchema.safeParse({ names: [...names.slice(1), "LUMI", "Stella"] }).success, false);
+});
 
 const plan: ProofOfWorkChecklist = {
   id: "plan", hidden: false, items: [{ id: "plan.result", label: "Result" }, { id: "plan.verify", label: "Verify" }],
