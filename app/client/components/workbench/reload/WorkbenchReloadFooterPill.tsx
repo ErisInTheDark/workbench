@@ -18,9 +18,10 @@ import WorkbenchCornerBadge, { SIDEBAR_TAB_ICON_SIZE } from "../sidebar/Workbenc
 import { useNonTextInputShiftKey } from "../use-non-text-input-shift-key";
 import WorkbenchSpinningBorder from "../WorkbenchSpinningBorder";
 import { ArrowDownIcon, BotIcon, ComputerIcon, RefreshCwIcon } from "../workbench-icons";
-import ReloadImpactChips from "./ReloadImpactChips";
+import ReloadActionTip, { ReloadImpactDetails, UpdateImpactTip } from "./ReloadActionTip";
+import { formatDeviceVersion } from "./reload-device";
 import { useReloadRequest, type ReloadDeviceState } from "./use-reload-devices";
-import { ReloadWords, UpdateImpactTip } from "./WorkbenchReloadDevice";
+import { ReloadWords } from "./WorkbenchReloadDevice";
 
 /** One fixed height so word and icon segments line up; the fill insets to leave the halo its gutter. */
 const SEGMENT = "!h-8 !shrink-0 !py-0 [&>span:first-of-type]:!inset-[3px]";
@@ -32,16 +33,47 @@ const restarts = (device: ReloadDeviceState) =>
 
 function DeviceAttention({ devices }: { devices: readonly ReloadDeviceState[] }) {
   return (
-    <span className="flex flex-col gap-1">
+    <span className="flex w-72 max-w-[80vw] flex-col gap-1">
       <span>Every device's reloads and updates</span>
       {devices.map(device => {
-        const impact = device.plan.reload ?? device.plan.update?.impact ?? null;
+        const { plan } = device;
+        const update = plan.update;
+        const reload = plan.reload;
+        const scopes = update ? update.scopes : reload?.scopes ?? null;
+        const impact = update ? update.impact : reload ?? null;
+        const targetVersion = device.version && update && !update.blocked
+          ? device.version.number + update.count : null;
+        const versionText = device.version
+          ? targetVersion !== null && targetVersion !== device.version.number
+            ? `${formatDeviceVersion(device.version.number)} → ${formatDeviceVersion(targetVersion)}`
+            : formatDeviceVersion(device.version.number)
+          : null;
+        const version = versionText !== null ? (
+          <span className="shrink-0 font-mono tabular-nums text-fg/muted">{versionText}</span>
+        ) : null;
+        const state = <>
+          {device.running ?? (plan.issue ? "needs an agent" : null)}
+          {update ? <span className="inline-flex shrink-0 items-center"><ArrowDownIcon size={12} />{update.count}</span> : null}
+        </>;
+        const detail = "min-w-0 break-words text-[0.72rem] leading-4 text-fg/muted";
         return (
-          <span className="flex items-center gap-1.5" key={device.key}>
+          <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5" key={device.key}>
             <span className="font-semibold">{device.name}</span>
-            {device.running ?? (device.plan.issue ? "needs an agent" : null)}
-            {device.plan.update ? <span className="inline-flex items-center"><ArrowDownIcon size={12} />{device.plan.update.count}</span> : null}
-            {impact ? <ReloadImpactChips impact={impact} /> : null}
+            {version}
+            {state}
+            {update || reload ? (
+              <>
+                {scopes?.length ? (
+                  <span className={detail}>
+                    {update ? "update & reload" : "reload"} <span className="font-mono">{scopes.join(", ")}</span>
+                  </span>
+                ) : update && scopes === null && !update.blocked ? (
+                  <span className={detail}>what it reloads is unknown</span>
+                ) : null}
+                {update?.blocked ? <span className={detail}>{update.blocked}</span> : null}
+                {impact ? <ReloadImpactDetails impact={impact} inline /> : null}
+              </>
+            ) : null}
           </span>
         );
       })}
@@ -49,8 +81,9 @@ function DeviceAttention({ devices }: { devices: readonly ReloadDeviceState[] })
   );
 }
 
-function DevicesButton({ attention, joined, afterDisabled, pressed, onOpen }: {
+function DevicesButton({ attention, devices, joined, afterDisabled, pressed, onOpen }: {
   attention: readonly ReloadDeviceState[];
+  devices: readonly ReloadDeviceState[];
   joined: boolean;
   /** Beside a disabled segment the hairline goes; the disabled ring already draws that edge. */
   afterDisabled: boolean;
@@ -64,10 +97,10 @@ function DevicesButton({ attention, joined, afterDisabled, pressed, onOpen }: {
       shown={attention.length > 0}
     />
   );
-  const hover = attention.length ? <DeviceAttention devices={attention} /> : "Every device's reloads and updates";
+  const hover = devices.length ? <DeviceAttention devices={devices} /> : "Every device's reloads and updates";
   return joined ? (
     <PrimaryButton
-      {...tooltip(hover, { placement: "right" })}
+      {...tooltip(hover, { placement: "top" })}
       aria-label="Open reloads and updates"
       aria-pressed={pressed}
       className={`${SEGMENT} !pl-2 !pr-2.5 ${afterDisabled ? "after:!hidden" : ""}`}
@@ -83,7 +116,7 @@ function DevicesButton({ attention, joined, afterDisabled, pressed, onOpen }: {
       display="bare"
       label="Open reloads and updates"
       tooltip={hover}
-      tooltipOptions={{ placement: "right" }}
+      tooltipOptions={{ placement: "top" }}
       onClick={onOpen}
       shape="pill"
       size="small"
@@ -129,6 +162,7 @@ export default function WorkbenchReloadFooterPill({ local, remotes, tabOutOfDate
       return <>
         {plan.reload ? (
           <PrimaryButton
+            {...tooltip(<ReloadActionTip plan={plan.reload} />, { placement: "top" })}
             className={SEGMENT}
             disabled={disabled}
             holdToConfirmMs={plan.reload.holdMs}
@@ -142,7 +176,7 @@ export default function WorkbenchReloadFooterPill({ local, remotes, tabOutOfDate
         ) : null}
         {update ? (
           <PrimaryButton
-            {...tooltip(<UpdateImpactTip plan={update} />, { placement: "right" })}
+            {...tooltip(<UpdateImpactTip plan={update} version={local.version?.number ?? null} />, { placement: "top" })}
             className={SEGMENT}
             disabled={disabled}
             holdToConfirmMs={updateDanger ? Math.max(update.holdMs, plan.reload?.holdMs ?? 0) : update.holdMs}
@@ -172,12 +206,13 @@ export default function WorkbenchReloadFooterPill({ local, remotes, tabOutOfDate
   const pill = <>
     {main ? (
       <span className={`flex ${textSwapMotionClassName}`} key={mainKind}>
-        {explanation ? <span className="flex" {...tooltip(explanation, { placement: "right" })}>{main}</span> : main}
+        {explanation ? <span className="flex" {...tooltip(explanation, { placement: "top" })}>{main}</span> : main}
       </span>
     ) : null}
     <DevicesButton
       afterDisabled={Boolean(local.running)}
       attention={attention}
+      devices={[local, ...remotes]}
       joined={main !== null}
       onOpen={onOpen}
       pressed={pressed}

@@ -21,7 +21,7 @@ test("an update that dirties only reloadable scopes does not warn, even with not
   const plan = planReloadDevice({ local: true, dirt: dirt(), appUpdateScopes: [scope("client:http")],
     update: update({ predictedScopes: [scope("server:git")] }) });
   assert.deepEqual(plan.update, { count: 4, impact: { restarts: [], migrates: false }, danger: false,
-    holdMs: UPDATE_HOLD_MS, blocked: null });
+    holdMs: UPDATE_HOLD_MS, scopes: ["server:git", "client:http"], blocked: null });
 });
 
 test("an update warns when its own dirt, the app's prediction or existing dirt restarts something", () => {
@@ -53,8 +53,10 @@ test("an update whose dirt is unknown warns rather than guessing it is safe", ()
 test("another device's update needs no app prediction but cannot install from here", () => {
   const plain = planReloadDevice({ local: false, dirt: null, update: update({ predictedScopes: [scope("server:git")] }) });
   assert.equal(plain.update?.danger, false);
+  assert.deepEqual(plain.update?.scopes, ["server:git"]);
   const install = planReloadDevice({ local: false, dirt: null, update: update({ lockfileChanged: true }) });
   assert.match(install.update?.blocked ?? "", /that device/u);
+  assert.equal(install.update?.scopes, null);
 });
 
 test("this device's app and daemon dirt merge into one device", () => {

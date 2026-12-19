@@ -164,13 +164,74 @@ test("replay-only conflict is predicted without touching HEAD or unrelated dirty
   assert.equal(await f.git(f.local, "status", "--porcelain"), "M auxiliary.txt\n?? untracked.txt");
 });
 
+test("check reports checkout HEAD and commit-count version through commits and pulls", async t => {
+  const f = await fixture(t);
+  const head = await f.git(f.local, "rev-parse", "HEAD");
+  const version = Number(await f.git(f.local, "rev-list", "--count", "HEAD"));
+  const initial = await f.controller.check();
+  assert.equal(initial.head, head);
+  assert.equal(initial.version, version);
+
+  const localHead = await f.commit(f.local, "local.txt", "local\n", "local work");
+  await f.controller.check();
+  assert.equal(f.controller.read().head, localHead);
+  assert.equal(f.controller.read().version, version + 1);
+
+  await f.incoming("remote.txt", "remote\n");
+  assert.equal((await f.controller.check()).state, "available");
+  const result = await f.controller.pull();
+  assert.equal(f.controller.read().head, result.toSha);
+  assert.equal(f.controller.read().version, Number(await f.git(f.local, "rev-list", "--count", "HEAD")));
+  assert.equal(f.controller.read().version, version + 2);
+});
+
 test("no upstream is unavailable without a network attempt or warning", async t => {
   const f = await fixture(t);
+  const head = await f.git(f.local, "rev-parse", "HEAD");
+  const version = Number(await f.git(f.local, "rev-list", "--count", "HEAD"));
   await f.git(f.local, "branch", "--unset-upstream");
   const result = await f.controller.check();
   assert.equal(result.state, "unavailable");
   assert.equal(result.reason, "no upstream");
+  assert.equal(result.head, head);
+  assert.equal(result.version, version);
   assert.deepEqual(f.warnings, []);
+});
+
+test("checkout version is null when git cannot read HEAD or its commit count", async t => {
+  const f = await fixture(t);
+  let fail: "head" | "version" | null = null;
+  const warnings: string[] = [];
+  const controller = new WorkbenchInstallationUpdateController({
+    repoRoot: f.local, dataRoot: path.join(f.temporary.path, "data"), transitions: f.transitions,
+    projectId: async () => null, log: entry => warnings.push(plainProcessLog(entry)),
+    schedule: () => () => {}, watch: () => () => {},
+    git: async args => {
+      if (fail === "head" && args[0] === "rev-parse" && args[1] === "HEAD") {
+        return { code: 128, stdout: "", stderr: "private git details" };
+      }
+      if (fail === "version" && args[0] === "rev-list" && args[1] === "--count" && args[2] === "HEAD") {
+        return { code: 128, stdout: "", stderr: "private git details" };
+      }
+      const result = await execute("git", args, { cwd: f.local, windowsHide: true });
+      return { code: 0, stdout: result.stdout, stderr: result.stderr };
+    },
+  });
+  t.after(() => controller.dispose());
+  fail = "head";
+  const headFailed = await controller.check(false);
+  assert.equal(headFailed.state, "current");
+  assert.equal(headFailed.head, null);
+  assert.equal(headFailed.version, null);
+  fail = "version";
+  const versionFailed = await controller.check(false);
+  assert.equal(versionFailed.head, null);
+  assert.equal(versionFailed.version, null);
+  fail = null;
+  const readable = await controller.check(false);
+  assert.equal(readable.head, await f.git(f.local, "rev-parse", "HEAD"));
+  assert.equal(readable.version, Number(await f.git(f.local, "rev-list", "--count", "HEAD")));
+  assert.deepEqual(warnings, []);
 });
 
 test("pull waits for the worktree transition and rechecks dirt inside the lease", async t => {

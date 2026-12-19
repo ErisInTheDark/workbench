@@ -1,8 +1,7 @@
 /*
  * Exports:
- * - UpdateImpactTip: what pulling an update then reloading does, for the update button's tooltip.
  * - ReloadWords: a reload button's label, naming what it restarts and whether it migrates.
- * - default WorkbenchReloadDevice: one device as a disclosure: its name, a joined Reload | update pill (or one plain
+ * - default WorkbenchReloadDevice: one device as a disclosure: its name and checkout version, a joined Reload | update pill (or one plain
  *   "Update & reload" with impact chips for update-only devices), and its dirt tree when open; picked tree rows turn
  *   Reload into reloading just those. Its tree, status and actions animate as they change; an unreachable device says
  *   why in its actions' place.
@@ -14,9 +13,10 @@ import { useState } from "react";
 import PrimaryButton from "../../ui/PrimaryButton";
 import { useNonTextInputShiftKey } from "../use-non-text-input-shift-key";
 import { ArrowDownIcon, BotIcon, ChevronDownIcon, DatabaseArrowUpIcon, ReloadIcon, ResetIcon } from "../workbench-icons";
+import ReloadActionTip, { UpdateImpactTip } from "./ReloadActionTip";
 import ReloadImpactChips from "./ReloadImpactChips";
 import {
-  planReloadSelection, restartSummary, type ReloadDevicePlan, type ReloadImpact, type ReloadSelectionPlan,
+  formatDeviceVersion, planReloadSelection, restartSummary, type ReloadDevicePlan, type ReloadImpact, type ReloadSelectionPlan,
 } from "./reload-device";
 import { useReloadRequest, type ReloadDevicePorts, type ReloadDeviceState } from "./use-reload-devices";
 import WorkbenchReloadTree from "./WorkbenchReloadTree";
@@ -25,18 +25,6 @@ import useSidebarMotion from "../sidebar/use-sidebar-motion";
 import { tooltip } from "../../ui/tooltip-attributes";
 
 const SIDEBAR_BUTTON = "!shrink-0 [&>span:first-of-type]:!inset-[3px]";
-
-export function UpdateImpactTip({ plan }: { plan: NonNullable<ReloadDevicePlan["update"]> }) {
-  return (
-    <span className="flex max-w-60 flex-wrap items-center gap-1.5">
-      <span>
-        Pull {plan.count} {plan.count === 1 ? "update" : "updates"}, then reload everything.
-        {plan.impact ? "" : " What it reloads is not known yet."}
-      </span>
-      {plan.impact ? <ReloadImpactChips impact={plan.impact} /> : null}
-    </span>
-  );
-}
 
 /** "Reload", or what it restarts, so the button is its own warning; a database glyph when a store migrates. */
 export function ReloadWords({ reload }: { reload: ReloadImpact & { danger: boolean } }) {
@@ -49,13 +37,14 @@ export function ReloadWords({ reload }: { reload: ReloadImpact & { danger: boole
   );
 }
 
-function DeviceActions({ local, plan, selection, disabled, running, ports, onResolve, onRequest }: {
+function DeviceActions({ local, plan, selection, disabled, running, ports, version, onResolve, onRequest }: {
   local: boolean;
   plan: ReloadDevicePlan;
   selection: ReloadSelectionPlan | null;
   disabled: boolean;
   running: string | null;
   ports: ReloadDevicePorts;
+  version: number | null;
   onResolve: (() => void) | null;
   onRequest(request: () => Promise<unknown>): void;
 }) {
@@ -77,7 +66,7 @@ function DeviceActions({ local, plan, selection, disabled, running, ports, onRes
       onClick={() => onRequest(selection ? () => ports.reloadScopes(selection.scopes) : ports.reloadAll)}
       segment={update ? "start" : undefined}
       shape="compact"
-      {...tooltip(selection ? "Reload selected" : "Reload all")}
+      {...tooltip(<ReloadActionTip plan={reload} selection={Boolean(selection)} />, { placement: "right" })}
       tone={reload.danger ? "danger" : "default"}
     >
       <ReloadWords reload={reload} />
@@ -87,7 +76,7 @@ function DeviceActions({ local, plan, selection, disabled, running, ports, onRes
   const updateDanger = Boolean(update && !pullOnly && (update.danger || plan.reload?.danger));
   const updateButton = update ? (
       <PrimaryButton
-        {...tooltip(<UpdateImpactTip plan={update} />, { placement: "right" })}
+        {...tooltip(<UpdateImpactTip plan={update} version={version} />, { placement: "right" })}
         className={SIDEBAR_BUTTON}
         disabled={disabled}
         holdToConfirmMs={updateDanger ? Math.max(update.holdMs, plan.reload?.holdMs ?? 0) : update.holdMs}
@@ -131,6 +120,14 @@ export default function WorkbenchReloadDevice({ device, motionKey, startOpen = f
 }) {
   const motion = useSidebarMotion();
   const { name, local, plan, pendingScopes, running, blockedBy, error, unavailable, ports, resolve: onResolve } = device;
+  const versionLabel = device.version ? (
+    <span
+      {...tooltip(device.version.head, { placement: "top" })}
+      className="shrink-0 whitespace-nowrap font-mono text-[0.76rem] leading-5 text-fg/muted tabular-nums"
+    >
+      {formatDeviceVersion(device.version.number)}
+    </span>
+  ) : null;
   const [open, setOpen] = useState(startOpen);
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
   const { request, requesting, error: requestError } = useReloadRequest();
@@ -148,8 +145,8 @@ export default function WorkbenchReloadDevice({ device, motionKey, startOpen = f
   // The Reload button names its own impact; update-only devices preview what the update would do.
   const impact = plan.reload ? null : plan.update?.impact ?? null;
   const chips = impact && (impact.restarts.length || impact.migrates) ? <ReloadImpactChips impact={impact} /> : null;
-  // Why nothing is offered sits where the actions would: unreachable, or nothing waiting.
-  const quiet = running ? null : unavailable ?? (!plan.reload && !plan.update && !plan.issue ? "up to date" : null);
+  // Why nothing is offered sits where the actions would: unreachable; an up-to-date device shows only its version.
+  const quiet = running ? null : unavailable;
   const blocked = blockedBy !== null || requesting;
   const offered = expanded && selection ? selection : plan.reload;
   const slotKey = quiet ? `quiet:${quiet}` : running ? "running" : [
@@ -168,32 +165,46 @@ export default function WorkbenchReloadDevice({ device, motionKey, startOpen = f
       ports={ports}
       running={running}
       selection={expanded ? selection : null}
+      version={device.version?.number ?? null}
     />
   );
   return (
     <section ref={motion.container} className="relative border-b border-fg/8 py-1.5 last:border-b-0" {...motion.motionKey(motionKey)}>
       <div ref={motion.overlay} aria-hidden="true" className="pointer-events-none absolute inset-0 z-20" />
       <div className="flex min-h-9 min-w-0 items-center gap-2" {...motion.motionKey("device:head")}>
-        <button
-          aria-expanded={hasTree ? expanded : undefined}
-          className="flex min-w-0 flex-1 items-start gap-1 rounded-lg text-left enabled:cursor-pointer"
-          disabled={!hasTree}
-          onClick={() => setOpen(!open)}
-          type="button"
-        >
-          <span className="flex h-6 w-5 shrink-0 items-center justify-center text-fg/muted">
+        <div className="flex min-w-0 flex-1 items-start gap-1">
+          <button
+            aria-expanded={hasTree ? expanded : undefined}
+            aria-label={expanded ? "Collapse device scopes" : "Expand device scopes"}
+            className="flex h-6 w-5 shrink-0 items-center justify-center rounded-lg text-fg/muted enabled:cursor-pointer"
+            disabled={!hasTree}
+            onClick={() => setOpen(!open)}
+            type="button"
+          >
             <ChevronDownIcon
               className={`transition-transform ${hasTree ? "" : "opacity-0"} ${expanded ? "" : "-rotate-90"}`}
               size={12}
             />
-          </span>
-          <span className="flex min-w-0 flex-col gap-0.5">
-            <span className="truncate text-[0.92rem] font-semibold leading-6 text-text">{name}</span>
+          </button>
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <div className="flex min-w-0 items-baseline">
+              <button
+                className="min-w-0 max-w-full truncate rounded-lg text-left text-[0.92rem] font-semibold leading-6 text-text enabled:cursor-pointer"
+                disabled={!hasTree}
+                onClick={() => setOpen(!open)}
+                type="button"
+              >
+                {name}
+              </button>
+            </div>
             {chips ? (
-              <span className={`flex min-h-3 items-center text-[0.72rem] text-fg/muted ${textSwapMotionClassName}`}>{chips}</span>
+              <span className={`flex min-h-3 min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[0.72rem] text-fg/muted ${textSwapMotionClassName}`}>
+                {chips}
+              </span>
             ) : null}
-          </span>
-        </button>
+          </div>
+        </div>
+        {versionLabel}
         {/* One slot: what the device offers, or why it offers nothing; a change swaps it as a whole. */}
         <span className="flex shrink-0" key={slotKey} {...motion.motionKey(`device:actions:${slotKey}`)}>
           {/* A running operation keeps its label even after its device drops off, so the wait stays visible. */}

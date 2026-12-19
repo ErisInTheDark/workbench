@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - VisWorldInput/VisWorldDaemon/VisWorldThread: a declarative fake workspace for vis mockups: devices (the first is this
- *   tab's, each with its Git and capability rows), projects with folders per device,
+ *   tab's, each with its Git, checkout version and capability rows), projects with folders per device,
  *   git facts, sidebar threads (any status, settled, archived, snoozed, event-listening, with claims, todos, plan overlaps with other
  *   threads, a questionnaire the agent waits on and live runtime facts), saved
  *   sidebar folders and stats sections; threads may carry their agent's name.
@@ -85,8 +85,8 @@ export interface VisWorldDaemon {
    * makes reloading it restart a process, `migrates` names a store it migrates.
    */
   reloadScopes?: Array<string | { scope: string; restarts?: boolean; migrates?: string }>;
-  /** Commits that device could pull: clean, conflicting, or failed last time; `install` when dependencies changed. */
-  update?: { behind: number; state?: "available" | "conflict"; failed?: boolean; install?: boolean } | null;
+  /** Commits that device could pull: clean, conflicting, or failed last time; `install` when dependencies changed. Null `version`/`head` hide the version like an older daemon. */
+  update?: { behind: number; state?: "available" | "conflict"; failed?: boolean; install?: boolean; version?: number | null; head?: string | null } | null;
   /** That machine's Git; ready on the current version when omitted. Its upgrade command starts `upgrading`. */
   git?: GitRuntimeStatus;
   /** Its capability rows: an elevated Windows sandbox and virtual repositories ready, or not offered there. */
@@ -559,12 +559,15 @@ export default class VisWorld {
         if (!daemon) return { ...current, kind: "daemonUpdate", daemonId: query.daemonId ?? null, data: null };
         // Like a daemon, "nothing to pull" is a current update, not a missing one.
         const update = daemon.input.update ?? { behind: 0 };
+        const version = update.version === undefined ? 2620 : update.version;
+        const head = update.head === undefined ? sha(daemon.name) : update.head;
         return { ...current, kind: "daemonUpdate", daemonId: query.daemonId ?? null, data: {
           state: !update.behind ? "current" : update.state ?? "available", reason: null, upstream: "origin/main",
           behind: update.behind, ahead: 0, conflicts: update.state === "conflict" ? ["app/client/index.tsx"] : [],
           lockfileChanged: Boolean(update.install), checkedAt: NOW,
           projectId: this.folders.find(folder => folder.daemon === daemon)?.projectId ?? null,
           failure: update.failed ? { at: NOW, logPath: "/tmp/update.log", message: "Install failed." } : null,
+          head, version,
           predictedScopes: update.behind ? [dirtScope("server:core")] : null,
         } };
       }

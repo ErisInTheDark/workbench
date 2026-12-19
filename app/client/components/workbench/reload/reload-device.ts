@@ -10,6 +10,7 @@
  * - restartSummary: restarted processes as words, "all" when the app and host both restart.
  * - planReloadDevice: derive one device's dirt tree, reload impact and update action.
  * - ReloadSelectionPlan/planReloadSelection: what reloading the picked tree rows sends and risks.
+ * - formatDeviceVersion: a device checkout's integer version written with a v prefix.
  */
 import { buildReloadDirtTree, type ReloadDirtNode } from "workbench-shared/reload/reload-dirt-tree";
 import type { WorkbenchReloadDirtScope, WorkbenchReloadDirtSnapshot } from "workbench-shared/types";
@@ -36,16 +37,18 @@ export interface ReloadDeviceFacts {
 
 export interface ReloadDevicePlan {
   tree: ReloadDirtNode[];
-  reload: (ReloadImpact & { danger: boolean; holdMs: number }) | null;
+  reload: (ReloadImpact & { danger: boolean; holdMs: number; scopes: string[] }) | null;
   /**
    * Pull and reload everything. `impact` is null while the update's dirt is unknown, which counts as dangerous.
-   * `blocked` explains an update this app cannot run on that device.
+   * `scopes` names what it reloads after pulling; null while that is unknown or blocked. `blocked` explains an update
+   * this app cannot run on that device.
    */
   update: {
     count: number;
     impact: ReloadImpact | null;
     danger: boolean;
     holdMs: number;
+    scopes: string[] | null;
     blocked: string | null;
   } | null;
   /** An update that needs an agent instead of a pull. */
@@ -105,18 +108,18 @@ function updatePlan(facts: ReloadDeviceFacts, dirty: readonly WorkbenchReloadDir
   if (!update || update.state !== "available" || !update.behind) return null;
   if (!facts.local && update.lockfileChanged) {
     return {
-      count: update.behind, impact: null, danger: true, holdMs: DANGER_HOLD_MS,
+      count: update.behind, impact: null, danger: true, holdMs: DANGER_HOLD_MS, scopes: null,
       blocked: "Dependencies changed, so this update installs on that device. Update it from there.",
     };
   }
   const predicted = update.predictedScopes;
   const appPredicted = facts.local ? facts.appUpdateScopes : [];
   // Update & reload reloads everything afterwards, so what is already dirty joins the update's own dirt.
-  const impact = predicted && appPredicted ? reloadImpact([
-    ...dirty, ...predicted, ...appPredicted, ...update.lockfileChanged ? [INSTALL_SCOPE] : [],
-  ]) : null;
+  const combined = [...dirty, ...(predicted ?? []), ...(appPredicted ?? []), ...(update.lockfileChanged ? [INSTALL_SCOPE] : [])];
+  const scopes = predicted && appPredicted ? [...new Set(combined.map(scope => scope.scope))] : null;
+  const impact = scopes ? reloadImpact(combined) : null;
   const danger = !impact || impact.restarts.length > 0;
-  return { count: update.behind, impact, danger, holdMs: danger ? DANGER_HOLD_MS : UPDATE_HOLD_MS, blocked: null };
+  return { count: update.behind, impact, danger, holdMs: danger ? DANGER_HOLD_MS : UPDATE_HOLD_MS, scopes, blocked: null };
 }
 
 export interface ReloadSelectionPlan extends ReloadImpact {
@@ -156,9 +159,13 @@ export function planReloadDevice(facts: ReloadDeviceFacts): ReloadDevicePlan {
   const danger = impact.restarts.length > 0;
   return {
     tree: buildReloadDirtTree(dirty),
-    reload: dirty.length ? { ...impact, danger, holdMs: danger ? DANGER_HOLD_MS : RELOAD_HOLD_MS } : null,
+    reload: dirty.length ? { ...impact, danger, holdMs: danger ? DANGER_HOLD_MS : RELOAD_HOLD_MS, scopes: dirty.map(scope => scope.scope) } : null,
     update: updatePlan(facts, dirty),
     issue: facts.update?.state !== "available" && facts.update?.state !== "conflict" ? null
       : facts.update.failure ? "failure" : facts.update.state === "conflict" ? "conflict" : null,
   };
+}
+
+export function formatDeviceVersion(version: number) {
+  return `v${version}`;
 }

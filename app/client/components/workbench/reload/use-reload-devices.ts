@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - ReloadDevicePorts: the reload and update intents one device's controls send.
- * - ReloadDeviceState: one device's reload plan, controls and progress, as the reload panel and the footer pill show it.
+ * - ReloadDeviceState: one device's reload plan, checkout version, controls and progress, as the reload panel and the footer pill show it.
  * - ReloadSources: the attached daemon, this device's name, every other reachable daemon and the shared operation.
  * - useReloadSources: read ReloadSources from the mounted client.
  * - useLocalReloadDevice: this device's merged app and daemon dirt, update, controls and agent resolve.
@@ -16,6 +16,7 @@ import type { PresentationDraftReference } from "workbench-shared/state/workbenc
 import {
   IDLE_DEVICE_RELOAD_OPERATION, type DeviceReloadOperation,
 } from "workbench-shared/reload/device-reload-operation";
+import type { PredictedInstallationUpdate as InstallationUpdate } from "workbench-shared/workbench/installation-update-prediction";
 import type { WorkbenchAppRuntimeStore, WorkbenchDaemonRuntimeStore } from "workbench-shared/types";
 import { DaemonIdSchema, type DaemonId } from "workbench-shared/workbench/identity";
 import type { WorkspaceDaemonFact } from "workbench-shared/workbench/workspace/workspace-observation";
@@ -40,6 +41,8 @@ export interface ReloadDeviceState {
   name: string;
   local: boolean;
   plan: ReloadDevicePlan;
+  /** The device checkout's integer version and HEAD sha; null when its daemon predates version reporting. */
+  version: { head: string; number: number } | null;
   ports: ReloadDevicePorts;
   /** The running operation's label when it targets this device. */
   running: string | null;
@@ -89,6 +92,11 @@ function operationFor(sources: ReloadSources, daemonId: DaemonId | null) {
 }
 
 const operationLabel = (operation: DeviceReloadOperation) => OPERATION_LABELS[operation.phase] ?? "Updating";
+
+function checkoutVersion(update: InstallationUpdate | null): ReloadDeviceState["version"] {
+  return update?.head && update.version !== undefined && update.version !== null
+    ? { head: update.head, number: update.version } : null;
+}
 
 function runningLabel(mine: DeviceReloadOperation | null, interrupted: boolean) {
   if (!mine || !isRunning(mine)) return null;
@@ -212,6 +220,7 @@ export function useLocalReloadDevice({ appRuntime, daemonRuntime, sources, onAsk
     name: sources.localName,
     local: true,
     plan: planReloadDevice({ local: true, dirt, update, appUpdateScopes: appDirt?.updateScopes ?? null }),
+    version: checkoutVersion(update),
     ports,
     running: runningLabel(mine, sources.interrupted),
     blockedBy: blockedBy(sources, sources.attachedId, pendingScopes),
@@ -292,6 +301,7 @@ export function useRemoteReloadDevices({ appRuntime, sources }: {
       name: source.hostname,
       local: false,
       plan: planReloadDevice({ local: false, dirt, update }),
+      version: checkoutVersion(update),
       ports: {
         reloadScopes: async scopes => {
           if (!appRuntime) throw new Error("Workbench app reload controls are not ready.");

@@ -6,7 +6,7 @@
  */
 "use client";
 
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import type { ComponentPropsWithRef, ReactNode } from "react";
 
 import WorkbenchSpinningBorder from "../workbench/WorkbenchSpinningBorder";
 import HoldConfirmationRail from "./HoldConfirmationRail";
@@ -17,7 +17,7 @@ type PrimaryButtonTone = "attention" | "danger" | "default";
 
 type PrimaryButtonSegment = "start" | "middle" | "end";
 
-type PrimaryButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+type PrimaryButtonProps = ComponentPropsWithRef<"button"> & {
   children: ReactNode;
   /** A hold confirming this action from elsewhere, such as a held Enter key; its fill shows on this button. */
   externalHold?: { holding: boolean; durationMs: number };
@@ -135,6 +135,7 @@ function PrimaryButton ({
   onPointerDown,
   onPointerUp,
   pendingHalo = false,
+  ref,
   segment,
   shape = "pill",
   tone = "default",
@@ -143,6 +144,14 @@ function PrimaryButton ({
 }: PrimaryButtonProps) {
   const isDisabled = Boolean(disabled);
   const hold = useHoldToConfirm(holdToConfirmMs, isDisabled);
+  const { ref: holdRef, ...holdButtonProps } = hold.buttonProps({
+    onBlur, onClick, onKeyDown, onKeyUp, onPointerCancel, onPointerDown, onPointerUp,
+  });
+  // Compose the caller's ref (such as a rich tooltip's) with the button ref hold-to-confirm needs.
+  const bothRefs = (element: HTMLButtonElement | null) => {
+    holdRef.current = element;
+    return typeof ref === "function" ? ref(element) : (ref && (ref.current = element), undefined);
+  };
   const rail = hold.enabled
     ? <HoldConfirmationRail holding={hold.holding !== null} progress={hold.progressProps} />
     : externalHold
@@ -152,7 +161,8 @@ function PrimaryButton ({
   return (
     <button
       {...buttonProps}
-      {...hold.buttonProps({ onBlur, onClick, onKeyDown, onKeyUp, onPointerCancel, onPointerDown, onPointerUp })}
+      {...holdButtonProps}
+      ref={bothRefs}
       type={type}
       data-confirming={hold.holding === "keyboard" ? "true" : undefined}
       data-hold-to-confirm-ms={hold.confirmationMs ?? undefined}

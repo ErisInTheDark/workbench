@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - default WorkbenchInstallationUpdateController: own running-checkout fetches, upstream prediction and leased pulls through
- *   WorkbenchGitIntegration, repair failure and selected-project-aware background checks.
+ * - default WorkbenchInstallationUpdateController: own running-checkout fetches, checkout version, upstream prediction and
+ *   leased pulls through WorkbenchGitIntegration, repair failure and selected-project-aware background checks.
  */
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
@@ -27,8 +27,9 @@ import watchGitRefs from "../lib/workbench/git/git-ref-watch";
 import type { createWorktreeGitTransitions } from "../git/worktree-git-transitions";
 
 type GitResult = { code: number; stdout: string; stderr: string };
-/** The upstream integration a check read under the worktree lease; `null` when the checkout has no upstream. */
-type Inspection = { upstream: string; incoming: string; plan: WorkbenchGitIntegrationPlan } | null;
+type CheckoutVersion = { head: string; version: number };
+/** The checkout version and upstream integration read under the worktree lease; upstream is null without an upstream. */
+type Inspection = { checkout: CheckoutVersion | null; upstream: { upstream: string; incoming: string; plan: WorkbenchGitIntegrationPlan } | null };
 const journalSource = z.record(z.string(), z.json());
 const journalView = InstallationRepairJournalSchema.omit({ failure: true }).partial();
 const journalControl = InstallationRepairJournalSchema.pick({ version: true, id: true, phase: true }).strip();
@@ -60,7 +61,7 @@ function message(error: unknown) {
 export default class WorkbenchInstallationUpdateController {
   private value: InstallationUpdate = {
     state: "unavailable", reason: "not checked", upstream: null, behind: 0, ahead: 0,
-    conflicts: [], lockfileChanged: false, incomingPaths: null, predictedScopes: null,
+    conflicts: [], lockfileChanged: false, head: null, version: null, incomingPaths: null, predictedScopes: null,
     checkedAt: null, projectId: null, failure: null,
   };
   private readonly listeners = new Set<() => void>();
@@ -213,7 +214,7 @@ export default class WorkbenchInstallationUpdateController {
       const reason = message(error);
       if (reason !== this.fetchFailure) this.options.log({ source: "UPDATE", subject: "check", status: "failed", error: reason });
       this.fetchFailure = reason;
-      this.publish({ ...this.value, state: "unavailable", reason, checkedAt: Date.now() });
+      this.publish({ ...this.value, state: "unavailable", reason, head: null, version: null, checkedAt: Date.now() });
     }
     return this.value;
   }
@@ -224,17 +225,33 @@ export default class WorkbenchInstallationUpdateController {
     return result.stdout;
   }
 
-  /** Reads the running checkout's upstream integration; callers hold the worktree lease. */
+  /** Reads the running checkout's upstream integration and version; callers hold the worktree lease. */
   private async inspect(): Promise<Inspection> {
     const upstream = await this.git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]);
     if (upstream.code) {
       // Missing upstream is expected; other Git failures must remain visible.
       const branch = await this.git(["rev-parse", "--is-inside-work-tree"]);
       if (branch.code) throw new Error("Running checkout is not a Git worktree.");
-      return null;
+      return { checkout: await this.readCheckoutVersion(), upstream: null };
     }
     const incoming = (await this.required(["rev-parse", "@{u}"])).trim();
-    return { upstream: upstream.stdout.trim().slice(0, 256), incoming, plan: await this.integration.prepare(incoming) };
+    return {
+      checkout: await this.readCheckoutVersion(),
+      upstream: { upstream: upstream.stdout.trim().slice(0, 256), incoming, plan: await this.integration.prepare(incoming) },
+    };
+  }
+
+  /** HEAD and its commit count; null when Git cannot read them, so version display never fails the update check. */
+  private async readCheckoutVersion(): Promise<CheckoutVersion | null> {
+    const head = await this.git(["rev-parse", "HEAD"]);
+    if (head.code) return null;
+    const count = await this.git(["rev-list", "--count", "HEAD"]);
+    if (count.code) return null;
+    const sha = head.stdout.trim();
+    const countText = count.stdout.trim();
+    const version = Number(countText);
+    if (!/^[0-9a-f]{40,64}$/u.test(sha) || !/^\d+$/u.test(countText) || !Number.isSafeInteger(version)) return null;
+    return { head: sha, version };
   }
 
   private updateState(plan: WorkbenchGitIntegrationPlan) {
@@ -246,16 +263,18 @@ export default class WorkbenchInstallationUpdateController {
   private async publishInspection(inspection: Inspection) {
     const projectId = await this.untilDisposed(this.options.projectId());
     const failure = (await this.untilDisposed(this.readJournal()))?.failure ?? null;
-    if (!inspection) {
+    const checkout = { head: inspection.checkout?.head ?? null, version: inspection.checkout?.version ?? null };
+    if (!inspection.upstream) {
       this.fetchFailure = null;
-      this.publish({ ...this.value, state: "unavailable", reason: "no upstream", upstream: null,
+      this.publish({ ...this.value, ...checkout, state: "unavailable", reason: "no upstream", upstream: null,
         ahead: 0, behind: 0, conflicts: [], lockfileChanged: false, incomingPaths: null, predictedScopes: null,
         checkedAt: Date.now(), projectId, failure });
       return;
     }
-    const { upstream, incoming, plan } = inspection;
+    const { upstream, incoming, plan } = inspection.upstream;
     const incomingPaths = plan.incomingPaths.length <= INSTALLATION_UPDATE_MAX_INCOMING_PATHS ? plan.incomingPaths : null;
     this.publish({
+      ...checkout,
       state: this.updateState(plan), reason: this.fetchFailure ?? (plan.kind === "blocked" ? plan.reason : null), upstream,
       ahead: plan.ahead, behind: plan.behind,
       conflicts: (plan.kind === "blocked" ? plan.conflicts : []).slice(0, INSTALLATION_UPDATE_MAX_CONFLICTS),
@@ -292,14 +311,18 @@ export default class WorkbenchInstallationUpdateController {
   async pull({ withoutInstall = false }: InstallationPullOptions = {}): Promise<InstallationPullResult> {
     const leased = await this.options.transitions.run(this.options.repoRoot, async () => {
       const before = await this.inspect();
-      const refusal = !before || this.updateState(before.plan) !== "available"
+      const upstream = before.upstream;
+      if (!upstream) {
+        return { inspection: before, refusal: "Installation update is not available for a clean pull.", result: null };
+      }
+      const refusal = this.updateState(upstream.plan) !== "available"
         ? "Installation update is not available for a clean pull."
-        : withoutInstall && before.plan.incomingPaths.includes("pnpm-lock.yaml")
+        : withoutInstall && upstream.plan.incomingPaths.includes("pnpm-lock.yaml")
           ? "Dependencies changed; update from that device." : null;
-      if (!before || refusal) return { inspection: before, refusal, result: null };
-      const { fromSha, toSha, warnings } = await this.integration.apply(before.plan);
+      if (refusal) return { inspection: before, refusal, result: null };
+      const { fromSha, toSha, warnings } = await this.integration.apply(upstream.plan);
       for (const warning of warnings) this.options.log({ source: "UPDATE", subject: "pull", status: "warning", error: warning });
-      const result = { fromSha, toSha, lockfileChanged: before.plan.incomingPaths.includes("pnpm-lock.yaml") };
+      const result = { fromSha, toSha, lockfileChanged: upstream.plan.incomingPaths.includes("pnpm-lock.yaml") };
       return { inspection: await this.inspect(), refusal: null, result };
     });
     await this.publishInspection(leased.inspection);
