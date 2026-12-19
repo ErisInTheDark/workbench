@@ -64,7 +64,8 @@ export const QUESTIONNAIRE_TOOL = "request_user_input";
 export const ThreadStateSchema = z.object({
   ...ProofOfWorkBuckets,
   mode: z.string().trim().min(1).optional(),
-  title: z.string().trim().min(1).optional(),
+  title: z.string().trim().min(1).optional()
+    .describe("Sets the task title. Required on a top-level thread's first call while no title is set."),
   currentTitle: z.string().min(1).optional().describe("Exact current title when retitling; omit only when no title is set."),
   status: z.enum(["completed", "blocked"]).optional(),
   names: z.array(WorkbenchAgentNameSchema).min(10)

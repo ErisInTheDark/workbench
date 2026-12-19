@@ -4,7 +4,7 @@
  *   name, identity guidance, open background questionnaire and scratch folder ports.
  * - WorkbenchThreadAgentName: the caller's kind and agent name, null until a top-level thread names itself.
  * - default WorkbenchThreadStateCommandController: answer one thread_state call: file its proofs, refuse it while an unnamed
- *   top-level thread passes no names, refuse its mode or status
+ *   top-level thread passes no names or a titleless one passes no title, refuse its mode or status
  *   (also while background questionnaires are open, except re-entering the current mode) without applying anything else, or
  *   lock its agent name, list process documents (naming any the new list drops), replace tool guards, retitle,
  *   set status and back documents up on a mode switch; every answer reports the full state, open asks included.
@@ -40,6 +40,12 @@ function namingRefusals(agent: WorkbenchThreadAgentName, names: readonly string[
   }
   return names && !names.some(name => sameName(name, agent.name!))
     ? [`Your name is permanently ${agent.name}; leave out names or include it.`] : [];
+}
+
+/** Why a titleless top-level thread cannot apply a call without supplying one; empty otherwise. */
+function titleRefusal(agent: WorkbenchThreadAgentName, currentTitle: string, suppliedTitle: string | undefined) {
+  return agent.kind === "topLevel" && !currentTitle && !suppliedTitle
+    ? ["Set your task title first: pass title while none is set."] : [];
 }
 
 function claimFailure(claim: WorkbenchThreadAgentNameClaim) {
@@ -125,9 +131,9 @@ export default class WorkbenchThreadStateCommandController {
     const proof = filed?.data ?? null;
     const { threadId } = await this.ports.resolveCaller(callerInput, signal);
     const caller = { cwd: callerInput.cwd, threadId };
-    const [workflow, items, openAsks, agent] = await Promise.all([
+    const [workflow, items, openAsks, agent, currentTitle] = await Promise.all([
       this.ports.readWorkflow(threadId), this.ports.readTurnItems(threadId, signal), this.ports.readOpenBackgroundQuestionnaires(threadId),
-      this.ports.readAgentName(threadId),
+      this.ports.readAgentName(threadId), this.ports.readTitle(caller),
     ]);
     signal.throwIfAborted();
     const { checklists, modes } = workflow.overlays;
@@ -141,6 +147,7 @@ export default class WorkbenchThreadStateCommandController {
     }
     const refusals = [
       ...namingRefusals(agent, state.names),
+      ...titleRefusal(agent, currentTitle, state.title),
       ...unknown.length ? [`Unknown checklist ids: ${unknown.join(", ")}.`] : [],
       ...transition.unknown ? [`Unknown mode "${state.mode}"; declared: ${modes.map(mode => mode.name).join(", ")}.`] : [],
       ...transition.unresolved.length ? [
@@ -196,7 +203,7 @@ export default class WorkbenchThreadStateCommandController {
       ? entered
       : `${entered ?? "none"}${effective ? `, so ${effective}'s rules apply` : ""}`;
     const [title, status, scratch, identity] = await Promise.all([
-      this.ports.readTitle(caller), this.ports.readStatus(threadId),
+      state.title ? this.ports.readTitle(caller) : Promise.resolve(currentTitle), this.ports.readStatus(threadId),
       // The call may already have applied; a missing folder must not turn its report into a failure.
       this.ports.readScratch(threadId).catch((error: unknown) => `unavailable (${errorMessage(error)})`),
       name === null ? Promise.resolve(null) : this.ports.renderAgentIdentity(caller, name),

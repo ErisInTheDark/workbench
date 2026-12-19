@@ -52,9 +52,9 @@ const threadState = defineWorkbenchAgentCommand({
   usage: "wb thread state [--name <candidate>]... [--proofs-json <json-object>] [--not-applicable <id>]... [--mode <name>] "
     + "[--title <text> [--current-title <text>]] [--status completed|blocked] [--process-document <path>]... [--clear-process-documents] "
     + "[--guard <tool,tool>=<command>]... [--clear-guards]",
-  description: "Read this thread's state, or change it in one call: name yourself, file Gotcha Checklist proofs (what each item found, "
-    + "or not-applicable ids), enter a mode, retitle, set status, and set its process documents and tool guards. "
-    + "Proofs always file; a refused name, mode or status applies nothing else. Every result reports the full state.",
+  description: "Read this thread's state, or change it in one call: name yourself and set your task title, file Gotcha Checklist proofs "
+    + "(what each item found, or not-applicable ids), enter a mode, retitle, set status, and set its process documents and tool guards. "
+    + "Proofs always file; a refused name, title, mode or status applies nothing else. Every result reports the full state.",
   helpGroups: ["thread"],
   inputSchema: ThreadStateSchema,
   parseCliArgs(args) {

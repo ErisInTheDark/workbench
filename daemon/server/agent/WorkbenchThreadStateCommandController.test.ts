@@ -3,7 +3,8 @@
  * nothing else (open background questionnaires never refuse one, and every report lists them), a refused title
  * stops the status, an accepted call retitles before setting status, only an applied call stores its lists, and process documents are admitted
  * first, name any the new list drops, and are backed up on a mode switch. An unnamed top-level thread is refused until it names
- * itself, the name locks before anything else applies, and a locked name never changes.
+ * itself, a top-level thread with no title is refused until it passes title, the name locks before anything else applies, and a
+ * locked name never changes.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -30,7 +31,7 @@ function ask(id: number, title: string): WorkbenchBackgroundQuestionnaire {
 }
 
 function fixture(ledger: WorkflowLedgerEntry[] = [], {
-  titleFails = false, listed = [] as readonly string[], admitFails = false, backupFails = false, backedUp = true,
+  titleFails = false, title = "Title", listed = [] as readonly string[], admitFails = false, backupFails = false, backedUp = true,
   openQuestionnaires = [] as readonly WorkbenchBackgroundQuestionnaire[],
   agent = { kind: "topLevel", name: "lumi" } as WorkbenchThreadAgentName,
   claim = (candidates: readonly string[]): WorkbenchThreadAgentNameClaim => ({ kind: "named", name: candidates[0]! }),
@@ -54,7 +55,7 @@ function fixture(ledger: WorkflowLedgerEntry[] = [], {
       return backedUp ? ["commit"] : [];
     },
     readTurnItems: async () => [],
-    readTitle: async () => "Title",
+    readTitle: async () => title,
     setTitle: async (_caller, title) => {
       if (titleFails) throw new Error("Thread title mismatch.");
       applied.push(`title:${title}`);
@@ -225,6 +226,53 @@ test("an unnamed top-level thread is refused until it names itself, and naming a
   assert.equal(named.status, 200);
   assert.deepEqual(naming.applied, ["name:stella", "title:New"]);
   assert.match(named.body, /^Agent identity for stella\.$/mu);
+});
+
+test("a titleless top-level thread must pass both names and title, and a refused title never locks the name", async () => {
+  const neither = fixture(announced, { agent: unnamed, title: "" });
+  const missingBoth = await neither.call({ mode: "Implement" });
+  assert.equal(missingBoth.status, 400);
+  assert.match(missingBoth.body, /Name yourself first/u);
+  assert.match(missingBoth.body, /Set your task title first/u);
+  assert.deepEqual(neither.applied, []);
+
+  const namesOnly = fixture(announced, { agent: unnamed, title: "" });
+  const missingTitle = await namesOnly.call({ names: NAMES, mode: "Implement" });
+  assert.equal(missingTitle.status, 400);
+  assert.match(missingTitle.body, /Set your task title first/u);
+  assert.deepEqual(namesOnly.applied, []);
+
+  const titleOnly = fixture(announced, { agent: unnamed, title: "" });
+  const missingName = await titleOnly.call({ title: "New" });
+  assert.equal(missingName.status, 400);
+  assert.match(missingName.body, /Name yourself first/u);
+  assert.doesNotMatch(missingName.body, /Set your task title first/u);
+  assert.deepEqual(titleOnly.applied, []);
+
+  const both = fixture(announced, { agent: unnamed, title: "" });
+  const accepted = await both.call({ names: NAMES, mode: "Implement", title: "New" });
+  assert.equal(accepted.status, 200);
+  assert.deepEqual(both.applied, ["name:stella", "title:New"]);
+});
+
+test("a named top-level thread with no title is refused until it passes title", async () => {
+  const refusedFixture = fixture(announced, { title: "" });
+  const refused = await refusedFixture.call({ mode: "Implement" });
+  assert.equal(refused.status, 400);
+  assert.match(refused.body, /Set your task title first/u);
+  assert.deepEqual(refusedFixture.applied, []);
+
+  const titled = fixture(announced, { title: "" });
+  const accepted = await titled.call({ mode: "Implement", title: "New" });
+  assert.equal(accepted.status, 200);
+  assert.deepEqual(titled.applied, ["title:New"]);
+});
+
+test("subagents are never asked to set a task title", async () => {
+  const child = fixture(announced, { agent: { kind: "subagent", name: "mira" }, title: "" });
+  const result = await child.call({});
+  assert.equal(result.status, 200);
+  assert.deepEqual(child.applied, []);
 });
 
 test("candidates all taken apply nothing else, and a refused mode never locks a name", async () => {
