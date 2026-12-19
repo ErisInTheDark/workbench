@@ -71,6 +71,7 @@ import { WebCommandRequestSchema } from "../lib/workbench/commands/web-command-d
 import { HtmlCommandRequestSchema } from "../lib/workbench/commands/html-command-definitions";
 import { WorkbenchReloadOwnershipRequestSchema } from "../lib/workbench/commands/reload-command-definitions";
 import { instructionPrefixToolAudience } from "../lib/workbench/instructions/instruction-prefix-tool-audience";
+import { fillInstructionSlots } from "../lib/workbench/instructions/instruction-file-generation";
 import path from "node:path";
 
 const ThreadSummaryRequestSchema = z.object({ threadIds: z.array(z.string().trim().min(1)).min(1).max(64) }).passthrough();
@@ -342,6 +343,22 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         const identity = await heldThread(threadId);
         if (!identity) return { kind: "missing" };
         return await threadState.controller.claimAgentName(identity.projectId, identity.threadId, candidates);
+      },
+      renderAgentIdentity: async ({ cwd, threadId }, name) => {
+        const { identity, binding, resolution } = await nativeTarget(threadId, cwd);
+        const [entry, profile] = await Promise.all([
+          threadState.controller.getCanonicalThreadEntry(identity.projectId, identity.threadId),
+          threadState.controller.readComposerProfileTarget({ kind: "thread", projectId: identity.projectId, threadId: identity.threadId }),
+        ]);
+        const template = await build.get("threadInstructions").instruction({
+          harness: WorkbenchHarnessSchema.parse(binding.harness),
+          model: profile?.settings.model ?? null,
+          threadId: identity.threadId,
+          projectId: identity.projectId,
+          cwd: resolution.project.rootPath,
+          ...(entry?.entryKind === "subagent" ? { subagentName: entry.name } : {}),
+        }, "wb/agent-identity.md");
+        return fillInstructionSlots(template, { name });
       },
       readOpenBackgroundQuestionnaires: threadId => build.get("backgroundQuestionnaires").read(threadId),
       readScratch: async threadId => await build.run("threadScratch", scratch => scratch.ensure(threadId), "Scratch folder"),

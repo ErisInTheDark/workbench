@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchThreadStateCommandPorts: caller, workflow, stored settings, process document, turn transcript, title, status, agent
- *   name, open background questionnaire and scratch folder ports.
+ *   name, identity guidance, open background questionnaire and scratch folder ports.
  * - WorkbenchThreadAgentName: the caller's kind and agent name, null until a top-level thread names itself.
  * - default WorkbenchThreadStateCommandController: answer one thread_state call: file its proofs, refuse it while an unnamed
  *   top-level thread passes no names, refuse its mode or status
@@ -71,6 +71,8 @@ export interface WorkbenchThreadStateCommandPorts {
   /** A subagent's name comes from its parent; a top-level thread's is null until it names itself. */
   readAgentName(threadId: string): Promise<WorkbenchThreadAgentName>;
   claimAgentName(threadId: string, candidates: readonly string[]): Promise<WorkbenchThreadAgentNameClaim>;
+  /** The agent identity guidance from Library instructions, with its `{name}` slot filled. */
+  renderAgentIdentity(caller: WorkbenchThreadStateCaller, name: string): Promise<string>;
   setStatus(caller: { cwd: string; threadId: string }, status: "completed" | "blocked"): Promise<void>;
   /** The thread's open background questionnaires, listed for the agent. */
   readOpenBackgroundQuestionnaires(threadId: string): Promise<readonly WorkbenchBackgroundQuestionnaire[]>;
@@ -193,16 +195,17 @@ export default class WorkbenchThreadStateCommandController {
     const shownMode = entered && effective && entered.toLowerCase() === effective.toLowerCase()
       ? entered
       : `${entered ?? "none"}${effective ? `, so ${effective}'s rules apply` : ""}`;
-    const [title, status, scratch] = await Promise.all([
+    const [title, status, scratch, identity] = await Promise.all([
       this.ports.readTitle(caller), this.ports.readStatus(threadId),
       // The call may already have applied; a missing folder must not turn its report into a failure.
       this.ports.readScratch(threadId).catch((error: unknown) => `unavailable (${errorMessage(error)})`),
+      name === null ? Promise.resolve(null) : this.ports.renderAgentIdentity(caller, name),
     ]);
     const report = [
       applied
         ? (state.mode ? `Entered ${state.mode}.` : "Applied.")
         : `Not applied${proof ? "; proofs filed" : ""}:\n${failure ?? refusals.join("\n")}`,
-      ...name === null ? [] : [`Name: ${name}.`],
+      ...identity === null ? [] : [identity],
       `Mode: ${shownMode}. Status: ${status}${applied && state.status ? ` (${state.status} applies when the turn ends)` : ""}. Title: ${title || "none"}.`,
       `Process documents: ${documents.length ? documents.join(", ") : "none"}.`,
       `Scratch: ${scratch}.`,

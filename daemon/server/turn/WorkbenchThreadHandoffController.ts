@@ -25,6 +25,7 @@ import {
 } from "workbench-shared/workbench/thread/thread-compaction-handoff";
 import type { WorkbenchThreadAdmissionTicket } from "../thread/WorkbenchThreadAdmissionController";
 import { COMPACTION_RECOVERY_TOOLS } from "../lib/workbench/commands/compaction-command-definitions";
+import { fillInstructionSlots } from "../lib/workbench/instructions/instruction-file-generation";
 import type { WorkbenchTranscriptContextCompactionObservation } from "../database/transcript/workbench-transcript-types";
 import type { WorkbenchTranscriptContextUsage } from "../database/transcript/WorkbenchTranscriptController";
 import type { WorkbenchTranscriptTurnSettlement } from "../database/transcript/workbench-transcript-types";
@@ -128,10 +129,6 @@ interface Session {
   done: PromiseWithResolvers<void>;
 }
 
-function fill(template: string, slots: Readonly<Record<string, string>>) {
-  return template.replace(/\{([a-z][a-z0-9.-]*)\}/gu, (match, name: string) => slots[name] ?? match);
-}
-
 export default class WorkbenchThreadHandoffController {
   readonly #sessions = new Map<WorkbenchThreadId, Session>();
   /** Threads past the compaction notice, with the last notice or warning mark told; context back under the notice clears it. */
@@ -206,7 +203,7 @@ export default class WorkbenchThreadHandoffController {
     this.#marks.set(threadId, pressure.mark);
     const template = await this.ports.instruction(threadId, INSTRUCTIONS[pressure.kind]);
     if (!this.#isCurrent()) return;
-    await this.ports.offer(threadId, wrapCompactionReminder(fill(template, {
+    await this.ports.offer(threadId, wrapCompactionReminder(fillInstructionSlots(template, {
       "used.tokens": String(pressure.usedTokens),
       "left.tokens": String(pressure.leftTokens),
       "edge.tokens": String(pressure.edgeTokens),
@@ -243,7 +240,7 @@ export default class WorkbenchThreadHandoffController {
       this.ports.narrative(threadId, { from: null, maxPages: COMPACTION_NARRATIVE_PAGES.default }),
     ]);
     session.narrativeStart = narrative.startRef;
-    return fill(procedure, { "narrative.start": narrative.start });
+    return fillInstructionSlots(procedure, { "narrative.start": narrative.start });
   }
 
   /** `compaction_include`: carry these tool results verbatim, within the total size cap. */
@@ -488,7 +485,7 @@ export default class WorkbenchThreadHandoffController {
     ]);
     return {
       narrativeFrom: null,
-      text: wrapCompactionRecovery(fill(template, {
+      text: wrapCompactionRecovery(fillInstructionSlots(template, {
         narrative: wrapCompactionHandoffSection("narrative", narrative.text), state: wrapCompactionHandoffSection("state", state),
       })),
     };
@@ -529,7 +526,7 @@ export default class WorkbenchThreadHandoffController {
       this.ports.threadState(threadId),
     ]);
     const results = [...session.results].map(([id, text]) => wrapCompactionResult(id, text)).join("\n\n");
-    const text = wrapCompactionHandoff(fill(template, {
+    const text = wrapCompactionHandoff(fillInstructionSlots(template, {
       narrative: wrapCompactionHandoffSection("narrative", narrative.text),
       results: wrapCompactionHandoffSection("results", results),
       notes: wrapCompactionHandoffSection("notes", session.notes.join("\n\n")),

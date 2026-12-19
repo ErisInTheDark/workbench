@@ -4,6 +4,7 @@
  * - InstructionSourceSpan/RenderedInstructionContent: rendered text provenance back to active source files.
  * - trimRenderedContent: trim rendered text while keeping its source spans aligned.
  * - InstructionRenderOptions: `strict` refuses unfilled prose slots and unused slot values instead of leaving them.
+ * - fillInstructionSlots: replace runtime slots in an already-filtered instruction template with caller-supplied values.
  * - createInstructionFileGeneration: resolve root-bounded Markdown files, recursive `<link href="./x" />` imports outside code, globs,
  *   overrides, and opaque runtime slots; fails when the root is missing or a retired `{./x}` import remains, and reads files
  *   asynchronously so slow file opens never hold the event loop. Keywords: imports, glob, cycle, runtime, root.
@@ -119,6 +120,16 @@ function normalizeRelativePath(value: string) {
 
 function normalizeRuntimeSlot(value: string) {
   return value.trim().toLowerCase().replace(/\s+/gu, ".");
+}
+
+export function fillInstructionSlots(template: string, slots: Readonly<Record<string, string | null | undefined>>) {
+  const normalizedSlots = new Map(
+    Object.entries(slots).map(([key, value]) => [normalizeRuntimeSlot(key), value] as const),
+  );
+  return template.replace(RUNTIME_SLOT, (match, slot: string) => {
+    const value = normalizedSlots.get(normalizeRuntimeSlot(slot));
+    return value === null || value === undefined ? match : value;
+  });
 }
 
 function getActiveFileKey(fileName: string) {

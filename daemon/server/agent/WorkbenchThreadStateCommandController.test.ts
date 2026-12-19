@@ -69,6 +69,7 @@ function fixture(ledger: WorkflowLedgerEntry[] = [], {
       if (result.kind === "named") applied.push(`name:${result.name}`);
       return result;
     },
+    renderAgentIdentity: async (_caller, name) => `Agent identity for ${name}.`,
   });
   const call = async (state: object) => {
     const response = await controller.execute({ cwd: "C:/project", threadId: "thread", state }, new AbortController().signal);
@@ -217,13 +218,13 @@ test("an unnamed top-level thread is refused until it names itself, and naming a
   const refused = await bare.call({ mode: "Implement", title: "New" });
   assert.equal(refused.status, 400);
   assert.match(refused.body, /Name yourself first/u);
-  assert.doesNotMatch(refused.body, /Name: /u);
+  assert.doesNotMatch(refused.body, /Agent identity/u);
   assert.deepEqual(bare.applied, []);
   const naming = fixture(announced, { agent: unnamed });
   const named = await naming.call({ names: NAMES, mode: "Implement", title: "New" });
   assert.equal(named.status, 200);
   assert.deepEqual(naming.applied, ["name:stella", "title:New"]);
-  assert.match(named.body, /^Name: stella\.$/mu);
+  assert.match(named.body, /^Agent identity for stella\.$/mu);
 });
 
 test("candidates all taken apply nothing else, and a refused mode never locks a name", async () => {
@@ -247,7 +248,7 @@ test("a locked name stays: listing it again is accepted, other lists are refused
   assert.match(refused.body, /permanently lumi/u);
   assert.deepEqual(other.applied, []);
   const child = fixture(announced, { agent: { kind: "subagent", name: "mira" } });
-  assert.match((await child.call({})).body, /^Name: mira\.$/mu);
+  assert.match((await child.call({})).body, /^Agent identity for mira\.$/mu);
   assert.equal((await child.call({ names: NAMES })).status, 400);
 });
 
