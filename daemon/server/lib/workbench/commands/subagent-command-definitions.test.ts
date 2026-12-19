@@ -4,6 +4,7 @@ import test from "node:test";
 import { WORKBENCH_SUBAGENT_COMMANDS } from "./subagent-command-definitions";
 
 const wait = WORKBENCH_SUBAGENT_COMMANDS.find(command => command.words.join(" ") === "subagent wait")!;
+const create = WORKBENCH_SUBAGENT_COMMANDS.find(command => command.words.join(" ") === "subagent create")!;
 const caller = {
   callerHarness: "codex", callerThreadId: "parent", cwd: process.cwd(),
   knownToolIds: new Set<string>(), workbenchRoot: false, workbenchOrigin: null,
@@ -26,5 +27,19 @@ test("subagent wait builds one deadline that replay can retain", async context =
     assert.equal(request.body?.yieldUntil, 6000);
     context.mock.timers.tick(1000);
     assert.equal(request.body?.yieldUntil, 6000);
+  }
+});
+
+test("subagent create names use letters only on both ingresses", async () => {
+  for (const name of ["sparkle-scout", "Lily INFINITE", "O'Brien", "Agent1", "Mira!"]) {
+    const fields = { profileId: "p", name, title: "t", message: "go", userVisibleSimpleVersion: "go" };
+    await assert.rejects(create.buildRequestFromJson(fields, caller));
+    await assert.rejects(create.buildRequestFromCli([
+      "--profile", "p", "--name", name, "--title", "t", "--message", "go", "--user-visible-simple-version", "go",
+    ], caller));
+  }
+  for (const name of ["Léna", "हीरा"]) {
+    const request = await create.buildRequestFromJson({ profileId: "p", name, title: "t", message: "go", userVisibleSimpleVersion: "go" }, caller);
+    assert.equal(request.body?.name, name);
   }
 });

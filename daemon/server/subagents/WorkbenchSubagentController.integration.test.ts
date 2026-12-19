@@ -378,6 +378,42 @@ test("creates with the selected profile and delivers attributed initial input", 
   assert.equal(provider.calls.filter(({ method }) => method === "create").length, 1);
 });
 
+test("refuses a direct create with a special-character name before creating anything", async (context) => {
+  const fixture = subagentFixture();
+  const { profileStore } = await profileFixture(context);
+  const cwd = process.cwd();
+  const provider = new FakeProvider(cwd);
+  const committed: WorkbenchSubagentRelationship[] = [];
+  const controller = new WorkbenchSubagentController({
+    identities: fixture.identities,
+    publicThreadId: fixture.publicThreadId,
+    provider: () => provider,
+    onRelationshipCommitted: async record => { committed.push(record); },
+    resolveProjectFromCwd: createProjectResolver(cwd),
+    profileStore,
+    subagentStore: new WorkbenchSubagentStore(fixture.database),
+    stopThread: async () => undefined,
+  });
+
+  await controller.mutateProfile({ kind: "upsert", profile: profile() });
+  const result = await controller.handleRequest({
+    id: 1,
+    method: "workbench/subagent/create",
+    params: {
+      callerThreadId,
+      cwd,
+      message: "Inspect the code.",
+      name: "sparkle-scout",
+      profileId: profile().id,
+      title: "Inspect code",
+      userVisibleSimpleVersion: "Asked SparkleScout to inspect the code.",
+    },
+  });
+  assert.match(result.error?.message ?? "", /Agent names are letters only/u);
+  assert.deepEqual(provider.calls.filter(call => call.method === "create" || call.method === "messageAgent"), []);
+  assert.deepEqual(committed, []);
+});
+
 test("keeps relationship storage independent from lifecycle through create and stop", async (context) => {
   const fixture = subagentFixture();
   const { storageRoot, profileStore } = await profileFixture(context);

@@ -1322,9 +1322,9 @@ test("parses the cwd-owned subagent suite and requires managed thread identity",
   });
 
   const create = await parseWorkbenchAgentCliCommand([
-    "subagent", "create", "--profile", "profile-1", "--name", "sparkle-scout",
+    "subagent", "create", "--profile", "profile-1", "--name", "SparkleScout",
     "--title", "Inspect code", "--message", "Find the bug.",
-    "--user-visible-simple-version", "Asked sparkle-scout to find the bug.",
+    "--user-visible-simple-version", "Asked SparkleScout to find the bug.",
   ], options);
   assert.equal(create.kind, "request");
   assert.deepEqual(create.request.body, {
@@ -1332,16 +1332,16 @@ test("parses the cwd-owned subagent suite and requires managed thread identity",
     callerThreadId: "parent-thread",
     cwd: "C:/workspace",
     message: "Find the bug.",
-    name: "sparkle-scout",
+    name: "SparkleScout",
     profileId: "profile-1",
     title: "Inspect code",
-    userVisibleSimpleVersion: "Asked sparkle-scout to find the bug.",
+    userVisibleSimpleVersion: "Asked SparkleScout to find the bug.",
     workbenchOrigin: "http://localhost:3000",
   });
   assert.equal(create.request.responseKind, "subagent-create");
 
   const missingCreateSummary = await parseWorkbenchAgentCliCommand([
-    "subagent", "create", "--profile", "profile-1", "--name", "sparkle-scout",
+    "subagent", "create", "--profile", "profile-1", "--name", "SparkleScout",
     "--title", "Inspect code", "--message", "Find the bug.",
   ], options);
   assert.equal(missingCreateSummary.kind, "error");
@@ -1394,7 +1394,7 @@ test("parses the cwd-owned subagent suite and requires managed thread identity",
   assert.equal((await parseWorkbenchAgentCliCommand(["subagent", "list"], { ...options, callerThreadId: null })).kind, "error");
   assert.equal((await parseWorkbenchAgentCliCommand(["subagent", "list", "--limit", "21"], options)).kind, "error");
   assert.equal((await parseWorkbenchAgentCliCommand([
-    "subagent", "create", "--profile", "profile-1", "--name", "missing-fields",
+    "subagent", "create", "--profile", "profile-1", "--name", "missingfields",
   ], options)).kind, "error");
 });
 

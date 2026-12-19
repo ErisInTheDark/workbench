@@ -16,6 +16,23 @@ import type { TaskSliceCommand } from "../database/task-slice/WorkbenchTaskSlice
 
 const RUN_NAMES = ["Wren", "Moss", "Juniper", "Pip", "Fern", "Sorrel", "Briar", "Hazel", "Linden", "Rowan"];
 
+function letterSequence(index: number) {
+  let suffix = "";
+  for (let value = index; ; value = Math.floor(value / 26) - 1) {
+    suffix = String.fromCharCode(65 + value % 26) + suffix;
+    if (value < 26) return suffix;
+  }
+}
+
+function runName(taken: ReadonlySet<string>) {
+  const preferred = RUN_NAMES.find(candidate => !taken.has(candidate.toLocaleLowerCase()));
+  if (preferred) return preferred;
+  for (let index = 0; ; index++) {
+    const candidate = `Run${letterSequence(index)}`;
+    if (!taken.has(candidate.toLocaleLowerCase())) return candidate;
+  }
+}
+
 export interface WorkbenchTaskSliceRuns {
   /** Creates an unlocked child of `parentThreadId` running `message`; returns its thread id. */
   create(input: { parentThreadId: WorkbenchThreadId; cwd: string; profileId: string; name: string; title: string; message: string }): Promise<WorkbenchThreadId>;
@@ -110,7 +127,7 @@ export default class WorkbenchTaskSliceController {
     const slice = await this.#pending(owner.threadId, sliceId);
     if (slice.runThreadId) throw new Error("Stop the subagent running this slice before starting another.");
     const taken = await this.ports.runs.unsettledNames(owner.threadId, owner.projectId);
-    const name = RUN_NAMES.find(candidate => !taken.has(candidate.toLocaleLowerCase())) ?? `Run ${taken.size + 1}`;
+    const name = runName(taken);
     const runThreadId = await this.ports.runs.create({
       parentThreadId: owner.threadId, cwd: owner.cwd, profileId: input.profileId, name, title: slice.title,
       message: renderRunBrief(input.brief, slice.claims),

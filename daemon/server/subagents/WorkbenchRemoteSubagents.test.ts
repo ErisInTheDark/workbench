@@ -18,6 +18,21 @@ const child = (name: string): WorkbenchSubagentRelationship => ({
   location: { daemonId: far, hostname: "far", projectId, settledAt: null },
 });
 
+test("a child daemon refuses a remote subagent create with a special-character name", async () => {
+  const remote = new WorkbenchRemoteSubagents({ threadState: { subscribe: () => () => {} } } as never);
+  try {
+    await assert.rejects(remote.createForRemoteParent(
+      { daemonId: far, hostname: "far", threadId: WorkbenchThreadIdSchema.parse("parent"), title: "parent" },
+      {
+        kind: "subagentCreate", projectId, profileId: "builder", name: "sparkle-scout", title: "Title",
+        message: "Message", userVisibleSimpleVersion: "Message.", directSubagentIndex: 0, siblings: [],
+      },
+    ), /Agent names are letters only/u);
+  } finally {
+    remote.dispose();
+  }
+});
+
 test("child activity answers per daemon, keeps a long command, and only trusts each daemon's own asked-for children", async () => {
   const broken = DaemonIdSchema.parse("33333333-3333-4333-8333-333333333333");
   const drifted = DaemonIdSchema.parse("44444444-4444-4444-8444-444444444444");

@@ -33,6 +33,7 @@
  * - gatedProofWindows: per gated checklist family, the proofs its modes count.
  */
 import { z } from "workbench-shared/schema";
+import { AGENT_NAME_RULE, WorkbenchAgentNameSchema } from "./agent-name.ts";
 import { readWorkbenchDeferredCall } from "../mcp/mcp-server-settings.ts";
 import { conformToZodSchema } from "../zod-schema-conformer.ts";
 import {
@@ -66,10 +67,10 @@ export const ThreadStateSchema = z.object({
   title: z.string().trim().min(1).optional(),
   currentTitle: z.string().min(1).optional().describe("Exact current title when retitling; omit only when no title is set."),
   status: z.enum(["completed", "blocked"]).optional(),
-  names: z.array(z.string().trim().min(1)).min(10)
+  names: z.array(WorkbenchAgentNameSchema).min(10)
     .refine(names => new Set(names.map(name => name.toLocaleLowerCase())).size === names.length, "Names must differ ignoring case.")
     .optional()
-    .describe("Required on a top-level thread's first call, at least 10 candidates: the first no other unsettled top-level thread holds becomes your permanent name. Subagents never pass it."),
+    .describe(`Required on a top-level thread's first call, at least 10 candidates: the first no other unsettled top-level thread holds becomes your permanent name. Subagents never pass it. Names are ${AGENT_NAME_RULE}.`),
   processDocuments: z.array(z.string().trim().min(1)).optional()
     .describe("Replaces this thread's process documents: exact file paths every mode may edit, hidden from commits and backed up; [] clears them."),
   guards: z.array(z.object({

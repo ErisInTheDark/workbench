@@ -31,6 +31,7 @@ import type { ChildUserDecision, ChildUserDecisionAnswer } from "./subagent-appr
 import type { WorkbenchMessageContext } from "workbench-shared/workbench/provider/provider-input";
 import type { WorkbenchThreadSidebarEntry, WorkbenchThreadStateRequest } from "workbench-shared/workbench/thread/thread-state";
 import { copyComposerSettings } from "workbench-shared/workbench/thread/thread-profile";
+import { AGENT_NAME_ERROR, WorkbenchAgentNameSchema } from "workbench-shared/workbench/thread/agent-name";
 import { renderSubagentQuestionnaireOutput, renderSubagentTurnOutput } from "../lib/workbench/subagent/subagent-output";
 import {
   readSubagentProfileUsage, SubagentProfileUsageSchema, type SubagentLimitsRead, type SubagentProfileUsage,
@@ -440,6 +441,7 @@ export default class WorkbenchRemoteSubagents {
   }
 
   async createForRemoteParent(caller: RemoteCaller, call: Extract<RemoteCall, { kind: "subagentCreate" }>) {
+    if (!WorkbenchAgentNameSchema.safeParse(call.name).success) throw new Error(AGENT_NAME_ERROR);
     const project = await this.ports.resolveProject(call.projectId);
     if (project.daemonProject) throw new Error("Subagents cannot be created in a daemon's own project from another daemon.");
     const profile = (await this.ports.profiles()).profiles.find(candidate => candidate.id === call.profileId);

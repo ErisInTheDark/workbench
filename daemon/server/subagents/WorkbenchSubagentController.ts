@@ -42,6 +42,7 @@ import WorkbenchSubagentStore from "./WorkbenchSubagentStore";
 import type WorkbenchThreadIdentityController from "../thread/WorkbenchThreadIdentityController";
 import { ThreadReferenceSchema, type DaemonId, type ProjectId, type ThreadReference, type WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import { copyComposerSettings } from "workbench-shared/workbench/thread/thread-profile";
+import { AGENT_NAME_ERROR, WorkbenchAgentNameSchema } from "workbench-shared/workbench/thread/agent-name";
 import type WorkbenchMessageWaitController from "../agent/WorkbenchMessageWaitController";
 import type { RemoteChildRow } from "workbench-shared/workbench/network/network-remote-calls";
 import { formatUntrustedRemoteOutput } from "../network/network-untrusted-output";
@@ -163,6 +164,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function requiredString(record: Record<string, unknown>, key: string) {
   const value = typeof record[key] === "string" ? record[key].trim() : "";
   if (!value) throw new Error(`${key} is required.`);
+  return value;
+}
+
+function requireAgentName(value: string) {
+  if (!WorkbenchAgentNameSchema.safeParse(value).success) throw new Error(AGENT_NAME_ERROR);
   return value;
 }
 
@@ -510,18 +516,18 @@ export default class WorkbenchSubagentController {
       throw new Error("Workbench subagents cannot create their own subagents.");
     }
     const template = params.template === true;
+    const name = requireAgentName(requiredString(params, "name"));
     if (typeof params.folder === "string") {
       if (template && hasRecipientSelectors(requiredString(params, "message"))) {
         throw new Error("Template selectors resolve only for subagents in this folder; render them out of briefs sent with folder.");
       }
       return await this.requireRemote().create(await this.remoteCaller(params), {
-        address: params.folder, profileId: requiredString(params, "profileId"), name: requiredString(params, "name"),
+        address: params.folder, profileId: requiredString(params, "profileId"), name,
         title: requiredString(params, "title"), message: requiredString(params, "message"),
         userVisibleSimpleVersion: requiredString(params, "userVisibleSimpleVersion"),
       }, signal);
     }
     const profileId = requiredString(params, "profileId");
-    const name = requiredString(params, "name");
     const title = requiredString(params, "title");
     const userMessage = requiredString(params, "message");
     const userVisibleSimpleVersion = requiredString(params, "userVisibleSimpleVersion");

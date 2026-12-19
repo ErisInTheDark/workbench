@@ -71,6 +71,17 @@ test("the agent's own edits to held files are fenced until a run takes them, and
   assert.deepEqual(await controller.heldPaths(parent, [parser]), []);
 });
 
+test("run names stay letters-only after the preferred names are taken", async () => {
+  const { controller, events } = harness();
+  for (let index = 0; index < 11; index++) {
+    const sliceId = await controller.create(parent, { title: `Slice ${index}`, brief: "Goal", claims: [] });
+    await controller.start(parent, sliceId, { profileId: "gpt", brief: "Goal" });
+  }
+  const names = events.filter(event => event.startsWith("create ")).map(event => event.slice("create ".length));
+  assert.equal(names.length, 11);
+  for (const name of names) assert.match(name, /^\p{L}+$/u);
+});
+
 test("claims move to a run before it locks, come back when the user stops it, and a replacement gets them again", async () => {
   const { controller, events, slices } = harness();
   const sliceId = await controller.create(parent, { title: "Match", brief: "Goal", claims });

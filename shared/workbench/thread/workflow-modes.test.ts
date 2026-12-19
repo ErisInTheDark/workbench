@@ -20,6 +20,10 @@ test("naming offers at least ten candidates that differ ignoring case", () => {
   assert.equal(ThreadStateSchema.safeParse({ names }).success, true);
   assert.equal(ThreadStateSchema.safeParse({ names: names.slice(1) }).success, false);
   assert.equal(ThreadStateSchema.safeParse({ names: [...names.slice(1), "LUMI", "Stella"] }).success, false);
+  assert.equal(ThreadStateSchema.safeParse({ names: [...names.slice(1), "Léna", "हीरा"] }).success, true);
+  for (const invalid of ["sparkle-scout", "Lily INFINITE", "O'Brien", "Agent1"]) {
+    assert.equal(ThreadStateSchema.safeParse({ names: [...names.slice(1), invalid] }).success, false, invalid);
+  }
 });
 
 const plan: ProofOfWorkChecklist = {
