@@ -138,7 +138,7 @@ export default class WorkbenchGitPeerTransport {
     try {
       await pipeline(body, fs.createWriteStream(spool), { signal });
       await this.repository.run(["bundle", "verify", "--quiet", spool], GIT_ENV, signal);
-      await this.repository.run(["-c", "gc.auto=0", "-c", "maintenance.auto=false", "fetch", "--quiet", "--no-tags",
+      await this.repository.run(["fetch", "--quiet", "--no-auto-maintenance", "--no-tags",
         "--no-write-fetch-head", ...updateHead ? ["--update-head-ok"] : [], spool, ...refspecs], GIT_ENV, signal);
     } finally {
       await fs.promises.rm(spool, { force: true });

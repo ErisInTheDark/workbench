@@ -269,7 +269,7 @@ export default class WorkbenchGitRefs {
     if (!target) return false;
     try {
       // No --prune: a remote-tracking ref is what marks its commits published, so a background fetch must not drop one.
-      await this.repository.run(["fetch", "--quiet", target.remote], interactive ? GIT_ENV : FETCH_ENV, signal);
+      await this.repository.run(["fetch", "--quiet", "--no-auto-maintenance", target.remote], interactive ? GIT_ENV : FETCH_ENV, signal);
     } catch (error) {
       throw new Error(`Could not fetch from ${target.remote}: ${gitFailureReason(error)}`);
     } finally {

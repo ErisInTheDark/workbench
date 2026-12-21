@@ -1750,7 +1750,7 @@ export default class WorkbenchGitRepository {
   }
 
   async fetchRemotes() {
-    await this.run(["fetch", "--all", "--prune", "--quiet"]);
+    await this.run(["fetch", "--all", "--prune", "--quiet", "--no-auto-maintenance"]);
   }
 
   private async readObject(objectish: string) {

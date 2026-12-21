@@ -483,7 +483,7 @@ export default class GitArcStackController {
     if (!entry) return null;
     const chain = await this.readChain(entry.stackTip);
     const sealed = new Set(this.ownLayers(chain, entry).flatMap(({ layer }) => layer.proposalIds));
-    const candidates = lifecycleProposalIds(entry).filter(id => !sealed.has(id));
+    const candidates = await store.pendingProposalIds(identity.threadId, lifecycleProposalIds(entry).filter(id => !sealed.has(id)));
     const stored: StoredProposal[] = [];
     for (const proposalId of candidates) {
       if (await resolveStatus(identity, proposalId) !== "proposed") continue;
@@ -630,9 +630,9 @@ export default class GitArcStackController {
    */
   private async requireLayerUnused(entry: GitArcRegistryEntry, top: GitArcStackLayer) {
     const store = this.store();
-    for (const proposalId of lifecycleProposalIds(entry)) {
+    for (const proposalId of await store.pendingProposalIds(entry.threadId, lifecycleProposalIds(entry))) {
       const proposal = await store.readProposal(entry.threadId, proposalId);
-      if (proposal.metadata.status === "proposed" && proposal.metadata.stackBase === top.tipCommit) {
+      if (proposal.metadata.stackBase === top.tipCommit) {
         throw new GitArcRejectionError({ reason: "stackLayerInUse" }, `Pending proposal ${proposalId} builds on the top stack layer.`);
       }
     }

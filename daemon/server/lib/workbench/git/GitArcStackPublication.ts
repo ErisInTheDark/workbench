@@ -67,13 +67,13 @@ export default class GitArcStackPublication {
     const { entry, identity, layers, rebuilt, touched } = input;
     const store = new GitCheckpointStore(this.repository);
     const registry = new GitArcRegistry(this.repository, this.resolveThreadIdentity);
-    const ownProposals = await store.listProposals(identity.threadId);
+    const ownProposalIds = new Set(await store.listProposalIds(identity.threadId));
     const rewrite = layers.commits.size
       ? await new GitArcHistoryRewriter(this.repository).prepare(layers.commits, {
         excludeRefs: [
           REGISTRY_REF,
           ...layers.replacedRefs,
-          ...ownProposals.filter(({ metadata }) => touched.has(metadata.proposalId)).map(({ proposalRef }) => proposalRef),
+          ...[...touched].filter(id => ownProposalIds.has(id)).map(id => store.proposalRefName(identity.threadId, id)),
         ],
         freezeSettledProposals: true,
       })

@@ -1,4 +1,4 @@
-/* Exports: none. Shared-state batteries protect ownership, diagnostics, read purity, acceptance, selected disown, and atomic publication with real Git. */
+/* Exports: none. Shared-state batteries protect ownership, diagnostics, read purity, acceptance, selected disown, lost finished-proposal content, and atomic publication with real Git. */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
@@ -15,7 +15,7 @@ import GitArcRegistry, { GitArcCollisionError } from "./GitArcRegistry";
 import GitCheckpointStore, { GitCheckpointMissingObjectError } from "./GitCheckpointStore";
 import GitTestFixtureCache, { type GitTestFixtureCopy } from "./GitTestFixtureCache";
 import { CONTROLLER_BASE_FIXTURE, CONTROLLER_OPERATIONS_FIXTURE, type ControllerFixtureState } from "./GitArcControllerTestFixtures";
-import { proposalMessage } from "workbench-shared/workbench/git/git-arc-storage";
+import { proposalMessage, proposalNamespace } from "workbench-shared/workbench/git/git-arc-storage";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
 import WorkbenchGitCheckpointController from "./WorkbenchGitCheckpointController";
 import WorkbenchGitHistoryRewriter from "./WorkbenchGitHistoryRewriter";
@@ -1505,6 +1505,39 @@ test("a proposal ref diffs that proposal's own changes, whatever came after it",
   const upper = await controller.compare({ ...identity, ref: later.proposalId });
   assert.deepEqual(upper.changes.map(change => change.path), ["two.txt"]);
   await assert.rejects(controller.compare({ ...identity, ref: "no-such-proposal" }), /not found/iu);
+});
+
+test("a rescinded proposal whose content Git lost leaves status, proposing, stacking and selected adoption working", async (context) => {
+  const fixture = await fixtureCache.copy(CONTROLLER_BASE_FIXTURE);
+  context.after(() => fixture.dispose());
+  const controller = new WorkbenchGitCheckpointController();
+  const identity = { cwd: fixture.root, threadId: "lost-thread" };
+  await controller.createAndStartPlan({ ...identity, intentName: "change both files", paths: ["one.txt", "two.txt"] });
+  await fs.writeFile(path.join(fixture.root, "one.txt"), "rescinded one\n");
+  const rescinded = await controller.createProposal({ ...identity, paths: ["one.txt"], title: "rescinded", description: "" });
+  await controller.rescindProposal({ ...identity, proposalId: rescinded.proposalId });
+  const content = await (await WorkbenchGitRepository.open(fixture.root)).readRef(`${proposalNamespace(identity.threadId)}/${rescinded.proposalId}`);
+  assert.ok(content);
+  // A fresh root holds no in-memory copy of the object, as after a daemon restart.
+  const cwd = `${fixture.root}-after-gc`;
+  await fs.cp(fixture.root, cwd, { recursive: true });
+  context.after(() => fs.rm(cwd, { force: true, recursive: true }));
+  // What Git's own gc did to state-only objects: the proposal's state entry survives, its content commit does not.
+  const objects = path.resolve(cwd, (await git(cwd, ["rev-parse", "--git-path", "objects"])).trim());
+  await fs.rm(path.join(objects, content.slice(0, 2), content.slice(2)));
+  await assert.rejects(git(cwd, ["cat-file", "-e", content]));
+  const lost = { cwd, threadId: identity.threadId };
+
+  assert.deepEqual((await controller.readStatus(lost)).pending, []);
+  await fs.writeFile(path.join(cwd, "two.txt"), "next two\n");
+  const next = await controller.createProposal({ ...lost, paths: ["two.txt"], title: "next", description: "" });
+  assert.deepEqual((await controller.readStatus(lost)).pending.map(({ proposalId }) => proposalId), [next.proposalId]);
+  await controller.stackArc({ ...lost, title: "layer" });
+  assert.equal((await controller.readStatus(lost)).stacked?.[0]?.pending[0]?.proposalId, next.proposalId);
+  await controller.unstackArc(lost);
+  assert.deepEqual((await controller.readStatus(lost)).pending.map(({ proposalId }) => proposalId), [next.proposalId]);
+  await controller.adoptArc({ cwd, threadId: "recipient", source: { threadId: identity.threadId }, selectedPaths: ["one.txt"] });
+  assert.deepEqual((await controller.readScope({ cwd, threadId: "recipient" }))?.claimedPaths, ["one.txt"]);
 });
 
 const controllerCaseGroups: Array<{

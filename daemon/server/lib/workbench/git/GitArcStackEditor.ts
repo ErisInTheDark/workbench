@@ -91,9 +91,9 @@ export default class GitArcStackEditor {
       ))),
     })));
     const unsealedIds = new Set([...lifecycleProposalIds(entry), ...revise ? [revise.proposalId] : []]);
-    const unsealed = await Promise.all([...unsealedIds].filter(id => !sealedIds.has(id))
-      .map(async id => await store.readProposal(identity.threadId, id)));
-    groups.push({ layer: null, proposals: unsealed.filter(({ metadata }) => metadata.status === "proposed" && !metadata.messageOnly) });
+    const pendingIds = await store.pendingProposalIds(identity.threadId, [...unsealedIds].filter(id => !sealedIds.has(id)));
+    const unsealed = await Promise.all(pendingIds.map(async id => await store.readProposal(identity.threadId, id)));
+    groups.push({ layer: null, proposals: unsealed.filter(({ metadata }) => !metadata.messageOnly) });
 
     // Chain reads once stopped 200 layers deep, so deep stacks resealed their lowest proposals at the top, overwriting
     // later work with those proposals' old trees. The lowest copy is the real one; higher copies drop when rebuilt.

@@ -1151,9 +1151,9 @@ export default class GitArcProposalController {
     let unproposedPaths: string[] | null = null;
     if (amendProposalId && !rawPaths?.length) {
       representedTree = await repository.resolveTree(liveBaseCommit);
-      const pendingProposals = (await store.listProposals(threadId))
-        .filter(proposal => proposal.metadata.status === "proposed" && !sealedIds.has(proposal.metadata.proposalId));
-      for (const proposal of pendingProposals) {
+      const unsealed = (await store.listProposalIds(threadId)).filter(id => !sealedIds.has(id));
+      for (const proposalId of await store.pendingProposalIds(threadId, unsealed)) {
+        const proposal = await store.readProposal(threadId, proposalId);
         representedTree = await repository.writeTreeWithPathsFromSource(
           representedTree,
           proposal.tree,
@@ -1167,9 +1167,8 @@ export default class GitArcProposalController {
     if (replacementTarget) {
       if (!representedTree || !editedTree || !unproposedPaths) {
         representedTree = await repository.resolveTree(liveBaseCommit);
-        for (const proposalId of proposalIds.filter(id => !sealedIds.has(id))) {
+        for (const proposalId of await store.pendingProposalIds(threadId, proposalIds.filter(id => !sealedIds.has(id)))) {
           const proposal = await store.readProposal(threadId, proposalId);
-          if (proposal.metadata.status !== "proposed") continue;
           representedTree = await repository.writeTreeWithPathsFromSource(
             representedTree,
             proposal.tree,
@@ -1292,7 +1291,7 @@ export default class GitArcProposalController {
   ) {
     // Each pending proposal checks its own paths against one index; the full overlap list is built only to reject.
     const requested = new GitArcPathSet(livePaths);
-    for (const proposalId of proposalIds) {
+    for (const proposalId of await this.store(repository).pendingProposalIds(threadId, proposalIds)) {
       const { proposal } = await resolveProposalState(this.resolveThreadIdentity, repository, threadId, proposalId, {
         includeNewer: false, persistTransitions: false,
       });
@@ -1933,9 +1932,8 @@ export default class GitArcProposalController {
   }: ArcIdentityInput & { proposalIds: string[]; reason: string; repository?: WorkbenchGitRepository }) {
     const repository = existingRepository ?? await WorkbenchGitRepository.open(cwd);
     const store = this.store(repository);
-    const invalidations = await Promise.all(proposalIds.map(async (proposalId) => {
+    const invalidations = await Promise.all((await store.pendingProposalIds(threadId, proposalIds)).map(async (proposalId) => {
       const proposal = await store.readProposal(threadId, proposalId);
-      if (proposal.metadata.status !== "proposed") return null;
       const { commit: stateCommit } = await store.createProposalCommit(
         proposal.tree,
         { ...proposal.metadata, status: "unavailable", unavailableReason: reason },
@@ -1944,11 +1942,10 @@ export default class GitArcProposalController {
       const update: GitRefUpdate = { newValue: stateCommit, oldValue: proposal.proposalCommit, ref: proposal.proposalRef };
       return { proposalId, update };
     }));
-    const applied = invalidations.filter(entry => entry !== null);
     // Callers report invalidated proposals so they never vanish silently.
     return {
-      updates: applied.map(({ update }) => update),
-      invalidatedProposals: applied.map(({ proposalId }) => ({ proposalId, reason })),
+      updates: invalidations.map(({ update }) => update),
+      invalidatedProposals: invalidations.map(({ proposalId }) => ({ proposalId, reason })),
     };
   }
 
@@ -1956,9 +1953,8 @@ export default class GitArcProposalController {
   async proposalsCoveringPaths(repository: WorkbenchGitRepository, threadId: string, proposalIds: string[], paths: string[]) {
     const store = this.store(repository);
     const selected = new GitArcPathSet(paths);
-    const covering = await Promise.all(proposalIds.map(async (proposalId) => {
+    const covering = await Promise.all((await store.pendingProposalIds(threadId, proposalIds)).map(async (proposalId) => {
       const proposal = await store.readProposal(threadId, proposalId);
-      if (proposal.metadata.status !== "proposed") return null;
       const overlapping = proposal.metadata.livePaths.filter(live => selected.overlaps(live));
       return overlapping.length ? { paths: overlapping, proposalId } : null;
     }));

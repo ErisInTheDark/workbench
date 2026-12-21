@@ -106,10 +106,8 @@ export default class GitArcTransfer {
 
       const sealed = new Set(chain.flatMap(({ layer }) => layer.proposalIds));
       const unsealed: StoredProposal[] = [];
-      for (const proposalId of lifecycle.proposalIds ?? []) {
-        if (sealed.has(proposalId)) continue;
-        const proposal = await store.readProposal(threadId, proposalId);
-        if (proposal.metadata.status === "proposed") unsealed.push(proposal);
+      for (const proposalId of await store.pendingProposalIds(threadId, (lifecycle.proposalIds ?? []).filter(id => !sealed.has(id)))) {
+        unsealed.push(await store.readProposal(threadId, proposalId));
       }
 
       let represented = await repository.resolveTree(chain.at(-1)?.tipCommit ?? head);

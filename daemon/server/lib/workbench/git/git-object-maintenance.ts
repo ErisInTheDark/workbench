@@ -6,9 +6,11 @@
  * - startGitObjectMaintenance: once enabled and past the quiet window, queue due maintenance for a repository without
  *   waiting for it; returns the queued run, or null when skipped.
  * - maintainGitObjectsIfDue: when due, one repository at a time daemon-wide in background Git priority, pack a batch of
- *   loose objects into a sweep pack, and once none are left rewrite expired sweep packs keeping only what Git or
- *   Workbench state still names; never rejects, failures log and retry when next due.
- * Workbench writes objects through plumbing only, so Git's own auto gc never fires in any arc root; this owns their lifetime.
+ *   loose objects into a sweep pack, and once none are left keep what only Workbench state names in `.keep` packs and
+ *   rewrite expired sweep packs keeping only what Git or Workbench state still names; never rejects, failures log and
+ *   retry when next due.
+ * Workbench's Git commands never start Git's auto gc or maintenance; this owns object lifetime in every arc root. Git's
+ * own gc, whoever starts it, cannot see arc state's gitlinks, so keep packs are what keeps it from deleting their objects.
  * Loose objects cost a file open each to read, so every walk through them crawls; packing first means each is read once
  * and every later walk reads packs.
  */
@@ -31,6 +33,7 @@ import { GIT_ARC_GITLINK_ROOT_REFS, GIT_ARC_LEGACY_ARCHIVE_REF } from "./arc-sta
 const STAMP_FILE = "workbench-object-maintenance";
 const CORRUPT_DIRECTORY = "workbench-corrupt-objects";
 const SWEEP_PACK_PREFIX = "workbench-sweep";
+const KEEP_PACK_PREFIX = "workbench-keep";
 const MAINTENANCE_INTERVAL_MS = 60 * 60_000;
 /** Startup and scoped reloads already flood Git; maintenance waits until they settle. */
 const QUIET_AFTER_LOAD_MS = 10 * 60_000;
@@ -49,7 +52,7 @@ const SWEEP_BATCH = 50_000;
 const DRAIN_COOLDOWN_FACTOR = 2;
 /** Git's own gc.autoPackLimit: past it, small packs merge geometrically and large ones are never rewritten. */
 const PACK_LIMIT = 50;
-const PACK_SIDE_FILES = [".pack", ".rev", ".bitmap", ".mtimes", ".promisor"] as const;
+const PACK_SIDE_FILES = [".pack", ".rev", ".bitmap", ".mtimes", ".promisor", ".keep"] as const;
 const FAN_OUT = /^[0-9a-f]{2}$/u;
 const TEMPORARY_OBJECT = /^tmp_obj_/u;
 const TEMPORARY_PACK = /^tmp_(pack|idx)_/u;
@@ -60,7 +63,7 @@ export interface GitObjectMaintenanceOptions {
 }
 
 interface LooseObject { id: string; file: string; mtimeMs: number }
-interface SweepPack { base: string; mtimeMs: number }
+interface WorkbenchPack { base: string; kept: boolean; mtimeMs: number }
 
 /** Null until a daemon generation opts in. */
 let quietUntil: number | null = null;
@@ -150,12 +153,15 @@ async function listLoose(objectsDir: string, staleBefore: number) {
   const entries = await readdirOrEmpty(packDir);
   const indexed = new Set(entries.filter(name => name.endsWith(".idx")).map(name => name.slice(0, -".idx".length)));
   for (const name of entries) {
-    // A sweep pack whose index went first but whose data was held open when it expired.
-    const orphan = name.startsWith(`${SWEEP_PACK_PREFIX}-`) && name.endsWith(".pack") && !indexed.has(name.slice(0, -".pack".length));
+    // A Workbench pack whose index went first but whose data was held open when it was removed.
+    const ours = name.startsWith(`${SWEEP_PACK_PREFIX}-`) || name.startsWith(`${KEEP_PACK_PREFIX}-`);
+    const orphan = ours && name.endsWith(".pack") && !indexed.has(name.slice(0, -".pack".length));
     if (!orphan && !TEMPORARY_PACK.test(name)) continue;
     const file = path.join(packDir, name);
     const mtimeMs = await mtimeOrNull(file);
-    if (mtimeMs !== null && mtimeMs < staleBefore) await removeFile(file);
+    if (mtimeMs === null || mtimeMs >= staleBefore) continue;
+    if (orphan) await removePack(file.slice(0, -".pack".length));
+    else await removeFile(file);
   }
   return objects.sort((left, right) => left.mtimeMs - right.mtimeMs);
 }
@@ -202,11 +208,23 @@ async function namedRoots(repository: WorkbenchGitRepository, commonDir: string,
     if (type === "commit" && ref && GIT_ARC_GITLINK_ROOT_REFS.includes(ref)) gitlinkHolders.add(id);
   }
   // Arc state names checkpoints, proposals and stack tips by gitlink, which Git's reachability never follows.
+  const linked = new Set<string>();
   for (const holder of gitlinkHolders) {
     for (const line of (await repository.run(["ls-tree", "-r", holder])).split(/\r?\n/u)) {
       const [mode, type, id] = line.split(/\s+/u);
-      if (mode === "160000" && type === "commit" && id) tips.set(id, "commit");
+      if (mode === "160000" && type === "commit" && id && !tips.has(id)) linked.add(id);
     }
+  }
+  // A gitlinked commit already gone can be neither kept nor walked; every walk below would fail on it.
+  const linkedIds = [...linked];
+  const linkedFound = await readObjects(repository, linkedIds, "info");
+  linkedIds.forEach((id, index) => { if (linkedFound[index]) tips.set(id, "commit"); });
+  const lost = linkedIds.length - linkedFound.filter(Boolean).length;
+  if (lost) {
+    (report ?? logProcess)({
+      source: "GIT", subject: `${path.basename(repository.root)} object maintenance`, status: "warning",
+      detail: `${lost} commits Git arc state gitlinks are missing`,
+    });
   }
   const ofType = (type: string) => [...tips].filter(([, tipType]) => tipType === type).map(([id]) => id);
   const blobs = ofType("blob");
@@ -280,46 +298,118 @@ async function sweep(repository: WorkbenchGitRepository, commonDir: string, pack
   return packed.length;
 }
 
-async function listSweepPacks(packDir: string) {
-  const packs: SweepPack[] = [];
+/** Workbench's packs named `prefix`, by index; `kept` ones carry a `.keep` file. */
+async function listWorkbenchPacks(packDir: string, prefix: string) {
+  const packs: WorkbenchPack[] = [];
   for (const name of await readdirOrEmpty(packDir)) {
-    if (!name.startsWith(`${SWEEP_PACK_PREFIX}-`) || !name.endsWith(".idx")) continue;
+    if (!name.startsWith(`${prefix}-`) || !name.endsWith(".idx")) continue;
     const base = path.join(packDir, name.slice(0, -".idx".length));
-    if (await mtimeOrNull(`${base}.keep`) !== null) continue;
     const mtimeMs = await mtimeOrNull(`${base}.pack`);
-    if (mtimeMs !== null) packs.push({ base, mtimeMs });
+    if (mtimeMs !== null) packs.push({ base, kept: await mtimeOrNull(`${base}.keep`) !== null, mtimeMs });
   }
   return packs;
 }
 
+/** False when its index is held open elsewhere; a later run retries. */
+async function removePack(base: string) {
+  if (!await removeFile(`${base}.idx`)) return false;
+  for (const extension of PACK_SIDE_FILES) await removeFile(`${base}${extension}`);
+  return true;
+}
+
+async function packIds(packs: readonly WorkbenchPack[], idLength: number) {
+  return (await Promise.all(packs.map(pack => GitPackIndex.listIds(`${pack.base}.idx`, idLength / 2)))).flat();
+}
+
+/** Objects Workbench roots reach that nothing Git's own gc keeps alive reaches. */
+async function stateOnlyObjects(repository: WorkbenchGitRepository, roots: readonly string[]) {
+  // Roots read from stdin stay interesting whatever `--not` precedes them.
+  const output = await repository.runWithInput(
+    ["rev-list", "--objects", "--no-object-names", "--not", "--all", "--reflog", "--indexed-objects", "--stdin"],
+    roots.length ? `${roots.join("\n")}\n` : "",
+  );
+  return new Set(output.split(/\r?\n/u).map(line => line.trim()).filter(Boolean));
+}
+
+/** Packs `ids` into a fresh `.keep` pack; returns its base. */
+async function writeKeepPack(repository: WorkbenchGitRepository, packDir: string, ids: readonly string[]) {
+  const name = (await repository.runWithInput(["pack-objects", "-q", path.join(packDir, KEEP_PACK_PREFIX)], `${ids.join("\n")}\n`)).trim();
+  const base = path.join(packDir, `${KEEP_PACK_PREFIX}-${name}`);
+  await fs.writeFile(`${base}.keep`, "workbench arc state\n");
+  // An identical earlier pack keeps its name and its age; this one counts as written now.
+  const now = new Date();
+  await fs.utimes(`${base}.pack`, now, now);
+  return base;
+}
+
 /**
- * Rewrites sweep packs past the grace, keeping what any root reaches. Younger sweep packs and loose objects are roots too,
- * as recent objects are for `git prune --expire`: whatever a recent object points at stays.
+ * Git's own gc never follows gitlinks, so objects only Workbench state keeps alive look unreachable to it and go once
+ * they seem two weeks old. They live in `.keep` packs, which Git's gc, repack and prune never touch: each run adds what
+ * is missing, and once the oldest is past the grace one pack holding exactly what is still needed replaces them all.
+ * Returns the ids now kept, which sweep expiry need not pack again.
  */
-async function expireSweepPacks(repository: WorkbenchGitRepository, commonDir: string, objectsDir: string, staleBefore: number) {
+async function keepStateOnlyObjects(
+  repository: WorkbenchGitRepository, packDir: string, packs: readonly WorkbenchPack[], roots: readonly string[], consolidate: boolean, idLength: number,
+) {
+  const needed = await stateOnlyObjects(repository, roots);
+  if (consolidate) {
+    const written = needed.size ? await writeKeepPack(repository, packDir, [...needed]) : null;
+    for (const pack of packs) if (pack.base !== written) await removePack(pack.base);
+    return needed;
+  }
+  const held = new Set(await packIds(packs, idLength));
+  const missing = [...needed].filter(id => !held.has(id));
+  if (missing.length) await writeKeepPack(repository, packDir, missing);
+  return needed;
+}
+
+/**
+ * Rewrites sweep packs past the grace, keeping what any root reaches and keep packs do not already hold. Younger sweep
+ * packs and loose objects are roots too, as recent objects are for `git prune --expire`: whatever a recent object points
+ * at stays.
+ */
+async function expireSweepPacks(
+  repository: WorkbenchGitRepository, objectsDir: string, packs: readonly WorkbenchPack[], staleBefore: number,
+  roots: readonly string[], kept: ReadonlySet<string>, idLength: number,
+) {
   const packDir = path.join(objectsDir, "pack");
-  const packs = await listSweepPacks(packDir);
   const expiring = packs.filter(pack => pack.mtimeMs < staleBefore);
-  if (!expiring.length) return { expired: 0, kept: 0 };
-  const { idLength } = await gitRepositoryFacts(repository.root);
   const recent = [
-    ...(await Promise.all(packs.filter(pack => pack.mtimeMs >= staleBefore).map(pack => GitPackIndex.listIds(`${pack.base}.idx`, idLength / 2)))).flat(),
+    ...await packIds(packs.filter(pack => pack.mtimeMs >= staleBefore), idLength),
     ...(await listLoose(objectsDir, staleBefore)).map(object => object.id),
   ];
-  const reachable = await reachableObjects(repository, [...await namedRoots(repository, commonDir, idLength), ...recent]);
-  const keep = new Set<string>();
-  for (const pack of expiring) for (const id of await GitPackIndex.listIds(`${pack.base}.idx`, idLength / 2)) if (reachable.has(id)) keep.add(id);
+  const reachable = await reachableObjects(repository, [...roots, ...recent]);
+  const keep = new Set((await packIds(expiring, idLength)).filter(id => reachable.has(id) && !kept.has(id)));
   if (keep.size) await repository.runWithInput(["pack-objects", "-q", path.join(packDir, "pack")], `${[...keep].join("\n")}\n`);
   let expired = 0;
   for (const pack of expiring) {
     // Git freshens a pack when it rewrites an object it holds: named again since the walk.
     const mtimeMs = await mtimeOrNull(`${pack.base}.pack`);
     if (mtimeMs === null || mtimeMs >= staleBefore) continue;
-    if (!await removeFile(`${pack.base}.idx`)) continue;
-    for (const extension of PACK_SIDE_FILES) await removeFile(`${pack.base}${extension}`);
-    expired++;
+    if (await removePack(pack.base)) expired++;
   }
   return { expired, kept: keep.size };
+}
+
+/**
+ * Once the loose backlog is drained: keeps state-only objects safe from Git's own gc, then expires sweep packs. Both walk
+ * every root, so a run with nothing newly swept, nothing expiring and keep packs already current skips them.
+ */
+async function retireObjects(repository: WorkbenchGitRepository, commonDir: string, objectsDir: string, staleBefore: number, swept: boolean) {
+  const packDir = path.join(objectsDir, "pack");
+  // Sweep packs a user marked `.keep` are theirs and never expire.
+  const sweepPacks = (await listWorkbenchPacks(packDir, SWEEP_PACK_PREFIX)).filter(pack => !pack.kept);
+  const keepPacks = await listWorkbenchPacks(packDir, KEEP_PACK_PREFIX);
+  const expiring = sweepPacks.some(pack => pack.mtimeMs < staleBefore);
+  const consolidate = keepPacks.some(pack => pack.mtimeMs < staleBefore);
+  if (!swept && !expiring && !consolidate && keepPacks.length) return null;
+  const { idLength } = await gitRepositoryFacts(repository.root);
+  const roots = await namedRoots(repository, commonDir, idLength);
+  const stateOnly = await keepStateOnlyObjects(repository, packDir, keepPacks, roots, consolidate, idLength);
+  const { expired, kept } = expiring
+    ? await expireSweepPacks(repository, objectsDir, sweepPacks, staleBefore, roots, stateOnly, idLength)
+    : { expired: 0, kept: 0 };
+  return { consolidated: consolidate, expired, kept, stateOnly: stateOnly.size };
 }
 
 /** Returns when the repository is next due: soon while a loose backlog drains, otherwise an interval out. */
@@ -332,16 +422,18 @@ async function maintain(repository: WorkbenchGitRepository, commonDir: string, n
   const batch = loose.slice(0, sweepBatch);
   const packed = batch.length ? await sweep(repository, commonDir, path.join(objectsDir, "pack"), batch) : 0;
   const drained = loose.length <= sweepBatch;
-  const { expired, kept } = drained ? await expireSweepPacks(repository, commonDir, objectsDir, staleBefore) : { expired: 0, kept: 0 };
+  const retired = drained ? await retireObjects(repository, commonDir, objectsDir, staleBefore, packed > 0) : null;
   const packs = (await readdirOrEmpty(path.join(objectsDir, "pack"))).filter(name => name.endsWith(".pack")).length;
+  // Keep packs are excluded from geometric repacks, as from every Git repack.
   if (packs >= PACK_LIMIT) await repository.run(["repack", "--geometric=2", "-d", "-q"]);
   // Cached snapshot entries may name blobs just deleted; snapshots would otherwise fail once before re-hashing.
-  if (expired) await WorktreeSnapshotIndex.forgetAll(commonDir);
+  if (retired?.expired || retired?.consolidated) await WorktreeSnapshotIndex.forgetAll(commonDir);
   const elapsedMs = performance.now() - startedAt;
-  if (packed || expired) {
+  if (packed || retired?.expired || retired?.consolidated) {
     report?.({
       source: "GIT", subject: `${path.basename(repository.root)} object maintenance`, status: "ok", elapsedMs,
-      detail: `packed ${packed} loose, ${loose.length - packed} left; expired ${expired} sweep packs, kept ${kept} objects`,
+      detail: `packed ${packed} loose, ${loose.length - packed} left; expired ${retired?.expired ?? 0} sweep packs, kept ${retired?.kept ?? 0} objects; `
+        + `${retired?.stateOnly ?? "unchanged"} state-only objects in keep packs${retired?.consolidated ? ", consolidated" : ""}`,
     });
   }
   return drained ? now + MAINTENANCE_INTERVAL_MS : now + (1 + DRAIN_COOLDOWN_FACTOR) * elapsedMs;

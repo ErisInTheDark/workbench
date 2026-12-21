@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - default GitCheckpointStore: own a thread's checkpoint, lineage, outcome, history, and proposal reads and writes.
- * - GitArcProposalSummary: normalized proposal identity, status, message, stored/live scope and recorded totals, read in bulk without diffs.
+ * - GitArcProposalSummary: normalized proposal identity, status, message, stored/live scope and recorded totals, read in
+ *   bulk without diffs; state-tree summaries read stored metadata, so lost content leaves them intact.
  * - GitArcProposalSummaryRequest: thread-qualified proposal summary selection.
  * - StoredCheckpoint: owned checkpoint identity, metadata, and nullable parent.
  * - StoredProposal: owned proposal identity, metadata, and tree.
@@ -12,6 +13,7 @@ import WorkbenchGitRepository, { type GitBlobBatch, type GitCommitIdentity, type
 import GitArcHistoryRewriter from "./GitArcHistoryRewriter";
 import { parseGitRawDate } from "./GitObjectWriter";
 import { gitArcStateEnabled } from "./arc-state/git-arc-state-switch";
+import GitArcStateTransaction from "./arc-state/GitArcStateTransaction";
 import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rejections";
 import {
   type ArcOutcome,
@@ -105,10 +107,13 @@ function normalizeProposalMetadata(metadata: ProposalMetadata): ProposalMetadata
     : metadata;
 }
 
-/** `stateCommitterDate` is the proposal state commit's committer date: when its current status was written. */
-function proposalSummary(metadata: ProposalMetadata, stateCommitterDate: string): GitArcProposalSummary {
+/**
+ * `stateCommitterDate` is the proposal state commit's committer date: when its current status was written. Null when
+ * that commit cannot be read, which leaves an acceptance undated.
+ */
+function proposalSummary(metadata: ProposalMetadata, stateCommitterDate: string | null): GitArcProposalSummary {
   const normalized = normalizeProposalMetadata(metadata);
-  const writtenAt = normalized.status === "committed" ? parseGitRawDate(stateCommitterDate) : null;
+  const writtenAt = normalized.status === "committed" && stateCommitterDate !== null ? parseGitRawDate(stateCommitterDate) : null;
   return {
     changes: normalized.changes ?? null,
     committedAt: writtenAt === null ? null : new Date(writtenAt).toISOString(),
@@ -121,6 +126,13 @@ function proposalSummary(metadata: ProposalMetadata, stateCommitterDate: string)
     ...(normalized.replacedSha ? { replacedSha: normalized.replacedSha } : {}),
     status: normalized.status,
     title: normalized.title,
+  };
+}
+
+function unavailableSummary(proposalId: string): GitArcProposalSummary {
+  return {
+    changes: null, committedAt: null, committedSha: null, description: "", livePaths: [], mode: "commit", paths: [],
+    proposalId, status: "unavailable", title: "",
   };
 }
 
@@ -291,36 +303,49 @@ export default class GitCheckpointStore {
   async readProposalSummaryGroups(requests: GitArcProposalSummaryRequest[]) {
     const key = `${this.repository.refMemoPrefix()}proposal-summary-groups:${JSON.stringify(requests)}`;
     return await GitObjectReadSession.memo(key, async () => {
-      const namespaces = [...new Set(requests.filter(request => request.proposalIds.length)
-        .map(request => proposalNamespace(request.threadId)))];
-      if (!namespaces.length) return requests.map(() => []);
-      // The state tree answers each requested proposal directly; listing a namespace would read every proposal it holds.
-      const refs = gitArcStateEnabled()
-        ? (await Promise.all(requests.flatMap(({ proposalIds, threadId }) => [...new Set(proposalIds)].map(async proposalId => {
-          const ref = `${proposalNamespace(threadId)}/${proposalId}`;
-          const value = await this.repository.readRef(ref);
-          return value ? [{ ref, value }] : [];
-        })))).flat()
-        : await this.repository.listRefsWithValues(...namespaces);
-      const byRef = new Map(refs.map((entry) => [entry.ref, entry]));
-      const selections = requests.map(({ proposalIds, threadId }) => [...new Set(proposalIds)].map((proposalId) => ({
-        entry: byRef.get(`${proposalNamespace(threadId)}/${proposalId}`) ?? null,
-        proposalId,
-      })));
-      const commits = await this.repository.readCommits(selections.flatMap((selection) => selection.flatMap(({ entry }) => entry ? [entry.value] : [])));
-      const missing = (proposalId: string): GitArcProposalSummary => ({
-        changes: null, committedAt: null, committedSha: null, description: "", livePaths: [], mode: "commit", paths: [],
-        proposalId, status: "unavailable", title: "",
-      });
-      return selections.map((selection) => selection.map(({ entry, proposalId }): GitArcProposalSummary => {
-        if (!entry) return missing(proposalId);
-        const identity = commits.commits.get(entry.value);
-        if (!identity) return missing(proposalId);
-        const parsed = parseMarkedMetadata<ProposalMetadata>(identity.message, PROPOSAL_METADATA_MARKER);
-        if (!parsed || parsed.proposalId !== proposalId) return missing(proposalId);
-        return proposalSummary(parsed, identity.committerDate);
-      }));
+      if (!requests.some(request => request.proposalIds.length)) return requests.map(() => []);
+      return gitArcStateEnabled() ? await this.readStateProposalSummaries(requests) : await this.readLegacyProposalSummaries(requests);
     });
+  }
+
+  /**
+   * The state tree holds each proposal's metadata beside its content commit, so a summary needs that commit only to date
+   * an acceptance; a finished proposal whose content Git lost still reads as what it is.
+   */
+  private async readStateProposalSummaries(requests: GitArcProposalSummaryRequest[]) {
+    const { view } = await GitArcStateTransaction.forOperation(this.repository);
+    const selections = await Promise.all(requests.map(async ({ proposalIds, threadId }) => await Promise.all(
+      [...new Set(proposalIds)].map(async proposalId => ({ proposalId, stored: await view.proposal(threadId, proposalId) })),
+    )));
+    const commits = await this.repository.readCommits(selections.flat()
+      .flatMap(({ stored }) => stored?.metadata.status === "committed" ? [stored.contentCommit] : []));
+    return selections.map(selection => selection.map(({ proposalId, stored }) => {
+      if (!stored || stored.metadata.proposalId !== proposalId) return unavailableSummary(proposalId);
+      return proposalSummary(stored.metadata, commits.commits.get(stored.contentCommit)?.committerDate ?? null);
+    }));
+  }
+
+  private async readLegacyProposalSummaries(requests: GitArcProposalSummaryRequest[]) {
+    const namespaces = [...new Set(requests.filter(request => request.proposalIds.length).map(request => proposalNamespace(request.threadId)))];
+    const byRef = new Map((await this.repository.listRefsWithValues(...namespaces)).map((entry) => [entry.ref, entry]));
+    const selections = requests.map(({ proposalIds, threadId }) => [...new Set(proposalIds)].map((proposalId) => ({
+      entry: byRef.get(`${proposalNamespace(threadId)}/${proposalId}`) ?? null,
+      proposalId,
+    })));
+    const commits = await this.repository.readCommits(selections.flatMap((selection) => selection.flatMap(({ entry }) => entry ? [entry.value] : [])));
+    return selections.map((selection) => selection.map(({ entry, proposalId }): GitArcProposalSummary => {
+      const identity = entry ? commits.commits.get(entry.value) : undefined;
+      const parsed = identity ? parseMarkedMetadata<ProposalMetadata>(identity.message, PROPOSAL_METADATA_MARKER) : null;
+      if (!identity || !parsed || parsed.proposalId !== proposalId) return unavailableSummary(proposalId);
+      return proposalSummary(parsed, identity.committerDate);
+    }));
+  }
+
+  /** The still-proposed ids among `proposalIds`, in order, from summaries alone: finished ones need no proposal read. */
+  async pendingProposalIds(threadId: string, proposalIds: readonly string[]) {
+    return (await this.readProposalSummaries(threadId, [...proposalIds]))
+      .filter(({ status }) => status === "proposed")
+      .map(({ proposalId }) => proposalId);
   }
 
   /**
@@ -418,10 +443,10 @@ export default class GitCheckpointStore {
     return { metadata: normalizeProposalMetadata(parsed), proposalCommit: resolved.commit, proposalRef, tree: resolved.identity.tree };
   }
 
-  async listProposals(threadId: string): Promise<StoredProposal[]> {
+  /** Every proposal id the thread stores, from one ref listing that reads no proposal. */
+  async listProposalIds(threadId: string) {
     const refs = await this.repository.listRefsWithValues(proposalNamespace(threadId));
-    const proposalIds = [...new Set(refs.map(({ ref }) => ref.slice(ref.lastIndexOf("/") + 1)))];
-    return await Promise.all(proposalIds.map(async proposalId => await this.readProposal(threadId, proposalId)));
+    return [...new Set(refs.map(({ ref }) => ref.slice(ref.lastIndexOf("/") + 1)))];
   }
 
   async findCommittedProposalBySha(
