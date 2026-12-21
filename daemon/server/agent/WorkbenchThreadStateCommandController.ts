@@ -7,7 +7,8 @@
  *   top-level thread passes no names, a named one passes other names without its exact currentName, or a titleless one passes
  *   no title, refuse its mode or status
  *   (also while background questionnaires are open, except re-entering the current mode) without applying anything else, or
- *   name or rename it, list process documents (naming any the new list drops), replace tool guards, retitle,
+ *   name or rename it (rendering identity guidance only when it assigns a new name), list process documents (naming any the
+ *   new list drops), replace tool guards, retitle,
  *   set status and back documents up on a mode switch; every answer reports the full state, open asks included.
  */
 import { logProcess } from "workbench-shared/process/process-log";
@@ -175,12 +176,12 @@ export default class WorkbenchThreadStateCommandController {
     ];
 
     let failure: string | null = null;
-    let name = agent.name;
+    let assignedName: string | null = null;
     // Naming applies first, so a call whose candidates are all taken applies nothing else.
-    if (!refusals.length && state.names && agent.kind === "topLevel" && (name === null || state.currentName)) {
+    if (!refusals.length && state.names && agent.kind === "topLevel" && (agent.name === null || state.currentName)) {
       const claim = await this.ports.claimAgentName(threadId, state.names, state.currentName ?? null);
       failure = claimFailure(claim);
-      if (claim.kind === "named" || claim.kind === "kept") name = claim.name;
+      if (claim.kind === "named") assignedName = claim.name;
     }
     if (!refusals.length && !failure && state.processDocuments) {
       try { await this.ports.admitProcessDocuments(callerInput, state.processDocuments); }
@@ -213,7 +214,7 @@ export default class WorkbenchThreadStateCommandController {
       state.title ? this.ports.readTitle(caller) : Promise.resolve(currentTitle), this.ports.readStatus(threadId),
       // The call may already have applied; a missing folder must not turn its report into a failure.
       this.ports.readScratch(threadId).catch((error: unknown) => `unavailable (${errorMessage(error)})`),
-      name === null ? Promise.resolve(null) : this.ports.renderAgentIdentity(caller, name),
+      assignedName === null ? Promise.resolve(null) : this.ports.renderAgentIdentity(caller, assignedName),
     ]);
     const report = [
       applied

@@ -4,7 +4,7 @@
  * stops the status, an accepted call retitles before setting status, only an applied call stores its lists, and process documents are admitted
  * first, name any the new list drops, and are backed up on a mode switch. An unnamed top-level thread is refused until it names
  * itself, a top-level thread with no title is refused until it passes title, naming applies before anything else, and a name
- * changes only when the call passes it as currentName.
+ * changes only when the call passes it as currentName. Identity guidance renders only when a call assigns a new name.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -288,7 +288,9 @@ test("candidates all taken apply nothing else, and a refused mode never locks a 
 
 test("a name stays unless currentName names it: listing it again is accepted, other lists are refused, and subagents never pass names", async () => {
   const listed = fixture(announced);
-  assert.equal((await listed.call({ names: NAMES.map(name => name.toUpperCase()) })).status, 200);
+  const listedResult = await listed.call({ names: NAMES.map(name => name.toUpperCase()) });
+  assert.equal(listedResult.status, 200);
+  assert.doesNotMatch(listedResult.body, /Agent identity/u);
   assert.deepEqual(listed.applied, []);
   const other = fixture(announced);
   const refused = await other.call({ names: NAMES.slice(0, 9).concat("zara"), title: "New" });
@@ -296,9 +298,22 @@ test("a name stays unless currentName names it: listing it again is accepted, ot
   assert.match(refused.body, /currentName "lumi"/u);
   assert.deepEqual(other.applied, []);
   const child = fixture(announced, { agent: { kind: "subagent", name: "mira" } });
-  assert.match((await child.call({})).body, /^Agent identity for mira\.$/mu);
+  assert.doesNotMatch((await child.call({})).body, /Agent identity/u);
   assert.equal((await child.call({ names: NAMES })).status, 400);
   assert.equal((await child.call({ names: NAMES, currentName: "mira" })).status, 400);
+});
+
+test("proof-only calls and kept names never re-announce a thread's name", async () => {
+  const proofOnly = fixture(announced);
+  const proofResult = await proofOnly.call({ proofs: { "review.coverage": "ok" } });
+  assert.equal(proofResult.status, 200);
+  assert.doesNotMatch(proofResult.body, /Agent identity/u);
+  assert.deepEqual(proofOnly.applied, []);
+  const kept = fixture(announced, { claim: () => ({ kind: "kept", name: "lumi" }) });
+  const keptResult = await kept.call({ names: NAMES, currentName: "lumi" });
+  assert.equal(keptResult.status, 200);
+  assert.doesNotMatch(keptResult.body, /Agent identity/u);
+  assert.deepEqual(kept.applied, []);
 });
 
 test("passing the current name renames before anything else applies, and a wrong or lone currentName applies nothing", async () => {
