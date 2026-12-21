@@ -294,6 +294,11 @@ const CanonicalNeedsAttentionLifecycleSchema = z.discriminatedUnion("reason", [
     kind: z.literal("needsAttention"), reason: z.literal("taskSlice"), settled: z.literal(false),
     sliceId: z.string().uuid(), turnId: z.string().min(1).brand<"WorkbenchTurnId">(),
   }).strict(),
+  /** The live turn's Git push or fetch has waited long enough that a credential window likely needs the user. */
+  z.object({
+    kind: z.literal("needsAttention"), reason: z.literal("gitSignIn"), settled: z.literal(false),
+    turnId: z.string().min(1).brand<"WorkbenchTurnId">(),
+  }).strict(),
 ]);
 
 const LegacyNeedsAttentionLifecycleSchema = z.discriminatedUnion("reason", [
@@ -1142,6 +1147,9 @@ export type WorkbenchLifecycleEvent =
   /** The live turn's wait now targets only this pending task slice, or no longer does. */
   | { kind: "taskSliceWaiting"; sliceId: string; turnId: WorkbenchTurnId }
   | { kind: "taskSliceWaitEnded"; sliceId: string }
+  /** The live turn's Git network call is likely waiting on a credential window, or has ended. */
+  | { kind: "gitSignInWaiting"; turnId: WorkbenchTurnId }
+  | { kind: "gitSignInWaitEnded"; turnId: WorkbenchTurnId }
   | {
     kind: "turnCompleted"; status: "completed" | "interrupted" | "failed"; turnId: WorkbenchTurnId; error?: string;
     /** The provider's own word that this failure hit a usage limit; auto resume attributes it, the lifecycle ignores it. */
@@ -1220,7 +1228,7 @@ export function reduceWorkbenchThreadLifecycle(
         (current?.kind === "completed" && current.reason === "userCompleted")
         || current?.kind === "stopped"
         || (current?.kind === "needsAttention" && (
-          current.reason === "pendingInput" || current.reason === "taskSlice"
+          current.reason === "pendingInput" || current.reason === "taskSlice" || current.reason === "gitSignIn"
           || ((current.reason === "interrupted" || current.reason === "providerFailed") && current.turnId === event.turnId)
         ))
       ) return current;
@@ -1250,6 +1258,12 @@ export function reduceWorkbenchThreadLifecycle(
       return { kind: "needsAttention", reason: "taskSlice", settled: false, sliceId: event.sliceId, turnId: event.turnId };
     case "taskSliceWaitEnded":
       if (current?.kind !== "needsAttention" || current.reason !== "taskSlice" || current.sliceId !== event.sliceId) return current!;
+      return { agent: { agentStatus: "working", turnId: current.turnId }, kind: "working", reason: "acceptedIntent", settled: false };
+    case "gitSignInWaiting":
+      if (current?.kind !== "working" || currentTurnId !== event.turnId) return current!;
+      return { kind: "needsAttention", reason: "gitSignIn", settled: false, turnId: event.turnId };
+    case "gitSignInWaitEnded":
+      if (current?.kind !== "needsAttention" || current.reason !== "gitSignIn" || current.turnId !== event.turnId) return current!;
       return { agent: { agentStatus: "working", turnId: current.turnId }, kind: "working", reason: "acceptedIntent", settled: false };
     case "agentStatus": {
       if (event.turnId && currentTurnId !== event.turnId) {
@@ -1300,6 +1314,8 @@ export function reduceWorkbenchThreadLifecycle(
         || (current?.kind === "completed" && current.reason === "providerInactive")
         || (current?.kind === "needsAttention" && (
           current.reason === "noActiveTurn"
+          // A restart ends the Git call without its wait-ended event; the turn moving on proves nothing waits.
+          || (current.reason === "gitSignIn" && current.turnId === event.turnId)
           || ((current.reason === "interrupted" || current.reason === "providerFailed") && current.turnId !== event.turnId)
         ));
       return revivable

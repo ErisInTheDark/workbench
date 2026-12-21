@@ -537,6 +537,13 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
               confirmBlockUntilUserAvailability: ask.confirmBlockUntilUserAvailability,
             }, ask.signal)),
           },
+          signInWait: async (threadId, waiting) => {
+            const identity = await heldThread(threadId);
+            const entry = identity ? await threadState.controller.getCanonicalThreadEntry(identity.projectId, identity.threadId) : null;
+            const turnId = entry && entry.entryKind !== "draft" ? getWorkbenchLifecycleTurnId(entry.lifecycle) : null;
+            if (!identity || !turnId) return;
+            await threadState.controller.reportGitSignInWait(identity.projectId, identity.threadId, WorkbenchTurnIdSchema.parse(turnId), waiting);
+          },
           // Connected apps reach peer daemons; this daemon only asks one of them through the relay.
           fetchPeer: async (question, fetchSignal) => {
             const outcome = await network.relay.request({ kind: "gitPeerFetch", question }, fetchSignal);

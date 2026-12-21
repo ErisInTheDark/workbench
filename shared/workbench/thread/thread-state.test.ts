@@ -51,6 +51,23 @@ test("a live turn waiting only on a task slice needs attention until that wait e
   assert.equal(reduceWorkbenchThreadLifecycle(waiting, { kind: "turnCompleted", status: "failed", turnId, error: "boom" }).reason, "providerFailed");
 });
 
+test("a live turn's slow Git sign-in needs attention until the call ends, or until the turn moves on after a restart", () => {
+  const turnId = fixtureIdentityValues.WorkbenchTurnId.turn;
+  const working = reduceWorkbenchThreadLifecycle(null, { kind: "acceptedIntent", turnId });
+  const waiting = reduceWorkbenchThreadLifecycle(working, { kind: "gitSignInWaiting", turnId });
+  assert.deepEqual(waiting, { kind: "needsAttention", reason: "gitSignIn", settled: false, turnId });
+  assert.equal(WorkbenchThreadLifecycleSchema.safeParse(waiting).success, true);
+  // Another turn's wait, or a thread no longer working, is left alone.
+  assert.deepEqual(reduceWorkbenchThreadLifecycle(working, { kind: "gitSignInWaiting", turnId: fixtureIdentityValues.WorkbenchTurnId.old }), working);
+  const stopped = reduceWorkbenchThreadLifecycle(working, { kind: "userStopped" });
+  assert.deepEqual(reduceWorkbenchThreadLifecycle(stopped, { kind: "gitSignInWaiting", turnId }), stopped);
+  assert.deepEqual(reduceWorkbenchThreadLifecycle(waiting, { kind: "gitSignInWaitEnded", turnId: fixtureIdentityValues.WorkbenchTurnId.old }), waiting);
+  assert.deepEqual(reduceWorkbenchThreadLifecycle(waiting, { kind: "userInputDelivered", turnId }), waiting);
+  assert.deepEqual(reduceWorkbenchThreadLifecycle(waiting, { kind: "gitSignInWaitEnded", turnId }), working);
+  assert.deepEqual(reduceWorkbenchThreadLifecycle(waiting, { kind: "providerTurnActive", turnId }), working);
+  assert.equal(reduceWorkbenchThreadLifecycle(waiting, { kind: "turnCompleted", status: "failed", turnId, error: "boom" }).reason, "providerFailed");
+});
+
 test("thread status applies without a turn and remains until new work is accepted", () => {
   for (const status of ["completed", "blocked"] as const) {
     const state = reduceWorkbenchThreadLifecycle(null, { kind: "agentStatus", status });

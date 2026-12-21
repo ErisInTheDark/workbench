@@ -3,8 +3,9 @@
  * - WorkbenchThreadGitFeatureOptions: project resolution, thread Git construction, stable transition, integration claim and
  *   arc transfer ports.
  * - WorkbenchThreadGitArcSend: one exported arc transfer the agent command host asks the user about and relays.
- * - WorkbenchThreadGitRequestPorts: per-request cancellation, peer fetch, arc send and the user's Git approval supplied by the
- *   agent command host.
+ * - WorkbenchThreadGitRequestPorts: per-request cancellation, peer fetch, arc send, the user's Git approval and sign-in wait
+ *   reports supplied by the agent command host.
+ * - whileGitSignInMayWait: run a Git network call, reporting a likely credential-window wait once it runs long.
  * - CommitThreadLookup/findCommitThreadId: classify committed proposal ownership across thread arc summaries.
  * - default WorkbenchThreadGitFeature: own validated thread-scoped mutations, committed-proposal owner lookup through
  *   rewrite origins, `wb git history` and `wb git integrate` sessions and `wb git transfer` sends, receives and
@@ -13,6 +14,7 @@
 import type http from "node:http";
 import { ThreadReferenceSchema, type WorkbenchThreadId, type ProjectId } from "workbench-shared/workbench/identity";
 import type WorkbenchDatabaseController from "../database/WorkbenchDatabaseController";
+import { logProcess } from "workbench-shared/process/process-log";
 import type { WorkbenchGitArcLifecycleState } from "workbench-shared/workbench/thread/thread-state";
 
 import WorkbenchThreadGit from "../lib/workbench/git/WorkbenchThreadGit";
@@ -82,6 +84,31 @@ export interface WorkbenchThreadGitRequestPorts {
   sendArc?(send: WorkbenchThreadGitArcSend, signal: AbortSignal): Promise<{ hostname: string; rootPath: string }>;
   /** Asks the user before a push, commit or history edit; without it those actions refuse. */
   gitApproval?: ThreadGitApprovalPorts;
+  /** The caller's Git network call likely waits on a credential window (true), or has ended after that (false). */
+  signInWait?(threadId: string, waiting: boolean): Promise<void>;
+}
+
+/** Git gives no sign of a credential window; a network call still running this long most likely sits on one. */
+const SIGN_IN_ATTENTION_MS = 30_000;
+
+/** Runs a Git network call, reporting a likely sign-in wait once it outlasts SIGN_IN_ATTENTION_MS and its end after that. */
+export async function whileGitSignInMayWait<Value>(report: ((waiting: boolean) => Promise<void>) | undefined, work: () => Promise<Value>) {
+  if (!report) return await work();
+  // A failed report only loses the attention hint; it never fails the Git call.
+  const send = (waiting: boolean) => report(waiting).catch((error: unknown) => {
+    logProcess({ source: "THREAD", subject: "git sign-in wait", status: "failed", error });
+  });
+  let raised: Promise<void> | null = null;
+  const timer = setTimeout(() => { raised = send(true); }, SIGN_IN_ATTENTION_MS);
+  try {
+    return await work();
+  } finally {
+    clearTimeout(timer);
+    if (raised) {
+      await raised;
+      await send(false);
+    }
+  }
 }
 
 export type CommitThreadLookup =
@@ -317,7 +344,7 @@ export default class WorkbenchThreadGitFeature {
         });
         if (denied) return denied;
         // Pushing writes only the remote and its tracking ref, so like the app's own push it takes no worktree transition.
-        const pushed = await refs.push(ports.signal, outgoing);
+        const pushed = await whileGitSignInMayWait(this.signInReport(ports, identity.threadId), () => refs.push(ports.signal, outgoing));
         return textResponse(`Pushed ${pushed.pushed} ${pushed.pushed === 1 ? "commit" : "commits"} from ${pushed.branch} to ${pushed.upstream}.\n`);
       }
       const amendTarget = action === "commit" ? readString(body.amendTarget) || undefined : undefined;
@@ -369,6 +396,11 @@ export default class WorkbenchThreadGitFeature {
       ...body.confirmBlockUntilUserAvailability === true ? { confirmBlockUntilUserAvailability: true } : {},
     });
     return allowed ? null : textResponse(`The user did not let this thread ${DENIED[subject.action]}.\n`);
+  }
+
+  private signInReport(ports: WorkbenchThreadGitRequestPorts, threadId: string) {
+    const { signInWait } = ports;
+    return signInWait ? (waiting: boolean) => signInWait(threadId, waiting) : undefined;
   }
 
   /** `wb git history`: builds under the worktree transition's read side; apply and undo ask the user, then hold it exclusively. */
@@ -429,7 +461,8 @@ export default class WorkbenchThreadGitFeature {
           const upstream = (await repository.run(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).catch(() => "")).trim();
           if (!upstream) throw new Error("The checked-out branch has no upstream.");
           // Fetching writes only remote-tracking refs, so it runs outside the worktree transition like the updater's.
-          await repository.run(["fetch", "--quiet"], { ...process.env, GIT_TERMINAL_PROMPT: "0" }, signal);
+          await whileGitSignInMayWait(this.signInReport(ports, identity.threadId),
+            () => repository.run(["fetch", "--quiet"], { ...process.env, GIT_TERMINAL_PROMPT: "0" }, signal));
           const incoming = (await repository.run(["rev-parse", "@{u}"])).trim();
           return textResponse(await read(() => session.start({ incoming, source: { kind: "upstream", ref: upstream }, mode, carryOwn })));
         }

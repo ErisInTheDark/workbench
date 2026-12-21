@@ -748,6 +748,12 @@ export default class WorkbenchThreadStateController {
       ? { kind: "taskSliceWaiting", sliceId, turnId } : { kind: "taskSliceWaitEnded", sliceId });
   }
 
+  /** The live turn's Git network call likely waits on a credential window, or has ended after that. */
+  async reportGitSignInWait(projectId: ProjectId, threadId: WorkbenchThreadId, turnId: WorkbenchTurnId, waiting: boolean) {
+    return await this.applyLifecycle(projectId, threadId, waiting
+      ? { kind: "gitSignInWaiting", turnId } : { kind: "gitSignInWaitEnded", turnId });
+  }
+
   async refresh(projectId: ProjectId) {
     projectId = this.canonicalProjectId(projectId);
     const state = await this.getProject(projectId);

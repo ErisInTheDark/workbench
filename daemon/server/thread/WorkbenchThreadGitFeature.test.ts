@@ -10,7 +10,7 @@ import WorkbenchGitRepository from "../lib/workbench/git/WorkbenchGitRepository"
 import type { WorkbenchThreadGitAmendRequest } from "../lib/workbench/git/WorkbenchThreadGit";
 import type { McpToolRequestDecision } from "workbench-shared/workbench/mcp/mcp-tool-request";
 import type { GitApprovalSubject, ThreadGitApprovalPorts } from "./thread-git-approval";
-import WorkbenchThreadGitFeature, { findCommitThreadId } from "./WorkbenchThreadGitFeature";
+import WorkbenchThreadGitFeature, { findCommitThreadId, whileGitSignInMayWait } from "./WorkbenchThreadGitFeature";
 import WorkbenchThreadTransitionCoordinator from "../turn/WorkbenchThreadTransitionCoordinator";
 import { createThreadStateTestDatabase } from "./workbench-thread-state-test-database";
 
@@ -258,4 +258,34 @@ test("serializes sibling thread Git operations per worktree while unrelated work
   assert.deepEqual(events, [
     "wb:thread-one:start", "wb:thread-three:start", "wb:thread-three:end", "wb:thread-one:end", "wb:thread-two:start", "wb:thread-two:end",
   ]);
+});
+
+test("a Git network call reports a likely sign-in wait only once it runs long, then its end", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const reports: boolean[] = [];
+  const report = async (waiting: boolean) => { reports.push(waiting); };
+  assert.equal(await whileGitSignInMayWait(report, async () => "fast"), "fast");
+  context.mock.timers.tick(60_000);
+  assert.deepEqual(reports, []);
+  let finish!: (value: string) => void;
+  const slow = whileGitSignInMayWait(report, () => new Promise<string>((resolve) => { finish = resolve; }));
+  context.mock.timers.tick(29_999);
+  assert.deepEqual(reports, []);
+  context.mock.timers.tick(1);
+  assert.deepEqual(reports, [true]);
+  finish("slow");
+  assert.equal(await slow, "slow");
+  assert.deepEqual(reports, [true, false]);
+});
+
+test("a failing sign-in wait report never fails the Git call", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const logged = context.mock.method(console, "error", () => {});
+  let finish!: (value: string) => void;
+  const call = whileGitSignInMayWait(async () => { throw new Error("state unavailable"); },
+    () => new Promise<string>((resolve) => { finish = resolve; }));
+  context.mock.timers.tick(30_000);
+  finish("pushed");
+  assert.equal(await call, "pushed");
+  assert.equal(logged.mock.callCount(), 2);
 });

@@ -82,6 +82,7 @@ export function threadAttentionLabel(entry: ThreadStatusEntry) {
   // Live approval prompts are not durable; their lifecycle still says the thread waits on input.
   if (entry.lifecycle.reason === "pendingInput") return "Questionnaire";
   if (entry.lifecycle.reason === "taskSlice") return "Waiting on your task slice";
+  if (entry.lifecycle.reason === "gitSignIn") return "Waiting on a Git sign-in window";
   return "";
 }
 
