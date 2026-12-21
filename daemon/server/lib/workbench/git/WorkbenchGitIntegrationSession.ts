@@ -295,11 +295,32 @@ export default class WorkbenchGitIntegrationSession {
     return { kind: "clear", text: await this.view() };
   }
 
-  /** Moves HEAD, index and worktree to the built result and remaps Workbench refs, all or nothing. */
-  async apply() {
+  /**
+   * The local commits a replay apply rewrites and the commits replacing them, oldest first, with the HEAD it lands; null when
+   * apply rewrites none (fast-forward or merge).
+   */
+  async replayPreview() {
+    const session = await this.require();
+    if (session.pending || !session.newHead) throw new Error("Resolve the pending conflicts first; `wb git integrate view` lists them.");
+    if (session.mode !== "replay" || !session.local.length) return null;
+    const source = session.source.kind === "upstream" ? session.source.ref : session.source.hostname;
+    return {
+      branch: session.headRef.slice("refs/heads/".length), source, newHead: session.newHead,
+      replaced: session.local, commits: session.local.map(commit => session.rewritten[commit] ?? commit),
+    };
+  }
+
+  /**
+   * Moves HEAD, index and worktree to the built result and remaps Workbench refs, all or nothing. `approvedHead`: the HEAD
+   * the user approved from `replayPreview`; apply refuses to land anything else.
+   */
+  async apply(approvedHead?: string) {
     const session = await this.require();
     const repository = this.repository;
     if (session.pending || !session.newHead) throw new Error("Resolve the pending conflicts first; `wb git integrate view` lists them.");
+    if (approvedHead !== undefined && session.newHead !== approvedHead) {
+      throw new Error("The integration changed after it was approved; apply again to ask about the new result.");
+    }
     if (await repository.currentHead() !== session.oldHead) {
       throw new Error("HEAD moved since this integration started. Run `wb git integrate end`, then start again.");
     }

@@ -305,6 +305,8 @@ test("thread Git resolves public and native callers to the same existing selecti
         unstage: async () => ({ changedPaths: [], selectedPaths: [] }),
         amend: async () => { throw new Error("Unexpected amend"); },
         commit: async () => { throw new Error("Unexpected commit"); },
+        previewAmend: async () => { throw new Error("Unexpected amend"); },
+        previewCommit: async () => { throw new Error("Unexpected commit"); },
       };
     },
   });

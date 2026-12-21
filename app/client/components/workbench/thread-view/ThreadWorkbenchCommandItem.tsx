@@ -42,6 +42,7 @@ import {
 import ThreadGitArcItem from "./ThreadGitArcItem";
 import ThreadGitArcWaitItem from "./ThreadGitArcWaitItem";
 import { ThreadMcpDownloadCard, ThreadMcpEditSubscriptionCard } from "./ThreadPermissionRequest";
+import { useTranscriptPermissionAgents } from "./ThreadRequester";
 import { WorkbenchPermissionSubject } from "workbench-shared/workbench/thread/thread-permission-subject";
 import ThreadAgentMessageBody from "./ThreadAgentMessageBody";
 import ThreadAgentMessageItem, { ThreadAgentMessageBubble, ThreadAgentMessageTarget } from "./ThreadAgentMessageItem";
@@ -93,6 +94,7 @@ export default function ThreadWorkbenchCommandItem({
   unwrapSubagentCreate?: boolean;
 }) {
   const project = useProject.contextual();
+  const permissionAgents = useTranscriptPermissionAgents();
   const projectId = project?.id ?? null;
   // Thread content resolves against its working directory; recall and checkpoint diffs need one to read.
   const threadCwdPath = project?.cwd;
@@ -175,7 +177,7 @@ export default function ThreadWorkbenchCommandItem({
   if (operation.kind === "mcpEditSubscription" && (outcome === "inProgress" || outcome === "completed")) {
     const subject = WorkbenchPermissionSubject.read(item.result?.structuredContent);
     return <div className="py-2">
-      <ThreadMcpEditSubscriptionCard agents={{ threadId, subagents: subagentScope.subagents }} changed={operation.changed}
+      <ThreadMcpEditSubscriptionCard agents={permissionAgents ?? { threadId, subagents: subagentScope.subagents }} changed={operation.changed}
         deliveryDetails={operation.deliveryDetails} outcome={outcome} subscription={subject?.kind === "mcpSubscription" ? subject : null} />
     </div>;
   }

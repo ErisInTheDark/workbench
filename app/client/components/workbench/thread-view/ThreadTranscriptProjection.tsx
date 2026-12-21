@@ -70,6 +70,7 @@ function mergeAdjacentTurnSegments(
 }
 
 export default function ThreadTranscriptProjection({
+  agentName = null,
   canLoadPreviousTurn,
   hiddenReasoningStep,
   historySentinelRef,
@@ -82,6 +83,8 @@ export default function ThreadTranscriptProjection({
   relatedThreadsById,
   subagents,
 }: {
+  /** The shown thread's agent name, which agent-scoped prompts name. */
+  agentName?: string | null;
   canLoadPreviousTurn: boolean;
   hiddenReasoningStep?: ThreadReasoningStepReference | null;
   historySentinelRef: Ref<HTMLDivElement>;
@@ -130,8 +133,8 @@ export default function ThreadTranscriptProjection({
     [projection.display.segments],
   );
   const scope = useMemo<TranscriptScope>(
-    () => ({ parentThreadId, relatedThreadsById, subagentIdentities, subagents, threadId }),
-    [parentThreadId, relatedThreadsById, subagentIdentities, subagents, threadId],
+    () => ({ agentName, parentThreadId, relatedThreadsById, subagentIdentities, subagents, threadId }),
+    [agentName, parentThreadId, relatedThreadsById, subagentIdentities, subagents, threadId],
   );
   const gaps = loadHistoryAt ? projection.display.gaps ?? NO_GAPS : NO_GAPS;
   const firstItemId = renderSegments[0]?.items[0]?.id;

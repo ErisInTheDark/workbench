@@ -3,13 +3,15 @@
  * - McpToolCard: recessed card naming one MCP server tool, with its markdown description clamped to three lines until expanded and any
  *   attempted call arguments.
  * - ThreadPermissionRequestSubject: a pending permission subject, with network targets marked by whether this app reaches their daemon.
- * - ThreadPermissionRequestPanel: the composer's pending permission request; Approve, Always (MCP tool calls, event subscriptions and
- *   delegated actions) and Deny (Shift: Stop) render into the composer's action slot. Network requests show the target as the app draws it
- *   and what each side gets instead of the agent's reason; approval stays disabled when this app cannot reach the target's daemon.
- *   Register requests warn that the command runs unsandboxed. A forwarded request names its subagent beside the title; event
- *   subscriptions draw as their card and carry a help button opening MCP server settings.
- * - ThreadPermissionDecisionCard: the transcript's record of an answered permission request, naming the personal agent that decided
- *   it for the user; a subscription's record shows its heading closed and opens on tap to the rest.
+ * - ThreadPermissionRequestPanel: the composer's pending permission request, titled as a question naming the agent the answer reaches
+ *   (universal ones, sign-in and adding a server, stay unnamed); Approve, Always (MCP tool calls, event subscriptions, delegated actions
+ *   and Git push, commit and history edits) and Deny (Shift: Stop) render into the composer's action slot. Network requests show the
+ *   target as the app draws it and what each side gets instead of the agent's reason; approval stays disabled when this app cannot reach
+ *   the target's daemon. Register requests warn that the command runs unsandboxed. Git asks show their commits as the transcript's
+ *   commit cards, a rewrite's replaced commits above their replacements; event subscriptions draw as their card and carry a help button
+ *   opening MCP server settings.
+ * - ThreadPermissionDecisionCard: the transcript's record of an answered permission request, naming the agent it reached and the
+ *   personal agent that decided it for the user; a subscription's record shows its heading closed and opens on tap to the rest.
  * - ThreadMcpDownloadCard: the transcript's record of an `mcp_download`: status and server, then the file name and source URL.
  * - ThreadMcpEditSubscriptionCard: a completed or running `mcp_edit_subscription`, drawn as the subscribe record is, its line naming
  *   what changed; failed attempts folded before it open on request.
@@ -30,12 +32,17 @@ import ClampedText from "../../ui/ClampedText";
 import IconButton from "../../ui/IconButton";
 import { tooltip } from "../../ui/tooltip-attributes";
 import { mcpToolLabel } from "../../../workbench/mcp-tool-label";
-import ThreadRequester, { type ThreadPermissionAgents } from "./ThreadRequester";
+import ThreadRequester, { requesterAgentName, ThreadRequesterAgent, type ThreadPermissionAgents } from "./ThreadRequester";
+import { summarizeGitArcChanges } from "workbench-shared/workbench/git/git-arc-change-totals";
+import ThreadCheckpointCommitCard from "./ThreadCheckpointCommitCard";
+import ThreadGitArcChangeTotals from "./ThreadGitArcChangeTotals";
+import type { GitGatedAction } from "workbench-shared/workbench/thread/thread-grants";
 import { openCenteredMcpSignInPopup } from "../../../workbench/mcp-sign-in-popup";
 import MarkdownRender from "../../ui/MarkdownRender";
 import PrimaryButton from "../../ui/PrimaryButton";
 import {
-  BookBookmarkIcon, BotIcon, CheckCheckIcon, CheckIcon, CircleQuestionMarkIcon, DownloadIcon, HomeIcon, KeyRoundIcon, LockIcon,
+  ArrowUpIcon, BookBookmarkIcon, BotIcon, CheckCheckIcon, CheckIcon, CircleQuestionMarkIcon, DownloadIcon, FileIcon, GitCommitIcon,
+  GitRebaseIcon, HomeIcon, KeyRoundIcon, LockIcon,
   MegaphoneIcon, NetworkIcon, ProjectIcon, SendHorizontalIcon, ShieldAlertIcon, SquareIcon, SquarePenIcon, TerminalIcon, XIcon,
   type IconProps,
 } from "../workbench-icons";
@@ -53,26 +60,87 @@ export type ThreadPermissionRequestSubject =
   /** `reachable` is false when this app cannot reach the target's daemon, so it cannot write the grant there. */
   | (Subject<"network"> & { reachable: boolean });
 
-const PANEL_TITLES = {
-  mcpTool: "Allow MCP tool call", mcpAuthorization: "Sign in to MCP server", mcpConnection: "Connect MCP server",
-  mcpRegistration: "Add MCP server", mcpSubscription: "Subscribe to MCP event", network: "Allow agent network access",
-  delegation: "Act for you",
-} as const;
-const DECISION_LABELS = {
-  mcpTool: { approved: "Allowed MCP tool call", denied: "Denied MCP tool call" },
-  mcpAuthorization: { approved: "Signed in to MCP server", denied: "Skipped MCP server sign-in" },
-  mcpConnection: { approved: "Connected MCP server", denied: "Denied MCP server" },
-  mcpRegistration: { approved: "Added MCP server", denied: "Didn't add MCP server" },
-  mcpSubscription: { approved: "Subscribed to MCP event", denied: "Denied MCP event" },
-  network: { approved: "Allowed network access", denied: "Denied network access" },
-  delegation: { approved: "Let the agent act for you", denied: "Didn't let the agent act for you" },
-} as const;
-/** Kinds that offer Always, with what the button says; MCP tools enable the tool in its server settings, the others grant the asking thread. */
-const ALWAYS_LABELS: Partial<Record<WorkbenchPermissionSubject["kind"], string>> = {
-  mcpTool: "Always allow this tool",
-  mcpSubscription: "Always allow this event for this thread",
-  delegation: "Always let this thread do this for you",
+type DecisionLabels = { approved: string; denied: string };
+type RequestKind = ThreadPermissionRequestSubject["kind"];
+type RequestSubject<Kind extends RequestKind> = Extract<ThreadPermissionRequestSubject, { kind: Kind }>;
+
+/** A Git action in full ("Allow Wren to push to remote?") and short ("Always let Wren push"). */
+const GIT_PROMPTS: Record<GitGatedAction, { full: string; short: string }> = {
+  push: { full: "push to remote", short: "push" },
+  commit: { full: "commit directly", short: "commit" },
+  history: { full: "edit history", short: "edit history" },
 };
+const NETWORK_TITLES: Record<NetworkTarget["kind"], string> = {
+  thread: "network with a thread on", folder: "create subagents in a folder on", feedback: "read feedback on",
+};
+
+/**
+ * How each kind reads. Prompts whose answer reaches only the asking agent name it: a question title, its Always, its record.
+ * Universal ones (signing in, adding a server for every agent) stay unnamed, and MCP tools' Always enables the tool for everyone.
+ */
+interface Prompt<Subject> {
+  /** Whether the title and record name the agent; universal kinds name it beside the title only when forwarded. */
+  named: boolean;
+  title(subject: Subject, name: ReactNode): ReactNode;
+  /** What Always says; absent when the kind offers none. */
+  always?(subject: Subject, name: string): string;
+  decision(subject: Subject, name: string): DecisionLabels;
+}
+
+const PROMPTS: { [Kind in RequestKind]: Prompt<RequestSubject<Kind>> } = {
+  mcpTool: {
+    named: true,
+    title: (_subject, name) => <>Allow {name} to call this MCP tool?</>,
+    always: () => "Always allow this tool",
+    decision: (_subject, name) => ({ approved: `Allowed ${name} to call an MCP tool`, denied: `Didn't let ${name} call an MCP tool` }),
+  },
+  mcpAuthorization: {
+    named: false, title: () => "Sign in to MCP server",
+    decision: () => ({ approved: "Signed in to MCP server", denied: "Skipped MCP server sign-in" }),
+  },
+  mcpConnection: {
+    named: true, title: (_subject, name) => <>Allow {name} to connect an MCP server?</>,
+    decision: (_subject, name) => ({ approved: `Let ${name} connect an MCP server`, denied: `Didn't let ${name} connect an MCP server` }),
+  },
+  mcpRegistration: {
+    named: false, title: () => "Add MCP server",
+    decision: () => ({ approved: "Added MCP server", denied: "Didn't add MCP server" }),
+  },
+  mcpSubscription: {
+    named: true,
+    title: (_subject, name) => <>Allow {name} to subscribe to an MCP event?</>,
+    always: (_subject, name) => `Always let ${name} subscribe to this event`,
+    decision: (_subject, name) => ({ approved: `Subscribed ${name} to an MCP event`, denied: `Didn't subscribe ${name} to an MCP event` }),
+  },
+  network: {
+    named: true,
+    title: (subject, name) => <>Allow {name} to {NETWORK_TITLES[subject.target.kind]} {subject.target.hostname}?</>,
+    decision: (_subject, name) => ({ approved: `Allowed ${name} network access`, denied: `Denied ${name} network access` }),
+  },
+  delegation: {
+    named: true,
+    title: (_subject, name) => <>Let {name} act for you?</>,
+    always: (_subject, name) => `Always let ${name} do this for you`,
+    decision: (_subject, name) => ({ approved: `Let ${name} act for you`, denied: `Didn't let ${name} act for you` }),
+  },
+  git: {
+    named: true,
+    title: (subject, name) => <>Allow {name} to {GIT_PROMPTS[subject.action].full}?</>,
+    always: (subject, name) => `Always let ${name} ${GIT_PROMPTS[subject.action].short}`,
+    decision: (subject, name) => ({
+      approved: `Allowed ${name} to ${GIT_PROMPTS[subject.action].full}`, denied: `Didn't let ${name} ${GIT_PROMPTS[subject.action].short}`,
+    }),
+  },
+};
+
+/** The entry for the subject's own kind, so each entry only ever reads its own subject. */
+function promptOf(subject: ThreadPermissionRequestSubject): Prompt<ThreadPermissionRequestSubject> {
+  return PROMPTS[subject.kind];
+}
+
+const titleOf = (subject: ThreadPermissionRequestSubject, name: ReactNode) => promptOf(subject).title(subject, name);
+const alwaysOf = (subject: ThreadPermissionRequestSubject, name: string) => promptOf(subject).always?.(subject, name) ?? null;
+const decisionOf = (subject: ThreadPermissionRequestSubject, name: string) => promptOf(subject).decision(subject, name);
 const SUBSCRIPTION_HELP = "Each event starts or steers this thread, marked untrusted. Remove subscriptions any time in MCP server settings.";
 const UNREACHABLE_NETWORK_TARGET = "You don't have access to the daemon this agent wants to network with. Either gain access or approve this prompt from another device.";
 
@@ -86,19 +154,13 @@ const NETWORK_GRANTS: Record<NetworkTarget["kind"], { agent: Capability[]; targe
   folder: { agent: [{ Icon: BotIcon, label: "subagent profiles" }, { Icon: BotIcon, label: "create subagents" }], target: [] },
   feedback: { agent: [{ Icon: MegaphoneIcon, label: "feedback" }], target: [] },
 };
-const NETWORK_HEADINGS: Record<NetworkTarget["kind"], (hostname: string) => string> = {
-  thread: hostname => `Allow networking with a thread on ${hostname}?`,
-  folder: hostname => `Allow creating subagents in a folder on ${hostname}?`,
-  feedback: hostname => `Allow reading feedback on ${hostname}?`,
-};
-
-function NetworkGrants({ kind }: { kind: NetworkTarget["kind"] }) {
+function NetworkGrants({ kind, name }: { kind: NetworkTarget["kind"]; name: string }) {
   const line = (who: string, capabilities: Capability[]) => <div className="flex min-w-0 flex-wrap items-center gap-1.5">
     <span className="text-[0.8rem] text-fg/muted">{who}</span>
     {capabilities.map(({ Icon, label }) => <Chip icon={Icon} key={label}>{label}</Chip>)}
   </div>;
   return <div className="flex flex-col gap-1.5 px-1">
-    {line("This agent gets:", NETWORK_GRANTS[kind].agent)}
+    {line(`${name.charAt(0).toUpperCase()}${name.slice(1)} gets:`, NETWORK_GRANTS[kind].agent)}
     {NETWORK_GRANTS[kind].target.length ? line("Target agent gets:", NETWORK_GRANTS[kind].target) : null}
   </div>;
 }
@@ -149,6 +211,59 @@ function DelegationCard({ delegation, rounded = true }: { delegation: Subject<"d
   </div>;
 }
 
+const GIT_ICONS: Record<GitGatedAction, ComponentType<IconProps>> = { push: ArrowUpIcon, commit: GitCommitIcon, history: GitRebaseIcon };
+
+function count(value: number, noun: string) {
+  return `${value} ${noun}${value === 1 ? "" : "s"}`;
+}
+
+type GitApprovalCommit = Subject<"git">["commits"][number];
+
+/** One commit as the transcript draws it: title, line totals and short sha, opening onto its message and per-file totals. */
+function GitCommitRow({ commit, sourceItemId }: { commit: GitApprovalCommit; sourceItemId: string }) {
+  return <ThreadCheckpointCommitCard density="compact" sourceItemId={sourceItemId} state={{ status: "summary", summary: {
+    committedSha: commit.sha, title: commit.title || "No commit subject", description: commit.description,
+    changes: commit.changes, totals: summarizeGitArcChanges(commit.changes),
+  } }} />;
+}
+
+function GitCommitGroup({ commits, heading, id }: { commits: readonly GitApprovalCommit[]; heading: string | null; id: string }) {
+  return <div className="min-w-0">
+    {heading ? <p className="m-0 mb-0.5 text-[0.8rem] text-fg/muted">{heading}</p> : null}
+    {commits.map((commit, index) => <GitCommitRow commit={commit} key={commit.sha ?? index} sourceItemId={`git-approval:${id}:${index}`} />)}
+  </div>;
+}
+
+/**
+ * The Git action an agent asks to take: where in a line, with how many commits and files, then the commits themselves as the
+ * transcript's commit cards draw them; a rewrite shows the commits it replaces above the ones replacing them.
+ */
+function GitCard({ git, rounded = true }: { git: Subject<"git">; rounded?: boolean }) {
+  const Icon = GIT_ICONS[git.action];
+  const totals = summarizeGitArcChanges(git.commits.flatMap(commit => commit.changes));
+  const replacing = git.replaced.length > 0;
+  const id = `${git.action}:${git.commits[0]?.sha ?? git.summary}`;
+  return <div className={`bg-recess px-3.5 py-3 ${rounded ? "rounded-[0.9rem]" : ""}`}>
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+      <span className="flex min-w-0 items-center gap-2 text-base font-semibold text-text">
+        <Icon className="shrink-0 text-fg/60" size={16} /><span className="min-w-0 break-words">{git.summary}</span>
+      </span>
+      <span className="flex shrink-0 flex-wrap items-center gap-1.5">
+        {git.action !== "commit" ? <Chip icon={GitCommitIcon}>
+          {replacing ? `${git.replaced.length} into ${git.commits.length} commits` : count(git.commits.length, "commit")}
+        </Chip> : null}
+        {totals.files ? <Chip icon={FileIcon}><span className="inline-flex items-baseline gap-1.5">
+          {count(totals.files, "file")}<ThreadGitArcChangeTotals totals={totals} />
+        </span></Chip> : null}
+      </span>
+    </div>
+    {git.commits.length || replacing ? <div className="mt-2 flex flex-col gap-2">
+      {replacing ? <GitCommitGroup commits={git.replaced} heading="Replaces" id={`${id}:replaced`} /> : null}
+      {git.commits.length ? <GitCommitGroup commits={git.commits} heading={replacing ? "With" : null} id={id} /> : null}
+    </div> : null}
+  </div>;
+}
+
 function SubjectCard({ subject, agents, rounded, onOpen }: {
   subject: ThreadPermissionRequestSubject;
   agents: ThreadPermissionAgents | null;
@@ -163,7 +278,20 @@ function SubjectCard({ subject, agents, rounded, onOpen }: {
     case "network": return <NetworkTargetCard compact={rounded === false} target={subject.target} rounded={rounded} />;
     case "mcpAuthorization": return <McpAuthorizationCard authorization={subject} rounded={rounded} onOpen={onOpen} />;
     case "delegation": return <DelegationCard delegation={subject} rounded={rounded} />;
+    case "git": return <GitCard git={subject} rounded={rounded} />;
   }
+}
+
+/**
+ * The pending panel's heading, naming the agent the answer reaches: the asking thread's own, or a forwarded request's subagent.
+ * Universal kinds keep their plain heading, with a forwarded request's subagent beside it.
+ */
+function PanelTitle({ subject, agents }: { subject: ThreadPermissionRequestSubject; agents: ThreadPermissionAgents | null }) {
+  const forwarded = subject.requester && subject.requester !== agents?.threadId ? subject.requester : null;
+  // One span keeps the sentence one flex item of the heading, so its words wrap as text.
+  const title = <span>{titleOf(subject, <ThreadRequesterAgent agents={agents} requester={subject.requester} />)}</span>;
+  if (!forwarded || promptOf(subject).named) return title;
+  return <>{title}<span className="font-normal text-fg/muted">for <ThreadRequester agents={agents} threadId={forwarded} /></span></>;
 }
 
 export function McpToolCard({ tool, rounded = true }: { tool: Subject<"mcpTool">; rounded?: boolean }) {
@@ -234,13 +362,15 @@ export function ThreadPermissionRequestPanel({
     popup.navigate(url);
   };
   const unreachable = subject.kind === "network" && !subject.reachable;
+  const agentName = requesterAgentName(agents, subject.requester);
+  const always = alwaysOf(subject, agentName);
   const actions: ReactNode = <>
     <PrimaryButton type="button" shape="circle" aria-label="Approve" {...tooltip(unreachable ? UNREACHABLE_NETWORK_TARGET : "Approve")}
       disabled={Boolean(deciding) || unreachable} pendingHalo={deciding === "approve"} onClick={() => { void decide("approve"); }}>
       <CheckIcon size={20} />
     </PrimaryButton>
-    {ALWAYS_LABELS[subject.kind] ? <PrimaryButton type="button" shape="circle" aria-label={ALWAYS_LABELS[subject.kind]}
-      {...tooltip(ALWAYS_LABELS[subject.kind])} disabled={Boolean(deciding)} pendingHalo={deciding === "always"} onClick={() => { void decide("always"); }}>
+    {always ? <PrimaryButton type="button" shape="circle" aria-label={always}
+      {...tooltip(always)} disabled={Boolean(deciding)} pendingHalo={deciding === "always"} onClick={() => { void decide("always"); }}>
       <CheckCheckIcon size={20} />
     </PrimaryButton> : null}
     {shift && stop
@@ -257,11 +387,7 @@ export function ThreadPermissionRequestPanel({
     <div className="flex items-center justify-between gap-2">
       <h3 className="m-0 flex min-w-0 flex-wrap items-center gap-x-2 pl-[var(--composer-lead-inset,0px)] text-[1.02em] font-semibold leading-[1.35] text-text">
         {network ? <NetworkIcon className="shrink-0 text-fg/72" size={18} /> : null}
-        {network ? NETWORK_HEADINGS[network.kind](network.hostname)
-          : PANEL_TITLES[subject.kind]}
-        {subject.requester && subject.requester !== agents?.threadId ? <span className="font-normal text-fg/muted">
-          for <ThreadRequester agents={agents} threadId={subject.requester} />
-        </span> : null}
+        <PanelTitle agents={agents} subject={subject} />
       </h3>
       {subject.kind === "mcpSubscription" ? (
         <IconButton display="hover-border" label="Open MCP server settings" size="compact"
@@ -271,7 +397,7 @@ export function ThreadPermissionRequestPanel({
       ) : null}
     </div>
     <SubjectCard agents={agents} subject={subject} onOpen={url ? () => openLink(url) : undefined} />
-    {network ? <NetworkGrants kind={network.kind} /> : reason
+    {network ? <NetworkGrants kind={network.kind} name={agentName} /> : reason
       ? <p className="m-0 whitespace-pre-wrap break-words text-[0.95rem] leading-[1.6] text-text">{reason}</p> : null}
     {network?.kind === "thread" && network.daemonProject ? <p className="m-0 flex items-start gap-1.5 px-1 text-sm text-danger">
       <ShieldAlertIcon className="mt-0.5 shrink-0" size={14} />This thread can run commands outside the sandbox on {network.hostname}.
@@ -430,7 +556,8 @@ export function ThreadPermissionDecisionCard({ subject, agents = null, reason, a
   /** The personal agent that decided for the user. */
   delegate?: ThreadDelegate | null;
 }) {
-  const labels = DECISION_LABELS[subject.kind];
+  const labels = decisionOf(subject, requesterAgentName(agents, subject.requester));
+  const namedInLabel = promptOf(subject).named;
   const status = <span className={`inline-flex shrink-0 items-center gap-1 font-medium ${approved ? "text-success" : "text-danger"}`}>
     {approved ? <CheckIcon size={14} /> : <XIcon size={14} />}{approved ? labels.approved : labels.denied}
   </span>;
@@ -442,7 +569,7 @@ export function ThreadPermissionDecisionCard({ subject, agents = null, reason, a
     </div>;
   }
   const rest = <>
-    {subject.requester && subject.requester !== agents?.threadId ? <span className="shrink-0 text-fg/muted">
+    {!namedInLabel && subject.requester && subject.requester !== agents?.threadId ? <span className="shrink-0 text-fg/muted">
       for <ThreadRequester agents={agents} threadId={subject.requester} />
     </span> : null}
     {reason && subject.kind !== "network" ? <span className="min-w-0 flex-1 truncate text-fg/muted" {...tooltip(reason, { whenClipped: true })}>{reason}</span> : null}

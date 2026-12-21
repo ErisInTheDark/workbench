@@ -234,7 +234,7 @@ planning:
 
 <!-- Daemon threads have no catalogue repository, so commit selections have nothing to select. -->
 <workspace:project>
-<docs tools="git_add git_unstage git_commit">
+<docs tools="git_add git_unstage git_commit git_push">
 ## Workbench Git Commits
 When workflow or user explicitly authorizes unsupervised agent commits:
 <docs tools="git_add">
@@ -246,6 +246,9 @@ When workflow or user explicitly authorizes unsupervised agent commits:
 <docs tools="git_commit">
 - <tool id="git_commit" /> commits CURRENT versions of selected files using `title` and optional `description`, then clears selection.
 - NO raw shell git usage for commits.
+</docs>
+<docs tools="git_push">
+- <tool id="git_push" /> only when the user asks for a push.
 </docs>
 </docs>
 </workspace:project>

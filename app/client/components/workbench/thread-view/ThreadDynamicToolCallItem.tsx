@@ -37,7 +37,7 @@ import { ThreadPermissionDecisionCard, type ThreadPermissionRequestSubject } fro
 import { isMcpToolRequestApproved } from "workbench-shared/workbench/mcp/mcp-tool-request";
 import { WorkbenchPermissionSubject } from "workbench-shared/workbench/thread/thread-permission-subject";
 import { ThreadDelegateSchema, type ThreadDelegate } from "workbench-shared/workbench/thread/thread-delegation";
-import { useTranscript } from "../use-transcript";
+import { useTranscriptPermissionAgents } from "./ThreadRequester";
 import { formatDynamicToolInvocation, formatToolCallOutput } from "./format-thread-tool-call";
 import { humanizeThreadLabel } from "./thread-view-formatters";
 import { useThreadItemLiveDuration } from "./use-thread-live-duration";
@@ -286,6 +286,7 @@ function ThreadQuestionnaireToolCallItem ({
   const statusLabel = response ? "Answered" : "Unanswered";
   const [isOpen, setIsOpen] = useState(item.status !== "completed" || !response);
   const delegate = parseDelegate(item.arguments);
+  const agents = useTranscriptPermissionAgents();
 
   return (
     <Disclosure
@@ -312,6 +313,7 @@ function ThreadQuestionnaireToolCallItem ({
         <div className="rounded-[1.15rem] bg-fg/4 p-3">
           {request ? (
             <ThreadUserInputRequest
+              agents={agents}
               mode="history"
               request={request}
               response={response}
@@ -382,12 +384,12 @@ function ThreadCodeModeItem ({ item }: { item: DynamicToolCallItem }) {
 
 /** An answered permission request, naming the threads it involves from this transcript's thread. */
 function ThreadPermissionHistoryItem ({ item, subject }: { item: DynamicToolCallItem; subject: ThreadPermissionRequestSubject }) {
-  const transcript = useTranscript();
+  const agents = useTranscriptPermissionAgents();
   const request = parseQuestionnaireRequest(item.arguments, `history:${item.id}`);
   const delegate = parseDelegate(item.arguments);
   const approved = isMcpToolRequestApproved(parseQuestionnaireResponse(item).response);
   return <div className="py-2">
-    <ThreadPermissionDecisionCard agents={{ threadId: transcript.threadId, subagents: transcript.subagents }} subject={subject}
+    <ThreadPermissionDecisionCard agents={agents} subject={subject}
       reason={request?.questions[0]?.question ?? ""} approved={approved} delegate={delegate} />
   </div>;
 }

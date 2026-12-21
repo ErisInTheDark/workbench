@@ -18,6 +18,7 @@ import { ThreadStoreGitArcObservationProvider } from "./thread-view/ThreadGitArc
 import { useWorkbenchClientController } from "./workbench-client-context";
 import WorkbenchThreadDaemonScope from "./WorkbenchThreadDaemonScope";
 import ThreadUserInputRequest from "./thread-view/ThreadUserInputRequest";
+import type { ThreadPermissionAgents } from "./thread-view/ThreadRequester";
 import useComposer from "./use-composer";
 import { useProjects } from "./use-projects";
 import { useThread } from "./use-thread";
@@ -26,6 +27,8 @@ import { useSettings } from "./use-settings";
 import WorkbenchThreadReferenceList from "./WorkbenchThreadReferenceList";
 import { ThreadTooltipSection } from "./WorkbenchThreadTooltipContent";
 import WorkbenchThreadTooltipTodos from "./WorkbenchThreadTooltipTodos";
+
+const NO_SUBAGENTS: ThreadPermissionAgents["subagents"] = [];
 
 export default function WorkbenchThreadTooltipDetails({
   materialized,
@@ -82,6 +85,8 @@ export default function WorkbenchThreadTooltipDetails({
   const questionnaireIsLive = Boolean(pendingRequest && !materialized && thread.store);
   const waitingFor = entry && "waitingOnThreads" in entry ? entry.waitingOnThreads ?? [] : [];
   const todos = thread.head?.todos ?? [];
+  const agentName = thread.head?.name ?? null;
+  const agents = useMemo<ThreadPermissionAgents>(() => ({ name: agentName, subagents: NO_SUBAGENTS, threadId }), [agentName, threadId]);
   if (thread.status === "failed") return null;
 
   // A stashed arc reports its stash's overlap; live claims still report the plan's.
@@ -126,6 +131,7 @@ export default function WorkbenchThreadTooltipDetails({
             ) : questionnaireIsLive ? (
               <ThreadUserInputRequest
                 key={`${projectId}:${threadId}:${pendingRequest.requestKey}`}
+                agents={agents}
                 draft={questionnaire.getDraft()}
                 mode="live"
                 onDraftChange={questionnaire.save}
@@ -140,6 +146,7 @@ export default function WorkbenchThreadTooltipDetails({
               />
             ) : (
               <ThreadUserInputRequest
+                agents={agents}
                 draft={questionnaire.getDraft()}
                 mode="preview"
                 presentation="compact"

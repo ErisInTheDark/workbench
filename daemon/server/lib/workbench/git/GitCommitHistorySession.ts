@@ -4,7 +4,7 @@
  *   HEAD) into the commits a plan names: squashes, reorders, splits by path and drops, rebuilt through GitHistoryRebuild.
  *   Apply moves the branch and every arc ref in one ref transaction, recording where each old commit's change lives and
  *   each new commit's origins; dropped hunks stay in the worktree, uncommitted. Undo restores refs and arc state exactly
- *   while nothing changed them since.
+ *   while nothing changed them since. Apply and undo previews show what they would land before the user approves it.
  * - GitCommitHistoryOperation: the operations a session answers, each with a GitArcHistoryReport except `diff`.
  */
 import { z } from "workbench-shared/schema";
@@ -15,6 +15,7 @@ import {
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rejections";
 import GitArcPublishState from "./GitArcPublishState";
+import { splitCommitMessage } from "./git-approval-preview";
 import GitArcRegistry from "./GitArcRegistry";
 import GitArcStackController from "./GitArcStackController";
 import GitCheckpointStore from "./GitCheckpointStore";
@@ -35,8 +36,8 @@ export type GitCommitHistoryOperation =
   | { operation: "rewind"; step: number }
   | { operation: "replan"; plan: GitCommitHistoryPlan }
   | { operation: "diff"; commit: string }
-  | { operation: "apply" }
-  | { operation: "undo" }
+  | { operation: "apply"; approvedHead?: string }
+  | { operation: "undo"; approvedHead?: string }
   | { operation: "end" };
 
 const EMPTY_REPORT: Omit<GitArcHistoryReport, "phase"> = {
@@ -64,12 +65,6 @@ const UndoSchema = z.object({
   refs: z.array(z.object({ ref: z.string(), before: sha.nullable(), after: sha }).strict()),
   uncommitted: z.array(z.string()),
 }).strict();
-
-/** A commit message's first line, and the rest after the blank line. */
-function splitMessage(message: string) {
-  const [title = "", ...rest] = message.replace(/\r\n/gu, "\n").trim().split("\n");
-  return { title: title.trim(), description: rest.join("\n").trim() };
-}
 
 function joinMessage(title: string, description: string) {
   return `${title.trim()}\n${description.trim() ? `\n${description.trim()}\n` : ""}`;
@@ -111,8 +106,8 @@ export default class GitCommitHistorySession {
           await this.rebuild.replan(gitCommitHistoryStackPlan(await this.resolvePlan(request.plan)));
           return await this.view();
         case "diff": return await this.rebuild.diff(request.commit);
-        case "apply": return await this.apply();
-        case "undo": return await this.undo();
+        case "apply": return await this.apply(request.approvedHead);
+        case "undo": return await this.undo(request.approvedHead);
         case "end":
           await this.rebuild.discard();
           return { ...EMPTY_REPORT, phase: "ended" };
@@ -139,7 +134,7 @@ export default class GitCommitHistorySession {
       const source: GitHistorySource = {
         id, base, tree: commit.tree,
         paths: await this.repository.listAllChangedPaths(base ? await this.repository.resolveTree(base) : null, commit.tree),
-        description: splitMessage(commit.message).description,
+        description: splitCommitMessage(commit.message).description,
       };
       return [id, source] as const;
     })));
@@ -182,7 +177,7 @@ export default class GitCommitHistorySession {
       revivedIds: [],
       plan: gitCommitHistoryStackPlan(plan ? await this.resolvePlan(plan) : {
         onConflict: "pause", pinned: [], drop: [],
-        commits: commits.map(({ commit, metadata }) => ({ from: [commit], title: splitMessage(metadata.message).title || commit })),
+        commits: commits.map(({ commit, metadata }) => ({ from: [commit], title: splitCommitMessage(metadata.message).title || commit })),
       }),
       entries: [],
       unplaced: [],
@@ -229,9 +224,35 @@ export default class GitCommitHistorySession {
       : null;
   }
 
-  private async apply(): Promise<GitArcHistoryReport> {
-    const session = await this.rebuild.require();
-    this.rebuild.requireFinished(session);
+  /**
+   * What apply would land: the commits it replaces and the commits it builds, oldest first. New commits keep their
+   * sources' authors and dates, so apply rebuilds exactly these commits while nothing changed.
+   */
+  async applyPreview() {
+    return await this.rebuild.queue(async () => {
+      const session = await this.rebuild.require();
+      this.rebuild.requireFinished(session);
+      const { newCommits, newHead } = await this.build(session);
+      return { headRef: session.headRef, replaced: session.rangeIds, commits: newCommits, newHead };
+    });
+  }
+
+  /** The commits the last apply made and the ones undoing it brings back, oldest first; null without an undo point. */
+  async undoPreview() {
+    return await this.rebuild.queue(async () => {
+      const undo = await this.rebuild.readJson(".undo.json", UndoSchema.nullable(), null, "undo point");
+      if (!undo) return null;
+      const between = async (from: string, not: string) => (await this.repository.run(["rev-list", "--reverse", "--max-count=200", from, "--not", not, "--"]))
+        .split(/\r?\n/u).filter(Boolean);
+      return {
+        headRef: undo.headRef, oldHead: undo.oldHead,
+        replaced: await between(undo.newHead, undo.oldHead), commits: await between(undo.oldHead, undo.newHead),
+      };
+    });
+  }
+
+  /** Checks apply can land now and builds its commits without publishing them. */
+  private async build(session: Session) {
     if (await this.repository.symbolicHead() !== session.headRef || await this.repository.currentHead() !== session.oldHead) {
       this.rebuild.rejection("HEAD moved since this session started; `end` it and start again.");
     }
@@ -242,7 +263,6 @@ export default class GitCommitHistorySession {
     if (blocked) throw new GitArcRejectionError({ reason: "stackLayerInUse" }, blocked);
 
     const originals = await this.commits(session.rangeIds);
-    const sources = await this.rebuild.sources(session);
     const head = originals.get(session.oldHead)!;
     // One commit per entry, in order; a whole single source rebuilt exactly as it was keeps its commit.
     const built = layers.flatMap(layer => layer.proposals);
@@ -262,6 +282,18 @@ export default class GitCommitHistorySession {
     }
     const newHead = parent ?? session.baseCommit;
     if (!newHead) this.rebuild.rejection("Apply refuses: the plan leaves the branch without commits.");
+    return { built, generation, newCommits, newHead: newHead!, top };
+  }
+
+  /** `approvedHead`: the new HEAD the user approved from `applyPreview`; apply refuses to land anything else. */
+  private async apply(approvedHead?: string): Promise<GitArcHistoryReport> {
+    const session = await this.rebuild.require();
+    this.rebuild.requireFinished(session);
+    const { built, generation, newCommits, newHead, top } = await this.build(session);
+    if (approvedHead !== undefined && newHead !== approvedHead) {
+      this.rebuild.rejection("The rewrite changed after it was approved; apply again to ask about the new result.");
+    }
+    const sources = await this.rebuild.sources(session);
 
     // Where each old commit's change lives, and its origins: the new commits whose entries take any of it.
     const partitions = built.map(({ entry }) => session.entries[entry]!).map(entry => entry.sources === null ? new GitArcPathSet(entry.paths!) : null);
@@ -317,9 +349,13 @@ export default class GitCommitHistorySession {
     };
   }
 
-  private async undo(): Promise<GitArcHistoryReport> {
+  /** `approvedHead`: the HEAD the user approved undoing back to; undo refuses another undo point. */
+  private async undo(approvedHead?: string): Promise<GitArcHistoryReport> {
     const undo = await this.rebuild.readJson(".undo.json", UndoSchema.nullable(), null, "undo point");
     if (!undo) throw new Error("This thread has no commit history apply to undo.");
+    if (approvedHead !== undefined && undo.oldHead !== approvedHead) {
+      this.rebuild.rejection("The undo point changed after it was approved; undo again to ask about it.");
+    }
     const moved = [
       ...await this.repository.readRef(undo.headRef) === undo.newHead ? [] : [undo.headRef],
       ...await this.repository.readRef(GIT_ARC_STATE_REF) === undo.stateAfter ? [] : [GIT_ARC_STATE_REF],

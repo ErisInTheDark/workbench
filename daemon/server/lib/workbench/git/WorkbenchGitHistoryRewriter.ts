@@ -2,7 +2,9 @@
  * Exports:
  * - default WorkbenchGitHistoryRewriter: amend unpushed commits in a linear local stack without touching worktree files;
  *   classify amendability, deriving it without Git reads for commits an acceptance just created; read an unpushed linear
- *   range and publish any rewrite of it (branch, arc refs, aliases, origins) in one ref transaction.
+ *   range and publish any rewrite of it (branch, arc refs, aliases, origins) in one ref transaction; preview an amend's
+ *   commits before the user approves exactly those.
+ * - WorkbenchGitAmendOptions: one amend's target, selected files, message and identity rewrites.
  * - WorkbenchGitHistoryRewriteResult: target/tip replacements, selected commit replacements, committed paths and bounded warnings.
  * - WorkbenchGitIdentityOverride: canonical author/committer fields overlaid onto selected commits.
  * - WorkbenchGitCommitAmendability: whether one exact commit can use the history rewriter.
@@ -56,6 +58,20 @@ export interface WorkbenchGitHistoryAdditionalMutation {
   deletes?: Array<{ oldValue: string; ref: string }>;
   replaceRefs: string[];
   updates: GitRefUpdate[];
+}
+
+export interface WorkbenchGitAmendOptions {
+  coAuthors?: string[] | null;
+  expectedHead?: string;
+  identity?: WorkbenchGitIdentityOverride;
+  identityTargets?: readonly string[];
+  /** Replacement message for `target`; omitted keeps its original message exactly. */
+  message?: string;
+  /** Keep the target tree and publish refs without index normalization. */
+  metadataOnly?: boolean;
+  paths: string[];
+  target: string;
+  targetTree?: string;
 }
 
 const DETACHED_HEAD_REASON = "Detached HEAD is unsafe for an amend.";
@@ -134,33 +150,60 @@ export default class WorkbenchGitHistoryRewriter {
    * `coAuthors` replaces Co-authored-by trailers on selected commits; `null` strips them.
    * Never invents dates: every commit keeps its original author/committer dates unless `identity` supplies them.
    */
-  async amend({
+  async amend(options: WorkbenchGitAmendOptions & {
+    /** The new HEAD the user approved from `previewAmend`; the amend refuses to publish anything else. */
+    approvedHead?: string;
+    excludeArcRefs?: Iterable<string>;
+    mutatePlan?: (context: WorkbenchGitHistoryMutationContext) => Promise<WorkbenchGitHistoryAdditionalMutation>;
+  }): Promise<WorkbenchGitHistoryRewriteResult> {
+    const { approvedHead, excludeArcRefs, metadataOnly = false, mutatePlan } = options;
+    const built = await this.buildAmend(options);
+    const { amendedCommit, branchCommits, committedPaths, generation, head, headRef, livePaths, newHead, targetTree } = built;
+    if (approvedHead !== undefined && newHead !== approvedHead) {
+      throw new Error("The amend changed after it was approved; amend again to ask about the new result.");
+    }
+    const { warnings } = await this.publish({
+      branchCommits,
+      expectedStateGeneration: generation,
+      headRef,
+      newHead,
+      normalizePaths: metadataOnly ? null : livePaths,
+      oldHead: head,
+      prepare: { excludeRefs: excludeArcRefs, origins: oneToOneOrigins(branchCommits) },
+      mutatePlan: mutatePlan ? async arcPlan => await mutatePlan({
+        amendedCommit, arcPlan, branchCommits, headRef, newHead, oldHead: head, targetTree,
+      }) : undefined,
+    });
+    return {
+      amendedCommit,
+      amendedCommits: built.amendedCommits,
+      commit: newHead,
+      committedPaths,
+      rewrittenCommitCount: branchCommits.size,
+      warnings,
+    };
+  }
+
+  /**
+   * The commits an amend replaces and the ones it builds, oldest first, without publishing. Rebuilt commits keep their
+   * original dates, so the amend rebuilds exactly these commits while nothing changed.
+   */
+  async previewAmend(options: WorkbenchGitAmendOptions) {
+    const { branchCommits, newHead } = await this.buildAmend(options);
+    return { replaced: [...branchCommits.keys()], commits: [...branchCommits.values()], newHead };
+  }
+
+  private async buildAmend({
     coAuthors,
-    excludeArcRefs,
     expectedHead,
     identity,
     identityTargets = [],
     message,
-    mutatePlan,
     metadataOnly = false,
     paths,
     target,
     targetTree: suppliedTargetTree,
-  }: {
-    coAuthors?: string[] | null;
-    excludeArcRefs?: Iterable<string>;
-    expectedHead?: string;
-    identity?: WorkbenchGitIdentityOverride;
-    identityTargets?: readonly string[];
-    /** Replacement message for `target`; omitted keeps its original message exactly. */
-    message?: string;
-    /** Keep the target tree and publish refs without index normalization. */
-    metadataOnly?: boolean;
-    mutatePlan?: (context: WorkbenchGitHistoryMutationContext) => Promise<WorkbenchGitHistoryAdditionalMutation>;
-    paths: string[];
-    target: string;
-    targetTree?: string;
-  }): Promise<WorkbenchGitHistoryRewriteResult> {
+  }: WorkbenchGitAmendOptions) {
     const { commits, head, headRef, resolvedTargets } = await this.readLinearRange([target, ...identityTargets]);
     const resolvedTarget = resolvedTargets[0]!;
     if (expectedHead && head !== this.repository.normalizeCommit(expectedHead)) {
@@ -208,26 +251,8 @@ export default class WorkbenchGitHistoryRewriter {
     const amendedCommits = commits
       .filter(({ commit }) => selected.has(commit))
       .map(({ commit }) => ({ commit: branchCommits.get(commit)!, original: commit }));
-
-    const { warnings } = await this.publish({
-      branchCommits,
-      expectedStateGeneration: generation,
-      headRef,
-      newHead: newParent,
-      normalizePaths: metadataOnly ? null : livePaths,
-      oldHead: head,
-      prepare: { excludeRefs: excludeArcRefs, origins: oneToOneOrigins(branchCommits) },
-      mutatePlan: mutatePlan ? async arcPlan => await mutatePlan({
-        amendedCommit, arcPlan, branchCommits, headRef, newHead: newParent!, oldHead: head, targetTree,
-      }) : undefined,
-    });
     return {
-      amendedCommit,
-      amendedCommits,
-      commit: newParent,
-      committedPaths,
-      rewrittenCommitCount: branchCommits.size,
-      warnings,
+      amendedCommit, amendedCommits, branchCommits, committedPaths, generation, head, headRef, livePaths, newHead: newParent, targetTree,
     };
   }
 

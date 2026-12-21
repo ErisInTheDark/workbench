@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - ThreadGitSelectionScope: canonical thread and validated target worktree.
- * - ThreadGitSelectionCommand: scoped selection, claim and commit outcome intents.
+ * - ThreadGitSelectionCommand: scoped selection, read, claim and commit outcome intents.
  * - ThreadGitSelectionResult: selection or claimed batch readback.
  * - default WorkbenchThreadGitSelectionStore: atomic selection ownership and bounded legacy import.
  */
@@ -21,6 +21,7 @@ export interface ThreadGitSelectionScope {
 export type ThreadGitSelectionCommand =
   | { kind: "add" | "unstage"; scope: ThreadGitSelectionScope; paths: readonly string[] }
   | { kind: "claim"; scope: ThreadGitSelectionScope }
+  | { kind: "read"; scope: ThreadGitSelectionScope }
   | { kind: "settle"; scope: ThreadGitSelectionScope; batchId: string; outcome: "committed" | "failed" };
 export type ThreadGitSelectionResult =
   | { kind: "selection"; changedPaths: string[]; selectedPaths: string[] }
@@ -72,6 +73,7 @@ export default class WorkbenchThreadGitSelectionStore {
         this.#settle(scope, command.batchId, command.outcome);
         return { kind: "settled" };
       }
+      if (command.kind === "read") return { kind: "selection", changedPaths: [], selectedPaths: this.#selected(scope) };
       const requested = [...new Set(command.paths.map(validatePath))];
       const changedPaths = command.kind === "add" ? requested : this.#selected(scope).filter(selected => requested.some(request => {
         const left = process.platform === "win32" ? selected.toLowerCase() : selected;

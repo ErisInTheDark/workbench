@@ -2,18 +2,27 @@
  * Exports:
  * - WorkbenchPermissionSubjectSchema/WorkbenchPermissionSubject: what one permission questionnaire asks about: an MCP tool call to
  *   allow, a server link to open, a server to connect or register, an MCP event subscription, a remote network target, or an action
- *   a personal agent takes for the user; a forwarded one names the subagent it is for.
+ *   a personal agent takes for the user, or a Git push, commit or history rewrite; a forwarded one names the subagent it is for.
+ * - GitApprovalCommitSchema/GitApprovalCommit: one commit a Git ask shows.
  * - WorkbenchPermissionSubject: namespace conforming a received subject, and keeping only what answered history may keep.
  */
 import { z } from "workbench-shared/schema";
 
+import { GitArcChangeTotalSchema } from "../git/git-arc-receipts.ts";
 import { NetworkTargetSchema } from "../network/network-access.ts";
 import { conformToZodSchema } from "../zod-schema-conformer.ts";
 import { WorkbenchEventPresentationSchema } from "./thread-event-subscription.ts";
-import { DELEGATED_ACTIONS } from "./thread-grants.ts";
+import { DELEGATED_ACTIONS, GIT_GATED_ACTIONS } from "./thread-grants.ts";
 
 /** The subagent thread a forwarded request is for; absent when the asking thread asks for itself. */
 const requester = z.string().min(1).optional();
+
+/** One commit a Git ask shows, as the transcript's commit cards draw it; `sha` is null for a commit not made yet. */
+export const GitApprovalCommitSchema = z.object({
+  sha: z.string().min(1).nullable(), title: z.string(), description: z.string(),
+  changes: z.array(GitArcChangeTotalSchema).max(500),
+}).strict();
+export type GitApprovalCommit = z.infer<typeof GitApprovalCommitSchema>;
 
 export const WorkbenchPermissionSubjectSchema = z.discriminatedUnion("kind", [
   /** The MCP server tool an attempted call is about; `callArguments` is the attempted arguments JSON preview, kept only while pending. */
@@ -59,6 +68,17 @@ export const WorkbenchPermissionSubjectSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("delegation"), action: z.enum(DELEGATED_ACTIONS), detail: z.string().min(1),
     targetThreadId: z.string().min(1).optional(), targetTitle: z.string().optional(), requester,
+  }).strict(),
+  /**
+   * One gated Git action an agent asks to take: `summary` says where in a line (`branch -> upstream`, the branch committed to, or
+   * the rewrite); `commits` are those it publishes, the one it creates, or a rewrite's result; `replaced` the commits a rewrite
+   * replaces. Always grants the asking thread that action.
+   */
+  z.object({
+    kind: z.literal("git"), action: z.enum(GIT_GATED_ACTIONS), summary: z.string().min(1),
+    commits: z.array(GitApprovalCommitSchema).max(200),
+    replaced: z.array(GitApprovalCommitSchema).max(200).default([]),
+    requester,
   }).strict(),
 ]);
 export type WorkbenchPermissionSubject = z.infer<typeof WorkbenchPermissionSubjectSchema>;

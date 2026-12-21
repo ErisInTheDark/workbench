@@ -3,11 +3,12 @@
  * - WorkbenchThreadGitFeatureOptions: project resolution, thread Git construction, stable transition, integration claim and
  *   arc transfer ports.
  * - WorkbenchThreadGitArcSend: one exported arc transfer the agent command host asks the user about and relays.
- * - WorkbenchThreadGitRequestPorts: per-request cancellation, peer fetch and arc send supplied by the agent command host.
+ * - WorkbenchThreadGitRequestPorts: per-request cancellation, peer fetch, arc send and the user's Git approval supplied by the
+ *   agent command host.
  * - CommitThreadLookup/findCommitThreadId: classify committed proposal ownership across thread arc summaries.
  * - default WorkbenchThreadGitFeature: own validated thread-scoped mutations, committed-proposal owner lookup through
  *   rewrite origins, `wb git history` and `wb git integrate` sessions and `wb git transfer` sends, receives and
- *   staged-transfer housekeeping.
+ *   staged-transfer housekeeping; pushes, commits and history edits land only what the user approved.
  */
 import type http from "node:http";
 import { ThreadReferenceSchema, type WorkbenchThreadId, type ProjectId } from "workbench-shared/workbench/identity";
@@ -15,16 +16,16 @@ import type WorkbenchDatabaseController from "../database/WorkbenchDatabaseContr
 import type { WorkbenchGitArcLifecycleState } from "workbench-shared/workbench/thread/thread-state";
 
 import WorkbenchThreadGit from "../lib/workbench/git/WorkbenchThreadGit";
-import type {
-  WorkbenchThreadGitAmendRequest,
-  WorkbenchThreadGitCommitResult,
-  WorkbenchThreadGitSelectionResult,
-} from "../lib/workbench/git/WorkbenchThreadGit";
+import type { WorkbenchThreadGitAmendRequest, WorkbenchThreadGitCommitResult } from "../lib/workbench/git/WorkbenchThreadGit";
 import { z } from "workbench-shared/schema";
 import {
-  COMMIT_HISTORY_SUBJECT, formatGitArcHistoryText, GitArcHistoryStrategySchema, GitCommitHistoryPlanSchema,
+  COMMIT_HISTORY_SUBJECT, formatGitArcHistoryText, GitArcHistoryStrategySchema, GitCommitHistoryPlanSchema, type GitArcHistoryReport,
 } from "workbench-shared/workbench/git/git-arc-history";
+import type { GitGatedAction } from "workbench-shared/workbench/thread/thread-grants";
 import WorkbenchGitRepository from "../lib/workbench/git/WorkbenchGitRepository";
+import WorkbenchGitRefs from "../lib/workbench/git/WorkbenchGitRefs";
+import { approvalCommits } from "../lib/workbench/git/git-approval-preview";
+import { approveThreadGitAction, type GitApprovalSubject, type ThreadGitApprovalPorts } from "./thread-git-approval";
 import GitArcHistoryRewriter from "../lib/workbench/git/GitArcHistoryRewriter";
 import GitArcTransfer from "../lib/workbench/git/GitArcTransfer";
 import GitCommitHistorySession, { type GitCommitHistoryOperation } from "../lib/workbench/git/GitCommitHistorySession";
@@ -37,7 +38,9 @@ import type WorkbenchThreadIdentityController from "./WorkbenchThreadIdentityCon
 
 const MAX_REQUEST_BODY_BYTES = 2 * 1024 * 1024;
 
-type ThreadGitAction = "add" | "amend" | "commit" | "history" | "integrate" | "thread" | "transfer" | "unstage";
+const THREAD_GIT_ACTIONS = ["add", "amend", "commit", "history", "integrate", "push", "thread", "transfer", "unstage"] as const;
+type ThreadGitAction = typeof THREAD_GIT_ACTIONS[number];
+const DENIED: Record<GitGatedAction, string> = { push: "push", commit: "commit", history: "edit history" };
 const INTEGRATE_OPERATIONS = ["start", "view", "resolve", "wait", "apply", "end"] as const;
 type IntegrateOperation = typeof INTEGRATE_OPERATIONS[number];
 const TRANSFER_OPERATIONS = ["send", "list", "receive", "discard"] as const;
@@ -77,6 +80,8 @@ export interface WorkbenchThreadGitRequestPorts {
   fetchPeer?(question: GitPeerFetchQuestion, signal: AbortSignal): Promise<Extract<GitPeerFetchOutcome, { kind: "fetched" }>>;
   /** Asks the user, then streams the transfer into the named folder; resolves to where it landed. */
   sendArc?(send: WorkbenchThreadGitArcSend, signal: AbortSignal): Promise<{ hostname: string; rootPath: string }>;
+  /** Asks the user before a push, commit or history edit; without it those actions refuse. */
+  gitApproval?: ThreadGitApprovalPorts;
 }
 
 export type CommitThreadLookup =
@@ -89,13 +94,7 @@ interface CommitThreadRecord {
   threadId: string;
 }
 
-interface ThreadGitPort {
-  add(paths: string[]): Promise<WorkbenchThreadGitSelectionResult>;
-  amend(request: WorkbenchThreadGitAmendRequest): Promise<WorkbenchThreadGitCommitResult>;
-  commit(message: string, amendTarget?: string): Promise<WorkbenchThreadGitCommitResult>;
-  repoRoot: string;
-  unstage(paths: string[]): Promise<WorkbenchThreadGitSelectionResult>;
-}
+type ThreadGitPort = Pick<WorkbenchThreadGit, "add" | "amend" | "commit" | "previewAmend" | "previewCommit" | "repoRoot" | "unstage">;
 
 export interface WorkbenchThreadGitFeatureOptions {
   identities: WorkbenchThreadIdentityController;
@@ -120,10 +119,12 @@ export interface WorkbenchThreadGitFeatureOptions {
 }
 
 function readAction(value: unknown): ThreadGitAction | null {
-  return value === "add" || value === "amend" || value === "commit" || value === "history" || value === "integrate"
-    || value === "thread" || value === "transfer" || value === "unstage"
-    ? value
-    : null;
+  return THREAD_GIT_ACTIONS.find(action => action === value) ?? null;
+}
+
+/** `refs/heads/main` as `main`; detached HEAD as `HEAD`. */
+function branchName(ref: string | null) {
+  return ref ? ref.replace(/^refs\/heads\//u, "") : "HEAD";
 }
 
 function readIntegrateOperation(value: unknown): IntegrateOperation {
@@ -258,7 +259,7 @@ export default class WorkbenchThreadGitFeature {
       const targetWorktree = readString(body.targetWorktree) || undefined;
       if (!action) throw new Error("A valid thread Git action is required.");
       const resolved = await this.options.resolveProjectFromCwd(cwd, readString(body.threadId) || undefined);
-      if (action === "history") return await this.history(body, resolved);
+      if (action === "history") return await this.history(body, resolved, ports);
       if (action === "integrate") return await this.integrate(body, resolved, ports);
       if (action === "transfer") return await this.transfer(body, resolved, ports);
       if (action === "thread") {
@@ -302,17 +303,45 @@ export default class WorkbenchThreadGitFeature {
       const threadGit = await this.createThreadGit({
         cwd: resolved.cwd, targetWorktree, threadId: identity.threadId,
       });
-      return await this.options.transitions.run(threadGit.repoRoot, async () => {
-        if (action === "commit") {
-          const amendTarget = readString(body.amendTarget) || undefined;
-          const result = await threadGit.commit(readString(body.message), amendTarget);
-          return rewriteResponse(result, result.amendedCommit && amendTarget ? [{ commit: result.amendedCommit, original: amendTarget }] : []);
-        }
-        if (action === "amend") {
-          const result = await threadGit.amend(readAmendRequest(body));
-          return rewriteResponse(result, result.amendedCommits ?? []);
-        }
-
+      const read = <Value>(work: () => Promise<Value>) => this.options.transitions.read(threadGit.repoRoot, work);
+      const run = <Value>(work: () => Promise<Value>) => this.options.transitions.run(threadGit.repoRoot, work);
+      const ask = (subject: Omit<GitApprovalSubject, "kind">) => this.approve(ports, body, { threadId: identity.threadId, cwd: resolved.cwd }, subject);
+      if (action === "push") {
+        const repository = new WorkbenchGitRepository(threadGit.repoRoot);
+        const refs = new WorkbenchGitRefs(repository);
+        const outgoing = await read(() => refs.outgoing());
+        const route = `${outgoing.branch} -> ${outgoing.name}`;
+        if (!outgoing.ahead) return textResponse(`Nothing to push: ${route} is up to date.\n`);
+        const denied = await ask({
+          action: "push", summary: route, commits: await approvalCommits(repository, outgoing.commits), replaced: [],
+        });
+        if (denied) return denied;
+        // Pushing writes only the remote and its tracking ref, so like the app's own push it takes no worktree transition.
+        const pushed = await refs.push(ports.signal, outgoing);
+        return textResponse(`Pushed ${pushed.pushed} ${pushed.pushed === 1 ? "commit" : "commits"} from ${pushed.branch} to ${pushed.upstream}.\n`);
+      }
+      const amendTarget = action === "commit" ? readString(body.amendTarget) || undefined : undefined;
+      if (action === "amend" || amendTarget) {
+        const request = amendTarget ? WorkbenchThreadGit.amendRequest(readString(body.message), amendTarget) : readAmendRequest(body);
+        const preview = await read(() => threadGit.previewAmend(request));
+        const denied = await ask({
+          action: "history", summary: `Amend ${branchName(preview.branch)}`, commits: preview.commits, replaced: preview.replaced,
+        });
+        if (denied) return denied;
+        const result = await run(() => threadGit.amend(request, preview.newHead));
+        return rewriteResponse(result, amendTarget
+          ? result.amendedCommit ? [{ commit: result.amendedCommit, original: amendTarget }] : []
+          : result.amendedCommits ?? []);
+      }
+      if (action === "commit") {
+        const message = readString(body.message);
+        const preview = await read(() => threadGit.previewCommit(message));
+        const denied = await ask({ action: "commit", summary: `Commit to ${branchName(preview.branch)}`, commits: [preview.commit], replaced: [] });
+        if (denied) return denied;
+        const result = await run(() => threadGit.commit(message, undefined, { head: preview.head, tree: preview.tree }));
+        return rewriteResponse(result, []);
+      }
+      return await run(async () => {
         const paths = readPaths(body.paths);
         const result = action === "add" ? await threadGit.add(paths) : await threadGit.unstage(paths);
         return selectionResponse(action === "add" ? "Selected" : "Unselected", result.changedPaths, result.selectedPaths);
@@ -327,8 +356,23 @@ export default class WorkbenchThreadGitFeature {
     }
   }
 
-  /** `wb git history`: builds under the worktree transition's read side; apply and undo hold it exclusively. */
-  private async history(body: Record<string, unknown>, resolved: { cwd: string; project?: { id: ProjectId } }) {
+  /**
+   * Asks the user about one gated Git action, which the caller previewed under the worktree transition's read side and
+   * publishes under its exclusive side; asking holds neither, so a slow answer never stalls sibling threads. Returns the
+   * denial to answer with, or null once allowed.
+   */
+  private async approve(ports: WorkbenchThreadGitRequestPorts, body: Record<string, unknown>, caller: { threadId: string; cwd: string },
+    subject: Omit<GitApprovalSubject, "kind">) {
+    if (!ports.gitApproval) throw new Error("This Git action asks the user first, which only agent commands can do.");
+    const allowed = await approveThreadGitAction(ports.gitApproval, caller, { kind: "git", ...subject }, {
+      signal: ports.signal ?? new AbortController().signal,
+      ...body.confirmBlockUntilUserAvailability === true ? { confirmBlockUntilUserAvailability: true } : {},
+    });
+    return allowed ? null : textResponse(`The user did not let this thread ${DENIED[subject.action]}.\n`);
+  }
+
+  /** `wb git history`: builds under the worktree transition's read side; apply and undo ask the user, then hold it exclusively. */
+  private async history(body: Record<string, unknown>, resolved: { cwd: string; project?: { id: ProjectId } }, ports: WorkbenchThreadGitRequestPorts) {
     const parsed = HistoryRequestSchema.parse(body);
     const threadId = readString(body.threadId);
     if (!threadId) throw new Error("A managed Workbench thread id is required.");
@@ -336,12 +380,27 @@ export default class WorkbenchThreadGitFeature {
     if (!identity) throw new Error("The managed thread has no Git storage identity.");
     const repository = await WorkbenchGitRepository.open(resolved.cwd);
     const session = new GitCommitHistorySession(repository, identity.threadId);
+    const format = (result: string | GitArcHistoryReport) => textResponse(typeof result === "string" ? result : formatGitArcHistoryText(result, COMMIT_HISTORY_SUBJECT));
+    const read = <Value>(work: () => Promise<Value>) => this.options.transitions.read(repository.root, work);
+    const ask = async (preview: { headRef: string; replaced: readonly string[]; commits: readonly string[] }, summary: string) => await this.approve(
+      ports, body, { threadId: identity.threadId, cwd: resolved.cwd }, {
+        action: "history", summary: `${summary} ${branchName(preview.headRef)}`,
+        commits: await approvalCommits(repository, preview.commits), replaced: await approvalCommits(repository, preview.replaced),
+      });
     const request: GitCommitHistoryOperation = parsed;
-    const run = async () => await session.run(request);
-    const result = request.operation === "apply" || request.operation === "undo"
-      ? await this.options.transitions.run(repository.root, run)
-      : await this.options.transitions.read(repository.root, run);
-    return textResponse(typeof result === "string" ? result : formatGitArcHistoryText(result, COMMIT_HISTORY_SUBJECT));
+    if (request.operation === "apply") {
+      const preview = await read(() => session.applyPreview());
+      const denied = await ask(preview, "Rewrite");
+      if (denied) return denied;
+      return format(await this.options.transitions.run(repository.root, () => session.run({ operation: "apply", approvedHead: preview.newHead })));
+    }
+    if (request.operation === "undo") {
+      const preview = await read(() => session.undoPreview());
+      const denied = preview ? await ask(preview, "Undo the last rewrite of") : null;
+      if (denied) return denied;
+      return format(await this.options.transitions.run(repository.root, () => session.run({ operation: "undo", approvedHead: preview?.oldHead })));
+    }
+    return format(await read(() => session.run(request)));
   }
 
   /** `wb git integrate`: builds read-only under the worktree transition; only apply holds it exclusively. */
@@ -391,7 +450,18 @@ export default class WorkbenchThreadGitFeature {
         const result = await integrations.waitForClaims(() => read(() => session.waitAttempt()), signal);
         return textResponse(result.text);
       }
-      case "apply": return textResponse(await this.options.transitions.run(repository.root, () => session.apply()));
+      case "apply": {
+        // Replaying local commits rewrites them, so it asks like history edits; a fast-forward or merge rewrites nothing.
+        const preview = await read(() => session.replayPreview());
+        if (preview) {
+          const denied = await this.approve(ports, body, { threadId: identity.threadId, cwd: resolved.cwd }, {
+            action: "history", summary: `Replay ${preview.branch} onto ${preview.source}`,
+            commits: await approvalCommits(repository, preview.commits), replaced: await approvalCommits(repository, preview.replaced),
+          });
+          if (denied) return denied;
+        }
+        return textResponse(await this.options.transitions.run(repository.root, () => session.apply(preview?.newHead)));
+      }
       case "end": return textResponse(await session.end());
     }
   }

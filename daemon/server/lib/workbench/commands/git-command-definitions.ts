@@ -1,8 +1,8 @@
 /*
  * Exports:
- * - WORKBENCH_GIT_COMMANDS: typed commit-selection and commit definitions, plus deferred history amend, commit-owner lookup,
+ * - WORKBENCH_GIT_COMMANDS: deferred commit-selection, commit, push and history amend definitions, commit-owner lookup,
  *   the resumable `wb git history` commit reshape and `wb git integrate` sessions, and `wb git transfer` arc work sends
- *   and receives between folders.
+ *   and receives between folders; pushes, commits and history edits ask the user first.
  */
 import { z } from "workbench-shared/schema";
 import { GitArcHistoryStrategySchema, GitCommitHistoryPlanSchema } from "workbench-shared/workbench/git/git-arc-history";
@@ -17,9 +17,16 @@ import { defineWorkbenchAgentCommand, postWorkbenchAgentCommand } from "./workbe
 const requiredText = z.string().trim().min(1);
 const pathsSchema = z.array(requiredText).min(1);
 
+/** Pushes, commits and history edits show the user what lands and wait for their answer. */
+const ASKS_FIRST = "Asks the user first; Always lets this thread skip asking.";
+
 function requireCallerThreadId(callerThreadId: string | null) {
   if (!callerThreadId) throw new Error("A managed Workbench thread identity is required.");
   return callerThreadId;
+}
+
+function confirmOnlyArgs(args: string[]) {
+  return UserAvailability.cliInput(new WorkbenchAgentCommandFlags(args, { boolean: [CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG] }));
 }
 
 function selectionCommand(action: "add" | "unstage") {
@@ -28,6 +35,7 @@ function selectionCommand(action: "add" | "unstage") {
       ? "Add currently changed files beneath the paths to this thread's commit selection."
       : "Remove exact files or descendants from this thread's commit selection.",
     helpGroups: ["git"],
+    mcpDeferred: true,
     mcpWorkdir: true,
     words: ["git", action],
     usage: `wb git ${action} [--worktree <absolute-path>] -- <path> [<path>...]`,
@@ -47,19 +55,22 @@ function selectionCommand(action: "add" | "unstage") {
 }
 
 const commit = defineWorkbenchAgentCommand({
-  description: "Commit selected files with a title and optional description, or amend them into one linear unpushed ancestor, then clear the selection on success.",
+  description: `Commit selected files with a title and optional description, or amend them into one linear unpushed ancestor, then clear the selection on success. ${ASKS_FIRST}`,
   helpGroups: ["git"],
+  mcpDeferred: true,
   mcpWorkdir: true,
   words: ["git", "commit"],
-  usage: "wb git commit [--worktree <absolute-path>] [--amend <commit-sha>] --title <title> [--description <description>]",
+  usage: `wb git commit [--worktree <absolute-path>] [--amend <commit-sha>] --title <title> [--description <description>] [${CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG}]`,
   inputSchema: z.object({
     amendTarget: requiredText.optional(),
     description: z.string().default(""),
     targetWorktree: requiredText.optional(),
     title: requiredText,
+    ...ConfirmBlockUntilUserAvailabilityField,
   }).strict(),
   parseCliArgs(args) {
     const flags = new WorkbenchAgentCommandFlags(args, {
+      boolean: [CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG],
       leadingDashValues: ["--description", "--title"],
       values: ["--amend", "--description", "--title", "--worktree"],
     });
@@ -68,6 +79,7 @@ const commit = defineWorkbenchAgentCommand({
       description: flags.optional("--description") ?? "",
       targetWorktree: flags.optional("--worktree") ?? undefined,
       title: flags.required("--title"),
+      ...UserAvailability.cliInput(flags),
     };
   },
   buildRequest(input, { callerThreadId, cwd }) {
@@ -79,18 +91,42 @@ const commit = defineWorkbenchAgentCommand({
       message: description ? `${input.title}\n\n${description}` : input.title,
       ...(input.targetWorktree ? { targetWorktree: input.targetWorktree } : {}),
       threadId: requireCallerThreadId(callerThreadId),
+      ...UserAvailability.body(input),
+    });
+  },
+});
+
+const push = defineWorkbenchAgentCommand({
+  description: `Push the checked-out branch's unpushed commits to its upstream without force; a diverged upstream refuses. ${ASKS_FIRST}`,
+  helpGroups: ["git"],
+  mcpDeferred: true,
+  mcpWorkdir: true,
+  words: ["git", "push"],
+  usage: `wb git push [--worktree <absolute-path>] [${CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG}]`,
+  inputSchema: z.object({ targetWorktree: requiredText.optional(), ...ConfirmBlockUntilUserAvailabilityField }).strict(),
+  parseCliArgs(args) {
+    const flags = new WorkbenchAgentCommandFlags(args, { boolean: [CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG], values: ["--worktree"] });
+    return { targetWorktree: flags.optional("--worktree") ?? undefined, ...UserAvailability.cliInput(flags) };
+  },
+  buildRequest(input, { callerThreadId, cwd }) {
+    return postWorkbenchAgentCommand("/api/git", {
+      action: "push", cwd,
+      ...(input.targetWorktree ? { targetWorktree: input.targetWorktree } : {}),
+      threadId: requireCallerThreadId(callerThreadId),
+      ...UserAvailability.body(input),
     });
   },
 });
 
 const amend = defineWorkbenchAgentCommand({
-  description: "Rewrite unpushed linear commits: fold selected files or a new message into one commit, or change author, committer, dates and co-authors across many.",
+  description: `Rewrite unpushed linear commits: fold selected files or a new message into one commit, or change author, committer, dates and co-authors across many. ${ASKS_FIRST}`,
   helpGroups: ["git"],
   mcpDeferred: true,
   mcpWorkdir: true,
   words: ["git", "amend"],
-  usage: "wb git amend [--commit <commit>]... [--range <base>..<tip>]... [--worktree <absolute-path>] [--selected] [--title <title> [--description <description>]] [--author \"Name <email>\"] [--author-date <date>] [--committer \"Name <email>\"] [--committer-date <date>] [--co-author \"Name <email>\"]... [--no-co-authors]",
+  usage: `wb git amend [--commit <commit>]... [--range <base>..<tip>]... [--worktree <absolute-path>] [--selected] [--title <title> [--description <description>]] [--author "Name <email>"] [--author-date <date>] [--committer "Name <email>"] [--committer-date <date>] [--co-author "Name <email>"]... [--no-co-authors] [${CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG}]`,
   inputSchema: z.object({
+    ...ConfirmBlockUntilUserAvailabilityField,
     author: requiredText.optional(),
     authorDate: requiredText.optional(),
     clearCoAuthors: z.boolean().default(false),
@@ -108,7 +144,7 @@ const amend = defineWorkbenchAgentCommand({
   }),
   parseCliArgs(args) {
     const flags = new WorkbenchAgentCommandFlags(args, {
-      boolean: ["--no-co-authors", "--selected"],
+      boolean: ["--no-co-authors", "--selected", CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG],
       leadingDashValues: ["--description", "--title"],
       repeatable: ["--co-author", "--commit", "--range"],
       values: ["--author", "--author-date", "--committer", "--committer-date", "--description", "--title", "--worktree"],
@@ -126,11 +162,13 @@ const amend = defineWorkbenchAgentCommand({
       ranges: flags.values.get("--range") ?? [],
       targetWorktree: flags.optional("--worktree") ?? undefined,
       title: flags.optional("--title") ?? undefined,
+      ...UserAvailability.cliInput(flags),
     };
   },
   buildRequest(input, { callerThreadId, cwd }) {
     const description = input.description.trim();
     return postWorkbenchAgentCommand("/api/git", {
+      ...UserAvailability.body(input),
       action: "amend",
       ...(input.author ? { author: input.author } : {}),
       ...(input.authorDate ? { authorDate: input.authorDate } : {}),
@@ -189,7 +227,7 @@ const integrateStart = defineWorkbenchAgentCommand({
   },
 });
 
-function integrateStep(operation: "view" | "resolve" | "wait" | "apply" | "end", description: string) {
+function integrateStep(operation: "view" | "resolve" | "wait" | "end", description: string) {
   return defineWorkbenchAgentCommand({
     description,
     ...(operation === "view" ? { effects: { readOnly: true } } : {}),
@@ -210,6 +248,22 @@ function integrateStep(operation: "view" | "resolve" | "wait" | "apply" | "end",
     },
   });
 }
+
+const integrateApply = defineWorkbenchAgentCommand({
+  description: `Move the branch, index and worktree to the built integration, carrying your dirty claimed files three-way with --carry-own. Replaying local commits rewrites them, so it ${ASKS_FIRST.toLowerCase()}`,
+  helpGroups: ["git"],
+  mcpDeferred: true,
+  mcpWorkdir: true,
+  words: ["git", "integrate", "apply"],
+  usage: `wb git integrate apply [${CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG}]`,
+  inputSchema: z.object(ConfirmBlockUntilUserAvailabilityField).strict(),
+  parseCliArgs: confirmOnlyArgs,
+  buildRequest(input, { callerThreadId, cwd }) {
+    return postWorkbenchAgentCommand("/api/git", {
+      action: "integrate", operation: "apply", cwd, threadId: requireCallerThreadId(callerThreadId), ...UserAvailability.body(input),
+    });
+  },
+});
 
 function historyRequest(operation: string, callerThreadId: string | null, cwd: string, fields: Record<string, unknown> = {}) {
   return postWorkbenchAgentCommand("/api/git", { action: "history", operation, cwd, threadId: requireCallerThreadId(callerThreadId), ...fields });
@@ -315,7 +369,7 @@ const historyDiff = defineWorkbenchAgentCommand({
   },
 });
 
-function historyStep(operation: "view" | "apply" | "undo" | "end", description: string) {
+function historyStep(operation: "view" | "end", description: string) {
   return defineWorkbenchAgentCommand({
     description,
     ...(operation === "view" ? { effects: { readOnly: true, idempotent: true } } : {}),
@@ -335,6 +389,23 @@ function historyStep(operation: "view" | "apply" | "undo" | "end", description: 
   });
 }
 
+/** A history step that asks the user before it moves the branch. */
+function historyGatedStep(operation: "apply" | "undo", description: string) {
+  return defineWorkbenchAgentCommand({
+    description: `${description} ${ASKS_FIRST}`,
+    helpGroups: ["git"],
+    mcpDeferred: true,
+    mcpWorkdir: true,
+    words: ["git", "history", operation],
+    usage: `wb git history ${operation} [${CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG}]`,
+    inputSchema: z.object(ConfirmBlockUntilUserAvailabilityField).strict(),
+    parseCliArgs: confirmOnlyArgs,
+    buildRequest(input, { callerThreadId, cwd }) {
+      return historyRequest(operation, callerThreadId, cwd, UserAvailability.body(input));
+    },
+  });
+}
+
 const HISTORY_COMMANDS = [
   historyStart,
   historyStep("view", "Show the commit history session: steps done, the paused step's scratch files, and once finished the rebuilt commits with totals, carried hunks, reused resolutions, the top tree check and anything apply would refuse."),
@@ -342,8 +413,8 @@ const HISTORY_COMMANDS = [
   historyRewind,
   historyReplan,
   historyDiff,
-  historyStep("apply", "Move the branch to the finished commit history session's commits in one ref transaction, other threads' arcs following: refused when HEAD moved or was pushed since start, the rebuilt top differs anywhere but dropped hunks, another thread holds a changed file, or a pending amend targets a rewritten commit. Dropped hunks stay in the worktree, uncommitted. Records an undo point."),
-  historyStep("undo", "Put the branch, index and Workbench Git state back exactly as they were before the last commit history apply; refused once any ref it moved changed since."),
+  historyGatedStep("apply", "Move the branch to the finished commit history session's commits in one ref transaction, other threads' arcs following: refused when HEAD moved or was pushed since start, the rebuilt top differs anywhere but dropped hunks, another thread holds a changed file, or a pending amend targets a rewritten commit. Dropped hunks stay in the worktree, uncommitted. Records an undo point."),
+  historyGatedStep("undo", "Put the branch, index and Workbench Git state back exactly as they were before the last commit history apply; refused once any ref it moved changed since."),
   historyStep("end", "Discard the commit history session and its scratch files; the branch stays as it is."),
 ] as const;
 
@@ -406,11 +477,11 @@ function transferStep(operation: "receive" | "discard", description: string) {
 }
 
 export const WORKBENCH_GIT_COMMANDS = [
-  selectionCommand("add"), selectionCommand("unstage"), commit, amend, thread, ...HISTORY_COMMANDS, integrateStart,
+  selectionCommand("add"), selectionCommand("unstage"), commit, push, amend, thread, ...HISTORY_COMMANDS, integrateStart,
   integrateStep("view", "Show this thread's integration: progress, conflicted scratch files, and dirty files that would block apply."),
   integrateStep("resolve", "Read resolved scratch files back into the conflicted step and continue building the integration."),
   integrateStep("wait", "Wait until other threads' dirty claimed files no longer block applying this thread's integration."),
-  integrateStep("apply", "Move the branch, index and worktree to the built integration, carrying your dirty claimed files three-way with --carry-own."),
+  integrateApply,
   integrateStep("end", "Discard this thread's integration session and its scratch files; the branch and worktree stay as they are."),
   transferSend, transferList,
   transferStep("receive", "Land a staged arc transfer as this thread's own stack layers, proposals (new ids) and dirty claimed files. Needs a thread with no arc work, this folder's HEAD equal to the sender's, and every carried path clean and unclaimed here; a refusal changes nothing."),

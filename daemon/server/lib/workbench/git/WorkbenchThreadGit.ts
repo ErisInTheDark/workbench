@@ -3,7 +3,8 @@
  * - WorkbenchThreadGitSelectionResult: selected paths after add or unstage.
  * - WorkbenchThreadGitCommitResult: committed paths and history rewrite metadata.
  * - WorkbenchThreadGitAmendRequest: raw amend targets, message, selection and identity rewrites.
- * - default WorkbenchThreadGit: execute Git against database-owned thread selections.
+ * - default WorkbenchThreadGit: execute Git against database-owned thread selections; preview a commit or amend for the
+ *   user's approval, then land only what they approved.
  */
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -17,6 +18,7 @@ import GitObjectReadSession from "./GitObjectReadSession";
 import WorkbenchGitHistoryRewriter, { type WorkbenchGitIdentityOverride } from "./WorkbenchGitHistoryRewriter";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
 import { gitProcesses } from "./GitProcessHost";
+import { approvalCommits, approvalTreeCommit } from "./git-approval-preview";
 
 const GIT_MAX_BUFFER = 32 * 1024 * 1024;
 
@@ -121,6 +123,11 @@ export default class WorkbenchThreadGit {
     this.selectionStore = selectionStore;
   }
 
+  /** `git commit --amend <target>`: the selection and message amended into one commit. */
+  static amendRequest(message: string, target: string): WorkbenchThreadGitAmendRequest {
+    return { commits: [target], includeSelection: true, message, ranges: [] };
+  }
+
   static async create({ cwd, selectionStore, targetWorktree, threadId }: WorkbenchThreadGitOptions) {
     const normalizedThreadId = threadId.trim();
     if (!normalizedThreadId) throw new Error("A managed Workbench thread id is required.");
@@ -172,13 +179,54 @@ export default class WorkbenchThreadGit {
    * Rewrites unpushed first-parent history. Message and selected files need exactly one target commit;
    * identity and co-author changes apply to every selected commit.
    */
-  async amend(request: WorkbenchThreadGitAmendRequest): Promise<WorkbenchThreadGitCommitResult> {
+  async amend(request: WorkbenchThreadGitAmendRequest, approvedHead?: string): Promise<WorkbenchThreadGitCommitResult> {
     // One operation scope shares a single object stream and actor/format memos across every rewrite step.
-    return await GitObjectReadSession.run(() => this.amendInScope(request));
+    return await GitObjectReadSession.run(() => this.amendInScope(request, approvedHead));
   }
 
-  private async amendInScope(request: WorkbenchThreadGitAmendRequest): Promise<WorkbenchThreadGitCommitResult> {
+  /**
+   * The commits an amend would replace and build as a Git ask shows them, and the HEAD it would land, reading the selection
+   * without claiming it.
+   */
+  async previewAmend(request: WorkbenchThreadGitAmendRequest) {
+    return await GitObjectReadSession.run(async () => {
+      const repository = new WorkbenchGitRepository(this.repoRoot);
+      const options = await this.amendOptions(repository, request);
+      const rewriter = new WorkbenchGitHistoryRewriter(repository);
+      const { commits, newHead, replaced } = await rewriter.previewAmend(request.includeSelection
+        ? { ...options, paths: await this.readSelection() }
+        : { ...options, metadataOnly: true, paths: [] });
+      return {
+        branch: await repository.symbolicHead(), newHead,
+        commits: await approvalCommits(repository, commits), replaced: await approvalCommits(repository, replaced),
+      };
+    });
+  }
+
+  /** What a fresh commit of the selection would hold, reading the selection without claiming it. */
+  async previewCommit(message: string) {
+    const normalizedMessage = message.trim();
+    if (!normalizedMessage) throw new Error("A commit message is required.");
+    const selectedPaths = await this.readSelection();
+    if (!selectedPaths.length) throw new Error("This thread has no selected files to commit.");
     const repository = new WorkbenchGitRepository(this.repoRoot);
+    const head = await repository.currentHead().catch(() => null);
+    const tree = await repository.writeScopedWorktreeTree(selectedPaths, "HEAD");
+    return {
+      branch: await repository.symbolicHead(),
+      commit: await approvalTreeCommit(repository, { base: head, message: normalizedMessage, tree }),
+      head,
+      tree,
+    };
+  }
+
+  private async readSelection() {
+    const result = await this.selectionStore.executeThreadGitSelection({ kind: "read", scope: this.scope });
+    if (result.kind !== "selection") throw new Error("Unexpected Git selection result.");
+    return result.selectedPaths;
+  }
+
+  private async amendOptions(repository: WorkbenchGitRepository, request: WorkbenchThreadGitAmendRequest) {
     const targets: string[] = [];
     for (const commit of request.commits) targets.push(await repository.resolveCommit(commit));
     for (const range of request.ranges) {
@@ -203,8 +251,13 @@ export default class WorkbenchThreadGit {
       throw new Error("Nothing to amend: supply selected files, a message, identity changes or co-authors.");
     }
 
+    return { coAuthors, identity, identityTargets, message: request.message, target: target! };
+  }
+
+  private async amendInScope(request: WorkbenchThreadGitAmendRequest, approvedHead?: string): Promise<WorkbenchThreadGitCommitResult> {
+    const repository = new WorkbenchGitRepository(this.repoRoot);
+    const options = { ...await this.amendOptions(repository, request), approvedHead };
     const rewriter = new WorkbenchGitHistoryRewriter(repository);
-    const options = { coAuthors, identity, identityTargets, message: request.message, target: target! };
     if (!request.includeSelection) {
       return { ...await rewriter.amend({ ...options, metadataOnly: true, paths: [] }), selectedPaths: [] };
     }
@@ -221,18 +274,27 @@ export default class WorkbenchThreadGit {
     }
   }
 
-  async commit(message: string, amendTarget?: string): Promise<WorkbenchThreadGitCommitResult> {
+  /**
+   * Commits the selection, or amends it into `amendTarget`. `approved`: the HEAD and tree the user approved from
+   * `previewCommit`; a fresh commit refuses once either changed.
+   */
+  async commit(message: string, amendTarget?: string, approved?: { head: string | null; tree: string }): Promise<WorkbenchThreadGitCommitResult> {
     const normalizedMessage = message.trim();
     if (!normalizedMessage) throw new Error("A commit message is required.");
-    if (amendTarget) {
-      return await this.amend({ commits: [amendTarget], includeSelection: true, message: normalizedMessage, ranges: [] });
-    }
+    if (amendTarget) return await this.amend(WorkbenchThreadGit.amendRequest(normalizedMessage, amendTarget));
     const batch = await this.selectionStore.executeThreadGitSelection({ kind: "claim", scope: this.scope });
     if (batch.kind !== "claimed") throw new Error("Unexpected Git selection claim result.");
     const { batchId, selectedPaths } = batch;
 
     let temporaryDirectory: WorkbenchTemporaryDirectory | undefined;
     try {
+      if (approved) {
+        const repository = new WorkbenchGitRepository(this.repoRoot);
+        const head = await repository.currentHead().catch(() => null);
+        if (head !== approved.head || await repository.writeScopedWorktreeTree(selectedPaths, "HEAD") !== approved.tree) {
+          throw new Error("The selected files changed after the commit was approved; commit again to ask about them.");
+        }
+      }
       temporaryDirectory = await WorkbenchTemporaryDirectory.create("workbench-thread-git-");
       const pathspecFilePath = path.join(temporaryDirectory.path, "pathspecs");
       await fs.writeFile(

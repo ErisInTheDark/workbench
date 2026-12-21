@@ -1,4 +1,4 @@
-/* No production exports. Tests protect linear amendments, multi-commit identity rewrites, unchanged trees, conflict rollback, scoped snapshots, commit remapping and untouched edit sessions. */
+/* No production exports. Tests protect linear amendments, multi-commit identity rewrites, unchanged trees, conflict rollback, scoped snapshots, commit remapping, untouched edit sessions, and approved amends and commits landing only what was previewed. */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
@@ -435,6 +435,35 @@ historyTest("root amendments preserve parentless proposal history and accepted r
   const prior = (await new GitCheckpointStore(repository).readProposal(identity.threadId, accepted.proposalId)).metadata;
   assert.notEqual(prior.committedSha, accepted.committedSha);
   assert.equal(prior.committedSha, amended.committedSha);
+});
+
+historyTest("approved amends and commits land only what the user saw", async context => {
+  const { repositoryOwner, root, selectionStore, target } = await repository(context);
+  await write(root, "selected.txt", "amended\n");
+  const owner = await WorkbenchThreadGit.create({ cwd: root, selectionStore, threadId: "thread-one" });
+  await owner.add(["selected.txt"]);
+  const request = WorkbenchThreadGit.amendRequest("amended target", target);
+  const preview = await owner.previewAmend(request);
+  assert.deepEqual(preview.commits.map(({ title }) => title), ["amended target", "descendant"]);
+  assert.deepEqual(preview.replaced.map(({ sha }) => sha), [target, await repositoryOwner.currentHead()]);
+
+  const head = await repositoryOwner.currentHead();
+  await write(root, "selected.txt", "changed while the user decided\n");
+  await assert.rejects(owner.amend(request, preview.newHead), /changed after it was approved/u);
+  assert.equal(await repositoryOwner.currentHead(), head);
+  await write(root, "selected.txt", "amended\n");
+  assert.equal((await owner.amend(request, preview.newHead)).commit, preview.newHead);
+
+  await write(root, "later.txt", "committed\n");
+  await owner.add(["later.txt"]);
+  const commit = await owner.previewCommit("fresh commit");
+  assert.deepEqual(commit.commit.changes.map(({ path: file }) => file), ["later.txt"]);
+  await write(root, "later.txt", "changed while the user decided\n");
+  await assert.rejects(owner.commit("fresh commit", undefined, commit), /changed after the commit was approved/u);
+  assert.equal(await repositoryOwner.currentHead(), preview.newHead);
+  await write(root, "later.txt", "committed\n");
+  await owner.commit("fresh commit", undefined, commit);
+  assert.equal(await repositoryOwner.readBlob("HEAD:later.txt"), "committed\n");
 });
 
 test("Git history rewrites", { concurrency: 3 }, async (context) => {

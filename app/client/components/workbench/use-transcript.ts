@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - TranscriptBodiesContext: the nearest rendered transcript's deferred item body owner; absent where bodies arrive eagerly.
- * - TranscriptScope/TranscriptScopeContext: the thread a rendered transcript shows, with its parent, related threads,
+ * - TranscriptScope/TranscriptScopeContext: the thread a rendered transcript shows, with its agent name, parent, related threads,
  *   subagents and the subagent identities its loaded results recorded.
  * - TranscriptTurnScope/TranscriptTurnContext: the turn a transcript renderer is inside.
  * - useTranscript: the nearest rendered transcript's scope. Members: `turn` its current turn;
@@ -31,6 +31,8 @@ export const TranscriptBodiesContext = createContext<ThreadTranscriptBodies | nu
 
 /** The thread a transcript shows; its project facts belong to the contextual project (`useProject.contextual()`). */
 export interface TranscriptScope extends WorkbenchSubagentResolutionScope {
+  /** The shown thread's agent name; null while it has none. Agent-scoped prompts name it. */
+  agentName: string | null;
   /** The shown thread's parent when it is a subagent; its messages read like the user's. */
   parentThreadId: string | null;
   relatedThreadsById: Readonly<Record<string, RelatedThread | undefined>>;

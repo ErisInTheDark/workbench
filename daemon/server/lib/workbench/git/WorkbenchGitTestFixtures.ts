@@ -414,7 +414,7 @@ const specsByGitTestFile = new Map<string, GitTestFileSpec>([
   ], nested: false }],
   ["WorkbenchGitHistoryRewriter.test.ts", { fixtures: [
     demand(HISTORY_ROOT_READY_FIXTURE, 1),
-    demand(HISTORY_LINEAR_FIXTURE, 1),
+    demand(HISTORY_LINEAR_FIXTURE, 2),
     demand(HISTORY_CONFLICT_READY_FIXTURE, 1),
     demand(HISTORY_ARC_READY_FIXTURE, 1),
   ], nested: false }],

@@ -525,8 +525,18 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       },
       executeThreadGitRequest: async (body, signal) => {
         signal.throwIfAborted();
+        const grants = build.get("threadGrants");
         return await build.get("threadGit").executeRequest(body, {
           signal,
+          gitApproval: {
+            holds: async (threadId, grant) => await grants.holds(threadId, grant),
+            grant: async (threadId, grant) => { await grants.record(threadId, grant); },
+            ask: async (caller, permission, ask) => mcpToolRequestDecision(await questionnaires.request({
+              callerThreadId: WorkbenchThreadIdSchema.parse(caller.threadId), cwd: caller.cwd, permission,
+              questions: mcpToolRequestQuestions(ask.reason, "git"),
+              confirmBlockUntilUserAvailability: ask.confirmBlockUntilUserAvailability,
+            }, ask.signal)),
+          },
           // Connected apps reach peer daemons; this daemon only asks one of them through the relay.
           fetchPeer: async (question, fetchSignal) => {
             const outcome = await network.relay.request({ kind: "gitPeerFetch", question }, fetchSignal);

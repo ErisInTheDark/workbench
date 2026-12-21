@@ -1,9 +1,9 @@
 /*
  * Exports:
  * - MCP_TOOL_REQUEST_QUESTION_ID/MCP_TOOL_REQUEST_APPROVE/MCP_TOOL_REQUEST_ALWAYS/MCP_TOOL_REQUEST_DENY: the fixed decision an MCP
- *   permission request carries; tool calls, subscribe and delegate requests offer Always, which enables the tool or grants the asking thread.
+ *   permission request carries; tool calls, subscribe, delegate and git requests offer Always, which enables the tool or grants the asking thread.
  * - McpToolRequestDecision: approve once, always or deny.
- * - mcpToolRequestQuestions: the questionnaire questions an attempted tool call, sign-in, connect, register, subscribe or delegate request is stored as.
+ * - mcpToolRequestQuestions: the questionnaire questions an attempted tool call, sign-in, connect, register, subscribe, delegate or git request is stored as.
  * - mcpToolRequestResponse: the response a decision answers with.
  * - mcpToolRequestDecision: the decision a response carries; anything unrecognised denies.
  * - isMcpToolRequestApproved: whether a response approves the request, once or always.
@@ -32,6 +32,10 @@ const DECISIONS = {
   delegate: {
     header: "Act for you", approve: "Let this agent do this once.", deny: "Don't let it.",
     always: "Do it now, and let this thread take this kind of action for you without asking.",
+  },
+  git: {
+    header: "Git", approve: "Let this agent do this once.", deny: "Don't let it.",
+    always: "Do it now, and let this thread do this without asking.",
   },
 } as const;
 

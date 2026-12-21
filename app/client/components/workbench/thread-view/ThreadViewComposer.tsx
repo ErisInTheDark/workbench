@@ -193,9 +193,11 @@ export default function ThreadViewComposer ({
   const approvalMode = machineSettings && activeProfileSlot ? composerProfileController.getApprovalMode(activeProfileSlot) : null;
   const approvalReviewer = useApprovalReviewerReady(approvalMode !== null);
   const activeThreadId = activeThread?.id ?? "";
+  const activeThreadName = activeThread?.name ?? null;
   const agents = useMemo(() => ({
-    threadId: activeThreadId, subagents: filterSubagentsByParentThreadId(rootThread.subagents, activeThreadId),
-  }), [activeThreadId, rootThread.subagents]);
+    threadId: activeThreadId, name: activeThreadName,
+    subagents: filterSubagentsByParentThreadId(rootThread.subagents, activeThreadId),
+  }), [activeThreadId, activeThreadName, rootThread.subagents]);
   if (!activeThread) return null;
   const approvalModeControl = approvalMode && activeProfileSlot ? (
     <WorkbenchApprovalModeMenu

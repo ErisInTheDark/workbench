@@ -213,7 +213,7 @@ test("results of tools nested in provider code mode reach the script whole, whil
     const rg = await client.callTool({ name: "rg", arguments: { args: ["x"] } });
     assert.ok(responseText(rg).includes(big));
 
-    const direct = await client.callTool({ name: "git_add", arguments: { paths: ["x"] } });
+    const direct = await client.callTool({ name: "message_agent", arguments: { parent: true, message: "x", userVisibleSimpleVersion: "x" } });
     assert.match(responseText(direct), /Full output: C:\/files\/output\.txt/u, "a direct tool's result reaches the model, so it spills");
   } finally {
     await client.close();
@@ -972,11 +972,6 @@ test("lists one typed tool per eligible command and dispatches with trusted thre
       action: "arcClaims", inherit: true, addPaths: ["-literal.ts"], removePaths: ["old.ts"], adoptPaths: ["dirty.ts"], roots: [],
       cwd: "C:/authoritative", threadId: "thread-1",
     });
-    const commit = inventory.tools.find(({ name }) => name === "git_commit");
-    assert.ok(commit);
-    assert.deepEqual(Object.keys(commit.inputSchema.properties ?? {}).sort(), ["amendTarget", "description", "targetWorktree", "title", "workdir"]);
-    assert.equal(commit.inputSchema.required?.includes("title") ?? false, true);
-    assert.equal(commit.inputSchema.required?.includes("description") ?? false, false);
     const proposal = inventory.tools.find(({ name }) => name === "git_arc_propose");
     assert.ok(proposal);
     assert.deepEqual(Object.keys(proposal.inputSchema.properties ?? {}).sort(), [

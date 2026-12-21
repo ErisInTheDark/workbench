@@ -2,7 +2,8 @@
  * Exports:
  * - default WorkbenchGitRefs: one checkout's ref facts and object reads: branch position against its upstream and peers,
  *   marked HEAD history, local branches, stashes, commit and stash details with their file sides, and the checked-out
- *   branch's upstream target, non-interactive fetch and push.
+ *   branch's upstream target, non-interactive fetch, what a push would send, and push.
+ * - GitOutgoing: a push's upstream target, the HEAD it sends and the commits the upstream lacks.
  * - GitObjectSides: the base commit and changed tree one object's file diffs and previews compare.
  */
 import type { GitBranchList, GitObjectDetail, GitObjectFile, GitObjectRef, GitStashList } from "workbench-shared/workbench/git/git-object-contracts";
@@ -21,6 +22,21 @@ const FIELD = "\u001f";
 
 const gitFailureReason = (error: unknown) =>
   (error instanceof GitProcessError && error.stderr.trim()) || (error instanceof Error ? error.message : String(error));
+
+/** A push's target and what it sends: `commits` lists at most the oldest `MAX_OUTGOING_LISTED` of `ahead`. */
+export interface GitOutgoing {
+  branch: string;
+  /** The upstream as `remote/branch`, its tip, and the remote and remote branch it is configured from. */
+  name: string;
+  tip: string;
+  remote: string;
+  merge: string;
+  head: string;
+  ahead: number;
+  commits: string[];
+}
+
+const MAX_OUTGOING_LISTED = 200;
 
 export interface GitObjectSides {
   /** The base commit; null compares against the empty tree. */
@@ -278,16 +294,34 @@ export default class WorkbenchGitRefs {
     return true;
   }
 
-  /** Pushes the checked-out branch to its upstream without force, so a diverged upstream rejects instead of losing work. */
-  async push(signal?: AbortSignal): Promise<GitPushResult> {
+  /** What a push would send: the checked-out branch's upstream target, its HEAD and the commits the upstream lacks, oldest first. */
+  async outgoing(): Promise<GitOutgoing> {
     const branch = await this.branch();
     if (!branch) throw new Error("Pushing needs a checked-out branch.");
     const target = await this.upstreamTarget();
     if (!target) throw new Error(`Branch ${branch} has no upstream to push to.`);
+    const head = await this.head();
+    if (!head) throw new Error(`Branch ${branch} has no commits to push.`);
+    const { ahead, behind } = await this.counts(head, target.tip);
+    if (behind) throw new Error(`${target.name} has commits this branch lacks; pull them first.`);
+    const commits = (await this.repository.run(["rev-list", "--reverse", `--max-count=${MAX_OUTGOING_LISTED}`, head, "--not", target.tip, "--"]))
+      .split(/\r?\n/u).filter(Boolean);
+    return { ...target, head, ahead, commits };
+  }
+
+  /**
+   * Pushes the checked-out branch to its upstream without force, so a diverged upstream rejects instead of losing work.
+   * `approved` pushes exactly the HEAD the user approved from `outgoing`, even if the branch moved on since.
+   */
+  async push(signal?: AbortSignal, approved?: GitOutgoing): Promise<GitPushResult> {
+    const branch = approved?.branch ?? await this.branch();
+    if (!branch) throw new Error("Pushing needs a checked-out branch.");
+    const target = approved ?? await this.upstreamTarget();
+    if (!target) throw new Error(`Branch ${branch} has no upstream to push to.`);
     const { remote, merge, ...upstream } = target;
-    const { ahead } = await this.counts(await this.head(), upstream.tip);
+    const ahead = approved?.ahead ?? (await this.counts(await this.head(), upstream.tip)).ahead;
     try {
-      await this.repository.run(["push", "--porcelain", remote, `refs/heads/${branch}:${merge}`], GIT_ENV, signal);
+      await this.repository.run(["push", "--porcelain", remote, `${approved?.head ?? `refs/heads/${branch}`}:${merge}`], GIT_ENV, signal);
     } catch (error) {
       const text = error instanceof GitProcessError ? `${error.message}\n${error.stdout}` : gitFailureReason(error);
       throw new Error(/\[rejected\]|non-fast-forward|fetch first/u.test(text)

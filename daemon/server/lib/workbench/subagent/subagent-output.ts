@@ -77,7 +77,17 @@ function describePermission(permission: WorkbenchPermissionSubject) {
       permission.filter ? `filtered by: ${permission.filter}` : "",
     ].filter(Boolean).join(", ");
     case "network": return "";
+    case "delegation": return `Act for the user (${permission.action}): ${permission.detail}`;
+    case "git": return [
+      `Git ${permission.action}: ${permission.summary}`,
+      ...permission.replaced.length ? [`Replaces:`, ...permission.replaced.map(commitLine)] : [],
+      ...permission.commits.length ? [permission.replaced.length ? "With:" : "Commits:", ...permission.commits.map(commitLine)] : [],
+    ].join("\n");
   }
+}
+
+function commitLine(commit: { sha: string | null; title: string }) {
+  return `  ${commit.sha ? commit.sha.slice(0, 12) : "(new)"} ${commit.title}`;
 }
 
 function renderPermission(request: WorkbenchUserInputRequest, permission: WorkbenchPermissionSubject) {

@@ -3,8 +3,9 @@
  * - default ThreadUserInputRequest: render full or compact questionnaires (reaction questions' options as reaction buttons), including loading, live answers, previews, and history;
  *   a compact-first answer needs Enter held, or on touch a choice from the submit menu; hosts may put controls beside the title.
  * - ThreadUserInputRequestFiles: how a hosting composer hands a live page dropped files.
- * Local components bind a keyed editing session; approval command, path and auto-review context render through ThreadApprovalContext,
- * and a forwarded approval names the subagent it is for beside its title.
+ * Local components bind a keyed editing session; approval command, path and auto-review context render through ThreadApprovalContext.
+ * Approvals whose context says what they do are titled as a question naming the agent they reach (a forwarded one's subagent); others
+ * keep their title, with a forwarded one's subagent beside it.
  */
 "use client";
 
@@ -45,7 +46,7 @@ import { isMobileTextInputEnvironment, useMobileTextInputEnvironment } from "./m
 import { formatQuestionDisplay, shouldUseCompactSingleQuestionDisplay } from "./thread-user-input-request-preview";
 import { getQuestionnaireTitle } from "workbench-shared/workbench/thread/thread-questionnaire-transcript";
 import ThreadApprovalContext, { ThreadApprovalCommand } from "./ThreadApprovalContext";
-import ThreadRequester, { type ThreadPermissionAgents } from "./ThreadRequester";
+import ThreadRequester, { ThreadRequesterAgent, type ThreadPermissionAgents } from "./ThreadRequester";
 import { renderThreadInlineMarkdown } from "./thread-markdown-render";
 import type { DraftUpdate } from "./DraftSessionController";
 import { useDraftSession } from "./use-draft-session";
@@ -59,6 +60,15 @@ import { questionnaireDraftResponse } from "./questionnaire-draft-response";
 import { tooltip } from "../../ui/tooltip-attributes";
 function joinClasses (...values: Array<string | false | null | undefined>) {
   return values.filter(Boolean).join(" ");
+}
+
+/** What an approval asks to do, as the end of "Allow <agent> to ...?"; null when its context does not say. */
+function approvalAsk(approval: WorkbenchUserInputRequest["approval"]) {
+  const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+  if (approval?.command) return "run this command";
+  if (approval?.files?.action === "write") return `write ${plural(approval.files.paths.length, "file")}`;
+  if (approval?.files?.action === "claim") return `edit ${plural(approval.files.paths.length, "machine file")}`;
+  return null;
 }
 
 const EMPTY_HISTORY_CUSTOM_TEXT_SPACER_CLASS = "w-full min-h-[2.45rem] rounded-lg px-3 py-2";
@@ -214,6 +224,13 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
   const isApproval = Boolean(request.approval) || request.questions.some(isWorkbenchApprovalDecisionQuestion);
   const requestTitle = isApproval ? request.title : getQuestionnaireTitle(request);
   const requester = request.approval?.requester ?? null;
+  const namedAsk = isApproval ? approvalAsk(request.approval) : null;
+  // One span keeps the sentence one flex item of the heading, so its words wrap as text.
+  const shownTitle: ReactNode = namedAsk
+    ? <span>Allow <ThreadRequesterAgent agents={props.agents ?? null} requester={requester ?? undefined} /> to {namedAsk}?</span>
+    : <>{requestTitle}{requester && requester !== props.agents?.threadId ? <span className="font-normal text-fg/muted">
+      for <ThreadRequester agents={props.agents ?? null} threadId={requester} />
+    </span> : null}</>;
   const requestSummary = !isApproval && useCompactSingleQuestionDisplay ? "" : request.summary.trim();
   const historyProps = mode === "history" ? props : null;
   const previewProps = mode === "preview" ? props : null;
@@ -464,10 +481,7 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
           <div className="min-w-0 space-y-2">
             <div className="space-y-1">
               <h3 className={`m-0 flex flex-wrap items-center gap-x-2 pl-[var(--composer-lead-inset,0px)] text-[1.02em] font-semibold leading-[1.35] text-text ${cancelledTextClassName}`}>
-                {requestTitle}
-                {requester && requester !== props.agents?.threadId ? <span className="font-normal text-fg/muted">
-                  for <ThreadRequester agents={props.agents ?? null} threadId={requester} />
-                </span> : null}
+                {shownTitle}
               </h3>
               {requestSummary ? (
                 <p className="m-0 max-w-3xl text-[0.88em] leading-[1.7] text-fg/muted">

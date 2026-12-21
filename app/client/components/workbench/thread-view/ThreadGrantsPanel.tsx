@@ -16,7 +16,7 @@ export default function ThreadGrantsPanel({ grants, onRevoke }: {
   return <ThreadRevocableList
     dataAttribute="thread-grants"
     failure="The grant could not be revoked."
-    heading="Allowed without asking you"
+    heading="Set as always allowed"
     icon={size => <KeyRoundOffIcon size={size} />}
     items={grants.filter(grant => grant.revokedAt === null)}
     label="Thread grants"

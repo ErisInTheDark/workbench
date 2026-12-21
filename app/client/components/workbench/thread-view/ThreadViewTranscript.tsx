@@ -170,6 +170,7 @@ export default function ThreadViewTranscript ({
             <ThreadTodoControlsContext.Provider value={todoControls}>
             <WorkbenchFeedbackAddressingContext.Provider value={feedbackAddressing}>
             <ThreadTranscriptProjection
+              agentName={activeThread?.name ?? null}
               canLoadPreviousTurn={turns.canLoadOlder}
               hiddenReasoningStep={null}
               historySentinelRef={historyPaging.setSentinel}

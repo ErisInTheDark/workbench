@@ -1,5 +1,5 @@
 /* Exports: none; real Git tests protect upstream counts, peer counts that set rewritten copies apart, marked history,
- * non-forced pushes, fetch failures that keep
+ * non-forced pushes and approved pushes landing only what was approved, fetch failures that keep
  * git's reason, branch listings with their
  * occupying worktrees, stash listings, and commit/stash file sides including stashed untracked files. */
 import assert from "node:assert/strict";
@@ -65,6 +65,19 @@ test("upstream counts, history marks and pushes follow the branch's real upstrea
   assert.deepEqual(await local.refs.push(), { branch: "main", upstream: "origin/main", pushed: 2 });
   assert.deepEqual((await local.refs.position([])).upstream, { name: "origin/main", ahead: 0, behind: 0 });
   assert.ok((await local.refs.history({ limit: 10, peers: [] })).commits.every(commit => !commit.unpushed));
+});
+
+test("an approved push sends exactly the commits the user saw, even after the branch moves on", async t => {
+  const { origin, local } = await withOrigin(t);
+  const first = await local.commit("one.txt");
+  const second = await local.commit("two.txt");
+  const outgoing = await local.refs.outgoing();
+  assert.deepEqual({ ahead: outgoing.ahead, commits: outgoing.commits, head: outgoing.head }, { ahead: 2, commits: [first, second], head: second });
+
+  await local.commit("later.txt");
+  assert.deepEqual(await local.refs.push(undefined, outgoing), { branch: "main", upstream: "origin/main", pushed: 2 });
+  assert.equal((await execute("git", ["rev-parse", "main"], { cwd: origin, windowsHide: true })).stdout.trim(), second);
+  assert.deepEqual((await local.refs.position([])).upstream, { name: "origin/main", ahead: 1, behind: 0 });
 });
 
 test("a peer's copies of commits this branch rewrote count as replaced, not as commits to pull", async t => {
