@@ -4,9 +4,10 @@
  *   name, identity guidance, open background questionnaire and scratch folder ports.
  * - WorkbenchThreadAgentName: the caller's kind and agent name, null until a top-level thread names itself.
  * - default WorkbenchThreadStateCommandController: answer one thread_state call: file its proofs, refuse it while an unnamed
- *   top-level thread passes no names or a titleless one passes no title, refuse its mode or status
+ *   top-level thread passes no names, a named one passes other names without its exact currentName, or a titleless one passes
+ *   no title, refuse its mode or status
  *   (also while background questionnaires are open, except re-entering the current mode) without applying anything else, or
- *   lock its agent name, list process documents (naming any the new list drops), replace tool guards, retitle,
+ *   name or rename it, list process documents (naming any the new list drops), replace tool guards, retitle,
  *   set status and back documents up on a mode switch; every answer reports the full state, open asks included.
  */
 import { logProcess } from "workbench-shared/process/process-log";
@@ -31,15 +32,20 @@ export interface WorkbenchThreadAgentName { kind: "topLevel" | "subagent"; name:
 const sameName = (left: string, right: string) => left.toLocaleLowerCase() === right.toLocaleLowerCase();
 
 /** Why the call's naming cannot apply; empty when it can. */
-function namingRefusals(agent: WorkbenchThreadAgentName, names: readonly string[] | undefined) {
-  if (agent.kind === "subagent") return names ? ["Subagents are named by their parent; leave out names."] : [];
+function namingRefusals(agent: WorkbenchThreadAgentName, { names, currentName }: Pick<ThreadState, "names" | "currentName">) {
+  if (agent.kind === "subagent") return names || currentName ? ["Subagents are named by their parent; leave out names and currentName."] : [];
   if (agent.name === null) {
+    if (currentName) return ["You have no name to rename yet; leave out currentName."];
     return names ? [] : [
-      "Name yourself first: pass names, at least 10 candidates; the first no other unsettled top-level thread on this daemon holds becomes your permanent name.",
+      "Name yourself first: pass names, at least 10 candidates; the first no other unsettled top-level thread on this daemon holds becomes your name.",
     ];
   }
+  if (currentName) {
+    if (!names) return ["currentName renames only together with names."];
+    return sameName(currentName, agent.name) ? [] : [`Your name is ${agent.name}; currentName must match it to rename.`];
+  }
   return names && !names.some(name => sameName(name, agent.name!))
-    ? [`Your name is permanently ${agent.name}; leave out names or include it.`] : [];
+    ? [`Your name is ${agent.name}; leave out names, include it, or rename by also passing currentName ${JSON.stringify(agent.name)}.`] : [];
 }
 
 /** Why a titleless top-level thread cannot apply a call without supplying one; empty otherwise. */
@@ -52,7 +58,7 @@ function claimFailure(claim: WorkbenchThreadAgentNameClaim) {
   switch (claim.kind) {
     case "named": case "kept": return null;
     case "taken": return "Names: other unsettled top-level threads on this daemon hold every candidate; pass at least 10 others.";
-    case "locked": return `Names: your name is permanently ${claim.name}.`;
+    case "locked": return `Names: your name is ${claim.name}; pass it as currentName to rename.`;
     case "subagent": return "Names: subagents are named by their parent.";
     case "missing": return "Names: this thread has no stored state yet; retry.";
   }
@@ -76,7 +82,8 @@ export interface WorkbenchThreadStateCommandPorts {
   readStatus(threadId: string): Promise<string>;
   /** A subagent's name comes from its parent; a top-level thread's is null until it names itself. */
   readAgentName(threadId: string): Promise<WorkbenchThreadAgentName>;
-  claimAgentName(threadId: string, candidates: readonly string[]): Promise<WorkbenchThreadAgentNameClaim>;
+  /** `currentName` renames; the store refuses it when it no longer matches. */
+  claimAgentName(threadId: string, candidates: readonly string[], currentName: string | null): Promise<WorkbenchThreadAgentNameClaim>;
   /** The agent identity guidance from Library instructions, with its `{name}` slot filled. */
   renderAgentIdentity(caller: WorkbenchThreadStateCaller, name: string): Promise<string>;
   setStatus(caller: { cwd: string; threadId: string }, status: "completed" | "blocked"): Promise<void>;
@@ -146,7 +153,7 @@ export default class WorkbenchThreadStateCommandController {
       logProcess({ source: "THREAD", subject: `mode ${state.mode}`, status: "invalid", detail: `requires undeclared checklists: ${transition.undeclared.join(", ")}` });
     }
     const refusals = [
-      ...namingRefusals(agent, state.names),
+      ...namingRefusals(agent, state),
       ...titleRefusal(agent, currentTitle, state.title),
       ...unknown.length ? [`Unknown checklist ids: ${unknown.join(", ")}.`] : [],
       ...transition.unknown ? [`Unknown mode "${state.mode}"; declared: ${modes.map(mode => mode.name).join(", ")}.`] : [],
@@ -169,9 +176,9 @@ export default class WorkbenchThreadStateCommandController {
 
     let failure: string | null = null;
     let name = agent.name;
-    // The name locks first, so a call whose candidates are all taken applies nothing else.
-    if (!refusals.length && state.names && agent.kind === "topLevel" && name === null) {
-      const claim = await this.ports.claimAgentName(threadId, state.names);
+    // Naming applies first, so a call whose candidates are all taken applies nothing else.
+    if (!refusals.length && state.names && agent.kind === "topLevel" && (name === null || state.currentName)) {
+      const claim = await this.ports.claimAgentName(threadId, state.names, state.currentName ?? null);
       failure = claimFailure(claim);
       if (claim.kind === "named" || claim.kind === "kept") name = claim.name;
     }

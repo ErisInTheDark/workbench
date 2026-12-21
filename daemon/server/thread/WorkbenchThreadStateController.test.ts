@@ -694,7 +694,7 @@ test("provider observations keep a top-level thread's agent name", async () => {
   try {
     await controller.readProject(fixtureProjectIds["project"]);
     await controller.ensureProviderEntry(fixtureProjectIds["project"], observed());
-    await controller.claimAgentName(fixtureProjectIds["project"], threadId, ["lumi"]);
+    await controller.claimAgentName(fixtureProjectIds["project"], threadId, ["lumi"], null);
     await controller.ensureProviderEntry(fixtureProjectIds["project"], observed());
     const named = await entry();
     assert.equal(named?.entryKind === "thread" ? named.name : null, "lumi");

@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - threadAgentNameSchemaHistory: every local thread's permanent agent name, self-chosen by a top-level agent or given to a
+ * - threadAgentNameSchemaHistory: every local thread's agent name, self-chosen by a top-level agent or given to a
  *   subagent by its parent; seeded from the subagent rows that held names before.
  */
 import { defineTable, integer, text } from "workbench-shared/database/schema/schema-definition";

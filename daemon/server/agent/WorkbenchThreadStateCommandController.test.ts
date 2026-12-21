@@ -3,8 +3,8 @@
  * nothing else (open background questionnaires never refuse one, and every report lists them), a refused title
  * stops the status, an accepted call retitles before setting status, only an applied call stores its lists, and process documents are admitted
  * first, name any the new list drops, and are backed up on a mode switch. An unnamed top-level thread is refused until it names
- * itself, a top-level thread with no title is refused until it passes title, the name locks before anything else applies, and a
- * locked name never changes.
+ * itself, a top-level thread with no title is refused until it passes title, naming applies before anything else, and a name
+ * changes only when the call passes it as currentName.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -34,7 +34,7 @@ function fixture(ledger: WorkflowLedgerEntry[] = [], {
   titleFails = false, title = "Title", listed = [] as readonly string[], admitFails = false, backupFails = false, backedUp = true,
   openQuestionnaires = [] as readonly WorkbenchBackgroundQuestionnaire[],
   agent = { kind: "topLevel", name: "lumi" } as WorkbenchThreadAgentName,
-  claim = (candidates: readonly string[]): WorkbenchThreadAgentNameClaim => ({ kind: "named", name: candidates[0]! }),
+  claim = (candidates: readonly string[], _currentName: string | null): WorkbenchThreadAgentNameClaim => ({ kind: "named", name: candidates[0]! }),
 } = {}) {
   const applied: string[] = [];
   const controller = new WorkbenchThreadStateCommandController({
@@ -65,8 +65,8 @@ function fixture(ledger: WorkflowLedgerEntry[] = [], {
     readOpenBackgroundQuestionnaires: async () => openQuestionnaires,
     readScratch: async () => "C:/scratch/thread",
     readAgentName: async () => agent,
-    claimAgentName: async (_threadId, candidates) => {
-      const result = claim(candidates);
+    claimAgentName: async (_threadId, candidates, currentName) => {
+      const result = claim(candidates, currentName);
       if (result.kind === "named") applied.push(`name:${result.name}`);
       return result;
     },
@@ -286,18 +286,39 @@ test("candidates all taken apply nothing else, and a refused mode never locks a 
   assert.deepEqual(gated.applied, []);
 });
 
-test("a locked name stays: listing it again is accepted, other lists are refused, and subagents never pass names", async () => {
+test("a name stays unless currentName names it: listing it again is accepted, other lists are refused, and subagents never pass names", async () => {
   const listed = fixture(announced);
   assert.equal((await listed.call({ names: NAMES.map(name => name.toUpperCase()) })).status, 200);
   assert.deepEqual(listed.applied, []);
   const other = fixture(announced);
   const refused = await other.call({ names: NAMES.slice(0, 9).concat("zara"), title: "New" });
   assert.equal(refused.status, 400);
-  assert.match(refused.body, /permanently lumi/u);
+  assert.match(refused.body, /currentName "lumi"/u);
   assert.deepEqual(other.applied, []);
   const child = fixture(announced, { agent: { kind: "subagent", name: "mira" } });
   assert.match((await child.call({})).body, /^Agent identity for mira\.$/mu);
   assert.equal((await child.call({ names: NAMES })).status, 400);
+  assert.equal((await child.call({ names: NAMES, currentName: "mira" })).status, 400);
+});
+
+test("passing the current name renames before anything else applies, and a wrong or lone currentName applies nothing", async () => {
+  const renamed = fixture(announced);
+  const result = await renamed.call({ names: ["zara", ...NAMES.slice(1)], currentName: "LUMI", title: "New" });
+  assert.equal(result.status, 200);
+  assert.deepEqual(renamed.applied, ["name:zara", "title:New"]);
+  assert.match(result.body, /^Agent identity for zara\.$/mu);
+  for (const state of [{ names: NAMES, currentName: "mira", title: "New" }, { currentName: "lumi", title: "New" }]) {
+    const wrong = fixture(announced);
+    assert.equal((await wrong.call(state)).status, 400);
+    assert.deepEqual(wrong.applied, []);
+  }
+  const stale = fixture(announced, { claim: () => ({ kind: "locked", name: "nova" }) });
+  const raced = await stale.call({ names: NAMES, currentName: "lumi", title: "New" });
+  assert.equal(raced.status, 400);
+  assert.deepEqual(stale.applied, []);
+  const unnamedRename = fixture(announced, { agent: unnamed });
+  assert.equal((await unnamedRename.call({ names: NAMES, currentName: "lumi", title: "New" })).status, 400);
+  assert.deepEqual(unnamedRename.applied, []);
 });
 
 test("invalid proofs are rejected before anything runs", async () => {

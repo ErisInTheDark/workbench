@@ -217,8 +217,10 @@ export interface WorkbenchThreadStateControllerOptions {
     requests: Array<{ commitShas: string[]; rootId: string }>,
   ) => Promise<ReadonlyMap<string, string>>;
   renameThread?: (projectId: ProjectId, threadId: WorkbenchThreadId, title: string) => Promise<string>;
-  /** Locks a top-level thread's permanent agent name in storage; the controller then carries it on the entry. */
-  claimAgentName?: (threadId: WorkbenchThreadId, candidates: readonly string[], at: number) => Promise<WorkbenchThreadAgentNameClaim>;
+  /** Names or renames a top-level thread in storage; the controller then carries the name on the entry. */
+  claimAgentName?: (
+    threadId: WorkbenchThreadId, candidates: readonly string[], at: number, currentName: string | null,
+  ) => Promise<WorkbenchThreadAgentNameClaim>;
   interruptQuestionnaire?: (projectId: ProjectId, threadId: WorkbenchThreadId, questionnaire: WorkbenchDurableQuestionnaire) => Promise<boolean>;
   reconcileProject: (
     projectId: ProjectId,
@@ -1423,14 +1425,14 @@ export default class WorkbenchThreadStateController {
     return await this.enqueue(`${projectId}:thread:${key}`, async () => await this.setTitleOwned(projectId, state, key, title));
   }
 
-  async claimAgentName(projectId: ProjectId, threadId: WorkbenchThreadId, candidates: readonly string[]) {
+  async claimAgentName(projectId: ProjectId, threadId: WorkbenchThreadId, candidates: readonly string[], currentName: string | null) {
     const claimAgentName = this.options.claimAgentName;
     if (!claimAgentName) throw new Error("Agent naming is unavailable.");
     projectId = this.canonicalProjectId(projectId);
     const state = await this.getProject(projectId);
     const key = getThreadDisplayThreadKey(threadId);
     return await this.enqueue(`${projectId}:thread:${key}`, async () => {
-      const claim = await claimAgentName(threadId, candidates, this.now());
+      const claim = await claimAgentName(threadId, candidates, this.now(), currentName);
       const entry = state.entries.get(key);
       if ((claim.kind === "named" || claim.kind === "kept") && entry?.entryKind === "thread" && entry.name !== claim.name) {
         state.entries.set(key, parseWorkbenchThreadStateEntry({ ...entry, name: claim.name }));

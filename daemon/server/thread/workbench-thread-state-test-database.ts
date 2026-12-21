@@ -104,7 +104,9 @@ export function createThreadStateTestDatabase(sqlite = new Database(":memory:"))
     & Pick<WorkbenchDatabaseController, "recordTurnProfile" | "readLatestTurnProfile" | "claimThreadAgentName"> & {
     commitThreadState(changes: WorkbenchThreadStateCommit): Promise<void>;
   } = {
-    claimThreadAgentName: async (threadId, candidates, at) => new WorkbenchThreadAgentNameStore(sqlite).claim(threadId, candidates, at),
+    claimThreadAgentName: async (threadId, candidates, at, currentName) => (
+      new WorkbenchThreadAgentNameStore(sqlite).claim(threadId, candidates, at, currentName)
+    ),
     recordTurnProfile: async (threadId, turnId, profile) => {
       new WorkbenchTurnProfileRepository(sqlite).record(threadId, turnId, profile);
     },

@@ -268,7 +268,7 @@ export default class WorkbenchThreadStateFeature {
       ),
       ...(context.settlementHold ? { settlementHold: (threadId: WorkbenchThreadId) => context.settlementHold!(threadId) } : {}),
       runGitArcOwnershipTransition: async (threadId, operation) => await context.transitions.ownership([threadId], operation),
-      claimAgentName: (threadId, candidates, at) => context.database.claimThreadAgentName(threadId, candidates, at),
+      claimAgentName: (threadId, candidates, at, currentName) => context.database.claimThreadAgentName(threadId, candidates, at, currentName),
       threadStateStore: new WorkbenchThreadStateStore(context.database),
     });
     this.unsubscribeItemActivity = context.itemActivity?.subscribeItemActivity(async (activity) => {

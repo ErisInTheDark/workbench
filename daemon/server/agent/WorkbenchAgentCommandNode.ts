@@ -339,10 +339,10 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         if (entry?.entryKind === "subagent") return { kind: "subagent", name: entry.name };
         return { kind: "topLevel", name: entry?.entryKind === "thread" ? entry.name ?? null : null };
       },
-      claimAgentName: async (threadId, candidates) => {
+      claimAgentName: async (threadId, candidates, currentName) => {
         const identity = await heldThread(threadId);
         if (!identity) return { kind: "missing" };
-        return await threadState.controller.claimAgentName(identity.projectId, identity.threadId, candidates);
+        return await threadState.controller.claimAgentName(identity.projectId, identity.threadId, candidates, currentName);
       },
       renderAgentIdentity: async ({ cwd, threadId }, name) => {
         const { identity, binding, resolution } = await nativeTarget(threadId, cwd);

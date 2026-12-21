@@ -1,6 +1,7 @@
 /*
  * No production exports. Tests agent name claims: the first candidate no unsettled top-level thread holds wins, ignoring case;
- * settled threads and subagents never block one; a stored name never changes; subagents never self-name.
+ * settled threads and subagents never block one; a stored name changes only when the caller names it, freeing it for others;
+ * subagents never self-name.
  */
 import assert from "node:assert/strict";
 import path from "node:path";
@@ -34,7 +35,9 @@ async function fixture(context: TestContext) {
     return threadId;
   };
   const store = new WorkbenchThreadAgentNameStore(database);
-  const claim = (threadId: WorkbenchThreadId, candidates: readonly string[]) => store.claim(threadId, candidates, 2);
+  const claim = (threadId: WorkbenchThreadId, candidates: readonly string[], currentName: string | null = null) => (
+    store.claim(threadId, candidates, 2, currentName)
+  );
   return { thread, claim };
 }
 
@@ -47,6 +50,18 @@ test("the first candidate no unsettled top-level thread holds wins, ignoring cas
   assert.deepEqual(claim(caller, CANDIDATES), { kind: "named", name: "stella" });
   assert.deepEqual(claim(caller, ["STELLA", ...CANDIDATES.slice(2)]), { kind: "kept", name: "stella" });
   assert.deepEqual(claim(caller, ["piper", "nova"]), { kind: "locked", name: "stella" });
+});
+
+test("the matching current name renames to the first candidate no other unsettled top-level thread holds", async context => {
+  const { thread, claim } = await fixture(context);
+  thread("holder", "topLevel", { name: "lumi" });
+  const caller = thread("caller", "topLevel", { name: "stella" });
+  assert.deepEqual(claim(caller, ["piper"], "nova"), { kind: "locked", name: "stella" });
+  assert.deepEqual(claim(caller, ["LUMI", "piper"], "STELLA"), { kind: "named", name: "piper" });
+  assert.deepEqual(claim(caller, ["nova"], "stella"), { kind: "locked", name: "piper" });
+  assert.deepEqual(claim(caller, ["lumi", "piper", "nova"], "piper"), { kind: "kept", name: "piper" });
+  assert.deepEqual(claim(caller, ["lumi"], "piper"), { kind: "taken" });
+  assert.deepEqual(claim(thread("next", "topLevel"), ["stella"]), { kind: "named", name: "stella" });
 });
 
 test("settled threads and subagents never block a name", async context => {

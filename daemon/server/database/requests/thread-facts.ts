@@ -55,8 +55,8 @@ export const threadFactRequests = {
     run: ({ database }, command: ThreadWorkflowSettingsCommand) => new WorkbenchThreadWorkflowSettingsStore(database).execute(command),
   }),
   claimThreadAgentName: defineDatabaseRequest({
-    run: ({ database }, threadId: WorkbenchThreadId, candidates: readonly string[], at: number) => (
-      new WorkbenchThreadAgentNameStore(database).claim(threadId, candidates, at)
+    run: ({ database }, threadId: WorkbenchThreadId, candidates: readonly string[], at: number, currentName: string | null) => (
+      new WorkbenchThreadAgentNameStore(database).claim(threadId, candidates, at, currentName)
     ),
   }),
   /**
