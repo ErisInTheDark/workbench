@@ -10,7 +10,10 @@
  * - HistoryCommandQuerySchema/HistoryCommandQuery: add explicit exact-turn provider recovery, scope and all-project reach to CLI queries,
  *   whose single thread may be left to the caller's own.
  * - HistoryField/HistoryRow/HistoryRecord/HistorySearchSummary/HistoryPage: bounded results shared by worker and front-ends.
- * - readHistoryAnchor: split a `ref[@offset]` anchor into its item id, derived-record suffix and character offset.
+ * - HISTORY_RECORD_PARTS/HistoryRecordPart: the derived-record suffixes one item's narrative records carry, `:<kind><index>`.
+ * - historyRecordRef: the ref of one item's record, or of one of its parts; the only way refs gain a suffix.
+ * - readHistoryAnchor: split a `ref[@offset]` anchor into its item id, derived-record suffix and character offset; accepts every
+ *   suffix historyRecordRef mints.
  * - HistoryQueryError: expected invalid query or stale-reference failure, recognisable across reload generations.
  */
 import { z } from "workbench-shared/schema";
@@ -204,8 +207,21 @@ export interface HistoryPage {
   search: HistorySearchSummary | null;
 }
 
+export const HISTORY_RECORD_PARTS = ["plan", "agent", "answer"] as const;
+
+export interface HistoryRecordPart {
+  kind: typeof HISTORY_RECORD_PARTS[number];
+  index: number;
+}
+
+export function historyRecordRef(itemId: string, part?: HistoryRecordPart | null) {
+  return part ? `${itemId}:${part.kind}${part.index}` : itemId;
+}
+
+const HISTORY_ANCHOR = new RegExp(`^([^:@]+)(?::((?:${HISTORY_RECORD_PARTS.join("|")})\\d+))?(?:@(\\d+))?$`, "u");
+
 export function readHistoryAnchor(value: string) {
-  const match = /^([^:@]+)(?::((?:plan|agent)\d+))?(?:@(\d+))?$/u.exec(value);
+  const match = HISTORY_ANCHOR.exec(value);
   if (!match) throw new HistoryQueryError(`Invalid history reference: ${value.slice(0, 200)}`);
   return { itemId: match[1]!, part: match[2] ?? null, offset: match[3] === undefined ? null : Number(match[3]) };
 }

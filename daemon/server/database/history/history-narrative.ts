@@ -30,7 +30,7 @@ import { isAgentScreenshotSteerUserMessage } from "workbench-shared/workbench/th
 import type { UserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { readFiledProofs } from "workbench-shared/workbench/thread/workflow-modes";
 import { readUserFileMessage } from "workbench-shared/workbench/thread/user-file-message";
-import type { HistoryNarrativeKind, HistoryRecord } from "./history-query-contract.ts";
+import { historyRecordRef, type HistoryNarrativeKind, type HistoryRecord, type HistoryRecordPart } from "./history-query-contract.ts";
 
 const IMAGE_PLACEHOLDER = "<an image was sent>";
 
@@ -161,8 +161,8 @@ function stripOuterPlanTag(value: string) {
 interface PrimaryRecord {
   kind: HistoryNarrativeKind;
   text: string;
-  /** Ref suffix for a record that is one part of its item. */
-  part?: string;
+  /** Set for a record that is one part of its item. */
+  part?: HistoryRecordPart;
 }
 
 /** A user message carrying agent messages reads as each of them, then the user's own words. */
@@ -172,7 +172,7 @@ function userMessageRecords(source: HistoryNarrativeItem, content: readonly User
   const { messages, rest } = splitWorkbenchAgentMessageInput(content);
   const steer = source.inputKind === "steer" || !source.opensTurn;
   return [
-    ...messages.map((message, index) => ({ kind: "agent-message" as const, text: renderAgentMessage(message), part: `agent${index}` })),
+    ...messages.map((message, index): PrimaryRecord => ({ kind: "agent-message", text: renderAgentMessage(message), part: { kind: "agent", index } })),
     { kind: steer ? "user-steer" : "user-message", text: renderUserInput(rest) },
   ];
 }
@@ -186,10 +186,10 @@ function primaryRecords(source: HistoryNarrativeItem): PrimaryRecord[] {
       if (isAgentScreenshotSteerUserMessage(item)) return [];
       const answers = readWorkbenchSteerAnswers(item.content);
       if (isWorkbenchHiddenSystemSteerInput(item.content)) {
-        return answers.map((answer, index) => ({ kind: "questionnaire", text: renderSteerAnswer(answer), ...answers.length > 1 ? { part: `answer${index}` } : {} }));
+        return answers.map((answer, index) => ({ kind: "questionnaire", text: renderSteerAnswer(answer), ...answers.length > 1 ? { part: { kind: "answer", index } } : {} }));
       }
       return [
-        ...answers.map((answer, index) => ({ kind: "questionnaire" as const, text: renderSteerAnswer(answer), part: `answer${index}` })),
+        ...answers.map((answer, index): PrimaryRecord => ({ kind: "questionnaire", text: renderSteerAnswer(answer), part: { kind: "answer", index } })),
         ...userMessageRecords(source, item.content),
       ];
     }
@@ -221,13 +221,13 @@ export function narrativeRecords(source: HistoryNarrativeItem, kinds: ReadonlySe
   const records: HistoryRecord[] = [];
   for (const record of primaries) {
     const text = record.text.trim();
-    const ref = record.part ? `${source.publicId}:${record.part}` : source.publicId;
+    const ref = historyRecordRef(source.publicId, record.part);
     if (text && kinds.has(record.kind)) records.push({ ...base, kind: record.kind, ref, text });
   }
   if (source.item.type === "agentMessage" && kinds.has("plan") && !kinds.has(primary.kind)) {
     extractPlanBlocks(source.item.text).forEach((block, index) => {
       const plan = stripOuterPlanTag(block);
-      if (plan) records.push({ ...base, kind: "plan", ref: `${source.publicId}:plan${index}`, text: plan });
+      if (plan) records.push({ ...base, kind: "plan", ref: historyRecordRef(source.publicId, { kind: "plan", index }), text: plan });
     });
   }
   return records;

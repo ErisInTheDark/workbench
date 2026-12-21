@@ -38,7 +38,7 @@ function narrativeRecord(ref: string, kind: HistoryRecord["kind"] = "commentary"
   return { ref, itemId: ref, kind, threadId, turnId: "turn", text: `content-${ref}`, retained: false };
 }
 
-function narrativeHarness(pages: Array<{ records: HistoryRecord[]; older: boolean }>) {
+function narrativeHarness(pages: Array<{ records: HistoryRecord[]; older: boolean } | Error>) {
   const queries: HistoryQuery[] = [];
   const controller = new WorkbenchThreadRecallController({
     readThread: async () => ({ id: threadId, projectRoot: "C:/workspace" }),
@@ -49,6 +49,7 @@ function narrativeHarness(pages: Array<{ records: HistoryRecord[]; older: boolea
       queries.push(query);
       const next = pages[queries.length - 1];
       assert.ok(next, "the narrative must stop at its requested boundary");
+      if (next instanceof Error) throw next;
       return {
         rows: [], coverage: { threads: 1, turns: 1, materializedTurns: 1, expiredTurns: 0, items: 0 },
         nextCursor: null, newer: false, gaps: [], expired: [], turnNeighbours: null, search: null, ...next,
@@ -93,6 +94,19 @@ test("a capped narrative retains the newest pages and a continuation cursor, eve
     assert.ok(text.indexOf("content-oldest-kept") < text.indexOf("content-newest"));
     assert.ok(text.includes("--before") && text.includes("oldest-kept"), "the next agent must be able to continue the truncated walk");
   }
+});
+
+test("a narrative walks older pages by item, and an older page failing to read keeps the newer pages instead of failing the handoff", async () => {
+  const part = { ...narrativeRecord("steer"), ref: "steer:answer0" };
+  const f = narrativeHarness([{ records: [part, narrativeRecord("newest")], older: true }, new Error("reader lost")]);
+  const { text, start } = await f.narrative(null, 5);
+  assert.equal(f.queries[1]?.before, "steer", "the walk must not depend on parsing a part ref");
+  assert.ok(text.includes("content-steer") && text.includes("content-newest"));
+  assert.ok(text.includes("reader lost") && text.includes("--before"), "the next agent must see what is missing and how to retry");
+  assert.ok(start.includes("ref:steer:answer0"));
+
+  const first = narrativeHarness([new Error("database down")]);
+  await assert.rejects(first.narrative(null, 5), /database down/u, "a handoff with no narrative at all must not pass as complete");
 });
 
 test("the narrative start names exactly the first record the narrative carries, with commands only toward records that exist", async () => {

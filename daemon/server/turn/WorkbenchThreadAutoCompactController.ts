@@ -276,7 +276,7 @@ export default class WorkbenchThreadAutoCompactController {
     // After a queued answer, the queue settles its own messages: delivered by another generation, or left undelivered.
     void lane.catch(error => {
       answered.reject(error);
-      if (!this.lifetime.signal.aborted && !(error instanceof WorkbenchAdmissionDrainingError)) this.warn(threadId, error);
+      if (!this.lifetime.signal.aborted && !(error instanceof WorkbenchAdmissionDrainingError)) this.warn(threadId, error, "admission");
     });
     return await answered.promise;
   }
@@ -339,7 +339,7 @@ export default class WorkbenchThreadAutoCompactController {
         // The adopted queue settles its own holds even when compaction fails, so the handoff itself succeeded.
         await this.compaction.compactInsideAdmission(threadId, provider, ticket, {
           signal, adopted: { handoff: remaining, deliver: deliverQueued },
-        }).catch(error => { this.warn(threadId, error); });
+        }).catch(error => { this.warn(threadId, error, "adopted queue compaction"); });
       } else {
         await this.compaction.adopt(threadId, provider, ticket, remaining, deliverQueued);
       }
@@ -476,7 +476,7 @@ export default class WorkbenchThreadAutoCompactController {
     observed.timer = null;
   }
 
-  private warn(threadId: string, error: unknown) {
-    this.ports.log({ source: "THREAD", subject: `${threadId} auto-compact status refresh`, status: "failed", error });
+  private warn(threadId: string, error: unknown, action: "status refresh" | "admission" | "adopted queue compaction" = "status refresh") {
+    this.ports.log({ source: "THREAD", subject: `${threadId} auto-compact ${action}`, status: "failed", error });
   }
 }

@@ -96,8 +96,6 @@ interface QueueRun<T> {
   adopted?: { handoff: CompactionQueueHandoff; deliver: CompactionQueueDelivery };
 }
 
-const COMPACTION_FAILED_ERROR = "Context compaction failed, so this message was not sent.";
-
 /** Held steer history stores text elements with explicit placeholders. */
 export function heldSteerInput(input: QueuedThreadMessage["input"]): UserInput[] {
   return input.map(part => part.type === "text" ? {
@@ -136,6 +134,12 @@ function mergeQueuedMessages(clientMessageId: string, queued: readonly QueuedThr
 
 function errorText(error: unknown) {
   return (error instanceof Error ? error.message : String(error)).slice(0, 500);
+}
+
+/** A message a failed compaction held names why, and the send that skips compaction. */
+function compactionFailedText(failure: unknown) {
+  const cause = failure === null ? "" : errorText(failure);
+  return `Context compaction failed${cause ? ` (${cause})` : ""}, so this message was not sent. Resend, or send without compacting.`;
 }
 
 export default class WorkbenchThreadCompactionController {
@@ -341,7 +345,7 @@ export default class WorkbenchThreadCompactionController {
     try {
       return await this.admission.run(threadId, run);
     } catch (error) {
-      if (!queue.closed) await this.close(threadId, queue, this.outcomeOf(error), null);
+      if (!queue.closed) await this.close(threadId, queue, this.outcomeOf(error), null, error);
       throw error;
     }
   }
@@ -369,7 +373,7 @@ export default class WorkbenchThreadCompactionController {
       failure = error;
       outcome = this.outcomeOf(error, signal);
     }
-    await this.close(threadId, queue, outcome, ticket);
+    await this.close(threadId, queue, outcome, ticket, failure);
     if (failure) throw failure;
     return options.then ? await options.then() : undefined;
   }
@@ -384,11 +388,12 @@ export default class WorkbenchThreadCompactionController {
     queue: CompactionQueue,
     outcome: CompactionOutcome,
     ticket: WorkbenchThreadAdmissionTicket | null,
+    failure: unknown = null,
   ) {
     queue.closed = true;
     if (queue.native) this.ports.setCompacting?.(threadId, false);
     try {
-      await this.settle(threadId, queue, outcome, ticket);
+      await this.settle(threadId, queue, outcome, ticket, failure);
     } finally {
       if (this.queues.get(threadId) === queue) this.queues.delete(threadId);
     }
@@ -396,13 +401,15 @@ export default class WorkbenchThreadCompactionController {
 
   /**
    * Completed compaction delivers the queue in its own admission, except what a questionnaire still awaiting its answer keeps;
-   * failure leaves it undelivered; a stop leaves it undelivered without error, so agent messages resend later; retirement hands it off.
+   * failure leaves it undelivered, naming why; a stop leaves it undelivered without error, so agent messages resend later; retirement
+   * hands it off.
    */
   private async settle(
     threadId: string,
     queue: CompactionQueue,
     outcome: CompactionOutcome,
     ticket: WorkbenchThreadAdmissionTicket | null,
+    compactionFailure: unknown,
   ) {
     await Promise.all(queue.slots.map(slot => slot.recording));
     const lost = queue.slots.filter(slot => !slot.held).length;
@@ -414,7 +421,7 @@ export default class WorkbenchThreadCompactionController {
     let held: HeldMessage[] = queue.slots.flatMap(slot => slot.held ? [{ message: slot.message, copy: slot.held }] : []);
     if (!held.length) return;
     if (outcome === "failed") {
-      await this.resolveHeld(threadId, held.map(({ copy }) => copy), "failed", COMPACTION_FAILED_ERROR);
+      await this.resolveHeld(threadId, held.map(({ copy }) => copy), "failed", compactionFailedText(compactionFailure));
       return;
     }
     if (outcome === "stopped") {

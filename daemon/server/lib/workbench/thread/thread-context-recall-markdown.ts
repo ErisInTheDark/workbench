@@ -9,7 +9,8 @@
  * - ThreadRecallNarrativeReach: why a handoff narrative starts where it does.
  * - ThreadRecallNarrative: a handoff narrative's text, its first record's ref, and one line naming that start, why, and the commands
  *   listing records after and before it.
- * - renderThreadRecallNarrative: render whole narrative records, unbudgeted, with the command reading older narrative and its start line.
+ * - renderThreadRecallNarrative: render whole narrative records, unbudgeted, with the command reading older narrative, the failure that
+ *   ended the walk early, and its start line.
  * - renderThreadRecallSearch: render ranked search hits with match evidence and one exact `--around` command per hit.
  */
 import {
@@ -170,7 +171,7 @@ export function renderThreadRecallHistory({ kinds, page, threadId, turn, walk, w
   return { text: render(chunks), result: { recordKinds: chunks.map(chunk => chunk.record.kind), matches: null } };
 }
 
-export type ThreadRecallNarrativeReach = "brief" | "chosen" | "capped" | "beginning";
+export type ThreadRecallNarrativeReach = "brief" | "chosen" | "capped" | "beginning" | "unreadable";
 
 export interface ThreadRecallNarrative { text: string; startRef: string | null; start: string }
 
@@ -182,6 +183,7 @@ function narrativeReason(reach: ThreadRecallNarrativeReach, maxPages: number) {
     case "chosen": return "the record you chose";
     case "capped": return `the oldest record ${maxPages} recall pages reach; no brief or chosen start within them`;
     case "beginning": return "the thread's first visible record; no brief or chosen start found";
+    case "unreadable": return "the oldest record recall could read before older history failed to read";
   }
 }
 
@@ -190,17 +192,22 @@ function excerpt(text: string) {
   return line.length > EXCERPT_CHARACTERS ? `${line.slice(0, EXCERPT_CHARACTERS - 3)}...` : line;
 }
 
-/** Whole records in order, with the command reading what precedes them when older narrative exists, and the line naming their start. */
-export function renderThreadRecallNarrative({ records, threadId, older, reach, maxPages }: {
+/**
+ * Whole records in order, with the command reading what precedes them when older narrative exists, the failure that ended the walk
+ * early, and the line naming their start.
+ */
+export function renderThreadRecallNarrative({ records, threadId, older, reach, maxPages, unreadable = null }: {
   records: readonly HistoryRecord[];
   threadId: string;
   older: boolean;
   reach: ThreadRecallNarrativeReach;
   maxPages: number;
+  unreadable?: string | null;
 }): ThreadRecallNarrative {
   const first = records[0];
   const before = first ? historyCommand(threadId, null, { anchor: { flag: "before", ref: first.ref } }) : null;
   const text = join([
+    ...(unreadable ? [`Older narrative failed to read, so records before this point are missing: ${unreadable}`] : []),
     ...(before && older ? [`Older: \`${before}\``] : []),
     ...records.map(record => recordTag(record, record.text)),
   ]);

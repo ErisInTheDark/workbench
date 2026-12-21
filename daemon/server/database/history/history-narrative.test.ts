@@ -96,6 +96,23 @@ test("background answers and reactions a steer delivers read as the questionnair
   assert.deepEqual(narrativeRecords(source(steer(createWorkbenchQuestionnaireResponseInput({ answers: { db: { answers: ["x"] } } }))), ALL), []);
 });
 
+test("every ref a narrative record carries is a valid history anchor naming its item, so walks can continue from any record", () => {
+  const reaction = createWorkbenchQuestionnaireResponseInput({ answers: { reaction: { answers: ["perfect"] } } }, {
+    questionnaire: 1, questions: [{ id: "reaction", question: "Ship?", reaction: true }], context: null, askedAfterItemId: null,
+  });
+  const envelope = createWorkbenchAgentMessageText({ message: "child done", senderName: "Fern", senderThreadId: "child" });
+  const steer: ThreadItem = {
+    id: "user", type: "userMessage", clientId: null,
+    content: [...reaction, ...[envelope, "and hi"].map(text => ({ type: "text" as const, text, text_elements: [] }))],
+  };
+  const records = [
+    ...narrativeRecords(source(steer), ALL),
+    ...narrativeRecords(source(agent("<plan>\nship it\n</plan>", "commentary")), new Set(["plan"])),
+  ];
+  assert.deepEqual(records.map(record => record.ref), ["item:answer0", "item:agent0", "item", "item:plan0"]);
+  for (const record of records) assert.equal(readHistoryAnchor(record.ref).itemId, record.itemId, record.ref);
+});
+
 test("an answered questionnaire reads its reaction question by labels and note, its ordinary question by option", () => {
   const item = {
     id: "asked", type: "questionnaire" as const, requestKey: "asked", resolvedAt: 1, state: "answered" as const, errorText: null,

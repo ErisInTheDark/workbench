@@ -4,7 +4,7 @@
  * - default WorkbenchThreadRecallController: read or search one thread's narrative through the history engine, recovering
  *   missing turns of the read window and any named expired turn from the provider once per request, and render bounded Markdown
  *   with its structured result; and read a compaction handoff's narrative back to a named record or the latest brief, naming where
- *   it starts and why.
+ *   it starts and why, keeping its newer pages when an older one fails to read.
  */
 import { describeErrorCauseChain } from "workbench-shared/process/error-cause-chain";
 import { z } from "workbench-shared/schema";
@@ -172,6 +172,7 @@ export default class WorkbenchThreadRecallController {
   /**
    * Newest narrative pages back to the record `from` names, or by default back to the latest brief and the proofs of work filed just
    * before it, reading at most `maxPages` pages; without either start it is simply the newest pages. Also names that start and why.
+   * An older page that fails to read ends the walk with the newer pages and names the failure, so a handoff never depends on it.
    * Never recovers turns.
    */
   async narrative(threadId: string, start: { from: string | null; maxPages: number }, signal: AbortSignal) {
@@ -181,9 +182,18 @@ export default class WorkbenchThreadRecallController {
     let records: HistoryRecord[] = [];
     let older = false;
     let reach: ThreadRecallNarrativeReach = "capped";
+    let unreadable: string | null = null;
     for (let page = 0; page < start.maxPages; page += 1) {
-      const before = records[0]?.ref;
-      const read = await this.options.queryHistory({ ...query, hiddenChecklists, ...(before ? { before } : {}) });
+      const before = records[0]?.itemId;
+      let read: HistoryPage;
+      try {
+        read = await this.options.queryHistory({ ...query, hiddenChecklists, ...(before ? { before } : {}) });
+      } catch (error) {
+        if (signal.aborted || !before) throw error;
+        unreadable = describeErrorCauseChain(error, 300);
+        reach = "unreadable";
+        break;
+      }
       signal.throwIfAborted();
       records = [...read.records, ...records];
       older = read.older && read.records.length > 0;
@@ -200,7 +210,7 @@ export default class WorkbenchThreadRecallController {
         break;
       }
     }
-    return renderThreadRecallNarrative({ records, threadId: storedId, older, reach, maxPages: start.maxPages });
+    return renderThreadRecallNarrative({ records, threadId: storedId, older, reach, maxPages: start.maxPages, unreadable });
   }
 
   /** One page as agent-facing Markdown and its structured result; rejects invalid requests before any history work. */
