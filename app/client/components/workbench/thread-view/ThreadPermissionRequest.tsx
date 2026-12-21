@@ -1,12 +1,13 @@
 /*
  * Exports:
- * - McpToolCard: recessed card naming one MCP server tool, with its markdown description clamped to three lines until expanded.
+ * - McpToolCard: recessed card naming one MCP server tool, with its markdown description clamped to three lines until expanded and any
+ *   attempted call arguments.
  * - ThreadPermissionRequestSubject: a pending permission subject, with network targets marked by whether this app reaches their daemon.
- * - ThreadPermissionRequestPanel: the composer's pending permission request; Approve, Always (event subscriptions and delegated actions) and Deny
- *   (Shift: Stop) render into the composer's action slot. Network requests show the target as the app draws it and what each side gets
- *   instead of the agent's reason; approval stays disabled when this app cannot reach the target's daemon. Register requests warn that
- *   the command runs unsandboxed. A forwarded request names its subagent beside the title; event subscriptions draw as their card
- *   and carry a help button opening MCP server settings.
+ * - ThreadPermissionRequestPanel: the composer's pending permission request; Approve, Always (MCP tool calls, event subscriptions and
+ *   delegated actions) and Deny (Shift: Stop) render into the composer's action slot. Network requests show the target as the app draws it
+ *   and what each side gets instead of the agent's reason; approval stays disabled when this app cannot reach the target's daemon.
+ *   Register requests warn that the command runs unsandboxed. A forwarded request names its subagent beside the title; event
+ *   subscriptions draw as their card and carry a help button opening MCP server settings.
  * - ThreadPermissionDecisionCard: the transcript's record of an answered permission request, naming the personal agent that decided
  *   it for the user; a subscription's record shows its heading closed and opens on tap to the rest.
  * - ThreadMcpDownloadCard: the transcript's record of an `mcp_download`: status and server, then the file name and source URL.
@@ -53,12 +54,12 @@ export type ThreadPermissionRequestSubject =
   | (Subject<"network"> & { reachable: boolean });
 
 const PANEL_TITLES = {
-  mcpTool: "Enable MCP tool", mcpAuthorization: "Sign in to MCP server", mcpConnection: "Connect MCP server",
+  mcpTool: "Allow MCP tool call", mcpAuthorization: "Sign in to MCP server", mcpConnection: "Connect MCP server",
   mcpRegistration: "Add MCP server", mcpSubscription: "Subscribe to MCP event", network: "Allow agent network access",
   delegation: "Act for you",
 } as const;
 const DECISION_LABELS = {
-  mcpTool: { approved: "Enabled MCP tool", denied: "Denied MCP tool" },
+  mcpTool: { approved: "Allowed MCP tool call", denied: "Denied MCP tool call" },
   mcpAuthorization: { approved: "Signed in to MCP server", denied: "Skipped MCP server sign-in" },
   mcpConnection: { approved: "Connected MCP server", denied: "Denied MCP server" },
   mcpRegistration: { approved: "Added MCP server", denied: "Didn't add MCP server" },
@@ -66,8 +67,9 @@ const DECISION_LABELS = {
   network: { approved: "Allowed network access", denied: "Denied network access" },
   delegation: { approved: "Let the agent act for you", denied: "Didn't let the agent act for you" },
 } as const;
-/** Kinds whose Always grants the asking thread, with what the button says. */
+/** Kinds that offer Always, with what the button says; MCP tools enable the tool in its server settings, the others grant the asking thread. */
 const ALWAYS_LABELS: Partial<Record<WorkbenchPermissionSubject["kind"], string>> = {
+  mcpTool: "Always allow this tool",
   mcpSubscription: "Always allow this event for this thread",
   delegation: "Always let this thread do this for you",
 };
@@ -173,6 +175,9 @@ export function McpToolCard({ tool, rounded = true }: { tool: Subject<"mcpTool">
     {tool.description ? <ClampedText className="mt-1 text-sm text-fg/muted [&_p]:my-1 [&_ul]:my-1 [&_ol]:my-1" contentKey={tool.description} lines={3}>
       <MarkdownRender markdown={tool.description} />
     </ClampedText> : null}
+    {tool.callArguments !== undefined ? <div className="scrollbar-hover-reveal mt-2 max-h-40 overflow-y-auto rounded-[0.6rem] bg-fg/4 px-2.5 py-2 font-mono text-[0.8rem] leading-[1.55] text-text">
+      <code className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{tool.callArguments}</code>
+    </div> : null}
   </div>;
 }
 
@@ -203,7 +208,7 @@ export function ThreadPermissionRequestPanel({
   reason: string;
   /** The composer's action slot, where Send normally sits. */
   actionTarget: HTMLElement | null;
-  /** `always` is offered only for event subscriptions and delegated actions. */
+  /** `always` is offered for attempted MCP tool calls, event subscriptions and delegated actions. */
   onDecide: (decision: McpToolRequestDecision) => Promise<void>;
   /** The composer's stop action, offered in place of Deny while Shift is held; null when the turn cannot be stopped. */
   stop: { run: () => void; pending: boolean; disabled: boolean; label: string } | null;

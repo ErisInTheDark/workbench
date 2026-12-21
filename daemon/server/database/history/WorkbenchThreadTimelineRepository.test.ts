@@ -31,8 +31,8 @@ test("timeline excludes genuine Workbench waits including deferred calls, not na
       args: { server: "other", tool: "git_arc_wait", arguments: {} },
     });
     const facts = new WorkbenchThreadTimelineRepository(db).read("thread", { since: null, until: null, window: null })!;
-    assert.deepEqual(facts.events.flatMap(event => event.call ? [Boolean(event.call.longWait)] : []), [true, true, false, true, false]);
-    assert.equal(Reflect.get(analyseThreadTimeline(facts), "timing")?.waitMs, 2_900);
+    assert.deepEqual(facts.events.flatMap(event => event.call ? [Boolean(event.call.longWait)] : []), [true, true, false, true, true]);
+    assert.equal(Reflect.get(analyseThreadTimeline(facts), "timing")?.waitMs, 3_900);
   } finally { db.close(); }
 });
 

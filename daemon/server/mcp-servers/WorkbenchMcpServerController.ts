@@ -11,7 +11,8 @@
  *   environment variables, OAuth sign-ins, cli servers agents added and per-turn thread servers agents connected, each with the user's
  *   approval; owns their live (meta-tool unwrapped) connections, recent raw traffic and connection lifetimes (project release, turn end,
  *   reload, held open by event subscriptions); answers settings reads/updates, stdio environment reads/updates, sign-in steps and agent
- *   tool listing, enable/connect/register requests, event listing and subscribe/unsubscribe/edit requests (Workbench's own events included,
+ *   tool listing and attempted tool calls (asking the user to approve one call, always allow the tool, or deny it), connect/register
+ *   requests, event listing and subscribe/unsubscribe/edit requests (Workbench's own events included,
  *   as server `wb`), user subscription removals (noticed at the thread's next input), releasing events held while a thread could not take them,
  *   each thread's subscriptions for its views, whether
  *   a subscription keeps the daemon awake, calls, requests to open or download links a server sent, and `wb debug mcp`; routes the
@@ -89,7 +90,7 @@ export interface WorkbenchMcpServerOptions {
   now?: () => number;
 }
 
-/** Ask the user about one permission subject; only subscriptions can be answered `always`, which grants the asking thread. */
+/** Ask the user about one permission subject; `always` enables an MCP tool in its server settings or grants the asking thread a subscription. */
 export type McpPermissionAsk = (subject: WorkbenchPermissionSubject) => Promise<McpToolRequestDecision>;
 
 export interface McpServerCaller {
@@ -147,6 +148,15 @@ const THREAD_SERVER_MAX_RESPONSE_BYTES = 16 * 1_048_576;
 
 function sanitize(error: unknown) {
   return (error instanceof Error ? error.message : String(error)).replace(/[\u0000-\u001f\u007f-\u009f]/gu, " ").slice(0, 300);
+}
+
+const CALL_ARGUMENTS_PREVIEW_LIMIT = 4000;
+const CALL_ARGUMENTS_TRUNCATED = "\n... (truncated)";
+/** Attempted call arguments as JSON text for the permission card, bounded so a huge payload stays out of the prompt. */
+function callArgumentsPreview(args: Record<string, unknown>) {
+  const text = JSON.stringify(args, null, 2) ?? "{}";
+  return text.length <= CALL_ARGUMENTS_PREVIEW_LIMIT
+    ? text : `${text.slice(0, CALL_ARGUMENTS_PREVIEW_LIMIT - CALL_ARGUMENTS_TRUNCATED.length)}${CALL_ARGUMENTS_TRUNCATED}`;
 }
 
 const NAME_LIMIT = 64;
@@ -720,43 +730,40 @@ export default class WorkbenchMcpServerController {
   }
 
   /**
-   * Ask the user, through `ask`, to enable one offered tool; Enable adds it to the server's allowed tools.
-   * An already-enabled tool returns at once; an unoffered one is rejected without asking.
+   * Forward one call when the tool is allowed and currently offered; project-scoped servers learn the calling thread.
+   * A disabled tool is rejected without asking when it is unoffered or the caller cannot ask; otherwise `ask` decides: approve runs
+   * this call only, always adds it to the server's allowed tools and runs it, and deny returns an error outcome without calling.
    */
-  async requestTool(
-    input: { server: string; tool: string },
-    caller: McpServerCaller | null,
-    ask: McpPermissionAsk,
-    signal: AbortSignal,
-  ) {
-    const server = await this.#named(input.server, caller);
-    if (this.#allows(server, input.tool)) return `${input.server}/${input.tool} is already enabled. Call it with mcp_call.\n`;
-    const catalog = await this.#catalog(server, signal);
-    if (catalog.status === "signInRequired") throw new Error(`${input.server} needs authentication first; ask the user to authenticate it in Settings > Agents > MCP servers.`);
-    if (catalog.status === "error") throw new Error(`${input.server} is unavailable: ${catalog.detail}`);
-    const tool = await this.#offered(server, input.tool, signal);
-    if (!tool) throw new Error(`${input.server} does not offer a tool named ${input.tool}.`);
-    const decision = await ask({ kind: "mcpTool", server: server.name, tool: tool.name, title: tool.title ?? null, description: tool.description });
-    if (decision === "deny") return `The user did not enable ${input.server}/${input.tool}.\n`;
-    // Re-read so picks made while the user decided are kept.
-    const current = (await this.#servers()).find(candidate => candidate.id === server.id);
-    if (!current) throw new Error(`${input.server} was removed while waiting for the user.`);
-    if (!this.#allows(current, tool.name)) {
-      await this.options.database.executeTransaction([insertRow(mcpServerAllowed, { server_id: current.id, kind: "tool", name: tool.name })]);
-    }
-    return `Enabled ${input.server}/${input.tool}. Call it with mcp_call.\n`;
-  }
-
-  /** Forward one call only when the tool is both allowed and currently offered; project-scoped servers learn the calling thread. */
   async call(
     input: { server: string; tool: string; arguments: Record<string, unknown>; keep?: string | undefined; keepOnly?: boolean | undefined },
-    caller: McpServerCaller | null, signal: AbortSignal,
+    caller: McpServerCaller | null, ask: McpPermissionAsk | null, signal: AbortSignal,
   ): Promise<McpServerCallOutcome> {
     if (input.keepOnly && !input.keep) throw new Error("keepOnly needs keep.");
     if (input.keep && !caller) throw new Error("Only a thread can keep results.");
     if (input.keep && !this.options.downloads) throw new Error("Kept results are not available here.");
     const server = await this.#named(input.server, caller);
-    if (!this.#allows(server, input.tool)) throw new Error(`${input.server}/${input.tool} is not enabled. Ask the user to enable it with mcp_request.`);
+    if (!this.#allows(server, input.tool)) {
+      if (!caller || !ask) {
+        throw new Error(`${input.server}/${input.tool} is not enabled. Enable it in Settings > Agents > MCP servers, or call it from a thread to ask the user.`);
+      }
+      if (server.header && server.header.value === null) throw new Error(UNREADABLE_CREDENTIAL);
+      const catalog = await this.#catalog(server, signal);
+      if (catalog.status === "signInRequired") throw new Error(`${input.server} needs authentication first; ask the user to authenticate it in Settings > Agents > MCP servers.`);
+      if (catalog.status === "error") throw new Error(`${input.server} is unavailable: ${catalog.detail}`);
+      const offered = await this.#offered(server, input.tool, signal);
+      if (!offered) throw new Error(`${input.server} does not offer a tool named ${input.tool}.`);
+      const decision = await ask({
+        kind: "mcpTool", server: server.name, tool: offered.name, title: offered.title ?? null, description: offered.description,
+        callArguments: callArgumentsPreview(input.arguments),
+      });
+      if (decision === "deny") return { text: `The user denied running ${server.name}/${offered.name}.\n`, isError: true };
+      // Re-read so picks made while the user decided are kept, and a server removed meanwhile is reported.
+      const current = (await this.#servers()).find(candidate => candidate.id === server.id);
+      if (!current) throw new Error(`${input.server} was removed while waiting for the user.`);
+      if (decision === "always" && !this.#allows(current, offered.name)) {
+        await this.options.database.executeTransaction([insertRow(mcpServerAllowed, { server_id: current.id, kind: "tool", name: offered.name })]);
+      }
+    }
     if (server.header && server.header.value === null) throw new Error(UNREADABLE_CREDENTIAL);
     if (!await this.#offered(server, input.tool, signal)) throw new Error(`${input.server} does not offer a tool named ${input.tool}.`);
     const meta = server.scope.kind === "project" && caller

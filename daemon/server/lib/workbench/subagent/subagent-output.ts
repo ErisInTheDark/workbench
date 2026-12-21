@@ -66,7 +66,7 @@ function renderApproval(request: WorkbenchUserInputRequest) {
 
 function describePermission(permission: WorkbenchPermissionSubject) {
   switch (permission.kind) {
-    case "mcpTool": return `Enable MCP tool ${permission.server}/${permission.tool}`;
+    case "mcpTool": return `Allow MCP tool call ${permission.server}/${permission.tool}`;
     case "mcpAuthorization": return `Sign in to MCP server ${permission.server} at ${permission.host}`;
     case "mcpConnection": return `Connect MCP server ${permission.server} at ${permission.url}`;
     case "mcpRegistration": return `Add ${permission.scope} MCP server ${permission.server}: ${permission.commandLine}`;

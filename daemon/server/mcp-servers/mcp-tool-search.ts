@@ -24,7 +24,7 @@ type Entry = { server: string; tool: McpServerTool; allowed: boolean; ranked?: b
 
 const MAX_MATCHES = 10;
 const NO_SERVERS = "No MCP servers are configured. The user can add them in Settings > Agents > MCP servers.";
-const DISABLED_HINT = "Disabled (ask the user to enable one with mcp_request):";
+const DISABLED_HINT = "Disabled (call one to ask the user to allow it):";
 
 function firstLine(text: string) {
   return text.split(/\r?\n/u).find(line => line.trim())?.trim() ?? "";

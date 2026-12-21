@@ -2,7 +2,7 @@
  * Exports:
  * - WorkbenchAgentMcpControllerOptions: inject trusted identity resolution, caller audience, cancellation, wait deadlines, hosted-shell approval, subagent shell policy caps, compaction state, and command execution ports.
  * - default WorkbenchAgentMcpController: one MCP generation's short steps (list, call, finish) for typed wb tools, served through the thin ingress, including any Workbench tool found and run at its current schema on server `wb` of `mcp_tools`/`mcp_call`, with its result kept on request, per-caller audience gates, the thread's mode and guards on calls served here (shells and
- *   server `wb` search and request), wait timeouts with non-error timed-out results, short time caps on a compacting thread's tools and shells, the transcript-free user-message acknowledgement for providers that host it, text-only results for providers whose model reads structured content, oversized results spilled, and the spill noted on the recorded call, except where a code-mode script reads them whole (its shell results naming their structured streams instead of repeating them), plus each audience's served tool specs for prompt-cost accounting and their content fingerprint for prefix staleness.
+ *   server `wb` search), wait timeouts with non-error timed-out results, short time caps on a compacting thread's tools and shells, the transcript-free user-message acknowledgement for providers that host it, text-only results for providers whose model reads structured content, oversized results spilled, and the spill noted on the recorded call, except where a code-mode script reads them whole (its shell results naming their structured streams instead of repeating them), plus each audience's served tool specs for prompt-cost accounting and their content fingerprint for prefix staleness.
  */
 import { createHash } from "node:crypto";
 import type http from "node:http";
@@ -197,9 +197,9 @@ type ToolTranscriptIdentity = { tool: string; input: object };
 /** A finished call's result and the transcript reference it was recorded under, if any. */
 type TranscribedResult = { result: CallToolResult; transcript: WorkbenchToolTranscriptReference | null };
 
-const [MCP_TOOLS_COMMAND, MCP_REQUEST_COMMAND, MCP_CALL_COMMAND] = WORKBENCH_MCP_COMMANDS;
+const [MCP_TOOLS_COMMAND, MCP_CALL_COMMAND] = WORKBENCH_MCP_COMMANDS;
 const isMcpHostingCommand = (definition: WorkbenchAgentCommandDefinition) =>
-  definition === MCP_TOOLS_COMMAND || definition === MCP_REQUEST_COMMAND || definition === MCP_CALL_COMMAND;
+  definition === MCP_TOOLS_COMMAND || definition === MCP_CALL_COMMAND;
 /** The `mcp_*` fields that decide whether a call targets Workbench's own deferred tools. */
 const McpRoutingFieldsSchema = z.object({
   arguments: z.record(z.string(), z.unknown()).optional(),
@@ -563,14 +563,6 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
             decorate: listed => ({ ...listed, content: [...listed.content, { type: "text", text: section }] }),
           });
         return { kind: "result", ...answered };
-      }
-      if (definition === MCP_REQUEST_COMMAND && workbenchServer) {
-        return {
-          kind: "result",
-          ...await this.serveByHand(scope, call, tools, input, async () => ({
-            ...textResult(`Workbench tools need no enabling; call them with mcp_call on server ${WORKBENCH_MCP_SERVER_NAME}.`), isError: true,
-          })),
-        };
       }
       const target = definition === MCP_CALL_COMMAND && workbenchServer
         ? await this.workbenchTarget(new Map([...deferred, ...reachableDirect]), routing, shape)

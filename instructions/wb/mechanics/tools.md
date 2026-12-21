@@ -6,10 +6,10 @@ and concluded tools returned nothing; that is a script bug, not a tool limit. --
 <harness:codex>Workbench tool results reach Code mode scripts whole; return only what the task needs.</harness:codex>
 <harness:opencode>Workbench tool results reach Code mode scripts whole; return only what the task needs.</harness:opencode>
 
-<docs tools="mcp_tools mcp_call mcp_request">
+<docs tools="mcp_tools mcp_call">
 <!-- User-added MCP servers reach every provider through these wb tools, so agents need to know the tools exist
 before they will look; provider-native tool search does not cover them. Agents gave up when nothing enabled fit,
-instead of telling the user a disabled tool could do it, so the fallback search and request are named here.
+instead of telling the user a disabled tool could do it, so the fallback search and call are named here.
 Rarely used Workbench commands are deferred to keep the preloaded tool list small; server `wb` is how MCP-only agents
 find them without shell quoting. Servers report output paths relative to their own working directory, which agents
 could not see, so agents lost downloaded files; naming where local servers run lets them find it.
@@ -19,7 +19,7 @@ User-added MCP server tools and deferred Workbench tools are not loaded directly
 - find: <tool id="mcp_tools" /> (server `wb` = Workbench's own)
 - run: <tool id="mcp_call" />
 - your tool list froze with your prefix: a Workbench tool or field you lack may exist. A `wb` query shows current schemas; `mcp_call` runs any Workbench tool
-- no enabled tool fits: search with `includeDisabled`, then ask user to enable one via <tool id="mcp_request" />
+- no enabled tool fits: search with `includeDisabled`, then call it; user chooses approve, always allow or deny
 - server you started: <tool id="mcp_connect" /> its URL for this turn, or <tool id="mcp_register" /> its cli command to keep it
 - changed cli server code: restart via <tool id="mcp_reload" />
 - local servers run from project folder, or home when not project-scoped; relative paths they write land there

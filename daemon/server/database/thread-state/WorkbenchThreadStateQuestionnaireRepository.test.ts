@@ -91,7 +91,10 @@ test("a waiting reaction question reads back as one beside an ordinary question"
 
 const TOWER ="8f1d4c52-6a0e-4d3b-9b7e-2c5f0a1e9d34";
 const SUBJECTS: readonly WorkbenchPermissionSubject[] = [
-  { kind: "mcpTool", server: "pd-connect", tool: "google_drive-trash-file", title: null, description: "Move a file to the **trash**." },
+  {
+    kind: "mcpTool", server: "pd-connect", tool: "google_drive-trash-file", title: null, description: "Move a file to the **trash**.",
+    callArguments: "{\"fileId\":\"1\"}",
+  },
   { kind: "mcpAuthorization", server: "eris", host: "accounts.example.test", url: "https://accounts.example.test/auth?state=one-time" },
   { kind: "mcpConnection", server: "scratch", url: "http://127.0.0.1:4100/mcp" },
   { kind: "mcpRegistration", server: "sim", commandLine: "node \"tools/sim server.mjs\"", scope: "global" },

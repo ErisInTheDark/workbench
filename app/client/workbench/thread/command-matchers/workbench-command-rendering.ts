@@ -69,6 +69,7 @@ export const WORKBENCH_COMMAND_PRESENTATION_NAMES = [
   "todo_remove",
   "task_slice",
   "mcp_tools",
+  // Former enable-request tool; keeps earlier calls rendering.
   "mcp_request",
   "mcp_call",
   "mcp_authorize",

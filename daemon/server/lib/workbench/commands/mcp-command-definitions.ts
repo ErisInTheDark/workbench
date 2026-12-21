@@ -1,12 +1,12 @@
 /*
  * Exports:
  * - workbenchMcpFailure: a failed `/internal/mcp` reply in the Workbench error envelope, so tool text survives unwrapping whole.
- * - WorkbenchMcpRequestSchema: validate one `mcp tools` listing, `mcp request` enable request, `mcp call` forwarding request, `mcp connect`
- *   thread server request, `mcp register` cli server request, `mcp reload` restart, `mcp authorize` link request, `mcp download` link
- *   download, `mcp events` listing, or `mcp subscribe`/`mcp unsubscribe`/`mcp edit subscription` event subscription change.
- * - WORKBENCH_MCP_COMMANDS: `wb mcp tools`, `wb mcp request`, `wb mcp call`, and deferred `wb mcp authorize`, `wb mcp download`,
- *   `wb mcp connect`, `wb mcp register`, `wb mcp reload`, `wb mcp events`, `wb mcp subscribe`, `wb mcp unsubscribe` and
- *   `wb mcp edit subscription`, the only agent route to MCP server tools and events, shared by CLI and MCP.
+ * - WorkbenchMcpRequestSchema: validate one `mcp tools` listing, `mcp call` forwarding request, `mcp connect` thread server request,
+ *   `mcp register` cli server request, `mcp reload` restart, `mcp authorize` link request, `mcp download` link download, `mcp events`
+ *   listing, or `mcp subscribe`/`mcp unsubscribe`/`mcp edit subscription` event subscription change.
+ * - WORKBENCH_MCP_COMMANDS: `wb mcp tools`, `wb mcp call`, and deferred `wb mcp authorize`, `wb mcp download`, `wb mcp connect`,
+ *   `wb mcp register`, `wb mcp reload`, `wb mcp events`, `wb mcp subscribe`, `wb mcp unsubscribe` and `wb mcp edit subscription`, the
+ *   only agent route to MCP server tools and events, shared by CLI and MCP.
  */
 import { randomUUID } from "node:crypto";
 import { z } from "workbench-shared/schema";
@@ -109,11 +109,9 @@ export const WorkbenchMcpRequestSchema = z.discriminatedUnion("action", [
     includeDisabled: z.boolean().optional(), ...optionalCaller,
   }).strict(),
   z.object({
-    action: z.literal("request"), server: McpServerNameSchema, tool: McpServerToolNameSchema, justification, ...asksUser,
-  }).strict(),
-  z.object({
     action: z.literal("call"), server: McpServerNameSchema, tool: McpServerToolNameSchema, arguments: toolArguments,
     keep: keepName.optional(), keepOnly: z.boolean().optional(), ...optionalCaller,
+    requestKey: requestKey.optional(), ...ConfirmBlockUntilUserAvailabilityBodyField,
   }).strict(),
   z.object({ action: z.literal("connect"), server: McpServerNameSchema, url: McpServerUrlSchema, justification, ...asksUser }).strict(),
   z.object({
@@ -163,69 +161,42 @@ const mcpTools = defineWorkbenchAgentCommand({
   },
 });
 
-const mcpRequest = defineWorkbenchAgentCommand({
-  words: ["mcp", "request"],
-  usage: `wb mcp request --server <name> --tool <name> --justification <text> ${confirmUsage}`,
-  description: "Ask the user to enable one disabled MCP server tool and wait for their answer. Explain why the tool is needed in justification.",
-  effects: { readOnly: false },
+const mcpCall = defineWorkbenchAgentCommand({
+  words: ["mcp", "call"],
+  usage: `wb mcp call --server <name> --tool <name> [--arguments-json <json>] [--keep <name> [--keep-only]] ${confirmUsage}`,
+  description: "Run one tool on a user-added MCP server, or any Workbench tool at its current schema on server wb, and wait for the user if the tool is not yet enabled: they approve this call once, always allow the tool, or deny it. Find tools and their input schemas with mcp_tools first. keep saves the result as a JSON file and as `@result:<name>` for chat component props; keepOnly returns only its path and shape.",
+  effects: { readOnly: false, openWorld: true },
+  // Server wb calls reach their Workbench tool before this definition, so only user-added servers' tools run here.
+  guardTarget: input => ({ tool: McpServerToolId.format(input.server, input.tool), input: input.arguments }),
   helpGroups: ["mcp"],
   mcpCodeModeEligible: true,
   mcpRuntimeDrainPolicy: "preserve-across-reload",
   inputSchema: z.object({
     server: McpServerNameSchema.describe("MCP server name, as listed by mcp_tools."),
     tool: McpServerToolNameSchema.describe("Tool name on that server."),
-    justification: justification.describe("Why the task needs this tool, shown to the user."),
+    arguments: toolArguments.default({}).describe("Tool input matching its input schema."),
+    keep: keepName.optional().describe("Save the result under this name for this thread."),
+    keepOnly: z.boolean().optional().describe("With keep, return only the saved file's path and shape, not the result."),
     ...ConfirmBlockUntilUserAvailabilityField,
   }).strict(),
   parseCliArgs(args) {
     const flags = new WorkbenchAgentCommandFlags(args, {
-      values: ["--server", "--tool", "--justification"], boolean: [CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG],
-    });
-    return {
-      server: flags.required("--server"), tool: flags.required("--tool"), justification: flags.required("--justification"),
-      ...UserAvailability.cliInput(flags),
-    };
-  },
-  buildRequest(input, context) {
-    return postWorkbenchAgentCommand("/internal/mcp", {
-      action: "request", server: input.server, tool: input.tool, justification: input.justification, ...UserAvailability.body(input),
-      ...managedWorkbenchAgentCommandBody(context),
-      // A stable key lets a reload restore the same pending request instead of asking twice.
-      requestKey: `${WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX}${randomUUID()}`,
-    });
-  },
-});
-
-const mcpCall = defineWorkbenchAgentCommand({
-  words: ["mcp", "call"],
-  usage: "wb mcp call --server <name> --tool <name> [--arguments-json <json>] [--keep <name> [--keep-only]]",
-  description: "Run one enabled tool on a user-added MCP server, or any Workbench tool at its current schema on server wb. Find tools and their input schemas with mcp_tools first. keep saves the result as a JSON file and as `@result:<name>` for chat component props; keepOnly returns only its path and shape.",
-  effects: { readOnly: false, openWorld: true },
-  // Server wb calls reach their Workbench tool before this definition, so only user-added servers' tools run here.
-  guardTarget: input => ({ tool: McpServerToolId.format(input.server, input.tool), input: input.arguments }),
-  helpGroups: ["mcp"],
-  mcpCodeModeEligible: true,
-  inputSchema: z.object({
-    server: McpServerNameSchema.describe("MCP server name, as listed by mcp_tools."),
-    tool: McpServerToolNameSchema.describe("Tool name on that server."),
-    arguments: toolArguments.default({}).describe("Tool input matching its input schema."),
-    keep: keepName.optional().describe("Save the result under this name for this thread."),
-    keepOnly: z.boolean().optional().describe("With keep, return only the saved file's path and shape, not the result."),
-  }).strict(),
-  parseCliArgs(args) {
-    const flags = new WorkbenchAgentCommandFlags(args, {
-      values: ["--server", "--tool", "--arguments-json", "--keep"], boolean: ["--keep-only"], leadingDashValues: ["--arguments-json"],
+      values: ["--server", "--tool", "--arguments-json", "--keep"], boolean: ["--keep-only", CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG],
+      leadingDashValues: ["--arguments-json"],
     });
     const keep = flags.optional("--keep");
     return {
       server: flags.required("--server"), tool: flags.required("--tool"), arguments: argumentsFlag(flags) ?? {},
-      ...keep !== null ? { keep } : {}, ...flags.has("--keep-only") ? { keepOnly: true } : {},
+      ...keep !== null ? { keep } : {}, ...flags.has("--keep-only") ? { keepOnly: true } : {}, ...UserAvailability.cliInput(flags),
     };
   },
   buildRequest(input, context) {
     return postWorkbenchAgentCommand("/internal/mcp", {
       action: "call", server: input.server, tool: input.tool, arguments: jsonArguments(input.arguments),
-      ...input.keep ? { keep: input.keep } : {}, ...input.keepOnly ? { keepOnly: true } : {}, ...optionalManagedBody(context),
+      ...input.keep ? { keep: input.keep } : {}, ...input.keepOnly ? { keepOnly: true } : {}, ...UserAvailability.body(input),
+      ...optionalManagedBody(context),
+      // A stable key lets a reload restore the same pending permission request instead of asking twice.
+      requestKey: `${WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX}${randomUUID()}`,
     });
   },
 });
@@ -524,6 +495,6 @@ const mcpEditSubscription = defineWorkbenchAgentCommand({
 });
 
 export const WORKBENCH_MCP_COMMANDS = [
-  mcpTools, mcpRequest, mcpCall, mcpAuthorize, mcpDownload, mcpConnect, mcpRegister, mcpReload, mcpEvents, mcpSubscribe, mcpUnsubscribe,
+  mcpTools, mcpCall, mcpAuthorize, mcpDownload, mcpConnect, mcpRegister, mcpReload, mcpEvents, mcpSubscribe, mcpUnsubscribe,
   mcpEditSubscription,
 ] as const;

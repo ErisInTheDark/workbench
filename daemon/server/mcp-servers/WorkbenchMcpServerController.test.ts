@@ -46,6 +46,8 @@ function memoryGrants() {
 }
 const approve = async () => "approve" as const;
 const decide = (yes: boolean) => yes ? "approve" as const : "deny" as const;
+/** An ask that fails the test if a call reaches the user. */
+const unasked: McpPermissionAsk = async () => { throw new Error("the user should not be asked"); };
 
 class FakeServer {
   tools: McpServerTool[] = [];
@@ -265,21 +267,21 @@ test("only allowed tools the server currently offers are forwarded; allow-all co
     const owner = create();
     const { servers: [server] } = await owner.update({ action: "add", url: "https://drive.example/mcp" });
     const id = server!.id;
-    await assert.rejects(owner.call({ server: "drive", tool: "SEARCH", arguments: {} }, null, signal()), /not enabled/u);
+    await assert.rejects(owner.call({ server: "drive", tool: "SEARCH", arguments: {} }, null, unasked, signal()), /not enabled/u);
 
     await owner.update({ action: "setTools", id, tools: ["SEARCH", "GONE"] });
-    assert.deepEqual(await owner.call({ server: "drive", tool: "SEARCH", arguments: { q: "x" } }, null, signal()), { text: "ran SEARCH\n", isError: false });
-    await assert.rejects(owner.call({ server: "drive", tool: "EXECUTE", arguments: {} }, null, signal()), /not enabled/u);
-    await assert.rejects(owner.call({ server: "drive", tool: "GONE", arguments: {} }, null, signal()), /does not offer/u);
+    assert.deepEqual(await owner.call({ server: "drive", tool: "SEARCH", arguments: { q: "x" } }, null, unasked, signal()), { text: "ran SEARCH\n", isError: false });
+    await assert.rejects(owner.call({ server: "drive", tool: "EXECUTE", arguments: {} }, null, unasked, signal()), /not enabled/u);
+    await assert.rejects(owner.call({ server: "drive", tool: "GONE", arguments: {} }, null, unasked, signal()), /does not offer/u);
 
     await owner.update({ action: "setAllowAll", id, allowAll: true });
     drive.tools = [...drive.tools, tool("LATER")];
-    assert.equal((await owner.call({ server: "drive", tool: "LATER", arguments: {} }, null, signal())).isError, false);
+    assert.equal((await owner.call({ server: "drive", tool: "LATER", arguments: {} }, null, unasked, signal())).isError, false);
     assert.deepEqual(drive.calls, ["SEARCH", "LATER"]);
 
     // Individual picks survive allow-all, so turning it off restores them.
     await owner.update({ action: "setAllowAll", id, allowAll: false });
-    await assert.rejects(owner.call({ server: "drive", tool: "LATER", arguments: {} }, null, signal()), /not enabled/u);
+    await assert.rejects(owner.call({ server: "drive", tool: "LATER", arguments: {} }, null, unasked, signal()), /not enabled/u);
     assert.deepEqual((await owner.read()).servers[0]?.allowedTools, ["GONE", "SEARCH"]);
   } finally { close(); }
 });
@@ -370,7 +372,7 @@ test("an npm server is listed as installing at once; its own check waits, pins t
       ["azure-devops-mcp-server", { kind: "npm", package: "@azure-devops/mcp", version: "1.4.2", args }, "ready"]);
     assert.deepEqual(packages.installs, ["@azure-devops/mcp@latest"]);
     assert.deepEqual(local.launches.map(launch => launch.args), [args]);
-    assert.equal((await owner.call({ server: "azure-devops-mcp-server", tool: "list_projects", arguments: {} }, null, signal())).isError, false);
+    assert.equal((await owner.call({ server: "azure-devops-mcp-server", tool: "list_projects", arguments: {} }, null, unasked, signal())).isError, false);
   } finally { await owner.dispose(); close(); }
 });
 
@@ -474,16 +476,16 @@ test("disabled tools are hidden by default and listed in their own section only 
     assert.equal(withDisabled, [
       "docs/SEARCH_FILES: Find files by name",
       "",
-      "Disabled (ask the user to enable one with mcp_request):",
+      "Disabled (call one to ask the user to allow it):",
       "docs/DELETE_FILE: Delete a file",
       "",
     ].join("\n"));
-    assert.equal(withDisabled.match(/mcp_request/gu)?.length, 1, "the enable hint appears once");
-    await assert.rejects(owner.call({ server: "docs", tool: "DELETE_FILE", arguments: {} }, null, signal()), /not enabled/u);
+    assert.equal(withDisabled.match(/call one to ask the user/u)?.length, 1, "the attempt hint appears once");
+    await assert.rejects(owner.call({ server: "docs", tool: "DELETE_FILE", arguments: {} }, null, unasked, signal()), /not enabled/u);
   } finally { close(); }
 });
 
-test("an enable request asks only for offered disabled tools, and enables on the user's yes", async () => {
+test("a disabled tool attempt asks the user: approve runs once, always enables, deny runs nothing", async () => {
   const docs = new FakeServer("docs");
   docs.tools = [tool("SEARCH_FILES", "Find files"), tool("DELETE_FILE", "Delete a file")];
   const { create, close } = setup({ docs });
@@ -491,24 +493,39 @@ test("an enable request asks only for offered disabled tools, and enables on the
     const owner = create();
     const { servers: [server] } = await owner.update({ action: "add", url: "https://docs.example/mcp" });
     await owner.update({ action: "setTools", id: server!.id, tools: ["SEARCH_FILES"] });
-    const asked: string[] = [];
-    const answer = (enable: boolean): McpPermissionAsk => async subject => {
+    const caller = { threadId: "thread-1", cwd: "C:/project", projectId: null };
+    const asked: Array<{ server: string; tool: string; description: string; callArguments: string | undefined }> = [];
+    const answer = (decision: "approve" | "always" | "deny"): McpPermissionAsk => async subject => {
       assert.equal(subject.kind, "mcpTool");
-      if (subject.kind === "mcpTool") asked.push(`${subject.server}/${subject.tool}: ${subject.description}`);
-      return decide(enable);
+      if (subject.kind === "mcpTool") {
+        assert.equal(subject.title, null);
+        asked.push({ server: subject.server, tool: subject.tool, description: subject.description, callArguments: subject.callArguments });
+      }
+      return decision;
     };
-    const request = (tool: string, enable = true) => owner.requestTool({ server: "docs", tool },null, answer(enable), signal());
+    const attempt = (decision: "approve" | "always" | "deny") =>
+      owner.call({ server: "docs", tool: "DELETE_FILE", arguments: { path: "a.txt" } }, caller, answer(decision), signal());
 
-    assert.match(await request("SEARCH_FILES"), /already enabled/u);
-    await assert.rejects(request("NOPE"), /does not offer/u);
-    assert.deepEqual(asked, [], "enabled and unoffered tools never reach the user");
+    assert.deepEqual(await attempt("deny"), { text: "The user denied running docs/DELETE_FILE.\n", isError: true });
+    assert.deepEqual(docs.calls, [], "a denied call never runs");
+    assert.deepEqual((await owner.read()).servers[0]?.allowedTools, ["SEARCH_FILES"], "a denial enables nothing");
 
-    assert.match(await request("DELETE_FILE", false), /did not enable/u);
-    await assert.rejects(owner.call({ server: "docs", tool: "DELETE_FILE", arguments: {} }, null, signal()), /not enabled/u);
-    assert.match(await request("DELETE_FILE"), /^Enabled docs\/DELETE_FILE/u);
-    assert.deepEqual(asked, ["docs/DELETE_FILE: Delete a file", "docs/DELETE_FILE: Delete a file"]);
-    assert.equal((await owner.call({ server: "docs", tool: "DELETE_FILE", arguments: {} }, null, signal())).isError, false);
-    assert.deepEqual((await owner.read()).servers[0]?.allowedTools, ["DELETE_FILE", "SEARCH_FILES"]);
+    assert.deepEqual(await attempt("approve"), { text: "ran DELETE_FILE\n", isError: false });
+    assert.deepEqual(docs.calls, ["DELETE_FILE"]);
+    assert.deepEqual((await owner.read()).servers[0]?.allowedTools, ["SEARCH_FILES"], "approving once enables nothing");
+    assert.equal((await attempt("deny")).isError, true, "a later call asks again");
+    assert.deepEqual(docs.calls, ["DELETE_FILE"], "the denied second call never ran");
+
+    assert.deepEqual(await attempt("always"), { text: "ran DELETE_FILE\n", isError: false });
+    assert.deepEqual((await owner.read()).servers[0]?.allowedTools, ["DELETE_FILE", "SEARCH_FILES"], "always allows the tool in settings");
+    assert.deepEqual(await owner.call({ server: "docs", tool: "DELETE_FILE", arguments: {} }, null, unasked, signal()),
+      { text: "ran DELETE_FILE\n", isError: false }, "an enabled tool runs without asking");
+
+    await assert.rejects(owner.call({ server: "docs", tool: "NOPE", arguments: {} }, caller, answer("approve"), signal()), /does not offer/u);
+    assert.equal(asked.length, 4, "unoffered and enabled tools never reach the user");
+    assert.deepEqual(asked[0], {
+      server: "docs", tool: "DELETE_FILE", description: "Delete a file", callArguments: JSON.stringify({ path: "a.txt" }, null, 2),
+    });
   } finally { close(); }
 });
 
@@ -531,7 +548,7 @@ test("a link request asks only about links the server itself sent, and tells the
 
     await assert.rejects(authorize(authorization), /did not send that link/u);
     docs.result = { isError: true, content: [{ type: "text", text: JSON.stringify({ authorization_url: authorization, message: "Sign in." }) }] };
-    const failed = await owner.call({ server: "docs", tool: "SEARCH", arguments: {} }, null, signal());
+    const failed = await owner.call({ server: "docs", tool: "SEARCH", arguments: {} }, null, unasked, signal());
     assert.match(failed.text, /mcp_authorize/u);
     await assert.rejects(authorize("https://evil.example.test/login"), /did not send that link/u);
     assert.deepEqual(asked, [], "unsent links never reach the user");
@@ -564,7 +581,7 @@ test("downloads fetch, without asking, only links the server itself sent", async
 
     await assert.rejects(owner.downloadLink({ threadId: "t", server: "docs", url: exported }, null, signal()), /did not send that link/u);
     docs.result = { content: [{ type: "text", text: JSON.stringify({ data: { s3url: exported } }) }] };
-    const ran = await owner.call({ server: "docs", tool: "EXPORT", arguments: {} }, null, signal());
+    const ran = await owner.call({ server: "docs", tool: "EXPORT", arguments: {} }, null, unasked, signal());
     assert.match(ran.text, /mcp_download/u, "successful replies with links point at the download tool");
     await assert.rejects(owner.downloadLink({ threadId: "t", server: "docs", url: "https://evil.example.test/x" }, null, signal()), /did not send that link/u);
     assert.deepEqual(fetched, []);
@@ -593,19 +610,19 @@ test("a kept call saves its data for the calling thread, and keepOnly withholds 
     const data = { successful: true, data: { cards: [{ id: "secret-card-name", url: "https://files.example.test/card?x=1" }] } };
     docs.result = { content: [{ type: "text", text: JSON.stringify(data) }, { type: "text", text: "Composio truncated this reply" }] };
 
-    const full = await owner.call({ server: "docs", tool: "SEARCH", arguments: {}, keep: "doing" }, caller, signal());
+    const full = await owner.call({ server: "docs", tool: "SEARCH", arguments: {}, keep: "doing" }, caller, unasked, signal());
     assert.match(full.text, /secret-card-name/u);
     assert.match(full.text, /mcp_download/u);
     assert.match(full.text, /Kept as `@result:doing` \(42 bytes, JSON object with keys successful, data\)\. Full JSON: \/cache\/doing\.json/u);
-    const only = await owner.call({ server: "docs", tool: "SEARCH", arguments: {}, keep: "doing", keepOnly: true }, caller, signal());
+    const only = await owner.call({ server: "docs", tool: "SEARCH", arguments: {}, keep: "doing", keepOnly: true }, caller, unasked, signal());
     assert.doesNotMatch(only.text, /secret-card-name/u);
     assert.doesNotMatch(only.text, /mcp_download/u, "no hint about links the caller was not shown");
     assert.match(only.text, /Composio truncated this reply/u);
     assert.deepEqual(kept, [{ threadId: "thread", name: "doing", value: data }, { threadId: "thread", name: "doing", value: data }]);
 
-    await assert.rejects(owner.call({ server: "docs", tool: "SEARCH", arguments: {}, keep: "doing" }, null, signal()), /Only a thread/u);
+    await assert.rejects(owner.call({ server: "docs", tool: "SEARCH", arguments: {}, keep: "doing" }, null, unasked, signal()), /Only a thread/u);
     docs.result = { isError: true, content: [{ type: "text", text: "boom" }] };
-    assert.match((await owner.call({ server: "docs", tool: "SEARCH", arguments: {}, keep: "doing" }, caller, signal())).text, /not kept/u);
+    assert.match((await owner.call({ server: "docs", tool: "SEARCH", arguments: {}, keep: "doing" }, caller, unasked, signal())).text, /not kept/u);
     assert.equal(kept.length, 2);
   } finally { close(); }
 });
@@ -650,8 +667,8 @@ test("a renamed server keeps its allow rules under its new name and refuses a ta
 
     const renamed = await owner.update({ action: "rename", id: server!.id, name: "gdrive" });
     assert.deepEqual(renamed.servers.map(entry => entry.name).sort(), ["docs.example", "gdrive"]);
-    assert.equal((await owner.call({ server: "gdrive", tool: "SEARCH", arguments: {} }, null, signal())).isError, false);
-    await assert.rejects(owner.call({ server: "drive", tool: "SEARCH", arguments: {} }, null, signal()), /No MCP server is named drive/u);
+    assert.equal((await owner.call({ server: "gdrive", tool: "SEARCH", arguments: {} }, null, unasked, signal())).isError, false);
+    await assert.rejects(owner.call({ server: "drive", tool: "SEARCH", arguments: {} }, null, unasked, signal()), /No MCP server is named drive/u);
   } finally { close(); }
 });
 
@@ -676,16 +693,24 @@ test("a Composio server is unwrapped: meta tools hidden, inner tools searched, e
     assert.match(listed, /composio is search-based/u);
     assert.match(await owner.listTools({ query: "export a google doc", includeDisabled: true }, null, signal()), /^composio\/GOOGLEDRIVE_DOWNLOAD_FILE$/mu);
 
-    await assert.rejects(owner.call({ server: "composio", tool: "GOOGLEDRIVE_DOWNLOAD_FILE", arguments: {} }, null, signal()), /not enabled/u);
-    await assert.rejects(owner.requestTool({ server: "composio", tool: "NOPE" }, null, approve, signal()), /does not offer/u);
-    assert.match(await owner.requestTool({ server: "composio", tool: "GOOGLEDRIVE_DOWNLOAD_FILE" }, null, approve, signal()), /^Enabled/u);
+    const caller = { threadId: "thread-1", cwd: "C:/project", projectId: null };
+    const asked: string[] = [];
+    const attempt: McpPermissionAsk = async subject => {
+      if (subject.kind === "mcpTool") asked.push(`${subject.server}/${subject.tool}`);
+      return "always";
+    };
+    await assert.rejects(owner.call({ server: "composio", tool: "NOPE", arguments: {} }, caller, attempt, signal()), /does not offer/u);
+    assert.deepEqual(asked, [], "unoffered wrapped tools never reach the user");
+    const first = await owner.call({ server: "composio", tool: "GOOGLEDRIVE_DOWNLOAD_FILE", arguments: { fileId: "1" } }, caller, attempt, signal());
+    assert.deepEqual(asked, ["composio/GOOGLEDRIVE_DOWNLOAD_FILE"]);
+    assert.deepEqual(JSON.parse(first.text), { successful: true, data: { exported: true } });
     const catalog = (await owner.read()).servers[0]!.catalog;
     assert.ok(catalog.status === "ready" && catalog.search === true);
     assert.deepEqual(catalog.tools.map(entry => entry.name), ["GOOGLEDRIVE_DOWNLOAD_FILE"], "settings list the enabled inner tools");
 
-    const ran = await owner.call({ server: "composio", tool: "GOOGLEDRIVE_DOWNLOAD_FILE", arguments: { fileId: "1" } }, null, signal());
+    const ran = await owner.call({ server: "composio", tool: "GOOGLEDRIVE_DOWNLOAD_FILE", arguments: { fileId: "1" } }, null, unasked, signal());
     assert.deepEqual(JSON.parse(ran.text), { successful: true, data: { exported: true } });
-    assert.deepEqual(executed, [[{ tool_slug: "GOOGLEDRIVE_DOWNLOAD_FILE", arguments: { fileId: "1" } }]]);
+    assert.deepEqual(executed, Array(2).fill([{ tool_slug: "GOOGLEDRIVE_DOWNLOAD_FILE", arguments: { fileId: "1" } }]));
   } finally { close(); }
 });
 
@@ -854,7 +879,7 @@ test("OAuth sign-in registers, exchanges a PKCE code once, refreshes silently an
 
     await owner.update({ action: "setAllowAll", id: server!.id, allowAll: true });
     provider.expireAccess();
-    assert.deepEqual(await owner.call({ server: "composio", tool: "whoami", arguments: {} }, null, signal()), { text: "access-2\n", isError: false });
+    assert.deepEqual(await owner.call({ server: "composio", tool: "whoami", arguments: {} }, null, unasked, signal()), { text: "access-2\n", isError: false });
     assert.equal(provider.counts.refreshes, 1);
 
     provider.expireAccess();
@@ -865,7 +890,7 @@ test("OAuth sign-in registers, exchanges a PKCE code once, refreshes silently an
     const consoleWarnings = context.mock.method(console, "warn", () => undefined);
     await owner.update({ action: "refresh", id: server!.id });
     assert.deepEqual((await owner.read()).servers[0]?.catalog, { status: "signInRequired" });
-    await assert.rejects(owner.call({ server: "composio", tool: "whoami", arguments: {} }, null, signal()), /needs sign-in/u);
+    await assert.rejects(owner.call({ server: "composio", tool: "whoami", arguments: {} }, null, unasked, signal()), /needs sign-in/u);
     assert.ok(warnings.some(([server, message]) => server === "composio" && message.includes("invalid_grant")), JSON.stringify(warnings));
     assert.equal(consoleWarnings.mock.callCount(), 0);
   } finally {
@@ -997,13 +1022,13 @@ test("a project server is seen and called only from its project's threads, which
     await owner.update({ action: "setAllowAll", id: servers.find(server => server.name === "drive")!.id, allowAll: true });
 
     assert.equal((await owner.listTools({}, callerB, signal())).includes("sim-bin"), false);
-    await assert.rejects(owner.call({ server: "sim-bin", tool: "step", arguments: {} }, callerB, signal()), /No MCP server is named sim-bin/u);
-    await assert.rejects(owner.call({ server: "sim-bin", tool: "step", arguments: {} }, null, signal()), /No MCP server is named sim-bin/u);
+    await assert.rejects(owner.call({ server: "sim-bin", tool: "step", arguments: {} }, callerB, unasked, signal()), /No MCP server is named sim-bin/u);
+    await assert.rejects(owner.call({ server: "sim-bin", tool: "step", arguments: {} }, null, unasked, signal()), /No MCP server is named sim-bin/u);
 
-    assert.equal((await owner.call({ server: "sim-bin", tool: "step", arguments: {} }, callerA, signal())).isError, false);
+    assert.equal((await owner.call({ server: "sim-bin", tool: "step", arguments: {} }, callerA, unasked, signal())).isError, false);
     assert.deepEqual(sim.metas.at(-1), { "workbench/caller": { threadId: "thread-a", cwd: "/projects/project-a" } });
     assert.deepEqual(sim.launches.at(-1), { command: "sim-bin", args: ["--headless"], cwd: "/projects/project-a", env: {} });
-    await owner.call({ server: "drive", tool: "SEARCH", arguments: {} }, callerA, signal());
+    await owner.call({ server: "drive", tool: "SEARCH", arguments: {} }, callerA, unasked, signal());
     assert.equal(drive.metas.at(-1), undefined);
   } finally { await owner.dispose(); close(); }
 });
@@ -1023,11 +1048,11 @@ test("a project server serves every clone of its repository, running one cli pro
     await owner.read({ id: added!.id });
     assert.deepEqual(sim.launches.map(launch => launch.cwd), ["/projects/project-a-next"],
       "a settings check runs from the clone a thread was most recently active in, ignoring other repositories");
-    await owner.call({ server: "sim-bin", tool: "step", arguments: {} }, next, signal());
-    await owner.call({ server: "sim-bin", tool: "step", arguments: {} }, main, signal());
-    await owner.call({ server: "sim-bin", tool: "step", arguments: {} }, next, signal());
+    await owner.call({ server: "sim-bin", tool: "step", arguments: {} }, next, unasked, signal());
+    await owner.call({ server: "sim-bin", tool: "step", arguments: {} }, main, unasked, signal());
+    await owner.call({ server: "sim-bin", tool: "step", arguments: {} }, next, unasked, signal());
     assert.deepEqual(sim.launches.map(launch => launch.cwd), ["/projects/project-a-next", "/projects/project-a"]);
-    await assert.rejects(owner.call({ server: "sim-bin", tool: "step", arguments: {} }, inProject("thread-b", "project-b"), signal()),
+    await assert.rejects(owner.call({ server: "sim-bin", tool: "step", arguments: {} }, inProject("thread-b", "project-b"), unasked, signal()),
       /No MCP server is named sim-bin/u);
 
     await owner.releaseProject("project-a-next");
@@ -1045,8 +1070,8 @@ test("a project npm server runs one process from each caller's own folder, so re
   try {
     const { servers: [added] } = await owner.update({ action: "addPackage", package: "local-server", version: "1.4.2", args: [], projectId: "project-a" });
     await owner.update({ action: "setAllowAll", id: added!.id, allowAll: true });
-    await owner.call({ server: "local-server", tool: "download", arguments: {} }, inProject("thread-main", "project-a"), signal());
-    await owner.call({ server: "local-server", tool: "download", arguments: {} }, inProject("thread-next", "project-a-next"), signal());
+    await owner.call({ server: "local-server", tool: "download", arguments: {} }, inProject("thread-main", "project-a"), unasked, signal());
+    await owner.call({ server: "local-server", tool: "download", arguments: {} }, inProject("thread-next", "project-a-next"), unasked, signal());
     assert.deepEqual(local.launches.map(launch => launch.cwd), ["/projects/project-a", "/projects/project-a-next"]);
   } finally { await owner.dispose(); close(); }
 });
@@ -1108,19 +1133,19 @@ test("a thread server connects only after approval, serves only its thread with 
       /did not connect/u);
     assert.deepEqual(asked, [{ kind: "mcpConnection", server: "scratch", url }]);
     assert.equal(scratch.endpoints.length, 0, "nothing connects before the user approves");
-    await assert.rejects(owner.call({ server: "scratch", tool: "probe", arguments: {} }, caller, signal()), /No MCP server is named scratch/u);
+    await assert.rejects(owner.call({ server: "scratch", tool: "probe", arguments: {} }, caller, unasked, signal()), /No MCP server is named scratch/u);
 
     assert.match(await owner.connectThreadServer({ name: "scratch", url }, caller, approve, signal()), /offers 1 tool/u);
     const endpoint = scratch.endpoints.at(-1);
     assert.ok(endpoint?.transport === "http" && endpoint.maxResponseBytes !== undefined && endpoint.authProvider === undefined);
-    assert.equal((await owner.call({ server: "scratch", tool: "probe", arguments: {} }, caller, signal())).isError, false, "approved servers allow all tools");
+    assert.equal((await owner.call({ server: "scratch", tool: "probe", arguments: {} }, caller, unasked, signal())).isError, false, "approved servers allow all tools");
     assert.equal(scratch.metas.at(-1), undefined);
-    await assert.rejects(owner.call({ server: "scratch", tool: "probe", arguments: {} }, inProject("thread-b", "project-a"), signal()), /No MCP server/u);
+    await assert.rejects(owner.call({ server: "scratch", tool: "probe", arguments: {} }, inProject("thread-b", "project-a"), unasked, signal()), /No MCP server/u);
 
     await owner.endTurn("thread-a");
     await settle();
     assert.equal(scratch.closed, 1);
-    await assert.rejects(owner.call({ server: "scratch", tool: "probe", arguments: {} }, caller, signal()), /No MCP server is named scratch/u);
+    await assert.rejects(owner.call({ server: "scratch", tool: "probe", arguments: {} }, caller, unasked, signal()), /No MCP server is named scratch/u);
   } finally { await owner.dispose(); close(); }
 });
 
@@ -1151,9 +1176,9 @@ test("an agent's cli server is added only after approval, as the user would add 
       /offers 1 tool/u);
     const added = (await owner.read({ configuredOnly: true })).servers.find(server => server.name === "sim")!;
     assert.deepEqual([added.projectId, added.source, added.allowAll], ["project-a", { kind: "cli", command: "sim-bin", args: ["--mode", "two words"] }, true]);
-    assert.equal((await owner.call({ server: "sim", tool: "step", arguments: {} }, inProject("thread-later", "project-a"), signal())).isError, false);
+    assert.equal((await owner.call({ server: "sim", tool: "step", arguments: {} }, inProject("thread-later", "project-a"), unasked, signal())).isError, false);
     assert.equal(sim.launches.at(-1)?.cwd, "/projects/project-a");
-    await assert.rejects(owner.call({ server: "sim", tool: "step", arguments: {} }, inProject("thread-b", "project-b"), signal()), /No MCP server/u);
+    await assert.rejects(owner.call({ server: "sim", tool: "step", arguments: {} }, inProject("thread-b", "project-b"), unasked, signal()), /No MCP server/u);
 
     await owner.registerServer({ name: "everywhere", command: "sim-bin", global: true }, caller, approve, signal());
     assert.match(await owner.listTools({}, null, signal()), /everywhere/u);

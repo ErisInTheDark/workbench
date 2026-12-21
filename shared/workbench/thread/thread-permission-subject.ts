@@ -1,9 +1,8 @@
 /*
  * Exports:
- * - WorkbenchPermissionSubjectSchema/WorkbenchPermissionSubject: what one permission questionnaire asks about: an MCP tool to enable, a
- *   server link to open, a server to connect or register, an MCP event subscription, a remote network target, or an action a personal
- *   agent takes for the user; a forwarded one
- *   names the subagent it is for.
+ * - WorkbenchPermissionSubjectSchema/WorkbenchPermissionSubject: what one permission questionnaire asks about: an MCP tool call to
+ *   allow, a server link to open, a server to connect or register, an MCP event subscription, a remote network target, or an action
+ *   a personal agent takes for the user; a forwarded one names the subagent it is for.
  * - WorkbenchPermissionSubject: namespace conforming a received subject, and keeping only what answered history may keep.
  */
 import { z } from "workbench-shared/schema";
@@ -17,10 +16,10 @@ import { DELEGATED_ACTIONS } from "./thread-grants.ts";
 const requester = z.string().min(1).optional();
 
 export const WorkbenchPermissionSubjectSchema = z.discriminatedUnion("kind", [
-  /** The MCP server tool an enable request is about. */
+  /** The MCP server tool an attempted call is about; `callArguments` is the attempted arguments JSON preview, kept only while pending. */
   z.object({
     kind: z.literal("mcpTool"), server: z.string().min(1), tool: z.string().min(1), title: z.string().nullable(), description: z.string(),
-    requester,
+    callArguments: z.string().optional(), requester,
   }).strict(),
   /** The server link a sign-in request asks the user to open; `url` is kept only while pending. */
   z.object({
@@ -80,10 +79,16 @@ export namespace WorkbenchPermissionSubject {
     return conformed.success ? conformed.data : null;
   }
 
-  /** What answered history keeps: a sign-in link is one-time, so only its host stays. */
+  /** What answered history keeps: a sign-in link and attempted arguments are one-time, so only the server, tool and host stay. */
   export function answered(subject: WorkbenchPermissionSubject): WorkbenchPermissionSubject {
-    if (subject.kind !== "mcpAuthorization" || subject.url === undefined) return subject;
-    const { url: _oneTime, ...kept } = subject;
-    return kept;
+    if (subject.kind === "mcpAuthorization" && subject.url !== undefined) {
+      const { url: _oneTime, ...kept } = subject;
+      return kept;
+    }
+    if (subject.kind === "mcpTool" && subject.callArguments !== undefined) {
+      const { callArguments: _arguments, ...kept } = subject;
+      return kept;
+    }
+    return subject;
   }
 }

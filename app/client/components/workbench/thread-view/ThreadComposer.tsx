@@ -743,7 +743,7 @@ export default function ThreadComposer ({
   );
   const collapsedMark = blockedOnUser ? waitingToggleIcon : null;
 
-  // Permission requests (MCP enable, sign-in, connect, register, subscribe, network access) are answered with their own decision controls.
+  // Permission requests (MCP tool call, sign-in, connect, register, subscribe, network access) are answered with their own decision controls.
   const pendingPermission = visiblePendingUserInputRequest?.request.permission;
   const pendingMcpSubject: ThreadPermissionRequestSubject | null = pendingPermission?.kind === "network"
     ? { ...pendingPermission, reachable: networkReach.reach.has(pendingPermission.target.daemonId) }

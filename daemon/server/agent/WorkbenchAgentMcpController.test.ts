@@ -484,6 +484,7 @@ test("deferred commands are found and run through server wb without joining the 
     const names = (await client.listTools()).tools.map(({ name }) => name);
     assert.equal(names.includes("git_arc_edit_start"), false);
     assert.equal(names.includes("mcp_call"), true);
+    assert.equal(names.includes("mcp_request"), false);
 
     const searched = responseText(await call("mcp_tools", { server: "wb", query: "edit session preview" }));
     assert.match(searched, /^wb\/git_arc_edit_start$/mu);
@@ -505,9 +506,7 @@ test("deferred commands are found and run through server wb without joining the 
       { server: "wb", tool: "reload", arguments: {} },
       { server: "wb", tool: "mcp_call", arguments: { server: "wb", tool: "rg", arguments: {} } },
       { server: "wb", tool: "mcp_tools", arguments: {} },
-      { server: "wb", tool: "mcp_request", arguments: {} },
     ]) assert.equal((await call("mcp_call", args)).isError, true, JSON.stringify(args));
-    assert.equal((await call("mcp_request", { server: "wb", tool: "git_arc_tree", justification: "need it" })).isError, true);
     assert.equal(executed.length, dispatchesBefore);
   } finally {
     await client.close();
@@ -2480,9 +2479,10 @@ test("guards check the tool a call runs: Workbench tools through mcp_call by the
 
     guarded.length = 0;
     const external = await call("mcp_call", { server: "github", tool: "create_issue", arguments: { title: "bug" } });
-    assert.ok(external.kind === "result" && !external.result.isError);
+    assert.ok(external.kind === "detached", "a user-server call waits as a detached long wait");
+    external.call.unregister();
     assert.deepEqual(guarded, [{ tool: "github/create_issue", input: { title: "bug" } }]);
-    assert.equal(executed.length, 2);
+    assert.equal(executed.length, 1, "the detached call runs when the ingress picks it up");
   } finally {
     requestRegistry.dispose();
   }

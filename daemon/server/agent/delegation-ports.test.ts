@@ -64,9 +64,12 @@ test("a network prompt has the app write its grant before the delegated yes; a n
 });
 
 test("Always only where the request offers it, and never on another agent's delegation ask", async () => {
+  const connect = harness({ permission: { kind: "mcpConnection", server: "scratch", url: "http://127.0.0.1:4100/mcp" }, kind: "connect" });
+  await assert.rejects(connect.approve("always"), /does not offer Always/u);
+  await connect.approve("approve");
+  assert.equal(connect.responses.length, 1);
   const tool = harness({ permission: { kind: "mcpTool", server: "s", tool: "t", title: null, description: "" }, kind: "enable" });
-  await assert.rejects(tool.approve("always"), /does not offer Always/u);
-  await tool.approve("approve");
+  await tool.approve("always");
   assert.equal(tool.responses.length, 1);
   const subscription = harness({ permission: { kind: "mcpSubscription", server: "s", event: "e", description: "", arguments: "{}", maxPerHour: 1 }, kind: "subscribe" });
   await subscription.approve("always");

@@ -718,11 +718,12 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         /** Asks the calling thread's user about one permission subject, as a questionnaire of this kind. */
         const asker = (
           resolved: Awaited<ReturnType<typeof resolveCaller>>,
-          permissionRequest: { cwd: string; requestKey: string; justification: string; confirmBlockUntilUserAvailability?: true },
+          permissionRequest: { cwd: string; requestKey?: string; justification: string; confirmBlockUntilUserAvailability?: true },
           kind?: Parameters<typeof mcpToolRequestQuestions>[1],
         ): McpPermissionAsk => async permission => mcpToolRequestDecision(await questionnaires.request({
-          callerThreadId: resolved.identity.threadId, cwd: permissionRequest.cwd, requestKey: permissionRequest.requestKey, permission,
-          questions: mcpToolRequestQuestions(permissionRequest.justification, kind),
+          callerThreadId: resolved.identity.threadId, cwd: permissionRequest.cwd,
+          ...permissionRequest.requestKey ? { requestKey: permissionRequest.requestKey } : {},
+          permission, questions: mcpToolRequestQuestions(permissionRequest.justification, kind),
           confirmBlockUntilUserAvailability: permissionRequest.confirmBlockUntilUserAvailability,
         }, signal));
         try {
@@ -739,10 +740,6 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
             const text = await mcpServers.registerServer({ name: request.server, command: request.command, global: request.global }, resolved.mcp,
               asker(resolved, request, "register"), signal);
             return new Response(text, { headers });
-          }
-          if (request.action === "request") {
-            const resolved = await resolveCaller(request);
-            return new Response(await mcpServers.requestTool(request, resolved.mcp, asker(resolved, request), signal), { headers });
           }
           if (request.action === "download") {
             const resolved = await resolveCaller(request);
@@ -787,7 +784,12 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
           if (request.action === "editSubscription") {
             return Response.json(await mcpServers.editSubscription(request, (await resolveCaller(request)).mcp));
           }
-          const outcome = await mcpServers.call(request, await optionalCaller(), signal);
+          const resolved = request.threadId && request.cwd ? await resolveCaller({ threadId: request.threadId, cwd: request.cwd }) : null;
+          const ask = resolved ? asker(resolved, {
+            cwd: resolved.mcp.cwd, requestKey: request.requestKey, justification: "Allow this MCP tool call?",
+            ...request.confirmBlockUntilUserAvailability ? { confirmBlockUntilUserAvailability: true } : {},
+          }) : null;
+          const outcome = await mcpServers.call(request, resolved?.mcp ?? null, ask, signal);
           return outcome.isError ? workbenchMcpFailure(outcome.text, 422) : new Response(outcome.text, { headers });
         } catch (error) {
           if (signal.aborted) throw error;
