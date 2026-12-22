@@ -1,6 +1,6 @@
 /*
  * Exports: none; real Git tests protect scratch conflict resolution, stale-HEAD rejection, resolved accepted-proposal
- * remapping, claim-aware carrying and merge mode.
+ * remapping, sealed stack conflicts pausing and landing resolved, claim-aware carrying and merge mode.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -10,6 +10,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import { GIT_ARC_THREAD_REFS } from "workbench-shared/workbench/git/git-arc-storage";
+import GitArcRegistry from "./GitArcRegistry";
 import WorkbenchGitCheckpointController from "./WorkbenchGitCheckpointController";
 import WorkbenchGitIntegrationSession, { type WorkbenchGitIntegrationClaim } from "./WorkbenchGitIntegrationSession";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
@@ -100,11 +101,36 @@ test("a resolved replay of accepted proposals applies and carries the resolution
   assert.match(await f.git("log", "-1", "--format=%B", proposalCommit), new RegExp(await f.git("rev-parse", "HEAD"), "u"));
 });
 
+test("a sealed layer conflicting with incoming pauses in scratch, and its resolution lands in the tip, proposal and worktree", async t => {
+  const f = await fixture(t, { incoming: { "shared.txt": "theirs\n" }, local: { "notes.txt": "local\n" } });
+  const controller = new WorkbenchGitCheckpointController();
+  const identity = { cwd: f.root, threadId: "thread-a" };
+  await controller.createAndStartPlan({ ...identity, intentName: "layer", paths: ["shared.txt"] });
+  await f.write("shared.txt", "mine\n");
+  const { proposalId } = await controller.createProposal({ ...identity, title: "tooltip polish", description: "", paths: ["shared.txt"] });
+  const { stackTip } = await controller.stackArc({ ...identity, title: "crafting ui" });
+  f.claims.push({ threadId: "thread-a", paths: ["shared.txt"], stackTip: stackTip ?? null });
+
+  assert.match(await f.session.start({ incoming: f.incoming, source, mode: "replay", carryOwn: true }), /tooltip polish/u);
+  const scratch = path.join(f.root, ".workbench", "integrate", "thread-a", "shared.txt");
+  assert.match(await fs.readFile(scratch, "utf8"), /^<{7}/mu);
+  await fs.writeFile(scratch, "both\n");
+  assert.match(await f.session.resolve(), /Run `wb git integrate apply`/u);
+  await f.session.apply();
+  const repository = await WorkbenchGitRepository.open(f.root);
+  const tip = (await new GitArcRegistry(repository).find({ threadId: "thread-a" }))?.stackTip;
+  const proposal = (await repository.listRefsWithValues(GIT_ARC_THREAD_REFS))
+    .find(({ ref }) => ref.endsWith(`/checkpoint-proposals/${proposalId}`))?.value;
+  assert.ok(tip && proposal);
+  assert.deepEqual([await f.git("show", `${tip}:shared.txt`), await f.git("show", `${proposal}:shared.txt`)], ["both", "both"]);
+  assert.equal(await fs.readFile(path.join(f.root, "shared.txt"), "utf8"), "both\n");
+});
+
 test("only the caller's own dirty claimed files carry; other owners and unclaimed dirt block", async t => {
   const f = await fixture(t, { incoming: { "notes.txt": "one\ntwo\nthree\nfour\n", "shared.txt": "theirs\n" }, local: {} });
   await f.write("notes.txt", "zero\none\ntwo\nthree\n");
   await f.write("shared.txt", "dirty\n");
-  f.claims.push({ threadId: "thread-a", paths: ["notes.txt"] }, { threadId: "thread-b", paths: ["shared.txt"] });
+  f.claims.push({ threadId: "thread-a", paths: ["notes.txt"], stackTip: null }, { threadId: "thread-b", paths: ["shared.txt"], stackTip: null });
   await f.session.start({ incoming: f.incoming, source, mode: "replay", carryOwn: true });
   assert.match(await f.session.view(), /shared\.txt \(thread-b\)/u);
   await assert.rejects(f.session.apply(), /Dirty files block apply/u);

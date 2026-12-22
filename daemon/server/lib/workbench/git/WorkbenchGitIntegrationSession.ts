@@ -1,10 +1,11 @@
 /*
  * Exports:
  * - default WorkbenchGitIntegrationSession: one thread's resumable integration of incoming commits into the checked-out
- *   branch: replay or merge built in memory, conflicts resolved through gitignored scratch files, claim-aware worktree
- *   blockers, and one atomic apply that carries the caller's own dirty claimed files three-way.
+ *   branch: replay or merge built in memory, conflicts in local commits and the arc work rewritten with them resolved
+ *   through gitignored scratch files, claim-aware worktree blockers, and one atomic apply that carries the caller's own
+ *   dirty claimed files three-way.
  * - WorkbenchGitIntegrationSource: where the incoming commits came from.
- * - WorkbenchGitIntegrationClaim: one thread's live claimed paths.
+ * - WorkbenchGitIntegrationClaim: one thread's live claimed paths and stack tip.
  */
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
@@ -13,7 +14,8 @@ import { promisify } from "node:util";
 import { z } from "workbench-shared/schema";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
-import GitArcHistoryRewriter, { oneToOneOrigins } from "./GitArcHistoryRewriter";
+import GitArcHistoryRewriter, { oneToOneOrigins, type GitArcHistoryRewritePlan, type GitArcRewriteMerge } from "./GitArcHistoryRewriter";
+import GitObjectReadSession from "./GitObjectReadSession";
 import { hasGitConflictMarkers } from "./git-conflict-markers";
 import WorkbenchGitIntegration, { listDirtyPaths } from "./WorkbenchGitIntegration";
 import WorkbenchGitRepository, { GIT_STATE_GENERATION_REF, type GitTreeFile } from "./WorkbenchGitRepository";
@@ -42,13 +44,27 @@ const SessionSchema = z.object({
   parent: sha,
   /** Replay: original local commit to its rebuilt commit. */
   rewritten: z.record(z.string(), sha),
-  pending: z.object({ tree: sha, conflicts: z.array(z.string()) }).strict().nullable(),
+  pending: z.object({
+    tree: sha,
+    conflicts: z.array(z.string()),
+    /** Set when the conflict is in arc work the rewrite remaps rather than in a local commit. */
+    arc: z.object({ key: z.string(), label: z.string() }).strict().nullable().default(null),
+  }).strict().nullable(),
+  /** Hand-resolved arc merges by `base:left:right` tree ids, replayed each time the rewrite reruns. */
+  resolutions: z.record(z.string(), sha).default({}),
   newHead: sha.nullable(),
 }).strict();
 type Session = z.infer<typeof SessionSchema>;
 const StoredSchema = z.object({ session: SessionSchema.nullable() }).strict();
 
-export interface WorkbenchGitIntegrationClaim { threadId: string; paths: readonly string[] }
+export interface WorkbenchGitIntegrationClaim { threadId: string; paths: readonly string[]; stackTip: string | null }
+
+/** An arc merge the rewrite cannot make cleanly, which pauses the integration until it is resolved by hand. */
+class ArcRewriteConflict extends Error {
+  constructor(readonly key: string, readonly label: string, readonly tree: string, readonly conflicts: string[]) {
+    super(`Conflicts in ${label}.`);
+  }
+}
 
 interface Blockers {
   carried: string[];
@@ -135,7 +151,7 @@ export default class WorkbenchGitIntegrationSession {
     }
     const session: Session = {
       version: 1, source: input.source, mode: input.mode, carryOwn: input.carryOwn, headRef, oldHead, incoming, base, local,
-      step: 0, parent: input.mode === "replay" ? incoming : oldHead, rewritten: {}, pending: null,
+      step: 0, parent: input.mode === "replay" ? incoming : oldHead, rewritten: {}, pending: null, resolutions: {},
       newHead: input.mode === "replay" && !local.length ? incoming : null,
     };
     await this.advance(session);
@@ -166,8 +182,43 @@ export default class WorkbenchGitIntegrationSession {
       }
       this.landCommit(session, commit, await repository.createCommitFromTree(merged.tree, session.parent, metadata.message, metadata));
     }
-    if (!session.pending && session.step >= session.local.length) session.newHead = session.parent;
+    if (!session.pending && session.step >= session.local.length) {
+      session.newHead = session.parent;
+      // Rehearsed in a throwaway scope, so its staged arc state never reaches a publication; apply reruns it for real.
+      await this.pauseOnArcConflict(session, async () => await GitObjectReadSession.detached(async () => await this.rewriteArc(session)));
+    }
     await this.write(session);
+  }
+
+  /** The arc remap apply publishes, merging through the session's resolutions; null when no local commit was rewritten. */
+  private async rewriteArc(session: Session): Promise<GitArcHistoryRewritePlan | null> {
+    const rewritten = new Map(Object.entries(session.rewritten));
+    if (!rewritten.size) return null;
+    return await new GitArcHistoryRewriter(this.repository).prepare(rewritten, { origins: oneToOneOrigins(rewritten), merge: this.arcMerge(session) });
+  }
+
+  private arcMerge(session: Session): GitArcRewriteMerge {
+    return async (base, left, right, subject) => {
+      const trees = await Promise.all([base, left, right].map(async commit => await this.repository.resolveTree(commit)));
+      const key = trees.join(":");
+      const resolved = session.resolutions[key];
+      if (resolved) return resolved;
+      const merged = await this.repository.mergeWorktreeTrees(trees[0]!, trees[1]!, trees[2]!);
+      if (merged.conflictedPaths.length) throw new ArcRewriteConflict(key, subject, merged.tree, merged.conflictedPaths);
+      if (merged.unsupportedConflictTypes.length) throw new Error(`Unresolvable conflicts in ${subject}.`);
+      return merged.tree;
+    };
+  }
+
+  /** Runs `rewrite`, turning an arc conflict into a scratch pause instead of its value. */
+  private async pauseOnArcConflict<T>(session: Session, rewrite: () => Promise<T>): Promise<{ clean: true; value: T } | { clean: false }> {
+    try {
+      return { clean: true, value: await rewrite() };
+    } catch (error) {
+      if (!(error instanceof ArcRewriteConflict)) throw error;
+      await this.conflict(session, error.tree, error.conflicts, { key: error.key, label: error.label });
+      return { clean: false };
+    }
   }
 
   private landCommit(session: Session, original: string, rebuilt: string) {
@@ -183,7 +234,7 @@ export default class WorkbenchGitIntegrationSession {
   }
 
   /** Writes each conflicted file, markers included, to scratch; a file the merged tree lacks is left absent. */
-  private async conflict(session: Session, tree: string, conflicts: string[]) {
+  private async conflict(session: Session, tree: string, conflicts: string[], arc: { key: string; label: string } | null = null) {
     await fs.rm(this.scratchRoot, { recursive: true, force: true });
     await this.scratchDirectory(this.scratchRoot);
     const files = await this.repository.readTreeFiles(tree, conflicts);
@@ -194,7 +245,7 @@ export default class WorkbenchGitIntegrationSession {
       await fs.mkdir(path.dirname(target), { recursive: true });
       await fs.writeFile(target, file.bytes);
     }
-    session.pending = { tree, conflicts };
+    session.pending = { tree, conflicts, arc };
   }
 
   /** Reads resolved scratch files back into the conflicted step, then continues building. */
@@ -218,7 +269,8 @@ export default class WorkbenchGitIntegrationSession {
     const tree = await this.repository.writeTreeWithFiles(pending.tree, files);
     session.pending = null;
     await fs.rm(this.scratchRoot, { recursive: true, force: true });
-    if (session.mode === "merge") session.newHead = await this.mergeCommit(session, tree);
+    if (pending.arc) session.resolutions[pending.arc.key] = tree;
+    else if (session.mode === "merge") session.newHead = await this.mergeCommit(session, tree);
     else {
       const commit = session.local[session.step]!;
       const metadata = (await this.repository.readCommits([commit])).commits.get(commit);
@@ -264,7 +316,7 @@ export default class WorkbenchGitIntegrationSession {
     const lines = [`Integrating ${session.incoming.slice(0, 12)} from ${source} into ${branch} by ${
       session.mode === "merge" ? "merge commit" : session.local.length ? `replaying ${session.local.length} local commits` : "fast-forward"}.`];
     if (session.pending) {
-      const step = session.mode === "replay" ? `local commit ${session.local[session.step]!.slice(0, 12)} (${session.step + 1}/${session.local.length})` : "the merge";
+      const step = session.pending.arc ? session.pending.arc.label : session.mode === "replay" ? `local commit ${session.local[session.step]!.slice(0, 12)} (${session.step + 1}/${session.local.length})` : "the merge";
       lines.push(`Conflicts in ${step}. Edit these scratch files until no conflict markers remain (delete one to delete that file):`,
         ...session.pending.conflicts.map(file => `  ${this.scratchPath(file)}`), "Then run `wb git integrate resolve`.");
       return `${lines.join("\n")}\n`;
@@ -329,10 +381,15 @@ export default class WorkbenchGitIntegrationSession {
       throw new Error(`Dirty files block apply.\n${await this.view()}`);
     }
     const generation = await repository.readRef(GIT_STATE_GENERATION_REF);
-    const rewritten = new Map(Object.entries(session.rewritten));
-    const arcPlan = rewritten.size ? await new GitArcHistoryRewriter(repository).prepare(rewritten, { origins: oneToOneOrigins(rewritten) }) : null;
+    const rewrite = await this.pauseOnArcConflict(session, async () => await this.rewriteArc(session));
+    if (!rewrite.clean) {
+      await this.write(session);
+      return `Nothing moved: the arc work changed since the last view and meets a new conflict.\n${await this.view()}`;
+    }
+    const arcPlan = rewrite.value;
     const carried = blockers.carried;
     const before = await repository.readTreeFiles(session.oldHead, carried);
+    const stack = await this.ownStackMove(session, arcPlan);
     const captured = new Map<string, Buffer | null>();
     for (const file of carried) {
       captured.set(file, await fs.readFile(path.join(repository.root, ...file.split("/"))).catch((error: NodeJS.ErrnoException) => {
@@ -367,11 +424,12 @@ export default class WorkbenchGitIntegrationSession {
       await restoreCaptured();
       throw error;
     }
-    const conflicted = await this.carry(session.newHead, before, captured);
+    const conflicted = await this.carry(session.newHead, before, captured, stack);
     await this.end();
+    const rewritten = Object.keys(session.rewritten).length;
     return [
       `Moved ${session.headRef.slice("refs/heads/".length)} ${applied.fromSha.slice(0, 12)} -> ${applied.toSha.slice(0, 12)}.`,
-      ...rewritten.size ? [`Rewrote ${rewritten.size} local commits.`] : [],
+      ...rewritten ? [`Rewrote ${rewritten} local commits.`] : [],
       ...carried.length ? [`Carried ${carried.length} dirty files.`] : [],
       ...conflicted.length ? ["Carried files with conflict markers to resolve in place:", ...conflicted.map(file => `  ${file}`)] : [],
       ...applied.warnings.map(warning => `Warning: ${String(warning)}`),
@@ -379,9 +437,36 @@ export default class WorkbenchGitIntegrationSession {
     ].join("\n");
   }
 
-  /** Three-way merges each carried file (old HEAD, new HEAD, captured edit) back into the worktree. */
-  private async carry(newHead: string, before: ReadonlyMap<string, GitTreeFile | null>, captured: ReadonlyMap<string, Buffer | null>) {
-    const after = await this.repository.readTreeFiles(newHead, [...captured.keys()]);
+  /**
+   * The caller's own stack tip before and after the arc remap, with the paths it holds over the old HEAD; null unless the
+   * remap moved a tip built on the old HEAD.
+   */
+  private async ownStackMove(session: Session, arcPlan: GitArcHistoryRewritePlan | null) {
+    const oldTip = (await this.options.listClaims()).find(claim => claim.threadId === this.options.threadId)?.stackTip ?? null;
+    const newTip = oldTip ? arcPlan?.commits.get(oldTip) : undefined;
+    if (!oldTip || !newTip || !await this.repository.isAncestor(session.oldHead, oldTip)) return null;
+    return { oldTip, newTip, paths: new Set(await this.repository.listAllChangedPaths(session.oldHead, oldTip)) };
+  }
+
+  /**
+   * Three-way merges each carried file (old HEAD, new HEAD, captured edit) back into the worktree. Files the caller's
+   * stack holds merge between its old and new tips instead, since the tip is their baseline and holds any resolution.
+   */
+  private async carry(
+    newHead: string,
+    headBefore: ReadonlyMap<string, GitTreeFile | null>,
+    captured: ReadonlyMap<string, Buffer | null>,
+    stack: { oldTip: string; newTip: string; paths: ReadonlySet<string> } | null,
+  ) {
+    const files = [...captured.keys()];
+    const stacked = stack ? files.filter(file => stack.paths.has(file)) : [];
+    const [headAfter, tipBefore, tipAfter] = await Promise.all([
+      this.repository.readTreeFiles(newHead, files),
+      stack ? this.repository.readTreeFiles(stack.oldTip, stacked) : new Map<string, GitTreeFile | null>(),
+      stack ? this.repository.readTreeFiles(stack.newTip, stacked) : new Map<string, GitTreeFile | null>(),
+    ]);
+    const before = new Map([...headBefore, ...tipBefore]);
+    const after = new Map([...headAfter, ...tipAfter]);
     const conflicted: string[] = [];
     const workspace = path.join(path.dirname(this.scratchRoot), `${path.basename(this.scratchRoot)}-carry`);
     await this.scratchDirectory(workspace);

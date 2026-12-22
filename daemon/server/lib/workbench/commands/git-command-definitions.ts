@@ -208,7 +208,7 @@ const thread = defineWorkbenchAgentCommand({
 });
 
 const integrateStart = defineWorkbenchAgentCommand({
-  description: "Start integrating incoming commits into the checked-out branch, from its upstream or a peer daemon's same-named branch. Replays local commits (or adds one merge commit with --merge) in memory; nothing in the worktree moves until apply.",
+  description: "Start integrating incoming commits into the checked-out branch, from its upstream or a peer daemon's same-named branch. Replays local commits and the arc work built on them (or adds one merge commit with --merge) in memory; conflicts pause in scratch files and nothing in the worktree moves until apply.",
   helpGroups: ["git"],
   mcpDeferred: true,
   mcpWorkdir: true,

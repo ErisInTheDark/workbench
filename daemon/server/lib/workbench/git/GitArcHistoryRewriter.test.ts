@@ -1,6 +1,6 @@
 /*
- * Exports: none. Tests protect frozen stash merge bases, process document backups and recorded origins during history
- * remapping.
+ * Exports: none. Tests protect frozen stash merge bases, process document backups, recorded origins, stack tips
+ * recomposing from sealed proposals and settled proposals never conflicting during history remapping.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -101,4 +101,36 @@ test("history replacement remaps the caller checkpoint but keeps adopted frozen 
   const preserved = (await new GitArcRegistry(repository).find({ threadId: "parent" }))?.savedStash;
   assert.equal(preserved?.checkpointCommit,
     rewrite.commits.get(owner.savedStash.checkpointCommit) ?? owner.savedStash.checkpointCommit);
+});
+
+test("a stack tip under rewritten history holds its sealed proposal merged onto the rewrite, and settled proposals never block it", async context => {
+  const fixture = await new GitTestFixtureCache().copyFresh(CONTROLLER_BASE_FIXTURE);
+  context.after(fixture.dispose);
+  const repository = await WorkbenchGitRepository.open(fixture.root);
+  const controller = new WorkbenchGitCheckpointController();
+  const owner = { cwd: fixture.root, threadId: "owner" };
+  const write = (file: string, content: string) => fs.writeFile(path.join(fixture.root, file), content);
+  const base = (await repository.currentHead())!;
+  await write("one.txt", "top\nmid\nbottom\n");
+  await repository.run(["commit", "-qam", "head"]);
+  const head = (await repository.currentHead())!;
+  await controller.createAndStartPlan({ ...owner, intentName: "layer", paths: ["one.txt", "two.txt"] });
+  await write("two.txt", "mine\n");
+  const rescinded = await controller.createProposal({ ...owner, title: "dropped", description: "", paths: ["two.txt"] });
+  await controller.rescindProposal({ ...owner, proposalId: rescinded.proposalId });
+  await write("one.txt", "TOP\nmid\nbottom\n");
+  await controller.createProposal({ ...owner, title: "sealed", description: "", paths: ["one.txt"] });
+  const { stackTip } = await controller.stackArc({ ...owner, title: "layer" });
+
+  await write("one.txt", "top\nmid\nBOTTOM\n");
+  await write("two.txt", "theirs\n");
+  const rewritten = await repository.createCommitFromTree(await repository.writeScopedWorktreeTree(["one.txt", "two.txt"], head), base, "head rewritten");
+  const rewrite = await GitObjectReadSession.run(async () => {
+    const prepared = await new GitArcHistoryRewriter(repository).prepare(new Map([[head, rewritten]]));
+    await repository.updateRefs(prepared.updates, prepared.deletes);
+    return prepared;
+  });
+  const tip = rewrite.commits.get(stackTip!);
+  assert.ok(tip);
+  assert.equal((await repository.readTreeFiles(tip, ["one.txt"])).get("one.txt")?.bytes.toString("utf8"), "TOP\nmid\nBOTTOM\n");
 });

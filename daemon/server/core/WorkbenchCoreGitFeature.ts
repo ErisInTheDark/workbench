@@ -157,7 +157,7 @@ export default class WorkbenchCoreGitFeature {
       transitions,
       integrations: {
         listClaims: async repository => (await new GitArcRegistry(repository, resolveGitArcIdentity).list())
-          .map(entry => ({ threadId: entry.threadId, paths: getGitArcLiveClaimPaths(entry) })),
+          .map(entry => ({ threadId: entry.threadId, paths: getGitArcLiveClaimPaths(entry), stackTip: entry.stackTip ?? null })),
         waitForClaims: (attempt, signal) => gitArc.waitForClaimChanges(attempt, signal),
       },
       arcTransfers: {

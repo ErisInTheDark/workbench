@@ -3,9 +3,10 @@
  * - default GitArcHistoryRewriter: remap affected arc objects, reusing content when parent trees are unchanged; resolve
  *   rewritten commits forward through aliases and back through origins.
  * - GitArcHistoryRewritePlan: prepared ref updates, deletes, commit aliases and bounded warnings.
- * - GitArcHistoryRewriteOptions: refs excluded from remapping, whether settled proposal states stay frozen, and for
- *   rewrites that are not one-to-one, which commit holds each old commit's change, its origins, and whether stored
- *   commit identities stay as they were.
+ * - GitArcHistoryRewriteOptions: refs excluded from remapping, whether settled proposal states stay frozen, the merge
+ *   every three-way remap goes through, and for rewrites that are not one-to-one, which commit holds each old commit's
+ *   change, its origins, and whether stored commit identities stay as they were.
+ * - GitArcRewriteMerge: one three-way merge a rewrite needs, named for whoever resolves its conflicts.
  * - remapGitArcClaimLossHead: preserve frozen stash bases and remap ordinary loss boundaries.
  * - oneToOneOrigins: the origins an amend or replay records, each new commit from the one it replaced.
  * - COMMIT_REWRITE_MAP_REF: durable commit alias ref; with Git arc state on, aliases live in its rewrites trie instead.
@@ -25,13 +26,16 @@ import {
   type CheckpointMetadata,
   GIT_ARC_THREAD_REFS,
   LEGACY_GIT_ARC_AGENT_REFS,
+  parseGitArcThreadRef,
   parseMarkedMetadata,
   proposalMessage,
   type ProposalMetadata,
+  proposalNamespace,
   remapArcOutcome,
   remapCheckpointMetadata,
   remapProposalMetadata,
   type ArcOutcome,
+  type StackLayerMetadata,
 } from "workbench-shared/workbench/git/git-arc-storage";
 
 export const COMMIT_REWRITE_MAP_REF = "refs/worktree/workbench/commit-rewrites";
@@ -63,7 +67,12 @@ export interface GitArcHistoryRewriteOptions {
   origins?: ReadonlyMap<string, readonly string[]>;
   /** False keeps stored commit identities (accepted, amended, superseding commits) for aliases and origins to answer. */
   remapCommitFacts?: boolean;
+  /** Every three-way merge the rewrite needs; a clean `mergeTree` that rejects on conflict by default. */
+  merge?: GitArcRewriteMerge;
 }
+
+/** `right`'s change since `base` merged onto `left`, as a tree; `subject` names the arc object being merged. */
+export type GitArcRewriteMerge = (base: string, left: string, right: string, subject: string) => Promise<string>;
 
 /** The origins of a one-to-one branch rewrite: each new commit came from the one it replaced. */
 export function oneToOneOrigins(branchCommits: ReadonlyMap<string, string>) {
@@ -184,9 +193,52 @@ export default class GitArcHistoryRewriter {
       if (!tree) throw new Error(commitBatch.errors.get(commit) ?? "Rewrite parent tree is unavailable.");
       return tree;
     };
+    const merge: GitArcRewriteMerge = options.merge ?? (async (base, left, right) => await this.repository.mergeTree(base, left, right));
+    type ArcRef = (typeof refs)[number];
+    const proposalsByRef = new Map(proposalRefs.map(entry => [entry.ref, entry]));
+    const layerOfProposal = new Map<string, StackLayerMetadata>();
+    const proposalSubject = (entry: ArcRef, metadata: ProposalMetadata | null) => {
+      const proposalId = metadata?.proposalId ?? entry.ref.slice(entry.ref.lastIndexOf("/") + 1);
+      const title = metadata?.title ? ` "${metadata.title}"` : "";
+      const layer = layerOfProposal.get(entry.ref);
+      const owner = layer?.threadId ?? parseGitArcThreadRef(entry.ref)?.threadId ?? entry.ref;
+      return layer
+        ? `sealed proposal ${proposalId}${title} (layer "${layer.title}", thread ${owner})`
+        : `proposal ${proposalId}${title} (thread ${owner})`;
+    };
+    const proposalTrees = new Map<string, Promise<string | null>>();
+    const rewriteProposalTree = async (entry: ArcRef, oldCommit: GitCommitIdentity, metadata: ProposalMetadata | null) => {
+      const oldParent = oldCommit.parents[0] ?? null;
+      const newParent = oldParent === null ? undefined : commits.get(oldParent);
+      // A committed proposal mirrors its commit's tree, so that commit's rewrite already carries any resolved conflicts.
+      const committed = metadata?.committedSha ?? null;
+      const rewrittenCommit = committed === null ? undefined : facts.get(committed);
+      if (committed !== null && rewrittenCommit && oldCommit.tree === treeOf(committed)) return treeOf(rewrittenCommit);
+      // An amend's tree holds its target's content, so a rewritten target (which includes any rewritten parent) must flow in.
+      const oldTarget = metadata?.amendTargetSha ?? null;
+      const newTarget = oldTarget === null ? undefined : facts.get(oldTarget);
+      const [base, left] = oldTarget !== null && newTarget
+        ? [oldTarget, newTarget]
+        : newParent && oldParent && treeOf(newParent) !== treeOf(oldParent) ? [oldParent, newParent] : [null, null];
+      if (base === null || left === null) return oldCommit.tree;
+      // Dead proposals are history: making anyone resolve their conflicts helps nobody, so they keep their old state.
+      if (metadata && metadata.status !== "proposed" && metadata.status !== "committed") return null;
+      return await merge(base, left, entry.value, proposalSubject(entry, metadata));
+    };
+    /** The tree a proposal moves to, once per proposal; null keeps a settled proposal that would need a merge as it was. */
+    const proposalTree = (entry: ArcRef, oldCommit: GitCommitIdentity, metadata: ProposalMetadata | null) => {
+      let tree = proposalTrees.get(entry.ref);
+      if (!tree) {
+        tree = rewriteProposalTree(entry, oldCommit, metadata);
+        proposalTrees.set(entry.ref, tree);
+      }
+      return tree;
+    };
     const pendingCheckpoints: Array<{
-      entry: (typeof checkpointRefs)[number];
+      entry: ArcRef;
       oldCommit: GitCommitIdentity;
+      /** Readable single-parent proposals a stack tip seals, in sealing order. */
+      stackProposals: Array<{ entry: ArcRef; metadata: ProposalMetadata; oldCommit: GitCommitIdentity }>;
       /** Every full commit id the message names: a superset of the metadata commits remapping can change. */
       tokens: Set<string>;
     }> = [];
@@ -198,14 +250,25 @@ export default class GitArcHistoryRewriter {
         continue;
       }
       if (oldCommit.parents.length > 1) continue;
-      pendingCheckpoints.push({ entry, oldCommit, tokens: commitTokens(oldCommit.message) });
+      const stackLayer = oldCommit.message.includes("\"stackLayer\"")
+        ? parseMarkedMetadata<CheckpointMetadata>(oldCommit.message, CHECKPOINT_METADATA_MARKER)?.stackLayer ?? null
+        : null;
+      const stackProposals = (stackLayer?.proposalIds ?? []).flatMap(proposalId => {
+        const proposal = proposalsByRef.get(`${proposalNamespace(stackLayer!.threadId)}/${proposalId}`);
+        const proposalCommit = proposal && commitBatch.commits.get(proposal.value);
+        const metadata = proposalCommit && parseMarkedMetadata<ProposalMetadata>(proposalCommit.message, PROPOSAL_METADATA_MARKER);
+        if (!proposal || !proposalCommit || !metadata || proposalCommit.parents.length > 1) return [];
+        layerOfProposal.set(proposal.ref, stackLayer!);
+        return [{ entry: proposal, metadata, oldCommit: proposalCommit }];
+      });
+      pendingCheckpoints.push({ entry, oldCommit, stackProposals, tokens: commitTokens(oldCommit.message) });
     }
     // Remapping only changes commits already rewritten, so a message naming none of them needs no decode.
     const namesRewrittenCommit = (tokens: ReadonlySet<string>) => {
       for (const token of tokens) if (commits.has(token)) return true;
       return false;
     };
-    const rewriteCheckpoint = async ({ entry, oldCommit, tokens }: (typeof pendingCheckpoints)[number]) => {
+    const rewriteCheckpoint = async ({ entry, oldCommit, stackProposals, tokens }: (typeof pendingCheckpoints)[number]) => {
       const oldParent = oldCommit.parents[0] ?? null;
       const newParent = oldParent === null ? undefined : commits.get(oldParent);
       if (!newParent && !namesRewrittenCommit(tokens)) return;
@@ -220,9 +283,18 @@ export default class GitArcHistoryRewriter {
       if (newParent && oldParent) {
         const parentContentChanged = treeOf(newParent) !== treeOf(oldParent);
         if (!metadata) {
-          if (parentContentChanged) tree = await this.repository.mergeTree(oldParent, newParent, entry.value);
+          if (parentContentChanged) tree = await merge(oldParent, newParent, entry.value, `checkpoint ${entry.ref}`);
         } else if (!metadata.scopePaths.length) {
           tree = treeOf(newParent);
+        } else if (parentContentChanged && stackProposals.length) {
+          // A tip is its parent plus its sealed proposals, so it must hold their rewrites, not stale copies of their paths.
+          const sources = [{ paths: metadata.scopePaths, source: entry.value }];
+          for (const proposal of stackProposals) {
+            if (options.freezeSettledProposals && proposal.metadata.status !== "proposed") continue;
+            const proposalTreeId = await proposalTree(proposal.entry, proposal.oldCommit, proposal.metadata);
+            if (proposalTreeId !== null) sources.push({ paths: proposal.metadata.paths, source: proposalTreeId });
+          }
+          tree = (await this.repository.writeTreeWithPathSources(newParent, sources)).tree;
         } else if (parentContentChanged || oldCommit.tree !== treeOf(oldParent)) {
           // Full checkpoints may capture incidental dirt outside their declared rewrite scope.
           tree = await this.repository.writeTreeWithPathsFromSource(newParent, entry.value, metadata.scopePaths);
@@ -243,13 +315,13 @@ export default class GitArcHistoryRewriter {
         updates.push({ newValue: next, oldValue: null, ref: nextRef });
       }
     };
-    // Dependency order in one pass (Kahn): a checkpoint waits for every pending checkpoint its parent or message names,
-    // including every ref sharing that commit, so remapping always sees rewritten dependencies.
+    // Dependency order in one pass (Kahn): a checkpoint waits for every pending checkpoint its parent, message or sealed
+    // proposals' parents name, including every ref sharing that commit, so remapping always sees rewritten dependencies.
     const pendingByValue = new Map<string, number>();
     for (const { entry } of pendingCheckpoints) pendingByValue.set(entry.value, (pendingByValue.get(entry.value) ?? 0) + 1);
     const dependents = new Map<string, number[]>();
-    const blockers = pendingCheckpoints.map(({ entry, oldCommit, tokens }, index) => {
-      const dependencies = new Set([oldCommit.parents[0], ...tokens]
+    const blockers = pendingCheckpoints.map(({ entry, oldCommit, stackProposals, tokens }, index) => {
+      const dependencies = new Set([oldCommit.parents[0], ...tokens, ...stackProposals.map(proposal => proposal.oldCommit.parents[0])]
         .filter((dependency): dependency is string => Boolean(dependency && dependency !== entry.value && pendingByValue.has(dependency))));
       for (const dependency of dependencies) {
         const waiting = dependents.get(dependency);
@@ -332,19 +404,8 @@ export default class GitArcHistoryRewriter {
       const metadataChanged = remapped && proposalMessage(remapped) !== proposalMessage(metadata!);
       if (!newParent && !metadataChanged) continue;
       const parent = newParent ?? oldParent;
-      // A committed proposal mirrors its commit's tree, so that commit's rewrite already carries any resolved conflicts.
-      const committed = metadata?.committedSha ?? null;
-      const rewrittenCommit = committed === null ? undefined : facts.get(committed);
-      // An amend's tree holds its target's content, so a rewritten target (which includes any rewritten parent) must flow in.
-      const oldTarget = metadata?.amendTargetSha ?? null;
-      const newTarget = oldTarget === null ? undefined : facts.get(oldTarget);
-      const tree = committed !== null && rewrittenCommit && oldCommit.tree === treeOf(committed)
-        ? treeOf(rewrittenCommit)
-        : oldTarget !== null && newTarget
-        ? await this.repository.mergeTree(oldTarget, newTarget, entry.value)
-        : newParent && oldParent && treeOf(newParent) !== treeOf(oldParent)
-        ? await this.repository.mergeTree(oldParent, newParent, entry.value)
-        : oldCommit.tree;
+      const tree = await proposalTree(entry, oldCommit, metadata);
+      if (tree === null) continue;
       const next = await this.repository.createCommitFromTree(tree, parent, remapped ? proposalMessage(remapped) : oldCommit.message, oldCommit);
       rewrote(entry.value, next);
       preparedTrees.set(next, tree);
