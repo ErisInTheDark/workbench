@@ -6,7 +6,7 @@
 
 import type { ParsedBlock } from "./markdown-parse";
 
-const CONTAINER_TYPES: ReadonlySet<ParsedBlock["type"]> = new Set(["details", "notice", "plan"]);
+const CONTAINER_TYPES: ReadonlySet<ParsedBlock["type"]> = new Set(["details", "notice", "plan", "suggestion"]);
 
 /** A shown container may still be streaming inside, so its content keeps being held; every other shown block is complete. */
 export function holdsInside(block: ParsedBlock) {
@@ -25,6 +25,11 @@ function hasContent(blocks: readonly ParsedBlock[]) {
 function heldFrontier(block: ParsedBlock, parseChildren: (markdown: string) => ParsedBlock[]): ParsedBlock | null {
   if (block.type === "ul" || block.type === "ol") {
     return block.items.length > 1 ? { ...block, items: block.items.slice(0, -1) } : null;
+  }
+  if (block.type === "suggestion") {
+    // Once the new side has begun, the old side above it is complete.
+    if (block.old && block.new) return block;
+    return hasContent(holdStreamingBlocks(parseChildren(block.new || block.old), parseChildren)) ? block : null;
   }
   if (holdsInside(block) && "text" in block) {
     return hasContent(holdStreamingBlocks(parseChildren(block.text), parseChildren)) ? block : null;

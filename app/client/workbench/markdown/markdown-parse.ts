@@ -1592,16 +1592,14 @@ function parseBlocksFromLines(
 
     pending = { count: blocks.length, start: index, tight: blankLineCount === 0 && blocks.some((block) => !isBreakBlock(block)) };
 
-    if (isEditorProfile(options)) {
-      const suggestion = readSuggestionBlock(lines, index);
-      if (suggestion) {
-        maybePushCommentBreak(blocks, blankLineCount, "suggestion");
-        maybePushStandardBreak(blocks, blankLineCount, "suggestion");
-        blankLineCount = 0;
-        blocks.push({ type: "suggestion", ...suggestion.suggestion });
-        index = suggestion.nextIndex;
-        continue;
-      }
+    const suggestion = readSuggestionBlock(lines, index, Boolean(options.partial));
+    if (suggestion) {
+      maybePushCommentBreak(blocks, blankLineCount, "suggestion");
+      maybePushStandardBreak(blocks, blankLineCount, "suggestion");
+      blankLineCount = 0;
+      blocks.push({ type: "suggestion", ...suggestion.suggestion });
+      index = suggestion.nextIndex;
+      continue;
     }
 
     if (isThreadStateChangeLine(line, options)) {
@@ -1765,7 +1763,7 @@ function parseBlocksFromLines(
       && !(isEditorProfile(options) && paragraphLines.length > 0 && SETEXT_UNDERLINE.test(lines[index]))
       && (lines[index].trim() || (isEditorProfile(options) && paragraphLines.length > 0 && HARD_BREAK_BLANK_LINE.test(lines[index])))
       && !isBlockCommentLine(lines[index])
-      && !(isEditorProfile(options) && readSuggestionBlock(lines, index))
+      && !readSuggestionBlock(lines, index, Boolean(options.partial))
       && !isThreadStateChangeLine(lines[index], options)
       && !isThreadPlanOpenLine(lines[index], options)
       && !isThreadPlanCloseLine(lines[index])

@@ -4,7 +4,7 @@
  * - ThreadRenderOptions: parse options plus the live reveal cursor that animates newly streamed text and framed blocks in document order, the frontier caret, and per-paragraph holding.
  * - ThreadComponentContext: message identity and source spans for native component rendering.
  * - ThreadComponentRenderer: the message-owned native component renderer.
- * - renderThreadMarkdown: render parsed markdown, inline content (including icon and colour markup, and thread ids as thread chips) and interactive code headers; top-level section breaks host section-action slots; partial text renders its stream frontier.
+ * - renderThreadMarkdown: render parsed markdown (suggestion blocks included), inline content (including icon and colour markup, and thread ids as thread chips) and interactive code headers; top-level section breaks host section-action slots; partial text renders its stream frontier.
  * - renderThreadInlineMarkdown: render inline markdown without a block container.
  */
 
@@ -51,6 +51,7 @@ import ThreadNotice from "./ThreadNotice";
 import ThreadPlanSummary from "./ThreadPlanSummary";
 import ThreadPreviewFrame from "./ThreadPreviewFrame";
 import ThreadRevealText, { ThreadRevealBlock, ThreadStreamCaret, ThreadStreamCaretSlot } from "./ThreadRevealText";
+import ThreadSuggestionBlock from "./ThreadSuggestionBlock";
 import ThreadVisFrame from "./ThreadVisFrame";
 import { tooltip } from "../../ui/tooltip-attributes";
 
@@ -679,6 +680,19 @@ function renderThreadNoticeBlock (block: Extract<ParsedBlock, { type: "notice" }
   );
 }
 
+function renderThreadSuggestionBlock (block: Extract<ParsedBlock, { type: "suggestion" }>, options: ThreadRenderOptions, keyPrefix: string) {
+  // The new side is written after the old one, so only it can still be streaming once it has begun.
+  const removedOptions = block.new ? settledOptions(options) : options;
+  return (
+    <ThreadSuggestionBlock
+      added={block.new ? renderThreadMarkdownBlocks(block.new, options, `${keyPrefix}-added`) : null}
+      className={BLOCK_SPACING_CLASS}
+      key={keyPrefix}
+      removed={block.old ? renderThreadMarkdownBlocks(block.old, removedOptions, `${keyPrefix}-removed`) : null}
+    />
+  );
+}
+
 function getCodeBlockLanguageToken(language: string) {
   return language.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
 }
@@ -937,7 +951,7 @@ function renderThreadBlock (
         </p>
       );
     case "suggestion":
-      return null;
+      return renderThreadSuggestionBlock(block, options, keyPrefix);
     case "ul":
       return renderThreadListBlock(block, options, keyPrefix);
     case "ol":

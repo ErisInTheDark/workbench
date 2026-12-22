@@ -46,6 +46,13 @@ test("a streaming list shows only its completed items", () => {
   assert.deepEqual(shown("- one\n- two\n- three ar"), ["ul:one|two"]);
 });
 
+test("a streaming suggestion waits for a complete block, then shows its finished old side once the new side starts", () => {
+  assert.deepEqual(shown("intro\n\n<del>\n\nold still arriving"), ["paragraph:intro"]);
+  assert.deepEqual(shown("intro\n\n<del>\n\nold done\n\nmore old"), ["paragraph:intro", "suggestion"]);
+  assert.deepEqual(shown("intro\n\n<del>\n\nold\n\n</del>\n<ins>\n\nnew still arriving"), ["paragraph:intro", "suggestion"]);
+  assert.deepEqual(shown("intro\n\n<ins>\n\nnew still arriving"), ["paragraph:intro"]);
+});
+
 test("code blocks are held whole until something follows them", () => {
   assert.deepEqual(shown("before\n\n```ts\nconst a = 1;"), ["paragraph:before"]);
 });

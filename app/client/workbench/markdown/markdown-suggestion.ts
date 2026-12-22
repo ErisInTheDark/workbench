@@ -2,7 +2,7 @@
  * Exports:
  * - MarkdownSuggestion: a proposed replacement of whole blocks; an empty side means pure insertion or deletion.
  * - formatSuggestion: write a suggestion as a `<del>` block directly followed by an `<ins>` block.
- * - readSuggestionBlock: read a suggestion starting at a line index, or null when the lines do not hold one.
+ * - readSuggestionBlock: read a suggestion starting at a line index, or null when the lines do not hold one; partial text reads an unclosed side to its end.
  */
 
 export interface MarkdownSuggestion {
@@ -20,8 +20,8 @@ function trimBlankEdgeLines(lines: readonly string[]) {
   return lines.slice(start, end).join("\n");
 }
 
-/** Lines up to the closing tag, which never counts inside a fenced code block. */
-function collectTagBody(lines: readonly string[], startIndex: number, tag: "del" | "ins") {
+/** Lines up to the closing tag, which never counts inside a fenced code block; `partial` text still streaming may not have it yet. */
+function collectTagBody(lines: readonly string[], startIndex: number, tag: "del" | "ins", partial: boolean) {
   let fence: string | null = null;
   for (let index = startIndex; index < lines.length; index += 1) {
     const line = lines[index]!;
@@ -38,16 +38,16 @@ function collectTagBody(lines: readonly string[], startIndex: number, tag: "del"
       return { body: trimBlankEdgeLines(lines.slice(startIndex, index)), nextIndex: index + 1 };
     }
   }
-  return null;
+  return partial ? { body: trimBlankEdgeLines(lines.slice(startIndex)), nextIndex: lines.length } : null;
 }
 
-export function readSuggestionBlock(lines: readonly string[], index: number) {
+export function readSuggestionBlock(lines: readonly string[], index: number, partial = false) {
   const opener = lines[index]?.trim();
   if (opener !== "<del>" && opener !== "<ins>") {
     return null;
   }
 
-  const first = collectTagBody(lines, index + 1, opener === "<del>" ? "del" : "ins");
+  const first = collectTagBody(lines, index + 1, opener === "<del>" ? "del" : "ins", partial);
   if (!first) {
     return null;
   }
@@ -56,7 +56,7 @@ export function readSuggestionBlock(lines: readonly string[], index: number) {
     return { suggestion: { old: "", new: first.body } satisfies MarkdownSuggestion, nextIndex: first.nextIndex };
   }
 
-  const insertion = lines[first.nextIndex]?.trim() === "<ins>" ? collectTagBody(lines, first.nextIndex + 1, "ins") : null;
+  const insertion = lines[first.nextIndex]?.trim() === "<ins>" ? collectTagBody(lines, first.nextIndex + 1, "ins", partial) : null;
   return {
     suggestion: { old: first.body, new: insertion?.body ?? "" } satisfies MarkdownSuggestion,
     nextIndex: insertion?.nextIndex ?? first.nextIndex,

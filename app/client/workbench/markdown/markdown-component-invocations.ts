@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - listMarkdownComponentInvocations: the component invocations thread markdown draws as blocks, inside notices,
- *   details, plans and lists too, so a component body can resolve them before it is shown.
+ *   details, plans, suggestion sides and lists too, so a component body can resolve them before it is shown.
  */
 import { parseBlocks, type ParsedBlock } from "./markdown-parse";
 
@@ -11,6 +11,7 @@ export function listMarkdownComponentInvocations(markdown: string): string[] {
     for (const block of blocks) {
       if (block.type === "component") invocations.add(block.text);
       else if (block.type === "notice" || block.type === "details" || block.type === "plan") walk(parseBlocks(block.text, { profile: "thread" }));
+      else if (block.type === "suggestion") for (const side of [block.old, block.new]) walk(parseBlocks(side, { profile: "thread" }));
       else if (block.type === "ul" || block.type === "ol") for (const item of block.items) walk(item.children);
     }
   };

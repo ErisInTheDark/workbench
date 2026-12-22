@@ -1,5 +1,5 @@
 /*
- * No production exports. Regression wards protect thread emphasis delimiter pairing, colour tag streaming, fenced code scoping and editor-profile separation.
+ * No production exports. Regression wards protect thread emphasis delimiter pairing, colour tag streaming, fenced code scoping, thread block suggestions and editor-profile separation.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -231,6 +231,20 @@ test("editor markdown only reads its review html tags so saves never rewrite oth
   for (const markdown of ["<b>x</b>", "<u>x</u>", "<DEL>x</DEL>", "a<br>b"]) {
     assert.deepEqual(parseInlineMarkdown(markdown), [{ text: markdown, type: "text" }], markdown);
   }
+});
+
+test("thread markdown reads block suggestions; inline and unclosed tags stay as they were", () => {
+  const thread = { profile: "thread" } as const;
+  const suggestions = (markdown: string, options: { partial?: boolean; profile: "thread" } = thread) =>
+    parseBlocks(markdown, options).flatMap(block => block.type === "suggestion" ? [{ new: block.new, old: block.old }] : []);
+
+  assert.deepEqual(suggestions("before\n\n<del>\n\n- old\n\n</del>\n<ins>\n\n- new\n\n</ins>\n\nafter"), [{ new: "- new", old: "- old" }]);
+  assert.deepEqual(suggestions("<ins>\nadded\n</ins>"), [{ new: "added", old: "" }]);
+  assert.deepEqual(suggestions("<del>\nremoved\n</del>"), [{ new: "", old: "removed" }]);
+  assert.deepEqual(suggestions("```md\n<del>\nx\n</del>\n```"), []);
+  assert.deepEqual(parseInlineMarkdown("a <del>b</del> <ins>c</ins>", thread).map(node => node.type), ["text", "delete", "text", "insert"]);
+  assert.deepEqual(suggestions("<del>\nnever closed"), []);
+  assert.deepEqual(suggestions("<del>\nold\n</del>\n<ins>\nnew so", { partial: true, profile: "thread" }), [{ new: "new so", old: "old" }]);
 });
 
 test("incomplete and unsupported thread disclosures remain literal", () => {
