@@ -294,17 +294,22 @@ export default class GitCheckpointStore {
 
   /**
    * The one writer of proposal state commits: records per-file totals from `baseCommit` to `tree` so summaries never
-   * need diff hydration. A transition of `previous` over the same content reuses its recorded totals.
+   * need diff hydration. A transition of `previous` over the same content reuses its recorded totals, and `changes`
+   * supplies totals a caller already built for exactly that base, tree and paths.
    */
-  async createProposalCommit(tree: string, metadata: ProposalMetadata, options: { parent?: string | null; previous?: StoredProposal } = {}) {
+  async createProposalCommit(tree: string, metadata: ProposalMetadata, options: {
+    changes?: ProposalMetadata["changes"];
+    parent?: string | null;
+    previous?: StoredProposal;
+  } = {}) {
     const { parent = metadata.baseCommit, previous } = options;
-    const reusable = previous
+    const reusable = options.changes ?? (previous
       && previous.tree === tree
       && previous.metadata.baseCommit === metadata.baseCommit
       && previous.metadata.paths.length === metadata.paths.length
       && previous.metadata.paths.every((candidate, index) => candidate === metadata.paths[index])
       ? previous.metadata.changes
-      : undefined;
+      : undefined);
     const changes = reusable ?? await this.repository.buildChangeTotals(metadata.baseCommit, tree, metadata.paths);
     const recorded: ProposalMetadata = { ...metadata, changes };
     return {

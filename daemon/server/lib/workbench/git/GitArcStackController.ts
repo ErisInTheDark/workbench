@@ -514,9 +514,9 @@ export default class GitArcStackController {
     for (const proposal of pending) {
       tree = await this.repository.writeTreeWithPathsFromSource(tree, proposal.proposalCommit, proposal.metadata.paths);
     }
-    // Summaries live on the tip so stack cards never rehydrate each sealed proposal.
+    // Summaries live on the tip so stack cards never rehydrate each sealed proposal; proposals record them for this tree.
     const proposals = await Promise.all(pending.map(async ({ metadata, tree }): Promise<GitArcStackedProposal> => ({
-      changes: await this.repository.buildChangeTotals(metadata.baseCommit, tree, metadata.paths),
+      changes: metadata.changes ?? await this.repository.buildChangeTotals(metadata.baseCommit, tree, metadata.paths),
       description: metadata.description,
       proposalId: metadata.proposalId,
       title: metadata.title,

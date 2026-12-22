@@ -32,6 +32,7 @@ import GitObjectWriter from "./GitObjectWriter";
 import GitTreeObjects, { type GitTreeEdit } from "./GitTreeObjects";
 import type WorkbenchGitRepository from "./WorkbenchGitRepository";
 import { hasGitConflictMarkers } from "./git-conflict-markers";
+import gitRepositoryFacts from "./git-repository-facts";
 
 export interface GitHistorySource {
   id: string;
@@ -207,8 +208,8 @@ export default class GitHistoryRebuild<Session extends GitHistoryRebuildState> {
   // ---- storage ----
 
   private async gitFile(suffix: string) {
-    const gitDir = path.resolve(this.repository.root, (await this.repository.run(["rev-parse", "--git-dir"])).trim());
-    return path.join(gitDir, `workbench-${this.options.folder}`, `${slug(this.options.threadId)}${suffix}`);
+    const { gitDirectory } = await gitRepositoryFacts(this.repository.root);
+    return path.join(gitDirectory, `workbench-${this.options.folder}`, `${slug(this.options.threadId)}${suffix}`);
   }
 
   async readJson<T>(suffix: string, schema: z.ZodType<T>, fallback: T, label: string): Promise<T> {

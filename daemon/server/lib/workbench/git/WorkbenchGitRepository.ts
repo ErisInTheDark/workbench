@@ -57,8 +57,10 @@ import {
   isVirtualArcNamespace, listVirtualArcRefs, parseVirtualArcRef, readVirtualArcRef, stageVirtualArcRefs,
 } from "./arc-state/git-arc-state-refs";
 import { gitArcStateEnabled } from "./arc-state/git-arc-state-switch";
+import gitIgnoreCandidates from "./git-ignore-candidates";
 import readGitRef, { readGitSymbolicRef } from "./git-ref-files";
-import gitRepositoryFacts from "./git-repository-facts";
+import commitGitRefTransaction, { type GitRefTransactionChange } from "./git-ref-transaction";
+import gitRepositoryFacts, { resolveGitRepositoryRoot } from "./git-repository-facts";
 import { readGitRepositoryProcessState } from "./git-repository-process-state";
 import GitTreeObjects, { type GitTreeEdit } from "./GitTreeObjects";
 import { FILTERED_BLOB_BATCH_ARGS, parseFilteredBlobBatch, planFilteredBlobBatch } from "./filtered-blob-batch";
@@ -79,7 +81,7 @@ const CANONICAL_RELATIVE_PATH = /^(?!\.\.?(?:\/|$))[^/\\:]+(?:\/(?!\.\.?(?:\/|$)
 export const GIT_STATE_GENERATION_REF = "refs/worktree/workbench/state-generation";
 
 /** Real index paths and repository roots never move while their repository exists, so one process resolves each once. */
-const { realIndexPaths, repositoryRoots } = readGitRepositoryProcessState();
+const { repositoryRoots } = readGitRepositoryProcessState();
 /** Concurrent opens of one directory (every project at startup) share a single `rev-parse`. */
 const resolvingRoots = new Map<string, Promise<string>>();
 // Windows command lines cap near 32k characters; larger pathspec sets are batched or listed unscoped and filtered.
@@ -167,15 +169,9 @@ function halves<T>(values: readonly T[]) {
   return [values.slice(0, middle), values.slice(middle)] as const;
 }
 
-function realIndexPath(repository: WorkbenchGitRepository) {
-  let resolved = realIndexPaths.get(repository.root);
-  if (!resolved) {
-    resolved = repository.run(["rev-parse", "--path-format=absolute", "--git-path", "index"]).then(output => output.trim());
-    // Callers still receive the rejection; a failed lookup is just never cached.
-    resolved.catch(() => realIndexPaths.delete(repository.root));
-    realIndexPaths.set(repository.root, resolved);
-  }
-  return resolved;
+/** A worktree's real index sits in its own Git dir, which the repository's facts already name. */
+async function realIndexPath(repository: WorkbenchGitRepository) {
+  return path.join((await gitRepositoryFacts(repository.root)).gitDirectory, "index");
 }
 
 export interface GitHeadMovement {
@@ -345,11 +341,10 @@ export default class WorkbenchGitRepository {
   }
 
   private static async resolveRoot(key: string) {
-    const repoRoot = (await WorkbenchGitRepository.runAt(key, ["rev-parse", "--show-toplevel"])).trim();
-    if (!repoRoot) throw new Error("Unable to find Git repository root.");
-    const root = path.resolve(repoRoot);
+    const isKey = (root: string) => comparablePath(root) === comparablePath(key);
+    const root = await resolveGitRepositoryRoot(key, processEnvironment(key, process.env), isKey);
     // Only roots themselves are cached: a subdirectory could later become a nested repository of its own.
-    if (comparablePath(root) === comparablePath(key)) repositoryRoots.set(key, root);
+    if (isKey(root)) repositoryRoots.set(key, root);
     return root;
   }
 
@@ -471,11 +466,25 @@ export default class WorkbenchGitRepository {
   /** Paths the worktree's ignore rules exclude, judged as if nothing were tracked. */
   async listIgnoredUntrackedPaths(paths: readonly string[]) {
     if (!paths.length) return [];
+    return await this.checkIgnored(this.normalizePaths([...paths]), { index: false, env: process.env });
+  }
+
+  /** Env Git config is looked up with: one shape per repository, so every caller shares the same cached lookup. */
+  private gitConfigEnvironment(): NodeJS.ProcessEnv {
+    return { ...process.env, ...machineGitEnvironment(this.root) };
+  }
+
+  /**
+   * `git check-ignore` over only the paths it could call ignored, in input order; Git sees none of the provably
+   * unignored ones, and is not started when that is all of them.
+   */
+  private async checkIgnored(paths: readonly string[], { env, index, signal }: { env: NodeJS.ProcessEnv; index: boolean; signal?: AbortSignal }) {
+    const candidates = this.machine
+      ? paths
+      : await gitIgnoreCandidates(this.root, this.gitConfigEnvironment(), await gitRepositoryFacts(this.root), paths, { index });
+    if (!candidates.length) return [];
     const result = await this.runWithInputResult(
-      ["check-ignore", "-z", "--stdin", "--no-index"],
-      `${this.normalizePaths([...paths]).join("\0")}\0`,
-      process.env,
-      [0, 1],
+      ["check-ignore", "-z", ...index ? [] : ["--no-index"], "--stdin"], `${candidates.join("\0")}\0`, env, [0, 1], signal,
     );
     return result.exitCode === 1 ? [] : parseNullPaths(result.stdout);
   }
@@ -488,15 +497,8 @@ export default class WorkbenchGitRepository {
 
   async listIgnoredPaths(paths: string[]) {
     if (!paths.length) return [];
-    const normalized = this.normalizePaths(paths);
-    const result = await this.runWithInputResult(
-      ["check-ignore", "-z", "--stdin"],
-      `${normalized.join("\0")}\0`,
-      process.env,
-      [0, 1],
-    );
-    if (result.exitCode === 1) return [];
-    const ignoredPaths = parseNullPaths(result.stdout);
+    const ignoredPaths = await this.checkIgnored(this.normalizePaths(paths), { index: true, env: process.env });
+    if (!ignoredPaths.length) return [];
     const stagedDeletedPaths = new GitArcPathSet(parseNullPaths(await this.run([
       "diff", "--cached", "--name-only", "-z", "--diff-filter=D", "--no-renames", "--",
     ])));
@@ -810,8 +812,15 @@ export default class WorkbenchGitRepository {
       lines.push(`update ${GIT_STATE_GENERATION_REF} ${generationValue}${expected}`);
     }
     lines.push("prepare", "commit", "");
+    const changes: GitRefTransactionChange[] = [
+      ...updates,
+      ...deletes.map(({ oldValue, ref }) => ({ newValue: null, oldValue, ref })),
+      ...generationValue ? [{ newValue: generationValue, oldValue: options.expectedStateGeneration, ref: GIT_STATE_GENERATION_REF }] : [],
+    ];
     try {
-      await this.runWithInput(["update-ref", "--stdin"], lines.join("\n"));
+      if (!await commitGitRefTransaction(this.root, this.gitConfigEnvironment(), await gitRepositoryFacts(this.root), changes)) {
+        await this.runWithInput(["update-ref", "--stdin"], lines.join("\n"));
+      }
       GitCommitRefLocator.observe(this.root, updates, deletes);
     } finally {
       // Even a rejected transaction may race other writers, so ref-derived memos never outlive a publication attempt.
@@ -942,8 +951,8 @@ export default class WorkbenchGitRepository {
     const stage = async (indexPath: string, fromCache: boolean) => {
       const env = { ...process.env, GIT_INDEX_FILE: indexPath };
       await retryWorktreeIndexing(async () => await this.run(["add", "-A", "--", "."], env, signal), { signal });
-      if (fromCache) await this.reconcileSnapshotIndex(base, env, signal);
-      const tree = (await this.run(["write-tree"], env, signal)).trim();
+      let tree = (await this.run(["write-tree"], env, signal)).trim();
+      if (fromCache && await this.reconcileSnapshotIndex(base, tree, env, signal)) tree = (await this.run(["write-tree"], env, signal)).trim();
       await cache.store(indexPath);
       return tree;
     };
@@ -964,22 +973,24 @@ export default class WorkbenchGitRepository {
   }
 
   /**
-   * Makes an index staged from the snapshot cache equal a fresh snapshot of `base`, which holds every unignored file plus
-   * the base's own ignored files still on disk: entries for files ignored since they were cached leave, and base files
-   * the cache dropped while they were missing return. Directories never return, since Git would stage ignored files inside.
+   * Makes an index staged from the snapshot cache, whose tree is `staged`, equal a fresh snapshot of `base`, which holds
+   * every unignored file plus the base's own ignored files still on disk: entries for files ignored since they were cached
+   * leave, and base files the cache dropped while they were missing return. Directories never return, since Git would
+   * stage ignored files inside. True when it changed the index, so `staged` no longer describes it.
    */
-  private async reconcileSnapshotIndex(base: string, env: NodeJS.ProcessEnv, signal?: AbortSignal) {
-    const fields = parseNullPaths(await this.run(["diff-index", "--cached", "--name-status", "--no-renames", "-z", base], env, signal));
-    const added: string[] = [];
-    const missing: string[] = [];
-    for (let index = 0; index + 1 < fields.length; index += 2) {
-      if (fields[index] === "A") added.push(fields[index + 1]!);
-      else if (fields[index] === "D") missing.push(fields[index + 1]!);
-    }
-    const ignored = added.length
-      ? await this.runWithInputResult(["check-ignore", "-z", "--no-index", "--stdin"], `${added.join("\0")}\0`, env, [0, 1], signal)
-      : null;
-    const leaving = ignored?.exitCode === 0 ? parseNullPaths(ignored.stdout) : [];
+  private async reconcileSnapshotIndex(base: string, staged: string, env: NodeJS.ProcessEnv, signal?: AbortSignal) {
+    // Only immutable trees are read, so a scope of its own serves snapshots taken after their operation's scope closed.
+    const { added, missing } = await GitObjectReadSession.detached(async () => {
+      const baseTree = await this.resolveTree(base);
+      const changed = await this.trees.changedPaths(baseTree, staged);
+      const [before, after] = await Promise.all([this.trees.entriesAt(baseTree, changed), this.trees.entriesAt(staged, changed)]);
+      return {
+        added: changed.filter(filePath => !before.get(filePath) && after.get(filePath)),
+        missing: changed.filter(filePath => before.get(filePath) && !after.get(filePath)),
+      };
+    });
+    signal?.throwIfAborted();
+    const leaving = added.length ? await this.checkIgnored(added, { index: false, env, ...signal ? { signal } : {} }) : [];
     if (leaving.length) await this.runWithInput(["update-index", "-z", "--force-remove", "--stdin"], `${leaving.join("\0")}\0`, env, signal);
     const returning: string[] = [];
     for (const filePath of missing) {
@@ -994,6 +1005,7 @@ export default class WorkbenchGitRepository {
         "add", "-A", "-f", "--pathspec-from-file=-", "--pathspec-file-nul",
       ], pathspecInput(returning), env, signal), { signal });
     }
+    return leaving.length > 0 || returning.length > 0;
   }
 
   async writeWorktreeSnapshot(signal?: AbortSignal): Promise<GitWorktreeSnapshot> {
@@ -1169,8 +1181,8 @@ export default class WorkbenchGitRepository {
       if (restored.length) await this.runWithInput(["update-index", "-z", "--index-info"], `${restored.join("\0")}\0`, env, signal);
     }
     await this.stageScopedPaths(paths, env, signal);
-    await this.reconcileSnapshotIndex(base, env, signal);
-    return (await this.run(["write-tree"], env, signal)).trim();
+    const staged = (await this.run(["write-tree"], env, signal)).trim();
+    return await this.reconcileSnapshotIndex(base, staged, env, signal) ? (await this.run(["write-tree"], env, signal)).trim() : staged;
   }
 
   /**
@@ -1280,10 +1292,7 @@ export default class WorkbenchGitRepository {
   private async listPatternIgnoredScopes(scopes: readonly string[], signal?: AbortSignal) {
     const candidates = scopes.filter(scope => scope && scope !== ".");
     if (!candidates.length) return [];
-    const result = await this.runWithInputResult(
-      ["check-ignore", "-z", "--no-index", "--stdin"], `${candidates.join("\0")}\0`, process.env, [0, 1], signal,
-    );
-    return result.exitCode === 1 ? [] : parseNullPaths(result.stdout);
+    return await this.checkIgnored(candidates, { index: false, env: process.env, ...signal ? { signal } : {} });
   }
 
   /** Whether every commit is reachable from `descendant`, in one walk; unreadable commits are never proven reachable. */

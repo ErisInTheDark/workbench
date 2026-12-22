@@ -20,6 +20,7 @@ import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-confor
 import GitArcHistoryRewriter, { oneToOneOrigins, type GitArcHistoryRewritePlan, type GitArcRewriteMerge } from "./GitArcHistoryRewriter";
 import GitObjectReadSession from "./GitObjectReadSession";
 import { hasGitConflictMarkers } from "./git-conflict-markers";
+import gitRepositoryFacts from "./git-repository-facts";
 import WorkbenchGitIntegration, { listDirtyPaths } from "./WorkbenchGitIntegration";
 import WorkbenchGitRepository, { GIT_STATE_GENERATION_REF, type GitTreeFile } from "./WorkbenchGitRepository";
 
@@ -98,8 +99,8 @@ export default class WorkbenchGitIntegrationSession {
   private get repository() { return this.options.repository; }
 
   private async sessionPath() {
-    const gitDir = path.resolve(this.repository.root, (await this.repository.run(["rev-parse", "--git-dir"])).trim());
-    return path.join(gitDir, "workbench-integrate", `${WorkbenchGitIntegrationSession.slug(this.options.threadId)}.json`);
+    const { gitDirectory } = await gitRepositoryFacts(this.repository.root);
+    return path.join(gitDirectory, "workbench-integrate", `${WorkbenchGitIntegrationSession.slug(this.options.threadId)}.json`);
   }
 
   private async read(): Promise<Session | null> {

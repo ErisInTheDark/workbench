@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - default GitObjectWriter: write loose Git objects and commits in-process (bookkeeping commits by a fixed actor, with no
- *   identity lookup), freshening ones already present; returns null where Git itself must decide.
+ *   identity lookup, others by Git's cached default identity), freshening ones already present; returns null where Git
+ *   itself must decide.
  * - GitCommitActorOverrides: optional author/committer fields applied over Git's default identity.
  * - formatGitRawDate: Git's raw date form with the local offset, e.g. `1759633402 +1300`.
  * - parseGitRawDate: epoch milliseconds of a Git raw date.
@@ -14,7 +15,7 @@ import zlib from "node:zlib";
 
 import { withBulkIo } from "../../bulk-io-lane";
 import GitObjectReadSession from "./GitObjectReadSession";
-import { gitProcesses } from "./GitProcessHost";
+import gitDefaultIdentity, { type GitIdentityActor as Actor } from "./git-default-identity";
 import gitRepositoryFacts from "./git-repository-facts";
 import { machineGitEnvironment } from "./machine-git-worktrees";
 
@@ -23,8 +24,6 @@ const deflate = promisify(zlib.deflate);
 const SYNC_DEFLATE_BYTES = 16 * 1_024;
 
 type ObjectType = "blob" | "commit" | "tree";
-interface Actor { date: string; email: string; name: string }
-interface DefaultIdentity { author: Actor; authorDateFromEnvironment: boolean; committer: Actor; committerDateFromEnvironment: boolean }
 
 export interface GitCommitActorOverrides {
   authorDate?: string;
@@ -36,7 +35,6 @@ export interface GitCommitActorOverrides {
 }
 
 const RAW_DATE = /^\d+ [+-]\d{4}$/u;
-const IDENT_LINE = /^(.*) <(.*)> (\d+ [+-]\d{4})$/u;
 
 export function formatGitRawDate(date: Date) {
   const offset = -date.getTimezoneOffset();
@@ -61,11 +59,6 @@ function isCrud(character: string) {
 /** Only fields Git would store unchanged are written in-process; anything Git would rewrite goes through Git. */
 function storesVerbatim(value: string) {
   return value.length > 0 && !/[<>\n\0]/u.test(value) && !isCrud(value[0]!) && !isCrud(value.at(-1)!);
-}
-
-function parseIdent(value: string | undefined): Actor | null {
-  const match = value ? IDENT_LINE.exec(value) : null;
-  return match ? { name: match[1]!, email: match[2]!, date: match[3]! } : null;
 }
 
 export default class GitObjectWriter {
@@ -164,34 +157,9 @@ export default class GitObjectWriter {
     return resolved;
   }
 
-  /** One `git var -l` per operation: Git's own resolution of env, config and commit encoding. */
+  /** Git's own resolution of env, config and commit encoding, checked once per operation. */
   private async defaultIdentity() {
-    return await GitObjectReadSession.memo(`git-var:${this.root}`, async (): Promise<DefaultIdentity | null> => {
-      let stdout: string;
-      try {
-        stdout = await gitProcesses.runText({ args: ["var", "-l"], cwd: this.root, env: this.env() });
-      } catch (error) {
-        // Expected when Git cannot determine an identity (a nonzero exit); commit-tree then reports that failure itself.
-        if (error && typeof error === "object" && "code" in error && typeof error.code === "number") return null;
-        throw error;
-      }
-      const values = new Map<string, string>();
-      for (const line of stdout.split(/\r?\n/u)) {
-        const separator = line.indexOf("=");
-        if (separator > 0) values.set(line.slice(0, separator).toLowerCase(), line.slice(separator + 1));
-      }
-      const encoding = values.get("i18n.commitencoding");
-      if (encoding && !/^utf-?8$/iu.test(encoding)) return null;
-      const author = parseIdent(values.get("git_author_ident"));
-      const committer = parseIdent(values.get("git_committer_ident"));
-      if (!author || !committer) return null;
-      return {
-        author,
-        authorDateFromEnvironment: Boolean(process.env.GIT_AUTHOR_DATE),
-        committer,
-        committerDateFromEnvironment: Boolean(process.env.GIT_COMMITTER_DATE),
-      };
-    });
+    return await GitObjectReadSession.memo(`git-var:${this.root}`, async () => await gitDefaultIdentity(this.root, this.env()));
   }
 }
 

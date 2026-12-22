@@ -2,6 +2,7 @@
  * Exports:
  * - default parseGitFileChangeOutput: decode combined NUL-delimited Git metadata and exact patches, identifying gitlinks for separate inspection.
  * - parseGitChangeTotalsOutput: decode NUL-delimited raw and numstat metadata into diff-free per-file totals.
+ * - fileChangeTotals: the same totals read from already-built changes, in path order.
  */
 import type { GitCheckpointFileChange } from "workbench-shared/workbench/git/checkpoint-contracts";
 import type { GitArcChangeTotal } from "workbench-shared/workbench/git/git-arc-receipts";
@@ -51,7 +52,15 @@ export function parseGitChangeTotalsOutput(output: string): GitArcChangeTotal[] 
   if (!output) return [];
   const { entries, offset } = readRawNumstat(output);
   if (offset() !== output.length) throw new Error("Git returned unexpected output after change counts.");
-  return entries.map(({ change: { additions, deletions, kind, path } }) => ({ additions, deletions, kind: kind.type, path }));
+  return entries.map(({ change }) => totalOf(change));
+}
+
+function totalOf({ additions, deletions, kind, path }: Omit<GitCheckpointFileChange, "diff">): GitArcChangeTotal {
+  return { additions, deletions, kind: kind.type, path };
+}
+
+export function fileChangeTotals(changes: readonly GitCheckpointFileChange[]) {
+  return changes.map(totalOf).sort((left, right) => left.path.localeCompare(right.path));
 }
 
 export default function parseGitFileChangeOutput(output: string): GitFileChangeOutput {

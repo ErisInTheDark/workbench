@@ -26,6 +26,7 @@ import GitArcRegistry, { REGISTRY_REF, getGitArcLiveClaimPaths, listGitArcUnclai
 import GitArcStackController, { type GitArcStackStatusResolver } from "./GitArcStackController";
 import GitArcStackEditor from "./GitArcStackEditor";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
+import { fileChangeTotals } from "./git-file-change-output";
 import GitCheckpointStore, {
   type GitArcProposalSummary,
   type StoredCheckpoint,
@@ -1241,8 +1242,8 @@ export default class GitArcProposalController {
       version: 2,
     };
     commitMessage(metadata.title, metadata.description);
-    const { commit: proposalCommit } = await store.createProposalCommit(proposalTree, metadata);
-    await buildProposalFileChanges(this.proposalDiffs, repository, metadata, proposalTree);
+    const fileChanges = await buildProposalFileChanges(this.proposalDiffs, repository, metadata, proposalTree);
+    const { commit: proposalCommit } = await store.createProposalCommit(proposalTree, metadata, { changes: fileChangeTotals(fileChanges) });
     // New proposals append so every still-pending proposal remains visible to the thread; a revival retires its original.
     const nextProposalIds = [...proposalIds.filter(id => id !== revivalTarget?.metadata.proposalId), proposalId];
     const retiredRevivalTarget = revivalTarget ? {

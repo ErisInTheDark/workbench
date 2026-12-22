@@ -3,6 +3,7 @@
  * - GitRepositoryFacts: where a repository's own Git dir, common dir and object store live, and its hash and ref formats.
  * - default gitRepositoryFacts: one `rev-parse` per repository root per process, shared by every in-process Git reader
  *   and writer.
+ * - resolveGitRepositoryRoot: a directory's worktree root, learning that root's facts in the same `rev-parse`.
  */
 import path from "node:path";
 
@@ -22,16 +23,12 @@ export interface GitRepositoryFacts {
 // Per-process: a repository's directories and formats never change while it exists.
 const known = new Map<string, Promise<GitRepositoryFacts>>();
 
-async function resolveFacts(root: string): Promise<GitRepositoryFacts> {
-  const stdout = await gitProcesses.runText({
-    args: [
-      "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--git-path", "objects",
-      "--show-object-format", "--show-ref-format",
-    ],
-    cwd: root,
-    env: { ...process.env, ...machineGitEnvironment(root) },
-  });
-  const [gitDirectory = "", commonDirectory = "", objects = "", format = "", refFormat = ""] = stdout.split(/\r?\n/u).map(line => line.trim());
+const FACT_ARGS = [
+  "--path-format=absolute", "--git-dir", "--git-common-dir", "--git-path", "objects", "--show-object-format", "--show-ref-format",
+];
+
+function parseFacts(root: string, lines: readonly string[]): GitRepositoryFacts {
+  const [gitDirectory = "", commonDirectory = "", objects = "", format = "", refFormat = ""] = lines;
   if (!gitDirectory || !commonDirectory || !objects || (format !== "sha1" && format !== "sha256")) {
     throw new Error(`Unsupported Git repository at ${root} (${format || "unknown format"}).`);
   }
@@ -46,12 +43,33 @@ async function resolveFacts(root: string): Promise<GitRepositoryFacts> {
   };
 }
 
-export default function gitRepositoryFacts(root: string): Promise<GitRepositoryFacts> {
-  let facts = known.get(root);
-  if (!facts) {
-    facts = resolveFacts(root);
-    known.set(root, facts);
-    facts.catch(() => { if (known.get(root) === facts) known.delete(root); });
-  }
+async function revParse(cwd: string, args: readonly string[], env: NodeJS.ProcessEnv) {
+  const stdout = await gitProcesses.runText({ args: ["rev-parse", ...args], cwd, env });
+  return stdout.split(/\r?\n/u).map(line => line.trim());
+}
+
+/** A failed lookup is forgotten, so the next caller retries. */
+function remember(root: string, facts: Promise<GitRepositoryFacts>) {
+  known.set(root, facts);
+  facts.catch(() => { if (known.get(root) === facts) known.delete(root); });
   return facts;
+}
+
+export default function gitRepositoryFacts(root: string): Promise<GitRepositoryFacts> {
+  return known.get(root) ?? remember(root, (async () => parseFacts(
+    root,
+    await revParse(root, FACT_ARGS, { ...process.env, ...machineGitEnvironment(root) }),
+  ))());
+}
+
+/**
+ * `cwd`'s worktree root. When `isRoot` accepts it (`cwd` is the root itself, so both lookups see one environment), the
+ * same `rev-parse` records its facts: opening a repository and reading it in-process costs one Git process, not two.
+ */
+export async function resolveGitRepositoryRoot(cwd: string, env: NodeJS.ProcessEnv, isRoot: (root: string) => boolean) {
+  const [top = "", ...facts] = await revParse(cwd, ["--show-toplevel", ...FACT_ARGS], env);
+  if (!top) throw new Error("Unable to find Git repository root.");
+  const root = path.resolve(top);
+  if (isRoot(root) && !known.has(root)) void remember(root, (async () => parseFacts(root, facts))());
+  return root;
 }

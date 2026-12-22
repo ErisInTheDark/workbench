@@ -71,12 +71,18 @@ export function parseMergeTreeOutput(stdout: string, clean: boolean): GitWorktre
   return mergeResult(tree, false, conflicts);
 }
 
+/** Set once the installed Git proved supported; an upgrade never makes it outdated, so only an outdated Git is checked again. */
+let supportedGit = false;
+
 export default class GitMergeTreeSession {
-  /** Checks the installed Git each time, so an upgrade takes effect on the next session without a reload. */
+  /** Rechecks an outdated Git each time, so an upgrade takes effect on the next session without a reload. */
   static async open(root: string, env: NodeJS.ProcessEnv, options: GitMergeTreeOptions) {
-    const version = GitVersion.parse(await gitProcesses.runText({ args: ["version"], cwd: root, env })) ?? "of unknown version";
-    if (!GitVersion.supported(version)) {
-      throw new Error(`Git ${version} is outdated; some features won't work until it is upgraded in Settings > Agents > Capabilities.`);
+    if (!supportedGit) {
+      const version = GitVersion.parse(await gitProcesses.runText({ args: ["version"], cwd: root, env })) ?? "of unknown version";
+      if (!GitVersion.supported(version)) {
+        throw new Error(`Git ${version} is outdated; some features won't work until it is upgraded in Settings > Agents > Capabilities.`);
+      }
+      supportedGit = true;
     }
     return new GitMergeTreeSession(await gitProcesses.open({ args: [...mergeTreeArgs(options), "--stdin"], cwd: root, env }));
   }

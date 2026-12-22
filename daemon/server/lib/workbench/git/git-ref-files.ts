@@ -5,6 +5,7 @@
  * - default readGitRef: resolve a ref name to its object id, following symbolic refs, without spawning Git for the
  *   files backend.
  * - readGitSymbolicRef: the ref a symbolic ref such as HEAD names, or null when it is detached or absent.
+ * - gitRefFiles/readPackedGitRefs: where the files backend keeps a ref and its reflog, and the packed refs, for writers.
  */
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -84,6 +85,17 @@ async function packedRefs(commonDirectory: string, idLength: number) {
 
 function refDirectory(facts: GitRepositoryFacts, name: string) {
   return PER_WORKTREE.test(name) ? facts.gitDirectory : facts.commonDirectory;
+}
+
+/** The files backend's loose file for a ref, and the directory its reflog would live under. */
+export function gitRefFiles(facts: GitRepositoryFacts, name: string) {
+  const directory = refDirectory(facts, name);
+  return { loose: path.join(directory, name), reflog: path.join(directory, "logs", name), refsRoot: path.join(directory, "refs") };
+}
+
+/** Refs in the shared `packed-refs`, by name. */
+export async function readPackedGitRefs(facts: GitRepositoryFacts): Promise<ReadonlyMap<string, string>> {
+  return await packedRefs(facts.commonDirectory, facts.idLength);
 }
 
 async function runGit(facts: GitRepositoryFacts, args: string[]) {
