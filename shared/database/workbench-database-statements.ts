@@ -2,7 +2,7 @@
  * WorkbenchDatabaseValue/WorkbenchDatabaseRow: values carried across the database worker boundary. Keywords: database, statement, protocol.
  * WorkbenchDatabaseMutation: opaque mutation built from a current table descriptor. Keywords: database, statement, mutation.
  * WorkbenchDatabaseQuery: typed query built from a current table descriptor. Keywords: database, statement, query.
- * insertRow/upsertRow/updateRows/deleteRows/selectRows: build current-schema-only declarative statements. Keywords: database, statement, current schema.
+ * insertRow/upsertRow/updateRows/deleteRows/selectRows: build current-schema-only declarative statements; selects filter by equality, membership and exclusive lower bound. Keywords: database, statement, current schema.
  * compileWorkbenchDatabaseStatement: validate and compile one declarative statement inside the database worker. Keywords: database, statement, compiler.
  */
 import type {
@@ -21,6 +21,11 @@ type RowChanges<Table extends TableDefinition> = Partial<SelectRow<Table>>;
 export type WorkbenchDatabaseRowInFilter<Table extends TableDefinition> = Partial<{
   [Key in ColumnName<Table>]: readonly Exclude<SelectRow<Table>[Key], null>[];
 }>;
+type NumericColumnName<Table extends TableDefinition> = {
+  [Key in ColumnName<Table>]: SelectRow<Table>[Key] extends number | null ? Key : never;
+}[ColumnName<Table>];
+/** Rows whose column is strictly greater than the bound. */
+type RowAboveFilter<Table extends TableDefinition> = Partial<Record<NumericColumnName<Table>, number>>;
 type Sort<Table extends TableDefinition> = Readonly<{
   column: ColumnName<Table>;
   direction?: "ASC" | "DESC";
@@ -56,6 +61,7 @@ export type WorkbenchDatabaseQuery<Row extends WorkbenchDatabaseRow = WorkbenchD
     readonly kind: "select";
     readonly where: readonly (readonly [string, WorkbenchDatabaseValue])[];
     readonly whereIn: readonly (readonly [string, readonly Exclude<WorkbenchDatabaseValue, null>[]])[];
+    readonly whereAbove?: readonly (readonly [string, number])[];
     readonly orderBy: readonly Readonly<{ column: string; direction: "ASC" | "DESC" }>[];
     readonly limit?: number;
     readonly offset?: number;
@@ -139,11 +145,14 @@ export function selectRows<Table extends CurrentTableDefinition>(
   options: Readonly<{
     where?: RowFilter<Table>;
     whereIn?: WorkbenchDatabaseRowInFilter<Table>;
+    whereAbove?: RowAboveFilter<Table>;
     orderBy?: readonly Sort<Table>[];
     limit?: number;
     offset?: number;
   }> = {},
 ): WorkbenchDatabaseQuery<SelectRow<Table>> {
+  const whereAbove = Object.entries(options.whereAbove ?? {})
+    .filter((entry): entry is [string, number] => typeof entry[1] === "number");
   if (options.limit !== undefined && (!Number.isInteger(options.limit) || options.limit < 0)) {
     throw new Error("Select limit must be a non-negative integer");
   }
@@ -158,6 +167,7 @@ export function selectRows<Table extends CurrentTableDefinition>(
       column,
       values ?? [],
     ]),
+    ...(whereAbove.length ? { whereAbove } : {}),
     orderBy: (options.orderBy ?? []).map(({ column, direction = "ASC" }) => ({ column, direction })),
     ...(options.limit === undefined ? {} : { limit: options.limit }),
     ...(options.offset === undefined ? {} : { offset: options.offset }),
@@ -194,9 +204,11 @@ function whereSql(
   where: readonly (readonly [string, WorkbenchDatabaseValue])[],
   whereIn: readonly (readonly [string, readonly Exclude<WorkbenchDatabaseValue, null>[]])[],
   parameters: WorkbenchDatabaseValue[],
+  whereAbove: readonly (readonly [string, number])[] = [],
 ) {
   checkedColumns(table, where.map(([column]) => column));
   checkedColumns(table, whereIn.map(([column]) => column));
+  checkedColumns(table, whereAbove.map(([column]) => column));
   const fragments = where.map(([column, value]) => {
     if (value === null) return `${quoteIdentifier(column)} IS NULL`;
     parameters.push(value);
@@ -209,6 +221,10 @@ function whereSql(
     }
     parameters.push(...values);
     fragments.push(`${quoteIdentifier(column)} IN (${values.map(() => "?").join(", ")})`);
+  }
+  for (const [column, bound] of whereAbove) {
+    parameters.push(bound);
+    fragments.push(`${quoteIdentifier(column)} > ?`);
   }
   if (fragments.length === 0) return "";
   return ` WHERE ${fragments.join(" AND ")}`;
@@ -258,7 +274,7 @@ export function compileWorkbenchDatabaseStatement(
   }
 
   checkedColumns(table, statement.orderBy.map(({ column }) => column));
-  let sql = `SELECT * FROM ${tableName}${whereSql(table, statement.where, statement.whereIn, parameters)}`;
+  let sql = `SELECT * FROM ${tableName}${whereSql(table, statement.where, statement.whereIn, parameters, statement.whereAbove)}`;
   if (statement.orderBy.length > 0) {
     sql += ` ORDER BY ${statement.orderBy.map(({ column, direction }) => `${quoteIdentifier(column)} ${direction}`).join(", ")}`;
   }

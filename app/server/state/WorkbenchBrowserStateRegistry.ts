@@ -310,10 +310,10 @@ export default class WorkbenchBrowserStateRegistry {
     const selected = await this.#controllerFor(browserStateId);
     if (attachedLocal && selected !== this.#sharedController) {
       await this.#sharedController.registerDaemon(daemonId, true);
-      this.#notifyBrowser(undefined, this.#sharedController.read().revision);
+      this.#notifyBrowser(undefined, this.#sharedController.revision);
     }
     const registration = await selected.registerDaemon(daemonId, attachedLocal);
-    this.#notifyBrowser(browserStateId, selected.read().revision);
+    this.#notifyBrowser(browserStateId, selected.revision);
     return registration;
   }
 

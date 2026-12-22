@@ -509,9 +509,10 @@ export default class WorkbenchAppStateController {
     // A full read hydrates every owner, so one table read filtered by owner replaces a query per owner.
     const fullRead = sinceRevision < 0;
     // Browsers replace their state with a full read, so its deletion tombstones would delete nothing; deltas keep them.
-    const changed = <Row extends { revision: number }>(rows: Row[]) => (
-      rows.filter((row) => row.revision > sinceRevision && !(fullRead && "deleted" in row && row.deleted))
-    );
+    // SQLite filters, so deltas never materialize the tombstones that build up in long-lived stores.
+    const revised: { where?: { deleted: 0 }; whereAbove?: { revision: number } } = fullRead
+      ? { where: { deleted: 0 } }
+      : { whereAbove: { revision: sinceRevision } };
     const owned = <Owner, Row extends Owner>(
       owners: readonly Owner[], key: (owner: Owner) => string, all: () => Row[], one: (owner: Owner) => Row[],
     ): Row[] => {
@@ -527,16 +528,14 @@ export default class WorkbenchAppStateController {
     type FileOwner = { daemon_registration_id: string; project_id: string; path: string };
     const fileKey = (row: FileOwner) => `${row.daemon_registration_id}\0${row.project_id}\0${row.path}`;
     const fileOwner = ({ daemon_registration_id, project_id, path }: FileOwner) => ({ daemon_registration_id, project_id, path });
-    const composerDrafts = changed(this.#repository.query(selectRows(appStateClientTables.composerDrafts)));
-    const fileDrafts = changed(this.#repository.query(selectRows(appStateClientTables.fileDrafts)));
+    const composerDrafts = this.#repository.query(selectRows(appStateClientTables.composerDrafts, revised));
+    const fileDrafts = this.#repository.query(selectRows(appStateClientTables.fileDrafts, revised));
     const fileDraftOwners: FileOwner[] = fileDrafts.filter(draft => !draft.deleted);
-    const lastProjectSelections = changed(
-      this.#repository.query(selectRows(appStateClientTables.lastProjectSelections)),
-    );
-    const questionnaireDrafts = changed(this.#repository.query(selectRows(appStateClientTables.questionnaireDrafts)));
+    const lastProjectSelections = this.#repository.query(selectRows(appStateClientTables.lastProjectSelections, revised));
+    const questionnaireDrafts = this.#repository.query(selectRows(appStateClientTables.questionnaireDrafts, revised));
     // Mark tags carry no revision either; a put rewrites them and bumps their preference, so they ride along with it.
-    const globalPreferences = changed(this.#repository.query(selectRows(appStateClientTables.globalPreferences)));
-    const logicalProjectPreferences = changed(this.#repository.query(selectRows(appStateClientTables.logicalProjectPreferences)));
+    const globalPreferences = this.#repository.query(selectRows(appStateClientTables.globalPreferences, revised));
+    const logicalProjectPreferences = this.#repository.query(selectRows(appStateClientTables.logicalProjectPreferences, revised));
     type QuestionnaireOwner = { daemon_registration_id: string; project_id: string; thread_id: string; request_key: string };
     const questionnaireKey = (row: QuestionnaireOwner) => `${threadKey(row)}\0${row.request_key}`;
     const questionnaireOwner = (row: QuestionnaireOwner) => ({ ...threadOwner(row), request_key: row.request_key });
@@ -568,10 +567,10 @@ export default class WorkbenchAppStateController {
       globalThreadHiddenDetails: globalPreferences.some(row => row.key === "threadDetailsHidden" && !row.deleted)
         ? this.#repository.query(selectRows(appStateClientTables.globalThreadHiddenDetails))
         : [],
-      modelPreferences: changed(this.#repository.query(selectRows(appStateClientTables.modelPreferences))),
-      modelGroupDisclosures: changed(this.#repository.query(selectRows(appStateClientTables.modelGroupDisclosures))),
-      hiddenLimitAllowances: changed(this.#repository.query(selectRows(appStateClientTables.hiddenLimitAllowances))),
-      lastLaunchTarget: changed(this.#repository.query(selectRows(appStateClientTables.lastLaunchTarget))),
+      modelPreferences: this.#repository.query(selectRows(appStateClientTables.modelPreferences, revised)),
+      modelGroupDisclosures: this.#repository.query(selectRows(appStateClientTables.modelGroupDisclosures, revised)),
+      hiddenLimitAllowances: this.#repository.query(selectRows(appStateClientTables.hiddenLimitAllowances, revised)),
+      lastLaunchTarget: this.#repository.query(selectRows(appStateClientTables.lastLaunchTarget, revised)),
       lastProjectSelectionProjects: lastProjectSelections.length
         ? this.#repository.query(selectRows(appStateClientTables.lastProjectSelectionProjects))
         : [],
@@ -581,10 +580,10 @@ export default class WorkbenchAppStateController {
           where: { logical_project_id: row.logical_project_id },
         }))),
       logicalProjectPreferences,
-      projectExpandedDirectories: changed(this.#repository.query(selectRows(appStateClientTables.projectExpandedDirectories))),
-      projectPreferences: changed(this.#repository.query(selectRows(appStateClientTables.projectPreferences))),
-      projectSidebarFolders: changed(this.#repository.query(selectRows(appStateClientTables.projectSidebarFolders))),
-      projectSidebarPreferences: changed(this.#repository.query(selectRows(appStateClientTables.projectSidebarPreferences))),
+      projectExpandedDirectories: this.#repository.query(selectRows(appStateClientTables.projectExpandedDirectories, revised)),
+      projectPreferences: this.#repository.query(selectRows(appStateClientTables.projectPreferences, revised)),
+      projectSidebarFolders: this.#repository.query(selectRows(appStateClientTables.projectSidebarFolders, revised)),
+      projectSidebarPreferences: this.#repository.query(selectRows(appStateClientTables.projectSidebarPreferences, revised)),
       questionnaireDraftAnswers: owned(questionnaireDrafts, questionnaireKey,
         () => this.#repository.query(selectRows(appStateClientTables.questionnaireDraftAnswers)),
         draft => this.#repository.query(selectRows(appStateClientTables.questionnaireDraftAnswers, { where: questionnaireOwner(draft) }))),
