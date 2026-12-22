@@ -11,7 +11,8 @@
  *   held questionnaire, open admitted user and hidden-turn input with those held messages, hold agent messages while a user stop
  *   leaves the thread unresumed or during a known usage-limit wait, open admitted user input with queued usage-limit steers, queue
  *   other agent messages that find
- *   compaction due at the head of its queue, wake waits after accepted steers other than reaction-only answers,
+ *   compaction due at the head of its queue, wake waits after accepted steers other than reaction-only answers (approval and
+ *   answer supplemental input included),
  *   and probe whether the provider's service is reachable.
  */
 import { randomUUID } from "node:crypto";
@@ -451,7 +452,10 @@ export default class WorkbenchProviderHandle implements ForwardedWorkbenchProvid
     canDeliver: (threadId, requestKey) => this.interaction(owner => owner.canDeliver(threadId, requestKey), "canDeliver"),
     deliver: input => this.interaction(owner => owner.deliver(input), "deliver"),
     respond: input => this.interaction(owner => owner.respond(input), "respond"),
-    supplement: input => this.interaction(owner => owner.supplement(input), "supplement"),
+    supplement: async input => {
+      await this.interaction(owner => owner.supplement(input), "supplement");
+      this.options.interruptSteerWaits(input.threadId);
+    },
     record: entry => this.interaction(owner => owner.record(entry), "record"),
     deliverApproval: input => this.interaction(async owner => await owner.deliverApproval?.(input) ?? false, "deliverApproval"),
   };

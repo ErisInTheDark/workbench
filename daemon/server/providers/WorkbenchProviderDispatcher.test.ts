@@ -532,6 +532,30 @@ test("the shared provider admission gate wakes waits only for accepted steers", 
   assert.deepEqual(interrupted, ["parent", "parent"]);
 });
 
+test("an approval or answer's typed extra input wakes waits once its steer is accepted", async () => {
+  const interrupted: string[] = [];
+  let supplementFails = false;
+  const provider = {
+    interactions: {
+      supplement: async () => {
+        if (supplementFails) throw new Error("steer rejected");
+      },
+    },
+  } as unknown as WorkbenchProvider;
+  const handle = new WorkbenchProviderHandle(
+    "claude",
+    async (_registration, operation) => operation(provider),
+    { interruptSteerWaits: threadId => { interrupted.push(threadId); } },
+  );
+  const supplement = { threadId: "thread", turnId: "turn", input: [{ type: "text" as const, text: "also check the logs", text_elements: [] }] };
+  await handle.interactions.supplement(supplement);
+  assert.deepEqual(interrupted, ["thread"]);
+
+  supplementFails = true;
+  await assert.rejects(handle.interactions.supplement(supplement), /steer rejected/u);
+  assert.deepEqual(interrupted, ["thread"]);
+});
+
 test("a merged thread's native session moves before its next turn, once, and never when nothing moved", async () => {
   const events: string[] = [];
   const pending = new Map([["merged", "C:/git/new"]]);
