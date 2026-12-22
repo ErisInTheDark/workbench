@@ -116,7 +116,7 @@ const commandFields = {
   provider: z.boolean().default(false),
   allProjects: z.boolean().default(false).describe(`Read every project; ${MACHINE_SCOPE_ONLY}`),
   scope: z.enum(HISTORY_SCOPES).nullable().default(null)
-    .describe("Without thread ids: thread (default) reads your own thread, subagents adds your direct subagents, project your whole project"),
+    .describe("Without thread ids: thread (default) reads your own thread, subagents adds your direct subagents, project your whole project; not with threads, project or allProjects"),
 };
 /** Every command option without `action` or cross-field rules, so each action's tool can pick its own. */
 export const HistoryCommandFieldsSchema = z.object({

@@ -454,6 +454,40 @@ test("managed Claude agents are sent to the wb MCP server for every command it o
   assert.match(fetch.kind === "error" ? fetch.error : "", /call mcp_call with server wb and tool web_fetch/u);
 });
 
+test("help shows managed agents each command's MCP route after its CLI usage", async () => {
+  const help = async (argv: string[], context: Parameters<typeof parseWorkbenchAgentCliCommand>[1]) => {
+    const parsed = await parseWorkbenchAgentCliCommand(argv, context);
+    assert.equal(parsed.kind, "help");
+    return parsed.kind === "help" ? parsed.help : "";
+  };
+  const claude = { callerHarness: "claude", callerThreadId: "thread", cwd: "C:/workspace" };
+  const notice = /Managed claude agents use the wb MCP server, not the wb CLI/u;
+
+  const transcript = await help(["transcript", "--help"], claude);
+  assert.match(transcript, notice);
+  assert.match(transcript, /transcript_search: mcp_call with server wb and tool transcript_search\nInput: \{/u);
+  assert.ok(transcript.indexOf("wb transcript search") < transcript.indexOf("transcript_search:"), "MCP help follows CLI help");
+
+  const html = await help(["html", "--help"], claude);
+  assert.match(html, /html_outline: .*, or the wb CLI above/u, "CLI-open commands still work through the CLI");
+
+  const codex = await help(["git", "arc", "--help"], { ...claude, callerHarness: "codex" });
+  assert.match(codex, /git_arc_status: the git_arc_status tool/u);
+  assert.doesNotMatch(codex, notice, "only MCP-only harnesses are told the CLI is closed");
+
+  const root = await help(["--help"], claude);
+  assert.match(root, notice);
+  assert.match(root, /git_arc_status/u);
+
+  const debug = await help(["debug", "--help"], { ...claude, cwd: "C:/workbench", projectRoot: "C:/workbench" });
+  assert.match(debug, /wb debug socket/u);
+  assert.doesNotMatch(debug, /debug_socket/u, "CLI-only commands have no MCP route");
+
+  for (const context of [{ ...claude, callerThreadId: null }, { ...claude, managedScript: true }]) {
+    assert.doesNotMatch(await help(["transcript", "--help"], context), /transcript_search/u, "callers that cannot call MCP get CLI help only");
+  }
+});
+
 test("cross-project feedback reads need the wb channel and a Workbench-root thread or a direct user", async () => {
   const outside = { callerThreadId: "thread", cwd: "C:/other", projectRoot: "C:/workbench" };
   const inside = { callerThreadId: "thread", cwd: "C:/workbench", projectRoot: "C:/workbench" };

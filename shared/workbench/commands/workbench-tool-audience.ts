@@ -37,7 +37,7 @@ export function isWorkbenchToolVisibleTo(tool: string, subagent: boolean) {
   return !subagent || !parentOnly.has(tool);
 }
 
-// These agents call Workbench tools only through the wb MCP server, where calls are ordered and failures skip the rest.
+// Why these agents are MCP-only: docs/invariants/model-providers.md.
 const MCP_ONLY_HARNESSES: ReadonlySet<string> = new Set<WorkbenchProviderKey>(["claude"]);
 
 /**

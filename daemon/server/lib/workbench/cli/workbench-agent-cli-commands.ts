@@ -4,7 +4,8 @@
  * - WorkbenchAgentCliCall: the tool and input a matched command runs, for its transcript row.
  * - WorkbenchAgentCliCommandDescriptor/listWorkbenchAgentCliCommandDescriptors: canonical command metadata.
  * - WORKBENCH_AGENT_CLI_HELP: agent-facing command reference.
- * - parseWorkbenchAgentCliCommand: adapt CLI arguments into the typed command registry, explaining audience refusals and sending MCP-only agents to their tools.
+ * - parseWorkbenchAgentCliCommand: adapt CLI arguments into the typed command registry, explaining audience refusals, sending MCP-only
+ *   agents to their tools and appending managed agents' MCP routes to help.
  */
 import path from "node:path";
 import { createGitArcFailureFromError, formatGitArcFailureReceipt } from "workbench-shared/workbench/git/git-arc-failures";
@@ -28,6 +29,7 @@ import { isWorkbenchAgentCliOpenTo } from "workbench-shared/workbench/commands/w
 import { describeWorkbenchCommandRefusal, refuseWorkbenchCommand } from "../commands/workbench-command-audience";
 import type { WorkbenchLocalCapabilitySettings } from "workbench-shared/types";
 import { DEFAULT_WORKBENCH_LOCAL_CAPABILITY_SETTINGS } from "../settings/WorkbenchServerSettings";
+import { describeWorkbenchMcpOnlyNotice, describeWorkbenchMcpRoute, renderWorkbenchMcpHelp } from "./workbench-agent-cli-mcp-help";
 
 export type WorkbenchAgentCliRequest = WorkbenchAgentCommandRequest;
 export type WorkbenchAgentCliResponseKind = WorkbenchAgentCommandResponseKind;
@@ -154,7 +156,6 @@ const HELP_GROUPS: readonly HelpGroupDefinition[] = [
       "Search/read/show: --opaque includes canonical opaque fields, never binary assets or provider-native evidence.",
       "Pages: --limit <1-50>, --cursor <returned-cursor>, --json.",
       "Catalogue cursors exclude new insertions, not edits to live items. Changed expansion content invalidates its cursor.",
-      "Managed agents must run at the Workbench repository root. Ordinary user CLI access is allowed. MCP callers reach them through mcp_call on server wb.",
     ].join("\n"),
   },
   {
@@ -317,9 +318,14 @@ function orderCommands(commands: readonly WorkbenchAgentCommandDefinition[], ord
 function commandUsage(command: WorkbenchAgentCommandDefinition, machineScope: boolean) {
   return machineScope && command.machineScopeUsage ? command.machineScopeUsage : command.usage;
 }
-function renderRootHelp(commands = listWorkbenchAgentCommands(), machineScope = false) {
-  commands = commands.filter((command) => !command.hideFromRootHelp);
-  commands = orderCommands(commands, ROOT_HELP_COMMAND_ORDER);
+function rootHelpCommands(commands: readonly WorkbenchAgentCommandDefinition[]) {
+  return orderCommands(commands.filter((command) => !command.hideFromRootHelp), ROOT_HELP_COMMAND_ORDER);
+}
+function groupHelpCommands(group: HelpGroupDefinition, commands: readonly WorkbenchAgentCommandDefinition[]) {
+  return orderCommands(commands.filter((command) => command.helpGroups.includes(group.key)), group.commandOrder ?? []);
+}
+function renderRootHelp(allCommands = listWorkbenchAgentCommands(), machineScope = false) {
+  const commands = rootHelpCommands(allCommands);
   const helpGroups = HELP_GROUPS.filter((group) => commands.some((command) => command.helpGroups.includes(group.key)));
   return [
     "Usage:", "  wb --help", "  wb <command> [options]", "", "Commands:",
@@ -348,7 +354,7 @@ function renderGroupHelp(
   reloadCatalog: readonly DaemonReloadScopeDescriptor[] = [],
   machineScope = false,
 ) {
-  const commands = orderCommands(allCommands.filter((command) => command.helpGroups.includes(group.key)), group.commandOrder ?? []);
+  const commands = groupHelpCommands(group, allCommands);
   const commandSection = group.key === "reload" ? renderReloadOptions(reloadCatalog, includeUnsafe) : group.options ?? [
     "Commands:",
     ...commands.flatMap((command, index) => [...(index ? [""] : []), `  ${commandUsage(command, machineScope)}`, `    ${command.description}`]),
@@ -424,7 +430,13 @@ export async function parseWorkbenchAgentCliCommand(
     const helpAudience = { ...audience, capabilities: await readCapabilities() };
     const visible = commands.filter((command) => refuseWorkbenchCommand(command, helpAudience) === null);
     const group = matchHelpGroup(helpPath(workbenchArgs));
-    return { help: group ? renderGroupHelp(group, argv.includes("--unsafe"), visible, reloadCatalog, machineScope) : renderRootHelp(visible, machineScope), kind: "help" };
+    const help = group ? renderGroupHelp(group, argv.includes("--unsafe"), visible, reloadCatalog, machineScope) : renderRootHelp(visible, machineScope);
+    // Scripts cannot call MCP, and Workbench's own runs are not the agent.
+    if (callerThreadId === null || managedScript || workbenchRun) return { help, kind: "help" };
+    const mcpHelp = renderWorkbenchMcpHelp(group ? groupHelpCommands(group, visible) : rootHelpCommands(visible), {
+      detailed: group !== null, harness: callerHarness,
+    });
+    return { help: mcpHelp ? `${help}\n${mcpHelp}` : help, kind: "help" };
   }
   const matched = commands.flatMap((definition) => (
     [definition.words, ...(definition.aliases ?? [])].map((words) => ({ definition, words }))
@@ -459,8 +471,7 @@ export async function parseWorkbenchAgentCliCommand(
       cliOpen: matched.definition.cliOpen === true, onMcp: isWorkbenchAgentCommandOnMcp(matched.definition),
     })
   ) {
-    const route = matched.definition.mcpDeferred ? `mcp_call with server wb and tool ${tool}` : `the ${tool} tool`;
-    return refused(`Managed ${callerHarness} agents use the wb MCP server, not the wb CLI: call ${route}. `
+    return refused(`${describeWorkbenchMcpOnlyNotice(callerHarness)}: call ${describeWorkbenchMcpRoute(matched.definition)}. `
       + "Project scripts that run wb set THIS_IS_A_MANAGED_SCRIPT=1.");
   }
   try {
