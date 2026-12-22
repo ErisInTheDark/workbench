@@ -146,7 +146,8 @@ export type ThreadRenderableBlock =
   | { failedAttempts: number; history: ActivitySegment[]; items: ThreadItem[]; kind: "cardHistory"; success: ThreadRenderableBlock }
   /** Back-to-back cards of one family (Git arc, todo) stitched into one card, each half opening onto its own contents. */
   | { blocks: ThreadRenderableBlock[]; items: ThreadItem[]; kind: "cardSequence" }
-  | { kind: "agentMessageSequence"; items: IncomingAgentMessageItem[]; state: "delivered" | "held" }
+  /** `fromParent`: the shown thread's parent sent every message, so they read as the narrative, not as agent chatter. */
+  | { fromParent?: true; kind: "agentMessageSequence"; items: IncomingAgentMessageItem[]; state: "delivered" | "held" }
   /** Consecutive non-final agent messages, which share copy runs. */
   | { kind: "agentCommentarySequence"; items: AgentCommentaryItem[] }
   | { kind: "commandSequence"; items: CommandSequenceItem[] }

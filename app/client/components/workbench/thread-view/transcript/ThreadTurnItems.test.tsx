@@ -24,6 +24,7 @@ const renderedText = (html: string) => html.replace(/<[^>]+>/gu, "");
 const settledTurn = (items: ThreadItem[]): Turn => ({
   completedAt: 10, durationMs: null, error: null, id: "turn", items, itemsView: "full", startedAt: 1, status: "completed",
 });
+const turnEnd = iso(10_000);
 
 for (const status of ["inProgress", "completed"] as const) {
   test(`merged steers use only the final event time in ${status} turns`, () => {
@@ -37,9 +38,27 @@ for (const status of ["inProgress", "completed"] as const) {
       threadId: "thread", turn,
       itemTimeline: [timing("initial", 2_000), timing("steer-a", 8_000, 9_000), timing("steer-b", 12_000, 13_000)],
     }));
-    assert.deepEqual(timestamps(html), [iso(2_000), iso(12_000)]);
+    assert.deepEqual(timestamps(html), [iso(2_000), iso(12_000), ...status === "completed" ? [iso(90_000)] : []]);
   });
 }
+
+test("every settled turn is stamped at its end, whatever its last message's phase", () => {
+  const ending = (phase: "final_answer" | null, text: string): ThreadItem => ({
+    delivery: null, id: `end-${phase}`, memoryCitation: null, phase, questions: null, text, type: "agentMessage",
+  });
+  for (const last of [ending(null, "<wb:end />"), ending(null, "all done"), ending("final_answer", "all done")]) {
+    const html = renderToStaticMarkup(createElement(ThreadTestTurn, { threadId: "thread", turn: settledTurn([user("initial"), last]) }));
+    assert.deepEqual(timestamps(html), [iso(1_000), turnEnd], JSON.stringify(last));
+  }
+  const interrupted = { ...settledTurn([user("initial")]), status: "interrupted" as const };
+  assert.deepEqual(timestamps(renderToStaticMarkup(createElement(ThreadTestTurn, { threadId: "thread", turn: interrupted }))), [iso(1_000), turnEnd]);
+});
+
+test("a turn a compaction ends carries on into the fresh session, so it has no end stamp", () => {
+  const compaction: ThreadItem = { handoff: { narrativeFrom: null, text: "notes" }, id: "compaction", status: "completed", type: "contextCompaction" };
+  const html = renderToStaticMarkup(createElement(ThreadTestTurn, { threadId: "thread", turn: settledTurn([user("initial"), compaction]) }));
+  assert.ok(!timestamps(html).includes(turnEnd));
+});
 
 test("only the initial message falls back to turn start when item timing is missing", () => {
   const html = renderToStaticMarkup(createElement(ThreadTestTurn, {
@@ -56,7 +75,7 @@ test("a later transcript segment cannot borrow the initial message timestamp", (
   const html = renderToStaticMarkup(createElement(ThreadTestTurn, {
     initialUserItemId: "initial", threadId: "thread", turn: settledTurn([user("later")]),
   }));
-  assert.deepEqual(timestamps(html), []);
+  assert.deepEqual(timestamps(html), [turnEnd]);
 });
 
 test("relational questionnaire answers use resolution rather than request time", () => {
@@ -71,8 +90,8 @@ test("relational questionnaire answers use resolution rather than request time",
   const html = renderToStaticMarkup(createElement(ThreadTestTurn, {
     items: [item], itemTimeline: [timing(item.id, 1_000, 9_000)], threadId: "thread", turn: settledTurn([]),
   }));
-  assert.ok(timestamps(html).length > 0);
-  assert.ok(timestamps(html).every((value) => value === iso(item.resolvedAt)));
+  assert.ok(timestamps(html).includes(iso(item.resolvedAt)));
+  assert.ok(timestamps(html).every((value) => value === iso(item.resolvedAt) || value === turnEnd));
 });
 
 test("Workbench questionnaire tools use completion time and unanswered requests stay unstamped", () => {
@@ -85,18 +104,18 @@ test("Workbench questionnaire tools use completion time and unanswered requests 
   const render = (question: typeof item) => renderToStaticMarkup(createElement(ThreadTestTurn, {
     itemTimeline: [timing(item.id, 1_000, 8_000)], threadId: "thread", turn: settledTurn([question]),
   }));
-  assert.ok(timestamps(render(item)).length > 0);
-  assert.ok(timestamps(render(item)).every((value) => value === iso(8_000)));
+  assert.ok(timestamps(render(item)).includes(iso(8_000)));
+  assert.ok(timestamps(render(item)).every((value) => value === iso(8_000) || value === turnEnd));
   // Failed tools with captured responses start expanded rather than in the answer preview.
   assert.ok(timestamps(render({ ...item, status: "failed" })).includes(iso(8_000)));
-  assert.deepEqual(timestamps(render({ ...item, contentItems: null, status: "inProgress" })), []);
+  assert.deepEqual(timestamps(render({ ...item, contentItems: null, status: "inProgress" })), [turnEnd]);
 });
 
 test("invalid item timing is not presented as a real timestamp", () => {
   const html = renderToStaticMarkup(createElement(ThreadTestTurn, {
     initialUserItemId: null, itemTimeline: [timing("invalid", NaN)], threadId: "thread", turn: settledTurn([user("invalid")]),
   }));
-  assert.deepEqual(timestamps(html), []);
+  assert.deepEqual(timestamps(html), [turnEnd]);
 });
 
 test("a pending steer is not delivered yet, so the run before it stays the live one", () => {

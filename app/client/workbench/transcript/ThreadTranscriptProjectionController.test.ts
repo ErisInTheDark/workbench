@@ -235,7 +235,10 @@ test("incremental projections overlay live item lifecycle timing", async () => {
   controller.select({ thread: source });
   await flush();
   receive(streamBaseline("thread"));
-  assert.deepEqual(projection().turns[0]!.itemTimeline, []);
+  // Before live lifecycle arrives, only the item's admission is known.
+  assert.deepEqual(projection().turns[0]!.itemTimeline.map(({ completedAt, startedAt }) => ({ completedAt, startedAt })), [
+    { completedAt: null, startedAt: null },
+  ]);
 
   const started = structuredClone(source);
   started.turnHistory[0]!.itemTimeline = [{

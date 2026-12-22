@@ -42,7 +42,6 @@ export interface TranscriptScope extends WorkbenchSubagentResolutionScope {
 
 export interface TranscriptTurnScope {
   browseResultEntries: readonly WorkbenchBrowseResultEntry[];
-  completedAt: number | null;
   id: string;
   /** Live text presentation for the turn the thread is working on; settled turns show canonical text. */
   presentationSource: ThreadTextPresentationSource | null;

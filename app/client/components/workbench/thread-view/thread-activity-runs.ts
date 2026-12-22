@@ -107,7 +107,7 @@ function toPieces(block: ThreadRenderableBlock, context: CommandContext): Piece[
     case "fileChangeSequence": return [{ items: block.items, kind: "files" }];
     case "webSearchSequence": return [{ items: block.items, kind: "webSearch" }];
     case "commandSequence": return splitCommandBlock(block, context);
-    case "agentMessageSequence": return [toIncomingPiece(block, context.parentThreadId ?? null)];
+    case "agentMessageSequence": return toIncomingPieces(block, context.parentThreadId ?? null);
     case "item": {
       const { item } = block;
       if (item.type === "mcpToolCall" && isFailedCardCall(item)) return [{ items: [item], kind: "commands" }];
@@ -118,15 +118,29 @@ function toPieces(block: ThreadRenderableBlock, context: CommandContext): Piece[
   }
 }
 
+type IncomingBlock = Extract<ThreadRenderableBlock, { kind: "agentMessageSequence" }>;
+
 /**
  * Delivered agent messages are coordination, joining or opening a run. The parent's messages are the user's voice, so
- * they stay their own blocks like steers, as do MCP server events and held messages.
+ * each stretch of them is its own block, shown like steers; MCP server events and other held messages stay grouped blocks.
  */
-function toIncomingPiece(block: Extract<ThreadRenderableBlock, { kind: "agentMessageSequence" }>, parentThreadId: string | null): Piece {
-  if (block.state !== "delivered") return block;
+function toIncomingPieces(block: IncomingBlock, parentThreadId: string | null): Piece[] {
+  const fromParent = (item: IncomingBlock["items"][number]) => parentThreadId !== null
+    && readWorkbenchAgentMessageItem(item)?.senderThreadId === parentThreadId;
+  const stretches: IncomingBlock[] = [];
+  for (const item of block.items) {
+    const parent = fromParent(item);
+    const last = stretches.at(-1);
+    if (last && (last.fromParent === true) === parent) last.items.push(item);
+    else stretches.push({ items: [item], kind: "agentMessageSequence", state: block.state, ...parent ? { fromParent: true as const } : {} });
+  }
+  return stretches.map(stretch => stretch.fromParent || stretch.state !== "delivered" ? stretch : toCoordinationPiece(stretch));
+}
+
+function toCoordinationPiece(block: IncomingBlock): Piece {
   const coordinating = block.items.every(item => {
     const message = readWorkbenchAgentMessageItem(item);
-    return message !== null && !message.senderServer && message.senderThreadId !== parentThreadId;
+    return message !== null && !message.senderServer;
   });
   return coordinating ? { items: block.items, kind: "coordination" } : block;
 }

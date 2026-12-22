@@ -3,7 +3,8 @@
  * - default ThreadRenderableBlockView: one renderable block through its renderer: activity runs (their steps through the
  *   command, file, reasoning, web-search and coordination renderers), cards with history (retried arc starts, proposals with their
  *   lead-in steps, todo changes after a listing, through the same renderers), skill-presented call cards, stitched cards,
- *   messages, compactions opening onto their handoff work, and single items. Memoised per block and timeline.
+ *   messages (the parent's open, other agents' in their group), compactions opening onto their handoff work, and single items.
+ *   Memoised per block and timeline.
  */
 "use client";
 
@@ -61,7 +62,6 @@ type ContextCompactionBlock = Extract<ThreadRenderableBlock, { kind: "contextCom
 interface BlockViewProps {
   animateEntries: boolean;
   block: ThreadRenderableBlock;
-  finalAgentMessageId: string | null;
   isMostRecentBlock: boolean;
   itemTimeline?: Timeline;
   primaryUserBlock: ThreadRenderableBlock | null;
@@ -191,9 +191,8 @@ function ThreadContextCompactionBlock({ block, ...props }: Omit<BlockViewProps, 
   );
 }
 
-function ThreadItemBlock({ block, finalAgentMessageId, isMostRecent, itemTimeline, primaryUserBlock }: {
+function ThreadItemBlock({ block, isMostRecent, itemTimeline, primaryUserBlock }: {
   block: ItemBlock;
-  finalAgentMessageId: string | null;
   isMostRecent: boolean;
   itemTimeline: Timeline;
   primaryUserBlock: ThreadRenderableBlock | null;
@@ -206,7 +205,7 @@ function ThreadItemBlock({ block, finalAgentMessageId, isMostRecent, itemTimelin
       if (item.resultExpiredAt) return <p className="py-2 text-[0.92em] text-fg/muted">Result expired.</p>;
       const output = readWorkbenchToolOutput(item);
       if (!output) return <ThreadGenericItem item={item} threadId={transcript.threadId} />;
-      const timestamp = findWorkbenchThreadItemTimelineEntry(output.id, itemTimeline)?.firstSeenAt ?? output.workbenchInjectionAcceptedAt;
+      const timestamp = output.workbenchInjectionAcceptedAt ?? findWorkbenchThreadItemTimelineEntry(output.id, itemTimeline)?.firstSeenAt;
       return (
         <ThreadToolOutputItem
           item={output}
@@ -228,14 +227,7 @@ function ThreadItemBlock({ block, finalAgentMessageId, isMostRecent, itemTimelin
       );
     }
     case "agentMessage":
-      return (
-        <ThreadAgentMessageItem
-          completedAt={turn.completedAt}
-          isFinal={item.id === finalAgentMessageId}
-          isMostRecent={isMostRecent}
-          item={item}
-        />
-      );
+      return <ThreadAgentMessageItem isMostRecent={isMostRecent} item={item} />;
     case "plan":
       return null;
     case "contextCompaction":
@@ -269,13 +261,11 @@ function ThreadItemBlock({ block, finalAgentMessageId, isMostRecent, itemTimelin
 function ThreadRenderableBlockViewComponent ({
   animateEntries,
   block,
-  finalAgentMessageId,
   isMostRecentBlock,
   itemTimeline,
   primaryUserBlock,
 }: BlockViewProps) {
   const transcript = useTranscript();
-  const turn = useTranscript.turn();
   switch (block.kind) {
     case "proofOfWork":
       return <ThreadProofOfWorkItem items={[...block.earlier, ...block.items]} />;
@@ -296,7 +286,6 @@ function ThreadRenderableBlockViewComponent ({
         <ThreadCardHistoryBlock
           animateEntries={animateEntries}
           block={block}
-          finalAgentMessageId={finalAgentMessageId}
           isMostRecentBlock={isMostRecentBlock}
           itemTimeline={itemTimeline}
           primaryUserBlock={primaryUserBlock}
@@ -309,7 +298,6 @@ function ThreadRenderableBlockViewComponent ({
             <ThreadRenderableBlockViewComponent
               animateEntries={animateEntries}
               block={child}
-              finalAgentMessageId={finalAgentMessageId}
               isMostRecentBlock={isMostRecentBlock && index === block.blocks.length - 1}
               itemTimeline={itemTimeline}
               key={getRenderableBlockItems(child)[0]?.id ?? index}
@@ -320,21 +308,16 @@ function ThreadRenderableBlockViewComponent ({
       );
     case "skillMcpCard":
       return <ThreadSkillMcpCard item={block.items[0]} itemTimeline={itemTimeline} open={block.open} />;
-    case "agentMessageSequence":
-      return (
+    case "agentMessageSequence": {
+      const runs = <ThreadIncomingAgentMessageRuns itemTimeline={itemTimeline} items={block.items} />;
+      return block.fromParent ? runs : (
         <ThreadIncomingAgentMessageGroup items={block.items} state={block.state} subagents={transcript.subagents}>
-          <ThreadIncomingAgentMessageRuns itemTimeline={itemTimeline} items={block.items} />
+          {runs}
         </ThreadIncomingAgentMessageGroup>
       );
+    }
     case "agentCommentarySequence":
-      return (
-        <ThreadAgentCommentarySequence
-          animateEntries={animateEntries}
-          completedAt={turn.completedAt}
-          isMostRecent={isMostRecentBlock}
-          items={block.items}
-        />
-      );
+      return <ThreadAgentCommentarySequence animateEntries={animateEntries} isMostRecent={isMostRecentBlock} items={block.items} />;
     case "userMessageSequence": {
       const timeline = findWorkbenchThreadItemTimelineEntry(block.items.at(-1)!.id, itemTimeline);
       return <ThreadUserMessageSequence items={block.items} startedAt={timestampSeconds(timeline?.firstSeenAt ?? timeline?.startedAt)} />;
@@ -354,7 +337,6 @@ function ThreadRenderableBlockViewComponent ({
         <ThreadContextCompactionBlock
           animateEntries={animateEntries}
           block={block}
-          finalAgentMessageId={finalAgentMessageId}
           itemTimeline={itemTimeline}
         />
       );
@@ -362,7 +344,6 @@ function ThreadRenderableBlockViewComponent ({
       return (
         <ThreadItemBlock
           block={block}
-          finalAgentMessageId={finalAgentMessageId}
           isMostRecent={isMostRecentBlock}
           itemTimeline={itemTimeline}
           primaryUserBlock={primaryUserBlock}
@@ -374,7 +355,6 @@ function ThreadRenderableBlockViewComponent ({
 /** Scope and turn changes reach blocks through context; props compare only what is per block. */
 export default memo(ThreadRenderableBlockViewComponent, (left, right) => (
   left.block === right.block
-  && left.finalAgentMessageId === right.finalAgentMessageId
   && hasSameBlockTimeline(left.block, left.itemTimeline, right.itemTimeline)
   && left.isMostRecentBlock === right.isMostRecentBlock
   && left.primaryUserBlock === right.primaryUserBlock

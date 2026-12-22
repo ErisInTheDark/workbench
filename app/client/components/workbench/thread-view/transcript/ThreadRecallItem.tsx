@@ -41,8 +41,6 @@ export default function ThreadRecallItem({ record }: { record: WorkbenchThreadRe
       return (
         <ThreadAgentMessageItem
           canonical
-          completedAt={null}
-          isFinal={record.kind === "final-answer"}
           item={{
             id,
             memoryCitation: null,

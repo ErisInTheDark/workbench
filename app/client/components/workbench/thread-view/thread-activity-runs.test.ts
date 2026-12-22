@@ -153,6 +153,14 @@ test("agent messages join or open a run; the parent's messages and MCP events st
   assert.deepEqual(shape([tell, reply("events", "Mira", "mira-thread", { senderServer: "calendar" })]), [
     ["run", [["coordination", ["tell"]]]], ["agentMessageSequence", ["events"]],
   ]);
+  // Delivered together, the parent's words still leave the subagent's reply in its run.
+  const mixed = buildActivityRuns(buildRenderableBlocks([
+    command("read"), reply("answer", "Mira", "mira-thread"), reply("steer", "Lily", "parent-thread"), reply("more", "Lily", "parent-thread"),
+  ]), parent);
+  assert.deepEqual(mixed.map(block => [block.kind, block.kind === "agentMessageSequence" && block.fromParent === true]), [
+    ["activityRun", false], ["agentMessageSequence", true],
+  ]);
+  assert.deepEqual(getRenderableBlockItems(mixed[1]!).map(item => item.id), ["steer", "more"]);
 });
 
 test("messages to the parent stay their own rows, wherever they are sent", () => {

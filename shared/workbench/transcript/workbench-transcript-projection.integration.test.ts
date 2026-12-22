@@ -275,6 +275,8 @@ test("real SQLite rows project the renderer facts used by current command, file,
     })), [
       { itemIds: ["user", "reasoning", "command", "mcp", "file", "workbench-questionnaire:thread:turn-1:request-key", "opaque"].map(itemId), turnId: "turn-1" },
     ]);
+    // Recorded timing stays exact; items without any are first seen when the transcript admitted them.
+    const admitted = (reference: string, at: number) => ({ completedAt: null, firstSeenAt: at, itemId: itemId(reference), lastSeenAt: null, startedAt: null });
     assert.deepEqual(result.data.turns[0]?.itemTimeline, [{
       aliases: ["user-alias"],
       completedAt: 2_000,
@@ -282,7 +284,8 @@ test("real SQLite rows project the renderer facts used by current command, file,
       itemId: itemId("user"),
       lastSeenAt: 2_000,
       startedAt: 1_950,
-    }]);
+    }, admitted("reasoning", 3_000), admitted("command", 4_000), admitted("mcp", 5_000), admitted("file", 5_500),
+    admitted("workbench-questionnaire:thread:turn-1:request-key", 6_000), admitted("opaque", 7_000)]);
     assert.deepEqual(result.data.browseResultEntries, [{
       action: "snapshot",
       actionIndex: 0,

@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - default ThreadTranscriptProjection: render canonical SQLite transcript turns through the one turn renderer, keeping
- *   room for unloaded history where it can be loaded, providing the
+ * - default ThreadTranscriptProjection: render canonical SQLite transcript turns through the one turn renderer (dividers only
+ *   between turns that do not carry on, end stamps on each turn's last segment), keeping room for unloaded history where it can be loaded, providing the
  *   transcript scope (with the subagent identities the loaded calls recorded), the thread's working directory, and skill
  *   matchers that remember across the loaded calls.
  */
@@ -20,10 +20,6 @@ import type {
 import type { WorkspaceTranscriptDemandTarget } from "workbench-shared/workbench/workspace/workspace-commands";
 import type { RelatedThread } from "../../../workbench/thread/ThreadStore";
 import type { ThreadTextPresentationSource } from "../../../workbench/thread/ThreadTextPresentationController";
-import { isWorkbenchQuestionnaireResponseInput } from "workbench-shared/workbench/thread/thread-recovery-message";
-import {
-  isWorkbenchCompactionContinueInput, isWorkbenchCompactionRequestInput,
-} from "workbench-shared/workbench/thread/thread-compaction-handoff";
 import SkillMcpMemoryMatchers from "../../../workbench/skills/SkillMcpMemoryMatchers";
 import { collectWorkbenchSubagentIdentities } from "../../../workbench/thread/thread-subagents";
 import { readSkillMcpItemCall } from "../../../workbench/thread/command-matchers/skill-mcp";
@@ -33,6 +29,7 @@ import { TranscriptScopeContext, type TranscriptScope } from "../use-transcript"
 import { useStableBrowseResultEntriesByTurn } from "./stable-browse-result-entries";
 import type { ThreadReasoningStepReference } from "./thread-reasoning-display";
 import ThreadMeasuredContent from "./ThreadMeasuredContent";
+import { continuesPreviousTurn } from "./thread-turn-continuation";
 import ThreadHistoryFold from "./transcript/ThreadHistoryFold";
 import ThreadHistoryGapsContext, { type ThreadHistoryGaps } from "./transcript/ThreadHistoryGapsContext";
 import ThreadTurnItems from "./transcript/ThreadTurnItems";
@@ -116,6 +113,10 @@ export default function ThreadTranscriptProjection({
     () => mergeAdjacentTurnSegments(projection.display.segments),
     [projection.display.segments],
   );
+  const lastSegmentIndexByTurn = useMemo(
+    () => new Map(renderSegments.map((segment, index) => [segment.turnId, index])),
+    [renderSegments],
+  );
   const baseMatchers = useProject.contextual()?.matcherContext.skillMcpMatchers ?? null;
   const previousMatchers = useRef<SkillMcpMemoryMatchers | null>(null);
   // Each refold lends the last one its answers, so only calls whose remembered facts changed match again.
@@ -177,16 +178,12 @@ export default function ThreadTranscriptProjection({
           No turns were returned for this thread yet.
         </p>
       ) : null}
-      {renderSegments.map((segment) => {
+      {renderSegments.map((segment, index) => {
         const turn = turnsById.get(segment.turnId);
         if (!turn) return null;
         const browseResultEntries = browseResultEntriesByTurnId.get(segment.turnId) ?? EMPTY_BROWSE_RESULT_ENTRIES;
-        // Answers, compaction work and the turn continuing after a compaction all carry on the turn before them.
-        const hideTopBorder = segment.isFirstForTurn && segment.items.some((item) => item.type === "userMessage" && (
-          isWorkbenchQuestionnaireResponseInput(item.content)
-          || isWorkbenchCompactionRequestInput(item.content)
-          || isWorkbenchCompactionContinueInput(item.content)
-        ));
+        const hideTopBorder = segment.isFirstForTurn && continuesPreviousTurn(segment, renderSegments[index - 1] ?? null);
+        const endsTurn = lastSegmentIndexByTurn.get(segment.turnId) === index;
         return (
           <Fragment key={segment.id}>
             {betweenSegments.get(segment.items[0]?.id ?? "")?.map(gap => (
@@ -212,7 +209,7 @@ export default function ThreadTranscriptProjection({
                   items={segment.items}
                   itemTimeline={turn.itemTimeline}
                   presentationSource={turn.id === liveTurnId ? presentationSource : null}
-                  turnCompletedAt={turn.completedAt}
+                  turnCompletedAt={endsTurn ? turn.completedAt : null}
                   turnId={turn.id}
                   turnStartedAt={turn.startedAt}
                   turnStatus={displayStatus(turn)}

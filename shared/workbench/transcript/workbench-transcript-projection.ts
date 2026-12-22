@@ -180,6 +180,7 @@ export function projectWorkbenchTranscript(
       return { issues: itemProjection.issues, success: false };
     }
     const publicIdsByItemId = new Map(itemProjection.data.map(({ item, root }) => [root.id, item.id]));
+    const admittedAtByItemId = new Map(itemProjection.data.map(({ item, root }) => [item.id, root.created_at]));
     const projectedItems = itemProjection.data
       .map(({ item, root }) => ({ payload: item, root }))
       .sort((left, right) => (
@@ -215,19 +216,19 @@ export function projectWorkbenchTranscript(
       .map((turn) => {
         if (turn.thread_id !== snapshot.thread.id) fail("invalidReference", "turns", turn.id);
         const items = projectedItemsByTurn.get(turn.id) ?? [];
-        const itemTimeline = items.flatMap<WorkbenchThreadItemTimelineEntry>((item) => {
+        // Every item was seen when the transcript admitted it, though only some record their lifecycle.
+        const itemTimeline = items.map<WorkbenchThreadItemTimelineEntry>((item) => {
           const timeline = timelinesByItemId.get(item.id);
-          if (!timeline) return [];
           const aliases = aliasesByItemId.get(item.id) ?? [];
-          return [{
+          return {
             ...(aliases.length ? { aliases } : {}),
-            ...(timeline.model_response ? { modelResponse: timeline.model_response } : {}),
-            completedAt: timeline.completed_at,
-            firstSeenAt: timeline.first_seen_at,
+            ...(timeline?.model_response ? { modelResponse: timeline.model_response } : {}),
+            completedAt: timeline?.completed_at ?? null,
+            firstSeenAt: timeline?.first_seen_at ?? admittedAtByItemId.get(item.id) ?? null,
             itemId: item.id,
-            lastSeenAt: timeline.last_seen_at,
-            startedAt: timeline.started_at,
-          }];
+            lastSeenAt: timeline?.last_seen_at ?? null,
+            startedAt: timeline?.started_at ?? null,
+          };
         });
         return {
           ...projectWorkbenchTranscriptTurnRow(turn),

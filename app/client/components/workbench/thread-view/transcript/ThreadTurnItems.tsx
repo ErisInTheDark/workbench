@@ -4,8 +4,8 @@
  *   blocks and activity runs, and windows them with stable content keys so history landing above never remounts rows;
  *   entries and windows name their items for jumps, and unloaded history inside the turn keeps its room between the
  *   separately windowed stretches loaded either side of it;
- *   a running turn's typewriter caret waits below its last item for the next one; a retried arc start slides up into its
- *   failed attempts as they merge.
+ *   a running turn's typewriter caret waits below its last item for the next one; an ended turn is stamped below its last
+ *   delivered entry unless a compaction ended it; a retried arc start slides up into its failed attempts as they merge.
  */
 "use client";
 
@@ -22,6 +22,7 @@ import { TranscriptTurnContext, useTranscript, type TranscriptTurnScope } from "
 import { getThreadEntryMotionIdentity } from "../ThreadEntryMotionController";
 import ThreadGenericItem from "../ThreadGenericItem";
 import ThreadMeasuredContent from "../ThreadMeasuredContent";
+import ThreadMessageTimestamp from "../ThreadMessageTimestamp";
 import ThreadProgressiveWindow, { type ThreadProgressiveWindowChunk } from "../ThreadProgressiveWindow";
 import ThreadAnimationStyleContext from "../ThreadAnimationStyleContext";
 import { ThreadEntryAnimation, ThreadStreamCaretSlot } from "../ThreadRevealText";
@@ -69,6 +70,7 @@ export default memo(function ThreadTurnItems({
   items: readonly WorkbenchProjectedTranscriptItem[];
   itemTimeline?: readonly WorkbenchThreadItemTimelineEntry[];
   presentationSource?: ThreadTextPresentationSource | null;
+  /** When the turn ended, stamped below these items; null while it runs or when a later segment of the turn ends it. */
   turnCompletedAt: number | null;
   turnId: string;
   turnStartedAt: number | null;
@@ -80,12 +82,11 @@ export default memo(function ThreadTurnItems({
   const presentationKey = presentationSource?.sourceKey;
   const turn = useMemo<TranscriptTurnScope>(() => ({
     browseResultEntries,
-    completedAt: turnCompletedAt,
     id: turnId,
     presentationSource: presentationKind && presentationKey !== undefined ? { kind: presentationKind, sourceKey: presentationKey } : null,
     startedAt: turnStartedAt,
     status: turnStatus,
-  }), [browseResultEntries, presentationKey, presentationKind, turnCompletedAt, turnId, turnStartedAt, turnStatus]);
+  }), [browseResultEntries, presentationKey, presentationKind, turnId, turnStartedAt, turnStatus]);
   const animateEntries = useEntryMotionAfterMount(turnStatus === "inProgress");
   const renderItemTimeline = useMemo(() => withInteractionTimeline(items, itemTimeline), [items, itemTimeline]);
   const codeDetails = useThreadCodeDetails();
@@ -159,8 +160,12 @@ export default memo(function ThreadTurnItems({
   const primaryUserBlock = stableEntries.flatMap((entry) => (
     entry.kind === "block" && entry.block.kind === "item" && entry.block.item.id === initialUserItemId ? [entry.block] : []
   )).at(0) ?? null;
-  const finalAgentMessageId = items.findLast((item) => item.type === "agentMessage" && item.phase === "final_answer")?.id ?? null;
   const mostRecentIndex = getMostRecentDeliveredIndex(stableEntries);
+  // The stamp sits under the last thing delivered, above steers still waiting. A compaction ends its turn only so the fresh
+  // session can carry on, so that turn has not ended for the reader.
+  const lastEntry = stableEntries[mostRecentIndex];
+  const turnEndIndex = turnStatus !== "inProgress" && turnCompletedAt !== null
+    && !(lastEntry?.kind === "block" && lastEntry.block.kind === "contextCompaction") ? mostRecentIndex : -1;
   const renderEntry = (entry: TranscriptEntry, index: number) => {
     const firstItem = entry.kind === "block" ? getRenderableBlockItems(entry.block)[0] : null;
     const identity = entry.kind === "generic"
@@ -189,12 +194,12 @@ export default memo(function ThreadTurnItems({
               <ThreadRenderableBlockView
                 animateEntries={animateEntries}
                 block={entry.block}
-                finalAgentMessageId={finalAgentMessageId}
                 isMostRecentBlock={index === mostRecentIndex}
                 itemTimeline={renderItemTimeline}
                 primaryUserBlock={primaryUserBlock}
               />
             )}
+            {index === turnEndIndex ? <ThreadMessageTimestamp className="mt-1" timestampSeconds={turnCompletedAt} /> : null}
           </ThreadEntryAnimation>
         )}
       </ThreadEntryMotion>

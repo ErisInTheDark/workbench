@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - ThreadAgentMessageItem: one agent message as streamed markdown (a typewriter caret holds its spot before text shows), with commentary copy rows
- *   and the final answer's timestamp; marked while the composer shows a questionnaire asked after it.
+ * - ThreadAgentMessageItem: one agent message as streamed markdown (a typewriter caret holds its spot before text shows), with commentary copy rows;
+ *   marked while the composer shows a questionnaire asked after it.
  * - ThreadAgentCommentarySequence: consecutive commentary as one hover group, so a merged prose run's copy row appears from any of its items.
  * - ThreadIncomingAgentMessageRuns: one bubble per run of consecutive same-sender incoming messages, stamped with the run's latest message.
  * Keep runtime exports component-only for React Refresh.
@@ -33,18 +33,14 @@ import { UndeliveredSteerActions } from "./ThreadItemActionControls";
 
 export function ThreadAgentMessageItem ({
   canonical = false,
-  completedAt,
   copyRuns,
-  isFinal,
   isMostRecent = false,
   item,
 }: {
   /** Show the stored text only; messages rebuilt from records have no live presentation. */
   canonical?: boolean;
-  completedAt: number | null;
   /** Commentary prose runs this item ends; each gets a copy row. */
   copyRuns?: ThreadCommentaryRunActions;
-  isFinal: boolean;
   /** Nothing follows this item yet, so a live message may still be streaming. */
   isMostRecent?: boolean;
   item: Extract<ThreadItem, { type: "agentMessage" }>;
@@ -80,19 +76,16 @@ export function ThreadAgentMessageItem ({
           live={Boolean(presentationSource)} markdown={text} streaming={streaming} />
       </ThreadMarkdownSectionActionsProvider>
       {copyRuns?.endCopyMarkdown ? <ThreadCommentaryActionRow markdown={copyRuns.endCopyMarkdown} placement="end" /> : null}
-      {isFinal ? <ThreadMessageTimestamp className="mt-1" timestampSeconds={completedAt} /> : null}
     </section>
   );
 }
 
 export function ThreadAgentCommentarySequence ({
   animateEntries,
-  completedAt,
   isMostRecent,
   items,
 }: {
   animateEntries: boolean;
-  completedAt: number | null;
   isMostRecent: boolean;
   items: readonly AgentCommentaryItem[];
 }) {
@@ -104,9 +97,7 @@ export function ThreadAgentCommentarySequence ({
           {(animate) => (
             <ThreadEntryAnimation play={animate}>
               <ThreadAgentMessageItem
-                completedAt={completedAt}
                 copyRuns={copyRuns[index]}
-                isFinal={false}
                 isMostRecent={isMostRecent && index === items.length - 1}
                 item={item}
               />
@@ -131,9 +122,8 @@ export function ThreadIncomingAgentMessageRuns ({
       {groupIncomingAgentMessageRuns(items).map((run) => {
         const last = run.items.at(-1)!;
         const timeline = findWorkbenchThreadItemTimelineEntry(last.id, itemTimeline);
-        const timestampMs = timeline?.firstSeenAt ?? (last.type === "functionCallOutput"
-          ? readWorkbenchToolOutput(last)?.workbenchInjectionAcceptedAt
-          : timeline?.startedAt);
+        const timestampMs = (last.type === "functionCallOutput" ? readWorkbenchToolOutput(last)?.workbenchInjectionAcceptedAt : null)
+          ?? timeline?.firstSeenAt ?? timeline?.startedAt;
         const userItems = run.items.filter((item): item is Extract<ThreadItem, { type: "userMessage" }> => item.type === "userMessage");
         return (
           <ThreadIncomingAgentMessageItem

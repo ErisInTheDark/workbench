@@ -7,8 +7,6 @@
 
 import { useContext, useId, useMemo } from "react";
 
-import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
-import { isVisibleWorkbenchAgentMessageText } from "workbench-shared/workbench/thread/thread-turn-end-marker";
 import type { RelatedThread } from "../../../../workbench/thread/ThreadStore";
 import { useThread } from "../../use-thread";
 import {
@@ -32,14 +30,6 @@ const SUBAGENT_ACTIVITY_WINDOW_BLOCKS = 24;
 const NO_BLOCKS: ThreadRenderableBlock[] = [];
 const NO_BROWSE_RESULTS: TranscriptTurnScope["browseResultEntries"] = [];
 const NO_SUBAGENTS: TranscriptScope["subagents"] = [];
-
-function getFinalAgentMessageId (turn: Turn) {
-  for (let index = turn.items.length - 1; index >= 0; index -= 1) {
-    const item = turn.items[index];
-    if (item.type === "agentMessage" && isVisibleWorkbenchAgentMessageText(item.text) && item.phase === "final_answer") return item.id;
-  }
-  return null;
-}
 
 /**
  * Holding "view" interest keeps the child's own owner refreshing it while it works; the parent's related documents are
@@ -95,7 +85,6 @@ function ThreadSubagentActivityTail ({ thread }: { thread: RelatedThread | undef
   }), [parent.relatedThreadsById, parent.threadId, thread?.id, thread?.agentNickname]);
   const turnScope = useMemo<TranscriptTurnScope | null>(() => currentTurn ? {
     browseResultEntries: NO_BROWSE_RESULTS,
-    completedAt: currentTurn.completedAt,
     id: currentTurn.id,
     presentationSource: null,
     startedAt: currentTurn.startedAt,
@@ -122,7 +111,6 @@ function ThreadSubagentActivityTail ({ thread }: { thread: RelatedThread | undef
     return <p className="m-0 text-[0.92em] leading-[1.6] text-fg/muted">No subagent activity was captured yet.</p>;
   }
 
-  const finalAgentMessageId = getFinalAgentMessageId(currentTurn);
   const mostRecentIndex = getMostRecentDeliveredIndex(blocks.map(block => ({ block, kind: "block" as const })));
   return (
     <TranscriptScopeContext.Provider value={scope}>
@@ -132,7 +120,6 @@ function ThreadSubagentActivityTail ({ thread }: { thread: RelatedThread | undef
             <ThreadRenderableBlockView
               animateEntries={false}
               block={block}
-              finalAgentMessageId={finalAgentMessageId}
               isMostRecentBlock={index === mostRecentIndex}
               key={getRenderableBlockKey(block)}
               primaryUserBlock={null}
