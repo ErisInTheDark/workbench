@@ -73,7 +73,8 @@ export default function WorkbenchHomeDraftProjectControl ({
           if (draft) await controls.retargetPresentationDraft(draftId, destination, nextProject.id);
           if (!isSameDraftRouteIntent(route, routeRef.current, draftId)) return false;
           navigateToRoute(createLogicalThreadRoute(null, nextProject.id, draft ? null : destination,
-            draft ? { kind: "draft", draftId } : { kind: "new" }), { replace: Boolean(draft) });
+            // An unsaved new task keeps the folder it was started in.
+            draft ? { kind: "draft", draftId } : target?.kind === "new" ? target : { kind: "new" }), { replace: Boolean(draft) });
           return true;
         });
         return;

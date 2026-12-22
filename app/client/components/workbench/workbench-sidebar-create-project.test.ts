@@ -44,7 +44,6 @@ function presentation(projects: readonly WorkbenchLogicalProject[]): Presentatio
     locations,
     defaults: [],
     drafts: [],
-    folders: [],
     members: [],
     divergences: [],
     sourceMappings: [],

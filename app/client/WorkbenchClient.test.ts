@@ -22,7 +22,7 @@ const project: WorkbenchProjectOption = {
 const location = { daemonId, projectId: project.id };
 const noLayout = {
   revision: 0, daemons: [], projects: [], locations: [], defaults: [], drafts: [],
-  folders: [], members: [], divergences: [], sourceMappings: [],
+  members: [], divergences: [], sourceMappings: [],
 } as unknown as PresentationSnapshot;
 type ObservedSocket = Awaited<ReturnType<ReturnType<typeof createWorkspaceClientFixture>["open"]>>;
 async function providePresentation(socket: ObservedSocket, data: PresentationSnapshot = noLayout) {
@@ -162,7 +162,7 @@ test("project home opens at the preferred folder and keeps a transient draft ide
       { target: latestLocation, logicalProjectId: secondId, identityKey: "local://C:/git/app/other",
         name: "other-worktree", rootPath: latestProject.rootPath },
     ],
-    defaults: [], folders: [], members: [], divergences: [], sourceMappings: [],
+    defaults: [], members: [], divergences: [], sourceMappings: [],
     drafts: [],
     recentLaunches: [{
       logicalProjectId: secondId,
@@ -931,7 +931,7 @@ async function openRetainedDraft(context: TestContext) {
     revision: 1, projects: [{ id: logicalId, matchKey: "local://bak", label: "bak" }],
     daemons: [{ id: daemonId, hostname: "local" }],
     locations: [{ target: location, logicalProjectId: logicalId, identityKey: "local://bak", name: "bak", rootPath: project.rootPath }],
-    defaults: [], folders: [], members: [], divergences: [], sourceMappings: [],
+    defaults: [], members: [], divergences: [], sourceMappings: [],
     drafts: [{ id: draft.id, logicalProjectId: logicalId, target: location, prompt: "retained draft words",
       selection: { kind: "custom", settings: { agentPath: null, harness: "codex",
         model: "model", reasoningEffort: null, serviceTier: null, contextWindowTokens: null } },

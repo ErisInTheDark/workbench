@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - defineSidebarLayoutSchema: declare layout ownership and same-section relationships.
+ * - defineSidebarLayoutSchema: declare layout ownership and same-section relationships; the folders layouts once held
+ *   are retired.
  */
 import { ownProjectReferences } from "workbench-shared/workbench/database/schema/project-schema";
 import {
@@ -8,7 +9,7 @@ import {
   sql, text, unique, type TableDefinition,
 } from "workbench-shared/database/schema/schema-definition";
 import {
-  createTable, defineSubsystemHistory, defineTableHistory, retireTableHistory, tableVersion,
+  createTable, defineSubsystemHistory, defineTableHistory, deleteRows, rebuildTable, retireTableHistory, tableVersion,
 } from "workbench-shared/database/schema/schema-history";
 import databaseReleases from "workbench-shared/workbench/database/schema/releases";
 
@@ -69,11 +70,11 @@ export function defineSidebarLayoutSchema(schemaVersion: number) {
     ],
   })));
 
-  const items = install(defineTable("workbench_sidebar_layout_items", {
+  const itemColumns = (kinds: readonly [string, ...string[]]) => defineTable("workbench_sidebar_layout_items", {
     id: text().primaryKey(),
     layout_id: text().notNull().references("workbench_sidebar_layouts", "id", { onDelete: "CASCADE" }),
     section: enumText("pinned", "snoozed", "settled").notNull(),
-    item_kind: enumText("thread", "draft", "folder").notNull(),
+    item_kind: enumText(...kinds).notNull(),
     positioned: booleanInteger().notNull(),
   }, (table) => ({
     constraints: [
@@ -81,7 +82,20 @@ export function defineSidebarLayoutSchema(schemaVersion: number) {
       unique([table.id, table.layout_id, table.section]),
       unique([table.id, table.item_kind, table.layout_id, table.section]),
     ],
-  })));
+  }));
+  const itemsV1 = itemColumns(["thread", "draft", "folder"]);
+  // Folders are the app's now: its home folders replaced the folders daemons kept in their layouts.
+  const itemsV2 = itemColumns(["thread", "draft"]);
+  const items = defineTableHistory({
+    current: itemsV2,
+    versions: [
+      tableVersion({ schemaVersion, table: itemsV1, migration: createTable(itemsV1) }),
+      tableVersion({
+        schemaVersion: databaseReleases.retiredSidebarFolders.version, table: itemsV2,
+        migration: [deleteRows(itemsV1.name, sql`item_kind = 'folder'`), rebuildTable({ from: itemsV1, to: itemsV2 })],
+      }),
+    ],
+  });
 
   const threads = install(defineTable("workbench_sidebar_layout_threads", {
     item_id: text().primaryKey(),
@@ -164,15 +178,15 @@ export function defineSidebarLayoutSchema(schemaVersion: number) {
     })],
   })));
 
+  const retired = databaseReleases.retiredSidebarFolders.version;
   return {
     tables: {
       layouts: layouts.current, projectLayouts: projectLayouts.current, globalLayouts: globalLayouts.current,
-      folders: folders.current, items: items.current, threads: threads.current, drafts: drafts.current,
-      layoutFolders: layoutFolders.current, relations: relations.current, members: members.current,
+      items: items.current, threads: threads.current, drafts: drafts.current, relations: relations.current,
     },
     history: defineSubsystemHistory([
-      layouts, ownProjectReferences(projectLayouts), globalLayouts, folders, items, threads, drafts, layoutFolders,
-      relations, members,
+      layouts, ownProjectReferences(projectLayouts), globalLayouts, retireTableHistory(folders, retired), items, threads,
+      drafts, retireTableHistory(layoutFolders, retired), relations, retireTableHistory(members, retired),
       // Only the retired app-presentation pin import read these; pins are app-owned now.
       retireTableHistory(ownProjectReferences(pinnedImports), databaseReleases.appOwnedPins.version),
     ]),

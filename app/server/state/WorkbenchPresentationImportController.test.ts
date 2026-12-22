@@ -69,7 +69,7 @@ test("presentation handoff drains the current import and resumes a newer source 
   });
   const snapshot: PresentationSnapshot = {
     revision: 0, daemons: [], projects: [], locations: [], defaults: [], drafts: [],
-    folders: [], members: [], divergences: [], sourceMappings: [],
+    members: [], divergences: [], sourceMappings: [],
   };
   const presentation = {
     mutate: () => snapshot, read: () => snapshot,
@@ -122,7 +122,7 @@ test("one app import survives tab-like refresh signals and an unreadable image c
   let manifestReads = 0;
   let ready = true;
   const snapshot: PresentationSnapshot = {
-    daemons: [], defaults: [], divergences: [], drafts: [], folders: [],
+    daemons: [], defaults: [], divergences: [], drafts: [],
     locations: [{
       target: { daemonId, projectId }, logicalProjectId, identityKey: "path:test",
       name: "test", rootPath: "C:/test",
@@ -257,7 +257,7 @@ test("failed import waits for a new connection generation instead of replaying o
   let generation = 1;
   let attempts = 0;
   const snapshot = {
-    daemons: [], defaults: [], divergences: [], drafts: [], folders: [], locations: [],
+    daemons: [], defaults: [], divergences: [], drafts: [], locations: [],
     members: [], projects: [], revision: 1, sourceMappings: [],
   } as PresentationSnapshot;
   const source = importSource(() => ({ daemonId, generation, ready }), async <TResponse>(method: string) => {

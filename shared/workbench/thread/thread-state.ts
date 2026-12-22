@@ -899,7 +899,7 @@ export const WorkbenchProjectThreadSummariesSchema = z.object({
 }).strict();
 export type WorkbenchProjectThreadSummaries = z.infer<typeof WorkbenchProjectThreadSummariesSchema>;
 
-export const WorkbenchHomeThreadDisplayOrderSchema = ThreadDisplayLayoutSchema.omit({ folders: true }).strict();
+export const WorkbenchHomeThreadDisplayOrderSchema = ThreadDisplayLayoutSchema;
 export type WorkbenchHomeThreadDisplayOrder = z.infer<typeof WorkbenchHomeThreadDisplayOrderSchema>;
 
 export const WorkbenchHomeThreadDisplayOrderSnapshotSchema = z.object({

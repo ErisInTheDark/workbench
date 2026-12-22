@@ -9,7 +9,7 @@ function controller() {
   const shown: WorkbenchThreadListing[] = [];
   const display = new ThreadListingDisplayController(listing => shown.push(listing));
   return { display, main: () => display.getDisplayed().placement?.main ?? [], settledKeys: () =>
-    (display.getDisplayed().placement?.settled ?? []).flatMap(item => item.kind === "thread" ? [item.key] : item.keys) };
+    (display.getDisplayed().placement?.settled ?? []).map(item => item.key) };
 }
 
 function deferred<Value>() {

@@ -15,5 +15,9 @@ const presentationReleases = Object.freeze({
   draftTitles: Object.freeze({ version: 10, fingerprint: "3b13310d7ee7487f9d8afc47a39a4cfd5af94f17abd5c6ebb5714e6ca2062e57" }),
   homeFolders: Object.freeze({ version: 11, fingerprint: "b7ed3d30fee70ad692a7a52afb1fa1e638dc40c0166036123757e09435c54887" }),
   pinnedHomeFolders: Object.freeze({ version: 12, fingerprint: "9e1c36596014c56be340a586948bd7a855cfc411e6d3dc220ae772976f18a1da" }),
+  snoozedListHomeFolders: Object.freeze({ version: 13, fingerprint: "07f9af3791193f5c0781e52504005daf3de2ecf0f37e3a7f26b0799a20044b9c" }),
+  snoozedFolderConversion: Object.freeze({ version: 14, fingerprint: "e751123d889cbedb74ca5cfa7a5ef389b864ee737b5d7a82bfe9da12b2a0d913" }),
+  folderlessLayouts: Object.freeze({ version: 15, fingerprint: "2311b34135aae18e7f95ef11b9e10aaa5583aab7f82416ff382ac4d6692f7a3c" }),
+  retiredProjectFolders: Object.freeze({ version: 16, fingerprint: "1cd0df47fcda9d97ac95a9465406b8bba91a318e0397afa1832c2c607ded5ac0" }),
 });
 export default presentationReleases;

@@ -1,6 +1,7 @@
 /*
  * No production exports. Protect cross-daemon grouping, app-owned draft revisions, hidden folders, retained imports and
- * legacy saved selections, home folders (draft hand-off, promotions grouped once) and their pinned-folder conversion.
+ * legacy saved selections, home folders (draft hand-off, promotions grouped once) and their pinned- and snoozed-folder
+ * conversions.
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -13,7 +14,7 @@ import { processLogPrefix } from "workbench-shared/process/process-log";
 import { applyWorkbenchDatabaseSchema } from "workbench-shared/database/schema/schema-history";
 import { presentationSchema } from "workbench-shared/state/workbench-presentation-schema";
 import { captureTestOutput } from "../../../test/capture-test-output.mts";
-import { DaemonIdSchema, ProjectIdSchema, ProjectIdentityKeySchema, WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
+import { DaemonIdSchema, FolderIdSchema, ProjectIdSchema, ProjectIdentityKeySchema, WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
 import WorkbenchPresentationRepository from "./WorkbenchPresentationRepository";
 
 const first = DaemonIdSchema.parse("4f29787d-5a30-4c4c-9d1f-224913a3468c");
@@ -309,6 +310,7 @@ test("home folders survive reopen, pass a launched draft's spot to its thread, a
     repository.mutate({ kind: "reserveLaunch", draftId, expectedRevision: saved.revision, launchId, selection });
     repository.mutate({ kind: "completeLaunch", draftId, launchId, threadId: "launched" });
     assert.deepEqual(homeKeys(), [[folderId, ["thread:parent", "thread:launched"]]], "the launched thread keeps its draft's spot");
+    assert.equal(repository.read().homeFolders?.[0]?.launchProjectId, logicalProjectId, "the folder's next task starts where this one did");
 
     const other = { ...draft, id: crypto.randomUUID() };
     const otherSaved = repository.mutate({ kind: "putDraft", draft: other, expectedRevision: null }).drafts.find(item => item.id === other.id)!;
@@ -390,13 +392,62 @@ test("pinned-list folders and project folders led by a pin become pinned home fo
   try {
     await repository.start();
     const snapshot = repository.read();
-    assert.deepEqual(snapshot.homeFolders?.map(folder => [folder.title, folder.keys, folder.priority, folder.pinnedBeforeKey]), [
+    assert.deepEqual(snapshot.homeFolders?.map(folder => [folder.title, folder.keys, folder.priority, folder.beforeKey]), [
       ["Pinned pair", ["thread:a", "thread:b"], "pinned", "thread:c"],
       ["Project pins", ["thread:e", "thread:g"], "pinned", null],
-    ]);
-    assert.deepEqual(snapshot.folders.map(item => item.id), [unpinnedProject], "folders not led by a pin stay as they are");
+    ], "a project folder of unsnoozed threads just goes");
     assert.ok(!snapshot.members.some(item => item.scope === "pinned"), "the pinned list's own layout goes with its folders");
-    assert.ok(snapshot.members.filter(item => item.thread?.threadId === "e" || item.thread?.threadId === "x").every(item => item.folderId === null));
+    assert.deepEqual(snapshot.members.filter(item => item.scope === "project").map(item => item.thread?.threadId), ["e", "x", "g", "y", "z"],
+      "members of a folder that went keep their places");
+  } finally {
+    await repository.close();
+    await temporary.dispose();
+  }
+});
+
+test("project folders of snoozed threads become Snoozed-section folders at their first member's home spot; others go", async context => {
+  captureTestOutput(context, process.stdout, text => text.startsWith(processLogPrefix("DB")));
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-presentation-snoozed-folders-");
+  const databasePath = path.join(temporary.path, "presentation.sqlite3");
+  const logicalId = "112f7e1e-81b6-4c30-bdc0-f83475982001";
+  const id = (index: number) => `112f7e1e-81b6-4c30-bdc0-f8347599${String(index).padStart(4, "0")}`;
+  const [later, settled, lonely] = [id(1), id(2), id(3)];
+  const database = new Database(databasePath);
+  try {
+    database.pragma("foreign_keys = ON");
+    applyWorkbenchDatabaseSchema(database, presentationSchema, { targetVersion: 13 });
+    database.prepare("INSERT INTO presentation_daemons VALUES (?, ?, ?)").run(first, "desktop", 1);
+    database.prepare("INSERT INTO presentation_projects VALUES (?, ?, ?)").run(logicalId, remote, "repo");
+    database.prepare("INSERT INTO presentation_locations VALUES (?, ?, ?, ?, ?, ?, ?)").run(first, projectId, logicalId, remote, "repo", "C:/repo", 1);
+    for (const thread of ["s0", "s1", "s2", "s3"]) {
+      database.prepare("INSERT INTO presentation_thread_snoozes VALUES (?, 'needsAttention', NULL, NULL)").run(thread);
+    }
+    const folder = database.prepare("INSERT INTO presentation_folders VALUES (?, 'project', ?, ?, ?, 1)");
+    folder.run(later, logicalId, "Later", 0);
+    folder.run(settled, logicalId, "Old work", 1);
+    folder.run(lonely, logicalId, "Lonely", 2);
+    const member = database.prepare("INSERT INTO presentation_layout_members VALUES (?, ?, ?, ?, 'thread', NULL, ?, ?, ?, ?, 1)");
+    let next = 10;
+    const add = (scope: string, folderId: string | null, thread: string, position: number) =>
+      member.run(id(next++), scope, scope === "project" ? logicalId : null, folderId, first, projectId, thread, position);
+    add("project", later, "s2", 0);
+    add("project", later, "s1", 1);
+    add("project", settled, "d1", 2);
+    add("project", settled, "d2", 3);
+    add("project", lonely, "s3", 4);
+    add("home", null, "s0", 0);
+    add("home", null, "s1", 1);
+    add("home", null, "s2", 2);
+    add("home", null, "s3", 3);
+  } finally { database.close(); }
+  const repository = new WorkbenchPresentationRepository({ databasePath });
+  try {
+    await repository.start();
+    const snapshot = repository.read();
+    assert.deepEqual(snapshot.homeFolders?.map(folder => [folder.title, folder.keys, folder.priority, folder.beforeKey]), [
+      ["Later", ["thread:s2", "thread:s1"], "snoozedList", "thread:s1"],
+    ]);
+    assert.deepEqual(snapshot.members.filter(item => item.scope === "project").map(item => item.thread?.threadId), ["s2", "s1", "d1", "d2", "s3"]);
   } finally {
     await repository.close();
     await temporary.dispose();
@@ -552,7 +603,7 @@ test("launch history publishes only the latest accepted receipt per folder acros
   assert.deepEqual(repository.read().recentLaunches, expected);
 });
 
-test("new-folder draft placement is atomic and autosaves cannot restore an obsolete folder choice", async context => {
+test("a new task's draft joins its home folder atomically, and autosaves never put it back once it leaves", async context => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-draft-folder-");
   const root = temporary.path;
   const repository = new WorkbenchPresentationRepository({ databasePath: path.join(root, "presentation.sqlite3") });
@@ -562,40 +613,26 @@ test("new-folder draft placement is atomic and autosaves cannot restore an obsol
   await repository.start();
   repository.mutate({ kind: "registerLocations", daemonId: first, hostname: "desktop", catalog: catalog("/repo") });
   const logicalProjectId = repository.read().projects[0]!.id;
-  const folderId = crypto.randomUUID();
-  const movedFolderId = crypto.randomUUID();
-  const folders = [folderId, movedFolderId].map((id, position) => ({
-    id, scope: "project" as const, logicalProjectId, title: id, position,
-  }));
-  repository.mutate({ kind: "saveLayout", scope: "project", logicalProjectId,
-    expectedRevision: repository.read().revision, folders, members: [] });
-  for (const priority of ["pinned", "snoozed"] as const) {
-    const draft = { id: crypto.randomUUID(), logicalProjectId, target: { daemonId: first, projectId },
-      prompt: priority, selection, updatedAt: 1 };
-    const before = repository.read();
-    assert.throws(() => repository.mutate({ kind: "putDraft", expectedRevision: null,
-      draft, placement: { folderId: crypto.randomUUID(), priority } }), /folder/);
-    assert.deepEqual(repository.read(), before);
-    let result = repository.mutate({ kind: "putDraft", expectedRevision: null, draft,
-      placement: { folderId, priority } });
-    const saved = result.drafts.find(item => item.id === draft.id)!;
-    assert.equal(saved.pinned, priority === "pinned");
-    assert.equal(saved.snoozed, priority === "snoozed");
-    assert.equal(result.members.find(item => item.draftId === draft.id)?.folderId, folderId);
-    const createdRevision = result.revision;
-    result = repository.mutate({ kind: "putDraft", expectedRevision: null, draft,
-      placement: { folderId, priority } });
-    assert.equal(result.revision, createdRevision);
-    result = repository.mutate({ kind: "saveLayout", scope: "project", logicalProjectId,
-      expectedRevision: result.revision, folders, members: result.members.map(member =>
-        member.draftId === draft.id ? { ...member, folderId: movedFolderId } : member) });
-    result = repository.mutate({ kind: "putDraft", expectedRevision: saved.revision,
-      draft: { ...draft, prompt: "newer content" }, placement: { folderId, priority } });
-    assert.equal(result.members.find(item => item.draftId === draft.id)?.folderId, movedFolderId);
-  }
+  const homeFolderId = FolderIdSchema.parse(crypto.randomUUID());
+  repository.mutate({ kind: "editHomeFolders", expectedRevision: repository.read().revision, edit: {
+    kind: "group", folderId: homeFolderId, targetKey: "thread:a", sourceKey: "thread:b", title: "Pair",
+  } });
+  const draft = { id: crypto.randomUUID(), logicalProjectId, target: { daemonId: first, projectId }, prompt: "task", selection, updatedAt: 1 };
+  const draftKey = `draft:${draft.id}`;
   const before = repository.read();
-  await repository.close(); await repository.start();
+  assert.throws(() => repository.mutate({ kind: "putDraft", expectedRevision: null,
+    draft, placement: { homeFolderId: FolderIdSchema.parse(crypto.randomUUID()) } }), /folder/);
   assert.deepEqual(repository.read(), before);
+  let result = repository.mutate({ kind: "putDraft", expectedRevision: null, draft, placement: { homeFolderId } });
+  assert.deepEqual(result.homeFolders?.[0]?.keys, ["thread:a", "thread:b", draftKey]);
+  const saved = result.drafts.find(item => item.id === draft.id)!;
+  result = repository.mutate({ kind: "editHomeFolders", expectedRevision: result.revision, edit: { kind: "leave", sourceKey: draftKey } });
+  result = repository.mutate({ kind: "putDraft", expectedRevision: saved.revision,
+    draft: { ...draft, prompt: "newer content" }, placement: { homeFolderId } });
+  assert.deepEqual(result.homeFolders?.[0]?.keys, ["thread:a", "thread:b"]);
+  const reopened = repository.read();
+  await repository.close(); await repository.start();
+  assert.deepEqual(repository.read(), reopened);
 });
 
 test("draft settings and destination defaults commit together without rewriting other drafts", async context => {
@@ -755,13 +792,12 @@ test("v1 path duplicates converge transactionally without losing saved owners or
     assert.deepEqual(snapshot.locations.map(location => location.logicalProjectId), [oldIds[0], oldIds[0]]);
     const upgraded = new Database(databasePath, { readonly: true });
     try {
-      for (const table of ["presentation_drafts", "presentation_folders", "presentation_layout_members"]) {
+      for (const table of ["presentation_drafts", "presentation_layout_members"]) {
         assert.deepEqual((upgraded.prepare(`SELECT DISTINCT logical_project_id FROM ${table}`).all() as
           Array<{ logical_project_id: string }>).map(row => row.logical_project_id), [oldIds[0]]);
       }
       assert.deepEqual((upgraded.prepare("SELECT target_id FROM presentation_import_receipts ORDER BY daemon_id")
         .all() as Array<{ target_id: string }>).map(row => row.target_id), [oldIds[0], oldIds[0]]);
-      assert.deepEqual(snapshot.folders.map(folder => folder.id), folderIds);
       assert.deepEqual(snapshot.members.map(member => member.id), memberIds);
       assert.deepEqual(snapshot.members.map(member => member.position), [0, 1]);
     } finally {
@@ -880,29 +916,19 @@ test("a folder re-keyed to a new identity carries its old project's history and 
       id: draftId, logicalProjectId: shell, target: desktop, prompt: "history", selection, updatedAt: 1 } }).drafts[0]!;
     repository.mutate({ kind: "deleteDraft", draftId, expectedRevision: saved.revision });
     repository.mutate({ kind: "setLocationsHidden", logicalProjectId: shell, targets: [laptop], hidden: true });
-    const shellFolder = "0f7f6f1e-81b6-4c30-bdc0-f83475982001";
     repository.mutate({ kind: "saveLayout", scope: "project", logicalProjectId: shell,
       expectedRevision: repository.read().revision,
-      folders: [{ id: shellFolder, scope: "project", logicalProjectId: shell, title: "old", position: 0 }],
       members: [{ id: "0f7f6f1e-81b6-4c30-bdc0-f83475983001", scope: "project", logicalProjectId: shell,
-        folderId: shellFolder, position: 0, kind: "thread", draftId: null,
-        thread: { location: desktop, threadId: "thread" } }] });
+        position: 0, kind: "thread", draftId: null, thread: { location: desktop, threadId: "thread" } }] });
 
     repository.mutate({ kind: "registerLocations", daemonId: first, hostname: "desktop", catalog: catalog("/desktop/repo") });
     const successor = repository.read().projects.find(project => project.matchKey === remote)!.id;
-    const successorFolder = "0f7f6f1e-81b6-4c30-bdc0-f83475982002";
-    repository.mutate({ kind: "saveLayout", scope: "project", logicalProjectId: successor,
-      expectedRevision: repository.read().revision, members: [],
-      folders: [{ id: successorFolder, scope: "project", logicalProjectId: successor, title: "new", position: 0 }] });
     repository.mutate({ kind: "registerLocations", daemonId: second, hostname: "laptop", catalog: catalog("/laptop/repo") });
 
     const snapshot = repository.read();
     assert.deepEqual(snapshot.projects.map(project => project.id), [successor]);
     assert.deepEqual(snapshot.hiddenLocations, [{ logicalProjectId: successor, target: laptop }]);
-    assert.deepEqual(snapshot.folders.map(folder => [folder.id, folder.logicalProjectId, folder.position]), [
-      [successorFolder, successor, 0], [shellFolder, successor, 1],
-    ]);
-    assert.deepEqual(snapshot.members.map(member => [member.logicalProjectId, member.folderId]), [[successor, shellFolder]]);
+    assert.deepEqual(snapshot.members.map(member => member.logicalProjectId), [successor]);
     const database = new Database(databasePath, { readonly: true });
     try {
       assert.deepEqual(database.prepare("SELECT logical_project_id, phase FROM presentation_drafts").all(),
@@ -946,9 +972,9 @@ test("a project layout cannot borrow another project's draft or thread target", 
       draft: { id: draftId, logicalProjectId: firstProject,
         target: { daemonId: first, projectId }, prompt: "first", selection, updatedAt: 1 } });
     const base = { kind: "saveLayout" as const, scope: "project" as const,
-      logicalProjectId: secondProject, folders: [] };
+      logicalProjectId: secondProject };
     const member = { id: "8308b08c-01a7-42f5-a878-329552a16773",
-      scope: "project" as const, logicalProjectId: secondProject, folderId: null, position: 0 };
+      scope: "project" as const, logicalProjectId: secondProject, position: 0 };
     assert.throws(() => repository.mutate({ ...base, expectedRevision: repository.read().revision,
       members: [{ ...member, kind: "draft", draftId, thread: null }] }), /another project/u);
     assert.throws(() => repository.mutate({ ...base, expectedRevision: repository.read().revision,

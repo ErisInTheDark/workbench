@@ -187,10 +187,7 @@ export default class WorkbenchProjectIdentityMigration {
       if (!shadowTables.has(table) && this.database.prepare(`SELECT 1 FROM "${table}" WHERE "${column}" = ? LIMIT 1`).get(id)) return true;
     }
     return Boolean(this.database.prepare(`SELECT 1 FROM workbench_sidebar_project_layouts p
-      WHERE p.project_id = ? AND (
-        EXISTS (SELECT 1 FROM workbench_sidebar_layout_items i WHERE i.layout_id = p.layout_id)
-        OR EXISTS (SELECT 1 FROM workbench_sidebar_folders f WHERE f.layout_id = p.layout_id)
-      )`).get(id));
+      WHERE p.project_id = ? AND EXISTS (SELECT 1 FROM workbench_sidebar_layout_items i WHERE i.layout_id = p.layout_id)`).get(id));
   }
 
   private findEmptySplits(projects: ProjectSchemaRows["projects"][], discovery: WorkbenchProjectDiscovery) {

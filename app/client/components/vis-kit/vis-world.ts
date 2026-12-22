@@ -29,7 +29,7 @@ import type { GitRuntimeStatus } from "workbench-shared/workbench/git/git-runtim
 import { THREAD_AUTO_COMPACT_DEFAULTS } from "workbench-shared/workbench/settings/thread-auto-compact";
 import { THREAD_AUTO_RESUME_DEFAULTS } from "workbench-shared/workbench/settings/thread-auto-resume";
 import {
-  DaemonIdSchema, FolderIdSchema, LogicalProjectIdSchema, ProjectIdSchema, ProjectIdentityKeySchema, ThreadDisplayKeySchema, WorkbenchThreadIdSchema,
+  DaemonIdSchema, LogicalProjectIdSchema, ProjectIdSchema, ProjectIdentityKeySchema, ThreadDisplayKeySchema, WorkbenchThreadIdSchema,
   type DaemonId, type LogicalProjectId, type ProjectId,
 } from "workbench-shared/workbench/identity";
 import { ProjectFolderAddress } from "workbench-shared/workbench/project/project-folder-address";
@@ -70,8 +70,6 @@ export interface VisWorldInput {
   sync?: Array<{ from: string; to: string; ahead: number; behind?: number }>;
   /** Top-level sidebar threads, in the folder named by its `daemon:path` key; `id` is a UUID. */
   threads?: VisWorldThread[];
-  /** Saved sidebar folders, each holding threads of one project by id. */
-  threadFolders?: Array<{ id: string; title: string; section: "pinned" | "snoozed" | "settled"; threads: string[] }>;
   /** Folders holding threads or drafts of any project by id, each member staying in its own section. */
   homeFolders?: Array<{ id: string; title: string; threads: string[] }>;
   /** Unsent new-thread drafts in the folder named by its `daemon:path` key; `id` is a UUID. */
@@ -252,17 +250,6 @@ export default class VisWorld {
       for (const key of rest.slice(1)) this.editHomeFolders({ kind: "join", folderId: folder.id, sourceKey: key });
     }
     this.placement = this.projected().placement;
-    for (const folder of input.threadFolders ?? []) {
-      const keys = folder.threads.map(id => this.thread(id)?.key).filter((key): key is string => Boolean(key));
-      const [first, ...rest] = keys;
-      const owner = this.thread(folder.threads[0] ?? "");
-      if (!first || !owner) continue;
-      const folderId = FolderIdSchema.parse(folder.id);
-      this.placement = SidebarPlacement.createFolder(this.placement, {
-        folderId, projectId: owner.folder.logicalProjectId, targetKey: first, title: folder.title,
-      });
-      for (const key of rest) this.placement = SidebarPlacement.move(this.placement, key, { section: folder.section, folderId });
-    }
   }
 
   /** Hear every change the world makes, so the fake app server republishes what it observes. */
@@ -583,7 +570,6 @@ export default class VisWorld {
             ...listed.filter(thread => !paged.has(thread.key)).map(thread => this.member(thread)),
             ...listedDrafts.map(draft => this.draftMember(draft)),
           ],
-          folders: { projects: {} },
           placement: { ...placement, settledCount: settledKeys.length },
           projects: this.folders.map(folder => ({ location: { daemonId: folder.daemon.id, projectId: folder.projectId }, ...current, archivedCount: 0 })),
         } };
@@ -889,7 +875,7 @@ export default class VisWorld {
         target: { daemonId: folder.daemon.id, projectId: folder.projectId }, logicalProjectId: folder.logicalProjectId,
         identityKey: folder.identityKey, name: folder.option.name, rootPath: folder.input.path,
       })),
-      defaults: [], recentLaunches: [], drafts: this.drafts.map(({ draft }) => draft), folders: [], members: [], divergences: [],
+      defaults: [], recentLaunches: [], drafts: this.drafts.map(({ draft }) => draft), members: [], divergences: [],
       sourceMappings: [], hiddenLocations: [], homeFolders: this.homeFolders,
     };
   }

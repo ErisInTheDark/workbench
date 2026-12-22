@@ -1,24 +1,18 @@
 /*
  * Exports:
  * - WORKBENCH_THREAD_DISPLAY_SECTIONS/WorkbenchThreadDisplaySection: manually ordered sidebar sections.
- * - WorkbenchThreadDisplayItem: projected thread or folder row.
- * - moveWorkbenchThreadDisplayOrder: move a thread at a section root.
- * - WorkbenchThreadDisplayOrderSchema/WorkbenchThreadDisplayOrder/WorkbenchThreadFolder: strict project-level user layout with one-level folders.
- * - getWorkbenchThreadDisplayKey/getWorkbenchThreadDisplaySection/getWorkbenchThreadFolderKey: stable row, section, and folder identity.
+ * - WorkbenchThreadDisplayOrderSchema/WorkbenchThreadDisplayOrder: strict project-level user layout.
+ * - getWorkbenchThreadDisplayKey/getWorkbenchThreadDisplaySection: stable row and section identity.
  * - normalizeWorkbenchThreadDisplayOrder/compareThreadSidebarEntries/sortThreadSidebarEntries/resolveWorkbenchThreadDisplayOrder: decode legacy state and resolve layered automatic plus user order.
- * - reconcileWorkbenchThreadDisplayOrder/createWorkbenchThreadFolder/renameWorkbenchThreadFolder/moveWorkbenchThreadDisplayItem/replaceWorkbenchThreadFolderMember: validate, prune, create, rename, move, and materialize layout state.
- * - projectWorkbenchThreadDisplaySection/findWorkbenchThreadFolder: project mixed root items and folder membership for rendering.
+ * - reconcileWorkbenchThreadDisplayOrder/moveWorkbenchThreadDisplayItem: validate, prune and move layout state.
+ * - projectWorkbenchThreadDisplaySection: one section's entries in layout order.
  * - isWorkbenchThreadDisplayOrderEmpty: identify layouts that do not need persistence.
  */
 
 // Ordering reads only list-rendering fields, so full entries and lean sidebar rows order identically.
 import type { WorkbenchThreadSidebarRow as WorkbenchThreadSidebarEntry } from "./thread-sidebar-row.ts";
 import { getWorkbenchGitArcClaimCounts } from "./thread-git-arc-counts.ts";
-import type { FolderId } from "../identity.ts";
 import {
-  createThreadDisplayFolder,
-  findThreadDisplayFolder,
-  getThreadDisplayFolderKey,
   getThreadDisplayDraftKey,
   getThreadDisplayThreadKey,
   isThreadDisplayLayoutEmpty,
@@ -26,10 +20,7 @@ import {
   normalizeThreadDisplayLayout,
   projectThreadDisplayLayoutSection,
   reconcileThreadDisplayLayout,
-  renameThreadDisplayFolder,
-  replaceThreadDisplayFolderMember,
   ThreadDisplayLayoutSchema,
-  type ThreadDisplayFolder,
   type ThreadDisplayLayout,
   type ThreadDisplayLayoutEntry,
 } from "./thread-display-layout.ts";
@@ -63,20 +54,11 @@ enum ThreadLifecycleSort {
 
 export const WorkbenchThreadDisplayOrderSchema = ThreadDisplayLayoutSchema;
 export type WorkbenchThreadDisplayOrder = ThreadDisplayLayout;
-export type WorkbenchThreadFolder = ThreadDisplayFolder;
-
-export type WorkbenchThreadDisplayItem<Entry extends WorkbenchThreadSidebarEntry = WorkbenchThreadSidebarEntry> =
-  | { entry: Entry; itemKind: "thread" }
-  | { entries: Exclude<Entry, { entryKind: "subagent" }>[]; folder: WorkbenchThreadFolder; itemKind: "folder" };
 
 export function getWorkbenchThreadDisplayKey(entry: WorkbenchThreadSidebarEntry) {
   return entry.entryKind === "draft"
     ? getThreadDisplayDraftKey(entry.draft.draftId)
     : getThreadDisplayThreadKey(entry.threadId);
-}
-
-export function getWorkbenchThreadFolderKey(folderId: FolderId) {
-  return getThreadDisplayFolderKey(folderId);
 }
 
 export function getWorkbenchThreadDisplaySection(entry: WorkbenchThreadSidebarEntry): WorkbenchThreadDisplaySection | null {
@@ -168,11 +150,9 @@ function resolveUserSortIndexes(
   const projected = projectLayoutEntries(naturallyOrderedEntries);
   return new Map(WORKBENCH_THREAD_DISPLAY_SECTIONS.flatMap((section) => {
     if (!Object.keys(order[section] ?? {}).length) return [];
-    const items = projectThreadDisplayLayoutSection(projected.entries, projected.layoutEntries, order, section);
-    const flattenedKeys = items.flatMap((item) => item.itemKind === "folder"
-      ? item.entries.map(getWorkbenchThreadDisplayKey)
-      : [getWorkbenchThreadDisplayKey(item.entry)]);
-    return [[section, new Map(flattenedKeys.map((key, index) => [key, index]))] as const];
+    const keys = projectThreadDisplayLayoutSection(projected.entries, projected.layoutEntries, order, section)
+      .map(getWorkbenchThreadDisplayKey);
+    return [[section, new Map(keys.map((key, index) => [key, index]))] as const];
   }));
 }
 
@@ -207,15 +187,11 @@ export function resolveWorkbenchThreadDisplayOrder<Entry extends WorkbenchThread
   return { displayOrder, entries: orderedEntries };
 }
 
-export function findWorkbenchThreadFolder(candidate: unknown, threadKey: string) {
-  return findThreadDisplayFolder(candidate, threadKey);
-}
-
 export function projectWorkbenchThreadDisplaySection<Entry extends WorkbenchThreadSidebarEntry>(
   entries: readonly Entry[],
   candidate: unknown,
   section: WorkbenchThreadDisplaySection,
-): WorkbenchThreadDisplayItem<Entry>[] {
+): Entry[] {
   const naturallyOrderedEntries = sortThreadSidebarEntries(entries);
   const projected = projectLayoutEntries(naturallyOrderedEntries);
   return projectThreadDisplayLayoutSection(
@@ -223,29 +199,7 @@ export function projectWorkbenchThreadDisplaySection<Entry extends WorkbenchThre
     projected.layoutEntries,
     normalizeThreadDisplayLayout(candidate),
     section,
-  ) as WorkbenchThreadDisplayItem<Entry>[];
-}
-
-export function createWorkbenchThreadFolder(
-  naturallyOrderedEntries: readonly WorkbenchThreadSidebarEntry[],
-  candidate: unknown,
-  folderId: string,
-  sourceKey: string,
-  title: string,
-): WorkbenchThreadDisplayOrder | null {
-  const entry = naturallyOrderedEntries.find((candidateEntry) => getWorkbenchThreadDisplayKey(candidateEntry) === sourceKey);
-  if (entry?.entryKind !== "thread") return null;
-  return createThreadDisplayFolder(projectLayoutEntries(naturallyOrderedEntries).layoutEntries, candidate, folderId, sourceKey, title);
-}
-
-export function renameWorkbenchThreadFolder(
-  naturallyOrderedEntries: readonly WorkbenchThreadSidebarEntry[],
-  candidate: unknown,
-  folderId: string,
-  title: string,
-): WorkbenchThreadDisplayOrder | null {
-  const order = reconcileWorkbenchThreadDisplayOrder(naturallyOrderedEntries, candidate);
-  return renameThreadDisplayFolder(order, folderId, title);
+  ) as Entry[];
 }
 
 export function moveWorkbenchThreadDisplayItem(
@@ -253,7 +207,6 @@ export function moveWorkbenchThreadDisplayItem(
   candidate: unknown,
   section: WorkbenchThreadDisplaySection,
   sourceKey: string,
-  destinationFolderId: string | null,
   beforeKey: string | null,
 ): WorkbenchThreadDisplayOrder | null {
   return moveThreadDisplayLayoutItem(
@@ -261,23 +214,8 @@ export function moveWorkbenchThreadDisplayItem(
     candidate,
     section,
     sourceKey,
-    destinationFolderId,
     beforeKey,
   );
-}
-
-export function moveWorkbenchThreadDisplayOrder(
-  naturallyOrderedEntries: readonly WorkbenchThreadSidebarEntry[],
-  candidate: unknown,
-  section: WorkbenchThreadDisplaySection,
-  sourceKey: string,
-  beforeKey: string | null,
-): WorkbenchThreadDisplayOrder | null {
-  return moveWorkbenchThreadDisplayItem(naturallyOrderedEntries, candidate, section, sourceKey, null, beforeKey);
-}
-
-export function replaceWorkbenchThreadFolderMember(candidate: unknown, sourceKey: string, replacementKey: string) {
-  return replaceThreadDisplayFolderMember(candidate, sourceKey, replacementKey);
 }
 
 export function isWorkbenchThreadDisplayOrderEmpty(candidate: unknown) {

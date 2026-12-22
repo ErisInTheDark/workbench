@@ -1319,7 +1319,6 @@ export interface WorkbenchThreadListing {
   members: Readonly<Record<string, import("./workbench/workspace/workspace-observation").WorkspaceThreadMember>>;
   /** Listed rows whose detail is known: thread summaries that have landed, and presentation drafts. */
   rows: readonly WorkbenchLogicalThreadRow[];
-  folders?: import("./workbench/workspace/workspace-observation").WorkspaceThreadFolders;
   /** Archived threads in the selected projects, whether or not their rows are loaded. */
   archivedCount: number;
   /** `settled`: the current rows query has been complete at least once; a query change resets it. */
@@ -1450,13 +1449,8 @@ export interface WorkbenchControls {
   ) => Promise<void>;
   updatePresentationProjectLayout: (
     logicalProjectId: LogicalProjectId,
-    intent:
-      | { kind: "move"; section: import("./workbench/thread/thread-display-order.ts").WorkbenchThreadDisplaySection;
-        sourceKey: ThreadDisplayKey; destinationFolderId: string | null; beforeKey: string | null }
-      | { kind: "drop"; section: import("./workbench/thread/thread-display-order.ts").WorkbenchThreadDisplaySection;
-        sourceKey: ThreadDisplayKey; targetKey: ThreadDisplayKey; destinationFolderId: string | null;
-        folderId?: string }
-      | { kind: "rename"; folderId: string; title: string },
+    intent: { kind: "move"; section: import("./workbench/thread/thread-display-order.ts").WorkbenchThreadDisplaySection;
+      sourceKey: ThreadDisplayKey; beforeKey: string | null },
   ) => Promise<void>;
 }
 

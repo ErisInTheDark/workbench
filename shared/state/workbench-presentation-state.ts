@@ -13,7 +13,7 @@
  */
 import { z } from "workbench-shared/schema";
 import { DaemonIdSchema, FolderIdSchema, LogicalProjectIdSchema, ThreadDisplayKeySchema, WorkbenchThreadIdSchema } from "../workbench/identity.ts";
-import { HomeFolderEditSchema } from "../workbench/thread/home-folders.ts";
+import { HOME_FOLDER_PRIORITIES, HomeFolderEditSchema } from "../workbench/thread/home-folders.ts";
 import { ThreadSnoozeSchema } from "../workbench/thread/thread-snooze.ts";
 import { ProjectLocationReferenceSchema, WorkbenchProjectLocationsPayloadSchema } from "../workbench/project/project-location.ts";
 import { WorkbenchComposerProfileSelectionSchema } from "../workbench/thread/thread-state.ts";
@@ -56,7 +56,6 @@ const member = z.object({
   id: uuid,
   scope: layoutScope,
   logicalProjectId: LogicalProjectIdSchema.nullable(),
-  folderId: uuid.nullable(),
   kind: z.enum(["draft", "thread"]),
   draftId: uuid.nullable(),
   thread: z.object({
@@ -65,14 +64,9 @@ const member = z.object({
   }).strict().nullable(),
   position: revision,
 }).strict();
-const folder = z.object({
-  id: uuid, scope: layoutScope, logicalProjectId: LogicalProjectIdSchema.nullable(),
-  title: z.string(), position: revision,
-}).strict();
 const layoutInput = z.object({
   scope: layoutScope,
   logicalProjectId: LogicalProjectIdSchema.nullable(),
-  folders: z.array(folder),
   members: z.array(member),
 }).strict();
 /** Feedback reports and failed update issues a new-thread draft hands its agent; todos only exist on threads. */
@@ -122,7 +116,6 @@ export const PresentationSnapshotSchema = z.object({
     revision,
   }).strict()).optional(),
   drafts: z.array(draft),
-  folders: z.array(folder),
   members: z.array(member),
   divergences: z.array(z.object({
     daemonId: DaemonIdSchema, sourceKind: z.enum(["draft", "layout"]),
@@ -143,8 +136,9 @@ export const PresentationSnapshotSchema = z.object({
   /** Cross-project folders by local display key (`thread:<uuid>`, `draft:<id>`), members in folder order. */
   homeFolders: z.array(z.object({
     folderId: FolderIdSchema, title: z.string().min(1), keys: z.array(ThreadDisplayKeySchema).min(1),
-    priority: z.enum(["pinned", "snoozed"]).optional(),
-    pinnedBeforeKey: z.string().min(1).nullable().optional(),
+    priority: z.enum(HOME_FOLDER_PRIORITIES).optional(),
+    beforeKey: z.string().min(1).nullable().optional(),
+    launchProjectId: LogicalProjectIdSchema.optional(),
   }).strict()).optional(),
 }).strict();
 export type PresentationSnapshot = z.infer<typeof PresentationSnapshotSchema>;
@@ -155,7 +149,8 @@ export const PresentationMutationSchema = z.discriminatedUnion("kind", [
   }).strict(),
   z.object({
     kind: z.literal("putDraft"), expectedRevision: revision.nullable(), draft: PresentationDraftInputSchema,
-    placement: z.object({ folderId: uuid, priority: z.enum(["pinned", "snoozed"]) }).strict().optional(),
+    /** A new task started in a home folder joins it. */
+    placement: z.object({ homeFolderId: FolderIdSchema }).strict().optional(),
   }).strict(),
   z.object({
     kind: z.literal("deleteDraft"), draftId: uuid, expectedRevision: revision,
@@ -201,7 +196,7 @@ export const PresentationMutationSchema = z.discriminatedUnion("kind", [
     kind: z.literal("setThreadPins"),
     pin: z.array(WorkbenchThreadIdSchema).max(500), unpin: z.array(WorkbenchThreadIdSchema).max(500),
   }).strict(),
-  /** Keys are local display keys; a pinned position names a home folder `folder:<id>`. */
+  /** Keys are local display keys; a position names a home folder `folder:<id>`. */
   z.object({ kind: z.literal("editHomeFolders"), expectedRevision: revision, edit: HomeFolderEditSchema }).strict(),
   /**
    * Put each promoted thread with its parent once: into the parent's folder, or a new one for the pair. One grouped

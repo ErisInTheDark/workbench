@@ -6,9 +6,9 @@
  * - resolveSidebarIntent: resolve an input against the current server listing; null when nothing it names is listed.
  */
 import type { WorkbenchControls, WorkbenchLogicalThreadRow, WorkbenchThreadListing } from "workbench-shared/types";
-import { FolderIdSchema, ThreadDisplayKeySchema, type FolderId } from "workbench-shared/workbench/identity";
+import { ThreadDisplayKeySchema } from "workbench-shared/workbench/identity";
 import { getProjectQualifiedThreadDisplayKey } from "workbench-shared/workbench/thread/thread-display-layout";
-import { getWorkbenchHomeFolderKey, getWorkbenchHomeThreadKey } from "workbench-shared/workbench/thread/home-thread-display-order";
+import { getWorkbenchHomeThreadKey } from "workbench-shared/workbench/thread/home-thread-display-order";
 import {
   getThreadSidebarGroup, isThreadTuckedForTurn, reduceWorkbenchThreadLifecycle, withWorkbenchThreadLifecycle,
 } from "workbench-shared/workbench/thread/thread-state";
@@ -193,18 +193,8 @@ function unpredicted(listing: WorkbenchThreadListing, keys: readonly string[]): 
 }
 
 function layoutMove(listing: WorkbenchThreadListing, input: {
-  sourceKey: string; section: SidebarPlacementSection; folderId: FolderId | null; beforeKey: string | null;
+  sourceKey: string; section: SidebarPlacementSection; beforeKey: string | null;
 }): SidebarIntent {
-  const movedFolder = folders(listing.placement).find(item =>
-    getWorkbenchHomeFolderKey(item.projectId, item.folder.folderId) === input.sourceKey);
-  if (movedFolder) {
-    return {
-      keys: () => movedFolder.keys,
-      placement: placement => SidebarPlacement.move(placement, input.sourceKey, input),
-      landed: server => SidebarPlacement.precedes(server.placement, input.sourceKey, input.beforeKey),
-      diverged: divergence(listing, movedFolder.keys),
-    };
-  }
   const source = rowFor(listing, input.sourceKey)?.entry ?? null;
   const current = SidebarPlacement.sectionOf(listing.placement, input.sourceKey);
   // A move into another priority section changes the thread's priority first.
@@ -216,7 +206,7 @@ function layoutMove(listing: WorkbenchThreadListing, input: {
     placement: placement => SidebarPlacement.move(placement, input.sourceKey, input),
     landed: server => {
       const location = server.placement ? SidebarPlacement.locate(server.placement, input.sourceKey) : null;
-      if (!location || location.section !== input.section || (location.folderId ?? null) !== input.folderId) return false;
+      if (!location || location.section !== input.section) return false;
       return !input.beforeKey || SidebarPlacement.precedes(server.placement, input.sourceKey, input.beforeKey);
     },
     diverged: divergence(listing, [input.sourceKey], (_key, before) => ({
@@ -225,59 +215,8 @@ function layoutMove(listing: WorkbenchThreadListing, input: {
   };
 }
 
-function layoutDrop(listing: WorkbenchThreadListing, input: {
-  sourceKey: string; targetKey: string; section: SidebarPlacementSection; projectId: string;
-  destinationFolderId: FolderId | null; folderId: FolderId | null;
-}): SidebarIntent {
-  const folderId = input.destinationFolderId ?? input.folderId;
-  if (!folderId) return unpredicted(listing, [input.sourceKey, input.targetKey]);
-  return {
-    keys: () => [input.sourceKey, input.targetKey],
-    placement: placement => {
-      const grouped = input.destinationFolderId ? placement : SidebarPlacement.createFolder(placement, {
-        folderId, projectId: input.projectId, targetKey: input.targetKey, title: "New folder",
-      });
-      return SidebarPlacement.move(grouped, input.sourceKey, { section: input.section, folderId, beforeKey: null });
-    },
-    landed: server => {
-      if (!server.placement) return false;
-      const source = SidebarPlacement.locate(server.placement, input.sourceKey);
-      const target = SidebarPlacement.locate(server.placement, input.targetKey);
-      return source?.folderId === folderId && target?.folderId === folderId;
-    },
-    diverged: divergence(listing, [input.sourceKey, input.targetKey], (key, before) =>
-      key === input.sourceKey ? { ...before, section: input.section } : before),
-  };
-}
-
-function folders(placement: Placement | undefined) {
-  return placement ? [...placement.pinned, ...placement.snoozed, ...placement.settled]
-    .flatMap(item => item.kind === "folder" ? [item] : []) : [];
-}
-
-function layoutRename(listing: WorkbenchThreadListing, folderId: string, title: string): SidebarIntent {
-  const titleOf = (server: WorkbenchThreadListing) => folders(server.placement).find(item => item.folder.folderId === folderId)?.folder.title ?? "";
-  const before = titleOf(listing);
-  return {
-    keys: () => [],
-    placement: placement => SidebarPlacement.renameFolder(placement, folderId, title),
-    landed: server => titleOf(server) === title.trim(),
-    diverged: server => titleOf(server) !== before,
-  };
-}
-
-function homeFolderId(listing: WorkbenchThreadListing, folderKey: string | null): FolderId | null {
-  if (!folderKey) return null;
-  return folders(listing.placement).find(item => getWorkbenchHomeFolderKey(item.projectId, item.folder.folderId) === folderKey)
-    ?.folder.folderId ?? null;
-}
-
 function qualify(logicalProjectId: string, key: string) {
   return getProjectQualifiedThreadDisplayKey(logicalProjectId, ThreadDisplayKeySchema.parse(key)) as string;
-}
-
-function folderIdOf(value: string | null | undefined) {
-  return value ? FolderIdSchema.parse(value) : null;
 }
 
 export function resolveSidebarIntent(input: SidebarIntentInput, listing: WorkbenchThreadListing): SidebarIntent | null {
@@ -305,10 +244,7 @@ export function resolveSidebarIntent(input: SidebarIntentInput, listing: Workben
       };
     }
     case "homeLayout":
-      return layoutMove(listing, {
-        sourceKey: input.intent.sourceKey, section: input.intent.section,
-        folderId: homeFolderId(listing, input.intent.destinationFolderKey), beforeKey: input.intent.beforeKey,
-      });
+      return layoutMove(listing, input.intent);
     case "homeFolders": {
       const membership = (server: WorkbenchThreadListing) => JSON.stringify(server.placement?.homeFolders ?? []);
       const before = membership(listing);
@@ -323,18 +259,9 @@ export function resolveSidebarIntent(input: SidebarIntentInput, listing: Workben
     }
     case "projectLayout": {
       const { intent, logicalProjectId } = input;
-      if (intent.kind === "rename") return layoutRename(listing, intent.folderId, intent.title);
-      if (intent.kind === "move") {
-        return layoutMove(listing, {
-          sourceKey: qualify(logicalProjectId, intent.sourceKey), section: intent.section,
-          folderId: folderIdOf(intent.destinationFolderId),
-          beforeKey: intent.beforeKey ? qualify(logicalProjectId, intent.beforeKey) : null,
-        });
-      }
-      return layoutDrop(listing, {
-        sourceKey: qualify(logicalProjectId, intent.sourceKey), targetKey: qualify(logicalProjectId, intent.targetKey),
-        section: intent.section, projectId: logicalProjectId,
-        destinationFolderId: folderIdOf(intent.destinationFolderId), folderId: folderIdOf(intent.folderId),
+      return layoutMove(listing, {
+        sourceKey: qualify(logicalProjectId, intent.sourceKey), section: intent.section,
+        beforeKey: intent.beforeKey ? qualify(logicalProjectId, intent.beforeKey) : null,
       });
     }
     case "reveal": {
@@ -344,8 +271,7 @@ export function resolveSidebarIntent(input: SidebarIntentInput, listing: Workben
       return { keys: matched, landed: server => matched(server).length > 0, diverged: server => matched(server).join("\n") !== before };
     }
     case "revealSettled": {
-      const shown = (server: WorkbenchThreadListing) => (server.placement?.settled ?? [])
-        .reduce((count, item) => count + (item.kind === "thread" ? 1 : item.keys.length), 0);
+      const shown = (server: WorkbenchThreadListing) => server.placement?.settled.length ?? 0;
       const before = shown(listing);
       return {
         keys: () => [],

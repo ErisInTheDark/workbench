@@ -16,7 +16,6 @@ import {
   createHomeThreadRoute, createLogicalExistingThreadRoute, createLogicalThreadRoute, isWorkbenchThreadTargetSelected,
   type WorkbenchRoute,
 } from "workbench-shared/workbench/navigation/workbench-route";
-import type { WorkbenchHomeThreadDisplayItem } from "workbench-shared/workbench/thread/home-thread-display-order";
 import { getWorkbenchThreadDisplayKey, type WorkbenchThreadDisplaySection } from "workbench-shared/workbench/thread/thread-display-order";
 import {
   isWorkbenchThreadPriorityAvailable, WorkbenchThreadPrioritySchema,
@@ -27,7 +26,6 @@ import type { WorkbenchThreadSidebarRow as WorkbenchThreadSidebarEntry } from "w
 import { getWorkbenchGitArcClaimCounts } from "workbench-shared/workbench/thread/thread-git-arc-counts";
 import type { WorkspaceThreadHomeFolder } from "workbench-shared/workbench/workspace/workspace-observation";
 import {
-  canMoveWorkbenchThreadRowToSection,
   isWorkbenchThreadRowDragPayload,
   WORKBENCH_COMPOSER_TEXT_DROP_TARGET_ID,
   WORKBENCH_THREAD_ORDER_DROP_TARGET_ID,
@@ -54,7 +52,6 @@ import type WorkbenchThreadSidebarActionsProvider from "./WorkbenchThreadSidebar
 import type useReferenceLanding from "./use-reference-landing";
 
 type ThreadActions = ReturnType<typeof WorkbenchThreadSidebarActionsProvider.useActions>;
-type PlacementFolder = Extract<WorkbenchHomeThreadDisplayItem, { itemKind: "folder" }>["folder"];
 
 type ListedEntry = Exclude<WorkbenchThreadSidebarEntry, { entryKind: "subagent" }>;
 
@@ -124,11 +121,12 @@ function useRowFacts(listEntry: ThreadListRowEntry, logical: boolean, attachedDa
 }
 
 export default function WorkbenchThreadListRow({
-  context, listEntry, placementFolder = null, placementSection, presentation = "row", reorderSection,
+  context, eyebrow: forceEyebrow = false, listEntry, placementSection, presentation = "row", reorderSection,
 }: {
   context: ThreadListRowContext;
+  /** Shows the row's project even with one project selected, as for a folder member from another project. */
+  eyebrow?: boolean;
   listEntry: ThreadListRowEntry;
-  placementFolder?: PlacementFolder | null;
   placementSection?: WorkbenchThreadDragSection | "archived";
   /** A folder's hover preview lists its rows without actions or drag. */
   presentation?: "row" | "preview";
@@ -144,8 +142,9 @@ export default function WorkbenchThreadListRow({
   const [renaming, setRenaming] = useState(false);
   const { threadKey, projectId: entryProjectId } = listEntry;
   const ctx = context;
+  const showEyebrow = ctx.showProjectEyebrow || forceEyebrow;
   const project = ctx.projectsById.get(entryProjectId) ?? null;
-  if (!project && (ctx.showProjectEyebrow || presentation === "preview")) return null;
+  if (!project && (showEyebrow || presentation === "preview")) return null;
   const target = targetForRowEntry(listEntry);
 
   if (!entry) {
@@ -162,7 +161,7 @@ export default function WorkbenchThreadListRow({
           : createLogicalThreadRoute(null, LogicalProjectIdSchema.parse(entryProjectId), member.location, target))}
         compact={placementSection === "archived" || reorderSection === "settled"}
         motionKey={presentation === "row" ? threadKey : undefined}
-        project={ctx.showProjectEyebrow ? logicalProject ?? project ?? undefined : undefined}
+        project={showEyebrow ? logicalProject ?? project ?? undefined : undefined}
         title={member.title}
       />
     );
@@ -180,7 +179,7 @@ export default function WorkbenchThreadListRow({
       <NetworkIcon size={14} />Networked with {missingDaemons.map(hostname).join(", ")}; open it from an app that reaches them.
     </p>
   ) : null;
-  const eyebrow = ctx.showProjectEyebrow ? logicalProject ?? project ?? undefined : undefined;
+  const eyebrow = showEyebrow ? logicalProject ?? project ?? undefined : undefined;
 
   if (presentation === "preview") {
     return (
@@ -207,8 +206,6 @@ export default function WorkbenchThreadListRow({
   const targetReady = entry.entryKind === "thread"
     && entry.lifecycle.kind === "completed"
     && !getWorkbenchGitArcClaimCounts(entry.gitArc).claimed;
-  const folderDropEnabled = Boolean(reorderSection
-    && canMoveWorkbenchThreadRowToSection(activeDragPayload, reorderSection, entryProjectId));
   const readOnly = Boolean(qualified?.observedOnly);
   const home = ctx.homeFolders;
   const homeFolder = home?.folderOf(threadKey) ?? null;
@@ -219,35 +216,18 @@ export default function WorkbenchThreadListRow({
     ? (payload: WorkbenchThreadRowDragPayload) => {
       const sourceKey = home.keyForPayload(payload);
       if (!sourceKey) return;
+      // A loose row of the Snoozed section makes its folder right there, hand-ordered among the section's items.
       ctx.actions.onHomeFolder(homeFolder
         ? { kind: "join", folderId: homeFolder.folderId, sourceKey }
-        : { kind: "group", targetKey: threadKey, sourceKey });
+        : { kind: "group", targetKey: threadKey, sourceKey, inSnoozedList: reorderSection === "snoozed" });
     } : undefined;
   const rowActionDragTargets = archived || readOnly ? null : (
     <WorkbenchThreadDragTargets
       activePayload={activeDragPayload}
-      folderAction={(home ? homeFolder : placementFolder) ? `Add to ${(home ? homeFolder : placementFolder)?.title}` : "Make a folder"}
-      folderLabel={home
-        ? homeFolder ? `add to ${homeFolder.title}` : `make a folder with ${entry.title}`
-        : placementFolder ? `add to ${placementFolder.title}` : "create folder"}
+      folderAction={homeFolder ? `Add to ${homeFolder.title}` : "Make a folder"}
+      folderLabel={homeFolder ? `add to ${homeFolder.title}` : `make a folder with ${entry.title}`}
       targetKey={threadKey}
-      onFolderDrop={home ? homeDrop : folderDropEnabled && reorderSection
-        ? (payload) => {
-          if (ctx.logicalProjects && qualified) {
-            const source = ctx.readRowForPayload(payload);
-            if (source?.logicalProjectId !== qualified.logicalProjectId) {
-              ctx.actions.reportError("A folder cannot combine different project identities.");
-              return;
-            }
-            ctx.actions.onProjectFolderDrop(payload, ProjectIdSchema.parse(qualified.logicalProjectId), projectSourceKey,
-              reorderSection, placementFolder?.folderId ?? null);
-          } else if (!ctx.logicalProjects) {
-            ctx.actions.onProjectFolderDrop(
-              payload, sourceProjectId, projectSourceKey, reorderSection, placementFolder?.folderId ?? null,
-            );
-          }
-        }
-        : undefined}
+      onFolderDrop={homeDrop}
       onSnoozeUntilDrop={targetIdentity
         ? (payload) => {
           if (ctx.logicalProjects && (!ctx.readRowForPayload(payload) || !qualified)) {
@@ -306,8 +286,8 @@ export default function WorkbenchThreadListRow({
   const saveTitle = !readOnly && controls && entry.entryKind === "thread"
     ? async (title: string) => await controls.setThreadTitle({ threadId: entry.threadId, title }) : null;
   const baseMenu = readOnly ? null : qualified
-    ? ctx.actions.getThreadContextMenuFor(entry, "project")
-    : ctx.logicalProjects ? null : ctx.actions.getThreadContextMenu(entry, sourceProjectId, "project");
+    ? ctx.actions.getThreadContextMenuFor(entry)
+    : ctx.logicalProjects ? null : ctx.actions.getThreadContextMenu(entry, sourceProjectId);
   // Rename sits just under Copy ID: used less often, so it never takes the top spot.
   const copyIdAt = baseMenu ? baseMenu.items.findIndex(item => item.id === "copy-id") : -1;
   const renameAt = baseMenu ? (copyIdAt < 0 ? baseMenu.items.length : copyIdAt + 1) : 0;

@@ -47,7 +47,7 @@ function FolderSidebarThreadList({ sidebarProjectId, ...props }: ComponentProps<
   const { order, supported } = useThreads.homeOrder();
   const folderSidebars = useMemo(() => ({
     sidebars, homeDisplayOrder: order.displayOrder, homeDisplayOrderSupported: supported,
-    ...(current && sidebarProjectId ? { current: { entries: current.entries, displayOrder: current.displayOrder ?? {} } } : {}),
+    ...(current && sidebarProjectId ? { current: { entries: current.entries } } : {}),
   }), [current, order.displayOrder, sidebarProjectId, sidebars, supported]);
   return <WorkbenchThreadList {...props} folderSidebars={folderSidebars} />;
 }

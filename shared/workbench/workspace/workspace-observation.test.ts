@@ -73,7 +73,7 @@ const membership = (activityAt: number) => WorkspaceObservationSchema.parse({
   data: {
     members: [member(activityAt), { ...member(1), key: "other", ref: { kind: "draft", draftId: "draft" } }],
     placement: { main: [], archived: [], pinned: [], snoozed: [], settled: [] },
-    folders: { projects: {} }, projects: [],
+    projects: [],
   },
 }) as Extract<WorkspaceObservation, { kind: "projectThreads" }>;
 const summaries = (arc?: ReturnType<typeof gitArc>) => WorkspaceObservationSchema.parse({
@@ -141,7 +141,7 @@ test("a draft edit ships that draft's changed fields, not the whole presentation
     data: { revision, daemons: [{ id: location.daemonId, hostname: "host" }], projects: [], locations: [], defaults: [],
       drafts: [draft("00000000-0000-4000-8000-0000000000d1", prompt, revision),
         draft("00000000-0000-4000-8000-0000000000d2", "an untouched draft", 1)],
-      folders: [], members: [], divergences: [], sourceMappings: [] },
+      members: [], divergences: [], sourceMappings: [] },
   });
   const before = presentation("typing", 2);
   const after = presentation("typing more", 3);

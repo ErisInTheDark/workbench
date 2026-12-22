@@ -105,6 +105,7 @@ import type { ThreadMachineSettings } from "./workbench/thread-view/ThreadViewCo
 import { useWorkbenchClientMount } from "./workbench/use-workbench-client";
 import { useProjects } from "./workbench/use-projects";
 import { useThreads } from "./workbench/use-threads";
+import { parseProjectQualifiedThreadDisplayKey } from "workbench-shared/workbench/thread/thread-display-layout";
 import { useWorkbenchClientStateController } from "./workbench/workbench-client-state-context";
 import { WorkbenchExplorerContext } from "./workbench/explorer/workbench-explorer-context";
 import {
@@ -711,7 +712,20 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
     && !route.projectId
     && !route.logical?.projectId
     && (route.threadTarget?.kind === "new" || route.threadTarget?.kind === "draft");
-  const homeDraftProjects = route.logical ? selectedLogicalProjects : selectedPhysicalProjects;
+  // A new task in a home folder may also start in any project the folder already holds.
+  const listingStructure = useThreads.structure(workbenchClient);
+  const homeDraftProjects = useMemo(() => {
+    if (!route.logical) return selectedPhysicalProjects;
+    const target = route.threadTarget;
+    const folders = listingStructure.placement?.homeFolders ?? [];
+    const folder = target?.kind === "new" && target.folderId ? folders.find(item => item.folderId === target.folderId)
+      : target?.kind === "draft" ? folders.find(item => item.keys.some(key =>
+        parseProjectQualifiedThreadDisplayKey(key)?.threadKey === `draft:${target.draftId}`)) : undefined;
+    if (!folder) return selectedLogicalProjects;
+    const inFolder = new Set<string>(folder.keys.flatMap(key => parseProjectQualifiedThreadDisplayKey(key)?.projectId ?? []));
+    const selected = new Set(selectedLogicalProjects.map(project => project.id));
+    return [...selectedLogicalProjects, ...logicalProjects.filter(project => inFolder.has(project.id) && !selected.has(project.id))];
+  }, [listingStructure.placement?.homeFolders, logicalProjects, route.logical, route.threadTarget, selectedLogicalProjects, selectedPhysicalProjects]);
   const homeRotatorProject = route.logical ? logicalThreadProject
     : explorer.projects.find(project => project.id === threadProject?.id);
   const projectRotator = isHomeDraftRoute && homeRotatorProject ? (

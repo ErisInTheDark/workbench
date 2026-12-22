@@ -1,29 +1,26 @@
 /*
  * Exports:
- * - WorkbenchHomeThreadDisplayOrderSchema/WorkbenchHomeThreadDisplayOrder: folder-free, project-qualified home order.
- * - WorkbenchHomeThreadEntry/WorkbenchHomeThreadDisplayItem/WorkbenchHomeThreadList: qualified rows, folder blocks, and list sections.
+ * - WorkbenchHomeThreadDisplayOrderSchema/WorkbenchHomeThreadDisplayOrder: project-qualified home order.
+ * - WorkbenchHomeThreadEntry/WorkbenchHomeThreadDisplayItem/WorkbenchHomeThreadList: qualified rows and list sections.
  * - normalizeWorkbenchHomeThreadDisplayOrder: conform persisted home layout.
- * - getWorkbenchHomeThreadKey/getWorkbenchHomeFolderKey: qualify thread and folder identities.
+ * - getWorkbenchHomeThreadKey: qualify a thread identity. getWorkbenchHomeFolderKey: a home folder's open-state key.
  * - resolveWorkbenchHomeThreadSectionKeys: flatten ordered section membership.
- * - projectWorkbenchHomeThreadList: combine project sidebars with project-owned folders and a separate archived tail.
+ * - projectWorkbenchHomeThreadList: combine project sidebars with a separate archived tail.
  * - WorkbenchHomeThreadSequences/projectWorkbenchHomeThreadSections: the same sections from fully placed sequences, in linear time.
- * - partitionSnoozedThreadItems: separate working rows from sleeping folders without changing saved placement.
- * - moveWorkbenchHomeThreadDisplayItem: move a qualified thread block.
+ * - partitionSnoozedThreadItems: separate working rows from sleeping ones without changing saved placement.
+ * - moveWorkbenchHomeThreadDisplayItem: move qualified threads.
  * - replaceWorkbenchHomeThreadDisplayMember/removeWorkbenchHomeThreadDisplayMember: replace or remove home membership.
- * - removeWorkbenchThreadFromProjectFolder: remove project-owned folder membership separately.
  */
 
 import { ThreadDisplayKeySchema, type FolderId, type ProjectThreadDisplayKey } from "../identity.ts";
 import {
   getProjectQualifiedThreadDisplayKey,
-  getThreadDisplayFolderKey,
   mergeThreadDisplaySequence,
   normalizeThreadDisplayLayout,
   projectThreadDisplayLayoutSection,
   reconcileThreadDisplayLayout,
   removeThreadDisplayLayoutMember,
   snapshotThreadDisplayKeys,
-  type ThreadDisplayFolder,
   type ThreadDisplayLayoutEntry,
 } from "./thread-display-layout.ts";
 import {
@@ -47,7 +44,6 @@ type HomeThreadSources = {
   projects: readonly {
     projectId: string;
     entries: readonly WorkbenchThreadSidebarEntry[];
-    displayOrder?: WorkbenchThreadDisplayOrder;
   }[];
 };
 
@@ -63,15 +59,7 @@ export interface WorkbenchHomeThreadEntry {
   threadKey: ProjectThreadDisplayKey;
 }
 
-export type WorkbenchHomeThreadDisplayItem =
-  | { entry: WorkbenchHomeThreadEntry; itemKind: "thread"; threadKeys: [ProjectThreadDisplayKey] }
-  | {
-    entries: WorkbenchHomeThreadEntry[];
-    folder: ThreadDisplayFolder;
-    itemKind: "folder";
-    projectId: string;
-    threadKeys: ProjectThreadDisplayKey[];
-  };
+export type WorkbenchHomeThreadDisplayItem = { entry: WorkbenchHomeThreadEntry; itemKind: "thread"; threadKeys: [ProjectThreadDisplayKey] };
 
 export interface WorkbenchHomeThreadList {
   archivedEntries: WorkbenchHomeThreadEntry[];
@@ -86,34 +74,24 @@ export function partitionSnoozedThreadItems(items: readonly WorkbenchHomeThreadD
   const workingEntries: WorkbenchHomeThreadEntry[] = [];
   const snoozedItems: WorkbenchHomeThreadDisplayItem[] = [];
   for (const item of items) {
-    const sleeping = (item.itemKind === "folder" ? item.entries : [item.entry]).filter(entry => {
-      if (entry.entry.entryKind === "thread" && entry.entry.lifecycle.kind === "working") {
-        workingEntries.push(entry);
-        return false;
-      }
-      return true;
-    });
-    if (!sleeping.length) continue;
-    snoozedItems.push(item.itemKind === "folder"
-      ? { ...item, entries: sleeping, threadKeys: sleeping.map(entry => entry.threadKey) }
-      : item);
+    if (item.entry.entry.entryKind === "thread" && item.entry.entry.lifecycle.kind === "working") workingEntries.push(item.entry);
+    else snoozedItems.push(item);
   }
   return { workingEntries, snoozedItems };
 }
 
 export function normalizeWorkbenchHomeThreadDisplayOrder(candidate: unknown): WorkbenchHomeThreadDisplayOrder {
   const parsed = WorkbenchHomeThreadDisplayOrderSchema.safeParse(candidate);
-  if (!parsed.success) return {};
-  const { folders: _folders, ...order } = normalizeThreadDisplayLayout(parsed.data);
-  return order;
+  return parsed.success ? normalizeThreadDisplayLayout(parsed.data) : {};
 }
 
 export function getWorkbenchHomeThreadKey(projectId: string, entry: WorkbenchThreadSidebarRow) {
   return getProjectQualifiedThreadDisplayKey(projectId, getWorkbenchThreadDisplayKey(entry));
 }
 
+/** The key a home folder's open state is remembered by. */
 export function getWorkbenchHomeFolderKey(projectId: string, folderId: FolderId) {
-  return getProjectQualifiedThreadDisplayKey(projectId, getThreadDisplayFolderKey(folderId));
+  return getProjectQualifiedThreadDisplayKey(projectId, ThreadDisplayKeySchema.parse(`folder:${folderId}`));
 }
 
 function collectHomeEntries(sidebars: HomeThreadSources) {
@@ -139,44 +117,8 @@ function layoutEntries(entries: readonly WorkbenchHomeThreadEntry[]) {
   });
 }
 
-function folderLookup(sidebars: HomeThreadSources) {
-  return new Map(sidebars.projects.flatMap((sidebar) => (sidebar.displayOrder?.folders ?? []).map((folder) => [
-    getWorkbenchHomeFolderKey(sidebar.projectId, folder.folderId),
-    { folder, projectId: sidebar.projectId, sidebar },
-  ] as const)));
-}
-
-function collapseProjectFolders(
-  orderedEntries: readonly WorkbenchHomeThreadEntry[],
-  sidebars: HomeThreadSources,
-): WorkbenchHomeThreadDisplayItem[] {
-  const folders = folderLookup(sidebars);
-  const folderByMember = new Map<string, ReturnType<typeof folders.get>>();
-  for (const value of folders.values()) {
-    for (const localThreadKey of value!.folder.threadKeys) {
-      folderByMember.set(getProjectQualifiedThreadDisplayKey(value!.projectId, ThreadDisplayKeySchema.parse(localThreadKey)), value);
-    }
-  }
-  const entriesByKey = new Map(orderedEntries.map((entry) => [entry.threadKey, entry]));
-  const emittedFolders = new Set<string>();
-  return orderedEntries.flatMap((entry): WorkbenchHomeThreadDisplayItem[] => {
-    const owner = folderByMember.get(entry.threadKey);
-    if (!owner) return [{ entry, itemKind: "thread", threadKeys: [entry.threadKey] }];
-    const folderKey = getWorkbenchHomeFolderKey(owner.projectId, owner.folder.folderId);
-    if (emittedFolders.has(folderKey)) return [];
-    emittedFolders.add(folderKey);
-    const entries = owner.folder.threadKeys.flatMap((localThreadKey) => {
-      const member = entriesByKey.get(getProjectQualifiedThreadDisplayKey(owner.projectId, ThreadDisplayKeySchema.parse(localThreadKey)));
-      return member ? [member] : [];
-    });
-    return entries.length ? [{
-      entries,
-      folder: owner.folder,
-      itemKind: "folder",
-      projectId: owner.projectId,
-      threadKeys: entries.map(({ threadKey }) => threadKey),
-    }] : [];
-  });
+function threadItems(orderedEntries: readonly WorkbenchHomeThreadEntry[]): WorkbenchHomeThreadDisplayItem[] {
+  return orderedEntries.map((entry) => ({ entry, itemKind: "thread", threadKeys: [entry.threadKey] }));
 }
 
 /** One section's entries, naturally ordered, as the home order arranges them. */
@@ -186,13 +128,11 @@ type HomeSectionOrder = (
 ) => WorkbenchHomeThreadEntry[];
 
 function projectHomeSections(
-  sidebars: HomeThreadSources,
   entries: readonly WorkbenchHomeThreadEntry[],
   order: HomeSectionOrder,
 ): Omit<WorkbenchHomeThreadList, "displayOrder"> {
-  const section = (name: WorkbenchThreadDisplaySection) => collapseProjectFolders(
+  const section = (name: WorkbenchThreadDisplaySection) => threadItems(
     order(entries.filter(({ entry }) => getWorkbenchThreadDisplaySection(entry) === name), name),
-    sidebars,
   );
   return {
     archivedEntries: entries.filter(({ entry }) => getThreadSidebarGroup(entry) === "archived"),
@@ -208,20 +148,20 @@ export function projectWorkbenchHomeThreadList(
   candidate: unknown,
 ): WorkbenchHomeThreadList {
   const entries = collectHomeEntries(sidebars);
-  const { folders: _folders, ...displayOrder } = reconcileThreadDisplayLayout(
+  const displayOrder = reconcileThreadDisplayLayout(
     layoutEntries(entries),
     normalizeWorkbenchHomeThreadDisplayOrder(candidate),
     { preserveMissing: true },
   );
   return {
     displayOrder,
-    ...projectHomeSections(sidebars, entries, (projected, section) => projectThreadDisplayLayoutSection(
+    ...projectHomeSections(entries, (projected, section) => projectThreadDisplayLayoutSection(
       projected,
       layoutEntries(projected),
       displayOrder,
       section,
       { preserveMissing: true },
-    ).flatMap((item) => item.itemKind === "thread" ? [item.entry] : item.entries)),
+    )),
   };
 }
 
@@ -233,7 +173,7 @@ export function projectWorkbenchHomeThreadSections(
   sidebars: HomeThreadSources,
   sequences: WorkbenchHomeThreadSequences,
 ): Omit<WorkbenchHomeThreadList, "displayOrder"> {
-  return projectHomeSections(sidebars, collectHomeEntries(sidebars), (projected, section) => {
+  return projectHomeSections(collectHomeEntries(sidebars), (projected, section) => {
     const byKey = new Map(projected.map((entry) => [entry.threadKey, entry]));
     return mergeThreadDisplaySequence(projected.map(({ threadKey }) => threadKey), sequences[section] ?? [])
       .map((key) => byKey.get(key)!);
@@ -251,7 +191,7 @@ function orderedSectionKeys<Key extends string>(
     normalizeThreadDisplayLayout(candidate),
     section,
     { preserveMissing: true },
-  ).flatMap((item) => item.itemKind === "thread" ? [item.entry.key] : item.entries.map(({ key }) => key));
+  ).map(({ key }) => key);
 }
 
 export function resolveWorkbenchHomeThreadSectionKeys<Key extends string>(
@@ -314,16 +254,4 @@ export function replaceWorkbenchHomeThreadDisplayMember(
 
 export function removeWorkbenchHomeThreadDisplayMember(candidate: unknown, sourceKey: string) {
   return normalizeWorkbenchHomeThreadDisplayOrder(removeThreadDisplayLayoutMember(candidate, sourceKey));
-}
-
-export function removeWorkbenchThreadFromProjectFolder(
-  candidate: unknown,
-  sourceKey: string,
-): WorkbenchThreadDisplayOrder {
-  const order = normalizeThreadDisplayLayout(candidate);
-  const folders = (order.folders ?? []).flatMap((folder) => {
-    const threadKeys = folder.threadKeys.filter((key) => key !== sourceKey);
-    return threadKeys.length ? [{ ...folder, threadKeys }] : [];
-  });
-  return { ...order, ...(folders.length ? { folders } : { folders: undefined }) };
 }

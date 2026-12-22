@@ -19,7 +19,7 @@ type ThreadRow = Extract<WorkbenchThreadSidebarRow, { entryKind: "thread" }>;
 const LOGICAL_PROJECT = LogicalProjectIdSchema.parse("00000000-0000-4000-8000-000000000001");
 const LOCATION = { daemonId: DaemonIdSchema.parse("00000000-0000-4000-8000-000000000002"), projectId: ProjectIdSchema.parse("project") };
 const PRESENTATION: PresentationSnapshot = {
-  revision: 1, daemons: [], projects: [], locations: [], defaults: [], recentLaunches: [], drafts: [], folders: [], members: [],
+  revision: 1, daemons: [], projects: [], locations: [], defaults: [], recentLaunches: [], drafts: [], members: [],
   divergences: [], sourceMappings: [], hiddenLocations: [],
 };
 
@@ -56,7 +56,6 @@ export function sidebarListing(entries: readonly WorkbenchThreadSidebarRow[], se
     members: Object.fromEntries(membership.members.map(member => [member.key, member])),
     rows: rows.filter(row => listed.has(sidebarKey(row.entry))),
     placement: membership.placement,
-    folders: membership.folders,
     archivedCount: 0,
     status: { listed: true, loading: false, error: "", settled },
   };

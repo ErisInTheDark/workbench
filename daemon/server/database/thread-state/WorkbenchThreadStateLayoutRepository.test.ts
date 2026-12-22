@@ -2,7 +2,6 @@
  * No production exports. Protect layout round trips and subsequent interaction semantics.
  */
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import Database from "better-sqlite3";
 import {
@@ -64,8 +63,8 @@ test("layout reload preserves explicit empty positions, implied references and f
     assert.deepEqual(loaded, { revision: 2, displayOrder: expected });
     const entries = [a, b, c, d].map(key => ({ key, section: "pinned" as const }));
     assert.deepEqual(
-      moveThreadDisplayLayoutItem(entries, loaded.displayOrder, "pinned", d, null, b),
-      moveThreadDisplayLayoutItem(entries, expected, "pinned", d, null, b),
+      moveThreadDisplayLayoutItem(entries, loaded.displayOrder, "pinned", d, b),
+      moveThreadDisplayLayoutItem(entries, expected, "pinned", d, b),
     );
     assert.deepEqual(database.pragma("foreign_key_check"), []);
   } finally {
@@ -73,32 +72,20 @@ test("layout reload preserves explicit empty positions, implied references and f
   }
 });
 
-test("folders retain array and member order while project and global layout owners remain separate", () => {
-  const { database, repository, keys: [a, b, c, d] } = fixture();
+test("project and global layout owners remain separate", () => {
+  const { database, repository, keys: [a, , c, d] } = fixture();
   try {
     const owner = { kind: "project" as const, projectId: fixtureIdentityValues.ProjectId.project };
-    const first = fixtureIdentitySchemas.FolderIdSchema.parse(randomUUID());
-    const second = fixtureIdentitySchemas.FolderIdSchema.parse(randomUUID());
-    const order: ThreadDisplayLayout = {
-      folders: [
-        { folderId: second, title: "second", section: "pinned", threadKeys: ["codex:b", "codex:a"] },
-        { folderId: first, title: "first", section: "snoozed", threadKeys: ["codex:c"] },
-      ],
-    };
-    repository.replace(owner, 1, order);
-    const expected: ThreadDisplayLayout = { folders: [
-      { folderId: second, title: "second", section: "pinned", threadKeys: [b, a] },
-      { folderId: first, title: "first", section: "snoozed", threadKeys: [c] },
-    ] };
+    repository.replace(owner, 1, { snoozed: { "codex:c": { above: ["codex:a"], below: [] } } });
+    const expected: ThreadDisplayLayout = { snoozed: { [c]: { above: [a], below: [] } } };
     const key = getProjectQualifiedThreadDisplayKey(fixtureIdentityValues.ProjectId["project"], fixtureIdentitySchemas.ThreadDisplayKeySchema.parse("codex:d"));
-    const home: ThreadDisplayLayout = { pinned: { [key]: { above: [], below: [] } } };
-    repository.replace({ kind: "home" }, 4, home);
+    repository.replace({ kind: "home" }, 4, { pinned: { [key]: { above: [], below: [] } } });
     const canonicalKey = getProjectQualifiedThreadDisplayKey(fixtureIdentityValues.ProjectId.project, d);
     const expectedHome: ThreadDisplayLayout = { pinned: { [canonicalKey]: { above: [], below: [] } } };
     assert.deepEqual(repository.read(owner)?.displayOrder, expected);
     assert.deepEqual(repository.read({ kind: "home" }), { revision: 4, displayOrder: expectedHome });
-    repository.replace(owner, 2, { folders: [...order.folders!].reverse() });
-    assert.deepEqual(repository.read(owner)?.displayOrder.folders, [...expected.folders!].reverse());
+    repository.replace(owner, 2, {});
+    assert.deepEqual(repository.read(owner)?.displayOrder, {});
     assert.deepEqual(repository.read({ kind: "home" })?.displayOrder, expectedHome);
   } finally {
     database.close();

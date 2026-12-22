@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - presentationTables/PresentationRows: typed app-wide project, draft, layout, hidden-folder, thread-snooze, thread-pin and
- *   home folder storage.
+ * - presentationTables/PresentationRows: typed app-wide project, draft, folderless layout, hidden-folder, thread-snooze,
+ *   thread-pin and home folder storage.
  * - presentationSchema: protected relational history for the shared presentation database.
  */
 import {
@@ -9,7 +9,8 @@ import {
   type SelectRow, type TableDefinition,
 } from "../database/schema/schema-definition.ts";
 import {
-  addColumns, createTable, defineSubsystemHistory, defineTableHistory, defineWorkbenchDatabaseSchema, rebuildTable, sqlData, tableVersion,
+  addColumns, createTable, defineSubsystemHistory, defineTableHistory, defineWorkbenchDatabaseSchema, rebuildTable,
+  retireTableHistory, sqlData, tableVersion,
 } from "../database/schema/schema-history.ts";
 import releases from "./workbench-presentation-releases.ts";
 
@@ -252,15 +253,16 @@ const feedbackReferences = added(defineTable("presentation_draft_feedback_refere
     }),
   ],
 })));
-const folders = initial(defineTable("presentation_folders", {
+// Project folders, replaced by home folders: snoozed ones convert, the rest go.
+const folders = retireTableHistory(initial(defineTable("presentation_folders", {
   id: text().primaryKey(),
   scope: enumText("project", "home", "pinned").notNull(),
   logical_project_id: text().references("presentation_projects", "id"),
   title: text().notNull(),
   position: integer().notNull().nonNegative(),
   revision: integer().notNull().nonNegative(),
-}));
-const members = initial(defineTable("presentation_layout_members", {
+})), releases.retiredProjectFolders.version);
+const memberTableV1 = defineTable("presentation_layout_members", {
   id: text().primaryKey(),
   scope: enumText("project", "home", "pinned").notNull(),
   logical_project_id: text().references("presentation_projects", "id"),
@@ -272,7 +274,18 @@ const members = initial(defineTable("presentation_layout_members", {
   thread_id: text(),
   position: integer().notNull().nonNegative(),
   revision: integer().notNull().nonNegative(),
-}));
+});
+const memberTable = evolveTable(memberTableV1, { drop: ["folder_id"] });
+const members = defineTableHistory({
+  current: memberTable,
+  versions: [
+    tableVersion({ schemaVersion: releases.initialPresentation.version, table: memberTableV1, migration: createTable(memberTableV1) }),
+    tableVersion({
+      schemaVersion: releases.folderlessLayouts.version, table: memberTable,
+      migration: rebuildTable({ from: memberTableV1, to: memberTable }),
+    }),
+  ],
+});
 const receipts = initial(defineTable("presentation_import_receipts", {
   daemon_id: text().notNull().references("presentation_daemons", "id"),
   source_kind: enumText("draft", "folder", "layout").notNull(),
@@ -372,22 +385,32 @@ function homeFolderTable<Table extends TableDefinition>(table: Table) {
   });
 }
 // Folders of threads and drafts of any project or daemon; `position` keeps creation order.
-const homeFolderTableDefinition = defineTable("presentation_home_folders", {
+const homeFolderTableV1 = defineTable("presentation_home_folders", {
   id: text().primaryKey(),
   title: text().notNull(),
   priority: enumText("main", "pinned", "snoozed").notNull(),
-  // A pinned folder sits before this item's spot in the pinned list: a member key or `folder:<id>`; null sits last.
   pinned_before: text(),
+  position: integer().notNull().nonNegative(),
+});
+// `snoozedList` folders are hand-ordered in the Snoozed section, `snoozed` ones park at the active list's end.
+const homeFolderTableDefinition = defineTable("presentation_home_folders", {
+  id: text().primaryKey(),
+  title: text().notNull(),
+  priority: enumText("main", "pinned", "snoozed", "snoozedList").notNull(),
+  // A hand-ordered folder sits before this item's spot in its list: a member key (its own included) or `folder:<id>`.
+  before_key: text(),
+  // The logical project its last launched draft started in; new tasks in the folder start there.
+  launch_project_id: text(),
   position: integer().notNull().nonNegative(),
 });
 const memberKey = (alias: string) => `CASE WHEN ${alias}.kind = 'draft' THEN 'draft:' || ${alias}.draft_id ELSE 'thread:' || ${alias}.thread_id END`;
 const homeFolders = defineTableHistory({
   current: homeFolderTableDefinition,
   versions: [
-    tableVersion({ schemaVersion: releases.homeFolders.version, table: homeFolderTableDefinition, migration: createTable(homeFolderTableDefinition) }),
+    tableVersion({ schemaVersion: releases.homeFolders.version, table: homeFolderTableV1, migration: createTable(homeFolderTableV1) }),
     // Pinned-list folders, and project folders led by a pinned member, become pinned home folders of their pinned
     // members; one left with a single member just goes, its member staying pinned.
-    tableVersion({ schemaVersion: releases.pinnedHomeFolders.version, table: homeFolderTableDefinition, migration: sqlData([
+    tableVersion({ schemaVersion: releases.pinnedHomeFolders.version, table: homeFolderTableV1, migration: sqlData([
       `CREATE TEMP TABLE presentation_folder_conversion AS
         WITH candidates AS (
           SELECT m.folder_id, f.scope, f.title, f.position AS folder_position, m.position, ${memberKey("m")} AS member_key,
@@ -432,6 +455,49 @@ const homeFolders = defineTableHistory({
       `DROP TABLE presentation_folder_conversion_starts`,
       `DROP TABLE presentation_folder_conversion`,
     ]) }),
+    tableVersion({
+      schemaVersion: releases.snoozedListHomeFolders.version, table: homeFolderTableDefinition,
+      migration: rebuildTable({
+        from: homeFolderTableV1, to: homeFolderTableDefinition,
+        map: ({ from, expression }) => ({ before_key: expression.text`${from.pinned_before}` }),
+      }),
+    }),
+    // Project folders of snoozed members become Snoozed-section folders at their first member's spot in the home order;
+    // every other project folder just goes, its members staying where they are.
+    tableVersion({ schemaVersion: releases.snoozedFolderConversion.version, table: homeFolderTableDefinition, migration: sqlData([
+      `CREATE TEMP TABLE presentation_snoozed_folder_conversion AS
+        SELECT m.folder_id, f.title, f.position AS folder_position, m.position, ${memberKey("m")} AS member_key
+        FROM presentation_layout_members m JOIN presentation_folders f ON f.id = m.folder_id
+        WHERE f.scope = 'project' AND COALESCE(m.draft_id, m.thread_id) IS NOT NULL
+          AND ((m.kind = 'thread' AND m.thread_id IN (SELECT thread_id FROM presentation_thread_snoozes))
+            OR (m.kind = 'draft' AND m.draft_id IN (SELECT id FROM presentation_drafts WHERE snoozed = 1)))
+          AND ${memberKey("m")} NOT IN (SELECT member_key FROM presentation_home_folder_members)`,
+      `INSERT INTO presentation_home_folders(id, title, priority, before_key, launch_project_id, position)
+        SELECT folder_id, title, 'snoozedList', NULL, NULL,
+          (SELECT COALESCE(MAX(position) + 1, 0) FROM presentation_home_folders) + ROW_NUMBER() OVER (ORDER BY folder_position, folder_id) - 1
+        FROM (SELECT DISTINCT folder_id, title, folder_position FROM presentation_snoozed_folder_conversion)
+        WHERE folder_id IN (
+          SELECT folder_id FROM presentation_snoozed_folder_conversion GROUP BY folder_id HAVING COUNT(DISTINCT member_key) >= 2
+        )`,
+      `INSERT OR IGNORE INTO presentation_home_folder_members(member_key, folder_id, position)
+        SELECT member_key, folder_id, ROW_NUMBER() OVER (PARTITION BY folder_id ORDER BY position) - 1
+        FROM presentation_snoozed_folder_conversion WHERE folder_id IN (SELECT id FROM presentation_home_folders)
+        ORDER BY folder_position, position`,
+      `DELETE FROM presentation_home_folders WHERE id NOT IN (
+        SELECT folder_id FROM presentation_home_folder_members GROUP BY folder_id HAVING COUNT(*) >= 2
+      )`,
+      `UPDATE presentation_home_folders SET before_key = (
+        SELECT ${memberKey("h")} FROM presentation_layout_members h
+        WHERE h.scope = 'home' AND ${memberKey("h")} IN (
+          SELECT member_key FROM presentation_home_folder_members WHERE folder_id = presentation_home_folders.id
+        )
+        ORDER BY h.position LIMIT 1
+      ) WHERE priority = 'snoozedList'`,
+      `UPDATE presentation_layout_members SET folder_id = NULL WHERE folder_id IS NOT NULL`,
+      `DELETE FROM presentation_folders`,
+      `UPDATE presentation_metadata SET revision = revision + 1 WHERE id = 'singleton'`,
+      `DROP TABLE presentation_snoozed_folder_conversion`,
+    ]) }),
   ],
 });
 // Keyed by local display key (`thread:<uuid>`, `draft:<id>`), so a member sits in one folder whatever its project.
@@ -457,7 +523,7 @@ export const presentationTables = Object.freeze({
   locations: locations.current, defaults: defaults.current, drafts: drafts.current,
   attachments: attachments.current, attachmentChunks: attachmentChunks.current,
   references: references.current, feedbackReferences: feedbackReferences.current,
-  folders: folders.current, members: members.current,
+  members: members.current,
   receipts: receipts.current, mappings: mappings.current, importAttachments: importAttachments.current,
   divergences: divergences.current, hiddenLocations: hiddenLocations.current,
   threadSnoozes: threadSnoozes.current, threadSnoozeTargets: threadSnoozeTargets.current,

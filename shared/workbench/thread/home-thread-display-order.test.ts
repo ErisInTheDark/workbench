@@ -1,19 +1,17 @@
 /*
- * No production exports. Tests protect one combined home projection, project-owned folder collapse, qualified identities, and block order moves.
+ * No production exports. Tests protect one combined home projection, qualified identities, and block order moves.
  */
 
 import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  getWorkbenchHomeFolderKey,
   getWorkbenchHomeThreadKey,
   moveWorkbenchHomeThreadDisplayItem,
   projectWorkbenchHomeThreadList,
   partitionSnoozedThreadItems,
   resolveWorkbenchHomeThreadSectionKeys,
 } from "./home-thread-display-order.ts";
-import { getWorkbenchThreadDisplayKey } from "./thread-display-order.ts";
 import type { WorkbenchProjectThreadSidebars, WorkbenchThreadSidebarEntry, WorkbenchThreadSidebarSnapshot } from "./thread-state.ts";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 
@@ -57,28 +55,19 @@ function sidebars(...projects: WorkbenchThreadSidebarSnapshot[]): WorkbenchProje
   return { projects };
 }
 
-test("working snooze partition keeps mixed-folder order and never mutates saved membership", () => {
+test("working snooze partition separates working rows and never mutates the list", () => {
   const working = {
     ...thread("alpha", "working", 3, { snoozed: true }),
     lifecycle: { kind: "working" as const, reason: "acceptedIntent" as const, settled: false as const,
       agent: { agentStatus: "completed" as const } },
   };
   const sleeping = thread("alpha", "sleeping", 2, { snoozed: true });
-  const folder = {
-    folderId: fixtureIdentitySchemas.FolderIdSchema.parse("00000000-0000-4000-8000-000000000101"),
-    section: "snoozed" as const,
-    threadKeys: [getWorkbenchThreadDisplayKey(working), getWorkbenchThreadDisplayKey(sleeping)], title: "Mixed",
-  };
-  const list = projectWorkbenchHomeThreadList(sidebars(sidebar("alpha", [working, sleeping], { folders: [folder] })), {});
+  const list = projectWorkbenchHomeThreadList(sidebars(sidebar("alpha", [working, sleeping])), {});
   const original = structuredClone(list.snoozedItems);
   const partition = partitionSnoozedThreadItems(list.snoozedItems);
   assert.deepEqual(partition.workingEntries.map(entry => entry.entry.title), ["alpha:working"]);
-  const remaining = partition.snoozedItems[0];
-  assert.ok(remaining?.itemKind === "folder");
-  assert.deepEqual(remaining.entries.map(entry => entry.entry.title), ["alpha:sleeping"]);
+  assert.deepEqual(partition.snoozedItems.map(item => item.entry.entry.title), ["alpha:sleeping"]);
   assert.deepEqual(list.snoozedItems, original);
-  const allWorking = projectWorkbenchHomeThreadList(sidebars(sidebar("alpha", [working], { folders: [folder] })), {});
-  assert.deepEqual(partitionSnoozedThreadItems(allWorking.snoozedItems).snoozedItems, []);
 });
 
 test("home keeps archives available outside settled manual layout", () => {
@@ -90,43 +79,16 @@ test("home keeps archives available outside settled manual layout", () => {
   assert.equal(list.mainEntries.length, 0);
 });
 
-test("home projects one list and collapses each project folder at its first globally ordered member", () => {
+test("home projects one list across projects, newest first in each section", () => {
   const alphaOlder = thread("alpha", "older", 20, { pinned: true });
-  const alphaNewer = thread("alpha", "newer", 30, { pinned: true });
   const betaPinned = thread("beta", "pinned", 40, { pinned: true });
   const alphaMain = thread("alpha", "main", 50);
-  const folderId = fixtureIdentitySchemas.FolderIdSchema.parse("00000000-0000-4000-8000-000000000101");
-  const list = projectWorkbenchHomeThreadList(sidebars(
-    sidebar("alpha", [alphaOlder, alphaNewer, alphaMain], {
-      folders: [{
-        folderId,
-        section: "pinned",
-        threadKeys: [getWorkbenchThreadDisplayKey(alphaOlder), getWorkbenchThreadDisplayKey(alphaNewer)],
-        title: "Alpha folder",
-      }],
-    }),
-    sidebar("beta", [betaPinned]),
-  ), {});
-
+  const list = projectWorkbenchHomeThreadList(sidebars(sidebar("alpha", [alphaOlder, alphaMain]), sidebar("beta", [betaPinned])), {});
   assert.deepEqual(list.mainEntries.map(({ projectId, entry }) => [projectId, entry.title]), [["alpha", "alpha:main"]]);
-  assert.equal(list.pinnedItems.length, 2);
-  assert.deepEqual(list.pinnedItems.map((item) => item.itemKind === "folder"
-    ? {
-      entries: item.entries.map(({ entry }) => entry.title),
-      folder: item.folder.title,
-      projectId: item.projectId,
-    }
-    : {
-      projectId: item.entry.projectId,
-      thread: item.entry.entry.title,
-    }), [
-    { projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("beta"), thread: "beta:pinned" },
-    { entries: ["alpha:older", "alpha:newer"], folder: "Alpha folder", projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("alpha") },
-  ]);
-  assert.equal(getWorkbenchHomeFolderKey(fixtureIdentityValues.ProjectId["alpha"], folderId).startsWith("alpha/"), true);
+  assert.deepEqual(list.pinnedItems.map(item => [item.entry.projectId, item.entry.entry.title]), [["beta", "beta:pinned"], ["alpha", "alpha:older"]]);
 });
 
-test("home order moves a project folder as one qualified thread block without changing membership", () => {
+test("home order moves qualified threads as one block", () => {
   const alphaA = thread("alpha", "same-id", 10, { snoozed: true });
   const alphaB = thread("alpha", "second", 20, { snoozed: true });
   const betaA = thread("beta", "same-id", 30, { snoozed: true });

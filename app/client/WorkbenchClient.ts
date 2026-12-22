@@ -646,7 +646,7 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
     sidebar.acceptFacts(browseLocation, observedRows, main?.projects ?? []);
     // Placement already knows which threads are settled, so warming need not wait for summaries.
     const settledKeys = new Set([...main?.placement.archived ?? [],
-      ...main?.placement.settled.flatMap(item => item.kind === "thread" ? [item.key] : item.keys) ?? []]);
+      ...main?.placement.settled.map(item => item.key) ?? []]);
     for (const member of main?.members ?? []) {
       if (member.ref.kind === "thread" && member.ref.provider === "opencode"
         && member.homeKey && !settledKeys.has(member.homeKey)) warmOpenCode(member.location);
@@ -681,7 +681,7 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
         rows: logicalRows,
         archivedCount: rowData?.projects.reduce((total, item) => total + (item.archivedCount ?? 0), 0) ?? 0,
         status: { listed: Boolean(rowData), loading: isThreadsLoading, error: threadsError, settled: rowsSettled },
-        ...(rowData ? { placement: placementWithArchived(rowData.placement, archivedMembers), folders: rowData.folders } : {}),
+        ...(rowData ? { placement: placementWithArchived(rowData.placement, archivedMembers) } : {}),
       });
       // A default selection falls back to listed rows until project groups land.
       projectSelection.refresh();

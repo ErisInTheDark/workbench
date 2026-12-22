@@ -40,7 +40,7 @@ test("new folders use the latest same-daemon project default without replacing t
       { target: target("different-project"), revision: 9, selection: selection("wrong-project") },
       { target: target("peer", peerId), revision: 10, selection: selection("wrong-daemon") },
     ],
-    drafts: [], folders: [], members: [], divergences: [], sourceMappings: [],
+    drafts: [], members: [], divergences: [], sourceMappings: [],
   };
   const connection = createWorkspaceClientFixture();
   const socket = await connection.open();

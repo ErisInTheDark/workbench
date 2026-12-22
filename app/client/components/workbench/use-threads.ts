@@ -157,8 +157,8 @@ useThreads.homeOrder = function useThreadsHomeOrder(explicitClient?: WorkbenchCl
 const EMPTY_STRUCTURE: WorkbenchThreadListingStructure = { slots: {} };
 
 /** The combined list's placement and member identities; thread activity leaves it unchanged. */
-useThreads.structure = function useThreadsStructure() {
-  const store = useSidebarStore();
+useThreads.structure = function useThreadsStructure(explicitClient?: WorkbenchClientController) {
+  const store = useSidebarStore(explicitClient);
   const read = () => store?.getListingStructure?.() ?? EMPTY_STRUCTURE;
   return useSyncExternalStore(store?.subscribeListing ?? EMPTY_SUBSCRIBE, read, read);
 };

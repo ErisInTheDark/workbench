@@ -52,12 +52,8 @@ interface ThreadRowDragFacts {
 
 export type WorkbenchDragPayload =
   | ThreadRowDragFacts & { readonly type: "thread-row" }
-  | {
-    readonly section: WorkbenchThreadDisplaySection;
-    readonly sourceKey: ThreadDisplayKey;
-    readonly type: "thread-folder";
-  }
   | ThreadRowDragFacts & { readonly type: "home-thread-row" }
+  /** A hand-ordered home folder, moving within its section by its item key. */
   | {
     readonly ownerProjectId: string;
     readonly section: WorkbenchThreadDisplaySection;

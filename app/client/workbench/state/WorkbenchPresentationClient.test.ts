@@ -19,7 +19,7 @@ function snapshot(revision: number, includeDraft = false, phase: "unsent" | "sub
   return { daemons: [], defaults: [], divergences: [], drafts: includeDraft ? [{
     ...draft, revision: 5, phase, pinned: false, snoozed: false,
     launchId: phase === "submitting" ? "00000000-0000-4000-8000-000000000004" : null, acceptedThreadId: null, attachments: [],
-  }] : [], folders: [], locations: [], members: [], projects: [], revision, sourceMappings: [] };
+  }] : [], locations: [], members: [], projects: [], revision, sourceMappings: [] };
 }
 
 test("presentation readiness joins one pushed query and disposal releases pending readers", async context => {

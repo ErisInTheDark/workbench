@@ -121,9 +121,6 @@ function createActions(): ComponentProps<typeof WorkbenchThreadList>["actions"] 
     onActionFor: () => undefined,
     onAutoFocusFolderComplete: () => undefined,
     onHomeMove: () => undefined,
-    onMove: () => undefined,
-    onProjectFolderDrop: () => undefined,
-    onRenameFolder: async (_folderId, title) => title,
     onSetPriority: () => undefined,
     onSnoozeUntil: () => undefined,
     onHomeFolder: () => undefined,
@@ -184,7 +181,7 @@ function renderThreads(
               currentTarget: null,
               folderSidebars: folderSidebars(
                 { projects: [{ projectId, entries, displayOrder, error: null, freshness: "fresh", revision: 1 }] },
-                {}, { entries, displayOrder },
+                {}, { entries },
               ),
               getThreadHref: () => "/agent/thread/thread-one",
               onCreateThread: () => undefined,
@@ -329,7 +326,7 @@ test("logical thread eyebrows use each thread's daemon-qualified location", () =
       target: location.target, logicalProjectId, identityKey: project.matchKey,
       name: location.name, rootPath: location.rootPath,
     })),
-    defaults: [], drafts: [], folders: [], members: [], divergences: [], sourceMappings: [],
+    defaults: [], drafts: [], members: [], divergences: [], sourceMappings: [],
   };
   // The app server places logical rows; the list renders that placement.
   const membership = projectWorkbenchThreadMembership(rows, presentation);
@@ -813,56 +810,6 @@ test("selected project pins stay in its thread list and other projects do not le
   assert.match(both, /Remote pin/u);
 });
 
-test("project thread drag exposes group outcomes and folder targets only in folder-capable priorities", () => {
-  const needsAttention = { kind: "needsAttention" as const, reason: "noActiveTurn" as const, settled: false as const };
-  const pinned = {
-    ...createThreadEntry({ threadId: "pinned-target", title: "Pinned target" }),
-    lifecycle: needsAttention,
-    metadata: { archived: false as const, pinned: true, snoozed: false },
-  };
-  const ungroupedPinned = {
-    ...createThreadEntry({ threadId: "ungrouped-pinned-target", title: "Ungrouped pinned target" }),
-    lifecycle: needsAttention,
-    metadata: { archived: false as const, pinned: true, snoozed: false },
-  };
-  const main = {
-    ...createThreadEntry({ threadId: "main-target", title: "Main target" }),
-    lifecycle: needsAttention,
-  };
-  const snoozed = {
-    ...createThreadEntry({ threadId: "snoozed-target", title: "Snoozed target" }),
-    lifecycle: needsAttention,
-    metadata: { archived: false as const, pinned: false, snoozed: true },
-  };
-  const html = renderThreads([pinned, ungroupedPinned, main, snoozed], {
-    canWait: true,
-    ownerProjectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"),
-    priorities: ["pinned", "main", "snoozed"],
-    projectSourceKey: fixtureIdentitySchemas.ThreadDisplayKeySchema.parse("thread:source"),
-    section: "main",
-    sourceKey: "thread:source",
-    target: { kind: "provider", threadId: fixtureIdentityValues.WorkbenchThreadId["source"] },
-    type: "thread-row",
-  }, {
-    folders: [{
-      folderId: fixtureIdentitySchemas.FolderIdSchema.parse("00000000-0000-4000-8000-000000000202"),
-      section: "pinned",
-      threadKeys: ["thread:pinned-target"],
-      title: "Pinned folder",
-    }],
-  });
-
-  assert.match(html, /Pinned folder/u);
-  assert.match(html, /data-thread-insertion-target="pinned"/u);
-  assert.match(html, /data-thread-insertion-target="snoozed"/u);
-  assert.doesNotMatch(html, /data-thread-priority-drop-target="main"/u);
-  assert.doesNotMatch(html, /data-thread-priority-drop-target="pinned"/u);
-  assert.match(html, /data-thread-priority-drop-target="snoozed"/u);
-  assert.equal((html.match(/data-thread-drag-target="folder"/gu) ?? []).length, 3);
-  assert.equal((html.match(/data-thread-drag-target="folder"[^>]*data-thread-drag-target-scope="folder"/gu) ?? []).length, 1);
-  assert.equal((html.match(/data-thread-drag-target="dependent-snooze"/gu) ?? []).length, 3);
-});
-
 test("only home thread rows show pin while snooze keeps priority", () => {
   const pinnedEntry = {
     ...createThreadEntry({ threadId: "pinned", title: "Pinned" }),
@@ -895,7 +842,7 @@ test("a settled thread keeps its stored pin for restoring but shows no pin", () 
   assert.doesNotMatch(html, /, pinned,/u);
 });
 
-test("home renders one combined priority list with project-owned folders and foreign drag blocking", () => {
+test("home renders one combined priority list with foreign drag blocking", () => {
   const projects: WorkbenchProjectOption[] = [{
     id: fixtureIdentitySchemas.ProjectIdSchema.parse("alpha"), kind: "git", lastCommitTimeMs: null, name: "Alpha", relativePath: "web/alpha",
     rootPath: "C:/git/web/alpha", roots: [{ id: "alpha", isPrimary: true, name: "alpha", relativePath: "web/alpha", rootPath: "C:/git/web/alpha" }],
@@ -918,10 +865,9 @@ test("home renders one combined priority list with project-owned folders and for
     lifecycle: { kind: "needsAttention" as const, reason: "noActiveTurn" as const, settled: false as const },
     metadata: { archived: false as const, pinned: false, snoozed: true },
   };
-  const folderId = fixtureIdentitySchemas.FolderIdSchema.parse("00000000-0000-4000-8000-000000000303");
   const projectThreadSidebars: WorkbenchProjectThreadSidebars = {
     projects: [{
-      displayOrder: { folders: [{ folderId, section: "pinned", threadKeys: ["thread:alpha-pinned"], title: "Alpha folder" }] },
+      displayOrder: {},
       entries: [alphaPinned, alphaMain, alphaSettled],
       error: null,
       freshness: "fresh",
@@ -950,27 +896,24 @@ test("home renders one combined priority list with project-owned folders and for
     projectThreadSidebars,
     projects,
   });
-  const alphaFolderIndex = html.indexOf("Alpha folder");
+  const alphaPinnedIndex = html.indexOf("Alpha pinned");
   const betaPinnedIndex = html.indexOf("Beta pinned");
   const mainIndex = html.indexOf("Alpha main");
   const snoozedIndex = html.indexOf("Beta snoozed");
   const settledIndex = html.indexOf("Settled threads");
-  assert.equal(alphaFolderIndex >= 0, true);
+  assert.equal(alphaPinnedIndex >= 0, true);
   assert.equal(betaPinnedIndex >= 0, true);
-  assert.equal(mainIndex > alphaFolderIndex && mainIndex > betaPinnedIndex, true);
+  assert.equal(mainIndex > alphaPinnedIndex && mainIndex > betaPinnedIndex, true);
   assert.equal(snoozedIndex > mainIndex, true);
   assert.equal(settledIndex > snoozedIndex, true);
   assert.doesNotMatch(html, /Pinned threads/u);
   assert.match(html, /data-role="thread-priority-icon" data-thread-priority="pinned"/u);
-  assert.match(html, /Alpha[\s\S]*?web\/alpha[\s\S]*?Alpha folder/u);
   assert.match(html, /href="\/@\/\*~\/thread\/beta\/beta-pinned[?"]/u);
   assert.match(html, /data-thread-priority-drop-target="main"/u);
   assert.match(html, /data-thread-insertion-target="pinned"/u);
   assert.match(html, /data-thread-insertion-target="snoozed"/u);
   assert.doesNotMatch(html, /data-thread-priority-drop-target="pinned"/u);
   assert.match(html, /data-thread-priority-drop-target="snoozed"/u);
-  assert.equal((html.match(/data-thread-drag-target="folder"/gu) ?? []).length, 1);
-  assert.doesNotMatch(html, /data-thread-drag-target="folder"[^>]*data-thread-drag-target-scope="folder"/u);
   assert.equal((html.match(/data-thread-drag-target="dependent-snooze"/gu) ?? []).length, 2);
   assert.match(html, /data-thread-drag-target="dependent-snooze" data-thread-drag-target-project="alpha"/u);
   assert.match(html, /data-thread-drag-target="dependent-snooze" data-thread-drag-target-project="beta"/u);

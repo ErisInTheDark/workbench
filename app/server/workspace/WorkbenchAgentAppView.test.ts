@@ -35,8 +35,8 @@ function composer(threadId: string, text: string, updatedAt: number, browserStat
 function view(stored: StoredThreadDraft[], log: string[] = []) {
   const snapshot = {
     drafts: [draft("mine", home, [{ id: "img", mediaType: "image/png", contentHash: "h" }]), draft("theirs", tower)],
-    folders: [{ id: folderId, scope: "project", logicalProjectId: "logical", title: "tray work", position: 0 }],
-    members: [{ id: folderId, scope: "project", logicalProjectId: "logical", folderId, kind: "thread", draftId: null, thread: { location: { daemonId: home, projectId: "p" }, threadId: thread(2) }, position: 0 }],
+    homeFolders: [{ folderId, title: "tray work", keys: [`thread:${thread(2)}`, `draft:mine`] }],
+    members: [],
     threadSnoozes: [{ threadId: thread(1), basis: { lifecycleKind: "completed", turnId: null, questionnaireKey: null }, targets: [] }],
     threadPins: [thread(3)],
   } as unknown as PresentationSnapshot;
@@ -68,7 +68,8 @@ test("the asking daemon sees its threads' priority, snooze, folder and newest dr
     [thread(3), "pinned", null, []],
     [thread(4), "main", null, ["newer", "older"]],
   ], "a thread the app shows nothing special for is left out, and unasked threads never appear");
-  assert.deepEqual(result.newThreadDrafts.map(item => [item.draftId, item.priority, item.runner]), [["mine", "pinned", "codex gpt-5 high"]]);
+  assert.deepEqual(result.newThreadDrafts.map(item => [item.draftId, item.priority, item.runner, item.folder]),
+    [["mine", "pinned", "codex gpt-5 high", "tray work"]]);
 });
 
 test("attachments copy into the caller's files only from the asking daemon's drafts; images get a name", async () => {

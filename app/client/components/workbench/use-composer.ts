@@ -108,7 +108,6 @@ function useComposerDraftTargets() {
     threadDraftIdentityFor: threadId => client.mounted?.threadDraftIdentityFor(threadId) ?? null,
     draftLocationFor: draftId => client.mounted?.draftLocationFor(draftId) ?? null,
     presentation: client.mounted?.presentationClient ?? null,
-    listingRows: () => client.mounted?.threadSidebar.getListing?.().rows ?? [],
     currentThread: () => client.mounted?.threadRuntime.getSnapshot().currentThread ?? null,
     route: () => readWorkbenchRoute(client, state),
     navigate: route => navigate(route, { replace: true }),

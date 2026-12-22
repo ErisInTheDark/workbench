@@ -41,7 +41,7 @@ function fixture(canProject: () => boolean = () => true) {
     revision: 0, daemons: [], projects: [{ id: logicalId, matchKey: "shared", label: "Project" }],
     locations: [a, b].map(source => ({ target: { daemonId: source.id, projectId },
       logicalProjectId: logicalId, identityKey: "shared", name: "Project", rootPath: "/project" })),
-    defaults: [], drafts: [], folders: [], members: [], divergences: [], sourceMappings: [],
+    defaults: [], drafts: [], members: [], divergences: [], sourceMappings: [],
   };
   const warnings: string[] = [];
   const owner = new WorkbenchWorkspaceSearch({

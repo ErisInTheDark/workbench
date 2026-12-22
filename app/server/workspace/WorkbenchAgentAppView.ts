@@ -54,12 +54,12 @@ function runner(selection: PresentationSnapshot["drafts"][number]["selection"]) 
   return selection.kind === "profile" ? `profile ${selection.profileId} (${settings})` : settings;
 }
 
+/** Folder titles by member display key (`thread:<id>`, `draft:<id>`). */
 function folders(snapshot: PresentationSnapshot) {
-  const titles = new Map(snapshot.folders.map(folder => [folder.id, folder.title]));
-  const byMember = (member: PresentationSnapshot["members"][number]) => member.folderId ? titles.get(member.folderId) ?? null : null;
+  const titles = new Map((snapshot.homeFolders ?? []).flatMap(folder => folder.keys.map(key => [key as string, folder.title] as const)));
   return {
-    thread: new Map(snapshot.members.flatMap(member => member.thread ? [[member.thread.threadId, byMember(member)] as const] : [])),
-    draft: new Map(snapshot.members.flatMap(member => member.draftId ? [[member.draftId, byMember(member)] as const] : [])),
+    thread: (threadId: string) => titles.get(`thread:${threadId}`) ?? null,
+    draft: (draftId: string) => titles.get(`draft:${draftId}`) ?? null,
   };
 }
 
@@ -93,7 +93,7 @@ export default class WorkbenchAgentAppView {
       }] : []);
       const snooze = snoozes.get(threadId) ?? null;
       const priority = snooze ? "snoozed" : pins.has(threadId) ? "pinned" : "main";
-      const folder = inFolder.thread.get(threadId) ?? null;
+      const folder = inFolder.thread(threadId);
       if (priority === "main" && !folder && !drafts.length && !answers.length) return [];
       return [{ threadId: threadId as AppThreadView["threadId"], priority, snooze, folder, drafts, answers }];
     });
@@ -103,7 +103,7 @@ export default class WorkbenchAgentAppView {
       return [{
         draftId: draft.id, projectId: draft.target.projectId, prompt: prompt.text, truncated: prompt.truncated,
         references: draft.references ?? [], attachments: draft.attachments.map(fromPresentation), runner: runner(draft.selection),
-        priority: draft.snoozed ? "snoozed" : draft.pinned ? "pinned" : "main", folder: inFolder.draft.get(draft.id) ?? null,
+        priority: draft.snoozed ? "snoozed" : draft.pinned ? "pinned" : "main", folder: inFolder.draft(draft.id),
         updatedAt: draft.updatedAt,
       }];
     });

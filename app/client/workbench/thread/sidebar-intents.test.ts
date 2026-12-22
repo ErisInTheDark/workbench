@@ -24,7 +24,7 @@ function predict(entries: readonly WorkbenchThreadSidebarRow[], index: number, a
 
 function sections(listing: Pick<WorkbenchThreadListing, "placement"> | { placement: WorkbenchThreadListing["placement"] }) {
   const placement = listing.placement!;
-  const keys = (items: typeof placement.pinned) => items.flatMap(item => item.kind === "thread" ? [item.key] : item.keys);
+  const keys = (items: typeof placement.pinned) => items.map(item => item.key);
   return {
     main: placement.main, working: placement.working ?? [], archived: placement.archived,
     pinned: keys(placement.pinned), snoozed: keys(placement.snoozed), settled: keys(placement.settled),
@@ -97,7 +97,7 @@ test("a home move shows at once and lands when the server orders it there", () =
   const listing = sidebarListing(entries);
   const [first, , third] = entries.map(sidebarKey);
   const intent = resolveSidebarIntent({ kind: "homeLayout", intent: {
-    sourceKey: third!, section: "pinned", destinationFolderKey: null, beforeKey: first!,
+    sourceKey: third!, section: "pinned", beforeKey: first!,
   } }, listing);
   assert.ok(intent?.placement);
   const shown = intent.placement(listing.placement!, new Map());

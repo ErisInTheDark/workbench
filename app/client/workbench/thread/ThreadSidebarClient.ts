@@ -97,21 +97,17 @@ export default class ThreadSidebarClient implements WorkbenchThreadSidebarStore 
     if (!this.disposed) this.display.setHold(reason, active);
   };
 
-  /** Unchanged members, rows, placement and folders keep their identity; listeners hear only real changes. */
+  /** Unchanged members, rows and placement keep their identity; listeners hear only real changes. */
   private publishListing(next: WorkbenchThreadListing) {
     if (this.disposed) return;
     const previous = this.listing;
     const members = reuseEntries(previous.members, next.members);
     const rows = reuseKeyed(previous.rows, next.rows, rowKey);
     const placement = reuseEqual(previous.placement, next.placement);
-    const folders = reuseEqual(previous.folders, next.folders);
     const status = reuseEqual(previous.status, next.status);
     if (members === previous.members && rows === previous.rows && placement === previous.placement
-      && folders === previous.folders && status === previous.status && next.archivedCount === previous.archivedCount) return;
-    this.listing = {
-      members, rows, status, archivedCount: next.archivedCount,
-      ...(placement ? { placement } : {}), ...(folders ? { folders } : {}),
-    };
+      && status === previous.status && next.archivedCount === previous.archivedCount) return;
+    this.listing = { members, rows, status, archivedCount: next.archivedCount, ...(placement ? { placement } : {}) };
     const slots = reuseEntries(this.structure.slots, Object.fromEntries(Object.entries(members)
       .map(([key, { title: _title, activityAt: _activityAt, ...slot }]) => [key, slot])));
     if (slots !== this.structure.slots || placement !== this.structure.placement) {

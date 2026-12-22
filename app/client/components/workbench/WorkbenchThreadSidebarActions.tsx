@@ -10,9 +10,10 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import type { WorkbenchHarness, WorkbenchLogicalThreadRow } from "workbench-shared/types";
 import type { WorkbenchThreadRowDragPayload } from "../../workbench/layout/workbench-drag";
 import { copyIdMenuItem } from "./copy-id-menu-item";
-import { getWorkbenchThreadDisplayKey, type WorkbenchThreadDisplayOrder, type WorkbenchThreadDisplaySection } from "workbench-shared/workbench/thread/thread-display-order";
-import { getProjectQualifiedThreadDisplayKey, getThreadDisplayDraftKey, parseProjectQualifiedThreadDisplayKey } from "workbench-shared/workbench/thread/thread-display-layout";
-import { FolderIdSchema, LogicalProjectIdSchema, ProjectIdSchema, type DraftId, type ProjectId, type ThreadDisplayKey, type WorkbenchThreadId } from "workbench-shared/workbench/identity";
+import type { WorkbenchThreadDisplaySection } from "workbench-shared/workbench/thread/thread-display-order";
+import { getProjectQualifiedThreadDisplayKey, parseProjectQualifiedThreadDisplayKey } from "workbench-shared/workbench/thread/thread-display-layout";
+import type { HomeFolderPriority } from "workbench-shared/workbench/thread/home-folders";
+import type { DraftId, ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import {
   getThreadSidebarGroup,
   isWorkbenchThreadSettlementAvailable,
@@ -31,7 +32,6 @@ import { getThreadStopIntent, type ThreadRowAction } from "./thread-row-actions"
 import { isLaunchingDraftEntry, isPinnedDraftSummaryEntry, type ThreadListEntry } from "./thread-entry-presentation";
 import {
   DiscardDraftIcon,
-  FolderInputIcon,
   FolderXIcon,
   OpenThreadIcon,
   PencilIcon,
@@ -73,33 +73,32 @@ interface WorkbenchThreadSidebarActionsValue {
   autoFocusFolderId: string | null;
   /** The last failed action; sidebar load errors live with the sidebar. */
   error: string;
-  getThreadContextMenu: (entry: ThreadListEntry, ownerProjectId: ProjectId, folderScope?: "pinned" | "project") => WorkbenchContextMenuDefinition;
-  getThreadContextMenuFor: (entry: ThreadListEntry,
-    folderScope?: "pinned" | "project") => WorkbenchContextMenuDefinition | null;
+  getThreadContextMenu: (entry: ThreadListEntry, ownerProjectId: ProjectId) => WorkbenchContextMenuDefinition;
+  getThreadContextMenuFor: (entry: ThreadListEntry) => WorkbenchContextMenuDefinition | null;
   getPendingThreadContextMenu: (threadId: string, title: string) => WorkbenchContextMenuDefinition;
   onAction: (entry: ThreadListEntry, action: ThreadRowAction, ownerProjectId: ProjectId) => void;
   onActionFor: (entry: ThreadListEntry, action: ThreadRowAction) => void;
   /** Show a sidebar failure the caller detected itself. */
   reportError: (message: string) => void;
   onAutoFocusFolderComplete: () => void;
-  onMove: (sourceKey: ThreadDisplayKey, section: WorkbenchThreadDisplaySection, destinationFolderId: string | null, beforeKey: string | null, ownerProjectId?: ProjectId) => void;
-  onProjectFolderDrop: (payload: WorkbenchThreadRowDragPayload, targetProjectId: ProjectId, targetKey: ThreadDisplayKey, section: WorkbenchThreadDisplaySection, destinationFolderId: string | null) => void;
   onSetPriority: (payload: WorkbenchThreadRowDragPayload, priority: WorkbenchThreadPriority) => void;
   onSnoozeUntil: (payload: WorkbenchThreadRowDragPayload, targetProjectId: ProjectId, targetIdentity: { threadId: WorkbenchThreadId }) => void;
-  onHomeMove: (sourceKey: string, section: WorkbenchThreadDisplaySection, destinationFolderKey: string | null, beforeKey: string | null) => void;
-  onRenameFolder: (folderId: string, title: string, ownerProjectId?: ProjectId) => Promise<string>;
-  /** Group two home rows into a new folder (its name focused), or add, remove, dissolve, pin or snooze one. */
+  onHomeMove: (sourceKey: string, section: WorkbenchThreadDisplaySection, beforeKey: string | null) => void;
+  /**
+   * Group two home rows into a new folder (its name focused; made in the Snoozed section, at its target's spot there),
+   * or add, remove, dissolve or place one.
+   */
   onHomeFolder: (intent: HomeFolderEdit) => void;
   onRenameHomeFolder: (folderId: string, title: string) => Promise<string>;
-  getHomeFolderContextMenu: (folder: { folderId: string; priority?: "pinned" | "snoozed"; title: string }, rename: () => void) => WorkbenchContextMenuDefinition;
+  getHomeFolderContextMenu: (folder: { folderId: string; priority?: HomeFolderPriority; title: string }, rename: () => void) => WorkbenchContextMenuDefinition;
 }
 
 type HomeFolderEdit =
-  | { kind: "group"; targetKey: string; sourceKey: string; title?: string }
+  | { kind: "group"; targetKey: string; sourceKey: string; title?: string; inSnoozedList?: boolean }
   | { kind: "join"; folderId: string; sourceKey: string }
   | { kind: "leave"; sourceKey: string }
   | { kind: "dissolve"; folderId: string }
-  | { kind: "priority"; folderId: string; priority: "pinned" | "main" | "snoozed"; beforeKey?: string | null };
+  | { kind: "priority"; folderId: string; priority: HomeFolderPriority | "main"; beforeKey?: string | null };
 
 const WorkbenchThreadSidebarActionsContext = createContext<WorkbenchThreadSidebarActionsValue | null>(null);
 
@@ -157,7 +156,6 @@ function WorkbenchThreadSidebarActionsProvider({
     return matches[0]!.id;
   }, [projectFacts]);
   const layoutKey = useCallback((key: string) => {
-    if (key.startsWith("folder:")) return key;
     const qualified = parseProjectQualifiedThreadDisplayKey(key);
     if (!qualified) throw new Error("The layout item has no project identity.");
     return getProjectQualifiedThreadDisplayKey(layoutProject(qualified.projectId), qualified.threadKey);
@@ -208,11 +206,9 @@ function WorkbenchThreadSidebarActionsProvider({
   }, [controls, onThreadSettled, runDragMutation]);
 
   const getThreadContextMenu = useCallback((entry: ThreadListEntry, ownerProjectId: ProjectId,
-    folderScope?: "pinned" | "project", source?: ProjectLocationReference,
-    logicalProjectId?: string): WorkbenchContextMenuDefinition => {
+    source?: ProjectLocationReference, logicalProjectId?: string): WorkbenchContextMenuDefinition => {
     const thread = !source && entry.entryKind === "thread" && ownerProjectId === projectId
       ? runtime?.getSnapshot().threads.find(candidate => candidate.id === entry.threadId) ?? null : null;
-    const threadFolders = sidebarStore?.getListing?.().folders;
     const target = targetForEntry(entry);
     const draftId = target.kind === "draft" ? target.draftId : null;
     // Its send is in flight: the app no longer lets the draft change, and its thread takes over once accepted.
@@ -248,37 +244,6 @@ function WorkbenchThreadSidebarActionsProvider({
     }
 
     items.push(copyIdMenuItem(identifier));
-
-    const localDisplayKey = isPinnedDraftSummaryEntry(entry) ? getThreadDisplayDraftKey(entry.draftId) : getWorkbenchThreadDisplayKey(entry);
-    const useProjectFolder = folderScope === "project"
-      || (folderScope !== "pinned" && (!projectId || group !== "pinned"));
-    const ownerSidebar = sidebarStore?.getProjectSnapshot(ownerProjectId) ?? null;
-    // The app server projects saved folders from every listed row, including rows whose summary is still loading.
-    const appOrder = source && qualifiedRow && threadFolders
-      ? { folders: threadFolders.projects[LogicalProjectIdSchema.parse(qualifiedRow.logicalProjectId)] ?? [] }
-      : null;
-    const folderIn = (order: WorkbenchThreadDisplayOrder | null | undefined) =>
-      order?.folders?.find(item => item.threadKeys.includes(localDisplayKey)) ?? null;
-    const folder = appOrder ? folderIn(appOrder) : folderIn(ownerSidebar?.displayOrder);
-    // App-listed pinned threads share home folders, which rows make by dropping onto each other.
-    const sectionFolder = group === "snoozed" || group === "settled" || (group === "pinned" && !source && useProjectFolder);
-    if (entry.entryKind !== "subagent" && sectionFolder && !folder) {
-      items.push({
-        icon: <FolderInputIcon size={16} />,
-        id: "add-to-folder",
-        label: "Add to folder",
-        onSelect: () => {
-          if (!controls) return;
-          if (source && !qualifiedRow) return;
-          const folderId = FolderIdSchema.parse(crypto.randomUUID());
-          setAutoFocusFolderId(folderId);
-          runDragMutation(() => controls.updatePresentationProjectLayout(qualifiedRow?.logicalProjectId ?? layoutProject(ownerProjectId), {
-            kind: "drop", section: group === "snoozed" ? "snoozed" : group === "settled" ? "settled" : "pinned",
-            sourceKey: localDisplayKey, targetKey: localDisplayKey, destinationFolderId: null, folderId,
-          }), "The thread folder could not be created.", folderId);
-        },
-      });
-    }
 
     const snoozed = group === "snoozed";
     // Settled threads keep a stored pin only for restoring; they offer no pin control.
@@ -398,7 +363,7 @@ function WorkbenchThreadSidebarActionsProvider({
     }
     return { id: `thread:${identifier}`, items, label: `Thread actions for ${entry.title}`, placementScope: "thread-list" };
   }, [controls, mutateEntry, onOpenQualifiedThread, onOpenThread, onPresentationDraftDeleted, projectId, readRows,
-    runtime, sidebarStore, layoutKey, layoutProject, runDragMutation]);
+    runtime, runDragMutation]);
 
   const rowAction = useCallback((entry: ThreadListEntry, action: Exclude<ThreadRowAction, "discard">, ownerProjectId: ProjectId) => {
     if (action === "archive") mutateEntry(entry, ownerProjectId, "archive/set", true);
@@ -412,10 +377,9 @@ function WorkbenchThreadSidebarActionsProvider({
     error: actionError,
     getThreadContextMenu,
     getPendingThreadContextMenu,
-    getThreadContextMenuFor: (entry, folderScope) => {
+    getThreadContextMenuFor: (entry) => {
       const row = qualifiedForEntry(entry);
-      return row ? getThreadContextMenu(entry, row.location.projectId, folderScope,
-        row.location, row.logicalProjectId) : null;
+      return row ? getThreadContextMenu(entry, row.location.projectId, row.location, row.logicalProjectId) : null;
     },
     onAction: (entry, action, ownerProjectId) => {
       if (entry.entryKind === "draft") {
@@ -443,20 +407,6 @@ function WorkbenchThreadSidebarActionsProvider({
     },
     reportError: (message: string) => setActionError(message.slice(0, 500)),
     onAutoFocusFolderComplete: () => setAutoFocusFolderId(null),
-    onMove: (sourceKey, section, destinationFolderId, beforeKey, ownerProjectId = projectId || undefined) => {
-      if (!ownerProjectId || !controls) return;
-      runDragMutation(() => controls.updatePresentationProjectLayout(layoutProject(ownerProjectId), {
-        kind: "move", beforeKey, destinationFolderId, section, sourceKey,
-      }), "Unable to move the thread.");
-    },
-    onProjectFolderDrop: (payload, targetProjectId, targetKey, section, destinationFolderId) => {
-      if (payload.ownerProjectId !== targetProjectId || !controls) return;
-      const folderId = destinationFolderId ? undefined : crypto.randomUUID();
-      if (folderId) setAutoFocusFolderId(folderId);
-      runDragMutation(() => controls.updatePresentationProjectLayout(layoutProject(targetProjectId), {
-        kind: "drop", destinationFolderId, folderId, section, sourceKey: payload.projectSourceKey, targetKey,
-      }), "Unable to group the dragged thread.", folderId);
-    },
     onSetPriority: (payload, priority) => {
       if (!controls) return;
       const { target } = payload;
@@ -475,26 +425,21 @@ function WorkbenchThreadSidebarActionsProvider({
         kind: "snoozeUntil", targetThreadId: targetIdentity.threadId,
       }), "Unable to change the dragged thread's wait target.");
     },
-    onHomeMove: (sourceKey, section, destinationFolderKey, beforeKey) => {
+    onHomeMove: (sourceKey, section, beforeKey) => {
       if (!controls) return;
       runDragMutation(() => controls.updatePresentationHomeLayout({
-        beforeKey: beforeKey ? layoutKey(beforeKey) : null,
-        destinationFolderKey: destinationFolderKey ? layoutKey(destinationFolderKey) : null,
-        section, sourceKey: layoutKey(sourceKey),
+        beforeKey: beforeKey ? layoutKey(beforeKey) : null, section, sourceKey: layoutKey(sourceKey),
       }), "Unable to move the home item.");
-    },
-    onRenameFolder: async (folderId, title, ownerProjectId = projectId || undefined) => {
-      if (!ownerProjectId || !controls) throw new Error("A project must be selected before renaming a folder.");
-      await controls.updatePresentationProjectLayout(layoutProject(ownerProjectId), { kind: "rename", folderId, title });
-      return title.trim();
     },
     onHomeFolder: (edit) => {
       if (!controls) return;
       if (edit.kind === "group") {
         const folderId = crypto.randomUUID();
+        const targetKey = layoutKey(edit.targetKey);
         setAutoFocusFolderId(folderId);
         runDragMutation(() => controls.updatePresentationHomeFolders({
-          kind: "group", folderId, targetKey: layoutKey(edit.targetKey), sourceKey: layoutKey(edit.sourceKey), title: edit.title ?? "New folder",
+          kind: "group", folderId, targetKey, sourceKey: layoutKey(edit.sourceKey), title: edit.title ?? "New folder",
+          ...edit.inSnoozedList ? { priority: "snoozedList" as const, beforeKey: targetKey } : {},
         }), "The folder could not be made.", folderId);
         return;
       }
@@ -519,7 +464,8 @@ function WorkbenchThreadSidebarActionsProvider({
             }), "The folder could not be pinned.");
           },
         },
-        {
+        // A folder in the Snoozed section already sleeps; only active folders park at the active list's end.
+        ...folder.priority === "snoozedList" ? [] : [{
           id: "snooze", icon: <SnoozedThreadIcon size={16} />, label: folder.priority === "snoozed" ? "Wake" : "Snooze folder",
           onSelect: () => {
             if (!controls) return;
@@ -527,8 +473,8 @@ function WorkbenchThreadSidebarActionsProvider({
               kind: "priority", folderId: folder.folderId, priority: folder.priority === "snoozed" ? "main" : "snoozed",
             }), "The folder could not be snoozed.");
           },
-        },
-        { id: "dissolve-separator", kind: "separator" },
+        }],
+        { id: "dissolve-separator", kind: "separator" as const },
         {
           id: "dissolve", icon: <FolderXIcon size={16} />, label: "Dissolve folder",
           onSelect: () => {

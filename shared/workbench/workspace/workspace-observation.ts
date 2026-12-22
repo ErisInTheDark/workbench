@@ -10,11 +10,10 @@
  * - WorkspaceDaemonFactSchema/WorkspaceDaemonFact: app-owned daemon connection facts.
  * - WorkspaceProjectsSchema/WorkspaceProjects: merged and not-yet-registered projects.
  * - WorkspaceProjectGroupsSchema/WorkspaceProjectGroups: app-owned cross-daemon sidebar project pools.
- * - WorkspaceThreadRowsSchema/WorkspaceThreadRows: selected sidebar membership (members, placement keys, saved folders) per listed location.
+ * - WorkspaceThreadRowsSchema/WorkspaceThreadRows: selected sidebar membership (members, placement keys, home folders) per listed location.
  * - WorkspaceThreadMemberSchema/WorkspaceThreadMember: one listed thread or draft with its location and row basics.
  * - WorkspaceThreadPlacementSchema/WorkspaceThreadPlacement/WorkspaceThreadPlacementItem/WorkspaceThreadHomeFolder: the combined
  *   sidebar sections as placement keys, plus folders whose members may sit in any section and project.
- * - WorkspaceThreadFoldersSchema/WorkspaceThreadFolders: saved pinned and per-project folders context menus offer.
  * - WorkspaceThreadOwnerSchema/WorkspaceThreadOwner: resolved ownership or a scoped unresolved result.
  * - WorkspaceObservationSchema/WorkspaceObservation: independently revisioned app query results.
  * - WorkspaceObserveSchema/WorkspaceObserve: replace one named observation's arguments.
@@ -35,7 +34,8 @@ import {
   DaemonIdSchema, FolderIdSchema, LogicalProjectIdSchema, ProjectIdSchema, ProjectIdentityKeySchema,
   ThreadReferenceSchema, WorkbenchThreadIdSchema,
 } from "../identity";
-import { CanonicalThreadDisplayKeySchema, ThreadDisplayFolderSchema } from "../thread/thread-display-layout";
+import { CanonicalThreadDisplayKeySchema } from "../thread/thread-display-layout";
+import { HOME_FOLDER_PRIORITIES } from "../thread/home-folders";
 import {
   WorkbenchProjectStateUpdateSchema, WorkbenchProjectsPayloadSchema, WorkbenchProjectOptionSchema,
   WorkbenchProjectSnapshotSchema, WorkbenchProjectTreeNodeSchema, WorkbenchProjectTreeNodeFieldsSchema,
@@ -460,18 +460,17 @@ export const WorkspaceThreadMemberSchema = z.object({
 }).strict();
 export type WorkspaceThreadMember = z.infer<typeof WorkspaceThreadMemberSchema>;
 const placementKey = CanonicalThreadDisplayKeySchema;
-const placementItem = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("thread"), key: placementKey }).strict(),
-  z.object({ kind: z.literal("folder"), projectId: z.string().min(1), folder: ThreadDisplayFolderSchema, keys: z.array(placementKey) }).strict(),
-]);
+const placementItem = z.object({ kind: z.literal("thread"), key: placementKey }).strict();
 /**
- * A folder holding threads of any project wherever their sections put them; each member keeps its own section. A pinned
- * folder sits in the pinned list before `pinnedBeforeKey`'s item (null: last); a snoozed one closes the active list.
+ * A folder holding threads of any project wherever their sections put them; each member keeps its own section. Pinned and
+ * `snoozedList` folders sit in their list before `beforeKey`'s item (their own members included; null: last); a snoozed
+ * one closes the active list. `launchProjectId` is where its new tasks start.
  */
 const placementHomeFolder = z.object({
   folderId: FolderIdSchema, title: z.string().min(1), keys: z.array(placementKey).min(2),
-  priority: z.enum(["pinned", "snoozed"]).optional(),
-  pinnedBeforeKey: z.string().min(1).nullable().optional(),
+  priority: z.enum(HOME_FOLDER_PRIORITIES).optional(),
+  beforeKey: z.string().min(1).nullable().optional(),
+  launchProjectId: LogicalProjectIdSchema.optional(),
 }).strict();
 /** The combined sidebar list for every listed logical project, as placement keys; browsers filter it to their selection. */
 export const WorkspaceThreadPlacementSchema = z.object({
@@ -489,11 +488,6 @@ export const WorkspaceThreadPlacementSchema = z.object({
 export type WorkspaceThreadPlacement = z.infer<typeof WorkspaceThreadPlacementSchema>;
 export type WorkspaceThreadPlacementItem = z.infer<typeof placementItem>;
 export type WorkspaceThreadHomeFolder = z.infer<typeof placementHomeFolder>;
-/** Saved folders context menus offer: each listed logical project's. Orders stay server-side. */
-export const WorkspaceThreadFoldersSchema = z.object({
-  projects: z.record(z.string().min(1), z.array(ThreadDisplayFolderSchema)),
-}).strict();
-export type WorkspaceThreadFolders = z.infer<typeof WorkspaceThreadFoldersSchema>;
 const WorkspaceThreadRowProjectSchema = z.object({
   location: ProjectLocationReferenceSchema,
   phase: WorkspaceSourcePhaseSchema,
@@ -503,7 +497,6 @@ const WorkspaceThreadRowProjectSchema = z.object({
 export const WorkspaceThreadRowsSchema = z.object({
   members: z.array(WorkspaceThreadMemberSchema),
   placement: WorkspaceThreadPlacementSchema,
-  folders: WorkspaceThreadFoldersSchema,
   projects: z.array(WorkspaceThreadRowProjectSchema),
 }).strict();
 export type WorkspaceThreadRows = z.infer<typeof WorkspaceThreadRowsSchema>;
@@ -831,7 +824,6 @@ const presentationShape = observationShape.object({
     defaults: observationShape.keyed(locationKey, presentationFields.defaults.element),
     recentLaunches: observationShape.keyed(logicalLocationKey, presentationFields.recentLaunches.unwrap().element),
     drafts: observationShape.keyed(byId, presentationFields.drafts.element),
-    folders: observationShape.keyed(byId, presentationFields.folders.element),
     members: observationShape.keyed(byId, presentationFields.members.element),
     divergences: observationShape.keyed(sourceKey, presentationFields.divergences.element),
     sourceMappings: observationShape.keyed(sourceKey, presentationFields.sourceMappings.element),

@@ -12,7 +12,7 @@
  * - WorkspaceAttachmentDeliverSchema/WorkspaceAttachmentDeliver/WorkspaceAttachmentDeliverResultSchema: hand a saved draft
  *   attachment to its draft's own thread, answering the path the agent reads.
  * - WorkspaceLayoutRequest/WorkspaceLayoutRequestSchema: app-owned layout edits.
- * - WorkspaceHomeLayoutIntent/WorkspaceHomeLayoutIntentSchema: home row or project-folder move intent.
+ * - WorkspaceHomeLayoutIntent/WorkspaceHomeLayoutIntentSchema: home row move intent.
  * - WorkspaceHomeFolderIntent/WorkspaceHomeFolderIntentSchema: group, join, leave, rename, dissolve, pin or snooze a cross-section home folder.
  * - WorkspaceTranscriptDemandTargetSchema/WorkspaceTranscriptDemandTarget: where a history demand loads, when not simply older.
  * - WorkspaceTranscriptDemandSchema/WorkspaceTranscriptDemandResultSchema/WorkspaceTranscriptBodiesSchema/WorkspaceTranscriptRequestSchema: typed transcript reads, subscriptions, bounded item demand, and deferred body reads.
@@ -189,21 +189,9 @@ export const WorkspaceSearchResponseSchema = z.object({
 
 const layoutKey = CanonicalThreadDisplayKeySchema;
 const projectLayoutKey = z.preprocess(value => typeof value === "string" ? canonicalThreadDisplayKey(value) : value, ThreadDisplayKeySchema);
-const layoutEdit = {
-  move: z.object({
-    kind: z.literal("move"), sourceKey: layoutKey,
-    destinationFolderId: z.uuid().nullable(), beforeKey: layoutKey.nullable(),
-  }).strict(),
-  drop: z.object({
-    kind: z.literal("drop"), sourceKey: layoutKey, targetKey: layoutKey,
-    destinationFolderId: z.uuid().nullable(), folderId: z.uuid().optional(),
-  }).strict(),
-  rename: z.object({ kind: z.literal("rename"), folderId: z.uuid(), title: z.string().trim().min(1).max(80) }).strict(),
-};
 const section = z.enum(["pinned", "snoozed", "settled"]);
 export const WorkspaceHomeLayoutIntentSchema = z.object({
-  sourceKey: layoutKey, section,
-  destinationFolderKey: layoutKey.nullable(), beforeKey: layoutKey.nullable(),
+  sourceKey: layoutKey, section, beforeKey: layoutKey.nullable(),
 }).strict();
 export type WorkspaceHomeLayoutIntent = z.infer<typeof WorkspaceHomeLayoutIntentSchema>;
 /** A home folder edit by placement keys. */
@@ -221,11 +209,7 @@ export const WorkspaceLayoutRequestSchema = z.discriminatedUnion("action", [
     logicalProjectId: LogicalProjectIdSchema, order: WorkbenchThreadDisplayOrderSchema, homeOrder: WorkbenchHomeThreadDisplayOrderSchema,
   }).strict(),
   z.object({ ...layoutRevision, action: z.literal("projectEdit"), logicalProjectId: LogicalProjectIdSchema,
-    intent: z.discriminatedUnion("kind", [
-      layoutEdit.move.extend({ sourceKey: projectLayoutKey, section }),
-      layoutEdit.drop.extend({ sourceKey: projectLayoutKey, targetKey: projectLayoutKey, section }),
-      layoutEdit.rename,
-    ]),
+    intent: z.object({ kind: z.literal("move"), sourceKey: projectLayoutKey, section, beforeKey: layoutKey.nullable() }).strict(),
   }).strict(),
 ]);
 export type WorkspaceLayoutRequest = z.infer<typeof WorkspaceLayoutRequestSchema>;

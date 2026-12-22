@@ -1244,9 +1244,8 @@ test("overdue settlement archives retroactively, old daemon pins included, and r
   } finally { await controller.dispose(); }
 });
 
-test("failed retroactive archival preserves the visible thread and its settled folder", async () => {
+test("failed retroactive archival preserves the visible thread and its settled position", async () => {
   const persistence = new MemoryThreadStatePersistence();
-  const folderId = "b5bf699f-ea4b-45cf-9583-7449b536ea44";
   await persistence.writeProject("project", {
     version: 4, drafts: [],
     records: [{
@@ -1254,7 +1253,7 @@ test("failed retroactive archival preserves the visible thread and its settled f
       lifecycle: { kind: "completed", reason: "providerInactive", settled: true },
       metadata: { archived: false, pinned: false, snoozed: false }, settledAt: 1,
     }],
-    displayOrder: { folders: [{ folderId, section: "settled", title: "Keep", threadKeys: ["thread:overdue"] }] },
+    displayOrder: { settled: { "thread:overdue": { above: [], below: [] } } },
   });
   const write = persistence.writeChanges.bind(persistence);
   persistence.writeChanges = async (projectId, changes) => {
@@ -1274,7 +1273,7 @@ test("failed retroactive archival preserves the visible thread and its settled f
     const entry = snapshot.entries[0];
     assert.ok(entry?.entryKind === "thread");
     assert.equal(entry.metadata.archived, false);
-    assert.deepEqual(snapshot.displayOrder?.folders?.find(folder => folder.folderId === folderId)?.threadKeys, ["thread:overdue"]);
+    assert.deepEqual(Object.keys(snapshot.displayOrder?.settled ?? {}), ["thread:overdue"]);
   } finally { await controller.dispose(); }
 });
 

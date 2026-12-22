@@ -1,13 +1,14 @@
 /*
  * Exports:
- * - default WorkbenchThreadFolder: own one editable, status-toned sidebar folder disclosure with tooltip, drag, drop, and hover-open lifecycle;
- *   a home folder also sums its members' details, shows their projects, opens its context menu and offers dissolving at two members.
- * - WorkbenchHomeFolderFacts: what a home folder adds: its section, projects, menu and dissolve.
- * - Local helpers: bound rename errors, rank folder lifecycle tone, and open a selected drag target after one owned delay.
+ * - default WorkbenchThreadFolder: own one home folder: a status-toned sidebar disclosure that sums its members' details,
+ *   shows their projects, renames from its context menu, offers dissolving at two members, and owns its tooltip, drag,
+ *   drop and hover-open lifecycle.
+ * - WorkbenchHomeFolderFacts: where a home folder sits, its projects, menu and dissolve.
+ * - Local helpers: rank folder lifecycle tone, and open a selected drag target after one owned delay.
  */
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ComponentType, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 
 import type { WorkbenchLogicalProject, WorkbenchProjectOption } from "workbench-shared/types";
 import {
@@ -16,10 +17,6 @@ import {
   type WorkbenchThreadRowDragPayload,
 } from "../../workbench/layout/workbench-drag";
 import { useWorkbenchDrag } from "./drag/workbench-drag-context";
-import {
-  getWorkbenchThreadFolderKey,
-  type WorkbenchThreadFolder,
-} from "workbench-shared/workbench/thread/thread-display-order";
 import type { WorkbenchPinnedThreadSummaryEntry } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkbenchThreadSidebarRow as WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-sidebar-row";
 import Disclosure from "../ui/Disclosure";
@@ -36,14 +33,13 @@ import { CompletedThreadIcon, DraftThreadIcon, FolderClosedIcon, FolderOpenIcon,
 import { tooltip as tooltipFor } from "../ui/tooltip-attributes";
 import { ThreadDetails, type ThreadDetailStatus } from "workbench-shared/workbench/settings/thread-details";
 import { threadRowCounts, type ThreadRowCounts } from "workbench-shared/workbench/thread/thread-status";
-import type { SidebarTier } from "../../workbench/thread/sidebar-tree";
+import type { SidebarTreeFolder } from "../../workbench/thread/sidebar-tree";
 import ContextMenuCapability from "./ContextMenuCapability";
 import type { WorkbenchContextMenuDefinition } from "./WorkbenchContextMenuContext";
 import Draggable from "./drag/Draggable";
 import { useSettings } from "./use-settings";
 import { useThread } from "./use-thread";
 import WorkbenchProjectIconStrip from "./WorkbenchProjectIconStrip";
-import WorkbenchProjectLabel from "./WorkbenchProjectLabel";
 import WorkbenchStatusFrame from "./WorkbenchStatusFrame";
 import WorkbenchThreadDragTargets from "./WorkbenchThreadDragTargets";
 import WorkbenchThreadEntryBadge from "./WorkbenchThreadEntryBadge";
@@ -53,10 +49,6 @@ import TickText from "../ui/TickText";
 import ThreadTitleInput from "./ThreadTitleInput";
 
 const THREAD_FOLDER_HOVER_OPEN_DELAY_MS = 1_000;
-
-function boundedFolderError(error: unknown) {
-  return (error instanceof Error ? error.message : "Unable to update the folder name.").slice(0, 160);
-}
 
 type FolderEntry = Exclude<WorkbenchThreadSidebarEntry, { entryKind: "subagent" }> | WorkbenchPinnedThreadSummaryEntry;
 type FolderStatusIcon = ComponentType<IconProps>;
@@ -103,9 +95,9 @@ function FolderHoverOpenTarget({ onOpen, open, selected }: { onOpen: () => void;
 
 type FolderProject = WorkbenchProjectOption | WorkbenchLogicalProject;
 
-/** A home folder: members of any project and section, gathered where its highest member sits. */
+/** A home folder: members of any project and section, gathered where it sits. */
 export interface WorkbenchHomeFolderFacts {
-  anchor: SidebarTier;
+  anchor: SidebarTreeFolder["anchor"];
   /** Its members' projects, each once; shown only when the list shows projects or there are several. */
   projects: readonly FolderProject[];
   contextMenu: (rename: () => void) => WorkbenchContextMenuDefinition;
@@ -142,15 +134,15 @@ export default function WorkbenchThreadFolder({
   children,
   entries,
   folder,
+  folderKey,
   home,
-  homeFolderKey,
   leaveTarget,
   onAutoFocusComplete,
   onOpenChange,
   onPrependThread,
   onRename,
   open,
-  project,
+  showProjects,
   tooltip,
 }: {
   autoFocusName?: boolean;
@@ -158,9 +150,10 @@ export default function WorkbenchThreadFolder({
   canPrependThread?: (payload: WorkbenchThreadRowDragPayload) => boolean;
   children: ReactNode;
   entries: FolderEntry[];
-  folder: WorkbenchThreadFolder;
-  home?: WorkbenchHomeFolderFacts;
-  homeFolderKey?: string;
+  folder: { folderId: string; title: string };
+  /** Its key among sidebar items, which drags and positions name it by. */
+  folderKey: string;
+  home: WorkbenchHomeFolderFacts;
   /** Shown under it while one of its members is dragged: the landing that takes the member out. */
   leaveTarget?: ReactNode;
   onAutoFocusComplete?: () => void;
@@ -168,123 +161,51 @@ export default function WorkbenchThreadFolder({
   onPrependThread?: (payload: WorkbenchThreadRowDragPayload) => void;
   onRename: (title: string) => Promise<string>;
   open: boolean;
-  project?: FolderProject;
+  /** The list names projects, so even one project shows. */
+  showProjects: boolean;
   tooltip: ReactNode;
 }) {
   const settings = useSettings();
-  const pickedHeader = settings.get("sidebarFolderHeader");
+  const heading = settings.get("sidebarFolderHeader") === "heading";
   // Each sheet further down is fainter, as if further back.
   const sheetFade = { back: 0.4, near: 0.7 };
   const [renaming, setRenaming] = useState(false);
   // A sheet reads as tucked under the layer above by an edge along the top of its visible strip; it always darkens.
   const sheetTint = "bg-[color-mix(in_srgb,var(--text)_4%,transparent)]";
   const sheetShade = "absolute inset-x-0 bottom-0 h-1 shadow-[inset_0_1px_0_rgb(0_0_0/0.22)]";
-  const heading = Boolean(home) && pickedHeader === "heading";
-  // Closed home folders show their threads as sheets peeking out underneath.
-  const stacked = Boolean(home);
-  // Home folders rename from their menu; project section folders have no menu yet, so their name stays a field.
-  const renameByMenu = Boolean(home);
   const detailsHidden = settings.get("threadDetailsHidden");
   const activeDragPayload = useWorkbenchDrag.activePayload();
   const isDragActive = Boolean(activeDragPayload);
-  const inputRef = useRef<HTMLInputElement>(null);
   const onOpenChangeRef = useRef(onOpenChange);
-  const acceptedTitleRef = useRef(folder.title);
-  const savingRef = useRef(false);
-  const skipBlurCommitRef = useRef(false);
-  const [draftTitle, setDraftTitle] = useState(folder.title);
-  const [error, setError] = useState("");
   const [isDropTargetSelected, setIsDropTargetSelected] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
   const status = getFolderStatus(entries, attentionLabelsByThreadId);
   const latestActivityAt = entries.length ? Math.max(...entries.map((entry) => entry.activityAt)) : null;
   onOpenChangeRef.current = onOpenChange;
   const openFromHover = useCallback(() => onOpenChangeRef.current(true), []);
 
   useEffect(() => {
-    acceptedTitleRef.current = folder.title;
-    if (!savingRef.current && document.activeElement !== inputRef.current) setDraftTitle(folder.title);
-  }, [folder.title]);
-
-  useEffect(() => {
     if (!autoFocusName) return;
-    if (renameByMenu) setRenaming(true);
-    else {
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    }
+    setRenaming(true);
     onAutoFocusComplete?.();
-  }, [autoFocusName, onAutoFocusComplete, renameByMenu]);
+  }, [autoFocusName, onAutoFocusComplete]);
 
-  async function commit() {
-    if (savingRef.current) return;
-    const nextTitle = draftTitle.trim();
-    if (!nextTitle) {
-      setDraftTitle(acceptedTitleRef.current);
-      setError("A folder name cannot be empty.");
-      return;
-    }
-    if (nextTitle === acceptedTitleRef.current) {
-      setDraftTitle(acceptedTitleRef.current);
-      setError("");
-      return;
-    }
-    savingRef.current = true;
-    setIsSaving(true);
-    setError("");
-    try {
-      const acceptedTitle = await onRename(nextTitle);
-      acceptedTitleRef.current = acceptedTitle;
-      setDraftTitle(acceptedTitle);
-    } catch (renameError) {
-      setDraftTitle(acceptedTitleRef.current);
-      setError(boundedFolderError(renameError));
-    } finally {
-      savingRef.current = false;
-      setIsSaving(false);
-    }
-  }
-
-  function handleTitleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    event.stopPropagation();
-    if (event.nativeEvent.isComposing) return;
-    if (event.key === "Escape") {
-      event.preventDefault();
-      skipBlurCommitRef.current = true;
-      setDraftTitle(acceptedTitleRef.current);
-      setError("");
-      event.currentTarget.blur();
-    } else if (event.key === "Enter") {
-      event.preventDefault();
-      event.currentTarget.blur();
-    }
-  }
-
-  const folderKey = getWorkbenchThreadFolderKey(folder.folderId);
-  const foreignHomeThreadDrag = Boolean(
-    project && !home
-    && activeDragPayload?.type === "home-thread-row"
-    && activeDragPayload.ownerProjectId !== project.id,
-  );
   const canPrependActiveThread = Boolean(
     isWorkbenchThreadRowDragPayload(activeDragPayload)
     && canPrependThread?.(activeDragPayload),
   );
   const StatusIcon = status.Icon;
-  const priority = home ? home.anchor : folder.section;
-  const PriorityIcon = priority === "pinned" ? PinIcon : priority === "snoozed" ? SnoozedThreadIcon : null;
-  const priorityMarker = PriorityIcon ? <span data-role="thread-priority-icon" data-thread-priority={priority} className="inline-flex size-4 shrink-0 items-center justify-center"><PriorityIcon size={14} /></span> : null;
+  const { anchor } = home;
+  const sleeping = anchor === "snoozed" || anchor === "snoozedList";
+  const PriorityIcon = anchor === "pinned" ? PinIcon : sleeping ? SnoozedThreadIcon : null;
+  const priorityMarker = PriorityIcon ? <span data-role="thread-priority-icon" data-thread-priority={sleeping ? "snoozed" : anchor} className="inline-flex size-4 shrink-0 items-center justify-center"><PriorityIcon size={14} /></span> : null;
   const topEntry = [...entries].sort((left, right) => folderStatusRank(left) - folderStatusRank(right))[0];
   const detailStatus = topEntry && topEntry.entryKind !== "draft" ? ThreadDetails.statusOf(topEntry.lifecycle.kind) : null;
-  const timeHidden = home ? ThreadDetails.hiddenFor(detailsHidden, "folders", detailStatus).has("time") : false;
-  const several = (home?.projects.length ?? 0) > 1;
-  const errorLabel = error ? <span className="max-w-32 shrink-0 truncate text-[0.68rem] text-danger" role="alert">{error}</span> : null;
+  const timeHidden = ThreadDetails.hiddenFor(detailsHidden, "folders", detailStatus).has("time");
   // A home folder names its projects as an icon strip whatever their count, once the list names projects at all.
-  const homeProjects = home && (several || project) ? home.projects : [];
-  const projectEyebrow = !home && project ? <WorkbenchProjectLabel project={project} variant="thread" /> : undefined;
+  const homeProjects = home.projects.length > 1 || showProjects ? home.projects : [];
   const stripNode = homeProjects.length ? <WorkbenchProjectIconStrip limit={4} projects={homeProjects} variant="thread" /> : null;
   // The × grows in at the end on hover, pushing the strip left, so it never holds empty space while hidden.
-  const dissolveButton = home?.onDissolve ? (
+  const dissolveButton = home.onDissolve ? (
     <span className={`
       -ml-1.5 inline-grid grid-cols-[0fr] transition-[grid-template-columns] duration-surface-exit ease-surface
       motion-reduce:transition-none group-hover/thread-folder:grid-cols-[1fr] group-focus-within/thread-folder:grid-cols-[1fr]
@@ -309,82 +230,45 @@ export default function WorkbenchThreadFolder({
       </span>
     </span>
   ) : null;
-  const titleActions = stripNode || dissolveButton || errorLabel ? (
+  const titleActions = stripNode || dissolveButton ? (
     <span className="ml-2 inline-flex items-center gap-1.5">
-      {errorLabel}
       {stripNode}
       {dissolveButton}
     </span>
   ) : null;
   const metadata = (
     <span className="inline-flex items-center gap-1.5">
-      {home ? <FolderBadge entries={entries} status={detailStatus} /> : null}
+      <FolderBadge entries={entries} status={detailStatus} />
       {priorityMarker}
     </span>
   );
-  const titleSize = "flex-1";
-  const menuTitle = renaming ? (
-    <span className={`pointer-events-auto flex min-w-0 ${titleSize}`}>
+  const titleInput = renaming ? (
+    <span className="pointer-events-auto flex min-w-0 flex-1">
       <ThreadTitleInput className={`${workbenchThreadListLabelClassName} w-full text-text`} label="Folder name"
         onDone={() => setRenaming(false)} onSave={onRename} title={folder.title} />
     </span>
   ) : <span className={`${workbenchThreadListLabelClassName} min-w-0 flex-1 truncate text-text`}>{folder.title}</span>;
-  const titleInput = renameByMenu ? menuTitle : (
-    <input
-      ref={inputRef}
-      aria-busy={isSaving || undefined}
-      aria-invalid={Boolean(error) || undefined}
-      aria-label="Folder name"
-      autoComplete="off"
-      className={`${workbenchThreadListLabelClassName} pointer-events-auto min-w-0 ${titleSize} border-0 bg-transparent p-0 text-text [appearance:textfield] outline-none`}
-      readOnly={isSaving}
-      spellCheck={false}
-      value={draftTitle}
-      onBlur={() => {
-        if (skipBlurCommitRef.current) {
-          skipBlurCommitRef.current = false;
-          return;
-        }
-        void commit();
-      }}
-      onChange={(event) => {
-        setDraftTitle(event.currentTarget.value);
-        if (error) setError("");
-      }}
-      onKeyDown={handleTitleKeyDown}
-      onKeyUp={(event) => event.stopPropagation()}
-    />
-  );
-  // Open, a home folder's status line folds away under its title; the title row stays put, so nothing on it remounts.
+  const folderIcon = open ? <FolderOpenIcon className={`shrink-0 ${swapMotionClassName}`} key="open" size={14} />
+    : <FolderClosedIcon className={`shrink-0 ${swapMotionClassName}`} key="closed" size={14} />;
+  // Open, its status line folds away under its title; the title row stays put, so nothing on it remounts.
   const fullSummary = (
     <WorkbenchThreadListFullRowContent
-      action={home ? (
+      action={(
         <span className="ml-2 inline-flex items-center gap-1.5 empty:hidden">
-          {errorLabel}{open ? priorityMarker : null}{stripNode}{dissolveButton}
+          {open ? priorityMarker : null}{stripNode}{dissolveButton}
         </span>
-      ) : errorLabel}
-      statusCollapsed={Boolean(home) && open}
-      eyebrow={projectEyebrow}
+      )}
+      statusCollapsed={open}
       statusIcon={<span className={`inline-flex ${swapMotionClassName}`} key={`icon:${status.label}`}>
         <StatusIcon className={`transition-colors ${status.statusClassName}`} size={14} />
       </span>}
       statusLabel={<span className={`truncate transition-colors ${status.statusClassName} ${textSwapMotionClassName}`} key={`label:${status.label}`}>{status.label}</span>}
-      metadata={home ? metadata : priorityMarker}
+      metadata={metadata}
       timestamp={latestActivityAt === null || timeHidden ? <span /> : <WorkbenchRelativeTime className="font-mono" format="short" tick timestampMs={latestActivityAt} tooltip={false} />}
-      title={(
-        <span className="flex min-w-0 items-center gap-1.5">
-          {open
-            ? <FolderOpenIcon className={`shrink-0 ${swapMotionClassName}`} key="open" size={14} />
-            : <FolderClosedIcon className={`shrink-0 ${swapMotionClassName}`} key="closed" size={14} />}
-          {titleInput}
-        </span>
-      )}
+      title={<span className="flex min-w-0 items-center gap-1.5">{folderIcon}{titleInput}</span>}
     />
   );
-  const focusRename = renameByMenu ? () => setRenaming(true) : () => { inputRef.current?.focus(); inputRef.current?.select(); };
   // A heading folder is one quiet line whether open or closed: a label over its threads, not a thread itself.
-  const folderIcon = open ? <FolderOpenIcon className={`shrink-0 ${swapMotionClassName}`} key="open" size={14} />
-    : <FolderClosedIcon className={`shrink-0 ${swapMotionClassName}`} key="closed" size={14} />;
   const headingFacts = (
     <span className="inline-flex shrink-0 items-center gap-1.5 text-[0.72rem]">
       {open ? null : <span className={`inline-flex ${swapMotionClassName}`} key={`icon:${status.label}`} {...tooltipFor(status.label)}>
@@ -400,37 +284,31 @@ export default function WorkbenchThreadFolder({
     </div>
   );
   const summary = (
-    <ContextMenuCapability menu={home ? () => home.contextMenu(focusRename) : null}>
+    <ContextMenuCapability menu={() => home.contextMenu(() => setRenaming(true))}>
       {/* A home folder bleeds a little past the list so its rows line up with rows outside it; its header pads back in. */}
-      <div className={home ? "min-w-0 px-1" : "min-w-0"} {...tooltipFor(isDragActive ? null : tooltip, { interactive: true, placement: "right" })}>
-        {heading ? headingSummary : home || !open ? fullSummary : (
-          <div className="grid min-h-11 min-w-0 grid-cols-[auto minmax(0, 1fr) auto] items-center py-1 pr-2 pl-2 md:min-h-0">
-            <FolderOpenIcon className="mr-1.5 shrink-0" size={14} />
-            {titleInput}
-            <span className="inline-flex items-center gap-1">{priorityMarker}{home ? titleActions : errorLabel}</span>
-          </div>
-        )}
+      <div className="min-w-0 px-1" {...tooltipFor(isDragActive ? null : tooltip, { interactive: true, placement: "right" })}>
+        {heading ? headingSummary : fullSummary}
       </div>
     </ContextMenuCapability>
   );
+  const handOrdered = anchor === "pinned" || anchor === "snoozedList";
 
   return (
     <Draggable
-      // Home folders move only among pins; elsewhere their place follows their threads.
-      disabled={Boolean(home) && home?.anchor !== "pinned"}
+      // Pinned and Snoozed-section folders move within their list; elsewhere their place follows their threads.
+      disabled={!handOrdered}
       dropTargetIds={[WORKBENCH_THREAD_ORDER_DROP_TARGET_ID]}
       label={folder.title}
-      payload={home && homeFolderKey
-        ? { ownerProjectId: home.projects[0]?.id ?? "", section: "pinned", sourceKey: homeFolderKey, type: "home-thread-folder" }
-        : homeFolderKey && project
-        ? { ownerProjectId: project.id, section: folder.section, sourceKey: homeFolderKey, type: "home-thread-folder" }
-        : { section: folder.section, sourceKey: folderKey, type: "thread-folder" }}
+      payload={{
+        ownerProjectId: home.projects[0]?.id ?? "", section: anchor === "pinned" ? "pinned" : "snoozed",
+        sourceKey: folderKey, type: "home-thread-folder",
+      }}
     >
       {({ draggable, onDragStart, onPointerDown }) => (
         <div
           className={`
-            group/thread-folder relative transition-[margin] duration-surface ease-surface motion-reduce:transition-none
-            ${home ? "-mx-1" : ""} ${home && open ? "my-1" : "my-0"} ${foreignHomeThreadDrag ? "pointer-events-none" : ""}
+            group/thread-folder relative -mx-1 transition-[margin] duration-surface ease-surface motion-reduce:transition-none
+            ${open ? "my-1" : "my-0"}
           `}
           draggable={draggable} onDragStart={onDragStart} onPointerDown={onPointerDown}
         >
@@ -451,12 +329,11 @@ export default function WorkbenchThreadFolder({
             onFolderSelectedChange={setIsDropTargetSelected}
             singleLine={heading}
             targetIdentity={null}
-            targetProjectId={project?.id}
             targetTitle={folder.title}
           />
-          <div className={`relative ${stacked && !open ? "mb-2" : ""}`}>
-          {stacked && !open ? <>
-            {/* Each sheet is a whole card clipped to the strip below the folder, so its corners match the folder's. */}
+          <div className={`relative ${open ? "" : "mb-2"}`}>
+          {open ? null : <>
+            {/* Closed, its threads peek out underneath as sheets, each a whole card clipped to the strip below the folder. */}
             <div aria-hidden="true" className="pointer-events-none absolute inset-x-3.5 top-[calc(100%+4px)] h-1 overflow-hidden" style={{ opacity: sheetFade.back }}>
               <div className={`absolute inset-x-0 bottom-0 h-8 overflow-hidden rounded-[0.8rem] ${sheetTint}`}>
                 <div className={sheetShade} />
@@ -467,14 +344,13 @@ export default function WorkbenchThreadFolder({
                 <div className={sheetShade} />
               </div>
             </div>
-          </> : null}
+          </>}
           <Disclosure
             animated
             chevronClassName="hidden"
             className={`
               relative z-10 rounded-[0.8rem] transition-[background-color,opacity] duration-surface ease-surface motion-reduce:transition-none
-              ${home ? sheetTint : "open:bg-[color-mix(in srgb, var(--text) 4%, transparent)]"}
-              ${priority === "snoozed" ? "opacity-50 hover:opacity-100 open:opacity-100" : ""}
+              ${sheetTint} ${sleeping ? "opacity-50 hover:opacity-100 open:opacity-100" : ""}
             `}
             open={open}
             onToggle={(event) => onOpenChange(event.currentTarget.open)}

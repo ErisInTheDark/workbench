@@ -84,9 +84,8 @@ test("independent state and incomplete discovery preserve separate owners", asyn
     try {
       if (conflict === "state") database.prepare(`INSERT INTO workbench_threads(id, project_id, project_root, title, transcript_content_version, created_at, updated_at, activity_at)
         VALUES ('independent', ?, 'C:/repo', 'keep me', 3, 1, 1, 1)`).run(newKey);
-      if (conflict === "layout") database.exec(`INSERT INTO workbench_sidebar_folders
-        (id, folder_id, layout_id, owner_kind, section, title, folder_index)
-        VALUES ('folder', 'folder', 'shadow-layout', 'project', 'settled', 'keep me', 0)`);
+      if (conflict === "layout") database.exec(`INSERT INTO workbench_sidebar_layout_items
+        (id, layout_id, section, item_kind, positioned) VALUES ('keep me', 'shadow-layout', 'settled', 'thread', 0)`);
       if (conflict === "incomplete") discovery.complete = false;
       if (conflict === "observed") discovery.observedKeys.push(ProjectIdentityKeySchema.parse(oldIdentityKey));
       await new WorkbenchProjectIdentityMigration(database).run(discovery);
@@ -94,7 +93,7 @@ test("independent state and incomplete discovery preserve separate owners", asyn
       assert.notEqual(repository.requireStoredReference(oldKey), repository.requireStoredReference(newKey));
       assert.equal(database.prepare("SELECT count(*) FROM workbench_projects").pluck().get(), 2);
       assert.equal(database.prepare("SELECT count(*) FROM workbench_threads").pluck().get(), conflict === "state" ? 2 : 1);
-      if (conflict === "layout") assert.equal(database.prepare("SELECT title FROM workbench_sidebar_folders").pluck().get(), "keep me");
+      if (conflict === "layout") assert.equal(database.prepare("SELECT id FROM workbench_sidebar_layout_items").pluck().get(), "keep me");
       assert.deepEqual(database.pragma("foreign_key_check"), []);
     } finally { database.close(); }
   }
@@ -126,11 +125,10 @@ test("state added while the backup is retained prevents destructive split consol
   const { database, discovery } = fixture(path.join(directory, "workbench.sqlite3"));
   try {
     await new WorkbenchProjectIdentityMigration(database).run(discovery, () => {
-      database.exec(`INSERT INTO workbench_sidebar_folders
-        (id, folder_id, layout_id, owner_kind, section, title, folder_index)
-        VALUES ('folder', 'folder', 'shadow-layout', 'project', 'settled', 'late state', 0)`);
+      database.exec(`INSERT INTO workbench_sidebar_layout_items
+        (id, layout_id, section, item_kind, positioned) VALUES ('late state', 'shadow-layout', 'settled', 'thread', 0)`);
     });
-    assert.equal(database.prepare("SELECT title FROM workbench_sidebar_folders").pluck().get(), "late state");
+    assert.equal(database.prepare("SELECT id FROM workbench_sidebar_layout_items").pluck().get(), "late state");
     assert.equal(database.prepare("SELECT count(*) FROM workbench_projects").pluck().get(), 2);
     assert.deepEqual(database.pragma("foreign_key_check"), []);
   } finally {

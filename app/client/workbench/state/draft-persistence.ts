@@ -24,7 +24,6 @@ import {
   countDraftPromptTokens, hasWorkbenchThreadDraftContent, type WorkbenchThreadRouteTarget,
 } from "workbench-shared/workbench/thread/thread-state";
 import { createLogicalThreadRoute, withProjectSelection, type WorkbenchRoute } from "workbench-shared/workbench/navigation/workbench-route";
-import { projectLogicalThreadDisplayOrder } from "workbench-shared/workbench/project/workbench-project-projection";
 import { defaultProviderKey } from "workbench-shared/workbench/provider/provider-registrations";
 import type WorkbenchClientStateController from "./WorkbenchClientStateController";
 import type WorkbenchComposerProfileController from "./WorkbenchComposerProfileController";
@@ -62,7 +61,6 @@ export interface ComposerDraftTargetContext {
   threadDraftIdentityFor(threadId: string): ClientDraftIdentity | null;
   draftLocationFor(draftId: DraftId): ProjectLocationReference | null;
   presentation: WorkbenchPresentationClient | null;
-  listingRows(): readonly WorkbenchLogicalThreadRow[];
   currentThread(): ThreadPayload | null;
   route(): WorkbenchRoute;
   navigate(route: WorkbenchRoute): void;
@@ -95,12 +93,11 @@ export function resolveComposerDraftTarget(
       && item.target.projectId === location.projectId)?.logicalProjectId;
   if (!logicalProjectId) throw new Error("This folder is waiting for its app project identity. Draft text remains local.");
   let placement: Extract<ComposerDraftTarget, { kind: "presentation" }>["placement"];
+  // A new task started in a home folder joins it once saved.
   if (originTarget.kind === "new" && originTarget.folderId && !owner.draft(draftId)) {
-    const presentation = owner.snapshot().data;
-    const folder = presentation && projectLogicalThreadDisplayOrder(logicalProjectId, context.listingRows(), presentation)
-      .folders?.find(item => item.folderId === originTarget.folderId);
-    if (!folder || folder.section === "settled") throw new Error("The draft folder is unavailable. Draft text remains local.");
-    placement = { folderId: folder.folderId, priority: folder.section };
+    const folder = owner.snapshot().data?.homeFolders?.find(item => item.folderId === originTarget.folderId);
+    if (!folder) throw new Error("The draft folder is unavailable. Draft text remains local.");
+    placement = { homeFolderId: folder.folderId };
   }
   return {
     kind: "presentation", draftId, isNew, logicalProjectId, location, owner, placement,

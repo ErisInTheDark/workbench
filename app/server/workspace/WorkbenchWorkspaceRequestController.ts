@@ -777,7 +777,7 @@ export default class WorkbenchWorkspaceRequestController {
       case "projectSelection": return { ...base, kind: "projectSelection" };
       case "projectGroups": return { ...base, kind: "projectGroups", data: this.options.workspace.getProjectGroups().data };
       case "projectThreads": return { ...base, kind: "projectThreads", data: {
-        members: [], projects: [], folders: { projects: {} },
+        members: [], projects: [],
         placement: { main: [], archived: [], pinned: [], snoozed: [], settled: [] },
       } };
       case "archivedThreads": return { ...base, kind: "archivedThreads", data: { members: [], projects: [] } };

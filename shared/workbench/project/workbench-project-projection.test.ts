@@ -10,7 +10,7 @@ import {
   DaemonIdSchema, DraftIdSchema, FolderIdSchema, LogicalProjectIdSchema, ProjectIdSchema, ProjectIdentityKeySchema, WorkbenchThreadIdSchema,
   WorkbenchTurnIdSchema,
 } from "workbench-shared/workbench/identity";
-import { getThreadDisplayFolderKey, getThreadDisplayThreadKey } from "workbench-shared/workbench/thread/thread-display-layout";
+import { getThreadDisplayThreadKey } from "workbench-shared/workbench/thread/thread-display-layout";
 import { HomeFolders } from "workbench-shared/workbench/thread/home-folders";
 import {
   materializeWorkspaceThreadRow, preferredLogicalLaunchLocation, preferredSelectedLaunchTarget, preferredTaskLaunchTarget,
@@ -32,7 +32,7 @@ test("pinned draft summaries use app facts even when the source is offline", () 
   const snapshot: PresentationSnapshot = {
     revision: 1, daemons: [], projects: [{ id: localId, label: "local", matchKey: "local://C:/repo" }],
     locations: [{ target: location, logicalProjectId: localId, identityKey: "local://C:/repo", name: "repo", rootPath: "C:/repo" }],
-    defaults: [], folders: [], members: [], divergences: [], sourceMappings: [],
+    defaults: [], members: [], divergences: [], sourceMappings: [],
     drafts: [{
       id: draftId, logicalProjectId: localId, target: location, prompt: "app draft", updatedAt: 2,
       phase: "unsent", revision: 1, pinned: true, snoozed: false, launchId: null, acceptedThreadId: null,
@@ -67,7 +67,7 @@ test("pinned thread summaries come from the app's watched rows in the project's 
   const snapshot: PresentationSnapshot = {
     revision: 1, daemons: [], projects: [{ id: localId, label: "local", matchKey: "local://C:/repo" }],
     locations: [{ target: location, logicalProjectId: localId, identityKey: "local://C:/repo", name: "repo", rootPath: "C:/repo" }],
-    defaults: [], folders: [], members: [], divergences: [], sourceMappings: [], drafts: [],
+    defaults: [], members: [], divergences: [], sourceMappings: [], drafts: [],
   };
   const projects = projectLogicalProjects(snapshot, new Map());
   const row = (threadId: string, lifecycle: WorkbenchThreadLifecycle, snoozed = false): WorkbenchThreadSidebarEntry => ({
@@ -108,7 +108,7 @@ test("remote identity has one row, collisions show hosts, and unavailable locati
       { target: { daemonId: second, projectId: ProjectIdSchema.parse("other") }, logicalProjectId: collisionId,
         identityKey: "remote://other.test/team/repo", name: "repo", rootPath: "/home/other" },
     ],
-    defaults: [], drafts: [], folders: [], members: [], divergences: [], sourceMappings: [],
+    defaults: [], drafts: [], members: [], divergences: [], sourceMappings: [],
   };
   const projects = projectLogicalProjects(snapshot, new Map([[first, [catalog("C:/repo")]]]));
   // The local identity owns no folders, so there is nothing to list.
@@ -157,7 +157,7 @@ test("hidden registered and observed folders leave every projection and only rem
       { target: { daemonId: second, projectId: concrete }, logicalProjectId: remoteId,
         identityKey: "remote://example.test/team/repo", name: "repo", rootPath: "/home/repo" },
     ],
-    defaults: [], drafts: [], folders: [], members: [], divergences: [], sourceMappings: [],
+    defaults: [], drafts: [], members: [], divergences: [], sourceMappings: [],
     hiddenLocations: [
       { logicalProjectId: remoteId, target: { daemonId: second, projectId: concrete } },
       { logicalProjectId: remoteId, target: { daemonId: second, projectId: observedId } },
@@ -195,7 +195,7 @@ test("a local project's name stays separate from its shortest daemon folder addr
       target: { daemonId: first, projectId: concrete }, logicalProjectId: localId,
       identityKey: "local://c:/git/app/bak/.git", name: "bak", rootPath: "C:/git/app/bak",
     }],
-    defaults: [], drafts: [], folders: [], members: [], divergences: [], sourceMappings: [],
+    defaults: [], drafts: [], members: [], divergences: [], sourceMappings: [],
   };
   const project = projectLogicalProjects(snapshot, new Map([[first, [catalog("C:/git/app/bak")]]]))[0]!;
   assert.equal(project.displayName, "bak");
@@ -220,7 +220,7 @@ test("a project only carries a folder path when another listed project reads the
       { target: { daemonId: first, projectId: ProjectIdSchema.parse("two") }, logicalProjectId: localId,
         identityKey: "local://c:/two/app/.git", name: "App", rootPath: "C:/two/app" },
     ],
-    defaults: [], drafts: [], folders: [], members: [], divergences: [], sourceMappings: [],
+    defaults: [], drafts: [], members: [], divergences: [], sourceMappings: [],
   };
   const projects = projectLogicalProjects(snapshot, new Map());
   assert.deepEqual(projects.map(project => [project.displayName, project.displayPath]), [
@@ -249,7 +249,7 @@ test("folders a connected daemon stopped cataloguing drop out, while offline dae
       { target: { daemonId: first, projectId: ProjectIdSchema.parse("sandbox") }, logicalProjectId: retiredId,
         identityKey: "remote://file:///C:/sandbox/source", name: "0123abcd", rootPath: "C:/sandbox/wb" },
     ],
-    defaults: [], drafts: [], folders: [], members: [], divergences: [], sourceMappings: [],
+    defaults: [], drafts: [], members: [], divergences: [], sourceMappings: [],
   };
   const projects = projectLogicalProjects(snapshot, new Map([[first, [catalog("C:/repo")]]]));
   assert.deepEqual(projects.map(project => project.id), [remoteId]);
@@ -266,7 +266,7 @@ test("a daemon's own project shows its host instead of its hidden workspace and 
       target: { daemonId: first, projectId: ProjectIdSchema.parse("daemon") }, logicalProjectId: localId,
       identityKey: `daemon://${first}`, name: "nixos", rootPath: "C:/data/daemon/workspace",
     }],
-    defaults: [], drafts: [], folders: [], members: [], divergences: [], sourceMappings: [],
+    defaults: [], drafts: [], members: [], divergences: [], sourceMappings: [],
   };
   const projects = projectLogicalProjects(snapshot, new Map());
   assert.equal(projects[0]?.label, "tower-of-floof");
@@ -287,7 +287,7 @@ test("one-daemon worktree locations use distinct short names without a redundant
       logicalProjectId: localId, identityKey: "remote://example.test/workbench",
       name: index ? "convex-lab" : "workbench", rootPath,
     })),
-    defaults: [], drafts: [], folders: [], members: [], divergences: [], sourceMappings: [],
+    defaults: [], drafts: [], members: [], divergences: [], sourceMappings: [],
   };
   const project = projectLogicalProjects(snapshot, new Map());
   assert.deepEqual(project[0]?.locations.map(location => location.displayPath), ["workbench", "+convex-lab"]);
@@ -315,7 +315,7 @@ test("duplicate worktree names keep an unambiguous folder address", () => {
       target: { daemonId: first, projectId: ProjectIdSchema.parse(`folder-${index}`) },
       logicalProjectId: localId, identityKey: "remote://example.test/workbench", name: "lab", rootPath,
     })),
-    defaults: [], drafts: [], folders: [], members: [], divergences: [], sourceMappings: [],
+    defaults: [], drafts: [], members: [], divergences: [], sourceMappings: [],
   };
   const paths = projectLogicalProjects(snapshot, new Map())[0]!.locations.map(location => location.displayPath);
   assert.equal(new Set(paths).size, 2);
@@ -324,7 +324,7 @@ test("duplicate worktree names keep an unambiguous folder address", () => {
 
 test("remote project labels use the shortest unambiguous repository suffix", () => {
   const base: PresentationSnapshot = {
-    revision: 1, daemons: [], locations: [], defaults: [], drafts: [], folders: [],
+    revision: 1, daemons: [], locations: [], defaults: [], drafts: [],
     members: [], divergences: [], sourceMappings: [],
     projects: [{ id: remoteId, matchKey: "remote://example.test/team/repo", label: "example.test/team/repo" }],
   };
@@ -370,7 +370,7 @@ test("launch suggestion follows the latest used target inside one logical projec
       selection: {} as PresentationSnapshot["defaults"][number]["selection"] }],
     drafts: [],
     recentLaunches: [{ target: secondTarget, logicalProjectId: remoteId, revision: 10 }],
-    folders: [], members: [], divergences: [], sourceMappings: [],
+    members: [], divergences: [], sourceMappings: [],
   };
   const project = projectLogicalProjects(snapshot, new Map([
     [first, [catalog("C:/repo")]], [second, [catalog("/home/repo")]],
@@ -397,7 +397,7 @@ test("launch suggestions skip a registered folder that is unavailable", () => {
       selection: {} as PresentationSnapshot["defaults"][number]["selection"] }],
     drafts: [],
     recentLaunches: [{ target: offlineTarget, logicalProjectId: remoteId, revision: 10 }],
-    folders: [], members: [], divergences: [], sourceMappings: [],
+    members: [], divergences: [], sourceMappings: [],
   };
   const single = projectLogicalProjects(snapshot, new Map([[first, [catalog("C:/repo")]]]))[0]!;
   assert.equal(single.locations.find(location => location.target.daemonId === second)?.project, null);
@@ -459,7 +459,7 @@ test("selected launch target ignores newer accepted threads outside the selected
         pinned: false, snoozed: false, launchId: null, acceptedThreadId: null, attachments: [],
         selection: {} as PresentationSnapshot["drafts"][number]["selection"] },
     ],
-    folders: [], members: [], divergences: [], sourceMappings: [],
+    members: [], divergences: [], sourceMappings: [],
   };
   const projects = projectLogicalProjects(snapshot, new Map([
     [first, [catalog("C:/repo")]],
@@ -497,7 +497,7 @@ test("one logical project includes thread rows from both daemon folders", () => 
       target: { daemonId, projectId: concrete }, logicalProjectId: remoteId,
       identityKey: "remote://example.test/team/repo", name: "repo", rootPath: "C:/repo",
     })),
-    defaults: [], drafts: [], folders: [], members: [], divergences: [], sourceMappings: [],
+    defaults: [], drafts: [], members: [], divergences: [], sourceMappings: [],
   };
   const entry = (id: string): WorkbenchProjectThreadSidebars["projects"][number]["entries"][number] => ({
     entryKind: "thread", title: id, activityAt: 1,
@@ -529,7 +529,7 @@ test("app snoozes place and count rows on any daemon, waiting on targets elsewhe
       target: { daemonId, projectId: concrete }, logicalProjectId: remoteId,
       identityKey: "remote://example.test/team/repo", name: "repo", rootPath: "C:/repo",
     })),
-    defaults: [], drafts: [], folders: [], members: [], divergences: [], sourceMappings: [],
+    defaults: [], drafts: [], members: [], divergences: [], sourceMappings: [],
     threadSnoozes: ["waiting", "attention"].map(id => ({
       threadId: WorkbenchThreadIdSchema.parse(id), basis: { lifecycleKind: "completed" as const, turnId: null, questionnaireKey: null },
       targets: id === "waiting" ? [target] : [],
@@ -575,7 +575,7 @@ test("an in-flight launch's draft holds its new thread's slot until accepted; an
     projects: [{ id: remoteId, matchKey: "remote://example.test/team/repo", label: "repo" }],
     locations: [{ target: { daemonId: first, projectId: concrete }, logicalProjectId: remoteId,
       identityKey: "remote://example.test/team/repo", name: "repo", rootPath: "C:/repo" }],
-    defaults: [], drafts, folders: [], members: [], divergences: [], sourceMappings: [],
+    defaults: [], drafts, members: [], divergences: [], sourceMappings: [],
   });
   const working: WorkbenchThreadLifecycle = { kind: "working", reason: "acceptedIntent", settled: false, agent: { agentStatus: "working" } };
   const thread = (id: string, orderAt: number, lifecycle: WorkbenchThreadLifecycle, launch?: string): WorkbenchThreadSidebarEntry => ({
@@ -622,7 +622,7 @@ test("merged project rows keep priority and lifecycle layers across daemon folde
       } },
       updatedAt: 2, revision: 1, phase: "unsent", pinned: false, snoozed: false,
       launchId: null, acceptedThreadId: null, attachments: [],
-    }], folders: [], members: [], divergences: [], sourceMappings: [],
+    }], members: [], divergences: [], sourceMappings: [],
     threadSnoozes: [{ threadId: WorkbenchThreadIdSchema.parse("snoozed"), targets: [],
       basis: { lifecycleKind: "needsAttention", turnId: null, questionnaireKey: null } }],
     threadPins: [WorkbenchThreadIdSchema.parse("pinned")],
@@ -677,8 +677,7 @@ test("merged project rows keep priority and lifecycle layers across daemon folde
   const membership = projectWorkbenchThreadMembership(rows, snapshot);
   const byKey = new Map(membership.members.map(member => [member.homeKey, member]));
   const titles = (keys: readonly string[]) => keys.map(key => byKey.get(key)?.title);
-  const itemTitles = (items: typeof membership.placement.pinned) =>
-    titles(items.flatMap(item => item.kind === "thread" ? [item.key] : item.keys));
+  const itemTitles = (items: typeof membership.placement.pinned) => titles(items.map(item => item.key));
   assert.deepEqual(titles(membership.placement.main), ["claimed", "draft", "attention", "working", "complete"]);
   assert.deepEqual(itemTitles(membership.placement.pinned), ["pinned"]);
   assert.deepEqual(itemTitles(membership.placement.snoozed), ["snoozed"]);
@@ -697,10 +696,10 @@ test("merged project rows keep priority and lifecycle layers across daemon folde
   const otherId = FolderIdSchema.parse("22222222-2222-4222-8222-222222222222");
   const foldered = projectWorkbenchThreadMembership(rows, { ...snapshot, homeFolders: [
     { folderId, title: "Pair", keys: [local("attention"), local("working"), local("elsewhere")], priority: "pinned",
-      pinnedBeforeKey: getThreadDisplayFolderKey(otherId) },
+      beforeKey: `folder:${otherId}` },
     { folderId: otherId, title: "Half gone", keys: [local("complete"), local("elsewhere-too")] },
   ] });
-  assert.deepEqual(foldered.placement.homeFolders?.map(folder => [folder.title, titles(folder.keys), folder.pinnedBeforeKey]),
+  assert.deepEqual(foldered.placement.homeFolders?.map(folder => [folder.title, titles(folder.keys), folder.beforeKey]),
     [["Pair", ["attention", "working"], HomeFolders.itemKey(otherId)]]);
   assert.deepEqual(byKey.get(membership.placement.main[1]!)?.ref, { kind: "draft", draftId: "00000000-0000-4000-8000-000000000001" });
   for (const [index, member] of membership.members.entries()) {
@@ -738,7 +737,7 @@ test("observed daemon facts show Home rows without becoming persisted launch tar
     revision: 1,
     daemons: [],
     projects: [{ id: remoteId, matchKey: "remote://example.test/team/repo", label: "repo" }],
-    locations: [], defaults: [], drafts: [], folders: [], members: [], divergences: [], sourceMappings: [],
+    locations: [], defaults: [], drafts: [], members: [], divergences: [], sourceMappings: [],
   };
   const observed = new Map([[first, {
     hostname: "desktop",

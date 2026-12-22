@@ -28,7 +28,7 @@ test("thread ownership waits through a presentation handoff and reprojects on re
   } as unknown as WorkbenchDaemonSources;
   const snapshot: PresentationSnapshot = {
     revision: 0, daemons: [], projects: [], locations: [], defaults: [], drafts: [],
-    folders: [], members: [], divergences: [], sourceMappings: [],
+    members: [], divergences: [], sourceMappings: [],
   };
   let paused = false;
   let databaseOpen = true;

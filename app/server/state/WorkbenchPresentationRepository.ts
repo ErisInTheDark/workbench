@@ -27,7 +27,7 @@ import { ThreadSnoozeSchema } from "workbench-shared/workbench/thread/thread-sno
 import { normalizeThreadTitle } from "workbench-shared/workbench/thread/thread-title";
 import releases from "workbench-shared/state/workbench-presentation-releases";
 import {
-  DraftIdSchema, FolderIdSchema, ThreadDisplayKeySchema, WorkbenchThreadIdSchema, type DaemonId,
+  DraftIdSchema, FolderIdSchema, LogicalProjectIdSchema, ThreadDisplayKeySchema, WorkbenchThreadIdSchema, type DaemonId,
 } from "workbench-shared/workbench/identity";
 import { HomeFolders } from "workbench-shared/workbench/thread/home-folders";
 import { getThreadDisplayDraftKey, getThreadDisplayThreadKey } from "workbench-shared/workbench/thread/thread-display-layout";
@@ -171,8 +171,6 @@ export default class WorkbenchPresentationRepository {
     `).all() as Array<Pick<PresentationRows["attachments"],
       "draft_id" | "id" | "kind" | "media_type" | "content_hash" | "content_length" | "file_name" | "file_path">>;
     const references = this.readReferences();
-    const folders = db.prepare("SELECT * FROM presentation_folders ORDER BY scope, position, id")
-      .all() as PresentationRows["folders"][];
     const members = db.prepare("SELECT * FROM presentation_layout_members ORDER BY scope, position, id")
       .all() as PresentationRows["members"][];
     const divergences = db.prepare("SELECT * FROM presentation_source_divergences ORDER BY daemon_id, source_kind, source_id")
@@ -213,13 +211,9 @@ export default class WorkbenchPresentationRepository {
               name: item.file_name, bytes: item.content_length }
             : { id: item.id, mediaType: item.media_type, contentHash: item.content_hash }),
       })),
-      folders: folders.map(row => ({
-        id: row.id, scope: row.scope, logicalProjectId: row.logical_project_id,
-        title: row.title, position: row.position,
-      })),
       members: members.map(row => ({
         id: row.id, scope: row.scope, logicalProjectId: row.logical_project_id,
-        folderId: row.folder_id, kind: row.kind, draftId: row.draft_id,
+        kind: row.kind, draftId: row.draft_id,
         thread: row.kind === "thread" && row.daemon_id && row.project_id && row.thread_id
           ? { location: { daemonId: row.daemon_id, projectId: row.project_id }, threadId: row.thread_id } : null,
         position: row.position,
@@ -251,7 +245,8 @@ export default class WorkbenchPresentationRepository {
       return keys.length ? [{
         folderId: FolderIdSchema.parse(row.id), title: row.title, keys,
         ...(row.priority === "main" ? {} : { priority: row.priority }),
-        ...(row.priority === "pinned" ? { pinnedBeforeKey: row.pinned_before } : {}),
+        ...(HomeFolders.isHandOrdered(row.priority === "main" ? undefined : row.priority) ? { beforeKey: row.before_key } : {}),
+        ...(row.launch_project_id ? { launchProjectId: LogicalProjectIdSchema.parse(row.launch_project_id) } : {}),
       }] : [];
     });
   }
@@ -260,10 +255,12 @@ export default class WorkbenchPresentationRepository {
   private writeHomeFolders(db: Database.Database, folders: readonly StoredHomeFolder[]) {
     db.prepare("DELETE FROM presentation_home_folder_members").run();
     db.prepare("DELETE FROM presentation_home_folders").run();
-    const folder = db.prepare("INSERT INTO presentation_home_folders(id, title, priority, pinned_before, position) VALUES (?, ?, ?, ?, ?)");
+    const folder = db.prepare(`INSERT INTO presentation_home_folders(id, title, priority, before_key, launch_project_id, position)
+      VALUES (?, ?, ?, ?, ?, ?)`);
     const member = db.prepare("INSERT INTO presentation_home_folder_members(member_key, folder_id, position) VALUES (?, ?, ?)");
     folders.forEach((value, position) => {
-      folder.run(value.folderId, value.title, value.priority ?? "main", value.priority === "pinned" ? value.pinnedBeforeKey ?? null : null, position);
+      folder.run(value.folderId, value.title, value.priority ?? "main",
+        HomeFolders.isHandOrdered(value.priority) ? value.beforeKey ?? null : null, value.launchProjectId ?? null, position);
       value.keys.forEach((key, at) => member.run(key, value.folderId, at));
     });
   }
@@ -302,15 +299,22 @@ export default class WorkbenchPresentationRepository {
     this.nextRevision();
   }
 
-  /** A launched draft's folder spot passes to its thread; a deleted draft leaves its folder. The caller publishes the revision. */
-  private replaceHomeFolderMember(db: Database.Database, draftId: string, threadId: string | null) {
+  /**
+   * A launched draft's folder spot passes to its thread, and its folder starts new tasks in that draft's project; a
+   * deleted draft leaves its folder. The caller publishes the revision.
+   */
+  private replaceHomeFolderMember(db: Database.Database, draftId: string, launched: { threadId: string; logicalProjectId: string } | null) {
     const draftKey = getThreadDisplayDraftKey(DraftIdSchema.parse(draftId));
     const current = this.readHomeFolders(db);
     if (!current.some(folder => folder.keys.includes(draftKey))) return;
-    const threadKey = threadId ? getThreadDisplayThreadKey(WorkbenchThreadIdSchema.parse(threadId)) : null;
-    this.writeHomeFolders(db, threadKey
-      ? current.map(folder => ({ ...folder, keys: folder.keys.map(key => key === draftKey ? threadKey : key) }))
-      : HomeFolders.edit(current, { kind: "leave", sourceKey: draftKey }, key => ThreadDisplayKeySchema.parse(key)));
+    if (!launched) {
+      this.writeHomeFolders(db, HomeFolders.edit(current, { kind: "leave", sourceKey: draftKey }, key => ThreadDisplayKeySchema.parse(key)));
+      return;
+    }
+    const threadKey = getThreadDisplayThreadKey(WorkbenchThreadIdSchema.parse(launched.threadId));
+    const launchProjectId = LogicalProjectIdSchema.parse(launched.logicalProjectId);
+    this.writeHomeFolders(db, current.map(folder => folder.keys.includes(draftKey)
+      ? { ...folder, launchProjectId, keys: folder.keys.map(key => key === draftKey ? threadKey : key) } : folder));
   }
 
   private currentRevision(db: Database.Database) {
@@ -569,7 +573,6 @@ export default class WorkbenchPresentationRepository {
     `).pluck();
     const referenced = db.prepare(`
       SELECT EXISTS (SELECT 1 FROM presentation_drafts WHERE logical_project_id = @shell)
-        OR EXISTS (SELECT 1 FROM presentation_folders WHERE logical_project_id = @shell)
         OR EXISTS (SELECT 1 FROM presentation_layout_members WHERE logical_project_id = @shell)
         OR EXISTS (SELECT 1 FROM presentation_hidden_locations WHERE logical_project_id = @shell)
     `).pluck();
@@ -591,17 +594,16 @@ export default class WorkbenchPresentationRepository {
   private mergeProject(shell: string, successor: string, revision: number) {
     const db = this.requireDatabase();
     const ids = { shell, successor, revision };
-    for (const table of ["presentation_folders", "presentation_layout_members"] as const) {
-      const offset = db.prepare(`
-        SELECT COALESCE(MAX(position) + 1, 0) FROM ${table} WHERE scope = 'project' AND logical_project_id = @successor
-      `).pluck().get(ids) as number;
-      db.prepare(`
-        UPDATE ${table} SET logical_project_id = @successor, position = position + @offset, revision = @revision
-        WHERE scope = 'project' AND logical_project_id = @shell
-      `).run({ ...ids, offset });
-      db.prepare(`UPDATE ${table} SET logical_project_id = @successor, revision = @revision WHERE logical_project_id = @shell`)
-        .run(ids);
-    }
+    const offset = db.prepare(`
+      SELECT COALESCE(MAX(position) + 1, 0) FROM presentation_layout_members WHERE scope = 'project' AND logical_project_id = @successor
+    `).pluck().get(ids) as number;
+    db.prepare(`
+      UPDATE presentation_layout_members SET logical_project_id = @successor, position = position + @offset, revision = @revision
+      WHERE scope = 'project' AND logical_project_id = @shell
+    `).run({ ...ids, offset });
+    db.prepare(`UPDATE presentation_layout_members SET logical_project_id = @successor, revision = @revision WHERE logical_project_id = @shell`)
+      .run(ids);
+    db.prepare("UPDATE presentation_home_folders SET launch_project_id = @successor WHERE launch_project_id = @shell").run(ids);
     db.prepare("UPDATE presentation_drafts SET logical_project_id = @successor, revision = @revision WHERE logical_project_id = @shell")
       .run(ids);
     db.prepare(`
@@ -643,10 +645,9 @@ export default class WorkbenchPresentationRepository {
       throw new Error("Draft is already submitting or closed.");
     }
     const placement = previous?.phase === "unsent" ? undefined : input.placement;
-    if (placement && !db.prepare(`
-      SELECT 1 FROM presentation_folders WHERE id = ? AND scope = 'project' AND logical_project_id = ?
-    `).get(placement.folderId, draft.logicalProjectId)) {
-      throw new Error("The draft folder no longer belongs to this project.");
+    const homeFolders = placement ? this.readHomeFolders(db) : [];
+    if (placement && !homeFolders.some(folder => folder.folderId === placement.homeFolderId)) {
+      throw new Error("The draft's folder is gone.");
     }
     const selectionJson = JSON.stringify(draft.selection);
     const revision = this.nextRevision();
@@ -666,22 +667,9 @@ export default class WorkbenchPresentationRepository {
       this.replaceReferences(draft.id, draft.references);
     }
     if (placement) {
-      const first = db.prepare(`
-        SELECT MIN(position) AS position FROM presentation_layout_members
-        WHERE scope = 'project' AND logical_project_id = ? AND folder_id = ?
-      `).get(draft.logicalProjectId, placement.folderId) as { position: number | null };
-      const position = first.position ?? 0;
-      db.prepare(`
-        UPDATE presentation_layout_members SET position = position + 1, revision = ?
-        WHERE scope = 'project' AND logical_project_id = ? AND position >= ?
-      `).run(revision, draft.logicalProjectId, position);
-      db.prepare(`
-        INSERT INTO presentation_layout_members
-          (id, scope, logical_project_id, folder_id, kind, draft_id, daemon_id, project_id, thread_id, position, revision)
-        VALUES (?, 'project', ?, ?, 'draft', ?, NULL, NULL, NULL, ?, ?)
-      `).run(randomUUID(), draft.logicalProjectId, placement.folderId, draft.id, position, revision);
-      db.prepare("UPDATE presentation_drafts SET pinned = ?, snoozed = ? WHERE id = ?")
-        .run(placement.priority === "pinned" ? 1 : 0, placement.priority === "snoozed" ? 1 : 0, draft.id);
+      this.writeHomeFolders(db, HomeFolders.edit(homeFolders, {
+        kind: "join", folderId: placement.homeFolderId, sourceKey: getThreadDisplayDraftKey(DraftIdSchema.parse(draft.id)),
+      }, key => ThreadDisplayKeySchema.parse(key)));
     }
     if (!previous || previous.daemon_id === draft.target.daemonId
       && previous.project_id === draft.target.projectId
@@ -884,7 +872,8 @@ export default class WorkbenchPresentationRepository {
       UPDATE presentation_layout_members SET kind = 'thread', draft_id = NULL,
         daemon_id = ?, project_id = ?, thread_id = ?, revision = ? WHERE draft_id = ?
     `).run(draft.daemon_id, draft.project_id, input.threadId, revision, input.draftId);
-    this.replaceHomeFolderMember(db, input.draftId, draft.phase === "deleted" ? null : input.threadId);
+    this.replaceHomeFolderMember(db, input.draftId, draft.phase === "deleted" ? null
+      : { threadId: input.threadId, logicalProjectId: draft.logical_project_id });
     db.prepare("DELETE FROM presentation_draft_attachments WHERE draft_id = ?").run(input.draftId);
     db.prepare("DELETE FROM presentation_attachment_chunks WHERE draft_id = ?").run(input.draftId);
     this.replaceReferences(input.draftId, []);
@@ -949,32 +938,21 @@ export default class WorkbenchPresentationRepository {
   private replaceLayout(input: Extract<PresentationMutation, { kind: "saveLayouts" }>["layouts"][number]) {
     const db = this.requireDatabase();
     if ((input.scope === "project") !== (input.logicalProjectId !== null)
-      || input.folders.some(folder => folder.scope !== input.scope
-      || folder.logicalProjectId !== input.logicalProjectId)
       || input.members.some(member => member.scope !== input.scope
         || member.logicalProjectId !== input.logicalProjectId)) {
       throw new Error("Layout member belongs to another scope.");
     }
-    const folderIds = new Set(input.folders.map(folder => folder.id));
-    for (const member of input.members) this.validateLayoutMember(member, folderIds);
+    for (const member of input.members) this.validateLayoutMember(member);
     const where = "scope = ? AND logical_project_id IS ?";
     db.prepare(`DELETE FROM presentation_layout_members WHERE ${where}`).run(input.scope, input.logicalProjectId);
-    db.prepare(`DELETE FROM presentation_folders WHERE ${where}`).run(input.scope, input.logicalProjectId);
     const revision = this.nextRevision();
-    const insertFolder = db.prepare(`
-      INSERT INTO presentation_folders(id, scope, logical_project_id, title, position, revision)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `);
-    for (const folder of input.folders) insertFolder.run(
-      folder.id, folder.scope, folder.logicalProjectId, folder.title, folder.position, revision,
-    );
     const insertMember = db.prepare(`
       INSERT INTO presentation_layout_members
-        (id, scope, logical_project_id, folder_id, kind, draft_id, daemon_id, project_id, thread_id, position, revision)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (id, scope, logical_project_id, kind, draft_id, daemon_id, project_id, thread_id, position, revision)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (const member of input.members) insertMember.run(
-      member.id, member.scope, member.logicalProjectId, member.folderId, member.kind,
+      member.id, member.scope, member.logicalProjectId, member.kind,
       member.draftId, member.thread?.location.daemonId ?? null,
       member.thread?.location.projectId ?? null, member.thread?.threadId ?? null,
       member.position, revision,
@@ -1090,14 +1068,10 @@ export default class WorkbenchPresentationRepository {
   private validateLayoutMember(member: {
     scope: "project" | "home" | "pinned";
     logicalProjectId: string | null;
-    folderId: string | null;
     kind: "draft" | "thread";
     draftId: string | null;
     thread: { location: { daemonId: string; projectId: string }; threadId: string } | null;
-  }, folderIds: ReadonlySet<string>) {
-    if (member.folderId && !folderIds.has(member.folderId)) {
-      throw new Error("Layout folder membership is unresolved.");
-    }
+  }) {
     if (member.kind === "draft") {
       if (!member.draftId || member.thread) throw new Error("Layout draft membership is invalid.");
       const draft = this.draft(member.draftId);

@@ -1,4 +1,4 @@
-/* No production exports. Protect home folder edit rules: one folder per member, dissolving below two, priority, and stored keys. */
+/* No production exports. Protect home folder edit rules: one folder per member, dissolving below two, places, and stored keys. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { HomeFolders, type HomeFolder } from "./home-folders.ts";
@@ -24,17 +24,24 @@ test("leaving keeps a folder of three and dissolves a folder of two; joining a g
   assert.deepEqual(edit(three, { kind: "join", folderId: SECOND, sourceKey: "a" }), three);
 });
 
-test("pinning records the pinned position and returning to the active list clears it", () => {
+test("hand-ordered places keep a position; parking at the active list's end and returning to it keep none", () => {
   const folders = edit([], { kind: "group", folderId: FIRST, targetKey: "a", sourceKey: "b", title: "First" });
-  const pinned = edit(folders, { kind: "priority", folderId: FIRST, priority: "pinned", beforeKey: "x" });
-  assert.equal(pinned[0]?.priority, "pinned");
-  assert.equal(pinned[0]?.pinnedBeforeKey, "x");
-  const back = edit(pinned, { kind: "priority", folderId: FIRST, priority: "main" });
-  assert.equal(back[0]?.priority, undefined);
-  assert.equal(back[0]?.pinnedBeforeKey, undefined);
+  for (const priority of ["pinned", "snoozedList"] as const) {
+    const placed = edit(folders, { kind: "priority", folderId: FIRST, priority, beforeKey: "x" });
+    assert.deepEqual([placed[0]?.priority, placed[0]?.beforeKey], [priority, "x"]);
+    const parked = edit(placed, { kind: "priority", folderId: FIRST, priority: "snoozed", beforeKey: "x" });
+    assert.deepEqual([parked[0]?.priority, parked[0]?.beforeKey], ["snoozed", undefined]);
+    const back = edit(placed, { kind: "priority", folderId: FIRST, priority: "main" });
+    assert.deepEqual([back[0]?.priority, back[0]?.beforeKey], [undefined, undefined]);
+  }
 });
 
-test("browser edits store project-free keys, and stored pinned positions read back as the same item keys", () => {
+test("a folder made in the Snoozed section lands at the spot it was made", () => {
+  const made = edit([], { kind: "group", folderId: FIRST, targetKey: "a", sourceKey: "b", title: "First", priority: "snoozedList", beforeKey: "a" });
+  assert.deepEqual([made[0]?.priority, made[0]?.beforeKey, made[0]?.keys], ["snoozedList", "a", ["a", "b"]]);
+});
+
+test("browser edits store project-free keys, and stored positions read back as the same item keys", () => {
   const local = getThreadDisplayThreadKey(WorkbenchThreadIdSchema.parse(FIRST));
   const qualified = getProjectQualifiedThreadDisplayKey("logical-alpha", local);
   assert.deepEqual(HomeFolders.storedEdit({ kind: "leave", sourceKey: qualified }), { kind: "leave", sourceKey: local });
@@ -42,8 +49,21 @@ test("browser edits store project-free keys, and stored pinned positions read ba
   const stored = HomeFolders.storedEdit({ kind: "priority", folderId: FIRST, priority: "pinned", beforeKey: folderItem });
   const beforeKey = stored.kind === "priority" ? stored.beforeKey : null;
   assert.ok(beforeKey);
-  assert.equal(HomeFolders.pinnedItemKey(beforeKey, () => null), folderItem);
+  assert.equal(HomeFolders.beforeItemKey(beforeKey, () => null), folderItem);
   const threadStored = HomeFolders.storedEdit({ kind: "priority", folderId: FIRST, priority: "pinned", beforeKey: qualified });
-  assert.equal(threadStored.kind === "priority" ? HomeFolders.pinnedItemKey(threadStored.beforeKey!, key => key === local ? qualified : null) : null, qualified);
+  assert.equal(threadStored.kind === "priority" ? HomeFolders.beforeItemKey(threadStored.beforeKey!, key => key === local ? qualified : null) : null, qualified);
+  const grouped = HomeFolders.storedEdit({
+    kind: "group", folderId: FIRST, targetKey: qualified, sourceKey: qualified, title: "First", priority: "snoozedList", beforeKey: qualified,
+  });
+  assert.equal(grouped.kind === "group" ? grouped.beforeKey : null, local);
   assert.throws(() => HomeFolders.storedEdit({ kind: "leave", sourceKey: "unqualified" }));
+});
+
+test("a position named by a provider-keyed thread stores and reads back as that thread", () => {
+  const local = getThreadDisplayThreadKey(WorkbenchThreadIdSchema.parse(FIRST));
+  const qualified = getProjectQualifiedThreadDisplayKey("logical-alpha", local);
+  const legacy = getProjectQualifiedThreadDisplayKey("logical-alpha", `claude:${FIRST}` as typeof local);
+  const stored = HomeFolders.storedEdit({ kind: "priority", folderId: SECOND, priority: "pinned", beforeKey: legacy });
+  assert.equal(stored.kind === "priority" ? stored.beforeKey : null, local);
+  assert.equal(HomeFolders.beforeItemKey(`claude:${FIRST}`, key => key === local ? qualified : null), qualified);
 });
