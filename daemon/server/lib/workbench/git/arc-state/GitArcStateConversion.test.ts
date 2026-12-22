@@ -17,6 +17,7 @@ import GitArcRegistry, { GitArcStorageUnconvertedError, REGISTRY_REF } from "../
 import GitArcStorageLayout from "../GitArcStorageLayout";
 import GitCheckpointStore from "../GitCheckpointStore";
 import GitObjectReadSession from "../GitObjectReadSession";
+import GitTestFixtureCache, { type GitTestFixtureSpec } from "../GitTestFixtureCache";
 import WorkbenchGitCheckpointController from "../WorkbenchGitCheckpointController";
 import WorkbenchGitRepository from "../WorkbenchGitRepository";
 import GitArcStateConversion, { LEGACY_REGISTRY_TOMBSTONE } from "./GitArcStateConversion";
@@ -31,30 +32,27 @@ const execFileAsync = promisify(execFile);
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 setGitArcStateEnabled(true);
 
-/** Legacy arcs, as a daemon from before the cutover left them. */
-async function legacyRepository(context: TestContext) {
-  return await legacy(async () => await buildLegacyRepository(context));
-}
+/** Legacy arcs, as a daemon from before the cutover left them: two live arcs, a sealed layer and a pending proposal. */
+const LEGACY_ARCS_FIXTURE = {
+  commits: [{ files: { "one.txt": "one.txt\n", "three.txt": "three.txt\n", "two.txt": "two.txt\n" }, message: "base" }],
+  name: "arc-state-conversion-legacy-arcs",
+  prepare: async ({ repositoryRoot: cwd }) => await legacy(async () => {
+    const controller = new WorkbenchGitCheckpointController();
+    await controller.createAndStartPlan({ cwd, threadId: "owner", intentName: "stacked work", paths: ["one.txt", "two.txt"] });
+    await controller.createAndStartPlan({ cwd, threadId: "other", intentName: "other work", paths: ["three.txt"] });
+    await fs.writeFile(path.join(cwd, "one.txt"), "first\n");
+    await controller.createProposal({ cwd, threadId: "owner", paths: ["one.txt"], title: "first", description: "" });
+    await controller.stackArc({ cwd, threadId: "owner", title: "layer one" });
+    await fs.writeFile(path.join(cwd, "two.txt"), "pending\n");
+    return { pending: (await controller.createProposal({ cwd, threadId: "owner", paths: ["two.txt"], title: "second", description: "" })).proposalId };
+  }),
+} satisfies GitTestFixtureSpec<{ pending: string }>;
+const fixtures = new GitTestFixtureCache();
 
-async function buildLegacyRepository(context: TestContext) {
-  const temporary = await WorkbenchTemporaryDirectory.create("workbench-arc-state-convert-");
-  context.after(async () => await temporary.dispose());
-  const root = path.join(temporary.path, "repo");
-  await fs.mkdir(root, { recursive: true });
-  const git = async (...args: string[]) => await execFileAsync("git", ["-C", root, "-c", "user.name=Test", "-c", "user.email=test@localhost", ...args], { windowsHide: true });
-  await git("init", "-q");
-  for (const file of ["one.txt", "two.txt", "three.txt"]) await fs.writeFile(path.join(root, file), `${file}\n`);
-  await git("add", "-A");
-  await git("commit", "-q", "-m", "base");
-  const controller = new WorkbenchGitCheckpointController();
-  await controller.createAndStartPlan({ cwd: root, threadId: "owner", intentName: "stacked work", paths: ["one.txt", "two.txt"] });
-  await controller.createAndStartPlan({ cwd: root, threadId: "other", intentName: "other work", paths: ["three.txt"] });
-  await fs.writeFile(path.join(root, "one.txt"), "first\n");
-  await controller.createProposal({ cwd: root, threadId: "owner", paths: ["one.txt"], title: "first", description: "" });
-  await controller.stackArc({ cwd: root, threadId: "owner", title: "layer one" });
-  await fs.writeFile(path.join(root, "two.txt"), "pending\n");
-  const pending = (await controller.createProposal({ cwd: root, threadId: "owner", paths: ["two.txt"], title: "second", description: "" })).proposalId;
-  return { pending, repository: new WorkbenchGitRepository(root) };
+async function legacyRepository(context: TestContext) {
+  const copy = await fixtures.copyFresh(LEGACY_ARCS_FIXTURE);
+  context.after(async () => await copy.dispose());
+  return { pending: copy.state.pending, repository: new WorkbenchGitRepository(copy.root) };
 }
 
 test("live legacy arcs convert to an equivalent state tree, archive their storage and convert only once", async (context) => {

@@ -349,7 +349,7 @@ function demand<State extends object>(spec: GitTestFixtureSpec<State>, copies: n
 
 const specsByGitTestFile = new Map<string, GitTestFileSpec>([
   ["GitArcOwnershipTransferController.test.ts", { fixtures: [
-    demand(CONTROLLER_BASE_FIXTURE, 20),
+    demand(CONTROLLER_BASE_FIXTURE, 13),
   ], nested: false }],
   ["GitArcStackController.test.ts", { fixtures: [
     demand(STACK_OPERATIONS_FIXTURE, 1),
@@ -387,7 +387,7 @@ const specsByGitTestFile = new Map<string, GitTestFileSpec>([
     demand(EDIT_SESSION_ARC_READY_FIXTURE, 6),
   ], nested: false }],
   ["GitArcPlanController.test.ts", { fixtures: [
-    demand(THREAD_GIT_BASE_FIXTURE, 7),
+    demand(THREAD_GIT_BASE_FIXTURE, 3),
   ], nested: false }],
   ["GitClaimRenameReader.test.ts", { fixtures: [
     demand(THREAD_GIT_BASE_FIXTURE, process.platform === "win32" ? 4 : 5),

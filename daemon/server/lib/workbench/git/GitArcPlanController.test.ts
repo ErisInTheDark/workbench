@@ -6,7 +6,7 @@ import test from "node:test";
 
 import GitArcPlanController from "./GitArcPlanController";
 import GitArcRegistry from "./GitArcRegistry";
-import GitTestFixtureCache from "./GitTestFixtureCache";
+import GitTestFixtureCache, { type GitTestFixtureSpec } from "./GitTestFixtureCache";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
 import WorkbenchGitCheckpointController from "./WorkbenchGitCheckpointController";
 import GitArcClaimOwnershipController from "./GitArcClaimOwnershipController";
@@ -14,6 +14,24 @@ import { THREAD_GIT_BASE_FIXTURE } from "./WorkbenchGitTestFixtures";
 import { GitArcStartDiagnosticError } from "./git-arc-start-diagnostics";
 
 const fixtureCache = new GitTestFixtureCache();
+const STACK_OWNER = "stack-plan-owner";
+/** The owner sealed selected.txt; a sibling claims and edits ordinary.txt; unclaimed.txt is unclaimed dirt. */
+const SEALED_WITH_SIBLING_FIXTURE = {
+  commits: THREAD_GIT_BASE_FIXTURE.commits,
+  name: "plan-sealed-with-sibling",
+  prepare: async ({ repositoryRoot: cwd }) => {
+    const controller = new WorkbenchGitCheckpointController();
+    const owner = { cwd, threadId: STACK_OWNER };
+    await controller.createAndStartPlan({ ...owner, intentName: "seal selected", paths: ["selected.txt"] });
+    await fs.writeFile(path.join(cwd, "selected.txt"), "sealed content\n");
+    await controller.createProposal({ ...owner, title: "seal selected", description: "" });
+    await controller.stackArc({ ...owner, title: "selected layer" });
+    await controller.createAndStartPlan({ cwd, threadId: "stack-plan-sibling", intentName: "sibling work", paths: ["ordinary.txt"] });
+    await fs.writeFile(path.join(cwd, "ordinary.txt"), "sibling content\n");
+    await fs.writeFile(path.join(cwd, "unclaimed.txt"), "unclaimed content\n");
+    return {};
+  },
+} satisfies GitTestFixtureSpec;
 
 for (const adopted of [false, true]) {
   test(`activation reports its validated ${adopted ? "adopted" : "clean"} snapshot while preserving later edits`, async (context) => {
@@ -74,22 +92,14 @@ test("activation rejects drift without publishing or disturbing worktree and ind
 for (const start of [false, true]) {
   for (const inherit of [false, true]) {
     test(`stack successor ${start ? "activation" : "publication"} with inherit=${inherit} checks only owned edits beyond its baseline`, async (context) => {
-      const fixture = await fixtureCache.copy(THREAD_GIT_BASE_FIXTURE);
+      const fixture = await fixtureCache.copyFresh(SEALED_WITH_SIBLING_FIXTURE);
       context.after(fixture.dispose);
       const controller = new WorkbenchGitCheckpointController();
       const repository = await WorkbenchGitRepository.open(fixture.root);
       const registry = new GitArcRegistry(repository);
       const ownership = new GitArcClaimOwnershipController(repository);
-      const owner = { cwd: fixture.root, threadId: "stack-plan-owner" };
-      const sibling = { ...owner, threadId: "stack-plan-sibling" };
-      await controller.createAndStartPlan({ ...owner, intentName: "seal selected", paths: ["selected.txt"] });
+      const owner = { cwd: fixture.root, threadId: STACK_OWNER };
       const selected = path.join(fixture.root, "selected.txt");
-      await fs.writeFile(selected, "sealed content\n");
-      await controller.createProposal({ ...owner, title: "seal selected", description: "" });
-      await controller.stackArc({ ...owner, title: "selected layer" });
-      await controller.createAndStartPlan({ ...sibling, intentName: "sibling work", paths: ["ordinary.txt"] });
-      await fs.writeFile(path.join(fixture.root, "ordinary.txt"), "sibling content\n");
-      await fs.writeFile(path.join(fixture.root, "unclaimed.txt"), "unclaimed content\n");
       const index = await repository.writeIndexTree();
       const successor = { ...owner, inherit, start, intentName: "next work", addPaths: ["nested/one.txt"] };
       await controller.editPlanClaims({ ...successor, ...(inherit ? { removePaths: ["selected.txt"] } : {}) });

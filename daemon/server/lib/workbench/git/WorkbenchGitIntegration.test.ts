@@ -6,54 +6,58 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import path from "node:path";
-import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import { checkpointNamespace } from "workbench-shared/workbench/git/git-arc-storage";
+import GitTestFixtureCache, { type GitTestFixtureSpec } from "./GitTestFixtureCache";
 import WorkbenchGitIntegration from "./WorkbenchGitIntegration";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
 
 const execute = promisify(execFile);
+const fixtures = new GitTestFixtureCache();
 
-/** Local `main` one commit ahead of `incoming`, which is one commit ahead of their base. */
+/** Local `main` one commit ahead of their base; `incoming` is a sibling commit on the same base. */
+const DIVERGED_FIXTURE = {
+  commits: [{ files: { "base.txt": "base\n" }, message: "base.txt" }],
+  name: "git-integration-diverged",
+  prepare: async ({ repositoryRoot, runGit }) => {
+    await runGit(["config", "commit.gpgsign", "false"]);
+    const base = (await runGit(["rev-parse", "HEAD"])).trim();
+    const commit = async (file: string) => {
+      await fs.writeFile(path.join(repositoryRoot, file), `${file.replace(".txt", "")}\n`);
+      await runGit(["add", file]);
+      await runGit(["commit", "--quiet", "-m", file]);
+      return (await runGit(["rev-parse", "HEAD"])).trim();
+    };
+    const incoming = await commit("incoming.txt");
+    await runGit(["reset", "--quiet", "--hard", base]);
+    return { incoming, local: await commit("local.txt") };
+  },
+} satisfies GitTestFixtureSpec<{ incoming: string; local: string }>;
+
 async function fixture(t: test.TestContext) {
-  const temporary = await WorkbenchTemporaryDirectory.create("git-integration-");
-  t.after(() => temporary.dispose());
-  const root = temporary.path;
+  const copy = await fixtures.copyFresh(DIVERGED_FIXTURE);
+  t.after(() => copy.dispose());
+  const { root, state: { incoming, local } } = copy;
   const git = async (...args: string[]) => (await execute("git", args, {
     cwd: root, windowsHide: true, env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1" },
   })).stdout.trim();
-  await git("init", "-b", "main");
-  for (const [key, value] of [["user.name", "Workbench test"], ["user.email", "test@workbench.invalid"],
-    ["commit.gpgsign", "false"], ["core.autocrlf", "false"]] as const) await git("config", key, value);
-  const commit = async (file: string, content: string) => {
-    await fs.writeFile(path.join(root, file), content);
-    await git("add", file);
-    await git("commit", "-m", file);
-    return git("rev-parse", "HEAD");
-  };
-  const base = await commit("base.txt", "base\n");
-  const incoming = await commit("incoming.txt", "incoming\n");
-  await git("reset", "--hard", base);
-  const local = await commit("local.txt", "local\n");
   const status = () => git("status", "--porcelain", "--untracked-files=all");
   return { root, git, local, incoming, status, integration: new WorkbenchGitIntegration(new WorkbenchGitRepository(root)) };
 }
 
-test("local commits already on a remote ref are blocked instead of rewritten", async t => {
+test("local commits a configured remote or a peer daemon already holds are blocked instead of rewritten", async t => {
   const f = await fixture(t);
   await f.git("remote", "add", "elsewhere", f.root);
   await f.git("update-ref", "refs/remotes/elsewhere/main", f.local);
-  const plan = await f.integration.prepare(f.incoming);
-  assert.equal(plan.kind, "blocked");
-  assert.match(plan.kind === "blocked" ? plan.reason ?? "" : "", /refs\/remotes\/elsewhere\/main/u);
+  const remote = await f.integration.prepare(f.incoming);
+  assert.equal(remote.kind, "blocked");
+  assert.match(remote.kind === "blocked" ? remote.reason ?? "" : "", /refs\/remotes\/elsewhere\/main/u);
   assert.equal(await f.git("rev-parse", "HEAD"), f.local);
-});
 
-test("local commits a peer daemon already holds are blocked even with no configured remote", async t => {
-  const f = await fixture(t);
+  await f.git("remote", "remove", "elsewhere");
   await f.git("update-ref", "refs/remotes/wb-peer/main", f.local);
-  const plan = await f.integration.prepare(f.incoming);
-  assert.equal(plan.kind, "blocked");
-  assert.match(plan.kind === "blocked" ? plan.reason ?? "" : "", /refs\/remotes\/wb-peer\/main/u);
+  const peer = await f.integration.prepare(f.incoming);
+  assert.equal(peer.kind, "blocked");
+  assert.match(peer.kind === "blocked" ? peer.reason ?? "" : "", /refs\/remotes\/wb-peer\/main/u);
 });
 
 test("a chosen rebase rewrites commits only devices hold, but never a configured remote's", async t => {
@@ -125,16 +129,13 @@ test("merge preserves both published histories and unrelated staged and unstaged
   assert.equal((await f.integration.prepare(f.incoming, "merge")).kind, "current");
 });
 
-test("fast-forward-only refuses divergence without replaying either history", async t => {
+test("fast-forward-only refuses divergence, and merge refuses incoming dirty overlap, changing nothing", async t => {
   const f = await fixture(t);
-  const plan = await f.integration.prepare(f.incoming, "fastForward");
-  assert.equal(plan.kind, "blocked");
+  const fastForward = await f.integration.prepare(f.incoming, "fastForward");
+  assert.equal(fastForward.kind, "blocked");
   assert.equal(await f.git("rev-parse", "HEAD"), f.local);
   assert.equal(await f.status(), "");
-});
 
-test("merge refuses incoming dirty overlap without changing local files", async t => {
-  const f = await fixture(t);
   await fs.writeFile(path.join(f.root, "incoming.txt"), "my unsaved work\n");
   const plan = await f.integration.prepare(f.incoming, "merge");
   assert.equal(plan.kind, "blocked");

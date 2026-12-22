@@ -50,6 +50,28 @@ async function runGit(cwd: string, args: string[], env: NodeJS.ProcessEnv = proc
   })).stdout;
 }
 
+async function gitDirectories(directory: string): Promise<string[]> {
+  const entries = await fs.readdir(directory, { withFileTypes: true });
+  if (entries.some(entry => entry.isFile() && entry.name === "HEAD") && entries.some(entry => entry.isDirectory() && entry.name === "objects")) {
+    return [directory];
+  }
+  const nested = await Promise.all(entries.filter(entry => entry.isDirectory()).map(entry => gitDirectories(path.join(directory, entry.name))));
+  return nested.flat();
+}
+
+/**
+ * Every copy writes each template file again, and per-file costs (antivirus scans especially) dominate copies of loose
+ * objects. Packing keeps every local object, unreachable ones included, in a fraction of the files.
+ */
+async function compactRepositories(bundleRoot: string) {
+  for (const gitDirectory of await gitDirectories(bundleRoot)) {
+    await runGit(gitDirectory, ["--git-dir", gitDirectory, "repack", "-a", "-d", "-k", "-l", "-q"]);
+    const hooks = path.join(gitDirectory, "hooks");
+    const samples = (await fs.readdir(hooks).catch(() => [])).filter(name => name.endsWith(".sample"));
+    await Promise.all(samples.map(async name => await fs.rm(path.join(hooks, name))));
+  }
+}
+
 export default class GitTestFixtureCache {
   private readonly root: string;
   private readonly temporaryRootPath: string;
@@ -159,6 +181,7 @@ export default class GitTestFixtureCache {
         })
       : {};
     await runGit(repositoryRoot, ["fsck", "--strict"]);
+    await compactRepositories(bundleRoot);
     await fs.writeFile(path.join(stagingRoot, "state.json"), `${JSON.stringify(state)}\n`, "utf8");
     await fs.writeFile(
       path.join(stagingRoot, "manifest.json"),

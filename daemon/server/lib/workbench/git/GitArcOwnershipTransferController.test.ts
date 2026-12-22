@@ -11,7 +11,7 @@ import GitArcClaimLossStore from "./GitArcClaimLossStore";
 import GitArcRegistry, { type GitArcCollisionError } from "./GitArcRegistry";
 import GitCheckpointStore from "./GitCheckpointStore";
 import GitObjectReadSession from "./GitObjectReadSession";
-import GitTestFixtureCache from "./GitTestFixtureCache";
+import GitTestFixtureCache, { type GitTestFixtureSpec } from "./GitTestFixtureCache";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
 import { CONTROLLER_BASE_FIXTURE } from "./GitArcControllerTestFixtures";
 import { assertGitArcConsistent } from "./WorkbenchGitTestFixtures";
@@ -28,6 +28,36 @@ const ORDERING_FIXTURE = {
   }],
   name: "claim-transfer-ordering",
 };
+/** `parent` claims both files and has sealed one proposal of one.txt as "sealed work\n". */
+const SEALED_FIXTURE = {
+  commits: CONTROLLER_BASE_FIXTURE.commits,
+  name: "claim-transfer-sealed",
+  prepare: async ({ repositoryRoot: cwd }) => {
+    const controller = new WorkbenchGitCheckpointController();
+    await start(controller, cwd, "parent", ["one.txt", "two.txt"]);
+    await fs.writeFile(path.join(cwd, "one.txt"), "sealed work\n");
+    await controller.createProposal({ cwd, threadId: "parent", paths: ["one.txt"], description: "", title: "sealed work" });
+    await controller.stackArc({ cwd, threadId: "parent", title: "layer" });
+    return {};
+  },
+} satisfies GitTestFixtureSpec;
+/** `parent` claims both files and has sealed "lower" (one.txt) then "upper" (two.txt) as separate layers. */
+const TWO_LAYERS_FIXTURE = {
+  commits: CONTROLLER_BASE_FIXTURE.commits,
+  name: "claim-transfer-two-layers",
+  prepare: async ({ repositoryRoot: cwd }) => {
+    const controller = new WorkbenchGitCheckpointController();
+    const parent = { cwd, threadId: "parent" };
+    await start(controller, cwd, parent.threadId, ["one.txt", "two.txt"]);
+    await fs.writeFile(path.join(cwd, "one.txt"), "lower\n");
+    const lower = await controller.createProposal({ ...parent, paths: ["one.txt"], description: "", title: "lower" });
+    const { stackTip: lowerTip } = await controller.stackArc({ ...parent, title: "lower layer" });
+    await fs.writeFile(path.join(cwd, "two.txt"), "upper\n");
+    const upper = await controller.createProposal({ ...parent, paths: ["two.txt"], description: "", title: "upper" });
+    await controller.stackArc({ ...parent, title: "upper layer" });
+    return { lower: lower.proposalId, lowerTip, upper: upper.proposalId };
+  },
+} satisfies GitTestFixtureSpec<{ lower: string; lowerTip: string | null; upper: string }>;
 type AdoptionOwner = WorkbenchGitCheckpointController & {
   adoptArc(input: {
     cwd: string;
@@ -72,20 +102,16 @@ test("whole-source adoption keeps caller claims, pending proposals and source di
 });
 
 test("selected adoption cannot bring sealed content into an unrelated thread's build", async context => {
-  const fixture = await fixtures.copy(CONTROLLER_BASE_FIXTURE);
+  const fixture = await fixtures.copyFresh(SEALED_FIXTURE);
   context.after(() => fixture.dispose());
   const cwd = fixture.root;
   const controller = new WorkbenchGitCheckpointController();
   const repo = await WorkbenchGitRepository.open(cwd);
-  const source = { cwd, threadId: "source" };
+  const source = { cwd, threadId: "parent" };
   const recipient = { cwd, threadId: "recipient" };
-  await start(controller, cwd, source.threadId, ["one.txt", "two.txt"]);
   const head = await repo.headOrNull();
   assert.ok(head);
   const original = (await repo.readTreeFiles(head, ["one.txt"])).get("one.txt");
-  await fs.writeFile(path.join(cwd, "one.txt"), "sealed source work\n");
-  await controller.createProposal({ ...source, paths: ["one.txt"], description: "", title: "sealed work" });
-  await controller.stackArc({ ...source, title: "source layer" });
   await fs.writeFile(path.join(cwd, "two.txt"), "independent work\n");
 
   const registry = new GitArcRegistry(repo);
@@ -106,21 +132,15 @@ test("selected adoption cannot bring sealed content into an unrelated thread's b
 });
 
 test("whole adoption hands over sealed proposals in order without landing them", async context => {
-  const fixture = await fixtures.copy(CONTROLLER_BASE_FIXTURE);
+  const fixture = await fixtures.copyFresh(TWO_LAYERS_FIXTURE);
   context.after(() => fixture.dispose());
   const cwd = fixture.root;
   const controller = new WorkbenchGitCheckpointController();
   const repo = await WorkbenchGitRepository.open(cwd);
-  const source = { cwd, threadId: "source" };
+  const source = { cwd, threadId: "parent" };
   const recipient = { cwd, threadId: "recipient" };
-  await start(controller, cwd, source.threadId, ["one.txt", "two.txt"]);
   const head = await repo.headOrNull();
-  await fs.writeFile(path.join(cwd, "one.txt"), "lower\n");
-  const lower = await controller.createProposal({ ...source, paths: ["one.txt"], description: "", title: "lower" });
-  await controller.stackArc({ ...source, title: "first layer" });
-  await fs.writeFile(path.join(cwd, "two.txt"), "upper\n");
-  const upper = await controller.createProposal({ ...source, paths: ["two.txt"], description: "", title: "upper" });
-  await controller.stackArc({ ...source, title: "second layer" });
+  const { lower, upper } = fixture.state;
   await controller.createAndStartPlan({
     ...recipient, paths: ["recipient.txt"], intentName: "existing takeover", stackParentThreadId: source.threadId,
   });
@@ -132,7 +152,7 @@ test("whole adoption hands over sealed proposals in order without landing them",
 
   const operation = await controller.prepareAdoption({ ...recipient, source });
   const adopted = await operation.apply();
-  assert.deepEqual(adopted.invalidatedProposals.map(({ proposalId }) => proposalId).sort(), [lower.proposalId, upper.proposalId].sort());
+  assert.deepEqual(adopted.invalidatedProposals.map(({ proposalId }) => proposalId).sort(), [lower, upper].sort());
   assert.equal(await repo.headOrNull(), head);
   assert.equal(await repo.run(["diff", "--cached", "--binary"]), before);
   assert.equal(await fs.readFile(path.join(cwd, "one.txt"), "utf8"), "lower\n");
@@ -155,19 +175,13 @@ test("whole adoption hands over sealed proposals in order without landing them",
 });
 
 test("whole disown releases an inherited guard only when its pending layer has lost its registration", async context => {
-  const fixture = await fixtures.copy(CONTROLLER_BASE_FIXTURE);
+  const fixture = await fixtures.copyFresh(TWO_LAYERS_FIXTURE);
   context.after(() => fixture.dispose());
   const cwd = fixture.root;
   const controller = new WorkbenchGitCheckpointController();
-  const owner = { cwd, threadId: "owner" };
+  const owner = { cwd, threadId: "parent" };
   const holder = { cwd, threadId: "holder" };
-  await start(controller, cwd, owner.threadId, ["one.txt", "two.txt"]);
-  await fs.writeFile(path.join(cwd, "one.txt"), "lower work\n");
-  await controller.createProposal({ ...owner, paths: ["one.txt"], description: "", title: "lower" });
-  const { stackTip: lowerTip } = await controller.stackArc({ ...owner, title: "lower layer" });
-  await fs.writeFile(path.join(cwd, "two.txt"), "upper work\n");
-  const { proposalId } = await controller.createProposal({ ...owner, paths: ["two.txt"], description: "", title: "upper" });
-  await controller.stackArc({ ...owner, title: "upper layer" });
+  const { lowerTip, upper: proposalId } = fixture.state;
   await (await controller.prepareReleaseToChild({ ...holder, source: owner, selectedPaths: ["one.txt", "two.txt"] })).apply();
   const repo = await WorkbenchGitRepository.open(cwd);
   const registry = new GitArcRegistry(repo);
@@ -197,23 +211,19 @@ test("whole disown releases an inherited guard only when its pending layer has l
   assert.equal(released?.stackTip, null);
   assert.equal((await store.readProposal(owner.threadId, proposalId)).proposalCommit, originalProposal.proposalCommit);
   assert.equal(await repo.run(["diff", "--cached", "--binary"]), before);
-  assert.equal(await fs.readFile(path.join(cwd, "one.txt"), "utf8"), "lower work\n");
-  assert.equal(await fs.readFile(path.join(cwd, "two.txt"), "utf8"), "upper work\n");
+  assert.equal(await fs.readFile(path.join(cwd, "one.txt"), "utf8"), "lower\n");
+  assert.equal(await fs.readFile(path.join(cwd, "two.txt"), "utf8"), "upper\n");
 });
 
 test("whole disown hands inherited sealed guards back to their layer's live owner", async context => {
-  const fixture = await fixtures.copy(CONTROLLER_BASE_FIXTURE);
+  const fixture = await fixtures.copyFresh(SEALED_FIXTURE);
   context.after(() => fixture.dispose());
   const cwd = fixture.root;
   const controller = new WorkbenchGitCheckpointController();
   const repo = await WorkbenchGitRepository.open(cwd);
   const registry = new GitArcRegistry(repo);
-  const owner = { cwd, threadId: "owner" };
+  const owner = { cwd, threadId: "parent" };
   const holder = { cwd, threadId: "holder" };
-  await start(controller, cwd, owner.threadId, ["one.txt", "two.txt"]);
-  await fs.writeFile(path.join(cwd, "one.txt"), "sealed work\n");
-  await controller.createProposal({ ...owner, paths: ["one.txt"], description: "", title: "sealed work" });
-  await controller.stackArc({ ...owner, title: "layer" });
   await (await controller.prepareReleaseToChild({ ...holder, source: owner, selectedPaths: ["one.txt"] })).apply();
   assert.deepEqual((await registry.find(holder))?.claimedPaths, ["one.txt"]);
 
@@ -229,11 +239,7 @@ test("whole disown hands inherited sealed guards back to their layer's live owne
 });
 
 /** The shape a broken transfer leaves: the source's own sealed layer changes a file its registered claims lost. */
-async function sealWithLostGuard(controller: WorkbenchGitCheckpointController, cwd: string, source: { cwd: string; threadId: string }) {
-  await start(controller, cwd, source.threadId, ["one.txt", "two.txt"]);
-  await fs.writeFile(path.join(cwd, "one.txt"), "sealed work\n");
-  await controller.createProposal({ ...source, paths: ["one.txt"], description: "", title: "sealed work" });
-  await controller.stackArc({ ...source, title: "layer" });
+async function sealWithLostGuard(cwd: string, source: { cwd: string; threadId: string }) {
   const repo = await WorkbenchGitRepository.open(cwd);
   const registry = new GitArcRegistry(repo);
   await GitObjectReadSession.run(async () => {
@@ -249,13 +255,13 @@ async function sealWithLostGuard(controller: WorkbenchGitCheckpointController, c
 }
 
 test("whole adoption takes sealed files its source no longer guards", async context => {
-  const fixture = await fixtures.copy(CONTROLLER_BASE_FIXTURE);
+  const fixture = await fixtures.copyFresh(SEALED_FIXTURE);
   context.after(() => fixture.dispose());
   const cwd = fixture.root;
   const controller = new WorkbenchGitCheckpointController();
-  const source = { cwd, threadId: "source" };
+  const source = { cwd, threadId: "parent" };
   const recipient = { cwd, threadId: "recipient" };
-  const { registry, repo } = await sealWithLostGuard(controller, cwd, source);
+  const { registry, repo } = await sealWithLostGuard(cwd, source);
 
   await controller.adoptArc({ ...recipient, source });
 
@@ -265,13 +271,13 @@ test("whole adoption takes sealed files its source no longer guards", async cont
 });
 
 test("a recipient already claiming a sealed file adopts the stack only when its copy matches", async context => {
-  const fixture = await fixtures.copy(CONTROLLER_BASE_FIXTURE);
+  const fixture = await fixtures.copyFresh(SEALED_FIXTURE);
   context.after(() => fixture.dispose());
   const cwd = fixture.root;
   const controller = new WorkbenchGitCheckpointController();
-  const source = { cwd, threadId: "source" };
+  const source = { cwd, threadId: "parent" };
   const recipient = { cwd, threadId: "recipient" };
-  const { registry, repo } = await sealWithLostGuard(controller, cwd, source);
+  const { registry, repo } = await sealWithLostGuard(cwd, source);
   await controller.createAndStartPlan({ ...recipient, paths: ["one.txt"], adoptPaths: ["one.txt"], intentName: "take over" });
 
   await fs.writeFile(path.join(cwd, "one.txt"), "different edits\n");
@@ -677,14 +683,10 @@ test("selected release rejects unowned paths and widens a child plan that lacks 
 });
 
 test("a child's inherited baseline guard outside its republished plan does not block later releases", async context => {
-  const fixture = await fixtures.copy(CONTROLLER_BASE_FIXTURE);
+  const fixture = await fixtures.copyFresh(SEALED_FIXTURE);
   context.after(() => fixture.dispose());
   const cwd = fixture.root;
   const controller = new WorkbenchGitCheckpointController();
-  await start(controller, cwd, "parent", ["one.txt", "two.txt"]);
-  await fs.writeFile(path.join(cwd, "one.txt"), "parent sealed\n");
-  await controller.createProposal({ cwd, description: "", threadId: "parent", title: "parent work", paths: ["one.txt"] });
-  await controller.stackArc({ cwd, threadId: "parent", title: "parent layer" });
   await planChild(controller, cwd, ["one.txt"]);
   await releaseFromPlan(controller, cwd);
   await planChild(controller, cwd, ["two.txt"]);

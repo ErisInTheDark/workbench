@@ -105,30 +105,38 @@ async function gitlinkedCheckpoint(git: Git, linked: string) {
   return [checkpoint, ...parent, ...inLineage];
 }
 
-test("a sweep moves every loose object into a pack without losing any", async context => {
+test("a sweep packs every loose object; expiry then drops only what nothing names, nor Workbench state names in text or gitlinks", async context => {
   const { root, linked, git, gitDir } = await project(context);
-  const ids = [await git(["rev-parse", "HEAD"]), ...await worktreeArc(linked, "linked"), await git(["hash-object", "-w", "--stdin"], "garbage\n")];
-
-  await maintainGitObjectsIfDue(root);
-
-  for (const id of ids) {
-    assert.equal(await present(git, id), true);
-    assert.equal(await exists(looseObject(gitDir, id)), false);
-  }
-});
-
-test("expiry drops unreachable objects and keeps history and every worktree's arc refs", async context => {
-  const { root, linked, git, gitDir } = await project(context);
+  const linkedGit = gitAt(["-C", linked]);
   const history = [await git(["rev-parse", "HEAD"]), await git(["rev-parse", "HEAD:kept.txt"])];
   const linkedArc = await worktreeArc(linked, "linked");
   const stale = await git(["hash-object", "-w", "--stdin"], "stale snapshot\n");
   const caches = [path.join(gitDir, "workbench-snapshot-index"), path.join(gitDir, "worktrees", path.basename(linked), "workbench-snapshot-index")];
   for (const cache of caches) await fs.writeFile(cache, "cached");
+  const inRegistry = await unreferencedCommit(git, "registry");
+  const inRewrites = await unreferencedCommit(git, "rewritten");
+  const inLineage = await unreferencedCommit(git, "text amended");
+  const registry = await git(["hash-object", "-w", "--stdin"], JSON.stringify([{ checkpointCommit: inRegistry[2] }]));
+  await linkedGit(["update-ref", "refs/worktree/workbench/active-arcs", registry]);
+  const rewrites = await git(["hash-object", "-w", "--stdin"], JSON.stringify({ [inRewrites[2]]: history[0] }));
+  await git(["update-ref", "refs/worktree/workbench/commit-rewrites", rewrites]);
+  const checkpoint = await git(["commit-tree", await git(["rev-parse", "HEAD^{tree}"]), "-m", `checkpoint\n\namendedFrom: ${inLineage[2]}`]);
+  await linkedGit(["update-ref", "refs/worktree/workbench/checkpoint", checkpoint]);
+  const gitlinked = await gitlinkedCheckpoint(git, linked);
 
-  await sweepThenExpire(root, gitDir);
+  const now = Date.now();
+  await maintainGitObjectsIfDue(root, { now });
+  for (const id of [history[0]!, ...linkedArc, stale]) {
+    assert.equal(await present(git, id), true);
+    assert.equal(await exists(looseObject(gitDir, id)), false);
+  }
+  await ageSweepPacks(gitDir, 2 * DAY_MS);
+  await maintainGitObjectsIfDue(root, { now: now + HOUR_MS });
 
   assert.equal(await present(git, stale), false);
-  for (const id of [...history, ...linkedArc]) assert.equal(await present(git, id), true);
+  for (const id of [...history, ...linkedArc, ...inRegistry, ...inRewrites, ...inLineage, ...gitlinked]) {
+    assert.equal(await present(git, id), true);
+  }
   for (const cache of caches) assert.equal(await exists(cache), false);
 });
 
@@ -141,49 +149,11 @@ test("expiry from a linked worktree keeps the main worktree's arc refs", async c
   for (const id of mainArc) assert.equal(await present(git, id), true);
 });
 
-test("expiry keeps commits Workbench state names only in text", async context => {
-  const { root, linked, git, gitDir } = await project(context);
-  const linkedGit = gitAt(["-C", linked]);
-  const inRegistry = await unreferencedCommit(git, "registry");
-  const inRewrites = await unreferencedCommit(git, "rewritten");
-  const inLineage = await unreferencedCommit(git, "amended");
-  const registry = await git(["hash-object", "-w", "--stdin"], JSON.stringify([{ checkpointCommit: inRegistry[2] }]));
-  await linkedGit(["update-ref", "refs/worktree/workbench/active-arcs", registry]);
-  const rewrites = await git(["hash-object", "-w", "--stdin"], JSON.stringify({ [inRewrites[2]]: await git(["rev-parse", "HEAD"]) }));
-  await git(["update-ref", "refs/worktree/workbench/commit-rewrites", rewrites]);
-  const checkpoint = await git(["commit-tree", await git(["rev-parse", "HEAD^{tree}"]), "-m", `checkpoint\n\namendedFrom: ${inLineage[2]}`]);
-  await linkedGit(["update-ref", "refs/worktree/workbench/checkpoint", checkpoint]);
-
-  await sweepThenExpire(root, gitDir);
-
-  for (const id of [...inRegistry, ...inRewrites, ...inLineage]) assert.equal(await present(git, id), true);
-});
-
-test("expiry keeps commits only the arc state tree gitlinks, with their history and named lineage", async context => {
-  const { root, linked, git, gitDir } = await project(context);
-  const needed = await gitlinkedCheckpoint(git, linked);
-
-  await sweepThenExpire(root, gitDir);
-
-  for (const id of needed) assert.equal(await present(git, id), true);
-});
-
-test("Git's own gc keeps everything only arc state needs once maintenance has run", async context => {
+test("Git's own gc keeps what only arc state needs once maintenance has run, reporting a gitlinked commit Git already lost", async context => {
   const { root, linked, git } = await project(context);
+  const linkedGit = gitAt(["-C", linked]);
   const needed = await gitlinkedCheckpoint(git, linked);
   const stale = await git(["hash-object", "-w", "--stdin"], "stale snapshot\n");
-
-  await maintainGitObjectsIfDue(root);
-  await git(["gc", "--quiet", "--prune=now"]);
-
-  for (const id of needed) assert.equal(await present(git, id), true);
-  assert.equal(await present(git, stale), false, "Git's gc still collects garbage nothing names");
-});
-
-test("a commit arc state gitlinks that Git already lost is reported without stopping the rest being kept", async context => {
-  const { root, linked, git } = await project(context);
-  const linkedGit = gitAt(["-C", linked]);
-  const needed = await gitlinkedCheckpoint(git, linked);
   const state = await linkedGit(["rev-parse", "refs/worktree/workbench/state"]);
   const lost = "1".repeat(40);
   const tree = await git(["mktree", "--missing"], `160000 commit ${needed[0]}\tcheckpoint\n160000 commit ${lost}\tlost\n`);
@@ -197,6 +167,7 @@ test("a commit arc state gitlinks that Git already lost is reported without stop
   assert.ok(reported.some(entry => entry.status === "warning" && /1 commits/u.test(entry.detail ?? "")));
   assert.ok(!reported.some(entry => entry.status === "failed"));
   for (const id of needed) assert.equal(await present(git, id), true);
+  assert.equal(await present(git, stale), false, "Git's gc still collects garbage nothing names");
 });
 
 test("keep packs let go of objects arc state stops naming once they consolidate", async context => {

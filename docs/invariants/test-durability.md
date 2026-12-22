@@ -3,3 +3,5 @@
 - Test-process deadlines live outside test workers; retire owned descendants and detached-service PIDs before releasing fixtures or the shared run lease.
 - Agent-run `pnpm test`, `pnpm typecheck` and scenario runs (including live ones and the source they copy) overlay the caller's arc tree onto other threads' held paths, so their live edits never shape results.
 - Live scenarios (`pnpm test:thread`, `pnpm test:install`, `pnpm test:claude-account`) run through the trusted daemon via `wb test live`, so they run outside the caller's sandbox; their entry script marks that wb hop with `THIS_IS_A_MANAGED_SCRIPT=1`.
+- Optimising tests means changing the tests: setup, fixtures, duplication, combining scenarios, cutting low-value cases. Runner, scheduling, selection, isolation and lease changes are separate work and need their own explicit ask.
+- Tests needing a populated Git repository copy a `GitTestFixtureCache` template, built once across runs, instead of building it with per-test Git commands.

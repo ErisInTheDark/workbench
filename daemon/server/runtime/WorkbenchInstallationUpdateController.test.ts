@@ -6,8 +6,8 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import path from "node:path";
-import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import { checkpointNamespace } from "workbench-shared/workbench/git/git-arc-storage";
+import GitTestFixtureCache, { type GitTestFixtureSpec } from "../lib/workbench/git/GitTestFixtureCache";
 import WorkbenchGitRepository from "../lib/workbench/git/WorkbenchGitRepository";
 import WorkbenchInstallationUpdateController from "./WorkbenchInstallationUpdateController";
 import WorkbenchThreadTransitionCoordinator from "../turn/WorkbenchThreadTransitionCoordinator";
@@ -17,38 +17,50 @@ import { randomUUID } from "node:crypto";
 import { ProjectIdSchema } from "workbench-shared/workbench/identity";
 
 const execute = promisify(execFile);
+const fixtures = new GitTestFixtureCache();
+const GIT_CONFIG = [["user.name", "Workbench test"], ["user.email", "test@workbench.invalid"],
+  ["commit.gpgsign", "false"], ["core.autocrlf", "false"]] as const;
+
+/** `repo` publishes to a bare `origin.git` that the installation checkout `local` was cloned from. */
+const INSTALLATION_FIXTURE = {
+  commits: [{ files: { "auxiliary.txt": "unchanged\n", "content.txt": "original\n" }, message: "content.txt" }],
+  name: "installation-update-checkout",
+  prepare: async ({ bundleRoot, runGit }) => {
+    for (const [key, value] of GIT_CONFIG) await runGit(["config", key, value]);
+    await runGit(["init", "--quiet", "--bare", "-b", "main", "origin.git"], { cwd: bundleRoot });
+    await runGit(["remote", "add", "origin", path.join(bundleRoot, "origin.git")]);
+    await runGit(["push", "--quiet", "-u", "origin", "HEAD"]);
+    // `clone -c` stores the config before checkout, so the clone's files land with the line endings it keeps.
+    await runGit(["clone", "--quiet", ...GIT_CONFIG.flatMap(([key, value]) => ["-c", `${key}=${value}`]), "origin.git", "local"],
+      { cwd: bundleRoot });
+    return {};
+  },
+  revision: 2,
+} satisfies GitTestFixtureSpec;
 
 async function fixture(t: test.TestContext) {
-  const temporary = await WorkbenchTemporaryDirectory.create("installation-update-");
-  t.after(() => temporary.dispose());
-  const origin = path.join(temporary.path, "origin.git");
-  const remote = path.join(temporary.path, "remote");
-  const local = path.join(temporary.path, "local");
+  const copy = await fixtures.copyFresh(INSTALLATION_FIXTURE);
+  t.after(() => copy.dispose());
+  const temporary = { path: copy.bundleRoot };
+  const origin = path.join(copy.bundleRoot, "origin.git");
+  const remote = copy.root;
+  const local = path.join(copy.bundleRoot, "local");
   const git = async (cwd: string, ...args: string[]) => (await execute("git", args, {
     cwd, windowsHide: true,
     env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" },
   })).stdout.trim();
-  await git(temporary.path, "init", "--bare", origin);
-  await git(temporary.path, "clone", origin, remote);
-  const configure = async (cwd: string) => {
-    await git(cwd, "config", "user.name", "Workbench test");
-    await git(cwd, "config", "user.email", "test@workbench.invalid");
-    await git(cwd, "config", "commit.gpgsign", "false");
-    await git(cwd, "config", "core.autocrlf", "false");
-  };
-  await configure(remote);
+  // The template's checkouts name the template's origin; each copy publishes to and pulls from its own. Copied files
+  // carry new stat data, so the checkout re-records it as a fresh clone would have it.
+  await Promise.all([
+    git(remote, "remote", "set-url", "origin", origin),
+    git(local, "remote", "set-url", "origin", origin).then(() => git(local, "update-index", "-q", "--refresh")),
+  ]);
   const commit = async (cwd: string, filename: string, content: string, title = filename) => {
     await fs.writeFile(path.join(cwd, filename), content);
     await git(cwd, "add", filename);
     await git(cwd, "commit", "-m", title);
     return git(cwd, "rev-parse", "HEAD");
   };
-  await fs.writeFile(path.join(remote, "auxiliary.txt"), "unchanged\n");
-  await git(remote, "add", "auxiliary.txt");
-  await commit(remote, "content.txt", "original\n");
-  await git(remote, "push", "-u", "origin", "HEAD");
-  await git(temporary.path, "clone", origin, local);
-  await configure(local);
   const transitions = createWorktreeGitTransitions(new WorkbenchThreadTransitionCoordinator());
   const warnings: string[] = [];
   const controller = new WorkbenchInstallationUpdateController({

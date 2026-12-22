@@ -7,16 +7,45 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import path from "node:path";
-import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import { ProjectIdSchema } from "workbench-shared/workbench/identity";
 import type { GitArcRegistryEntry } from "../lib/workbench/git/GitArcRegistry";
+import GitTestFixtureCache, { type GitTestFixtureSpec } from "../lib/workbench/git/GitTestFixtureCache";
 import WorkbenchBranchPositionController from "./WorkbenchBranchPositionController";
 import WorkbenchGitCheckoutController from "./WorkbenchGitCheckoutController";
 
 const execute = promisify(execFile);
 const projectId = ProjectIdSchema.parse("project");
+const fixtures = new GitTestFixtureCache();
+const GIT_CONFIG = [["user.name", "Workbench test"], ["user.email", "test@workbench.invalid"],
+  ["commit.gpgsign", "false"], ["core.autocrlf", "false"]] as const;
 
-async function checkout(root: string) {
+/** One root commit of `a.txt`. */
+const CHECKOUT_FIXTURE = {
+  commits: [{ files: { "a.txt": "one\n" }, message: "a.txt" }],
+  name: "git-checkout",
+  prepare: async ({ runGit }) => {
+    for (const [key, value] of GIT_CONFIG) await runGit(["config", key, value]);
+    return {};
+  },
+} satisfies GitTestFixtureSpec;
+
+/** `repo` tracks a bare `origin.git`; `other`, a second clone, publishes commits `repo` has never fetched. */
+const CHECKOUT_ORIGIN_FIXTURE = {
+  commits: [{ files: { "base.txt": "base\n" }, message: "base.txt" }],
+  name: "git-checkout-origin",
+  prepare: async ({ bundleRoot, runGit }) => {
+    for (const [key, value] of GIT_CONFIG) await runGit(["config", key, value]);
+    await runGit(["init", "--quiet", "--bare", "-b", "main", "origin.git"], { cwd: bundleRoot });
+    await runGit(["remote", "add", "origin", path.join(bundleRoot, "origin.git")]);
+    await runGit(["push", "--quiet", "-u", "origin", "main"]);
+    // `clone -c` stores the config before checkout, so the clone's files land with the line endings it keeps.
+    await runGit(["clone", "--quiet", ...GIT_CONFIG.flatMap(([key, value]) => ["-c", `${key}=${value}`]), "origin.git", "other"],
+      { cwd: bundleRoot });
+    return {};
+  },
+} satisfies GitTestFixtureSpec;
+
+function checkout(root: string) {
   const git = async (...args: string[]) => (await execute("git", args, {
     cwd: root, windowsHide: true, env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1" },
   })).stdout.trim();
@@ -30,40 +59,26 @@ async function checkout(root: string) {
   return { git, write, commit };
 }
 
-async function configure(git: (...args: string[]) => Promise<string>) {
-  for (const [key, value] of [["user.name", "Workbench test"], ["user.email", "test@workbench.invalid"],
-    ["commit.gpgsign", "false"], ["core.autocrlf", "false"]] as const) await git("config", key, value);
-}
-
-/** A bare origin the fixture tracks, plus a second clone that publishes commits the fixture has never fetched. */
-async function withOrigin(t: test.TestContext, f: Awaited<ReturnType<typeof fixture>>) {
-  const temporary = await WorkbenchTemporaryDirectory.create("git-checkout-origin-");
-  t.after(() => temporary.dispose());
-  const origin = path.join(temporary.path, "origin.git");
-  await execute("git", ["init", "--bare", "-b", "main", origin], { windowsHide: true });
-  await f.commit("base.txt", "base\n");
-  await f.git("remote", "add", "origin", origin);
-  await f.git("push", "--quiet", "-u", "origin", "main");
-  const otherRoot = path.join(temporary.path, "other");
-  await execute("git", ["clone", "--quiet", origin, otherRoot], { windowsHide: true });
-  const other = await checkout(otherRoot);
-  await configure(other.git);
-  return {
-    publish: async (file: string, content: string) => {
-      const sha = await other.commit(file, content);
-      await other.git("push", "--quiet", "origin", "main");
-      return sha;
-    },
+/** With `origin`, the checkout tracks a bare origin that a second clone publishes to through `publish`. */
+async function fixture(t: test.TestContext, { claims = [], origin = false }: {
+  claims?: Array<Pick<GitArcRegistryEntry, "threadId" | "claimedPaths">>;
+  origin?: boolean;
+} = {}) {
+  const copy = await fixtures.copyFresh(origin ? CHECKOUT_ORIGIN_FIXTURE : CHECKOUT_FIXTURE);
+  t.after(() => copy.dispose());
+  const { root } = copy;
+  const { git, write, commit } = checkout(root);
+  const other = checkout(path.join(copy.bundleRoot, "other"));
+  if (origin) {
+    // The template's checkouts name the template's origin; each copy publishes to and pulls from its own.
+    const url = path.join(copy.bundleRoot, "origin.git");
+    await Promise.all([git("remote", "set-url", "origin", url), other.git("remote", "set-url", "origin", url)]);
+  }
+  const publish = async (file: string, content: string) => {
+    const sha = await other.commit(file, content);
+    await other.git("push", "--quiet", "origin", "main");
+    return sha;
   };
-}
-
-async function fixture(t: test.TestContext, claims: Array<Pick<GitArcRegistryEntry, "threadId" | "claimedPaths">> = []) {
-  const temporary = await WorkbenchTemporaryDirectory.create("git-checkout-");
-  t.after(() => temporary.dispose());
-  const root = temporary.path;
-  const { git, write, commit } = await checkout(root);
-  await git("init", "-b", "main");
-  await configure(git);
   const positions = new WorkbenchBranchPositionController({ resolveRoot: async () => root, log: () => undefined });
   t.after(() => positions.dispose());
   const controller = new WorkbenchGitCheckoutController({
@@ -77,12 +92,11 @@ async function fixture(t: test.TestContext, claims: Array<Pick<GitArcRegistryEnt
       checkpointCommit: "x", intentDescription: "", intentName: "", updatedAt: "", phase: "active", ...claim,
     })),
   });
-  return { root, git, write, commit, controller };
+  return { root, git, write, commit, controller, publish };
 }
 
 test("a branch switch reports threads with live claims and moves only once disturbing them is admitted", async t => {
-  const f = await fixture(t, [{ threadId: "agent", claimedPaths: ["a.txt"] }]);
-  await f.commit("a.txt", "one\n");
+  const f = await fixture(t, { claims: [{ threadId: "agent", claimedPaths: ["a.txt"] }] });
   await f.git("branch", "side");
   const reported = await f.controller.mutate({ projectId, action: "switchBranch", branch: "side", disturb: false });
   assert.equal(reported.status, "disturbs");
@@ -94,7 +108,6 @@ test("a branch switch reports threads with live claims and moves only once distu
 
 test("a conflicted stash restore keeps the stash and leaves only worktree markers", async t => {
   const f = await fixture(t);
-  await f.commit("a.txt", "one\n");
   await f.write("a.txt", "stashed\n");
   await f.git("stash", "push", "-m", "idea");
   const sha = await f.git("rev-parse", "stash@{0}");
@@ -107,9 +120,8 @@ test("a conflicted stash restore keeps the stash and leaves only worktree marker
 });
 
 test("a pull fetches upstream commits this checkout never fetched and fast-forwards onto them", async t => {
-  const f = await fixture(t);
-  const origin = await withOrigin(t, f);
-  const published = await origin.publish("remote.txt", "remote\n");
+  const f = await fixture(t, { origin: true });
+  const published = await f.publish("remote.txt", "remote\n");
   const result = await f.controller.pull({ projectId, mode: "fastForward" });
   assert.equal(result.kind === "applied" ? result.mode : result.kind, "fastForward");
   assert.equal(await f.git("rev-parse", "HEAD"), published);
@@ -117,9 +129,8 @@ test("a pull fetches upstream commits this checkout never fetched and fast-forwa
 });
 
 test("a rebase pull replays the unpublished local commit onto the upstream tip", async t => {
-  const f = await fixture(t);
-  const origin = await withOrigin(t, f);
-  const published = await origin.publish("remote.txt", "remote\n");
+  const f = await fixture(t, { origin: true });
+  const published = await f.publish("remote.txt", "remote\n");
   await f.commit("local.txt", "local\n");
   const result = await f.controller.pull({ projectId, mode: "rebase" });
   assert.equal(result.kind === "applied" ? result.mode : result.kind, "replay");
@@ -129,9 +140,8 @@ test("a rebase pull replays the unpublished local commit onto the upstream tip",
 });
 
 test("a fast-forward pull refuses a diverged branch and moves nothing", async t => {
-  const f = await fixture(t);
-  const origin = await withOrigin(t, f);
-  await origin.publish("remote.txt", "remote\n");
+  const f = await fixture(t, { origin: true });
+  await f.publish("remote.txt", "remote\n");
   const local = await f.commit("local.txt", "local\n");
   const result = await f.controller.pull({ projectId, mode: "fastForward" });
   assert.equal(result.kind, "blocked");
@@ -140,7 +150,6 @@ test("a fast-forward pull refuses a diverged branch and moves nothing", async t 
 
 test("a clean stash restore applies its untracked files and drops the stash", async t => {
   const f = await fixture(t);
-  await f.commit("a.txt", "one\n");
   await f.write("new.txt", "fresh\n");
   await f.git("stash", "push", "--include-untracked", "-m", "idea");
   const sha = await f.git("rev-parse", "stash@{0}");
@@ -150,8 +159,7 @@ test("a clean stash restore applies its untracked files and drops the stash", as
 });
 
 test("a stash restore refuses to write files a thread claims", async t => {
-  const f = await fixture(t, [{ threadId: "agent", claimedPaths: ["a.txt"] }]);
-  await f.commit("a.txt", "one\n");
+  const f = await fixture(t, { claims: [{ threadId: "agent", claimedPaths: ["a.txt"] }] });
   await f.write("a.txt", "stashed\n");
   await f.git("stash", "push", "-m", "idea");
   const sha = await f.git("rev-parse", "stash@{0}");
@@ -161,7 +169,7 @@ test("a stash restore refuses to write files a thread claims", async t => {
 
 test("undoing HEAD keeps its changes in the worktree and refuses older commits", async t => {
   const f = await fixture(t);
-  const first = await f.commit("a.txt", "one\n");
+  const first = await f.git("rev-parse", "HEAD");
   const second = await f.commit("a.txt", "two\n");
   await assert.rejects(f.controller.mutate({ projectId, action: "undoCommit", sha: first, disturb: false }), /latest/u);
   assert.equal((await f.controller.mutate({ projectId, action: "undoCommit", sha: second, disturb: false })).status, "complete");

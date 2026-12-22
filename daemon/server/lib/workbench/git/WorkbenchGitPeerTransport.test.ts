@@ -8,23 +8,36 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { buffer } from "node:stream/consumers";
-import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import { DaemonIdSchema, ProjectIdSchema } from "workbench-shared/workbench/identity";
+import GitTestFixtureCache, { type GitTestFixtureSpec } from "./GitTestFixtureCache";
 import WorkbenchGitPeerTransport from "./WorkbenchGitPeerTransport";
 import WorkbenchGitRefs from "./WorkbenchGitRefs";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
 
 const execute = promisify(execFile);
+const fixtures = new GitTestFixtureCache();
 const senderAddress = { daemonId: DaemonIdSchema.parse("00000000-0000-4000-8000-00000000000a"), projectId: ProjectIdSchema.parse("sender") };
 
-async function repository(root: string) {
-  await fs.mkdir(root, { recursive: true });
+/** Sender `repo` and `receiver` share one base commit, as two clones of one project do. */
+const PEERS_FIXTURE = {
+  commits: [{ files: { "base.txt": "base.txt\n" }, message: "base.txt" }],
+  name: "git-peer-transport",
+  prepare: async ({ bundleRoot, repositoryRoot, runGit }) => {
+    const receiver = path.join(bundleRoot, "receiver");
+    await runGit(["config", "commit.gpgsign", "false"]);
+    await runGit(["init", "--quiet", "-b", "main", receiver], { cwd: bundleRoot });
+    for (const [key, value] of [["user.name", "Workbench test"], ["user.email", "test@workbench.invalid"],
+      ["commit.gpgsign", "false"], ["core.autocrlf", "false"]] as const) await runGit(["config", key, value], { cwd: receiver });
+    await runGit(["fetch", "--quiet", repositoryRoot, "main"], { cwd: receiver });
+    await runGit(["reset", "--quiet", "--hard", "FETCH_HEAD"], { cwd: receiver });
+    return { base: (await runGit(["rev-parse", "HEAD"])).trim() };
+  },
+} satisfies GitTestFixtureSpec<{ base: string }>;
+
+function repository(root: string) {
   const git = async (...args: string[]) => (await execute("git", args, {
     cwd: root, windowsHide: true, env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1" },
   })).stdout.trim();
-  await git("init", "-b", "main");
-  for (const [key, value] of [["user.name", "Workbench test"], ["user.email", "test@workbench.invalid"],
-    ["commit.gpgsign", "false"], ["core.autocrlf", "false"]] as const) await git("config", key, value);
   const commit = async (file: string) => {
     await fs.writeFile(path.join(root, file), `${file}\n`);
     await git("add", file);
@@ -35,15 +48,12 @@ async function repository(root: string) {
   return { root, git, commit, transport: new WorkbenchGitPeerTransport(repository), refs: new WorkbenchGitRefs(repository) };
 }
 
-/** Sender and receiver share one base commit, as two clones of one project do. */
 async function fixture(t: test.TestContext) {
-  const temporary = await WorkbenchTemporaryDirectory.create("git-peer-");
-  t.after(() => temporary.dispose());
-  const sender = await repository(path.join(temporary.path, "sender"));
-  const receiver = await repository(path.join(temporary.path, "receiver"));
-  const base = await sender.commit("base.txt");
-  await receiver.git("fetch", "--quiet", path.join(temporary.path, "sender"), "main");
-  await receiver.git("reset", "--hard", base);
+  const copy = await fixtures.copyFresh(PEERS_FIXTURE);
+  t.after(() => copy.dispose());
+  const sender = repository(copy.root);
+  const receiver = repository(path.join(copy.bundleRoot, "receiver"));
+  const { base } = copy.state;
   const transfer = async () => {
     const haves = await receiver.transport.haves(senderAddress, "main");
     const sent = await sender.transport.bundle("main", haves, new AbortController().signal);

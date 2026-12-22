@@ -8,22 +8,45 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import path from "node:path";
-import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import { DaemonIdSchema, ProjectIdSchema } from "workbench-shared/workbench/identity";
+import GitTestFixtureCache, { type GitTestFixtureSpec } from "./GitTestFixtureCache";
 import WorkbenchGitPeerTransport from "./WorkbenchGitPeerTransport";
 import WorkbenchGitRefs from "./WorkbenchGitRefs";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
 
 const execute = promisify(execFile);
+const fixtures = new GitTestFixtureCache();
 
-async function repository(root: string, init = true) {
-  await fs.mkdir(root, { recursive: true });
+/** One root commit of `a.txt`. */
+const LOCAL_FIXTURE = {
+  commits: [{ files: { "a.txt": "one\n" }, message: "a.txt" }],
+  name: "git-refs-local",
+  prepare: async ({ runGit }) => {
+    await runGit(["config", "commit.gpgsign", "false"]);
+    return {};
+  },
+} satisfies GitTestFixtureSpec;
+
+/** `repo` seeds a bare `origin.git` that `clone` tracks, so the clone's branch has a real upstream. */
+const ORIGIN_FIXTURE = {
+  commits: [{ files: { "base.txt": "base.txt\n" }, message: "base.txt" }],
+  name: "git-refs-origin",
+  prepare: async ({ bundleRoot, runGit }) => {
+    await runGit(["config", "commit.gpgsign", "false"]);
+    await runGit(["clone", "--quiet", "--bare", "repo", "origin.git"], { cwd: bundleRoot });
+    // `clone -c` stores the config before checkout, so the clone's files land with the line endings it keeps.
+    await runGit(["clone", "--quiet", ...[["user.name", "Workbench test"], ["user.email", "test@workbench.invalid"],
+      ["commit.gpgsign", "false"], ["core.autocrlf", "false"]].flatMap(([key, value]) => ["-c", `${key}=${value}`]),
+    "origin.git", "clone"], { cwd: bundleRoot });
+    return {};
+  },
+  revision: 2,
+} satisfies GitTestFixtureSpec;
+
+function repository(root: string) {
   const git = async (...args: string[]) => (await execute("git", args, {
     cwd: root, windowsHide: true, env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1" },
   })).stdout.trim();
-  if (init) await git("init", "-b", "main");
-  for (const [key, value] of [["user.name", "Workbench test"], ["user.email", "test@workbench.invalid"],
-    ["commit.gpgsign", "false"], ["core.autocrlf", "false"]] as const) await git("config", key, value);
   const commit = async (file: string, content = `${file}\n`) => {
     await fs.writeFile(path.join(root, file), content);
     await git("add", file);
@@ -33,18 +56,20 @@ async function repository(root: string, init = true) {
   return { root, git, commit, refs: new WorkbenchGitRefs(new WorkbenchGitRepository(root)) };
 }
 
-/** A checkout cloned from a bare origin, so the branch has a real upstream. */
+async function localRepository(t: test.TestContext) {
+  const copy = await fixtures.copyFresh(LOCAL_FIXTURE);
+  t.after(() => copy.dispose());
+  return repository(copy.root);
+}
+
 async function withOrigin(t: test.TestContext) {
-  const temporary = await WorkbenchTemporaryDirectory.create("git-refs-");
-  t.after(() => temporary.dispose());
-  const seed = await repository(path.join(temporary.path, "seed"));
-  await seed.commit("base.txt");
-  const origin = path.join(temporary.path, "origin.git");
-  await execute("git", ["clone", "--quiet", "--bare", seed.root, origin], { windowsHide: true });
-  const clone = path.join(temporary.path, "clone");
-  await execute("git", ["clone", "--quiet", origin, clone], { windowsHide: true });
-  const local = await repository(clone, false);
-  return { temporary, origin, local, other: seed };
+  const copy = await fixtures.copyFresh(ORIGIN_FIXTURE);
+  t.after(() => copy.dispose());
+  const origin = path.join(copy.bundleRoot, "origin.git");
+  const clone = repository(path.join(copy.bundleRoot, "clone"));
+  // The template's clone names the template's origin; each copy pushes to its own.
+  await clone.git("remote", "set-url", "origin", origin);
+  return { scratch: copy.bundleRoot, origin, local: clone, other: repository(copy.root) };
 }
 
 test("upstream counts, history marks and pushes follow the branch's real upstream", async t => {
@@ -81,10 +106,7 @@ test("an approved push sends exactly the commits the user saw, even after the br
 });
 
 test("a peer's copies of commits this branch rewrote count as replaced, not as commits to pull", async t => {
-  const temporary = await WorkbenchTemporaryDirectory.create("git-refs-");
-  t.after(() => temporary.dispose());
-  const local = await repository(path.join(temporary.path, "local"));
-  await local.commit("base.txt");
+  const local = await localRepository(t);
   const copied = await local.commit("copied.txt");
   const peerOnly = await local.commit("peer-only.txt");
   await local.git("reset", "--hard", copied);
@@ -110,16 +132,16 @@ test("a push never overwrites upstream commits this branch lacks", async t => {
 });
 
 test("a failed fetch reports git's reason, not only the remote name", async t => {
-  const { temporary, local } = await withOrigin(t);
-  await local.git("remote", "set-url", "origin", path.join(temporary.path, "missing.git"));
+  const { scratch, local } = await withOrigin(t);
+  await local.git("remote", "set-url", "origin", path.join(scratch, "missing.git"));
   await assert.rejects(local.refs.fetchUpstream(), /Could not fetch from origin: \S/u);
 });
 
 test("branches carry upstream counts and name the other worktree holding them", async t => {
-  const { temporary, local } = await withOrigin(t);
+  const { scratch, local } = await withOrigin(t);
   await local.commit("one.txt");
   await local.git("branch", "side");
-  const linked = path.join(temporary.path, "linked");
+  const linked = path.join(scratch, "linked");
   await local.git("worktree", "add", "--quiet", linked, "side");
   const listed = await local.refs.branches();
   assert.equal(listed.current, "main");
@@ -131,10 +153,8 @@ test("branches carry upstream counts and name the other worktree holding them", 
 });
 
 test("commit files compare against their parent and the root commit against the empty tree", async t => {
-  const temporary = await WorkbenchTemporaryDirectory.create("git-refs-");
-  t.after(() => temporary.dispose());
-  const local = await repository(path.join(temporary.path, "local"));
-  const root = await local.commit("a.txt", "one\n");
+  const local = await localRepository(t);
+  const root = await local.git("rev-parse", "HEAD");
   const second = await local.commit("a.txt", "one\ntwo\n");
   const detail = await local.refs.objectDetail({ kind: "commit", sha: second });
   assert.equal(detail.subject, "a.txt");
@@ -149,10 +169,7 @@ test("commit files compare against their parent and the root commit against the 
 });
 
 test("stashes list newest first and show tracked changes plus untracked files", async t => {
-  const temporary = await WorkbenchTemporaryDirectory.create("git-refs-");
-  t.after(() => temporary.dispose());
-  const local = await repository(path.join(temporary.path, "local"));
-  await local.commit("a.txt", "one\n");
+  const local = await localRepository(t);
   await fs.writeFile(path.join(local.root, "a.txt"), "one\nchanged\n");
   await fs.writeFile(path.join(local.root, "new.txt"), "fresh\n");
   await local.git("stash", "push", "--include-untracked", "-m", "first idea");
@@ -170,10 +187,7 @@ test("stashes list newest first and show tracked changes plus untracked files", 
 });
 
 test("a branch lists only its own stashes and Git's generated names read as unnamed", async t => {
-  const temporary = await WorkbenchTemporaryDirectory.create("git-refs-");
-  t.after(() => temporary.dispose());
-  const local = await repository(path.join(temporary.path, "local"));
-  await local.commit("a.txt", "one\n");
+  const local = await localRepository(t);
   await fs.writeFile(path.join(local.root, "a.txt"), "main work\n");
   await local.git("stash", "push");
   await local.git("switch", "--quiet", "-c", "side");
