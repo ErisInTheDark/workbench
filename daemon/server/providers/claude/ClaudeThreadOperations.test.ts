@@ -380,6 +380,26 @@ test("a Claude turn is live only while this daemon runs it or still owns its tra
   assert.equal(await owner.isTurnLive(threadId, WorkbenchTurnIdSchema.parse("00000000-0000-4000-8000-000000000009")), false);
 });
 
+test("a Browse screenshot for a different turn never reaches the live Claude turn", async () => {
+  const release = Promise.withResolvers<void>();
+  const owner = fixture({ usage: [], hold: release.promise });
+  const transcript = Reflect.get(Reflect.get(owner, "options") as object, "transcript") as Record<string, unknown>;
+  const screenshots: string[] = [];
+  transcript.recordScreenshotSteer = async (_threadId: string, turn: string) => { screenshots.push(turn); };
+  await owner.submit({ threadId, clientMessageId: "first", intent: "newTurn", input: [{ type: "text", text: "hello", text_elements: [] }] });
+  const live = (Reflect.get(owner, "live") as Map<string, { whenSettled(): Promise<void> }>).get(threadId)!;
+  try {
+    await assert.rejects(owner.browse.screenshot({
+      threadId, turnId: "00000000-0000-4000-8000-000000000009", imageUrl: "data:image/png;base64,AA==",
+    }), /different turn/u);
+    assert.deepEqual(screenshots, []);
+  } finally {
+    release.resolve();
+    await live.whenSettled();
+    await owner.dispose();
+  }
+});
+
 test("a steer held while its Claude turn ends starts a new turn instead of stranding", async () => {
   const release = Promise.withResolvers<void>();
   const owner = fixture({ usage: [], hold: release.promise });

@@ -8,7 +8,6 @@
  */
 import path from "node:path";
 import { ProjectIdSchema, ThreadReferenceSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
-import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import { instructionPrefixToolAudience } from "../lib/workbench/instructions/instruction-prefix-tool-audience";
 import * as workbenchPromptFiles from "../lib/workbench/instructions/WorkbenchPromptFiles";
 import type { WorkbenchProjectStartup } from "../database/project/workbench-project-persistence";
@@ -626,9 +625,8 @@ function createWorkbenchCoreFeature(
       if (!lease.isCurrent()) return null;
       try {
         const identity = await lookup.identity(threadId);
-        if (!identity) return null;
-        const key = installedProviderKeys.find(key => identity.bindings.some(binding => binding.harness === key));
-        if (!key) return null;
+        const key = identity ? await lookup.harness(identity.threadId) : null;
+        if (!identity || !key) return null;
         const thread = await providers.get(key).threads.read(identity.threadId, { background: true });
         return isThreadStatusActive(thread.status);
       } catch (error) {

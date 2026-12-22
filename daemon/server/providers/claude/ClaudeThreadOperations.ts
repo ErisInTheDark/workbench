@@ -242,12 +242,13 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
     },
   };
 
-  /** Screenshots reach the model as an image in the thread's live turn. */
+  /** Screenshots reach the model as an image in the live turn they target. */
   readonly browse: WorkbenchProviderBrowse = {
     screenshot: async input => {
       const identity = await this.identity(input.threadId);
       const runtime = this.live.get(identity.threadId);
       if (!runtime) throw new Error("Claude screenshot delivery needs an active turn on this thread.");
+      if (runtime.turnId !== input.turnId) throw new Error("Claude screenshot targeted a different turn.");
       runtime.injectContent([
         { type: "text", text: createAgentScreenshotSteerText({ hidden: input.hidden }) },
         claudeImageBlock(input.imageUrl),

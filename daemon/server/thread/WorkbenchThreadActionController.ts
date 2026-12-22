@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchThreadActionOwners: shared identity, profile/state, project, virtual-steer and transcript owners.
- * - default WorkbenchThreadActionController: own WB actions, user messages held on receipt then routed (bouncing only on a published compaction cause; background questionnaire answers route the same way, and messages while the selected provider waits out a stated usage-limit reset queue as usage-limit holds that open the next admitted input once it no longer does, a bare resume being refused meanwhile), full thread stop failing the thread's compaction and halting its subagents, user shell stops and queue skips, user wait cuts, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, user compaction that opens before holding its questionnaire, virtual-steer routing, compaction-queue adoption, agent messages queued behind compaction or held for the user and opening the next admitted input, reaction-only answers admitted as user steers that steer a running turn or else become holds opening the next input without starting one, queued messages kept for a questionnaire's answer, and steer redelivery.
+ * - default WorkbenchThreadActionController: own WB actions, user messages held on receipt then routed (bouncing only on a published compaction cause; background questionnaire answers route the same way, and messages while the selected provider waits out a stated usage-limit reset queue as usage-limit holds that open the next admitted input once it no longer does, a bare resume being refused meanwhile), full thread stop failing the thread's compaction and halting its subagents, user shell stops and queue skips, user wait cuts, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, user compaction that opens before holding its questionnaire, virtual-steer routing, compaction-queue adoption, agent messages queued behind compaction or held for the user and opening the next admitted input, reaction-only answers admitted as user steers that steer a running turn or else become holds opening the next input without starting one, Browse screenshots that steer only their command's live turn, queued messages kept for a questionnaire's answer, and steer redelivery.
  */
 import { randomUUID } from "node:crypto";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -10,6 +10,7 @@ import { installedProviderKeys } from "workbench-shared/workbench/provider/provi
 import { createWorkbenchTextInput, WorkbenchUserInputSchema, type WorkbenchUserInput } from "workbench-shared/workbench/provider/provider-input";
 import { isWorkbenchBareResumeInput, isWorkbenchQuietAnswerInput } from "workbench-shared/workbench/thread/thread-recovery-message";
 import { WorkbenchThreadCreationNotDispatchedError } from "workbench-shared/workbench/provider/provider-thread";
+import type { WorkbenchScreenshotOutcome } from "workbench-shared/workbench/provider/provider-browse";
 import {
   workbenchThreadActions, type WorkbenchThreadActionMap, type WorkbenchThreadCreate,
   type WorkbenchThreadMessage, type WorkbenchThreadMessageSubmitResult, type WorkbenchThreadPromotedChildTarget,
@@ -803,6 +804,20 @@ export default class WorkbenchThreadActionController {
           await this.recordHold(target, "reactionHold", input, { publicItemId: heldItemId });
         }
       });
+    });
+  }
+
+  /**
+   * A Browse screenshot only steers the turn its command ran in, through the thread's running provider inside its admission. A
+   * turn that ended or was superseded meanwhile gets nothing: the screenshot never starts a turn or holds for a later one.
+   */
+  async deliverScreenshot(threadId: string, screenshot: { turnId: string; imageUrl: string; hidden?: boolean }): Promise<WorkbenchScreenshotOutcome> {
+    const { identity, harness, provider } = await this.target(threadId);
+    return await this.owners.admission.run(identity.threadId, async () => {
+      const latest = await provider.threads.latestTurn(identity.threadId);
+      if (latest?.id !== screenshot.turnId || !await provider.threads.isTurnLive(identity.threadId, latest.id)) return { kind: "turnEnded" };
+      if (!provider.browse) throw new Error(`Provider ${harness} cannot deliver Browse screenshots.`);
+      return await provider.browse.screenshot({ ...screenshot, threadId: identity.threadId });
     });
   }
 

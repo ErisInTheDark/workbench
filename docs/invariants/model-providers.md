@@ -9,3 +9,4 @@
 - Claude prompts never carry the account email: threads run on `ClaudeConfigView`, whose sanitized account stops the CLI restoring it; account identity and limits read through viewless control processes, which never take prompts. `pnpm test:claude-account` proves this and must pass on every Claude pin change.
 - A quota window may meter only some models; usage caps and auto resume count only the windows the turn's model spends.
 - Workbench owns turn continuation: stopping a provider process first interrupts its running turns; a turn the provider resumes itself anyway is told what happened, and one in a session its thread left is interrupted.
+- Browse screenshots steer only the turn their command ran in, through the thread's running provider inside its admission; a screenshot never starts a turn or holds.

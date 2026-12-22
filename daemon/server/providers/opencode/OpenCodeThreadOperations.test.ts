@@ -275,7 +275,7 @@ function operations(
     resolveTurn?: (input: { threadId: string; turnId: string }) => Promise<{
       threadId: typeof threadId;
       turnId: typeof turnId;
-      native?: { nativeThreadId: typeof nativeThreadId; nativeTurnId: typeof nativeTurnId };
+      native?: { harness?: string; nativeThreadId: typeof nativeThreadId; nativeTurnId: typeof nativeTurnId };
     } | null>;
     signal?: AbortSignal;
     refresh?: OpenCodeManagedSessionController["refresh"];
@@ -321,7 +321,7 @@ function operations(
       resolveTurn: lifecycle.resolveTurn ?? (async ({ turnId: requestedTurnId }: { turnId: string }) => ({
         threadId,
         turnId: WorkbenchTurnIdSchema.parse(requestedTurnId),
-        native: { nativeThreadId, nativeTurnId },
+        native: { harness: "opencode", nativeLocation: "C:/repo", nativeThreadId, nativeTurnId },
       })),
     } as never,
     projects: {
@@ -703,6 +703,32 @@ test("browse screenshot delivers the marked image as a steer into the live turn"
     { type: "image", url: imageUrl },
   ]);
   assert.deepEqual(steers.map(entry => entry.input), [prompt.metadata.workbench.input]);
+});
+
+test("browse screenshot sends nothing unless this session's own live turn is its target", async () => {
+  const otherSession = NativeThreadIdSchema.parse("claude-session");
+  const cases = {
+    "latest turn runs in another provider's session": {
+      resolveTurn: async () => ({ threadId, turnId, native: { harness: "claude", nativeThreadId: otherSession, nativeTurnId } }),
+    },
+    "no live turn": { readPage: async () => ({ thread: { turns: [{ id: turnId, status: "completed", items: [] }] } }) },
+  } as const;
+  for (const [name, lifecycle] of Object.entries(cases)) {
+    const prompts: object[] = [];
+    const owner = operations({
+      session: {
+        prompt: async (input: object) => {
+          prompts.push(input);
+          return { id: "inbox", sessionID: nativeThreadId, time: { created: 3 }, type: "user" };
+        },
+      },
+    }, {
+      recordSteer: async () => undefined,
+      record: async () => ({ threadId, latestTurnId: turnId }),
+    }, {}, lifecycle as never);
+    await assert.rejects(owner.browse.screenshot({ threadId, turnId, imageUrl: "data:image/png;base64,AAAA" }), /turn/u, name);
+    assert.deepEqual(prompts, [], `${name}: the session is never prompted, so no turn starts`);
+  }
 });
 
 test("managed prompt refresh receives the canonical subagent name rather than native session metadata", async () => {

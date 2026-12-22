@@ -4,7 +4,7 @@
  */
 import path from "node:path";
 import WorkbenchBrowseRuntime from "../lib/workbench/browse/WorkbenchBrowseRuntime";
-import { ProjectIdSchema, ThreadReferenceSchema } from "workbench-shared/workbench/identity";
+import { ProjectIdSchema, ThreadReferenceSchema, TurnReferenceSchema, WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
 import WorkbenchBrowseRequestHandler from "../lib/workbench/browse/WorkbenchBrowseRequestHandler";
 import WorkbenchServerSettings from "../lib/workbench/settings/WorkbenchServerSettings";
 import WorkbenchBrowseProfileStore from "../lib/workbench/browse/WorkbenchBrowseProfileStore";
@@ -17,8 +17,6 @@ import WorkbenchBrowseController, { type WorkbenchBrowseIdentityPort } from "./W
 import WorkbenchBrowseResultController from "./WorkbenchBrowseResultController";
 import WorkbenchBrowseTranscriptRecorder from "../lib/workbench/browse/WorkbenchBrowseTranscriptRecorder";
 import type { WorkbenchBrowseResultCallbacks } from "./WorkbenchBrowseResultController";
-import WorkbenchProviderDispatcher from "../providers/WorkbenchProviderDispatcher";
-import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import { logProcess } from "workbench-shared/process/process-log";
 
 class BrowseExecution implements DaemonBrowseExecution {
@@ -106,13 +104,9 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
   children: [],
   create: (context, build) => {
     const harnesses = build.get("harnesses");
-    const providers = new WorkbenchProviderDispatcher(build.run);
-    const provider = (harness: string) => {
-      const key = installedProviderKeys.find(key => key === harness);
-      if (!key) throw new Error(`Provider ${harness} is unavailable.`);
-      return providers.get(key);
-    };
     const threads = build.get("threadIdentity");
+    const reader = build.get("transcriptReader");
+    const threadActions = build.get("threadActions");
     const projects = build.get("projectCatalog");
     const identity: WorkbenchBrowseIdentityPort = {
       nativeTarget: async (request) => {
@@ -140,18 +134,18 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
     });
     const callbacks: WorkbenchBrowseResultCallbacks = {
       log: logProcess,
-      listHarnesses: () => installedProviderKeys,
-      readThread: async (harness, threadId) => ({
-        thread: await provider(harness).threads.readLatest(await identity.publicThreadId(threadId)),
-      }),
+      readThread: async threadId => await reader.readPage({ threadId: await identity.publicThreadId(threadId), cursor: null }),
+      turnHarness: async (threadId, turnId) => {
+        const turn = await threads.resolveTurn({
+          threadId: WorkbenchThreadIdSchema.parse(await identity.publicThreadId(threadId)), turnId: TurnReferenceSchema.parse(turnId),
+        });
+        if (!turn) throw new Error("Browse target turn has no native execution.");
+        return turn.native.harness;
+      },
       recordResult: async (entry, harness) => {
         await recorder.record({ ...entry, threadId: await identity.publicThreadId(entry.threadId) }, harness);
       },
-      screenshot: async (harness, input) => {
-        const browse = provider(harness).browse;
-        if (!browse) throw new Error(`Provider ${harness} cannot take Browse screenshots.`);
-        return browse.screenshot({ ...input, threadId: await identity.publicThreadId(input.threadId) });
-      },
+      screenshot: async (threadId, input) => await threadActions.deliverScreenshot(await identity.publicThreadId(threadId), input),
     };
     const execution = new BrowseExecution(context, callbacks, identity, new WorkbenchServerSettings(build.get("database")), build.get("database"));
     let unregisterBrowse: (() => void) | null = null;
@@ -194,7 +188,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
   description: "Reload daemon-owned Browse execution without restarting browser sessions.",
   lifecycle: "handoff",
   provides: ["browseExecution"],
-  requires: ["database", "daemonRequests", "harnesses", "projectCatalog", "threadIdentity", "transcript"],
+  requires: ["database", "daemonRequests", "harnesses", "projectCatalog", "threadActions", "threadIdentity", "transcript", "transcriptReader"],
   safeAll: true,
   scope: "server:browse",
   // Browse CLI and daemon run as child processes.

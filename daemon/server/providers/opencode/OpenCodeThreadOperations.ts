@@ -308,11 +308,11 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
 
   /**
    * A delivered screenshot reaches the model as the marked image steer every provider renders. Workbench records
-   * Browse results itself; this only carries the image into the thread's live turn.
+   * Browse results itself; this only carries the image into the live turn it targets.
    */
   readonly browse: WorkbenchProviderBrowse = {
     screenshot: async input => {
-      const result = await this.submit({
+      const result = await this.submitTo({
         threadId: WorkbenchThreadIdSchema.parse(input.threadId),
         clientMessageId: randomUUID(),
         input: [
@@ -321,7 +321,7 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
         ],
         intent: "steer",
         expectedTurnId: input.turnId,
-      });
+      }, true);
       if (result.kind !== "steered") throw new Error("OpenCode screenshot delivery needs an active turn on this thread.");
       return { kind: "steered", turnId: result.turnId };
     },
@@ -432,12 +432,22 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
   }
 
   async submit(input: Parameters<WorkbenchProviderThreads["submit"]>[0]): Promise<WorkbenchThreadMessageResult> {
+    return await this.submitTo(input, false);
+  }
+
+  /** `liveOnly` input only steers the session's own live turn it expects, refusing before anything reaches OpenCode. */
+  private async submitTo(input: Parameters<WorkbenchProviderThreads["submit"]>[0], liveOnly: boolean) {
     const native = await this.native(input.threadId);
     const execution = this.execution(native.binding.nativeThreadId);
     execution.intentVersion++;
     // Earlier turns a reload killed never settled their usage; the session still has their messages.
     this.refreshUsage(native.identity.threadId);
-    return this.admit(execution, () => this.submitNative(input, native, execution));
+    return this.admit(execution, () => this.submitNative(input, native, execution, liveOnly));
+  }
+
+  private async ownsTurn(threadId: WorkbenchThreadId, turnId: string, nativeThreadId: string) {
+    const turn = await this.options.identities.resolveTurn({ threadId, turnId: TurnReferenceSchema.parse(turnId) });
+    return turn?.native.harness === "opencode" && turn.native.nativeThreadId === nativeThreadId;
   }
 
   private async admit<T>(execution: SessionExecution, operation: () => Promise<T>): Promise<T> {
@@ -458,6 +468,7 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
     input: Parameters<WorkbenchProviderThreads["submit"]>[0],
     { binding, identity }: Awaited<ReturnType<OpenCodeThreadOperations["native"]>>,
     execution: SessionExecution,
+    liveOnly: boolean,
   ): Promise<WorkbenchThreadMessageResult> {
     const client = await this.options.acquire();
     const entry = await this.options.state.controller.getCanonicalThreadEntry(identity.projectId, identity.threadId);
@@ -470,18 +481,23 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
         this.options.reader.readPage({ threadId: identity.threadId, cursor: null }),
       ]);
       const latest = stored?.thread.turns.at(-1);
-      if (latest) {
+      // After a provider switch the thread's latest turn can belong to another session; only this session's turns are its execution.
+      const owned = latest && await this.ownsTurn(identity.threadId, latest.id, binding.nativeThreadId) ? latest : null;
+      if (owned) {
         execution.turn = {
           threadId: identity.threadId,
-          turnId: WorkbenchTurnIdSchema.parse(latest.id),
+          turnId: WorkbenchTurnIdSchema.parse(owned.id),
         };
       }
-      execution.active = Boolean(latest && (
+      execution.active = Boolean(owned && (
           inbox.some(isManagedWorkbenchPrompt)
-          || latest.status === "inProgress" && session.outcome === undefined
+          || owned.status === "inProgress" && session.outcome === undefined
         ));
     }
     const activeTurn = execution.active ? execution.turn : null;
+    if (liveOnly && (input.intent !== "steer" || activeTurn?.turnId !== input.expectedTurnId)) {
+      throw new Error("OpenCode screenshot delivery needs its target turn live in this session.");
+    }
     const delivery = input.intent === "newTurn" || !activeTurn ? "queue" : "steer";
     const subagentName = entry?.entryKind === "subagent" ? entry.name : null;
     const deliver = (applied: WorkbenchComposerProfileTargetSelection | null) => this.deliverNative({

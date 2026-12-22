@@ -1,4 +1,4 @@
-/* Exports: none. Protect WB action ownership, accepted-message settlement, orphaned stop settlement, parent-agent stop questionnaire dismissal, stops halting the stopped thread's subagents with their cause, compaction opening before its questionnaire hold, queued messages kept for an answer, undelivered steer resend/dismiss, user shell stops, agent messages queued behind compaction, held agent messages opening the next admitted input, agent-message redelivery, and reactions steering a running turn or held without starting one. */
+/* Exports: none. Protect WB action ownership, accepted-message settlement, orphaned stop settlement, parent-agent stop questionnaire dismissal, stops halting the stopped thread's subagents with their cause, compaction opening before its questionnaire hold, queued messages kept for an answer, undelivered steer resend/dismiss, user shell stops, agent messages queued behind compaction, held agent messages opening the next admitted input, agent-message redelivery, reactions steering a running turn or held without starting one, and Browse screenshots steering only their command's live turn. */
 import assert from "node:assert/strict";
 import { formatProcessLog } from "workbench-shared/process/process-log";
 import { test } from "node:test";
@@ -788,6 +788,39 @@ test("a reaction-only answer to a thread with no running turn adopts its admissi
   const opened = await f.controller.withHeldAgentMessages("wb-thread", [{ type: "text", text: "next", text_elements: [] }],
     async carried => ({ result: carried, delivered: true }));
   assert.deepEqual(opened.map(part => part.type === "text" && isWorkbenchQuietAnswerInput([part])), [true, false]);
+});
+
+function screenshotFixture({ live, latestTurnId }: { live: boolean; latestTurnId: string }) {
+  const f = fixture();
+  const delivered: string[] = [];
+  f.provider.threads.latestTurn = async () => ({ id: latestTurnId, status: "inProgress" }) as never;
+  f.provider.threads.isTurnLive = async () => live;
+  Object.assign(f.provider, { browse: { screenshot: async ({ turnId }: { turnId: string }) => {
+    delivered.push(turnId);
+    return { kind: "injected", acceptedAt: 1, turnId };
+  } } });
+  return { f, delivered };
+}
+
+test("a Browse screenshot steers the running provider's live turn its command ran in, only once the thread's admission lane is free", async () => {
+  const { f, delivered } = screenshotFixture({ live: true, latestTurnId: "command-turn" });
+  const lane = Promise.withResolvers<void>();
+  const busy = f.admission.run("wb-thread", () => lane.promise);
+  const delivery = f.controller.deliverScreenshot("wb-thread", { turnId: "command-turn", imageUrl: "image" });
+  await Promise.resolve();
+  assert.deepEqual(delivered, [], "admission work ahead of it finishes first");
+  lane.resolve();
+  await busy;
+  assert.deepEqual(await delivery, { kind: "injected", acceptedAt: 1, turnId: "command-turn" });
+  assert.deepEqual(delivered, ["command-turn"]);
+});
+
+test("a Browse screenshot whose turn ended or was superseded reports turnEnded without reaching the provider", async () => {
+  for (const { live, latestTurnId } of [{ live: false, latestTurnId: "command-turn" }, { live: true, latestTurnId: "newer-turn" }]) {
+    const { f, delivered } = screenshotFixture({ live, latestTurnId });
+    assert.deepEqual(await f.controller.deliverScreenshot("wb-thread", { turnId: "command-turn", imageUrl: "image" }), { kind: "turnEnded" });
+    assert.deepEqual([delivered, f.messages], [[], []], "never steered, never started a turn");
+  }
 });
 
 function texts(input: readonly { type: string; text?: string }[]) {

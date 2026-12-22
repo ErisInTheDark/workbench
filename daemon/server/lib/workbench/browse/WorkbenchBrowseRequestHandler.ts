@@ -977,7 +977,7 @@ async function runBrowseCommandAndMaybeDeliverScreenshot(
   const delivery = await execution.results.deliverScreenshot(payload.threadId, createScreenshotDataUrl(image), screenshotOrigin, { hidden: execution.hiddenScreenshots });
   const deliveryFields = delivery.kind === "injected"
     ? { injected: true, injectionAcceptedAt: delivery.acceptedAt, injectionTurnId: delivery.turnId }
-    : { steered: true, steerTurnId: delivery.turnId };
+    : delivery.kind === "steered" ? { steered: true, steerTurnId: delivery.turnId } : {};
   return {
     ...result,
     assetUrl,
@@ -985,7 +985,7 @@ async function runBrowseCommandAndMaybeDeliverScreenshot(
       screenshot: "captured",
       // The stored transcript image, so callers such as vis can show it with their own entry.
       assetUrl,
-      ...deliveryFields,
+      ...(delivery.kind === "turnEnded" ? { delivered: false, reason: "Its turn ended before the screenshot could reach it." } : deliveryFields),
     }, null, 2),
     ...deliveryFields,
   };
