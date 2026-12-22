@@ -70,9 +70,6 @@ test("only bytes differing from disk travel, and held disk bytes stay as hashed 
   await assert.rejects(arc.readFile("created.txt"), { code: "ENOENT" });
   await fs.writeFile(path.join(root, "same.txt"), "a sibling's later edit\n");
   assert.equal(await arc.readFile("same.txt", "utf8"), "same\n", "a disk-matching held path keeps the bytes that were hashed");
-  assert.equal(warnings.length, 1, warnings.join("\n"));
-  assert.match(warnings[0]!, /3 of 4 held paths differ from disk/u);
-  assert.match(warnings[0]!, /thread other: 3 differ, 1 absent here: changed\.txt, created\.txt, deleted\.txt/u);
 });
 
 test("paths other threads claim after the load read at its baseline, while unclaimed later writes still read disk", async t => {
@@ -103,7 +100,7 @@ test("paths other threads claim after the load read at its baseline, while uncla
   assert.deepEqual(daemon.requests.filter(({ action }) => action === "arcTreeFiles").map(({ paths }) => paths?.toSorted()), [["late.txt", "new.txt"]]);
 });
 
-test("a daemon predating digests answers with whole contents, capped mixing notices and never under hold-own", async t => {
+test("a daemon predating digests answers with whole contents", async t => {
   const { root, caller } = await workspace(t, "arc-tree-whole-");
   await fs.writeFile(path.join(root, "same.txt"), "same\n");
   const moved = Array.from({ length: 7 }, (_, index) => `moved-${index}.txt`);
@@ -115,13 +112,7 @@ test("a daemon predating digests answers with whole contents, capped mixing noti
   const arc = await WorkbenchArcTree.load({ cwd: root, env: caller, fetch, warn: line => { warnings.push(line); } });
   assert.deepEqual(requests.at(-1)?.contents, true, "the digest request's rejection falls back to whole contents");
   assert.equal(await arc.readFile("moved-0.txt", "utf8"), "baseline\n");
-  assert.equal(warnings.length, 1, warnings.join("\n"));
-  assert.match(warnings[0]!, /7 of 8 held paths differ from disk/u);
-  assert.match(warnings[0]!, /thread busy: 7 differ: moved-0\.txt, moved-1\.txt, moved-2\.txt, moved-3\.txt, moved-4\.txt \(\+2 more\)/u);
-  assert.doesNotMatch(warnings[0]!, /quiet|same\.txt/u, "holds matching disk mix nothing");
-  warnings.length = 0;
-  await WorkbenchArcTree.load({ cwd: root, env: caller, fetch, holdOwn: true, warn: line => { warnings.push(line); } });
-  assert.deepEqual(warnings, [], "a hold-own view is the tree the caller asked for");
+  assert.equal(await arc.readFile("same.txt", "utf8"), "same\n");
 });
 
 test("outside agent threads or without a daemon the filesystem shows through, and malformed entries drop alone", async t => {

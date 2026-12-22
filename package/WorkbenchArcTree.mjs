@@ -4,13 +4,10 @@
  *   caller's arc baseline, everything else from disk), with in-process reads and a Node child-process environment.
  *   Loads by hashing held files on disk and receiving only the baseline bytes that differ, as an arc-held frame; it
  *   holds the exact disk bytes it hashed for the rest, so a sibling's later edit never shows through. Older daemons
- *   get the whole-contents JSON request. Warns when held bytes differ from disk, then names the dirty paths no thread holds,
- *   which read from disk and are the likely cause when the mixed tree fails to build. Paths other threads claim after the
- *   load join the view at its baseline once a read notices them, in process and in Node children alike. Falls back to the
- *   plain filesystem outside agent threads or when the daemon view fails. Node children fetch baselines as the loading
+ *   get the whole-contents JSON request. Paths other threads claim after the load join the view at its baseline once a
+ *   read notices them, in process and in Node children alike. Falls back to the plain filesystem outside agent threads or when the daemon view fails. Node children fetch baselines as the loading
  *   caller, whatever identity and data root their own environment carries.
  */
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -56,7 +53,6 @@ function conformRepositories(body, warn, hasBytes = () => true) {
   return repositories;
 }
 
-const MIXED_SAMPLE_LIMIT = 5;
 const DISK_READ_BATCH = 64;
 
 async function readDisk(target) {
@@ -81,10 +77,6 @@ async function readDiskFiles(targets, signal) {
   return bytes;
 }
 
-function sameBytes(left, right) {
-  return left === null ? right === null : right !== null && left.equals(right);
-}
-
 /** The whole-contents JSON request older daemons answer: every held path's baseline bytes as base64. */
 async function loadWholeContents({ root, holdOwn, env, fetch, signal, warn }) {
   const body = await requestDaemonGitArc({ action: "arcHeld", contents: true, cwd: root, holdOwn }, { env, fetch, signal });
@@ -105,9 +97,7 @@ async function loadWholeContents({ root, holdOwn, env, fetch, signal, warn }) {
       }
     }
   }
-  const disk = await readDiskFiles([...files.keys()], signal);
-  const differing = new Set([...files].flatMap(([target, held]) => sameBytes(held, disk.get(target) ?? null) ? [] : [target]));
-  return { files, verified: new Map(), repositories, differing, stamps: null };
+  return { files, verified: new Map(), repositories, stamps: null };
 }
 
 /**
@@ -134,7 +124,6 @@ async function loadDigested({ root, holdOwn, env, fetch, signal, warn }) {
   ));
   const files = new Map();
   const verified = new Map();
-  const differing = new Set();
   for (const { index, root: repoRoot, baseline, held } of repositories) {
     for (const { paths } of held) {
       for (const relative of paths) {
@@ -146,70 +135,11 @@ async function loadDigested({ root, holdOwn, env, fetch, signal, warn }) {
           if (bytes) verified.set(target, { digest: digest(bytes), repoRoot, baseline, relative });
           continue;
         }
-        const content = shipped.get(key);
-        files.set(target, content);
-        // A path the listing lacked was never digested; it only mixes when disk really differs.
-        if (!disk.has(target) ? !sameBytes(content, await readDisk(target)) : true) differing.add(target);
+        files.set(target, shipped.get(key));
       }
     }
   }
-  return { files, verified, repositories, differing, stamps };
-}
-
-/** One notice naming held paths whose bytes differ from disk, or null when the build reads as one tree. */
-function describeMixing(files, repositories, differing) {
-  if (!differing.size) return null;
-  const threads = repositories.flatMap(({ root, held }) => held.flatMap(({ paths, threadId }) => {
-    const listed = paths.filter(relative => differing.has(path.resolve(root, relative)));
-    if (!listed.length) return [];
-    const absent = listed.filter(relative => files.get(path.resolve(root, relative)) === null).length;
-    const more = listed.length - MIXED_SAMPLE_LIMIT;
-    return [`  thread ${threadId.slice(0, 8)}: ${listed.length} differ${absent ? `, ${absent} absent here` : ""}: ${listed.slice(0, MIXED_SAMPLE_LIMIT).join(", ")}${more > 0 ? ` (+${more} more)` : ""}`];
-  }));
-  return [
-    `arc tree: ${differing.size} of ${files.size} held paths differ from disk, so this run mixes other threads' claims at your baseline with everything else from disk. holdOwn views only your sealed stack.`,
-    ...threads,
-  ].join("\n");
-}
-
-/** Dirty paths per repository from Git, relative to each root; ignored files never count. */
-async function readDirtyPaths(repositories, signal) {
-  return await Promise.all(repositories.map(({ root: repoRoot }) => new Promise((resolve, reject) => {
-    execFile("git", ["-C", repoRoot, "status", "--porcelain=v1", "-z", "--untracked-files=all"], { maxBuffer: 64 * 1024 * 1024, signal }, (error, stdout) => {
-      if (error) return reject(error);
-      const entries = String(stdout).split("\0");
-      const dirty = [];
-      for (let index = 0; index < entries.length; index++) {
-        const entry = entries[index];
-        if (entry.length < 4) continue;
-        dirty.push(entry.slice(3));
-        // A rename or copy is followed by its source path, which is no longer dirty content.
-        if (entry[0] === "R" || entry[0] === "C") index++;
-      }
-      resolve(dirty);
-    });
-  })));
-}
-
-/**
- * Dirty paths no thread holds: they read from disk, so a sibling's edit it has not claimed yet can break a build that
- * mixes them with its held paths at the caller's baseline. Null when there are none.
- */
-async function describeUnclaimedDirt({ root, env, fetch, signal }, repositories) {
-  const dirtyByRepository = await readDirtyPaths(repositories, signal);
-  const scope = await requestDaemonGitArc({ action: "arcScope", cwd: root }, { env, fetch, signal }).catch(() => null);
-  const own = new Set((scope?.repositoryScopes ?? []).flatMap(({ repoRoot, claimedPaths }) => (
-    (claimedPaths ?? []).map(relative => arcTreePathKey(path.resolve(repoRoot, relative)))
-  )));
-  const unclaimed = repositories.flatMap(({ root: repoRoot, held }, index) => {
-    const holders = [...own, ...held.flatMap(({ paths }) => paths.map(relative => arcTreePathKey(path.resolve(repoRoot, relative))))];
-    // A held folder holds everything beneath it.
-    const covered = (key) => holders.some(holder => key === holder || key.startsWith(`${holder}${path.sep}`));
-    return dirtyByRepository[index].filter(relative => !covered(arcTreePathKey(path.resolve(repoRoot, relative))));
-  });
-  if (!unclaimed.length) return null;
-  const more = unclaimed.length - MIXED_SAMPLE_LIMIT;
-  return `arc tree: ${unclaimed.length} dirty path${unclaimed.length === 1 ? "" : "s"} no thread holds read from disk; if this run fails to build, a sibling's unclaimed edits here are the likely cause: ${unclaimed.slice(0, MIXED_SAMPLE_LIMIT).join(", ")}${more > 0 ? ` (+${more} more)` : ""}`;
+  return { files, verified, repositories, stamps };
 }
 
 function missing(target) {
@@ -251,10 +181,8 @@ export default class WorkbenchArcTree {
     this.#held = new Map([...files].map(([target, content]) => [arcTreePathKey(target), content]));
   }
 
-  /** `explainUnclaimedDirt` also names, beside a mixing notice, the dirty paths no thread holds; runners that build the tree ask for it. */
-  static async load({ cwd = process.cwd(), holdOwn = false, env = process.env, fetch, signal, warn: notify, explainUnclaimedDirt = false } = {}) {
+  static async load({ cwd = process.cwd(), holdOwn = false, env = process.env, fetch, signal, warn = () => {} } = {}) {
     const root = path.resolve(cwd);
-    const warn = notify ?? (() => {});
     signal?.throwIfAborted();
     const daemon = daemonTargetOf(env);
     if (!daemon) return new WorkbenchArcTree("filesystem", root, new Map(), []);
@@ -272,20 +200,11 @@ export default class WorkbenchArcTree {
       warn(`Workbench arc tree unavailable (${error instanceof Error ? error.message : String(error)}); reading the filesystem, including other threads' live edits.`);
       return new WorkbenchArcTree("filesystem", root, new Map(), []);
     }
-    const { files, differing, verified, stamps } = view;
+    const { files, verified, stamps } = view;
     const repositories = view.repositories.map(({ root: repoRoot, head, baseline, held }) => ({ root: repoRoot, head, baseline, held }));
     const watch = stamps?.length ? new ArcTreeClaimWatch({
       cwd: root, holdOwn, daemon, stamps, repositories: repositories.map(({ root: repoRoot, baseline }) => ({ repoRoot, baseline })),
     }) : null;
-    if (notify && !holdOwn) {
-      const mixing = describeMixing(files, repositories, differing);
-      if (mixing) notify(mixing);
-      if (mixing && explainUnclaimedDirt) {
-        const unclaimed = await describeUnclaimedDirt(request, repositories)
-          .catch(error => `arc tree: could not list unclaimed dirt (${error instanceof Error ? error.message : String(error)}).`);
-        if (unclaimed) notify(unclaimed);
-      }
-    }
     return new WorkbenchArcTree("arc", root, files, repositories, verified, daemon, watch, fetch);
   }
 
