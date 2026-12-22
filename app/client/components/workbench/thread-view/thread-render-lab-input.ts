@@ -2,7 +2,9 @@
  * Exports:
  * - parseThreadRenderInput: parse canonical thread payloads/items without rewriting them, while adapting shorthand lab fixtures into renderable thread data.
  * - createThreadRenderFixture: one completed turn of canonical or shorthand items (command strings, `{ command }`, and
- *   `{ type }` user/agent messages, reasoning, web searches, MCP calls and a subscription's delivered `events` without an `id`).
+ *   `{ type }` user/agent messages, reasoning, web searches, MCP calls and a subscription's delivered `events` without an `id`),
+ *   optionally with its start and end times.
+ * - ThreadRenderFixtureTimes: a fixture turn's optional start and end, in epoch seconds.
  */
 
 import type { CommandAction } from "workbench-shared/workbench/thread/workbench-thread-items";
@@ -304,16 +306,21 @@ function normalizeThreadItem(value: JsonValue, index: number): ThreadItem | null
   }
 }
 
-function createLabTurn(items: ThreadItem[]): Turn {
+/** When a fixture turn started and ended, in epoch seconds, so its timestamps draw. */
+export type ThreadRenderFixtureTimes = Partial<Pick<Turn, "completedAt" | "startedAt">>;
+
+function createLabTurn(items: ThreadItem[], times: ThreadRenderFixtureTimes = {}): Turn {
+  const startedAt = times.startedAt ?? null;
+  const completedAt = times.completedAt ?? null;
   return {
     id: "lab-turn",
     items,
     itemsView: "full",
     status: "completed",
     error: null,
-    startedAt: null,
-    completedAt: null,
-    durationMs: null,
+    startedAt,
+    completedAt,
+    durationMs: startedAt === null || completedAt === null ? null : (completedAt - startedAt) * 1_000,
   };
 }
 
@@ -414,8 +421,8 @@ function createThreadPayloadFromRecord(record: JsonObject): ThreadPayload | null
   };
 }
 
-export function createThreadRenderFixture(values: JsonValue[]): ThreadPayload {
-  return createLabThreadPayload([createLabTurn(normalizeItems(values))]);
+export function createThreadRenderFixture(values: JsonValue[], times?: ThreadRenderFixtureTimes): ThreadPayload {
+  return createLabThreadPayload([createLabTurn(normalizeItems(values), times)]);
 }
 
 function normalizeItems(values: JsonValue[]): ThreadItem[] {

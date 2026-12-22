@@ -5,7 +5,8 @@
  *   entries and windows name their items for jumps, and unloaded history inside the turn keeps its room between the
  *   separately windowed stretches loaded either side of it;
  *   a running turn's typewriter caret waits below its last item for the next one; an ended turn is stamped below its last
- *   delivered entry unless a compaction ended it; a retried arc start slides up into its failed attempts as they merge.
+ *   delivered entry unless a compaction ended it (commentary there draws the stamp itself, beside its copy); a retried arc
+ *   start slides up into its failed attempts as they merge.
  */
 "use client";
 
@@ -175,6 +176,9 @@ export default memo(function ThreadTurnItems({
     const trackAs = animateEntries && entry.kind === "block" && firstItem && isCardBlock(entry.block) ? identity : null;
     const absorbed = entry.kind === "block" ? getCardFoldAnchor(entry.block) : null;
     const slideFrom = absorbed ? getThreadEntryMotionIdentity(absorbed) : null;
+    const endsTurn = index === turnEndIndex;
+    // Commentary draws the stamp itself, so its copy shares the stamp's row.
+    const blockStampsEnd = endsTurn && entry.kind === "block" && entry.block.kind === "agentCommentarySequence";
     return (
       <ThreadEntryMotion
         enabled={animateEntries && !(entry.kind === "block" && entry.block.kind === "fileChangeSequence")}
@@ -197,9 +201,10 @@ export default memo(function ThreadTurnItems({
                 isMostRecentBlock={index === mostRecentIndex}
                 itemTimeline={renderItemTimeline}
                 primaryUserBlock={primaryUserBlock}
+                turnEndAt={blockStampsEnd ? turnCompletedAt : null}
               />
             )}
-            {index === turnEndIndex ? <ThreadMessageTimestamp className="mt-1" timestampSeconds={turnCompletedAt} /> : null}
+            {endsTurn && !blockStampsEnd ? <ThreadMessageTimestamp className="mt-1" timestampSeconds={turnCompletedAt} /> : null}
           </ThreadEntryAnimation>
         )}
       </ThreadEntryMotion>

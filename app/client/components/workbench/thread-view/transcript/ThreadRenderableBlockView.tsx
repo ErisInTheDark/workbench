@@ -4,7 +4,7 @@
  *   command, file, reasoning, web-search and coordination renderers), cards with history (retried arc starts, proposals with their
  *   lead-in steps, todo changes after a listing, through the same renderers), skill-presented call cards, stitched cards,
  *   messages (the parent's open, other agents' in their group), compactions opening onto their handoff work, and single items.
- *   Memoised per block and timeline.
+ *   Memoised per block and timeline; commentary ending a turn draws its turn-end stamp.
  */
 "use client";
 
@@ -65,6 +65,8 @@ interface BlockViewProps {
   isMostRecentBlock: boolean;
   itemTimeline?: Timeline;
   primaryUserBlock: ThreadRenderableBlock | null;
+  /** When the turn this block ends finished; commentary draws it so its copy shares the stamp's row. */
+  turnEndAt?: number | null;
 }
 
 function timestampSeconds(timestampMs: number | null | undefined) {
@@ -264,6 +266,7 @@ function ThreadRenderableBlockViewComponent ({
   isMostRecentBlock,
   itemTimeline,
   primaryUserBlock,
+  turnEndAt = null,
 }: BlockViewProps) {
   const transcript = useTranscript();
   switch (block.kind) {
@@ -317,7 +320,7 @@ function ThreadRenderableBlockViewComponent ({
       );
     }
     case "agentCommentarySequence":
-      return <ThreadAgentCommentarySequence animateEntries={animateEntries} isMostRecent={isMostRecentBlock} items={block.items} />;
+      return <ThreadAgentCommentarySequence animateEntries={animateEntries} isMostRecent={isMostRecentBlock} items={block.items} turnEndAt={turnEndAt} />;
     case "userMessageSequence": {
       const timeline = findWorkbenchThreadItemTimelineEntry(block.items.at(-1)!.id, itemTimeline);
       return <ThreadUserMessageSequence items={block.items} startedAt={timestampSeconds(timeline?.firstSeenAt ?? timeline?.startedAt)} />;
@@ -358,4 +361,5 @@ export default memo(ThreadRenderableBlockViewComponent, (left, right) => (
   && hasSameBlockTimeline(left.block, left.itemTimeline, right.itemTimeline)
   && left.isMostRecentBlock === right.isMostRecentBlock
   && left.primaryUserBlock === right.primaryUserBlock
+  && left.turnEndAt === right.turnEndAt
 ));

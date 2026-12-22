@@ -1,5 +1,5 @@
 /*
- * No production exports. Tests protect event-time selection in the turn renderer.
+ * No production exports. Tests protect event-time selection in the turn renderer, and copy joining the stamp row beneath it.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -52,6 +52,38 @@ test("every settled turn is stamped at its end, whatever its last message's phas
   }
   const interrupted = { ...settledTurn([user("initial")]), status: "interrupted" as const };
   assert.deepEqual(timestamps(renderToStaticMarkup(createElement(ThreadTestTurn, { threadId: "thread", turn: interrupted }))), [iso(1_000), turnEnd]);
+});
+
+const stampRows = (html: string) => [...html.matchAll(/<div[^>]*data-thread-stamp-actions=""[^>]*>(.*?)<\/div>/gsu)].map((match) => match[1]!);
+const count = (html: string, pattern: RegExp) => html.match(pattern)?.length ?? 0;
+const commentary = (id: string, text: string): ThreadItem => ({
+  delivery: null, id, memoryCitation: null, phase: null, questions: null, text, type: "agentMessage",
+});
+
+test("commentary ending a settled turn copies from the stamp row, never from a second hover row", () => {
+  const html = renderToStaticMarkup(createElement(ThreadTestTurn, {
+    threadId: "thread", turn: settledTurn([user("initial"), commentary("closing", "all done")]),
+  }));
+  const commentaryStamp = stampRows(html).find(row => row.includes(turnEnd));
+  assert.ok(commentaryStamp?.includes("Copy commentary"));
+  assert.equal(count(html, /aria-label="Copy commentary"/gu), 1);
+  assert.equal(count(html, /data-thread-commentary-actions="end"/gu), 0);
+
+  const live = renderToStaticMarkup(createElement(ThreadTestTurn, {
+    threadId: "thread",
+    turn: { ...settledTurn([user("initial"), commentary("closing", "still going"), user("later")]), completedAt: null, status: "inProgress" },
+  }));
+  assert.equal(count(live, /data-thread-commentary-actions="end"/gu), 1);
+  assert.ok(!stampRows(live).some(row => row.includes("Copy commentary")));
+});
+
+test("only the bubble right above a user message's stamp copies from the stamp row", () => {
+  const split: Extract<ThreadItem, { type: "userMessage" }> = {
+    ...user("initial"), content: [{ text: "attached todo\n\n=====\n\nmy words", text_elements: [], type: "text" }],
+  };
+  const html = renderToStaticMarkup(createElement(ThreadTestTurn, { threadId: "thread", turn: settledTurn([split]) }));
+  assert.equal(count(html, /aria-label="Copy message"/gu), 2);
+  assert.equal(stampRows(html).filter(row => row.includes("Copy message")).length, 1);
 });
 
 test("a turn a compaction ends carries on into the fresh session, so it has no end stamp", () => {

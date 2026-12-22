@@ -2,7 +2,8 @@
  * Exports:
  * - ThreadAgentMessageItem: one agent message as streamed markdown (a typewriter caret holds its spot before text shows), with commentary copy rows;
  *   marked while the composer shows a questionnaire asked after it.
- * - ThreadAgentCommentarySequence: consecutive commentary as one hover group, so a merged prose run's copy row appears from any of its items.
+ * - ThreadAgentCommentarySequence: consecutive commentary as one hover group, so a merged prose run's copy row appears from any of its items;
+ *   when it ends the turn, the turn-end stamp sits under it with the last run's copy beside it.
  * - ThreadIncomingAgentMessageRuns: one bubble per run of consecutive same-sender incoming messages, stamped with the run's latest message.
  * Keep runtime exports component-only for React Refresh.
  */
@@ -18,7 +19,7 @@ import { resolveWorkbenchSubagentCommandTargets } from "../../../../workbench/th
 import MarkdownRender from "../../../ui/MarkdownRender";
 import { useTranscript } from "../../use-transcript";
 import { getThreadEntryMotionIdentity } from "../ThreadEntryMotionController";
-import ThreadCommentaryActionRow from "../ThreadCommentaryActionRow";
+import ThreadCommentaryActionRow, { ThreadCommentaryCopyButton } from "../ThreadCommentaryActionRow";
 import ThreadComponent from "../ThreadComponent";
 import ThreadIncomingAgentMessageItem from "../ThreadIncomingAgentMessageItem";
 import { ThreadMarkdownSectionActionsProvider } from "../ThreadMarkdownSectionActions";
@@ -84,12 +85,17 @@ export function ThreadAgentCommentarySequence ({
   animateEntries,
   isMostRecent,
   items,
+  turnEndAt = null,
 }: {
   animateEntries: boolean;
   isMostRecent: boolean;
   items: readonly AgentCommentaryItem[];
+  /** When the turn ended, stamped under the sequence, which ends the turn; the last prose run's copy joins its row. */
+  turnEndAt?: number | null;
 }) {
   const copyRuns = useMemo(() => buildThreadCommentaryRuns(items.map(item => stripWorkbenchTurnEndMarker(item.text))), [items]);
+  const lastIndex = items.length - 1;
+  const stampCopyMarkdown = turnEndAt === null || !Number.isFinite(turnEndAt) ? null : copyRuns[lastIndex]?.endCopyMarkdown ?? null;
   return (
     <div className="group/commentary">
       {items.map((item, index) => (
@@ -97,14 +103,19 @@ export function ThreadAgentCommentarySequence ({
           {(animate) => (
             <ThreadEntryAnimation play={animate}>
               <ThreadAgentMessageItem
-                copyRuns={copyRuns[index]}
-                isMostRecent={isMostRecent && index === items.length - 1}
+                copyRuns={index === lastIndex && stampCopyMarkdown ? { ...copyRuns[index]!, endCopyMarkdown: null } : copyRuns[index]}
+                isMostRecent={isMostRecent && index === lastIndex}
                 item={item}
               />
             </ThreadEntryAnimation>
           )}
         </ThreadEntryMotion>
       ))}
+      <ThreadMessageTimestamp
+        actions={stampCopyMarkdown ? <ThreadCommentaryCopyButton markdown={stampCopyMarkdown} /> : undefined}
+        className="mt-1"
+        timestampSeconds={turnEndAt}
+      />
     </div>
   );
 }

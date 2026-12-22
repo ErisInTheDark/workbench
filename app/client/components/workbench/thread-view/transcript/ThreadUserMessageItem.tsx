@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default ThreadUserMessageItem: one user message as right-aligned bubbles (references, steer state, copy, undelivered-steer and
+ * - default ThreadUserMessageItem: one user message as right-aligned bubbles (references, steer state, copy, the last bubble's beside its time, undelivered-steer and
  *   reaction-picks send-now actions), led by the cards of agent messages and background answers (or set-asides) it carries, or the agent
  *   message, screenshot steer or held questionnaire answer it is; words or answers a personal agent sent for the user name that agent.
  * - ThreadUserMessageSequence: consecutive steers merged into one bubble stamped with the last one's time; answers and personal
@@ -297,6 +297,8 @@ export default function ThreadUserMessageItem ({
     };
   };
   if (!bubbles.length) return carriedCards.length || answerCards.length ? <>{carriedCards}{answerCards}</> : null;
+  // The last bubble's copy joins the stamp's row right beneath it; its steer actions stay in its hover row.
+  const stampCopyMarkdown = !delegate && startedAt !== null && Number.isFinite(startedAt) ? getUserMessageCopyMarkdown(bubbles.at(-1)!) : null;
   return (
     <>
       {carriedCards}
@@ -319,14 +321,21 @@ export default function ThreadUserMessageItem ({
               actions={steerState === "unsent" && bubbleIndex === bubbles.length - 1
                 ? <UndeliveredSteerActions items={sourceItems ?? [item]} />
                 : undefined}
-              markdown={getUserMessageCopyMarkdown(bubble)}
+              markdown={stampCopyMarkdown !== null && bubbleIndex === bubbles.length - 1 ? "" : getUserMessageCopyMarkdown(bubble)}
               side="right"
             />
           </div>
         ))}
         {delegate ? (
           <ThreadDelegateAttribution delegate={delegate} timestampSeconds={startedAt} />
-        ) : <ThreadMessageTimestamp align="right" className="-mt-1" timestampSeconds={startedAt} />}
+        ) : (
+          <ThreadMessageTimestamp
+            actions={stampCopyMarkdown ? <ThreadBubbleCopyButton markdown={stampCopyMarkdown} placement="stamp" side="right" /> : undefined}
+            align="right"
+            className="-mt-1"
+            timestampSeconds={startedAt}
+          />
+        )}
       </section>
     </>
   );

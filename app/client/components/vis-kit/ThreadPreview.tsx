@@ -2,7 +2,7 @@
  * Exports:
  * - default ThreadPreview: a real Workbench transcript inside a vis page, from render-lab shorthand items; MCP calls are
  *   presented by the given skill matcher functions and draw the given skill components, as the app would, with optional
- *   transcript context (subagents, related threads), live or finished; items added later enter as they would live. The agent's
+ *   transcript context (subagents, related threads), live or finished, optionally timed; items added later enter as they would live. The agent's
  *   headless checks see every run, step and card open. A footer, such as the real composer, sits under it as in a thread view.
  */
 "use client";
@@ -11,7 +11,7 @@ import { createElement, useEffect, useMemo, useState, useSyncExternalStore, type
 import type { JsonValue } from "workbench-shared/workbench/thread/workbench-thread-items";
 import ThreadTextPresentationController from "../../workbench/thread/ThreadTextPresentationController";
 import ThreadTextPresentationContext from "../workbench/ThreadTextPresentationContext";
-import { createThreadRenderFixture } from "../workbench/thread-view/thread-render-lab-input";
+import { createThreadRenderFixture, type ThreadRenderFixtureTimes } from "../workbench/thread-view/thread-render-lab-input";
 import { ThreadComponentFrame } from "../workbench/thread-view/ThreadComponentTree";
 import ThreadItemActionsContext, { readOnlyThreadItemActions } from "../workbench/thread-view/ThreadItemActionsContext";
 import ThreadRenderLabBoundary from "../workbench/thread-view/ThreadRenderLabBoundary";
@@ -36,8 +36,10 @@ function revisionOf(text: string) {
 }
 
 export default function ThreadPreview({
-  agentExpanded = true, className, components = {}, context, footer, items, live = false, matchers = [], open = false,
+  agentExpanded = true, className, components = {}, context, footer, items, live = false, matchers = [], open = false, times,
 }: {
+  /** When the turn started and ended, in epoch seconds, so its message and turn-end timestamps draw. */
+  times?: ThreadRenderFixtureTimes;
   /** Sizes the scroll viewport, such as a fixed height so a footer composer can stick. */
   className?: string;
   /** Real thread chrome under the transcript, such as a sticky `ThreadComposer`. */
@@ -67,9 +69,9 @@ export default function ThreadPreview({
   const failures = useSyncExternalStore(skillMcpMatchers.subscribe, () => skillMcpMatchers.failures, () => skillMcpMatchers.failures);
   const itemsKey = JSON.stringify(items);
   const fixture = useMemo(() => {
-    try { return { thread: withThreadRenderStatus(createThreadRenderFixture([...items]), live ? "inProgress" : "preserve"), error: null }; }
+    try { return { thread: withThreadRenderStatus(createThreadRenderFixture([...items], times), live ? "inProgress" : "preserve"), error: null }; }
     catch (error) { return { thread: null, error: error instanceof Error ? error.message : String(error) }; }
-  }, [itemsKey, live]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [itemsKey, live, times?.startedAt, times?.completedAt]); // eslint-disable-line react-hooks/exhaustive-deps
   const preview = useMemo<ThreadSkillComponentPreview>(() => ({ component, fallback, inline, props }) => {
     const Component = components[component];
     if (!Component) {

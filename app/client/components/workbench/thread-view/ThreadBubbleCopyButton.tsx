@@ -1,12 +1,13 @@
 /*
  * Exports:
  * - threadBubbleControlClassName: shared look for icon buttons in a bubble's hover row.
- * - default ThreadBubbleCopyButton: copy the explicit source Markdown of one aligned user bubble with shared feedback, followed by optional extra bubble actions; the row shows on hover/focus, or always on coarse touch when touchVisible.
+ * - default ThreadBubbleCopyButton: copy the explicit source Markdown of one aligned user bubble with shared feedback, followed by optional extra bubble actions; the row shows on hover/focus, or always on coarse touch when touchVisible; or the lone copy button for the timestamp row beneath the bubble.
  */
 "use client";
 
 import { useCallback, useEffect, useRef, type ReactNode } from "react";
 
+import IconButton from "../../ui/IconButton";
 import { CheckIcon, CopyIcon, WarningIcon } from "../workbench-icons";
 import { bubbleCopyFeedbackController } from "./bubble-copy";
 
@@ -22,12 +23,15 @@ export const threadBubbleControlClassName = [
 export default function ThreadBubbleCopyButton({
   actions,
   markdown,
+  placement = "hover",
   side,
   touchVisible = false,
 }: {
   /** Extra icon buttons shown in the same hover row, after copy; a `role="alert"` child keeps the row visible. */
   actions?: ReactNode;
   markdown: string;
+  /** `hover` floats over the bubble's top edge; `stamp` is the lone copy button for the timestamp row beneath it. */
+  placement?: "hover" | "stamp";
   side: "left" | "right";
   /** Keeps the row visible on coarse touch, where hover cannot reveal it, for actions that must stay findable like stopping a command. */
   touchVisible?: boolean;
@@ -51,6 +55,24 @@ export default function ThreadBubbleCopyButton({
 
   const hasMarkdown = Boolean(markdown.trim());
   if (!hasMarkdown && !actions) return null;
+  if (placement === "stamp") {
+    if (!hasMarkdown) return null;
+    return (
+      <IconButton
+        ref={setButtonRef}
+        className="group data-[thread-bubble-copy-state=copied]:text-success data-[thread-bubble-copy-state=failed]:text-danger"
+        data-thread-bubble-copy-button="true"
+        data-thread-bubble-copy-side={side}
+        data-thread-bubble-copy-state="idle"
+        display="hover-border"
+        label="Copy message"
+        onClick={(event) => { copyMarkdown(event.currentTarget); }}
+        size="compact"
+      >
+        <CopyStateIcons size={14} />
+      </IconButton>
+    );
+  }
   return (
     <div
       className={[
@@ -81,17 +103,25 @@ export default function ThreadBubbleCopyButton({
           copyMarkdown(event.currentTarget);
         }}
       >
-        <span className="block group-data-[thread-bubble-copy-state=copied]:hidden group-data-[thread-bubble-copy-state=failed]:hidden">
-          <CopyIcon size={16} />
-        </span>
-        <span className="hidden group-data-[thread-bubble-copy-state=copied]:block">
-          <CheckIcon size={16} />
-        </span>
-        <span className="hidden group-data-[thread-bubble-copy-state=failed]:block">
-          <WarningIcon size={16} />
-        </span>
+        <CopyStateIcons size={16} />
       </button> : null}
       {actions}
     </div>
+  );
+}
+
+function CopyStateIcons({ size }: { size: 14 | 16 }) {
+  return (
+    <>
+      <span className="block group-data-[thread-bubble-copy-state=copied]:hidden group-data-[thread-bubble-copy-state=failed]:hidden">
+        <CopyIcon size={size} />
+      </span>
+      <span className="hidden group-data-[thread-bubble-copy-state=copied]:block">
+        <CheckIcon size={size} />
+      </span>
+      <span className="hidden group-data-[thread-bubble-copy-state=failed]:block">
+        <WarningIcon size={size} />
+      </span>
+    </>
   );
 }
