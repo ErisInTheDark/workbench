@@ -19,7 +19,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ARC_HELD_FRAME_TYPE, decodeArcHeldFrame } from "./arc-held-wire.mjs";
-import { ARC_TREE_MANIFEST_ENV, ARC_TREE_PRELOAD_OPTION } from "./arc-tree-manifest.mjs";
+import { withoutArcTreePreload } from "./arc-tree-manifest.mjs";
 import resolveWorkbenchDataRoot from "./workbench-data-root.mjs";
 import { daemonGitArcIdentity, readDaemonEndpoint } from "./workbench-daemon.mjs";
 
@@ -88,7 +88,7 @@ export async function requestArcHeldFrame(request, { env = process.env, ...optio
  */
 function runScript(input) {
   return spawnSync(process.execPath, [SCRIPT], {
-    env: { ...process.env, [ARC_TREE_MANIFEST_ENV]: "", NODE_OPTIONS: (process.env.NODE_OPTIONS ?? "").replace(ARC_TREE_PRELOAD_OPTION, "").trim() },
+    env: withoutArcTreePreload(process.env),
     input: JSON.stringify(input),
     maxBuffer: MAX_ANSWER_BYTES,
   });

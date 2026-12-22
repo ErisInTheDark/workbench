@@ -3,6 +3,7 @@
  * Exports:
  * - ARC_TREE_MANIFEST_ENV: environment variable naming the manifest Node processes preload.
  * - ARC_TREE_PRELOAD_OPTION: the `NODE_OPTIONS` entry that installs ./arc-tree-preload.mjs.
+ * - withoutArcTreePreload: an environment that starts Node without the arc tree preload, other options kept.
  * - arcTreePathKey: comparable key for an absolute path on this platform's file system.
  * - writeArcTreeManifest: write (or reuse) a content-addressed arc-held frame for ./arc-tree-preload.mjs and prune stale ones.
  * - readArcTreeManifest: a manifest's shipped bytes (null where the arc tree lacks the path), its disk-verified paths,
@@ -18,6 +19,16 @@ import { decodeArcHeldFrame, encodeArcHeldFrame } from "./arc-held-wire.mjs";
 
 export const ARC_TREE_MANIFEST_ENV = "WORKBENCH_ARC_OVERLAY_MANIFEST";
 export const ARC_TREE_PRELOAD_OPTION = `--import ${new URL("./arc-tree-preload.mjs", import.meta.url).href}`;
+
+/**
+ * `env` without the arc tree preload, keeping every other Node option.
+ * @param {NodeJS.ProcessEnv} env @returns {NodeJS.ProcessEnv}
+ */
+export function withoutArcTreePreload(env) {
+  const { [ARC_TREE_MANIFEST_ENV]: _manifest, NODE_OPTIONS: options, ...rest } = env;
+  const remaining = (options ?? "").replace(ARC_TREE_PRELOAD_OPTION, "").trim();
+  return remaining ? { ...rest, NODE_OPTIONS: remaining } : rest;
+}
 const MANIFEST_VERSION = 4;
 const MANIFEST_SUFFIX = ".wbheld";
 /** Published manifests and the temporary files writes leave behind when killed; nothing else in the directory. */

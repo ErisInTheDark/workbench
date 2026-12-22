@@ -30,6 +30,7 @@ export const WORKBENCH_INSTRUCTION_SENTINEL = "WORKBENCH_MANAGED_INSTRUCTION_REQ
 import Database from "better-sqlite3";
 import { createSpawnOptions } from "../../daemon/server/process-helpers";
 import { readArcTreeCopyView } from "../arc-tree-copies";
+import { withoutArcTreePreload } from "../../package/arc-tree-manifest.mjs";
 import IsolatedWorkbenchProcess from "./IsolatedWorkbenchProcess";
 import WorkbenchAppRpcClient from "../../app/client/workbench/app/WorkbenchAppRpcClient";
 import WorkbenchWorkspaceClient from "../../app/client/workbench/app/WorkbenchWorkspaceClient";
@@ -602,7 +603,9 @@ stream_max_retries = 0
 
   private environment(projectRootPath: string): NodeJS.ProcessEnv {
     const env: NodeJS.ProcessEnv = {
-      ...process.env, CODEX_HOME: path.join(this.root, "codex"), WORKBENCH_LIBRARY_ROOT: path.join(this.root, "library"),
+      // The fixture copy already lays the caller's arc tree over its sources; the preload would reach the live daemon.
+      ...withoutArcTreePreload(process.env),
+      CODEX_HOME: path.join(this.root, "codex"), WORKBENCH_LIBRARY_ROOT: path.join(this.root, "library"),
       CLAUDE_CONFIG_DIR: path.join(this.root, "claude"),
       ...(this.claudeModelEndpoint ? { WORKBENCH_CLAUDE_FAKE_ENDPOINT: this.claudeModelEndpoint } : {}),
       HOME: path.join(this.root, "user"), USERPROFILE: path.join(this.root, "user"),
