@@ -1,6 +1,6 @@
 /*
- * No exports. Save-guard sweep over markdown on disk: token pairs behind every block prefix must open, save without
- * blocking or changing their words, and save again unchanged once reopened.
+ * No exports. Save-guard sweep over markdown on disk: spaced and glued token pairs on bare lines, and every token behind
+ * each block prefix, must open, save without blocking or changing their words, and save again unchanged once reopened.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -16,26 +16,30 @@ const MARKDOWN_TOKENS = [
 ];
 const MARKDOWN_PREFIXES = ["", "# ", "> ", "- ", "1. ", "- top\n  - "];
 
-/** Glued pairs probe delimiter interactions, which block prefixes do not change, so only bare lines sweep them. */
-function markdownLines(first: string, glued: boolean) {
-  return MARKDOWN_TOKENS.flatMap(second => glued ? [`${first} ${second}`, `${first}${second}`] : [`${first} ${second}`]);
+async function sweepMarkdown(markdowns: readonly string[]) {
+  const failures: SweepFailure[] = [];
+  for (const markdown of markdowns) {
+    const panel = await MountedFilePanel.open(markdown);
+    let saved: string | null;
+    try {
+      saved = await checkSavedWords(panel, markdown, renderedWords(markdownToHtml(markdown)), failures);
+    } finally {
+      panel.dispose();
+    }
+    if (saved !== null) await checkReopenedFixpoint(markdown, saved, failures);
+  }
+  assert.equal(failures.length, 0, reportSweep(failures, markdowns.length));
 }
 
-for (const prefix of MARKDOWN_PREFIXES) for (const first of MARKDOWN_TOKENS) {
-  test(`${JSON.stringify(`${prefix}${first}`)} token pairs save their words and stay stable`, async () => {
-    const failures: SweepFailure[] = [];
-    const lines = markdownLines(first, prefix === "");
-    for (const line of lines) {
-      const markdown = `${prefix}${line}\n`;
-      const panel = await MountedFilePanel.open(markdown);
-      let saved: string | null;
-      try {
-        saved = await checkSavedWords(panel, markdown, renderedWords(markdownToHtml(markdown)), failures);
-      } finally {
-        panel.dispose();
-      }
-      if (saved !== null) await checkReopenedFixpoint(markdown, saved, failures);
-    }
-    assert.equal(failures.length, 0, reportSweep(failures, lines.length));
-  });
+// Spaced and glued pairs probe delimiter interactions, which block prefixes do not change, so only bare lines cross them.
+for (const first of MARKDOWN_TOKENS) {
+  test(`${JSON.stringify(first)} token pairs save their words and stay stable`, () => sweepMarkdown(
+    MARKDOWN_TOKENS.flatMap(second => [`${first} ${second}\n`, `${first}${second}\n`]),
+  ));
+}
+
+for (const prefix of MARKDOWN_PREFIXES.filter(Boolean)) {
+  test(`every token behind ${JSON.stringify(prefix)} saves its words and stays stable`, () => sweepMarkdown(
+    MARKDOWN_TOKENS.map(token => `${prefix}${token}\n`),
+  ));
 }

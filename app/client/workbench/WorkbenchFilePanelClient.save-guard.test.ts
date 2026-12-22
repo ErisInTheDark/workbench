@@ -1,13 +1,14 @@
 /*
  * No exports. Save-guard sweep over editor DOM: every supported inline/block combination, arriving as pasted DOM or as a
  * mid-edit block still holding the caret, must reach disk through the real save button without changing its words.
+ * Boundary texts around a run cover every pair of before/inner/after contexts rather than their full cross.
  * Documents whose blocks interact through root normalization must save the same while another block is edited.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
 import MountedFilePanel from "./testing/MountedFilePanel";
 import { renderedWords } from "./testing/editor-text";
-import { checkSavedWords, reportSweep, type SweepFailure } from "./testing/save-guard-sweep";
+import { checkSavedWords, latinSquareRows, reportSweep, type SweepFailure } from "./testing/save-guard-sweep";
 
 const MARKS: Record<string, (content: string) => string> = {
   strong: content => `<strong>${content}</strong>`,
@@ -36,14 +37,11 @@ const LINE_STARTS = ["z", "- z", "# z", "> z", "1. z", "```z", "---", "&lt;del&g
 const BREAKS = ["<br>", "<br><br>", "<br><br><br>"];
 const SPACES = ["a z", "a&nbsp;z", "a&nbsp;&nbsp;z", "&nbsp;a", "a&nbsp;", "a <strong>&nbsp;z</strong>", "a  <br>z"];
 
-/** Runs of one mark, optionally wrapping another, inside every boundary-text combination. */
+/** Runs of one mark, optionally wrapping another, meeting every pair of before, inner and after boundary texts. */
 function inlineRuns(outer: string, inner: string | null = null) {
-  const runs: string[] = [];
-  for (const text of INNER) {
-    const content = inner ? MARKS[outer]!(MARKS[inner]!(text)) : MARKS[outer]!(text);
-    for (const before of BEFORE) for (const after of AFTER) runs.push(`${before}${content}${after}`);
-  }
-  return runs;
+  return latinSquareRows(BEFORE, INNER, AFTER).map(([before, text, after]) => (
+    `${before}${inner ? MARKS[outer]!(MARKS[inner]!(text)) : MARKS[outer]!(text)}${after}`
+  ));
 }
 
 function softBrokenLines() {

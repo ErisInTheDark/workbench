@@ -4,6 +4,7 @@
  * - checkSavedWords: press save on a mounted panel and record a failure unless it wrote markdown with the expected words.
  * - checkReopenedFixpoint: reopen saved markdown and record a failure unless saving it again writes the same file.
  * - reportSweep: summarise failures with a sample of every failure kind.
+ * - latinSquareRows: cover every pair of levels across three equal-length factors in n² rows instead of the n³ cross.
  */
 import { markdownToHtml } from "../markdown/markdown-html-render";
 import { renderedWords } from "./editor-text";
@@ -48,6 +49,13 @@ export async function checkReopenedFixpoint(input: string, saved: string, failur
   } finally {
     reopened.dispose();
   }
+}
+
+/** Row i, column j takes the third factor's level (i + j) mod n, so any two factors meet in every level pair exactly once. */
+export function latinSquareRows<A, B, C>(first: readonly A[], second: readonly B[], third: readonly C[]): Array<[A, B, C]> {
+  const size = first.length;
+  if (second.length !== size || third.length !== size) throw new Error("Latin square factors need equal level counts.");
+  return first.flatMap((a, row) => second.map((b, column): [A, B, C] => [a, b, third[(row + column) % size]!]));
 }
 
 /** Samples each failure kind separately so a common failure cannot hide a rarer one. */
