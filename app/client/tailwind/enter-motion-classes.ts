@@ -23,7 +23,7 @@ export const enterMotionClassName = `
 export const disclosureMotionClassName = `
   [interpolate-size:allow-keywords]
   details-content:(
-    h-0 overflow-clip opacity-0
+    h-0 overflow-x-visible overflow-y-clip opacity-0
     [transition:
       height var(--transition-duration-surface) var(--ease-surface),
       opacity var(--transition-duration-surface) var(--ease-surface),

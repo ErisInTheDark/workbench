@@ -195,9 +195,7 @@ function HomeFolderSubsection ({ children, kind }: {
   );
 }
 
-// Working and snoozed sections clip while they animate, so they widen by the folder bleed and pad their rows back in.
-const sectionDisclosureClassName = "-mx-1 mt-2 w-[calc(100%+0.5rem)] !max-w-none";
-const sectionSummaryClassName = "pl-3 text-[0.72rem] font-medium leading-[1.5] text-fg/muted";
+const sectionSummaryClassName = "pl-2 text-[0.72rem] font-medium leading-[1.5] text-fg/muted";
 
 /** Where a drop would land between rows: a hairline in manual sections, or a rounded line with a dot where it joins a folder. */
 function InsertionLine ({ dotted, section, selected }: { dotted: boolean; section: string; selected: boolean }) {
@@ -786,7 +784,7 @@ export default function WorkbenchThreadList ({
           <Disclosure
             {...motion.motionKey("section:working")}
             animated
-            className={sectionDisclosureClassName}
+            className="mt-2"
             keepMounted
             hideChevron
             open={workingThreadsOpen}
@@ -794,7 +792,7 @@ export default function WorkbenchThreadList ({
             summary={<span className="inline-flex items-center gap-2"><EllipsisIcon /><span>Working threads</span></span>}
             summaryClassName={sectionSummaryClassName}
           >
-            <ul className="m-0 flex flex-col gap-1 px-1 py-0">{renderItems(list.workingItems, "snoozed")}</ul>
+            <ul className="m-0 flex flex-col gap-1 p-0">{renderItems(list.workingItems, "snoozed")}</ul>
           </Disclosure>
         ) : null}
         {list.snoozedItems.length ? priorityTarget("snoozed") : null}
@@ -802,7 +800,7 @@ export default function WorkbenchThreadList ({
           <Disclosure
             {...motion.motionKey("section:snoozed")}
             animated
-            className={sectionDisclosureClassName}
+            className="mt-2"
             keepMounted
             hideChevron={true}
             open={preferences.snoozedThreadsOpen}
@@ -810,7 +808,7 @@ export default function WorkbenchThreadList ({
             summary={<span className="inline-flex items-center gap-2"><SnoozedThreadIcon /><span>Snoozed threads</span></span>}
             summaryClassName={sectionSummaryClassName}
           >
-            <div className="px-1">{renderSection(list.snoozedItems, "snoozed")}</div>
+            {renderSection(list.snoozedItems, "snoozed")}
           </Disclosure>
         ) : priorityTarget("snoozed")}
         {historyThreadCount ? (
@@ -826,7 +824,7 @@ export default function WorkbenchThreadList ({
               setDisclosureOpen("settledThreadsOpen", event.currentTarget.open);
             }}
             summary={<span className="inline-flex items-center gap-2"><CheckIcon /><span>Settled threads</span></span>}
-            summaryClassName="pl-2 text-[0.72rem] font-medium leading-[1.5] text-fg/muted"
+            summaryClassName={sectionSummaryClassName}
           >
             {renderSection(displayedHistoryItems.filter(item => item.itemKind !== "thread" || !archivedPlacementKeys.has(item.entry.threadKey)), "settled")}
             {settledRowsLoading ? <SidebarLoadingSkeleton ariaLabel="Loading settled threads" rows={settledRowsLoading} threadRows /> : null}
