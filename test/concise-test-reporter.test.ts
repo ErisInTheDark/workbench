@@ -44,6 +44,22 @@ test("a failed assertion reports its diff once, without the runner's wrapper or 
   assert.doesNotMatch(output, /\u001b\[/u);
 });
 
+test("one shared failure, such as a failed before hook, prints its details once and points later tests at it", async () => {
+  const { default: report } = await import("./concise-test-reporter.mjs");
+  const shared = new Error("hook-sentinel");
+  let output = "";
+  for await (const line of report((async function* () {
+    for (const name of ["first", "second", "third"]) {
+      yield { type: "test:fail", data: { file: "f.test.ts", name, details: { duration_ms: 1, error: shared } } };
+    }
+    yield { type: "test:fail", data: { file: "f.test.ts", name: "distinct", details: { duration_ms: 1, error: new Error("other-sentinel") } } };
+  })())) output += line;
+  assert.equal(output.split("hook-sentinel").length - 1, 1, output);
+  assert.match(output, /FAIL f\.test\.ts :: third[^\n]*\n[^\n]*same failure as f\.test\.ts :: first/u);
+  assert.match(output, /other-sentinel/u);
+  assert.match(output, /FAILURES \(4\)/u);
+});
+
 for (const scenario of [
   { name: "silent passing tests", body: "", succeeds: true },
   { name: "uncaptured stdout", body: "process.stdout.write('stdout sentinel\\n');", succeeds: false },

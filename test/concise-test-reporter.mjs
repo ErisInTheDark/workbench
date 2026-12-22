@@ -66,6 +66,8 @@ export default async function* conciseTestReporter(source) {
   const activeByFile = new Map();
   const noise = [];
   const slow = [];
+  /** A shared failure, such as a failed before hook, fails every test with the same text: its details print once. */
+  const reported = new Map();
   const counts = { fail: 0, pass: 0, skip: 0, tests: 0 };
   let failureCharacters = 0;
   let omittedNoiseCharacters = 0;
@@ -82,10 +84,17 @@ export default async function* conciseTestReporter(source) {
       if (elapsed >= SLOW_TEST_THRESHOLD_MS) slow.push({ elapsed, file: location(data), name: testName(data) });
       if (event.type === "test:fail") {
         counts.fail += 1;
-        const bounded = boundedFailure(errorText(data), FAILURE_TOTAL_LIMIT - failureCharacters);
-        failureCharacters += bounded.text.length;
-        const truncation = bounded.omitted > 0 ? `\n[truncated ${bounded.omitted} failure characters]` : "";
-        yield `FAIL ${location(data)} :: ${testName(data)} (${elapsed.toFixed(1)}ms)\n${bounded.text}${truncation}\n`;
+        const text = errorText(data);
+        const firstReport = reported.get(text);
+        const header = `FAIL ${location(data)} :: ${testName(data)} (${elapsed.toFixed(1)}ms)\n`;
+        if (firstReport) yield `${header}[same failure as ${firstReport}]\n`;
+        else {
+          reported.set(text, `${location(data)} :: ${testName(data)}`);
+          const bounded = boundedFailure(text, FAILURE_TOTAL_LIMIT - failureCharacters);
+          failureCharacters += bounded.text.length;
+          const truncation = bounded.omitted > 0 ? `\n[truncated ${bounded.omitted} failure characters]` : "";
+          yield `${header}${bounded.text}${truncation}\n`;
+        }
       } else if (data.skip !== undefined || data.todo !== undefined) counts.skip += 1;
       else counts.pass += 1;
       if (activeByFile.get(location(data)) === testName(data)) activeByFile.delete(location(data));
