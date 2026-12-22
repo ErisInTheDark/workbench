@@ -199,7 +199,9 @@ function createWorkbenchCoreFeature(
   /** Built once subagents, Git arcs and thread state exist; earlier owners read it at call time. */
   let taskSlicesBuilt: WorkbenchTaskSliceController | null = null;
   const undeliveredMessagesOwner = {};
-  const { admission, autoCompact, autoResume, compaction, handoffs: threadHandoffs, continuations, turnLiveness, turnSettlement } = turns;
+  const {
+    admission, autoCompact, autoResume, compaction, handoffs: threadHandoffs, heldTurnEnds, continuations, turnLiveness, turnSettlement,
+  } = turns;
   const { transcriptReader, transcriptReconciliation } = turns;
   const facts = new WorkbenchThreadFactsFeature({
     context, database, lookup, projectCatalog, settings, run, lease,
@@ -642,6 +644,23 @@ function createWorkbenchCoreFeature(
       await run("browseExecution", execution => execution.cleanupStaleInactiveSessions(options), "Browse stale-session cleanup");
     },
   });
+  /** Apply one provider observation to thread lifecycle and its owners; a held turn end replays here once nothing carries its work. */
+  const settleObservation = async (...[harness, observed]: Parameters<DaemonRuntimeObjects["providerObservations"]["observe"]>) => {
+    const observation = await threadStateFeature.observeProviderNotification(harness, observed);
+    if (!lease.isCurrent()) return null;
+    const lifecycle = observation?.lifecycle ?? null;
+    // Yielded shells and connected thread MCP servers belong to their turn, and to the turn continuing its work.
+    if (observed.lifecycle?.event?.kind === "turnCompleted") {
+      const threadId = observed.lifecycle.threadId;
+      getProcessWorkbenchAgentMcpRequestRegistry().stopBackgroundShells(threadId);
+      void mcpServers.endTurn(threadId).catch((error: unknown) =>
+        logProcess({ source: "MCP", subject: "finished turn thread servers release", status: "failed", error }));
+    }
+    continuations.observe(harness, observed, lifecycle);
+    autoResume.observe(observed);
+    if (observed.accountChanged) autoResume.accountChanged(harness);
+    return lifecycle;
+  };
   const registrations: Pick<DaemonRuntimeObjects, typeof WORKBENCH_CORE_FEATURE_KEYS[number]> = {
     agentContext,
     approvals,
@@ -668,22 +687,14 @@ function createWorkbenchCoreFeature(
         if (!lease.isCurrent()) return null;
         stats.observeProviderNotification(harness, observed);
         accountLimits.noteActivity(harness);
-        const observation = await threadStateFeature.observeProviderNotification(harness, observed);
-        if (!lease.isCurrent()) return null;
-        const lifecycle = observation?.lifecycle ?? null;
-        // Yielded shells and connected thread MCP servers belong to their turn.
-        if (observed.lifecycle?.event?.kind === "turnCompleted") {
-          const threadId = observed.lifecycle.threadId;
-          // Some providers' transcripts already read the turn ended before its end is recorded; their own end report is final.
-          void threadHandoffs.observeTurnSettled({ threadId, turnId: observed.lifecycle.event.turnId, state: observed.lifecycle.event.status });
-          getProcessWorkbenchAgentMcpRequestRegistry().stopBackgroundShells(threadId);
-          void mcpServers.endTurn(threadId).catch((error: unknown) =>
-            logProcess({ source: "MCP", subject: "finished turn thread servers release", status: "failed", error }));
-        }
-        continuations.observe(harness, observed, lifecycle);
-        autoResume.observe(observed);
-        if (observed.accountChanged) autoResume.accountChanged(harness);
-        return lifecycle;
+        const ended = observed.lifecycle?.event?.kind === "turnCompleted"
+          ? { threadId: observed.lifecycle.threadId, turnId: observed.lifecycle.event.turnId, state: observed.lifecycle.event.status }
+          : null;
+        // Some providers' transcripts already read the turn ended before its end is recorded; their own end report is final.
+        if (ended) void threadHandoffs.observeTurnSettled(ended);
+        // A turn compaction or refresh stopped to continue its work ends only if no turn carries that work.
+        if (ended && heldTurnEnds.hold(ended.threadId, ended.turnId, () => settleObservation(harness, observed))) return null;
+        return await settleObservation(harness, observed);
       },
     },
   };

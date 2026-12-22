@@ -3,7 +3,7 @@
  * - WorkbenchTurnContinuationTarget: one thread turn a hidden continuation follows.
  * - WorkbenchTurnContinuationOptions: lifecycle reads, interruption, hidden-turn admission, restart notice and failure ports.
  * - WorkbenchTurnAutoResume: what one auto resume sends, and its outcome callbacks.
- * - default WorkbenchTurnContinuationController: start hidden Workbench turns for every provider, waking agents whose turn ended unfinished, refreshing live turns on request and carrying out auto resumes; a stop cancels them. Tells a turn its provider resumed itself after a restart what happened.
+ * - default WorkbenchTurnContinuationController: start hidden Workbench turns for every provider, waking agents whose turn ended unfinished, refreshing live turns on request (holding the refreshed turn's end until its resume carries the work) and carrying out auto resumes; a stop cancels them. Tells a turn its provider resumed itself after a restart what happened.
  */
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchHarness } from "workbench-shared/types";
@@ -16,6 +16,7 @@ import {
 import { getWorkbenchAutoResumeCause, getWorkbenchLifecycleTurnId, type WorkbenchThreadLifecycle } from "workbench-shared/workbench/thread/thread-state";
 import type WorkbenchTurnRecoveryController from "../WorkbenchTurnRecoveryController";
 import type { WorkbenchProviderHiddenTurn } from "../providers/WorkbenchProviderHandle";
+import type WorkbenchHeldTurnEnds from "./WorkbenchHeldTurnEnds";
 
 export interface WorkbenchTurnContinuationTarget {
   threadId: WorkbenchThreadId;
@@ -24,6 +25,8 @@ export interface WorkbenchTurnContinuationTarget {
 
 export interface WorkbenchTurnContinuationOptions {
   coordinator: Pick<WorkbenchTurnRecoveryController, "schedule" | "shouldContinue">;
+  /** A refreshed turn's end waits until its resume carries the work, and applies when none does. */
+  heldEnds: Pick<WorkbenchHeldTurnEnds, "stopping" | "settle">;
   /** Canonical lifecycle and owning project; null when the thread is unknown. */
   readLifecycle(harness: WorkbenchHarness, threadId: WorkbenchThreadId): Promise<{
     projectId: ProjectId; lifecycle: WorkbenchThreadLifecycle;
@@ -103,15 +106,17 @@ export default class WorkbenchTurnContinuationController {
 
   /** Interrupt the live turn, then resume it in a fresh turn carrying current instructions and tools. Throws only when not scheduled. */
   refresh(harness: WorkbenchHarness, target: WorkbenchTurnContinuationTarget) {
+    let resumedByNewerTurn = false;
     this.schedule("thread refresh", harness, target, async (signal, threads) => {
       const current = await this.options.readLifecycle(harness, target.threadId);
       if (signal.aborted || !current || current.lifecycle.kind === "stopped") return false;
       const latest = await threads.latestTurn(target.threadId);
       // A message admitted after the interruption already resumed the agent.
-      if (latest?.id !== target.turnId) return false;
+      resumedByNewerTurn = latest?.id !== target.turnId;
+      if (resumedByNewerTurn) return false;
       if (await threads.isTurnLive(target.threadId, target.turnId)) throw new Error(`Interrupted turn ${target.turnId} did not stop.`);
       return true;
-    }, { id: `refresh:${target.turnId}`, input: createWorkbenchThreadRecoveryInput() }, true);
+    }, { id: `refresh:${target.turnId}`, input: createWorkbenchThreadRecoveryInput() }, () => resumedByNewerTurn);
   }
 
   /**
@@ -142,7 +147,8 @@ export default class WorkbenchTurnContinuationController {
     target: WorkbenchTurnContinuationTarget,
     isCurrent: (signal: AbortSignal, threads: ProviderTurnFacts) => Promise<boolean>,
     turn: { id: string; input: WorkbenchProviderHiddenTurn["input"] } & Partial<Omit<WorkbenchTurnAutoResume, "input">>,
-    interruptFirst = false,
+    /** Interrupt the turn first, holding its end; true from this once a newer turn carries the work instead. */
+    interruptFirst: (() => boolean) | null = null,
   ) {
     const abort = new AbortController();
     const signal = AbortSignal.any([this.generation.signal, abort.signal]);
@@ -160,8 +166,12 @@ export default class WorkbenchTurnContinuationController {
     signal.addEventListener("abort", () => { if (!task.admitting) release(); }, { once: true });
     try {
       this.options.coordinator.schedule(`${label} ${harness}:${target.threadId}`, signal, task.abort, async () => {
+        let carried = false;
         try {
-          if (interruptFirst) await this.options.interrupt(harness, target.threadId);
+          if (interruptFirst) {
+            this.options.heldEnds.stopping(target.threadId, target.turnId);
+            await this.options.interrupt(harness, target.threadId);
+          }
           if (signal.aborted) return;
           const admitted = await this.options.admitHiddenTurn(harness, {
             threadId: target.threadId, clientMessageId: createWorkbenchThreadRecoveryId(turn.id), input: turn.input,
@@ -172,6 +182,7 @@ export default class WorkbenchTurnContinuationController {
               return current;
             },
           });
+          carried = admitted === "started" || (admitted === "superseded" && interruptFirst?.() === true);
           if (admitted === "started") await turn.onStarted?.();
           if (admitted === "held") await turn.onHeld?.();
         } catch (error) {
@@ -181,6 +192,7 @@ export default class WorkbenchTurnContinuationController {
           const current = await this.options.readLifecycle(harness, target.threadId);
           if (current) await this.options.reportFailed(current.projectId, harness, target.threadId);
         } finally {
+          if (interruptFirst) this.options.heldEnds.settle(target.threadId, target.turnId, carried);
           release();
         }
       });

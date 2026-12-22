@@ -2,7 +2,7 @@
  * Exports:
  * - WorkbenchCoreTranscript: the transcript registration surface core owners use.
  * - WorkbenchHandoffParts: what compaction handoffs are built from, supplied by later-built owners.
- * - default WorkbenchTurnRuntimeFeature: build turn admission, liveness, compaction, auto-compaction, agent-driven handoff compaction, transcript reading and
+ * - default WorkbenchTurnRuntimeFeature: build turn admission, liveness, compaction, auto-compaction, agent-driven handoff compaction, held ends of turns compaction or refresh continue, transcript reading and
  *   reconciliation, unfinished-turn continuation, notices to turns a provider resumed itself, auto resume (with its durable usage-limit reset fact) and orphaned-turn settlement, and own runtime fact fan-out (including live shell queues, output and yields)
  *   plus the `threadRuntime` registration.
  */
@@ -30,6 +30,7 @@ import WorkbenchThreadAutoCompactController from "../turn/WorkbenchThreadAutoCom
 import WorkbenchThreadAutoResumeController from "../turn/WorkbenchThreadAutoResumeController";
 import WorkbenchThreadCompactionController from "../turn/WorkbenchThreadCompactionController";
 import WorkbenchThreadHandoffController, { type WorkbenchThreadHandoffPorts } from "../turn/WorkbenchThreadHandoffController";
+import WorkbenchHeldTurnEnds from "../turn/WorkbenchHeldTurnEnds";
 import WorkbenchThreadTurnLiveness from "../turn/WorkbenchThreadTurnLiveness";
 import WorkbenchTranscriptReader, { threadPayloadStatus } from "../transcript/WorkbenchTranscriptReader";
 import WorkbenchTranscriptReconciliationController from "../transcript/WorkbenchTranscriptReconciliationController";
@@ -61,6 +62,8 @@ export default class WorkbenchTurnRuntimeFeature {
   readonly compaction: WorkbenchThreadCompactionController;
   readonly autoCompact: WorkbenchThreadAutoCompactController;
   readonly handoffs: WorkbenchThreadHandoffController;
+  /** Ends of turns compaction or refresh stop only to continue their work in another turn. */
+  readonly heldTurnEnds: WorkbenchHeldTurnEnds;
   readonly transcriptReader: WorkbenchTranscriptReader;
   readonly transcriptReconciliation: WorkbenchTranscriptReconciliationController;
   readonly continuations: WorkbenchTurnContinuationController;
@@ -159,8 +162,10 @@ export default class WorkbenchTurnRuntimeFeature {
       return installedProvider(harness);
     };
     const threadsOf = async (threadId: string) => providers().get(await providerKey(threadId)).threads;
+    const heldTurnEnds = this.heldTurnEnds = new WorkbenchHeldTurnEnds(log);
     this.handoffs = new WorkbenchThreadHandoffController({
       isCurrent: () => ports.lease.isCurrent(),
+      heldEnds: heldTurnEnds,
       latestTurn: async threadId => {
         const threads = await threadsOf(threadId);
         const turn = await threads.latestTurn(threadId);
@@ -192,6 +197,8 @@ export default class WorkbenchTurnRuntimeFeature {
         if (outcome !== "started") {
           log({ source: "THREAD", subject: `${threadId} compaction continuation`, status: "refused", detail: `${outcome} after turn ${after}` });
         }
+        // Superseded means a running or newer turn already carries the work.
+        return outcome !== "held";
       },
       compact: async threadId => { await compaction.compact(threadId, { threads: await threadsOf(threadId) }); },
       queueBehind: async (threadId, done) => { await compaction.compactLive(threadId, { threads: await threadsOf(threadId) }, done); },
@@ -260,6 +267,7 @@ export default class WorkbenchTurnRuntimeFeature {
     });
     this.continuations = new WorkbenchTurnContinuationController({
       coordinator: ports.turnRecovery,
+      heldEnds: heldTurnEnds,
       readLifecycle: async (harness, threadId) => {
         const identity = await identities.resolve({ harness, threadId: ThreadReferenceSchema.parse(threadId) });
         if (!identity) return null;

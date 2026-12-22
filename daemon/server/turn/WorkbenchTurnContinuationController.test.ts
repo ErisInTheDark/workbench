@@ -9,6 +9,7 @@ import {
   isWorkbenchThreadRecoveryInput, isWorkbenchUnfinishedTurnInput,
 } from "workbench-shared/workbench/thread/thread-recovery-message";
 import WorkbenchTurnRecoveryController from "../WorkbenchTurnRecoveryController";
+import WorkbenchHeldTurnEnds from "./WorkbenchHeldTurnEnds";
 import WorkbenchTurnContinuationController, { type WorkbenchTurnContinuationOptions } from "./WorkbenchTurnContinuationController";
 
 const projectId = ProjectIdSchema.parse("00000000-0000-4000-8000-000000000003");
@@ -36,10 +37,16 @@ function fixture(options: {
   const events: string[] = [];
   const failures: string[] = [];
   const logs: string[] = [];
+  const heldEnds = new WorkbenchHeldTurnEnds(entry => { logs.push(formatProcessLog(entry)); });
   const owner = new WorkbenchTurnContinuationController({
     coordinator,
+    heldEnds,
     readLifecycle: async () => ({ projectId, lifecycle: options.lifecycle?.() ?? unfinished }),
-    interrupt: async () => { events.push("interrupt"); },
+    // The provider reports the interrupted turn's end while interrupting it.
+    interrupt: async () => {
+      events.push("interrupt");
+      if (!heldEnds.hold(threadId, turnId, async () => { events.push("end applied"); })) events.push("end not held");
+    },
     admitHiddenTurn: options.admit ?? (async (_harness, turn) => {
       const current = await turn.isCurrent({
         latestTurn: async () => (options.latest ? options.latest() : { id: turnId, status: "completed" }) as never,
@@ -106,7 +113,7 @@ test("refresh interrupts first, then resumes the same turn in a hidden turn", as
   const { owner, events, failures, idle } = fixture({ lifecycle: () => working, latest: () => ({ id: turnId, status: "interrupted" }) });
   owner.refresh("claude", { threadId, turnId });
   await idle();
-  assert.deepEqual(events, ["interrupt", "resume"]);
+  assert.deepEqual(events, ["interrupt", "resume"], "the refreshed turn's end never moves the thread");
   assert.deepEqual(failures, []);
 });
 
@@ -114,7 +121,7 @@ test("refresh yields to a message admitted after the interruption, but reports a
   const yielded = fixture({ latest: () => ({ id: "user-turn", status: "inProgress" }), live: () => true });
   yielded.owner.refresh("opencode", { threadId, turnId });
   await yielded.idle();
-  assert.deepEqual(yielded.events, ["interrupt"]);
+  assert.deepEqual(yielded.events, ["interrupt"], "the newer turn carries the work");
   assert.deepEqual(yielded.failures, []);
 
   const stuck = fixture({ latest: () => ({ id: turnId, status: "inProgress" }), live: () => true });
@@ -122,6 +129,18 @@ test("refresh yields to a message admitted after the interruption, but reports a
   await stuck.idle();
   assert.deepEqual(stuck.failures, [`opencode:${threadId}`]);
   assert.match(stuck.logs[0]!, /did not stop/u);
+  assert.deepEqual(stuck.events, ["interrupt", "end applied"]);
+});
+
+test("a refresh a stop overtakes applies the interrupted turn's end", async () => {
+  const stopped = fixture({
+    lifecycle: () => ({ kind: "stopped", reason: "userMarkedStopped", settled: false }),
+    latest: () => ({ id: turnId, status: "interrupted" }),
+  });
+  stopped.owner.refresh("claude", { threadId, turnId });
+  await stopped.idle();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(stopped.events, ["interrupt", "end applied"]);
 });
 
 test("auto resume starts only over a still-armed lifecycle with no live turn, never over a held question", async () => {

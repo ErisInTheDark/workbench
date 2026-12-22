@@ -14,6 +14,7 @@ import {
 } from "workbench-shared/workbench/thread/thread-compaction-handoff";
 import type { ContextCompactionProviderSwitch } from "workbench-shared/workbench/thread/workbench-thread-items";
 import type { WorkbenchTranscriptContextCompactionObservation } from "../database/transcript/workbench-transcript-types";
+import WorkbenchHeldTurnEnds from "./WorkbenchHeldTurnEnds";
 import WorkbenchThreadHandoffController, { type WorkbenchThreadHandoffPorts } from "./WorkbenchThreadHandoffController";
 
 const threadId = WorkbenchThreadIdSchema.parse("00000000-0000-4000-8000-000000000001");
@@ -37,6 +38,7 @@ const providerSwitch: ContextCompactionProviderSwitch = {
 
 function fixture({
   fullTokens = 1_000_000, selectedTokens = null as number | null, reportsWorkTurn = true, cold = false, switching = false,
+  compactFails = false, continues = true,
 } = {}) {
   const events: string[] = [];
   const waiters = new Map<string, Array<() => void>>();
@@ -58,8 +60,10 @@ function fixture({
   const startedTurns = [workTurn, resumeTurn, recoveryTurn];
   let starts = 0;
   let isCold = cold;
+  const heldEnds = new WorkbenchHeldTurnEnds(entry => { log(`log:${entry.subject}`); });
   const ports: WorkbenchThreadHandoffPorts = {
     isCurrent: () => true,
+    heldEnds,
     latestTurn: async () => latest,
     interrupt: async () => {
       log("interrupt");
@@ -83,8 +87,12 @@ function fixture({
     },
     continueTurn: async (_threadId, input, after) => {
       log(`continue after ${after === liveTurn ? "live" : after === workTurn ? "work" : after}:${input[0]?.type === "text" && input[0].text.startsWith("<wb:compaction-continue>")}`);
+      return continues;
     },
-    compact: async () => { log("compact"); },
+    compact: async () => {
+      log("compact");
+      if (compactFails) throw new Error("compaction failed");
+    },
     queueBehind: async (_threadId, done) => {
       log("queue opened");
       queued.push(done.then(() => { log("queue delivered"); }, () => { log("queue failed"); }));
@@ -127,6 +135,17 @@ function fixture({
     endTurn: (state: "completed" | "interrupted" | "failed", turnId = latest?.id ?? liveTurn) => {
       if (latest) latest = { ...latest, live: false };
       return owner.observeTurnSettled({ threadId, turnId, state });
+    },
+    /** Offer a turn's end as the daemon does; `applied` counts how often a held end was applied after all. */
+    ends: () => {
+      const offered = { applied: 0 };
+      return {
+        offered,
+        hold: (turnId = liveTurn) => heldEnds.hold(threadId, turnId, async () => { offered.applied += 1; log("end applied"); }),
+      };
+    },
+    idle: async () => {
+      while (owner.hasPendingWork()) await new Promise(resolve => setImmediate(resolve));
     },
   };
 }
@@ -526,4 +545,71 @@ test("retirement while reading the retiring turn prevents any later interrupt or
   await disposing;
   assert.ok(!f.events.includes("interrupt"));
   assert.ok(!f.events.includes("replaceSession"));
+});
+
+/** Force compaction, offering the stopped turn's end as the provider reports it during the interrupt. */
+async function forceHoldingEnd(f: ReturnType<typeof fixture>) {
+  const ends = f.ends();
+  const interrupt = f.ports.interrupt;
+  let held: boolean | null = null;
+  f.ports.interrupt = async id => {
+    await interrupt(id);
+    held = ends.hold();
+  };
+  await f.owner.observeUsage({ threadId, contextTokens: 1_000_000, modelContextWindow: null });
+  await f.idle();
+  await new Promise(resolve => setImmediate(resolve));
+  return { held, ends };
+}
+
+test("a forced compaction's stopped turn ends without moving the thread once the work continues", async () => {
+  const f = fixture();
+  const { held, ends } = await forceHoldingEnd(f);
+  assert.equal(held, true, "the stopped turn's end waits");
+  assert.ok(f.events.includes("continue after live:true"));
+  assert.equal(ends.hold(), true, "a late repeat is dropped too");
+  assert.equal(ends.offered.applied, 0);
+});
+
+test("a forced compaction that fails, or whose continuation is held, applies the stopped turn's end once", async () => {
+  for (const options of [{ compactFails: true }, { continues: false }]) {
+    const f = fixture(options);
+    const { held, ends } = await forceHoldingEnd(f);
+    assert.equal(held, true);
+    assert.equal(ends.offered.applied, 1, JSON.stringify(options));
+  }
+});
+
+test("a live compaction holds its turn's end; a stop, or the turn ending by itself, applies it", async () => {
+  const stopped = fixture();
+  await stopped.owner.start(threadId);
+  const stoppedEnds = stopped.ends();
+  assert.equal(stoppedEnds.hold(), true);
+  await stopped.owner.stop(threadId);
+  await stopped.settled();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(stoppedEnds.offered.applied, 1);
+
+  const ended = fixture();
+  await ended.owner.start(threadId);
+  const endedEnds = ended.ends();
+  assert.equal(endedEnds.hold(), true);
+  await ended.endTurn("completed");
+  await ended.idle();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(endedEnds.offered.applied, 1);
+  assert.ok(ended.events.indexOf("freshSession") < ended.events.indexOf("end applied"), "applied once the fresh session is in place");
+
+  const finished = fixture();
+  await finished.owner.start(threadId);
+  const finishedEnds = finished.ends();
+  await finished.owner.finish(threadId, null);
+  assert.equal(finishedEnds.hold(), true);
+  await finished.idle();
+  assert.equal(finishedEnds.offered.applied, 0, "the continuation carries the finished compaction's work");
+});
+
+test("a turn no compaction is stopping ends normally", () => {
+  const f = fixture();
+  assert.equal(f.ends().hold(workTurn), false);
 });

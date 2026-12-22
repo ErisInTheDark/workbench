@@ -5,7 +5,7 @@
  * - default WorkbenchThreadHandoffController: own agent-driven context compaction for every provider: context pressure (one notice,
  *   paced warnings and kept-short results past it, then a forced compaction at the selected window), the compaction session the
  *   `compaction_*` tools build (in the live turn or a hidden compaction turn), completion with a durable handoff before any interrupt,
- *   the move to a fresh native session, and the turn that continues the work.
+ *   the move to a fresh native session, and the turn that continues the work, which the ended live turn's end waits for.
  *   When the current session cannot be replayed (a cold provider cache, or a usage-limited provider) it builds the handoff itself and runs the hidden turn on the fresh session, recovering context there;
  *   a failed or interrupted hidden turn resumes once while warm, then recovers the same way. A stop fails the compaction. Also gives
  *   compaction context for a hidden turn its provider resumed itself after a restart. The fresh session runs on the provider the thread's
@@ -29,6 +29,7 @@ import { fillInstructionSlots } from "../lib/workbench/instructions/instruction-
 import type { WorkbenchTranscriptContextCompactionObservation } from "../database/transcript/workbench-transcript-types";
 import type { WorkbenchTranscriptContextUsage } from "../database/transcript/WorkbenchTranscriptController";
 import type { WorkbenchTranscriptTurnSettlement } from "../database/transcript/workbench-transcript-types";
+import type WorkbenchHeldTurnEnds from "./WorkbenchHeldTurnEnds";
 
 const INSTRUCTIONS = {
   request: "wb/compaction/request.md",
@@ -56,6 +57,8 @@ export function isWorkbenchCompactionStopped(error: unknown) {
 export interface WorkbenchThreadHandoffPorts {
   /** The owning reload generation remains available, including before its disposal begins. */
   isCurrent(): boolean;
+  /** The live turn a compaction ends belongs to it: its end waits until a turn continues the work, and applies when none does. */
+  heldEnds: Pick<WorkbenchHeldTurnEnds, "stopping" | "settle">;
   /** The thread's newest turn and whether it still runs; null before any turn. */
   latestTurn(threadId: WorkbenchThreadId): Promise<{ id: WorkbenchTurnId; live: boolean } | null>;
   interrupt(threadId: WorkbenchThreadId): Promise<void>;
@@ -71,8 +74,11 @@ export interface WorkbenchThreadHandoffPorts {
   revealTools(threadId: WorkbenchThreadId, toolIds: readonly string[]): Promise<string>;
   /** Start a hidden turn inside an admission the caller holds; it never changes thread lifecycle. */
   startCompactionTurn(threadId: WorkbenchThreadId, input: UserInput[], admission: WorkbenchThreadAdmissionTicket): Promise<WorkbenchTurnId>;
-  /** Start a hidden turn that continues the work, unless a turn runs or anything newer than `after` was admitted first. */
-  continueTurn(threadId: WorkbenchThreadId, input: UserInput[], after: WorkbenchTurnId): Promise<void>;
+  /**
+   * Start a hidden turn that continues the work, unless a turn runs or anything newer than `after` was admitted first. False when no
+   * turn carries the work, such as when a due compaction held it for the user.
+   */
+  continueTurn(threadId: WorkbenchThreadId, input: UserInput[], after: WorkbenchTurnId): Promise<boolean>;
   /** Compact between turns through the thread's compaction admission and queue. */
   compact(threadId: WorkbenchThreadId): Promise<void>;
   /** Hold the thread's messages in its compaction queue until `done` settles, then deliver them to the fresh session. */
@@ -226,10 +232,12 @@ export default class WorkbenchThreadHandoffController {
       const turn = await this.ports.latestTurn(threadId);
       if (!turn?.live) throw new Error("Compaction starts only inside a running turn.");
       session = this.#open(threadId, turn.id, "live", { ...await this.ports.readSwitch(threadId), admission: null });
+      this.ports.heldEnds.stopping(threadId, turn.id);
       try {
         await this.#mark(session, "started");
       } catch (error) {
         this.#close(session);
+        this.ports.heldEnds.settle(threadId, turn.id, false);
         throw error;
       }
       this.#track(this.ports.queueBehind(threadId, session.done.promise));
@@ -573,13 +581,17 @@ export default class WorkbenchThreadHandoffController {
     if (!this.#owns(session)) return;
     this.#close(session);
     session.done.resolve();
-    if (!session.continues) return;
+    if (session.mode !== "live") return;
+    let carried = false;
     try {
+      if (!session.continues) return;
       const text = await this.ports.instruction(threadId, INSTRUCTIONS.continue);
       if (!this.#isCurrent()) return;
-      await this.ports.continueTurn(threadId, createCompactionContinueInput(text), session.turnId);
+      carried = await this.ports.continueTurn(threadId, createCompactionContinueInput(text), session.turnId);
     } catch (error) {
       if (this.#isCurrent()) this.#warn(threadId, "continuation", error);
+    } finally {
+      this.ports.heldEnds.settle(threadId, session.itemTurnId, carried);
     }
   }
 
@@ -592,6 +604,7 @@ export default class WorkbenchThreadHandoffController {
       this.#warn(session.threadId, "failure record", recordError);
     }
     this.#close(session);
+    if (session.mode === "live") this.ports.heldEnds.settle(session.threadId, session.itemTurnId, false);
     session.done.reject(error);
   }
 
@@ -611,19 +624,25 @@ export default class WorkbenchThreadHandoffController {
   async #force(threadId: WorkbenchThreadId) {
     if (this.#forcing.has(threadId)) return;
     this.#forcing.add(threadId);
+    let stopped: WorkbenchTurnId | null = null;
+    let carried = false;
     try {
-      if (!(await this.ports.latestTurn(threadId))?.live) return;
-      if (!this.#isCurrent()) return;
+      const live = await this.ports.latestTurn(threadId);
+      if (!live?.live || !this.#isCurrent()) return;
+      stopped = live.id;
+      this.ports.heldEnds.stopping(threadId, stopped);
       await this.ports.interrupt(threadId);
       if (!this.#isCurrent()) return;
       await this.ports.compact(threadId);
       if (!this.#isCurrent()) return;
       const [text, latest] = await Promise.all([this.ports.instruction(threadId, INSTRUCTIONS.continue), this.ports.latestTurn(threadId)]);
       if (!this.#isCurrent()) return;
-      if (latest && !latest.live) await this.ports.continueTurn(threadId, createCompactionContinueInput(text), latest.id);
+      carried = latest?.live === true
+        || (latest !== null && await this.ports.continueTurn(threadId, createCompactionContinueInput(text), latest.id));
     } catch (error) {
       if (this.#isCurrent()) this.#warn(threadId, "forced compaction", error);
     } finally {
+      if (stopped) this.ports.heldEnds.settle(threadId, stopped, carried);
       this.#forcing.delete(threadId);
     }
   }
