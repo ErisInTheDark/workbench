@@ -9,6 +9,9 @@ export type LoaderAnimator = (target: "spin" | "brake" | "jitter" | "traveller" 
 type Track = { target: Exclude<Parameters<LoaderAnimator>[0], "spin">; frames: Keyframe[]; easing?: string };
 export type LoaderMotion = { weight: number; duration: number; tracks: () => Track[] };
 const ease = "cubic-bezier(.4,0,.2,1)";
+/** A move in drawing units, as a share of the 24-unit box each moving layer fills, so it scales with the icon. */
+const shift = (x: number, y: number) => `translate(${x / 24 * 100}%,${y / 24 * 100}%)`;
+const still = shift(0, 0);
 const directions = [[0, 1], [-.7075, .7075], [-1, 0], [-.7075, -.7075], [0, -1], [.7075, -.7075], [1, 0], [.7075, .7075]];
 const foldStarts = [0, 43.2, 88.3, 137.2, 193.7, 264.3, 362.6, 526.7];
 const bounceStarts = [0, 315, 445, 550, 650, 755, 885, 1200];
@@ -17,8 +20,8 @@ const collectorTimes = [[0, 1], [.175615, .536372], [.246039, .5735], [.300082, 
 function foldTracks(duration: number, times: (index: number) => number[]): Track[] {
   return directions.map(([x, y], target) => {
     const [start, hidden, restore, visible] = times(target);
-    const rest = { opacity: 1, transform: "translate(0px,0px)" };
-    const folded = { opacity: 0, transform: `translate(${x! * .8}px,${y! * .8}px)` };
+    const rest = { opacity: 1, transform: still };
+    const folded = { opacity: 0, transform: shift(x! * .8, y! * .8) };
     return { target, frames: [
       { ...rest, offset: 0 },
       { ...rest, offset: start! / duration, easing: ease },
@@ -73,11 +76,11 @@ const motions: LoaderMotion[] = [
     duration: 2100,
     tracks: (): Track[] => directions.map(([x, y], target) => {
       const start = bounceStarts[target]!;
-      const rest = { transform: "translate(0px,0px)" };
+      const rest = { transform: still };
       return { target, frames: [
         { ...rest, offset: 0 },
         { ...rest, offset: start / 2100, easing: "cubic-bezier(.2,.8,.3,1)" },
-        { transform: `translate(${x! * -1.8}px,${y! * -1.8}px)`, offset: (start + 320) / 2100, easing: ease },
+        { transform: shift(x! * -1.8, y! * -1.8), offset: (start + 320) / 2100, easing: ease },
         { ...rest, offset: (start + 900) / 2100 },
         { ...rest, offset: 1 },
       ] };
@@ -125,10 +128,10 @@ const motions: LoaderMotion[] = [
         { transform: "rotate(360deg)", offset: 1 },
       ] },
       { target: index, frames: [
-        { transform: "translate(0px,0px)", offset: 0, easing: "cubic-bezier(.4,0,.6,1)" },
-        { transform: `translate(${x}px,${y}px)`, offset: .25, easing: "cubic-bezier(.2,.8,.3,1)" },
-        { transform: `translate(${x! * -1.8}px,${y! * -1.8}px)`, offset: .36, easing: "cubic-bezier(.4,0,.6,1)" },
-        { transform: "translate(0px,0px)", offset: 1 },
+        { transform: still, offset: 0, easing: "cubic-bezier(.4,0,.6,1)" },
+        { transform: shift(x!, y!), offset: .25, easing: "cubic-bezier(.2,.8,.3,1)" },
+        { transform: shift(x! * -1.8, y! * -1.8), offset: .36, easing: "cubic-bezier(.4,0,.6,1)" },
+        { transform: still, offset: 1 },
       ] },
     ]),
   },
@@ -142,9 +145,9 @@ const motions: LoaderMotion[] = [
         { transform: `rotate(${index % 2 ? 360 : -360}deg)` },
       ] },
       { target: index, frames: [
-        { transform: "translate(0px,0px)", offset: 0, easing: "cubic-bezier(.7,0,.3,1)" },
-        { transform: `translate(${x! * -1.8}px,${y! * -1.8}px)`, offset: .5, easing: "cubic-bezier(.7,0,.3,1)" },
-        { transform: "translate(0px,0px)", offset: 1 },
+        { transform: still, offset: 0, easing: "cubic-bezier(.7,0,.3,1)" },
+        { transform: shift(x! * -1.8, y! * -1.8), offset: .5, easing: "cubic-bezier(.7,0,.3,1)" },
+        { transform: still, offset: 1 },
       ] },
     ]),
   },
@@ -175,17 +178,17 @@ const motions: LoaderMotion[] = [
       const travel = index % 2 ? -1.6 : 3.0;
       // Normalise the rounded diagonal directions for the approved radial distance.
       const length = Math.hypot(x!, y!);
-      const displaced = `translate(${x! / length * travel}px,${y! / length * travel}px)`;
+      const displaced = shift(x! / length * travel, y! / length * travel);
       return [
         { target: { rotation: index }, easing: "cubic-bezier(.42,0,.58,1)", frames: [
           { transform: "rotate(0deg)" },
           { transform: `rotate(${index % 2 ? 360 : -360}deg)` },
         ] },
         { target: index, frames: [
-          { transform: "translate(0px,0px)", opacity: 1, offset: 0, easing: "cubic-bezier(.4,0,.6,1)" },
+          { transform: still, opacity: 1, offset: 0, easing: "cubic-bezier(.4,0,.6,1)" },
           { transform: displaced, opacity: index % 2 ? 1 : .65, offset: .32 },
           { transform: displaced, opacity: index % 2 ? 1 : .65, offset: .68, easing: "cubic-bezier(.4,0,.6,1)" },
-          { transform: "translate(0px,0px)", opacity: 1, offset: 1 },
+          { transform: still, opacity: 1, offset: 1 },
         ] },
         { target: { selfRotation: index }, easing: "cubic-bezier(.42,0,.58,1)", frames: [
           { transform: "rotate(0deg)" },
@@ -209,7 +212,7 @@ const motions: LoaderMotion[] = [
       })) },
       ...glitchCircuits.flatMap(circuit => circuit.spokes.flatMap((target): Track[] => [
         { target, frames: circuit.shifts.map(([x, y], index) => ({
-          transform: `translate(${x}px,${y}px)`, offset: circuit.shiftTimes[index], easing: "steps(1,end)",
+          transform: shift(x!, y!), offset: circuit.shiftTimes[index], easing: "steps(1,end)",
         })) },
         { target, frames: circuit.opacity.map((opacity, index) => ({
           opacity, offset: circuit.opacityTimes[index], easing: circuit.opacityEasing,

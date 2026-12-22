@@ -2,6 +2,7 @@
  * Exports:
  * - IconProps: shared icon size and SVG attributes.
  * - SvgIconMode: how an icon's shapes paint: stroked outlines (Workbench's own icons) or filled (brand glyphs).
+ * - STROKE_PIXELS: outline weight rule shared by icons drawn outside SvgIcon.
  * - default SvgIcon: consistent icon sizing for any viewBox, outlined or filled, with optional scale-preserving viewport
  *   padding; outlines keep one line weight whatever the box's units.
  */
@@ -17,7 +18,7 @@ export type IconProps = Omit<ComponentPropsWithoutRef<"svg">, "height" | "mode" 
 export type SvgIconMode = "stroke" | "fill";
 
 /** Line weight in rendered pixels per icon pixel; at 16px a 24-unit outline is 2 units wide. */
-const STROKE_PIXELS = 32;
+export const STROKE_PIXELS = 32;
 
 export default function SvgIcon({ mode = "stroke", size = 16, viewBox = "0 0 24 24", viewportPadding = 0, ...props }: IconProps & {
   mode?: SvgIconMode;

@@ -1,29 +1,57 @@
+@layer base {
+  /* LoaderIcon's default box, ranked like an svg's size attributes so any utility on it still wins. */
+  [data-loader-icon] {
+    display: block;
+    position: relative;
+    flex-shrink: 0;
+    width: var(--loader-icon-size);
+    height: var(--loader-icon-size);
+  }
+}
+
+/*
+ * The band travels on a transformed strip rather than through background-position, so it moves on the compositor
+ * instead of repainting the page every frame. The strip is two 2x-wide tiles; sliding it one tile matches the old
+ * background-position sweep from 200% to 0% exactly.
+ */
 @utility workbench-skeleton {
   @apply fg-alpha/7;
+  position: relative;
+  overflow: hidden;
   background-color: var(--fg);
-  background-image: linear-gradient(
-    90deg,
-    var(--fg) 0%,
-    var(--fg) 36%,
-    color-mix(in srgb, var(--accent) 15%, transparent) 50%,
-    var(--fg) 64%,
-    var(--fg) 100%
-  );
-  background-size: 200% 100%;
-  animation: workbench-skeleton-shimmer 1.6s linear infinite;
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    left: 0;
+    width: 400%;
+    background-image: linear-gradient(
+      90deg,
+      var(--fg) 0%,
+      var(--fg) 36%,
+      color-mix(in srgb, var(--accent) 15%, transparent) 50%,
+      var(--fg) 64%,
+      var(--fg) 100%
+    );
+    background-size: 50% 100%;
+    animation: workbench-skeleton-shimmer 1.6s linear infinite;
+  }
 
   @media (prefers-reduced-motion: reduce) {
-    animation: none;
-    background-position: 50% 50%;
+    &::before {
+      animation: none;
+      transform: translateX(-12.5%);
+    }
   }
 }
 
 @keyframes workbench-skeleton-shimmer {
   from {
-    background-position: 200% 50%;
+    transform: translateX(-50%);
   }
 
   to {
-    background-position: 0% 50%;
+    transform: translateX(0);
   }
 }
