@@ -84,6 +84,8 @@ export default function PressDragSlider ({
       cancel();
     };
     const onScroll = () => {
+      // An inline range tracks its captured pointer wherever the page scrolls, including scrolls its own preview causes.
+      if (presentation === "inline") return;
       if (touch.current && !controller.isActive) {
         const box = control.current?.getBoundingClientRect();
         if (box) controller.cancelTouchHoldAfterMovement(Math.hypot(box.left - touch.current.left, box.top - touch.current.top));
@@ -110,7 +112,7 @@ export default function PressDragSlider ({
       window.visualViewport?.removeEventListener("resize", cancel);
       window.visualViewport?.removeEventListener("scroll", onScroll);
     };
-  }, [controller, onPreview, position, side]);
+  }, [controller, onPreview, position, presentation, side]);
 
   useEffect(() => {
     if (presentation !== "popover") return;
