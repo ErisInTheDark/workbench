@@ -940,6 +940,12 @@ function renderThreadBlock (
       return renderThreadDetailsBlock(block, options, keyPrefix);
     case "notice":
       return renderThreadNoticeBlock(block, options, keyPrefix);
+    case "color":
+      return (
+        <ThreadColorText block className={BLOCK_SPACING_CLASS} color={block.color} key={keyPrefix}>
+          {renderThreadMarkdownBlocks(block.text, options, `${keyPrefix}-content`)}
+        </ThreadColorText>
+      );
     case "comment":
       return (
         <p

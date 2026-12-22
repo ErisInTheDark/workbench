@@ -46,6 +46,8 @@ import {
     type WorkspaceFileLinkRoot,
 } from "./markdown-links";
 import {
+    isThreadColorBlockCloser,
+    readThreadColorBlockOpener,
     readThreadColorTag,
     readThreadIconMarker,
     type ThreadEmphasisColor,
@@ -73,6 +75,7 @@ export type ParsedBlock =
   | { type: "blockquote"; text: string }
   | { type: "plan"; text: string }
   | { type: "notice"; color: string; source: string; text: string; title: string }
+  | { type: "color"; color: ThreadTextColor | null; text: string }
   | { type: "details"; open: boolean; source: string; summary: string; text: string }
   | { type: "ul"; items: ParsedListItem[] }
   | { type: "ol"; items: ParsedListItem[] }
@@ -1362,6 +1365,33 @@ function parseThreadNoticeBlock(lines: string[], startIndex: number, options: Ma
   return options.partial ? noticeEndingAt(lines.length) : null;
 }
 
+/** Only an own-line closer ends the block; without one, settled text keeps reading the tags inline. */
+function parseThreadColorBlock(lines: string[], startIndex: number, options: MarkdownParseOptions) {
+  if ((options.profile ?? "editor") !== "thread") return null;
+  const opener = readThreadColorBlockOpener(lines[startIndex]!);
+  if (!opener) return null;
+
+  const colorEndingAt = (bodyEnd: number, end: number) => ({
+    block: { color: opener.color, text: lines.slice(startIndex + 1, bodyEnd).join("\n").trim(), type: "color" as const },
+    nextIndex: end,
+  });
+
+  let depth = 1;
+  const isFencedLine = createCodeFenceTracker();
+  for (let index = startIndex + 1; index < lines.length; index += 1) {
+    const line = lines[index]!;
+    if (isFencedLine(line)) continue;
+    if (readThreadColorBlockOpener(line)) depth += 1;
+    else if (isThreadColorBlockCloser(line) && --depth === 0) return colorEndingAt(index, index + 1);
+  }
+
+  return options.partial ? colorEndingAt(lines.length, lines.length) : null;
+}
+
+function isThreadStrayColorCloseLine(line: string, options: MarkdownParseOptions) {
+  return (options.profile ?? "editor") === "thread" && isThreadColorBlockCloser(line);
+}
+
 const THREAD_DETAILS_OPEN_LINE_PATTERN = /^<details( open)?>$/;
 const THREAD_DETAILS_CLOSE_LINE_PATTERN = /^<\/details>$/;
 const THREAD_DETAILS_SUMMARY_LINE_PATTERN = /^<summary>(.*?)<\/summary>$/;
@@ -1649,6 +1679,21 @@ function parseBlocksFromLines(
       continue;
     }
 
+    const colorBlock = parseThreadColorBlock(lines, index, options);
+    if (colorBlock) {
+      maybePushCommentBreak(blocks, blankLineCount, "color");
+      maybePushStandardBreak(blocks, blankLineCount, "color");
+      blankLineCount = 0;
+      blocks.push(colorBlock.block);
+      index = colorBlock.nextIndex;
+      continue;
+    }
+
+    if (isThreadStrayColorCloseLine(line, options)) {
+      index += 1;
+      continue;
+    }
+
     if (isBlockCommentLine(line)) {
       maybePushCommentBreak(blocks, blankLineCount, "comment");
       blankLineCount = 0;
@@ -1769,6 +1814,7 @@ function parseBlocksFromLines(
       && !isThreadPlanCloseLine(lines[index])
       && !isThreadNoticeOpenLine(lines[index], options)
       && !((options.profile ?? "editor") === "thread" && THREAD_DETAILS_OPEN_LINE_PATTERN.test(lines[index].trim()))
+      && !parseThreadColorBlock(lines, index, options)
       && !parseCodeFenceOpenLine(lines[index])
       && !(!isEditorProfile(options) && /^<\s*[A-Z]/u.test(lines[index].trimStart()))
       && !/^(#{1,6})\s+/.test(lines[index])

@@ -278,6 +278,7 @@ function renderBlockHtml(block: ParsedBlock, options: MarkdownParseOptions = {},
     case "code":
       return `<pre${attributes} data-language="${escapeHtml(block.language)}"><code>${escapeHtml(block.text)}${CODE_LINE_SENTINEL}</code></pre>`;
     case "plan":
+    case "color":
       return renderChildBlocks(parseBlocks(block.text, options), options);
     case "notice":
       return `<p>${escapeHtml(block.source).replaceAll("\n", "<br>")}</p>`;

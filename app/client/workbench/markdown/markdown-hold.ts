@@ -6,7 +6,7 @@
 
 import type { ParsedBlock } from "./markdown-parse";
 
-const CONTAINER_TYPES: ReadonlySet<ParsedBlock["type"]> = new Set(["details", "notice", "plan", "suggestion"]);
+const CONTAINER_TYPES: ReadonlySet<ParsedBlock["type"]> = new Set(["color", "details", "notice", "plan", "suggestion"]);
 
 /** A shown container may still be streaming inside, so its content keeps being held; every other shown block is complete. */
 export function holdsInside(block: ParsedBlock) {

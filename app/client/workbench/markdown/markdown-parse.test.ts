@@ -201,6 +201,28 @@ test("thread colour tags wrap inline markdown and colour streamed text before th
   assert.ok(parseInlineMarkdown('<color color="red">a</color>').every(node => node.type === "text"));
 });
 
+test("thread colour tags on their own lines wrap whole blocks, fences and nesting included", () => {
+  const thread = { profile: "thread" } as const;
+  const types = (markdown: string, options: { partial?: boolean; profile: "thread" } = thread) =>
+    parseBlocks(markdown, options).filter(block => block.type !== "break").map(block => block.type);
+
+  const [wrapped, ...rest] = parseBlocks(
+    ['<color color="blue">', "", "### heading", "````diff", "</color>", "````", "- item", "", "</color>", "", "after"].join("\n"),
+    thread,
+  ).filter(block => block.type !== "break");
+  assert.equal(wrapped?.type === "color" && wrapped.color, "blue");
+  assert.deepEqual(wrapped?.type === "color" && types(wrapped.text), ["heading", "code", "ul"]);
+  assert.deepEqual(rest, [{ text: "after", type: "paragraph" }]);
+
+  const [outer] = parseBlocks("<color red>\n<color blue>\ninner\n</color>\nouter\n</color>", thread);
+  assert.deepEqual(outer?.type === "color" && outer.text, "<color blue>\ninner\n</color>\nouter");
+
+  assert.deepEqual(types("<color blue>\nstreaming", { partial: true, profile: "thread" }), ["color"]);
+  assert.deepEqual(parseBlocks("<color blue>\ntext</color>", thread).map(block => block.type), ["paragraph"]);
+  assert.deepEqual(types("text\n\n</color>\n\nmore"), ["paragraph", "paragraph"]);
+  assert.deepEqual(parseBlocks("<color blue>\ntext\n</color>").map(block => block.type), ["paragraph"]);
+});
+
 test("partial thread blocks hide unfinished frontier lines and close open containers", () => {
   const types = (markdown: string) => parseBlocks(markdown, PARTIAL).filter(block => block.type !== "break").map(block => block.type);
 

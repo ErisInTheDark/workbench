@@ -6,6 +6,8 @@
  * - readThreadIconMarker: read one `<icon …>` marker leniently and resolve the icon and colour the agent meant.
  * - readThreadColorTag: read one `<color …>` tag and its matching closer leniently; partial text closes at its end.
  * - resolveThreadTextColor: the colour one authored value (a palette word, alias or hex) names, as a `<color>` tag reads it.
+ * - readThreadColorBlockOpener: read a line holding only a `<color …>` opener, which starts a block-wrapping colour.
+ * - isThreadColorBlockCloser: whether a line holds only a `</color>` closer.
  */
 
 export type ThreadIconType = "alert" | "asterisk" | "check" | "x";
@@ -48,6 +50,8 @@ const ICON_OPENING_TAG = /^<icon(?=[\s/>])([^<>\r\n]*?)(\/?)>/iu;
 const ICON_CLOSING_TAG = "</icon>";
 const COLOR_OPENING_TAG = /^<colou?r(?=[\s>])([^<>\r\n]*)>/iu;
 const COLOR_TAG_BOUNDARY = /<colou?r(?=[\s>])[^<>\r\n]*>|<\/colou?r>/giu;
+const COLOR_BLOCK_OPENER_LINE = /^<colou?r(?=[\s>])([^<>\r\n]*)>$/iu;
+const COLOR_BLOCK_CLOSER_LINE = /^<\/colou?r>$/iu;
 const HEX_COLOR = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/u;
 
 /** Attribute values and bare words, lowercased; agents mix `color="red"`, `colour=red` and `<icon red check>`. */
@@ -139,4 +143,15 @@ export function readThreadColorTag(markdown: string, index: number, partial: boo
     return partial ? { closed: false, color, content: markdown.slice(contentStart), end: markdown.length } : null;
   }
   return { closed: true, color, content: markdown.slice(contentStart, close.index), end: close.index + close.length };
+}
+
+export function readThreadColorBlockOpener(line: string) {
+  const opening = COLOR_BLOCK_OPENER_LINE.exec(line.trim());
+  if (!opening) return null;
+  const { bareWords, colorValues } = readAttributes(opening[1]!);
+  return { color: resolveTextColor([...colorValues, ...bareWords]) };
+}
+
+export function isThreadColorBlockCloser(line: string) {
+  return COLOR_BLOCK_CLOSER_LINE.test(line.trim());
 }
