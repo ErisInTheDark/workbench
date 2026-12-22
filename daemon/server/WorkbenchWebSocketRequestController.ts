@@ -203,6 +203,8 @@ export interface WorkbenchWebSocketRequestControllerOptions {
   identities?: NativeTranscriptIdentityOwners;
   initialState?: WorkbenchWebSocketRequestControllerState;
   now?: () => number;
+  /** Traffic windows (quick small replies included) carrying fewer bytes join the routine traffic line; 0 logs every window. */
+  quietTrafficBelowBytes?: number;
   reload: Pick<
     WorkbenchDaemonReloadController,
     "getReloadDirtSnapshot" | "subscribeReloadDirt"
@@ -288,6 +290,7 @@ export default class WorkbenchWebSocketRequestController {
     identities,
     initialState,
     now = Date.now,
+    quietTrafficBelowBytes,
     reload,
     reportDelivery,
     setTimeout: schedule = setTimeout,
@@ -301,7 +304,9 @@ export default class WorkbenchWebSocketRequestController {
     this.voice = voice;
     this.repo = repo;
     this.cancel = cancel;
-    this.eventLog = new WorkbenchWebSocketEventLog({ clearTimeout: cancel, now, setTimeout: schedule, writeLine });
+    this.eventLog = new WorkbenchWebSocketEventLog({
+      clearTimeout: cancel, now, quietBelowBytes: quietTrafficBelowBytes, setTimeout: schedule, writeLine,
+    });
     this.daemonRequests = daemonRequests;
     this.harnesses = harnesses;
     this.identities = identities;
@@ -1099,6 +1104,11 @@ export default class WorkbenchWebSocketRequestController {
     if (requests?.get(request.id) === request) requests.delete(request.id);
     if (requests?.size === 0) this.pending.delete(request.client);
     const totalMs = this.now() - request.startedAt;
+    // A quick, small, successful reply is routine traffic; slow, heavy or failed ones name themselves.
+    if (outcome === "ok" && !errorMessage && totalMs < DEFAULT_PENDING_THRESHOLD_MS && outBytes < WORKSPACE_PUSH_WARNING_BYTES) {
+      this.eventLog.recordReply(request.method, request.inBytes + outBytes);
+      return;
+    }
     this.log({
       source: "WS", subject: request.method, status: outcome, elapsedMs: totalMs,
       detail: `process: ${formatLogDuration(processMs)}, json: ${formatLogDuration(jsonMs)}, send: ${formatLogDuration(sendMs)}, `

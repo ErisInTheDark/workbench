@@ -3,7 +3,8 @@
  * - WebSocketEventSubject: the threads one event is about, for subject-grouped lines.
  * - WorkbenchWebSocketEventLogOptions: clock, scheduler and log ports.
  * - default WorkbenchWebSocketEventLog: aggregate traffic logs per subject (and cause, when known) when events name one,
- *   else per event type, inner event detail and direction; heartbeats are never logged.
+ *   else per event type, inner event detail and direction; heartbeats are never logged, and routine windows (quick small
+ *   request replies included) roll into one line a minute naming the heaviest traffic.
  */
 import type { WorkbenchHarness } from "workbench-shared/types";
 import { WORKBENCH_EVENT_STREAM_ACK_METHOD } from "workbench-shared/workbench/websocket-stream";
@@ -11,6 +12,7 @@ import { webSocketMethodLabel } from "./websocket-log-format";
 import {
   formatWebSocketEventSummary, formatWebSocketSubjectSummary, webSocketSubjectKey, type WebSocketSubjectWindow,
 } from "workbench-shared/process/websocket-traffic-format";
+import WebSocketRoutineTraffic, { ROUTINE_WEBSOCKET_WINDOW_BYTES } from "workbench-shared/process/websocket-routine-traffic";
 
 /** The threads an event is about; `kind` replaces the method label in the subject line (e.g. an observation kind). */
 export interface WebSocketEventSubject {
@@ -56,6 +58,8 @@ interface EventWindow {
 export interface WorkbenchWebSocketEventLogOptions {
   clearTimeout?: (timer: Timer) => void;
   now?: () => number;
+  /** Windows carrying fewer bytes join the periodic routine traffic line; 0 logs every window. */
+  quietBelowBytes?: number;
   setTimeout?: (callback: () => void, delayMs: number) => Timer;
   writeLine?: (line: string) => void;
 }
@@ -64,6 +68,8 @@ export default class WorkbenchWebSocketEventLog {
   private readonly cancel: NonNullable<WorkbenchWebSocketEventLogOptions["clearTimeout"]>;
   private state: "active" | "suspended" | "disposed" = "active";
   private readonly now: NonNullable<WorkbenchWebSocketEventLogOptions["now"]>;
+  private readonly quietBelowBytes: number;
+  private readonly routine = new WebSocketRoutineTraffic();
   private readonly schedule: NonNullable<WorkbenchWebSocketEventLogOptions["setTimeout"]>;
   private timer: Timer | null = null;
   private timerDeadline: number | null = null;
@@ -74,11 +80,13 @@ export default class WorkbenchWebSocketEventLog {
   constructor({
     clearTimeout: cancel = clearTimeout,
     now = Date.now,
+    quietBelowBytes = ROUTINE_WEBSOCKET_WINDOW_BYTES,
     setTimeout: schedule = setTimeout,
     writeLine = (line) => process.stdout.write(`${line}\n`),
   }: WorkbenchWebSocketEventLogOptions = {}) {
     this.cancel = cancel;
     this.now = now;
+    this.quietBelowBytes = quietBelowBytes;
     this.schedule = schedule;
     this.writeLine = writeLine;
   }
@@ -91,8 +99,18 @@ export default class WorkbenchWebSocketEventLog {
     direction: "in" | "out", harness: WorkbenchHarness | "unknown" | "workbench", method: string, bytes: number,
     detail: string | null = null, subject: WebSocketEventSubject | null = null,
   ) {
+    this.recordLabelled(direction, webSocketMethodLabel(harness, method), bytes, detail, subject);
+  }
+
+  /** A quick request and its reply, under the request's own label, as routine traffic. */
+  recordReply(label: string, bytes: number) {
+    this.recordLabelled("in", label, bytes, null, null);
+  }
+
+  private recordLabelled(
+    direction: "in" | "out", methodLabel: string, bytes: number, detail: string | null, subject: WebSocketEventSubject | null,
+  ) {
     if (this.state !== "active") return;
-    const methodLabel = webSocketMethodLabel(harness, method);
     if (EXCLUDED_EVENTS.has(`${direction}:${methodLabel}`) || subject?.heartbeat) return;
     if (subject?.subjects.length) {
       this.recordSubject(direction, subject.kind ?? methodLabel, subject, bytes);
@@ -146,8 +164,9 @@ export default class WorkbenchWebSocketEventLog {
     this.timerDeadline = null;
     for (const window of this.windows.values()) this.flush(window);
     this.windows.clear();
-    for (const window of this.subjectWindows.values()) this.writeLine(formatWebSocketSubjectSummary(window));
+    for (const window of this.subjectWindows.values()) this.flushSubject(window);
     this.subjectWindows.clear();
+    this.flushQuiet();
   }
 
   suspend() {
@@ -165,8 +184,8 @@ export default class WorkbenchWebSocketEventLog {
   }
 
   private scheduleNext() {
-    if ((!this.windows.size && !this.subjectWindows.size) || this.state !== "active") return;
-    let deadline = Infinity;
+    if ((!this.windows.size && !this.subjectWindows.size && this.routine.deadline === null) || this.state !== "active") return;
+    let deadline = this.routine.deadline ?? Infinity;
     for (const window of this.windows.values()) deadline = Math.min(deadline, window.deadline);
     for (const window of this.subjectWindows.values()) deadline = Math.min(deadline, window.deadline);
     if (this.timer !== null) {
@@ -192,8 +211,9 @@ export default class WorkbenchWebSocketEventLog {
       for (const [key, window] of this.subjectWindows) {
         if (window.deadline > now) continue;
         this.subjectWindows.delete(key);
-        this.writeLine(formatWebSocketSubjectSummary(window));
+        this.flushSubject(window);
       }
+      if ((this.routine.deadline ?? Infinity) <= now) this.flushQuiet();
       this.scheduleNext();
     }, Math.max(0, deadline - this.now()));
     this.timer = timer;
@@ -202,8 +222,27 @@ export default class WorkbenchWebSocketEventLog {
 
   private flush(window: EventWindow) {
     if (window.count === 0) return;
-    this.writeLine(formatWebSocketEventSummary(window.direction, window.label, window.count, window.bytes));
+    if (window.bytes < this.quietBelowBytes) this.fold(window.direction, window.label, window.count, window.bytes);
+    else this.writeLine(formatWebSocketEventSummary(window.direction, window.label, window.count, window.bytes));
     window.count = 0;
     window.bytes = 0;
+  }
+
+  private flushSubject(window: WebSocketSubjectWindow) {
+    if (window.bytes >= this.quietBelowBytes) {
+      this.writeLine(formatWebSocketSubjectSummary(window));
+      return;
+    }
+    const [kind] = window.kinds;
+    this.fold(window.direction, `${[...window.subjects].slice(0, 3).join(", ")}: ${window.cause ?? kind ?? "traffic"}`, window.count, window.bytes);
+  }
+
+  private fold(direction: "in" | "out", label: string, count: number, bytes: number) {
+    this.routine.add(direction, label, count, bytes, this.now());
+  }
+
+  private flushQuiet() {
+    const line = this.routine.take(this.now());
+    if (line) this.writeLine(line);
   }
 }

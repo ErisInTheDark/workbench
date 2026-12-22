@@ -11,13 +11,15 @@ import {
 import { observationDeltaCause } from "workbench-shared/workbench/workspace/observation-delta-cause";
 import WorkbenchWebSocketEventLog from "./WorkbenchWebSocketEventLog";
 
-function fixture() {
+/** Logs every window unless `quietBelowBytes` names the routine traffic threshold. */
+function fixture({ quietBelowBytes = 0 }: { quietBelowBytes?: number } = {}) {
   let now = 0;
   let nextId = 0;
   const timers = new Map<number, { due: number; callback: () => void }>();
   const lines: string[] = [];
   const logger = new WorkbenchWebSocketEventLog({
     now: () => now,
+    quietBelowBytes,
     setTimeout: (callback, delayMs) => {
       const id = ++nextId;
       timers.set(id, { due: now + delayMs, callback });
@@ -42,6 +44,28 @@ function fixture() {
     },
   };
 }
+
+test("routine windows roll into one line a minute naming the heaviest traffic, while heavy windows still log alone", () => {
+  const { logger, lines, timers, advance } = fixture({ quietBelowBytes: 1_000 });
+  const thread = { subjects: ["c6c7f1bd"], fields: ["activityAt"], kind: "thread" };
+  for (let second = 0; second < 30; second += 1) {
+    logger.record("out", "codex", "item/agentMessage/delta", 20);
+    logger.record("out", "workbench", "workspace/delta", 30, "thread", thread);
+    logger.record("in", "workbench", "workspace/observe", 10);
+    advance(1_000);
+  }
+  logger.record("out", "workbench", "workspace/delta", 5_000, "thread", thread);
+  advance(2_000);
+  assert.equal(lines.length, 1, "only the heavy window logs before the minute ends");
+  assert.match(lines[0]!, /c6c7f1bd: thread \[activityAt\] .*out: 4\.9KB/u);
+  advance(28_000);
+  assert.equal(lines.length, 2);
+  assert.match(lines[1]!, /WS routine traffic out 60 \(1\.5KB\), in 30 \(300B\) \(60s; heaviest: c6c7f1bd: thread 900B, codex:item\/agentMessage\/delta 600B, wb:workspace\/observe 300B\)/u);
+  advance(120_000);
+  assert.equal(lines.length, 2);
+  assert.equal(timers.size, 0, "quiet periods schedule nothing");
+  logger.dispose();
+});
 
 test("rollback resumes pending event windows without reviving a cancelled callback", () => {
   const { logger, lines, timers, advance } = fixture();

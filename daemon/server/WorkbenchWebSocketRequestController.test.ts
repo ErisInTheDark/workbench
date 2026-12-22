@@ -79,6 +79,7 @@ function createController(options: {
     },
     initialState: options.initialState,
     now: () => options.clock.nowMs,
+    quietTrafficBelowBytes: 0,
     reportDelivery: options.reportDelivery ?? ((delivery) => controller.completeDelivery(delivery)),
     reload: options.reload ?? {
       getReloadDirtSnapshot: () => ({ dirtyScopes: [], error: null, pendingScopes: [] }),
@@ -377,9 +378,9 @@ test("labels daemon and compatible Workbench requests with the wb namespace", as
   await controller.handleMessage(client, "connection-1", frame("project/catalog/read", 1), false);
   await controller.handleMessage(client, "connection-1", frame("workbench/thread-state/read", 2), false);
 
-  const requests = lines.filter(line => line.includes(" WS wb:"));
-  assert.match(requests[0] ?? "", /WS wb:project\/catalog\/read .*ok/u);
-  assert.match(requests[1] ?? "", /WS wb:thread-state\/read .*ok/u);
+  const replies = lines.filter(line => line.includes(" WS in wb:"));
+  assert.match(replies[0] ?? "", /WS in wb:project\/catalog\/read /u);
+  assert.match(replies[1] ?? "", /WS in wb:thread-state\/read /u);
   controller.dispose();
 });
 

@@ -4,6 +4,7 @@
  * - dimWebSocketDetail: style secondary transport details grey.
  * - formatWebSocketBytes: use consistent B/KB/MB units for requests and event traffic.
  * - formatWebSocketEventSummary: render one bounded traffic window line without payloads.
+ * - WebSocketQuietTraffic/formatWebSocketQuietSummary: one line totalling routine traffic over a rollup period.
  * - WebSocketSubjectWindow/webSocketSubjectKey/formatWebSocketSubjectSummary: roll related subject frames into one line,
  *   named by their cause when one is known.
  * - WebSocketExchangeWindow/formatWebSocketExchangeSummary: one line per request cause with its reply and echoes.
@@ -24,6 +25,22 @@ export function formatWebSocketBytes(value: number) {
   if (value < 1_024) return `${Math.max(0, Math.round(value))}B`;
   if (value < 1_024 * 1_024) return `${(value / 1_024).toFixed(1)}KB`;
   return `${(value / 1_024 / 1_024).toFixed(1)}MB`;
+}
+
+/** Routine traffic too small to log window by window, totalled per direction over one rollup period. */
+export interface WebSocketQuietTraffic {
+  seconds: number;
+  in: { count: number; bytes: number };
+  out: { count: number; bytes: number };
+  /** Labels by bytes carried, heaviest first. */
+  heaviest: ReadonlyArray<readonly [label: string, bytes: number]>;
+}
+
+export function formatWebSocketQuietSummary(traffic: WebSocketQuietTraffic) {
+  const totals = (["out", "in"] as const).filter(direction => traffic[direction].count)
+    .map(direction => `${direction} ${traffic[direction].count} (${formatWebSocketBytes(traffic[direction].bytes)})`).join(", ");
+  const heaviest = traffic.heaviest.slice(0, 3).map(([label, bytes]) => `${boundWebSocketLogText(label, 80)} ${formatWebSocketBytes(bytes)}`);
+  return ` WS routine traffic ${totals} ${dimWebSocketDetail(`(${traffic.seconds}s; heaviest: ${heaviest.join(", ")})`)}`;
 }
 
 export function formatWebSocketEventSummary(direction: "in" | "out", label: string, count: number, bytes: number) {

@@ -2,8 +2,8 @@
  * Exports:
  * - default WorkbenchAppEventSocketController: own reloadable app event sockets, grants, delivery, browser request cancellation, bounded traffic logs
  *   grouped by the threads frames are about and what they meant (heartbeats left out, app-state writes as one line with
- *   their reply and echo; else named by the event each frame carries), RPCs still running after 2s and their totals, and
- *   socket spy recording.
+ *   their reply and echo; else named by the event each frame carries; routine windows roll into one line a minute), RPCs
+ *   still running after 2s and their totals, and socket spy recording.
  */
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
@@ -20,6 +20,7 @@ import {
   threadEventSubject, webSocketSubjectKey, type WebSocketExchangeWindow, type WebSocketSubjectWindow,
 } from "workbench-shared/process/websocket-traffic-format";
 import type WebSocketTrafficBuffer from "workbench-shared/process/WebSocketTrafficBuffer";
+import WebSocketRoutineTraffic, { ROUTINE_WEBSOCKET_WINDOW_BYTES } from "workbench-shared/process/websocket-routine-traffic";
 import startPendingLog from "workbench-shared/process/pending-operation-log";
 import WorkbenchWorkspaceRequestController from "../workspace/WorkbenchWorkspaceRequestController";
 import type WorkbenchWorkspaceController from "../workspace/WorkbenchWorkspaceController";
@@ -144,6 +145,8 @@ export default class WorkbenchAppEventSocketController {
   /** App-state writes by cause; their replies and the echo on the writing tab fold into the same line. */
   private readonly exchangeTraffic = new Map<string, WebSocketExchangeWindow>();
   private trafficTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly routine = new WebSocketRoutineTraffic();
+  private routineTimer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
   private suspended = false;
 
@@ -530,15 +533,45 @@ export default class WorkbenchAppEventSocketController {
   private flushTraffic() {
     for (const [key, { count, bytes }] of this.traffic) {
       const separator = key.indexOf(":");
-      const direction = key.slice(0, separator);
-      const label = key.slice(separator + 1);
-      this.options.logger.line("app", formatWebSocketEventSummary(direction === "in" ? "in" : "out", `app:${label}`, count, bytes));
+      const direction = key.slice(0, separator) === "in" ? "in" : "out";
+      const label = `app:${key.slice(separator + 1)}`;
+      this.logWindow(direction, label, count, bytes, () => formatWebSocketEventSummary(direction, label, count, bytes));
     }
     this.traffic.clear();
-    for (const window of this.exchangeTraffic.values()) this.options.logger.line("app", formatWebSocketExchangeSummary(window));
+    for (const window of this.exchangeTraffic.values()) {
+      const subjects = [...window.subjects].slice(0, 3).join(", ");
+      this.logWindow("in", subjects ? `${window.cause} ${subjects}` : window.cause, window.count,
+        window.inBytes + window.replyBytes + window.echoBytes, () => formatWebSocketExchangeSummary(window));
+    }
     this.exchangeTraffic.clear();
-    for (const window of this.subjectTraffic.values()) this.options.logger.line("app", formatWebSocketSubjectSummary(window));
+    for (const window of this.subjectTraffic.values()) {
+      const [kind] = window.kinds;
+      this.logWindow(window.direction, `${[...window.subjects].slice(0, 3).join(", ")}: ${window.cause ?? kind ?? "traffic"}`,
+        window.count, window.bytes, () => formatWebSocketSubjectSummary(window));
+    }
     this.subjectTraffic.clear();
+    this.scheduleRoutine();
+  }
+
+  /** Windows under the routine size join one line a minute; heavier ones still name themselves. */
+  private logWindow(direction: "in" | "out", label: string, count: number, bytes: number, line: () => string) {
+    if (bytes < ROUTINE_WEBSOCKET_WINDOW_BYTES) this.routine.add(direction, label, count, bytes, Date.now());
+    else this.options.logger.line("app", line());
+  }
+
+  private scheduleRoutine() {
+    const deadline = this.routine.deadline;
+    if (deadline === null || this.routineTimer !== null) return;
+    this.routineTimer = setTimeout(() => {
+      this.routineTimer = null;
+      this.flushRoutine();
+    }, Math.max(0, deadline - Date.now()));
+    this.routineTimer.unref();
+  }
+
+  private flushRoutine() {
+    const line = this.routine.take(Date.now());
+    if (line) this.options.logger.line("app", line);
   }
 
   close() {
@@ -548,6 +581,9 @@ export default class WorkbenchAppEventSocketController {
     if (this.trafficTimer !== null) clearTimeout(this.trafficTimer);
     this.trafficTimer = null;
     this.flushTraffic();
+    if (this.routineTimer !== null) clearTimeout(this.routineTimer);
+    this.routineTimer = null;
+    this.flushRoutine();
     this.options.logger.log("app", { source: "WS", subject: "network routes", status: "retired", detail: `reloading; ${this.connections.size} connections closed` });
     this.retireConnections();
     this.server.close();
