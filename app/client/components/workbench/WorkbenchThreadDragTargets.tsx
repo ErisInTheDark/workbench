@@ -95,7 +95,8 @@ export default function WorkbenchThreadDragTargets({
   if (sameTarget) return null;
   const showFolder = Boolean(onFolderDrop);
   const alreadyWaiting = Boolean(targetIdentity && activePayload.waitingOnThreadIds?.includes(targetIdentity.threadId));
-  const showSnooze = Boolean(onSnoozeUntilDrop && draggedIdentity && targetIdentity && (alreadyWaiting || !targetReady));
+  const showSnooze = Boolean(onSnoozeUntilDrop && activePayload.canWait && draggedIdentity && targetIdentity
+    && (alreadyWaiting || !targetReady));
   const waitLabel = `${alreadyWaiting ? "stop waiting for" : "wait for"} ${targetTitle}`;
   if (!showFolder && !showSnooze) return null;
 
@@ -126,7 +127,7 @@ export default function WorkbenchThreadDragTargets({
         <DropTarget
           className="absolute right-0 top-1/2 z-40 size-9 -translate-y-1/2"
           dropTargetId={WORKBENCH_THREAD_ROW_ACTION_DROP_TARGET_ID}
-          enabled={(payload) => isWorkbenchThreadRowDragPayload(payload) && Boolean(sourceIdentity(payload))}
+          enabled={(payload) => isWorkbenchThreadRowDragPayload(payload) && payload.canWait && Boolean(sourceIdentity(payload))}
           onDrop={(payload) => { if (isWorkbenchThreadRowDragPayload(payload)) onSnoozeUntilDrop?.(payload); }}
           preview={() => ({ action: "wait", label: waitLabel })}
           selectionPriority={100}

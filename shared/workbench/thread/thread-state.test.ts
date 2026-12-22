@@ -3,7 +3,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getWorkbenchAutoResumeCause, getWorkbenchLifecycleTurnId, getWorkbenchThreadGitCommitHistory, isWorkbenchSidebarThreadCompletionAvailable, withWorkbenchThreadLifecycle, WorkbenchPinnedThreadSummaryEntrySchema, WorkbenchThreadObservationSnapshotSchema, WorkbenchThreadSidebarEntrySchema } from "./thread-state.ts";
+import { getWorkbenchAutoResumeCause, getWorkbenchLifecycleTurnId, getWorkbenchThreadGitCommitHistory, isWorkbenchSidebarThreadCompletionAvailable, isWorkbenchThreadPriorityAvailable, withWorkbenchThreadLifecycle, WorkbenchThreadPrioritySchema, WorkbenchPinnedThreadSummaryEntrySchema, WorkbenchThreadObservationSnapshotSchema, WorkbenchThreadSidebarEntrySchema } from "./thread-state.ts";
 import { countDraftPromptTokens, createDraftTitle, createWorkbenchPinnedThreadSummaryEntry, createWorkbenchProjectThreadSummary, projectWorkbenchThreadClaimIntersections, getThreadSidebarGroup, getWorkbenchThreadClaimIntersections, gitArcPreventsThreadSettlement, groupWorkbenchThreadSidebarEntries, hasUnarchivedSidebarWork, isWorkbenchThreadSettlementAvailable, isWorkbenchThreadStatusProviderOwned, normalizeWorkbenchTimestampMs, reduceWorkbenchThreadLifecycle, resolveWorkbenchThreadTitle, WorkbenchDurableQuestionnaireSchema, WorkbenchGitArcLifecycleStateSchema, WorkbenchGitArcPlanStateSchema, WorkbenchThreadDraftSchema, WorkbenchThreadLifecycleSchema, WorkbenchThreadStateMutationResultSchema, WorkbenchThreadStateRequestSchema, type WorkbenchThreadSidebarEntry } from "./thread-state.ts";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 import { z } from "workbench-shared/schema";
@@ -200,6 +200,24 @@ test("sidebar completion and pinned eligibility exclude working threads", () => 
   assert.equal(isWorkbenchSidebarThreadCompletionAvailable(WorkbenchPinnedThreadSummaryEntrySchema.parse(legacy)), false);
   const completed = reduceWorkbenchThreadLifecycle(entry.lifecycle, { kind: "userCompleted" });
   assert.deepEqual(reduceWorkbenchThreadLifecycle(completed, { kind: "turnCompleted", status: "interrupted", turnId: fixtureIdentityValues.WorkbenchTurnId["turn"] }), completed);
+});
+
+test("sidebar priority follows the placement rules: idle claims block only snooze, settled rows take none", () => {
+  const entry: Extract<WorkbenchThreadSidebarEntry, { entryKind: "thread" }> = {
+    activityAt: 1, title: "Task", entryKind: "thread", provider: "codex", threadId: fixtureIdentityValues.WorkbenchThreadId["thread"],
+    metadata: { archived: false, pinned: false, snoozed: false },
+    lifecycle: { kind: "completed", reason: "userCompleted", settled: false },
+  };
+  const available = (row: WorkbenchThreadSidebarEntry) =>
+    WorkbenchThreadPrioritySchema.options.filter(priority => isWorkbenchThreadPriorityAvailable(row, priority));
+  const arc = {
+    checkpointCommit: "a".repeat(40), claimedPaths: ["owned.ts"], intentDescription: "", intentName: "arc",
+    phase: "active" as const, proposals: [], updatedAt: "2026-08-23T00:00:00.000Z",
+  };
+  assert.deepEqual(available(entry), ["pinned", "main", "snoozed"]);
+  assert.deepEqual(available({ ...entry, gitArc: arc }), ["pinned", "main"]);
+  assert.deepEqual(available({ ...entry, lifecycle: { kind: "completed", reason: "userCompleted", settled: true } }), []);
+  assert.deepEqual(available({ ...entry, metadata: { archived: true, pinned: false, snoozed: false } }), []);
 });
 
 test("live claims prevent thread settlement while proposals do not", () => {

@@ -59,6 +59,7 @@
  * - resolveWorkbenchThreadTitle: choose a meaningful provider name, first-message preview, or neutral fallback.
  * - isWorkbenchThreadStatusProviderOwned/reduceWorkbenchThreadLifecycle: thread-owned status and provider-event fencing.
  * - isWorkbenchThreadSnoozeAvailable: permit placement snooze without hiding non-working collision claims or live approvals.
+ * - isWorkbenchThreadPriorityAvailable: whether a row may take a sidebar priority; drag targets and app placement share it.
  * - isWorkbenchSidebarThreadCompletionAvailable: sidebar-only manual completion, including durable questionnaires without granting subagent authority.
  * - hasWorkbenchThreadDraftContent/countDraftPromptTokens/createDraftTitle: durable draft content, materialization, and title rules.
  */
@@ -1202,6 +1203,15 @@ export function isWorkbenchThreadSnoozeAvailable(entry: SidebarRow | WorkbenchPi
   return "canCompleteQuestionnaire" in entry
     ? entry.canCompleteQuestionnaire
     : entry.pendingQuestionnaire?.requestKey === entry.lifecycle.requestKey;
+}
+
+/** Settled is lifecycle, not priority, so settled rows take none. */
+export function isWorkbenchThreadPriorityAvailable(
+  entry: SidebarRow | WorkbenchPinnedThreadSummaryEntry, priority: WorkbenchThreadPriority,
+) {
+  if (priority === "snoozed") return isWorkbenchThreadSnoozeAvailable(entry);
+  if (entry.entryKind === "subagent" || entry.metadata.archived) return false;
+  return entry.entryKind === "draft" || !entry.lifecycle.settled;
 }
 
 export function isWorkbenchSidebarThreadCompletionAvailable(entry: SidebarRow | WorkbenchPinnedThreadSummaryEntry) {

@@ -8,7 +8,7 @@
  * - WorkbenchThreadDragSection/WorkbenchThreadRowDragPayload/WorkbenchReferenceDragPayload/WorkbenchFilesDragPayload/WorkbenchDragPayload:
  *   drag payloads for threads, folders, references, bare thread identities, vis story and question titles, and OS files.
  * - isWorkbenchThreadRowDragPayload/isWorkbenchReferenceDragPayload/isWorkbenchFilesDragPayload/canMoveWorkbenchThreadRowToSection:
- *   classify drags and preserve placement boundaries.
+ *   classify drags and offer only placements the dragged row may take.
  * - workbenchDragThreadId: the existing thread a payload names, if any.
  * - workbenchDragText: the text a payload inserts where it is dropped into text.
  */
@@ -17,7 +17,7 @@ import type { PresentationDraftReference } from "workbench-shared/state/workbenc
 import type { ComposerReference } from "workbench-shared/workbench/thread/composer-reference";
 import type { WorkbenchThreadDisplaySection } from "workbench-shared/workbench/thread/thread-display-order";
 import type { ThreadDisplayKey } from "workbench-shared/workbench/identity";
-import type { WorkbenchThreadTarget } from "workbench-shared/workbench/thread/thread-state";
+import type { WorkbenchThreadPriority, WorkbenchThreadTarget } from "workbench-shared/workbench/thread/thread-state";
 import { visReferenceText, type VisReference } from "workbench-shared/workbench/vis/vis-contract";
 
 export const WORKBENCH_THREAD_ORDER_DROP_TARGET_ID = "workbench/thread-order";
@@ -37,30 +37,27 @@ export interface WorkbenchThreadDragPreview {
 export type WorkbenchThreadDragSection = WorkbenchThreadDisplaySection | "main";
 export type WorkbenchDraggedReference = PresentationDraftReference | Extract<ComposerReference, { kind: "todo" }>;
 
+interface ThreadRowDragFacts {
+  /** May start or stop a dependent snooze. */
+  readonly canWait: boolean;
+  readonly ownerProjectId: string;
+  /** Priorities the row may move into; targets for any other are not offered. */
+  readonly priorities: readonly WorkbenchThreadPriority[];
+  readonly projectSourceKey: ThreadDisplayKey;
+  readonly section: WorkbenchThreadDragSection;
+  readonly sourceKey: string;
+  readonly target: WorkbenchThreadTarget;
+  readonly waitingOnThreadIds?: readonly string[];
+}
+
 export type WorkbenchDragPayload =
-  | {
-    readonly ownerProjectId: string;
-    readonly projectSourceKey: ThreadDisplayKey;
-    readonly section: WorkbenchThreadDragSection;
-    readonly sourceKey: string;
-    readonly target: WorkbenchThreadTarget;
-    readonly type: "thread-row";
-    readonly waitingOnThreadIds?: readonly string[];
-  }
+  | ThreadRowDragFacts & { readonly type: "thread-row" }
   | {
     readonly section: WorkbenchThreadDisplaySection;
     readonly sourceKey: ThreadDisplayKey;
     readonly type: "thread-folder";
   }
-  | {
-    readonly ownerProjectId: string;
-    readonly projectSourceKey: ThreadDisplayKey;
-    readonly section: WorkbenchThreadDragSection;
-    readonly sourceKey: string;
-    readonly target: WorkbenchThreadTarget;
-    readonly type: "home-thread-row";
-    readonly waitingOnThreadIds?: readonly string[];
-  }
+  | ThreadRowDragFacts & { readonly type: "home-thread-row" }
   | {
     readonly ownerProjectId: string;
     readonly section: WorkbenchThreadDisplaySection;
@@ -123,7 +120,6 @@ export function canMoveWorkbenchThreadRowToSection(
 ): payload is WorkbenchThreadRowDragPayload {
   if (!isWorkbenchThreadRowDragPayload(payload)) return false;
   if (ownerProjectId && payload.ownerProjectId !== ownerProjectId) return false;
-  return section === "settled"
-    ? payload.section === "settled"
-    : payload.section !== "settled";
+  if (section === payload.section) return true;
+  return section !== "settled" && payload.priorities.includes(section);
 }

@@ -9,7 +9,7 @@ import {
 } from "workbench-shared/workbench/identity";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
-import { isWorkbenchThreadSnoozeAvailable } from "workbench-shared/workbench/thread/thread-state";
+import { isWorkbenchThreadPriorityAvailable } from "workbench-shared/workbench/thread/thread-state";
 import ThreadPlacement from "workbench-shared/workbench/thread/thread-placement";
 import { ThreadSnooze } from "workbench-shared/workbench/thread/thread-snooze";
 import type { LocatedThreadSummary } from "workbench-shared/workbench/thread/thread-summary";
@@ -79,7 +79,7 @@ export default class WorkbenchThreadPlacementController {
     const id = WorkbenchThreadIdSchema.parse(threadId);
     if (pinned) {
       const row = (await this.readSummary(id))?.summary.row;
-      if (row?.entryKind !== "thread" || row.metadata.archived || row.lifecycle.settled) return false;
+      if (row?.entryKind !== "thread" || !isWorkbenchThreadPriorityAvailable(row, "pinned")) return false;
     }
     this.writePins(pinned ? [id] : [], pinned ? [] : [id]);
     return true;
@@ -93,7 +93,7 @@ export default class WorkbenchThreadPlacementController {
       return true;
     }
     const row = (await this.readSummary(id))?.summary.row;
-    if (row?.entryKind !== "thread" || !isWorkbenchThreadSnoozeAvailable(row)) return false;
+    if (row?.entryKind !== "thread" || !isWorkbenchThreadPriorityAvailable(row, "snoozed")) return false;
     const question = row.pendingQuestionnaire?.requestKey ?? null;
     if (requestKey && requestKey !== question) return false;
     if (question) await this.options.threads.withThread(id, async source => {

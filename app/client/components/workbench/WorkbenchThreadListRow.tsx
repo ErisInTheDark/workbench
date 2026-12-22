@@ -18,13 +18,15 @@ import {
 } from "workbench-shared/workbench/navigation/workbench-route";
 import type { WorkbenchHomeThreadDisplayItem } from "workbench-shared/workbench/thread/home-thread-display-order";
 import { getWorkbenchThreadDisplayKey, type WorkbenchThreadDisplaySection } from "workbench-shared/workbench/thread/thread-display-order";
-import type {
-  WorkbenchThreadRouteTarget as WorkbenchThreadTarget, WorkbenchThreadTarget as ListedTarget,
+import {
+  isWorkbenchThreadPriorityAvailable, WorkbenchThreadPrioritySchema,
+  type WorkbenchThreadRouteTarget as WorkbenchThreadTarget, type WorkbenchThreadTarget as ListedTarget,
 } from "workbench-shared/workbench/thread/thread-state";
+import { ThreadSnooze } from "workbench-shared/workbench/thread/thread-snooze";
 import type { WorkbenchThreadSidebarRow as WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-sidebar-row";
 import { getWorkbenchGitArcClaimCounts } from "workbench-shared/workbench/thread/thread-git-arc-counts";
 import {
-  isWorkbenchThreadRowDragPayload,
+  canMoveWorkbenchThreadRowToSection,
   WORKBENCH_COMPOSER_TEXT_DROP_TARGET_ID,
   WORKBENCH_THREAD_ORDER_DROP_TARGET_ID,
   WORKBENCH_THREAD_PRIORITY_DROP_TARGET_ID,
@@ -192,13 +194,8 @@ export default function WorkbenchThreadListRow({
   const targetReady = entry.entryKind === "thread"
     && entry.lifecycle.kind === "completed"
     && !getWorkbenchGitArcClaimCounts(entry.gitArc).claimed;
-  const folderDropEnabled = Boolean(
-    isWorkbenchThreadRowDragPayload(activeDragPayload)
-    && targetIdentity
-    && reorderSection
-    && activeDragPayload.ownerProjectId === entryProjectId
-    && (reorderSection !== "settled" || activeDragPayload.section === "settled"),
-  );
+  const folderDropEnabled = Boolean(targetIdentity && reorderSection
+    && canMoveWorkbenchThreadRowToSection(activeDragPayload, reorderSection, entryProjectId));
   const readOnly = Boolean(qualified?.observedOnly);
   const rowActionDragTargets = archived || readOnly ? null : (
     <WorkbenchThreadDragTargets
@@ -315,7 +312,9 @@ export default function WorkbenchThreadListRow({
       ]}
       label={entry.title}
       payload={{
+        canWait: ThreadSnooze.canWait(entry),
         ownerProjectId: ProjectIdSchema.parse(entryProjectId),
+        priorities: WorkbenchThreadPrioritySchema.options.filter(priority => isWorkbenchThreadPriorityAvailable(entry, priority)),
         projectSourceKey,
         section: dragSection,
         sourceKey: threadKey,

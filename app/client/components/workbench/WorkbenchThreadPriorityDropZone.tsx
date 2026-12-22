@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchThreadPriorityDropZone: expose one sidebar priority group as a temporary drag target with an empty-group affordance. Keywords: thread, drag, priority, group.
+ * - default WorkbenchThreadPriorityDropZone: expose one sidebar priority group as a temporary drag target with an empty-group affordance, offered only to rows that may take that priority.
  */
 "use client";
 
@@ -15,8 +15,8 @@ import DropTarget from "./drag/DropTarget";
 
 function isCompatible(payload: WorkbenchDragPayload, priority: WorkbenchThreadPriority): payload is WorkbenchThreadRowDragPayload {
   return isWorkbenchThreadRowDragPayload(payload)
-    && payload.section !== "settled"
-    && payload.section !== priority;
+    && payload.section !== priority
+    && payload.priorities.includes(priority);
 }
 
 export default function WorkbenchThreadPriorityDropZone({

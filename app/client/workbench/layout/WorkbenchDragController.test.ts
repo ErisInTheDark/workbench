@@ -69,7 +69,7 @@ test("the controller resolves extended targets inside the closest boundary and d
     controller.begin({ button: 0, clientX: 0, clientY: 0 }, {
       dropTargetIds: [WORKBENCH_THREAD_ORDER_DROP_TARGET_ID],
       label: "thread",
-      payload: { ownerProjectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"), projectSourceKey: fixtureIdentitySchemas.ThreadDisplayKeySchema.parse("codex:thread"), section: "pinned", sourceKey: "codex:thread", target: { kind: "provider", threadId: fixtureIdentityValues.WorkbenchThreadId["thread"] }, type: "thread-row" },
+      payload: { canWait: true, ownerProjectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"), priorities: ["pinned", "main", "snoozed"], projectSourceKey: fixtureIdentitySchemas.ThreadDisplayKeySchema.parse("codex:thread"), section: "pinned", sourceKey: "codex:thread", target: { kind: "provider", threadId: fixtureIdentityValues.WorkbenchThreadId["thread"] }, type: "thread-row" },
     });
     dispatch("pointermove", 3, 3);
     assert.equal(controller.getSnapshot().active, false);
@@ -113,7 +113,7 @@ test("the controller resolves extended targets inside the closest boundary and d
     controller.begin({ button: 0, clientX: 0, clientY: 0 }, {
       dropTargetIds: [WORKBENCH_THREAD_ORDER_DROP_TARGET_ID],
       label: "thread",
-      payload: { ownerProjectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"), projectSourceKey: fixtureIdentitySchemas.ThreadDisplayKeySchema.parse("codex:thread"), section: "pinned", sourceKey: "codex:thread", target: { kind: "provider", threadId: fixtureIdentityValues.WorkbenchThreadId["thread"] }, type: "thread-row" },
+      payload: { canWait: true, ownerProjectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"), priorities: ["pinned", "main", "snoozed"], projectSourceKey: fixtureIdentitySchemas.ThreadDisplayKeySchema.parse("codex:thread"), section: "pinned", sourceKey: "codex:thread", target: { kind: "provider", threadId: fixtureIdentityValues.WorkbenchThreadId["thread"] }, type: "thread-row" },
     });
     dispatch("pointermove", 50, 600);
     assert.equal(controller.getSnapshot().selectedRegistrationId, null);
@@ -234,7 +234,7 @@ test("touch pointers cannot arm drag listeners or suppress their click", () => {
     const started = controller.begin({ button: 0, clientX: 12, clientY: 18, pointerType: "touch" }, {
       dropTargetIds: [WORKBENCH_THREAD_ORDER_DROP_TARGET_ID],
       label: "thread",
-      payload: { ownerProjectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"), projectSourceKey: fixtureIdentitySchemas.ThreadDisplayKeySchema.parse("codex:thread"), section: "pinned", sourceKey: "codex:thread", target: { kind: "provider", threadId: fixtureIdentityValues.WorkbenchThreadId["thread"] }, type: "thread-row" },
+      payload: { canWait: true, ownerProjectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"), priorities: ["pinned", "main", "snoozed"], projectSourceKey: fixtureIdentitySchemas.ThreadDisplayKeySchema.parse("codex:thread"), section: "pinned", sourceKey: "codex:thread", target: { kind: "provider", threadId: fixtureIdentityValues.WorkbenchThreadId["thread"] }, type: "thread-row" },
     });
 
     assert.equal(started, false);

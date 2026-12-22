@@ -51,7 +51,9 @@ import {
   getWorkbenchThreadDisplayKey, getWorkbenchThreadDisplaySection,
 } from "workbench-shared/workbench/thread/thread-display-order";
 import { getProjectQualifiedThreadDisplayKey, parseProjectQualifiedThreadDisplayKey } from "workbench-shared/workbench/thread/thread-display-layout";
-import { WorkbenchThreadStateMutationResultSchema, WorkbenchComposerProfileSlotInputSchema } from "workbench-shared/workbench/thread/thread-state";
+import {
+  isWorkbenchThreadPriorityAvailable, WorkbenchThreadStateMutationResultSchema, WorkbenchComposerProfileSlotInputSchema,
+} from "workbench-shared/workbench/thread/thread-state";
 import {
   WorkspaceTranscriptRequestSchema,
   type WorkspaceTranscriptDemandResult, type WorkspaceTranscriptDemandTarget,
@@ -213,7 +215,7 @@ export default class WorkbenchWorkspaceRequestController {
       const section = request.action === "homeEdit" ? request.intent.section
         : request.action === "projectEdit" ? request.intent.section : "pinned";
       if (source && getWorkbenchThreadDisplaySection(source.entry) !== section) {
-        if (section === "settled" || source.entry.entryKind === "subagent" || source.entry.metadata.archived) {
+        if (section === "settled" || !isWorkbenchThreadPriorityAvailable(source.entry, section)) {
           throw new Error("This thread cannot move to that section.");
         }
         if (source.entry.entryKind === "draft") {

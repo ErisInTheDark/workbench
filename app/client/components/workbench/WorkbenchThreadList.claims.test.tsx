@@ -835,7 +835,9 @@ test("project thread drag exposes group outcomes and folder targets only in fold
     metadata: { archived: false as const, pinned: false, snoozed: true },
   };
   const html = renderThreads([pinned, ungroupedPinned, main, snoozed], {
+    canWait: true,
     ownerProjectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"),
+    priorities: ["pinned", "main", "snoozed"],
     projectSourceKey: fixtureIdentitySchemas.ThreadDisplayKeySchema.parse("thread:source"),
     section: "main",
     sourceKey: "thread:source",
@@ -936,7 +938,9 @@ test("home renders one combined priority list with project-owned folders and for
   };
   const html = renderHomeThreads({
     activeDragPayload: {
+      canWait: true,
       ownerProjectId: fixtureIdentitySchemas.ProjectIdSchema.parse("beta"),
+      priorities: ["pinned", "main", "snoozed"],
       projectSourceKey: fixtureIdentitySchemas.ThreadDisplayKeySchema.parse("thread:beta-pinned"),
       section: "pinned",
       sourceKey: "beta/codex%3Abeta-pinned",
