@@ -1,6 +1,7 @@
 /*
  * Exports: none; real Git tests protect scratch conflict resolution, stale-HEAD rejection, resolved accepted-proposal
- * remapping, sealed stack conflicts pausing and landing resolved, claim-aware carrying and merge mode.
+ * remapping, sealed stacks and loose pending proposals pausing on conflicts and landing resolved under replay,
+ * fast-forward and merge, claim-aware carrying and merge mode.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -10,6 +11,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import { GIT_ARC_THREAD_REFS } from "workbench-shared/workbench/git/git-arc-storage";
+import GitArcHistoryRewriter from "./GitArcHistoryRewriter";
 import GitArcRegistry from "./GitArcRegistry";
 import WorkbenchGitCheckpointController from "./WorkbenchGitCheckpointController";
 import WorkbenchGitIntegrationSession, { type WorkbenchGitIntegrationClaim } from "./WorkbenchGitIntegrationSession";
@@ -124,6 +126,45 @@ test("a sealed layer conflicting with incoming pauses in scratch, and its resolu
   assert.ok(tip && proposal);
   assert.deepEqual([await f.git("show", `${tip}:shared.txt`), await f.git("show", `${proposal}:shared.txt`)], ["both", "both"]);
   assert.equal(await fs.readFile(path.join(f.root, "shared.txt"), "utf8"), "both\n");
+});
+
+async function assertPendingWorkMoves(t: test.TestContext, local: Record<string, string>, mode: "replay" | "merge", seal: boolean) {
+  const f = await fixture(t, { incoming: { "shared.txt": "theirs\n" }, local });
+  const controller = new WorkbenchGitCheckpointController();
+  const identity = { cwd: f.root, threadId: "thread-a" };
+  await controller.createAndStartPlan({ ...identity, intentName: "layer", paths: ["shared.txt"] });
+  await f.write("shared.txt", "mine\n");
+  const { proposalId } = await controller.createProposal({ ...identity, title: "tooltip polish", description: "", paths: ["shared.txt"] });
+  const stackTip = seal ? (await controller.stackArc({ ...identity, title: "crafting ui" })).stackTip ?? null : null;
+  f.claims.push({ threadId: "thread-a", paths: ["shared.txt"], stackTip });
+
+  assert.match(await f.session.start({ incoming: f.incoming, source, mode, carryOwn: true }), /tooltip polish/u);
+  await fs.writeFile(path.join(f.root, ".workbench", "integrate", "thread-a", "shared.txt"), "both\n");
+  await f.session.resolve();
+  await f.session.apply();
+  const repository = await WorkbenchGitRepository.open(f.root);
+  const moved = seal
+    ? (await new GitArcRegistry(repository).find({ threadId: "thread-a" }))?.stackTip
+    : (await repository.listRefsWithValues(GIT_ARC_THREAD_REFS)).find(({ ref }) => ref.endsWith(`/checkpoint-proposals/${proposalId}`))?.value;
+  assert.ok(moved);
+  assert.equal(await f.git("rev-parse", `${moved}^`), await f.git("rev-parse", "HEAD"));
+  assert.equal(await f.git("show", `${moved}:shared.txt`), "both");
+  assert.equal(await fs.readFile(path.join(f.root, "shared.txt"), "utf8"), "both\n");
+  assert.equal(await new GitArcHistoryRewriter(repository).resolveAlias(f.local), f.local, "the old HEAD stays in history, so nothing aliases it");
+  await controller.commitProposal({ ...identity, proposalId, title: "tooltip polish", description: "", includeNewer: false });
+  assert.equal(await f.git("show", "HEAD:shared.txt"), "both");
+}
+
+test("a fast-forward moves a pending stack onto the new HEAD, pausing on its conflicts", async t => {
+  await assertPendingWorkMoves(t, {}, "replay", true);
+});
+
+test("a merge integration moves a pending stack onto the merge commit, pausing on its conflicts", async t => {
+  await assertPendingWorkMoves(t, { "notes.txt": "local\n" }, "merge", true);
+});
+
+test("a fast-forward moves a loose pending proposal onto the new HEAD, pausing on its conflicts", async t => {
+  await assertPendingWorkMoves(t, {}, "replay", false);
 });
 
 test("only the caller's own dirty claimed files carry; other owners and unclaimed dirt block", async t => {

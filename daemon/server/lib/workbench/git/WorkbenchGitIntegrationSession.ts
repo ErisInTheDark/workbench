@@ -13,6 +13,9 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { z } from "workbench-shared/schema";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
+import {
+  PROPOSAL_METADATA_MARKER, parseMarkedMetadata, proposalNamespace, type ProposalMetadata,
+} from "workbench-shared/workbench/git/git-arc-storage";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import GitArcHistoryRewriter, { oneToOneOrigins, type GitArcHistoryRewritePlan, type GitArcRewriteMerge } from "./GitArcHistoryRewriter";
 import GitObjectReadSession from "./GitObjectReadSession";
@@ -158,7 +161,7 @@ export default class WorkbenchGitIntegrationSession {
     return await this.view();
   }
 
-  /** Rebuilds commits until one conflicts or all are done, saving progress either way. */
+  /** Builds the result until a commit or the arc work moving with it conflicts, or all is done, saving progress either way. */
   private async advance(session: Session) {
     const repository = this.repository;
     if (session.mode === "merge") {
@@ -167,34 +170,39 @@ export default class WorkbenchGitIntegrationSession {
         if (merged.conflictedPaths.length) await this.conflict(session, merged.tree, merged.conflictedPaths);
         else session.newHead = await this.mergeCommit(session, merged.tree);
       }
-      await this.write(session);
-      return;
-    }
-    const batch = await repository.readCommits(session.local);
-    while (!session.pending && session.step < session.local.length) {
-      const commit = session.local[session.step]!;
-      const metadata = batch.commits.get(commit);
-      if (!metadata) throw new Error(batch.errors.get(commit) ?? `Unable to read commit metadata for ${commit}.`);
-      const merged = await repository.mergeWorktreeTrees(metadata.parents[0]!, session.parent, commit);
-      if (merged.conflictedPaths.length) {
-        await this.conflict(session, merged.tree, merged.conflictedPaths);
-        break;
+    } else {
+      const batch = await repository.readCommits(session.local);
+      while (!session.pending && session.step < session.local.length) {
+        const commit = session.local[session.step]!;
+        const metadata = batch.commits.get(commit);
+        if (!metadata) throw new Error(batch.errors.get(commit) ?? `Unable to read commit metadata for ${commit}.`);
+        const merged = await repository.mergeWorktreeTrees(metadata.parents[0]!, session.parent, commit);
+        if (merged.conflictedPaths.length) {
+          await this.conflict(session, merged.tree, merged.conflictedPaths);
+          break;
+        }
+        this.landCommit(session, commit, await repository.createCommitFromTree(merged.tree, session.parent, metadata.message, metadata));
       }
-      this.landCommit(session, commit, await repository.createCommitFromTree(merged.tree, session.parent, metadata.message, metadata));
+      if (!session.pending && session.step >= session.local.length) session.newHead = session.parent;
     }
-    if (!session.pending && session.step >= session.local.length) {
-      session.newHead = session.parent;
+    if (!session.pending && session.newHead) {
       // Rehearsed in a throwaway scope, so its staged arc state never reaches a publication; apply reruns it for real.
-      await this.pauseOnArcConflict(session, async () => await GitObjectReadSession.detached(async () => await this.rewriteArc(session)));
+      await this.pauseOnArcConflict(session, async () => await GitObjectReadSession.detached(async () => await this.rewriteArc(session, session.newHead!)));
     }
     await this.write(session);
   }
 
-  /** The arc remap apply publishes, merging through the session's resolutions; null when no local commit was rewritten. */
-  private async rewriteArc(session: Session): Promise<GitArcHistoryRewritePlan | null> {
+  /**
+   * The arc remap apply publishes, merging through the session's resolutions: replayed commits rewrite the arc work built
+   * on them, and fast-forwards and merges move pending work from the old HEAD onto `newHead`.
+   */
+  private async rewriteArc(session: Session, newHead: string): Promise<GitArcHistoryRewritePlan> {
     const rewritten = new Map(Object.entries(session.rewritten));
-    if (!rewritten.size) return null;
-    return await new GitArcHistoryRewriter(this.repository).prepare(rewritten, { origins: oneToOneOrigins(rewritten), merge: this.arcMerge(session) });
+    return await new GitArcHistoryRewriter(this.repository).prepare(rewritten, {
+      origins: oneToOneOrigins(rewritten),
+      merge: this.arcMerge(session),
+      ...rewritten.size ? {} : { rebase: { from: session.oldHead, to: newHead } },
+    });
   }
 
   private arcMerge(session: Session): GitArcRewriteMerge {
@@ -381,7 +389,8 @@ export default class WorkbenchGitIntegrationSession {
       throw new Error(`Dirty files block apply.\n${await this.view()}`);
     }
     const generation = await repository.readRef(GIT_STATE_GENERATION_REF);
-    const rewrite = await this.pauseOnArcConflict(session, async () => await this.rewriteArc(session));
+    const newHead = session.newHead;
+    const rewrite = await this.pauseOnArcConflict(session, async () => await this.rewriteArc(session, newHead));
     if (!rewrite.clean) {
       await this.write(session);
       return `Nothing moved: the arc work changed since the last view and meets a new conflict.\n${await this.view()}`;
@@ -389,7 +398,7 @@ export default class WorkbenchGitIntegrationSession {
     const arcPlan = rewrite.value;
     const carried = blockers.carried;
     const before = await repository.readTreeFiles(session.oldHead, carried);
-    const stack = await this.ownStackMove(session, arcPlan);
+    const moves = await this.ownBaselineMoves(session, arcPlan, carried);
     const captured = new Map<string, Buffer | null>();
     for (const file of carried) {
       captured.set(file, await fs.readFile(path.join(repository.root, ...file.split("/"))).catch((error: NodeJS.ErrnoException) => {
@@ -424,7 +433,7 @@ export default class WorkbenchGitIntegrationSession {
       await restoreCaptured();
       throw error;
     }
-    const conflicted = await this.carry(session.newHead, before, captured, stack);
+    const conflicted = await this.carry(session.newHead, before, captured, moves);
     await this.end();
     const rewritten = Object.keys(session.rewritten).length;
     return [
@@ -438,35 +447,55 @@ export default class WorkbenchGitIntegrationSession {
   }
 
   /**
-   * The caller's own stack tip before and after the arc remap, with the paths it holds over the old HEAD; null unless the
-   * remap moved a tip built on the old HEAD.
+   * Carried files the caller's own pending work holds, with where that work held them before and after the arc remap:
+   * its stack tip first, then its proposals. That work, not HEAD, is their baseline and holds any resolution.
    */
-  private async ownStackMove(session: Session, arcPlan: GitArcHistoryRewritePlan | null) {
+  private async ownBaselineMoves(session: Session, arcPlan: GitArcHistoryRewritePlan, files: readonly string[]) {
+    const moves = new Map<string, { before: string; after: string }>();
+    const carried = new Set(files);
     const oldTip = (await this.options.listClaims()).find(claim => claim.threadId === this.options.threadId)?.stackTip ?? null;
-    const newTip = oldTip ? arcPlan?.commits.get(oldTip) : undefined;
-    if (!oldTip || !newTip || !await this.repository.isAncestor(session.oldHead, oldTip)) return null;
-    return { oldTip, newTip, paths: new Set(await this.repository.listAllChangedPaths(session.oldHead, oldTip)) };
+    const newTip = oldTip ? arcPlan.commits.get(oldTip) : undefined;
+    if (oldTip && newTip && carried.size && await this.repository.isAncestor(session.oldHead, oldTip)) {
+      for (const file of await this.repository.listAllChangedPaths(session.oldHead, oldTip)) {
+        if (carried.has(file)) moves.set(file, { before: oldTip, after: newTip });
+      }
+    }
+    const prefix = `${proposalNamespace(this.options.threadId)}/`;
+    const proposals = carried.size ? arcPlan.updates.filter(({ oldValue, ref }) => oldValue && ref.startsWith(prefix)) : [];
+    const batch = await this.repository.readCommits(proposals.map(({ newValue }) => newValue));
+    for (const { newValue, oldValue } of proposals) {
+      const metadata = parseMarkedMetadata<ProposalMetadata>(batch.commits.get(newValue)?.message ?? "", PROPOSAL_METADATA_MARKER);
+      if (metadata?.status !== "proposed") continue;
+      for (const file of metadata.paths) {
+        if (carried.has(file) && !moves.has(file)) moves.set(file, { before: oldValue!, after: newValue });
+      }
+    }
+    return moves;
   }
 
   /**
-   * Three-way merges each carried file (old HEAD, new HEAD, captured edit) back into the worktree. Files the caller's
-   * stack holds merge between its old and new tips instead, since the tip is their baseline and holds any resolution.
+   * Three-way merges each carried file (its baseline before, after, captured edit) back into the worktree: old and new
+   * HEAD, unless `moves` names the caller's own pending work holding it.
    */
   private async carry(
     newHead: string,
     headBefore: ReadonlyMap<string, GitTreeFile | null>,
     captured: ReadonlyMap<string, Buffer | null>,
-    stack: { oldTip: string; newTip: string; paths: ReadonlySet<string> } | null,
+    moves: ReadonlyMap<string, { before: string; after: string }>,
   ) {
-    const files = [...captured.keys()];
-    const stacked = stack ? files.filter(file => stack.paths.has(file)) : [];
-    const [headAfter, tipBefore, tipAfter] = await Promise.all([
-      this.repository.readTreeFiles(newHead, files),
-      stack ? this.repository.readTreeFiles(stack.oldTip, stacked) : new Map<string, GitTreeFile | null>(),
-      stack ? this.repository.readTreeFiles(stack.newTip, stacked) : new Map<string, GitTreeFile | null>(),
-    ]);
-    const before = new Map([...headBefore, ...tipBefore]);
-    const after = new Map([...headAfter, ...tipAfter]);
+    const before = new Map(headBefore);
+    const after = await this.repository.readTreeFiles(newHead, [...captured.keys()]);
+    const byMove = new Map<string, { before: string; after: string; files: string[] }>();
+    for (const [file, move] of moves) {
+      const key = `${move.before}:${move.after}`;
+      const group = byMove.get(key) ?? { ...move, files: [] };
+      group.files.push(file);
+      byMove.set(key, group);
+    }
+    for (const group of byMove.values()) {
+      for (const [file, content] of await this.repository.readTreeFiles(group.before, group.files)) before.set(file, content);
+      for (const [file, content] of await this.repository.readTreeFiles(group.after, group.files)) after.set(file, content);
+    }
     const conflicted: string[] = [];
     const workspace = path.join(path.dirname(this.scratchRoot), `${path.basename(this.scratchRoot)}-carry`);
     await this.scratchDirectory(workspace);
