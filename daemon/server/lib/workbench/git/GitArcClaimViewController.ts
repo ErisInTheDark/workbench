@@ -24,6 +24,7 @@ import GitArcRegistry, { getGitArcLiveClaimPaths, type GitArcRegistryEntry } fro
 import GitArcStackController from "./GitArcStackController";
 import GitCheckoutCache from "./GitCheckoutCache";
 import GitObjectReadSession from "./GitObjectReadSession";
+import { GITLINK_MODE } from "./GitTreeObjects";
 import WorkbenchGitRepository, { GIT_SYMLINK_MODE } from "./WorkbenchGitRepository";
 import { passthroughGitArcThreadIdentityResolver, type GitArcThreadIdentityResolver } from "./git-arc-thread-identity";
 import GitArcStateTransaction from "./arc-state/GitArcStateTransaction";
@@ -316,16 +317,11 @@ export default class GitArcClaimViewController {
     const wanted = new Map<string, WantedFile>();
     const scope = new GitArcPathSet(scopes);
     const inScope = (relative: string) => !scopes.length || scope.covers(relative);
-    // Scope sets past the command-line budget list the whole tree and filter here instead.
-    const listing = await repository.run(["ls-tree", "-r", "-z", "--full-tree", tree, ...repository.scopePathspecs(scopes)], process.env, signal);
-    for (const record of listing.split("\0")) {
-      const tab = record.indexOf("\t");
-      if (tab < 0) continue;
-      const [mode, type, blob] = record.slice(0, tab).split(" ");
-      const relative = record.slice(tab + 1);
+    for (const file of await repository.listTreeFiles(tree, scopes)) {
       // Submodule commits have no file content to mirror.
-      if (type === "blob" && mode && blob && inScope(relative)) wanted.set(relative, { blob, mode });
+      if (file.mode !== GITLINK_MODE && inScope(file.path)) wanted.set(file.path, { blob: file.id, mode: file.mode });
     }
+    signal?.throwIfAborted();
     if (wanted.has(MANIFEST_NAME)) throw new Error(`The view contains ${MANIFEST_NAME}, which mirrors reserve for their own record.`);
     const algorithm = tree.length === 64 ? "sha256" : "sha1";
     await fs.mkdir(directory, { recursive: true });

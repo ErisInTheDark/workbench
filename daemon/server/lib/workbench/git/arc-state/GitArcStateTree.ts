@@ -10,7 +10,7 @@ import ByteBoundedCache from "../../../byte-bounded-cache";
 import ownedBuffer from "../../../owned-buffer";
 import GitObjectReadSession from "../GitObjectReadSession";
 import GitObjectWriter from "../GitObjectWriter";
-import GitTreeObjects, { type GitTreeEntry } from "../GitTreeObjects";
+import GitTreeObjects, { GITLINK_MODE, TREE_MODE, type GitTreeEntry } from "../GitTreeObjects";
 import type WorkbenchGitRepository from "../WorkbenchGitRepository";
 import {
   CLAIM_MARKER, claimTriePath, fannedKey, GIT_ARC_STATE_REF, HOLDER_INDEX, isClaimComponent, repositoryPathOfClaimTrie,
@@ -21,8 +21,6 @@ import {
   GitArcStateProposalMetaSchema, parseStateBlob, type GitArcStateEntry, type GitArcStateLayer,
 } from "./git-arc-state-schema";
 
-const TREE_MODE = "40000";
-const GITLINK_MODE = "160000";
 const STATE_BLOB_BUDGET_BYTES = 32 * 1_024 * 1_024;
 /** Rough cost of an entry beyond its bytes: key, record and map slot. */
 const STATE_BLOB_OVERHEAD_BYTES = 120;

@@ -29,6 +29,20 @@ test("folders expand to their tracked and untracked files while files, missing a
   assert.deepEqual(await expandGitArcClaimPaths(repository, ["src"]), ["src/deep/new.ts", "src/one.test.ts"], "deleted tracked files stay claimable");
 });
 
+test("committed files claim themselves without asking Git, while a file replacing a committed folder still claims what it held", async (context) => {
+  const fixture = await new GitTestFixtureCache().copy(SRC_BASE_FIXTURE);
+  context.after(fixture.dispose);
+  const root = fixture.root;
+  const repository = new WorkbenchGitRepository(root);
+  const listings = context.mock.method(repository, "listWorktreePaths");
+
+  assert.deepEqual(await expandGitArcClaimPaths(repository, ["src/one.test.ts"]), ["src/one.test.ts"]);
+  assert.equal(listings.mock.callCount(), 0, "a committed file on disk holds nothing beneath it");
+  await fs.rm(path.join(root, "src"), { recursive: true });
+  await fs.writeFile(path.join(root, "src"), "a file now\n");
+  assert.ok((await expandGitArcClaimPaths(repository, ["src"])).includes("src/one.test.ts"), "the deleted tracked file stays claimable");
+});
+
 test("links and junctions are claimed as themselves, never as the files behind them", async (context) => {
   const fixture = await new GitTestFixtureCache().copy(SRC_BASE_FIXTURE);
   context.after(fixture.dispose);

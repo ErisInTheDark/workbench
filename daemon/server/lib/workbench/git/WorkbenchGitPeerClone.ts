@@ -28,12 +28,8 @@ async function configValue(repository: WorkbenchGitRepository, key: string) {
 }
 
 async function checkedOutBranch(repository: WorkbenchGitRepository) {
-  try {
-    const ref = (await repository.run(["symbolic-ref", "-q", "HEAD"])).trim();
-    return ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : null;
-  } catch {
-    return null;
-  }
+  const ref = await repository.symbolicHead();
+  return ref?.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : null;
 }
 
 export default class WorkbenchGitPeerClone {

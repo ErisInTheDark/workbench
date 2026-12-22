@@ -3,6 +3,9 @@
  * - listGitArcScopeFiles: Git-visible files beneath each scope right now, with links and junctions as leaf entries.
  * - expandGitArcClaimPaths: turn folder paths into exact claims on the Git-visible files they contain right now.
  */
+import fs from "node:fs/promises";
+import path from "node:path";
+
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import type WorkbenchGitRepository from "./WorkbenchGitRepository";
 import WorktreeLinks from "./worktree-links";
@@ -12,13 +15,32 @@ function sortedUnique(paths: Iterable<string>) {
 }
 
 /**
+ * Scopes Git could list files beneath. A file on disk that HEAD also holds as a file has nothing beneath it in the
+ * worktree or index, so asking Git about it, the common case for claims, would only spend a process.
+ */
+async function holdingScopes(repository: WorkbenchGitRepository, scopes: readonly string[]) {
+  const onDisk = await Promise.all(scopes.map(async (scope) => {
+    try {
+      return (await fs.lstat(path.join(repository.root, scope))).isFile();
+    } catch {
+      // Missing or unreadable scopes are Git's to list, as before.
+      return false;
+    }
+  }));
+  const files = scopes.filter((_scope, index) => onDisk[index]);
+  if (!files.length) return [...scopes];
+  const committed = await repository.headOrNull() ? await repository.readTreeEntries("HEAD", files) : null;
+  return scopes.filter((scope, index) => !onDisk[index] || !committed?.get(scope));
+}
+
+/**
  * Files strictly beneath each scope, read through Git. A link scope holds nothing, and anything Git reached through a
  * link below a scope collapses to that link, so callers never claim or demand claims on what a link points at.
  */
 export async function listGitArcScopeFiles(repository: WorkbenchGitRepository, scopes: readonly string[]) {
   const links = new WorktreeLinks(repository.root);
   const linked = await Promise.all(scopes.map(async (scope) => await links.isLink(scope)));
-  const walked = scopes.filter((_scope, index) => !linked[index]);
+  const walked = await holdingScopes(repository, scopes.filter((_scope, index) => !linked[index]));
   const files = walked.length ? await repository.listWorktreePaths(walked) : [];
   const wanted = new GitArcPathSet(walked);
   const under = new Map<string, Set<string>>();

@@ -136,7 +136,7 @@ export default class WorkbenchGitIntegrationSession {
   async start(input: { incoming: string; source: WorkbenchGitIntegrationSource; mode: "replay" | "merge"; carryOwn: boolean }) {
     if (await this.read()) throw new Error("This thread already has an integration in progress. Run `wb git integrate view`, or `end` it first.");
     const repository = this.repository;
-    const headRef = await repository.run(["symbolic-ref", "-q", "HEAD"]).then(value => value.trim(), () => "");
+    const headRef = await repository.symbolicHead() ?? "";
     if (!headRef.startsWith("refs/heads/")) throw new Error("Detached HEAD cannot integrate incoming commits.");
     const oldHead = await repository.currentHead();
     const incoming = await repository.resolveCommit(input.incoming);

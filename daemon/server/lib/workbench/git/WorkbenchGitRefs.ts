@@ -63,9 +63,7 @@ export default class WorkbenchGitRefs {
   }
 
   async branch() {
-    let branchRef: string | null = null;
-    try { branchRef = (await this.repository.run(["symbolic-ref", "-q", "HEAD"])).trim() || null; }
-    catch { branchRef = null; }
+    const branchRef = await this.repository.symbolicHead();
     return branchRef?.startsWith("refs/heads/") ? branchRef.slice("refs/heads/".length) : null;
   }
 

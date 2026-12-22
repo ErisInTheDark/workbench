@@ -2,7 +2,7 @@
  * Exports:
  * - GitIdentityActor/GitDefaultIdentity: Git's resolved author and committer, and whether their dates came from env.
  * - default gitDefaultIdentity: Git's default identity for a repository, cached per process until a config file or env
- *   value it could come from changes.
+ *   value it could come from changes, and shared with repositories whose config files hold the same bytes.
  * - gitConfigValues: the repository's effective config from the same cached lookup, or null when it cannot be cached.
  */
 import fs from "node:fs/promises";
@@ -28,6 +28,13 @@ const RACY_MTIME_MS = 100;
 interface CachedIdentity {
   config: ReadonlyMap<string, string> | null;
   identity: GitDefaultIdentity | null;
+  /** Env part of the key; lookups only lend to the same env. */
+  environment: string;
+  /**
+   * Repository config files and their bytes, when nothing else the lookup read depends on where the repository is, so
+   * another repository whose config files hold the same bytes gets the same answer.
+   */
+  portable: { files: readonly string[]; text: string } | null;
   stamp: string;
   watched: readonly string[];
 }
@@ -79,30 +86,46 @@ function parseIdentity(variables: string, env: NodeJS.ProcessEnv): GitDefaultIde
 async function watchedConfig(root: string, variables: string, config: string) {
   const candidates = variables.split(/\r?\n/u).flatMap(line => (
     /^GIT_CONFIG_(?:SYSTEM|GLOBAL)=(.+)$/u.exec(line)?.[1] ?? []
-  ));
+  )).map(candidate => path.resolve(candidate));
   // Gits that do not name their config locations cannot have a new one noticed.
   if (!candidates.length) return null;
+  const repository = await repositoryConfigFiles(root);
   const fields = config.split("\0");
   const origins: string[] = [];
+  let includes = false;
   for (let index = 0; index + 1 < fields.length; index += 2) {
-    const [origin, entry] = [fields[index]!, fields[index + 1]!];
-    if (entry.toLowerCase().startsWith("includeif.onbranch:")) return null;
+    const [origin, entry] = [fields[index]!, fields[index + 1]!.toLowerCase()];
+    if (entry.startsWith("includeif.onbranch:")) return null;
+    if (entry.startsWith("include.") || entry.startsWith("includeif.")) includes = true;
     // Command-line config arrives through `GIT_CONFIG_*` env, which the stamp already covers.
     if (origin === "command line:") continue;
     if (!origin.startsWith("file:")) return null;
     origins.push(path.resolve(root, origin.slice("file:".length)));
   }
-  const { commonDirectory, gitDirectory } = await gitRepositoryFacts(root);
-  const repository = [path.join(commonDirectory, "config"), path.join(gitDirectory, "config.worktree")];
-  return [...new Set([...candidates.map(candidate => path.resolve(candidate)), ...repository, ...origins])].sort();
+  const fixed = new Set([...candidates, ...repository]);
+  return {
+    // Includes may resolve against the repository's location, and other files only an include names.
+    portable: !includes && origins.every(origin => fixed.has(origin)) ? repository : null,
+    watched: [...new Set([...fixed, ...origins])].sort(),
+  };
 }
 
-/** Lookups are kept per repository and env, so callers passing different Git env never evict each other. */
-function cacheKey(root: string, env: NodeJS.ProcessEnv) {
-  const variables = Object.entries(env).filter(([key, value]) => value !== undefined && IDENTITY_ENV.test(key)).sort(([left], [right]) => (
+async function repositoryConfigFiles(root: string) {
+  const { commonDirectory, gitDirectory } = await gitRepositoryFacts(root);
+  return [path.join(commonDirectory, "config"), path.join(gitDirectory, "config.worktree")];
+}
+
+async function readTexts(files: readonly string[]) {
+  return JSON.stringify(await Promise.all(files.map(async file => await fs.readFile(file, "utf8").catch((error: unknown) => {
+    if (isMissing(error)) return null;
+    throw error;
+  }))));
+}
+
+function environmentKey(env: NodeJS.ProcessEnv) {
+  return JSON.stringify(Object.entries(env).filter(([key, value]) => value !== undefined && IDENTITY_ENV.test(key)).sort(([left], [right]) => (
     left < right ? -1 : left > right ? 1 : 0
-  ));
-  return JSON.stringify([root, variables]);
+  )));
 }
 
 async function stampOf(watched: readonly string[]) {
@@ -137,24 +160,54 @@ function parseConfigValues(config: string) {
  * when a config source has no file to stamp.
  */
 async function lookup(root: string, env: NodeJS.ProcessEnv): Promise<Pick<CachedIdentity, "config" | "identity">> {
-  const key = cacheKey(root, env);
+  const environment = environmentKey(env);
+  // Lookups are kept per repository and env, so callers passing different Git env never evict each other.
+  const key = JSON.stringify([root, environment]);
   const known = cache.get(key);
   if (known && known.stamp === (await stampOf(known.watched)).stamp) return known;
   cache.delete(key);
   const lookedUpAt = Date.now();
+  const borrowed = await borrow(root, environment, lookedUpAt);
+  if (borrowed) {
+    cache.set(key, borrowed);
+    return borrowed;
+  }
   const [variables, config] = await Promise.all([
     runOrNull(root, ["var", "-l"], env),
     runOrNull(root, ["config", "--list", "--show-origin", "-z"], env),
   ]);
   if (variables === null) return { config: null, identity: null };
   const identity = parseIdentity(variables, env);
-  const watched = config === null ? null : await watchedConfig(root, variables, config);
-  if (!watched || config === null) return { config: null, identity };
+  const sources = config === null ? null : await watchedConfig(root, variables, config);
+  if (!sources || config === null) return { config: null, identity };
   const values = parseConfigValues(config);
-  const { files, stamp } = await stampOf(watched);
+  const { files, stamp } = await stampOf(sources.watched);
   // A config file written during the lookup may or may not be reflected, so only a settled lookup is reused.
-  if (files.every(file => !file || file.mtimeMs < lookedUpAt - RACY_MTIME_MS)) cache.set(key, { config: values, identity, stamp, watched });
+  if (files.every(file => !file || file.mtimeMs < lookedUpAt - RACY_MTIME_MS)) {
+    const portable = sources.portable ? { files: sources.portable, text: await readTexts(sources.portable) } : null;
+    cache.set(key, { config: values, environment, identity, portable, stamp, watched: sources.watched });
+  }
   return { config: values, identity };
+}
+
+/**
+ * Another repository's still-current lookup, when this one's config files hold the same bytes and that lookup read
+ * nothing else that depends on where a repository is; a new repository then spawns no Git for its identity or config.
+ */
+async function borrow(root: string, environment: string, lookedUpAt: number): Promise<CachedIdentity | null> {
+  const lenders = [...cache.values()].filter(entry => entry.environment === environment && entry.portable);
+  if (!lenders.length) return null;
+  const files = await repositoryConfigFiles(root);
+  const text = await readTexts(files);
+  for (const lender of lenders) {
+    if (lender.portable!.text !== text || lender.stamp !== (await stampOf(lender.watched)).stamp) continue;
+    const lent = new Set(lender.portable!.files);
+    const watched = [...new Set([...lender.watched.filter(file => !lent.has(file)), ...files])].sort();
+    const stamp = await stampOf(watched);
+    if (stamp.files.some(file => file && file.mtimeMs >= lookedUpAt - RACY_MTIME_MS)) return null;
+    return { config: lender.config, environment, identity: lender.identity, portable: { files, text }, stamp: stamp.stamp, watched };
+  }
+  return null;
 }
 
 export default async function gitDefaultIdentity(root: string, env: NodeJS.ProcessEnv): Promise<GitDefaultIdentity | null> {

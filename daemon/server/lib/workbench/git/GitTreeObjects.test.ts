@@ -1,5 +1,6 @@
 /*
- * No production exports. Equivalence wards: in-process tree diffs and path surgery must match Git's diff and index surgery.
+ * No production exports. Equivalence wards: in-process tree diffs, recursive listings and path surgery must match Git's
+ * diff, ls-tree and index surgery.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -62,6 +63,11 @@ for (const format of ["sha1", "sha256"] as const) {
         const [mode = "", , id = ""] = meta.split(" ");
         return [file, { id, mode }];
       }));
+      assert.deepEqual(
+        (await trees.files(right)).map(file => [file.path, file.mode, file.id]),
+        [...sourceEntries].map(([file, entry]) => [file, entry.mode, entry.id]),
+        "a recursive listing differs from ls-tree -r in entries or order",
+      );
       const surgeryIndex = path.join(root, ".git", "surgery-index");
       for (const selected of [expectedChanged, expectedChanged.filter(file => /^(becomes|d\/|mode|gitlink|delete)/u.test(file))]) {
         const env = { ...process.env, GIT_INDEX_FILE: surgeryIndex };

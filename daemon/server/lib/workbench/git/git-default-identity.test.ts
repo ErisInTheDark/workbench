@@ -1,4 +1,7 @@
-/* No exports. Protect the process-wide default identity: reused while its config sources stand still, refreshed when any changes. */
+/*
+ * No exports. Protect the process-wide default identity: reused while its config sources stand still, refreshed when any
+ * changes, and lent only to repositories whose config holds the same bytes and needs no per-repository include.
+ */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
@@ -10,6 +13,7 @@ import { CONTROLLER_BASE_FIXTURE } from "./GitArcControllerTestFixtures";
 import { gitProcesses } from "./GitProcessHost";
 import GitTestFixtureCache from "./GitTestFixtureCache";
 import gitDefaultIdentity from "./git-default-identity";
+import gitRepositoryFacts from "./git-repository-facts";
 
 const execute = promisify(execFile);
 const fixtures = new GitTestFixtureCache();
@@ -63,6 +67,35 @@ test("newly created system and global config and changed env reach the identity"
   await fs.writeFile(path.join(home, ".gitconfig"), "[user]\n\tname = Global\n");
   assert.equal(await name(), "Global");
   assert.equal((await gitDefaultIdentity(fixture.root, { ...env, GIT_AUTHOR_NAME: "From env" }))?.author.name, "From env");
+});
+
+test("a repository whose config holds the same bytes borrows the lookup until either config changes or an include appears", async (context) => {
+  const { env, fixture, git, name, settle, spawns } = await isolated(context);
+  const sibling = await fixtures.copyFresh(CONTROLLER_BASE_FIXTURE);
+  context.after(sibling.dispose);
+  const siblingConfig = path.join(sibling.root, ".git", "config");
+  await fs.copyFile(path.join(fixture.root, ".git", "config"), siblingConfig);
+  await settle(path.join(fixture.root, ".git", "config"), siblingConfig);
+  const siblingName = async () => (await gitDefaultIdentity(sibling.root, env))?.author.name;
+
+  const original = await name();
+  await gitRepositoryFacts(sibling.root);
+  const afterLookup = spawns.mock.callCount();
+  assert.equal(await siblingName(), original);
+  assert.equal(spawns.mock.callCount(), afterLookup, "identical repository config was looked up again");
+
+  await execute("git", ["config", "user.name", "Sibling"], { cwd: sibling.root, env, windowsHide: true });
+  await settle(siblingConfig);
+  assert.equal(await siblingName(), "Sibling");
+  assert.equal(await name(), original, "one repository's config edit reached another");
+
+  await git(["config", "include.path", "relative.gitconfig"]);
+  await fs.copyFile(path.join(fixture.root, ".git", "config"), siblingConfig);
+  await settle(path.join(fixture.root, ".git", "config"), siblingConfig);
+  await name();
+  const afterInclude = spawns.mock.callCount();
+  await siblingName();
+  assert.ok(spawns.mock.callCount() > afterInclude, "a lookup whose includes resolve per repository was lent");
 });
 
 test("branch-conditional config is looked up every time", async (context) => {

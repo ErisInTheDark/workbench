@@ -511,7 +511,7 @@ export default class WorkbenchThreadGitFeature {
         }
         if (!ports.fetchPeer) throw new Error("Peer fetches are unavailable here.");
         if (!resolved.project) throw new Error("The current directory has no Workbench project.");
-        const branchRef = (await repository.run(["symbolic-ref", "-q", "HEAD"]).catch(() => "")).trim();
+        const branchRef = await repository.symbolicHead() ?? "";
         if (!branchRef.startsWith("refs/heads/")) throw new Error("Detached HEAD cannot integrate incoming commits.");
         const fetched = await ports.fetchPeer({
           projectId: resolved.project.id, branch: branchRef.slice("refs/heads/".length), ...ProjectFolderAddress.parseHost(from),

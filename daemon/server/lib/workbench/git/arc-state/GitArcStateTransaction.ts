@@ -10,7 +10,7 @@
 import { normalizeThreadId, type ArcOutcome, type ProposalMetadata } from "workbench-shared/workbench/git/git-arc-storage";
 import GitObjectReadSession from "../GitObjectReadSession";
 import GitObjectWriter from "../GitObjectWriter";
-import GitTreeObjects, { type GitTreeEdit } from "../GitTreeObjects";
+import GitTreeObjects, { GITLINK_MODE, type GitTreeEdit } from "../GitTreeObjects";
 import type WorkbenchGitRepository from "../WorkbenchGitRepository";
 import type { GitRefUpdate } from "../WorkbenchGitRepository";
 import GitArcStateTree from "./GitArcStateTree";
@@ -21,7 +21,6 @@ import {
 import type { GitArcStateCounts, GitArcStateEntry, GitArcStateLayer, GitArcStateLifecycle } from "./git-arc-state-schema";
 
 const BLOB_MODE = "100644";
-const GITLINK_MODE = "160000";
 const EMPTY_COUNTS: GitArcStateCounts = { active: 0, guard: 0, parked: 0, pendingProposals: 0 };
 const STATE_COMMIT_ACTOR = { email: "workbench@localhost", name: "Workbench" };
 

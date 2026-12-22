@@ -267,6 +267,11 @@ function parseNullPaths(output: string) {
   return output.split("\0").filter(Boolean);
 }
 
+/** Paths `status --porcelain=v1 -z --no-renames` reports changed in the worktree, or untracked; staged-only entries are not. */
+function worktreeStatusChanges(output: string) {
+  return parseNullPaths(output).flatMap(entry => entry.startsWith("??") || entry[1] !== " " ? [entry.slice(3)] : []);
+}
+
 function filterPathsByScopes(candidates: string[], scopes: readonly string[]) {
   if (!scopes.length || scopes.includes(".")) return candidates;
   const selection = new GitArcPathSet(scopes);
@@ -530,9 +535,8 @@ export default class WorkbenchGitRepository {
   async readHead(): Promise<GitResolvedCommit | null> {
     const head = await this.readCommitAt("HEAD");
     if (head) return head;
-    const branch = (await this.run(["symbolic-ref", "-q", "HEAD"])).trim();
-    const refs = (await this.run(["for-each-ref", "--format=%(refname)", branch])).trim().split(/\r?\n/u);
-    if (!branch.startsWith("refs/heads/") || refs.includes(branch)) {
+    const branch = await this.symbolicHead();
+    if (!branch?.startsWith("refs/heads/") || (await readGitRef(await gitRepositoryFacts(this.root), branch)).kind !== "absent") {
       throw new Error("Git HEAD is missing but the repository is not on an unborn branch.");
     }
     return null;
@@ -962,7 +966,7 @@ export default class WorkbenchGitRepository {
       await retryWorktreeIndexing(async () => await this.run(["add", "-A", "--", "."], env, signal), { signal });
       let tree = (await this.run(["write-tree"], env, signal)).trim();
       if (fromCache && await this.reconcileSnapshotIndex(base, tree, env, signal)) tree = (await this.run(["write-tree"], env, signal)).trim();
-      await cache.store(indexPath);
+      await cache.store(indexPath, tree);
       return tree;
     };
     try {
@@ -1122,21 +1126,20 @@ export default class WorkbenchGitRepository {
     const { walked } = await this.splitLinkScopes(links, scopes);
     if (scopes.length && !walked.length) return [];
     return await this.withTemporaryIndex(async (indexPath) => {
-      const env = { ...process.env, GIT_INDEX_FILE: indexPath };
+      // Read-only, as `diff` and `ls-files` are: status must not rewrite the index it refreshes.
+      const env = { ...process.env, GIT_INDEX_FILE: indexPath, GIT_OPTIONAL_LOCKS: "0" };
       const base = await this.contentBase(baseTreeish);
       await this.seedTemporaryIndex(indexPath, base, env, signal);
       const [outputs, boundary] = await Promise.all([
-        Promise.all(this.scopeBatches(walked).flatMap((pathspecs) => [
-          this.run(["diff", "--name-only", "-z", "--no-renames", ...pathspecs.length ? pathspecs : ["--"]], env, signal),
-          ...this.walksUntracked(pathspecs)
-            ? [this.run(["ls-files", "-z", "--others", "--exclude-standard", ...pathspecs.length ? pathspecs : ["--"]], env, signal)]
-            : [],
-        ])),
+        Promise.all(this.scopeBatches(walked).map(async (pathspecs) => worktreeStatusChanges(await this.run([
+          "status", "--porcelain=v1", "-z", "--no-renames",
+          this.walksUntracked(pathspecs) ? "--untracked-files=all" : "--untracked-files=no", ...pathspecs.length ? pathspecs : ["--"],
+        ], env, signal)))),
         this.listBoundaryPaths(walked),
       ]);
       // Git diffs tracked boundary files itself; only files the base never held are new.
       const known = boundary.length ? new Set(await this.listTreePaths(base, boundary)) : new Set<string>();
-      const listed = [...new Set([...outputs.flatMap(parseNullPaths), ...boundary.filter(filePath => !known.has(filePath))])];
+      const listed = [...new Set([...outputs.flat(), ...boundary.filter(filePath => !known.has(filePath))])];
       const changedPaths = (links ? await links.withoutLinked(listed) : listed).sort((left, right) => left.localeCompare(right));
       return filterPathsByScopes(changedPaths, scopes);
     });
@@ -1148,7 +1151,7 @@ export default class WorkbenchGitRepository {
         const cache = new WorktreeSnapshotIndex(await realIndexPath(this));
         try {
           const cached = await this.withTemporaryIndex(async (indexPath) => (
-            await cache.seed(indexPath) ? await this.stageScopedFromCache(paths, baseTreeish, indexPath, signal) : null
+            await cache.seed(indexPath) ? await this.stageScopedFromCache(paths, baseTreeish, indexPath, await cache.tree(indexPath), signal) : null
           ));
           if (cached) return cached;
         } catch (error) {
@@ -1172,10 +1175,14 @@ export default class WorkbenchGitRepository {
    * re-hashed; seeding from the real index cannot spare them, since `read-tree --reset` keeps stat only for entries
    * matching the base. Outside the scopes every entry returns to `base`, then the cache is reconciled as a full snapshot's is.
    */
-  private async stageScopedFromCache(paths: readonly string[], baseTreeish: string | null, indexPath: string, signal?: AbortSignal) {
+  private async stageScopedFromCache(
+    paths: readonly string[], baseTreeish: string | null, indexPath: string, cachedTree: string | null, signal?: AbortSignal,
+  ) {
     const env = { ...process.env, GIT_INDEX_FILE: indexPath };
     const base = await this.contentBase(baseTreeish);
-    const differing = parseNullPaths(await this.run(["diff-index", "--cached", "--name-only", "--no-renames", "-z", base], env, signal));
+    const differing = cachedTree
+      ? await GitObjectReadSession.detached(async () => await this.trees.changedPaths(await this.resolveTree(base), cachedTree))
+      : parseNullPaths(await this.run(["diff-index", "--cached", "--name-only", "--no-renames", "-z", base], env, signal));
     const inside = new Set(filterPathsByScopes(differing, paths));
     const outside = differing.filter(filePath => !inside.has(filePath));
     if (outside.length) {
@@ -1199,16 +1206,38 @@ export default class WorkbenchGitRepository {
    * Machine link entries stay unstaged: Git would write them as directories, or restore through them.
    */
   private async stageScopedPaths(paths: readonly string[], env: NodeJS.ProcessEnv, signal?: AbortSignal) {
-    const listed = await this.listWorktreePaths(paths, env, signal);
+    const direct = await this.unignoredFileScopes(paths);
+    const walked = direct.size ? paths.filter(scope => !direct.has(scope)) : paths;
+    const listed = walked.length ? await this.listWorktreePaths(walked, env, signal) : [];
     const matchedPaths = this.machine ? await new WorktreeLinks(this.root).withoutLinked(listed) : listed;
     const boundary = new Set(this.machine ? await nestedRepositoryScopes(this.root, matchedPaths) : []);
-    const added = matchedPaths.filter(filePath => !boundary.has(filePath));
+    const added = [...direct, ...matchedPaths.filter(filePath => !boundary.has(filePath))];
     if (added.length) {
       await retryWorktreeIndexing(async () => await this.runWithInput([
         "add", "-A", "-f", "--pathspec-from-file=-", "--pathspec-file-nul",
       ], pathspecInput(added), env, signal), { signal });
     }
     if (boundary.size) await retryWorktreeIndexing(async () => await this.stageBoundaryFiles([...boundary], env, signal), { signal });
+  }
+
+  /**
+   * Scopes Git would list as just themselves: files on disk under their exact spelling, which no ignore rule can match,
+   * so `add -A` on the scope stages the same entries, index entries beneath a replaced folder included, without a listing.
+   */
+  private async unignoredFileScopes(scopes: readonly string[]) {
+    if (this.machine || !scopes.length) return new Set<string>();
+    const root = await fs.realpath(this.root);
+    const files = (await Promise.all(scopes.map(async (scope) => {
+      if (scope === "." || scope.endsWith("/")) return null;
+      const target = path.join(this.root, scope);
+      const stats = await fs.lstat(target).catch(() => null);
+      if (!stats?.isFile()) return null;
+      const real = await fs.realpath(target).catch(() => null);
+      return real && path.relative(root, real).split(path.sep).join("/") === scope ? scope : null;
+    }))).filter(scope => scope !== null);
+    if (!files.length) return new Set<string>();
+    const candidates = new Set(await gitIgnoreCandidates(this.root, this.gitConfigEnvironment(), await gitRepositoryFacts(this.root), files, { index: true }));
+    return new Set(files.filter(scope => !candidates.has(scope)));
   }
 
   async writeTreeWithPathsFromSource(baseTreeish: string | null, sourceTreeish: string, paths: string[]) {
@@ -1659,11 +1688,17 @@ export default class WorkbenchGitRepository {
     };
   }
 
+  /** A tree's files, links and gitlinks in `ls-tree -r` order, read in-process; scopes only spare folders outside them. */
+  async listTreeFiles(treeish: string, scopes: readonly string[] = []) {
+    return await this.trees.files(await this.resolveTree(treeish), scopes);
+  }
+
   async listTreePaths(treeish: string | null, paths?: string[]) {
     const scopes = paths?.length && !paths.includes(".") ? this.normalizePaths(paths) : [];
     const base = await this.contentBase(treeish);
-    const list = async () => parseNullPaths(await this.run(["ls-tree", "-r", "--name-only", "-z", base]));
-    const all = isFullGitObjectId(base) ? await fullTreePaths.remember(`${this.root}\0${base}`, list) : await list();
+    const all = isFullGitObjectId(base)
+      ? await fullTreePaths.remember(`${this.root}\0${base}`, async () => (await this.listTreeFiles(base)).map(file => file.path))
+      : parseNullPaths(await this.run(["ls-tree", "-r", "--name-only", "-z", base]));
     return filterPathsByScopes([...all], scopes);
   }
 

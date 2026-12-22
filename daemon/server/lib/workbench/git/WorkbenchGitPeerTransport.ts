@@ -200,7 +200,7 @@ export default class WorkbenchGitPeerTransport {
 
   async commits(request: GitPeerCommitsRequest): Promise<GitPeerCommits> {
     await this.validBranch(request.branch);
-    const branch = (await this.repository.run(["symbolic-ref", "-q", "HEAD"])).trim();
+    const branch = await this.repository.symbolicHead();
     if (branch !== `refs/heads/${request.branch}`) throw new Error("The selected branch changed.");
     const head = await this.head();
     const tip = await this.trackingTip(request.peer, request.branch);

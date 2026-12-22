@@ -4,7 +4,9 @@
  *   and name-indexing each cached tree once) and writing loose objects.
  * - GitTreeEntry: one raw tree entry; name bytes are kept so untouched entries re-serialise byte-for-byte.
  * - GitTreeEdit: a path's replacement entry, or null to remove it.
+ * - GitTreeFile: a file, link or gitlink entry at its full path, as recursive tree listings return them.
  * - isTree: whether an entry is a directory.
+ * - TREE_MODE/GITLINK_MODE: the modes of folder and submodule commit entries.
  */
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import GitObjectReadSession from "./GitObjectReadSession";
@@ -20,7 +22,11 @@ export interface GitTreeEntry {
 /** A path's replacement entry, or null to remove it. */
 export type GitTreeEdit = Pick<GitTreeEntry, "id" | "mode"> | null;
 
-const TREE_MODE = "40000";
+/** A file, link or gitlink entry at its full path. */
+export interface GitTreeFile { id: string; mode: string; path: string }
+
+export const TREE_MODE = "40000";
+export const GITLINK_MODE = "160000";
 
 export function isTree(entry: Pick<GitTreeEntry, "mode"> | null | undefined) {
   return entry?.mode === TREE_MODE;
@@ -106,6 +112,20 @@ export default class GitTreeObjects {
     return await this.writer.writeObject("tree", Buffer.concat(sorted.flatMap(entry => [
       Buffer.from(`${entry.mode} `, "ascii"), entry.nameBytes, Buffer.from([0]), Buffer.from(entry.id, "hex"),
     ])));
+  }
+
+  /**
+   * Every entry beneath `tree` that is not a folder, with its path, in `git ls-tree -r` order; folders no scope can
+   * overlap are not read, so callers still filter files by their scopes.
+   */
+  async files(tree: string, scopes: readonly string[] = []): Promise<GitTreeFile[]> {
+    const selection = scopes.length ? new GitArcPathSet(scopes) : null;
+    const walk = async (id: string, prefix: string): Promise<GitTreeFile[]> => (await Promise.all((await this.#parsed(id)).map(async entry => {
+      const entryPath = join(prefix, entry.name);
+      if (!isTree(entry)) return [{ id: entry.id, mode: entry.mode, path: entryPath }];
+      return !selection || selection.overlaps(entryPath) ? await walk(entry.id, entryPath) : [];
+    }))).flat();
+    return await walk(tree, "");
   }
 
   /**
