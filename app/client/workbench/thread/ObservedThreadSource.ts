@@ -102,7 +102,7 @@ function headOf(entry: ThreadEntry, runtime: ThreadRuntime | undefined, cwd: str
   const settings = entry.profile?.settings;
   return {
     id: entry.threadId, harness: entry.provider, isDraft: false, name: entry.title,
-    agentNickname: entry.entryKind === "subagent" ? entry.name : null, agentRole: null,
+    agentNickname: entry.name ?? null, agentRole: null,
     cwd: entry.entryKind === "subagent" ? entry.cwd : cwd, status: statusOf(entry),
     model: settings?.model ?? null, reasoningEffort: settings?.reasoningEffort ?? null,
     serviceTier: settings?.serviceTier ?? null, agentPath: settings?.agentPath ?? null,

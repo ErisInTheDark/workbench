@@ -85,7 +85,7 @@ export default function WorkbenchThreadTooltipDetails({
   const questionnaireIsLive = Boolean(pendingRequest && !materialized && thread.store);
   const waitingFor = entry && "waitingOnThreads" in entry ? entry.waitingOnThreads ?? [] : [];
   const todos = thread.head?.todos ?? [];
-  const agentName = thread.head?.name ?? null;
+  const agentName = thread.head?.agentNickname ?? null;
   const agents = useMemo<ThreadPermissionAgents>(() => ({ name: agentName, subagents: NO_SUBAGENTS, threadId }), [agentName, threadId]);
   if (thread.status === "failed") return null;
 

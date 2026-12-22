@@ -86,13 +86,13 @@ function ThreadSubagentActivityTail ({ thread }: { thread: RelatedThread | undef
   const currentTurn = thread?.turns?.at(-1) ?? null;
   // The window shows a child inside its parent's transcript, so the transcript around it is the parent's.
   const scope = useMemo<TranscriptScope>(() => ({
-    agentName: thread?.name ?? null,
+    agentName: thread?.agentNickname ?? null,
     parentThreadId: parent.threadId,
     relatedThreadsById: parent.relatedThreadsById,
     subagentIdentities: [],
     subagents: NO_SUBAGENTS,
     threadId: thread?.id ?? "",
-  }), [parent.relatedThreadsById, parent.threadId, thread?.id, thread?.name]);
+  }), [parent.relatedThreadsById, parent.threadId, thread?.id, thread?.agentNickname]);
   const turnScope = useMemo<TranscriptTurnScope | null>(() => currentTurn ? {
     browseResultEntries: NO_BROWSE_RESULTS,
     completedAt: currentTurn.completedAt,
