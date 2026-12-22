@@ -943,7 +943,10 @@ export default function ThreadComposer ({
             </SurfacePanels.Panel>
           </SurfacePanels>
           <div
-            className="mt-3 flex min-w-0 items-center justify-between gap-3"
+            className={`
+              flex min-w-0 items-center justify-between gap-3
+              ${showQuestionnairePanel && shownQuestionnaireRequest ? "mt-[0.1rem]" : "mt-3"}
+            `}
             onPointerEnter={() => setIsFooterHovered(true)}
             onPointerLeave={() => {
               setIsFooterHovered(false);

@@ -72,6 +72,49 @@ function approvalAsk(approval: WorkbenchUserInputRequest["approval"]) {
 }
 
 const EMPTY_HISTORY_CUSTOM_TEXT_SPACER_CLASS = "w-full min-h-[2.45rem] rounded-lg px-3 py-2";
+
+// The answer field keeps constant padding (its hover and click area, and the gap from the options above) and its
+// container draws the fill as an ::after whose insets animate, so hovering never re-lays anything out. Focused or
+// written, top padding and bottom margin make room for the bigger fill (margin above would collapse into the options'
+// gap) and the line height opens up for multi-line text, each trimmed by the extra half-leading so a single line sits
+// where the compact empty field had it. The container owns the text size so the fill's em trims match the field's.
+// Field rules key on data-empty so they skip PlaintextEditable's highlight overlay, which shares this className and
+// follows the padding and line height through its voice-field group.
+const ANSWER_FIELD_CLASS = `
+  cursor-text px-3 pt-[0.3rem] pb-2 mb-0 leading-[1.1] min-h-[calc(1.1em + 0.8rem)]
+  transition-[padding,margin,line-height] duration-surface ease-surface motion-reduce:transition-none
+`;
+const ANSWER_FIELD_FULL_ON_USE_CLASS = `
+  ${ANSWER_FIELD_CLASS}
+  group-has-[[data-empty=false],[data-empty]:focus-visible]/voice-field:(
+    pt-[calc(0.675rem - 0.2em)] leading-[1.5] duration-surface-exit
+  )
+  focus-visible:(mb-[calc(1.125rem - 0.2em)] duration-surface-exit)
+  data-[empty=false]:(mb-[calc(1.125rem - 0.2em)] duration-surface-exit)
+`;
+const ANSWER_FIELD_ALWAYS_FULL_CLASS = `
+  ${ANSWER_FIELD_CLASS}
+  group-has-[[data-empty]]/voice-field:(pt-[calc(0.675rem - 0.2em)] leading-[1.5])
+  data-[empty]:mb-[calc(1.125rem - 0.2em)]
+`;
+const ANSWER_FIELD_FILL_CLASS = `
+  isolate text-[0.84em] coarse-touch:text-[max(1rem,1em)]
+  after:(
+    content-[''] pointer-events-none absolute inset-x-0 top-[0.3rem] bottom-2 -z-10 rounded-lg bg-fg/0
+    transition-[background-color,top,bottom] duration-surface ease-surface motion-reduce:transition-none
+  )
+`;
+const ANSWER_FIELD_FULL_ON_USE_FILL_CLASS = `
+  ${ANSWER_FIELD_FILL_CLASS}
+  has-[[data-empty=true]:hover:not(:focus-visible)]:after:(bg-fg/4 top-[-0.05rem] bottom-0 duration-surface-exit)
+  has-[[data-empty=false],[data-empty]:focus-visible]:after:(
+    bg-fg/4 top-[-0.05rem] bottom-[calc(0.2em - 0.375rem)] duration-surface-exit
+  )
+`;
+const ANSWER_FIELD_ALWAYS_FULL_FILL_CLASS = `
+  ${ANSWER_FIELD_FILL_CLASS}
+  after:(bg-fg/4 top-[-0.05rem] bottom-[calc(0.2em - 0.375rem)])
+`;
 const APPROVAL_OPTION_REQUIRED_MESSAGE = "Choose one of the approval options before submitting.";
 
 function deriveAnsweredValues (
@@ -184,7 +227,7 @@ function ThreadUserInputRequestFrame({
       aria-busy={loading || undefined}
       aria-label={loading ? "Loading questionnaire" : undefined}
       role={loading ? "status" : undefined}
-      className={joinClasses("thread-user-input-request px-1 py-1", compact ? "space-y-2" : "space-y-4")}
+      className={joinClasses("thread-user-input-request px-1 pt-1 pb-[0.3rem]", compact ? "space-y-2" : "space-y-4")}
       data-thread-user-input-presentation={compact ? "compact" : "full"}
     >
       {children}
@@ -537,7 +580,7 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
             return (
               <section
                 key={question.id}
-                className="mb-0"
+                className={isLastQuestion ? "mb-0" : "mb-2"}
               >
                 {showQuestionHeader || showQuestionText ? (
                   <div className="space-y-1">
@@ -554,7 +597,8 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
                   </div>
                 ) : null}
                 {isWorkbenchApprovalDecisionQuestion(question) ? <ThreadApprovalContext request={request} /> : null}
-                <div className={question.reaction && compact ? "" : compact ? "mt-2 space-y-0.5" : "mt-3 space-y-2"}>
+                <div className={question.reaction && compact ? "" : compact ? "mt-2 space-y-0.5"
+                  : !question.reaction && question.options.length === 0 ? "mt-[0.2rem] space-y-2" : "mt-3 space-y-2"}>
                   {useQuickResponseLayout && quickResponseOption ? (
                     <div className="flex items-stretch gap-2">
                       <OptionCard
@@ -679,7 +723,7 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
                                 ? "bg-fg/4 py-1.5 my-2 duration-surface-exit"
                                 : `
                                   -my-1 py-0 duration-surface
-                                  hover:(bg-fg/4 py-1.5 my-2 duration-surface-exit)
+                                  hover:not-focus:(bg-fg/4 -my-2.5 py-1.5 duration-surface-exit)
                                   hover:after:(absolute inset-x-0 -top-2 -bottom-2 -z-10 cursor-text)
                                   focus:(bg-fg/4 py-1.5 my-2 duration-surface-exit)
                                 `,
@@ -716,11 +760,10 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
                           ariaLabel={`${headerText} answer`}
                           autoFocus={isSoleFreeformQuestion || isQuickResponseCustomInputRequested}
                           className={joinClasses(
-                            `${threadPlaintextEditableClassName} min-h-[2.45rem] w-full rounded-lg px-3 py-2 text-[0.84em] leading-[1.5] text-text outline-none transition`,
-                            customValue || isSoleFreeformQuestion
-                              ? "bg-fg/4 py-3 mt-1 mb-3"
-                              : "hover:(bg-fg/4 py-3 mb-3 after:(absolute inset-x-0 top-full h-3)) focus-visible:(bg-fg/4 py-3 mt-1 mb-3)",
+                            `${threadPlaintextEditableClassName} w-full text-text outline-none`,
+                            isSoleFreeformQuestion ? ANSWER_FIELD_ALWAYS_FULL_CLASS : ANSWER_FIELD_FULL_ON_USE_CLASS,
                           )}
+                          containerClassName={isSoleFreeformQuestion ? ANSWER_FIELD_ALWAYS_FULL_FILL_CLASS : ANSWER_FIELD_FULL_ON_USE_FILL_CLASS}
                           placeholder={isSoleFreeformQuestion ? "Write a response" : undefined}
                           spellCheck={!question.isSecret && (interactiveProps?.spellCheck ?? false)}
                           highlights={customValueHighlights}

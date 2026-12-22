@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default PlaintextEditable: plaintext input with autofocus, overlays, portal-isolated mention suggestions, an optional single-line mode,
- *   and optionally text drops from in-app drags.
+ *   optionally text drops from in-app drags, and a styleable container for decorations outside the text flow.
  * - PlaintextEditableHandle: focus, insert (at the caret or a drop point) or apply guarded in-place text edits.
  * - PlaintextHighlight: one overlay range and its classes.
  * - threadPlaintextEditableClassName: shared Tailwind styling for thread text editors.
@@ -240,6 +240,7 @@ export default function PlaintextEditable ({
   autoFocus = false,
   attachmentCount,
   className,
+  containerClassName,
   disabled = false,
   id,
   onBlur,
@@ -268,6 +269,8 @@ export default function PlaintextEditable ({
   autoFocus?: boolean;
   attachmentCount?: number;
   className?: string;
+  /** Wraps the field and its overlay. Pseudo-element decorations belong here: inside the field, one after a trailing line break adds a phantom line. */
+  containerClassName?: string;
   disabled?: boolean;
   id?: string;
   onBlur?: (event: FocusEvent<HTMLDivElement>) => void;
@@ -557,7 +560,7 @@ export default function PlaintextEditable ({
 
   return (
     <>
-      <div ref={containerRef} className="group/voice-field relative" onPointerEnter={syncVoiceFontSize} onFocusCapture={syncVoiceFontSize}>
+      <div ref={containerRef} className={joinClasses("group/voice-field relative", containerClassName)} onPointerEnter={syncVoiceFontSize} onFocusCapture={syncVoiceFontSize}>
         <VoiceInputControl voice={{ ...voice, begin: () => { if (!isComposingRef.current) voice.begin(); } }} />
         {acceptsDraggedText && !readOnly && !disabled ? <ComposerTextDropTarget caretAt={caretRectAt} onDrop={(text, point) => insertTextAt(point, text)} /> : null}
         <div
