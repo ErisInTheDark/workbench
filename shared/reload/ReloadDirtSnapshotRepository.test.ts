@@ -29,7 +29,7 @@ async function createGitReadFailureShim(
     `const secondFailure = ${JSON.stringify(secondFailure)};`,
     `const mode = ${JSON.stringify(mode)};`,
     "const args = process.argv.slice(2);",
-    "if (args[0] === '--literal-pathspecs' && args[1] === 'diff') {",
+    "if (args[0] === '--literal-pathspecs' && args[1] === 'status') {",
     "  if (!fs.existsSync(firstFailure)) { fs.writeFileSync(firstFailure, ''); process.exit(1); }",
     "  if (mode === 'twice' && !fs.existsSync(secondFailure)) { fs.writeFileSync(secondFailure, ''); process.exit(1); }",
     "}",

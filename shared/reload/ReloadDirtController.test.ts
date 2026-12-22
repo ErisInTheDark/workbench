@@ -1,5 +1,5 @@
 /*
- * No production exports. Tests protect transferred pending state, stale-refresh cancellation, completed-scope cleanup, watcher coalescing, Git-backed partial baselines, deletion, dependency dirt, and source ownership queries.
+ * No production exports. Tests protect transferred pending state, stale-refresh cancellation, completed-scope cleanup, watcher coalescing, Git-backed partial baselines, deletion, dependency dirt, boundary matches across changing listings, and source ownership queries.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -280,6 +280,29 @@ test("anchored process assets ignore same-named manifests in other packages, now
   assert.deepEqual((await controller.refresh()).dirtyScopes, []);
   assert.deepEqual(await controller.predict(["package/package.json"], "upstream"), []);
   assert.deepEqual((await controller.predict(["package.json"], "upstream")).map(({ scope }) => scope), ["client:process"]);
+  await controller.dispose();
+});
+
+test("boundary patterns follow worktree paths that appear and disappear between refreshes", async () => {
+  const repository = new ControlledRepository();
+  const process: ReloadDirtSourceDescriptor = {
+    ...descriptor, description: "Process", destructive: true, paths: [], scope: "client:process",
+    boundaryPatterns: ["/assets/**"],
+  };
+  const controller = new ReloadDirtController({
+    getSourceState: () => sourceState([process]),
+    repoRoot: "C:/repo",
+    repository,
+    snapshotRef: "refs/worktree/workbench/test-reload-snapshot",
+    watchSource: (() => ({ close: () => {}, on: () => {} })) as never,
+  }, { ...transferredState(), baselines: new Map([["client:process", "base-snapshot"]]), descriptors: new Map([["client:process", process]]) });
+  repository.worktreePaths = ["assets/old.svg", "notes.md"];
+  repository.changedPaths = ["assets/new.svg"];
+  assert.deepEqual((await controller.refresh()).dirtyScopes, []);
+  repository.worktreePaths = ["assets/new.svg", "notes.md"];
+  assert.deepEqual((await controller.refresh()).dirtyScopes.map(({ scope }) => scope), ["client:process"]);
+  repository.worktreePaths = ["notes.md"];
+  assert.deepEqual((await controller.refresh()).dirtyScopes, []);
   await controller.dispose();
 });
 

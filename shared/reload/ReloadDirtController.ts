@@ -24,7 +24,7 @@ import { schemaMigrationBetween, type ReloadSchemaManifest } from "./reload-sche
 import ReloadDirtSnapshotRepository, {
   type ReloadDirtSnapshotRepositoryPort,
 } from "./ReloadDirtSnapshotRepository.ts";
-import { createGitignoreMatcher } from "../source-pattern-matcher.ts";
+import { createGitignoreMatcher, type GitignoreMatcher } from "../source-pattern-matcher.ts";
 import ReloadSourceWatcher from "./ReloadSourceWatcher.ts";
 
 const MAX_ERROR_LENGTH = 500;
@@ -140,8 +140,15 @@ function sourceOwner(descriptor: ReloadDirtSourceDescriptor, installs: boolean) 
     || (installs && sourcePath === WANTED_LOCKFILE);
 }
 
+interface BoundaryMatches {
+  matcher: GitignoreMatcher;
+  paths: string[];
+  verdicts: Map<string, boolean>;
+}
+
 export default class ReloadDirtController {
   private attached = true;
+  private boundaryMatches = new Map<string, BoundaryMatches>();
   private clearSourceObserver: (() => void) | null = null;
   private refreshAbort: AbortController;
   private readonly repository: ReloadDirtSnapshotRepositoryPort;
@@ -378,16 +385,11 @@ export default class ReloadDirtController {
       const worktreePaths = hasBoundaryPatterns
         ? await this.repository.listWorktreePaths(signal)
         : [];
-      const resolvedPaths = new Map(descriptors.map((descriptor) => {
-        const matcher = boundaryMatcher(descriptor);
-        return [
-          descriptor.scope,
-          [...new Set([
-            ...descriptor.paths,
-            ...(matcher ? worktreePaths.filter((sourcePath) => matcher.matches(sourcePath)) : []),
-          ])].sort(),
-        ] as const;
-      }));
+      const boundaryPaths = this.boundaryPathsFor(worktreePaths);
+      const resolvedPaths = new Map(descriptors.map((descriptor) => [
+        descriptor.scope,
+        [...new Set([...descriptor.paths, ...boundaryPaths(descriptor)])].sort(),
+      ] as const));
       const gitDescriptors = descriptors.filter(({ scope }) => resolvedPaths.get(scope)?.length);
       const pathsByBaseline = new Map<string, Set<string>>();
       for (const descriptor of gitDescriptors) {
@@ -430,6 +432,31 @@ export default class ReloadDirtController {
       if (signal?.aborted) throw signal.reason;
       this.publishError(error);
     }
+  }
+
+  /**
+   * Worktree paths each descriptor's boundary patterns match. Listings barely move between refreshes, so each pattern set
+   * remembers its verdict per path and only tests paths it has not seen; sets and paths no longer present are dropped.
+   */
+  private boundaryPathsFor(worktreePaths: readonly string[]) {
+    const previous = this.boundaryMatches;
+    const current = new Map<string, BoundaryMatches>();
+    this.boundaryMatches = current;
+    return (descriptor: ReloadDirtSourceDescriptor) => {
+      const patterns = (descriptor.boundaryPatterns ?? []).join("\n");
+      if (!patterns) return [];
+      let matches = current.get(patterns);
+      if (!matches) {
+        const known = previous.get(patterns);
+        const matcher = known?.matcher ?? createGitignoreMatcher(patterns);
+        const verdicts = new Map(worktreePaths.map(sourcePath => [
+          sourcePath, known?.verdicts.get(sourcePath) ?? matcher.matches(sourcePath),
+        ]));
+        matches = { matcher, paths: worktreePaths.filter(sourcePath => verdicts.get(sourcePath)), verdicts };
+        current.set(patterns, matches);
+      }
+      return matches.paths;
+    };
   }
 
   private async dependencyDirt() {

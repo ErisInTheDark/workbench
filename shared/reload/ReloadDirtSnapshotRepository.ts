@@ -12,8 +12,9 @@ import WorkbenchTemporaryDirectory from "../WorkbenchTemporaryDirectory";
 
 const execFileAsync = promisify(execFile);
 const GIT_MAX_BUFFER = 32 * 1024 * 1024;
-// Leave space for Git's executable, fixed arguments and Windows argument quoting.
-const PATH_ARGUMENT_BUDGET = 8_000;
+// Windows command lines cap near 32k characters; each path is costed at its worst-case quoted length, leaving space for
+// Git's executable and fixed arguments.
+const PATH_ARGUMENT_BUDGET = 30_000;
 // Reload snapshots are Workbench-internal objects, so their commits must not depend on
 // the user having configured a Git identity. Values match the daemon's actor fallback.
 const SNAPSHOT_COMMIT_IDENTITY = {
@@ -25,6 +26,11 @@ const SNAPSHOT_COMMIT_IDENTITY = {
 
 function parseNullPaths(output: string) {
   return output.split("\0").filter(Boolean);
+}
+
+/** Paths `status --porcelain=v1 -z --no-renames` reports changed in the worktree, or untracked; staged-only entries are not. */
+function worktreeStatusChanges(output: string) {
+  return parseNullPaths(output).flatMap(entry => entry.startsWith("??") || entry[1] !== " " ? [entry.slice(3)] : []);
 }
 
 function hasExitCode(error: unknown, code: number) {
@@ -100,11 +106,10 @@ export default class ReloadDirtSnapshotRepository implements ReloadDirtSnapshotR
     return await this.withTemporaryIndex(baseTreeish, async (env) => {
       const changed = new Set<string>();
       for (const batch of batches) {
-        const [tracked, untracked] = await Promise.all([
-          this.runRead(["--literal-pathspecs", "diff", "--name-only", "-z", "--no-renames", "--", ...batch], env, signal),
-          this.runRead(["--literal-pathspecs", "ls-files", "-z", "--others", "--exclude-standard", "--", ...batch], env, signal),
-        ]);
-        for (const sourcePath of [...parseNullPaths(tracked), ...parseNullPaths(untracked)]) changed.add(sourcePath);
+        const status = await this.runRead([
+          "--literal-pathspecs", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--", ...batch,
+        ], env, signal);
+        for (const sourcePath of worktreeStatusChanges(status)) changed.add(sourcePath);
       }
       return [...changed].sort((left, right) => left.localeCompare(right));
     }, signal);
