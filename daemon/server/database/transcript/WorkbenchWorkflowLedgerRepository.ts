@@ -16,6 +16,9 @@ import { WORKBENCH_TOOL_SERVERS } from "../stats/WorkbenchToolStatsRepository.ts
 
 /** Enough for many loops of every checklist and their messages; a longer thread only narrows the window, so gates ask for fresh proofs. */
 const LEDGER_ROW_LIMIT = 1000;
+/** Turns read per window step, doubling up to the last size; most threads fill their window from their latest turns. */
+const FIRST_TURN_BATCH = 16;
+const LAST_TURN_BATCH = 1024;
 const LEGACY_MODE_TOOL = "mode_set";
 /**
  * `proof_of_work` and `mode_set` keep gate windows and modes of threads that filed before thread_state; `message_agent` opens
@@ -47,34 +50,7 @@ export default class WorkbenchWorkflowLedgerRepository {
   constructor(private readonly database: Database.Database, private readonly windowRows = LEDGER_ROW_LIMIT) {}
 
   read(threadId: string): WorkflowLedgerEntry[] {
-    const rows = this.database.prepare(`
-      SELECT kind, tool_name, arguments_json, failed FROM (
-        SELECT 'call' AS kind, c.tool_name, c.arguments_json, (c.state <> 'completed' OR c.error_text IS NOT NULL) AS failed,
-          tr.turn_index, i.item_position
-        FROM thread_items i
-        JOIN thread_turns tr ON tr.id = i.turn_id
-        JOIN thread_operation_callable_tool_sources c ON c.item_id = i.id
-        WHERE i.thread_id = ? AND c.callable_kind = 'mcp' AND c.server_name IN (${placeholders(WORKBENCH_TOOL_SERVERS)})
-          AND (c.tool_name IN (${placeholders(LEDGER_TOOLS)}) OR ${DEFERRED_CALL} AND json_extract(c.arguments_json, '$.tool') IN (${placeholders(LEDGER_TOOLS)}))
-          AND c.state IN ('completed', 'failed')
-        UNION ALL
-        SELECT 'message', NULL, NULL, NULL, tr.turn_index, i.item_position
-        FROM thread_items i
-        JOIN thread_turns tr ON tr.id = i.turn_id
-        JOIN thread_item_assistant_messages a ON a.item_id = i.id
-        WHERE i.thread_id = ? AND trim(a.text, ' ' || char(9, 10, 13)) NOT IN ('', ?)
-        UNION ALL
-        SELECT 'compaction', NULL, NULL, NULL, tr.turn_index, i.item_position
-        FROM thread_items i
-        JOIN thread_turns tr ON tr.id = i.turn_id
-        JOIN thread_item_context_compactions k ON k.item_id = i.id
-        WHERE i.thread_id = ? AND k.state = 'completed'
-      )
-      ORDER BY turn_index DESC, item_position DESC
-      LIMIT ?
-    `).all(
-      threadId, ...WORKBENCH_TOOL_SERVERS, ...LEDGER_TOOLS, ...LEDGER_TOOLS, threadId, WORKBENCH_TURN_END_MARKER, threadId, this.windowRows,
-    ) as LedgerRow[];
+    const rows = this.#window(threadId);
     const entries = rows.reverse().flatMap((row): WorkflowLedgerEntry[] => row.kind === "call"
       ? this.#entries(threadId, row)
       : [row.kind === "message" ? { kind: "message", audience: "user" } : { kind: "compaction" }]);
@@ -93,6 +69,64 @@ export default class WorkbenchWorkflowLedgerRepository {
       return settings?.[key] ?? [];
     };
     return { processDocuments: setting("processDocuments"), guards: setting("guards") };
+  }
+
+  /**
+   * The newest window rows, newest first. Turns are read newest first in growing batches until the window fills, so a long
+   * thread reads only its recent turns instead of every item it ever recorded.
+   */
+  #window(threadId: string): LedgerRow[] {
+    const rows: LedgerRow[] = [];
+    let before = Number.MAX_SAFE_INTEGER;
+    for (let batch = FIRST_TURN_BATCH; rows.length < this.windowRows; batch = Math.min(batch * 2, LAST_TURN_BATCH)) {
+      const turns = this.#turns().all(threadId, before, batch) as Array<{ id: string; turn_index: number }>;
+      if (!turns.length) break;
+      rows.push(...this.#rows().all(
+        JSON.stringify(turns.map(turn => turn.id)), threadId, ...WORKBENCH_TOOL_SERVERS, ...LEDGER_TOOLS, ...LEDGER_TOOLS,
+        threadId, WORKBENCH_TURN_END_MARKER, threadId, this.windowRows - rows.length,
+      ) as LedgerRow[]);
+      before = turns.at(-1)!.turn_index;
+    }
+    return rows;
+  }
+
+  #turnsStatement: Database.Statement | null = null;
+  #turns() {
+    return this.#turnsStatement ??= this.database.prepare(`
+      SELECT id, turn_index FROM thread_turns WHERE thread_id = ? AND turn_index < ? ORDER BY turn_index DESC LIMIT ?
+    `);
+  }
+
+  #rowsStatement: Database.Statement | null = null;
+  /** Ledger rows within the given turns, newest first. */
+  #rows() {
+    return this.#rowsStatement ??= this.database.prepare(`
+      WITH turns AS (SELECT tr.id, tr.turn_index FROM thread_turns tr WHERE tr.id IN (SELECT value FROM json_each(?)))
+      SELECT kind, tool_name, arguments_json, failed FROM (
+        SELECT 'call' AS kind, c.tool_name, c.arguments_json, (c.state <> 'completed' OR c.error_text IS NOT NULL) AS failed,
+          tr.turn_index, i.item_position
+        FROM turns tr
+        JOIN thread_items i ON i.thread_id = ? AND i.turn_id = tr.id
+        JOIN thread_operation_callable_tool_sources c ON c.item_id = i.id
+        WHERE c.callable_kind = 'mcp' AND c.server_name IN (${placeholders(WORKBENCH_TOOL_SERVERS)})
+          AND (c.tool_name IN (${placeholders(LEDGER_TOOLS)}) OR ${DEFERRED_CALL} AND json_extract(c.arguments_json, '$.tool') IN (${placeholders(LEDGER_TOOLS)}))
+          AND c.state IN ('completed', 'failed')
+        UNION ALL
+        SELECT 'message', NULL, NULL, NULL, tr.turn_index, i.item_position
+        FROM turns tr
+        JOIN thread_items i ON i.thread_id = ? AND i.turn_id = tr.id
+        JOIN thread_item_assistant_messages a ON a.item_id = i.id
+        WHERE trim(a.text, ' ' || char(9, 10, 13)) NOT IN ('', ?)
+        UNION ALL
+        SELECT 'compaction', NULL, NULL, NULL, tr.turn_index, i.item_position
+        FROM turns tr
+        JOIN thread_items i ON i.thread_id = ? AND i.turn_id = tr.id
+        JOIN thread_item_context_compactions k ON k.item_id = i.id
+        WHERE k.state = 'completed'
+      )
+      ORDER BY turn_index DESC, item_position DESC
+      LIMIT ?
+    `);
   }
 
   #entries(threadId: string, row: CallRow) {

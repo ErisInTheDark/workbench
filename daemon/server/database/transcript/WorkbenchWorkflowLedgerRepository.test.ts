@@ -144,6 +144,26 @@ test("a mode entered before the ledger window still governs the thread, without 
   } finally { database.close(); }
 });
 
+test("the window reaches back past many recent turns without ledger entries, in transcript order", () => {
+  const database = new Database(":memory:");
+  try {
+    database.pragma("foreign_keys = ON");
+    installWorkbenchDatabaseSchema(database);
+    seedThread(database, "thread");
+    settleTurn(database, "thread", 0, [call("brief", "thread_state", { mode: "Brief" }), call("first", "proof_of_work", { proofs: { "plan.a": "a" } })]);
+    settleTurn(database, "thread", 1, [call("second", "proof_of_work", { proofs: { "plan.b": "b" } })]);
+    for (let turn = 2; turn < 80; turn += 1) settleTurn(database, "thread", turn, [call(`busy-${turn}`, "task_completed", {})]);
+    settleTurn(database, "thread", 80, [call("implement", "thread_state", { mode: "Implement" })]);
+
+    assert.deepEqual(new WorkbenchWorkflowLedgerRepository(database, 3).read("thread"), [
+      { kind: "proof", proof: { proofs: { "plan.a": "a" } } },
+      { kind: "proof", proof: { proofs: { "plan.b": "b" } } },
+      { kind: "mode", mode: "Implement" },
+    ]);
+    assert.deepEqual(new WorkbenchWorkflowLedgerRepository(database).read("thread").map(entry => entry.kind), ["mode", "proof", "proof", "mode"]);
+  } finally { database.close(); }
+});
+
 test("workflow calls run through mcp_call on server wb count in the ledger; other servers and unrelated tools do not", () => {
   const database = new Database(":memory:");
   const wrapped = (id: string, tool: string, args: object, options: { failed?: boolean; server?: string; target?: string } = {}) =>
