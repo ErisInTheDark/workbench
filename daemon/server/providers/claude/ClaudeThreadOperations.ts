@@ -83,8 +83,8 @@ export interface ClaudeThreadOperationsOptions {
   buildInstructions(input: ClaudeInstructionInput): Promise<string>;
   /** Admit pending agent context (including activated skill bodies) at an input boundary; live turns receive it through `context.inject`. */
   collectInputContext(threadId: WorkbenchThreadId, trigger: WorkbenchContextTrigger, signal: AbortSignal): Promise<void>;
-  /** The window a profile without a configured window launches with; null keeps Claude's own window. */
-  defaultContextWindow(model: string): Promise<number | null>;
+  /** The model's native window every launch runs at; null keeps Claude's own window. */
+  nativeContextWindow(model: string): Promise<number | null>;
   /** Claude's real data root holding native session logs; defaults to the daemon user's root. */
   claudeDataRoot?: string;
 }
@@ -194,10 +194,12 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
     };
   }
 
-  /** A profile without a configured window means its model's default; launching with it keeps the reported window true from the first model round. */
-  private async launchContextWindow(settings: { model?: string | null; contextWindowTokens?: number | null } | null | undefined) {
-    if (settings?.contextWindowTokens != null) return settings.contextWindowTokens;
-    return settings?.model ? await this.options.defaultContextWindow(settings.model) : null;
+  /**
+   * Workbench compacts at the thread's current selected window, so Claude always runs at the model's native one; launching with it
+   * keeps the reported window true from the first model round.
+   */
+  private async launchContextWindow(model: string | null | undefined) {
+    return model ? await this.options.nativeContextWindow(model) : null;
   }
 
   private track(task: Promise<void>) {
@@ -427,7 +429,7 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
     mark: (phase: string) => void;
   }) {
     const settings = applied?.settings ?? null;
-    const contextWindow = await this.launchContextWindow(settings);
+    const contextWindow = await this.launchContextWindow(settings?.model);
     const instructionInput = this.instructionInputFor(identity, binding, settings, input.context ?? {}, subagentName);
     const instructions = await this.options.buildInstructions(instructionInput);
     if (!instructions.trim()) throw new Error("Claude managed instructions are unavailable.");

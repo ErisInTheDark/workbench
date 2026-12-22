@@ -20,9 +20,12 @@ import type { WorkbenchHarness } from "workbench-shared/types";
 import type { ContextCompactionProviderSwitch, UserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
 import {
   COMPACTION_INCLUDED_RESULT_CHARACTERS, COMPACTION_KEPT_RESULT_TOKENS, COMPACTION_NARRATIVE_PAGES,
-  createCompactionContinueInput, createCompactionRequestInput, readCompactionPressure, wrapCompactionHandoff, wrapCompactionHandoffSection,
-  wrapCompactionRecovery, wrapCompactionReminder, wrapCompactionResult, type CompactionWindow, type ContextCompactionHandoff,
+  createCompactionContinueInput, createCompactionRequestInput, wrapCompactionHandoff, wrapCompactionHandoffSection,
+  wrapCompactionRecovery, wrapCompactionReminder, wrapCompactionResult, type ContextCompactionHandoff,
 } from "workbench-shared/workbench/thread/thread-compaction-handoff";
+import {
+  readCompactionPressure, readCompactionWindow, type CompactionModel, type CompactionSelection,
+} from "workbench-shared/workbench/thread/thread-compaction-window";
 import type { WorkbenchThreadAdmissionTicket } from "../thread/WorkbenchThreadAdmissionController";
 import { COMPACTION_RECOVERY_TOOLS } from "../lib/workbench/commands/compaction-command-definitions";
 import { fillInstructionSlots } from "../lib/workbench/instructions/instruction-file-generation";
@@ -93,8 +96,8 @@ export interface WorkbenchThreadHandoffPorts {
   threadState(threadId: WorkbenchThreadId): Promise<string>;
   /** One of the thread's transcript items as its agent reads it; throws when the thread has no such stored item. */
   readResult(threadId: WorkbenchThreadId, itemId: string): Promise<string>;
-  /** The model's full window and the selected window it compacts at; null when the full window is unknown. */
-  readWindow(threadId: WorkbenchThreadId): Promise<CompactionWindow | null>;
+  /** The running provider's models and the thread's current selection, read at each step so a changed window applies at once. */
+  readWindowSource(threadId: WorkbenchThreadId): Promise<{ models: readonly CompactionModel[]; selection: CompactionSelection } | null>;
   now(): number;
   itemId?(): string;
   log: ProcessLogPort;
@@ -190,13 +193,11 @@ export default class WorkbenchThreadHandoffController {
     const threadId = event.threadId;
     if (!this.#isCurrent() || this.#forcing.has(threadId) || this.#sessions.get(threadId)?.started) return;
     if (this.#sessions.get(threadId)?.mode === "turn") return;
-    const window = await this.ports.readWindow(threadId);
+    const source = await this.ports.readWindowSource(threadId);
     if (!this.#isCurrent()) return;
-    // Never wait past the window the provider says this step runs in; a native edge below the catalogue's would win otherwise.
-    const reported = event.modelContextWindow && event.modelContextWindow > 0 ? event.modelContextWindow : null;
-    const fullTokens = window && reported ? Math.min(window.fullTokens, reported) : window?.fullTokens ?? reported;
-    if (!fullTokens) return;
-    const pressure = readCompactionPressure(event.contextTokens, { fullTokens, selectedTokens: window?.selectedTokens ?? null });
+    const window = readCompactionWindow(source?.models ?? [], source?.selection ?? null, event.modelContextWindow);
+    if (!window) return;
+    const pressure = readCompactionPressure(event.contextTokens, window);
     if (pressure.kind === "none") {
       this.#marks.delete(threadId);
       return;

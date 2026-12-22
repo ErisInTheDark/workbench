@@ -1,18 +1,18 @@
 /*
  * Exports:
- * - claudeEnvironment: default eager tool-input streaming, disable account connectors and CLI context attachments, apply an optional config view and selected context window, and isolate fake-model traffic.
+ * - claudeEnvironment: default eager tool-input streaming, disable account connectors and CLI context attachments, apply an optional config view and launch window, and isolate fake-model traffic.
  */
 export function claudeEnvironment(
   endpoint?: string, view?: NodeJS.ProcessEnv, contextWindowTokens: number | null = null,
 ): NodeJS.ProcessEnv {
+  // Claude Code enforces this window cap; only Workbench's launch window may set it, so an inherited one never caps below Workbench's edge.
+  const { CLAUDE_CODE_AUTO_COMPACT_WINDOW: _inherited, ...inherited } = { ...process.env, ...view };
   const env: NodeJS.ProcessEnv = {
     // Streams commentary-tool text as it is generated; an explicit user setting still wins.
     CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING: "1",
     // Workbench spills oversized wb output itself, so this limit is only a crash guard.
     MAX_MCP_OUTPUT_TOKENS: "50000",
-    ...process.env,
-    ...view,
-    // Claude Code's window cap; it outranks the model's native window in its usage reports. Workbench compacts, never the CLI.
+    ...inherited,
     ...(contextWindowTokens !== null ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(contextWindowTokens) } : {}),
     CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",

@@ -25,7 +25,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
     const lifetime = new AbortController();
     const sessions = build.get("claudeSessions");
     const inherited = (build.handoffState as ClaudeBridgeHandoff | undefined)?.turns ?? [];
-    // Turn launches resolve default windows here; the provider definition reads the same probes for model choices.
+    // Turn launches resolve native windows here; the provider definition reads the same probes for model choices.
     // Resolved per launch, so an install from Settings applies to the very next turn or probe.
     const resolveExecutable = () => resolveProviderRuntime(context.dataRootPath, "claude", context.providerRuntimePins.claude()).executable;
     const configuration = new ClaudeConfigurationController(query, resolveExecutable);
@@ -50,7 +50,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       transcript,
       signal: lifetime.signal,
       resolveExecutable,
-      defaultContextWindow: model => configuration.defaultContextWindow(model),
+      nativeContextWindow: model => configuration.nativeContextWindow(model),
       buildInstructions: async input => {
         const instructions = await build.get("threadInstructions").build({ ...input, harness: "claude" });
         return [instructions.baseInstructions, instructions.developerInstructions]

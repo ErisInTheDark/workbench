@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default ThreadContextStatus: render context-window usage and the compact action, pending while any compaction runs and blocked only by live turns with no holdable questionnaire, beside composer quota stats;
+ * - default ThreadContextStatus: render context usage against the compaction edge and the compact action, pending while any compaction runs and blocked only by live turns with no holdable questionnaire, beside composer quota stats;
  *   the compact action shows the composer's held compact-first send filling up.
  */
 "use client";
@@ -43,6 +43,7 @@ function formatContextStatusTitle ({
 }
 
 export default function ThreadContextStatus ({
+  compactionEdgeTokens = null,
   holdableQuestionnaire = false,
   lifecycle,
   launching = false,
@@ -50,6 +51,8 @@ export default function ThreadContextStatus ({
   sendHolding = false,
   thread,
 }: {
+  /** Where Workbench compacts this thread; usage reads against it, else against the provider's reported window. */
+  compactionEdgeTokens?: number | null;
   /** Compacting holds this sidebar thread's waiting questionnaire first, so its live turn does not block. */
   holdableQuestionnaire?: boolean;
   lifecycle?: WorkbenchThreadLifecycle;
@@ -67,7 +70,7 @@ export default function ThreadContextStatus ({
   if (thread.isDraft && !launching) return null;
   const tokenUsage = thread.tokenUsage;
   const contextTokens = tokenUsage?.last.inputTokens ?? null;
-  const contextWindow = tokenUsage?.modelContextWindow ?? null;
+  const contextWindow = compactionEdgeTokens ?? tokenUsage?.modelContextWindow ?? null;
   const remainingTokens = contextTokens !== null && contextWindow !== null
     ? Math.max(0, contextWindow - contextTokens)
     : null;

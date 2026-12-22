@@ -47,28 +47,32 @@ function messageText(content: unknown) {
 }
 
 function fixture({
-  failNative = false, failUsage = false, usage, contextWindowTokens, launches = [], starts = [], windows = [], defaults = [],
-  captured, hold, subagentName, interrupt, signal, missingRuntime = false, profiles = [], failProfile = false,
+  failNative = false, failUsage = false, usage, model, contextWindowTokens, launches = [], launchedModels = [], starts = [], windows = [],
+  natives = [], captured, hold, subagentName, interrupt, signal, missingRuntime = false, profiles = [], failProfile = false,
   workbenchRoot = "C:/workbench", saved,
 }: {
   workbenchRoot?: string;
   /** The thread's saved selection when it differs from what admission resolves, as a stale linked snapshot does. */
-  saved?: typeof selection & { settings: { contextWindowTokens?: number } };
+  saved?: typeof selection;
   failNative?: boolean;
   missingRuntime?: boolean;
   failUsage?: boolean;
   usage: string[];
   profiles?: Array<{ threadId: string; turnId: string; selection: typeof selection }>;
   failProfile?: boolean;
+  /** The model admission resolves. */
+  model?: string;
   contextWindowTokens?: number;
   /** The window cap each native launch received. */
   launches?: (string | undefined)[];
+  /** The model each native launch received. */
+  launchedModels?: (string | undefined)[];
   /** Whether each native launch resumed a session or started one. */
   starts?: Array<{ resume?: string; sessionId?: string }>;
   /** The window each live usage notification reported. */
   windows?: (number | null)[];
-  /** Models whose default window was looked up. */
-  defaults?: string[];
+  /** Models whose native window was looked up. */
+  natives?: string[];
   captured?: Captured;
   /** Keeps launched turns live until it resolves. */
   hold?: Promise<void>;
@@ -77,13 +81,15 @@ function fixture({
   signal?: AbortSignal;
 }) {
   let reads = 0;
-  const profile = contextWindowTokens === undefined ? selection
-    : { ...selection, settings: { ...selection.settings, contextWindowTokens } };
+  const profile = { ...selection, settings: {
+    ...selection.settings, ...(model ? { model } : {}), ...(contextWindowTokens === undefined ? {} : { contextWindowTokens }),
+  } };
   const sessions = attachedSessions({
     viewsRoot: null,
     createQuery: ({ options }) => {
       if (failNative) throw new Error("native start failed");
       launches.push(options?.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW);
+      launchedModels.push(options?.model);
       starts.push({
         ...(options?.resume ? { resume: options.resume } : {}),
         ...(options?.sessionId ? { sessionId: options.sessionId } : {}),
@@ -137,8 +143,8 @@ function fixture({
     broadcast: (notification: WorkbenchTranscriptNotification) => {
       if (notification.method === "thread/tokenUsage/updated") windows.push(notification.params.tokenUsage.modelContextWindow);
     },
-    defaultContextWindow: async (model: string) => {
-      defaults.push(model);
+    nativeContextWindow: async (launched: string) => {
+      natives.push(launched);
       return 1_000_000;
     },
     buildInstructions: async (input: ClaudeInstructionInput) => {
@@ -295,37 +301,31 @@ test("Claude turns at the Workbench repository root list its root-only MCP tools
   }
 });
 
-test("Claude launches with the configured window, or the model's default, and reports it before the turn's result", async () => {
+test("Claude launches at the model's native window whatever window is selected, and reports it before the turn's result", async () => {
   const input = { threadId, clientMessageId: "message", intent: "newTurn" as const,
     input: [{ type: "text" as const, text: "hello", text_elements: [] }] };
-  const unconfigured = { usage: [], launches: [], windows: [], defaults: [] };
-  const defaulted = fixture(unconfigured);
-  await defaulted.submit(input);
-  await defaulted.dispose();
-  assert.deepEqual(unconfigured.defaults, ["sonnet"]);
-  assert.deepEqual(unconfigured.launches, ["1000000"]);
-  // The first notification follows the first model round, before Claude's result names any window.
-  assert.equal(unconfigured.windows[0], 1_000_000);
-
-  const configured = { usage: [], launches: [], windows: [], defaults: [], contextWindowTokens: 300_000 };
-  const explicit = fixture(configured);
-  await explicit.submit(input);
-  await explicit.dispose();
-  assert.deepEqual(configured.defaults, []);
-  assert.deepEqual(configured.launches, ["300000"]);
-  assert.equal(configured.windows[0], 300_000);
+  for (const contextWindowTokens of [undefined, 300_000]) {
+    const seen = { usage: [], launches: [], windows: [], natives: [], ...(contextWindowTokens ? { contextWindowTokens } : {}) };
+    const owner = fixture(seen);
+    await owner.submit(input);
+    await owner.dispose();
+    assert.deepEqual(seen.natives, ["sonnet"]);
+    assert.deepEqual(seen.launches, ["1000000"], "Workbench compacts at the selection, so the CLI never caps below the model");
+    // The first notification follows the first model round, before Claude's result names any window.
+    assert.equal(seen.windows[0], 1_000_000);
+  }
 });
 
 test("Claude launches with the profile admission resolves, not a stale saved snapshot of the linked profile", async () => {
-  const launches: (string | undefined)[] = [];
+  const launchedModels: (string | undefined)[] = [];
   const owner = fixture({
-    usage: [], launches, contextWindowTokens: 599_000,
-    saved: { ...selection, settings: { ...selection.settings, contextWindowTokens: 401_000 } },
+    usage: [], launchedModels, model: "opus",
+    saved: { ...selection, settings: { ...selection.settings, model: "haiku" } },
   });
   try {
     await owner.submit({ threadId, clientMessageId: "linked", intent: "newTurn",
       input: [{ type: "text", text: "hello", text_elements: [] }] });
-    assert.deepEqual(launches, ["599000"]);
+    assert.deepEqual(launchedModels, ["opus"]);
   } finally { await owner.dispose(); }
 });
 

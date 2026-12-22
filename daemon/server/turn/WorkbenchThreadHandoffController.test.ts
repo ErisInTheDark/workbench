@@ -117,7 +117,10 @@ function fixture({
       if (itemId === "missing") throw new Error("no such item");
       return itemId === "huge" ? "x".repeat(50_000) : `output of ${itemId}`;
     },
-    readWindow: async () => ({ fullTokens, selectedTokens }),
+    readWindowSource: async () => ({
+      models: [{ id: "model", maxContextWindowTokens: fullTokens, contextWindow: null }],
+      selection: { model: "model", contextWindowTokens: selectedTokens },
+    }),
     now: () => 1,
     itemId: () => "00000000-0000-4000-8000-000000000009",
     log: entry => { log(`log:${entry.subject}`); },
@@ -495,8 +498,8 @@ test("disposing during a session swap never delivers queued messages or starts a
 test("pressure checks hold pending work and ignore metadata failure only after their owner retires", async () => {
   const f = fixture();
   const entered = Promise.withResolvers<void>();
-  const window = Promise.withResolvers<Awaited<ReturnType<WorkbenchThreadHandoffPorts["readWindow"]>>>();
-  f.ports.readWindow = async () => { entered.resolve(); return window.promise; };
+  const window = Promise.withResolvers<Awaited<ReturnType<WorkbenchThreadHandoffPorts["readWindowSource"]>>>();
+  f.ports.readWindowSource = async () => { entered.resolve(); return window.promise; };
   const checking = f.owner.observeUsage({ threadId, contextTokens: 950_000, modelContextWindow: null });
   await entered.promise;
   const pending = f.owner.hasPendingWork();
@@ -509,7 +512,7 @@ test("pressure checks hold pending work and ignore metadata failure only after t
   assert.deepEqual(f.events, []);
 
   const current = fixture();
-  current.ports.readWindow = async () => { throw new Error("metadata unavailable"); };
+  current.ports.readWindowSource = async () => { throw new Error("metadata unavailable"); };
   await assert.rejects(current.owner.observeUsage({ threadId, contextTokens: 950_000, modelContextWindow: null }), /metadata unavailable/u);
 });
 
@@ -518,11 +521,11 @@ test("graph retirement stops pending pressure reads before owner disposal", asyn
     const f = fixture();
     let current = true;
     f.ports.isCurrent = () => current;
-    const window = Promise.withResolvers<{ fullTokens: number; selectedTokens: null }>();
-    f.ports.readWindow = () => window.promise;
+    const window = Promise.withResolvers<Awaited<ReturnType<WorkbenchThreadHandoffPorts["readWindowSource"]>>>();
+    f.ports.readWindowSource = () => window.promise;
     const checking = f.owner.observeUsage({ threadId, contextTokens: 910_000, modelContextWindow: 1_000_000 });
     current = false;
-    if (outcome === "resolved") window.resolve({ fullTokens: 1_000_000, selectedTokens: null });
+    if (outcome === "resolved") window.resolve(null);
     else window.reject(new Error("provider shut down before core disposal"));
     const [result] = await Promise.allSettled([checking]);
     assert.equal(result.status, "fulfilled", "retired pressure work must stop without reporting a live failure");

@@ -2,7 +2,7 @@
  * Exports:
  * - claudeAccountLimits: map Claude plan usage windows, per-model weekly allowances and the signed-in account into the
  *   shared account-limit contract.
- * - default ClaudeConfigurationController: read Claude Code model choices, context window bounds and defaults, and plan usage through idle control queries.
+ * - default ClaudeConfigurationController: read Claude Code model choices, context window bounds and native launch windows, and plan usage through idle control queries.
  */
 import { type query, type AccountInfo, type ModelInfo, type Query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { logProcess, type ProcessLogPort } from "workbench-shared/process/process-log";
@@ -144,13 +144,13 @@ export default class ClaudeConfigurationController {
     return this.capabilities((await this.catalogue()).map(model => model.id));
   }
 
-  /** The window a profile without a configured window means; null when the probe fails, so Claude keeps its own. */
-  async defaultContextWindow(model: string): Promise<number | null> {
+  /** The model's native window, which every launch runs at; null when the probe fails, so Claude keeps its own. */
+  async nativeContextWindow(model: string): Promise<number | null> {
     try {
-      return (await this.capability(model)).defaultTokens;
+      return (await this.capability(model)).maximumTokens;
     } catch (error) {
       if (this.disposed) throw error;
-      this.log({ source: "CLAUDE", subject: `${model} default context window`, status: "unavailable", detail: "launching without a window", error });
+      this.log({ source: "CLAUDE", subject: `${model} native context window`, status: "unavailable", detail: "launching without a window", error });
       return null;
     }
   }
@@ -244,8 +244,6 @@ export default class ClaudeConfigurationController {
       }
     }
     const env = { ...claudeEnvironment(process.env.WORKBENCH_CLAUDE_FAKE_ENDPOINT), ...launch.env };
-    // A user-level cap would hide the model's own window from probes; launches apply Workbench's selection instead.
-    delete env.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
     const sdkQuery = this.createQuery({
       prompt: idlePrompt(),
       options: {

@@ -3906,6 +3906,27 @@ test("a selection staged on another provider admits that provider's last applied
   assert.deepEqual(usage, [], "a fallback turn never counts as using the selection");
 });
 
+test("a running provider's live profile follows linked definition edits, and keeps its applied profile while another provider is staged", async context => {
+  const applied = { kind: "custom" as const, settings: { ...EMPTY_CODEX_SETTINGS, model: "applied", contextWindowTokens: 200_000 } };
+  let definition = { ...EMPTY_CODEX_SETTINGS, model: "linked", contextWindowTokens: 300_000 };
+  const controller = new WorkbenchThreadStateController({
+    storageRoot: "live-profile", threadStateStore: new MemoryThreadStatePersistence(),
+    getProjectCatalog: projectCatalog, reconcileProject: async () => [],
+    readLatestTurnProfile: async (_threadId, harness) => harness === "codex" ? applied : null,
+    readComposerProfiles: async () => ({ profiles: [{ ...definition, id: "linked", name: "Linked", createdAt: 1, updatedAt: 1 }] }),
+  });
+  context.after(() => controller.dispose());
+  const slot = { kind: "thread" as const, projectId: fixtureProjectIds["project"], threadId: fixtureThreadIds["existing"] };
+  await controller.ensureProviderEntry(slot.projectId, pinnedRecord("existing", "Existing"));
+  await controller.setComposerProfileTarget(slot, { kind: "profile", profileId: "linked", settings: definition });
+  definition = { ...definition, contextWindowTokens: 400_000 };
+  assert.equal((await controller.readComposerProfileSnapshot(slot, "codex"))?.settings.contextWindowTokens, 300_000);
+  assert.equal((await controller.readComposerProfileTarget(slot, "codex"))?.settings.contextWindowTokens, 400_000);
+
+  await controller.setComposerProfileTarget(slot, { kind: "custom", settings: { ...EMPTY_CODEX_SETTINGS, harness: "claude", model: "opus" } });
+  assert.deepEqual(await controller.readComposerProfileTarget(slot, "codex"), applied);
+});
+
 test("a warm compaction turn admits the thread's last applied profile instead of a linked edit, and saves nothing", async context => {
   const original = { kind: "profile" as const, profileId: "named", settings: { ...EMPTY_CODEX_SETTINGS, model: "old" } };
   const edited = { ...original.settings, model: "edited" };

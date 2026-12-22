@@ -49,7 +49,8 @@ export interface OpenCodeTranscriptOwners {
   items: Pick<WorkbenchTranscriptIdentityController, "admit" | "itemIdForSource">;
   transcript: Pick<DaemonTranscriptRegistration, "acceptLiveUpdate" | "record">;
   assets?: Pick<WorkbenchDatabaseController, "writeTranscriptAsset">;
-  modelContext?(model: { id: string; providerID: string }, directory: string, threadId: WorkbenchThreadId): Promise<number | null>;
+  /** The model's native window, which its provider reports; Workbench compacts below it at the thread's selection. */
+  modelContext?(model: { id: string; providerID: string }, directory: string): Promise<number | null>;
 }
 
 interface MessageTurn {
@@ -377,7 +378,7 @@ export default class OpenCodeTranscriptAdapter {
     canCommit(): boolean;
   }): Promise<ThreadTokenUsage | null> {
     const resolvedContextWindow = input.model && this.owners.modelContext
-      ? await this.owners.modelContext(input.model, input.nativeLocation, input.threadId) ?? input.modelContextWindow
+      ? await this.owners.modelContext(input.model, input.nativeLocation) ?? input.modelContextWindow
       : input.modelContextWindow;
     if (!input.canCommit()) return null;
     const total = openCodeTokenBreakdown(input.current);
@@ -623,11 +624,7 @@ export default class OpenCodeTranscriptAdapter {
       const latestAssistant = latestMessage?.type === "assistant" && latestMessage.tokens
         ? latestMessage as SessionMessageAssistant : null;
       if (latestAssistant?.tokens) {
-        const modelContextWindow = await this.owners.modelContext?.(
-          latestAssistant.model,
-          nativeLocation,
-          identity.threadId,
-        ) ?? null;
+        const modelContextWindow = await this.owners.modelContext?.(latestAssistant.model, nativeLocation) ?? null;
         usageObservations.push({
           kind: "threadContextUsage",
           threadId: identity.threadId,

@@ -1,4 +1,4 @@
-/* Exports: none. Protect compaction pressure thresholds, hidden opening recognition, included-result transport and recovered handoffs. */
+/* Exports: none. Protect hidden opening recognition, included-result transport and recovered handoffs. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -7,8 +7,6 @@ import {
   isWorkbenchCompactionContinueInput,
   isRecoveredCompactionHandoff,
   isWorkbenchCompactionRequestInput,
-  readCompactionPressure,
-  readCompactionWindow,
   splitCompactionHandoff,
   wrapCompactionHandoff,
   wrapCompactionHandoffSection,
@@ -21,49 +19,6 @@ test("a recovered handoff is told apart from an agent-written one and splits to 
   assert.equal(isRecoveredCompactionHandoff(recovered), true);
   assert.equal(isRecoveredCompactionHandoff(wrapCompactionHandoff("## Narrative\nship it")), false);
   assert.deepEqual(splitCompactionHandoff(recovered), [{ kind: "text", text: "## Narrative\nship it" }]);
-});
-
-test("the selected window is the force edge, with one notice and 10k warning marks below it", () => {
-  const selected = { fullTokens: 1_000_000, selectedTokens: 400_000 };
-  assert.deepEqual(readCompactionPressure(349_999, selected), { kind: "none" });
-  assert.deepEqual(readCompactionPressure(350_000, selected), {
-    kind: "notice", mark: 0, usedTokens: 350_000, leftTokens: 50_000, edgeTokens: 400_000,
-  });
-  assert.equal(readCompactionPressure(369_999, selected).kind, "notice");
-  const marks = [370_000, 379_999, 380_000, 399_999].map(tokens => {
-    const pressure = readCompactionPressure(tokens, selected);
-    return pressure.kind === "warning" ? pressure.mark : null;
-  });
-  assert.deepEqual(marks, [1, 1, 2, 3]);
-  assert.deepEqual(readCompactionPressure(400_000, selected), { kind: "force" });
-});
-
-test("notice and warning distances are a share of the edge held inside their bands", () => {
-  const small = { fullTokens: 1_000_000, selectedTokens: 200_000 };
-  assert.equal(readCompactionPressure(149_999, small).kind, "none");
-  assert.equal(readCompactionPressure(150_000, small).kind, "notice");
-  assert.equal(readCompactionPressure(170_000, small).kind, "warning");
-  const largest = { fullTokens: 1_000_000, selectedTokens: null };
-  assert.equal(readCompactionPressure(872_999, largest).kind, "none");
-  assert.equal(readCompactionPressure(873_000, largest).kind, "notice");
-  assert.equal(readCompactionPressure(921_499, largest).kind, "notice");
-  assert.equal(readCompactionPressure(921_500, largest).kind, "warning");
-});
-
-test("an unselected window compacts at the model's default; no maximum means no window", () => {
-  const model = { maxContextWindowTokens: 1_000_000, contextWindow: { defaultTokens: 500_000, maximumTokens: 1_000_000 } };
-  assert.deepEqual(readCompactionWindow(model, null), { fullTokens: 1_000_000, selectedTokens: 500_000 });
-  assert.deepEqual(readCompactionWindow(model, 800_000), { fullTokens: 1_000_000, selectedTokens: 800_000 });
-  assert.deepEqual(readCompactionWindow({ maxContextWindowTokens: 272_000, contextWindow: null }, null), { fullTokens: 272_000, selectedTokens: null });
-  assert.equal(readCompactionWindow({ maxContextWindowTokens: null }, 400_000), null);
-});
-
-test("the edge keeps 30k below the full window for the compaction itself", () => {
-  const whole = { fullTokens: 1_000_000, selectedTokens: 1_000_000 };
-  assert.equal(readCompactionPressure(969_999, whole).kind, "warning");
-  assert.deepEqual(readCompactionPressure(970_000, whole), { kind: "force" });
-  assert.deepEqual(readCompactionPressure(98_000, { fullTokens: 128_000, selectedTokens: null }), { kind: "force" });
-  assert.deepEqual(readCompactionPressure(500_000, { fullTokens: 0, selectedTokens: null }), { kind: "none" });
 });
 
 test("hidden openings are recognised only alone in their reserved wrapper, whatever the instruction body says", () => {

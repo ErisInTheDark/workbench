@@ -11,7 +11,6 @@ import {
   ProjectIdSchema, ThreadReferenceSchema, TurnReferenceSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema, type WorkbenchThreadId,
 } from "workbench-shared/workbench/identity";
 import { matchesWorkbenchModelOption } from "workbench-shared/workbench/provider/provider-model";
-import { readCompactionWindow } from "workbench-shared/workbench/thread/thread-compaction-handoff";
 import { wrapWorkbenchProviderRestartNotice } from "workbench-shared/workbench/thread/thread-recovery-message";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import providerRegistrations, { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
@@ -208,17 +207,15 @@ export default class WorkbenchTurnRuntimeFeature {
       narrative: (threadId, start) => ports.handoffParts().narrative(threadId, start),
       threadState: threadId => ports.handoffParts().threadState(threadId),
       readResult: (threadId, itemId) => ports.handoffParts().readResult(threadId, itemId),
-      readWindow: async threadId => {
+      readWindowSource: async threadId => {
         const [entry, identity] = await Promise.all([lookup.entry(threadId), lookup.identity(threadId)]);
         if (!entry || !identity) return null;
         const harness = WorkbenchHarnessSchema.parse(entry.provider);
-        const settings = (await lookup.requireThreadState().controller.readComposerProfileSnapshot({
+        const settings = (await lookup.requireThreadState().controller.readComposerProfileTarget({
           kind: "thread", projectId: identity.projectId, threadId: identity.threadId,
         }, harness))?.settings;
         if (!settings?.model) return null;
-        const models = await providers().get(installedProvider(harness)).configuration.models.read();
-        const model = models.find(option => matchesWorkbenchModelOption(option, settings.model!));
-        return model ? readCompactionWindow(model, settings.contextWindowTokens ?? null) : null;
+        return { models: await providers().get(installedProvider(harness)).configuration.models.read(), selection: settings };
       },
       now: Date.now,
       log,

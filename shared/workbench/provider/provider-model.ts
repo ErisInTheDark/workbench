@@ -30,6 +30,6 @@ export const WorkbenchModelOptionSchema = z.object({
 });
 export type WorkbenchModelOption = z.input<typeof WorkbenchModelOptionSchema>;
 
-export function matchesWorkbenchModelOption(model: WorkbenchModelOption, id: string): boolean {
+export function matchesWorkbenchModelOption(model: Pick<WorkbenchModelOption, "id" | "aliases">, id: string): boolean {
   return model.id === id || (model.aliases?.includes(id) ?? false);
 }

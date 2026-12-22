@@ -72,14 +72,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       items: build.get("transcriptIdentity"),
       transcript: build.get("transcript"),
       assets: build.get("database"),
-      modelContext: async (model, directory, threadId) => {
-        const identity = build.get("threadIdentity").knownThread(threadId);
-        const profile = await build.get("threadState").controller.readComposerProfileSnapshot({
-          kind: "thread",
-          projectId: identity.projectId,
-          threadId: identity.threadId,
-        }, "opencode");
-        if (profile?.settings.contextWindowTokens) return profile.settings.contextWindowTokens;
+      modelContext: async (model, directory) => {
         const catalog = await service.readModelCatalog(directory);
         return catalog.models.find(candidate =>
           candidate.providerID === model.providerID && candidate.modelID === model.id

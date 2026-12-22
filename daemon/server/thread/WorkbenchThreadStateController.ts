@@ -803,8 +803,9 @@ export default class WorkbenchThreadStateController {
     });
   }
 
-  readComposerProfileTarget(slot: WorkbenchComposerProfileSlot): Promise<WorkbenchComposerProfileTargetSelection | null> {
-    return this.readComposerProfile(slot, true);
+  /** The selection from current linked definitions; with `harness`, what a turn on that provider applies now (see `resolveAppliedProfile`). */
+  readComposerProfileTarget(slot: WorkbenchComposerProfileSlot, harness?: WorkbenchHarness): Promise<WorkbenchComposerProfileTargetSelection | null> {
+    return this.readComposerProfile(slot, true, harness);
   }
 
   /** The saved selection; with `harness`, what a turn on that provider applies (see `resolveAppliedProfile`). */

@@ -11,6 +11,7 @@ import type { WorkbenchComposerInputDraft, WorkbenchSendThreadMessageOptions } f
 import { ProjectIdSchema } from "workbench-shared/workbench/identity";
 import { WorkbenchAccountLimits } from "workbench-shared/workbench/provider/provider-account";
 import type { WorkbenchUserInput as UserInput } from "workbench-shared/workbench/provider/provider-input";
+import { readCompactionEdge, readCompactionWindow } from "workbench-shared/workbench/thread/thread-compaction-window";
 import { isThreadStatusActive } from "workbench-shared/workbench/thread/thread-runtime-state";
 import type { WorkbenchThreadRouteTarget } from "workbench-shared/workbench/thread/thread-state";
 import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
@@ -119,6 +120,13 @@ export default function ThreadViewComposer ({
   const resolvedActiveThread = activeThread && activeProfileSlot
     ? composerProfileController.resolveThread(activeProfileSlot, activeThread)
     : activeThread;
+  // The running turn compacts at its provider's current selection; one staged on another provider waits for the switch.
+  const modelCatalogues = useThread.models(activeThread?.id ?? "");
+  const windowSelection = resolvedActiveThread && resolvedActiveThread.harness === activeThread?.harness ? resolvedActiveThread : null;
+  const compactionWindow = activeThread ? readCompactionWindow(
+    modelCatalogues.get(activeThread.harness) ?? [], windowSelection, activeThread.tokenUsage?.modelContextWindow ?? null,
+  ) : null;
+  const compactionEdgeTokens = compactionWindow ? readCompactionEdge(compactionWindow) : null;
   // The next turn's quota: the source its previewed model spends, read for that model's provider only.
   const rateLimits = active.rateLimits && resolvedActiveThread?.harness === activeThread?.harness
     ? WorkbenchAccountLimits.select(active.rateLimits, { model: resolvedActiveThread?.model })?.rateLimits ?? null
@@ -252,6 +260,7 @@ export default function ThreadViewComposer ({
             rateLimits={rateLimits}
             trailingContent={(
               <ThreadContextStatus
+                compactionEdgeTokens={compactionEdgeTokens}
                 holdableQuestionnaire={holdableQuestionnaire}
                 launching={isLaunchingDraft}
                 lifecycle={activeSidebarEntry?.lifecycle}
@@ -277,7 +286,7 @@ export default function ThreadViewComposer ({
           leadingContent={draftLeadingContent}
           model={resolvedActiveThread?.model}
           rateLimits={rateLimits}
-          trailingContent={<ThreadContextStatus holdableQuestionnaire={holdableQuestionnaire} lifecycle={activeSidebarEntry?.lifecycle} onCompactThread={handleCompactThread} sendHolding={isCompactSendHolding} thread={activeThread} />}
+          trailingContent={<ThreadContextStatus compactionEdgeTokens={compactionEdgeTokens} holdableQuestionnaire={holdableQuestionnaire} lifecycle={activeSidebarEntry?.lifecycle} onCompactThread={handleCompactThread} sendHolding={isCompactSendHolding} thread={activeThread} />}
         />
       ) : null}
     </ThreadComposer>
