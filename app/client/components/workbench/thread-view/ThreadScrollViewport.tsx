@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default ThreadScrollViewport: own normal-flow end snapping, initial end placement, the reader's anchored position across every layout change (controls activated above the end stay put, end following paused, until the reader moves), the `data-thread-scroll-following` flag end snapping and docked chrome share, gliding back to the end on request, the viewport's jump owner and layer with gliding or flying to content (the reader's own scrolling takes over either), a stationary overlay over the visible viewport, gesture-safe correction, and clipping content above unrevealed history.
+ * - default ThreadScrollViewport: own normal-flow end snapping, end placement (initial, then whenever the reader follows the end across layout changes), the reader's anchored position across every layout change (controls activated above the end stay put, end following paused, until the reader moves), the `data-thread-scroll-following` flag end snapping and docked chrome share, gliding back to the end on request, the viewport's jump owner and layer with gliding or flying to content (the reader's own scrolling takes over either), a stationary overlay over the visible viewport, gesture-safe correction, and clipping content above unrevealed history.
  * - ThreadScrollViewportOverlay: draw stationary chrome in the nearest scroll viewport's overlay.
  * - ThreadScrollViewportEnd: register the committed end of the nearest scroll viewport.
  */
@@ -29,7 +29,7 @@ import {
   type ThreadScrollMetrics,
   type ThreadScrollProximity,
 } from "./thread-scroll-snap";
-import ThreadInitialEndPlacementController from "./ThreadInitialEndPlacementController";
+import ThreadEndPlacementController from "./ThreadEndPlacementController";
 import ThreadJumpController from "./jump/ThreadJumpController";
 import { THREAD_GLIDE_REACH_VIEWPORTS } from "./jump/thread-jump-anchors";
 import ThreadJumpLayer from "./jump/ThreadJumpLayer";
@@ -149,8 +149,8 @@ function ActiveThreadScrollViewport ({
   const proximityRef = useRef<ThreadScrollProximity>("far");
   const heldRef = useRef(false);
   const endTargetRef = useRef<HTMLElement | null>(null);
-  const initialEndPlacementRef = useRef<ThreadInitialEndPlacementController | null>(null);
-  const initialEndPlacement = initialEndPlacementRef.current ??= new ThreadInitialEndPlacementController();
+  const endPlacementRef = useRef<ThreadEndPlacementController | null>(null);
+  const endPlacement = endPlacementRef.current ??= new ThreadEndPlacementController();
   const pointerScrollActiveRef = useRef(false);
   const pointerScrollMovedRef = useRef(false);
   const previousScrollTopRef = useRef(0);
@@ -239,30 +239,35 @@ function ActiveThreadScrollViewport ({
   }, []);
   useEffect(() => () => settle.dispose(), [settle]);
 
-  const placeInitialViewportAtEnd = useCallback(() => {
+  /** True when it placed the reader. Only settled: in flight, corrections belong to the settle reserve. */
+  const placeViewportAtEnd = useCallback((following = isFollowing()) => {
     const viewport = viewportRef.current;
     const endTarget = endTargetRef.current;
-    if (!viewport) return;
-    const scrollTop = initialEndPlacement.getScrollTop(
-      Boolean(endTarget && viewport.contains(endTarget)),
-      viewport.scrollHeight,
-    );
-    if (scrollTop === null) return;
-    viewport.scrollTop = endTarget
-      ? viewport.scrollTop + endTarget.getBoundingClientRect().bottom
-        - viewport.getBoundingClientRect().top - viewport.clientHeight
-      : scrollTop;
+    if (!viewport || !endTarget || !settle.settled
+      || !endPlacement.shouldPlace(viewport.contains(endTarget), following)) return false;
+    viewport.scrollTop += endTarget.getBoundingClientRect().bottom - viewport.getBoundingClientRect().top - viewport.clientHeight;
     previousScrollTopRef.current = viewport.scrollTop;
     syncScrollProximity(viewport);
-  }, [initialEndPlacement, syncScrollProximity]);
+    return true;
+  }, [endPlacement, isFollowing, settle, syncScrollProximity]);
+  // Snapping alone does not carry a following reader across content that collapses and remounts (a reconnect reloading
+  // the transcript): the new end is never snapped to, and docked chrome would float over the transcript. Following is
+  // read before the anchor corrects, since that correction's scroll would otherwise read as having left the end.
+  const reconcileLayout = useCallback(() => {
+    const following = isFollowing();
+    anchor.reconcile();
+    if (placeViewportAtEnd(following)) return;
+    const viewport = viewportRef.current;
+    if (viewport && endTargetRef.current && settle.settled) syncScrollProximity(viewport);
+  }, [anchor, isFollowing, placeViewportAtEnd, settle, syncScrollProximity]);
 
   const setViewportRef = useCallback((viewport: HTMLDivElement | null) => {
     viewportRef.current = viewport;
     previousScrollTopRef.current = viewport?.scrollTop ?? 0;
     assignRef(forwardedRef, viewport);
     if (viewport) syncScrollProximity(viewport);
-    placeInitialViewportAtEnd();
-  }, [forwardedRef, placeInitialViewportAtEnd, syncScrollProximity]);
+    placeViewportAtEnd();
+  }, [forwardedRef, placeViewportAtEnd, syncScrollProximity]);
 
   const contextValue = useMemo<ThreadScrollViewportContextValue>(() => ({
     entryMotion: null,
@@ -272,7 +277,7 @@ function ActiveThreadScrollViewport ({
     progressiveWindowing: true,
     progressiveWindowStarts: progressiveWindowStartsRef.current,
     getViewport: () => viewportRef.current,
-    reconcileLayout: () => anchor.reconcile(),
+    reconcileLayout,
     observeContent: (element, listener, range = "viewport") => {
       const root = viewportRef.current;
       if (!root) return () => { };
@@ -296,7 +301,7 @@ function ActiveThreadScrollViewport ({
     },
     setEndTarget: (target) => {
       endTargetRef.current = target;
-      placeInitialViewportAtEnd();
+      placeViewportAtEnd();
     },
     // Follow intent is set up front so end chrome docks once the glide comes near, and an already-ended reader follows.
     revealEnd: () => {
@@ -319,7 +324,7 @@ function ActiveThreadScrollViewport ({
         resolve();
         return;
       }
-      initialEndPlacement.release();
+      endPlacement.release();
       heldRef.current = false;
       directionRef.current = "up";
       syncFollowing(viewport);
@@ -364,7 +369,7 @@ function ActiveThreadScrollViewport ({
         resolve();
         return;
       }
-      initialEndPlacement.release();
+      endPlacement.release();
       heldRef.current = false;
       directionRef.current = "up";
       syncFollowing(viewport);
@@ -437,12 +442,12 @@ function ActiveThreadScrollViewport ({
       };
       frame = requestAnimationFrame(step);
     }),
-  }), [anchor, initialEndPlacement, jumps, overlayHost, placeInitialViewportAtEnd, syncFollowing]);
+  }), [endPlacement, jumps, overlayHost, placeViewportAtEnd, reconcileLayout, syncFollowing]);
   useEffect(() => () => glideRef.current?.cancel(), []);
 
   // Every layout change is reconciled before it paints: size changes through the resize observer (later ticks of
   // settling content included), and mounts that move the anchor without changing total height through mutations.
-  // Initial bottom placement re-pins after the anchor until reader intent.
+  // A reader carried to the end (initial layout, or following it) is placed there instead of held by the anchor.
   useLayoutEffect(() => {
     const viewport = viewportRef.current;
     const content = contentRef.current;
@@ -453,16 +458,15 @@ function ActiveThreadScrollViewport ({
     syncOverlayHeight();
     const resize = new ResizeObserver(() => {
       syncOverlayHeight();
-      anchor.reconcile();
+      reconcileLayout();
       clipAboveRevealFrontier(content);
-      placeInitialViewportAtEnd();
       settle.reconcileReserve();
       readerMovedListeners.current.forEach(listener => listener());
     });
     resize.observe(content);
     resize.observe(viewport);
     const mutations = new MutationObserver(() => {
-      anchor.reconcile();
+      reconcileLayout();
       clipAboveRevealFrontier(content);
       readerMovedListeners.current.forEach(listener => listener());
     });
@@ -471,7 +475,7 @@ function ActiveThreadScrollViewport ({
       resize.disconnect();
       mutations.disconnect();
     };
-  }, [anchor, placeInitialViewportAtEnd, settle]);
+  }, [anchor, reconcileLayout, settle]);
 
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -488,13 +492,13 @@ function ActiveThreadScrollViewport ({
     // scrolls must not drop the hold. A reader following the end keeps following it.
     const holdActivation = (control: HTMLElement) => {
       anchor.hold(pickThreadActivationAnchor(control, content));
-      initialEndPlacement.release();
+      endPlacement.release();
       heldRef.current = true;
       syncFollowing(viewport);
     };
     const readerMoved = () => {
       glideRef.current?.cancel();
-      initialEndPlacement.release();
+      endPlacement.release();
       heldRef.current = false;
       syncFollowing(viewport);
     };

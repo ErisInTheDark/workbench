@@ -1,5 +1,5 @@
 /*
- * No production exports. Tests protect initial placement, wheel/pointer/touch direction, proximity, and bottom reattachment.
+ * No production exports. Tests protect wheel/pointer/touch direction, proximity, and bottom reattachment.
  */
 
 import assert from "node:assert/strict";
@@ -7,17 +7,11 @@ import { didThreadScrollReattach } from "./thread-scroll-snap";
 import test from "node:test";
 
 import {
-  getInitialThreadScrollTop,
   isThreadScrollAtEnd,
   resolveThreadScrollDirection,
   resolveThreadScrollProximity,
   resolveThreadTouchScrollDirection,
 } from "./thread-scroll-snap";
-
-test("initial placement waits for the committed thread end target", () => {
-  assert.equal(getInitialThreadScrollTop(false, 1_800), null);
-  assert.equal(getInitialThreadScrollTop(true, 1_800), 1_800);
-});
 
 test("thread scroll direction follows movement and ignores unchanged offsets", () => {
   assert.equal(resolveThreadScrollDirection("up", 40, 80, true), "down");

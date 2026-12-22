@@ -1,6 +1,5 @@
 /*
  * Exports:
- * - getInitialThreadScrollTop: defer initial bottom placement until committed thread content has an end target.
  * - ThreadScrollDirection: latest meaningful thread scroll movement.
  * - ThreadScrollMetrics: viewport geometry used for end decisions.
  * - ThreadScrollProximity: whether the viewport is inside its stronger bottom snap zone.
@@ -19,10 +18,6 @@ export interface ThreadScrollMetrics {
   readonly scrollHeight: number;
   readonly scrollTop: number;
   readonly endOffsetPx?: number;
-}
-
-export function getInitialThreadScrollTop(hasEndTarget: boolean, scrollHeight: number) {
-  return hasEndTarget ? scrollHeight : null;
 }
 
 const THREAD_SCROLL_END_TOLERANCE_PX = 1;
