@@ -125,7 +125,7 @@ function renderPlanStatus(active: boolean, liveVerb: string | null = null) {
   const store = new ThreadStore(projectId, { kind: "provider", threadId: planOwner.threadId }, publish => {
     publish({ summary: { ...EMPTY_THREAD_STORE_STATE.summary, status: "ready", entry: planOwner,
       claimIntersections: projectWorkbenchThreadClaimIntersections(snapshot.entries, planOwner.threadId) } });
-    return { feed: "observed", actions: {} as ThreadStoreActions, acquire: () => () => {}, recover: async () => {}, dispose: () => {} };
+    return { feed: "observed", actions: {} as ThreadStoreActions, acquire: () => () => {}, dispose: () => {} };
   });
   const client = {
     controls: null,

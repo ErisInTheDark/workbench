@@ -495,7 +495,7 @@ test("thread tooltip hides stashed paths but keeps active claim links leased fro
   const target = { kind: "provider" as const, harness: "codex" as const, threadId: observed.threadId };
   const store = new ThreadStore(projectId, target, publish => {
     publish({ summary: { ...EMPTY_THREAD_STORE_STATE.summary, status: "ready", entry: observed } });
-    return { feed: "observed", actions: {} as ThreadStoreActions, acquire: () => () => {}, recover: async () => {}, dispose: () => {} };
+    return { feed: "observed", actions: {} as ThreadStoreActions, acquire: () => () => {}, dispose: () => {} };
   });
   const props = {
     activityAt: Date.UTC(2026, 7, 20),

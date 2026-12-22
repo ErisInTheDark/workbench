@@ -80,7 +80,7 @@ const client = {
     projectFacts: new ProjectFactsStore({ observe: () => pending }, () => {}),
     projectSelection: { getSnapshot: () => NO_PROJECT_SELECTION, subscribe: () => () => {} },
     getThreadStore: (projectId, target) => new ThreadStore(projectId, target, () => ({
-      feed: "observed", actions: {} as ThreadStoreActions, acquire: () => () => {}, recover: async () => {}, dispose: () => {},
+      feed: "observed", actions: {} as ThreadStoreActions, acquire: () => () => {}, dispose: () => {},
     })),
     threadOwnerFor: () => null,
     retainThreadOwner: () => () => undefined,
@@ -162,7 +162,7 @@ test("arc selectors read the owner's source, not a selected sidebar with the sam
       getThreadStore: (projectId, target) => new ThreadStore(projectId, target, publish => {
         publish({ summary: { ...EMPTY_THREAD_STORE_STATE.summary, status: "ready", entry,
           claimIntersections: projectWorkbenchThreadClaimIntersections(source.entries, entry.threadId) } });
-        return { feed: "observed", actions: {} as ThreadStoreActions, acquire: () => () => {}, recover: async () => {}, dispose: () => {} };
+        return { feed: "observed", actions: {} as ThreadStoreActions, acquire: () => () => {}, dispose: () => {} };
       }),
       threadOwnerFor: () => ({ ...location, hostname: "local", rootPath: "/repo", displayPath: "repo" }) },
   } satisfies WorkbenchClientController;

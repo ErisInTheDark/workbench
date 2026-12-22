@@ -183,7 +183,6 @@ export default function createDraftThreadSource(
       let released = false;
       return () => { if (!released) { released = true; leases--; } };
     },
-    recover: async () => {},
     dispose() {
       disposed = true;
       launchTurn = null;

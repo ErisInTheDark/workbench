@@ -240,8 +240,6 @@ export interface ThreadStoreSource {
   readonly transcriptBodies?: ThreadTranscriptBodies;
   /** `view` consumers need turn content; `summary` consumers only the summary slice; `route` is the route's own view. */
   acquire(interest: ThreadInterest): () => void;
-  /** Retries a failed open. */
-  recover(): Promise<void>;
   dispose(): void;
 }
 
@@ -310,8 +308,6 @@ export default class ThreadStore {
       release();
     };
   }
-
-  recover() { return this.#source.recover(); }
 
   dispose() {
     if (this.#disposed) return;

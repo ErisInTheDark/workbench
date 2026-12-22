@@ -148,7 +148,7 @@ async function renderDetails(
     };
     const stop = owner.subscribe(sync);
     sync();
-    return { feed: "observed", actions: {} as ThreadStoreActions, acquire: () => () => {}, recover: async () => {}, dispose: stop };
+    return { feed: "observed", actions: {} as ThreadStoreActions, acquire: () => () => {}, dispose: stop };
   });
   if (options.observationPending) assert.equal(store.getSlice("summary").status, "loading");
   client.mounted!.getThreadStore = () => store;
@@ -185,7 +185,7 @@ function observedStore(
     publish({ summary: { ...EMPTY_THREAD_STORE_STATE.summary, status: entry ? "ready" : "loading",
       entry: entry && entry.entryKind !== "draft" ? entry : null,
       claimIntersections: entry && entry.entryKind !== "draft" ? projectWorkbenchThreadClaimIntersections(entries, entry.threadId) : null } });
-    return { feed: "observed", actions: {} as ThreadStoreActions, acquire: () => () => {}, recover: async () => {}, dispose: () => {} };
+    return { feed: "observed", actions: {} as ThreadStoreActions, acquire: () => () => {}, dispose: () => {} };
   });
 }
 

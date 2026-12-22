@@ -574,12 +574,6 @@ export default function createObservedThreadSource(
         } else sync();
       };
     },
-    /** Resubscribes the transcript; the family observation is shared and reopens with its own owner. */
-    async recover() {
-      if (!views) return;
-      releaseTranscript();
-      sync();
-    },
     dispose() {
       if (disposed) return;
       disposed = true;

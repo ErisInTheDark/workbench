@@ -318,7 +318,7 @@ function createClient(
         publish({ summary: { ...EMPTY_THREAD_STORE_STATE.summary, status: entry ? "ready" : "loading",
           entry: entry && entry.entryKind !== "draft" ? entry : null,
           claimIntersections: entry && entry.entryKind !== "draft" ? projectWorkbenchThreadClaimIntersections(entries, entry.threadId) : null } });
-        return { feed: "observed", actions: {} as ThreadStoreActions, acquire: () => () => {}, recover: async () => {}, dispose: () => {} };
+        return { feed: "observed", actions: {} as ThreadStoreActions, acquire: () => () => {}, dispose: () => {} };
       }),
       threadOwnerFor: () => ({
         ...ownerLocation, hostname: "local", rootPath: "/project", displayPath: "project",

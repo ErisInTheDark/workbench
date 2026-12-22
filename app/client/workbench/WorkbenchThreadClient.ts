@@ -445,15 +445,6 @@ function WorkbenchThreadClient(
     return store;
   }
 
-  lifecycle.addUnsubscribe(workspace.rpc.onReconnect(() => {
-    void Promise.allSettled([...threadStores.values()].map(store => store.recover())).then(results => {
-      const failed = results.find(result => result.status === "rejected");
-      if (failed?.status === "rejected") {
-        console.warn("Unable to refresh thread views after reconnect.", failed.reason instanceof Error ? failed.reason.name : "Unknown failure.");
-      }
-    });
-  }));
-
   // Thread facts ride the observation and transcript channels; provider events only invalidate shared catalogues.
   if (options.observeProviderEvents !== false) {
     lifecycle.addUnsubscribe(workspace.onThreadEvent((notification, harness, daemonId) => {
