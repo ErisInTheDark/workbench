@@ -8,9 +8,7 @@
  * - GitArcTransferStaged: one transfer staged in this folder, as `list` reports it.
  */
 import { randomUUID } from "node:crypto";
-import fs from "node:fs/promises";
 import { z } from "workbench-shared/schema";
-import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import {
   GIT_ARC_TRANSFER_MANIFEST, GitArcTransferManifestSchema, type GitArcTransferManifest,
 } from "workbench-shared/workbench/git/git-arc-transfer-contracts";
@@ -290,12 +288,12 @@ export default class GitArcTransfer {
         finalTree = await repository.writeTreeWithPathsFromSource(finalTree, incoming.tree, incoming.metadata.livePaths);
       }
       if (manifest.dirty) finalTree = await repository.writeTreeWithPathsFromSource(finalTree, manifest.dirty.commit, manifest.dirty.paths);
-      await this.replaceWorktreePaths(finalTree, carriedPaths);
+      await repository.replaceWorktreePaths(finalTree, carriedPaths);
       try {
         await repository.updateRefs(updates, [{ oldValue: transferCommit, ref }]);
       } catch (error) {
         // The carried paths were clean, so HEAD is exactly what they held before.
-        await this.replaceWorktreePaths(head, carriedPaths);
+        await repository.replaceWorktreePaths(head, carriedPaths);
         throw error;
       }
       return {
@@ -343,13 +341,4 @@ export default class GitArcTransfer {
     return { metadata: parsed.data as unknown as ProposalMetadata, tree: identity.tree };
   }
 
-  /** Makes exactly `paths` match `source` in the worktree, deleting those it lacks. */
-  private async replaceWorktreePaths(source: string, paths: string[]) {
-    const [present, wanted] = await Promise.all([this.repository.listWorktreePaths(paths), this.repository.listTreePaths(source, paths)]);
-    const kept = new GitArcPathSet(wanted);
-    await Promise.all(present.filter(value => !kept.covers(value)).map(async value => {
-      await fs.rm(this.repository.resolvePath(value), { force: true });
-    }));
-    await this.repository.restorePaths(source, wanted);
-  }
 }

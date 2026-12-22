@@ -3,7 +3,8 @@
  * - ThreadScratchFoldersOptions: scratch root, thread closure ports and error sink.
  * - ThreadScratchFolders.closes: whether a thread entry's state ends its scratch folder.
  * - default ThreadScratchFolders: single owner of each thread's scratch folder: created on demand, writable in its sandbox, and
- *   removed once its thread closes (archived; a subagent, settled); startup removes folders of threads already closed.
+ *   removed once its thread closes (archived; a subagent, settled) or, for another daemon's thread, once released; startup
+ *   removes folders of threads already closed.
  */
 import { mkdir, readdir, rm } from "node:fs/promises";
 import path from "node:path";
@@ -51,6 +52,11 @@ export default class ThreadScratchFolders {
     const folder = this.path(threadId);
     await this.#queue(threadId, async () => { await mkdir(folder, { recursive: true }); });
     return folder;
+  }
+
+  /** Removes a folder whose thread lives elsewhere, so no closure here would ever end it (a mirror replica's commands). */
+  async release(threadId: string) {
+    await this.#remove(threadId);
   }
 
   /** Follows closures, then removes folders whose thread already closed; unknown threads may only be unloaded yet, so theirs stay. */

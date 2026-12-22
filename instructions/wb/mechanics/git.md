@@ -127,6 +127,8 @@ follow-up scope:
 - <tool id="git_arc_release" /> releases clean claims, or transfers selected live claims and/or saved stash to an owned subagent. Stash transfer rejects recipients with saved work or recipient-owned pending stack layers; inherited layers may hold it but still block unstash and stacking.
 - Child blocked by your claims: use `fromPlan`, not path lists. `addPaths`/`removePaths` edit its inactive plan; removed claims stay yours, and it starts without them.
 </docs>
+<!-- Mirrors keep ownership with the caller, unlike transfers; agents reach for transfers to offload work otherwise. -->
+- Run commands in, or hold your claims at, another device's folder of this project while keeping ownership: deferred `wb git mirror start --to <host>[:<folder>]`; `wb git mirror stop` ends it.
 <docs tools="git_arc_claims git_plan_claims">
 - Active claim edits mutate ownership; inactive planning publishes scope.
 </docs>

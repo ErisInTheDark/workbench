@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchMcpNode: own the wb MCP server, its caller-audience, local-capability, hosted-shell approval, scratch folder and subagent shell policy ports, and HTTP router (including served vis pages) after core and topology parents are active.
+ * - default WorkbenchMcpNode: own the wb MCP server, its caller-audience, local-capability, hosted-shell approval, mirrored-shell routing, scratch folder and subagent shell policy ports, and HTTP router (including served vis pages) after core and topology parents are active.
  */
 import type { DaemonProcessContext } from "../daemon-process-context";
 import type { DaemonProviderNotification, DaemonRuntimeObjects } from "../daemon-runtime-objects";
@@ -15,7 +15,9 @@ import { getProcessWorkbenchAgentMcpRequestRegistry } from "./workbench-agent-mc
 import WorkbenchProviderDispatcher from "../providers/WorkbenchProviderDispatcher";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import { WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
-import { ThreadReferenceSchema } from "workbench-shared/workbench/identity";
+import { ThreadReferenceSchema, WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
+import WorkbenchMirrorShell from "../exec/WorkbenchMirrorShell";
+import { getProcessNetworkRelay } from "../network/WorkbenchNetworkRelayController";
 import { isSamePath } from "workbench-shared/same-path";
 import { isDaemonWorkspacePath } from "../lib/daemon-workspace-paths";
 import WorkbenchServerSettings from "../lib/workbench/settings/WorkbenchServerSettings";
@@ -66,7 +68,34 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       commandExecutorActive = true;
     };
     let stopWaitObservation: (() => void) | null = null;
+    const relay = getProcessNetworkRelay();
+    const requireMirrors = () => {
+      const mirrors = build.get("threadGit").mirrors;
+      if (!mirrors) throw new Error("Thread mirrors are unavailable on this daemon.");
+      return mirrors;
+    };
+    const mirrorShell = new WorkbenchMirrorShell({
+      mirrors: {
+        route: async (threadId, cwd) => await build.get("threadGit").mirrors?.route(threadId, cwd) ?? null,
+        barrier: async (threadId, root) => await requireMirrors().barrier(threadId, root),
+        pullBack: async (threadId, root, sendId) => await requireMirrors().pullBack(threadId, root, sendId),
+      },
+      call: async (caller, daemonId, call, signal) => {
+        const outcome = await relay.request({
+          kind: "execute", targetDaemonId: daemonId,
+          caller: { threadId: WorkbenchThreadIdSchema.parse(caller.threadId), title: caller.title.slice(0, 512) }, call,
+        }, signal);
+        if (outcome.kind !== "ok") throw new Error(outcome.failure);
+        return outcome.data;
+      },
+      title: async threadId => {
+        const identity = threadIdentity.knownThread(ThreadReferenceSchema.parse(threadId));
+        const entry = await threadState.controller.getCanonicalThreadEntry(identity.projectId, identity.threadId);
+        return entry && entry.entryKind !== "draft" ? entry.title : "agent";
+      },
+    });
     const mcp = new WorkbenchAgentMcpController({
+      mirrorShell,
       tools: selector => {
         const key = installedProviderKeys.find(key => key === selector);
         if (!key) throw new Error(`Provider ${selector} is not installed.`);

@@ -6,14 +6,15 @@
  * - RelayResolveTargetSchema/RelayResolveTarget, RelayResolvedSchema/RelayResolved: an agent's target names and what an app resolved them to.
  * - RelayRemoteSummarySchema/RelayRemoteSummary: a reachable thread's summary located on its daemon.
  * - RelayedCallSchema/RelayedCall: a relayed call as apps forward it, opaque but for its kind.
- * - RelayRequestSchema/RelayRequest: what a daemon asks one app to do, including its same-device app's view of its threads and
- *   draft attachments; RelayExecuteParamsSchema: what the app forwards to the target.
+ * - RelayRequestSchema/RelayRequest: what a daemon asks one app to do, including Git peer fetches, arc and mirror sends, and
+ *   its same-device app's view of its threads and draft attachments; RelayExecuteParamsSchema: what the app forwards to the target.
  * - RelayOutcomeSchema/RelayOutcome, RelayRequestNotificationSchema, RelayResultNotificationSchema: notification envelopes.
  * - relayResultSchemas: the answered result schema of each request kind.
  */
 import { z } from "workbench-shared/schema";
 import { DaemonIdSchema, ProjectIdSchema, WorkbenchThreadIdSchema } from "../identity";
 import { GitArcSendOutcomeSchema, GitArcSendRequestSchema } from "../git/git-arc-transfer-contracts";
+import { GitMirrorRelayOutcomeSchema, GitMirrorRelayRequestSchema } from "../git/git-mirror-contracts";
 import { GitPeerFetchOutcomeSchema, GitPeerFetchQuestionSchema } from "../git/git-peer-contracts";
 import { LocatedThreadSummarySchema } from "../thread/thread-summary";
 import { AppAttachmentRequestSchema, AppAttachmentResultSchema, AppViewRequestSchema, AppViewSchema } from "../thread/thread-app-view";
@@ -71,6 +72,7 @@ export const RelayRequestSchema = z.discriminatedUnion("kind", [
   }).strict(),
   z.object({ kind: z.literal("gitPeerFetch"), question: GitPeerFetchQuestionSchema }).strict(),
   z.object({ kind: z.literal("gitArcSend"), request: GitArcSendRequestSchema }).strict(),
+  z.object({ kind: z.literal("gitMirror"), request: GitMirrorRelayRequestSchema }).strict(),
   /** A personal agent the user let approve: write the grants a pending network prompt on the asking daemon's thread asks for. */
   z.object({ kind: z.literal("networkGrant"), threadId: WorkbenchThreadIdSchema, requestKey: z.string().trim().min(1).max(256) }).strict(),
   /** Only the asking daemon's same-device app answers these two; any other app reports itself unreachable. */
@@ -85,6 +87,7 @@ export const relayResultSchemas = {
   execute: RemoteCallOutcomeSchema,
   gitPeerFetch: GitPeerFetchOutcomeSchema,
   gitArcSend: GitArcSendOutcomeSchema,
+  gitMirror: GitMirrorRelayOutcomeSchema,
   networkGrant: z.object({ granted: z.literal(true) }).strict(),
   appView: AppViewSchema,
   appAttachment: AppAttachmentResultSchema,

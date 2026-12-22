@@ -2,7 +2,8 @@
  * Exports:
  * - RemoteCallerSchema/RemoteCaller: the thread behind a relayed call; daemon and hostname are stamped by the relaying app.
  * - SiblingRosterEntrySchema/SiblingRosterEntry: one child of a parent, as the parent last pushed it to a sibling's daemon.
- * - RemoteCallSchema/RemoteCall: every call a daemon executes for another daemon's thread; anything else is refused.
+ * - RemoteCallSchema/RemoteCall: every call a daemon executes for another daemon's thread, mirror commands and removal
+ *   included; anything else is refused.
  * - RemoteCallOutcomeSchema/RemoteCallOutcome: a call's text or data, a denial naming the grant it needs, or a failure.
  * - RemoteChildRowSchema/RemoteChildRow: a remote child's lifecycle, compaction and claim waits as its daemon reports them.
  * - RemoteChildActivitySchema/RemoteChildActivity: a remote child's live activity, derived by its own daemon.
@@ -120,8 +121,25 @@ export const RemoteCallSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("childChanged") }).strict(),
   /** A remote child's `wb subagent queue|dequeue`, executed by its parent's daemon. */
   z.object({ kind: z.literal("queue"), parentThreadId: WorkbenchThreadIdSchema, body: json }).strict(),
-  /** The caller settled: drop every grant it holds on the target. */
+  /** The caller settled: drop every grant it holds on the target, and every replica it mirrors there. */
   z.object({ kind: z.literal("release") }).strict(),
+  /**
+   * A mirrored thread's command, run in its replica folder under the target's own sandbox and queue; `workdir` is
+   * relative to the folder root. `approved` means the caller's user already approved it outside the sandbox.
+   */
+  z.object({
+    kind: z.literal("mirrorShell"), projectId: ProjectIdSchema, runId: z.uuid(), command: z.string().min(1).max(100_000),
+    workdir: z.string().max(4096), login: z.boolean().optional(), timeoutMs: z.number().int().positive().optional(),
+    expensive: z.boolean(), approved: z.boolean(),
+  }).strict(),
+  /** Answers once the command printed past these offsets or finished, so the caller follows its output without polling. */
+  z.object({
+    kind: z.literal("mirrorShellTail"), runId: z.uuid(),
+    stdoutFrom: z.number().int().nonnegative(), stderrFrom: z.number().int().nonnegative(),
+  }).strict(),
+  z.object({ kind: z.literal("mirrorShellStop"), runId: z.uuid() }).strict(),
+  /** The caller stopped mirroring into this folder: drop its replica, returning its paths to this folder's HEAD. */
+  z.object({ kind: z.literal("mirrorRemove"), projectId: ProjectIdSchema }).strict(),
 ]);
 export type RemoteCall = z.infer<typeof RemoteCallSchema>;
 

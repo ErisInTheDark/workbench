@@ -4,7 +4,8 @@
  * - WorkbenchProviderCaller: validated WB identity and authoritative working directory.
  * - ProviderToolRequestContext/WorkbenchProviderTools: server-read MCP scope, provider caller identity, and provider-prepared sandbox execution.
  * - WorkbenchAdmittedExecution: daemon-owned caller and resolved one-command permissions.
- * - WorkbenchShellRun/WorkbenchPreparedShell: plain prepared commands the exec node runs outside every provider generation.
+ * - WorkbenchShellRun/WorkbenchPreparedShell: plain prepared commands the exec node (or, for mirrored threads, their peer)
+ *   runs outside every provider generation.
  * - WorkbenchShellRunResult: command exit status, captured output, and expensive-queue wait.
  * - WorkbenchPatchClaimCheck: shared claim policy called with validated WB ownership.
  * - ProviderToolResultSchema/ProviderToolResult: complete JSON-safe MCP result evidence.
@@ -83,6 +84,8 @@ export interface WorkbenchAdmittedExecution {
 export type WorkbenchShellRun = { label: string; expensive: boolean } & (
   | { kind: "sandboxed"; request: CodexExecRequest }
   | { kind: "approved"; request: WorkbenchAdmittedExecution & { permissions: { mode: "approved-unrestricted" } } }
+  /** Runs in a mirror peer's folder through its call's own executor; the exec node never runs it here. */
+  | { kind: "mirror"; request: { peer: string; cwd: string; command: string } }
 );
 
 export type WorkbenchShellRunResult = Pick<WorkbenchShellResult, "exitCode" | "stdout" | "stderr" | "queuedMs">;

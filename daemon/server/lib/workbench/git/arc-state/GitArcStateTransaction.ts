@@ -3,7 +3,8 @@
  * - default GitArcStateTransaction: stage one operation's Git arc state changes over the state it began from, writing
  *   new objects only along the changed paths, and finish as one ref update for the caller's ref transaction. Reads
  *   through `view` see the staged changes. Claim changes keep the repository-wide holder index and the thread's counters
- *   in step, each costing only the paths changed. Prepared operations hand over their final staged state via finalizePrepared.
+ *   in step, each costing only the paths changed. Prepared operations hand over their final staged state via finalizePrepared;
+ *   `staged` exposes the operation's transaction to publication checks.
  * - GitArcStateEntryInput: an entry as callers set it; the transaction owns its counters and version.
  */
 import { normalizeThreadId, type ArcOutcome, type ProposalMetadata } from "workbench-shared/workbench/git/git-arc-storage";
@@ -89,6 +90,12 @@ export default class GitArcStateTransaction {
   static async finalizePrepared(repository: WorkbenchGitRepository, updates: readonly GitRefUpdate[]) {
     const staged = await GitArcStateTransaction.stagedUpdate(repository);
     return staged ? [...updates.filter(({ ref }) => ref !== GIT_ARC_STATE_REF), staged] : [...updates];
+  }
+
+  /** The operation's transaction when one is staging, so publication can compare its base and staged state. */
+  static async staged(repository: WorkbenchGitRepository): Promise<GitArcStateTransaction | null> {
+    const staged = GitObjectReadSession.peek<GitArcStateTransaction>(operationKey(repository));
+    return staged ? await staged : null;
   }
 
   /** The ref update for the operation's staged changes, or null when none are staged; updateRefs folds it in. */

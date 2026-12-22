@@ -1,12 +1,15 @@
 /*
  * Exports:
  * - default WorkbenchCoreGitFeature: build Git arcs (machine claims approved through the thread's approval mode), thread Git
- *   selections and arc transfers, working-tree reads, Git peers (arc transfers checked against network grants), branch
- *   positions with upstream fetches, checkout object reads, ref moves and upstream pulls over shared worktree
+ *   selections, arc transfers and thread mirrors, working-tree reads, Git peers (arc transfers and mirror installs checked
+ *   against network grants), branch positions with upstream fetches and mirror counts, checkout object reads, ref moves and upstream pulls over shared worktree
  *   transitions, and this machine's Git version and its upgrade; opts the daemon's git processes into slow-run log lines and
  *   its arc roots into object maintenance.
  */
-import { ProjectIdSchema, ThreadReferenceSchema, type WorkbenchThreadId, type WorkbenchTurnId } from "workbench-shared/workbench/identity";
+import os from "node:os";
+import {
+  ProjectIdSchema, ThreadReferenceSchema, WorkbenchThreadIdSchema, type WorkbenchThreadId, type WorkbenchTurnId,
+} from "workbench-shared/workbench/identity";
 import { NetworkGrant } from "workbench-shared/workbench/network/network-grants";
 import type { WorkbenchHarness } from "workbench-shared/types";
 import type { DaemonDatabaseRegistration, DaemonRuntimeObjects } from "../daemon-runtime-objects";
@@ -23,7 +26,10 @@ import type WorkbenchApprovalController from "../interactions/WorkbenchApprovalC
 import WorkbenchBranchPositionController from "../git/WorkbenchBranchPositionController";
 import WorkbenchGitArcFeature, { type WorkbenchGitArcFeatureOptions } from "../git/WorkbenchGitArcFeature";
 import WorkbenchGitCheckoutController from "../git/WorkbenchGitCheckoutController";
+import WorkbenchGitMirrorController from "../git/WorkbenchGitMirrorController";
 import WorkbenchGitPeerController from "../git/WorkbenchGitPeerController";
+import { prepareWorkbenchShellExecution } from "../exec/host-shell-command";
+import { getProcessNetworkRelay } from "../network/WorkbenchNetworkRelayController";
 import WorkbenchGitRuntimeController from "../git/WorkbenchGitRuntimeController";
 import { upgradeGitWithWinget, wingetAvailable } from "../git/winget-git-upgrade";
 import type WorkbenchProjectCatalogController from "../project/WorkbenchProjectCatalogController";
@@ -44,6 +50,7 @@ export default class WorkbenchCoreGitFeature {
   readonly branchPositions: WorkbenchBranchPositionController;
   readonly gitCheckout: WorkbenchGitCheckoutController;
   readonly gitRuntime: WorkbenchGitRuntimeController;
+  readonly mirrors: WorkbenchGitMirrorController;
 
   constructor(ports: {
     database: DaemonDatabaseRegistration;
@@ -166,6 +173,8 @@ export default class WorkbenchCoreGitFeature {
           await state.controller.refreshGitArcState(projectId, threadId);
         }),
       },
+      // Built below, read at call time.
+      mirrors: () => this.mirrors,
     });
     const readOwner = async (threadId: string) => {
       const identity = await identities.resolve({ threadId: ThreadReferenceSchema.parse(threadId) });
@@ -180,8 +189,31 @@ export default class WorkbenchCoreGitFeature {
       transitions,
     });
     const resolveCheckoutRoot = async (projectId: string) => (await projectCatalog.resolveProjectById(projectId)).rootPath;
+    const relay = getProcessNetworkRelay();
+    const mirrors = this.mirrors = new WorkbenchGitMirrorController({
+      projects: async () => (await projectCatalog.readCatalog()).data
+        .filter(project => project.kind !== "daemon")
+        .map(project => ({ projectId: ProjectIdSchema.parse(project.id), root: project.rootPath })),
+      resolveRoot: async projectId => await resolveCheckoutRoot(projectId).catch(() => null),
+      transitions,
+      resolveIdentity: resolveGitArcIdentity,
+      selfDaemonId: () => relay.self()?.daemonId ?? null,
+      selfHostname: () => relay.self()?.hostname ?? os.hostname(),
+      relay: async (request, signal) => await relay.request({ kind: "gitMirror", request }, signal),
+      removeAtPeer: async (caller, peer, signal) => {
+        const outcome = await relay.request({
+          kind: "execute", targetDaemonId: peer.daemonId,
+          caller: { threadId: WorkbenchThreadIdSchema.parse(caller.threadId), title: caller.title.slice(0, 512) },
+          call: { kind: "mirrorRemove", projectId: peer.projectId },
+        }, signal);
+        if (outcome.kind !== "ok") throw new Error(outcome.failure);
+      },
+      shellKind: () => prepareWorkbenchShellExecution({ command: "exit" }, projectRoot).shell,
+      log,
+    });
+    void mirrors.load();
     this.gitPeer = new WorkbenchGitPeerController({
-      resolveRoot: resolveCheckoutRoot, transitions, creation: ports.projectCreation, log,
+      resolveRoot: resolveCheckoutRoot, transitions, creation: ports.projectCreation, log, mirrors,
       rediscover: async rootPath => await projectCatalog.discoverCreatedProject(rootPath),
       authorizeArcSender: async (caller, projectId) => NetworkGrant.authorizes(
         await database.readNetworkGrantsForCaller(caller), caller, { kind: "folder", projectId }),
@@ -189,6 +221,7 @@ export default class WorkbenchCoreGitFeature {
     // The installation updater already fetches the running checkout on its own schedule.
     const branchPositions = new WorkbenchBranchPositionController({
       resolveRoot: resolveCheckoutRoot, backgroundFetchedElsewhere: [projectRoot], log,
+      mirrorCounts: async (root, peers) => await mirrors.counts(root, peers),
     });
     this.branchPositions = branchPositions;
     this.gitRuntime = new WorkbenchGitRuntimeController({

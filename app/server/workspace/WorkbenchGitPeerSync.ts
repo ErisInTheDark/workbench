@@ -3,7 +3,8 @@
  * - default WorkbenchGitPeerSync: own each observed folder's upstream position and peers (its logical project's other
  *   folders on any daemon, worktrees of its own checkout aside), fetch a peer's branch whenever its HEAD moves, Pull from
  *   and fast-forward or force Push to one peer as a remote, clone a folder into a new project folder on any daemon, and
- *   fetch a named peer or stream an approved arc transfer into one for a daemon's agent.
+ *   fetch a named peer, stream an approved arc transfer into one, or carry a thread mirror for a daemon's agent; peer rows
+ *   count threads mirroring between the folders.
  * - WorkbenchGitPeersFact: observed peer rows and freshness.
  */
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
@@ -13,6 +14,7 @@ import {
   type GitPeerFetchQuestion, type GitPeerStatus, type GitPeerTransfer, type GitPeerTransferResult,
 } from "workbench-shared/workbench/git/git-peer-contracts";
 import type { GitArcSendOutcome, GitArcSendRequest } from "workbench-shared/workbench/git/git-arc-transfer-contracts";
+import type { GitMirrorRelayOutcome, GitMirrorRelayRequest } from "workbench-shared/workbench/git/git-mirror-contracts";
 import type { ProjectCreateResult } from "workbench-shared/workbench/project/project-creation";
 import type { WorkspaceSourcePhase } from "workbench-shared/workbench/workspace/workspace-observation";
 import type { DaemonId } from "workbench-shared/workbench/identity";
@@ -71,7 +73,7 @@ export default class WorkbenchGitPeerSync {
       subscribe(listener: () => void): () => void;
     };
     workspace: Pick<WorkbenchWorkspaceController, "getSnapshot" | "subscribe">;
-    relay: Pick<WorkbenchGitPeerRelay, "fetch" | "inspect" | "integrate" | "clone" | "sendArc">;
+    relay: Pick<WorkbenchGitPeerRelay, "fetch" | "inspect" | "integrate" | "clone" | "sendArc" | "sendMirror">;
     log: ProcessLogPort;
   }) {}
 
@@ -211,6 +213,47 @@ export default class WorkbenchGitPeerSync {
     return { kind: "sent", transferId: request.transferId };
   }
 
+  /**
+   * Answers a daemon's thread mirror: stream one send between its folder and a peer folder of the same project, fast-forward
+   * that peer's branch to its own, or copy its folder onto `cloneTo` first.
+   */
+  async mirrorForAgent(daemonId: DaemonId, request: GitMirrorRelayRequest,
+    cloneTo: { daemonId: DaemonId; hostname: string } | null): Promise<GitMirrorRelayOutcome> {
+    if (this.closed) throw new Error("Peer sync is reloading.");
+    const own = { daemonId, projectId: request.projectId };
+    try {
+      if (request.direction === "clone") {
+        if (!cloneTo) return { kind: "failed", failure: `No daemon this app reaches is named ${request.host}.` };
+        const created = await this.clone({ source: own, destination: { daemonId: cloneTo.daemonId, parentPath: request.parentPath, name: request.name } });
+        if (!created.accepted) return { kind: "failed", failure: `The copy was refused on ${cloneTo.hostname}: ${created.reason}.` };
+        if (!created.projectId) {
+          return { kind: "failed", failure: `Copied to ${cloneTo.hostname}:${created.path}, which is not a project yet; mirror into it with --to once it appears.` };
+        }
+        return { kind: "cloned", daemonId: cloneTo.daemonId, projectId: created.projectId, hostname: cloneTo.hostname, rootPath: created.path };
+      }
+      const peer = { daemonId: request.peer.daemonId, projectId: request.peer.projectId };
+      if (!this.findPeers(own).some(candidate => peerKey(candidate) === peerKey(peer))) {
+        return { kind: "failed", failure: "Threads can only mirror into another folder of the same project." };
+      }
+      if (request.direction === "follow") {
+        const incoming = await this.relay.fetch(own, peer, request.branch);
+        const destination = await this.relay.inspect(peer, own, request.branch);
+        if (!destination.behind) return { kind: "followed", state: "current", reason: null };
+        if (destination.ahead) return { kind: "followed", state: "blocked", reason: `it has ${destination.ahead} commits this folder lacks` };
+        const result = await this.relay.integrate(peer, own, request.branch, { mode: "fastForward", expectedHead: destination.head, incoming });
+        return result.kind === "blocked" ? { kind: "followed", state: "blocked", reason: result.reason ?? null }
+          : { kind: "followed", state: result.kind === "current" ? "current" : "applied", reason: null };
+      }
+      const [sender, receiver] = request.direction === "push" ? [own, peer] : [peer, own];
+      const result = await this.relay.sendMirror(sender, receiver, {
+        sendId: request.sendId, threadId: request.caller.threadId, callerThreadId: request.caller.threadId,
+      });
+      return { kind: "done", result };
+    } catch (error) {
+      return { kind: "failed", failure: bounded(error) };
+    }
+  }
+
   dispose() {
     this.closed = true;
     for (const entry of this.entries.values()) this.retire(entry);
@@ -289,8 +332,9 @@ export default class WorkbenchGitPeerSync {
   }
 
   private peerStatus(entry: Entry, peer: Peer, position: GitBranchPosition | null): GitPeerStatus {
+    const mirrors = position?.peers.find(item => item.daemonId === peer.daemonId && item.projectId === peer.projectId)?.mirrors;
     const base = { daemonId: peer.daemonId, projectId: peer.projectId,
-      hostname: peer.hostname, rootPath: peer.rootPath, ahead: 0, behind: 0, replaced: 0, failure: null };
+      hostname: peer.hostname, rootPath: peer.rootPath, ahead: 0, behind: 0, replaced: 0, failure: null, ...mirrors ? { mirrors } : {} };
     const remote = entry.remotes.get(peerKey(peer))?.getSnapshot();
     const source = this.options.sources.get(peer.daemonId);
     if (!source?.available || !peer.observed) return { ...base, state: "offline" };

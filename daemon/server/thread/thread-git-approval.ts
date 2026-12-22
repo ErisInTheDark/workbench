@@ -24,6 +24,7 @@ const ACTIONS: Record<GitGatedAction, string> = {
   push: "push to remote",
   commit: "commit directly",
   history: "edit unpushed history",
+  clone: "copy this project to another device",
 };
 
 /** `summary` already says where and how much, so the question only adds the action. */

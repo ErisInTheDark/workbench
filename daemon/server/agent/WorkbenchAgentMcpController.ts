@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - WorkbenchAgentMcpControllerOptions: inject trusted identity resolution, caller audience, cancellation, wait deadlines, hosted-shell approval, subagent shell policy caps, compaction state, and command execution ports.
+ * - WorkbenchAgentMcpControllerOptions: inject trusted identity resolution, caller audience, cancellation, wait deadlines, hosted-shell approval, mirrored-shell routing, subagent shell policy caps, compaction state, and command execution ports.
  * - default WorkbenchAgentMcpController: one MCP generation's short steps (list, call, finish) for typed wb tools, served through the thin ingress, including any Workbench tool found and run at its current schema on server `wb` of `mcp_tools`/`mcp_call`, with its result kept on request, per-caller audience gates, the thread's mode and guards on calls served here (shells and
  *   server `wb` search), wait timeouts with non-error timed-out results, short time caps on a compacting thread's tools and shells, the transcript-free user-message acknowledgement for providers that host it, text-only results for providers whose model reads structured content, oversized results spilled, and the spill noted on the recorded call, except where a code-mode script reads them whole (its shell results naming their structured streams instead of repeating them), plus each audience's served tool specs for prompt-cost accounting and their content fingerprint for prefix staleness.
  */
@@ -54,6 +54,7 @@ import {
 import { DEFAULT_WORKBENCH_LOCAL_CAPABILITY_SETTINGS } from "../lib/workbench/settings/WorkbenchServerSettings";
 import type { WorkbenchLocalCapabilitySettings } from "workbench-shared/types";
 import type { WorkbenchProviderCaller } from "../providers/provider-execution";
+import type WorkbenchMirrorShell from "../exec/WorkbenchMirrorShell";
 import {
   getWorkbenchShellAggregatedOutput,
   WORKBENCH_SHELL_MCP_TOOL_NAME,
@@ -157,6 +158,8 @@ export interface WorkbenchAgentMcpControllerOptions {
   approveHostedShell?: WorkbenchToolAdmissionOptions["approve"];
   /** The thread's scratch folder, created on demand; hosted shells may write it. Absent leaves only the cwd writable. */
   ensureScratch?: (threadId: string) => Promise<string>;
+  /** Routes a mirrored thread's shell calls to its peer folder; absent runs every shell here. */
+  mirrorShell?: Pick<WorkbenchMirrorShell, "route">;
   /** Defaults to the registry's generation-reentrant executor; tests inject their own. */
   executeCommand?: (request: WorkbenchAgentCommandRequest, signal: AbortSignal) => Promise<Response>;
   /** Defaults to the registry's exec-node shell runner; tests inject their own. */
@@ -284,6 +287,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
   private readonly ensureScratch: WorkbenchAgentMcpControllerOptions["ensureScratch"];
   /** Injected runner only; detached shells otherwise run through the registry's exec-node runner. */
   private readonly injectedExecuteShell: WorkbenchAgentMcpControllerOptions["executeShell"];
+  private readonly mirrorShell: WorkbenchAgentMcpControllerOptions["mirrorShell"];
   private readonly runtimeOwner = {};
   private readonly isSubagentCaller: NonNullable<WorkbenchAgentMcpControllerOptions["isSubagentCaller"]>;
   private readonly isWorkbenchRootCaller: NonNullable<WorkbenchAgentMcpControllerOptions["isWorkbenchRootCaller"]>;
@@ -307,6 +311,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     tools,
     approveHostedShell,
     ensureScratch,
+    mirrorShell,
     requestRegistry = getProcessWorkbenchAgentMcpRequestRegistry(),
     scheduleProgress,
     isSubagentCaller = async () => false,
@@ -341,6 +346,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     this.approveHostedShell = approveHostedShell;
     this.ensureScratch = ensureScratch;
     this.injectedExecuteShell = executeShell;
+    this.mirrorShell = mirrorShell;
     this.isSubagentCaller = isSubagentCaller;
     this.isWorkbenchRootCaller = isWorkbenchRootCaller;
     this.isDaemonCaller = isDaemonCaller;
@@ -909,18 +915,27 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     const caller = yields ? linkWorkbenchMcpCallSignal(call.signal) : null;
     const signal = AbortSignal.any([caller?.signal ?? call.signal, registration.signal]);
     let prepared: WorkbenchPreparedShell;
+    let executeShell = this.injectedExecuteShell;
     try {
-      prepared = await this.prepareShell(input, call.meta, {
+      const context = {
         clientScope: scope.clientScope,
         ...(started.reference ? { itemId: started.reference.itemId, turnId: started.reference.turnId } : {}),
-      }, signal, tools);
+      };
+      // A mirrored thread's commands run in its peer's folder; the call's own executor runs them there.
+      const mirrored = await this.routeMirrorShell(input, call.meta, context, signal, tools);
+      if (mirrored) {
+        executeShell = async (_run, runSignal) => await mirrored.execute(runSignal, registration.shellQueue);
+        prepared = mirrored.prepared;
+      } else {
+        prepared = await this.prepareShell(input, call.meta, context, signal, tools);
+      }
     } catch (error) {
       caller?.unlink();
       registration.unregister();
       return await finishFailure(error, signal);
     }
     const detached: WorkbenchMcpDetachedCall = {
-      ...(this.injectedExecuteShell ? { executeShell: this.injectedExecuteShell } : {}),
+      ...(executeShell ? { executeShell } : {}),
       shell: prepared, signal, calledName: call.name, toolName: "shell", transcript: started.reference,
       ...(call.meta ? { meta: call.meta } : {}),
       unregister: registration.unregister,
@@ -936,8 +951,8 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     if (call.detachableShell) return { kind: "detached", call: detached };
     let outcome: WorkbenchMcpCallOutcome;
     try {
-      const shellResult = this.injectedExecuteShell
-        ? await this.injectedExecuteShell(prepared.run, signal, registration.shellQueue)
+      const shellResult = executeShell
+        ? await executeShell(prepared.run, signal, registration.shellQueue)
         : await this.requestRegistry.executeShell(prepared.run, signal, registration.shellQueue);
       outcome = signal.aborted ? { error: signal.reason } : { shellResult };
     } catch (error) {
@@ -946,6 +961,29 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
       registration.unregister();
     }
     return { kind: "result", result: await this.finish(scope, detached, outcome) };
+  }
+
+  /** The peer route of a mirrored caller's shell, or null to run it here; leaving the peer's sandbox still asks here. */
+  private async routeMirrorShell(
+    input: WorkbenchShellInput, meta: Record<string, unknown> | undefined, context: ProviderToolRequestContext,
+    signal: AbortSignal, tools: WorkbenchProviderTools,
+  ) {
+    if (!this.mirrorShell) return null;
+    const caller = await tools.caller(ProviderToolMetadataSchema.parse(meta ?? {}), signal, context);
+    return await this.mirrorShell.route(caller, input, async cwd => {
+      if (!this.approveHostedShell) throw new Error("Workbench approval is unavailable for outside-sandbox commands.");
+      const decision = await this.approveHostedShell({
+        caller,
+        subject: {
+          kind: "command", command: input.command, cwd, commandActions: [],
+          justification: input.justification?.trim() || null, networkTarget: null, rememberable: false,
+        },
+        itemId: context.itemId ?? null,
+        turnId: context.turnId ?? null,
+        ...input.confirm_block_until_user_availability ? { confirmBlockUntilUserAvailability: true as const } : {},
+      }, signal);
+      if (decision.kind === "decline") throw new Error(decision.feedback ?? "Outside-sandbox execution was declined.");
+    });
   }
 
   /** Every shell call goes through Workbench admission; only leaving the sandbox needs the approval port. */

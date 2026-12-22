@@ -3,7 +3,8 @@
  * - default WorkbenchGitPeerController: own this daemon's side of app-relayed peer transfers: held commits, branch bundles,
  *   received bundles, inspected ancestry, expected-tip integration (or force-push replacement, refused over arc work) of a
  *   peer's branch, both sides of a folder clone, and
- *   both sides of an arc transfer, staged only for sending threads this daemon granted the folder.
+ *   both sides of an arc transfer, staged only for sending threads this daemon granted the folder, and both sides of a
+ *   thread mirror send, whose installs need that grant too.
  */
 import type http from "node:http";
 import { requestDisconnectAbort } from "workbench-shared/http/request-disconnect-abort";
@@ -20,6 +21,9 @@ import {
   GitArcTransferBundleRequestSchema, GitArcTransferReceiveQuerySchema,
 } from "workbench-shared/workbench/git/git-arc-transfer-contracts";
 import {
+  GitMirrorBundleRequestSchema, GitMirrorHavesRequestSchema, GitMirrorReceiveQuerySchema,
+} from "workbench-shared/workbench/git/git-mirror-contracts";
+import {
   DaemonIdSchema, ProjectIdSchema, WorkbenchThreadIdSchema, type DaemonId, type ProjectId, type WorkbenchThreadId,
 } from "workbench-shared/workbench/identity";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
@@ -31,6 +35,7 @@ import WorkbenchGitPeerClone, { GIT_PEER_CLONE_REFUSED } from "../lib/workbench/
 import type WorkbenchProjectCreationController from "../project/WorkbenchProjectCreationController";
 import WorkbenchGitPeerTransport, { GitPeerMissingBranchError } from "../lib/workbench/git/WorkbenchGitPeerTransport";
 import WorkbenchGitRepository from "../lib/workbench/git/WorkbenchGitRepository";
+import type WorkbenchGitMirrorController from "./WorkbenchGitMirrorController";
 import type { createWorktreeGitTransitions } from "./worktree-git-transitions";
 
 const MAX_JSON_BYTES = 64 * 1024;
@@ -123,6 +128,8 @@ export default class WorkbenchGitPeerController {
     rediscover(rootPath: string): Promise<unknown>;
     /** Whether this daemon granted the sending thread the folder an arc transfer targets. */
     authorizeArcSender(caller: { daemonId: DaemonId; threadId: WorkbenchThreadId }, projectId: ProjectId): Promise<boolean>;
+    /** The HTTP sides of thread mirror sends. */
+    mirrors: Pick<WorkbenchGitMirrorController, "haves" | "bundle" | "expects" | "receive">;
     log: ProcessLogPort;
   }) {}
 
@@ -236,6 +243,39 @@ export default class WorkbenchGitPeerController {
           await transport.receiveArc({ daemonId: query.peerDaemonId, projectId: query.peerProjectId },
             GitArcTransfer.sendRef(query.transferId), query.transferId, request, cancellation.signal);
           sendJson(response, 200, { transferId: query.transferId });
+          return;
+        }
+        case GIT_PEER_ROUTES.mirrorHaves: {
+          const body = parse(GitMirrorHavesRequestSchema, await readJson(request),
+            { projectId: INVALID_PROJECT_ID, peer: INVALID_PEER, threadId: INVALID_THREAD_ID }, "mirror haves", this.options.log);
+          sendJson(response, 200, { haves: (await this.options.mirrors.haves(body.projectId, body.threadId)).slice(0, 8) });
+          return;
+        }
+        case GIT_PEER_ROUTES.mirrorBundle: {
+          const body = parse(GitMirrorBundleRequestSchema, await readJson(request),
+            { projectId: INVALID_PROJECT_ID, sendId: INVALID_TRANSFER_ID, haves: [] }, "mirror bundle", this.options.log);
+          const { bundle, done } = await this.options.mirrors.bundle(body.projectId, body.sendId, body.haves, cancellation.signal);
+          response.writeHead(200, { "Cache-Control": "no-store", "Content-Type": "application/x-git-bundle" });
+          try {
+            await Promise.all([pipeline(bundle, response), done]);
+          } catch (error) {
+            if (!cancellation.signal.aborted) this.options.log({ source: "GIT", subject: "peer mirror bundle", status: "failed", error });
+            response.destroy();
+          }
+          return;
+        }
+        case GIT_PEER_ROUTES.mirrorReceive: {
+          const query = parse(GitMirrorReceiveQuerySchema, Object.fromEntries(url.searchParams), {
+            projectId: INVALID_PROJECT_ID, peerDaemonId: INVALID_DAEMON_ID, peerProjectId: INVALID_PROJECT_ID,
+            sendId: INVALID_TRANSFER_ID, callerThreadId: INVALID_THREAD_ID,
+          }, "mirror receive", this.options.log);
+          // Installs need the user's folder grant for the sending thread; only pull-backs this daemon asked for skip it.
+          if (!this.options.mirrors.expects(query.sendId)
+            && !await this.options.authorizeArcSender({ daemonId: query.peerDaemonId, threadId: query.callerThreadId }, query.projectId)) {
+            throw new RequestError(403, "The user has not approved the mirroring thread for this folder.");
+          }
+          sendJson(response, 200, await this.options.mirrors.receive(query.projectId,
+            { daemonId: query.peerDaemonId, projectId: query.peerProjectId }, query.sendId, query.callerThreadId, request, cancellation.signal));
           return;
         }
         case GIT_PEER_ROUTES.inspect: {

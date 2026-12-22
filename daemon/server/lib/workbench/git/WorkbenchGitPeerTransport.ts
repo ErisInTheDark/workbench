@@ -1,8 +1,8 @@
 /*
  * Exports:
  * - default WorkbenchGitPeerTransport: one checkout's side of a peer transfer: list held commits, stream a bundle of a
- *   branch's new commits, an arc transfer or any revisions, receive a bundle into the peer's tracking ref or an arc
- *   transfer's staging ref (or fetch any refspecs from one), preview directional peer commits, and tell peer tracking
+ *   branch's new commits, an arc transfer, a mirror send or any revisions, receive a bundle into the peer's tracking ref
+ *   or a send's staging ref (or fetch any refspecs from one), preview directional peer commits, and tell peer tracking
  *   refs from configured remotes.
  * - GitPeerMissingBranchError: the sender has no branch of the requested name.
  */
@@ -44,21 +44,47 @@ export default class WorkbenchGitPeerTransport {
     return WorkbenchGitPeerTransport.trackingRef(peer, `workbench-arc/${transferId}`);
   }
 
+  /** A received mirror send waits beside the sender's tracking refs until this folder applies it. */
+  static mirrorStagingRef(peer: GitPeerAddress, sendId: string) {
+    return WorkbenchGitPeerTransport.trackingRef(peer, `workbench-mirror/${sendId}`);
+  }
+
   /** Opens a bundle of a transfer `GitArcTransfer.export` named by `sendRef`, without commits the receiver holds. */
   async bundleArc(sendRef: string, haves: readonly string[], signal: AbortSignal) {
-    if (!await this.ref(sendRef)) throw new GitPeerMissingBranchError("That arc transfer is not being sent from this folder.");
-    const known: string[] = [];
-    for (const commit of haves) if (await this.hasCommit(commit)) known.push(commit);
-    return this.streamBundle([sendRef, ...known.length ? ["--not", ...known] : []], signal);
+    return await this.bundleSend(sendRef, haves, signal, "That arc transfer is not being sent from this folder.");
   }
 
   /** Fetches a streamed arc transfer bundle into its staging ref; HEAD, branches, the index and the worktree stay untouched. */
   async receiveArc(peer: GitPeerAddress, sendRef: string, transferId: string, body: Readable, signal: AbortSignal) {
     const ref = WorkbenchGitPeerTransport.arcStagingRef(peer, transferId);
+    await this.receiveSend(sendRef, ref, body, signal);
+    return ref;
+  }
+
+  /** Opens a bundle of a mirror send `GitArcMirror` wrote, without commits the receiver holds. */
+  async bundleMirror(sendRef: string, haves: readonly string[], signal: AbortSignal) {
+    return await this.bundleSend(sendRef, haves, signal, "That mirror send is not being sent from this folder.");
+  }
+
+  /** Fetches a streamed mirror send into its staging ref and returns the send commit; nothing else moves. */
+  async receiveMirror(peer: GitPeerAddress, sendRef: string, sendId: string, body: Readable, signal: AbortSignal) {
+    const ref = WorkbenchGitPeerTransport.mirrorStagingRef(peer, sendId);
+    return { ref, commit: await this.receiveSend(sendRef, ref, body, signal) };
+  }
+
+  private async bundleSend(sendRef: string, haves: readonly string[], signal: AbortSignal, missing: string) {
+    if (!await this.ref(sendRef)) throw new GitPeerMissingBranchError(missing);
+    const known: string[] = [];
+    for (const commit of haves) if (await this.hasCommit(commit)) known.push(commit);
+    return this.streamBundle([sendRef, ...known.length ? ["--not", ...known] : []], signal);
+  }
+
+  private async receiveSend(sendRef: string, stagingRef: string, body: Readable, signal: AbortSignal) {
     try {
-      await this.fetchBundle(body, [`+${sendRef}:${ref}`], signal);
-      if (!await this.ref(ref)) throw new Error("The received bundle does not carry the announced arc transfer.");
-      return ref;
+      await this.fetchBundle(body, [`+${sendRef}:${stagingRef}`], signal);
+      const commit = await this.ref(stagingRef);
+      if (!commit) throw new Error("The received bundle does not carry the announced transfer.");
+      return commit;
     } finally {
       WorkbenchGitRepository.forgetRefFacts(this.repository.root);
     }

@@ -1,7 +1,8 @@
 /*
  * No exports. Two isolated installations with fake Codex models; installation A's app also reaches installation B's daemon,
  * standing in for a tailnet. Threads on A and B network only through that app relay and B's own grants; a child promoted
- * across daemons comes back only through B's record of its former parent.
+ * across daemons comes back only through B's record of its former parent; a thread mirrored into B's folder holds its
+ * claim there against B's threads and runs its shell there until it stops.
  */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -404,6 +405,47 @@ test("threads on two daemons network only through the app relay and the target's
     await tJourney.waitTurn(observation);
     await drained(fakes, signal);
     await settled(fakes, tJourney, "Observed and resolved the remote claim wait.");
+
+    mark("M mirrors its claim into B's folder after approval; B's threads are denied it, M's shell runs on tower, stop frees it");
+    const mirrorCall = (toolName: string, args: Record<string, unknown> = {}) =>
+      fakeCodexTool("mcp_call", { server: "wb", tool: toolName, arguments: args });
+    fakeA.enqueue(turn({ steps: [
+      tool("thread_state", { mode: "Inspect", names: SCENARIO_NAMES }),
+      tool("git_plan_start", { intentName: "mirror fixture", addPaths: ["mirror-proof.txt"] }),
+      mirrorCall("git_mirror_start", { to: "tower" }),
+    ], text: "Mirroring." }));
+    const mirrorId = await a.launchDraft(projectA.id, selection(profile), "Mirror a claim.");
+    const mirrored = await follow("mirroring thread (A)", a, projectA.id, mirrorId);
+    const mirrorPrompt = await mirrored.pending("decision");
+    assert.equal(networkTargetKind(mirrorPrompt.request), "folder", "Mirroring must ask for B's folder");
+    await a.workspace.approveNetwork(mirrorId, mirrorPrompt.requestKey);
+    await settled(fakes, mirrored, "Mirroring.");
+    const started = await toolResult(mirrored, "mcp_call");
+    assert.match(started, /Mirroring into tower:/u, `M must mirror into B's folder: ${started.slice(0, 400)}`);
+
+    fakeB.enqueue(turn({ steps: [
+      tool("thread_state", { mode: "Inspect", names: SCENARIO_NAMES }),
+      tool("git_plan_start", { intentName: "grab mirrored path", addPaths: ["mirror-proof.txt"] }),
+    ], text: "Tried the mirrored path." }));
+    const grabberId = await b.launchDraft(projectB.id, selection(profile), "Claim the mirrored path.");
+    const grabber = await follow("grabber (B)", b, projectB.id, grabberId);
+    await settled(fakes, grabber, "Tried the mirrored path.");
+    const grabbed = await toolResult(grabber, "git_plan_start");
+    assert.ok(grabbed.includes(mirrorId), `B's thread must be denied the mirrored path, naming M: ${grabbed.slice(0, 400)}`);
+
+    fakeA.enqueue(turn({ steps: [fakeCodexTool("shell", { command: "echo mirrored-run" })], text: "Ran on tower." }));
+    await mirrored.waitTurn(await mirrored.submit("Run a command on tower."));
+    const ran = await toolResult(mirrored, "shell");
+    assert.match(ran, /mirrored-run[\s\S]*\[ran on tower in /u, `M's shell must run in B's folder: ${ran.slice(0, 400)}`);
+
+    fakeA.enqueue(turn({ steps: [mirrorCall("git_mirror_stop")], text: "Stopped mirroring." }));
+    await mirrored.waitTurn(await mirrored.submit("Stop mirroring."));
+    assert.match(await toolResult(mirrored, "mcp_call"), /Stopped mirroring into tower/u);
+    fakeB.enqueue(turn({ steps: [tool("git_plan_start", { intentName: "grab freed path", addPaths: ["mirror-proof.txt"] })],
+      text: "Claimed the freed path." }));
+    await grabber.waitTurn(await grabber.submit("Claim it now."));
+    const freed = await toolResult(grabber, "git_plan_start");
+    assert.ok(!freed.includes(mirrorId), `Stopping must free the path on B: ${freed.slice(0, 400)}`);
   } catch (error) {
     failed = true;
     await describeThreads(followed);

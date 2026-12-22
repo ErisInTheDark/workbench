@@ -41,7 +41,7 @@ import { openCenteredMcpSignInPopup } from "../../../workbench/mcp-sign-in-popup
 import MarkdownRender from "../../ui/MarkdownRender";
 import PrimaryButton from "../../ui/PrimaryButton";
 import {
-  ArrowUpIcon, BookBookmarkIcon, BotIcon, CheckCheckIcon, CheckIcon, CircleQuestionMarkIcon, DownloadIcon, FileIcon, GitCommitIcon,
+  ArrowUpIcon, BookBookmarkIcon, BotIcon, CheckCheckIcon, CheckIcon, CircleQuestionMarkIcon, CopyIcon, DownloadIcon, FileIcon, GitCommitIcon,
   GitRebaseIcon, HomeIcon, KeyRoundIcon, LockIcon,
   MegaphoneIcon, NetworkIcon, ProjectIcon, SendHorizontalIcon, ShieldAlertIcon, SquareIcon, SquarePenIcon, TerminalIcon, XIcon,
   type IconProps,
@@ -69,6 +69,7 @@ const GIT_PROMPTS: Record<GitGatedAction, { full: string; short: string }> = {
   push: { full: "push to remote", short: "push" },
   commit: { full: "commit directly", short: "commit" },
   history: { full: "edit history", short: "edit history" },
+  clone: { full: "copy this project to another device", short: "copy projects" },
 };
 const NETWORK_TITLES: Record<NetworkTarget["kind"], string> = {
   thread: "network with a thread on", folder: "create subagents in a folder on", feedback: "read feedback on",
@@ -211,7 +212,9 @@ function DelegationCard({ delegation, rounded = true }: { delegation: Subject<"d
   </div>;
 }
 
-const GIT_ICONS: Record<GitGatedAction, ComponentType<IconProps>> = { push: ArrowUpIcon, commit: GitCommitIcon, history: GitRebaseIcon };
+const GIT_ICONS: Record<GitGatedAction, ComponentType<IconProps>> = {
+  push: ArrowUpIcon, commit: GitCommitIcon, history: GitRebaseIcon, clone: CopyIcon,
+};
 
 function count(value: number, noun: string) {
   return `${value} ${noun}${value === 1 ? "" : "s"}`;

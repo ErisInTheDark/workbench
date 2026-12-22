@@ -3,7 +3,8 @@
  * - WorkbenchGitArcFeatureOptions: project resolution, canonical thread callbacks, and stable transition ports.
  * - WorkbenchGitArcLifecycleState: public lifecycle with canonical owner and member identities.
  * - WorkbenchGitArcPlanState: public plan with canonical owner and member identities.
- * - default WorkbenchGitArcFeature: own Git arc dispatch, canonical identity ingress and registry owner resolution, nested
+ * - default WorkbenchGitArcFeature: own Git arc dispatch, canonical identity ingress and registry owner resolution (mirror
+ *   replica owners included), nested
  *   worktree and machine roots, machine claim approval, proposal diff lifecycle, held-path answers naming their write stamps,
  *   slow-operation usage lines, and observable mutation-driven waits. Thread-state
  *   reads name their project by id; cwd requests resolve shared roots toward the acting thread's project.
@@ -22,7 +23,9 @@ import { SUBAGENT_IDENTITIES_KEY, type WorkbenchSubagentIdentity } from "workben
 import type { WorkbenchApprovalDecision, WorkbenchApprovalSubject } from "workbench-shared/workbench/provider/provider-approval";
 import { isDaemonWorkspacePath } from "../lib/daemon-workspace-paths";
 import { isPathWithinRoot } from "../lib/project-paths";
-import { parseProcessDocumentRevision } from "workbench-shared/workbench/git/git-arc-storage";
+import { normalizeThreadId, parseProcessDocumentRevision } from "workbench-shared/workbench/git/git-arc-storage";
+import GitArcMirror from "../lib/workbench/git/GitArcMirror";
+import WorkbenchGitRepository from "../lib/workbench/git/WorkbenchGitRepository";
 import { isMachineGitWorktree } from "../lib/workbench/git/machine-git-worktrees";
 import { isMachineGitArcRoot, withMachineGitArcRoots } from "./machine-git-arc-roots";
 import GitArcAcceptanceProgress, { type GitArcAcceptance } from "./GitArcAcceptanceProgress";
@@ -400,7 +403,7 @@ export default class WorkbenchGitArcFeature {
     const project = await this.resolveCatalogProject(input.repositoryRoot, input.threadId);
     // Scoped lookups reject threads of other projects, so the owner's own project picks the binding location.
     const identity = await this.options.identities.resolve({ threadId: ThreadReferenceSchema.parse(input.threadId) });
-    if (!identity) return null;
+    if (!identity) return await this.resolveReplicaOwner(input);
     if (identity.projectId === project.project.id) {
       return await this.options.identities.resolveGitArcThreadOwner({
         projectId: project.project.id, repositoryRoot: project.cwd, threadId: input.threadId,
@@ -410,6 +413,13 @@ export default class WorkbenchGitArcFeature {
     return await this.options.identities.resolveGitArcThreadOwner({
       projectId: identity.projectId, repositoryRoot: identity.projectRoot, threadId: input.threadId,
     });
+  }
+
+  /** Another daemon's thread owns its mirror replica here: the replica node names it, and only mirror code mutates it. */
+  private async resolveReplicaOwner(input: { repositoryRoot: string; threadId: string }) {
+    const repository = await WorkbenchGitRepository.tryOpen(input.repositoryRoot);
+    const node = repository ? await new GitArcMirror(repository).read(input.threadId).catch(() => null) : null;
+    return node?.value.role === "replica" ? { threadId: normalizeThreadId(input.threadId) } : null;
   }
 
   /**

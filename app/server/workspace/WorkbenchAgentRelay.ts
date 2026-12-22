@@ -2,7 +2,7 @@
  * Exports:
  * - default WorkbenchAgentRelay: answer daemons' agent relay requests (resolve targets, including other projects' named folders,
  *   read summaries, answered once every thread is found, forward calls to their target
- *   daemon, fetch peer branches, send arc transfers, and for this app's own attached daemon only, its app view and draft
+ *   daemon, fetch peer branches, send arc transfers, carry thread mirror sends, and for this app's own attached daemon only, its app view and draft
  *   attachments) stamping each with the daemon whose connection asked; describe this app's reach and
  *   its user's availability to every daemon;
  *   and carry out users' network approvals (their own, or a personal agent's relayed for them) and pill revocations, which write
@@ -20,6 +20,7 @@ import type { LocatedThreadSummary } from "workbench-shared/workbench/thread/thr
 import type { WorkspaceNetworkRevoke } from "workbench-shared/workbench/workspace/workspace-commands";
 import type { GitPeerFetchOutcome, GitPeerFetchQuestion } from "workbench-shared/workbench/git/git-peer-contracts";
 import type { GitArcSendOutcome, GitArcSendRequest } from "workbench-shared/workbench/git/git-arc-transfer-contracts";
+import type { GitMirrorRelayOutcome, GitMirrorRelayRequest } from "workbench-shared/workbench/git/git-mirror-contracts";
 import type WorkbenchDaemonSource from "./WorkbenchDaemonSource";
 import type WorkbenchWorkspaceThreads from "./WorkbenchWorkspaceThreads";
 import type WorkbenchAgentAppView from "./WorkbenchAgentAppView";
@@ -41,6 +42,9 @@ export default class WorkbenchAgentRelay {
     workspace: { getSnapshot(): { projects: readonly WorkbenchLogicalProject[] } };
     fetchPeer(daemonId: DaemonId, question: GitPeerFetchQuestion): Promise<GitPeerFetchOutcome>;
     sendArc(daemonId: DaemonId, request: GitArcSendRequest): Promise<GitArcSendOutcome>;
+    /** One thread mirror request of `daemonId`; a copy names the daemon of the device it goes to. */
+    mirror(daemonId: DaemonId, request: GitMirrorRelayRequest,
+      cloneTo: { daemonId: DaemonId; hostname: string } | null): Promise<GitMirrorRelayOutcome>;
     /** Whether this app's user marked themselves available. */
     userAvailable(): boolean;
     signal: AbortSignal;
@@ -87,6 +91,15 @@ export default class WorkbenchAgentRelay {
           // The asking connection's daemon is both the sender and the calling thread's daemon.
           return { kind: "answered", result: await this.options.sendArc(origin.id, request.request) };
         }
+        case "gitMirror": {
+          accept();
+          const mirror = request.request;
+          if (mirror.direction !== "clone") return { kind: "answered", result: await this.options.mirror(origin.id, mirror, null) };
+          const device = this.device(mirror.host);
+          return { kind: "answered", result: device
+            ? await this.options.mirror(origin.id, mirror, { daemonId: device.id, hostname: device.getSnapshot().hostname })
+            : { kind: "failed", failure: `No daemon this app reaches is named ${mirror.host}.` } };
+        }
         case "appView":
         case "appAttachment": {
           // App state belongs to its device: only this app's own attached daemon reads it; others ask their own app.
@@ -127,6 +140,12 @@ export default class WorkbenchAgentRelay {
     } catch (error) {
       return { kind: "failed", failure: bounded(error) };
     }
+  }
+
+  /** The reachable daemon whose device is named `host`. */
+  private device(host: string) {
+    return this.options.sources.all().find(item => item.getSnapshot().hostname.toLowerCase() === host.toLowerCase()
+      && item.getSnapshot().connection !== "revoked") ?? null;
   }
 
   /** A user approved a pending network prompt: write its grants, then answer it. */
@@ -202,8 +221,7 @@ export default class WorkbenchAgentRelay {
       }
       const { host, folder } = ProjectFolderAddress.parseHost(target.address);
       if (target.kind === "feedback" && !folder) {
-        const source = this.options.sources.all().find(item => item.getSnapshot().hostname.toLowerCase() === host.toLowerCase()
-          && item.getSnapshot().connection !== "revoked");
+        const source = this.device(host);
         return source
           ? { kind: "resolved", target: { kind: "feedback", daemonId: source.id, hostname: source.getSnapshot().hostname, projectId: null, rootPath: null } }
           : { kind: "failed", failure: `No daemon this app reaches is named ${host}.` };

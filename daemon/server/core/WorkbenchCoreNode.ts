@@ -311,7 +311,7 @@ function createWorkbenchCoreFeature(
     },
     log: logProcess,
   });
-  const { gitArc, threadGit, workingTree, gitPeer, branchPositions, gitCheckout, gitRuntime } = git;
+  const { gitArc, threadGit, workingTree, gitPeer, branchPositions, gitCheckout, gitRuntime, mirrors } = git;
   coreStats = new WorkbenchCoreStatsFeature({
     context, database, providers, projectCatalog, run, log: logProcess,
   });
@@ -795,6 +795,7 @@ function createWorkbenchCoreFeature(
       reportPhase("working-tree disposal");
       await workingTree.dispose();
       branchPositions.dispose();
+      mirrors.dispose();
       gitRuntime.dispose();
       accountLimits.dispose();
       reportPhase("browse session cleanup disposal");

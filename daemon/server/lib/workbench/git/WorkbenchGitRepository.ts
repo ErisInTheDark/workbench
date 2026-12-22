@@ -32,7 +32,8 @@
  * oversized scope sets batch pathspecs instead of walking the machine, and scopes inside nested repositories are walked
  * and staged by Workbench (machine-git-boundaries) because Git stops at their `.git`. Machine links and junctions are
  * listed as leaf entries but never walked by Git, diffed or staged (WorktreeLinks), since Git for Windows treats
- * junctions as directories.
+ * junctions as directories. Publication installs mirrored source threads' grown claims on their peers first (git-arc-mirror-gate);
+ * replaceWorktreePaths makes scoped worktree paths match a tree exactly.
  */
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
@@ -57,6 +58,7 @@ import {
   isVirtualArcNamespace, listVirtualArcRefs, parseVirtualArcRef, readVirtualArcRef, stageVirtualArcRefs,
 } from "./arc-state/git-arc-state-refs";
 import { gitArcStateEnabled } from "./arc-state/git-arc-state-switch";
+import gitArcMirrorGate from "./git-arc-mirror-gate";
 import gitIgnoreCandidates from "./git-ignore-candidates";
 import readGitRef, { readGitSymbolicRef } from "./git-ref-files";
 import commitGitRefTransaction, { type GitRefTransactionChange } from "./git-ref-transaction";
@@ -785,6 +787,10 @@ export default class WorkbenchGitRepository {
     }
     deletes = real.deletes;
     const staged = await GitArcStateTransaction.stagedUpdate(this);
+    // Mirror peers must hold a source thread's new claims before this publishes, so peer threads are denied them at once.
+    const transaction = staged ? await GitArcStateTransaction.staged(this) : null;
+    const mirrored = transaction ? await gitArcMirrorGate.changes(this.root, transaction.base, transaction.view) : null;
+    if (mirrored?.port && mirrored.changes.some(change => change.added.length)) await mirrored.port.beforePublish(mirrored.changes);
     // Owners report the staged update as of their own staging; the latest one publishes, exactly once.
     const updates = staged ? [...real.updates.filter(({ ref }) => ref !== staged.ref), staged] : real.updates;
     const updatesGeneration = updates.some(({ ref }) => ref === GIT_STATE_GENERATION_REF);
@@ -817,14 +823,17 @@ export default class WorkbenchGitRepository {
       ...deletes.map(({ oldValue, ref }) => ({ newValue: null, oldValue, ref })),
       ...generationValue ? [{ newValue: generationValue, oldValue: options.expectedStateGeneration, ref: GIT_STATE_GENERATION_REF }] : [],
     ];
+    let committed = false;
     try {
       if (!await commitGitRefTransaction(this.root, this.gitConfigEnvironment(), await gitRepositoryFacts(this.root), changes)) {
         await this.runWithInput(["update-ref", "--stdin"], lines.join("\n"));
       }
+      committed = true;
       GitCommitRefLocator.observe(this.root, updates, deletes);
     } finally {
       // Even a rejected transaction may race other writers, so ref-derived memos never outlive a publication attempt.
       GitObjectReadSession.forget(this.refMemoPrefix());
+      if (mirrored?.port && mirrored.changes.length) mirrored.port.settled(mirrored.changes, committed);
     }
     return updates;
   }
@@ -1744,6 +1753,17 @@ export default class WorkbenchGitRepository {
     await this.runWithInput([
       "restore", "--source", await this.contentBase(source), "--worktree", "--pathspec-from-file=-", "--pathspec-file-nul",
     ], pathspecInput(paths));
+  }
+
+  /** Makes exactly `paths` (files or folders) match `source` in the worktree, deleting files it lacks there. */
+  async replaceWorktreePaths(source: string | null, paths: string[]) {
+    if (!paths.length) return;
+    const [present, wanted] = await Promise.all([this.listWorktreePaths(paths), this.listTreePaths(source, paths)]);
+    const kept = new GitArcPathSet(wanted);
+    await Promise.all(present.filter(value => !kept.covers(value)).map(async value => {
+      await fs.rm(this.resolvePath(value), { force: true });
+    }));
+    await this.restorePaths(source, wanted);
   }
 
   async restoreWorktree(source: string) {

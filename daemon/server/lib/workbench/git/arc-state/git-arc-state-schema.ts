@@ -4,12 +4,16 @@
  * - GitArcStateCountsSchema/GitArcStateCounts: claim and proposal counters gating decisions read instead of listing.
  * - GitArcStateLifecycleSchema/GitArcStateLifecycle: a thread's ordered lifecycle proposal ids; the last is current.
  * - GitArcStateLayerSchema/GitArcStateLayer: one sealed stack layer and how many of its proposals are still pending.
+ * - GitArcMirrorNodeSchema/GitArcMirrorNode, GitArcMirrorPeer: a thread's mirror node: a source thread's peer folder,
+ *   ignored roots and shell routing, or a replica's source folder and the claims it mirrors.
  * - GitArcStateProposalMetaSchema/GitArcStateOutcomeSchema: identity and status checks on stored proposal metadata and
  *   arc outcomes.
  * - parseStateBlob: decode and validate one state blob, failing closed on anything malformed.
  */
 import { z } from "workbench-shared/schema";
 import { GitArcSavedStashSchema, type ArcOutcome, type ProposalMetadata } from "workbench-shared/workbench/git/git-arc-storage";
+import { GitMirrorClaimSchema, GitMirrorPeerFactsSchema } from "workbench-shared/workbench/git/git-mirror-contracts";
+import { DaemonIdSchema, ProjectIdSchema } from "workbench-shared/workbench/identity";
 
 const ObjectId = z.string().regex(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u);
 const Count = z.number().int().nonnegative();
@@ -68,6 +72,37 @@ export const GitArcStateLayerSchema = z.object({
   pendingProposals: Count,
 }).strict();
 export type GitArcStateLayer = z.infer<typeof GitArcStateLayerSchema>;
+
+const MirrorPeerSchema = z.object({
+  daemonId: DaemonIdSchema, projectId: ProjectIdSchema, hostname: z.string().max(512), rootPath: z.string().max(4096),
+}).strict();
+export type GitArcMirrorPeer = z.infer<typeof MirrorPeerSchema>;
+
+/** A thread's `mirror` node data; its `content` link names the content it last pushed (source) or applied (replica). */
+export const GitArcMirrorNodeSchema = z.discriminatedUnion("role", [
+  z.object({
+    version: z.literal(1),
+    role: z.literal("source"),
+    peer: MirrorPeerSchema,
+    /** Ignored files or folders mirrored one way, byte for byte. */
+    ignored: z.array(z.string().min(1).max(4096)),
+    /** Whether the thread's shell commands run in the peer folder. */
+    shell: z.enum(["peer", "local"]),
+    peerFacts: GitMirrorPeerFactsSchema.nullable(),
+    /** Stopped here while the peer still holds the replica; removal retries until the peer confirms. */
+    stopping: z.boolean(),
+  }).strict(),
+  z.object({
+    version: z.literal(1),
+    role: z.literal("replica"),
+    source: MirrorPeerSchema.extend({ title: z.string().max(512) }).strict(),
+    /** The source's claims as last installed; every one is a live claim here. */
+    claims: z.array(GitMirrorClaimSchema),
+    /** Ignored files the last install wrote. */
+    ignored: z.array(z.string().min(1).max(4096)),
+  }).strict(),
+]);
+export type GitArcMirrorNode = z.infer<typeof GitArcMirrorNodeSchema>;
 
 /** Arc outcomes keep their stored shape; identity and status are checked here. */
 export const GitArcStateOutcomeSchema = z.object({

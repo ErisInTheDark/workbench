@@ -2,7 +2,8 @@
  * Exports:
  * - DELEGATED_ACTIONS/DelegatedAction: what a personal agent may do for the user once allowed.
  * - DELEGATED_MANAGE_OPERATIONS/DelegatedManageOperation: what its `manage` action may do to a thread.
- * - GIT_GATED_ACTIONS/GitGatedAction: the Git actions an agent asks the user before taking: push, commit, rewrite unpushed history.
+ * - GIT_GATED_ACTIONS/GitGatedAction: the Git actions an agent asks the user before taking: push, commit, rewrite unpushed
+ *   history, copy its project into a new folder on another device.
  * - ThreadGrantSubjectSchema/ThreadGrantSubject: what one standing grant allows its thread: one event subscription, one delegated
  *   action, or one gated Git action.
  * - ThreadGrantSchema/ThreadGrant: a grant the user's Always answer gave one thread, with its revocation.
@@ -15,7 +16,7 @@ export type DelegatedAction = typeof DELEGATED_ACTIONS[number];
 /** What `manage` does to a thread: the sidebar's lifecycle actions and the statuses the user sets. */
 export const DELEGATED_MANAGE_OPERATIONS = ["archive", "restore", "settle", "stop", "done", "needs-attention"] as const;
 export type DelegatedManageOperation = typeof DELEGATED_MANAGE_OPERATIONS[number];
-export const GIT_GATED_ACTIONS = ["push", "commit", "history"] as const;
+export const GIT_GATED_ACTIONS = ["push", "commit", "history", "clone"] as const;
 export type GitGatedAction = typeof GIT_GATED_ACTIONS[number];
 
 export const ThreadGrantSubjectSchema = z.discriminatedUnion("kind", [
@@ -45,6 +46,7 @@ const GIT_LABELS: Record<GitGatedAction, string> = {
   push: "Push to remote",
   commit: "Commit directly",
   history: "Edit unpushed history",
+  clone: "Copy projects to other devices",
 };
 
 export const ThreadGrant = {

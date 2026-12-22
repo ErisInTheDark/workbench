@@ -3,7 +3,8 @@
  * - default WorkbenchGitSyncCard: a folder's sync card: branch menu, a Copy to device entry, then its upstream and every
  *   other connected folder of its project as remotes, each with its one next step (Pull while it holds commits this
  *   folder lacks, else a fast-forward Push once nothing anywhere waits to be pulled, or a Shift-revealed force Push over
- *   rewritten copies), with ask-agent prompts for blocked transfers. Rows, steps and outcomes animate as they change.
+ *   rewritten copies) and the threads mirroring between them, with ask-agent prompts for blocked transfers. Rows, steps
+ *   and outcomes animate as they change.
  * - WorkbenchGitAskAgent: hands a blocked transfer's prompt to a new agent draft in the folder's project.
  */
 "use client";
@@ -80,6 +81,20 @@ function peerProblem(peer: GitPeerStatus) {
   if (peer.state === "unsupported") return `Update Workbench on ${peer.hostname} to sync`;
   if (peer.state === "failed") return `Can't read ${peer.hostname}${peer.failure ? `: ${peer.failure}` : ""}`;
   return null;
+}
+
+/** Threads mirroring between this folder and the peer, short for the row and in full for its tooltip; null when none. */
+function mirrorSummary(peer: GitPeerStatus) {
+  const outbound = peer.mirrors?.outbound ?? 0;
+  const inbound = peer.mirrors?.inbound ?? 0;
+  if (!outbound && !inbound) return null;
+  const threads = (count: number) => `${count} thread${count === 1 ? "" : "s"}`;
+  const short = outbound && inbound ? `Mirrors ${outbound} out, ${inbound} in` : outbound ? `Mirroring ${outbound}` : `${inbound} mirrored here`;
+  const full = [
+    outbound ? `${threads(outbound)} here mirror their claimed files into ${peer.hostname}.` : null,
+    inbound ? `${threads(inbound)} on ${peer.hostname} hold their claimed files here; this folder's threads cannot claim them.` : null,
+  ].filter(Boolean).join(" ");
+  return { short, full };
 }
 
 export default function WorkbenchGitSyncCard({ location, onAskAgent, openGit, onCopy }: {
@@ -169,8 +184,14 @@ export default function WorkbenchGitSyncCard({ location, onAskAgent, openGit, on
           : waiting ? null
           : force ? shiftHeld ? "push" : null
           : peer.ahead ? "push" : null);
+        const mirrors = mirrorSummary(peer);
         return <div key={key} className={SYNC_ROW} {...motion.motionKey(`sync:peer:${key}`)}>
           {label(`${peer.hostname}:${displayFolderPath(peer.rootPath)}`, problem ?? `${peer.hostname}:${peer.rootPath}`, "text-fg/muted")}
+          {mirrors ? (
+            <span className="shrink-0 text-[0.75rem] text-fg/muted" aria-label={mirrors.full} {...tooltip(mirrors.full, { placement: "right" })}>
+              {mirrors.short}
+            </span>
+          ) : null}
           {force && peer.state === "current" ? (
             <span className={`inline-flex shrink-0 text-attention ${swapMotionClassName}`} aria-label="Rewritten history"
               {...tooltip(REWRITTEN_TOOLTIP, { placement: "right" })}>

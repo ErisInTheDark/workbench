@@ -1,0 +1,5 @@
+- A mirrored thread has one source folder; its peer folder holds a replica entry claiming every mirrored path, mutated only by mirror install and removal. Peer threads collide with it like any holder; the replica owner resolves through its `mirror` node, never as orphaned.
+- Installs and mirrored commands need the folder grant the user approved for the source thread; pull-backs need only the receiving daemon's own request.
+- Claim growth of a source thread installs on the peer before its ref transaction commits; a refused or unreachable peer fails the operation unchanged.
+- Mirror installs never overwrite uncommitted unclaimed peer content. Pull-back writes only paths unchanged at the source since the push and not held there by other threads; others stay and are reported.
+- A path leaving a replica returns to the peer's HEAD unless its bytes changed since the mirror wrote them; mirrored ignored files stay. Replicas end when their source stops mirroring or settles.

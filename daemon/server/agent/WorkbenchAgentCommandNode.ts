@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - default WorkbenchAgentCommandNode: own shared wb CLI and MCP command execution below core and above MCP adaptation, routing
- *   commands that reach other daemons through network grants, and executing calls other daemons relay here.
+ *   commands that reach other daemons through network grants (mirror starts included), and executing calls other daemons
+ *   relay here, among them mirrored threads' commands in their replica folders.
  */
 import type { DaemonProcessContext } from "../daemon-process-context";
 import type { DaemonProviderNotification, DaemonRuntimeObjects } from "../daemon-runtime-objects";
@@ -75,6 +76,10 @@ import { NATIVE_SIDECAR_ARTIFACTS, nativeSidecarForSourcePath } from "workbench-
 import { instructionPrefixToolAudience } from "../lib/workbench/instructions/instruction-prefix-tool-audience";
 import { fillInstructionSlots } from "../lib/workbench/instructions/instruction-file-generation";
 import path from "node:path";
+import { getProcessWorkbenchAgentMcpRequestRegistry } from "./workbench-agent-mcp-request-registry";
+import { WorkbenchMirrorShellRuns } from "../exec/WorkbenchMirrorShell";
+import type { WorkbenchAdmittedExecution } from "../providers/provider-execution";
+import { prepareWorkbenchShellExecution } from "../exec/host-shell-command";
 
 const ThreadSummaryRequestSchema = z.object({ threadIds: z.array(z.string().trim().min(1)).min(1).max(64) }).passthrough();
 
@@ -570,6 +575,33 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
             if (outcome.kind === "failed") throw new Error(outcome.failure);
             return { hostname: target.hostname, rootPath: target.rootPath };
           },
+          // Every start asks the user; approving writes the folder grant the peer checks for installs and commands.
+          approveMirror: async (request, approveSignal) => {
+            const caller = await networkCaller(request.callerThreadId, request.cwd);
+            let target: Extract<NetworkTarget, { kind: "folder" }>;
+            if (request.clone) {
+              const outcome = await network.relay.request({ kind: "gitMirror", request: {
+                caller: { threadId: caller.threadId, title: caller.title }, projectId: request.projectId, direction: "clone",
+                host: request.to, parentPath: request.clone.parentPath, name: request.clone.name,
+              } }, approveSignal);
+              if (outcome.kind !== "cloned") throw new Error(outcome.kind === "failed" ? outcome.failure : "The copy answered unexpectedly.");
+              target = { kind: "folder", daemonId: outcome.daemonId, hostname: outcome.hostname, projectId: outcome.projectId, rootPath: outcome.rootPath };
+            } else {
+              const resolved = await network.access.resolveOne({ kind: "folder", address: request.to, callerProjectId: request.projectId }, approveSignal);
+              if (resolved.kind !== "folder") throw new Error(`${request.to} is not a folder.`);
+              target = resolved;
+            }
+            if (target.daemonId === network.relay.self()?.daemonId) throw new Error("Mirrors reach a folder on another device; that folder is on this one.");
+            const where = `${target.hostname}:${target.rootPath}`;
+            const ignored = request.ignored.length ? ` and the ignored files under ${request.ignored.join(", ")}` : "";
+            if (!await network.access.approve(caller, target,
+              `"${caller.title}" wants to mirror its claimed files${ignored} into ${where}, hold them there, and run its commands there.`, approveSignal, {
+                confirmBlockUntilUserAvailability: request.confirmBlockUntilUserAvailability,
+              })) {
+              throw new Error(`The user did not let this thread mirror into ${where}.`);
+            }
+            return { title: caller.title, peer: { daemonId: target.daemonId, projectId: target.projectId, hostname: target.hostname, rootPath: target.rootPath } };
+          },
         });
       },
       executeThreadRecallRequest: async (request, signal) => {
@@ -964,6 +996,52 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
           : await subagents.handleRequest(request, signal, lifetimeSignal),
       workbenchProjectRoot: context.legacyMigrationProjectRoot,
     }, undefined, undefined, commandLogger);
+    const mirrors = () => {
+      const controller = build.get("threadGit").mirrors;
+      if (!controller) throw new Error("Thread mirrors are unavailable on this daemon.");
+      return controller;
+    };
+    const releaseMirrorScratch = async (threadId: string) => {
+      await build.run("threadScratch", scratch => scratch.release(threadId), "Scratch folder");
+    };
+    // Every provider prepares admitted commands for the same Workbench sandbox; any installed one serves a peer's thread.
+    const prepareMirrorShell = async (request: WorkbenchAdmittedExecution, signal: AbortSignal) => {
+      const failures: string[] = [];
+      for (const key of installedProviderKeys) {
+        try {
+          const prepare = providers.get(key).tools?.prepareExecution;
+          if (prepare) return await prepare({ ...request, caller: { ...request.caller, harness: key } }, signal);
+        } catch (error) {
+          signal.throwIfAborted();
+          failures.push(`${key}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      throw new Error(`No provider on this daemon can run sandboxed commands${failures.length ? ` (${failures.join("; ")})` : ""}.`);
+    };
+    // Another daemon's mirrored thread runs here in its replica folder, under this daemon's sandbox and expensive queue.
+    const mirrorRuns = new WorkbenchMirrorShellRuns({
+      mirrors: {
+        replicaRoot: async (caller, projectId) => await mirrors().replicaRoot(caller, projectId),
+        snapshot: async root => await mirrors().snapshot(root),
+        exportPullBack: async (root, threadId, before, after) => await mirrors().exportPullBack(root, threadId, before, after),
+      },
+      execute: async (input, signal, observer) => {
+        const scratch = await build.run("threadScratch", folders => folders.ensure(input.threadId), "Scratch folder");
+        const shell = prepareWorkbenchShellExecution({
+          command: input.command, ...input.login === undefined ? {} : { login: input.login },
+        }, input.cwd);
+        const run = await prepareMirrorShell({
+          caller: { harness: "", threadId: WorkbenchThreadIdSchema.parse(input.threadId), cwd: input.root },
+          command: shell.command, cwd: shell.cwd,
+          // The user already approved leaving the sandbox on the source thread, which this folder's grant trusts.
+          permissions: input.approved ? { mode: "approved-unrestricted" } : { mode: "restricted", writableRoots: [input.root, scratch], network: false },
+          ...input.timeoutMs ? { timeoutMs: input.timeoutMs } : {},
+          ...input.expensive ? { expensive: true } : {},
+        }, signal);
+        const result = await getProcessWorkbenchAgentMcpRequestRegistry().executeShell(run, signal, observer);
+        return { ...result, shell: shell.shell, cwd: shell.cwd };
+      },
+    });
     // Calls other daemons' threads relay here run only after this daemon authorizes them; none of these ports can relay onward.
     const remoteCalls = new WorkbenchRemoteCallController({
       selfDaemonId: () => network.relay.self()?.daemonId ?? null,
@@ -1011,7 +1089,22 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         return await subagentQueues.executeRemoteMember({ threadId: record.threadId, name: record.name, parentThreadId: record.parentThreadId,
           projectId: record.projectId }, body, signal);
       },
-      release: caller => database.revokeNetworkGrants({ callerDaemonId: caller.daemonId, callerThreadId: caller.threadId }),
+      // Replicas go first: a failure keeps the grants, so the settling daemon's retry finds them both.
+      release: async caller => {
+        if (await build.get("threadGit").mirrors?.releaseReplicas(caller)) await releaseMirrorScratch(caller.threadId);
+        return await database.revokeNetworkGrants({ callerDaemonId: caller.daemonId, callerThreadId: caller.threadId });
+      },
+      mirror: {
+        hasReplica: async (caller, projectId) => await mirrors().replicaRoot(caller, projectId) !== null,
+        shell: async (caller, call, signal) => await mirrorRuns.run(caller, call, signal),
+        tail: async (caller, call, signal) => await mirrorRuns.tail(caller, call, signal),
+        stop: (caller, runId) => mirrorRuns.stop(caller, runId),
+        remove: async (caller, projectId) => {
+          const removed = await mirrors().removeReplica(caller, projectId);
+          await releaseMirrorScratch(caller.threadId);
+          return removed;
+        },
+      },
     });
     const unregisterNetwork = build.get("daemonRequests").registerNetwork({
       execute: (params, signal) => remoteCalls.execute(params, signal),
@@ -1024,6 +1117,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       beginRuntimeDrain: () => { agentCommand.beginRuntimeDrain(); },
       dispose: async () => {
         unregisterNetwork();
+        mirrorRuns.dispose();
         await agentCommand.dispose();
       },
       listRuntimeDrainPending: () => agentCommand.listRuntimeDrainPending(),

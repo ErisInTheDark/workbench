@@ -5,7 +5,9 @@
  * - GitPeerCommitsRequestSchema/GitPeerCommitsRequest: directional preview or full-history demand.
  * - GitPeerCommitSchema/GitPeerCommitsSchema/GitPeerCommits: transferable commit subjects from captured branch tips.
  * - GitUpstreamSchema/GitUpstream: a branch's upstream name and counts against it.
- * - GitBranchPositionSchema/GitBranchPosition: a checkout's branch, HEAD, upstream and counts against each requested peer's tracking ref.
+ * - GitPeerMirrorCountsSchema/GitPeerMirrorCounts: threads mirroring between a folder and one peer, either way.
+ * - GitBranchPositionSchema/GitBranchPosition: a checkout's branch, HEAD, upstream and counts against each requested peer's
+ *   tracking ref, plus threads mirroring with it.
  * - GitPeerStatusSchema/GitPeerStatus, WorkspaceGitPeersSchema/WorkspaceGitPeers: the app's upstream and peer rows for one folder;
  *   WorkspaceGitPeers.pullFirst names the remote every push waits on.
  * - GitPeerTransferSchema/GitPeerTransfer: a browser Pull (with its integration mode), fast-forward Push or force Push.
@@ -15,7 +17,7 @@
  * - GitPeerIntegrationSnapshotSchema/GitPeerIntegrationSnapshot: inspected receiver and incoming tips with ancestry counts.
  * - GitPeerApplyOptions: pinned tips and local integration mode for one guarded mutation.
  * - GitPeerIntegrationResultSchema/GitPeerIntegrationResult: what integrating a peer's branch did.
- * - GIT_PEER_ROUTES/GIT_PEER_TIP_HEADER/GIT_PEER_NO_BUNDLE_HEADER: daemon HTTP routes (branch, clone and arc transfers),
+ * - GIT_PEER_ROUTES/GIT_PEER_TIP_HEADER/GIT_PEER_NO_BUNDLE_HEADER: daemon HTTP routes (branch, clone, arc and mirror transfers),
  *   the header naming a sent branch tip and the marker for a receive without a bundle.
  * - GitPeerHavesRequestSchema, GitPeerBundleRequestSchema, GitPeerReceiveQuerySchema, GitPeerIntegrateRequestSchema,
  *   GitPeerHavesResultSchema, GitPeerReceiveResultSchema: daemon HTTP bodies for one app-relayed transfer.
@@ -70,6 +72,10 @@ export const GitUpstreamSchema = z.object({
 }).strict();
 export type GitUpstream = z.infer<typeof GitUpstreamSchema>;
 
+/** Threads of this folder mirroring into the peer (`outbound`), and the peer's threads mirrored here (`inbound`). */
+export const GitPeerMirrorCountsSchema = z.object({ outbound: count, inbound: count }).strict();
+export type GitPeerMirrorCounts = z.infer<typeof GitPeerMirrorCountsSchema>;
+
 export const GitBranchPositionSchema = z.object({
   /** Null while HEAD is detached. */
   branch: GitBranchNameSchema.nullable(),
@@ -86,6 +92,8 @@ export const GitBranchPositionSchema = z.object({
     behind: count,
     /** Peer commits this checkout carries equivalents of, such as copies a rebase rewrote; absent from older daemons. */
     replaced: count.optional(),
+    /** Threads mirroring between this checkout and the peer; absent from older daemons. */
+    mirrors: GitPeerMirrorCountsSchema.optional(),
   }).strict()),
 }).strict();
 export type GitBranchPosition = z.infer<typeof GitBranchPositionSchema>;
@@ -102,6 +110,8 @@ export const GitPeerStatusSchema = GitPeerAddressSchema.extend({
   behind: count,
   /** Peer commits this folder rewrote; only a force push replaces them. */
   replaced: count,
+  /** Mirrored threads either way; absent while unknown. */
+  mirrors: GitPeerMirrorCountsSchema.optional(),
   failure,
 }).strict();
 export type GitPeerStatus = z.infer<typeof GitPeerStatusSchema>;
@@ -183,6 +193,9 @@ export const GIT_PEER_ROUTES = {
   cloneReceive: "/daemon/git-peer/clone/receive",
   arcBundle: "/daemon/git-peer/arc/bundle",
   arcReceive: "/daemon/git-peer/arc/receive",
+  mirrorHaves: "/daemon/git-peer/mirror/haves",
+  mirrorBundle: "/daemon/git-peer/mirror/bundle",
+  mirrorReceive: "/daemon/git-peer/mirror/receive",
 } as const;
 export const GIT_PEER_TIP_HEADER = "x-workbench-git-tip";
 /** Carries a clone bundle's manifest as base64url JSON beside its body. */

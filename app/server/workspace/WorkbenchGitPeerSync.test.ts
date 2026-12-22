@@ -1,6 +1,6 @@
 /*
  * Exports: none; tests protect peer discovery and real cross-device integration, including partial completion, clones,
- * and grant-checked arc transfers.
+ * grant-checked arc transfers and thread mirrors.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -39,6 +39,12 @@ const { default: WorkbenchGitCheckpointController } = daemonRequire(
 const { default: WorkbenchGitRepository } = daemonRequire(
   "../../../daemon/server/lib/workbench/git/WorkbenchGitRepository",
 ) as typeof import("../../../daemon/server/lib/workbench/git/WorkbenchGitRepository");
+const { default: WorkbenchGitMirrorController } = daemonRequire(
+  "../../../daemon/server/git/WorkbenchGitMirrorController",
+) as typeof import("../../../daemon/server/git/WorkbenchGitMirrorController");
+const { default: GitArcRegistry } = daemonRequire(
+  "../../../daemon/server/lib/workbench/git/GitArcRegistry",
+) as typeof import("../../../daemon/server/lib/workbench/git/GitArcRegistry");
 
 const desktop = DaemonIdSchema.parse("00000000-0000-4000-8000-000000000001");
 const server = DaemonIdSchema.parse("00000000-0000-4000-8000-000000000002");
@@ -52,7 +58,7 @@ function location(target: GitPeerLocation, hostname: string, rootPath = `/${host
 }
 
 const desktopCopy = { daemonId: desktop, projectId: ProjectIdSchema.parse("desktop-copy") };
-type TransferPort = Omit<ConstructorParameters<typeof WorkbenchGitPeerSync>[0]["relay"], "clone" | "sendArc">;
+type TransferPort = Omit<ConstructorParameters<typeof WorkbenchGitPeerSync>[0]["relay"], "clone" | "sendArc" | "sendMirror">;
 
 function harness(transferRelay?: ConstructorParameters<typeof WorkbenchGitPeerSync>[0]["relay"], sameDevice = false) {
   const positions = new Map<string, GitBranchPosition>();
@@ -98,6 +104,7 @@ function harness(transferRelay?: ConstructorParameters<typeof WorkbenchGitPeerSy
       inspect: async () => ({ head: sha("a"), incoming: sha("b"), ahead: 1, behind: 1 }),
       clone: async () => ({ accepted: false, reason: "exists" }),
       sendArc: async () => assert.fail("no arc transfer here"),
+      sendMirror: async () => assert.fail("no mirror here"),
     },
     log: () => undefined,
   });
@@ -131,6 +138,38 @@ async function checkouts(t: test.TestContext) {
   const projectsRoot = await fs.realpath(await fs.mkdtemp(path.join(fixture.bundleRoot, "projects-")));
   const rediscovered: string[] = [];
   const arcGrants = new Set<string>();
+  // Each daemon's mirrors relay through the sync `observe` last built; the desktop's is built last, so it owns this
+  // process's publication gate as the mirroring source.
+  let relaying: WorkbenchGitPeerSync | null = null;
+  const mirrorLogs: string[] = [];
+  const mirrors = new Map<DaemonId, InstanceType<typeof WorkbenchGitMirrorController>>();
+  for (const id of [server, desktop]) {
+    const root = roots.get(id)!;
+    const location = id === desktop ? own : peer;
+    const mirror = new WorkbenchGitMirrorController({
+      projects: async () => [{ projectId: location.projectId, root }],
+      resolveRoot: async () => root,
+      transitions: { run: async (_root, operation) => await operation() },
+      resolveIdentity: async ({ threadId }) => ({ threadId }),
+      selfDaemonId: () => id,
+      selfHostname: () => id === desktop ? "desktop" : "server",
+      relay: async request => {
+        if (!relaying) throw new Error("No app relays mirrors yet.");
+        return await relaying.mirrorForAgent(id, request, null);
+      },
+      removeAtPeer: async caller => {
+        await mirrors.get(id === desktop ? server : desktop)!.removeReplica({ daemonId: id, threadId: caller.threadId }, peer.projectId);
+      },
+      shellKind: () => null,
+      // Mirror logs come from background work, where a throw would escape every test; they are asserted empty instead.
+      log: entry => mirrorLogs.push(`${entry.subject}: ${String(entry.error ?? entry.detail ?? "")}`),
+      watch: () => ({ close: () => undefined }),
+      // Background syncs never fire within a test; each step below pushes explicitly.
+      debounceMs: 3_600_000,
+    });
+    t.after(() => mirror.dispose());
+    mirrors.set(id, mirror);
+  }
   for (const [id, root] of roots) {
     const controller = new WorkbenchGitPeerController({
       resolveRoot: async () => root,
@@ -140,6 +179,7 @@ async function checkouts(t: test.TestContext) {
       } }),
       rediscover: async rootPath => { rediscovered.push(rootPath); },
       authorizeArcSender: async caller => arcGrants.has(`${caller.daemonId}/${caller.threadId}`),
+      mirrors: mirrors.get(id)!,
       log: entry => assert.fail(entry.subject),
     });
     const http = createServer((request, response) => {
@@ -168,14 +208,16 @@ async function checkouts(t: test.TestContext) {
     const h = harness({
       fetch: (...args) => port.fetch(...args), inspect: (...args) => port.inspect(...args),
       integrate: (...args) => port.integrate(...args), clone: (...args) => relay.clone(...args),
-      sendArc: (...args) => relay.sendArc(...args),
+      sendArc: (...args) => relay.sendArc(...args), sendMirror: (...args) => relay.sendMirror(...args),
     });
     h.sync.observe(own, () => undefined);
     h.emit(own, { branch: "main", head: local, peers: [{ ...peer, tip: incoming, ahead: 1, behind: 1 }] });
     t.after(() => h.sync.dispose());
+    relaying = h.sync;
     return h.sync;
   };
-  return { roots, git, write, commit, local, incoming, relay, observe, projectsRoot, rediscovered, execute, arcGrants };
+  const relayThrough = (sync: WorkbenchGitPeerSync | null) => { relaying = sync; };
+  return { roots, git, write, commit, local, incoming, relay, observe, projectsRoot, rediscovered, execute, arcGrants, mirrors, relayThrough, mirrorLogs };
 }
 
 test("a clone streams a folder through the app into a new project on another daemon, sharing one identity", async t => {
@@ -220,6 +262,47 @@ test("an approved arc transfer streams through the app into the peer's staging r
   const otherProject = { ...request, target: { daemonId: server, projectId: ProjectIdSchema.parse("unrelated") } };
   assert.deepEqual(await sync.sendArcForAgent(desktop, otherProject),
     { kind: "failed", failure: "Arc work can only be sent to another folder of the same project." });
+});
+
+test("a mirrored thread's claimed files land in the peer folder, deny its threads, grow before publishing and leave on stop", async t => {
+  const f = await checkouts(t);
+  const sender = f.roots.get(desktop)!;
+  const receiver = f.roots.get(server)!;
+  const arcs = new WorkbenchGitCheckpointController();
+  const sync = f.observe();
+  await arcs.createAndStartPlan({ cwd: sender, threadId: "sender", intentName: "mirrored work", paths: ["mirror.txt"] });
+  await fs.writeFile(path.join(sender, "mirror.txt"), "mine\n");
+  await arcs.createAndStartPlan({ cwd: receiver, threadId: "local", intentName: "peer work", paths: ["taken.txt"] });
+  const caller = { threadId: "sender", title: "sender", projectId: own.projectId, cwd: sender };
+  const peerFolder = { ...peer, hostname: "server", rootPath: receiver };
+  const desktopMirrors = f.mirrors.get(desktop)!;
+
+  await assert.rejects(desktopMirrors.start(caller, sender, peerFolder, { ignored: [], shell: "local" }), /not approved/u);
+  f.arcGrants.add(`${desktop}/sender`);
+  await desktopMirrors.start(caller, sender, peerFolder, { ignored: [], shell: "local" });
+  assert.equal(await fs.readFile(path.join(receiver, "mirror.txt"), "utf8"), "mine\n");
+  const held = async () => (await new GitArcRegistry(await WorkbenchGitRepository.open(receiver)).list())
+    .find(entry => entry.threadId === "sender" && entry.phase !== "resolved")?.claimedPaths ?? null;
+  assert.deepEqual(await held(), ["mirror.txt"]);
+  await assert.rejects(arcs.addToArc({ cwd: receiver, threadId: "local", paths: ["mirror.txt"] }));
+
+  // Growth installs first: a path the peer's own thread holds fails the claim here, unchanged.
+  await assert.rejects(arcs.addToArc({ cwd: sender, threadId: "sender", paths: ["taken.txt"] }), /refused/u);
+  assert.deepEqual((await arcs.findActiveClaim({ cwd: sender, threadId: "sender" }))?.claimedPaths, ["mirror.txt"]);
+  await arcs.addToArc({ cwd: sender, threadId: "sender", paths: ["second.txt"] });
+  assert.deepEqual(await held(), ["mirror.txt", "second.txt"]);
+
+  // An unreachable peer cannot deny anything, so growth waits for it instead.
+  f.relayThrough(null);
+  await assert.rejects(arcs.addToArc({ cwd: sender, threadId: "sender", paths: ["third.txt"] }), /offline or unreachable.*wb git mirror stop/su);
+  assert.deepEqual((await arcs.findActiveClaim({ cwd: sender, threadId: "sender" }))?.claimedPaths, ["mirror.txt", "second.txt"]);
+  f.relayThrough(sync);
+
+  assert.match(await desktopMirrors.stop(caller, sender), /went back to its HEAD/u);
+  assert.equal(await held(), null);
+  await assert.rejects(fs.access(path.join(receiver, "mirror.txt")));
+  await arcs.addToArc({ cwd: receiver, threadId: "local", paths: ["mirror.txt"] });
+  assert.deepEqual(f.mirrorLogs, []);
 });
 
 test("fast-forward pulls refuse divergence without changing either checkout", async t => {

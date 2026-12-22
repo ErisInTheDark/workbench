@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchBranchPositionController: own demanded checkout ref facts (branch positions, peer commit previews,
+ * - default WorkbenchBranchPositionController: own demanded checkout ref facts (branch positions with peer mirror counts, peer commit previews,
  *   HEAD history, local branches and stashes), refreshed by one checkout ref watcher, and a checkout's upstream network
  *   I/O: pushes, on-demand fetches that may sign in, and silent observation-driven background fetches, one per
  *   repository at a time.
@@ -8,7 +8,9 @@
  */
 import path from "node:path";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
-import type { GitBranchPosition, GitPeerAddress, GitPeerCommitsRequest } from "workbench-shared/workbench/git/git-peer-contracts";
+import type {
+  GitBranchPosition, GitPeerAddress, GitPeerCommitsRequest, GitPeerMirrorCounts,
+} from "workbench-shared/workbench/git/git-peer-contracts";
 import type { GitHistoryRequest } from "workbench-shared/workbench/git/git-history-contracts";
 import type { WorkspaceSourcePhase } from "workbench-shared/workbench/workspace/workspace-observation";
 import watchGitRefs from "../lib/workbench/git/git-ref-watch";
@@ -66,12 +68,22 @@ export default class WorkbenchBranchPositionController {
     resolveRoot(projectId: string): Promise<string | null>;
     /** Checkouts another owner already fetches in the background. */
     backgroundFetchedElsewhere?: readonly string[];
+    /** Threads mirroring between a checkout and each peer folder, keyed `daemonId/projectId`. */
+    mirrorCounts?(root: string, peers: readonly GitPeerAddress[]): Promise<ReadonlyMap<string, GitPeerMirrorCounts>>;
     log: ProcessLogPort;
     watch?: typeof watchGitRefs;
   }) {}
 
   observe(projectId: string, peers: readonly GitPeerAddress[], listener: () => void) {
-    const handle = this.observeValue(projectId, repository => new WorkbenchGitRefs(repository).position(peers), listener);
+    const handle = this.observeValue(projectId, async repository => {
+      const position = await new WorkbenchGitRefs(repository).position(peers);
+      const counts = await this.options.mirrorCounts?.(repository.root, peers);
+      if (!counts?.size) return position;
+      return { ...position, peers: position.peers.map(peer => {
+        const mirrors = counts.get(`${peer.daemonId}/${peer.projectId}`);
+        return mirrors && (mirrors.outbound || mirrors.inbound) ? { ...peer, mirrors } : peer;
+      }) };
+    }, listener);
     return { read: (): WorkbenchBranchPositionFact => {
       const { data, ...fact } = handle.read();
       return { ...fact, position: data };

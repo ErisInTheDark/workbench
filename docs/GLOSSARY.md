@@ -71,6 +71,7 @@
 | MCP event | Occurrence an MCP server reports through the MCP events extension (SEP-3415; draft-sketch servers still work); delivered as an untrusted message to threads subscribed with `mcp_subscribe` after user approval or the thread's grant. Server `wb` offers Workbench's own: timers, thread completion, untriaged feedback, Git arc proposals and sandboxed script polls |
 | listening thread | Thread holding running (unpaused) MCP event subscriptions; idle it shows waiting for events, events start its turns, and snooze survives them |
 | network grant | A target daemon's record letting one thread on another daemon reach one exact thread, folder or feedback source there; written only by an app executing the user's approval |
+| thread mirror | One thread's claimed and sealed files and chosen ignored files projected into another daemon's folder of its project as a replica holder, whose threads are denied those paths; the thread may run its shell commands there |
 | relay standby | An app's connection to an awake daemon held only so its agents can relay through the app; never keeps the daemon awake |
 | sibling roster | A cross-folder child's copy of its unsettled siblings, pushed by its parent's daemon; authorizes sibling messages without asking the parent |
 | trust probe | `verify.<label>.wb.inthedark.boo`, never-browsed SAN on every private leaf; browser HTTPS proof fetches it so click-through exceptions cannot fake root trust |

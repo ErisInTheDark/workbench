@@ -1,9 +1,13 @@
 /*
  * Exports:
  * - RemoteCallPorts: what this daemon's owners offer relayed calls; none of them can relay further.
- * - RemoteCallEntry/remoteCallRegistry: per call kind, how this daemon authorizes it against its own records and executes it.
+ * - RemoteCallEntry/remoteCallRegistry: per call kind, how this daemon authorizes it against its own records and executes it;
+ *   mirror commands need the folder grant and the caller's live replica there.
  */
 import type { ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
+import type {
+  GitMirrorRemoveResult, GitMirrorShellResult, GitMirrorShellTail,
+} from "workbench-shared/workbench/git/git-mirror-contracts";
 import { NetworkGrant, type NetworkNeed, type NetworkGrant as Grant } from "workbench-shared/workbench/network/network-grants";
 import type {
   RemoteCall, RemoteCaller, RemoteCallOutcome, RemoteChildActivity, RemoteChildApproval, RemoteChildRow, RemoteCommandAuditQuery,
@@ -52,7 +56,17 @@ export interface RemoteCallPorts {
   childPermissionAnswer(input: Extract<RemoteCall, { kind: "childPermissionAnswer" }>): Promise<void>;
   childChanged(parentThreadIds: readonly WorkbenchThreadId[]): void;
   queue(caller: RemoteCaller, parentThreadId: WorkbenchThreadId, body: Record<string, unknown>, signal: AbortSignal): Promise<string>;
+  /** Drops every grant `caller` holds here and every replica it mirrors here; resolves the grant count. */
   release(caller: RemoteCaller): Promise<number>;
+  /** Replicas other daemons' threads mirror into this daemon's folders, and their commands. */
+  mirror: {
+    hasReplica(caller: RemoteCaller, projectId: ProjectId): Promise<boolean>;
+    shell(caller: RemoteCaller, call: Extract<RemoteCall, { kind: "mirrorShell" }>, signal: AbortSignal): Promise<GitMirrorShellResult>;
+    /** Output of the caller's command past the offsets, once there is some or it finished; unknown runs read as finished. */
+    tail(caller: RemoteCaller, call: Extract<RemoteCall, { kind: "mirrorShellTail" }>, signal: AbortSignal): Promise<GitMirrorShellTail>;
+    stop(caller: RemoteCaller, runId: string): void;
+    remove(caller: RemoteCaller, projectId: ProjectId): Promise<GitMirrorRemoveResult>;
+  };
 }
 
 type Authorization = { allowed: true } | { allowed: false; need: NetworkNeed | null; failure: string };
@@ -233,5 +247,30 @@ export const remoteCallRegistry: { [Kind in RemoteCall["kind"]]: RemoteCallEntry
   release: {
     authorize: async () => allowed,
     execute: async (ports, caller) => text(`Released ${await ports.release(caller)} grants.`),
+  },
+  mirrorShell: {
+    authorize: async (ports, caller, call) => {
+      const granted = await grant(ports, caller, { kind: "folder", projectId: call.projectId }, "This daemon has not granted you that folder.");
+      if (!granted.allowed) return granted;
+      return await ports.mirror.hasReplica(caller, call.projectId)
+        ? allowed : { allowed: false, need: null, failure: "You do not mirror into that folder; start mirroring first." };
+    },
+    execute: async (ports, caller, call, signal) => data(await ports.mirror.shell(caller, call, signal)),
+  },
+  mirrorShellTail: {
+    authorize: async () => allowed,
+    execute: async (ports, caller, call, signal) => data(await ports.mirror.tail(caller, call, signal)),
+  },
+  mirrorShellStop: {
+    authorize: async () => allowed,
+    execute: async (ports, caller, call) => {
+      ports.mirror.stop(caller, call.runId);
+      return text("Stopped.");
+    },
+  },
+  mirrorRemove: {
+    // Removal only ever gives the folder back, so it needs no grant: a revoked source can still clean up after itself.
+    authorize: async () => allowed,
+    execute: async (ports, caller, call) => data(await ports.mirror.remove(caller, call.projectId)),
   },
 };

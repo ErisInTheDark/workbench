@@ -2,7 +2,8 @@
  * Exports:
  * - default WorkbenchGitPeerRelay: stream one branch's new commits from a sender folder's daemon into a receiver folder's
  *   tracking ref, joining repeat requests, inspect ancestry, request expected-tip integration, stream a whole folder's
- *   clone into a new project folder on any daemon, and stream an approved arc transfer into another folder's staging ref.
+ *   clone into a new project folder on any daemon, stream an approved arc transfer into another folder's staging ref, and
+ *   stream one thread mirror send between two folders.
  * - GitPeerUnsupportedError/GIT_PEER_UNSUPPORTED: a daemon predates peer transfers, and the error name callers match.
  * - GitPeerLocation: one folder on one daemon.
  */
@@ -14,6 +15,7 @@ import {
   type GitPeerIntegrationResult, type GitPeerApplyOptions,
 } from "workbench-shared/workbench/git/git-peer-contracts";
 import { GitArcTransferReceiveResultSchema } from "workbench-shared/workbench/git/git-arc-transfer-contracts";
+import { GitMirrorHavesResultSchema, GitMirrorReceiveResultSchema } from "workbench-shared/workbench/git/git-mirror-contracts";
 import { ProjectCreateResultSchema, type ProjectCreateResult } from "workbench-shared/workbench/project/project-creation";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import { z } from "workbench-shared/schema";
@@ -124,6 +126,35 @@ export default class WorkbenchGitPeerRelay {
           method: "POST", signal, headers: { "Content-Type": "application/x-git-bundle" }, body: bundle.body, duplex: "half",
         } as RequestInit);
         return await this.json(received, GitArcTransferReceiveResultSchema);
+      } finally {
+        if (!bundle.body.locked) await bundle.body.cancel().catch(() => undefined);
+      }
+    });
+  }
+
+  /**
+   * Streams one mirror send from `sender` into `receiver`, whose answer says what it did. The receiver checks the
+   * mirroring thread's folder grant (or that it asked for this pull-back) before reading the body.
+   */
+  sendMirror(sender: GitPeerLocation, receiver: GitPeerLocation, send: { sendId: string; threadId: string; callerThreadId: string }) {
+    return this.withSources([sender, receiver], async ([senderSource, receiverSource], signal) => {
+      const { haves } = await this.post(receiverSource, GIT_PEER_ROUTES.mirrorHaves, GitMirrorHavesResultSchema,
+        { projectId: receiver.projectId, peer: sender, threadId: send.threadId }, signal);
+      const bundle = await this.send(senderSource, GIT_PEER_ROUTES.mirrorBundle, {
+        method: "POST", signal, headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ projectId: sender.projectId, sendId: send.sendId, haves }),
+      });
+      if (!bundle.body) throw new Error("The sending daemon did not stream its mirror send.");
+      const query = new URLSearchParams({
+        projectId: receiver.projectId, peerDaemonId: sender.daemonId, peerProjectId: sender.projectId,
+        sendId: send.sendId, callerThreadId: send.callerThreadId,
+      });
+      try {
+        // Streaming request bodies need half-duplex, which the DOM RequestInit declaration omits.
+        const received = await this.send(receiverSource, `${GIT_PEER_ROUTES.mirrorReceive}?${query}`, {
+          method: "POST", signal, headers: { "Content-Type": "application/x-git-bundle" }, body: bundle.body, duplex: "half",
+        } as RequestInit);
+        return await this.json(received, GitMirrorReceiveResultSchema);
       } finally {
         if (!bundle.body.locked) await bundle.body.cancel().catch(() => undefined);
       }

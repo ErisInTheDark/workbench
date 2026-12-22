@@ -70,6 +70,7 @@ export default class WorkbenchShellRunner {
 
   private async start(run: WorkbenchShellRun, signal: AbortSignal, output?: CodexExecOutputListener): Promise<WorkbenchShellRunResult> {
     signal.throwIfAborted();
+    if (run.kind === "mirror") throw new Error(`This command runs on ${run.request.peer}, never on this daemon.`);
     if (run.kind === "approved") {
       return await (this.options.executeApproved ?? executeApprovedCommand)(run.request, signal, {
         environment: this.options.environment ?? process.env,

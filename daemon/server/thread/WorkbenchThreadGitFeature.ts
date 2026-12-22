@@ -1,17 +1,20 @@
 /*
  * Exports:
- * - WorkbenchThreadGitFeatureOptions: project resolution, thread Git construction, stable transition, integration claim and
- *   arc transfer ports.
+ * - WorkbenchThreadGitFeatureOptions: project resolution, thread Git construction, stable transition, integration claim,
+ *   arc transfer and thread mirror ports.
  * - WorkbenchThreadGitArcSend: one exported arc transfer the agent command host asks the user about and relays.
- * - WorkbenchThreadGitRequestPorts: per-request cancellation, peer fetch, arc send, the user's Git approval and sign-in wait
- *   reports supplied by the agent command host.
+ * - WorkbenchThreadGitMirrorApproval: one mirror start the agent command host asks the user about.
+ * - WorkbenchThreadGitRequestPorts: per-request cancellation, peer fetch, arc send, mirror approval, the user's Git approval
+ *   and sign-in wait reports supplied by the agent command host.
  * - whileGitSignInMayWait: run a Git network call, reporting a likely credential-window wait once it runs long.
  * - CommitThreadLookup/findCommitThreadId: classify committed proposal ownership across thread arc summaries.
  * - default WorkbenchThreadGitFeature: own validated thread-scoped mutations, committed-proposal owner lookup through
- *   rewrite origins, `wb git history` and `wb git integrate` sessions and `wb git transfer` sends, receives and
- *   staged-transfer housekeeping; pushes, commits and history edits land only what the user approved.
+ *   rewrite origins, `wb git history` and `wb git integrate` sessions, `wb git transfer` sends, receives and
+ *   staged-transfer housekeeping, and `wb git mirror`; pushes, commits, history edits and mirrors happen only as the
+ *   user approved.
  */
 import type http from "node:http";
+import path from "node:path";
 import { ThreadReferenceSchema, type WorkbenchThreadId, type ProjectId } from "workbench-shared/workbench/identity";
 import type WorkbenchDatabaseController from "../database/WorkbenchDatabaseController";
 import { logProcess } from "workbench-shared/process/process-log";
@@ -32,6 +35,8 @@ import GitArcHistoryRewriter from "../lib/workbench/git/GitArcHistoryRewriter";
 import GitArcTransfer from "../lib/workbench/git/GitArcTransfer";
 import GitCommitHistorySession, { type GitCommitHistoryOperation } from "../lib/workbench/git/GitCommitHistorySession";
 import type { GitArcThreadIdentityResolver } from "../lib/workbench/git/git-arc-thread-identity";
+import type { GitArcMirrorPeer } from "../lib/workbench/git/arc-state/git-arc-state-schema";
+import type WorkbenchGitMirrorController from "../git/WorkbenchGitMirrorController";
 import WorkbenchGitIntegrationSession, { type WorkbenchGitIntegrationClaim } from "../lib/workbench/git/WorkbenchGitIntegrationSession";
 import type { GitPeerFetchOutcome, GitPeerFetchQuestion } from "workbench-shared/workbench/git/git-peer-contracts";
 import { ProjectFolderAddress } from "workbench-shared/workbench/project/project-folder-address";
@@ -40,14 +45,25 @@ import type WorkbenchThreadIdentityController from "./WorkbenchThreadIdentityCon
 
 const MAX_REQUEST_BODY_BYTES = 2 * 1024 * 1024;
 
-const THREAD_GIT_ACTIONS = ["add", "amend", "commit", "history", "integrate", "push", "thread", "transfer", "unstage"] as const;
+const THREAD_GIT_ACTIONS = ["add", "amend", "commit", "history", "integrate", "mirror", "push", "thread", "transfer", "unstage"] as const;
 type ThreadGitAction = typeof THREAD_GIT_ACTIONS[number];
-const DENIED: Record<GitGatedAction, string> = { push: "push", commit: "commit", history: "edit history" };
+const DENIED: Record<GitGatedAction, string> = {
+  push: "push", commit: "commit", history: "edit history", clone: "copy this project to another device",
+};
 const INTEGRATE_OPERATIONS = ["start", "view", "resolve", "wait", "apply", "end"] as const;
 type IntegrateOperation = typeof INTEGRATE_OPERATIONS[number];
 const TRANSFER_OPERATIONS = ["send", "list", "receive", "discard"] as const;
-
 const requiredText = z.string().trim().min(1);
+const MirrorRequestSchema = z.discriminatedUnion("operation", [
+  z.object({
+    operation: z.literal("start"), to: requiredText, clone: requiredText.nullable().default(null),
+    ignored: z.array(requiredText).default([]), shell: z.enum(["peer", "local"]).default("peer"),
+  }),
+  z.object({ operation: z.literal("ignored"), add: z.array(requiredText).default([]), remove: z.array(requiredText).default([]) }),
+  z.object({ operation: z.literal("shell"), shell: z.enum(["peer", "local"]) }),
+  z.object({ operation: z.enum(["status", "stop"]) }),
+]);
+
 const HistoryRequestSchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("start"), plan: GitCommitHistoryPlanSchema.nullable().default(null), from: requiredText.nullable().default(null) }),
   z.object({
@@ -76,12 +92,31 @@ export interface WorkbenchThreadGitArcSend {
   confirmBlockUntilUserAvailability?: true;
 }
 
+/** One `wb git mirror start` the agent command host asks the user about. */
+export interface WorkbenchThreadGitMirrorApproval {
+  callerThreadId: string;
+  cwd: string;
+  projectId: ProjectId;
+  /** `<host>[:<folder>]` naming a folder of the same project, or with `clone`, the host to copy the project to. */
+  to: string;
+  /** Copy the project into this parent folder on `to` first, named like this folder. */
+  clone: { parentPath: string; name: string } | null;
+  ignored: readonly string[];
+  shell: "peer" | "local";
+  confirmBlockUntilUserAvailability?: true;
+}
+
 /** Per-request ports the agent command host supplies: caller cancellation and the app-relayed peer fetch and arc send. */
 export interface WorkbenchThreadGitRequestPorts {
   signal?: AbortSignal;
   fetchPeer?(question: GitPeerFetchQuestion, signal: AbortSignal): Promise<Extract<GitPeerFetchOutcome, { kind: "fetched" }>>;
   /** Asks the user, then streams the transfer into the named folder; resolves to where it landed. */
   sendArc?(send: WorkbenchThreadGitArcSend, signal: AbortSignal): Promise<{ hostname: string; rootPath: string }>;
+  /**
+   * Asks the user to let the thread mirror into `to` (first copying the project to `clone` there when given), which writes
+   * the folder grant the peer checks; resolves the caller's title and the peer folder.
+   */
+  approveMirror?(request: WorkbenchThreadGitMirrorApproval, signal: AbortSignal): Promise<{ title: string; peer: GitArcMirrorPeer }>;
   /** Asks the user before a push, commit or history edit; without it those actions refuse. */
   gitApproval?: ThreadGitApprovalPorts;
   /** The caller's Git network call likely waits on a credential window (true), or has ended after that (false). */
@@ -143,6 +178,8 @@ export interface WorkbenchThreadGitFeatureOptions {
     resolveIdentity: GitArcThreadIdentityResolver;
     refreshThreadGitArcState(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<void>;
   };
+  /** `wb git mirror`: the daemon's thread mirrors, read at call time. */
+  mirrors?: () => WorkbenchGitMirrorController;
 }
 
 function readAction(value: unknown): ThreadGitAction | null {
@@ -268,6 +305,11 @@ export default class WorkbenchThreadGitFeature {
     });
   }
 
+  /** The daemon's thread mirrors, for routing shells and answering peers' mirror calls; null where unavailable. */
+  get mirrors() {
+    return this.options.mirrors?.() ?? null;
+  }
+
   async handleHttpRequest(request: http.IncomingMessage, response: http.ServerResponse) {
     try {
       await sendResponse(response, await this.executeRequest(JSON.parse(await readBody(request)) as object));
@@ -289,6 +331,7 @@ export default class WorkbenchThreadGitFeature {
       if (action === "history") return await this.history(body, resolved, ports);
       if (action === "integrate") return await this.integrate(body, resolved, ports);
       if (action === "transfer") return await this.transfer(body, resolved, ports);
+      if (action === "mirror") return await this.mirror(body, resolved, ports);
       if (action === "thread") {
         const commitish = readString(body.commit);
         if (!commitish) throw new Error("A Git commit is required.");
@@ -571,8 +614,55 @@ export default class WorkbenchThreadGitFeature {
       }
     }
   }
+
+  /** `wb git mirror`: every start asks the user; the rest act on the thread's own mirror. */
+  private async mirror(body: Record<string, unknown>, resolved: { cwd: string; project?: { id: ProjectId } },
+    ports: WorkbenchThreadGitRequestPorts) {
+    const mirrors = this.options.mirrors?.();
+    if (!mirrors) throw new Error("Thread mirrors are unavailable.");
+    if (!resolved.project) throw new Error("The current directory has no Workbench project.");
+    const projectId = resolved.project.id;
+    const threadId = readString(body.threadId);
+    if (!threadId) throw new Error("A managed Workbench thread id is required.");
+    const identity = await this.options.identities.resolve({ threadId: ThreadReferenceSchema.parse(threadId), projectId });
+    if (!identity) throw new Error("The managed thread has no Git storage identity.");
+    const root = (await WorkbenchGitRepository.open(resolved.cwd)).root;
+    const request = mirrorRequest(body);
+    const caller = { threadId: identity.threadId, title: readString(body.title) || identity.threadId, projectId, cwd: resolved.cwd };
+    switch (request.operation) {
+      case "start": {
+        if (!ports.approveMirror) throw new Error("Mirroring is unavailable here.");
+        // The copy creates a folder on another device before any folder grant can exist, so it asks first on its own.
+        if (request.clone) {
+          const name = path.basename(root);
+          const denied = await this.approve(ports, body, { threadId: identity.threadId, cwd: resolved.cwd }, {
+            action: "clone", summary: `copy ${name} into ${request.clone} on ${request.to}, then mirror this thread there`, commits: [], replaced: [],
+          });
+          if (denied) return denied;
+        }
+        const approved = await ports.approveMirror({
+          callerThreadId: identity.threadId, cwd: resolved.cwd, projectId, to: request.to,
+          clone: request.clone ? { parentPath: request.clone, name: path.basename(root) } : null, ignored: request.ignored, shell: request.shell,
+          ...body.confirmBlockUntilUserAvailability === true ? { confirmBlockUntilUserAvailability: true } : {},
+        }, ports.signal ?? new AbortController().signal);
+        return textResponse(await mirrors.start({ ...caller, title: approved.title }, root, approved.peer, {
+          ignored: request.ignored, shell: request.shell,
+        }));
+      }
+      case "status": return textResponse(await mirrors.status(identity.threadId, root));
+      case "ignored": return textResponse(await mirrors.setIgnored(caller, root, request.add, request.remove));
+      case "shell": return textResponse(await mirrors.setShell(caller, root, request.shell));
+      case "stop": return textResponse(await mirrors.stop(caller, root));
+    }
+  }
 }
 
 function transferContents(layers: number, sealed: number, pending: number, dirty: number) {
   return `${layers} stack layers (${sealed} proposals), ${pending} unsealed proposals and ${dirty} dirty files`;
+}
+
+function mirrorRequest(body: Record<string, unknown>) {
+  const parsed = MirrorRequestSchema.safeParse(body);
+  if (!parsed.success) throw new Error(`Invalid mirror request: ${parsed.error.issues[0]?.message ?? "unknown"}.`);
+  return parsed.data;
 }

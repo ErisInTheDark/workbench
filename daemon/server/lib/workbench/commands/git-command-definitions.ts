@@ -1,8 +1,9 @@
 /*
  * Exports:
  * - WORKBENCH_GIT_COMMANDS: deferred commit-selection, commit, push and history amend definitions, commit-owner lookup,
- *   the resumable `wb git history` commit reshape and `wb git integrate` sessions, and `wb git transfer` arc work sends
- *   and receives between folders; pushes, commits and history edits ask the user first.
+ *   the resumable `wb git history` commit reshape and `wb git integrate` sessions, `wb git transfer` arc work sends
+ *   and receives between folders, and `wb git mirror` thread mirrors onto other devices; pushes, commits, history edits
+ *   and mirror starts ask the user first.
  */
 import { z } from "workbench-shared/schema";
 import { GitArcHistoryStrategySchema, GitCommitHistoryPlanSchema } from "workbench-shared/workbench/git/git-arc-history";
@@ -476,6 +477,107 @@ function transferStep(operation: "receive" | "discard", description: string) {
   });
 }
 
+const shellMode = z.enum(["peer", "local"]);
+
+const mirrorStart = defineWorkbenchAgentCommand({
+  description: "After the user approves, mirror this thread's claimed and sealed files, plus chosen ignored files or folders, into another folder of this project on another device, held there so that folder's threads cannot claim them; later claims join the mirror. `--clone <parent>` first copies the project into that parent folder on the host. Shell commands then run there by default.",
+  helpGroups: ["git"],
+  mcpDeferred: true,
+  mcpWorkdir: true,
+  words: ["git", "mirror", "start"],
+  usage: `wb git mirror start --to <host>[:<folder>] [--clone <parent-folder>] [--ignored <path>]... [--shell peer|local] [${CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG}]`,
+  inputSchema: z.object({
+    to: requiredText, clone: requiredText.optional(), ignored: z.array(requiredText).optional(), shell: shellMode.optional(),
+    ...ConfirmBlockUntilUserAvailabilityField,
+  }).strict(),
+  parseCliArgs(args) {
+    const flags = new WorkbenchAgentCommandFlags(args, {
+      values: ["--to", "--clone", "--shell"], repeatable: ["--ignored"], boolean: [CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG],
+    });
+    const shell = flags.optional("--shell");
+    return {
+      to: flags.required("--to"), clone: flags.optional("--clone") ?? undefined, ignored: flags.repeated("--ignored"),
+      shell: shell === null ? undefined : shellMode.parse(shell), ...UserAvailability.cliInput(flags),
+    };
+  },
+  buildRequest(input, { callerThreadId, cwd }) {
+    return postWorkbenchAgentCommand("/api/git", {
+      action: "mirror", operation: "start", cwd, to: input.to, clone: input.clone ?? null, ignored: input.ignored ?? [],
+      shell: input.shell ?? "peer", threadId: requireCallerThreadId(callerThreadId), ...UserAvailability.body(input),
+    });
+  },
+});
+
+function mirrorStep(operation: "status" | "stop", description: string) {
+  return defineWorkbenchAgentCommand({
+    description,
+    ...operation === "status" ? { effects: { readOnly: true } } : {},
+    helpGroups: ["git"],
+    mcpDeferred: true,
+    mcpWorkdir: true,
+    words: ["git", "mirror", operation],
+    usage: `wb git mirror ${operation}`,
+    inputSchema: z.object({}).strict(),
+    parseCliArgs(args) {
+      if (args.length) throw new Error(`wb git mirror ${operation} takes no arguments.`);
+      return {};
+    },
+    buildRequest(_input, { callerThreadId, cwd }) {
+      return postWorkbenchAgentCommand("/api/git", { action: "mirror", operation, cwd, threadId: requireCallerThreadId(callerThreadId) });
+    },
+  });
+}
+
+const mirrorIgnored = defineWorkbenchAgentCommand({
+  description: "Add or remove ignored files or folders this thread mirrors one way to its peer; removed ones stay there.",
+  helpGroups: ["git"],
+  mcpDeferred: true,
+  mcpWorkdir: true,
+  words: ["git", "mirror", "ignored"],
+  usage: "wb git mirror ignored -- <add-path> -<remove-path>...",
+  inputSchema: z.object({ add: z.array(requiredText).optional(), remove: z.array(requiredText).optional() }).strict(),
+  parseCliArgs(args) {
+    const flags = new WorkbenchAgentCommandFlags(preservePowerShellTrailingPaths(args), { trailing: true });
+    return {
+      add: flags.trailing.filter(item => !item.startsWith("-")),
+      remove: flags.trailing.filter(item => item.startsWith("-")).map(item => item.slice(1)).filter(Boolean),
+    };
+  },
+  buildRequest(input, { callerThreadId, cwd }) {
+    return postWorkbenchAgentCommand("/api/git", {
+      action: "mirror", operation: "ignored", cwd, add: input.add ?? [], remove: input.remove ?? [],
+      threadId: requireCallerThreadId(callerThreadId),
+    });
+  },
+});
+
+const mirrorShell = defineWorkbenchAgentCommand({
+  description: "Run this mirrored thread's shell commands on its peer (`peer`) or on this device (`local`).",
+  helpGroups: ["git"],
+  mcpDeferred: true,
+  mcpWorkdir: true,
+  words: ["git", "mirror", "shell"],
+  usage: "wb git mirror shell peer|local",
+  inputSchema: z.object({ shell: shellMode }).strict(),
+  parseCliArgs(args) {
+    if (args.length !== 1) throw new Error("wb git mirror shell takes exactly one of peer or local.");
+    return { shell: shellMode.parse(args[0]) };
+  },
+  buildRequest(input, { callerThreadId, cwd }) {
+    return postWorkbenchAgentCommand("/api/git", {
+      action: "mirror", operation: "shell", cwd, shell: input.shell, threadId: requireCallerThreadId(callerThreadId),
+    });
+  },
+});
+
+const MIRROR_COMMANDS = [
+  mirrorStart,
+  mirrorStep("status", "Show this thread's mirror: peer folder and platform, where shell commands run, ignored roots, last sync and any problem."),
+  mirrorIgnored,
+  mirrorShell,
+  mirrorStep("stop", "Stop mirroring: the peer drops this thread's hold and returns its copies of the mirrored files to its own HEAD; mirrored ignored files stay. Shell commands run here again."),
+] as const;
+
 export const WORKBENCH_GIT_COMMANDS = [
   selectionCommand("add"), selectionCommand("unstage"), commit, push, amend, thread, ...HISTORY_COMMANDS, integrateStart,
   integrateStep("view", "Show this thread's integration: progress, conflicted scratch files, and dirty files that would block apply."),
@@ -486,4 +588,5 @@ export const WORKBENCH_GIT_COMMANDS = [
   transferSend, transferList,
   transferStep("receive", "Land a staged arc transfer as this thread's own stack layers, proposals (new ids) and dirty claimed files. Needs a thread with no arc work, this folder's HEAD equal to the sender's, and every carried path clean and unclaimed here; a refusal changes nothing."),
   transferStep("discard", "Delete a staged arc transfer without landing it."),
+  ...MIRROR_COMMANDS,
 ] as const;
