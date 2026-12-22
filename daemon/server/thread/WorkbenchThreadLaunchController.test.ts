@@ -34,7 +34,7 @@ function fixture({ failMessage = false, failBeforeCreation = false, failNaming =
   initial?: WorkbenchThreadLaunchState; launch?: typeof request;
 } = {}) {
   const addressed: Array<{ threadId: string; ids: number[] }> = [];
-  const admissions: Array<{ threadId: string; launchId: string; preview?: string; messagesSent: number }> = [];
+  const admissions: Array<{ threadId: string; launchId: string; preview?: string; title?: string; messagesSent: number }> = [];
   let state: WorkbenchThreadLaunchState = initial ?? { phase: "prepared", launchId };
   let recorded = initial !== undefined;
   const location = { rootPath: "/repo", roots: ["/repo"] };
@@ -88,7 +88,10 @@ function fixture({ failMessage = false, failBeforeCreation = false, failNaming =
       admitLaunchedThread: async (admittedProjectId, thread, launch) => {
         assert.equal(admittedProjectId, projectId);
         if (failNaming) throw new Error("thread state is reloading");
-        admissions.push({ threadId: thread.id, launchId: launch.launchId, preview: launch.firstMessagePreview, messagesSent: messages });
+        admissions.push({
+          threadId: thread.id, launchId: launch.launchId, preview: launch.firstMessagePreview,
+          ...(launch.title ? { title: launch.title } : {}), messagesSent: messages,
+        });
       },
     },
     addressedFeedback: {
@@ -169,6 +172,13 @@ test("a created thread is listed under its launch and first message before that 
   const owner = fixture();
   assert.equal((await owner.controller.launch(request)).phase, "accepted");
   assert.deepEqual(owner.admissions, [{ threadId: "thread-1", launchId, preview: "hello", messagesSent: 0 }]);
+});
+
+test("a titled launch names its created thread before the first message is dispatched", async () => {
+  const titled = WorkbenchThreadLaunchRequestSchema.parse({ ...request, title: "Login bug" });
+  const owner = fixture({ launch: titled });
+  assert.equal((await owner.controller.launch(titled)).phase, "accepted");
+  assert.deepEqual(owner.admissions, [{ threadId: "thread-1", launchId, preview: "hello", title: "Login bug", messagesSent: 0 }]);
 });
 
 test("a listing failure only warns: the created thread still receives its first input", async () => {

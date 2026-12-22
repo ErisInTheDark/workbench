@@ -54,9 +54,9 @@ export const WorkbenchAppOperationAdmissionSchema = z.object({ admitted: z.liter
 const browserStateId = z.uuid().nullable();
 const id = z.number().int().positive();
 export type WorkbenchPresentationIntent = Extract<PresentationMutation,
-  { kind: "putDraft" | "deleteDraft" | "setDraftPriority" | "setLocationsHidden" | "deleteAttachment" | "putProjectFileAttachment" }>;
+  { kind: "putDraft" | "deleteDraft" | "setDraftPriority" | "setDraftTitle" | "setLocationsHidden" | "deleteAttachment" | "putProjectFileAttachment" }>;
 export const WorkbenchPresentationIntentSchema = PresentationMutationSchema.refine(
-  value => ["putDraft", "deleteDraft", "setDraftPriority", "setLocationsHidden", "deleteAttachment", "putProjectFileAttachment"]
+  value => ["putDraft", "deleteDraft", "setDraftPriority", "setDraftTitle", "setLocationsHidden", "deleteAttachment", "putProjectFileAttachment"]
     .includes(value.kind),
   "This presentation operation belongs to the app workspace.",
 ).transform(value => value as WorkbenchPresentationIntent);

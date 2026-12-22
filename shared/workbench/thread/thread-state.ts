@@ -1460,6 +1460,7 @@ export function countDraftPromptTokens(text: string) {
   return trimmed ? trimmed.split(/\s+/u).length : 0;
 }
 
-export function createDraftTitle(text: string, maxLength = 80) {
-  return normalizeThreadTitleCandidate(text, maxLength) || "Draft";
+/** A draft's rename, else its prompt's first line. */
+export function createDraftTitle(draft: { prompt: string; title?: string | null }) {
+  return draft.title || normalizeThreadTitleCandidate(draft.prompt) || "Draft";
 }

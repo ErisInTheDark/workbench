@@ -242,7 +242,7 @@ export function projectPresentationDraftRow(
     hostname: location?.hostname ?? draft.target.daemonId,
     rootPath: location?.rootPath ?? draft.target.projectId,
     entry: {
-      activityAt: draft.updatedAt, title: createDraftTitle(draft.prompt),
+      activityAt: draft.updatedAt, title: createDraftTitle(draft),
       draft: legacy, entryKind: "draft", metadata: {
         archived: false, pinned: draft.pinned, snoozed: draft.snoozed,
       },
@@ -479,7 +479,7 @@ export function projectLogicalSummaries(
         entryKind: "draft", draftId: DraftIdSchema.parse(draft.id), activityAt: draft.updatedAt,
         hasImages: draft.attachments.some(item => (item.kind ?? "image") === "image"),
         fileCount: draft.attachments.filter(item => item.kind === "file" || item.kind === "projectFile").length,
-        title: createDraftTitle(draft.prompt),
+        title: createDraftTitle(draft),
         ...(draft.references?.length ? { referenceKinds: draftReferenceKinds(draft.references) } : {}),
         metadata: { archived: false, pinned: true, snoozed: false }, status: "draft",
       } });

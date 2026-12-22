@@ -475,6 +475,31 @@ test("references lead the first message and feedback ones travel as addressed fe
   assert.deepEqual(request?.addressedFeedback, [feedback]);
 });
 
+test("a renamed draft launches carrying its title; an unrenamed one sends none", async context => {
+  const f = await fixture(context);
+  const sent: Array<z.infer<typeof WorkbenchThreadLaunchRequestSchema>> = [];
+  f.handle(async (method, params) => {
+    if (method === "models/list") return { data: [model] };
+    const request = WorkbenchThreadLaunchRequestSchema.parse(params);
+    sent.push(request);
+    return { phase: "accepted", launchId: request.launchId, threadId: randomUUID(), turnId: randomUUID() };
+  });
+  f.presentation.mutate({ kind: "setDraftTitle", draftId: f.draftId, expectedRevision: f.draft().revision, title: "Login bug" });
+  await f.owner.launch(f.draftId, f.draft().revision);
+  assert.equal(sent[0]?.title, "Login bug");
+
+  const g = await fixture(context);
+  g.handle(async (method, params) => {
+    if (method === "models/list") return { data: [model] };
+    const request = WorkbenchThreadLaunchRequestSchema.parse(params);
+    sent.push(request);
+    return { phase: "accepted", launchId: request.launchId, threadId: randomUUID(), turnId: randomUUID() };
+  });
+  await g.owner.launch(g.draftId, g.draft().revision);
+  assert.equal(sent.length, 2);
+  assert.equal("title" in sent[1]!, false);
+});
+
 test("a linked draft launches with its stored profile's current definition", async context => {
   const f = await fixture(context, { kind: "profile", profileId: "profile-1", settings: settings("stale model"), approvalMode: "skip" });
   const threadId = randomUUID();

@@ -1425,6 +1425,8 @@ export interface WorkbenchControls {
   setPresentationDraftPriority: (
     draftId: DraftId, priority: { pinned: boolean; snoozed: boolean },
   ) => Promise<void>;
+  /** Resolves to the title the app accepted. */
+  setPresentationDraftTitle: (draftId: DraftId, title: string) => Promise<string>;
   savePresentationProjectLayout: (
     logicalProjectId: LogicalProjectId,
     rows: readonly WorkbenchLogicalThreadRow[],

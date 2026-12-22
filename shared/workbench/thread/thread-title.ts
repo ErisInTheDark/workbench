@@ -1,12 +1,8 @@
 /*
  * Exports:
- * - normalizeThreadTitle: trim and normalize candidate thread titles into a short UI-safe value.
- * - WORKBENCH_FILE_LINK_INSTRUCTIONS: shared injected guidance for agent-visible clickable file links. */
-import { WORKBENCH_FILE_LINK_INSTRUCTIONS } from "./workbench/thread/workbench-file-link-instructions";
-
+ * - normalizeThreadTitle: trim and normalize candidate thread titles into a short UI-safe value; drafts and threads share it.
+ */
 const MAX_THREAD_TITLE_LENGTH = 80;
-
-export { WORKBENCH_FILE_LINK_INSTRUCTIONS };
 
 function normalizeWhitespace(value: string) {
   return value.replace(/\s+/g, " ").trim();
@@ -36,5 +32,3 @@ export function normalizeThreadTitle(value: string | null | undefined) {
 
   return truncateText(normalized, MAX_THREAD_TITLE_LENGTH);
 }
-
-

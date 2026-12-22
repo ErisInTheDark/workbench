@@ -15,7 +15,7 @@ import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import { describeObservationRepairs } from "workbench-shared/workbench/workspace/workspace-observation-conformance";
 import type { HarnessKind, JsonRpcRequest, JsonRpcResponse } from "../bridge-types";
-import { normalizeThreadTitle } from "../lib/thread-bootstrap";
+import { normalizeThreadTitle } from "workbench-shared/workbench/thread/thread-title";
 import type { GitArcLifecycleState as RepoGitArcLifecycleState, GitArcPlanState as RepoGitArcPlanState } from "../lib/workbench/git/WorkbenchGitCheckpointController";
 import { gitProcesses } from "../lib/workbench/git/GitProcessHost";
 import { gitArcStateEnabled } from "../lib/workbench/git/arc-state/git-arc-state-switch";
@@ -460,13 +460,18 @@ export default class WorkbenchThreadStateFeature {
 
   /**
    * List a launched thread under its launch, which the app's draft stands in for until accepted, named by the message
-   * that launched it until the provider reports its own preview.
+   * that launched it until the provider reports its own preview; a renamed draft's title names it as a user rename would.
    */
-  async admitLaunchedThread(projectId: ProjectId, thread: ThreadPayload, launch: { launchId: string; firstMessagePreview?: string }) {
+  async admitLaunchedThread(projectId: ProjectId, thread: ThreadPayload,
+    launch: { launchId: string; firstMessagePreview?: string; title?: string }) {
     const entry = normalizeProviderSidebarEntry(thread.harness, { ...thread, preview: thread.preview || launch.firstMessagePreview },
       this.context.identities.threads);
     if (!entry || entry.entryKind !== "thread") throw new Error("The launched provider thread could not be normalized.");
     await this.controller.ensureProviderEntry(projectId, { ...entry, launchId: launch.launchId });
+    const title = normalizeThreadTitle(launch.title);
+    if (!title) return;
+    await this.setProviderThreadTitle(entry.threadId, title);
+    await this.controller.setTitle(projectId, entry.threadId, title);
   }
 
   async readProviderProfile(harness: WorkbenchHarness, thread: ThreadPayload) {

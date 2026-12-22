@@ -606,6 +606,39 @@ test("a launched thread keeps its launch and first-message name through untitled
   } finally { await feature.dispose(); }
 });
 
+test("a launched draft's title names its thread natively and outlasts the first message and untitled snapshots", async () => {
+  const projectId = fixtureIdentityValues.ProjectId.project;
+  const database = createThreadStateDatabase("C:/project", [["thread", "codex"]]);
+  await database.identities.threads.start();
+  const titleRequests: unknown[] = [];
+  const feature = createFeature({
+    database,
+    getProjectCatalog: () => discoveredProject("C:/project"),
+    gitArcs: noGitArcs,
+    listSubagents: async () => ({ subagents: [] }),
+    harnesses: createHarnesses(async (_harness, request) => {
+      if (request.method === "thread/name/set") titleRequests.push(request.params);
+      return { id: request.id ?? null, result: request.method === "thread/name/set" ? {} : { data: [] } };
+    }),
+    resolveProjectById: async () => ({ id: projectId, rootPath: "C:/project" }),
+    resolveProjectFromCwd: async cwd => ({ cwd, project: { id: projectId, rootPath: "C:/project" } }),
+    transitions: passthroughTransitions,
+  });
+  try {
+    const created = { id: "thread", harness: "codex", name: null, preview: "", status: { type: "idle" }, updatedAt: 1 };
+    await feature.admitLaunchedThread(projectId, created as never, {
+      launchId: "dc085242-b595-4a51-9bd0-099013ead304", firstMessagePreview: "Fix the login redirect", title: "Login bug",
+    });
+    assert.deepEqual(titleRequests, [{ name: "Login bug", threadId: "native:thread" }]);
+    const untitled = normalizeProviderSidebarEntry("codex", created);
+    assert.ok(untitled?.entryKind === "thread");
+    await feature.controller.ensureProviderEntry(projectId, untitled);
+    const shown = (await feature.controller.getSnapshot(projectId)).entries
+      .find(entry => entry.entryKind !== "draft" && entry.threadId === untitled.threadId);
+    assert.equal(shown?.title, "Login bug");
+  } finally { await feature.dispose(); }
+});
+
 test("inactive subagents remain completed but unsettled until an explicit settlement overlay exists", () => {
   assert.deepEqual(normalizeSubagentProviderLifecycle({ kind: "completed", reason: "providerInactive", settled: true }), {
     kind: "completed",

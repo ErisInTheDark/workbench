@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchPresentationRepositoryOptions: durable shared-presentation database path.
- * - default WorkbenchPresentationRepository: own project, draft (incl. chunked images and files, project file pointers), layout,
+ * - default WorkbenchPresentationRepository: own project, draft (incl. renames, chunked images and files, project file pointers), layout,
  *   thread-snooze, thread-pin and draft-import transactions, projecting compact launch
  *   history and one shared frozen snapshot per revision; folder registration merges projects whose folders all re-keyed
  *   into their successor identity.
@@ -24,6 +24,7 @@ import {
 import { presentationSchema, type PresentationRows } from "workbench-shared/state/workbench-presentation-schema";
 import type { PresentationImportSource } from "workbench-shared/state/workbench-presentation-import";
 import { ThreadSnoozeSchema } from "workbench-shared/workbench/thread/thread-snooze";
+import { normalizeThreadTitle } from "workbench-shared/workbench/thread/thread-title";
 import releases from "workbench-shared/state/workbench-presentation-releases";
 import type { DaemonId } from "workbench-shared/workbench/identity";
 import { isDaemonOwnedProject } from "workbench-shared/workbench/project/workbench-project-projection";
@@ -197,7 +198,7 @@ export default class WorkbenchPresentationRepository {
         id: row.id, logicalProjectId: row.logical_project_id,
         target: { daemonId: row.daemon_id, projectId: row.project_id },
         prompt: row.prompt, references: references.get(row.id) ?? [], selection: this.selection(row.selection_json),
-        pinned: Boolean(row.pinned), snoozed: Boolean(row.snoozed),
+        pinned: Boolean(row.pinned), snoozed: Boolean(row.snoozed), title: row.title,
         updatedAt: row.updated_at, revision: row.revision, phase: row.phase,
         launchId: row.launch_id, acceptedThreadId: row.accepted_thread_id,
         attachments: attachments.filter(item => item.draft_id === row.id).map(item => item.kind === "projectFile"
@@ -277,6 +278,7 @@ export default class WorkbenchPresentationRepository {
       case "putDraft": this.putDraft(mutation); break;
       case "deleteDraft": this.deleteDraft(mutation); break;
       case "setDraftPriority": this.setDraftPriority(mutation); break;
+      case "setDraftTitle": this.setDraftTitle(mutation); break;
       case "setLocationsHidden": this.setLocationsHidden(mutation); break;
       case "setThreadSnoozes": this.setThreadSnoozes(mutation); break;
       case "setThreadPins": this.setThreadPins(mutation); break;
@@ -619,6 +621,19 @@ export default class WorkbenchPresentationRepository {
     this.requireDatabase().prepare(`
       UPDATE presentation_drafts SET pinned = ?, snoozed = ?, revision = ? WHERE id = ?
     `).run(input.pinned ? 1 : 0, input.snoozed ? 1 : 0, this.nextRevision(), input.draftId);
+  }
+
+  /** Normalized as a thread title, so a launched draft's thread keeps it unchanged. */
+  private setDraftTitle(input: Extract<PresentationMutation, { kind: "setDraftTitle" }>) {
+    const title = normalizeThreadTitle(input.title);
+    if (!title) throw new Error("A non-empty draft title is required.");
+    const draft = this.draft(input.draftId);
+    if (!draft || draft.phase !== "unsent" || draft.revision !== input.expectedRevision) {
+      throw new Error("Draft changed before its title could be saved.");
+    }
+    if (draft.title === title) return;
+    this.requireDatabase().prepare("UPDATE presentation_drafts SET title = ?, revision = ? WHERE id = ?")
+      .run(title, this.nextRevision(), input.draftId);
   }
 
   private setThreadSnoozes(input: Extract<PresentationMutation, { kind: "setThreadSnoozes" }>) {

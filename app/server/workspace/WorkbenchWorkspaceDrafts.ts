@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchLaunchedDraft: the accepted thread identity a draft launch applied.
- * - default WorkbenchWorkspaceDrafts: validate and launch saved app drafts, led by their composer references, through their durable original owner;
+ * - default WorkbenchWorkspaceDrafts: validate and launch saved app drafts, led by their composer references and named by any rename, through their durable original owner;
  *   deliver their files once the thread exists, publish which reservations are in flight and at what stage, resume a launch that
  *   stopped after creating its thread, and resolve any other reservation no launch is running for (complete, release, or discard).
  */
@@ -266,6 +266,7 @@ export default class WorkbenchWorkspaceDrafts {
         clientMessageId: `launch:${launchId}`, creationContext: context, messageContext: context,
         additionalWritableRoots: options.additionalWritableRoots,
         ...(addressedFeedback.length ? { addressedFeedback } : {}),
+        ...(draft.title ? { title: draft.title } : {}),
       });
       if (!wasSubmitting) {
         presentation.mutate({ kind: "reserveLaunch", draftId, expectedRevision: draft.revision, launchId, selection: profile });

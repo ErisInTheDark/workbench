@@ -341,10 +341,12 @@ test("provider timestamps normalize seconds without double-converting millisecon
   assert.equal(normalizeWorkbenchTimestampMs(1_723_456_789_123), 1_723_456_789_123);
 });
 
-test("draft threshold and title follow prompt text only", () => {
+test("draft threshold follows prompt text; title is the rename, else the prompt's first line", () => {
   assert.equal(countDraftPromptTokens(" one  two\nthree "), 3);
   assert.equal(countDraftPromptTokens("   "), 0);
-  assert.equal(createDraftTitle("\n  First   line \nsecond"), "First line");
+  assert.equal(createDraftTitle({ prompt: "\n  First   line \nsecond" }), "First line");
+  assert.equal(createDraftTitle({ prompt: "\n  First   line \nsecond", title: null }), "First line");
+  assert.equal(createDraftTitle({ prompt: "First line", title: "Login bug" }), "Login bug");
 });
 
 test("thread titles ignore identifier-shaped provider names and prefer the first user preview", () => {

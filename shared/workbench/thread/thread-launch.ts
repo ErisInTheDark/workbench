@@ -34,6 +34,8 @@ export const WorkbenchThreadLaunchRequestSchema = z.object({
   additionalWritableRoots: z.array(z.string().min(1)).optional(),
   /** Feedback references in the first input; the accepted thread records them as addressed. Sent only when present. */
   addressedFeedback: z.array(WorkbenchThreadAddressedFeedbackSchema).min(1).optional(),
+  /** A renamed draft's title, which names the created thread before its first input; sent only when present. */
+  title: z.string().min(1).optional(),
 }).strict();
 export type WorkbenchThreadLaunchRequest= z.infer<typeof WorkbenchThreadLaunchRequestSchema>;
 export const WorkbenchThreadLaunchLocationSchema = z.object({

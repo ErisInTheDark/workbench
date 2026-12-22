@@ -18,7 +18,7 @@ import { admitNativeTranscriptObservations, mapNativeTranscriptObservation } fro
 import { getCodexItemIdentityKind } from "workbench-shared/codex/thread-item-source";
 import type WorkbenchThreadIdentityController from "../../thread/WorkbenchThreadIdentityController";
 import { mapProviderNotification, mapProviderThreadItem } from "./CodexProviderIdentity";
-import { normalizeThreadTitle } from "../../lib/thread-bootstrap";
+import { normalizeThreadTitle } from "workbench-shared/workbench/thread/thread-title";
 import { toThreadPayload, toThreadTurn, toWorkbenchCodexItem, type CodexTurnSource } from "workbench-shared/codex/thread-adapter";
 import type { Thread } from "workbench-shared/codex/generated/app-server/v2/Thread";
 import type { ThreadItem } from "workbench-shared/codex/generated/app-server/v2/ThreadItem";

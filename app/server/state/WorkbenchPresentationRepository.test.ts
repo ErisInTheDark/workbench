@@ -355,6 +355,43 @@ test("draft references persist, survive reference-blind saves, and leave with th
   }
 });
 
+test("a renamed draft keeps its normalized title through autosaves and reopen, and only an unsent current draft renames", async () => {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-presentation-title-");
+  const repository = new WorkbenchPresentationRepository({ databasePath: path.join(temporary.path, "presentation.sqlite3") });
+  try {
+    await repository.start();
+    repository.mutate({ kind: "registerLocations", daemonId: first, hostname: "desktop", catalog: catalog("/desktop/repo") });
+    const logicalProjectId = repository.read().projects[0]!.id;
+    const draft = { id: draftId, logicalProjectId, target: { daemonId: first, projectId }, prompt: "fix it", selection, updatedAt: 1 };
+    const saved = repository.mutate({ kind: "putDraft", draft, expectedRevision: null }).drafts[0]!;
+    assert.equal(saved.title, null);
+    const renamed = repository.mutate({ kind: "setDraftTitle", draftId, expectedRevision: saved.revision,
+      title: "  \"Login   redirect bug.\"  " }).drafts[0]!;
+    assert.equal(renamed.title, "Login redirect bug");
+    assert.equal(repository.mutate({ kind: "setDraftTitle", draftId, expectedRevision: renamed.revision,
+      title: "Login redirect bug" }).drafts[0]!.revision, renamed.revision, "an unchanged title is a no-op");
+    assert.throws(() => repository.mutate({ kind: "setDraftTitle", draftId, expectedRevision: saved.revision, title: "stale" }),
+      /changed/u);
+    assert.throws(() => repository.mutate({ kind: "setDraftTitle", draftId, expectedRevision: renamed.revision, title: " ... " }),
+      /non-empty/u);
+
+    const edited = repository.mutate({ kind: "putDraft", draft: { ...draft, prompt: "fix it now" },
+      expectedRevision: renamed.revision }).drafts[0]!;
+    assert.equal(edited.title, "Login redirect bug", "autosaves never carry or erase the title");
+    await repository.close();
+    await repository.start();
+    assert.equal(repository.read().drafts[0]?.title, "Login redirect bug");
+
+    const reserved = repository.mutate({ kind: "reserveLaunch", draftId, expectedRevision: edited.revision,
+      launchId: crypto.randomUUID(), selection }).drafts[0]!;
+    assert.throws(() => repository.mutate({ kind: "setDraftTitle", draftId, expectedRevision: reserved.revision, title: "late" }),
+      /changed/u, "a submitting draft keeps the title its launch sends");
+  } finally {
+    await repository.close();
+    await temporary.dispose();
+  }
+});
+
 test("launch history publishes only the latest accepted receipt per folder across reopen", async context => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-launch-history-");
   const repository = new WorkbenchPresentationRepository({ databasePath: path.join(temporary.path, "presentation.sqlite3") });

@@ -2,7 +2,8 @@
  * Exports:
  * - WorkbenchTabKindProps: the destination of one tab and the strip's frame facts.
  * - workbenchTabKinds: per-view tab renderers naming the destination with its icon, live state, project row and extra
- *   actions; draft tabs name their prompt and folder like their sidebar row, reading as working while they launch; git tabs
+ *   actions; thread and unsent draft tabs rename in place; draft tabs name their rename or prompt and folder like their
+ *   sidebar row, reading as working while they launch; git tabs
  *   name their changes, commit or stash under their own folder.
  */
 "use client";
@@ -94,7 +95,10 @@ function FileTab({ frame, route }: WorkbenchTabKindProps) {
   );
 }
 
-/** A draft tab names its saved prompt like its sidebar row, and reads as working while its launch connects. */
+/**
+ * A draft tab names its rename or saved prompt like its sidebar row, renames only while unsent, and reads as working while
+ * its launch connects.
+ */
 function useDraftTab(draftId: DraftId | null) {
   const mounted = useContext(WorkbenchClientContext)?.mounted;
   const presentation = mounted?.presentationClient ?? null;
@@ -110,7 +114,10 @@ function useDraftTab(draftId: DraftId | null) {
   const subscribe = useCallback((listener: () => void) => store?.subscribe("summary", listener) ?? (() => {}), [store]);
   const readLaunching = useCallback(() => store?.getSlice("summary").head?.status === "active", [store]);
   const launching = useSyncExternalStore(subscribe, readLaunching, readLaunching);
-  return draftId ? { title: draft ? createDraftTitle(draft.prompt) : "Draft", location, launching } : null;
+  return draftId ? {
+    draftId, title: draft ? createDraftTitle(draft) : "Draft", location, launching,
+    renamable: current?.phase === "unsent" && !launching,
+  } : null;
 }
 
 function ThreadTab({ frame, route }: WorkbenchTabKindProps) {
@@ -124,9 +131,10 @@ function ThreadTab({ frame, route }: WorkbenchTabKindProps) {
   const shown = entry ? describeThreadEntry(entry, { facts: thread?.summary.facts }) : null;
   const title = entry?.title || draft?.title || (target?.kind === "new" ? "New thread" : "Thread");
   const entryThreadId = entry?.threadId ?? null;
-  const rename = entryThreadId && controls ? async (nextTitle: string) => await controls.setThreadTitle({
-    threadId: entryThreadId, title: nextTitle,
-  }) : null;
+  const rename = !controls ? null
+    : entryThreadId ? async (nextTitle: string) => await controls.setThreadTitle({ threadId: entryThreadId, title: nextTitle })
+      : draft?.renamable ? async (nextTitle: string) => await controls.setPresentationDraftTitle(draft.draftId, nextTitle)
+        : null;
   const Icon = shown?.Icon ?? (draft?.launching ? WorkingThreadIcon : DraftThreadIcon);
   const iconClassName = shown?.statusClassName ?? (draft?.launching ? getWorkbenchThreadStatusClassName("working") : undefined);
   const projectId = thread?.location.projectId ?? null;

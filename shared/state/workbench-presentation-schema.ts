@@ -154,14 +154,20 @@ const draftTable = defineTable("presentation_drafts", {
     }),
   ],
 }));
+// A user's rename; unset drafts are named by their prompt.
+const titledDraftTable = evolveTable(draftTable, { add: { title: text() } });
 const drafts = defineTableHistory({
-  current: draftTable,
+  current: titledDraftTable,
   versions: [
     tableVersion({ schemaVersion: releases.initialPresentation.version,
       table: initialDraftTable, migration: createTable(initialDraftTable) }),
     tableVersion({ schemaVersion: releases.convergedIdentity.version,
       table: draftTable, migration: addColumns({
         from: initialDraftTable, to: draftTable, columns: ["pinned", "snoozed"],
+      }) }),
+    tableVersion({ schemaVersion: releases.draftTitles.version,
+      table: titledDraftTable, migration: addColumns({
+        from: draftTable, to: titledDraftTable, columns: ["title"],
       }) }),
   ],
 });

@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchThreadLaunchController: own one durable create-and-first-input attempt per immutable launch ID, rejecting mismatched skill activations before reserving, listing the created thread under its launch and first message, waiting at `created` until every first-input upload reached the new thread, and recording addressed feedback once accepted.
+ * - default WorkbenchThreadLaunchController: own one durable create-and-first-input attempt per immutable launch ID, rejecting mismatched skill activations before reserving, listing the created thread under its launch and first message (named by its draft title when renamed), waiting at `created` until every first-input upload reached the new thread, and recording addressed feedback once accepted.
  */
 import {
   WorkbenchThreadLaunchRequestSchema,
@@ -99,12 +99,13 @@ export default class WorkbenchThreadLaunchController {
     }
   }
 
-  /** Listing is presentation: the thread exists either way, so a failure warns instead of failing the launch. */
+  /** Listing and naming are presentation: the thread exists either way, so a failure warns instead of failing the launch. */
   private async admitCreatedThread(thread: ThreadPayload, request: WorkbenchThreadLaunchRequest) {
     const preview = request.firstInput.find(part => part.type === "text" && part.text.trim());
     try {
       await this.owners.threadState.admitLaunchedThread(request.projectId, thread, {
         launchId: request.launchId, ...(preview?.type === "text" ? { firstMessagePreview: preview.text } : {}),
+        ...(request.title ? { title: request.title } : {}),
       });
     } catch (error) {
       this.owners.log({ source: "THREAD", subject: `${thread.id} launch listing`, status: "failed", error });

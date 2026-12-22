@@ -1026,6 +1026,7 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
     retargetPresentationDraft,
     setPresentationDraftPriority: (id, priority) => sidebar.optimistic({ kind: "draftPriority", draftId: id, ...priority },
       () => presentation.setDraftPriority(id, priority)),
+    setPresentationDraftTitle: (id, title) => presentation.setDraftTitle(id, title),
     savePresentationProjectLayout: (...args) => presentation.saveProjectLayout(...args),
     savePresentationHomeLayout: (...args) => presentation.saveHomeLayout(...args),
     savePresentationHomeAndProjectLayouts: (...args) => presentation.saveHomeAndProjectLayouts(...args),

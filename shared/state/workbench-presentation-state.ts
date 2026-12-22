@@ -3,8 +3,8 @@
  * - PresentationDraftReferenceSchema/PresentationDraftReference: a composer reference a new-thread draft keeps.
  * - PresentationDraftInputSchema/PresentationDraftInput: app-owned unsent content and one concrete target.
  * - PresentationDraftAttachmentSchema/PresentationDraftAttachment: a saved draft image, stored file or project file pointer.
- * - PresentationMutationSchema/PresentationMutation: revision-checked presentation intents, incl. hiding project folders, thread snoozes and pins.
- * - PresentationSnapshotSchema/PresentationSnapshot: app drafts, layout, hidden folders, thread snoozes and pins, and compact accepted-launch history.
+ * - PresentationMutationSchema/PresentationMutation: revision-checked presentation intents, incl. renaming drafts, hiding project folders, thread snoozes and pins.
+ * - PresentationSnapshotSchema/PresentationSnapshot: app drafts (with any rename), layout, hidden folders, thread snoozes and pins, and compact accepted-launch history.
  * - WorkbenchPresentationRevisionEventSchema: compact app presentation change notice.
  * - WorkbenchPresentationImportStatusSchema/WorkbenchPresentationImportStatus: bounded server import progress.
  */
@@ -83,6 +83,8 @@ const draft = PresentationDraftInputSchema.extend({
   phase: z.enum(["importing", "unsent", "submitting", "accepted", "deleted"]),
   pinned: z.boolean().default(false),
   snoozed: z.boolean().default(false),
+  /** The user's rename; null drafts are named by their prompt. */
+  title: z.string().min(1).nullable().optional(),
   launchId: uuid.nullable(),
   acceptedThreadId: z.string().nullable(),
   attachments: z.array(PresentationDraftAttachmentSchema),
@@ -141,6 +143,9 @@ export const PresentationMutationSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("setDraftPriority"), draftId: uuid, expectedRevision: revision,
     pinned: z.boolean(), snoozed: z.boolean(),
+  }).strict(),
+  z.object({
+    kind: z.literal("setDraftTitle"), draftId: uuid, expectedRevision: revision, title: z.string().max(1000),
   }).strict(),
   z.object({
     kind: z.literal("setLocationsHidden"), logicalProjectId: LogicalProjectIdSchema,

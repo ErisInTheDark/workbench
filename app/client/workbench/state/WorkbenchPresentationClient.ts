@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchPresentationClient: own app presentation reads, mutations (incl. hidden project folders), attachment
+ * - default WorkbenchPresentationClient: own app presentation reads, mutations (incl. draft renames, hidden project folders), attachment
  *   transfer, and freshness.
  */
 import type {
@@ -111,6 +111,15 @@ export default class WorkbenchPresentationClient {
     await this.mutate({
       kind: "setDraftPriority", draftId: draft.id, expectedRevision: draft.revision, ...priority,
     });
+  }
+
+  async setDraftTitle(id: string, title: string) {
+    const draft = this.draft(id);
+    if (!draft || draft.phase !== "unsent") throw new Error("The unsent draft is unavailable.");
+    const accepted = (await this.mutate({ kind: "setDraftTitle", draftId: draft.id, expectedRevision: draft.revision, title }))
+      .drafts.find(item => item.id === id)?.title;
+    if (!accepted) throw new Error("The draft title was not saved.");
+    return accepted;
   }
 
   /** Hide or show folders of one logical project in this app's sidebar, threads, counts and folder picker. */
