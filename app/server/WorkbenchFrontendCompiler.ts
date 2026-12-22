@@ -1,6 +1,7 @@
 /*
  * Exports:
  * - WorkbenchFrontendCompilerOptions: repository, output, environment and compiler boundary configuration.
+ * - WORKBENCH_FRONTEND_ENTRY_POINTS: browser bundles the compiler emits, by output name and client source.
  * - default WorkbenchFrontendCompiler: own frontend output, generation identity, compiler lifecycles and per-file
  *   variant-group expansions reused across rebuilds.
  */
@@ -43,6 +44,13 @@ const moduleDirectoryPath = path.dirname(fileURLToPath(import.meta.url));
 const defaultRepositoryRootPath = path.resolve(moduleDirectoryPath, "../..");
 const require = createRequire(import.meta.url);
 const tailwindCliPath = path.join(path.dirname(require.resolve("@tailwindcss/cli/package.json")), "dist", "index.mjs");
+/** Browser bundles by output name (`/assets/<name>.js`), each from its source under `app/client`. */
+export const WORKBENCH_FRONTEND_ENTRY_POINTS = {
+  app: "browser-entry.tsx",
+  "ambient-canvas": "workbench/ambient/ambient-canvas-worker.ts",
+  "voice-capture": "workbench/voice/voice-capture-worklet.ts",
+  "skill-components": "workbench/skills/skill-component-worker.ts",
+} as const;
 const FRONTEND_GENERATION_NAMESPACE = "workbench-frontend-generation";
 const FRONTEND_GENERATION_MODULE_SPECIFIER = "workbench-shared/frontend-generation";
 const STYLESHEET_GENERATION_PATTERN = new RegExp(
@@ -276,11 +284,8 @@ export default class WorkbenchFrontendCompiler {
           WORKBENCH_CODEX_APP_SERVER_URL: this.environment.WORKBENCH_CODEX_APP_SERVER_URL,
         }),
       },
-      entryPoints: {
-        app: path.join(this.appDirectoryPath, "browser-entry.tsx"),
-        "voice-capture": path.join(this.appDirectoryPath, "workbench", "voice", "voice-capture-worklet.ts"),
-        "skill-components": path.join(this.appDirectoryPath, "workbench", "skills", "skill-component-worker.ts"),
-      },
+      entryPoints: Object.fromEntries(Object.entries(WORKBENCH_FRONTEND_ENTRY_POINTS)
+        .map(([name, source]) => [name, path.join(this.appDirectoryPath, source)])),
       format: "esm",
       jsx: "automatic",
       loader: {

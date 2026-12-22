@@ -15,7 +15,17 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import WorkbenchProcessLogger from "workbench-shared/process/WorkbenchProcessLogger";
-import WorkbenchFrontendCompiler from "./WorkbenchFrontendCompiler.ts";
+import WorkbenchFrontendCompiler, { WORKBENCH_FRONTEND_ENTRY_POINTS } from "./WorkbenchFrontendCompiler.ts";
+
+/** Stubs every bundle but `app`, so each test writes only the browser entry it exercises. */
+async function writeWorkerEntryStubs(clientDirectoryPath: string) {
+  for (const [name, source] of Object.entries(WORKBENCH_FRONTEND_ENTRY_POINTS)) {
+    if (name === "app") continue;
+    const filePath = path.join(clientDirectoryPath, source);
+    await mkdir(path.dirname(filePath), { recursive: true });
+    await writeFile(filePath, `console.log(${JSON.stringify(name)});`);
+  }
+}
 
 async function assertFile(filePath: string) {
   assert.equal((await stat(filePath)).isFile(), true, `${filePath} should be a file`);
@@ -29,9 +39,7 @@ test("grouped classes appear in browser output and generated Tailwind CSS", asyn
   const tailwindCssPath = path.join(path.dirname(require.resolve("tailwindcss/package.json")), "index.css")
     .replaceAll("\\", "/");
   await mkdir(path.join(clientDirectoryPath, "static"), { recursive: true });
-  await mkdir(path.join(clientDirectoryPath, "workbench", "voice"), { recursive: true });
-  await mkdir(path.join(clientDirectoryPath, "workbench", "skills"), { recursive: true });
-  await writeFile(path.join(clientDirectoryPath, "workbench", "skills", "skill-component-worker.ts"), "console.log('components');");
+  await writeWorkerEntryStubs(clientDirectoryPath);
   await writeFile(path.join(clientDirectoryPath, "static", "index.html"), "<div></div>");
   await writeFile(path.join(clientDirectoryPath, "browser-entry.tsx"), [
     'document.body.className = "hover:(bg-red-500 text-white) [& li > details > summary]:(flex cursor-pointer)";',
@@ -40,7 +48,6 @@ test("grouped classes appear in browser output and generated Tailwind CSS", asyn
     "  transform .5s",
     "]`);",
   ].join("\n"));
-  await writeFile(path.join(clientDirectoryPath, "workbench", "voice", "voice-capture-worklet.ts"), "console.log('voice');");
   await writeFile(path.join(clientDirectoryPath, "tailwind.css"), `@import "${tailwindCssPath}";\n@source "./";\n`);
   const compiler = new WorkbenchFrontendCompiler({
     logger: quietLogger(),
@@ -233,13 +240,10 @@ test("a native source event rebuilds real esbuild output after creating a missin
   const repositoryRootPath = temporary.path;
   const client = path.join(repositoryRootPath, "app/client");
   await mkdir(path.join(client, "static"), { recursive: true });
-  await mkdir(path.join(client, "workbench/voice"), { recursive: true });
-  await mkdir(path.join(client, "workbench/skills"), { recursive: true });
-  await writeFile(path.join(client, "workbench/skills/skill-component-worker.ts"), "console.log('components');");
+  await writeWorkerEntryStubs(client);
   await writeFile(path.join(client, "static/index.html"), "<main></main>");
   await writeFile(path.join(client, "browser-entry.tsx"), "console.log('initial');");
   await writeFile(path.join(client, "tailwind.css"), "");
-  await writeFile(path.join(client, "workbench/voice/voice-capture-worklet.ts"), "console.log('voice');");
   const tools = compilerTools();
   const failed = Promise.withResolvers<void>();
   let built = Promise.withResolvers<void>();
