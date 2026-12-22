@@ -8,8 +8,9 @@
  *   queue wait, its yield window and whether it yielded.
  * - WorkbenchShellWaitLink/WorkbenchMcpShellWaitCommandItem/getWorkbenchMcpShellWaitCommandItem/readWorkbenchShellWaitShellId:
  *   draw a `shell_wait` as the yielded command it collects, with the wait's own timing and outcome.
+ * - getWorkbenchShellWaitSummaryDisplay: an unnamed wait's summary, naming the shell it collects.
  * - WorkbenchShellWaitTarget/readWorkbenchShellWaitTarget: the shell a wait collects, from its loaded row or the command
- *   the wait names when that row is out of view.
+ *   the wait names when that row is out of view; unnamed when nothing names it.
  * - readMcpTextContent: one MCP result content part's text.
  * - isWorkbenchFileRemoval/getWorkbenchFileRemovalChanges: present wb rm calls as file-change deletes.
  * - isUserStoppableWorkbenchMcpCall: a running wb call the user can stop from its own row.
@@ -68,6 +69,8 @@ export type WorkbenchMcpShellCommandItem = CommandExecutionItem & {
 export interface WorkbenchShellWaitLink {
   ended: "collected" | "yielded" | null;
   shellItemId: string;
+  /** Nothing names the collected command, so the wait reads as itself, naming the shell. */
+  unnamed?: true;
 }
 
 /** A `shell_wait` drawn as the command it collects, with the wait's own timing and outcome. */
@@ -176,9 +179,12 @@ function readShellWaitEnd(item: McpToolCallItem): WorkbenchShellWaitLink["ended"
   return WorkbenchShellResultSchema.safeParse(item.result?.structuredContent).success ? "collected" : null;
 }
 
-/** The shell a `shell_wait` collects, as far as the wait can tell: its row when loaded, else the command it names. */
+/**
+ * The shell a `shell_wait` collects, as far as the wait can tell: its row when loaded, else the command it names; a null
+ * command when nothing does, as on older transcripts or once the wait's result expired.
+ */
 export interface WorkbenchShellWaitTarget {
-  command: string;
+  command: string | null;
   cwd: string;
   id: string;
   shell: CommandShell;
@@ -186,7 +192,7 @@ export interface WorkbenchShellWaitTarget {
 
 /**
  * The loaded shell row says it all; out of view, the wait's own row names the command once finished, and the live
- * yielded shell while it waits. Null when nothing names the command, as on older transcripts.
+ * yielded shell while it waits. Null only for a call that is not a wait on a shell id.
  */
 export function readWorkbenchShellWaitTarget(
   wait: McpToolCallItem,
@@ -196,8 +202,7 @@ export function readWorkbenchShellWaitTarget(
   if (!shellId) return null;
   const loaded = shellRow ? getWorkbenchMcpShellCommandItem(shellRow, fallbackCwd) : null;
   if (loaded) return loaded;
-  const command = readStructuredField(wait, "command") ?? liveCommand;
-  if (!command) return null;
+  const command = readStructuredField(wait, "command") ?? (liveCommand || null);
   const result = WorkbenchShellResultSchema.safeParse(wait.result?.structuredContent);
   const cwd = result.success ? result.data.cwd : fallbackCwd;
   return { command, cwd, id: shellId, shell: (result.success ? result.data.shell : null) ?? inferWorkbenchShellFromCwd(cwd) };
@@ -213,7 +218,7 @@ export function getWorkbenchMcpShellWaitCommandItem(
     : null;
   return {
     aggregatedOutput: result.success ? getWorkbenchShellAggregatedOutput(result.data) : failureText ?? "",
-    command: shell.command,
+    command: shell.command ?? "",
     commandActions: [],
     cwd: shell.cwd,
     durationMs: wait.durationMs,
@@ -223,12 +228,19 @@ export function getWorkbenchMcpShellWaitCommandItem(
     processId: null,
     scriptPath: null,
     shell: shell.shell,
-    shellWait: { ended: readShellWaitEnd(wait), shellItemId: shell.id },
+    shellWait: { ended: readShellWaitEnd(wait), shellItemId: shell.id, ...(shell.command === null ? { unnamed: true as const } : {}) },
     source: "agent",
     status: wait.status,
     type: "commandExecution",
     ...(wait.resultExpiredAt !== undefined ? { resultExpiredAt: wait.resultExpiredAt } : {}),
   };
+}
+
+/** An unnamed wait's own summary, naming the shell it collects; null when the wait reads as its command. */
+export function getWorkbenchShellWaitSummaryDisplay(link: WorkbenchShellWaitLink | undefined): ThreadCommandSummaryDisplay | null {
+  return link?.unnamed
+    ? getWorkbenchMcpCommandDisplay({ argumentsValue: { shellId: link.shellItemId }, server: "wb", tool: WORKBENCH_SHELL_WAIT_MCP_TOOL_NAME })
+    : null;
 }
 
 export function isWorkbenchFileRemoval(item: ThreadItem): item is McpToolCallItem & { tool: "rm" } {

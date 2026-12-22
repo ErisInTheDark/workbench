@@ -934,8 +934,13 @@ export function getWorkbenchCommandRoute(
       );
     }
     // Shown only when the yielded shell is not in view; otherwise the wait draws as that shell's command.
-    case "shell_wait":
-      return simple("workbench-cli.shell-wait", actionTarget("Waiting for ", "a shell"), actionTarget("Waited for ", "a shell"));
+    case "shell_wait": {
+      const shellId = readString(args.shellId);
+      const target = (action: string) => shellId
+        ? [CommandMatcher.Text(`${action} shell `), CommandMatcher.Code(shellId)]
+        : actionTarget(`${action} `, "a shell");
+      return simple("workbench-cli.shell-wait", target("Waiting for"), target("Waited for"));
+    }
     // The stopped shell's own row shows the stop.
     case "shell_stop":
       return hidden("workbench-cli.shell-stop");

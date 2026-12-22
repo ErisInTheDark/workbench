@@ -49,8 +49,8 @@ export default function ThreadCommandDisplay({ approval = null, command, display
       ) : null}
       {detailRows.length ? <ThreadCommandDetailRows rows={detailRows} /> : null}
       {children !== undefined ? children : browse ? <ThreadCommandDetails command={command} output={output} previewHeight={previewHeight} />
-        : display.hideCommandOutput && (detailRows.length > 0 || !output?.trim()) ? null
-          : <ThreadCodeDisplay header={<ThreadCommandHeader command={command} surface="framed" />} output={output?.trim() || undefined} preview previewHeight={previewHeight} variant="plain" />}
+        : (display.hideCommandOutput && detailRows.length > 0) || ((display.hideCommandOutput || !command) && !output?.trim()) ? null
+          : <ThreadCodeDisplay header={command ? <ThreadCommandHeader command={command} surface="framed" /> : undefined} output={output?.trim() || undefined} preview previewHeight={previewHeight} variant="plain" />}
     </ThreadStepRow>
   );
 }

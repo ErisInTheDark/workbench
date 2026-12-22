@@ -396,11 +396,11 @@ test("a shell wait renders as a copy of the yielded shell it collects, with the 
   const unnamed = mcp("wait-old", "shell_wait", { shellId: "gone" });
   const outOfView = buildRenderableBlocks([recorded, live, unnamed], {}, "C:/project", new Map([["running", "pnpm test"]]))
     .flatMap(getRenderableBlockItems) as CommandItem[];
-  assert.deepEqual(outOfView.map(item => [item.id, item.type, item.command, item.cwd, item.shellWait?.shellItemId]), [
-    ["wait-recorded", "commandExecution", "pnpm lint", "C:/repo", "elsewhere"],
-    ["wait-live", "commandExecution", "pnpm test", "C:/project", "running"],
-    ["wait-old", "mcpToolCall", undefined, undefined, undefined],
-  ], "a wait with no evidence of its command stays an ordinary wb step");
+  assert.deepEqual(outOfView.map(item => [item.id, item.type, item.command, item.cwd, item.shellWait]), [
+    ["wait-recorded", "commandExecution", "pnpm lint", "C:/repo", { ended: "collected", shellItemId: "elsewhere" }],
+    ["wait-live", "commandExecution", "pnpm test", "C:/project", { ended: null, shellItemId: "running" }],
+    ["wait-old", "commandExecution", "", "C:/project", { ended: null, shellItemId: "gone", unnamed: true }],
+  ], "a wait with no evidence of its command still draws as a wait, unnamed");
 });
 
 test("consecutive non-final agent messages share one commentary block until another row intervenes", () => {

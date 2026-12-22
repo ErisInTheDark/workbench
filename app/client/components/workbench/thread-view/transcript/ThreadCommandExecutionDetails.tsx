@@ -2,7 +2,8 @@
  * Exports:
  * - default ThreadCommandExecutionDetails: one shell command through its dedicated renderer (feedback, todo, vis, git arc,
  *   subagent, message) or as a step row opening onto its output, Browse steps, checkpoint changes or a skill's call
- *   component; running wb shells and the waits collecting them can be stopped.
+ *   component; running wb shells and the waits collecting them can be stopped, and a wait whose command nothing names
+ *   reads as itself.
  */
 "use client";
 
@@ -64,6 +65,7 @@ import ThreadVisCommandItem from "../ThreadVisCommandItem";
 import ThreadWebCommandItem from "../ThreadWebCommandItem";
 import ThreadHtmlCommandItem from "../ThreadHtmlCommandItem";
 import { parseWorkbenchHtmlCommand, parseWorkbenchWebCommand } from "../../../../workbench/thread/command-matchers/workbench-cli";
+import { getWorkbenchShellWaitSummaryDisplay } from "../../../../workbench/thread/command-matchers/workbench-mcp";
 import { getBrowseItemSteps } from "../thread-browse-steps";
 import { readThreadGitArcProposalTranscriptItem } from "../thread-git-arc-presentation";
 import type { CommandItem } from "../thread-render-blocks";
@@ -143,16 +145,17 @@ export default function ThreadCommandExecutionDetails ({
   const waits = item.yieldMs !== undefined || Boolean(item.shellWait);
   const yielded = readYielded(item, useThreadItemShellYielded(item.id));
   const outcomeCommandDisplay = useMemo(() => {
-    const display = commandDisplay.summaryParts.length || !item.resultExpiredAt ? commandDisplay : {
-      ...commandDisplay,
-      ongoingSummaryParts: [{ clamp: true, text: commandDisplay.unwrappedCommand, type: "text" as const, variant: "code" as const }],
-      ongoingSummaryText: commandDisplay.unwrappedCommand,
-      summaryKind: "raw" as const,
-      summaryParts: [{ clamp: true, text: commandDisplay.unwrappedCommand, type: "text" as const, variant: "code" as const }],
-      summaryText: commandDisplay.unwrappedCommand,
-    };
+    const display = getWorkbenchShellWaitSummaryDisplay(item.shellWait)
+      ?? (commandDisplay.summaryParts.length || !item.resultExpiredAt ? commandDisplay : {
+        ...commandDisplay,
+        ongoingSummaryParts: [{ clamp: true, text: commandDisplay.unwrappedCommand, type: "text" as const, variant: "code" as const }],
+        ongoingSummaryText: commandDisplay.unwrappedCommand,
+        summaryKind: "raw" as const,
+        summaryParts: [{ clamp: true, text: commandDisplay.unwrappedCommand, type: "text" as const, variant: "code" as const }],
+        summaryText: commandDisplay.unwrappedCommand,
+      });
     return getThreadCommandOutcomeDisplay(display, commandOutcome);
-  }, [commandDisplay, commandOutcome, item.resultExpiredAt]);
+  }, [commandDisplay, commandOutcome, item.resultExpiredAt, item.shellWait]);
   const approval = useThreadItemApproval(item.id);
   const browseResultEntries = turn.browseResultEntries;
   const commandDetailRows = useMemo(

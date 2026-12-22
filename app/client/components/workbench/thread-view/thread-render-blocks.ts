@@ -498,7 +498,7 @@ export function buildRenderableBlocks(
         fallbackCwd, liveCommand: yieldedShells.get(shellId), shellRow: shellCalls.get(shellId),
       });
       if (waitedCommand) {
-        if (!isHiddenCommandExecution(waitedCommand.command)) commands(getWorkbenchMcpShellWaitCommandItem(item, waitedCommand));
+        if (waitedCommand.command === null || !isHiddenCommandExecution(waitedCommand.command)) commands(getWorkbenchMcpShellWaitCommandItem(item, waitedCommand));
         continue;
       }
       const route = getWorkbenchMcpCommandRoute({ argumentsValue: item.arguments, context, item, server: item.server, tool: item.tool });
