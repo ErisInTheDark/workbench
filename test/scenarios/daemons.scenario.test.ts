@@ -16,9 +16,10 @@ import { WorkspaceThreadActionResultSchema } from "../../shared/workbench/worksp
 import IsolatedWorkbench from "./IsolatedWorkbench";
 import FakeThreadModelServer, { type FakeThreadAction } from "./FakeThreadModelServer";
 import ProviderThreadJourney from "./ProviderThreadJourney";
-import { fakeCodexTool, SCENARIO_COMPLETION, SCENARIO_NAMES, SCENARIO_SUBAGENT_COMPLETION } from "./provider-boundary-journey";
+import { fakeCodexTool, SCENARIO_COMPLETION, SCENARIO_NAMES, SCENARIO_SUBAGENT_COMPLETION, SCENARIO_TITLE } from "./provider-boundary-journey";
 
 const STALL_MS = 120_000;
+const TOP_LEVEL = { names: SCENARIO_NAMES, ...SCENARIO_TITLE };
 
 /** The kind of remote target a network prompt names, or null when it is not a network prompt. */
 function networkTargetKind(request: WorkbenchUserInputRequest) {
@@ -48,7 +49,7 @@ async function codexProfile(): Promise<WorkbenchComposerProfile> {
 function turn({ incoming = [], steps = [], subagent = false, text }: {
   incoming?: readonly string[]; steps?: readonly FakeThreadAction[]; subagent?: boolean; text: string;
 }): FakeThreadAction[] {
-  const completion = subagent ? SCENARIO_SUBAGENT_COMPLETION : SCENARIO_COMPLETION;
+  const completion = subagent ? SCENARIO_SUBAGENT_COMPLETION : { ...SCENARIO_COMPLETION, ...TOP_LEVEL };
   const [first, ...rest] = [...steps, { tool: { nameSuffix: "thread_state", arguments: completion } }, { text }] as FakeThreadAction[];
   return [incoming.length ? { ...first!, requiredPromptText: incoming } : first!, ...rest];
 }
@@ -107,15 +108,25 @@ async function settled(fakes: readonly FakeThreadModelServer[], journey: Provide
 
 interface Followed { name: string; runtime: IsolatedWorkbench; projectId: string; threadId: string; journey: ProviderThreadJourney }
 
-/** Each thread's latest durable turn; full histories remain in the retained scenario diagnostics. */
+/** A tool answer's text: MCP results carry it in content parts. */
+function answerText(result: unknown) {
+  const parts = (result as { content?: Array<{ text?: unknown }> } | null)?.content;
+  return Array.isArray(parts) ? parts.map(part => String(part.text ?? "")).join(" ") : JSON.stringify(result);
+}
+
+/**
+ * Each followed thread's last two durable turns with prompts and tool answers, since the isolated installations and
+ * their transcripts are deleted after a run: a refused call ends one turn and its consequence starts the next.
+ */
 async function describeThreads(followed: readonly Followed[]) {
   for (const { name, runtime, projectId, threadId } of followed) {
     const journey = new ProviderThreadJourney(runtime, "codex", projectId, threadId, AbortSignal.timeout(30_000));
     try {
-      const turns = (await journey.durable()).turns.slice(-1).map(turn => `${turn.status}: ${turn.items.map(item => {
-        const { type, tool, text, result, error, arguments: args } = item as Record<string, unknown>;
-        const brief = JSON.stringify({ tool, args, text, result, error }).replace(/\\n/gu, " ");
-        return `${String(type)} ${brief.slice(0, 600)}`;
+      const turns = (await journey.durable()).turns.slice(-2).map(turn => `${turn.status}: ${turn.items.map(item => {
+        const { type, tool, text, content, result, error } = item as Record<string, unknown>;
+        const said = typeof text === "string" ? text : Array.isArray(content) ? answerText({ content }) : "";
+        const answer = result !== undefined || error ? ` -> ${error ? JSON.stringify(error) : answerText(result)}` : "";
+        return `${String(type)}${tool ? ` ${String(tool)}` : ""} ${said}${answer}`.replace(/\s+/gu, " ").slice(0, 300);
       }).join("\n    ")}`);
       console.error(`[threads] ${name}\n  ${turns.join("\n  ")}`);
     } catch (error) {
@@ -350,7 +361,7 @@ test("threads on two daemons network only through the app relay and the target's
 
     mark("a remote child's Git claim wait wakes its parent without ending the child");
     fakeB.enqueue(turn({ steps: [
-      tool("thread_state", { mode: "Inspect", names: SCENARIO_NAMES }),
+      tool("thread_state", { mode: "Inspect", ...TOP_LEVEL }),
       tool("git_plan_start", { intentName: "hold claim-wait fixture", addPaths: ["claim-wait-proof.txt"] }),
     ], text: "Holding the fixture claim." }));
     const blockerId = await b.launchDraft(projectB.id, selection(profile), "Hold a fixture claim.");
@@ -407,10 +418,15 @@ test("threads on two daemons network only through the app relay and the target's
     await settled(fakes, tJourney, "Observed and resolved the remote claim wait.");
 
     mark("M mirrors its claim into B's folder after approval; B's threads are denied it, M's shell runs on tower, stop frees it");
+    // Mirrors measure both folders against their HEAD, and a fresh library has no commits yet.
+    await Promise.all([a, b].map(runtime => IsolatedWorkbench.command("git", [
+      "-c", "user.name=scenario", "-c", "user.email=scenario@example.invalid", "-c", "commit.gpgsign=false",
+      "commit", "--allow-empty", "--no-verify", "-q", "-m", "scenario base",
+    ], path.join(runtime.root, "library"), process.env, signal)));
     const mirrorCall = (toolName: string, args: Record<string, unknown> = {}) =>
       fakeCodexTool("mcp_call", { server: "wb", tool: toolName, arguments: args });
     fakeA.enqueue(turn({ steps: [
-      tool("thread_state", { mode: "Inspect", names: SCENARIO_NAMES }),
+      tool("thread_state", { mode: "Inspect", ...TOP_LEVEL }),
       tool("git_plan_start", { intentName: "mirror fixture", addPaths: ["mirror-proof.txt"] }),
       mirrorCall("git_mirror_start", { to: "tower" }),
     ], text: "Mirroring." }));
@@ -424,7 +440,7 @@ test("threads on two daemons network only through the app relay and the target's
     assert.match(started, /Mirroring into tower:/u, `M must mirror into B's folder: ${started.slice(0, 400)}`);
 
     fakeB.enqueue(turn({ steps: [
-      tool("thread_state", { mode: "Inspect", names: SCENARIO_NAMES }),
+      tool("thread_state", { mode: "Inspect", ...TOP_LEVEL }),
       tool("git_plan_start", { intentName: "grab mirrored path", addPaths: ["mirror-proof.txt"] }),
     ], text: "Tried the mirrored path." }));
     const grabberId = await b.launchDraft(projectB.id, selection(profile), "Claim the mirrored path.");

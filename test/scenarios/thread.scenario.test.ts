@@ -28,7 +28,7 @@ import { runProviderSwitch } from "./provider-switch-journey";
 import { parseThreadTestArguments, type ThreadTestMode } from "../thread-test-arguments";
 import {
   createProviderBoundaryJourney, PROVIDER_SEARCH_PROOF, PROVIDER_SEARCH_PROOF_FILE, PROVIDER_SHELL_PROOF_FILE,
-  fakeCodexTool, fakeOpenCodeDirectTool, SCENARIO_COMPLETION, SCENARIO_IMPLEMENT, SCENARIO_READ, type ProviderBoundaryToolNames,
+  fakeCodexTool, fakeOpenCodeDirectTool, SCENARIO_COMPLETION, SCENARIO_READ, scenarioImplement, type ProviderBoundaryToolNames,
 } from "./provider-boundary-journey";
 import { OPENCODE_COMMENTARY_TOOL_NAME } from "../../daemon/server/providers/opencode/opencode-workbench-rpc";
 import { CLAUDE_COMMENTARY_TOOL_NAME } from "../../daemon/server/providers/claude/claude-commentary-tool";
@@ -143,6 +143,8 @@ async function verifyOpenCodeSteerCuts(input: {
       "checking each one twice. Only after that, reply with the count.",
     ].join(" "));
     try {
+      // A titleless top-level thread's thread_state calls are refused; its first one comes only after the steer.
+      await runtime.daemon.threads.title({ threadId, title: `${model} steer` });
       const { thread } = await runtime.daemon.threads.page({ threadId, cursor: null });
       assert.equal(thread.model, model);
       const turnId = thread.turns.at(-1)?.id;
@@ -216,8 +218,9 @@ async function verifyCodexMachineArcs(input: {
   try {
     const daemonProject = (await runtime.waitForProjects([])).find(project => project.kind === "daemon");
     assert.ok(daemonProject, "The clone catalogue must offer its daemon project");
+    const { data: checklists } = await runtime.daemon.proofOfWork.read({ projectId: daemonProject.id });
     fakeModel.enqueue([
-      ...SCENARIO_IMPLEMENT.map(state => ({ ...state.mode === "Implement" ? { text: "Plan: change the file." } : {}, tool: { nameSuffix: "thread_state", arguments: state } })),
+      ...scenarioImplement(checklists).map(state => ({ ...state.mode === "Implement" ? { text: "Plan: change the file." } : {}, tool: { nameSuffix: "thread_state", arguments: state } })),
       // Git arc tools are direct Codex tools, not code-mode ones.
       { tool: { nameSuffix: "git_plan_start", arguments: { intentName: "Machine edit", addPaths: [display] } } },
       { tool: { nameSuffix: "apply_patch", input: `*** Begin Patch\n*** Update File: ${display}\n@@\n-before\n+after\n*** End Patch\n` } },
@@ -424,8 +427,13 @@ async function verifyCodexFirstTurn(
     assert.equal(read.thread.reasoningEffort, profile.reasoningEffort);
     const items = read.thread.turns.flatMap(turn => turn.items);
     // The shell's output reaches the agent as structured stdout beside its exit-code text.
-    const shells = items.flatMap(item => item.type === "mcpToolCall" && item.tool === "shell"
-      ? [{ status: item.status, result: JSON.stringify(item.result ?? null).slice(0, 400) }] : []);
+    const shells = items.flatMap(item => {
+      if (item.type !== "mcpToolCall" || item.tool !== "shell") return [];
+      const result = item.result as { content?: Array<{ text?: unknown }>; structuredContent?: { stdout?: unknown; stderr?: unknown } } | null;
+      const text = (result?.content ?? []).map(part => String(part.text ?? "")).join(" ").slice(0, 400);
+      const output = result?.structuredContent;
+      return [{ status: item.status, text, stdout: String(output?.stdout ?? "").slice(0, 2000), stderr: String(output?.stderr ?? "").slice(0, 2000) }];
+    });
     assert.ok(items.some(item => item.type === "mcpToolCall" && item.tool === "shell"
       && item.status === "completed" && JSON.stringify(item.result).includes(gate.gateProof)),
     `Held Workbench shell result must contain the command proof; shells: ${JSON.stringify(shells)}`);

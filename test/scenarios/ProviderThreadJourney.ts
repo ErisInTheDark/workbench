@@ -6,12 +6,15 @@
  */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 
 import type { WorkbenchComposerProfile, WorkbenchPendingUserInputRequest } from "../../shared/types";
 import type { TranscriptTextUpdate } from "../../shared/workbench/transcript/thread-transcript-stream";
 import { projectWorkbenchTranscript } from "../../shared/workbench/transcript/workbench-transcript-projection";
 import { isThreadStatusActive } from "../../shared/workbench/thread/thread-runtime-state";
 import IsolatedWorkbench from "./IsolatedWorkbench";
+
+const PROVIDER_STATUS_POLL_MS = 250;
 
 export class SharedRuntimeCheckpoints {
   private phase = 0;
@@ -158,18 +161,18 @@ export default class ProviderThreadJourney {
 
   /**
    * Thread-scoped provider events never reach clients, so a provider's own settlement is read from its thread status:
-   * the durable turn can read interrupted while the provider still reports the turn active.
+   * the durable turn can read interrupted while the provider still reports the turn active. No client event follows that
+   * status changing, so it is re-read on an interval rather than on events.
    */
   async waitProviderIdle() {
     let reported: string | null = null;
-    return await this.waitForFact(
-      async () => (await this.runtime.daemon.threads.page({ threadId: this.threadId, cursor: null })).thread,
-      thread => {
-        const status = JSON.stringify(thread.status);
-        if (status !== reported) this.runtime.markPhase(`${this.provider}: provider status ${(reported = status).slice(0, 200)}`);
-        return !isThreadStatusActive(thread.status);
-      },
-    );
+    for (;;) {
+      const { thread } = await this.runtime.daemon.threads.page({ threadId: this.threadId, cursor: null });
+      const status = JSON.stringify(thread.status);
+      if (status !== reported) this.runtime.markPhase(`${this.provider}: provider status ${(reported = status).slice(0, 200)}`);
+      if (!isThreadStatusActive(thread.status)) return thread;
+      await delay(PROVIDER_STATUS_POLL_MS, undefined, { signal: this.signal });
+    }
   }
 
   async readRetainedQuestions() {

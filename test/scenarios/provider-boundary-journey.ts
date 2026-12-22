@@ -5,7 +5,8 @@
  * - PROVIDER_SHELL_PROOF_FILE: isolated project file written through the provider shell boundary.
  * - SCENARIO_NAMES/SCENARIO_READ: the candidates every top-level thread_state call names itself from, and a read carrying them.
  * - SCENARIO_COMPLETION/SCENARIO_SUBAGENT_COMPLETION: thread_state arguments that complete a top-level or subagent default-workflow task.
- * - SCENARIO_IMPLEMENT: thread_state steps entering implementation for scripted file edits.
+ * - SCENARIO_TITLE: the title top-level calls of threads nothing else titles carry.
+ * - scenarioImplement: thread_state steps entering implementation for scripted file edits, from the daemon's checklists.
  * - fakeCodexTool: script a Workbench tool through Codex code mode.
  * - fakeOpenCodeTool: script a Workbench tool through OpenCode's execute tool.
  * - fakeOpenCodeDirectTool: script a non-code-mode tool through OpenCode's wbex namespace.
@@ -16,6 +17,7 @@
  */
 import { WORKBENCH_TURN_END_MARKER } from "../../shared/workbench/thread/thread-turn-end-marker";
 import { CLAUDE_COMMENTARY_HINT } from "../../daemon/server/providers/claude/ClaudeCommentaryNudge";
+import type { ProofOfWorkChecklist } from "../../shared/workbench/thread/proof-of-work";
 import type { FakeThreadAction } from "./FakeThreadModelServer";
 
 export const PROVIDER_SEARCH_PROOF = "workbench-provider-search-proof";
@@ -24,8 +26,10 @@ export const PROVIDER_SHELL_PROOF_FILE = ".workbench-provider-shell-proof";
 /**
  * A top-level thread names itself on its first thread_state call, and listing its name again is accepted, so every top-level
  * call carries these. Enough for every top-level thread one scenario daemon holds unsettled; subagents never pass them.
+ * Agent names are letters only, so candidates count in base-26 letters.
  */
-export const SCENARIO_NAMES = Array.from({ length: 64 }, (_, index) => `agent-${index + 1}`);
+export const SCENARIO_NAMES = Array.from({ length: 64 }, (_, index) =>
+  `Agent${String.fromCharCode(97 + Math.floor(index / 26), 97 + (index % 26))}`);
 /** A top-level thread_state read. */
 export const SCENARIO_READ = { names: SCENARIO_NAMES };
 /** The default workflow completes only alongside Review, which needs its checklist resolved. */
@@ -37,22 +41,24 @@ export const SCENARIO_SUBAGENT_COMPLETION = {
   status: "completed",
 };
 export const SCENARIO_COMPLETION = { ...SCENARIO_SUBAGENT_COMPLETION, names: SCENARIO_NAMES };
-/** Threads start under Inspect's rules, so scripted edits first pass Brief and Implement with every item not applicable; Implement also needs a message sent after entering Brief. */
-export const SCENARIO_IMPLEMENT = [
-  {
-    notApplicable: [
-      "plan.requested_result", "plan.useful_result", "plan.existing_behavior", "plan.executable_path", "plan.failure_cases",
-      "plan.competing_explanations", "plan.verification", "plan.dead_code",
-      "quality.think_wider", "quality.avoid_tiny_patching", "quality.code_is_not_sacred", "quality.comments", "quality.refactor",
-      "quality.nearby_smells", "quality.boil_the_ocean", "quality.push_back", "quality.local_preference", "quality.dedupe",
-      "quality.migration", "quality.complexity", "quality.lifecycle", "quality.mirror_state", "quality.external_weirdness",
-      "quality.compiler_safety",
-    ],
-    mode: "Brief",
-    names: SCENARIO_NAMES,
-  },
-  { notApplicable: ["approval.user_approved"], mode: "Implement" },
-];
+/**
+ * A titleless top-level thread's thread_state calls are refused, so a thread nothing else titles passes this on every
+ * top-level call; repeating its own title is a no-op.
+ */
+export const SCENARIO_TITLE = { title: "Scenario task" };
+/**
+ * Threads start under Inspect's rules, so scripted edits first pass Brief and Implement with every gating item of the
+ * daemon's own `checklists` not applicable, the first call titling the fresh thread; Implement also needs a message sent
+ * after entering Brief.
+ */
+export function scenarioImplement(checklists: readonly ProofOfWorkChecklist[]) {
+  const items = (...families: string[]) => checklists.filter(checklist => families.includes(checklist.id))
+    .flatMap(checklist => checklist.items.map(item => item.id));
+  return [
+    { notApplicable: items("plan", "quality"), mode: "Brief", names: SCENARIO_NAMES, ...SCENARIO_TITLE },
+    { notApplicable: items("approval"), mode: "Implement" },
+  ];
+}
 
 export interface ProviderBoundaryToolNames {
   search: string;
@@ -94,13 +100,14 @@ export function fakeOpenCodeDirectTool(name: string, args: Record<string, unknow
 
 type Provider = "codex" | "opencode" | "claude";
 
-/** The shortest scripted turn each provider accepts as completed, quoting `proof`. */
+/** The shortest scripted turn each provider accepts as completed, quoting `proof`, for a thread nothing else titles. */
 export function fakeCompletedTurn(provider: Provider, proof: string): FakeThreadAction[] {
-  if (provider === "codex") return [{ tool: { nameSuffix: "thread_state", arguments: SCENARIO_COMPLETION } }, { text: proof }];
+  const completion = { ...SCENARIO_COMPLETION, ...SCENARIO_TITLE };
+  if (provider === "codex") return [{ tool: { nameSuffix: "thread_state", arguments: completion } }, { text: proof }];
   // OpenCode samples again after the completion tool's result; an empty answer ends its loop, as in the shared final turn.
-  if (provider === "opencode") return [fakeOpenCodeDirectTool("thread_state", SCENARIO_COMPLETION, proof), { text: "" }];
+  if (provider === "opencode") return [fakeOpenCodeDirectTool("thread_state", completion, proof), { text: "" }];
   return [
-    { text: proof, tool: { nameSuffix: "thread_state", arguments: SCENARIO_COMPLETION } },
+    { text: proof, tool: { nameSuffix: "thread_state", arguments: completion } },
     { text: "Done.", bare: true },
     { text: WORKBENCH_TURN_END_MARKER, bare: true, requiredPromptText: [CLAUDE_COMMENTARY_HINT] },
   ];
