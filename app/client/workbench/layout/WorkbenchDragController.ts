@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - WorkbenchDropTargetRegistration/WorkbenchDropTargetHandle/WorkbenchDropTargetSnapshot: target registration and scoped live-selection contracts. Keywords: drag, drop, pointer, target.
- * - WorkbenchDragActivitySnapshot/WorkbenchDragSnapshot: stable lifecycle and live-coordinate snapshots. Keywords: drag, activity, pointer, snapshot.
+ * - WorkbenchDropTargetRegistration/WorkbenchDropTargetHandle/WorkbenchDropTargetSnapshot: target registration and scoped live-selection contracts.
+ * - WorkbenchDragActivitySnapshot/WorkbenchDragSnapshot: stable lifecycle and live-coordinate snapshots.
  * - WorkbenchForwardedDrag: the position and ending reports of a drag whose pointer another frame owns.
  * - default WorkbenchDragController: own pointer threshold, cached target resolution, scoped notifications, body state, click suppression,
  *   OS file drags (observeFileDrags), forwarded drags (beginForwarded), and cleanup.
@@ -66,6 +66,8 @@ interface TargetGeometry {
   target: RegisteredTarget;
 }
 
+/** Pixels a pressed pointer travels before a drag starts; shorter wobbles stay clicks. */
+const DRAG_START_DISTANCE = 20;
 const IDLE_ACTIVITY_SNAPSHOT: WorkbenchDragActivitySnapshot = { active: false, label: "", payload: null };
 const IDLE_SNAPSHOT: WorkbenchDragSnapshot = { active: false, label: "", payload: null, selectedRegistrationId: null, targetPreview: null, x: 0, y: 0 };
 const IDLE_TARGET_SNAPSHOT: WorkbenchDropTargetSnapshot = { selected: false, x: 0, y: 0 };
@@ -180,7 +182,8 @@ export default class WorkbenchDragController {
 
   private readonly handlePointerMove = (event: PointerEvent) => {
     if (!this.pending) return;
-    if (!this.snapshot.active && Math.hypot(event.clientX - this.pending.startX, event.clientY - this.pending.startY) < 5) return;
+    if (!this.snapshot.active
+      && Math.hypot(event.clientX - this.pending.startX, event.clientY - this.pending.startY) < DRAG_START_DISTANCE) return;
     event.preventDefault();
     this.moveTo(event.clientX, event.clientY);
   };

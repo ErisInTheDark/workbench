@@ -71,7 +71,7 @@ test("the controller resolves extended targets inside the closest boundary and d
       label: "thread",
       payload: { canWait: true, ownerProjectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"), priorities: ["pinned", "main", "snoozed"], projectSourceKey: fixtureIdentitySchemas.ThreadDisplayKeySchema.parse("codex:thread"), section: "pinned", sourceKey: "codex:thread", target: { kind: "provider", threadId: fixtureIdentityValues.WorkbenchThreadId["thread"] }, type: "thread-row" },
     });
-    dispatch("pointermove", 3, 3);
+    dispatch("pointermove", 14, 14);
     assert.equal(controller.getSnapshot().active, false);
     dispatch("pointermove", 50, 400);
     const activeActivity = controller.getActivitySnapshot();
