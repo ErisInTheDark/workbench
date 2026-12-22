@@ -2,7 +2,8 @@
  * Exports:
  * - default WorkbenchAppEventSocketController: own reloadable app event sockets, grants, delivery, browser request cancellation, bounded traffic logs
  *   grouped by the threads frames are about and what they meant (heartbeats left out, app-state writes as one line with
- *   their reply and echo; else named by the event each frame carries), and socket spy recording.
+ *   their reply and echo; else named by the event each frame carries), RPCs still running after 2s and their totals, and
+ *   socket spy recording.
  */
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
@@ -19,6 +20,7 @@ import {
   threadEventSubject, webSocketSubjectKey, type WebSocketExchangeWindow, type WebSocketSubjectWindow,
 } from "workbench-shared/process/websocket-traffic-format";
 import type WebSocketTrafficBuffer from "workbench-shared/process/WebSocketTrafficBuffer";
+import startPendingLog from "workbench-shared/process/pending-operation-log";
 import WorkbenchWorkspaceRequestController from "../workspace/WorkbenchWorkspaceRequestController";
 import type WorkbenchWorkspaceController from "../workspace/WorkbenchWorkspaceController";
 import type WorkbenchWorkspaceThreads from "../workspace/WorkbenchWorkspaceThreads";
@@ -346,6 +348,7 @@ export default class WorkbenchAppEventSocketController {
         return;
       }
       let cancelled = false;
+      const timing = startPendingLog({ source: "WS", subject: `app RPC ${input.method}`, log: entry => this.options.logger.log("app", entry) });
       const operation = inflight.run(input.id, async signal => {
         signal.addEventListener("abort", () => { cancelled = true; }, { once: true });
         if (!this.options.routes.admitSocket(request)) throw new Error("App network grant was revoked.");
@@ -452,7 +455,11 @@ export default class WorkbenchAppEventSocketController {
         bindState(browserStateId);
         return await this.options.state.mutateBrowser(browserStateId ?? undefined,
           input.params.mutation, true);
-      }).then(result => send({ id: input.id, result }, input.method), error => {
+      }).then(result => {
+        timing.finish("ok");
+        send({ id: input.id, result }, input.method);
+      }, error => {
+        timing.finish("failed");
         const message = error instanceof Error ? boundedSocketError(error) : "Unknown app request failure.";
         // The browser asked for this; it is not a failure worth logging.
         const subject = input.method === "workspace/command" ? `${input.method} ${input.params.method}` : input.method;

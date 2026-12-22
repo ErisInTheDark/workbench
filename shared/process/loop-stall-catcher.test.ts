@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import startLoopStallCatcher, { type WorkbenchLoopStallCatch } from "./WorkbenchLoopStallCatcher";
+import startLoopStallCatcher, { type WorkbenchLoopStallCatch } from "./loop-stall-catcher";
 
 function deliberatelyStallTheLoop(ms: number) {
   const end = Date.now() + ms;
@@ -20,7 +20,7 @@ test("a synchronous stall is caught inside the function holding the loop", async
     const result = await caught;
     assert.equal(result.kind, "caught", JSON.stringify(result));
     if (result.kind === "caught") {
-      assert.match(result.frames[0] ?? "", /deliberatelyStallTheLoop daemon\/server\/runtime\/WorkbenchLoopStallCatcher\.test\.ts:\d+/u, result.frames.join("\n"));
+      assert.match(result.frames[0] ?? "", /deliberatelyStallTheLoop shared\/process\/loop-stall-catcher\.test\.ts:\d+/u, result.frames.join("\n"));
       assert.ok(result.stalledMs >= 300);
     }
   } finally {
