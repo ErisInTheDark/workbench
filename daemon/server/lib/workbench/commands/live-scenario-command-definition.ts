@@ -12,12 +12,14 @@ import { defineWorkbenchAgentCommand, postWorkbenchAgentCommand } from "./workbe
 const THREAD_SCENARIO = "test/scenarios/thread.scenario.test.ts";
 const INSTALL_SCENARIO = "test/install/InstallSandbox.scenario.test.ts";
 const CLAUDE_ACCOUNT_SCENARIO = "daemon/server/providers/claude/claude-account-privacy.scenario.test.ts";
-const MODELESS_SCENARIOS = [INSTALL_SCENARIO, CLAUDE_ACCOUNT_SCENARIO] as const;
+const DAEMONS_SCENARIO = "test/scenarios/daemons.scenario.test.ts";
+const MODELESS_SCENARIOS = [INSTALL_SCENARIO, CLAUDE_ACCOUNT_SCENARIO, DAEMONS_SCENARIO] as const;
 
 export const WORKBENCH_LIVE_SCENARIOS = {
   [THREAD_SCENARIO]: { entry: "test/run-live-provider-test.mjs" },
   [INSTALL_SCENARIO]: { entry: "test/run-live-install-test.mjs" },
   [CLAUDE_ACCOUNT_SCENARIO]: { entry: "test/run-live-claude-account-test.mjs" },
+  [DAEMONS_SCENARIO]: { entry: "test/run-live-daemons-test.mjs" },
 } as const;
 
 const modeSchema = z.enum(["paid", "fake"]);
@@ -57,7 +59,7 @@ export const WorkbenchLiveScenarioRequestSchema = z.discriminatedUnion("file", [
 export type WorkbenchLiveScenarioRequest = z.output<typeof WorkbenchLiveScenarioRequestSchema>;
 
 const liveScenario = defineWorkbenchAgentCommand({
-  description: "Run an allowlisted live scenario (provider journeys, the installer sandbox or Claude account privacy) through the trusted daemon.",
+  description: "Run an allowlisted live scenario (provider journeys, the installer sandbox, Claude account privacy or two-daemon networking) through the trusted daemon.",
   effects: { openWorld: true },
   helpGroups: [],
   mcpDeferred: true,

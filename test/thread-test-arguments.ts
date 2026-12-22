@@ -11,6 +11,8 @@ export type ThreadTestSelection = Partial<Record<ThreadTestProvider, ThreadTestM
 export type ThreadTestCompaction = "warm" | "cold";
 export interface ThreadTestArguments { providers: ThreadTestSelection; compaction: ThreadTestCompaction }
 
+const USAGE = "--codex=paid|fake --opencode=paid|fake --claude=paid|fake [--compaction=warm|cold]";
+
 export function parseThreadTestArguments(args: readonly string[]): ThreadTestArguments {
   const values = args[0] === "--" ? args.slice(1) : args;
   const providers: ThreadTestSelection = {};
@@ -23,13 +25,13 @@ export function parseThreadTestArguments(args: readonly string[]): ThreadTestArg
       continue;
     }
     const match = /^--(codex|opencode|claude)=(paid|fake)$/u.exec(value);
-    if (!match) throw new Error(`Unsupported thread test selection: ${value}`);
+    if (!match) throw new Error(`Unsupported thread test selection: ${value}. Usage: ${USAGE}`);
     const provider = match[1] as ThreadTestProvider;
     if (providers[provider]) throw new Error(`Duplicate thread test provider: ${provider}`);
     providers[provider] = match[2] as ThreadTestMode;
   }
   if (!Object.keys(providers).length) {
-    throw new Error("Select providers explicitly: --codex=paid|fake --opencode=paid|fake --claude=paid|fake [--compaction=warm|cold].");
+    throw new Error(`Select providers explicitly: ${USAGE}.`);
   }
   return { providers, compaction: compaction ?? "warm" };
 }
