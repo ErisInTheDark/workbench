@@ -9,7 +9,7 @@
  * - GitCheckpointMissingObjectError: preserve a requested checkpoint ref that Git cannot resolve.
  */
 import GitObjectReadSession from "./GitObjectReadSession";
-import WorkbenchGitRepository, { type GitBlobBatch, type GitCommitIdentity, type GitRefUpdate } from "./WorkbenchGitRepository";
+import WorkbenchGitRepository, { type GitCommitIdentity, type GitRefUpdate } from "./WorkbenchGitRepository";
 import GitArcHistoryRewriter from "./GitArcHistoryRewriter";
 import { parseGitRawDate } from "./GitObjectWriter";
 import { gitArcStateEnabled } from "./arc-state/git-arc-state-switch";
@@ -76,13 +76,6 @@ export class GitCheckpointMissingObjectError extends Error {
     this.name = "GitCheckpointMissingObjectError";
   }
 }
-
-/**
- * Lineage steps read one by one before switching to one batched read of the whole timeline. Transfers, proposals and
- * seals between claim edits leave a dozen or more checkpoints above the last lineage outcome; the batch costs thousands
- * of reads on a long timeline, so it is only for lineages that predate those outcomes.
- */
-const DEEP_LINEAGE_STEPS = 64;
 
 function validateOutcome(value: Partial<ArcOutcome>, sourceCheckpoint: string) {
   if (
@@ -158,51 +151,17 @@ export default class GitCheckpointStore {
   }
 
   /**
-   * Every owned checkpoint by commit, from one ref listing and one batched commit read, shared until the operation next
-   * publishes refs. Checkpoint commits are immutable, so an unindexed one only falls back to readCheckpoint.
+   * Whether `required` is `start` or one of the checkpoints it amends, at most 100 steps back. Like every lineage walk it
+   * reads only the checkpoints it visits: a long-lived thread's timeline holds thousands of them.
    */
-  private async checkpointIndex(threadId: string) {
-    const namespace = checkpointNamespace(threadId);
-    const { byCommit, commits, decoded } = await GitObjectReadSession.memo(`${this.repository.refMemoPrefix()}checkpoint-index:${namespace}`, async () => {
-      const refs = await this.repository.listRefsWithValues(namespace);
-      const byCommit = new Map<string, (typeof refs)[number]>();
-      for (const ref of refs) if (!byCommit.has(ref.value)) byCommit.set(ref.value, ref);
-      // Checkpoint commits are immutable, so each message is parsed at most once per index.
-      return { byCommit, commits: await this.repository.readCommits([...byCommit.keys()]), decoded: new Map<string, StoredCheckpoint>() };
-    });
-    return {
-      commits: [...byCommit.keys()],
-      /**
-       * The checkpoint at `commit`, or null when the index cannot decode it (callers fall back to readCheckpoint). A
-       * one-pass walk sets `remember: false`: thousands of decoded scopes held at once once ran the heap out.
-       */
-      decode: (commit: string, { remember = true } = {}) => {
-        const entry = byCommit.get(normalizeCommit(commit));
-        const identity = entry && commits.commits.get(entry.value);
-        if (!entry || !identity) return null;
-        let checkpoint = decoded.get(entry.value);
-        if (!checkpoint) {
-          checkpoint = this.decodeCheckpoint(entry.value, entry.ref, identity);
-          if (remember) decoded.set(entry.value, checkpoint);
-        }
-        return checkpoint;
-      },
-    };
-  }
-
-  /** Whether `required` is `start` or one of the checkpoints it amends, at most 100 steps back. */
   async lineageContains(threadId: string, start: StoredCheckpoint, required: string) {
-    if (start.checkpointCommit === required) return true;
-    if (!start.metadata?.amendedFrom) return false;
-    const index = await this.checkpointIndex(threadId);
     let cursor = start;
     for (let depth = 0; depth < 100; depth += 1) {
       await GitObjectReadSession.yieldSlice();
       if (cursor.checkpointCommit === required) return true;
       const parent = cursor.metadata?.amendedFrom;
       if (!parent) return false;
-      // Aliases and unindexed entries keep readCheckpoint's resolution and ownership errors.
-      cursor = index.decode(parent) ?? await this.readCheckpoint(threadId, parent);
+      cursor = await this.readCheckpoint(threadId, parent);
     }
     return false;
   }
@@ -210,32 +169,17 @@ export default class GitCheckpointStore {
   /**
    * The acceptances on `start`'s amend lineage: the nearest outcome that holds any, or that records the whole lineage's
    * answer (`acceptedLineage`), which claim edits and acceptances write onto every checkpoint they leave. Lineages older
-   * than that marker walk back to a plan or their root, switching to one shared index once the walk runs deep.
+   * than that marker walk back to a plan or their root, one checkpoint at a time.
    */
   async readAcceptedOutcomes(threadId: string, start: string | StoredCheckpoint) {
-    const first = typeof start === "string" ? await this.readCheckpoint(threadId, start) : start;
-    let deep: { index: Awaited<ReturnType<GitCheckpointStore["checkpointIndex"]>>; outcomes: GitBlobBatch } | null = null;
-    const outcomeAt = async (commit: string) => {
-      const ref = outcomeRef(threadId, commit);
-      if (!deep?.outcomes.blobs.has(ref) && !deep?.outcomes.errors.has(ref)) return await this.readOutcome(threadId, commit);
-      const error = deep.outcomes.errors.get(ref);
-      if (error) throw new Error(error);
-      const blob = deep.outcomes.blobs.get(ref);
-      return blob ? await this.decodeOutcome(blob.contents, commit) : null;
-    };
-    let checkpoint = first;
-    for (let steps = 0; ; steps += 1) {
+    let checkpoint = typeof start === "string" ? await this.readCheckpoint(threadId, start) : start;
+    for (;;) {
       await GitObjectReadSession.yieldSlice();
-      if (steps === DEEP_LINEAGE_STEPS) {
-        const index = await this.checkpointIndex(threadId);
-        deep = { index, outcomes: await this.repository.readBlobs(index.commits.map(candidate => outcomeRef(threadId, candidate))) };
-      }
-      const outcome = await outcomeAt(checkpoint.checkpointCommit);
+      const outcome = await this.readOutcome(threadId, checkpoint.checkpointCommit);
       if (outcome?.acceptedLineage || outcome?.acceptedProposals?.length) return outcome.acceptedProposals ?? [];
       const parent = checkpoint.metadata?.amendedFrom;
       if (!parent || checkpoint.metadata?.kind === "plan") return [];
-      // Preserve alias resolution and the existing ownership/missing-object errors.
-      checkpoint = deep?.index.decode(parent, { remember: false }) ?? await this.readCheckpoint(threadId, parent);
+      checkpoint = await this.readCheckpoint(threadId, parent);
     }
   }
 

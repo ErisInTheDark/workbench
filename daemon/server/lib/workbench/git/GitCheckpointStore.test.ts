@@ -221,8 +221,11 @@ class HistoryRepository extends WorkbenchGitRepository {
   readonly refs = new Map<string, string>();
   readonly outcomes = new Map<string, string>();
   reads = 0;
+  /** Commits and blobs read, however they were batched. */
+  objectReads = 0;
 
-  constructor(length: number) {
+  /** `length` checkpoints amending one another from a plan, beside `unrelated` checkpoints of other lineages. */
+  constructor(length: number, unrelated = 0) {
     super(pathForHistory);
     for (let index = 1; index <= length; index += 1) {
       const commit = historyCommit(index);
@@ -234,17 +237,24 @@ class HistoryRepository extends WorkbenchGitRepository {
           version: 3,
       })));
     }
+    for (let index = 1; index <= unrelated; index += 1) {
+      const commit = historyCommit(1_000_000 + index);
+      this.refs.set(`${checkpointNamespace("history")}/unrelated-${index}`, commit);
+      this.identities.set(commit, commitIdentity(checkpointMessage({ amendedFrom: null, kind: "plan", scopePaths: [], version: 3 })));
+    }
   }
 
   async readCommitAt(commit: string) {
     this.reads += 1;
+    this.objectReads += 1;
     const identity = this.identities.get(commit);
     return identity ? { commit, identity } : null;
   }
 
   async readCommitRef(commit: string, ...namespaces: string[]) {
     this.reads += 1;
-    const ref = [...this.refs].find(([ref, value]) => (
+    this.objectReads += 1;
+    const ref =[...this.refs].find(([ref, value]) => (
       value === commit && namespaces.some((namespace) => ref.startsWith(`${namespace}/`))
     ))?.[0];
     const identity = this.identities.get(commit);
@@ -260,6 +270,7 @@ class HistoryRepository extends WorkbenchGitRepository {
 
   async readBlobAtRef(ref: string) {
     this.reads += 1;
+    this.objectReads += 1;
     const contents = this.outcomes.get(ref);
     return contents === undefined ? null : { blob: "f".repeat(40), contents };
   }
@@ -278,6 +289,7 @@ class HistoryRepository extends WorkbenchGitRepository {
 
   async readCommits(commits: string[]): Promise<GitCommitBatch> {
     this.reads += 1;
+    this.objectReads += commits.length;
     return {
       commits: new Map(commits.flatMap((commit) => {
         const identity = this.identities.get(commit);
@@ -289,6 +301,7 @@ class HistoryRepository extends WorkbenchGitRepository {
 
   async readBlobs(refs: string[]): Promise<GitBlobBatch> {
     this.reads += 1;
+    this.objectReads += refs.length;
     return {
       blobs: new Map(refs.map((ref) => {
         const contents = this.outcomes.get(ref);
@@ -310,21 +323,21 @@ test("owned checkpoint metadata uses one repository lookup", async () => {
   assert.ok(repository.reads <= 1, `owned checkpoint needed ${repository.reads} reads`);
 });
 
-test("receipt history reads of long unmarked lineages do not grow one repository round trip per ancestor", async (context) => {
-  // Short walks read step by step; a lineage past that switches to one batched timeline read whatever its length.
-  const short = new HistoryRepository(100);
-  const long = new HistoryRepository(200);
-  let repository = short;
+test("lineage walks read only the checkpoints they visit, however long the thread's timeline", async (context) => {
+  // Long-lived coordinators hold thousands of checkpoints of ~100KB each; reading them all made acceptances take minutes.
+  let repository = new HistoryRepository(0);
   context.mock.method(WorkbenchGitRepository, "open", async () => repository);
-  const controller = new GitArcProposalController();
-  assert.deepEqual(await controller.readAcceptedOutcomes({
-    cwd: pathForHistory, threadId: "history", checkpointCommit: historyCommit(100),
-  }), []);
-  repository = long;
-  assert.deepEqual(await controller.readAcceptedOutcomes({
-    cwd: pathForHistory, threadId: "history", checkpointCommit: historyCommit(200),
-  }), []);
-  assert.ok(long.reads <= short.reads + 2, `history reads grew from ${short.reads} to ${long.reads}`);
+  const objectsRead = async (unrelated: number) => {
+    repository = new HistoryRepository(99, unrelated);
+    assert.deepEqual(await new GitArcProposalController().readAcceptedOutcomes({
+      cwd: pathForHistory, threadId: "history", checkpointCommit: historyCommit(99),
+    }), []);
+    const store = new GitCheckpointStore(repository);
+    const start = await store.readCheckpoint("history", historyCommit(99));
+    assert.equal(await store.lineageContains("history", start, historyCommit(1)), true);
+    return repository.objectReads;
+  };
+  assert.equal(await objectsRead(1_000), await objectsRead(0));
 });
 
 test("receipt history preserves nearest ledgers through empty outcomes and ignores unvisited corruption", async (context) => {

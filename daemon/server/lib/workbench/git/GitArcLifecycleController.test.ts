@@ -148,10 +148,11 @@ test("claim edits answer accepted proposals from the outcome the previous edit l
   const owner = { cwd: fixture.root, threadId: "long-lineage" };
   await controller.createAndStartPlan({ ...owner, intentName: "long lineage", paths: ["src/one.test.ts"] });
   for (const name of ["a", "b", "c", "d"]) await controller.editArcClaims({ ...owner, inherit: true, addPaths: [`${name}.txt`] });
-  const timelineReads = context.mock.method(GitCheckpointStore.prototype as unknown as { checkpointIndex(threadId: string): Promise<unknown> }, "checkpointIndex");
+  const outcomeReads = context.mock.method(GitCheckpointStore.prototype, "readOutcome");
   const edited = await controller.editArcClaims({ ...owner, inherit: true, addPaths: ["e.txt"] });
   assert.deepEqual(edited.addedClaims, ["e.txt"]);
-  assert.equal(timelineReads.mock.callCount(), 0, "the edit read the whole checkpoint timeline");
+  // The current checkpoint, then the one whose outcome the previous edit left; walking further means the marker failed.
+  assert.ok(outcomeReads.mock.callCount() <= 2, `the edit read ${outcomeReads.mock.callCount()} lineage outcomes`);
 });
 
 test("ordinary additions reactivate owned baseline guards without admitting unrelated or sibling dirt", async (context) => {
