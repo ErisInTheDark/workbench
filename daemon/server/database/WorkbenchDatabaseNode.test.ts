@@ -41,7 +41,8 @@ async function exists(filePath: string) {
   }
 }
 
-test("the database node proves readiness before exposing transcript work and closes its worker on disposal", async () => {
+// One node start covers readiness and retirement: starting a database node costs more than both checks.
+test("the database node proves readiness before exposing transcript work and closes its worker even when transcript disposal fails", async () => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-database-node-");
   const directory = temporary.path;
   const dataRootPath = join(directory, "data");
@@ -68,40 +69,14 @@ test("the database node proves readiness before exposing transcript work and clo
     assert.equal(await exists(join(dataRootPath, "daemon", "workbench.sqlite3")), true);
     assert.equal(await exists(join(directory, ".workbench", "workbench.sqlite3")), false);
 
-    await instance.dispose();
-    assert.equal(database.state, "closed");
-    await assert.rejects(database.start(), /closed/);
-  } finally {
-    await instance.dispose();
-    await temporary.dispose();
-  }
-});
-
-test("database retirement still closes its worker when transcript disposal fails", async () => {
-  const temporary = await WorkbenchTemporaryDirectory.create("workbench-database-node-close-");
-  const directory = temporary.path;
-  const instance = WorkbenchDatabaseNode.create(
-    { dataRootPath: join(directory, "data"), legacyMigrationProjectRoot: directory } as DaemonProcessContext,
-    {
-      get: () => { throw new Error("No dependencies"); },
-      run: () => { throw new Error("Unexpected graph operation in node fixture"); },
-      getSourceState: () => { throw new Error("Unexpected source access in node fixture"); },
-      handoffState: undefined,
-      isReplacing: () => false,
-      lease: { isCurrent: () => true },
-      mode: "initial",
-    },
-  );
-  const database = instance.registrations.database!;
-  try {
-    await instance.start();
-    const disposeTranscript = instance.registrations.transcript!.dispose.bind(instance.registrations.transcript);
-    instance.registrations.transcript!.dispose = () => {
+    const disposeTranscript = transcript.dispose.bind(transcript);
+    transcript.dispose = () => {
       disposeTranscript();
       throw new Error("transcript disposal failed");
     };
     await assert.rejects(async () => await instance.dispose(), /transcript disposal failed/u);
     assert.equal(database.state, "closed");
+    await assert.rejects(database.start(), /closed/);
   } finally {
     await database.close();
     await temporary.dispose();

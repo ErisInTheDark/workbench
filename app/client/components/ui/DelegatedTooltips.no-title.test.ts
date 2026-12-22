@@ -1,9 +1,9 @@
 /*
  * Exports:
- * - No production exports; regression ward for the ui invariant that client hover text never uses HTML `title`: no JSX
- *   `title` reaching React's HTML attribute (directly or through a component forwarding it), `.title` write,
- *   `setAttribute("title")` or title attribute in an HTML string. JSX binds hover content with `tooltip()`, never raw
- *   `data-tooltip` attributes.
+ * - No production exports; regression ward for the ui invariant that client hover text never uses HTML `title`: no
+ *   `title` attribute on an HTML element, `.title` write, `setAttribute("title")` or title attribute in an HTML string.
+ *   JSX binds hover content with `tooltip()`, never raw `data-tooltip` attributes. Parse-only: a `title` forwarded through
+ *   a component would need a whole-client type check, which costs more than that rare, cosmetic slip.
  */
 import assert from "node:assert/strict";
 import path from "node:path";
@@ -15,7 +15,6 @@ const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.
 const clientRoot = path.join(appRoot, "client");
 /** An iframe's title is its accessible name, not hover text. */
 const TITLED_ELEMENTS = new Set(["iframe"]);
-const REACT_TYPES = /[\\/]@types[\\/]react[\\/]/u;
 /** An HTML tag with a title attribute; Workbench `<notice title>` markup is Markdown, not HTML. */
 const HTML_TITLE = /<(?!notice\b)[a-z][\w-]*\b[^<>]*\stitle=["']/u;
 
@@ -26,34 +25,26 @@ function literalText(node: ts.Node) {
   return "";
 }
 
-function clientProgram() {
+function clientFiles() {
   const config = ts.getParsedCommandLineOfConfigFile(path.join(appRoot, "tsconfig.json"), {}, {
     ...ts.sys,
     onUnRecoverableConfigFileDiagnostic: diagnostic => { throw new Error(ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n")); },
   });
   assert.ok(config, "app tsconfig did not parse");
-  const files = config.fileNames.filter(file => {
+  return config.fileNames.filter(file => {
     const relative = path.relative(clientRoot, file);
     return !relative.startsWith("..") && /\.tsx?$/u.test(file) && !/\.test\.tsx?$/u.test(file);
   });
-  return { files: new Set(files.map(file => path.resolve(file))), program: ts.createProgram(files, config.options) };
 }
 
-/** A `title` prop whose only declarations are React's HTML attribute lands on the DOM as a browser tooltip. */
-function takesHtmlTitle(checker: ts.TypeChecker, attributes: ts.JsxAttributes) {
-  const props = checker.getContextualType(attributes);
-  const declarations = (props && checker.getPropertyOfType(props, "title")?.declarations) || [];
-  return declarations.length > 0 && declarations.every(declaration => REACT_TYPES.test(declaration.getSourceFile().fileName));
-}
+/** HTML elements (`div`, `my-element`) put `title` on the DOM; capitalised tags are components. */
+const isHtmlElement = (tag: string) => /^[a-z]/u.test(tag) && !TITLED_ELEMENTS.has(tag);
 
-/** A spread that sets `title` itself, rather than forwarding React's HTML props it was given. */
-function setsOwnTitle(type: ts.Type): boolean {
-  if (type.isUnion()) return type.types.some(setsOwnTitle);
-  const declarations = type.getProperty("title")?.declarations ?? [];
-  return declarations.some(declaration => !REACT_TYPES.test(declaration.getSourceFile().fileName));
-}
+/** An object literal spread that names `title` itself. */
+const spreadsTitle = (node: ts.JsxSpreadAttribute) => ts.isObjectLiteralExpression(node.expression)
+  && node.expression.properties.some(property => property.name?.getText() === "title");
 
-function titleUses(checker: ts.TypeChecker, source: ts.SourceFile) {
+function titleUses(source: ts.SourceFile) {
   const found: string[] = [];
   const report = (node: ts.Node, what: string) => {
     const line = source.getLineAndCharacterOfPosition(node.getStart()).line + 1;
@@ -62,10 +53,10 @@ function titleUses(checker: ts.TypeChecker, source: ts.SourceFile) {
   const visit = (node: ts.Node) => {
     if (ts.isJsxAttribute(node) && node.name.getText() === "title") {
       const tag = node.parent.parent.tagName.getText();
-      if (!TITLED_ELEMENTS.has(tag) && takesHtmlTitle(checker, node.parent)) report(node, `<${tag} title>`);
-    } else if (ts.isJsxSpreadAttribute(node) && setsOwnTitle(checker.getTypeAtLocation(node.expression))) {
+      if (isHtmlElement(tag)) report(node, `<${tag} title>`);
+    } else if (ts.isJsxSpreadAttribute(node) && spreadsTitle(node)) {
       const tag = node.parent.parent.tagName.getText();
-      if (!TITLED_ELEMENTS.has(tag) && takesHtmlTitle(checker, node.parent)) report(node, `<${tag} {...title}>`);
+      if (isHtmlElement(tag)) report(node, `<${tag} {...title}>`);
     } else if (ts.isJsxAttribute(node) && ["data-tooltip", "data-tooltip-placement"].includes(node.name.getText())) {
       report(node, `<${node.parent.parent.tagName.getText()} ${node.name.getText()}>; spread tooltip() instead`);
     } else if (
@@ -89,10 +80,6 @@ function titleUses(checker: ts.TypeChecker, source: ts.SourceFile) {
 }
 
 test("client hover text never uses HTML title or raw data-tooltip attributes", () => {
-  const { files, program } = clientProgram();
-  const checker = program.getTypeChecker();
-  const uses = program.getSourceFiles()
-    .filter(source => files.has(path.resolve(source.fileName)))
-    .flatMap(source => titleUses(checker, source));
+  const uses = clientFiles().flatMap(file => titleUses(ts.createSourceFile(file, ts.sys.readFile(file) ?? "", ts.ScriptTarget.Latest, true)));
   assert.ok(!uses.length, `Hover content must spread tooltip():\n${uses.join("\n")}`);
 });

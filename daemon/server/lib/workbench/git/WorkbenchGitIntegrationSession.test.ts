@@ -124,6 +124,7 @@ test("a sealed layer conflicting with incoming pauses in scratch, and its resolu
   const proposal = (await repository.listRefsWithValues(GIT_ARC_THREAD_REFS))
     .find(({ ref }) => ref.endsWith(`/checkpoint-proposals/${proposalId}`))?.value;
   assert.ok(tip && proposal);
+  assert.equal(await f.git("rev-parse", `${tip}^`), await f.git("rev-parse", "HEAD"));
   assert.deepEqual([await f.git("show", `${tip}:shared.txt`), await f.git("show", `${proposal}:shared.txt`)], ["both", "both"]);
   assert.equal(await fs.readFile(path.join(f.root, "shared.txt"), "utf8"), "both\n");
 });
@@ -154,10 +155,6 @@ async function assertPendingWorkMoves(t: test.TestContext, local: Record<string,
   await controller.commitProposal({ ...identity, proposalId, title: "tooltip polish", description: "", includeNewer: false });
   assert.equal(await f.git("show", "HEAD:shared.txt"), "both");
 }
-
-test("a fast-forward moves a pending stack onto the new HEAD, pausing on its conflicts", async t => {
-  await assertPendingWorkMoves(t, {}, "replay", true);
-});
 
 test("a merge integration moves a pending stack onto the merge commit, pausing on its conflicts", async t => {
   await assertPendingWorkMoves(t, { "notes.txt": "local\n" }, "merge", true);

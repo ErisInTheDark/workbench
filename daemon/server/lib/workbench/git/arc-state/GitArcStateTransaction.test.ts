@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
-import test, { type TestContext } from "node:test";
+import test, { after, type TestContext } from "node:test";
 import { promisify } from "node:util";
 
 import WorkbenchTemporaryDirectory from "../../WorkbenchTemporaryDirectory";
@@ -35,10 +35,22 @@ function layerSeq(index: number) {
   return String(index).padStart(8, "0");
 }
 
-/** Writes the large base state in one fast-import stream; per-object writes would dwarf the operations under test. */
-async function largeState(context: TestContext) {
+let shared: Promise<string> | null = null;
+const disposals: Array<() => Promise<void>> = [];
+after(async () => { for (const dispose of disposals) await dispose(); });
+
+/**
+ * The large base state, written once per file in one fast-import stream; per-object writes would dwarf the operations
+ * under test. Read-only wards run first; the one publishing ward runs last.
+ */
+async function largeState() {
+  shared ??= buildLargeState();
+  return new WorkbenchGitRepository(await shared);
+}
+
+async function buildLargeState() {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-arc-state-scale-");
-  context.after(async () => await temporary.dispose());
+  disposals.push(async () => await temporary.dispose());
   const root = path.join(temporary.path, "repo");
   await fs.mkdir(root, { recursive: true });
   const git = async (args: string[], input?: string) => {
@@ -77,7 +89,7 @@ async function largeState(context: TestContext) {
     })));
   }
   await git(["fast-import", "--quiet"], `${lines.join("")}\n`);
-  return new WorkbenchGitRepository(root);
+  return root;
 }
 
 function countCalls(context: TestContext) {
@@ -86,28 +98,8 @@ function countCalls(context: TestContext) {
   return { reads: () => reads.mock.callCount(), writes: () => writes.mock.callCount() };
 }
 
-test("moving claims between threads costs the moved paths, not the 100k-claim state", async (context) => {
-  const repo = await largeState(context);
-  const calls = countCalls(context);
-  const transaction = await GitArcStateTransaction.begin(repo);
-  const moved = Array.from({ length: MOVED }, (_, index) => claimPath(index * 1_999));
-  await transaction.setClaims("alpha", new Map(moved.map(claimed => [claimed, null])));
-  await transaction.setClaims("beta", new Map(moved.map(claimed => [claimed, "active"])));
-  const update = await transaction.commit("move");
-  // Each moved path rewrites at most its few trie directories in two threads and the index, plus entries and roots.
-  assert.ok(calls.writes() < MOVED * 20, `${calls.writes()} objects written`);
-  assert.ok(calls.reads() < MOVED * 60, `${calls.reads()} trees read`);
-  await repo.updateRefs([update!], []);
-
-  const published = await GitArcStateTree.read(repo);
-  assert.deepEqual((await published.entry("alpha"))?.counts.active, CLAIMS - MOVED);
-  assert.deepEqual((await published.entry("beta"))?.counts.active, MOVED);
-  assert.deepEqual(await published.holders(moved.slice(0, 2)), new Map(moved.slice(0, 2).map(claimed => [claimed, ["beta"]])));
-  assert.deepEqual(await published.claimKinds("alpha", [claimPath(1)]), new Map([[claimPath(1), "active"]]));
-});
-
 test("gating and collision checks against the 100k-claim state cost the request, not the state", async (context) => {
-  const repo = await largeState(context);
+  const repo = await largeState();
   const registry = new GitArcRegistry(repo);
   const calls = countCalls(context);
   await GitObjectReadSession.run(async () => {
@@ -148,7 +140,7 @@ test("an operation prepared in one read scope publishes its final staged state f
 });
 
 test("editing one of 10k stack layers writes only that layer's fan-out path", async (context) => {
-  const repo = await largeState(context);
+  const repo = await largeState();
   const calls = countCalls(context);
   const transaction = await GitArcStateTransaction.begin(repo);
   const seq = layerSeq(4_321);
@@ -157,4 +149,24 @@ test("editing one of 10k stack layers writes only that layer's fan-out path", as
   assert.ok(calls.writes() <= 5, `${calls.writes()} objects written`);
   assert.equal((await transaction.view.layer(seq))?.pendingProposals, 1);
   assert.equal((await transaction.view.layer(layerSeq(4_320)))?.pendingProposals, 0);
+});
+
+test("moving claims between threads costs the moved paths, not the 100k-claim state", async (context) => {
+  const repo = await largeState();
+  const calls = countCalls(context);
+  const transaction = await GitArcStateTransaction.begin(repo);
+  const moved = Array.from({ length: MOVED }, (_, index) => claimPath(index * 1_999));
+  await transaction.setClaims("alpha", new Map(moved.map(claimed => [claimed, null])));
+  await transaction.setClaims("beta", new Map(moved.map(claimed => [claimed, "active"])));
+  const update = await transaction.commit("move");
+  // Each moved path rewrites at most its few trie directories in two threads and the index, plus entries and roots.
+  assert.ok(calls.writes() < MOVED * 20, `${calls.writes()} objects written`);
+  assert.ok(calls.reads() < MOVED * 60, `${calls.reads()} trees read`);
+  await repo.updateRefs([update!], []);
+
+  const published = await GitArcStateTree.read(repo);
+  assert.deepEqual((await published.entry("alpha"))?.counts.active, CLAIMS - MOVED);
+  assert.deepEqual((await published.entry("beta"))?.counts.active, MOVED);
+  assert.deepEqual(await published.holders(moved.slice(0, 2)), new Map(moved.slice(0, 2).map(claimed => [claimed, ["beta"]])));
+  assert.deepEqual(await published.claimKinds("alpha", [claimPath(1)]), new Map([[claimPath(1), "active"]]));
 });

@@ -1,5 +1,5 @@
 /*
- * No exports. Save-guard sweep over markdown on disk: spaced and glued token pairs on bare lines, and every token behind
+ * No exports. Save-guard sweep over markdown on disk: spaced and glued token pairs as bare paragraphs, and every token behind
  * each block prefix, must open, save without blocking or changing their words, and save again unchanged once reopened.
  */
 import assert from "node:assert/strict";
@@ -32,10 +32,11 @@ async function sweepMarkdown(markdowns: readonly string[]) {
 }
 
 // Spaced and glued pairs probe delimiter interactions, which block prefixes do not change, so only bare lines cross them.
+// Blank lines keep each pair its own paragraph, so one document carries every pair of a first token.
 for (const first of MARKDOWN_TOKENS) {
-  test(`${JSON.stringify(first)} token pairs save their words and stay stable`, () => sweepMarkdown(
-    MARKDOWN_TOKENS.flatMap(second => [`${first} ${second}\n`, `${first}${second}\n`]),
-  ));
+  test(`${JSON.stringify(first)} token pairs save their words and stay stable`, () => sweepMarkdown([
+    `${MARKDOWN_TOKENS.flatMap(second => [`${first} ${second}`, `${first}${second}`]).join("\n\n")}\n`,
+  ]));
 }
 
 for (const prefix of MARKDOWN_PREFIXES.filter(Boolean)) {

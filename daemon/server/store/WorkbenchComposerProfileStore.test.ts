@@ -5,28 +5,37 @@
 import assert from "node:assert/strict";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import path from "node:path";
-import { test, type TestContext } from "node:test";
+import { after, test, type TestContext } from "node:test";
 
 import type { WorkbenchComposerProfile } from "workbench-shared/types";
 import WorkbenchComposerProfileStore from "./WorkbenchComposerProfileStore";
 import WorkbenchDatabaseController from "../database/WorkbenchDatabaseController";
 
-async function fixture(context: TestContext) {
+/** One database for the file: a fresh database worker costs more than every test here; each test starts with no profiles. */
+const shared = (async () => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-profile-store-");
-  const root = temporary.path;
-  const database = new WorkbenchDatabaseController({ databasePath: path.join(root, "workbench.sqlite3") });
+  return { database: new WorkbenchDatabaseController({ databasePath: path.join(temporary.path, "workbench.sqlite3") }), temporary };
+})();
+after(async () => {
+  const { database, temporary } = await shared;
+  await database.close();
+  await temporary.dispose();
+});
+
+async function fixture(context: TestContext) {
+  const { database } = await shared;
   const stores: WorkbenchComposerProfileStore[] = [];
   context.after(async () => {
     for (const store of stores) await store.dispose();
-    await database.close();
-    await temporary.dispose();
   });
   const create = () => {
     const store = new WorkbenchComposerProfileStore(database);
     stores.push(store);
     return store;
   };
-  return { create, database, root };
+  const cleaner = create();
+  for (const { id } of (await cleaner.read()).profiles) await cleaner.mutate({ kind: "delete", profileId: id });
+  return { create, database };
 }
 
 function profile(id: string, updatedAt: number): WorkbenchComposerProfile {
@@ -163,7 +172,7 @@ test("concurrent field updates merge against durable settings rather than stale 
 });
 
 test("reads wait on the owned mutation and propagate failure without poisoning later reads", async (context) => {
-  const { database, root } = await fixture(context);
+  const { database } = await fixture(context);
   let rejectWrite = false;
   let entered!: () => void;
   let release!: () => void;
@@ -193,7 +202,7 @@ test("reads wait on the owned mutation and propagate failure without poisoning l
 });
 
 test("disposal rejects new work and drains an accepted catalogue write before replacement", async (context) => {
-  const { create, database, root } = await fixture(context);
+  const { create, database } = await fixture(context);
   let blocked = false;
   let entered!: () => void;
   let release!: () => void;

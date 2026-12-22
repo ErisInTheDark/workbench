@@ -27,6 +27,19 @@ async function writeWorkerEntryStubs(clientDirectoryPath: string) {
   }
 }
 
+/** A temporary repository holding a minimal client, so fake-tool compilers never publish the real app's static files. */
+async function stubRepository(context: test.TestContext) {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-compiler-stub-");
+  context.after(() => temporary.dispose());
+  const client = path.join(temporary.path, "app", "client");
+  await mkdir(path.join(client, "static"), { recursive: true });
+  await writeWorkerEntryStubs(client);
+  await writeFile(path.join(client, "static", "index.html"), "<main></main>");
+  await writeFile(path.join(client, "browser-entry.tsx"), "console.log('stub');");
+  await writeFile(path.join(client, "tailwind.css"), "");
+  return { outputDirectoryPath: path.join(temporary.path, ".workbench", "frontend"), repositoryRootPath: temporary.path };
+}
+
 async function assertFile(filePath: string) {
   assert.equal((await stat(filePath)).isFile(), true, `${filePath} should be a file`);
 }
@@ -159,12 +172,10 @@ function compilerTools() {
 }
 
 test("frontend watching starts without enabling esbuild content polling", async context => {
-  const temporary = await WorkbenchTemporaryDirectory.create("workbench-compiler-no-poll-");
-  const outputDirectoryPath = temporary.path;
   const tools = compilerTools();
   tools.context.watch = async () => { throw new Error("esbuild content polling was enabled"); };
   const compiler = new WorkbenchFrontendCompiler({
-    logger: quietLogger(), outputDirectoryPath, createContext: tools.createContext, spawnTailwind: tools.spawnTailwind, subscribeSources: tools.subscribeSources,
+    logger: quietLogger(), ...await stubRepository(context), createContext: tools.createContext, spawnTailwind: tools.spawnTailwind, subscribeSources: tools.subscribeSources,
   });
   context.after(async () => await compiler.close());
   await compiler.startWatching();
@@ -172,9 +183,7 @@ test("frontend watching starts without enabling esbuild content polling", async 
 });
 
 test("source events publish fresh CSS with JS and preserve the last pair across CSS failures", async context => {
-  const repositoryRootPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-  const temporary = await WorkbenchTemporaryDirectory.create("workbench-compiler-css-update-");
-  const outputDirectoryPath = temporary.path;
+  const { outputDirectoryPath, repositoryRootPath } = await stubRepository(context);
   const tools = compilerTools();
   let built = Promise.withResolvers<void>();
   const logger = new WorkbenchProcessLogger({
@@ -201,7 +210,6 @@ test("source events publish fresh CSS with JS and preserve the last pair across 
   context.after(async () => {
     releasePublication();
     await compiler.close();
-    await temporary.dispose();
   });
   await compiler.startWatching();
   const initial = compiler.getFrontendGeneration();
@@ -283,8 +291,6 @@ test("a native source event rebuilds real esbuild output after creating a missin
 });
 
 test("terminal compiler shutdown completes even when stopping the service leaves disposal unanswered", async t => {
-  const temporary = await WorkbenchTemporaryDirectory.create("workbench-compiler-shutdown-");
-  const outputDirectoryPath = temporary.path;
   const tools = compilerTools();
   let release!: () => void;
   let stopped = false;
@@ -292,7 +298,7 @@ test("terminal compiler shutdown completes even when stopping the service leaves
   t.signal.addEventListener("abort", release, { once: true });
   tools.context.dispose = () => pending;
   const compiler = new WorkbenchFrontendCompiler({
-    logger: quietLogger(), outputDirectoryPath, createContext: tools.createContext,
+    logger: quietLogger(), ...await stubRepository(t), createContext: tools.createContext,
     subscribeSources: tools.subscribeSources,
     spawnTailwind: tools.spawnTailwind,
     stopService: () => { stopped = true; },
@@ -309,14 +315,13 @@ test("terminal compiler shutdown completes even when stopping the service leaves
 });
 
 test("suspended compiler output stays private until its owner resumes publication", async context => {
-  const temporary = await WorkbenchTemporaryDirectory.create("workbench-compiler-publication-");
-  const outputDirectoryPath = temporary.path;
-  await mkdir(path.join(outputDirectoryPath, "assets"));
+  const { outputDirectoryPath, repositoryRootPath } = await stubRepository(context);
+  await mkdir(path.join(outputDirectoryPath, "assets"), { recursive: true });
   const javascriptPath = path.join(outputDirectoryPath, "assets", "app.js");
   await writeFile(javascriptPath, "last successful javascript");
   const tools = compilerTools();
   const compiler = new WorkbenchFrontendCompiler({
-    logger: quietLogger(), outputDirectoryPath, createContext: tools.createContext, spawnTailwind: tools.spawnTailwind, subscribeSources: tools.subscribeSources,
+    logger: quietLogger(), outputDirectoryPath, repositoryRootPath, createContext: tools.createContext, spawnTailwind: tools.spawnTailwind, subscribeSources: tools.subscribeSources,
   });
   context.after(async () => await compiler.close());
   await compiler.suspend();
@@ -327,15 +332,13 @@ test("suspended compiler output stays private until its owner resumes publicatio
 });
 
 test("retirement fences context creation that completes after the compiler was replaced", async context => {
-  const temporary = await WorkbenchTemporaryDirectory.create("workbench-compiler-late-context-");
-  const outputDirectoryPath = temporary.path;
   const tools = compilerTools();
   let enter!: () => void;
   const entered = new Promise<void>(resolve => { enter = resolve; });
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   const compiler = new WorkbenchFrontendCompiler({
-    logger: quietLogger(), outputDirectoryPath, spawnTailwind: tools.spawnTailwind,
+    logger: quietLogger(), ...await stubRepository(context), spawnTailwind: tools.spawnTailwind,
     subscribeSources: tools.subscribeSources,
     createContext: async options => { const created = await tools.createContext(options); enter(); await gate; return created; },
   });
