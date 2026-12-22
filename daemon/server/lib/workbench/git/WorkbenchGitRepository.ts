@@ -1076,10 +1076,24 @@ export default class WorkbenchGitRepository {
       ? (await this.runWithInput(["hash-object", "-w", "--stdin-paths"], `${present.map(file => file.path).join("\n")}\n`, env, signal))
         .trim().split(/\r?\n/u)
       : [];
-    const records = present.map((file, index) => `${file.mode} ${ids[index]}\t${file.path}`);
-    if (records.length) await this.runWithInput(["update-index", "-z", "--index-info"], `${records.join("\0")}\0`, env, signal);
-    const removed = paths.filter(filePath => !found.has(filePath));
-    if (removed.length) await this.runWithInput(["update-index", "-z", "--force-remove", "--stdin"], `${removed.join("\0")}\0`, env, signal);
+    await this.replaceIndexEntries(
+      paths.filter(filePath => !found.has(filePath)),
+      present.map((file, index) => ({ id: ids[index], mode: file.mode, path: file.path })),
+      env, signal,
+    );
+  }
+
+  /**
+   * Removes then writes index entries through one `update-index --index-info`, where mode 0 removes. Removals go first,
+   * so a removed file never collides with a written directory of the same name.
+   */
+  private async replaceIndexEntries(
+    removed: readonly string[], written: readonly { id: string; mode: string; path: string }[], env: NodeJS.ProcessEnv, signal?: AbortSignal,
+  ) {
+    if (!removed.length && !written.length) return;
+    const zero = await this.zeroObjectId();
+    const records = [...removed.map(filePath => `0 ${zero}\t${filePath}`), ...written.map(entry => `${entry.mode} ${entry.id}\t${entry.path}`)];
+    await this.runWithInput(["update-index", "-z", "--index-info"], `${records.join("\0")}\0`, env, signal);
   }
 
   /** Literal pathspecs that let Git walk only the selected scopes; none (walk everything, then filter) when too many. */
@@ -1187,14 +1201,14 @@ export default class WorkbenchGitRepository {
     const outside = differing.filter(filePath => !inside.has(filePath));
     if (outside.length) {
       const entries = await this.trees.entriesAt(await this.resolveTree(base), outside);
-      const removed = outside.filter(filePath => !entries.get(filePath));
-      const restored = outside.flatMap(filePath => {
-        const entry = entries.get(filePath);
-        return entry ? [`${entry.mode} ${entry.id}\t${filePath}`] : [];
-      });
-      // Removals first, so a base file never collides with a cached directory of the same name.
-      if (removed.length) await this.runWithInput(["update-index", "-z", "--force-remove", "--stdin"], `${removed.join("\0")}\0`, env, signal);
-      if (restored.length) await this.runWithInput(["update-index", "-z", "--index-info"], `${restored.join("\0")}\0`, env, signal);
+      await this.replaceIndexEntries(
+        outside.filter(filePath => !entries.get(filePath)),
+        outside.flatMap(filePath => {
+          const entry = entries.get(filePath);
+          return entry ? [{ id: entry.id, mode: entry.mode, path: filePath }] : [];
+        }),
+        env, signal,
+      );
     }
     await this.stageScopedPaths(paths, env, signal);
     const staged = (await this.run(["write-tree"], env, signal)).trim();
