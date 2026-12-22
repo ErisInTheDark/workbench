@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default WorkbenchAgentCommandController: parse native-shell wb argv, telling Workbench-run callers from agents by run token, and execute
- *   structured commands while preserving direct-port lifecycles.
+ *   structured commands while preserving direct-port lifecycles; an agent's matched commands are recorded as its turn's `wb` tool items.
  */
 import { defaultProviderKey } from "workbench-shared/workbench/provider/provider-registrations";
 import type http from "node:http";
@@ -15,7 +15,11 @@ import {
   parseWorkbenchAgentCliCommand,
   type WorkbenchAgentCliRequest,
 } from "../lib/workbench/cli/workbench-agent-cli-commands";
-import { adaptWorkbenchAgentCliResponse } from "../lib/workbench/cli/workbench-agent-cli-responses";
+import {
+  adaptWorkbenchAgentCliResponse, failedWorkbenchToolCallResult, toWorkbenchToolCallResult, type WorkbenchToolCallResult,
+} from "../lib/workbench/cli/workbench-agent-cli-responses";
+import type WorkbenchCliCallTranscript from "./WorkbenchCliCallTranscript";
+import type { WorkbenchCliCallRecording } from "./WorkbenchCliCallTranscript";
 import { formatWorkbenchCliTool } from "../lib/workbench/commands/workbench-agent-command-registry";
 import type { WorkbenchHarness, WorkbenchLocalCapabilitySettings, WorkbenchReloadDirtSnapshot } from "workbench-shared/types";
 import type { DaemonReloadScopeDescriptor } from "workbench-shared/workbench/daemon-reload";
@@ -77,6 +81,8 @@ interface WorkbenchAgentDirectPort {
   readModeToolDenial?: (threadId: string, toolName: string, input?: unknown) => Promise<string | null>;
   /** The caller's tool guards on one call's rendered input: null lets it through, otherwise the refusal. */
   checkToolGuards?: (threadId: string, toolName: string, input: object) => Promise<string | null>;
+  /** Records an agent's matched commands as `wb` tool items of its live turn. */
+  cliCalls?: Pick<WorkbenchCliCallTranscript, "begin">;
   executeMcpRequest?: (body: object, signal: AbortSignal) => Promise<Response>;
   executeVisRequest?: (body: object, signal: AbortSignal) => Promise<Response>;
   /** Hands piped project-command output to the vis run waiting on `runId`; false when no run waits. */
@@ -169,15 +175,18 @@ function waitForDelay(ms: number, signal: AbortSignal) {
   });
 }
 
+/** Streams the answer through as it arrives; returns what it streamed, for the call's transcript row. */
 async function writeNativeResponse(response: http.ServerResponse, upstream: Response, signal: AbortSignal) {
   response.statusCode = upstream.status;
   response.setHeader("Cache-Control", "no-store");
   response.setHeader("Content-Type", upstream.headers.get("content-type") ?? "text/plain; charset=utf-8");
   if (!upstream.body) {
     response.end();
-    return;
+    return "";
   }
   const reader = upstream.body.getReader();
+  const decoder = new TextDecoder();
+  let streamed = "";
   const abort = () => void reader.cancel(signal.reason).catch(() => undefined);
   signal.addEventListener("abort", abort, { once: true });
   try {
@@ -185,8 +194,10 @@ async function writeNativeResponse(response: http.ServerResponse, upstream: Resp
       const chunk = await reader.read();
       if (chunk.done) break;
       response.write(Buffer.from(chunk.value));
+      streamed += decoder.decode(chunk.value, { stream: true });
     }
     if (!response.destroyed && !response.writableEnded) response.end();
+    return streamed + decoder.decode();
   } finally {
     signal.removeEventListener("abort", abort);
     reader.releaseLock();
@@ -263,9 +274,13 @@ export default class WorkbenchAgentCommandController {
   private async completeHttpRequest(
     request: http.IncomingMessage,
     response: http.ServerResponse,
-    signal: AbortSignal,
+    requestSignal: AbortSignal,
     active: WorkbenchAgentCommandActiveRequest,
   ) {
+    // A recorded call also stops from its transcript row.
+    let signal = requestSignal;
+    let recording: WorkbenchCliCallRecording | null = null;
+    let result: WorkbenchToolCallResult | null = null;
     try {
       if (!isLoopbackAddress(request.socket.remoteAddress)) {
         sendText(response, 403, "Workbench agent commands are available only over loopback.\n");
@@ -301,10 +316,11 @@ export default class WorkbenchAgentCommandController {
       }
       const caller = callerThreadId && this.direct.resolveCaller ? await this.direct.resolveCaller(callerThreadId, cwd, callerHarness) : null;
       const threadId = caller?.threadId ?? callerThreadId;
+      const workbenchRun = threadId !== null && isWorkbenchRunToken(form.get(WORKBENCH_RUN_TOKEN_FORM_FIELD), threadId);
       const parsed = await parseWorkbenchAgentCliCommand(argv, {
         allowStoreRead: form.get("dangerouslyAccessEnvVars") === "1",
         managedScript: form.get("managedScript") === "1",
-        workbenchRun: threadId !== null && isWorkbenchRunToken(form.get(WORKBENCH_RUN_TOKEN_FORM_FIELD), threadId),
+        workbenchRun,
         callerHarness: caller?.harness ?? callerHarness,
         callerThreadId: threadId,
         cwd,
@@ -320,7 +336,13 @@ export default class WorkbenchAgentCommandController {
         sendText(response, 200, parsed.help);
         return;
       }
+      // Workbench's own runs (guards, event filters) are not the agent's calls; a reload outlives this generation's recorder.
+      if (caller && parsed.call && !workbenchRun && !(parsed.kind === "request" && parsed.request.waitForReload)) {
+        recording = await this.direct.cliCalls?.begin({ threadId: caller.threadId, tool: parsed.call.tool, input: parsed.call.input, argv }) ?? null;
+        if (recording) signal = AbortSignal.any([requestSignal, recording.signal]);
+      }
       if (parsed.kind === "error") {
+        result = failedWorkbenchToolCallResult(parsed.error);
         sendText(response, 400, `${parsed.error}\n`);
         return;
       }
@@ -329,13 +351,15 @@ export default class WorkbenchAgentCommandController {
         await this.admitReloadRequest(parsed.request, response, signal, this.executeStructuredRequest(parsed.request, signal));
         return;
       }
-      await this.writeCliResponse(parsed.request, response, await this.executeStructuredRequest(parsed.request, signal), signal);
+      result = await this.writeCliResponse(parsed.request, response, await this.executeStructuredRequest(parsed.request, signal), signal);
     } catch (error) {
-      if (signal.aborted) {
-        sendText(response, 503, `${signal.reason instanceof Error ? signal.reason.message : "Workbench agent command was cancelled."}\n`);
-        return;
-      }
-      sendText(response, 500, `${error instanceof Error ? error.message : String(error)}\n`);
+      const text = signal.aborted
+        ? signal.reason instanceof Error ? signal.reason.message : "Workbench agent command was cancelled."
+        : error instanceof Error ? error.message : String(error);
+      result = failedWorkbenchToolCallResult(text);
+      sendText(response, signal.aborted ? 503 : 500, `${text}\n`);
+    } finally {
+      await recording?.finish(result ?? failedWorkbenchToolCallResult("The wb command ended without an answer."));
     }
   }
 
@@ -721,18 +745,19 @@ export default class WorkbenchAgentCommandController {
     response: http.ServerResponse,
     upstream: Response,
     signal: AbortSignal,
-  ) {
+  ): Promise<WorkbenchToolCallResult> {
     const streamsNative = upstream.ok && (
       request.responseKind === "native"
       || upstream.headers.get("content-type")?.includes("application/x-ndjson")
     );
     if (streamsNative) {
-      await writeNativeResponse(response, upstream, signal);
-      return;
+      const streamed = await writeNativeResponse(response, upstream, signal);
+      return { content: [{ type: "text", text: streamed }], isError: signal.aborted };
     }
     const text = await upstream.text();
     const adapted = adaptWorkbenchAgentCliResponse({ formatTool: formatWorkbenchCliTool, httpOk: upstream.ok, request, text });
     sendText(response, adapted.exitCode === 0 ? 200 : 400, adapted.exitCode === 0 ? adapted.stdout : adapted.stderr);
+    return toWorkbenchToolCallResult(adapted);
   }
 }
 

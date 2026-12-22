@@ -1,5 +1,6 @@
 /*
- * No exports. Protect direct dispatch, caller-scoped store access, claim identity, reload dirt, response adaptation and cancellation.
+ * No exports. Protect direct dispatch, caller-scoped store access, claim identity, reload dirt, response adaptation, cancellation
+ * and which CLI calls reach the transcript.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -20,6 +21,9 @@ import { publishDaemonEndpoint } from "workbench-shared/process/workbench-daemon
 import { LAUNCHER_SIDECAR_ARTIFACT } from "workbench-shared/native/native-sidecar-artifacts";
 import WorkbenchAgentCommandController from "./WorkbenchAgentCommandController";
 import WorkbenchAgentCommandLogger from "./WorkbenchAgentCommandLogger";
+import type { WorkbenchCliCall } from "./WorkbenchCliCallTranscript";
+import type { WorkbenchToolCallResult } from "../lib/workbench/cli/workbench-agent-cli-responses";
+import { issueWorkbenchRunToken, WORKBENCH_RUN_TOKEN_FORM_FIELD } from "../exec/workbench-run-tokens";
 import CodexToolsController from "../providers/codex/CodexToolsController";
 import type { WorkbenchPatchClaimCheck } from "../providers/provider-execution";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
@@ -1193,4 +1197,48 @@ test("disconnecting after reload admission aborts terminal polling", async () =>
   } finally {
     await server.close();
   }
+});
+
+test("an agent's matched CLI calls are recorded with their input, arguments and result; Workbench runs and unknown commands are not", async t => {
+  const calls: Array<{ call: WorkbenchCliCall; result?: WorkbenchToolCallResult }> = [];
+  const threadId = WorkbenchThreadIdSchema.parse("thread");
+  const controller = new WorkbenchAgentCommandController("http://127.0.0.1:4500", {
+    ...createBrowsePort(async () => { throw new Error("unexpected Browse dispatch"); }),
+    resolveCaller: async () => ({ threadId, nativeThreadId: NativeThreadIdSchema.parse("native"), harness: "codex" }),
+    executeTokenCount: async () => new Response("7 tokens\n"),
+    readModeToolDenial: async (_threadId, toolName) => toolName === "tokens_project" ? "Inspect mode denies tokens_project." : null,
+    cliCalls: {
+      begin: async call => {
+        const entry: (typeof calls)[number] = { call };
+        calls.push(entry);
+        return { signal: new AbortController().signal, finish: async result => { entry.result = result; } };
+      },
+    },
+  }, undefined, undefined, new WorkbenchAgentCommandLogger({ writeLine: () => {} }));
+  const server = await startController(controller);
+  t.after(server.close);
+  const run = async (args: string[], extra: Record<string, string> = {}) => {
+    const body = new URLSearchParams(agentCommandBody(args));
+    body.set("callerThreadId", "native");
+    body.set("managedScript", "1");
+    for (const [key, value] of Object.entries(extra)) body.set(key, value);
+    return await fetch(server.origin, { method: "POST", body });
+  };
+
+  assert.equal((await run(["tokens", "--", "hello"])).status, 200);
+  assert.deepEqual(calls.map(({ call }) => call), [{
+    threadId, tool: "tokens", input: { model: "gpt-5.6", text: "hello" }, argv: ["tokens", "--", "hello"],
+  }]);
+  assert.deepEqual(calls[0]!.result, { content: [{ type: "text", text: "7 tokens\n" }], isError: false });
+
+  assert.equal((await run(["tokens", "project"])).status, 400);
+  assert.equal(calls[1]?.call.tool, "tokens_project");
+  assert.deepEqual(calls[1]?.result, { content: [{ type: "text", text: "Inspect mode denies tokens_project." }], isError: true });
+
+  const runToken = issueWorkbenchRunToken(threadId);
+  t.after(runToken.release);
+  assert.equal((await run(["tokens", "--", "guard"], { [WORKBENCH_RUN_TOKEN_FORM_FIELD]: runToken.token })).status, 200);
+  assert.equal((await run(["no-such-command"])).status, 400);
+  assert.equal((await run(["tokens", "--help"])).status, 200);
+  assert.equal(calls.length, 2);
 });

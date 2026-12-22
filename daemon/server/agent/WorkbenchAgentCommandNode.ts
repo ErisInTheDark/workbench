@@ -79,6 +79,8 @@ import { instructionPrefixToolAudience } from "../lib/workbench/instructions/ins
 import { fillInstructionSlots } from "../lib/workbench/instructions/instruction-file-generation";
 import path from "node:path";
 import { getProcessWorkbenchAgentMcpRequestRegistry } from "./workbench-agent-mcp-request-registry";
+import WorkbenchCliCallTranscript from "./WorkbenchCliCallTranscript";
+import { logProcess } from "workbench-shared/process/process-log";
 import { WorkbenchMirrorShellRuns } from "../exec/WorkbenchMirrorShell";
 import type { WorkbenchAdmittedExecution } from "../providers/provider-execution";
 import { prepareWorkbenchShellExecution } from "../exec/host-shell-command";
@@ -444,7 +446,20 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         });
       },
     });
+    const cliCalls = new WorkbenchCliCallTranscript({
+      liveTurn: async threadId => {
+        const harness = (await harnesses.resolveThreadIdentity({ threadId }))?.bindings[0]?.harness;
+        const latest = harness ? await provider(harness).threads.latestTurn(threadId) : null;
+        return latest?.status === "inProgress" ? WorkbenchTurnIdSchema.parse(latest.id) : null;
+      },
+      items: build.get("transcriptIdentity"),
+      transcript,
+      calls: getProcessWorkbenchAgentMcpRequestRegistry(),
+      now: Date.now,
+      logFailure: (subject, error) => logProcess({ source: "CLI", subject, status: "failed", error }),
+    });
     const agentCommand = new WorkbenchAgentCommandController(context.localDaemonOrigin, {
+      cliCalls,
       executeMessageWaitRequest: async (body, signal, lifetimeSignal) => {
         const outcome = await messages.wait(body, signal, lifetimeSignal);
         const text = outcome.kind === "message"
@@ -1148,7 +1163,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
   description: "Reload shared wb CLI and MCP command execution without replacing core state.",
   lifecycle: "atomic",
   provides: ["agentCommand"],
-  requires: ["approvals", "backgroundQuestionnaires","daemonRequests", "database", "gitArc", "harnesses", "html", "launches", "mcpServers", "messages", "network", "repo", "projectCatalog", "projectStore", "questionnaireResponses", "questionnaires", "reloadDirt", "stats", "subagents", "subagentQueues", "taskSlices", "threadActions", "threadGit", "threadGrants", "threadHandoffs", "threadInstructions", "threadRuntime", "threadSkills", "threadState", "threadSummaries", "threadTodos", "threadWorkflow", "threadWorkflowSettings", "toolGuards", "transcript", "threadIdentity", "vis", "web", "workspaceSearch"],
+  requires: ["approvals", "backgroundQuestionnaires","daemonRequests", "database", "gitArc", "harnesses", "html", "launches", "mcpServers", "messages", "network", "repo", "projectCatalog", "projectStore", "questionnaireResponses", "questionnaires", "reloadDirt", "stats", "subagents", "subagentQueues", "taskSlices", "threadActions", "threadGit", "threadGrants", "threadHandoffs", "threadInstructions", "threadRuntime", "threadSkills", "threadState", "threadSummaries", "threadTodos", "threadWorkflow", "threadWorkflowSettings", "toolGuards", "transcript", "transcriptIdentity", "threadIdentity", "vis", "web", "workspaceSearch"],
   safeAll: true,
   scope: "server:commands",
 });

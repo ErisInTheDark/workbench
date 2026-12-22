@@ -9,7 +9,7 @@
  * - WorkbenchLocalCapability: a local capability setting a command can require.
  * - defineWorkbenchAgentCommand: preserve schema inference at the registry boundary, render `messageFile` templates into their text field,
  *   refuse machine-scope input from callers neither at the Workbench root nor on the daemon project, invalid tool markup in agent-facing input and calls the caller's guards on the tool
- *   that runs refuse, keep
+ *   that runs refuse, carry the rendered input on each request for its transcript row, keep
  *   capability-gated commands deferred and CLI-open commands read-only and idempotent.
  * - getWorkbenchAgentCommandToolName: canonical MCP command name.
  * - isWorkbenchAgentCommandOnMcp: whether the wb MCP server offers a command at all.
@@ -78,6 +78,8 @@ export interface WorkbenchAgentCommandRequest {
   lifetimeSignal?: AbortSignal;
   /** For waits-while-waiting commands: brackets each stretch spent waiting on other threads. Never transported. */
   waitPhase?: (waiting: boolean) => void;
+  /** The validated input the request was built from, templates rendered: what the call's transcript row shows. Never transported. */
+  toolInput?: object;
 }
 
 export interface WorkbenchAgentCommandContext {
@@ -142,6 +144,8 @@ export interface WorkbenchAgentCommandDefinition {
   audience?: WorkbenchCommandAudienceRule;
   buildRequestFromCli(args: string[], context: WorkbenchAgentCommandContext): Promise<WorkbenchAgentCommandRequest>;
   buildRequestFromJson(input: object, context: WorkbenchAgentCommandContext): Promise<WorkbenchAgentCommandRequest>;
+  /** The input CLI arguments name, before rendering or checks, for a refused call's row; null when they do not parse. */
+  readCliInput(args: string[]): object | null;
   /** MCP-only agents may also run it through the wb CLI: it is read-only and idempotent, so skipping MCP batch ordering is harmless. */
   cliOpen?: true;
   description: string;
@@ -248,6 +252,7 @@ export function defineWorkbenchAgentCommand<TSchema extends z.ZodType<object>>(
       enumerable: false,
       value: definition.words.join(" "),
     });
+    Object.defineProperty(request, "toolInput", { enumerable: false, value: parsed });
     return request;
   };
   const shellPolicyCommand = definition.mcpShellPolicyCommand;
@@ -256,6 +261,14 @@ export function defineWorkbenchAgentCommand<TSchema extends z.ZodType<object>>(
     audience: definition.audience,
     buildRequestFromCli: async (args, context) => await buildValidatedRequest(definition.parseCliArgs(args), context),
     buildRequestFromJson: buildValidatedRequest,
+    readCliInput: (args) => {
+      try {
+        const parsed = definition.inputSchema.safeParse(definition.parseCliArgs(args));
+        return parsed.success ? parsed.data : null;
+      } catch {
+        return null;
+      }
+    },
     cliOpen: definition.cliOpen,
     description: definition.description,
     effects: definition.effects ?? {},

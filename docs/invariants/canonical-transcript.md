@@ -14,6 +14,7 @@
 - Store Workbench-owned domain state in typed tables.
 - Store other provider items as generic payloads; presentation matching needs no dedicated table.
 - Record Workbench-originated thread events as Workbench items. Never merge client-side overlays into history.
+- A thread's wb CLI calls during its live turn are Workbench `wb` tool items with their whole lifecycle; Workbench-run calls are not. Clients draw a shell row that only ran one such call once, as that call.
 - Keep provider-native evidence separate from Workbench items.
 - Provider-native evidence does not render or order history.
 - Expire completed result bodies when their thread settles, or in unsettled threads once a day old and before the latest meaningful turn. `message_user_file` results are what the user read: they never expire apart from their turn. Turns holding only reasoning, assistant messages, incoming agent messages and `task_completed` calls are not meaningful. Keep invocation, outcome, timing, error, exit, and item identity facts plus an expiry tombstone.

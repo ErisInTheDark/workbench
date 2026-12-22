@@ -25,7 +25,7 @@ import {
   BATCH_TURN_INTERRUPTION_TEXT, QUEUED_SHELL_STEER_INTERRUPTION_TEXT, SKIPPED_AFTER_FAILURE_TEXT,
 } from "workbench-shared/workbench/thread/tool-batch-turn-results";
 import { readWorkbenchMcpEndpointUrl } from "workbench-shared/workbench/mcp/workbench-mcp-endpoint";
-import { adaptWorkbenchAgentCliResponse } from "../lib/workbench/cli/workbench-agent-cli-responses";
+import { adaptWorkbenchAgentCliResponse, toWorkbenchToolCallResult } from "../lib/workbench/cli/workbench-agent-cli-responses";
 import type { DaemonReloadScopeDescriptor } from "workbench-shared/workbench/daemon-reload";
 import { WORKBENCH_MCP_COMMANDS } from "../lib/workbench/commands/mcp-command-definitions";
 import { WORKBENCH_COMPACTION_COMMANDS } from "../lib/workbench/commands/compaction-command-definitions";
@@ -1241,13 +1241,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     const text = await upstream.text();
     const tools = this.listInstructionTools();
     const formatTool = (id: string) => formatWorkbenchToolReference(id, null, harness, tools) ?? `\`${id}\``;
-    const adapted = adaptWorkbenchAgentCliResponse({ formatTool, httpOk: upstream.ok, request, text });
-    const success = adapted.exitCode === 0;
-    return {
-      content: [{ type: "text" as const, text: success ? adapted.stdout : adapted.stderr }],
-      isError: !success,
-      ...(adapted.structuredContent ?? adapted.toolResult ? { structuredContent: adapted.structuredContent ?? adapted.toolResult } : {}),
-    };
+    return toWorkbenchToolCallResult(adaptWorkbenchAgentCliResponse({ formatTool, httpOk: upstream.ok, request, text }));
   }
 
   /** `definition` is absent only when a reload dropped the command between a wait's start and its end. */

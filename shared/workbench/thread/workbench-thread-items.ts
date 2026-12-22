@@ -143,6 +143,8 @@ export type ThreadItem =
     appContext: McpToolCallAppContext | null; mcpAppResourceUri?: string; pluginId: string | null;
     readOnlyHint: boolean | null; result: McpToolCallResult | null; error: McpToolCallError | null; durationMs: number | null;
     toolCallGroupId?: string; resultExpiredAt?: number;
+    /** The wb CLI arguments (after `wb`) of a call the thread made through the CLI, which Workbench recorded as this item. */
+    cliArgv?: string[];
     /** Transcript presentation only: result content was left out of delivery and hydrates on demand. */
     bodyDeferred?: true;
   }

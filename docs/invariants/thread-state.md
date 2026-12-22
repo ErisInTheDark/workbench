@@ -30,7 +30,7 @@
 - A settle (or a stop that settles) is refused until the declared triage checklist is answered since the previous settle; not-applicable never resolves an item.
 - Where instructions declare a refill checklist (a coordination skill), every `subagent_wait` is refused until it is answered since the previous successful wait.
 - In a mode declaring a questionnaire checklist, `request_user_input` is refused until it is answered after the previous questionnaire; not-applicable never resolves an item.
-- Workflow state reads a Workbench tool the same whether called directly or through `mcp_call` on server `wb`.
+- Workflow state reads a Workbench tool the same whether called directly, through the wb CLI or through `mcp_call` on server `wb`.
 - A thread runs its recorded workflow selection, else its kind's default: subagent, daemon for top-level daemon-project threads, otherwise default. Messages without `workflowIds` keep it. Cross-folder subagents start on the default workflow.
 - A scratch folder exists only while its thread is unarchived (subagents: unsettled); Workbench recreates it empty on next use.
 - A thread grant covers only the thread that asked; revoking ends it for new asks, never undoes what it allowed.

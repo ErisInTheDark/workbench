@@ -3,6 +3,8 @@
  * - WorkbenchAgentCliAdaptedResponse: semantic stdout, stderr, exit status and optional typed MCP facts.
  * - adaptWorkbenchAgentCliResponse: convert known server envelopes into command-oriented output; a `tool-result` envelope
  *   (`{ text, structuredContent }`) prints its text and carries its structure to MCP, as do subagent identities in any answer.
+ * - WorkbenchToolCallResult/toWorkbenchToolCallResult: one adapted answer as the tool result its MCP call and its recorded CLI call share.
+ * - failedWorkbenchToolCallResult: the result of a call that ended with only a reason.
  */
 import type { WorkbenchAgentCliRequest } from "./workbench-agent-cli-commands.ts";
 import { renderGitArcResponse } from "./git-arc-output";
@@ -32,6 +34,28 @@ type AdaptInput = {
   request: WorkbenchAgentCliRequest;
   text: string;
 };
+
+/** One Workbench tool call's result, the same whether the agent called the tool or ran its wb command. */
+export type WorkbenchToolCallResult = {
+  content: [{ type: "text"; text: string }];
+  isError: boolean;
+  structuredContent?: { [key: string]: unknown };
+};
+
+export function toWorkbenchToolCallResult(adapted: WorkbenchAgentCliAdaptedResponse): WorkbenchToolCallResult {
+  const success = adapted.exitCode === 0;
+  const structuredContent = adapted.structuredContent ?? adapted.toolResult;
+  return {
+    content: [{ type: "text", text: success ? adapted.stdout : adapted.stderr }],
+    isError: !success,
+    ...(structuredContent ? { structuredContent } : {}),
+  };
+}
+
+/** A call that ended before any answer: refused, failed or stopped, with only its reason to show. */
+export function failedWorkbenchToolCallResult(text: string): WorkbenchToolCallResult {
+  return { content: [{ type: "text", text }], isError: true };
+}
 
 /**
  * Subagent identities are for the transcript, not the agent: they move into MCP structured content and the printed answer

@@ -1,6 +1,7 @@
 /*
  * Exports:
  * - WorkbenchAgentCliRequest/WorkbenchAgentCliResponseKind/WorkbenchAgentCliParseResult: normalised CLI contracts.
+ * - WorkbenchAgentCliCall: the tool and input a matched command runs, for its transcript row.
  * - WorkbenchAgentCliCommandDescriptor/listWorkbenchAgentCliCommandDescriptors: canonical command metadata.
  * - WORKBENCH_AGENT_CLI_HELP: agent-facing command reference.
  * - parseWorkbenchAgentCliCommand: adapt CLI arguments into the typed command registry, explaining audience refusals and sending MCP-only agents to their tools.
@@ -31,10 +32,16 @@ import { DEFAULT_WORKBENCH_LOCAL_CAPABILITY_SETTINGS } from "../settings/Workben
 export type WorkbenchAgentCliRequest = WorkbenchAgentCommandRequest;
 export type WorkbenchAgentCliResponseKind = WorkbenchAgentCommandResponseKind;
 
+/** The Workbench tool a matched command runs and its input: rendered when built, as given when refused. */
+export interface WorkbenchAgentCliCall {
+  tool: string;
+  input: object;
+}
+
 export type WorkbenchAgentCliParseResult =
   | { help: string; kind: "help" }
-  | { error: string; kind: "error" }
-  | { kind: "request"; request: WorkbenchAgentCommandRequest };
+  | { error: string; kind: "error"; call?: WorkbenchAgentCliCall }
+  | { kind: "request"; request: WorkbenchAgentCommandRequest; call: WorkbenchAgentCliCall };
 
 export interface WorkbenchAgentCliCommandDescriptor {
   readonly description: string;
@@ -433,42 +440,39 @@ export async function parseWorkbenchAgentCliCommand(
     }
     return { error: `Unsupported wb command: ${workbenchArgs.join(" ")}\nRun ${help} for available commands.`, kind: "error" };
   }
+  const tool = getWorkbenchAgentCommandToolName(matched.definition);
+  const commandArgs = argv.slice(matched.words.length);
+  const refused = (error: string) => ({
+    error, kind: "error" as const, call: { tool, input: matched.definition.readCliInput(commandArgs) ?? {} },
+  });
   const capabilities = matched.definition.audience?.requiresCapability ? await readCapabilities() : null;
   const refusal = refuseWorkbenchCommand(matched.definition, { ...audience, capabilities });
-  if (refusal) {
-    return { error: describeWorkbenchCommandRefusal(refusal, `wb ${matched.definition.words.join(" ")}`, callerHarness), kind: "error" };
-  }
+  if (refusal) return refused(describeWorkbenchCommandRefusal(refusal, `wb ${matched.definition.words.join(" ")}`, callerHarness));
   const refFlag = argv.indexOf("--ref");
   const modeDenial = callerThreadId && !workbenchRun
-    ? await readModeToolDenial(callerThreadId, getWorkbenchAgentCommandToolName(matched.definition), refFlag < 0 ? undefined : { ref: argv[refFlag + 1] })
+    ? await readModeToolDenial(callerThreadId, tool, refFlag < 0 ? undefined : { ref: argv[refFlag + 1] })
     : null;
-  if (modeDenial) return { error: modeDenial, kind: "error" };
+  if (modeDenial) return refused(modeDenial);
   if (
     callerThreadId !== null && !managedScript && !workbenchRun
     && !isWorkbenchAgentCliOpenTo(callerHarness, {
       cliOpen: matched.definition.cliOpen === true, onMcp: isWorkbenchAgentCommandOnMcp(matched.definition),
     })
   ) {
-    const tool = getWorkbenchAgentCommandToolName(matched.definition);
     const route = matched.definition.mcpDeferred ? `mcp_call with server wb and tool ${tool}` : `the ${tool} tool`;
-    return {
-      error: `Managed ${callerHarness} agents use the wb MCP server, not the wb CLI: call ${route}. `
-        + "Project scripts that run wb set THIS_IS_A_MANAGED_SCRIPT=1.",
-      kind: "error",
-    };
+    return refused(`Managed ${callerHarness} agents use the wb MCP server, not the wb CLI: call ${route}. `
+      + "Project scripts that run wb set THIS_IS_A_MANAGED_SCRIPT=1.");
   }
   try {
-    return {
-      kind: "request",
-      request: await matched.definition.buildRequestFromCli(argv.slice(matched.words.length), {
-        callerHarness, callerThreadId, cwd, workbenchOrigin, allowStoreRead, workbenchRoot: audience.workbenchRoot,
-        ...daemonCaller ? { machineScope: true as const } : {},
-        knownToolIds: new Set(listWorkbenchInstructionTools(commands).map(tool => tool.id)),
-        ...(callerThreadId && checkToolGuards
-          ? { checkGuards: async (toolName: string, input: object) => await checkToolGuards(callerThreadId, toolName, input) }
-          : {}),
-      }),
-    };
+    const request = await matched.definition.buildRequestFromCli(commandArgs, {
+      callerHarness, callerThreadId, cwd, workbenchOrigin, allowStoreRead, workbenchRoot: audience.workbenchRoot,
+      ...daemonCaller ? { machineScope: true as const } : {},
+      knownToolIds: new Set(listWorkbenchInstructionTools(commands).map(tool => tool.id)),
+      ...(callerThreadId && checkToolGuards
+        ? { checkGuards: async (toolName: string, input: object) => await checkToolGuards(callerThreadId, toolName, input) }
+        : {}),
+    });
+    return { kind: "request", request, call: { tool, input: request.toolInput ?? {} } };
   } catch (error) {
     if (matched.words[0] === "git" && (matched.words[1] === "arc" || matched.words[1] === "plan")) {
       const cause = error instanceof WorkbenchCommandArgumentError
@@ -476,8 +480,8 @@ export async function parseWorkbenchAgentCliCommand(
           ? { reason: error.kind }
           : { reason: error.kind, argument: error.argument }, error.message)
         : error;
-      return { error: `${formatGitArcFailureReceipt(createGitArcFailureFromError("unknown", cause))}\n\nUsage: ${matched.definition.usage}`, kind: "error" };
+      return refused(`${formatGitArcFailureReceipt(createGitArcFailureFromError("unknown", cause))}\n\nUsage: ${matched.definition.usage}`);
     }
-    return { error: `${error instanceof Error ? error.message : String(error)}\n\nUsage: ${matched.definition.usage}`, kind: "error" };
+    return refused(`${error instanceof Error ? error.message : String(error)}\n\nUsage: ${matched.definition.usage}`);
   }
 }

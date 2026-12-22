@@ -1784,7 +1784,7 @@ test("provider scopes preserve directly recorded items omitted by later snapshot
   }
 });
 
-test("retains callable grouping and provider metadata but never persists live patch previews", () => {
+test("retains callable grouping, provider metadata and recorded CLI arguments but never persists live patch previews", () => {
   const { database, repository } = createRepository();
   const item: Extract<WorkbenchTranscriptAtomicObservation, { kind: "item" }> = {
     kind: "item", threadId: fixtureIdentityValues.WorkbenchThreadId.thread,
@@ -1812,7 +1812,7 @@ test("retains callable grouping and provider metadata but never persists live pa
       ...item, lifecycle: "completed", observedAt: 4,
       item: { type: "mcpToolCall", id: "child", server: "wb", tool: "rg", arguments: { args: ["needle"] },
         toolCallGroupId: "parent", status: "failed", result, error: { message: "reported failure" },
-        durationMs: 3, appContext: null, pluginId: null, readOnlyHint: null },
+        durationMs: 3, appContext: null, pluginId: null, readOnlyHint: null, cliArgv: ["rg", "--", "needle"] },
     };
     repository.settle([child]);
     assert.ok(item.item.type === "dynamicToolCall");
@@ -1825,6 +1825,7 @@ test("retains callable grouping and provider metadata but never persists live pa
     assert.deepEqual(retained.result, result);
     assert.equal(retained.toolCallGroupId, "parent");
     assert.equal(retained.status, "failed");
+    assert.deepEqual(retained.cliArgv, ["rg", "--", "needle"]);
   } finally {
     database.close();
   }

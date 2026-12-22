@@ -131,7 +131,7 @@ export function transformOperationTranscriptItem(
           tool_name: item.tool,
           callable_kind: "mcp",
           tool_call_group_id: item.toolCallGroupId ?? null,
-          provider_metadata_json: null,
+          provider_metadata_json: item.cliArgv ? JSON.stringify({ cliArgv: item.cliArgv }) : null,
           namespace: null,
           server_name: item.server,
           arguments_json: JSON.stringify(item.arguments),

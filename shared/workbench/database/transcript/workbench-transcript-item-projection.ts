@@ -10,6 +10,7 @@
  * - projectWorkbenchToolOutput: reconstruct typed context for persistence and projection.
  * - projectWorkbenchFileChange: reconstruct attempted changes and owned recovery findings.
  */
+import { z } from "workbench-shared/schema";
 import type { JsonValue, ThreadItem, ThreadProfileSnapshot } from "../../thread/workbench-thread-items.ts";
 import { readRetainedTranscriptIdentityKind } from "../../thread/retained-transcript-identity.ts";
 import type {
@@ -354,7 +355,17 @@ function callableOperation(
     tool: tool.tool_name,
     type: "mcpToolCall",
     ...(source.tool_call_group_id ? { toolCallGroupId: source.tool_call_group_id } : {}),
+    ...readCliArgv(source.provider_metadata_json, itemId),
   };
+}
+
+/** An MCP row's metadata holds only the wb CLI arguments of a call Workbench recorded from the CLI. */
+const CliCallMetadataSchema = z.object({ cliArgv: z.array(z.string()) });
+
+function readCliArgv(metadataJson: string | null, itemId: string) {
+  if (metadataJson === null) return {};
+  const metadata = CliCallMetadataSchema.safeParse(parseJson(metadataJson, "threadOperationCallableToolSources", itemId));
+  return metadata.success ? { cliArgv: metadata.data.cliArgv } : {};
 }
 
 function collaborationOperation(

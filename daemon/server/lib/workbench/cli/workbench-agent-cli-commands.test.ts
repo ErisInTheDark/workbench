@@ -475,11 +475,17 @@ test("cross-project feedback reads need the wb channel and a Workbench-root thre
   assert.equal(ownProject.kind === "request" && ownProject.request.body?.allProjects, false);
 });
 
+/** The built request alone; the call it records for the transcript is covered by the controller. */
+async function parseRequest(...args: Parameters<typeof parseWorkbenchAgentCliCommand>) {
+  const parsed = await parseWorkbenchAgentCliCommand(...args);
+  return parsed.kind === "request" ? { kind: parsed.kind, request: parsed.request } : parsed;
+}
+
 test("token commands restrict managed threads without restricting direct users", async () => {
   const userOutside = { callerThreadId: null, cwd: "C:/other", projectRoot: "C:/workbench" };
   const threadOutside = { callerThreadId: "thread", cwd: "C:/other", projectRoot: "C:/workbench" };
   const threadInside = { callerThreadId: "thread", cwd: "C:/workbench", projectRoot: "C:/workbench" };
-  assert.deepEqual(await parseWorkbenchAgentCliCommand(["tokens", "skill", "spark", "--model", "gpt-5-test"], threadOutside), {
+  assert.deepEqual(await parseRequest(["tokens", "skill", "spark", "--model", "gpt-5-test"], threadOutside), {
     kind: "request",
     request: {
       body: { cwd: "C:/other", kind: "skill", model: "gpt-5-test", name: "spark", threadId: "thread" },
@@ -488,7 +494,7 @@ test("token commands restrict managed threads without restricting direct users",
   });
   assert.equal((await parseWorkbenchAgentCliCommand(["tokens", "skill", "../spark"], threadOutside)).kind, "error");
   assert.equal((await parseWorkbenchAgentCliCommand(["tokens", "skill", "spark"], userOutside)).kind, "error");
-  assert.deepEqual(await parseWorkbenchAgentCliCommand(["tokens", "--model", "gpt-5-test", "--", "exact  text"], userOutside), {
+  assert.deepEqual(await parseRequest(["tokens", "--model", "gpt-5-test", "--", "exact  text"], userOutside), {
     kind: "request",
     request: {
       body: { cwd: "C:/other", kind: "text", model: "gpt-5-test", text: "exact  text" },
@@ -497,7 +503,7 @@ test("token commands restrict managed threads without restricting direct users",
       responseKind: "native",
     },
   });
-  assert.deepEqual(await parseWorkbenchAgentCliCommand(["tokens", "instructions"], userOutside), {
+  assert.deepEqual(await parseRequest(["tokens", "instructions"], userOutside), {
     kind: "request",
     request: {
       body: { callerThreadId: null, cwd: "C:/other", kind: "instructions", model: "gpt-5.6" },
@@ -506,7 +512,7 @@ test("token commands restrict managed threads without restricting direct users",
       responseKind: "native",
     },
   });
-  assert.deepEqual(await parseWorkbenchAgentCliCommand(["tokens", "project"], threadOutside), {
+  assert.deepEqual(await parseRequest(["tokens", "project"], threadOutside), {
     kind: "request",
     request: {
       body: { cwd: "C:/other", kind: "projectInstructions", model: "gpt-5.6" },
@@ -515,7 +521,7 @@ test("token commands restrict managed threads without restricting direct users",
       responseKind: "native",
     },
   });
-  assert.deepEqual(await parseWorkbenchAgentCliCommand(["tokens", "project", "--model", "gpt-5-test"], userOutside), {
+  assert.deepEqual(await parseRequest(["tokens", "project", "--model", "gpt-5-test"], userOutside), {
     kind: "request",
     request: {
       body: { cwd: "C:/other", kind: "projectInstructions", model: "gpt-5-test" },
@@ -525,7 +531,7 @@ test("token commands restrict managed threads without restricting direct users",
     },
   });
   assert.equal((await parseWorkbenchAgentCliCommand(["tokens", "instructions"], threadOutside)).kind, "error");
-  assert.deepEqual(await parseWorkbenchAgentCliCommand(["tokens", "instructions"], threadInside), {
+  assert.deepEqual(await parseRequest(["tokens", "instructions"], threadInside), {
     kind: "request",
     request: {
       body: { callerThreadId: "thread", cwd: "C:/workbench", kind: "instructions", model: "gpt-5.6" },
@@ -534,7 +540,7 @@ test("token commands restrict managed threads without restricting direct users",
       responseKind: "native",
     },
   });
-  assert.deepEqual(await parseWorkbenchAgentCliCommand(["tokens", "instructions", "--toc"], threadInside), {
+  assert.deepEqual(await parseRequest(["tokens", "instructions", "--toc"], threadInside), {
     kind: "request",
     request: {
       body: { callerThreadId: "thread", cwd: "C:/workbench", kind: "instructions", model: "gpt-5.6", toc: true },
@@ -543,7 +549,7 @@ test("token commands restrict managed threads without restricting direct users",
       responseKind: "native",
     },
   });
-  assert.deepEqual(await parseWorkbenchAgentCliCommand(["tokens", "project", "--toc"], threadInside), {
+  assert.deepEqual(await parseRequest(["tokens", "project", "--toc"], threadInside), {
     kind: "request",
     request: {
       body: { cwd: "C:/workbench", kind: "projectInstructions", model: "gpt-5.6", toc: true },
@@ -607,8 +613,7 @@ test("thread recall carries a named turn to the request", async () => {
 });
 
 test("parses Markdown toc requests and exposes focused help", async () => {
-  const parsed = await parseWorkbenchAgentCliCommand(["toc", "AGENTS.md"], { cwd: "C:/workspace" });
-  assert.deepEqual(parsed, {
+  assert.deepEqual(await parseRequest(["toc", "AGENTS.md"], { cwd: "C:/workspace" }), {
     kind: "request",
     request: {
       body: { cwd: "C:/workspace", file: "AGENTS.md" },

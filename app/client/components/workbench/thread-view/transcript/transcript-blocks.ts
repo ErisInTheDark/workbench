@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - TranscriptEntry: one rendered turn entry: a renderable block, or a generic item that renders alone.
- * - buildTranscriptEntries: the one pipeline from turn items to entries: unwanted rejected tool calls dropped, an ended turn's running calls ended, live yielded
+ * - buildTranscriptEntries: the one pipeline from turn items to entries: shell rows that only ran a recorded wb CLI call dropped for
+ *   that call's row, unwanted rejected tool calls dropped, an ended turn's running calls ended, live yielded
  *   shells naming waits whose shell row is out of view, renderable
  *   blocks folded into activity runs, then the steps leading into cards folded into them and same-family cards stitched; a Workbench
  *   compaction takes the turn's later items, built the same way, as its handoff work, except messages: delivered ones above it, held ones below.
@@ -29,6 +30,7 @@ import type ContextualProject from "../../../../workbench/project/ContextualProj
 import { getRejectedToolCallKind, type RejectedToolCallKind } from "../../../../workbench/thread/thread-rejected-tool-calls";
 import type { ThreadYieldedShells } from "../../../../workbench/thread/thread-item-shell-queue";
 import { buildActivityRuns } from "../thread-activity-runs";
+import { getCliCallShellItemIds } from "../thread-cli-call-shells";
 import { getBrowseScreenshotUrls } from "../thread-browse-steps";
 import { foldCardBlocks } from "../thread-card-folds";
 import type { ThreadReasoningStepReference } from "../thread-reasoning-display";
@@ -72,7 +74,7 @@ export function withInteractionTimeline(
   ), itemTimeline ?? []);
 }
 
-export function buildTranscriptEntries(items: readonly WorkbenchProjectedTranscriptItem[], options: {
+export function buildTranscriptEntries(turnItems: readonly WorkbenchProjectedTranscriptItem[], options: {
   browseResultEntries: readonly WorkbenchBrowseResultEntry[];
   codeDetails: boolean;
   hiddenProofOfWorkFamilies: ReadonlySet<string>;
@@ -90,6 +92,8 @@ export function buildTranscriptEntries(items: readonly WorkbenchProjectedTranscr
   const {
     browseResultEntries, codeDetails, hiddenProofOfWorkFamilies, hiddenReasoningStep, parentThreadId, project, shownRejections, turnLive, yieldedShells,
   } = options;
+  const cliCallShells = getCliCallShellItemIds(turnItems.filter((item): item is ThreadItem => !isProjectedInteractionItem(item)));
+  const items = cliCallShells.size ? turnItems.filter(item => !cliCallShells.has(item.id)) : turnItems;
   const matchers = project?.matcherContext;
   const browseScreenshotUrls = getBrowseScreenshotUrls(items.flatMap(item => item.type === "commandExecution" ? [item] : []), browseResultEntries);
   const entries: TranscriptEntry[] = [];
