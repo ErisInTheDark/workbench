@@ -2,7 +2,8 @@
  * No production exports. Tests cover object maintenance: sweeps pack loose objects in bounded batches, draining a backlog
  * on a cooldown before sweep packs expire; expiry drops unreachable objects while keeping those any ref reaches, including
  * other worktrees' `refs/worktree/*`, commits Workbench state names only in text, and old objects recent ones point at;
- * keep packs protect what only arc state needs from Git's own gc and let it go once state stops naming it, and a
+ * keep packs protect what only arc state needs from Git's own gc and let it go once state stops naming it, keeping
+ * what a branch has since reached, and a
  * gitlinked commit already lost is reported without failing the run;
  * unreadable loose objects are set aside; runs honour the interval and the daemon's quiet window; machine roots use their
  * own Git dir and shorter grace.
@@ -182,6 +183,22 @@ test("keep packs let go of objects arc state stops naming once they consolidate"
   await git(["gc", "--quiet", "--prune=now"]);
 
   assert.equal(await present(git, checkpoint!), false);
+});
+
+test("consolidation keeps objects only a keep pack held once a branch reaches them", async context => {
+  const { root, linked, git, gitDir } = await project(context);
+  const needed = await gitlinkedCheckpoint(git, linked);
+  const now = Date.now();
+  await maintainGitObjectsIfDue(root, { now });
+  await ageSweepPacks(gitDir, 2 * DAY_MS);
+  await maintainGitObjectsIfDue(root, { now: now + HOUR_MS });
+  await git(["update-ref", "refs/heads/accepted", needed[0]!]);
+  await ageSweepPacks(gitDir, 2 * DAY_MS, "workbench-keep-");
+
+  await maintainGitObjectsIfDue(root, { now: now + 2 * HOUR_MS });
+  await git(["gc", "--quiet", "--prune=now"]);
+
+  for (const id of needed) assert.equal(await present(git, id), true);
 });
 
 test("a cutover's recovery archive keeps legacy storage recoverable for three days, then lets it go", async context => {
