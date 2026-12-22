@@ -1,7 +1,8 @@
 /*
  * No production exports. Tests protect Workbench's OpenCode provider layer: edits land in SQLite and regenerate the native config
- * OpenCode hot-reloads, the editor's view merges the user's own config documents with that layer, user entries are overridden or
- * erased only through the layer, collisions and invalid edits are refused, and a blocked layer or failed file write is reported.
+ * a live OpenCode then reloads, the editor's view merges the user's own config documents with that layer, user entries are
+ * overridden or erased only through the layer, collisions and invalid edits are refused, and a blocked layer or failed file write
+ * or reload is reported.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -18,8 +19,11 @@ function setup(options: { documents?: object[]; providers?: { id: string; name: 
   const database = memoryWorkbenchDatabase([openCodeProviders, openCodeProviderEndpoints, openCodeProviderModels]);
   const written: string[] = [];
   let failWrite = false;
+  let failReload = false;
   /** What OpenCode would read; null when the file is missing. */
   let onDisk: string | null = null;
+  /** The file as each reload made OpenCode reread it. */
+  const reloaded: (string | null)[] = [];
   const create = () => new OpenCodeCustomModelsController({
     database,
     layer: options.layer ?? (() => ({ file: LAYER })),
@@ -27,6 +31,10 @@ function setup(options: { documents?: object[]; providers?: { id: string; name: 
       config: { get: async () => [...options.documents ?? [], { type: "document", path: LAYER, info: { providers: { stale: {} } } }] },
       provider: { list: async () => ({ data: options.providers ?? [] }) },
     }) as never,
+    reload: async () => {
+      if (failReload) throw new Error("service unavailable");
+      reloaded.push(onDisk);
+    },
     writeFile: async (file, text) => {
       assert.equal(file, LAYER);
       if (failWrite) throw new Error("disk full");
@@ -45,6 +53,8 @@ function setup(options: { documents?: object[]; providers?: { id: string; name: 
     restart: create,
     layer: () => JSON.parse(written.at(-1) ?? "{}") as { providers?: Record<string, unknown>; policies?: unknown[] },
     failWrites: (value: boolean) => { failWrite = value; },
+    failReloads: (value: boolean) => { failReload = value; },
+    reloaded: () => reloaded,
     /** Changes the file behind Workbench's back, as a hand edit, a deletion or a lost write would. */
     tamper: (text: string | null) => { onDisk = text; },
     onDisk: () => onDisk,
@@ -189,6 +199,26 @@ test("a failed config write keeps the saved edit and reports that OpenCode has n
   assert.equal(saved.providers[0]?.models[0]?.id, "claude-lab");
   failWrites(false);
   assert.equal((await controller.publish(), await controller.read()).pending, null);
+});
+
+test("an edit reloads OpenCode only after the new file is written, and a failed reload stays reported", async () => {
+  const { controller, failReloads, reloaded, onDisk } = setup({ providers: [{ id: "anthropic", name: "Anthropic" }] });
+  await controller.update([{ kind: "setModel", providerId: "anthropic", modelId: "claude-lab", name: null }]);
+  assert.deepEqual(reloaded(), [onDisk()]);
+  failReloads(true);
+  const saved = await controller.update([{ kind: "setModel", providerId: "anthropic", modelId: "claude-next", name: null }]);
+  assert.match(saved.pending ?? "", /service unavailable/u);
+  assert.equal(saved.providers[0]?.models.some(model => model.id === "claude-next"), true);
+  failReloads(false);
+  assert.equal((await controller.update([{ kind: "resetModel", providerId: "anthropic", modelId: "claude-next" }])).pending, null);
+});
+
+test("an unchanged file is not rewritten or reloaded on read", async () => {
+  const { controller, reloaded } = setup({ providers: [{ id: "anthropic", name: "Anthropic" }] });
+  await controller.update([{ kind: "setModel", providerId: "anthropic", modelId: "claude-lab", name: null }]);
+  const before = reloaded().length;
+  await controller.read();
+  assert.equal(reloaded().length, before);
 });
 
 test("reading repairs an OpenCode file that drifted from SQLite or went missing", async () => {

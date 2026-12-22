@@ -4,8 +4,8 @@
  * - ConfigFileSystem/replaceOpenCodeConfigFile: replace the generated file whole, retrying renames a transient lock refuses and
  *   writing in place when the lock outlasts them.
  * - default OpenCodeCustomModelsController: own Workbench's OpenCode provider layer: SQLite holds the truth, every change regenerates
- *   the native config file OpenCode loads through OPENCODE_CONFIG and hot-reloads, every read repairs that file when it drifted, and
- *   reads merge the user's own config documents with that layer for the editor.
+ *   the native config file OpenCode loads through OPENCODE_CONFIG and reloads a live service, every read repairs that file when it
+ *   drifted, and reads merge the user's own config documents with that layer for the editor.
  */
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
@@ -26,7 +26,9 @@ export interface OpenCodeCustomModelsOptions {
   /** Where the generated layer goes, or why Workbench can't add one. */
   layer: () => { file: string } | { blocked: string };
   client: () => Promise<Pick<WorkbenchOpenCodeClient, "config" | "provider">>;
-  /** Replaces the file whole, so OpenCode's watcher never reads half of it. */
+  /** Makes a running service reread the written file; a no-op when none runs, since a starting service reads it anyway. */
+  reload: () => Promise<void>;
+  /** Replaces the file whole, so OpenCode never reads half of it. */
   writeFile?: (file: string, text: string) => Promise<void>;
   /** The file as OpenCode would read it now; null when missing. */
   readFile?: (file: string) => Promise<string | null>;
@@ -79,10 +81,7 @@ const nodeFiles: ConfigFileSystem = {
 const TRANSIENT_LOCKS = new Set(["EPERM", "EBUSY", "EACCES"]);
 const RENAME_WAITS_MS = [50, 150, 400];
 
-/**
- * Replaces the file whole so OpenCode's watcher never reads half of it. A rename still locked after the retries writes the file in
- * place: OpenCode rereads it on the change that write fires, so a lock never leaves the file stale.
- */
+/** Replaces the file whole so OpenCode never reads half of it. A rename still locked after the retries writes the file in place. */
 export async function replaceOpenCodeConfigFile(file: string, text: string, files: ConfigFileSystem = nodeFiles) {
   await files.mkdir(path.dirname(file));
   const temporary = `${file}.${process.pid}.tmp`;
@@ -216,11 +215,18 @@ export default class OpenCodeCustomModelsController {
   }
 
   private async write(file: string, layer: Layer) {
+    const reason = (error: unknown) => (error instanceof Error ? error.message : "unknown failure").slice(0, 300);
     try {
       await (this.options.writeFile ?? replaceOpenCodeConfigFile)(file, render(layer));
+    } catch (error) {
+      this.pending = `Saved, but OpenCode's config couldn't be updated: ${reason(error)}`;
+      return;
+    }
+    try {
+      await this.options.reload();
       this.pending = null;
     } catch (error) {
-      this.pending = `Saved, but OpenCode's config couldn't be updated: ${(error instanceof Error ? error.message : "unknown failure").slice(0, 300)}`;
+      this.pending = `Saved, but OpenCode couldn't reload its config: ${reason(error)}`;
     }
   }
 

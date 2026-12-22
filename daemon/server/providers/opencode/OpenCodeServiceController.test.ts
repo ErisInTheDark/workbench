@@ -1,4 +1,4 @@
-/* No production exports. Tests protect dedicated service ownership, companion readiness, and model warming. */
+/* No production exports. Tests protect dedicated service ownership, companion readiness, live-only config reloads, and model warming. */
 import assert from "node:assert/strict";
 import { plainProcessLog } from "workbench-shared/process/process-log";
 import path from "node:path";
@@ -87,6 +87,32 @@ test("a session that never settles still lets the service stop", async () => {
   assert.deepEqual(order.slice(-1), ["stop"]);
   assert.ok(logs.some(line => /session interruption before stop/u.test(line)));
   await controller.dispose();
+});
+
+test("a config reload reaches only a live service and never starts one", async () => {
+  let ensures = 0;
+  let reloads = 0;
+  const controller = new OpenCodeServiceController({ resolveRuntime: testRuntime,
+    prepareServiceDirectory: async () => {},
+    ensureService: async () => { ensures++; return { url: "http://127.0.0.1:4096" }; },
+    createClient: () => ({
+      model: modelApi,
+      plugin: { list: async () => ({ data: [{ id: "workbench", state: { status: "active" } }] }) }, session: idleSessions,
+      location: { reload: async () => { reloads++; } },
+    }) as never,
+    stopService: async () => {},
+    log: () => {},
+  });
+  try {
+    await controller.reloadConfiguration();
+    assert.deepEqual({ ensures, reloads }, { ensures: 0, reloads: 0 });
+    const client = await controller.acquire();
+    await controller.reloadConfiguration();
+    assert.equal(reloads, 1);
+    controller.markUnreachable(client);
+    await controller.reloadConfiguration();
+    assert.deepEqual({ ensures, reloads }, { ensures: 1, reloads: 1 });
+  } finally { await controller.dispose(); }
 });
 
 test("overlapping suspension and disposal share the same service stop", async () => {
@@ -278,8 +304,9 @@ test("suspends active service ownership and refuses acquisition until resumed", 
   await assert.rejects(controller.acquire(), /has been disposed/u);
 });
 
-test("an unreachable service is replaced on the next acquisition, ignoring stale reports", async () => {
+test("an unreachable service is logged once and replaced on the next acquisition, ignoring stale reports", async () => {
   let ensures = 0;
+  const logs: string[] = [];
   const clients = [1, 2].map(id => ({
     id,
     model: modelApi,
@@ -290,6 +317,7 @@ test("an unreachable service is replaced on the next acquisition, ignoring stale
     ensureService: async () => ({ url: `http://127.0.0.1:${4_095 + ++ensures}` }),
     createClient: () => clients[ensures - 1] as never,
     stopService: async () => undefined,
+    log: entry => logs.push(plainProcessLog(entry)),
   });
   try {
     const first = await controller.acquire();
@@ -300,6 +328,7 @@ test("an unreachable service is replaced on the next acquisition, ignoring stale
     controller.markUnreachable(first);
     assert.equal(await controller.acquire(), second);
     assert.equal(ensures, 2);
+    assert.equal(logs.filter(line => /service lost/u.test(line)).length, 1);
   } finally { await controller.dispose(); }
 });
 

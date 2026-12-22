@@ -4,7 +4,8 @@
  * - OpenCodeWorkbenchConfig: where the service loads Workbench's generated provider config from, or why it can't.
  * - OpenCodeServiceControllerOptions: injectable service discovery, client construction and stop settle window.
  * - default OpenCodeServiceController: own reload-safe companion service startup, suspension until rollback, replacement of
- *   an unreachable service, stops that end running sessions first so OpenCode never resumes them itself, and model warming.
+ *   an unreachable service, stops that end running sessions first so OpenCode never resumes them itself, config reloads of
+ *   a live service (it runs without OpenCode's crashing file watcher), and model warming.
  */
 import { logProcess, type ProcessLogPort } from "workbench-shared/process/process-log";
 import type { OpenCodeClient } from "@opencode/client";
@@ -70,6 +71,10 @@ function serviceEnvironment(
   return {
     ...(environment.OPENCODE_CONFIG_DIR ? { OPENCODE_CONFIG_DIR: environment.OPENCODE_CONFIG_DIR } : {}),
     ...(environment.OPENCODE_DB ? { OPENCODE_DB: environment.OPENCODE_DB } : {}),
+    // @parcel/watcher's Windows thread segfaults the service; config Workbench writes reaches it through `reloadConfiguration`.
+    OPENCODE_DISABLE_FILEWATCHER: environment.OPENCODE_DISABLE_FILEWATCHER ?? "1",
+    // A crashing background service must not pop Bun's visible crash-upload console.
+    DO_NOT_TRACK: environment.DO_NOT_TRACK ?? "1",
     OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
     ...("file" in workbenchConfig ? { OPENCODE_CONFIG: workbenchConfig.file } : {}),
     WORKBENCH_DATA_ROOT: resolveWorkbenchDataRoot({ environment }),
@@ -250,8 +255,14 @@ export default class OpenCodeServiceController {
   /** The client's service stopped answering; the next acquisition ensures a live one. Reports about older clients are ignored. */
   markUnreachable(client: WorkbenchOpenCodeClient) {
     if (this.client !== client) return;
+    (this.options.log ?? logProcess)({ source: "OPENCODE", subject: "service", status: "lost" });
     this.client = null;
     this.modelCatalogs.clear();
+  }
+
+  /** The service runs without OpenCode's file watcher, so config Workbench writes reaches a live service only through this. */
+  async reloadConfiguration() {
+    if (this.client) await this.client.location.reload();
   }
 
   async dispose() {

@@ -148,6 +148,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       database: build.get("database"),
       layer: () => service.workbenchConfig,
       client: () => service.acquire(lifetime.signal),
+      reload: () => service.reloadConfiguration(),
     });
     return {
       hasPendingWork: () => stream.hasPendingWork() || threads.hasPendingWork(),
