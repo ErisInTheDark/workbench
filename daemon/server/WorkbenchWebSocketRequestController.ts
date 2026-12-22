@@ -59,6 +59,7 @@ import {
   formatWebSocketBytes as formatBytes, threadEventSubject as providerEventSubject,
 } from "workbench-shared/process/websocket-traffic-format";
 import { formatLogDuration, formatProcessLog, type ProcessLogEntry } from "workbench-shared/process/process-log";
+import { nextPendingWarningDelay, PENDING_WARNING_THRESHOLD_MS } from "workbench-shared/process/pending-operation-log";
 import {
   transcriptSnapshotForProtocol,
   transcriptStreamUpdateForProtocol,
@@ -90,12 +91,10 @@ import {
 const WORKBENCH_HARNESS_FIELD = "workbenchHarness";
 /** A keyed delta for one busy thread is hundreds of bytes; pushes past this name themselves in the log. */
 const WORKSPACE_PUSH_WARNING_BYTES = 32 * 1024;
-const DEFAULT_PENDING_THRESHOLD_MS = 2_000;
 /** Owner: socket spy. A local app answers from memory in milliseconds; past this the CLI reports it unanswered. */
 const SPY_ANSWER_DEADLINE_MS = 2_000;
 /** Owner: app CPU profiles. Past the sampling time itself, the local app has this long to summarize and send its profile. */
 const PROFILE_ANSWER_GRACE_MS = 10_000;
-const PENDING_WARNING_INTERVAL_MS = 2_000;
 const APP_QUERY_RESULT_METHODS: ReadonlySet<string> = new Set([
   WEBSOCKET_SPY_RESULT_METHOD, CPU_PROFILE_RESULT_METHOD, RELOAD_OWNERSHIP_RESULT_METHOD,
 ]);
@@ -1058,7 +1057,7 @@ export default class WorkbenchWebSocketRequestController {
       id,
       inBytes,
       method: label,
-      nextWarningAt: startedAt + DEFAULT_PENDING_THRESHOLD_MS,
+      nextWarningAt: startedAt + PENDING_WARNING_THRESHOLD_MS,
       startedAt,
       timer: null,
     };
@@ -1084,7 +1083,7 @@ export default class WorkbenchWebSocketRequestController {
       if (this.detached || this.pending.get(request.client)?.get(request.id) !== request) return;
       const now = this.now();
       this.log({ source: "WS", subject: request.method, status: "pending", elapsedMs: now - request.startedAt });
-      request.nextWarningAt = now + PENDING_WARNING_INTERVAL_MS;
+      request.nextWarningAt = now + nextPendingWarningDelay(now - request.startedAt);
       this.scheduleWarning(request);
     }, Math.max(0, request.nextWarningAt - this.now()));
     request.timer = timer;
@@ -1105,7 +1104,7 @@ export default class WorkbenchWebSocketRequestController {
     if (requests?.size === 0) this.pending.delete(request.client);
     const totalMs = this.now() - request.startedAt;
     // A quick, small, successful reply is routine traffic; slow, heavy or failed ones name themselves.
-    if (outcome === "ok" && !errorMessage && totalMs < DEFAULT_PENDING_THRESHOLD_MS && outBytes < WORKSPACE_PUSH_WARNING_BYTES) {
+    if (outcome === "ok" && !errorMessage && totalMs < PENDING_WARNING_THRESHOLD_MS && outBytes < WORKSPACE_PUSH_WARNING_BYTES) {
       this.eventLog.recordReply(request.method, request.inBytes + outBytes);
       return;
     }

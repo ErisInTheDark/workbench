@@ -7,12 +7,11 @@
  */
 
 import { formatProcessLog } from "workbench-shared/process/process-log";
+import { nextPendingWarningDelay, PENDING_WARNING_THRESHOLD_MS } from "workbench-shared/process/pending-operation-log";
 import { isWorkbenchAgentMcpRuntimeReloadInterruption } from "../lib/workbench/commands/workbench-agent-command-definition";
 import { WORKBENCH_LONG_WAIT_TOOLS } from "../lib/workbench/commands/long-wait-tools";
 import operationUsage, { SLOW_OPERATION_MS, type OperationUsage } from "../lib/operation-usage";
 
-const DEFAULT_PENDING_THRESHOLD_MS = 2_000;
-const PENDING_WARNING_INTERVAL_MS = 2_000;
 const LOG_OMISSION_LABELS = new Set(["wb shell", "wb rg", "wb request user input", "wb subagent queue"]);
 
 /** Long Waits wait by design: a "pending" warning every 2s is noise, their completion still logs. */
@@ -52,7 +51,7 @@ export default class WorkbenchAgentCommandLogger {
   constructor({
     cancel = clearTimeout,
     now = Date.now,
-    pendingThresholdMs = DEFAULT_PENDING_THRESHOLD_MS,
+    pendingThresholdMs = PENDING_WARNING_THRESHOLD_MS,
     schedule = setTimeout,
     track = (label, operation) => operationUsage.track(label, operation),
     writeLine = (line) => process.stdout.write(`${line}\n`),
@@ -75,8 +74,9 @@ export default class WorkbenchAgentCommandLogger {
     const startedAt = this.now();
     let timer: Timer | null = null;
     const warn = () => {
-      this.writeLine(formatProcessLog({ source: "CLI", subject: label, status: "pending", elapsedMs: this.now() - startedAt }));
-      timer = this.schedule(warn, PENDING_WARNING_INTERVAL_MS);
+      const elapsedMs = this.now() - startedAt;
+      this.writeLine(formatProcessLog({ source: "CLI", subject: label, status: "pending", elapsedMs }));
+      timer = this.schedule(warn, nextPendingWarningDelay(elapsedMs));
     };
     if (!omitted && !waitsByDesign(label)) {
       timer = this.schedule(warn, this.pendingThresholdMs);

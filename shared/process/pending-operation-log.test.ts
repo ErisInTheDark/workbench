@@ -1,4 +1,4 @@
-/* No exports. Protect slow-operation logging: still-running work says so every interval, and only it reports its total. */
+/* No exports. Protect slow-operation logging: still-running work says so at backing-off intervals capped at a minute, and only it reports its total. */
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -29,7 +29,7 @@ function fakeTime() {
   };
 }
 
-test("an operation still running logs pending every interval, then its total; a fast one logs nothing", () => {
+test("an operation still running logs pending at doubling intervals, then its total; a fast one logs nothing", () => {
   const clock = fakeTime();
   const lines: ProcessLogEntry[] = [];
   const watch = (subject: string) => startPendingLog({ source: "WS", subject, log: entry => lines.push(entry), ...clock });
@@ -41,13 +41,25 @@ test("an operation still running logs pending every interval, then its total; a 
   assert.equal(lines.length, 0, "an operation that finished before the threshold logged");
 
   const slow = watch("slow");
-  clock.advance(5_000);
+  clock.advance(20_000);
   slow.finish("failed");
   slow.finish("ok");
   clock.advance(10_000);
   assert.deepEqual(lines.map(entry => [entry.subject, entry.status, entry.elapsedMs]), [
     ["slow", "pending", 2_000],
     ["slow", "pending", 4_000],
-    ["slow", "failed", 5_000],
+    ["slow", "pending", 8_000],
+    ["slow", "pending", 16_000],
+    ["slow", "failed", 20_000],
   ]);
+});
+
+test("a stuck operation keeps saying so once a minute", () => {
+  const clock = fakeTime();
+  const lines: ProcessLogEntry[] = [];
+  startPendingLog({ source: "WS", subject: "stuck", log: entry => lines.push(entry), ...clock });
+  clock.advance(5 * 60_000);
+  const elapsed = lines.map(entry => entry.elapsedMs);
+  assert.deepEqual(elapsed.slice(0, 6), [2_000, 4_000, 8_000, 16_000, 32_000, 64_000]);
+  assert.deepEqual(elapsed.slice(6), [124_000, 184_000, 244_000]);
 });
