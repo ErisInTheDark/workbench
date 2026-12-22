@@ -46,6 +46,93 @@
   }
 }
 
+/*
+ * ShimmerText. A band is three widths wide and sweeps from two widths left of the words to over them, matching a
+ * 300%-wide gradient swept from background-position 100% to 0%. Words stay transparent-coloured as before, so icons
+ * inside them stay hidden; only the copies' fill shows. The clip isolates the copies so they add up only with each other.
+ */
+@layer components {
+  .shimmer-text {
+    --shimmer-muted: color-mix(in srgb, var(--text) calc(var(--muted-strength) * 0.78), var(--fg-bg, var(--bg)));
+    position: relative;
+    width: max-content;
+    max-width: 100%;
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+  }
+
+  .shimmer-text-clip {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    isolation: isolate;
+    pointer-events: none;
+    user-select: none;
+  }
+
+  .shimmer-text-band {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 300%;
+    height: 100%;
+    mix-blend-mode: plus-lighter;
+    animation: shimmer-text-band 1.45s linear infinite;
+  }
+
+  .shimmer-text-copy {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: calc(100% / 3);
+    height: 100%;
+    animation: shimmer-text-copy 1.45s linear infinite;
+  }
+
+  /* Copies repeat only the words; anything else inside, like a chip's fill, is drawn once by the content itself. */
+  .shimmer-text-copy * {
+    background: none !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+  }
+
+  .shimmer-text-copy :is(svg, img) {
+    visibility: hidden;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .shimmer-text-band {
+      animation: none;
+      transform: translateX(calc(-100% / 3));
+    }
+
+    .shimmer-text-copy {
+      animation: none;
+      transform: translateX(100%);
+    }
+  }
+}
+
+@keyframes shimmer-text-band {
+  from {
+    transform: translateX(calc(-200% / 3));
+  }
+
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes shimmer-text-copy {
+  from {
+    transform: translateX(200%);
+  }
+
+  to {
+    transform: translateX(0);
+  }
+}
+
 @keyframes workbench-skeleton-shimmer {
   from {
     transform: translateX(-50%);

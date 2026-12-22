@@ -12,7 +12,7 @@ import { Fragment, useContext, type ComponentProps, type ReactNode } from "react
 
 import Disclosure, { DisclosureStaticRow } from "../../ui/Disclosure";
 import Draggable from "../drag/Draggable";
-import { shimmerTextClassName } from "../../../tailwind/shimmer-text-classes";
+import ShimmerText from "../../ui/ShimmerText";
 import { LoaderIcon } from "../workbench-icons";
 import ThreadDurationText from "./ThreadDurationText";
 import ThreadExpandedContext from "./ThreadExpandedContext";
@@ -96,6 +96,7 @@ export default function ThreadStepRow({
   const expanded = useContext(ThreadExpandedContext);
   const failed = progress ? isFailedStep(progress.state) : false;
   const isLive = live || progress?.state === "inProgress";
+  const shimmering = isLive && !failed;
   const shownMeta = [...meta ?? [], progress ? <Progress key="progress" progress={progress} /> : null]
     .filter(part => part !== null && part !== undefined && part !== false);
   // Lead (icon, label and subject) and meta are the parts a step's entry motion moves, each about its own centre.
@@ -105,14 +106,19 @@ export default function ThreadStepRow({
       <span className="flex min-w-0 flex-1 items-center overflow-hidden whitespace-nowrap">
         {/* Hugs the text, so motion about the lead's centre is about what is written, not the empty row. A step in
             progress shimmers all of it, chips included, like the live status. */}
-        <span className={`flex min-w-0 max-w-full items-center ${isLive && !failed ? `${shimmerTextClassName} font-medium` : ""}`} data-thread-step-part="lead">
+        <ShimmerText
+          className={`flex min-w-0 max-w-full items-center ${shimmering ? "font-medium" : ""}`}
+          copyClassName="flex min-w-0 items-center"
+          data-thread-step-part="lead"
+          shimmering={shimmering}
+        >
         {summary ?? (
           <span className="flex min-w-0 items-center gap-1.5">
             {label ? <span className={`shrink-0 ${failed ? "text-danger" : ""}`}>{label}</span> : null}
             {typeof subject === "string" ? <span className="min-w-0 truncate font-medium text-text">{subject}</span> : subject}
           </span>
         )}
-        </span>
+        </ShimmerText>
       </span>
       {shownMeta.length ? (
         <span className="flex shrink-0 items-center gap-1.5 text-[0.85em] text-fg/muted" data-thread-step-part="meta">

@@ -17,7 +17,7 @@ import { useThread } from "../use-thread";
 import { stepLabel, stepLabels } from "./thread-step";
 import ThreadStepRow from "./ThreadStepRow";
 import { isWorkbenchTaskSlicePending, type WorkbenchTaskSlice } from "workbench-shared/workbench/thread/thread-task-slice";
-import { shimmerTextClassName } from "../../../tailwind/shimmer-text-classes";
+import ShimmerText from "../../ui/ShimmerText";
 import FlushTextArea from "../../ui/FlushTextArea";
 import MarkdownRender from "../../ui/MarkdownRender";
 import PrimaryButton from "../../ui/PrimaryButton";
@@ -171,7 +171,7 @@ function Running({ fallbackHarness, getRunHref, onOpen, onStop, projectId, tab }
         </Tabs>
         <span aria-live="polite" className="flex min-w-0 items-center gap-2 text-[0.92em] font-medium text-fg/muted">
           <LoaderIcon className="shrink-0" />
-          <span className={`truncate ${shimmerTextClassName}`} key={verb ?? "working"}>{verb ?? "Working"}</span>
+          <ShimmerText className="truncate" copyClassName="truncate" key={verb ?? "working"}>{verb ?? "Working"}</ShimmerText>
         </span>
       </div>
       <PrimaryButton aria-label={`Stop ${tab.subagent?.name ?? "subagent"}`} onClick={onStop} shape="circle">

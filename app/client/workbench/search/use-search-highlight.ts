@@ -13,7 +13,10 @@ const SEARCH_MATCH = "search-match";
 
 function matchRanges(root: HTMLElement, search: TextSearch) {
   const ranges: Range[] = [];
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  // Inert text is decoration, such as a shimmer's copies of words already shown; the browser's own find skips it too.
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode: node => node.parentElement?.closest("[inert]") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+  });
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     for (const [start, end] of TextSearch.ranges(search, node.textContent ?? "")) {
       const range = document.createRange();

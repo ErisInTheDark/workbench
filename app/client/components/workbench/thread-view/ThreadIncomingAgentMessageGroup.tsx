@@ -10,7 +10,7 @@ import { Fragment, useContext, type ReactNode } from "react";
 import type { WorkbenchSubagentSummary } from "workbench-shared/types";
 import { readWorkbenchAgentMessageItem } from "workbench-shared/workbench/thread/thread-agent-message";
 import { WorkbenchEventDelivery } from "workbench-shared/workbench/thread/thread-event-delivery";
-import { shimmerTextClassName } from "../../../tailwind/shimmer-text-classes";
+import ShimmerText from "../../ui/ShimmerText";
 import ThreadExpandedContext from "./ThreadExpandedContext";
 import { getSubagentSummary } from "../../../workbench/thread/thread-subagents";
 import ThreadAgentName from "./ThreadAgentName";
@@ -53,7 +53,7 @@ function ThreadIncomingAgentMessageGroupLabel({
     // Pending messages are still on their way, so they shimmer like other live activity.
     return (
       <>
-        {pending ? <span className={shimmerTextClassName}>{countLabel(pending, "incoming message")}…</span> : null}
+        {pending ? <ShimmerText>{countLabel(pending, "incoming message")}…</ShimmerText> : null}
         {pending && unsent ? ", " : null}
         {unsent ? countLabel(unsent, "undelivered message") : null}
       </>

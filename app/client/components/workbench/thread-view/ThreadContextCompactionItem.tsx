@@ -20,7 +20,7 @@ import { tooltip } from "../../ui/tooltip-attributes";
 import ThreadProfileChange from "./ThreadProfileChange";
 import ThreadRecallOutput from "./ThreadRecallOutput";
 import ThreadRecallItem from "./transcript/ThreadRecallItem";
-import { shimmerTextClassName } from "../../../tailwind/shimmer-text-classes";
+import ShimmerText from "../../ui/ShimmerText";
 import { formatDuration } from "workbench-shared/workbench/format-duration";
 import { useThreadLiveDuration } from "./use-thread-live-duration";
 
@@ -53,7 +53,7 @@ export default function ThreadContextCompactionItem ({
   const label = recovered
     ? isActive ? "Recovering context" : failed ? "Context recovery failed" : "Context recovered"
     : isActive ? "Compacting context" : failed ? "Context compaction failed" : "Context compacted";
-  const textClassName = isActive ? `${shimmerTextClassName} m-0 text-[0.92em] font-medium leading-[1.6]` : "m-0 text-[0.92em] leading-[1.6]";
+  const textClassName = `m-0 text-[0.92em] leading-[1.6] ${isActive ? "font-medium" : ""}`;
   const rule = <div className="h-[1px] grow bg-fg/muted opacity-10" />;
   const lineClassName = `
     flex items-center gap-2 text-[0.9em]
@@ -63,7 +63,7 @@ export default function ThreadContextCompactionItem ({
   const plainLine = (
     <div className={lineClassName} {...tooltip(item.id)}>
       {rule}
-      <p className={textClassName}>{label}{timed}</p>
+      <p className={textClassName}><ShimmerText shimmering={isActive}>{label}{timed}</ShimmerText></p>
       {rule}
     </div>
   );

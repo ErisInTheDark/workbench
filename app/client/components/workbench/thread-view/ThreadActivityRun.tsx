@@ -12,7 +12,7 @@
 import { useContext, useMemo, useState, type ReactNode } from "react";
 
 import { getThreadItemTimelineDurationMs, type WorkbenchThreadItemTimelineEntry } from "workbench-shared/workbench/thread/thread-item-timeline";
-import { shimmerTextClassName } from "../../../tailwind/shimmer-text-classes";
+import ShimmerText from "../../ui/ShimmerText";
 import { ThreadItemShellQueueContext } from "../../../workbench/thread/thread-item-shell-queue";
 import { LoaderIcon } from "../workbench-icons";
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
@@ -151,7 +151,7 @@ export default function ThreadActivityRun({
         >
           <span className="min-w-0 flex-1 overflow-hidden whitespace-nowrap">
             {chips.length ? <ChipRow chips={chips} /> : live
-              ? <span className="flex min-w-0 items-center gap-2 font-medium"><LoaderIcon className="shrink-0" /><span className={shimmerTextClassName}>Working</span></span>
+              ? <span className="flex min-w-0 items-center gap-2 font-medium"><LoaderIcon className="shrink-0" /><ShimmerText>Working</ShimmerText></span>
               // Nothing countable (only reasoning, or only failed steps): name what the run actually held.
               : <span>{block.segments.every(segment => segment.kind === "reasoning") ? "Reasoned" : "Worked"}</span>}
           </span>

@@ -14,7 +14,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { enterMotionClassName } from "../../../tailwind/enter-motion-classes";
-import { shimmerTextClassName } from "../../../tailwind/shimmer-text-classes";
+import ShimmerText from "../../ui/ShimmerText";
 import IconButton from "../../ui/IconButton";
 import { LoaderIcon } from "../workbench-icons";
 import SurfacePanels from "./SurfacePanels";
@@ -112,7 +112,7 @@ export default function ThreadStatusRow({ attention = null, busy = false, inline
               <span aria-live="polite" className={titleClassName}>
                 <span className="flex h-8 min-w-0 items-center gap-2 px-2">
                   <LoaderIcon className="shrink-0" />
-                  <span className={`inline-block truncate ${enterMotionClassName} ${shimmerTextClassName} -mt-0.5`} key={liveVerb}>{liveVerb}</span>
+                  <ShimmerText className={`inline-block truncate ${enterMotionClassName} -mt-0.5`} copyClassName="truncate" key={liveVerb}>{liveVerb}</ShimmerText>
                 </span>
               </span>
             ) : leading ? (
