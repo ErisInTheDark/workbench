@@ -7,6 +7,7 @@
  * - currentLimitWindow: where one window stands now, ignoring stale readings, rolling past resets and refills, and
  *   taking back what an allowance inside it returned by resetting early.
  * - LimitWindowState/currentLimitWindows: every window the newest sample reports, where it stands, its readings and spend.
+ * - limitBurndownPoints: a window's readings as a burndown draws them, holding each until the reading that saw use fall.
  * - limitUsageByBucket: how much of one window was used within each bucket, inferred from its climbs and spread over time.
  * - limitSpentPerDay: one window's use per day over the last day of readings.
  * - LimitAccountName/limitAccountNames: masked and full names for accounts, only where a provider shows several.
@@ -216,6 +217,19 @@ export function currentLimitWindows(limit: Limit, now: number): LimitWindowState
       }),
       spentPerDay: window.refill ? limitSpentPerDay(limit.samples, key, now) : null,
     }];
+  });
+}
+
+type LimitReading = LimitWindowState["history"][number];
+
+/**
+ * Use only falls when a reset or refill lands, and no reading in between saw when; so the earlier reading holds until
+ * the one that saw the fall, instead of sloping back up across time nobody sampled.
+ */
+export function limitBurndownPoints(readings: readonly LimitReading[]): LimitReading[] {
+  return readings.flatMap((reading, index) => {
+    const before = readings[index - 1];
+    return before && reading.usedPercent < before.usedPercent ? [{ at: reading.at, usedPercent: before.usedPercent }, reading] : [reading];
   });
 }
 

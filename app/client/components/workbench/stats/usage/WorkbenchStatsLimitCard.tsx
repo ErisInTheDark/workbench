@@ -28,7 +28,7 @@ import useHiddenLimitAllowances from "../../../../workbench/use-hidden-limit-all
 import { EyeOffIcon } from "../../workbench-icons";
 import WorkbenchAccountName from "../../WorkbenchAccountName";
 import { formatPercent } from "../stats-formatters";
-import type { LimitAccountName, LimitWindowState } from "./stats-limit-usage";
+import { limitBurndownPoints, type LimitAccountName, type LimitWindowState } from "./stats-limit-usage";
 import WorkbenchStatsLimitMeter, { type LimitMark } from "./WorkbenchStatsLimitMeter";
 
 type Mode = "now" | "burndown" | "history";
@@ -117,7 +117,7 @@ function Burndown({ card, control, fold, now, parent }: {
   const span = Math.max(1, endsAt - startsAt);
   const x = (at: number) => (at - startsAt) / span * 100;
   const y = (left: number) => 100 - left;
-  const readings = [...history, { at: now, usedPercent: window.usedPercent }].filter(({ at }) => at >= startsAt);
+  const readings = limitBurndownPoints([...history, { at: now, usedPercent: window.usedPercent }].filter(({ at }) => at >= startsAt));
   const points = readings.map(({ at, usedPercent }) => `${x(at)},${y(100 - usedPercent)}`).join(" ");
   const area = readings.length ? `${x(readings[0]!.at)},100 ${points} ${x(now)},100` : "";
   const pace = refilling ? null : windowPace(window, now);

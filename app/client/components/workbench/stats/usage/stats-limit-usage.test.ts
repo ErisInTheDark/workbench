@@ -2,13 +2,13 @@
  * No production exports. Protect that limit use is inferred only from climbs within one window (stale and older-window
  * readings never count), that a refilling window's refills are neither resets nor spend, that an allowance's early
  * reset frees its share of the wider window, that passed resets stand reset, that use spreads over the time it accrued, nests fine buckets inside days, scales to a week of allowance, and
- * names accounts privately per provider.
+ * names accounts privately per provider, and that a burndown holds through unsampled time before a reset lands.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  currentLimitWindow, currentLimitWindows, limitAccountNames, limitResolution, limitSpentPerDay, limitUsageByBucket, providerWeeklyUsage,
+  currentLimitWindow, currentLimitWindows, limitAccountNames, limitBurndownPoints, limitResolution, limitSpentPerDay, limitUsageByBucket, providerWeeklyUsage,
   type StatsLimitWindow,
 } from "./stats-limit-usage";
 
@@ -117,6 +117,15 @@ test("an allowance reset early gives its share of the wider window back, which i
   // Without an allowance resetting, the same lower readings stay stale.
   const lagging = [both(0.5 * hour, 60, 80), both(1.5 * hour, 35, 80), both(2.5 * hour, 37, 80)];
   assert.equal(currentLimitWindow(lagging, "weekly", 3 * hour)?.usedPercent, 60);
+});
+
+test("a burndown holds its last reading until the one that saw use fall, while spend slopes between readings", () => {
+  assert.deepEqual(limitBurndownPoints([
+    { at: 0, usedPercent: 10 }, { at: hour, usedPercent: 80 }, { at: day, usedPercent: 9 }, { at: day + hour, usedPercent: 9 },
+  ]), [
+    { at: 0, usedPercent: 10 }, { at: hour, usedPercent: 80 }, { at: day, usedPercent: 80 }, { at: day, usedPercent: 9 },
+    { at: day + hour, usedPercent: 9 },
+  ]);
 });
 
 test("only the newest sample decides which windows a card shows", () => {
