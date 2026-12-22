@@ -2,12 +2,13 @@
  * Exports:
  * - claudeAccountLimits: map Claude plan usage windows, per-model weekly allowances and the signed-in account into the
  *   shared account-limit contract.
- * - default ClaudeConfigurationController: read Claude Code model choices, context window bounds and native launch windows, and plan usage through idle control queries.
+ * - default ClaudeConfigurationController: read Claude Code model choices, context window bounds and native launch windows, and plan usage through idle control queries;
+ *   choices and windows are read once per provider lifetime until a forced refresh or account change.
  */
 import { type query, type AccountInfo, type ModelInfo, type Query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { logProcess, type ProcessLogPort } from "workbench-shared/process/process-log";
 import providerAccountFingerprint from "../provider-account-fingerprint";
-import type { WorkbenchModelContextCapability } from "workbench-shared/types";
+import type { WorkbenchListModelsOptions, WorkbenchModelContextCapability } from "workbench-shared/types";
 import type { WorkbenchModelOption } from "workbench-shared/workbench/provider/provider-model";
 import type { WorkbenchAccountLimits, WorkbenchRateLimitWindow } from "workbench-shared/workbench/provider/provider-account";
 import { contextWindowFloor } from "workbench-shared/workbench/thread/thread-profile";
@@ -103,6 +104,11 @@ export function claudeAccountLimits(
 
 export default class ClaudeConfigurationController {
   private readonly active = new Map<Query, AbortController>();
+  /**
+   * Model choices for this provider lifetime: compaction reads them at every model step, and each uncached read would launch
+   * Claude. A failed read is dropped so a later read retries.
+   */
+  private catalogueRead: Promise<WorkbenchModelOption[]> | null = null;
   /** Native window bounds per model for this provider lifetime; failed probes are dropped so a later read retries. */
   private readonly windows = new Map<string, Promise<WorkbenchModelContextCapability>>();
   private limitsRead: Promise<WorkbenchAccountLimits> | null = null;
@@ -121,9 +127,17 @@ export default class ClaudeConfigurationController {
       sdkQuery.close();
     }
     this.active.clear();
+    this.accountChanged();
   }
 
-  async models(): Promise<WorkbenchModelOption[]> {
+  /** Another account can offer other models and windows, so both are read again. */
+  accountChanged() {
+    this.catalogueRead = null;
+    this.windows.clear();
+  }
+
+  async models({ forceRefresh = false }: WorkbenchListModelsOptions = {}): Promise<WorkbenchModelOption[]> {
+    if (forceRefresh) this.catalogueRead = null;
     const models = await this.catalogue();
     const capabilities = await this.capabilities(models.map(model => model.id));
     return models.map(model => {
@@ -195,7 +209,18 @@ export default class ClaudeConfigurationController {
     return usage.rawMaxTokens;
   }
 
-  private async catalogue(): Promise<WorkbenchModelOption[]> {
+  private catalogue() {
+    let read = this.catalogueRead;
+    if (!read) {
+      read = this.readCatalogue();
+      const cached = read;
+      this.catalogueRead = cached;
+      cached.catch(() => { if (this.catalogueRead === cached) this.catalogueRead = null; });
+    }
+    return read;
+  }
+
+  private async readCatalogue(): Promise<WorkbenchModelOption[]> {
     const choices = await this.withControlQuery("Claude model catalogue", sdkQuery => sdkQuery.supportedModels());
     const models = new Map<string, { option: WorkbenchModelOption; rank: number }>();
     for (const choice of choices) {

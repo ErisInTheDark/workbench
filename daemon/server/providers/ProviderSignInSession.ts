@@ -2,8 +2,9 @@
  * Exports:
  * - ProviderSignInFlow: one native browser sign-in a provider adapter started.
  * - ProviderSignInAdapter: provider mechanics for account reads, browser flows, keys and sign-out.
- * - ProviderSignInSessionOptions: provider key and adapter plus injectable clock, timer and attempt ids.
- * - default ProviderSignInSession: own one provider's sign-in attempt lifecycle: start or join, codes, expiry, cancel and waiters.
+ * - ProviderSignInSessionOptions: provider key and adapter, account change listener, plus injectable clock, timer and attempt ids.
+ * - default ProviderSignInSession: own one provider's sign-in attempt lifecycle: start or join, codes, expiry, cancel and waiters;
+ *   report completed sign-ins, key connections and sign-outs as account changes.
  */
 import { randomUUID } from "node:crypto";
 import { logProcess } from "workbench-shared/process/process-log";
@@ -37,6 +38,8 @@ export interface ProviderSignInAdapter {
 export interface ProviderSignInSessionOptions {
   provider: string;
   adapter: ProviderSignInAdapter;
+  /** The signed-in account may differ now, so facts read for the previous one are stale. */
+  onAccountChanged?: () => void;
   now?: () => number;
   /** Runs the callback after the delay; returns a canceller. */
   schedule?: (delayMs: number, callback: () => void) => () => void;
@@ -99,6 +102,7 @@ export default class ProviderSignInSession {
     if (method.kind === "key") {
       if (!key) throw new Error("Enter a key to connect.");
       await this.options.adapter.connectKey(integrationId, methodId, key);
+      this.options.onAccountChanged?.();
       return await this.read();
     }
     // Concurrent starts join the first so no native flow is ever left without an owner.
@@ -132,7 +136,7 @@ export default class ProviderSignInSession {
       void this.stop(active, "failed", "Sign-in expired. Try again.");
     });
     flow.settled.then(
-      () => this.finish(active, "succeeded", null),
+      () => { if (this.finish(active, "succeeded", null)) this.options.onAccountChanged?.(); },
       (error: unknown) => this.finish(active, "failed", message(error)),
     );
     return await this.read();
@@ -163,6 +167,7 @@ export default class ProviderSignInSession {
       await this.stop(this.current, "cancelled", null);
     }
     await this.options.adapter.signOut(integrationId);
+    this.options.onAccountChanged?.();
     return await this.read();
   }
 

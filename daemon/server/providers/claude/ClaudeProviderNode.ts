@@ -36,6 +36,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       adapter: new ClaudeSignInController({
         resolveExecutable: () => resolveProviderRuntime(context.dataRootPath, "claude", context.providerRuntimePins.claude()).executable,
       }),
+      onAccountChanged: () => configuration.accountChanged(),
     });
     return {
       registrations: {
@@ -45,7 +46,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
           reachability: { probe: () => probeHttpsHosts([apiHost()]) },
           configuration: {
             modelContext: { read: () => configuration.modelContext() },
-            models: { read: () => configuration.models() },
+            models: { read: options => configuration.models(options) },
             guidance: { contains: async sections => sections.map(() => false) },
           },
         },

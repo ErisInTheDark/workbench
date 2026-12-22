@@ -1,4 +1,4 @@
-/* No production exports. Tests protect native Claude model discovery, context window bounds, plan usage and account mapping, and query disposal. */
+/* No production exports. Tests protect native Claude model discovery and its per-lifetime catalogue, context window bounds, plan usage and account mapping, and query disposal. */
 import assert from "node:assert/strict";
 import { plainProcessLog } from "workbench-shared/process/process-log";
 import { test } from "node:test";
@@ -9,14 +9,20 @@ import ClaudeConfigurationController, { claudeAccountLimits } from "./ClaudeConf
 type WindowProbe = (model: string, standard: boolean) => number | Error;
 
 /** Catalogue queries list `rows`; window probes launch with a model and answer through `window`. */
-function fixture(rows: ModelInfo[] | Error, window: WindowProbe = (_model, standard) => standard ? 200_000 : 1_000_000) {
+function fixture(
+  rows: ModelInfo[] | Error | (() => ModelInfo[] | Error),
+  window: WindowProbe = (_model, standard) => standard ? 200_000 : 1_000_000,
+) {
   let closed = 0;
+  let catalogues = 0;
   const probes: string[] = [];
   const warnings: string[] = [];
   const owner = new ClaudeConfigurationController(({ options }) => ({
     supportedModels: async () => {
-      if (rows instanceof Error) throw rows;
-      return rows;
+      catalogues++;
+      const listed = typeof rows === "function" ? rows() : rows;
+      if (listed instanceof Error) throw listed;
+      return listed;
     },
     getContextUsage: async () => {
       const standard = options?.env?.CLAUDE_CODE_DISABLE_1M_CONTEXT === "1";
@@ -27,8 +33,33 @@ function fixture(rows: ModelInfo[] | Error, window: WindowProbe = (_model, stand
     },
     close: () => { if (!options?.model) closed++; },
   }) as unknown as Query, () => "fake-claude", entry => { warnings.push(plainProcessLog(entry)); });
-  return { owner, closed: () => closed, probes, warnings };
+  return { owner, closed: () => closed, catalogues: () => catalogues, probes, warnings };
 }
+
+const OPUS: ModelInfo = { value: "claude-opus-5-5", displayName: "Opus 5.5", description: "deep" };
+
+test("each model step reads the catalogue the provider lifetime already listed instead of launching Claude again", async () => {
+  const { owner, catalogues, probes } = fixture([OPUS]);
+  await Promise.all([owner.models(), owner.models(), owner.modelContext()]);
+  await owner.models();
+  assert.equal(catalogues(), 1);
+  await owner.models({ forceRefresh: true });
+  assert.equal(catalogues(), 2);
+  assert.equal(probes.length, 2, "a forced catalogue reread keeps probed windows");
+  owner.accountChanged();
+  await owner.models();
+  assert.equal(catalogues(), 3);
+  assert.equal(probes.length, 4, "another account can see other windows");
+});
+
+test("a failed catalogue read is not kept, so the next read retries", async () => {
+  let failing = true;
+  const { owner, catalogues } = fixture(() => failing ? new Error("catalogue unavailable") : [OPUS]);
+  await assert.rejects(owner.models(), /catalogue unavailable/u);
+  failing = false;
+  assert.deepEqual((await owner.models()).map(model => model.id), ["claude-opus-5-5"]);
+  assert.equal(catalogues(), 2);
+});
 
 test("Claude models default to their native window, floored at the window Claude uses without 1M context", async () => {
   const { owner, probes } = fixture([

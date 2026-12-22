@@ -1,4 +1,4 @@
-/* Exports: none. Protect that one sign-in attempt per provider ends exactly once and always stops its native flow. */
+/* Exports: none. Protect that one sign-in attempt per provider ends exactly once, always stops its native flow, and reports only real account changes. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ProviderAccountIntegration } from "workbench-shared/workbench/provider/provider-account-sign-in";
@@ -13,9 +13,11 @@ function fixture() {
   const timers: (() => void)[] = [];
   const flows: { flow: ProviderSignInFlow; succeed(): void; fail(error: Error): void; cancelled: number; signal: AbortSignal }[] = [];
   const keys: string[] = [];
+  const accountChanges = { count: 0 };
   let ids = 0;
   const session = new ProviderSignInSession({
     provider: "test",
+    onAccountChanged: () => { accountChanges.count++; },
     now: () => 0,
     createId: () => `attempt-${++ids}`,
     schedule: (_delay, callback) => {
@@ -40,7 +42,7 @@ function fixture() {
       signOut: async () => undefined,
     },
   });
-  return { session, flows, timers, keys };
+  return { session, flows, timers, keys, accountChanges };
 }
 
 const start = (session: ProviderSignInSession) => session.start({ integrationId: "account", methodId: "browser" });
@@ -101,6 +103,24 @@ test("disposal cancels a pending attempt and refuses new ones", async () => {
   assert.equal((await waiting).attempt?.state, "cancelled");
   assert.equal(flows[0]!.cancelled, 1);
   await assert.rejects(start(session), /reloading/u);
+});
+
+test("only a completed sign-in, key connection or sign-out reports an account change", async () => {
+  const { session, flows, accountChanges } = fixture();
+  const cancelled = await start(session);
+  await session.cancel(cancelled.attempt!.id);
+  const failed = await start(session);
+  flows[1]!.fail(new Error("denied"));
+  await session.wait(failed.attempt!.id);
+  assert.equal(accountChanges.count, 0);
+  const succeeded = await start(session);
+  flows[2]!.succeed();
+  await session.wait(succeeded.attempt!.id);
+  assert.equal(accountChanges.count, 1);
+  await session.start({ integrationId: "account", methodId: "key", key: "secret" });
+  assert.equal(accountChanges.count, 2);
+  await session.signOut("account");
+  assert.equal(accountChanges.count, 3);
 });
 
 test("key methods connect without an attempt", async () => {
