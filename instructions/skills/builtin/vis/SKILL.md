@@ -26,9 +26,11 @@ Design mode is a live design session with the user. Brief the session (what the 
 
 <!-- A vis rebuilds its frame on every edit, so page-local state resets; synced controls are what lets the agent keep
 iterating without wiping the user's picks, and lets the agent read picks without a send step. -->
-- What the user sets syncs to Workbench and survives your edits: `Question` and `Options` picks (id, else `Options` label), plain-text-summary `Disclosure`s (or `stateId`), and `useVisState(id, initial)` for anything else. Plain `useState` resets on every edit.
+- What the user sets syncs to Workbench and survives your edits: `Question` and `Options` picks (id, else `Options` label), plain-text-summary `Disclosure`s (or `stateId`), and `useVisState(id, initial)` for anything else. Plain `useState` resets on every edit; real components' stores (settings, layouts) live only in page memory: mirror choices the user makes there into `useVisState`.
 - Ids hold the user's state: never rename one or change its option values; a changed question gets a new id.
-- Users lock questions they have settled; `wb vis read` lists them. Bake a locked pick into its owner and remove the question.
+<!-- Told every option missed the point, agents replaced them with new ones; users lost designs they were still weighing.
+Options are the user's to retire, by locking, never the agent's. -->
+- Users lock questions they have settled; `wb vis read` lists them. Bake a locked pick into its owner and remove the question. **Only a lock removes options: until then, every round's options only grow.**
 <!-- Agents read state only on "done": an answer with notes sent them straight to editing, so locks and picks the user
 had set that round went unseen until the user asked. The answer is the notes plus the state, whatever it says, and
 however it arrives (a resumed or recovered turn included). -->
@@ -53,7 +55,7 @@ their time for the action), headings over a sub-list (picker divider headings, s
 - Before designing, name each decision as the problem it solves on its surface (set one transcript item apart, say where a count lives), then survey how that surface, its neighbours and any app surface facing the same problem already solve it: their layouts, controls and visual language. Use them as material, not limits: options may be new, but look like they belong and never repeat what the view already says. A reused component or look carries its meaning and family (bordered or borderless, row or card) from where it lives; reuse it only where both hold, or the user reads something false.
 - Change only what the request or an option covers; surrounding look and family stay. A change you think it also needs becomes an option beside the unchanged version.
 - Merging displays into one component keeps their intentional differences: the component adapts.
-- An option that looks wrong gets its execution fixed (spacing, sizing, frame, placement) before its idea is dropped.
+- An option that looks wrong gets its execution fixed (spacing, sizing, frame, placement), never dropped.
 - Never describe a design in chat that the vis doesn't show.
 <!-- Asked for a field "like the composer one, but compact", agents invented animations and new models instead of porting
 it; asked to add margin sliders, they replaced the padding sliders the user was tuning with fixed heights. Picking a hold
@@ -177,9 +179,9 @@ towards few; the decisions item counters it. -->
 **Hard rule: every round offers choices.** File this **Gotcha Checklist** before each round's questionnaire:
 <proof-of-work id="vis">
 - [ ] **Request [vis.request]:** Quote the user's words for what they need to see and do. Does the vis show that as ONE surface, in the shape their words describe, before any analogue you borrowed?
-- [ ] **Notes [vis.notes]:** Quote each note since the last round. For each: what changed, and which new `Question` offers its other plausible shapes. A note names a problem, never the only answer; a note rejecting every option means the question was framed wrong: re-name its problem before building new options. Then each unlocked question: what changed in it this round, or why it stands.
+- [ ] **Notes [vis.notes]:** Quote each note since the last round. For each: what changed, and which new `Question` offers its other plausible shapes. A note names a problem, never the only answer; a note rejecting every option means the question was framed wrong: re-name its problem, then add options answering it beside the old ones. Then each unlocked question: what changed in it this round, or why it stands.
 - [ ] **Decisions [vis.decisions]:** List every design decision you made that the user did not (placement, grouping, order, wording, controls, adding, removing, restoring, saving, empty and error states). Each with another plausible shape is a `Question`; say which, and name the file each option builds on, or the search that found none. Then a second pass: for each `Question`, what alternative is still missing?
-- [ ] **Carried [vis.carried]:** Run `wb vis read`. Every stored id still has its control with the same option values; locked questions are baked in and removed; nothing unsettled was dropped.
+- [ ] **Carried [vis.carried]:** Run `wb vis read`. Every stored id still has its control with the same option values; locked questions are baked in and removed; nothing unsettled was dropped; every choice the user made in a real component is mirrored there.
 - [ ] **Real shapes [vis.real_shapes]:** For each fixture, name the real data you checked it against: counts, long values, several-of-a-kind, missing fields.
 - [ ] **Tuning [vis.tuning]:** List each spacing and size of the touched surface, idle and hover, from measured styles. Each has a `tuning` slider, or say why not.
 - [ ] **Kept behaviour [vis.kept_behaviour]:** For each real component you changed, list what it let users do before and where each is now.
@@ -189,7 +191,7 @@ towards few; the decisions item counters it. -->
 ### 7. Pick
 
 - **The pick:** the user chooses shown options without asking for changes. Notes, change requests or "more options" start another round; never declare the pick yourself. The session ends at the pick: leave Design for the workflow's inspection mode and brief building the picked design for real, mockup edits included. A pick never closes the task; never propose mockup edits alone.
-- `wb vis end <path>` when approved or abandoned.
+- `wb vis end <path>` when approved or abandoned, only after a final `wb vis read`; page memory dies with the session.
 
 ## Reference
 
