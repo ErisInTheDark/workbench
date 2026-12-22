@@ -34,11 +34,13 @@ import { listWorkbenchAgentCommands } from "../commands/workbench-agent-command-
 import { publishDaemonEndpoint } from "workbench-shared/process/workbench-daemon-endpoint";
 import type { WorkbenchDaemonEndpoint } from "workbench-shared/http/workbench-daemon-endpoint";
 import { WORKBENCH_PARENT_ONLY_TOOLS } from "workbench-shared/workbench/commands/workbench-tool-audience";
+import { issueWorkbenchRunToken, WORKBENCH_RUN_TOKEN_ENV } from "../../../exec/workbench-run-tokens";
 
 const execFileAsync = promisify(execFile);
 const hookWorkbenchThreadId = "00000000-0000-4000-8000-000000000101";
 const hookNativeThreadId = "00000000-0000-4000-8000-000000000102";
 const recalledThreadId = "00000000-0000-4000-8000-000000000103";
+const gatedThreadId = "00000000-0000-4000-8000-000000000104";
 
 function execFileWithInput(command: string, args: string[], input: string, options: { cwd: string; env: NodeJS.ProcessEnv }) {
   return new Promise<{ exitCode: number; stderr: string; stdout: string }>((resolve, reject) => {
@@ -691,6 +693,7 @@ before(async () => {
       return Response.json({ text: `recall page via ${request.method}`, structuredContent: { recordKinds: [], matches: null } });
     },
     getReloadScopeCatalog: () => reloadCatalog,
+    readModeToolDenial: async threadId => threadId === gatedThreadId ? "gated thread denies every tool" : null,
   }, undefined, undefined, new WorkbenchAgentCommandLogger({ writeLine: () => {} }));
   temporaryDirectoryOwner = await WorkbenchTemporaryDirectory.create("workbench-agent-cli-test-");
   temporaryDirectoryPath = temporaryDirectoryOwner.path;
@@ -1637,6 +1640,30 @@ test("streams hook stdin, preserves claim decisions, and allows transport failur
   assert.equal(nested.exitCode, 0, nested.stderr);
   assert.equal(nested.stderr, "");
   assert.equal(JSON.parse(nested.stdout).hookSpecificOutput.permissionDecision, "deny");
+});
+
+test("Workbench's own runs as a thread skip its agent's workflow gates; the thread's agent and other threads' runs do not", async () => {
+  const args = ["thread", "recall", "search", "--thread", recalledThreadId, "--query", "needle"];
+  const run = (env: Record<string, string>) => execFileAsync(launcherPath, args, {
+    cwd: temporaryDirectoryPath,
+    env: { ...process.env, WORKBENCH_DATA_ROOT: temporaryDataRootPath, WORKBENCH_THREAD_ID: gatedThreadId, WORKBENCH_HARNESS: "claude", ...env },
+  });
+  const refused = (pattern: RegExp) => (error: NodeJS.ErrnoException & { stderr?: string }) => {
+    assert.match(error.stderr ?? "", pattern);
+    return true;
+  };
+  await assert.rejects(run({ [WORKBENCH_RUN_TOKEN_ENV]: "" }), refused(/gated thread denies every tool/u));
+  const otherRun = issueWorkbenchRunToken(recalledThreadId);
+  const gatedRun = issueWorkbenchRunToken(gatedThreadId);
+  try {
+    await assert.rejects(run({ [WORKBENCH_RUN_TOKEN_ENV]: otherRun.token }), refused(/gated thread denies every tool/u));
+    const result = await run({ [WORKBENCH_RUN_TOKEN_ENV]: gatedRun.token });
+    assert.equal(result.stdout, "recall page via POST\n", "neither the mode gate nor the MCP-only redirect applies");
+  } finally {
+    otherRun.release();
+    gatedRun.release();
+  }
+  await assert.rejects(run({ [WORKBENCH_RUN_TOKEN_ENV]: gatedRun.token }), refused(/gated thread denies every tool/u));
 });
 
 test("the launcher completes reload requests that outlive their first status read", async () => {

@@ -3,13 +3,15 @@
  * - ThreadSandboxRun: one command to run as a thread: argv, directory, writable roots, extra environment and deadline.
  * - ThreadSandboxRunner: runs a command as a thread in its provider's sandbox, outside any turn.
  * - runThreadShellCommand: run a shell command line as a thread from its writable folder, as its agent's shell would.
- * - default createThreadSandboxRunner: bind a runner to thread resolution and the provider dispatcher.
+ * - default createThreadSandboxRunner: bind a runner to thread resolution and the provider dispatcher; each run carries a Workbench run
+ *   token for its wb calls.
  */
 import type { WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import type { WorkbenchShellRunResult } from "../providers/provider-execution";
 import type WorkbenchProviderDispatcher from "../providers/WorkbenchProviderDispatcher";
 import { getProcessWorkbenchAgentMcpRequestRegistry } from "../agent/workbench-agent-mcp-request-registry";
 import { prepareWorkbenchShellExecution } from "./host-shell-command";
+import { issueWorkbenchRunToken, WORKBENCH_RUN_TOKEN_ENV } from "./workbench-run-tokens";
 
 export interface ThreadSandboxRun {
   command: string[];
@@ -57,10 +59,16 @@ export default function createThreadSandboxRunner(ports: {
       permissions: { mode: "restricted", writableRoots: [...run.writableRoots ?? []], network: false },
       ...run.timeoutMs === undefined ? {} : { timeoutMs: run.timeoutMs },
     }, signal);
-    // A prepared run is plain data, so extra variables join it here instead of in every provider's preparation.
-    const withEnv = run.env && prepared.kind === "sandboxed"
-      ? { ...prepared, request: { ...prepared.request, env: { ...run.env, ...prepared.request.env } } }
-      : prepared;
-    return await getProcessWorkbenchAgentMcpRequestRegistry().executeShell(withEnv, signal);
+    // These runs are Workbench's own, not the thread's agent: the token exempts their wb calls from its workflow gates.
+    const workbenchRun = issueWorkbenchRunToken(resolved.threadId);
+    try {
+      // A prepared run is plain data, so extra variables join it here instead of in every provider's preparation.
+      const withEnv = prepared.kind === "sandboxed"
+        ? { ...prepared, request: { ...prepared.request, env: { ...run.env, ...prepared.request.env, [WORKBENCH_RUN_TOKEN_ENV]: workbenchRun.token } } }
+        : prepared;
+      return await getProcessWorkbenchAgentMcpRequestRegistry().executeShell(withEnv, signal);
+    } finally {
+      workbenchRun.release();
+    }
   };
 }

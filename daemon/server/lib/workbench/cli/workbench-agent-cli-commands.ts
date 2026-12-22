@@ -378,6 +378,7 @@ export async function parseWorkbenchAgentCliCommand(
     subagent = false,
     allowStoreRead = false,
     managedScript = false,
+    workbenchRun = false,
     readCapabilities = async () => DEFAULT_WORKBENCH_LOCAL_CAPABILITY_SETTINGS,
     readModeToolDenial = async () => null,
     checkToolGuards,
@@ -390,6 +391,8 @@ export async function parseWorkbenchAgentCliCommand(
     readModeToolDenial?: (threadId: string, toolName: string, input?: unknown) => Promise<string | null>;
     /** Project tooling run by an agent declared itself with `THIS_IS_A_MANAGED_SCRIPT=1`; scripts cannot call MCP. */
     managedScript?: boolean;
+    /** A command Workbench itself runs as the caller thread, proven by its run token: not the thread's agent, so its workflow gates do not apply. */
+    workbenchRun?: boolean;
     callerHarness?: string;
     callerThreadId?: string | null;
     cwd?: string;
@@ -436,12 +439,12 @@ export async function parseWorkbenchAgentCliCommand(
     return { error: describeWorkbenchCommandRefusal(refusal, `wb ${matched.definition.words.join(" ")}`, callerHarness), kind: "error" };
   }
   const refFlag = argv.indexOf("--ref");
-  const modeDenial = callerThreadId
+  const modeDenial = callerThreadId && !workbenchRun
     ? await readModeToolDenial(callerThreadId, getWorkbenchAgentCommandToolName(matched.definition), refFlag < 0 ? undefined : { ref: argv[refFlag + 1] })
     : null;
   if (modeDenial) return { error: modeDenial, kind: "error" };
   if (
-    callerThreadId !== null && !managedScript
+    callerThreadId !== null && !managedScript && !workbenchRun
     && !isWorkbenchAgentCliOpenTo(callerHarness, {
       cliOpen: matched.definition.cliOpen === true, onMcp: isWorkbenchAgentCommandOnMcp(matched.definition),
     })

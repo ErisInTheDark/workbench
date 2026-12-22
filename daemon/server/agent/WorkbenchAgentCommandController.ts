@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - default WorkbenchAgentCommandController: parse native-shell wb argv and execute structured commands while preserving direct-port lifecycles.
+ * - default WorkbenchAgentCommandController: parse native-shell wb argv, telling Workbench-run callers from agents by run token, and execute
+ *   structured commands while preserving direct-port lifecycles.
  */
 import { defaultProviderKey } from "workbench-shared/workbench/provider/provider-registrations";
 import type http from "node:http";
@@ -23,6 +24,7 @@ import WorkbenchAgentCommandLogger, { type WorkbenchAgentCommandFailureReader } 
 import WorkbenchMarkdownTocController from "./WorkbenchMarkdownTocController";
 import WorkbenchRipgrepController from "../project/WorkbenchRipgrepController";
 import WorkbenchAgentCommandLiveScenarioController from "./WorkbenchAgentCommandControllerLiveScenario";
+import { isWorkbenchRunToken, WORKBENCH_RUN_TOKEN_FORM_FIELD } from "../exec/workbench-run-tokens";
 
 const MAX_REQUEST_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_VIS_RENDER_BODY_BYTES = 24 * 1024 * 1024;
@@ -296,11 +298,13 @@ export default class WorkbenchAgentCommandController {
         return;
       }
       const caller = callerThreadId && this.direct.resolveCaller ? await this.direct.resolveCaller(callerThreadId, cwd, callerHarness) : null;
+      const threadId = caller?.threadId ?? callerThreadId;
       const parsed = await parseWorkbenchAgentCliCommand(argv, {
         allowStoreRead: form.get("dangerouslyAccessEnvVars") === "1",
         managedScript: form.get("managedScript") === "1",
+        workbenchRun: threadId !== null && isWorkbenchRunToken(form.get(WORKBENCH_RUN_TOKEN_FORM_FIELD), threadId),
         callerHarness: caller?.harness ?? callerHarness,
-        callerThreadId: caller?.threadId ?? callerThreadId,
+        callerThreadId: threadId,
         cwd,
         reloadCatalog: this.direct.getReloadScopeCatalog?.() ?? [],
         projectRoot: this.direct.workbenchProjectRoot ?? null,

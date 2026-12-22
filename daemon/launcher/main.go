@@ -155,6 +155,7 @@ func dispatch(target commandOrigin, cwd string, args []string, hook bool) int {
 	}
 	form.Set("dangerouslyAccessEnvVars", os.Getenv("DANGEROUSLY_ACCESS_ENV_VARS"))
 	form.Set("managedScript", os.Getenv("THIS_IS_A_MANAGED_SCRIPT"))
+	form.Set("runToken", os.Getenv("WORKBENCH_RUN_TOKEN"))
 	for _, argument := range args {
 		form.Add("arg", argument)
 	}
