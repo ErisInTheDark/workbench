@@ -375,13 +375,7 @@ checkpointTest("clean release resolves its lifecycle and releases every claim", 
 
 checkpointTest("stash releases claims and conflict-safe unstash restores editable work without Git operation state", 9, async (bundle) => {
   const { root: repoRoot, state } = branchFixture(bundle, "stash");
-  await write(repoRoot, "selected.txt", "stashed line\n");
-  const proposal = await controller.createProposal({
-    cwd: repoRoot,
-    description: "",
-    threadId: state.threadId,
-    title: "preserve stashed proposal",
-  });
+  const proposal = { proposalId: state.proposalId };
 
   const stashed = await controller.stashArc({ cwd: repoRoot, threadId: state.threadId });
   assert.equal(stashed.phase, "stashed");
@@ -452,8 +446,7 @@ checkpointTest("activating successor work keeps unsealed pending proposals revie
   const { root: repoRoot, state } = branchFixture(bundle, "successor");
   const owner = { cwd: repoRoot, threadId: state.threadId };
   const pendingIds = async () => (await controller.readStatus(owner)).pending.map(item => item.proposalId);
-  await write(repoRoot, "selected.txt", "pending before successor\n");
-  const proposal = await controller.createProposal({ ...owner, description: "", title: "keep pending work" });
+  const proposal = { proposalId: state.proposalId };
 
   const plan = await controller.createPlan({ ...owner, intentName: "successor work", paths: ["selected.txt", "unrelated.txt"] });
   await controller.startArc({ ...owner, checkpointCommit: plan.checkpointCommit });
@@ -473,19 +466,9 @@ checkpointTest("activating successor work keeps unsealed pending proposals revie
 
 checkpointTest("stash preserves a pending plan while releasing its retained claims", 9, async (bundle) => {
   const { root: repoRoot, state } = branchFixture(bundle, "stashPlan");
-  await write(repoRoot, "selected.txt", "pending work\n");
-  const proposal = await controller.createProposal({
-    cwd: repoRoot, description: "", threadId: state.threadId, title: "retain pending work",
-  });
-  const plan = await controller.createPlan({
-    cwd: repoRoot,
-    intentName: "pending successor",
-    paths: ["selected.txt", "future.txt"],
-    threadId: state.threadId,
-  });
-  assert.equal("claimedPaths" in plan, true);
-  if (!("claimedPaths" in plan)) return;
-  assert.deepEqual(plan.claimedPaths, ["selected.txt"]);
+  const proposal = { proposalId: state.proposalId };
+  const plan = { checkpointCommit: state.planCheckpoint };
+  assert.deepEqual((await controller.readScope({ cwd: repoRoot, threadId: state.threadId }))?.claimedPaths, ["selected.txt"]);
 
   const stashed = await controller.stashArc({ cwd: repoRoot, threadId: state.threadId });
   assert.equal(stashed.phase, "stashed");

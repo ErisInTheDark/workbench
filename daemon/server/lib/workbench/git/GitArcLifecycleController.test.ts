@@ -11,10 +11,43 @@ import GitArcLifecycleController from "./GitArcLifecycleController";
 import { GitCheckpointDirtyPathsError } from "./GitArcPlanController";
 import GitArcRegistry from "./GitArcRegistry";
 import GitCheckpointStore from "./GitCheckpointStore";
-import GitTestFixtureCache from "./GitTestFixtureCache";
+import GitTestFixtureCache, { type GitTestFixtureSpec } from "./GitTestFixtureCache";
 import WorkbenchGitCheckpointController from "./WorkbenchGitCheckpointController";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
 import { SRC_ARC_READY_FIXTURE, SRC_BASE_FIXTURE } from "./WorkbenchGitTestFixtures";
+
+/** `long-lineage` claims src/one.test.ts, then added a.txt, b.txt, c.txt and d.txt in four separate claim edits. */
+const LONG_LINEAGE_FIXTURE = {
+  commits: SRC_BASE_FIXTURE.commits,
+  name: "lifecycle-long-lineage",
+  prepare: async ({ repositoryRoot: cwd }) => {
+    const controller = new WorkbenchGitCheckpointController();
+    const owner = { cwd, threadId: "long-lineage" };
+    await controller.createAndStartPlan({ ...owner, intentName: "long lineage", paths: ["src/one.test.ts"] });
+    for (const name of ["a", "b", "c", "d"]) await controller.editArcClaims({ ...owner, inherit: true, addPaths: [`${name}.txt`] });
+    return {};
+  },
+} satisfies GitTestFixtureSpec;
+/**
+ * `stack-owner` sealed src/one.test.ts as "sealed source\n" in "source layer"; `stack-sibling` claims and edited
+ * sibling.txt; loose.txt is unclaimed dirt.
+ */
+const SEALED_WITH_SIBLING_DIRT_FIXTURE = {
+  commits: SRC_BASE_FIXTURE.commits,
+  name: "lifecycle-sealed-with-sibling-dirt",
+  prepare: async ({ repositoryRoot: cwd }) => {
+    const controller = new WorkbenchGitCheckpointController();
+    const owner = { cwd, threadId: "stack-owner" };
+    await controller.createAndStartPlan({ ...owner, intentName: "seal source", paths: ["src/one.test.ts"] });
+    await fs.writeFile(path.join(cwd, "src/one.test.ts"), "sealed source\n");
+    await controller.createProposal({ ...owner, title: "seal source", description: "" });
+    await controller.stackArc({ ...owner, title: "source layer" });
+    await controller.createAndStartPlan({ cwd, threadId: "stack-sibling", intentName: "sibling source", paths: ["sibling.txt"] });
+    await fs.writeFile(path.join(cwd, "sibling.txt"), "sibling work\n");
+    await fs.writeFile(path.join(cwd, "loose.txt"), "unclaimed work\n");
+    return {};
+  },
+} satisfies GitTestFixtureSpec;
 
 test("a started folder claims only its current files, leaving new files and folder removal to the owner", async (context) => {
   const fixture = await new GitTestFixtureCache().copy(SRC_BASE_FIXTURE);
@@ -142,12 +175,10 @@ test("strict addition reads only ownership before rejecting overlap and preserve
 });
 
 test("claim edits answer accepted proposals from the outcome the previous edit left, not by walking the lineage", async (context) => {
-  const fixture = await new GitTestFixtureCache().copy(SRC_BASE_FIXTURE);
+  const fixture = await new GitTestFixtureCache().copyFresh(LONG_LINEAGE_FIXTURE);
   context.after(fixture.dispose);
   const controller = new WorkbenchGitCheckpointController();
   const owner = { cwd: fixture.root, threadId: "long-lineage" };
-  await controller.createAndStartPlan({ ...owner, intentName: "long lineage", paths: ["src/one.test.ts"] });
-  for (const name of ["a", "b", "c", "d"]) await controller.editArcClaims({ ...owner, inherit: true, addPaths: [`${name}.txt`] });
   const outcomeReads = context.mock.method(GitCheckpointStore.prototype, "readOutcome");
   const edited = await controller.editArcClaims({ ...owner, inherit: true, addPaths: ["e.txt"] });
   assert.deepEqual(edited.addedClaims, ["e.txt"]);
@@ -156,19 +187,11 @@ test("claim edits answer accepted proposals from the outcome the previous edit l
 });
 
 test("ordinary additions reactivate owned baseline guards without admitting unrelated or sibling dirt", async (context) => {
-  const fixture = await new GitTestFixtureCache().copy(SRC_BASE_FIXTURE);
+  const fixture = await new GitTestFixtureCache().copyFresh(SEALED_WITH_SIBLING_DIRT_FIXTURE);
   context.after(fixture.dispose);
   const controller = new WorkbenchGitCheckpointController();
   const owner = { cwd: fixture.root, threadId: "stack-owner" };
-  const sibling = { ...owner, threadId: "stack-sibling" };
-  await controller.createAndStartPlan({ ...owner, intentName: "seal source", paths: ["src/one.test.ts"] });
-  await fs.writeFile(path.join(fixture.root, "src/one.test.ts"), "sealed source\n");
-  await controller.createProposal({ ...owner, title: "seal source", description: "" });
-  await controller.stackArc({ ...owner, title: "source layer" });
   assert.deepEqual((await controller.readScope(owner))?.claimedPaths, []);
-  await controller.createAndStartPlan({ ...sibling, intentName: "sibling source", paths: ["sibling.txt"] });
-  await fs.writeFile(path.join(fixture.root, "sibling.txt"), "sibling work\n");
-  await fs.writeFile(path.join(fixture.root, "loose.txt"), "unclaimed work\n");
 
   const registry = new GitArcRegistry(await WorkbenchGitRepository.open(fixture.root));
   const before = await registry.read();

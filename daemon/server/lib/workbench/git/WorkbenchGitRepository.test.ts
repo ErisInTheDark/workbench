@@ -1,5 +1,5 @@
 /*
- * No production exports. Tests cover atomic index/ref publication, object/ref-format compatibility, object framing, combined file changes, direct worktree dirt, large path/ref selections, machine worktrees never walking untracked machine files while still seeing files inside nested repositories, change listing reusing the real index's stat cache, snapshots, scoped ones too, reusing the previous snapshot's stat cache while matching fresh snapshots, and checkout bytes following the tree's own attributes.
+ * No production exports. Tests cover atomic index/ref publication, object/ref-format compatibility, object framing, combined file changes, direct worktree dirt, large path/ref selections, machine worktrees never walking untracked machine files while still seeing files inside nested repositories, change listing reusing the real index's stat cache, snapshots, scoped ones too (file scopes staged as the listing would), reusing the previous snapshot's stat cache while matching fresh snapshots, and checkout bytes following the tree's own attributes.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -12,7 +12,7 @@ import { GIT_ARC_THREAD_REFS } from "workbench-shared/workbench/git/git-arc-stor
 import WorkbenchTemporaryDirectory from "../WorkbenchTemporaryDirectory";
 import GitArcHistoryRewriter from "./GitArcHistoryRewriter";
 import GitObjectReadSession from "./GitObjectReadSession";
-import GitTestFixtureCache from "./GitTestFixtureCache";
+import GitTestFixtureCache, { type GitTestFixtureSpec } from "./GitTestFixtureCache";
 import WorkbenchGitCheckpointController from "./WorkbenchGitCheckpointController";
 import WorkbenchGitRepository, { GIT_STATE_GENERATION_REF } from "./WorkbenchGitRepository";
 import parseGitFileChangeOutput from "./git-file-change-output";
@@ -33,34 +33,39 @@ async function git(cwd: string, args: string[]) {
   return (await execFileAsync("git", args, { cwd, encoding: "utf8", windowsHide: true })).stdout;
 }
 
-async function initialiseRepository(
-  context: TestContext,
-  objectFormat: typeof repositoryFormats[number]["object"],
-  refFormat: typeof repositoryFormats[number]["refs"],
-) {
-  const temporary = await WorkbenchTemporaryDirectory.create("workbench-git-format-");
-  context.after(async () => await temporary.dispose());
-  const root = path.join(temporary.path, "repo");
-  try {
-    await git(temporary.path, [
-      "init", "-q", "-b", "main",
-      `--object-format=${objectFormat}`,
-      `--ref-format=${refFormat}`,
-      root,
-    ]);
-  } catch (error) {
-    if (refFormat === "reftable" && error instanceof Error && /ref-format|reftable/iu.test(error.message)) {
-      context.skip("installed Git does not support the reftable ref backend");
-      return null;
-    }
-    throw error;
+type RepositoryFormat = typeof repositoryFormats[number];
+
+/** One commit of `tracked.txt` in a repository of the format, at `root` in the bundle; null when Git lacks the ref format. */
+function formatFixture(object: RepositoryFormat["object"], refs: RepositoryFormat["refs"]): GitTestFixtureSpec<{ root: string | null }> {
+  return {
+    commits: [],
+    name: `repository-format-${object}-${refs}`,
+    prepare: async ({ bundleRoot, runGit }) => {
+      const root = path.join(bundleRoot, "formatted");
+      try {
+        await runGit(["init", "-q", "-b", "main", `--object-format=${object}`, `--ref-format=${refs}`, root], { cwd: bundleRoot });
+      } catch (error) {
+        if (refs === "reftable" && error instanceof Error && /ref-format|reftable/iu.test(error.message)) return { root: null };
+        throw error;
+      }
+      await runGit(["config", "user.name", "Workbench Fixture"], { cwd: root });
+      await runGit(["config", "user.email", "fixture@workbench.invalid"], { cwd: root });
+      await fs.writeFile(path.join(root, "tracked.txt"), "base\n", "utf8");
+      await runGit(["add", "tracked.txt"], { cwd: root });
+      await runGit(["commit", "--quiet", "-m", "base"], { cwd: root });
+      return { root: "formatted" };
+    },
+  };
+}
+
+async function initialiseRepository(context: TestContext, objectFormat: RepositoryFormat["object"], refFormat: RepositoryFormat["refs"]) {
+  const fixture = await fixtureCache.copyFresh(formatFixture(objectFormat, refFormat));
+  context.after(fixture.dispose);
+  if (!fixture.state.root) {
+    context.skip("installed Git does not support the reftable ref backend");
+    return null;
   }
-  await git(root, ["config", "user.name", "Workbench Fixture"]);
-  await git(root, ["config", "user.email", "fixture@workbench.invalid"]);
-  await fs.writeFile(path.join(root, "tracked.txt"), "base\n", "utf8");
-  await git(root, ["add", "tracked.txt"]);
-  await git(root, ["commit", "--quiet", "-m", "base"]);
-  return root;
+  return path.join(fixture.bundleRoot, fixture.state.root);
 }
 
 test("listing worktree changes hashes only files whose stat differs from the real index, and still sees every change", async context => {
@@ -198,6 +203,36 @@ test("scoped snapshots skip re-hashing unchanged dirty files, yet always equal a
 
   await write(".gitignore", "*.ignored\nin/new.spy\n");
   assert.ok(!(await scopedPaths(head)).includes("in/new.spy"), "a newly ignored file stayed in the scoped snapshot");
+});
+
+test("file scopes stage their content, drop the folder a file replaced and leave untracked ignored files out", async context => {
+  const root = await initialiseRepository(context, "sha1", "files");
+  if (!root) return;
+  const write = async (name: string, content: string) => {
+    await fs.mkdir(path.dirname(path.join(root, name)), { recursive: true });
+    await fs.writeFile(path.join(root, name), content, "utf8");
+  };
+  await write(".gitignore", "*.ignored\n");
+  await write("folder/inner.txt", "inside\n");
+  await git(root, ["add", "-A"]);
+  await git(root, ["commit", "--quiet", "-m", "base"]);
+  const head = (await git(root, ["rev-parse", "HEAD"])).trim();
+  await write("tracked.txt", "edited\n");
+  await fs.rm(path.join(root, "folder"), { recursive: true });
+  await write("folder", "a file now\n");
+  await write("loose.ignored", "ignored\n");
+  await write("new.txt", "new\n");
+  const repository = await WorkbenchGitRepository.open(root);
+  const scopes = ["folder", "loose.ignored", "new.txt", "tracked.txt"];
+  const assertScoped = async (label: string) => {
+    const tree = await repository.writeScopedWorktreeTree(scopes, head);
+    assert.deepEqual(await repository.listTreePaths(tree), [".gitignore", "folder", "new.txt", "tracked.txt"], label);
+    assert.equal(await repository.run(["show", `${tree}:tracked.txt`]), "edited\n", label);
+  };
+
+  await assertScoped("fresh scoped snapshot");
+  await repository.writeWorktreeSnapshot();
+  await assertScoped("scoped snapshot from the stat cache");
 });
 
 test("checkout bytes match a real checkout of the tree, whose own attributes outrank the worktree's", async context => {

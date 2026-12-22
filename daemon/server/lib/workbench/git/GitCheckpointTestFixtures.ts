@@ -21,7 +21,7 @@ export const CHECKPOINT_OPERATIONS_FIXTURE = {
     message: "base",
   }],
   name: "checkpoint-shared-states-v5",
-  revision: 7,
+  revision: 8,
   prepare: async ({ bundleRoot, repositoryRoot, runGit }) => {
     const controller = new WorkbenchGitCheckpointController();
     const threadId = "thread-one";
@@ -71,6 +71,15 @@ export const CHECKPOINT_OPERATIONS_FIXTURE = {
     const stash = await fork("s", repositoryRoot);
     const stashPlan = await fork("sp", repositoryRoot);
     const successor = await fork("sc", repositoryRoot);
+    await write(stash.root, "selected.txt", "stashed line\n");
+    const stashProposal = await propose(stash.root, threadId, "preserve stashed proposal");
+    await write(stashPlan.root, "selected.txt", "pending work\n");
+    const stashPlanProposal = await propose(stashPlan.root, threadId, "retain pending work");
+    const pendingSuccessor = await controller.createPlan({
+      cwd: stashPlan.root, threadId, paths: ["selected.txt", "future.txt"], intentName: "pending successor",
+    });
+    await write(successor.root, "selected.txt", "pending before successor\n");
+    const successorProposal = await propose(successor.root, threadId, "keep pending work");
 
     await planAndStart(repositoryRoot, newerThreadId, ["deleted.txt"], "Include newer proposal work");
     await planAndStart(repositoryRoot, cleanThreadId, ["literal[1].txt"], "Expire a clean proposal");
@@ -157,9 +166,12 @@ export const CHECKPOINT_OPERATIONS_FIXTURE = {
         unclaimedProposalId: unclaimedProposal.proposalId,
       },
       restore: { root: restore.relativeRoot, checkpointCommit: plan.checkpointCommit },
-      stash: { root: stash.relativeRoot, threadId },
-      stashPlan: { root: stashPlan.relativeRoot, threadId },
-      successor: { root: successor.relativeRoot, threadId },
+      stash: { root: stash.relativeRoot, threadId, proposalId: stashProposal.proposalId },
+      stashPlan: {
+        root: stashPlan.relativeRoot, threadId, proposalId: stashPlanProposal.proposalId,
+        planCheckpoint: pendingSuccessor.checkpointCommit,
+      },
+      successor: { root: successor.relativeRoot, threadId, proposalId: successorProposal.proposalId },
     };
   },
 } satisfies GitTestFixtureSpec<object>;

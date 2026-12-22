@@ -52,7 +52,7 @@ async function sendToClone(branch: keyof StackFixtureState, threadId: string, na
   return { root, receiver, repository, exported, transfers: new GitArcTransfer(repository) };
 }
 
-test("a stack, its unsealed proposal and dirty claimed files land as the receiver's own committable work", async () => {
+test("a received stack refuses unsafe imports unchanged, then lands with its unsealed proposal and dirty files as the receiver's own committable work", async () => {
   const root = path.join(fixture!.bundleRoot, fixture!.state.stacked.root);
   await controller.addToArc({ cwd: root, threadId: "owner", paths: ["four.txt"] });
   await fs.writeFile(path.join(root, "four.txt"), "dirty four\n");
@@ -60,6 +60,34 @@ test("a stack, its unsealed proposal and dirty claimed files land as the receive
 
   const sent = await sendToClone("stacked", "owner", "full");
   assert.deepEqual(sent.exported.counts, { layers: 1, sealedProposals: 1, pendingProposals: 1, dirtyFiles: 1 });
+  const { receiver, transfers, exported } = sent;
+  const unchanged = async () => {
+    assert.equal((await transfers.list()).length, 1);
+    assert.equal(await new GitArcRegistry(sent.repository).find({ threadId: "receiver" }), null);
+  };
+
+  await fs.writeFile(path.join(receiver, "one.txt"), "local edit\n");
+  await assert.rejects(transfers.import("receiver", exported.transferId), /uncommitted changes here: one\.txt/u);
+  assert.equal(await read(receiver, "one.txt"), "local edit\n");
+  await git(receiver, "checkout", "--", "one.txt");
+  await unchanged();
+
+  await controller.createAndStartPlan({ cwd: receiver, threadId: "other", intentName: "local work", paths: ["one.txt"] });
+  await assert.rejects(transfers.import("receiver", exported.transferId), /Other threads hold carried paths: other \(one\.txt\)/u);
+  await controller.releaseActiveClaim({ cwd: receiver, threadId: "other" });
+  await unchanged();
+
+  await controller.createAndStartPlan({ cwd: receiver, threadId: "receiver", intentName: "own work", paths: ["two.txt"] });
+  await assert.rejects(transfers.import("receiver", exported.transferId), /already holds Git arc work/u);
+  await controller.releaseActiveClaim({ cwd: receiver, threadId: "receiver" });
+
+  await fs.writeFile(path.join(receiver, "two.txt"), "moved on\n");
+  await git(receiver, "commit", "--quiet", "-am", "moved on");
+  await assert.rejects(transfers.import("fresh", exported.transferId), /is not the sender's/u);
+  assert.equal(await read(receiver, "one.txt"), "one\n");
+  await unchanged();
+  await git(receiver, "reset", "--quiet", "--hard", "HEAD~1");
+
   const receipt = await sent.transfers.import("receiver", sent.exported.transferId);
 
   assert.equal(receipt.layers, 1);
@@ -100,36 +128,6 @@ test("a stack whose HEAD moved past its root travels rebuilt onto that HEAD", as
   });
   assert.equal(await git(sent.receiver, "show", "HEAD:one.txt"), "first");
   assert.equal(await git(sent.receiver, "show", "HEAD:two.txt"), "sibling");
-});
-
-test("refused receives change nothing and leave the transfer staged", async () => {
-  const sent = await sendToClone("stacked", "owner", "refusals");
-  const { receiver, transfers, exported } = sent;
-  const unchanged = async () => {
-    assert.equal((await transfers.list()).length, 1);
-    assert.equal(await new GitArcRegistry(sent.repository).find({ threadId: "receiver" }), null);
-  };
-
-  await fs.writeFile(path.join(receiver, "one.txt"), "local edit\n");
-  await assert.rejects(transfers.import("receiver", exported.transferId), /uncommitted changes here: one\.txt/u);
-  assert.equal(await read(receiver, "one.txt"), "local edit\n");
-  await git(receiver, "checkout", "--", "one.txt");
-  await unchanged();
-
-  await controller.createAndStartPlan({ cwd: receiver, threadId: "other", intentName: "local work", paths: ["one.txt"] });
-  await assert.rejects(transfers.import("receiver", exported.transferId), /Other threads hold carried paths: other \(one\.txt\)/u);
-  await controller.releaseActiveClaim({ cwd: receiver, threadId: "other" });
-  await unchanged();
-
-  await controller.createAndStartPlan({ cwd: receiver, threadId: "receiver", intentName: "own work", paths: ["two.txt"] });
-  await assert.rejects(transfers.import("receiver", exported.transferId), /already holds Git arc work/u);
-  await controller.releaseActiveClaim({ cwd: receiver, threadId: "receiver" });
-
-  await fs.writeFile(path.join(receiver, "two.txt"), "moved on\n");
-  await git(receiver, "commit", "--quiet", "-am", "moved on");
-  await assert.rejects(transfers.import("fresh", exported.transferId), /is not the sender's/u);
-  assert.equal((await transfers.list()).length, 1);
-  assert.equal(await read(receiver, "one.txt"), "one\n");
 });
 
 test("a thread with nothing pending has nothing to send", async () => {

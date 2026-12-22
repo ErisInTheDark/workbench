@@ -58,6 +58,57 @@ const TWO_LAYERS_FIXTURE = {
     return { lower: lower.proposalId, lowerTip, upper: upper.proposalId };
   },
 } satisfies GitTestFixtureSpec<{ lower: string; lowerTip: string | null; upper: string }>;
+/** `child` saved one.txt as "child saved\n" in its stash. */
+const CHILD_STASHED_FIXTURE = {
+  commits: CONTROLLER_BASE_FIXTURE.commits,
+  name: "claim-transfer-child-stashed",
+  prepare: async ({ repositoryRoot: cwd }) => {
+    await stashChildWork(new WorkbenchGitCheckpointController(), cwd);
+    return {};
+  },
+} satisfies GitTestFixtureSpec;
+/** As CHILD_STASHED_FIXTURE, and `child` then adopted `donor`'s clean claim on two.txt. */
+const CHILD_STASHED_WITH_DONOR_FIXTURE = {
+  commits: CONTROLLER_BASE_FIXTURE.commits,
+  name: "claim-transfer-child-stashed-with-donor",
+  prepare: async ({ repositoryRoot: cwd }) => {
+    const controller = new WorkbenchGitCheckpointController() as AdoptionOwner;
+    await stashChildWork(controller, cwd);
+    await start(controller, cwd, "donor", ["two.txt"]);
+    await controller.adoptArc({ cwd, threadId: "child", source: { threadId: "donor" } });
+    return {};
+  },
+} satisfies GitTestFixtureSpec;
+/** `parent` sealed README.md as "parent stacked\n" in "parent layer", then CHILD_STASHED_FIXTURE's stash. */
+const PARENT_SEALED_CHILD_STASHED_FIXTURE = {
+  commits: CONTROLLER_BASE_FIXTURE.commits,
+  name: "claim-transfer-parent-sealed-child-stashed",
+  prepare: async ({ repositoryRoot: cwd }) => {
+    const controller = new WorkbenchGitCheckpointController();
+    await start(controller, cwd, "parent", ["README.md"]);
+    await fs.writeFile(path.join(cwd, "README.md"), "parent stacked\n");
+    await controller.createProposal({ cwd, description: "", threadId: "parent", title: "parent work" });
+    await controller.stackArc({ cwd, threadId: "parent", title: "parent layer" });
+    await stashChildWork(controller, cwd);
+    return {};
+  },
+} satisfies GitTestFixtureSpec;
+/** `child` resolved after releasing one.txt; `parent` then proposed dirty one.txt ("moved") and two.txt ("kept") apart. */
+const RESOLVED_CHILD_PARENT_PROPOSED_FIXTURE = {
+  commits: CONTROLLER_BASE_FIXTURE.commits,
+  name: "claim-transfer-resolved-child-parent-proposed",
+  prepare: async ({ repositoryRoot: cwd }) => {
+    const controller = new WorkbenchGitCheckpointController();
+    await start(controller, cwd, "child", ["one.txt"]);
+    await controller.releaseArc({ cwd, threadId: "child", disown: false });
+    await start(controller, cwd, "parent", ["one.txt", "two.txt"]);
+    await fs.writeFile(path.join(cwd, "one.txt"), "child receives this dirty work\n");
+    await fs.writeFile(path.join(cwd, "two.txt"), "parent keeps this dirty work\n");
+    const moved = await controller.createProposal({ cwd, description: "", paths: ["one.txt"], threadId: "parent", title: "moved" });
+    const kept = await controller.createProposal({ cwd, description: "", paths: ["two.txt"], threadId: "parent", title: "kept" });
+    return { kept: { proposalId: kept.proposalId }, moved: { proposalId: moved.proposalId } };
+  },
+} satisfies GitTestFixtureSpec<{ kept: { proposalId: string }; moved: { proposalId: string } }>;
 type AdoptionOwner = WorkbenchGitCheckpointController & {
   adoptArc(input: {
     cwd: string;
@@ -71,6 +122,18 @@ type AdoptionOwner = WorkbenchGitCheckpointController & {
 
 async function start(controller: WorkbenchGitCheckpointController, cwd: string, threadId: string, paths: string[]) {
   return await controller.createAndStartPlan({ cwd, threadId, paths, intentName: "change files" });
+}
+
+/** A thread's clean and stashed claims from one status read. */
+async function claimsOf(controller: WorkbenchGitCheckpointController, cwd: string, threadId: string) {
+  const { cleanClaims, stashedClaims } = await controller.readStatus({ cwd, threadId });
+  return { cleanClaims, stashedClaims };
+}
+
+async function stashChildWork(controller: WorkbenchGitCheckpointController, cwd: string) {
+  await start(controller, cwd, "child", ["one.txt"]);
+  await fs.writeFile(path.join(cwd, "one.txt"), "child saved\n");
+  await controller.stashArc({ cwd, threadId: "child" });
 }
 
 test("whole-source adoption keeps caller claims, pending proposals and source dirty work without changing files", async context => {
@@ -367,30 +430,20 @@ test("adopted stash coexists with caller claims and restores without losing call
 });
 
 test("stash ownership can be declined, adopted alone, and returned onto inherited stack layers", async context => {
-  const fixture = await fixtures.copyFresh(CONTROLLER_BASE_FIXTURE);
+  const fixture = await fixtures.copyFresh(CHILD_STASHED_WITH_DONOR_FIXTURE);
   context.after(() => fixture.dispose());
   const cwd = fixture.root;
   const controller = new WorkbenchGitCheckpointController() as AdoptionOwner;
 
-  await start(controller, cwd, "child", ["one.txt"]);
-  await fs.writeFile(path.join(cwd, "one.txt"), "child saved\n");
-  await controller.stashArc({ cwd, threadId: "child" });
-  await start(controller, cwd, "donor", ["two.txt"]);
-  await controller.adoptArc({
-    cwd, threadId: "child", source: { threadId: "donor" },
-  });
-
   await assert.rejects(controller.adoptArc({
     cwd, threadId: "parent", source: { threadId: "child" },
   }), /transferStash|saved stash|stash.*explicit/i);
-  assert.deepEqual((await controller.readStatus({ cwd, threadId: "child" })).stashedClaims, ["one.txt"]);
-  assert.deepEqual((await controller.readStatus({ cwd, threadId: "child" })).cleanClaims, ["two.txt"]);
+  assert.deepEqual(await claimsOf(controller, cwd, "child"), { cleanClaims: ["two.txt"], stashedClaims: ["one.txt"] });
   await controller.adoptArc({
     cwd, threadId: "parent", source: { threadId: "child" }, transferStash: false,
   });
 
-  assert.deepEqual((await controller.readStatus({ cwd, threadId: "parent" })).cleanClaims, ["two.txt"]);
-  assert.deepEqual((await controller.readStatus({ cwd, threadId: "parent" })).stashedClaims, []);
+  assert.deepEqual(await claimsOf(controller, cwd, "parent"), { cleanClaims: ["two.txt"], stashedClaims: [] });
   assert.deepEqual((await controller.readStatus({ cwd, threadId: "child" })).stashedClaims, ["one.txt"]);
   await controller.adoptArc({
     cwd, threadId: "parent", source: { threadId: "child" }, transferStash: true,
@@ -426,25 +479,17 @@ test("stash ownership can be declined, adopted alone, and returned onto inherite
     transferStash: true,
   })).apply();
 
-  assert.deepEqual((await controller.readStatus({ cwd, threadId: "parent" })).cleanClaims, []);
-  assert.deepEqual((await controller.readStatus({ cwd, threadId: "parent" })).stashedClaims, []);
+  assert.deepEqual(await claimsOf(controller, cwd, "parent"), { cleanClaims: [], stashedClaims: [] });
   assert.deepEqual((await controller.readStatus({ cwd, threadId: "child" })).stashedClaims, ["one.txt"]);
   assert.equal((await registry.find({ threadId: "child" }))?.stackTip, inheritedTip);
 });
 
 test("discarding adoption deletes only the source stash, even beside the caller's pending stack layers", async context => {
-  const fixture = await fixtures.copyFresh(CONTROLLER_BASE_FIXTURE);
+  const fixture = await fixtures.copyFresh(PARENT_SEALED_CHILD_STASHED_FIXTURE);
   context.after(() => fixture.dispose());
   const cwd = fixture.root;
   const controller = new WorkbenchGitCheckpointController() as AdoptionOwner;
   const child = { threadId: "child" };
-  await start(controller, cwd, "parent", ["README.md"]);
-  await fs.writeFile(path.join(cwd, "README.md"), "parent stacked\n");
-  await controller.createProposal({ cwd, description: "", threadId: "parent", title: "parent work" });
-  await controller.stackArc({ cwd, threadId: "parent", title: "parent layer" });
-  await start(controller, cwd, "child", ["one.txt"]);
-  await fs.writeFile(path.join(cwd, "one.txt"), "child saved\n");
-  await controller.stashArc({ cwd, threadId: "child" });
   const repository = await WorkbenchGitRepository.open(cwd);
   const registry = new GitArcRegistry(repository);
   const parentTip = (await registry.find({ threadId: "parent" }))?.stackTip;
@@ -463,23 +508,15 @@ test("discarding adoption deletes only the source stash, even beside the caller'
 });
 
 test("discarding adoption moves live source claims and deletes its saved stash slot together", async context => {
-  const fixture = await fixtures.copyFresh(CONTROLLER_BASE_FIXTURE);
+  const fixture = await fixtures.copyFresh(CHILD_STASHED_WITH_DONOR_FIXTURE);
   context.after(() => fixture.dispose());
   const cwd = fixture.root;
   const controller = new WorkbenchGitCheckpointController() as AdoptionOwner;
-  await start(controller, cwd, "child", ["one.txt"]);
-  await fs.writeFile(path.join(cwd, "one.txt"), "child saved\n");
-  await controller.stashArc({ cwd, threadId: "child" });
-  await start(controller, cwd, "donor", ["two.txt"]);
-  await controller.adoptArc({ cwd, threadId: "child", source: { threadId: "donor" } });
-  assert.deepEqual((await controller.readStatus({ cwd, threadId: "child" })).stashedClaims, ["one.txt"]);
 
   await controller.adoptArc({ cwd, threadId: "parent", source: { threadId: "child" }, discardStash: true });
 
-  assert.deepEqual((await controller.readStatus({ cwd, threadId: "parent" })).cleanClaims, ["two.txt"]);
-  assert.deepEqual((await controller.readStatus({ cwd, threadId: "parent" })).stashedClaims, []);
-  const childStatus = await controller.readStatus({ cwd, threadId: "child" });
-  assert.deepEqual([childStatus.stashedClaims, childStatus.cleanClaims], [[], []]);
+  assert.deepEqual(await claimsOf(controller, cwd, "parent"), { cleanClaims: ["two.txt"], stashedClaims: [] });
+  assert.deepEqual(await claimsOf(controller, cwd, "child"), { cleanClaims: [], stashedClaims: [] });
   const childEntry = await new GitArcRegistry(await WorkbenchGitRepository.open(cwd)).find({ threadId: "child" });
   assert.equal(childEntry?.savedStash ?? null, null);
 });
@@ -537,17 +574,11 @@ test("a caller's ordinary stash survives adoption of live child claims", async c
 });
 
 test("selected release returns dirty claims to a resolved child without exposing the parent's remainder", async context => {
-  const fixture = await fixtures.copy(CONTROLLER_BASE_FIXTURE);
+  const fixture = await fixtures.copyFresh(RESOLVED_CHILD_PARENT_PROPOSED_FIXTURE);
   context.after(() => fixture.dispose());
   const cwd = fixture.root;
   const controller = new WorkbenchGitCheckpointController();
-  await start(controller, cwd, "child", ["one.txt"]);
-  await controller.releaseArc({ cwd, threadId: "child", disown: false });
-  await start(controller, cwd, "parent", ["one.txt", "two.txt"]);
-  await fs.writeFile(path.join(cwd, "one.txt"), "child receives this dirty work\n");
-  await fs.writeFile(path.join(cwd, "two.txt"), "parent keeps this dirty work\n");
-  const moved = await controller.createProposal({ cwd, description: "", paths: ["one.txt"], threadId: "parent", title: "moved" });
-  const kept = await controller.createProposal({ cwd, description: "", paths: ["two.txt"], threadId: "parent", title: "kept" });
+  const { moved, kept } = fixture.state;
   const repository = await WorkbenchGitRepository.open(cwd);
   const index = await repository.writeIndexTree();
   const selection = { cwd, threadId: "child", source: { threadId: "parent" }, selectedPaths: ["one.txt"] };
@@ -585,13 +616,10 @@ test("selected release returns dirty claims to a resolved child without exposing
 });
 
 test("selected release preserves the child's ordinary stash under its side address", async context => {
-  const fixture = await fixtures.copy(CONTROLLER_BASE_FIXTURE);
+  const fixture = await fixtures.copyFresh(CHILD_STASHED_FIXTURE);
   context.after(() => fixture.dispose());
   const cwd = fixture.root;
   const controller = new WorkbenchGitCheckpointController();
-  await start(controller, cwd, "child", ["one.txt"]);
-  await fs.writeFile(path.join(cwd, "one.txt"), "child saved\n");
-  await controller.stashArc({ cwd, threadId: "child" });
   const repository = await WorkbenchGitRepository.open(cwd);
   const losses = new GitArcClaimLossStore(repository);
   const frozen = await losses.read({ threadId: "child" });

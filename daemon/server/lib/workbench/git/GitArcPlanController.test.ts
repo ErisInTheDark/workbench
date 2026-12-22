@@ -91,7 +91,11 @@ test("activation rejects drift without publishing or disturbing worktree and ind
 
 for (const start of [false, true]) {
   for (const inherit of [false, true]) {
-    test(`stack successor ${start ? "activation" : "publication"} with inherit=${inherit} checks only owned edits beyond its baseline`, async (context) => {
+    const kind = start ? "activation" : "publication";
+    // Only the first edit takes `inherit`; what follows from the same observed state is the inherit=false run's to prove.
+    test(inherit
+      ? `stack successor ${kind} with inherit=true keeps its sealed path as a baseline guard`
+      : `stack successor ${kind} checks only owned edits beyond its baseline`, async (context) => {
       const fixture = await fixtureCache.copyFresh(SEALED_WITH_SIBLING_FIXTURE);
       context.after(fixture.dispose);
       const controller = new WorkbenchGitCheckpointController();
@@ -108,6 +112,7 @@ for (const start of [false, true]) {
       assert.deepEqual((await ownership.project(retained)).baselineClaims, ["selected.txt"]);
       assert.deepEqual((await ownership.project(retained)).activeClaims, start ? ["nested/one.txt"] : []);
       if (!start) await controller.startArc(owner);
+      if (inherit) return;
 
       await controller.editArcClaims({ ...owner, inherit: true, addPaths: ["selected.txt"] });
       await controller.editPlanClaims({ ...successor, inherit: false });

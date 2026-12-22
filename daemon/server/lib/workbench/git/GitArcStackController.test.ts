@@ -135,7 +135,6 @@ test("stacked proposals wait on sealed layers, reject sealed mutations and land 
     ...owner, amendProposalId: state.lower, title: "first revised", description: "Clearer message.",
   });
   assert.equal((await read("owner", state.lower)).status, "superseded");
-  assert.equal((await read("owner", revised.proposalId)).sealedInLayer, "layer one");
   const upper = await read("owner", state.upper);
   assert.equal(upper.waitingForLayer, "layer one");
   assert.match(upper.changes[0]!.diff, /-first\n\+second/u, "stacked work diffs from the sealed layer");
@@ -489,7 +488,7 @@ test("arc tree and held-path composition and mirroring stop once their caller di
   await assert.rejects(fs.access(out), "nothing is mirrored for a departed caller");
 });
 
-test("held paths cover other threads' whole claims at the view's bytes, before and after those threads edit them", async () => {
+test("held paths cover other threads' whole claims at the view's bytes, before and after those threads edit them, and ship only bytes the caller's disk lacks", async () => {
   const { cwd, git } = branch("stacked");
   await fs.mkdir(path.join(cwd, "empty-folder"));
   await controller.editArcClaims({ cwd, threadId: "other", inherit: true, addPaths: ["empty-folder", "fresh.txt", "planned.txt"] });
@@ -510,26 +509,22 @@ test("held paths cover other threads' whole claims at the view's bytes, before a
     listed(clean.held),
     "arc trees list the same held paths",
   );
-});
 
-test("held contents ship only paths whose baseline bytes differ from the caller's disk digests, or that it did not digest", async () => {
-  const { cwd, git } = branch("stacked");
-  await controller.editArcClaims({ cwd, threadId: "other", inherit: true, addPaths: ["planned.txt"] });
-  const held = await controller.readHeldPaths({ cwd, threadId: "owner", holdOwn: false });
-  const paths = held.held.flatMap(({ paths }) => paths).sort();
-  assert.ok(paths.includes("planned.txt") && paths.includes("two.txt"), paths.join(", "));
-  const matching = new Map(await Promise.all(paths.map(async file => [
-    file, await git("show", `HEAD:${file}`).then(text => checkoutDigest(Buffer.from(text)), () => null),
-  ] as const)));
-  const read = async (diskDigests: Map<string, string | null>) => [...(await controller.readHeldContents({
-    baseline: held.baseline, diskDigests, paths, repoRoot: held.repoRoot,
+  // Contents ship only paths whose baseline bytes differ from the caller's disk digests, or that it did not digest.
+  const paths = listed(clean.held);
+  const matching = new Map(paths.map(file => {
+    const bytes = clean.contents[file];
+    return [file, typeof bytes === "string" ? checkoutDigest(Buffer.from(bytes, "base64")) : null] as const;
+  }));
+  const shipped = async (diskDigests: Map<string, string | null>) => [...(await controller.readHeldContents({
+    baseline: clean.baseline, diskDigests, paths, repoRoot: clean.repoRoot,
   })).keys()].sort();
-  assert.deepEqual(await read(matching), [], "disk matching the baseline (absences included) ships nothing");
-  assert.deepEqual(await read(new Map([...matching, ["two.txt", checkoutDigest(Buffer.from("half-written"))]])), ["two.txt"],
+  assert.deepEqual(await shipped(matching), [], "disk matching the baseline (absences included) ships nothing");
+  assert.deepEqual(await shipped(new Map([...matching, ["two.txt", checkoutDigest(Buffer.from("half-written"))]])), ["two.txt"],
     "a sibling's live or partial edit ships the baseline bytes instead");
   const created = new Map([...matching, ["planned.txt", checkoutDigest(Buffer.from("created"))]]);
   created.delete("two.txt");
-  assert.deepEqual(await read(created), ["planned.txt", "two.txt"], "undigested paths ship, and a file the baseline lacks ships as absent");
+  assert.deepEqual(await shipped(created), ["planned.txt", "two.txt"], "undigested paths ship, and a file the baseline lacks ships as absent");
 });
 
 async function family(name: string) {

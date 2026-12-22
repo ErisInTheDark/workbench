@@ -13,7 +13,7 @@ import createGitArcStartDiagnosticError, { GitArcStartDiagnosticError } from "./
 import { GitCheckpointDirtyPathsError } from "./GitArcPlanController";
 import GitArcRegistry, { GitArcCollisionError } from "./GitArcRegistry";
 import GitCheckpointStore, { GitCheckpointMissingObjectError } from "./GitCheckpointStore";
-import GitTestFixtureCache, { type GitTestFixtureCopy } from "./GitTestFixtureCache";
+import GitTestFixtureCache, { type GitTestFixtureCopy, type GitTestFixtureSpec } from "./GitTestFixtureCache";
 import { CONTROLLER_BASE_FIXTURE, CONTROLLER_OPERATIONS_FIXTURE, type ControllerFixtureState } from "./GitArcControllerTestFixtures";
 import { proposalMessage, proposalNamespace } from "workbench-shared/workbench/git/git-arc-storage";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
@@ -1424,15 +1424,24 @@ controllerTest("remote", "published amend targets become fresh commits; unavaila
   await checkRemoteFailures(fixture);
 });
 
+/** `disown-thread` claims one.txt and two.txt, both edited since. */
+const DIRTY_PAIR_FIXTURE = {
+  commits: CONTROLLER_BASE_FIXTURE.commits,
+  name: "checkpoint-dirty-pair",
+  prepare: async ({ repositoryRoot: cwd }) => {
+    await new WorkbenchGitCheckpointController().createAndStartPlan({
+      cwd, threadId: "disown-thread", intentName: "change both files", paths: ["one.txt", "two.txt"],
+    });
+    await fs.writeFile(path.join(cwd, "one.txt"), "one dirty\n");
+    await fs.writeFile(path.join(cwd, "two.txt"), "two dirty\n");
+    return {};
+  },
+} satisfies GitTestFixtureSpec;
+
 async function startDirtyPair(context: TestContext) {
-  const fixture = await fixtureCache.copy(CONTROLLER_BASE_FIXTURE);
+  const fixture = await fixtureCache.copyFresh(DIRTY_PAIR_FIXTURE);
   context.after(() => fixture.dispose());
-  const controller = new WorkbenchGitCheckpointController();
-  const identity = { cwd: fixture.root, threadId: "disown-thread" };
-  await controller.createAndStartPlan({ ...identity, intentName: "change both files", paths: ["one.txt", "two.txt"] });
-  await fs.writeFile(path.join(fixture.root, "one.txt"), "one dirty\n");
-  await fs.writeFile(path.join(fixture.root, "two.txt"), "two dirty\n");
-  return { controller, identity };
+  return { controller: new WorkbenchGitCheckpointController(), identity: { cwd: fixture.root, threadId: "disown-thread" } };
 }
 
 test("selected disown releases only named dirty claims from an active arc", async (context) => {
@@ -1467,20 +1476,30 @@ test("selected disown narrows the retained claims beneath an inactive plan", asy
   assert.deepEqual(scope?.claimedPaths, ["two.txt"]);
 });
 
-async function startSealedLayer(context: TestContext, threadId: string, paths: string[]) {
-  const fixture = await fixtureCache.copy(CONTROLLER_BASE_FIXTURE);
+/** `sealed-thread` claims one.txt and two.txt and sealed one.txt as "sealed one\n" in "layer". */
+const SEALED_LAYER_FIXTURE = {
+  commits: CONTROLLER_BASE_FIXTURE.commits,
+  name: "checkpoint-sealed-layer",
+  prepare: async ({ repositoryRoot: cwd }) => {
+    const controller = new WorkbenchGitCheckpointController();
+    const identity = { cwd, threadId: "sealed-thread" };
+    await controller.createAndStartPlan({ ...identity, intentName: "stack one", paths: ["one.txt", "two.txt"] });
+    await fs.writeFile(path.join(cwd, "one.txt"), "sealed one\n");
+    const sealed = await controller.createProposal({ ...identity, paths: ["one.txt"], title: "seal one", description: "" });
+    await controller.stackArc({ ...identity, title: "layer" });
+    return { sealed: { proposalId: sealed.proposalId } };
+  },
+} satisfies GitTestFixtureSpec<{ sealed: { proposalId: string } }>;
+
+async function startSealedLayer(context: TestContext) {
+  const fixture = await fixtureCache.copyFresh(SEALED_LAYER_FIXTURE);
   context.after(() => fixture.dispose());
-  const controller = new WorkbenchGitCheckpointController();
-  const identity = { cwd: fixture.root, threadId };
-  await controller.createAndStartPlan({ ...identity, intentName: "stack one", paths });
-  await fs.writeFile(path.join(fixture.root, "one.txt"), "sealed one\n");
-  const sealed = await controller.createProposal({ ...identity, paths: ["one.txt"], title: "seal one", description: "" });
-  await controller.stackArc({ ...identity, title: "layer" });
-  return { controller, identity, sealed };
+  const identity = { cwd: fixture.root, threadId: "sealed-thread" };
+  return { controller: new WorkbenchGitCheckpointController(), identity, sealed: fixture.state.sealed };
 }
 
 test("status counts only releasable claims as clean, apart from claims holding unlanded stack content", async (context) => {
-  const { controller, identity } = await startSealedLayer(context, "release-thread", ["one.txt", "two.txt"]);
+  const { controller, identity } = await startSealedLayer(context);
   // Re-claiming a sealed path, as adopting a child's work does, makes it active while it still matches the sealed tip.
   await controller.addToArc({ ...identity, paths: ["one.txt"] });
   const before = await controller.readStatus(identity);
@@ -1494,7 +1513,7 @@ test("status counts only releasable claims as clean, apart from claims holding u
 });
 
 test("a proposal ref diffs that proposal's own changes, whatever came after it", async (context) => {
-  const { controller, identity, sealed } = await startSealedLayer(context, "review-thread", ["one.txt", "two.txt"]);
+  const { controller, identity, sealed } = await startSealedLayer(context);
   await fs.writeFile(path.join(identity.cwd, "two.txt"), "later two\n");
   const later = await controller.createProposal({ ...identity, paths: ["two.txt"], title: "later two", description: "" });
   await fs.writeFile(path.join(identity.cwd, "one.txt"), "edited after sealing\n");
@@ -1512,6 +1531,7 @@ test("a rescinded proposal whose content Git lost leaves status, proposing, stac
   context.after(() => fixture.dispose());
   const controller = new WorkbenchGitCheckpointController();
   const identity = { cwd: fixture.root, threadId: "lost-thread" };
+  // Built here rather than in a template, whose packed objects could not be deleted one by one below.
   await controller.createAndStartPlan({ ...identity, intentName: "change both files", paths: ["one.txt", "two.txt"] });
   await fs.writeFile(path.join(fixture.root, "one.txt"), "rescinded one\n");
   const rescinded = await controller.createProposal({ ...identity, paths: ["one.txt"], title: "rescinded", description: "" });

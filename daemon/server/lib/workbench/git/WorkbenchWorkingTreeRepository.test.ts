@@ -20,7 +20,7 @@ for (const mode of ["commit", "amend", "stash", "discard"] as const) {
     await fs.writeFile(path.join(fixture.root, "selected.txt"), "replacement\nexcluded\n");
     await fs.writeFile(path.join(fixture.root, "ordinary.txt"), "staged outside\n");
     await git.run(["add", "ordinary.txt"]);
-    const outside = await git.run(["show", ":ordinary.txt"]);
+    const outside = "staged outside\n";
     const snapshot = await owner.read();
     const file = snapshot.files.find(file => file.path === "selected.txt")!;
     const diff = await owner.diff(snapshot, file);
