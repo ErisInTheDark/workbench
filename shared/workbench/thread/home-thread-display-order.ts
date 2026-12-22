@@ -6,6 +6,7 @@
  * - getWorkbenchHomeThreadKey/getWorkbenchHomeFolderKey: qualify thread and folder identities.
  * - resolveWorkbenchHomeThreadSectionKeys: flatten ordered section membership.
  * - projectWorkbenchHomeThreadList: combine project sidebars with project-owned folders and a separate archived tail.
+ * - WorkbenchHomeThreadSequences/projectWorkbenchHomeThreadSections: the same sections from fully placed sequences, in linear time.
  * - partitionSnoozedThreadItems: separate working rows from sleeping folders without changing saved placement.
  * - moveWorkbenchHomeThreadDisplayItem: move a qualified thread block.
  * - replaceWorkbenchHomeThreadDisplayMember/removeWorkbenchHomeThreadDisplayMember: replace or remove home membership.
@@ -16,10 +17,12 @@ import { ThreadDisplayKeySchema, type FolderId, type ProjectThreadDisplayKey } f
 import {
   getProjectQualifiedThreadDisplayKey,
   getThreadDisplayFolderKey,
+  mergeThreadDisplaySequence,
   normalizeThreadDisplayLayout,
   projectThreadDisplayLayoutSection,
   reconcileThreadDisplayLayout,
   removeThreadDisplayLayoutMember,
+  snapshotThreadDisplayKeys,
   type ThreadDisplayFolder,
   type ThreadDisplayLayoutEntry,
 } from "./thread-display-layout.ts";
@@ -50,6 +53,9 @@ type HomeThreadSources = {
 
 export { WorkbenchHomeThreadDisplayOrderSchema };
 export type { WorkbenchHomeThreadDisplayOrder };
+
+/** Each section's qualified keys in placement order, every one placed. */
+export type WorkbenchHomeThreadSequences = Partial<Record<WorkbenchThreadDisplaySection, readonly ProjectThreadDisplayKey[]>>;
 
 export interface WorkbenchHomeThreadEntry {
   entry: Exclude<WorkbenchThreadSidebarEntry, { entryKind: "subagent" }>;
@@ -173,21 +179,28 @@ function collapseProjectFolders(
   });
 }
 
-function projectSection(
-  entries: readonly WorkbenchHomeThreadEntry[],
-  sidebars: HomeThreadSources,
-  displayOrder: WorkbenchHomeThreadDisplayOrder,
+/** One section's entries, naturally ordered, as the home order arranges them. */
+type HomeSectionOrder = (
+  projected: readonly WorkbenchHomeThreadEntry[],
   section: WorkbenchThreadDisplaySection,
-) {
-  const projected = entries.filter(({ entry }) => getWorkbenchThreadDisplaySection(entry) === section);
-  const ordered = projectThreadDisplayLayoutSection(
-    projected,
-    layoutEntries(projected),
-    displayOrder,
-    section,
-    { preserveMissing: true },
-  ).flatMap((item) => item.itemKind === "thread" ? [item.entry] : item.entries);
-  return collapseProjectFolders(ordered, sidebars);
+) => WorkbenchHomeThreadEntry[];
+
+function projectHomeSections(
+  sidebars: HomeThreadSources,
+  entries: readonly WorkbenchHomeThreadEntry[],
+  order: HomeSectionOrder,
+): Omit<WorkbenchHomeThreadList, "displayOrder"> {
+  const section = (name: WorkbenchThreadDisplaySection) => collapseProjectFolders(
+    order(entries.filter(({ entry }) => getWorkbenchThreadDisplaySection(entry) === name), name),
+    sidebars,
+  );
+  return {
+    archivedEntries: entries.filter(({ entry }) => getThreadSidebarGroup(entry) === "archived"),
+    mainEntries: entries.filter(({ entry }) => getThreadSidebarGroup(entry) === "main"),
+    pinnedItems: section("pinned"),
+    settledItems: section("settled"),
+    snoozedItems: section("snoozed"),
+  };
 }
 
 export function projectWorkbenchHomeThreadList(
@@ -195,17 +208,36 @@ export function projectWorkbenchHomeThreadList(
   candidate: unknown,
 ): WorkbenchHomeThreadList {
   const entries = collectHomeEntries(sidebars);
-  const displayOrder = normalizeWorkbenchHomeThreadDisplayOrder(
-    reconcileThreadDisplayLayout(layoutEntries(entries), candidate, { preserveMissing: true }),
+  const { folders: _folders, ...displayOrder } = reconcileThreadDisplayLayout(
+    layoutEntries(entries),
+    normalizeWorkbenchHomeThreadDisplayOrder(candidate),
+    { preserveMissing: true },
   );
   return {
     displayOrder,
-    archivedEntries: entries.filter(({ entry }) => getThreadSidebarGroup(entry) === "archived"),
-    mainEntries: entries.filter(({ entry }) => getThreadSidebarGroup(entry) === "main"),
-    pinnedItems: projectSection(entries, sidebars, displayOrder, "pinned"),
-    settledItems: projectSection(entries, sidebars, displayOrder, "settled"),
-    snoozedItems: projectSection(entries, sidebars, displayOrder, "snoozed"),
+    ...projectHomeSections(sidebars, entries, (projected, section) => projectThreadDisplayLayoutSection(
+      projected,
+      layoutEntries(projected),
+      displayOrder,
+      section,
+      { preserveMissing: true },
+    ).flatMap((item) => item.itemKind === "thread" ? [item.entry] : item.entries)),
   };
+}
+
+/**
+ * The same sections from an order whose every member is placed, as the app's own layout is, without building the
+ * quadratic layout snapshot only moves need.
+ */
+export function projectWorkbenchHomeThreadSections(
+  sidebars: HomeThreadSources,
+  sequences: WorkbenchHomeThreadSequences,
+): Omit<WorkbenchHomeThreadList, "displayOrder"> {
+  return projectHomeSections(sidebars, collectHomeEntries(sidebars), (projected, section) => {
+    const byKey = new Map(projected.map((entry) => [entry.threadKey, entry]));
+    return mergeThreadDisplaySequence(projected.map(({ threadKey }) => threadKey), sequences[section] ?? [])
+      .map((key) => byKey.get(key)!);
+  });
 }
 
 function orderedSectionKeys<Key extends string>(
@@ -216,7 +248,7 @@ function orderedSectionKeys<Key extends string>(
   return projectThreadDisplayLayoutSection(
     entries,
     entries,
-    candidate,
+    normalizeThreadDisplayLayout(candidate),
     section,
     { preserveMissing: true },
   ).flatMap((item) => item.itemKind === "thread" ? [item.entry.key] : item.entries.map(({ key }) => key));
@@ -228,13 +260,6 @@ export function resolveWorkbenchHomeThreadSectionKeys<Key extends string>(
   section: WorkbenchThreadDisplaySection,
 ) {
   return orderedSectionKeys(entries, candidate, section);
-}
-
-function snapshotSectionKeys(keys: readonly string[], positionedKeys: ReadonlySet<string>) {
-  return Object.fromEntries(keys.flatMap((key, index) => positionedKeys.has(key) ? [[key, {
-    above: keys.slice(0, index),
-    below: keys.slice(index + 1),
-  }]] : []));
 }
 
 export function moveWorkbenchHomeThreadDisplayItem(
@@ -263,7 +288,7 @@ export function moveWorkbenchHomeThreadDisplayItem(
   ]);
   return normalizeWorkbenchHomeThreadDisplayOrder({
     ...normalized,
-    [section]: snapshotSectionKeys(remaining, positionedKeys),
+    [section]: snapshotThreadDisplayKeys(remaining, positionedKeys),
   });
 }
 

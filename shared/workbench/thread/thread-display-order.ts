@@ -158,7 +158,7 @@ export function reconcileWorkbenchThreadDisplayOrder(
   naturallyOrderedEntries: readonly WorkbenchThreadSidebarEntry[],
   candidate: unknown,
 ): WorkbenchThreadDisplayOrder {
-  return reconcileThreadDisplayLayout(projectLayoutEntries(naturallyOrderedEntries).layoutEntries, candidate);
+  return reconcileThreadDisplayLayout(projectLayoutEntries(naturallyOrderedEntries).layoutEntries, normalizeThreadDisplayLayout(candidate));
 }
 
 function resolveUserSortIndexes(
@@ -221,7 +221,7 @@ export function projectWorkbenchThreadDisplaySection<Entry extends WorkbenchThre
   return projectThreadDisplayLayoutSection(
     projected.entries,
     projected.layoutEntries,
-    candidate,
+    normalizeThreadDisplayLayout(candidate),
     section,
   ) as WorkbenchThreadDisplayItem<Entry>[];
 }

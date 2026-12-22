@@ -1,5 +1,5 @@
 /*
- * No production exports. Tests protect layered sorting, user-order snapshots, one-level folders, section transitions, and malformed-state fallback.
+ * No production exports. Tests protect layered sorting, user-order snapshots, linear sequence merges, one-level folders, section transitions, and malformed-state fallback.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -7,10 +7,13 @@ import test from "node:test";
 import {
   createThreadDisplayFolder,
   getProjectQualifiedThreadDisplayKey,
+  mergeThreadDisplaySequence,
   moveThreadDisplayLayoutItem,
+  normalizeThreadDisplayLayout,
   parseProjectQualifiedThreadDisplayKey,
   projectThreadDisplayLayoutSection,
   reconcileThreadDisplayLayout,
+  snapshotThreadDisplayKeys,
 } from "./thread-display-layout.ts";
 import {
   createWorkbenchThreadFolder,
@@ -274,6 +277,29 @@ test("invalid stored ordering safely becomes empty ordering", () => {
   assert.deepEqual(resolved.displayOrder, {});
 });
 
+test("a fully placed sequence merges exactly as projecting its snapshot does", () => {
+  let seed = 7;
+  const random = () => (seed = (Math.imul(seed, 1_103_515_245) + 12_345) >>> 0) / 2 ** 32;
+  const shuffled = (values: string[]) => {
+    const result = [...values];
+    for (let index = result.length - 1; index > 0; index -= 1) {
+      const swap = Math.floor(random() * (index + 1));
+      [result[index], result[swap]] = [result[swap]!, result[index]!];
+    }
+    return result;
+  };
+  for (let round = 0; round < 400; round += 1) {
+    const universe = Array.from({ length: 1 + Math.floor(random() * 10) }, (_, index) => `thread:key-${index}`);
+    const keys = shuffled(universe.filter(() => random() < 0.75));
+    const sequence = shuffled(universe.filter(() => random() < 0.6));
+    const entries = keys.map(key => ({ key, section: "pinned" as const }));
+    const layout = normalizeThreadDisplayLayout({ pinned: snapshotThreadDisplayKeys(sequence, new Set(sequence)) });
+    const projected = projectThreadDisplayLayoutSection(entries, entries, layout, "pinned", { preserveMissing: round % 2 === 0 })
+      .flatMap(item => item.itemKind === "thread" ? [item.entry.key] : []);
+    assert.deepEqual(mergeThreadDisplaySequence(keys, sequence), projected, JSON.stringify({ keys, sequence }));
+  }
+});
+
 test("global pinned keys keep equal provider identities distinct across projects", () => {
   const left = getProjectQualifiedThreadDisplayKey(fixtureIdentityValues.ProjectId["project/a"], fixtureIdentitySchemas.ThreadDisplayKeySchema.parse("thread:thread"));
   const right = getProjectQualifiedThreadDisplayKey(fixtureIdentityValues.ProjectId["project/b"], fixtureIdentitySchemas.ThreadDisplayKeySchema.parse("thread:thread"));
@@ -290,6 +316,7 @@ test("global pinned folders accept mixed projects without pruning a cold project
   assert.ok(created);
   const filled = moveThreadDisplayLayoutItem(entries, created, "pinned", right, folderId, null, { preserveMissing: true });
   assert.deepEqual(filled?.folders?.[0]?.threadKeys, [left, right]);
+  assert.ok(filled);
   const sparse = reconcileThreadDisplayLayout([entries[0]!], filled, { preserveMissing: true });
   assert.deepEqual(sparse.folders?.[0]?.threadKeys, [left, right]);
   assert.deepEqual(projectThreadDisplayLayoutSection(

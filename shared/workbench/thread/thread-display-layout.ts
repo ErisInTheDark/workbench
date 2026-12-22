@@ -3,7 +3,10 @@
  * - ThreadDisplayLayout schemas and types: define key-based one-level folders and relative section order.
  * - getProjectQualifiedThreadDisplayKey/parseProjectQualifiedThreadDisplayKey: encode and decode collision-safe global members.
  * - getThreadDisplayThreadKey/getThreadDisplayDraftKey/getThreadDisplayFolderKey: construct local display keys from distinct entity IDs.
- * - normalize/reconcile/project/create/rename/move/replace/remove helpers: own reusable layout mechanics for project and global pinned adapters.
+ * - normalize/reconcile/project/create/rename/move/replace/remove helpers: own reusable layout mechanics for project and global pinned adapters;
+ *   reconcile and project take a normalized layout, so callers holding stored data normalize it once.
+ * - snapshotThreadDisplayKeys: stored positions for an ordered key list.
+ * - mergeThreadDisplaySequence: a fully positioned sequence's projection in linear time.
  */
 
 import { z } from "workbench-shared/schema";
@@ -145,10 +148,30 @@ function projectKeys(keys: readonly string[], positions: Record<string, { above:
   return result.length === keys.length ? result : [...keys];
 }
 
-function snapshotKeys(projected: readonly string[], positionedKeys: ReadonlySet<string>) {
+/** Stored positions for `projected` in order: each positioned key lists every key above and below it. */
+export function snapshotThreadDisplayKeys(projected: readonly string[], positionedKeys: ReadonlySet<string>) {
   return Object.fromEntries(projected.flatMap((key, index) => positionedKeys.has(key)
     ? [[key, { above: projected.slice(0, index), below: projected.slice(index + 1) }]]
     : []));
+}
+
+/**
+ * `keys` (natural order) with the members of `sequence` they hold placed in sequence order: exactly what projecting a
+ * snapshot of `sequence` with every member positioned gives, in linear time instead of over its quadratic edges.
+ */
+export function mergeThreadDisplaySequence<Key extends string>(keys: readonly Key[], sequence: readonly string[]): Key[] {
+  const naturalIndex = new Map(keys.map((key, index) => [key as string, index]));
+  const positioned = [...new Set(sequence)].filter((key): key is Key => naturalIndex.has(key));
+  const positionedKeys = new Set<string>(positioned);
+  const result: Key[] = [];
+  let next = 0;
+  for (const key of keys) {
+    if (positionedKeys.has(key)) continue;
+    const index = naturalIndex.get(key)!;
+    while (next < positioned.length && naturalIndex.get(positioned[next]!)! < index) result.push(positioned[next++]!);
+    result.push(key);
+  }
+  return [...result, ...positioned.slice(next)];
 }
 
 function folderMembership(folders: readonly ThreadDisplayFolder[]) {
@@ -170,10 +193,9 @@ function sectionItemKeys(entries: readonly ThreadDisplayLayoutEntry[], folders: 
 
 export function reconcileThreadDisplayLayout(
   entries: readonly ThreadDisplayLayoutEntry[],
-  candidate: unknown,
+  order: ThreadDisplayLayout,
   options: { preserveMissing?: boolean } = {},
 ): ThreadDisplayLayout {
-  const order = normalizeThreadDisplayLayout(candidate);
   const entriesByKey = new Map(entries.map((entry) => [entry.key, entry]));
   const usedThreadKeys = new Set<string>();
   const folders = (order.folders ?? []).flatMap((folder) => {
@@ -199,7 +221,7 @@ export function reconcileThreadDisplayLayout(
       ? Object.fromEntries(Object.entries(order[section] ?? {}).filter(([key]) => !keySet.has(key)))
       : {};
     const positioned = new Set(Object.keys(order[section] ?? {}).filter((key) => keySet.has(key)));
-    const snapshot = { ...preserved, ...snapshotKeys(projectKeys(keys, order[section]), positioned) };
+    const snapshot = { ...preserved, ...snapshotThreadDisplayKeys(projectKeys(keys, order[section]), positioned) };
     if (Object.keys(snapshot).length) next[section] = snapshot;
   }
   return next;
@@ -208,11 +230,11 @@ export function reconcileThreadDisplayLayout(
 export function projectThreadDisplayLayoutSection<T>(
   entries: readonly T[],
   layoutEntries: readonly ThreadDisplayLayoutEntry[],
-  candidate: unknown,
+  layout: ThreadDisplayLayout,
   section: ThreadDisplayLayoutSection,
   options: { preserveMissing?: boolean } = {},
 ): ThreadDisplayLayoutItem<T>[] {
-  const order = reconcileThreadDisplayLayout(layoutEntries, candidate, options);
+  const order = reconcileThreadDisplayLayout(layoutEntries, layout, options);
   const folders = order.folders ?? [];
   const entriesByKey = new Map(layoutEntries.map((entry, index) => [entry.key, entries[index]!]));
   const items: ThreadDisplayLayoutItem<T>[] = [];
@@ -240,7 +262,7 @@ export function createThreadDisplayFolder(
   title: string,
   options: { preserveMissing?: boolean } = {},
 ): ThreadDisplayLayout | null {
-  const order = reconcileThreadDisplayLayout(entries, candidate, options);
+  const order = reconcileThreadDisplayLayout(entries, normalizeThreadDisplayLayout(candidate), options);
   const entry = entries.find((candidateEntry) => candidateEntry.key === sourceKey);
   if (!entry || findThreadDisplayFolder(order, sourceKey) || (order.folders ?? []).some((folder) => folder.folderId === folderId)) return null;
   const parsedFolder = ThreadDisplayFolderSchema.safeParse({ folderId, section: entry.section, threadKeys: [sourceKey], title });
@@ -250,11 +272,11 @@ export function createThreadDisplayFolder(
   if (sourceIndex < 0) return null;
   rootKeys.splice(sourceIndex, 1, getThreadDisplayFolderKey(parsedFolder.data.folderId));
   const positioned = new Set([...Object.keys(order[entry.section] ?? {}).filter((key) => key !== sourceKey), getThreadDisplayFolderKey(parsedFolder.data.folderId)]);
-  return reconcileThreadDisplayLayout(entries, {
+  return reconcileThreadDisplayLayout(entries, normalizeThreadDisplayLayout({
     ...order,
     folders: [...(order.folders ?? []), parsedFolder.data],
-    [entry.section]: snapshotKeys(rootKeys, positioned),
-  }, options);
+    [entry.section]: snapshotThreadDisplayKeys(rootKeys, positioned),
+  }), options);
 }
 
 export function renameThreadDisplayFolder(candidate: unknown, folderId: string, title: string) {
@@ -274,7 +296,7 @@ export function moveThreadDisplayLayoutItem(
   beforeKey: string | null,
   options: { preserveMissing?: boolean } = {},
 ): ThreadDisplayLayout | null {
-  const order = reconcileThreadDisplayLayout(entries, candidate, options);
+  const order = reconcileThreadDisplayLayout(entries, normalizeThreadDisplayLayout(candidate), options);
   const folders = [...(order.folders ?? [])];
   const sourceFolder = folders.find((folder) => folder.threadKeys.includes(sourceKey)) ?? null;
   const sourceFolderKey = sourceFolder ? getThreadDisplayFolderKey(sourceFolder.folderId) : null;
@@ -326,11 +348,11 @@ export function moveThreadDisplayLayoutItem(
     ...folders.filter((folder) => folder.section === section).map((folder) => getThreadDisplayFolderKey(folder.folderId)),
     ...(!destinationFolder ? [sourceKey] : []),
   ]);
-  return reconcileThreadDisplayLayout(entries, {
+  return reconcileThreadDisplayLayout(entries, normalizeThreadDisplayLayout({
     ...order,
     ...(folders.length ? { folders } : { folders: undefined }),
-    [section]: snapshotKeys(rootKeys, positioned),
-  }, options);
+    [section]: snapshotThreadDisplayKeys(rootKeys, positioned),
+  }), options);
 }
 
 export function findThreadDisplayFolder(candidate: unknown, threadKey: string) {
