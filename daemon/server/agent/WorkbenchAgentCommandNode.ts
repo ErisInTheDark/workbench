@@ -29,6 +29,7 @@ import {
   formatWorkbenchMcpSpy, formatWorkbenchSocketSpy,
 } from "../lib/workbench/commands/debug-command-definitions";
 import { captureCpuProfile, writeCpuProfile } from "workbench-shared/process/cpu-profile";
+import type { ReloadOwnershipQuery } from "workbench-shared/process/reload-ownership-exchange";
 import { writeDaemonHeapSnapshot } from "../runtime/daemon-heap-snapshot";
 import WorkbenchThreadRecallController from "../lib/workbench/thread/WorkbenchThreadRecallController";
 import ReloadableNode from "../runtime/ReloadableNode";
@@ -957,11 +958,17 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       },
       executeReloadOwnership: async (body, signal) => {
         const request = WorkbenchReloadOwnershipRequestSchema.parse(body);
+        // The local app server's scopes are its own loaded sources; only it can say what they own.
+        const askApp = async (query: ReloadOwnershipQuery) =>
+          await build.run("webSocketRequests", controller => controller.appReloadOwnership(query, signal), "app reload ownership");
         if (request.action === "owns") {
           const owned = reloadDirt.ownedSources(request.scope);
           if (owned) return Response.json({ kind: "owns", ...owned });
+          const app = await askApp({ action: "owns", scope: request.scope });
+          if ("kind" in app && app.kind === "owns") return Response.json(app);
           const scopes = reloadDirt.getCatalog().map(({ scope }) => scope).join(", ");
-          return Response.json({ error: `Unknown reload scope ${request.scope}. Loaded scopes: ${scopes}.` }, { status: 400 });
+          const appNote = "failure" in app ? ` App scopes are unavailable: ${app.failure}.` : "";
+          return Response.json({ error: `Unknown reload scope ${request.scope}. Loaded daemon scopes: ${scopes}.${appNote}` }, { status: 400 });
         }
         let absolutePaths = request.action === "paths" ? request.paths : [];
         if (request.action === "claimed") {
@@ -983,9 +990,16 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
           else if (sidecar) rebuilds.set(sidecar, [...rebuilds.get(sidecar) ?? [], relative]);
           else sourcePaths.push(relative);
         }
+        const daemon = reloadDirt.owners(sourcePaths);
+        const nativeRebuilds = [...rebuilds].map(([{ label, buildScript }, paths]) => ({ label, buildScript, paths }));
+        const app = sourcePaths.length ? await askApp({ action: "paths", paths: sourcePaths }) : { kind: "owners" as const, owners: [], unowned: [] };
+        if (!("kind" in app) || app.kind !== "owners") {
+          return Response.json({ kind: "owners", ...daemon, outside, rebuilds: nativeRebuilds, appFailure: "failure" in app ? app.failure : "the app answered another question" });
+        }
+        const appOwned = new Set(app.owners.flatMap(owner => owner.paths));
         return Response.json({
-          kind: "owners", ...reloadDirt.owners(sourcePaths), outside,
-          rebuilds: [...rebuilds].map(([{ label, buildScript }, paths]) => ({ label, buildScript, paths })),
+          kind: "owners", owners: [...daemon.owners, ...app.owners], unowned: daemon.unowned.filter(sourcePath => !appOwned.has(sourcePath)), outside,
+          rebuilds: nativeRebuilds,
         });
       },
       requestManagedThread: async (request, signal, lifetimeSignal) => request.method?.startsWith("workbench/thread/")

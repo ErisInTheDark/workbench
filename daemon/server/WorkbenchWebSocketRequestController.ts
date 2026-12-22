@@ -6,8 +6,8 @@
  * - WorkbenchWebSocketRequestControllerState: request, observer, and stream handoff.
  * - WorkbenchWebSocketRequestControllerOptions: routing, clock, scheduler, and logging ports.
  * - default WorkbenchWebSocketRequestController: route feature requests (aborting daemon requests their caller cancels), own event-stream health,
- *   answer socket spy queries from recorded frames, ask the local app server for CPU profiles, and hand app relay presence
- *   and results to the process-wide relay.
+ *   answer socket spy queries from recorded frames, ask the local app server for CPU profiles and reload ownership, and hand
+ *   app relay presence and results to the process-wide relay.
  */
 import type { WorkbenchHarness } from "workbench-shared/types";
 import { ProviderKeySchema } from "workbench-shared/workbench/provider/provider-key";
@@ -73,7 +73,7 @@ import { describeObservationDelta, observationDeltaSubjects } from "workbench-sh
 import { observationDeltaCause } from "workbench-shared/workbench/workspace/observation-delta-cause";
 import WebSocketTrafficBuffer, {
   WEBSOCKET_SPY_QUERY_METHOD, WEBSOCKET_SPY_RESULT_METHOD, WebSocketSpyResultNotificationSchema,
-  type WebSocketTrafficQuery, type WebSocketTrafficResult,
+  type WebSocketTrafficQuery,
 } from "workbench-shared/process/WebSocketTrafficBuffer";
 import { RELAY_PRESENCE_METHOD, RELAY_RESULT_METHOD } from "workbench-shared/workbench/network/network-relay-contracts";
 import { getProcessNetworkRelay } from "./network/WorkbenchNetworkRelayController";
@@ -82,6 +82,10 @@ import { randomUUID } from "node:crypto";
 import {
   CPU_PROFILE_QUERY_METHOD, CPU_PROFILE_RESULT_METHOD, CpuProfileResultNotificationSchema, type CapturedCpuProfile,
 } from "workbench-shared/process/cpu-profile-exchange";
+import {
+  RELOAD_OWNERSHIP_QUERY_METHOD, RELOAD_OWNERSHIP_RESULT_METHOD, ReloadOwnershipResultNotificationSchema,
+  type ReloadOwnershipAnswer, type ReloadOwnershipQuery,
+} from "workbench-shared/process/reload-ownership-exchange";
 
 const WORKBENCH_HARNESS_FIELD = "workbenchHarness";
 /** A keyed delta for one busy thread is hundreds of bytes; pushes past this name themselves in the log. */
@@ -92,6 +96,29 @@ const SPY_ANSWER_DEADLINE_MS = 2_000;
 /** Owner: app CPU profiles. Past the sampling time itself, the local app has this long to summarize and send its profile. */
 const PROFILE_ANSWER_GRACE_MS = 10_000;
 const PENDING_WARNING_INTERVAL_MS = 2_000;
+const APP_QUERY_RESULT_METHODS: ReadonlySet<string> = new Set([
+  WEBSOCKET_SPY_RESULT_METHOD, CPU_PROFILE_RESULT_METHOD, RELOAD_OWNERSHIP_RESULT_METHOD,
+]);
+const AppQueryResultAddressSchema = z.object({ params: z.object({ requestId: z.string().min(1) }) });
+
+/** A question for one connected app: its query notification and how its result notification reads. */
+interface AppQueryRequest<Result> {
+  method: string;
+  params: object;
+  resultMethod: string;
+  /** The answer a result notification carries, or null when it breaks its contract. */
+  parse(message: unknown): Result | null;
+  deadlineMs: number;
+}
+
+interface AppQuery {
+  resultMethod: string;
+  accept(message: unknown): void;
+}
+
+function resultOf<Result>(parsed: { success: true; data: { params: { result: Result } } } | { success: false }) {
+  return parsed.success ? parsed.data.params.result : null;
+}
 
 type RequestId = number | string | null;
 type Timer = ReturnType<typeof setTimeout>;
@@ -244,8 +271,8 @@ export default class WorkbenchWebSocketRequestController {
   /** Recent frames for `wb debug socket`; memory only and reset with this reloadable owner. */
   private readonly traffic = new WebSocketTrafficBuffer();
   private readonly connectionIds = new Map<BridgeClient, string>();
-  private readonly spyQueries = new Map<string, (result: WebSocketTrafficResult) => void>();
-  private readonly profileQueries = new Map<string, (result: CapturedCpuProfile | { failure: string }) => void>();
+  /** Questions sent to connected apps, by request id, until their answer, deadline or cancellation. */
+  private readonly appQueries = new Map<string, AppQuery>();
   /** Each connection's cancellable running daemon requests. */
   private readonly inflight = new Map<string, WorkbenchRpcInflight>();
 
@@ -386,16 +413,11 @@ export default class WorkbenchWebSocketRequestController {
     if (!method) throw new Error("Workbench WebSocket message is missing a method.");
     this.stream.connect(client);
 
-    if (method === WEBSOCKET_SPY_RESULT_METHOD) {
-      const answer = WebSocketSpyResultNotificationSchema.safeParse(message);
-      if (answer.success) this.spyQueries.get(answer.data.params.requestId)?.(answer.data.params.result);
-      else this.log({ source: "WS", subject: "app spy result", status: "invalid", detail: "does not match its contract" });
-      return;
-    }
-    if (method === CPU_PROFILE_RESULT_METHOD) {
-      const answer = CpuProfileResultNotificationSchema.safeParse(message);
-      if (answer.success) this.profileQueries.get(answer.data.params.requestId)?.(answer.data.params.result);
-      else this.log({ source: "WS", subject: "app CPU profile", status: "invalid", detail: "does not match its contract" });
+    if (APP_QUERY_RESULT_METHODS.has(method)) {
+      // An answer past its deadline or cancellation finds no question; it is simply late.
+      const address = AppQueryResultAddressSchema.safeParse(message);
+      const query = address.success ? this.appQueries.get(address.data.params.requestId) : undefined;
+      if (query?.resultMethod === method) query.accept(message);
       return;
     }
     // Relay presence and results belong to the process-wide relay, which outlives this routing generation.
@@ -586,63 +608,92 @@ export default class WorkbenchWebSocketRequestController {
     this.assertActive();
     const daemon = target === "app" ? null : this.traffic.query(query);
     if (target === "daemon") return { daemon, apps: [] };
-    const clients = [...this.connectionIds].filter(([client]) => client.readyState === client.OPEN);
-    return { daemon, apps: await Promise.all(clients.map(([client, connection]) => this.askAppTraffic(client, connection, query, signal))) };
-  }
-
-  private askAppTraffic(client: BridgeClient, connection: string, query: WebSocketTrafficQuery, signal: AbortSignal) {
-    type Answer = { connection: string; result: WebSocketTrafficResult | null; failure: string | null };
-    const requestId = randomUUID();
-    return new Promise<Answer>(resolve => {
-      const finish = (answer: Omit<Answer, "connection">) => {
-        if (!this.spyQueries.delete(requestId)) return;
-        this.cancel(timer);
-        signal.removeEventListener("abort", abort);
-        resolve({ connection, ...answer });
-      };
-      const abort = () => finish({ result: null, failure: "cancelled" });
-      const timer = this.schedule(() => finish({ result: null,
-        failure: `no answer within ${SPY_ANSWER_DEADLINE_MS}ms (not the local app server, or reloading)` }), SPY_ANSWER_DEADLINE_MS);
-      this.spyQueries.set(requestId, result => finish({ result, failure: null }));
-      signal.addEventListener("abort", abort, { once: true });
-      void this.sendJsonToClient(client, { method: WEBSOCKET_SPY_QUERY_METHOD, params: { requestId, query } }).catch(error =>
-        finish({ result: null, failure: `send failed: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}` }));
-    });
+    return {
+      daemon,
+      apps: await Promise.all(this.openApps().map(async ([client, connection]) => {
+        const answer = await this.askApp(client, {
+          method: WEBSOCKET_SPY_QUERY_METHOD, params: { query }, resultMethod: WEBSOCKET_SPY_RESULT_METHOD,
+          parse: message => resultOf(WebSocketSpyResultNotificationSchema.safeParse(message)),
+          deadlineMs: SPY_ANSWER_DEADLINE_MS,
+        }, signal);
+        return "failure" in answer
+          ? { connection, result: null, failure: answer.failure }
+          : { connection, result: answer.result, failure: null };
+      })),
+    };
   }
 
   /**
-   * Answers `wb debug cpu --process app`: every connected app is asked, and only the local app server samples itself
-   * (others stay silent, like for the socket spy). The first profile wins; with none, the failures say why.
+   * Answers `wb debug cpu --process app`: only the local app server samples itself (others stay silent, like for the
+   * socket spy).
    */
   async profileApp(seconds: number, signal: AbortSignal): Promise<CapturedCpuProfile | { failure: string }> {
+    const answer = await this.askLocalApp({
+      method: CPU_PROFILE_QUERY_METHOD, params: { seconds }, resultMethod: CPU_PROFILE_RESULT_METHOD,
+      parse: message => resultOf(CpuProfileResultNotificationSchema.safeParse(message)),
+      deadlineMs: seconds * 1_000 + PROFILE_ANSWER_GRACE_MS,
+    }, signal);
+    return "failure" in answer ? answer : answer.result;
+  }
+
+  /** Answers `wb dirt` for the local app server's scopes, which only that app's loaded sources know. */
+  async appReloadOwnership(query: ReloadOwnershipQuery, signal: AbortSignal): Promise<ReloadOwnershipAnswer | { failure: string }> {
+    const answer = await this.askLocalApp({
+      method: RELOAD_OWNERSHIP_QUERY_METHOD, params: { query }, resultMethod: RELOAD_OWNERSHIP_RESULT_METHOD,
+      parse: message => resultOf(ReloadOwnershipResultNotificationSchema.safeParse(message)),
+      deadlineMs: SPY_ANSWER_DEADLINE_MS,
+    }, signal);
+    return "failure" in answer ? answer : answer.result;
+  }
+
+  private openApps() {
     this.assertActive();
-    const clients = [...this.connectionIds].filter(([client]) => client.readyState === client.OPEN);
+    return [...this.connectionIds].filter(([client]) => client.readyState === client.OPEN);
+  }
+
+  /**
+   * Asks every connected app; only the local app server answers. The first answer wins (an answered failure counts as one);
+   * with none, each connection's reason is joined.
+   */
+  private async askLocalApp<Result extends object>(request: AppQueryRequest<Result>, signal: AbortSignal): Promise<{ result: Result } | { failure: string }> {
+    const clients = this.openApps();
     if (!clients.length) return { failure: "no app server is connected to this daemon" };
-    const answers = clients.map(([client, connection]) => this.askAppProfile(client, connection, seconds, signal));
-    const profiled = await Promise.any(answers.map(async answer => {
-      const result = await answer;
-      if ("failure" in result) throw new Error(result.failure);
-      return result;
+    const answers = clients.map(async ([client, connection]) => {
+      const answer = await this.askApp(client, request, signal);
+      return "failure" in answer ? { failure: `${connection}: ${answer.failure}` } : answer;
+    });
+    const answered = await Promise.any(answers.map(async pending => {
+      const answer = await pending;
+      if ("failure" in answer) throw new Error(answer.failure);
+      return answer;
     })).catch(() => null);
-    if (profiled) return profiled;
+    if (answered) return answered;
     return { failure: (await Promise.all(answers)).map(answer => "failure" in answer ? answer.failure : "").join("; ") };
   }
 
-  private askAppProfile(client: BridgeClient, connection: string, seconds: number, signal: AbortSignal) {
+  private askApp<Result>(client: BridgeClient, request: AppQueryRequest<Result>, signal: AbortSignal) {
     const requestId = randomUUID();
-    const deadlineMs = seconds * 1_000 + PROFILE_ANSWER_GRACE_MS;
-    return new Promise<CapturedCpuProfile | { failure: string }>(resolve => {
-      const finish = (answer: CapturedCpuProfile | { failure: string }) => {
-        if (!this.profileQueries.delete(requestId)) return;
+    return new Promise<{ result: Result } | { failure: string }>(resolve => {
+      const finish = (answer: { result: Result } | { failure: string }) => {
+        if (!this.appQueries.delete(requestId)) return;
         this.cancel(timer);
         signal.removeEventListener("abort", abort);
-        resolve("failure" in answer ? { failure: `${connection}: ${answer.failure}` } : answer);
+        resolve(answer);
       };
       const abort = () => finish({ failure: "cancelled" });
-      const timer = this.schedule(() => finish({ failure: `no answer within ${deadlineMs}ms (not the local app server, or reloading)` }), deadlineMs);
-      this.profileQueries.set(requestId, finish);
+      const timer = this.schedule(() => finish({
+        failure: `no answer within ${request.deadlineMs}ms (not the local app server, or reloading)`,
+      }), request.deadlineMs);
+      this.appQueries.set(requestId, {
+        resultMethod: request.resultMethod,
+        accept: message => {
+          const result = request.parse(message);
+          if (result === null) this.log({ source: "WS", subject: `app ${request.resultMethod}`, status: "invalid", detail: "does not match its contract" });
+          else finish({ result });
+        },
+      });
       signal.addEventListener("abort", abort, { once: true });
-      void this.sendJsonToClient(client, { method: CPU_PROFILE_QUERY_METHOD, params: { requestId, seconds } }).catch(error =>
+      void this.sendJsonToClient(client, { method: request.method, params: { requestId, ...request.params } }).catch(error =>
         finish({ failure: `send failed: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}` }));
     });
   }

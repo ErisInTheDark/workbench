@@ -3,7 +3,7 @@
  * - KnownDaemon: a daemon identity this app verified (or recognised) on one network peer, remembered across restarts.
  * - default WorkbenchDaemonSources: reconcile verified daemon publications and remembered daemons into independent retained
  *   connections, holding each on relay standby, routing every daemon's agent relay requests to the app's relay, answering
- *   the attached daemon's socket spy and CPU profile queries, and resending presence to all of them when it changes.
+ *   the attached daemon's socket spy, CPU profile and reload ownership queries, and resending presence to all of them when it changes.
  */
 import { DaemonIdSchema, type DaemonId } from "workbench-shared/workbench/identity";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -13,6 +13,7 @@ import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import type { WorkspaceDaemonFact } from "workbench-shared/workbench/workspace/workspace-observation";
 import type WebSocketTrafficBuffer from "workbench-shared/process/WebSocketTrafficBuffer";
 import { captureCpuProfile } from "workbench-shared/process/cpu-profile";
+import type { ReloadOwnershipAnswer, ReloadOwnershipQuery } from "workbench-shared/process/reload-ownership-exchange";
 import WorkbenchTranscriptReservoir from "./WorkbenchTranscriptReservoir";
 type Network = Pick<WorkbenchNetworkController, "daemonSources" | "canAccessPeer" | "memberPeer" | "subscribe">;
 
@@ -57,6 +58,8 @@ export default class WorkbenchDaemonSources {
     /** Browser traffic for `wb socket spy`; only the attached local daemon may read it. */
     traffic?: Pick<WebSocketTrafficBuffer, "query">;
     transcriptReservoir?: WorkbenchTranscriptReservoir;
+    /** This app's reload ownership for `wb dirt`; only the attached local daemon asks. */
+    reloadOwnership?: (query: ReloadOwnershipQuery) => Promise<ReloadOwnershipAnswer>;
     /** Answers daemons' agent relay requests; sources then stay on standby so background agents can always relay. */
     relay?: NonNullable<ConstructorParameters<typeof WorkbenchDaemonSource>[1]["relay"]>;
   }) {
@@ -222,6 +225,7 @@ export default class WorkbenchDaemonSources {
         transcriptReservoir: this.transcriptReservoir,
         answerSpy: traffic ? query => id === this.attachedId ? traffic.query(query) : null : undefined,
         answerCpuProfile: seconds => id === this.attachedId ? captureCpuProfile(seconds, new AbortController().signal) : null,
+        answerReloadOwnership: query => id === this.attachedId ? this.options.reloadOwnership?.(query) ?? null : null,
         ...(this.options.relay ? { relay: this.options.relay } : {}),
       });
     const subscription = source.subscribe(() => { if (!this.reconciling) this.publish(); });

@@ -179,6 +179,7 @@ const ReloadOwnershipResponseSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("owners"), outside: z.array(z.string()), owners: z.array(ReloadOwnerScopeSchema), unowned: z.array(z.string()),
     rebuilds: z.array(NativeRebuildSchema.extend({ paths: z.array(z.string()) })).optional(),
+    appFailure: z.string().optional(),
   }),
   ReloadOwnerScopeSchema.extend({ kind: z.literal("owns"), boundaryPatterns: z.array(z.string()) }),
 ]);
@@ -201,8 +202,9 @@ function renderReloadOwnership(response: ReloadOwnershipResponse) {
     ...(response.rebuilds ?? []).flatMap(({ buildScript, paths }) =>
       group(`rebuild with pnpm ${buildScript} (stale bin/ stops Workbench starting):`, paths)),
     ...response.owners.flatMap(owner => group(heading(owner), owner.paths)),
-    ...group("no reload scope:", response.unowned),
+    ...group(response.appFailure ? "no daemon reload scope:" : "no reload scope:", response.unowned),
     ...group("outside the running Workbench checkout:", response.outside),
+    ...response.appFailure ? [`app scopes unavailable: ${response.appFailure}`] : [],
   ];
   return lines.length ? lines.join("\n") : "No files given.";
 }

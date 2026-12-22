@@ -17,6 +17,7 @@ import { isWorkbenchPublicNotification, type WorkbenchTranscriptNotification } f
 import { WORKSPACE_DELTA_METHOD, WORKSPACE_UPDATED_METHOD } from "./workspace/workspace-observation";
 import { WEBSOCKET_SPY_QUERY_METHOD } from "../process/WebSocketTrafficBuffer.ts";
 import { CPU_PROFILE_QUERY_METHOD } from "../process/cpu-profile-exchange.ts";
+import { RELOAD_OWNERSHIP_QUERY_METHOD } from "../process/reload-ownership-exchange.ts";
 import { RELAY_REQUEST_METHOD } from "./network/network-relay-contracts";
 import { createWorkbenchRequestIdGenerator, type WorkbenchRpcResponse } from "./workbench-rpc.ts";
 import WorkbenchRpcSocketClient from "./WorkbenchRpcSocketClient.ts";
@@ -34,9 +35,16 @@ type WorkbenchNotification = {
     | (typeof workbenchTranscriptNotifications)[keyof typeof workbenchTranscriptNotifications]["method"]
     | typeof WEBSOCKET_SPY_QUERY_METHOD
     | typeof CPU_PROFILE_QUERY_METHOD
+    | typeof RELOAD_OWNERSHIP_QUERY_METHOD
     | typeof RELAY_REQUEST_METHOD;
   params: unknown;
 };
+const WORKBENCH_NOTIFICATION_METHODS: ReadonlySet<string> = new Set<WorkbenchNotification["method"]>([
+  "workbench/thread-state/updated", "voice/event", "workbench/thread-state/reset",
+  WORKSPACE_UPDATED_METHOD, WORKSPACE_DELTA_METHOD, WORKBENCH_RELOAD_DIRT_UPDATED_METHOD,
+  ...Object.values(workbenchTranscriptNotifications).map(notification => notification.method),
+  WEBSOCKET_SPY_QUERY_METHOD, CPU_PROFILE_QUERY_METHOD, RELOAD_OWNERSHIP_QUERY_METHOD, RELAY_REQUEST_METHOD,
+]);
 type Timer = ReturnType<typeof setTimeout>;
 
 const EVENT_STREAM_ACK_BATCH_MS = 50;
@@ -159,16 +167,7 @@ export default class WorkbenchSocketClient {
       return;
     }
     const workbenchMessage = parsed as { method?: string };
-    if (workbenchMessage.method === "workbench/thread-state/updated"
-      || workbenchMessage.method === "voice/event"
-      || workbenchMessage.method === "workbench/thread-state/reset"
-      || workbenchMessage.method === WORKSPACE_UPDATED_METHOD
-      || workbenchMessage.method === WORKSPACE_DELTA_METHOD
-      || workbenchMessage.method === WORKBENCH_RELOAD_DIRT_UPDATED_METHOD
-      || Object.values(workbenchTranscriptNotifications).some(notification => notification.method === workbenchMessage.method)
-      || workbenchMessage.method === WEBSOCKET_SPY_QUERY_METHOD
-      || workbenchMessage.method === CPU_PROFILE_QUERY_METHOD
-      || workbenchMessage.method === RELAY_REQUEST_METHOD) {
+    if (workbenchMessage.method && WORKBENCH_NOTIFICATION_METHODS.has(workbenchMessage.method)) {
       for (const listener of this.workbenchNotificationListeners) listener(parsed as unknown as WorkbenchNotification);
       return;
     }

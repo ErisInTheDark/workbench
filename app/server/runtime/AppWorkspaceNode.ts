@@ -2,12 +2,13 @@
  * Exports:
  * - default AppWorkspaceNode: own cross-daemon connections, queries, draft launch, attachment delivery, thread pins and snoozes, peer Git sync, the agent
  *   relay (telling daemons whenever the user's availability changes, and showing its own daemon's agents this app's view of their
- *   threads) and presentation import.
+ *   threads), presentation import, and this app's reload ownership for its daemon's `wb dirt`.
  */
 import ReloadableNode from "workbench-shared/reload/ReloadableNode";
 import WorkbenchDaemonSources from "../workspace/WorkbenchDaemonSources";
 import WebSocketTrafficBuffer from "workbench-shared/process/WebSocketTrafficBuffer";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
+import type { ReloadOwnershipAnswer } from "workbench-shared/process/reload-ownership-exchange";
 import WorkbenchWorkspaceController from "../workspace/WorkbenchWorkspaceController";
 import WorkbenchWorkspaceThreads from "../workspace/WorkbenchWorkspaceThreads";
 import WorkbenchWorkspaceDrafts from "../workspace/WorkbenchWorkspaceDrafts";
@@ -41,6 +42,11 @@ export default ReloadableNode.define<AppProcessContext, AppRuntimeObjects, never
     const sources = new WorkbenchDaemonSources({
       network: build.get("network"), log, traffic: socketTraffic,
       knownDaemons: { read: () => database.readKnownDaemons(), remember: daemon => database.rememberDaemon(daemon) },
+      reloadOwnership: query => context.runRuntimeObject("reloadDirt", (dirt): ReloadOwnershipAnswer => {
+        if (query.action === "paths") return { kind: "owners", ...dirt.owners(query.paths) };
+        const owned = dirt.ownedSources(query.scope);
+        return owned ? { kind: "owns", ...owned } : { kind: "unknown" };
+      }),
       relay: {
         answer: async (source, request, accept) => await (agentRelay ?? relayStarting()).answer(source, request, accept),
         presence: (source, standby) => (agentRelay ?? relayStarting()).presence(source, standby),
