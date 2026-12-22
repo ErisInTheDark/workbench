@@ -8,7 +8,7 @@
  *   and Git push, commit and history edits) and Deny (Shift: Stop) render into the composer's action slot. Network requests show the
  *   target as the app draws it and what each side gets instead of the agent's reason; approval stays disabled when this app cannot reach
  *   the target's daemon. Register requests warn that the command runs unsandboxed. Git asks show their commits as the transcript's
- *   commit cards, a rewrite's replaced commits above their replacements; event subscriptions draw as their card and carry a help button
+ *   commit cards in a capped scroller, a rewrite's replaced commits above their replacements; event subscriptions draw as their card and carry a help button
  *   opening MCP server settings.
  * - ThreadPermissionDecisionCard: the transcript's record of an answered permission request, naming the agent it reached and the
  *   personal agent that decided it for the user; a subscription's record shows its heading closed and opens on tap to the rest.
@@ -260,7 +260,7 @@ function GitCard({ git, rounded = true }: { git: Subject<"git">; rounded?: boole
         </span></Chip> : null}
       </span>
     </div>
-    {git.commits.length || replacing ? <div className="mt-2 flex flex-col gap-2">
+    {git.commits.length || replacing ? <div className="scrollbar-hover-reveal scroll-edge-fade-y mt-2 flex max-h-[min(20rem,30dvh)] flex-col gap-2 overflow-y-auto overscroll-contain">
       {replacing ? <GitCommitGroup commits={git.replaced} heading="Replaces" id={`${id}:replaced`} /> : null}
       {git.commits.length ? <GitCommitGroup commits={git.commits} heading={replacing ? "With" : null} id={id} /> : null}
     </div> : null}
@@ -330,9 +330,11 @@ function McpAuthorizationCard({ authorization, rounded = true, onOpen }: {
 }
 
 export function ThreadPermissionRequestPanel({
-  subject, agents = null, onOpenMcpSettings = null, reason, actionTarget, onDecide, stop,
+  subject, agents = null, onOpenMcpSettings = null, reason, actionTarget, onDecide, stop, contentClassName,
 }: {
   subject: ThreadPermissionRequestSubject;
+  /** Classes for the panel's content, such as the sticky composer's pinned height cap. */
+  contentClassName?: string | undefined;
   agents?: ThreadPermissionAgents | null;
   /** Opens this thread's machine's MCP server settings, where subscriptions are removed; null where settings cannot open. */
   onOpenMcpSettings?: (() => void) | null;
@@ -386,7 +388,7 @@ export function ThreadPermissionRequestPanel({
   </>;
   const url = subject.kind === "mcpAuthorization" ? subject.url : undefined;
   const network = subject.kind === "network" ? subject.target : null;
-  return <div className="flex flex-col gap-3 px-1 py-1">
+  return <div className={`flex flex-col gap-3 px-1 py-1 ${contentClassName ?? ""}`}>
     <div className="flex items-center justify-between gap-2">
       <h3 className="m-0 flex min-w-0 flex-wrap items-center gap-x-2 pl-[var(--composer-lead-inset,0px)] text-[1.02em] font-semibold leading-[1.35] text-text">
         {network ? <NetworkIcon className="shrink-0 text-fg/72" size={18} /> : null}

@@ -39,6 +39,13 @@ test("a natural shell pins once its slot reaches past the pin line", () => {
   assert.equal(shouldPinStickyComposer(geometry(PIN_LINE - HEIGHT + 1, HEIGHT, false)), true);
 });
 
+test("a shell taller than its pinned cap stays natural until its top reaches the pinned top", () => {
+  const tall = { ...geometry(PIN_LINE - HEIGHT * 5, HEIGHT * 6, false), pinnedHeight: HEIGHT };
+  assert.equal(shouldPinStickyComposer(tall), false);
+  assert.equal(shouldPinStickyComposer({ ...tall, naturalTop: PIN_LINE - HEIGHT }), false);
+  assert.equal(shouldPinStickyComposer({ ...tall, naturalTop: PIN_LINE - HEIGHT + 1 }), true);
+});
+
 test("a pinned shell unpins once its slot rises far enough above its pinned position", () => {
   assert.equal(shouldPinStickyComposer(geometry(PIN_LINE - HEIGHT - 1, HEIGHT, true)), true);
   assert.equal(shouldPinStickyComposer(geometry(PIN_LINE - HEIGHT - 60, HEIGHT, true)), false);

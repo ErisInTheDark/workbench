@@ -810,6 +810,7 @@ export default function ThreadComposer ({
                 <ThreadPermissionRequestPanel
                   key={`${projectId}:${thread.id}:${questionnaireRequestKey}`}
                   agents={agents}
+                  contentClassName={stickyMode ? stickyComposerContentClassName : undefined}
                   onOpenMcpSettings={onOpenMcpSettings}
                   subject={pendingMcpSubject}
                   reason={visiblePendingUserInputRequest.request.questions[0]?.question ?? ""}

@@ -137,8 +137,25 @@ function StickyComposerSurface({
     const viewport = getViewport ? getViewport() : threadScrollViewport.getViewport();
     if (!flowReserver || !originMarker || !shell || !surface || !viewport) return;
 
-    // Pinned height observed for a given natural height; predicts where re-pinning would put the shell's top.
+    // Pinned height for a given natural height, observed or probed; predicts where pinning would put the shell's top.
     let pinned: { height: number; naturalHeight: number } | null = null;
+    // Pinned styles cap tall content, so a natural shell's pinned height is only known by laying it out pinned.
+    // The probe reverts before paint; it holds transitions off so neither flip starts one.
+    const probePinnedHeight = (naturalHeight: number) => {
+      if (pinned?.naturalHeight === naturalHeight) return pinned.height;
+      const natural = shell.dataset.stickyNatural;
+      shell.dataset.stickyProbe = "true";
+      shell.dataset.stickyStuck = "true";
+      shell.dataset.stickyNatural = "false";
+      const height = shell.getBoundingClientRect().height;
+      shell.dataset.stickyStuck = "false";
+      if (natural === undefined) delete shell.dataset.stickyNatural;
+      else shell.dataset.stickyNatural = natural;
+      shell.getBoundingClientRect();
+      delete shell.dataset.stickyProbe;
+      pinned = { height, naturalHeight };
+      return height;
+    };
     const syncFlowReserver = () => {
       const bottom = bottomRef.current;
       const bottomReserve = bottomReserveRef.current;
@@ -152,13 +169,16 @@ function StickyComposerSurface({
       const naturalHeight = reserveRect.height - marginBlockStart - flowMarginEnd;
       const viewportBottom = viewport.getBoundingClientRect().bottom;
       const pinLine = viewportBottom - Number.parseFloat(shellStyle.getPropertyValue("--sticky-composer-inset"));
+      const wasStuck = shell.dataset.stickyStuck === "true";
+      const collapsed = surface.dataset.collapsed === "true";
       const stuck = shouldPinStickyComposer({
         docked,
-        stuck: shell.dataset.stickyStuck === "true",
-        collapsed: surface.dataset.collapsed === "true",
+        stuck: wasStuck,
+        collapsed,
         naturalTop,
         shellHeight: shell.getBoundingClientRect().height,
-        pinnedHeight: pinned?.naturalHeight === naturalHeight ? pinned.height : naturalHeight,
+        // Only a natural, expanded shell's decision reads its pinned height.
+        pinnedHeight: docked || wasStuck || collapsed ? naturalHeight : probePinnedHeight(naturalHeight),
         pinLine,
         viewportBottom,
       });
@@ -236,6 +256,7 @@ function StickyComposerSurface({
           [--sticky-composer-inset:calc(env(safe-area-inset-bottom,0px)+0.75rem)] coarse-touch:[--sticky-composer-inset:0px]
           [--fg-bg:var(--app-bg-solid)]
           data-[sticky-natural=true]:(relative [bottom:auto])
+          data-[sticky-probe=true]:([&_*]:transition-none [&_*]:animate-none)
           ${bottomUi ? "row-start-1 row-span-2" : "row-start-2"}
         `}
       >
