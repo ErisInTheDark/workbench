@@ -3,8 +3,9 @@
  * - VisWorldInput/VisWorldDaemon/VisWorldThread: a declarative fake workspace for vis mockups: devices (the first is this
  *   tab's, each with its Git, checkout version and capability rows), projects with folders per device,
  *   git facts, sidebar threads (any status, settled, archived, snoozed, event-listening, with claims, todos, plan overlaps with other
- *   threads, a questionnaire the agent waits on and live runtime facts), saved
- *   sidebar folders and stats sections; threads may carry their agent's name.
+ *   threads, a questionnaire the agent waits on and live runtime facts), unsent drafts, saved section and cross-project home
+ *   sidebar folders, and stats sections; threads may carry their agent's name.
+ * - VisWorldDraft: one unsent new-thread draft.
  * - VisWorldPayload: one observation payload as the app server would publish it, minus its subscription envelope.
  * - default VisWorld: resolve an input into stable ids, answer workspace queries, daemon commands, thread actions,
  *   layout edits, the away toggle, git ref changes and reloads with schema-shaped payloads, change threads, folder git facts, device reload
@@ -12,20 +13,23 @@
  *   file. Wrap real components in VisProviders to feed them.
  */
 import type { WorkbenchLogicalThreadRow, WorkbenchThreadListing } from "workbench-shared/types";
-import { projectWorkbenchThreadMembership } from "workbench-shared/workbench/project/workbench-project-projection";
-import type { WorkspaceLayoutRequest } from "workbench-shared/workbench/workspace/workspace-commands";
+import {
+  projectPresentationDraftRow, projectWorkbenchThreadMembership,
+} from "workbench-shared/workbench/project/workbench-project-projection";
+import { getWorkbenchHomeThreadKey } from "workbench-shared/workbench/thread/home-thread-display-order";
+import type { WorkspaceHomeFolderIntent, WorkspaceLayoutRequest } from "workbench-shared/workbench/workspace/workspace-commands";
+import { HomeFolders } from "workbench-shared/workbench/thread/home-folders";
 import type { WorkspaceThreadPlacement } from "workbench-shared/workbench/workspace/workspace-observation";
 import { resolveSidebarIntent, type SidebarThreadAction } from "../../workbench/thread/sidebar-intents";
 import { SidebarPlacement } from "../../workbench/thread/sidebar-placement-edits";
-import { createEmptyWorkbenchClientStateRows } from "workbench-shared/state/workbench-client-state";
-import appStateReleases from "workbench-shared/state/workbench-app-state-releases";
+import { createEmptyWorkbenchClientStateRows } from "workbench-shared/state/workbench-client-state";import appStateReleases from "workbench-shared/state/workbench-app-state-releases";
 import type { PresentationSnapshot } from "workbench-shared/state/workbench-presentation-state";
 import type { GitPeerStatus } from "workbench-shared/workbench/git/git-peer-contracts";
 import type { GitRuntimeStatus } from "workbench-shared/workbench/git/git-runtime";
 import { THREAD_AUTO_COMPACT_DEFAULTS } from "workbench-shared/workbench/settings/thread-auto-compact";
 import { THREAD_AUTO_RESUME_DEFAULTS } from "workbench-shared/workbench/settings/thread-auto-resume";
 import {
-  DaemonIdSchema, FolderIdSchema, LogicalProjectIdSchema, ProjectIdSchema, ProjectIdentityKeySchema, WorkbenchThreadIdSchema,
+  DaemonIdSchema, FolderIdSchema, LogicalProjectIdSchema, ProjectIdSchema, ProjectIdentityKeySchema, ThreadDisplayKeySchema, WorkbenchThreadIdSchema,
   type DaemonId, type LogicalProjectId, type ProjectId,
 } from "workbench-shared/workbench/identity";
 import { ProjectFolderAddress } from "workbench-shared/workbench/project/project-folder-address";
@@ -68,6 +72,10 @@ export interface VisWorldInput {
   threads?: VisWorldThread[];
   /** Saved sidebar folders, each holding threads of one project by id. */
   threadFolders?: Array<{ id: string; title: string; section: "pinned" | "snoozed" | "settled"; threads: string[] }>;
+  /** Folders holding threads or drafts of any project by id, each member staying in its own section. */
+  homeFolders?: Array<{ id: string; title: string; threads: string[] }>;
+  /** Unsent new-thread drafts in the folder named by its `daemon:path` key; `id` is a UUID. */
+  drafts?: VisWorldDraft[];
   /** The answer to each stats section, whatever its scope, range or filters. */
   stats?: { [Section in WorkbenchStatsSection]?: WorkbenchStatsSectionData<Section> };
   /** The user starts marked away. */
@@ -136,7 +144,18 @@ export interface VisWorldThread {
   }>;
 }
 
+export interface VisWorldDraft {
+  folder: string;
+  id: string;
+  prompt: string;
+  title?: string;
+  minutesAgo?: number;
+  pinned?: boolean;
+  snoozed?: boolean;
+}
+
 type VisThread = { folder: Folder; row: WorkbenchThreadSidebarThreadRow; key: string; requiredTodos: number };
+type VisDraft = { folder: Folder; draft: PresentationSnapshot["drafts"][number]; key: string };
 
 export type VisWorldPayload = {
   [Kind in WorkspaceObservation["kind"]]: Omit<Extract<WorkspaceObservation, { kind: Kind }>, "subscriptionId" | "generation" | "revision">;
@@ -195,7 +214,9 @@ export default class VisWorld {
   private operation: DeviceReloadOperation = IDLE_DEVICE_RELOAD_OPERATION;
   private userAway: boolean;
   private threads: VisThread[];
+  private drafts: VisDraft[];
   private placement: WorkspaceThreadPlacement;
+  private homeFolders: NonNullable<PresentationSnapshot["homeFolders"]> = [];
   private readonly listeners = new Set<() => void>();
   /** How long the fake app server takes to answer and publish a sidebar change. */
   latencyMs = 0;
@@ -223,6 +244,13 @@ export default class VisWorld {
       });
     });
     this.threads = (input.threads ?? []).map(thread => this.visThread(thread));
+    this.drafts = (input.drafts ?? []).map(draft => this.visDraft(draft));
+    for (const folder of input.homeFolders ?? []) {
+      const [first, ...rest] = folder.threads.map(id => this.memberKey(id)).filter((key): key is string => Boolean(key));
+      if (!first || !rest.length) continue;
+      this.editHomeFolders({ kind: "group", folderId: folder.id, targetKey: first, sourceKey: rest[0]!, title: folder.title });
+      for (const key of rest.slice(1)) this.editHomeFolders({ kind: "join", folderId: folder.id, sourceKey: key });
+    }
     this.placement = this.projected().placement;
     for (const folder of input.threadFolders ?? []) {
       const keys = folder.threads.map(id => this.thread(id)?.key).filter((key): key is string => Boolean(key));
@@ -328,10 +356,20 @@ export default class VisWorld {
     for (const listener of [...this.listeners]) listener();
   }
 
-  addThread(thread: VisWorldThread) {
+  /**
+   * A thread appears, as a new or promoted one would. `parent` names a thread it joins: its home folder, or a new
+   * folder of the two titled after it, as an app placing a promoted subagent by its parent would.
+   */
+  addThread(thread: VisWorldThread, parent?: string) {
     (this.input.threads ??= []).push(thread);
     const added = this.visThread(thread);
     this.threads.push(added);
+    const anchor = parent ? this.thread(parent) : null;
+    if (anchor) {
+      const folder = SidebarPlacement.homeFolderOf(this.placement, anchor.key);
+      this.editHomeFolders(folder ? { kind: "join", folderId: folder.folderId, sourceKey: added.key }
+        : { kind: "group", folderId: uuid(4, this.threads.length), targetKey: anchor.key, sourceKey: added.key, title: anchor.row.title });
+    }
     this.reconcile([added.key]);
   }
 
@@ -340,7 +378,35 @@ export default class VisWorld {
     if (!removed) return;
     this.threads = this.threads.filter(thread => thread !== removed);
     this.input.threads = this.input.threads?.filter(thread => thread.id !== id);
+    this.editHomeFolders({ kind: "leave", sourceKey: removed.key });
     this.reconcile([removed.key]);
+  }
+
+  private visDraft(input: VisWorldDraft): VisDraft {
+    const folder = this.folder(input.folder);
+    const draft: PresentationSnapshot["drafts"][number] = {
+      id: input.id, logicalProjectId: folder.logicalProjectId, target: { daemonId: folder.daemon.id, projectId: folder.projectId },
+      prompt: input.prompt, title: input.title ?? null,
+      selection: { kind: "custom", settings: { agentPath: null, harness: "codex", model: "", reasoningEffort: null, serviceTier: null } },
+      updatedAt: Math.floor(Date.now() / 1_000) * 1_000 - (input.minutesAgo ?? 1) * 60_000, revision: 1, phase: "unsent",
+      pinned: Boolean(input.pinned), snoozed: Boolean(input.snoozed), launchId: null, acceptedThreadId: null, attachments: [],
+    };
+    const row = projectPresentationDraftRow(draft, this.logicalProjects(), null);
+    return { folder, draft, key: getWorkbenchHomeThreadKey(folder.logicalProjectId, row.entry) };
+  }
+
+  /** The placement key of a thread or draft by id. */
+  private memberKey(id: string) {
+    return this.thread(id)?.key ?? this.drafts.find(draft => draft.draft.id === id)?.key ?? null;
+  }
+
+  private logicalProjects() {
+    return [...new Set(this.folders.map(folder => folder.logicalProjectId))].map(id => ({
+      id, locations: this.folders.filter(folder => folder.logicalProjectId === id).map(folder => ({
+        target: { daemonId: folder.daemon.id, projectId: folder.projectId }, daemonId: folder.daemon.id,
+        hostname: folder.daemon.hostname, name: folder.option.name, rootPath: folder.input.path, project: folder.option,
+      })),
+    }));
   }
 
   /** The app server's answer to the viewer's thread action: the change it makes, and whether it accepted it. */
@@ -368,9 +434,14 @@ export default class VisWorld {
 
   /** The app server's answer to the viewer's layout edit: the world takes the same placement. */
   layout(request: WorkspaceLayoutRequest) {
+    if (request.action === "homeFolderEdit") {
+      this.editHomeFolders(request.intent);
+      this.reconcile([]);
+      return;
+    }
     const input = request.action === "homeEdit" ? { kind: "homeLayout" as const, intent: request.intent }
       : request.action === "projectEdit" ? { kind: "projectLayout" as const, logicalProjectId: request.logicalProjectId, intent: request.intent }
-        : request.action === "pinnedEdit" ? { kind: "pinnedLayout" as const, intent: request.intent } : null;
+        : null;
     const intent = input ? resolveSidebarIntent(input, this.listing()) : null;
     if (!intent?.placement) return;
     const rows = new Map(this.threads.map(thread => [thread.key, thread.row] as const));
@@ -405,10 +476,13 @@ export default class VisWorld {
   }
 
   private rows(): WorkbenchLogicalThreadRow[] {
-    return this.threads.map(({ folder, row }) => ({
-      logicalProjectId: folder.logicalProjectId, location: { daemonId: folder.daemon.id, projectId: folder.projectId },
-      hostname: folder.daemon.hostname, rootPath: folder.input.path, entry: row,
-    }));
+    return [
+      ...this.threads.map(({ folder, row }) => ({
+        logicalProjectId: folder.logicalProjectId, location: { daemonId: folder.daemon.id, projectId: folder.projectId },
+        hostname: folder.daemon.hostname, rootPath: folder.input.path, entry: row,
+      })),
+      ...this.drafts.map(({ draft }) => projectPresentationDraftRow(draft, this.logicalProjects(), null)),
+    ];
   }
 
   private projected() {
@@ -423,13 +497,24 @@ export default class VisWorld {
     const added = [...listed].filter(key => !SidebarPlacement.keys(this.placement).includes(key));
     const moved = [...listed].filter(key => SidebarPlacement.sectionOf(this.placement, key) !== SidebarPlacement.sectionOf(projected, key));
     let placement = SidebarPlacement.adopt(this.placement, projected, [...new Set([...keys, ...stale, ...added, ...moved])]);
-    placement = { ...placement, main: projected.main, working: projected.working ?? [], settledCount: projected.settledCount };
+    placement = {
+      ...placement, main: projected.main, working: projected.working ?? [], settledCount: projected.settledCount,
+      homeFolders: projected.homeFolders ?? [],
+    };
     this.placement = placement;
     this.notify();
   }
 
+  private draftMember({ folder, draft, key }: VisDraft) {
+    return {
+      key, homeKey: key, logicalProjectId: folder.logicalProjectId, location: { daemonId: folder.daemon.id, projectId: folder.projectId },
+      hostname: folder.daemon.hostname, rootPath: folder.input.path, title: draft.title ?? draft.prompt, activityAt: draft.updatedAt,
+      ref: { kind: "draft" as const, draftId: draft.id },
+    };
+  }
+
   private listing(): WorkbenchThreadListing {
-    const members = this.threads.map(thread => this.member(thread));
+    const members = [...this.threads.map(thread => this.member(thread)), ...this.drafts.map(draft => this.draftMember(draft))];
     return {
       members: Object.fromEntries(members.map(member => [member.key, member])),
       rows: this.rows(), placement: this.placement, archivedCount: 0,
@@ -480,10 +565,12 @@ export default class VisWorld {
       }
       case "projectSelection": return { ...current, kind: "projectSelection" };
       case "projectThreads": {
-        const listed = this.threads.filter(thread => !query.projects
-          || query.projects.some(project => project.kind === "logical" ? project.projectId === thread.folder.logicalProjectId
-            : project.location.daemonId === thread.folder.daemon.id && project.location.projectId === thread.folder.projectId));
-        const keys = new Set(listed.map(thread => thread.key));
+        const inQuery = ({ folder }: { folder: Folder }) => !query.projects
+          || query.projects.some(project => project.kind === "logical" ? project.projectId === folder.logicalProjectId
+            : project.location.daemonId === folder.daemon.id && project.location.projectId === folder.projectId);
+        const listed = this.threads.filter(inQuery);
+        const listedDrafts = this.drafts.filter(inQuery);
+        const keys = new Set([...listed, ...listedDrafts].map(item => item.key));
         const placed = SidebarPlacement.keys(this.placement).filter(key => !keys.has(key))
           .reduce((kept, key) => SidebarPlacement.remove(kept, key), this.placement);
         // Like the app server, only the settled page the query asks for crosses; the count still covers them all.
@@ -492,8 +579,11 @@ export default class VisWorld {
         const placement = unpaged.reduce((kept, key) => SidebarPlacement.remove(kept, key), placed);
         const paged = new Set(unpaged);
         return { ...current, kind: "projectThreads", data: {
-          members: listed.filter(thread => !paged.has(thread.key)).map(thread => this.member(thread)),
-          folders: { pinned: [], projects: {} },
+          members: [
+            ...listed.filter(thread => !paged.has(thread.key)).map(thread => this.member(thread)),
+            ...listedDrafts.map(draft => this.draftMember(draft)),
+          ],
+          folders: { projects: {} },
           placement: { ...placement, settledCount: settledKeys.length },
           projects: this.folders.map(folder => ({ location: { daemonId: folder.daemon.id, projectId: folder.projectId }, ...current, archivedCount: 0 })),
         } };
@@ -648,6 +738,15 @@ export default class VisWorld {
   command(method: string, params: Record<string, unknown>, location: ProjectLocationReference | null, daemonId: string | null): object | null {
     const daemon = this.daemons.find(item => item.id === (location?.daemonId ?? daemonId));
     switch (method) {
+      case "workbench/thread-state/title/set": {
+        // The browser names the thread in an identity on the wire; the parsed request names it directly.
+        const identity = params.identity;
+        const threadId = typeof params.threadId === "string" ? params.threadId
+          : identity && typeof identity === "object" && "threadId" in identity && typeof identity.threadId === "string" ? identity.threadId : null;
+        if (!threadId || typeof params.title !== "string" || !params.title.trim()) return null;
+        this.updateThread(threadId, { title: params.title.trim() });
+        return { ok: true, threadId, title: params.title.trim() };
+      }
       case "git/arc/proposal/read": {
         const proposal = this.input.threads?.flatMap(thread => thread.proposals ?? [])
           .find(candidate => candidate.proposalId === params.proposalId);
@@ -726,10 +825,11 @@ export default class VisWorld {
 
   /** The app state the page starts with, and every acknowledgement after; writes are not kept. */
   appState(revision: number) {
+    const rows = createEmptyWorkbenchClientStateRows();
     return {
       kind: revision === 1 ? "snapshot" as const : "delta" as const, daemonRegistrationId: "vis", oldestAvailableRevision: 0, revision,
       schemaVersion: Math.max(...Object.values(appStateReleases).map(release => release.version)),
-      rows: createEmptyWorkbenchClientStateRows(),
+      rows,
     };
   }
 
@@ -789,8 +889,14 @@ export default class VisWorld {
         target: { daemonId: folder.daemon.id, projectId: folder.projectId }, logicalProjectId: folder.logicalProjectId,
         identityKey: folder.identityKey, name: folder.option.name, rootPath: folder.input.path,
       })),
-      defaults: [], recentLaunches: [], drafts: [], folders: [], members: [], divergences: [], sourceMappings: [], hiddenLocations: [],
+      defaults: [], recentLaunches: [], drafts: this.drafts.map(({ draft }) => draft), folders: [], members: [], divergences: [],
+      sourceMappings: [], hiddenLocations: [], homeFolders: this.homeFolders,
     };
+  }
+
+  /** A home folder edit as the app server stores it, by its rules. */
+  private editHomeFolders(intent: WorkspaceHomeFolderIntent) {
+    this.homeFolders = HomeFolders.edit(this.homeFolders, HomeFolders.storedEdit(intent), key => ThreadDisplayKeySchema.parse(key));
   }
 
   /** A logical project's sidebar counts, from its unsettled, unarchived threads. */

@@ -34,7 +34,9 @@
  * - BrowserSessionIcon: browser session glyph.
  * - ReloadIcon: runtime reload glyph.
  * - StopIcon/PlayIcon/PauseIcon/ClockIcon/WarningIcon/CircleAlertIcon: execution status and alert glyphs.
- * - PinIcon/FolderClosedIcon/FolderOpenIcon/FolderInputIcon/LockIcon/UnlockIcon: folder and ownership glyphs.
+ * - PinIcon/FolderClosedIcon/FolderOpenIcon/FolderInputIcon/FolderOutputIcon/FolderPlusIcon/FolderXIcon/LockIcon/UnlockIcon:
+ *   folder and ownership glyphs.
+ * - PencilIcon: rename glyph.
  * - KeyRoundIcon/KeyRoundOffIcon: credential glyphs for authenticating and removing a credential.
  * - PennantIcon: claim pennant.
  * - OpenThreadIcon/ArchiveIcon: thread navigation and archive glyphs.
@@ -728,6 +730,22 @@ export function FolderClosedIcon(props: IconProps) {
 
 export function FolderOpenIcon(props: IconProps) {
   return <SvgIcon {...props}><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" /></SvgIcon>;
+}
+
+export function FolderOutputIcon(props: IconProps) {
+  return <SvgIcon {...props}><path d="M2 13h8" /><path d="M2 7.37V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-1.796-1" /><path d="m5 10-3 3 3 3" /></SvgIcon>;
+}
+
+export function FolderPlusIcon(props: IconProps) {
+  return <SvgIcon {...props}><path d="M12 10v6" /><path d="M9 13h6" /><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /></SvgIcon>;
+}
+
+export function FolderXIcon(props: IconProps) {
+  return <SvgIcon {...props}><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /><path d="m9.5 10.5 5 5" /><path d="m14.5 10.5-5 5" /></SvgIcon>;
+}
+
+export function PencilIcon(props: IconProps) {
+  return <SvgIcon {...props}><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /><path d="m15 5 4 4" /></SvgIcon>;
 }
 
 export function FolderInputIcon(props: IconProps) {

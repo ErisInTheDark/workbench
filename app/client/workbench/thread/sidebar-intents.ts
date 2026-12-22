@@ -10,11 +10,11 @@ import { FolderIdSchema, ThreadDisplayKeySchema, type FolderId } from "workbench
 import { getProjectQualifiedThreadDisplayKey } from "workbench-shared/workbench/thread/thread-display-layout";
 import { getWorkbenchHomeFolderKey, getWorkbenchHomeThreadKey } from "workbench-shared/workbench/thread/home-thread-display-order";
 import {
-  getThreadSidebarGroup, reduceWorkbenchThreadLifecycle, withWorkbenchThreadLifecycle,
+  getThreadSidebarGroup, isThreadTuckedForTurn, reduceWorkbenchThreadLifecycle, withWorkbenchThreadLifecycle,
 } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkbenchThreadSidebarRow } from "workbench-shared/workbench/thread/thread-sidebar-row";
 import type { z } from "workbench-shared/schema";
-import type { WorkspaceHomeLayoutIntent, WorkspaceThreadActionSchema } from "workbench-shared/workbench/workspace/workspace-commands";
+import type { WorkspaceHomeFolderIntent, WorkspaceHomeLayoutIntent, WorkspaceThreadActionSchema } from "workbench-shared/workbench/workspace/workspace-commands";
 import type { WorkspaceThreadMember, WorkspaceThreadPlacement } from "workbench-shared/workbench/workspace/workspace-observation";
 import { SidebarPlacement, type SidebarPlacementSection } from "./sidebar-placement-edits";
 
@@ -24,15 +24,14 @@ type ThreadRow = Extract<Row, { entryKind: "thread" }>;
 export type SidebarThreadAction = z.infer<typeof WorkspaceThreadActionSchema>["intent"];
 type ThreadAction = SidebarThreadAction;
 type ProjectLayoutIntent = Parameters<WorkbenchControls["updatePresentationProjectLayout"]>[1];
-type PinnedLayoutIntent = Parameters<WorkbenchControls["updatePresentationPinnedLayout"]>[0];
 
 export type SidebarIntentInput =
   | { kind: "thread"; threadId: string; action: ThreadAction }
   | { kind: "draftPriority"; draftId: string; pinned: boolean; snoozed: boolean }
   | { kind: "draftDiscard"; draftId: string }
   | { kind: "homeLayout"; intent: WorkspaceHomeLayoutIntent }
+  | { kind: "homeFolders"; intent: WorkspaceHomeFolderIntent }
   | { kind: "projectLayout"; logicalProjectId: string; intent: ProjectLayoutIntent }
-  | { kind: "pinnedLayout"; intent: PinnedLayoutIntent }
   /** Members the user caused to appear, such as a new or launched draft. */
   | { kind: "reveal"; matches: (member: WorkspaceThreadMember) => boolean }
   /** The user asked for more settled rows. */
@@ -161,21 +160,25 @@ function threadActionRow(row: Row, action: ThreadAction): Row | null {
 /** A row change: the predicted row, the section its group lands in, and landing once the server agrees on both. */
 function rowChange(listing: WorkbenchThreadListing, key: string, next: Row): SidebarIntent {
   const section = placementSection(next);
+  const tucked = isThreadTuckedForTurn(next);
   const expected = JSON.stringify(rowFacts(next));
   return {
     keys: () => [key],
     row: (candidate, row) => candidate === key ? next : row,
     placement: (placement, rows) => {
-      if (!section) return SidebarPlacement.remove(placement, key);
+      const untucked = SidebarPlacement.tuck(placement, key, false, rows);
+      if (!section) return SidebarPlacement.remove(untucked, key);
       // Main and working are ordered by the rows themselves; the other sections keep saved layouts.
       const reorders = section === "main" || section === "working";
-      return SidebarPlacement.sectionOf(placement, key) === section && !reorders ? placement
-        : SidebarPlacement.insertNatural(placement, key, section, rows);
+      const placed = SidebarPlacement.sectionOf(untucked, key) === section && !reorders ? untucked
+        : SidebarPlacement.insertNatural(untucked, key, section, rows);
+      return tucked ? SidebarPlacement.tuck(placed, key, true, new Map(rows).set(key, next)) : placed;
     },
     landed: server => {
       const row = rowFor(server, key)?.entry;
       if (row && JSON.stringify(rowFacts(row)) !== expected) return false;
       const placed = SidebarPlacement.sectionOf(server.placement, key);
+      if (placed === "main" && (server.placement?.working ?? []).includes(key) !== tucked) return false;
       return placed === section || (placed === null && leavesListing(section));
     },
     diverged: divergence(listing, [key], () => ({ section, facts: expected })),
@@ -306,6 +309,18 @@ export function resolveSidebarIntent(input: SidebarIntentInput, listing: Workben
         sourceKey: input.intent.sourceKey, section: input.intent.section,
         folderId: homeFolderId(listing, input.intent.destinationFolderKey), beforeKey: input.intent.beforeKey,
       });
+    case "homeFolders": {
+      const membership = (server: WorkbenchThreadListing) => JSON.stringify(server.placement?.homeFolders ?? []);
+      const before = membership(listing);
+      const keys = "sourceKey" in input.intent ? [input.intent.sourceKey, ...input.intent.kind === "group" ? [input.intent.targetKey] : []] : [];
+      const predicted = listing.placement ? membership({ ...listing, placement: SidebarPlacement.editHomeFolders(listing.placement, input.intent) }) : before;
+      return {
+        keys: () => keys,
+        placement: placement => SidebarPlacement.editHomeFolders(placement, input.intent),
+        landed: server => membership(server) === predicted,
+        diverged: server => membership(server) !== before && membership(server) !== predicted,
+      };
+    }
     case "projectLayout": {
       const { intent, logicalProjectId } = input;
       if (intent.kind === "rename") return layoutRename(listing, intent.folderId, intent.title);
@@ -319,20 +334,6 @@ export function resolveSidebarIntent(input: SidebarIntentInput, listing: Workben
       return layoutDrop(listing, {
         sourceKey: qualify(logicalProjectId, intent.sourceKey), targetKey: qualify(logicalProjectId, intent.targetKey),
         section: intent.section, projectId: logicalProjectId,
-        destinationFolderId: folderIdOf(intent.destinationFolderId), folderId: folderIdOf(intent.folderId),
-      });
-    }
-    case "pinnedLayout": {
-      const { intent } = input;
-      if (intent.kind === "rename") return layoutRename(listing, intent.folderId, intent.title);
-      if (intent.kind === "move") {
-        return layoutMove(listing, {
-          sourceKey: intent.sourceKey, section: "pinned", folderId: folderIdOf(intent.destinationFolderId), beforeKey: intent.beforeKey,
-        });
-      }
-      return layoutDrop(listing, {
-        sourceKey: intent.sourceKey, targetKey: intent.targetKey, section: "pinned",
-        projectId: rowFor(listing, intent.targetKey)?.logicalProjectId ?? "",
         destinationFolderId: folderIdOf(intent.destinationFolderId), folderId: folderIdOf(intent.folderId),
       });
     }

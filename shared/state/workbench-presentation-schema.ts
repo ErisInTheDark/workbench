@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - presentationTables/PresentationRows: typed app-wide project, draft, layout, hidden-folder, thread-snooze and thread-pin storage.
+ * - presentationTables/PresentationRows: typed app-wide project, draft, layout, hidden-folder, thread-snooze, thread-pin and
+ *   home folder storage.
  * - presentationSchema: protected relational history for the shared presentation database.
  */
 import {
@@ -364,6 +365,85 @@ const threadPins = defineTableHistory({
   current: threadPinTable,
   versions: [tableVersion({ schemaVersion: releases.threadPins.version, table: threadPinTable, migration: createTable(threadPinTable) })],
 });
+function homeFolderTable<Table extends TableDefinition>(table: Table) {
+  return defineTableHistory({
+    current: table,
+    versions: [tableVersion({ schemaVersion: releases.homeFolders.version, table, migration: createTable(table) })],
+  });
+}
+// Folders of threads and drafts of any project or daemon; `position` keeps creation order.
+const homeFolderTableDefinition = defineTable("presentation_home_folders", {
+  id: text().primaryKey(),
+  title: text().notNull(),
+  priority: enumText("main", "pinned", "snoozed").notNull(),
+  // A pinned folder sits before this item's spot in the pinned list: a member key or `folder:<id>`; null sits last.
+  pinned_before: text(),
+  position: integer().notNull().nonNegative(),
+});
+const memberKey = (alias: string) => `CASE WHEN ${alias}.kind = 'draft' THEN 'draft:' || ${alias}.draft_id ELSE 'thread:' || ${alias}.thread_id END`;
+const homeFolders = defineTableHistory({
+  current: homeFolderTableDefinition,
+  versions: [
+    tableVersion({ schemaVersion: releases.homeFolders.version, table: homeFolderTableDefinition, migration: createTable(homeFolderTableDefinition) }),
+    // Pinned-list folders, and project folders led by a pinned member, become pinned home folders of their pinned
+    // members; one left with a single member just goes, its member staying pinned.
+    tableVersion({ schemaVersion: releases.pinnedHomeFolders.version, table: homeFolderTableDefinition, migration: sqlData([
+      `CREATE TEMP TABLE presentation_folder_conversion AS
+        WITH candidates AS (
+          SELECT m.folder_id, f.scope, f.title, f.position AS folder_position, m.position, ${memberKey("m")} AS member_key,
+            CASE WHEN (m.kind = 'thread' AND m.thread_id IN (SELECT thread_id FROM presentation_thread_pins))
+              OR (m.kind = 'draft' AND m.draft_id IN (SELECT id FROM presentation_drafts WHERE pinned = 1)) THEN 1 ELSE 0 END AS pinned,
+            ROW_NUMBER() OVER (PARTITION BY m.folder_id ORDER BY m.position, m.id) AS rank
+          FROM presentation_layout_members m JOIN presentation_folders f ON f.id = m.folder_id
+          WHERE f.scope IN ('pinned', 'project') AND COALESCE(m.draft_id, m.thread_id) IS NOT NULL
+        )
+        SELECT c.folder_id, c.scope, c.title, c.folder_position, c.position, c.member_key FROM candidates c
+        WHERE c.pinned = 1 AND (c.scope = 'pinned' OR EXISTS (
+          SELECT 1 FROM candidates first WHERE first.folder_id = c.folder_id AND first.rank = 1 AND first.pinned = 1
+        ))`,
+      `CREATE TEMP TABLE presentation_folder_conversion_starts AS
+        SELECT folder_id, MIN(position) AS start FROM presentation_folder_conversion WHERE scope = 'pinned' GROUP BY folder_id`,
+      `INSERT INTO presentation_home_folders(id, title, priority, pinned_before, position)
+        SELECT folder_id, title, 'pinned', NULL, ROW_NUMBER() OVER (ORDER BY scope = 'project', folder_position, folder_id) - 1
+        FROM (SELECT DISTINCT folder_id, scope, title, folder_position FROM presentation_folder_conversion)
+        WHERE folder_id IN (SELECT folder_id FROM presentation_folder_conversion GROUP BY folder_id HAVING COUNT(DISTINCT member_key) >= 2)`,
+      `INSERT OR IGNORE INTO presentation_home_folder_members(member_key, folder_id, position)
+        SELECT member_key, folder_id, ROW_NUMBER() OVER (PARTITION BY folder_id ORDER BY position) - 1
+        FROM presentation_folder_conversion WHERE folder_id IN (SELECT id FROM presentation_home_folders)
+        ORDER BY scope = 'project', folder_position, position`,
+      `DELETE FROM presentation_home_folders WHERE id NOT IN (
+        SELECT folder_id FROM presentation_home_folder_members GROUP BY folder_id HAVING COUNT(*) >= 2
+      )`,
+      `UPDATE presentation_home_folders SET pinned_before = (
+        SELECT item_key FROM (
+          SELECT ${memberKey("m")} AS item_key, m.position AS at FROM presentation_layout_members m
+            WHERE m.scope = 'pinned' AND m.folder_id IS NULL
+          UNION ALL
+          SELECT 'folder:' || s.folder_id, s.start FROM presentation_folder_conversion_starts s
+            WHERE s.folder_id IN (SELECT id FROM presentation_home_folders)
+        ) WHERE at > (SELECT start FROM presentation_folder_conversion_starts WHERE folder_id = presentation_home_folders.id)
+        ORDER BY at LIMIT 1
+      ) WHERE id IN (SELECT folder_id FROM presentation_folder_conversion_starts)`,
+      // The pinned list's own layout goes with its folders; pinned threads order in the home layout.
+      `DELETE FROM presentation_layout_members WHERE scope = 'pinned'`,
+      `UPDATE presentation_layout_members SET folder_id = NULL WHERE folder_id IN (SELECT folder_id FROM presentation_folder_conversion)`,
+      `DELETE FROM presentation_folders WHERE scope = 'pinned' OR id IN (SELECT folder_id FROM presentation_folder_conversion)`,
+      `UPDATE presentation_metadata SET revision = revision + 1 WHERE id = 'singleton'`,
+      `DROP TABLE presentation_folder_conversion_starts`,
+      `DROP TABLE presentation_folder_conversion`,
+    ]) }),
+  ],
+});
+// Keyed by local display key (`thread:<uuid>`, `draft:<id>`), so a member sits in one folder whatever its project.
+const homeFolderMembers = homeFolderTable(defineTable("presentation_home_folder_members", {
+  member_key: text().primaryKey(),
+  folder_id: text().notNull(),
+  position: integer().notNull().nonNegative(),
+}, table => ({ constraints: [foreignKey([table.folder_id], {
+  table: "presentation_home_folders", columns: ["id"], onDelete: "CASCADE",
+})] })));
+// Promoted threads already grouped with their parent; a user who takes one out never sees it put back.
+const promotionGroupings = homeFolderTable(defineTable("presentation_promotion_groupings", { thread_id: text().primaryKey() }));
 const divergences = initial(defineTable("presentation_source_divergences", {
   daemon_id: text().notNull().references("presentation_daemons", "id"),
   source_kind: enumText("draft", "layout").notNull(),
@@ -382,12 +462,13 @@ export const presentationTables = Object.freeze({
   divergences: divergences.current, hiddenLocations: hiddenLocations.current,
   threadSnoozes: threadSnoozes.current, threadSnoozeTargets: threadSnoozeTargets.current,
   threadPins: threadPins.current,
+  homeFolders: homeFolders.current, homeFolderMembers: homeFolderMembers.current, promotionGroupings: promotionGroupings.current,
 });
 export type PresentationRows = { [Name in keyof typeof presentationTables]: SelectRow<(typeof presentationTables)[Name]> };
 export const presentationSchema = defineWorkbenchDatabaseSchema({
   subsystems: [defineSubsystemHistory([
     metadata, daemons, projects, locations, defaults, drafts, attachments, attachmentChunks,
     references, feedbackReferences, folders, members, receipts, mappings, importAttachments, divergences,
-    hiddenLocations, threadSnoozes, threadSnoozeTargets, threadPins,
+    hiddenLocations, threadSnoozes, threadSnoozeTargets, threadPins, homeFolders, homeFolderMembers, promotionGroupings,
   ])],
 });

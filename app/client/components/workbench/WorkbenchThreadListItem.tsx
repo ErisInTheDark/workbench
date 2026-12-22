@@ -159,6 +159,7 @@ export default function WorkbenchThreadListItem({
   showTooltip = true,
   statusLeading,
   tabIndex,
+  titleEditor,
   tooltipDetails,
   trailing,
 }: {
@@ -200,6 +201,8 @@ export default function WorkbenchThreadListItem({
   /** Full layout only: shown before the status, such as a coloured subagent name. */
   statusLeading?: ReactNode;
   tabIndex?: number;
+  /** Shown in place of the title while it is being renamed. */
+  titleEditor?: ReactNode;
   tooltipDetails?: ReactNode;
 }) {
   const { openContextMenu } = useWorkbenchContextMenu();
@@ -230,7 +233,7 @@ export default function WorkbenchThreadListItem({
     : isPinnedDraftSummaryEntry(entry) ? entry.referenceKinds : entry.draft.referenceKinds;
   const ownName = entry.entryKind === "thread" && "name" in entry ? entry.name : undefined;
   const leadingName = useLeadingAgentName(ownName);
-  const titleContent = <span className="inline-flex min-w-0 items-center gap-1">
+  const titleContent = titleEditor ? <span className="pointer-events-auto relative z-30 flex min-w-0">{titleEditor}</span> : <span className="inline-flex min-w-0 items-center gap-1">
     <WorkbenchDraftTitleIcons hasImages={hasDraftImages} referenceKinds={draftReferenceKinds} />
     <span className={`truncate ${textSwapMotionClassName}`} key={entry.title}>
       {leadingName ? <ThreadAgentNamedTitle name={leadingName} title={entry.title} /> : entry.title}
@@ -317,8 +320,8 @@ export default function WorkbenchThreadListItem({
     <Container
       className={`
         group/thread-row relative isolate m-0 min-h-11 list-none md:min-h-0
-        transition-opacity duration-200 ease-out motion-reduce:transition-none
-        ${dimmed ? `opacity-50 ${isDragActive ? "" : "hover:opacity-100 has-[:focus-visible]:opacity-100"}` : ""}
+        transition-opacity duration-surface ease-surface motion-reduce:transition-none
+        ${dimmed ? `opacity-50 ${isDragActive ? "" : "hover:(opacity-100 duration-surface-exit) has-[:focus-visible]:(opacity-100 duration-surface-exit)"}` : ""}
         ${className}
       `}
       data-thread-status-tone={restingDraft ? "draft" : statusTone}
@@ -326,7 +329,7 @@ export default function WorkbenchThreadListItem({
       {...(motionKey ? { [SIDEBAR_MOTION_KEY_ATTRIBUTE]: motionKey } : {})}
     >
       {showFrame ? <WorkbenchStatusFrame
-        className={`z-0 transition-opacity duration-75 ease-out ${statusClassName} ${selected ? "opacity-100" : `opacity-0${isDragActive ? "" : " group-hover/thread-row:opacity-100 group-has-[:focus-visible]/thread-row:opacity-100"}`}`}
+        className={`z-0 transition-opacity duration-surface ease-surface motion-reduce:transition-none ${statusClassName} ${selected ? "opacity-100 duration-surface-exit" : `opacity-0${isDragActive ? "" : " group-hover/thread-row:(opacity-100 duration-surface-exit) group-has-[:focus-visible]/thread-row:(opacity-100 duration-surface-exit)"}`}`}
         dashed={hasDashedBorder} fill="color-mix(in srgb, var(--text) 4%, transparent)" strokeOpacity={strokeOpacity}
       /> : null}
       {presentation === "row" ? <ContextMenuCapability menu={contextMenu}>

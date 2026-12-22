@@ -1,12 +1,12 @@
 /*
  * Exports:
  * - ThreadListRowEntry: a placed row, by key: a listed slot whose facts the row reads itself, or a folder-sidebar entry.
- * - ThreadListRowContext: list-wide state and actions every row of one list shares.
+ * - ThreadListRowContext: list-wide state and actions every row of one list shares, home folder lookups included.
  * - default WorkbenchThreadListRow: one sidebar thread row that reads its own facts, attention and actions, so one thread's activity re-renders only its row; rows networked beyond this app's reach do not open.
  */
 "use client";
 
-import type { DragEventHandler, KeyboardEvent as ReactKeyboardEvent, PointerEventHandler, ReactNode } from "react";
+import { useState, type DragEventHandler, type KeyboardEvent as ReactKeyboardEvent, type PointerEventHandler, type ReactNode } from "react";
 
 import type {
   WorkbenchControls, WorkbenchLogicalProject, WorkbenchLogicalThreadRow, WorkbenchProjectOption, WorkbenchThreadListingSlot,
@@ -25,8 +25,10 @@ import {
 import { ThreadSnooze } from "workbench-shared/workbench/thread/thread-snooze";
 import type { WorkbenchThreadSidebarRow as WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-sidebar-row";
 import { getWorkbenchGitArcClaimCounts } from "workbench-shared/workbench/thread/thread-git-arc-counts";
+import type { WorkspaceThreadHomeFolder } from "workbench-shared/workbench/workspace/workspace-observation";
 import {
   canMoveWorkbenchThreadRowToSection,
+  isWorkbenchThreadRowDragPayload,
   WORKBENCH_COMPOSER_TEXT_DROP_TARGET_ID,
   WORKBENCH_THREAD_ORDER_DROP_TARGET_ID,
   WORKBENCH_THREAD_PRIORITY_DROP_TARGET_ID,
@@ -35,6 +37,9 @@ import {
   type WorkbenchThreadRowDragPayload,
 } from "../../workbench/layout/workbench-drag";
 import Draggable from "./drag/Draggable";
+import ThreadTitleInput from "./ThreadTitleInput";
+import type { WorkbenchContextMenuDefinition } from "./WorkbenchContextMenuContext";
+import { PencilIcon } from "./workbench-icons";
 import { useWorkbenchDrag } from "./drag/workbench-drag-context";
 import { useThread } from "./use-thread";
 import { useThreads } from "./use-threads";
@@ -79,6 +84,13 @@ export interface ThreadListRowContext {
   renderThreadTooltipDetails?: (entry: WorkbenchThreadSidebarEntry) => ReactNode;
   selectedOwnerProjectId: string;
   showProjectEyebrow: boolean;
+  /** Set while rows group into home folders: dropping one row on another folds them together. */
+  homeFolders?: {
+    folderOf: (key: string) => WorkspaceThreadHomeFolder | null;
+    /** An open folder takes drops on the lines between its rows, so its rows offer no folder drop. */
+    isOpen: (folderId: WorkspaceThreadHomeFolder["folderId"]) => boolean;
+    keyForPayload: (payload: WorkbenchThreadRowDragPayload) => string | null;
+  } | null;
 }
 
 function targetForEntry(entry: ListedEntry): ListedTarget {
@@ -129,6 +141,7 @@ export default function WorkbenchThreadListRow({
   // A thread networked with daemons this app cannot reach still opens, into its summary-only view; the app refuses its detail.
   const missingDaemons = ThreadNetworkAccess.missing(networkDaemonIds, reach);
   const activeDragPayload = useWorkbenchDrag.activePayload();
+  const [renaming, setRenaming] = useState(false);
   const { threadKey, projectId: entryProjectId } = listEntry;
   const ctx = context;
   const project = ctx.projectsById.get(entryProjectId) ?? null;
@@ -194,14 +207,31 @@ export default function WorkbenchThreadListRow({
   const targetReady = entry.entryKind === "thread"
     && entry.lifecycle.kind === "completed"
     && !getWorkbenchGitArcClaimCounts(entry.gitArc).claimed;
-  const folderDropEnabled = Boolean(targetIdentity && reorderSection
+  const folderDropEnabled = Boolean(reorderSection
     && canMoveWorkbenchThreadRowToSection(activeDragPayload, reorderSection, entryProjectId));
   const readOnly = Boolean(qualified?.observedOnly);
+  const home = ctx.homeFolders;
+  const homeFolder = home?.folderOf(threadKey) ?? null;
+  const draggedKey = home && isWorkbenchThreadRowDragPayload(activeDragPayload) ? home.keyForPayload(activeDragPayload) : null;
+  const settled = entry.entryKind === "thread" && entry.lifecycle.settled;
+  const homeDrop = home && !settled && draggedKey && draggedKey !== threadKey
+    && !homeFolder?.keys.some(key => key === draggedKey) && !(homeFolder && home.isOpen(homeFolder.folderId))
+    ? (payload: WorkbenchThreadRowDragPayload) => {
+      const sourceKey = home.keyForPayload(payload);
+      if (!sourceKey) return;
+      ctx.actions.onHomeFolder(homeFolder
+        ? { kind: "join", folderId: homeFolder.folderId, sourceKey }
+        : { kind: "group", targetKey: threadKey, sourceKey });
+    } : undefined;
   const rowActionDragTargets = archived || readOnly ? null : (
     <WorkbenchThreadDragTargets
       activePayload={activeDragPayload}
-      folderLabel={placementFolder ? `add to ${placementFolder.title}` : "create folder"}
-      onFolderDrop={folderDropEnabled && reorderSection
+      folderAction={(home ? homeFolder : placementFolder) ? `Add to ${(home ? homeFolder : placementFolder)?.title}` : "Make a folder"}
+      folderLabel={home
+        ? homeFolder ? `add to ${homeFolder.title}` : `make a folder with ${entry.title}`
+        : placementFolder ? `add to ${placementFolder.title}` : "create folder"}
+      targetKey={threadKey}
+      onFolderDrop={home ? homeDrop : folderDropEnabled && reorderSection
         ? (payload) => {
           if (ctx.logicalProjects && qualified) {
             const source = ctx.readRowForPayload(payload);
@@ -261,10 +291,34 @@ export default function WorkbenchThreadListRow({
         }}
       />
     );
-  const dragTargets = rowActionDragTargets || referenceDropTarget || fileDropTarget
-    ? <>{rowActionDragTargets}{referenceDropTarget}{fileDropTarget}</>
+  // While the ghost names only the action, the row being dragged stays marked so you can see what is moving.
+  const sourceMark = isWorkbenchThreadRowDragPayload(activeDragPayload) && activeDragPayload.sourceKey === threadKey ? (
+    <div aria-hidden="true" className={`
+      pointer-events-none absolute inset-0 z-30 rounded-[0.8rem] border border-dashed border-accent/70 bg-accent-soft/40
+      starting:opacity-0 transition-opacity duration-surface-exit ease-surface motion-reduce:transition-none
+    `} data-thread-drag-source />
+  ) : null;
+  const dragTargets = rowActionDragTargets || referenceDropTarget || fileDropTarget || sourceMark
+    ? <>{sourceMark}{rowActionDragTargets}{referenceDropTarget}{fileDropTarget}</>
     : null;
   const selected = isWorkbenchThreadTargetSelected(target, ctx.currentTarget);
+  const controls = ctx.controls;
+  const saveTitle = !readOnly && controls && entry.entryKind === "thread"
+    ? async (title: string) => await controls.setThreadTitle({ threadId: entry.threadId, title }) : null;
+  const baseMenu = readOnly ? null : qualified
+    ? ctx.actions.getThreadContextMenuFor(entry, "project")
+    : ctx.logicalProjects ? null : ctx.actions.getThreadContextMenu(entry, sourceProjectId, "project");
+  // Rename sits just under Copy ID: used less often, so it never takes the top spot.
+  const copyIdAt = baseMenu ? baseMenu.items.findIndex(item => item.id === "copy-id") : -1;
+  const renameAt = baseMenu ? (copyIdAt < 0 ? baseMenu.items.length : copyIdAt + 1) : 0;
+  const contextMenu: WorkbenchContextMenuDefinition | null = baseMenu && saveTitle ? {
+    ...baseMenu,
+    items: [
+      ...baseMenu.items.slice(0, renameAt),
+      { id: "rename", icon: <PencilIcon size={16} />, label: "Rename", onSelect: () => setRenaming(true) },
+      ...baseMenu.items.slice(renameAt),
+    ],
+  } : baseMenu;
   const renderRow = ({ draggable, onDragStart, onPointerDown }: {
     draggable: false;
     onDragStart: DragEventHandler<HTMLElement>;
@@ -274,10 +328,11 @@ export default function WorkbenchThreadListRow({
       anchorRef={(node: HTMLAnchorElement | null) => ctx.registerRow(threadKey, node)}
       attentionLabel={attentionLabel}
       compact={false}
-      contextMenu={readOnly ? null : qualified
-        ? ctx.actions.getThreadContextMenuFor(entry, "project")
-        : ctx.logicalProjects ? null : ctx.actions.getThreadContextMenu(entry, sourceProjectId, "project")}
-      draggable={draggable && !readOnly}
+      contextMenu={contextMenu}
+      draggable={draggable && !readOnly && !renaming}
+      titleEditor={renaming && saveTitle
+        ? <ThreadTitleInput className="w-full" onDone={() => setRenaming(false)} onSave={saveTitle} title={entry.title} />
+        : undefined}
       dragTargets={dragTargets}
       entry={entry}
       href={href}

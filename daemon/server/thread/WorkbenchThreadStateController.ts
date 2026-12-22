@@ -112,14 +112,20 @@ function preservedQuestionnaireFields(existing: Exclude<WorkbenchThreadStateEntr
   return existing.pendingQuestionnaire !== undefined ? { pendingQuestionnaire: existing.pendingQuestionnaire } : {};
 }
 
-/** A subagent entry as a top-level thread: parent-relationship fields go; its turn, Git work, questions and agent name stay. */
+/**
+ * A subagent entry as a top-level thread: parent-relationship fields go, leaving which parent it came from; its turn,
+ * Git work, questions and agent name stay.
+ */
 function topLevelFromSubagent(entry: Extract<WorkbenchThreadStateEntry, { entryKind: "subagent" }>) {
   const {
-    createdAt: _createdAt, cwd: _cwd, directSubagentIndex: _index, parentThreadId: _parent,
+    createdAt: _createdAt, cwd: _cwd, directSubagentIndex: _index, parentThreadId,
     parentDaemonId: _parentDaemon, parentHostname: _parentHost, pinned: _pinned, profileId: _profileId,
     profileName: _profileName, projectId: _projectId, updatedAt: _updatedAt, ...thread
   } = entry;
-  return { ...thread, entryKind: "thread" as const, metadata: { archived: false as const, pinned: false, snoozed: false } };
+  return {
+    ...thread, entryKind: "thread" as const, promotedFrom: parentThreadId,
+    metadata: { archived: false as const, pinned: false, snoozed: false },
+  };
 }
 
 // workbenchTitle is recorded only for workbench-owned relationships; provider inputs stay display labels.

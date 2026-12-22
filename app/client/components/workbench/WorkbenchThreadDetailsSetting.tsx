@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - default WorkbenchThreadDetailsSetting: which details sidebar rows and subagent tabs show per status: status tabs over
- *   a panel of icon toggles and a live sample of that display.
+ * - default WorkbenchThreadDetailsSetting: which details sidebar rows, closed sidebar folders (one Sidebar editor, a tab
+ *   each) and subagent tabs show per status: status tabs over icon toggles and a live sample; folders also pick their header.
  */
 "use client";
 
@@ -17,7 +17,8 @@ import { useSettings } from "./use-settings";
 import WorkbenchThreadEntryBadge, { THREAD_ROW_INDICATORS } from "./WorkbenchThreadEntryBadge";
 import WorkbenchThreadListFullRowContent from "./WorkbenchThreadListFullRowContent";
 import WorkbenchRelativeTime from "./WorkbenchRelativeTime";
-import { ClockIcon, CompletedThreadIcon, NeedsAttentionThreadIcon, WorkingThreadIcon, type IconProps } from "./workbench-icons";
+import { ClockIcon, CompletedThreadIcon, FolderClosedIcon, NeedsAttentionThreadIcon, WorkingThreadIcon, type IconProps } from "./workbench-icons";
+import type { WorkbenchSidebarFolderHeader } from "workbench-shared/workbench/settings/workbench-setting-definitions";
 import { getWorkbenchThreadStatusClassName, type WorkbenchThreadStatusTone } from "./workbench-thread-status-colors";
 
 const definition = WORKBENCH_SETTING_DEFINITIONS.threadDetailsHidden;
@@ -35,15 +36,21 @@ const STATUS_LOOKS: Record<ThreadDetailStatus, { label: string; sampleLabel: str
   finished: { label: "Finished", sampleLabel: "Done", Icon: CompletedThreadIcon, tone: "completed" },
 };
 
-const SURFACES: readonly { id: ThreadDetailSurface; label: string }[] = [
-  { id: "rows", label: "Sidebar rows" }, { id: "subagentTabs", label: "Subagent tabs" },
-];
+const SURFACE_LABELS: Record<ThreadDetailSurface, string> = {
+  rows: "Sidebar rows", subagentTabs: "Subagent tabs", folders: "Sidebar folders",
+};
+const FOLDER_HEADERS = [["row", "Like a thread"], ["heading", "Heading"]] as const;
 
 const SAMPLE = { questionnaires: 2, draftFiles: 1, heldAgentMessages: 1, todos: 3, feedback: 1, proposals: 2, claims: 12, stash: 4 };
 const MINUTE = 60_000;
 
 /** One status's sample, drawn with the real row layout or a real subagent tab; it shows every detail that status can. */
-function Sample({ hidden, status, surface }: { hidden: ReadonlySet<ThreadDetailId>; status: ThreadDetailStatus; surface: ThreadDetailSurface }) {
+function Sample({ heading, hidden, status, surface }: {
+  heading: boolean;
+  hidden: ReadonlySet<ThreadDetailId>;
+  status: ThreadDetailStatus;
+  surface: ThreadDetailSurface;
+}) {
   const { Icon, sampleLabel, tone } = STATUS_LOOKS[status];
   const colour = getWorkbenchThreadStatusClassName(tone);
   const shown = new Set(DETAILS.map(({ id }) => id).filter(id => ThreadDetails.canShow(surface, status, id) && !hidden.has(id)));
@@ -55,6 +62,29 @@ function Sample({ hidden, status, surface }: { hidden: ReadonlySet<ThreadDetailI
       questionnaireCount={count("questionnaires")} requiredTodoCount={count("todos")} stashedCount={count("stash")}
     />
   );
+  if (surface === "folders") {
+    const title = <span className="flex min-w-0 items-center gap-1.5"><FolderClosedIcon className="shrink-0" size={14} /><span className="truncate">Example folder</span></span>;
+    return (
+      <div aria-label={`${STATUS_LOOKS[status].label} sample folder`} className="w-[21rem] max-w-full rounded-xl bg-fg/4 py-1 text-[0.95rem] leading-6">
+        {heading ? (
+          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-1.5 py-1 pr-2 pl-2">
+            {title}
+            <span className="inline-flex items-center gap-1.5 text-[0.72rem]"><Icon className={colour} size={14} /><span className="font-mono text-fg/muted">3</span></span>
+          </div>
+        ) : (
+          <WorkbenchThreadListFullRowContent
+            metadata={badge}
+            statusIcon={<Icon className={colour} size={14} />}
+            statusLabel={<span className={`truncate ${colour}`}>{sampleLabel}</span>}
+            timestamp={shown.has("time")
+              ? <WorkbenchRelativeTime className="font-mono" format="short" timestampMs={Date.now() - (status === "finished" ? 42 : 5) * MINUTE} tooltip={false} />
+              : <span />}
+            title={title}
+          />
+        )}
+      </div>
+    );
+  }
   if (surface === "subagentTabs") {
     return (
       <div className="flex">
@@ -75,7 +105,7 @@ function Sample({ hidden, status, surface }: { hidden: ReadonlySet<ThreadDetailI
         timestamp={shown.has("time")
           ? <WorkbenchRelativeTime className="font-mono" format="short" timestampMs={Date.now() - (status === "finished" ? 42 : 5) * MINUTE} tooltip={false} />
           : <span />}
-        title={<span className="truncate">Shorten sidebar relative timestamps</span>}
+        title={<span className="truncate">Example thread</span>}
       />
     </div>
   );
@@ -114,17 +144,49 @@ function StatusTabs({ onPick, picked }: { onPick: (status: ThreadDetailStatus) =
   );
 }
 
-function SurfaceEditor({ disabled, hidden, label, onChange, surface }: {
+/** How a closed folder's header draws: like a thread with its details, or one quiet heading line without them. */
+function FolderHeaderPicker({ disabled, onError }: { disabled: boolean; onError: (message: string) => void }) {
+  const settings = useSettings(null);
+  const folderHeader = settings.get("sidebarFolderHeader");
+  const setFolderHeader = (value: WorkbenchSidebarFolderHeader) => {
+    void settings.set("sidebarFolderHeader", value).catch((error: Error) => onError(error.message));
+  };
+  disabled ||= settings.unavailable("sidebarFolderHeader");
+  return (
+    <div aria-label="Folder header" className="flex flex-wrap gap-1.5" role="radiogroup">
+      {FOLDER_HEADERS.map(([id, name]) => (
+        <ChoicePill aria-checked={folderHeader === id} disabled={disabled} key={id} look={{ kind: "option", size: "comfortable", idle: "outline" }}
+          onClick={() => setFolderHeader(id)} role="radio" selected={folderHeader === id}>
+          <span>{name}</span>
+        </ChoicePill>
+      ))}
+    </div>
+  );
+}
+
+function SurfaceEditor({ disabled, hidden, label, onChange, onError, surface }: {
   disabled: boolean;
   hidden: readonly ThreadDetailHidden[];
-  label: string;
+  /** Null when a surrounding tab row already names the display. */
+  label: string | null;
   onChange: (hidden: ThreadDetailHidden[]) => void;
+  onError: (message: string) => void;
   surface: ThreadDetailSurface;
 }) {
   const [picked, setPicked] = useState<ThreadDetailStatus>("working");
+  // Headings carry no details, so the status tabs and toggles give way to the heading's sample.
+  const folderHeader = useSettings(null).get("sidebarFolderHeader");
+  const heading = surface === "folders" && folderHeader === "heading";
+  const name = label ?? SURFACE_LABELS[surface];
   return (
     <div className="flex w-full flex-col gap-2">
-      <h4 className="m-0 text-sm font-medium text-text">{label}</h4>
+      {label ? <h4 className="m-0 text-sm font-medium text-text">{label}</h4> : null}
+      {surface === "folders" ? <FolderHeaderPicker disabled={disabled} onError={onError} /> : null}
+      {heading ? (
+        <div className="min-w-0 rounded-[0.8rem] border border-fg-alpha/16 bg-fg/3 p-3">
+          <Sample heading hidden={new Set()} status={picked} surface={surface} />
+        </div>
+      ) : <>
       <StatusTabs onPick={setPicked} picked={picked} />
       <SurfacePanels activeKey={picked} className="min-w-0 overflow-hidden rounded-[0.8rem] border border-fg-alpha/16 bg-fg/3">
         {THREAD_DETAIL_STATUSES.map(status => {
@@ -133,8 +195,8 @@ function SurfaceEditor({ disabled, hidden, label, onChange, surface }: {
             <SurfacePanels.Panel active={status === picked} className="min-h-0" key={status}>
               {/* The panel's own padding doubles as the gap between the toggles and the sample. */}
               <div className="flex flex-col items-start gap-3 p-3">
-                <div aria-label={`${label}, ${STATUS_LOOKS[status].label}`} className="flex flex-wrap gap-1.5" role="group">
-                  {DETAILS.filter(({ id }) => ThreadDetails.canShow(surface, status, id)).map(({ className, Icon, id, name }) => {
+                <div aria-label={`${name}, ${STATUS_LOOKS[status].label}`} className="flex flex-wrap gap-1.5" role="group">
+                  {DETAILS.filter(({ id }) => ThreadDetails.canShow(surface, status, id)).map(({ className, Icon, id, name: detailName }) => {
                     const shown = !statusHidden.has(id);
                     return (
                       <ChoicePill
@@ -146,17 +208,44 @@ function SurfaceEditor({ disabled, hidden, label, onChange, surface }: {
                         selected={shown}
                       >
                         <Icon className={shown ? className : ""} size={14} />
-                        <span>{name}</span>
+                        <span>{detailName}</span>
                       </ChoicePill>
                     );
                   })}
                 </div>
-                <Sample hidden={statusHidden} status={status} surface={surface} />
+                <Sample heading={false} hidden={statusHidden} status={status} surface={surface} />
               </div>
             </SurfacePanels.Panel>
           );
         })}
       </SurfacePanels>
+      </>}
+    </div>
+  );
+}
+
+/** Sidebar rows and folders as one editor, a tab each; folders stay read-only until the app database can store them. */
+function SidebarSurfaces({ disabled, foldersDisabled, hidden, onChange, onError }: {
+  disabled: boolean;
+  foldersDisabled: boolean;
+  hidden: readonly ThreadDetailHidden[];
+  onChange: (hidden: ThreadDetailHidden[]) => void;
+  onError: (message: string) => void;
+}) {
+  const [surface, setSurface] = useState<"rows" | "folders">("rows");
+  return (
+    <div className="flex w-full flex-col gap-2">
+      <h4 className="m-0 text-sm font-medium text-text">Sidebar</h4>
+      <div aria-label="Sidebar display" className="-ml-1.5 flex items-center gap-1" role="tablist">
+        {(["rows", "folders"] as const).map(id => (
+          <Tab aria-selected={surface === id} as="button" className="text-[0.85rem]" key={id} onClick={() => setSurface(id)} role="tab"
+            selected={surface === id} underline={{ className: "border-current" }} variant="inline">
+            {id === "rows" ? "Threads" : "Folders"}
+          </Tab>
+        ))}
+      </div>
+      <SurfaceEditor disabled={surface === "folders" ? foldersDisabled : disabled} hidden={hidden} key={surface} label={null}
+        onChange={onChange} onError={onError} surface={surface} />
     </div>
   );
 }
@@ -165,6 +254,7 @@ export default function WorkbenchThreadDetailsSetting({ onError }: { onError: (m
   const settings = useSettings(null);
   const hidden = settings.get("threadDetailsHidden");
   const unavailable = settings.unavailable("threadDetailsHidden");
+  const foldersUnavailable = unavailable || settings.unavailable("sidebarFolderHeader");
   const save = (next: ThreadDetailHidden[]) => { void settings.set("threadDetailsHidden", next).catch((error: Error) => onError(error.message)); };
   return (
     <section className="@container/thread-details flex min-w-0 flex-col items-start gap-4 py-3">
@@ -172,10 +262,9 @@ export default function WorkbenchThreadDetailsSetting({ onError }: { onError: (m
         <h3 className="m-0 text-sm font-semibold text-text">{definition.label}</h3>
         <p className="m-0 text-detail text-fg/muted">{definition.description}</p>
       </div>
-      {SURFACES.map(({ id, label }) => (
-        <SurfaceEditor disabled={unavailable} hidden={hidden} key={id} label={label} onChange={save} surface={id} />
-      ))}
-      {unavailable ? <p className="m-0 w-full text-xs text-fg/muted">Available after the app database is reloaded.</p> : null}
+      <SidebarSurfaces disabled={unavailable} foldersDisabled={foldersUnavailable} hidden={hidden} onChange={save} onError={onError} />
+      <SurfaceEditor disabled={unavailable} hidden={hidden} label={SURFACE_LABELS.subagentTabs} onChange={save} onError={onError} surface="subagentTabs" />
+      {foldersUnavailable ?<p className="m-0 w-full text-xs text-fg/muted">Available after the app database is reloaded.</p> : null}
     </section>
   );
 }

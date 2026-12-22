@@ -12,7 +12,8 @@
  * - WorkspaceProjectGroupsSchema/WorkspaceProjectGroups: app-owned cross-daemon sidebar project pools.
  * - WorkspaceThreadRowsSchema/WorkspaceThreadRows: selected sidebar membership (members, placement keys, saved folders) per listed location.
  * - WorkspaceThreadMemberSchema/WorkspaceThreadMember: one listed thread or draft with its location and row basics.
- * - WorkspaceThreadPlacementSchema/WorkspaceThreadPlacement/WorkspaceThreadPlacementItem: the combined sidebar sections as placement keys.
+ * - WorkspaceThreadPlacementSchema/WorkspaceThreadPlacement/WorkspaceThreadPlacementItem/WorkspaceThreadHomeFolder: the combined
+ *   sidebar sections as placement keys, plus folders whose members may sit in any section and project.
  * - WorkspaceThreadFoldersSchema/WorkspaceThreadFolders: saved pinned and per-project folders context menus offer.
  * - WorkspaceThreadOwnerSchema/WorkspaceThreadOwner: resolved ownership or a scoped unresolved result.
  * - WorkspaceObservationSchema/WorkspaceObservation: independently revisioned app query results.
@@ -31,7 +32,7 @@
 import { z } from "workbench-shared/schema";
 import { ProjectFileSnapshotSchema } from "../project/project-file";
 import {
-  DaemonIdSchema, LogicalProjectIdSchema, ProjectIdSchema, ProjectIdentityKeySchema,
+  DaemonIdSchema, FolderIdSchema, LogicalProjectIdSchema, ProjectIdSchema, ProjectIdentityKeySchema,
   ThreadReferenceSchema, WorkbenchThreadIdSchema,
 } from "../identity";
 import { CanonicalThreadDisplayKeySchema, ThreadDisplayFolderSchema } from "../thread/thread-display-layout";
@@ -463,22 +464,33 @@ const placementItem = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("thread"), key: placementKey }).strict(),
   z.object({ kind: z.literal("folder"), projectId: z.string().min(1), folder: ThreadDisplayFolderSchema, keys: z.array(placementKey) }).strict(),
 ]);
+/**
+ * A folder holding threads of any project wherever their sections put them; each member keeps its own section. A pinned
+ * folder sits in the pinned list before `pinnedBeforeKey`'s item (null: last); a snoozed one closes the active list.
+ */
+const placementHomeFolder = z.object({
+  folderId: FolderIdSchema, title: z.string().min(1), keys: z.array(placementKey).min(2),
+  priority: z.enum(["pinned", "snoozed"]).optional(),
+  pinnedBeforeKey: z.string().min(1).nullable().optional(),
+}).strict();
 /** The combined sidebar list for every listed logical project, as placement keys; browsers filter it to their selection. */
 export const WorkspaceThreadPlacementSchema = z.object({
   main: z.array(placementKey),
   archived: z.array(placementKey),
   pinned: z.array(placementItem),
   snoozed: z.array(placementItem),
+  /** Threads tucked into the Working section; one tucked only for its turn keeps its `main` spot, which its folder sits by. */
   working: z.array(placementKey).optional(),
   /** The first settled threads up to the query's `settledLimit`; `settledCount` counts every settled thread. */
   settled: z.array(placementItem),
   settledCount: z.number().int().nonnegative().optional(),
+  homeFolders: z.array(placementHomeFolder).optional(),
 }).strict();
 export type WorkspaceThreadPlacement = z.infer<typeof WorkspaceThreadPlacementSchema>;
 export type WorkspaceThreadPlacementItem = z.infer<typeof placementItem>;
-/** Saved folders context menus offer: the pinned list's and each listed logical project's. Orders stay server-side. */
+export type WorkspaceThreadHomeFolder = z.infer<typeof placementHomeFolder>;
+/** Saved folders context menus offer: each listed logical project's. Orders stay server-side. */
 export const WorkspaceThreadFoldersSchema = z.object({
-  pinned: z.array(ThreadDisplayFolderSchema),
   projects: z.record(z.string().min(1), z.array(ThreadDisplayFolderSchema)),
 }).strict();
 export type WorkspaceThreadFolders = z.infer<typeof WorkspaceThreadFoldersSchema>;

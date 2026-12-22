@@ -1439,6 +1439,9 @@ export interface WorkbenchControls {
   updatePresentationHomeLayout: (
     intent: import("./workbench/workspace/workspace-commands.ts").WorkspaceHomeLayoutIntent,
   ) => Promise<void>;
+  updatePresentationHomeFolders: (
+    intent: import("./workbench/workspace/workspace-commands.ts").WorkspaceHomeFolderIntent,
+  ) => Promise<void>;
   savePresentationHomeAndProjectLayouts: (
     logicalProjectId: LogicalProjectId,
     rows: readonly WorkbenchLogicalThreadRow[],
@@ -1452,13 +1455,6 @@ export interface WorkbenchControls {
         sourceKey: ThreadDisplayKey; destinationFolderId: string | null; beforeKey: string | null }
       | { kind: "drop"; section: import("./workbench/thread/thread-display-order.ts").WorkbenchThreadDisplaySection;
         sourceKey: ThreadDisplayKey; targetKey: ThreadDisplayKey; destinationFolderId: string | null;
-        folderId?: string }
-      | { kind: "rename"; folderId: string; title: string },
-  ) => Promise<void>;
-  updatePresentationPinnedLayout: (
-    intent:
-      | { kind: "move"; sourceKey: string; destinationFolderId: string | null; beforeKey: string | null }
-      | { kind: "drop"; sourceKey: string; targetKey: string; destinationFolderId: string | null;
         folderId?: string }
       | { kind: "rename"; folderId: string; title: string },
   ) => Promise<void>;

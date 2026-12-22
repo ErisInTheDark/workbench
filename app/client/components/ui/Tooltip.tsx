@@ -3,7 +3,7 @@
  * - default Tooltip: the delayed, surface-styleable portal tooltip DelegatedTooltips binds to one hovered anchor element,
  *   opening right of, above or below it. A context menu on the anchor closes it; empty content never opens. An anchor
  *   inside another tooltip's surface opens one layer higher and keeps that tooltip open while the pointer is on it. Inside
- *   a warm section that just showed a tooltip, it opens without the delay.
+ *   a warm section that just showed a tooltip, it opens without the delay. It fades in and out, and glides from a warm neighbour's spot when taking over from it (tooltip-motion).
  *   Open state, exclusivity and pointer safety live in tooltip-layers. Hover content comes from `tooltip()`.
  */
 "use client";
@@ -28,6 +28,7 @@ import {
   type TooltipPlacement,
 } from "./tooltip-geometry";
 import { tooltipLayers } from "./tooltip-layers";
+import { animateTooltipEnter, animateTooltipExit } from "./tooltip-motion";
 
 const DEFAULT_DELAY_MS = 500;
 const HOVER_DISTANCE_PX = 12;
@@ -106,13 +107,27 @@ export default function Tooltip({
     showTimerRef.current = null;
   }, []);
 
+  const enteredRef = useRef(false);
+
+  /** Plays a shown surface out once, whether it closes or its anchor's tooltip unmounts for a neighbour's. */
+  const leave = useCallback(() => {
+    const panel = surfaceRef.current;
+    if (panel && enteredRef.current) animateTooltipExit(panel, warmSection(anchor));
+    enteredRef.current = false;
+  }, [anchor]);
+  const leaveRef = useRef(leave);
+  leaveRef.current = leave;
+  // Layout cleanup runs before the portal's surface leaves the document, so it can still be copied out.
+  useLayoutEffect(() => () => leaveRef.current(), []);
+
   /** Called by the registry once this tooltip and everything it held open are closed. */
   const reset = useCallback(() => {
+    leave();
     clearShowTimer();
     setPosition(null);
     setTrackingPointer(false);
     setVisible(false);
-  }, [clearShowTimer]);
+  }, [clearShowTimer, leave]);
 
   const hide = useCallback(() => {
     if (tooltipLayers.isOpen(id)) tooltipLayers.close(id);
@@ -219,6 +234,14 @@ export default function Tooltip({
       window.visualViewport?.removeEventListener("scroll", updatePosition);
     };
   }, [anchor, id, placement, visible]);
+
+  const ready = Boolean(visible && position?.ready);
+  useLayoutEffect(() => {
+    const panel = surfaceRef.current;
+    if (!ready || !panel || enteredRef.current) return;
+    enteredRef.current = true;
+    animateTooltipEnter(panel, warmSection(anchor));
+  }, [anchor, ready]);
 
   const handlers = useRef({ beginShowing, hide, reconcilePointer });
   handlers.current = { beginShowing, hide, reconcilePointer };

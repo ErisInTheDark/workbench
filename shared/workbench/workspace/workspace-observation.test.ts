@@ -73,7 +73,7 @@ const membership = (activityAt: number) => WorkspaceObservationSchema.parse({
   data: {
     members: [member(activityAt), { ...member(1), key: "other", ref: { kind: "draft", draftId: "draft" } }],
     placement: { main: [], archived: [], pinned: [], snoozed: [], settled: [] },
-    folders: { pinned: [], projects: {} }, projects: [],
+    folders: { projects: {} }, projects: [],
   },
 }) as Extract<WorkspaceObservation, { kind: "projectThreads" }>;
 const summaries = (arc?: ReturnType<typeof gitArc>) => WorkspaceObservationSchema.parse({

@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default ThreadTitleInput: edit and persist a thread title in place, committing on enter or blur and reverting on escape.
+ * - default ThreadTitleInput: edit and persist a thread or folder title in place, committing on enter or blur and reverting on escape.
  */
 "use client";
 
@@ -12,8 +12,9 @@ function boundedErrorMessage(error: unknown) {
   return (error instanceof Error ? error.message : "Unable to update the thread title.").slice(0, 500);
 }
 
-export default function ThreadTitleInput({ className = "", onDone, onSave, title }: {
+export default function ThreadTitleInput({ className = "", label = "Thread title", onDone, onSave, title }: {
   className?: string;
+  label?: string;
   /** Called once editing ends, whether the title was saved, kept or reverted. */
   onDone?: () => void;
   onSave: (title: string) => Promise<string>;
@@ -81,7 +82,7 @@ export default function ThreadTitleInput({ className = "", onDone, onSave, title
       {...tooltip(error, { ref: inputRef })}
       aria-busy={isSaving || undefined}
       aria-invalid={Boolean(error) || undefined}
-      aria-label="Thread title"
+      aria-label={label}
       autoComplete="off"
       className={`
         min-w-0 border-0 bg-transparent p-0 outline-none [appearance:textfield] [color:inherit] [font:inherit]

@@ -2,7 +2,8 @@
  * Exports:
  * - THREAD_DETAIL_IDS/ThreadDetailId: the details a thread display can show beside its status: row indicators and the activity time.
  * - THREAD_DETAIL_STATUSES/ThreadDetailStatus: status groups configured separately; waiting counts as working, stopped as finished.
- * - THREAD_DETAIL_SURFACES/ThreadDetailSurface: the displays configured separately: sidebar rows and subagent tabs.
+ * - THREAD_DETAIL_SURFACES/ThreadDetailSurface: the displays configured separately: sidebar rows, subagent tabs and closed
+ *   sidebar folders.
  * - ThreadDetailHidden: one hidden detail for one surface and status.
  * - DEFAULT_HIDDEN_THREAD_DETAILS: what a fresh install hides.
  * - ThreadDetails (namespace): which details a surface and status can show, a lifecycle's status group, normalise stored
@@ -17,7 +18,7 @@ export type ThreadDetailId = typeof THREAD_DETAIL_IDS[number];
 export const THREAD_DETAIL_STATUSES = ["working", "needsAttention", "finished"] as const;
 export type ThreadDetailStatus = typeof THREAD_DETAIL_STATUSES[number];
 
-export const THREAD_DETAIL_SURFACES = ["rows", "subagentTabs"] as const;
+export const THREAD_DETAIL_SURFACES = ["rows", "subagentTabs", "folders"] as const;
 export type ThreadDetailSurface = typeof THREAD_DETAIL_SURFACES[number];
 
 export interface ThreadDetailHidden {
@@ -34,10 +35,13 @@ const hide = (surface: ThreadDetailSurface, status: ThreadDetailStatus, details:
 
 export const DEFAULT_HIDDEN_THREAD_DETAILS: readonly ThreadDetailHidden[] = Object.freeze([
   ...hide("rows", "working", ["stash", "heldAgentMessages", "todos"]),
-  ...hide("rows", "needsAttention", ["todos", "proposals", "claims", "stash"]),
+  ...hide("rows", "needsAttention", ["todos", "proposals", "stash"]),
   ...hide("rows", "finished", ["heldAgentMessages", "claims", "stash"]),
   ...hide("subagentTabs", "working", ["stash"]),
   ...hide("subagentTabs", "needsAttention", ["stash"]),
+  ...hide("folders", "working", ["stash", "draft", "todos"]),
+  ...hide("folders", "needsAttention", ["draft", "todos", "stash"]),
+  ...hide("folders", "finished", ["feedback", "stash"]),
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -51,6 +55,8 @@ export const ThreadDetails = {
   /** Whether a display ever draws this detail for this status; the setting offers only these. */
   canShow(surface: ThreadDetailSurface, status: ThreadDetailStatus, detail: ThreadDetailId) {
     if (surface === "subagentTabs" && !TAB_DETAILS.has(detail)) return false;
+    // A closed folder sums its threads' details; a draft's files stay with the draft row.
+    if (surface === "folders" && detail === "draftFiles") return false;
     // Rows show addressed feedback only once work is done.
     return detail !== "feedback" || status === "finished";
   },

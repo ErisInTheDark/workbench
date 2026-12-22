@@ -1,12 +1,17 @@
 /*
  * No production exports. Protect one display identity, qualified locations, remote-label collisions, hidden and retired
- * folders, folderless identities and collision-only project paths.
+ * folders, folderless identities, collision-only project paths, working threads tucked for their turn and stored home folders.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PresentationSnapshot } from "workbench-shared/state/workbench-presentation-state";
 import type { WorkbenchProjectOption } from "workbench-shared/types";
-import { DaemonIdSchema, DraftIdSchema, LogicalProjectIdSchema, ProjectIdSchema, ProjectIdentityKeySchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
+import {
+  DaemonIdSchema, DraftIdSchema, FolderIdSchema, LogicalProjectIdSchema, ProjectIdSchema, ProjectIdentityKeySchema, WorkbenchThreadIdSchema,
+  WorkbenchTurnIdSchema,
+} from "workbench-shared/workbench/identity";
+import { getThreadDisplayFolderKey, getThreadDisplayThreadKey } from "workbench-shared/workbench/thread/thread-display-layout";
+import { HomeFolders } from "workbench-shared/workbench/thread/home-folders";
 import {
   materializeWorkspaceThreadRow, preferredLogicalLaunchLocation, preferredSelectedLaunchTarget, preferredTaskLaunchTarget,
   projectLogicalGroups, projectLogicalProjects, projectLogicalSummaries, projectLogicalThreadRows,
@@ -678,6 +683,25 @@ test("merged project rows keep priority and lifecycle layers across daemon folde
   assert.deepEqual(itemTitles(membership.placement.pinned), ["pinned"]);
   assert.deepEqual(itemTitles(membership.placement.snoozed), ["snoozed"]);
   assert.deepEqual(itemTitles(membership.placement.settled), ["settled"]);
+  // An unpinned working thread tucks into Working for its turn and keeps its active spot, which its folder sits by.
+  assert.deepEqual(titles(membership.placement.working ?? []), ["working"]);
+  const pinnedWork = projectWorkbenchThreadMembership(rows.map(row =>
+    row.entry.entryKind === "thread" && !row.entry.metadata.archived && row.entry.title === "working"
+      ? { ...row, entry: { ...row.entry, metadata: { ...row.entry.metadata, pinned: true } } }
+      : row), snapshot);
+  assert.deepEqual(pinnedWork.placement.working ?? [], [], "a pin keeps working threads in view");
+
+  // Stored home folders name members without their project; members no daemon reports stay stored but unlisted.
+  const local = (id: string) => getThreadDisplayThreadKey(WorkbenchThreadIdSchema.parse(id));
+  const folderId = FolderIdSchema.parse("11111111-1111-4111-8111-111111111111");
+  const otherId = FolderIdSchema.parse("22222222-2222-4222-8222-222222222222");
+  const foldered = projectWorkbenchThreadMembership(rows, { ...snapshot, homeFolders: [
+    { folderId, title: "Pair", keys: [local("attention"), local("working"), local("elsewhere")], priority: "pinned",
+      pinnedBeforeKey: getThreadDisplayFolderKey(otherId) },
+    { folderId: otherId, title: "Half gone", keys: [local("complete"), local("elsewhere-too")] },
+  ] });
+  assert.deepEqual(foldered.placement.homeFolders?.map(folder => [folder.title, titles(folder.keys), folder.pinnedBeforeKey]),
+    [["Pair", ["attention", "working"], HomeFolders.itemKey(otherId)]]);
   assert.deepEqual(byKey.get(membership.placement.main[1]!)?.ref, { kind: "draft", draftId: "00000000-0000-4000-8000-000000000001" });
   for (const [index, member] of membership.members.entries()) {
     assert.deepEqual(materializeWorkspaceThreadRow(member, rows[index]!.entry), rows[index]);

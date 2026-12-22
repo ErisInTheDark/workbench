@@ -1,6 +1,6 @@
 /*
  * No production exports. Protect cross-daemon grouping, app-owned draft revisions, hidden folders, retained imports and
- * legacy saved selections.
+ * legacy saved selections, home folders (draft hand-off, promotions grouped once) and their pinned-folder conversion.
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -13,7 +13,7 @@ import { processLogPrefix } from "workbench-shared/process/process-log";
 import { applyWorkbenchDatabaseSchema } from "workbench-shared/database/schema/schema-history";
 import { presentationSchema } from "workbench-shared/state/workbench-presentation-schema";
 import { captureTestOutput } from "../../../test/capture-test-output.mts";
-import { DaemonIdSchema, ProjectIdSchema, ProjectIdentityKeySchema } from "workbench-shared/workbench/identity";
+import { DaemonIdSchema, ProjectIdSchema, ProjectIdentityKeySchema, WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
 import WorkbenchPresentationRepository from "./WorkbenchPresentationRepository";
 
 const first = DaemonIdSchema.parse("4f29787d-5a30-4c4c-9d1f-224913a3468c");
@@ -274,6 +274,129 @@ test("only the exact revision from deleting an unlaunched draft can reopen it", 
     repository.mutate({ kind: "deleteDraft", draftId, expectedRevision: reserved.revision });
     assert.throws(() => repository.mutate({ kind: "putDraft", draft: { ...draft, prompt: "too late" },
       expectedRevision: repository.read().revision }), /submitting or closed/u);
+  } finally {
+    await repository.close();
+    await temporary.dispose();
+  }
+});
+
+test("home folders survive reopen, pass a launched draft's spot to its thread, and lose a deleted draft", async () => {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-presentation-home-folders-");
+  const databasePath = path.join(temporary.path, "presentation.sqlite3");
+  let repository = new WorkbenchPresentationRepository({ databasePath });
+  const folderId = "11111111-1111-4111-8111-111111111111";
+  const homeKeys = () => repository.read().homeFolders?.map(folder => [folder.folderId, folder.keys]) ?? [];
+  try {
+    await repository.start();
+    repository.mutate({ kind: "registerLocations", daemonId: first, hostname: "desktop", catalog: catalog("/desktop/repo") });
+    const logicalProjectId = repository.read().projects[0]!.id;
+    const draft = { id: draftId, logicalProjectId, target: { daemonId: first, projectId }, prompt: "words", selection, updatedAt: 1 };
+    const saved = repository.mutate({ kind: "putDraft", draft, expectedRevision: null }).drafts[0]!;
+    repository.mutate({ kind: "editHomeFolders", expectedRevision: repository.read().revision, edit: {
+      kind: "group", folderId, targetKey: "thread:parent", sourceKey: `draft:${draftId}`, title: "Pair",
+    } });
+    const unchanged = repository.read().revision;
+    repository.mutate({ kind: "editHomeFolders", expectedRevision: unchanged, edit: { kind: "leave", sourceKey: "thread:absent" } });
+    assert.equal(repository.read().revision, unchanged, "an edit that changes nothing publishes no revision");
+    assert.throws(() => repository.mutate({ kind: "editHomeFolders", expectedRevision: unchanged - 1, edit: { kind: "dissolve", folderId } }),
+      /another browser/u);
+    await repository.close();
+    repository = new WorkbenchPresentationRepository({ databasePath });
+    await repository.start();
+    assert.deepEqual(homeKeys(), [[folderId, ["thread:parent", `draft:${draftId}`]]]);
+
+    const launchId = crypto.randomUUID();
+    repository.mutate({ kind: "reserveLaunch", draftId, expectedRevision: saved.revision, launchId, selection });
+    repository.mutate({ kind: "completeLaunch", draftId, launchId, threadId: "launched" });
+    assert.deepEqual(homeKeys(), [[folderId, ["thread:parent", "thread:launched"]]], "the launched thread keeps its draft's spot");
+
+    const other = { ...draft, id: crypto.randomUUID() };
+    const otherSaved = repository.mutate({ kind: "putDraft", draft: other, expectedRevision: null }).drafts.find(item => item.id === other.id)!;
+    repository.mutate({ kind: "editHomeFolders", expectedRevision: repository.read().revision, edit: { kind: "leave", sourceKey: "thread:launched" } });
+    repository.mutate({ kind: "editHomeFolders", expectedRevision: repository.read().revision, edit: {
+      kind: "group", folderId, targetKey: "thread:parent", sourceKey: `draft:${other.id}`, title: "Pair",
+    } });
+    repository.mutate({ kind: "deleteDraft", draftId: other.id, expectedRevision: otherSaved.revision });
+    assert.deepEqual(homeKeys(), [], "a folder a deleted draft leaves with one member dissolves");
+  } finally {
+    await repository.close();
+    await temporary.dispose();
+  }
+});
+
+test("a promoted thread joins its parent's folder once, and stays where the user moves it after", async () => {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-presentation-promotions-");
+  const repository = new WorkbenchPresentationRepository({ databasePath: path.join(temporary.path, "presentation.sqlite3") });
+  const promote = (threadId: string, parentThreadId: string) => repository.mutate({ kind: "groupPromotedThreads", promotions: [{
+    threadId: WorkbenchThreadIdSchema.parse(threadId), parentThreadId: WorkbenchThreadIdSchema.parse(parentThreadId),
+    folderId: crypto.randomUUID(), title: "Parent",
+  }] });
+  const homeKeys = () => repository.read().homeFolders?.map(folder => folder.keys) ?? [];
+  try {
+    await repository.start();
+    promote("child", "parent");
+    assert.deepEqual(homeKeys(), [["thread:parent", "thread:child"]], "a parent without a folder gets one for the pair");
+    repository.mutate({ kind: "editHomeFolders", expectedRevision: repository.read().revision, edit: {
+      kind: "join", folderId: repository.read().homeFolders![0]!.folderId, sourceKey: "thread:other",
+    } });
+    promote("second", "parent");
+    assert.deepEqual(homeKeys(), [["thread:parent", "thread:child", "thread:other", "thread:second"]], "a later child joins the parent's folder");
+    repository.mutate({ kind: "editHomeFolders", expectedRevision: repository.read().revision, edit: { kind: "leave", sourceKey: "thread:child" } });
+    const revision = repository.read().revision;
+    promote("child", "parent");
+    assert.deepEqual(homeKeys(), [["thread:parent", "thread:other", "thread:second"]]);
+    assert.equal(repository.read().revision, revision, "a grouped promotion is never put back");
+  } finally {
+    await repository.close();
+    await temporary.dispose();
+  }
+});
+
+test("pinned-list folders and project folders led by a pin become pinned home folders of their pinned members", async context => {
+  captureTestOutput(context, process.stdout, text => text.startsWith(processLogPrefix("DB")));
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-presentation-pinned-folders-");
+  const databasePath = path.join(temporary.path, "presentation.sqlite3");
+  const logicalId = "112f7e1e-81b6-4c30-bdc0-f83475981001";
+  const id = (index: number) => `112f7e1e-81b6-4c30-bdc0-f8347598${String(index).padStart(4, "0")}`;
+  const [pinnedFolder, single, project, unpinnedProject] = [id(1), id(2), id(3), id(4)];
+  const database = new Database(databasePath);
+  try {
+    database.pragma("foreign_keys = ON");
+    applyWorkbenchDatabaseSchema(database, presentationSchema, { targetVersion: 11 });
+    database.prepare("INSERT INTO presentation_daemons VALUES (?, ?, ?)").run(first, "desktop", 1);
+    database.prepare("INSERT INTO presentation_projects VALUES (?, ?, ?)").run(logicalId, remote, "repo");
+    database.prepare("INSERT INTO presentation_locations VALUES (?, ?, ?, ?, ?, ?, ?)").run(first, projectId, logicalId, remote, "repo", "C:/repo", 1);
+    for (const thread of ["a", "b", "c", "d", "e", "g"]) database.prepare("INSERT INTO presentation_thread_pins VALUES (?)").run(thread);
+    const folder = database.prepare("INSERT INTO presentation_folders VALUES (?, ?, ?, ?, ?, ?)");
+    folder.run(pinnedFolder, "pinned", null, "Pinned pair", 0, 1);
+    folder.run(single, "pinned", null, "Lonely", 1, 1);
+    folder.run(project, "project", logicalId, "Project pins", 0, 1);
+    folder.run(unpinnedProject, "project", logicalId, "Snoozed things", 1, 1);
+    const member = database.prepare("INSERT INTO presentation_layout_members VALUES (?, ?, ?, ?, 'thread', NULL, ?, ?, ?, ?, 1)");
+    let next = 10;
+    const add = (scope: string, folderId: string | null, thread: string, position: number) =>
+      member.run(id(next++), scope, scope === "project" ? logicalId : null, folderId, first, projectId, thread, position);
+    add("pinned", pinnedFolder, "a", 0);
+    add("pinned", pinnedFolder, "b", 1);
+    add("pinned", null, "c", 2);
+    add("pinned", single, "d", 3);
+    add("project", project, "e", 0);
+    add("project", project, "x", 1);
+    add("project", project, "g", 2);
+    add("project", unpinnedProject, "y", 3);
+    add("project", unpinnedProject, "z", 4);
+  } finally { database.close(); }
+  const repository = new WorkbenchPresentationRepository({ databasePath });
+  try {
+    await repository.start();
+    const snapshot = repository.read();
+    assert.deepEqual(snapshot.homeFolders?.map(folder => [folder.title, folder.keys, folder.priority, folder.pinnedBeforeKey]), [
+      ["Pinned pair", ["thread:a", "thread:b"], "pinned", "thread:c"],
+      ["Project pins", ["thread:e", "thread:g"], "pinned", null],
+    ]);
+    assert.deepEqual(snapshot.folders.map(item => item.id), [unpinnedProject], "folders not led by a pin stay as they are");
+    assert.ok(!snapshot.members.some(item => item.scope === "pinned"), "the pinned list's own layout goes with its folders");
+    assert.ok(snapshot.members.filter(item => item.thread?.threadId === "e" || item.thread?.threadId === "x").every(item => item.folderId === null));
   } finally {
     await repository.close();
     await temporary.dispose();

@@ -87,6 +87,11 @@ export default class VisAppServer {
       case "app/availability/set": return this.later(() => {
         this.socket.reply(request, this.world.setUserAway(request.params.away));
       });
+      case "workspace/thread/mutate": return this.later(() => {
+        const result = this.world.command(request.params.method, { ...request.params }, null, null);
+        if (result) this.socket.reply(request, result);
+        else this.miss(request, `workspace/thread/mutate ${request.params.method}`);
+      });
       case "workspace/thread/action": return this.later(() => {
         const accepted = this.world.threadAction(request.params.threadId, request.params.intent);
         this.socket.reply(request, { accepted });

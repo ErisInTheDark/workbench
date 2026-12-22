@@ -55,6 +55,11 @@ export interface WorkbenchDragSnapshot {
   y: number;
 }
 
+/** Targets inside closed disclosures keep their boxes but cannot be seen, so they never take a drop. */
+function isRendered(element: HTMLElement) {
+  return typeof element.checkVisibility === "function" ? element.checkVisibility({ visibilityProperty: true }) : true;
+}
+
 interface RegisteredTarget extends WorkbenchDropTargetRegistration {
   listeners: Set<() => void>;
   registrationId: number;
@@ -310,6 +315,7 @@ export default class WorkbenchDragController {
     window.removeEventListener("pointercancel", this.handlePointerCancel);
     window.removeEventListener("resize", this.invalidateGeometry);
     window.removeEventListener("scroll", this.invalidateGeometry, true);
+    window.removeEventListener("toggle", this.invalidateGeometry, true);
     this.pending = null;
     this.allowedTargetIds.clear();
     this.geometryCache = null;
@@ -322,7 +328,7 @@ export default class WorkbenchDragController {
   private getTargetGeometry() {
     if (this.geometryCache) return this.geometryCache;
     this.geometryCache = [...this.targets.values()]
-      .filter((target) => this.allowedTargetIds.has(target.dropTargetId))
+      .filter((target) => this.allowedTargetIds.has(target.dropTargetId) && isRendered(target.element))
       .map((target) => ({ rect: target.element.getBoundingClientRect(), target }));
     return this.geometryCache;
   }
@@ -331,6 +337,7 @@ export default class WorkbenchDragController {
     this.invalidateGeometry();
     window.addEventListener("resize", this.invalidateGeometry);
     window.addEventListener("scroll", this.invalidateGeometry, true);
+    window.addEventListener("toggle", this.invalidateGeometry, true);
     this.refreshGeometryObservation();
   }
 

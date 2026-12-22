@@ -13,6 +13,7 @@
  *   attachment to its draft's own thread, answering the path the agent reads.
  * - WorkspaceLayoutRequest/WorkspaceLayoutRequestSchema: app-owned layout edits.
  * - WorkspaceHomeLayoutIntent/WorkspaceHomeLayoutIntentSchema: home row or project-folder move intent.
+ * - WorkspaceHomeFolderIntent/WorkspaceHomeFolderIntentSchema: group, join, leave, rename, dissolve, pin or snooze a cross-section home folder.
  * - WorkspaceTranscriptDemandTargetSchema/WorkspaceTranscriptDemandTarget: where a history demand loads, when not simply older.
  * - WorkspaceTranscriptDemandSchema/WorkspaceTranscriptDemandResultSchema/WorkspaceTranscriptBodiesSchema/WorkspaceTranscriptRequestSchema: typed transcript reads, subscriptions, bounded item demand, and deferred body reads.
  * - WorkspaceSearchResponseSchema: source-qualified search results and applied typo corrections.
@@ -30,6 +31,7 @@ import { DaemonIdSchema, ThreadReferenceSchema, LogicalProjectIdSchema, ThreadDi
 import { WorkbenchThreadStateRequestSchema, WorkbenchHomeThreadDisplayOrderSchema, type WorkbenchThreadStateRequest } from "../thread/thread-state";
 import { WorkbenchThreadDisplayOrderSchema } from "../thread/thread-display-order";
 import { CanonicalThreadDisplayKeySchema, canonicalThreadDisplayKey } from "../thread/thread-display-layout";
+import { homeFolderEditSchema } from "../thread/home-folders";
 import { NetworkTargetSchema } from "../network/network-access";
 import { WorkbenchMessageContextSchema } from "../provider/provider-input";
 import {
@@ -204,14 +206,17 @@ export const WorkspaceHomeLayoutIntentSchema = z.object({
   destinationFolderKey: layoutKey.nullable(), beforeKey: layoutKey.nullable(),
 }).strict();
 export type WorkspaceHomeLayoutIntent = z.infer<typeof WorkspaceHomeLayoutIntentSchema>;
+/** A home folder edit by placement keys. */
+export const WorkspaceHomeFolderIntentSchema = homeFolderEditSchema(layoutKey);
+export type WorkspaceHomeFolderIntent = z.infer<typeof WorkspaceHomeFolderIntentSchema>;
 const layoutRevision = { expectedRevision: z.number().int().nonnegative() };
 export const WorkspaceLayoutRequestSchema = z.discriminatedUnion("action", [
   z.object({ ...layoutRevision, action: z.literal("homeEdit"), intent: WorkspaceHomeLayoutIntentSchema }).strict(),
+  z.object({ ...layoutRevision, action: z.literal("homeFolderEdit"), intent: WorkspaceHomeFolderIntentSchema }).strict(),
   z.object({ ...layoutRevision, action: z.literal("projectSave"),
     logicalProjectId: LogicalProjectIdSchema, order: WorkbenchThreadDisplayOrderSchema,
   }).strict(),
   z.object({ ...layoutRevision, action: z.literal("homeSave"), order: WorkbenchHomeThreadDisplayOrderSchema }).strict(),
-  z.object({ ...layoutRevision, action: z.literal("pinnedSave"), order: WorkbenchThreadDisplayOrderSchema }).strict(),
   z.object({ ...layoutRevision, action: z.literal("projectAndHomeSave"),
     logicalProjectId: LogicalProjectIdSchema, order: WorkbenchThreadDisplayOrderSchema, homeOrder: WorkbenchHomeThreadDisplayOrderSchema,
   }).strict(),
@@ -221,9 +226,6 @@ export const WorkspaceLayoutRequestSchema = z.discriminatedUnion("action", [
       layoutEdit.drop.extend({ sourceKey: projectLayoutKey, targetKey: projectLayoutKey, section }),
       layoutEdit.rename,
     ]),
-  }).strict(),
-  z.object({ ...layoutRevision, action: z.literal("pinnedEdit"),
-    intent: z.discriminatedUnion("kind", [layoutEdit.move, layoutEdit.drop, layoutEdit.rename]),
   }).strict(),
 ]);
 export type WorkspaceLayoutRequest = z.infer<typeof WorkspaceLayoutRequestSchema>;

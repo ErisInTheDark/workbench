@@ -3,14 +3,17 @@
  * - PresentationDraftReferenceSchema/PresentationDraftReference: a composer reference a new-thread draft keeps.
  * - PresentationDraftInputSchema/PresentationDraftInput: app-owned unsent content and one concrete target.
  * - PresentationDraftAttachmentSchema/PresentationDraftAttachment: a saved draft image, stored file or project file pointer.
- * - PresentationMutationSchema/PresentationMutation: revision-checked presentation intents, incl. renaming drafts, hiding project folders, thread snoozes and pins.
- * - PresentationSnapshotSchema/PresentationSnapshot: app drafts (with any rename), layout, hidden folders, thread snoozes and pins, and compact accepted-launch history.
+ * - PresentationMutationSchema/PresentationMutation: revision-checked presentation intents, incl. renaming drafts, hiding project folders, thread snoozes and pins,
+ *   home folder edits and grouping promoted threads with their parent once.
+ * - PresentationSnapshotSchema/PresentationSnapshot: app drafts (with any rename), layout, hidden folders, thread snoozes and pins, home folders, and compact
+ *   accepted-launch history.
  * - WorkbenchPresentationRevisionEventSchema: compact app presentation change notice.
  * - WorkbenchPresentationImportStatusSchema/WorkbenchPresentationImportStatus: bounded server import progress.
  * - presentationDraftAttachmentUrl/isPresentationDraftAttachmentUrl: where a saved draft image or file's content is served.
  */
 import { z } from "workbench-shared/schema";
-import { DaemonIdSchema, LogicalProjectIdSchema, WorkbenchThreadIdSchema } from "../workbench/identity.ts";
+import { DaemonIdSchema, FolderIdSchema, LogicalProjectIdSchema, ThreadDisplayKeySchema, WorkbenchThreadIdSchema } from "../workbench/identity.ts";
+import { HomeFolderEditSchema } from "../workbench/thread/home-folders.ts";
 import { ThreadSnoozeSchema } from "../workbench/thread/thread-snooze.ts";
 import { ProjectLocationReferenceSchema, WorkbenchProjectLocationsPayloadSchema } from "../workbench/project/project-location.ts";
 import { WorkbenchComposerProfileSelectionSchema } from "../workbench/thread/thread-state.ts";
@@ -137,6 +140,12 @@ export const PresentationSnapshotSchema = z.object({
   threadSnoozes: z.array(ThreadSnoozeSchema).optional(),
   /** App-owned thread pins; daemons never store them, and their agents read them only through the app view. */
   threadPins: z.array(WorkbenchThreadIdSchema).optional(),
+  /** Cross-project folders by local display key (`thread:<uuid>`, `draft:<id>`), members in folder order. */
+  homeFolders: z.array(z.object({
+    folderId: FolderIdSchema, title: z.string().min(1), keys: z.array(ThreadDisplayKeySchema).min(1),
+    priority: z.enum(["pinned", "snoozed"]).optional(),
+    pinnedBeforeKey: z.string().min(1).nullable().optional(),
+  }).strict()).optional(),
 }).strict();
 export type PresentationSnapshot = z.infer<typeof PresentationSnapshotSchema>;
 export const PresentationMutationSchema = z.discriminatedUnion("kind", [
@@ -191,6 +200,18 @@ export const PresentationMutationSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("setThreadPins"),
     pin: z.array(WorkbenchThreadIdSchema).max(500), unpin: z.array(WorkbenchThreadIdSchema).max(500),
+  }).strict(),
+  /** Keys are local display keys; a pinned position names a home folder `folder:<id>`. */
+  z.object({ kind: z.literal("editHomeFolders"), expectedRevision: revision, edit: HomeFolderEditSchema }).strict(),
+  /**
+   * Put each promoted thread with its parent once: into the parent's folder, or a new one for the pair. One grouped
+   * before is left where the user put it.
+   */
+  z.object({
+    kind: z.literal("groupPromotedThreads"),
+    promotions: z.array(z.object({
+      threadId: WorkbenchThreadIdSchema, parentThreadId: WorkbenchThreadIdSchema, folderId: z.uuid(), title: z.string().trim().min(1).max(80),
+    }).strict()).min(1).max(200),
   }).strict(),
   layoutInput.extend({ kind: z.literal("saveLayout"), expectedRevision: revision }).strict(),
   z.object({

@@ -878,6 +878,48 @@ const globalPreferencesV23 = defineTable("global_preferences", {
   `)],
 }));
 
+const globalPreferencesV24 = defineTable("global_preferences", {
+  ...globalPreferencesV23.columns,
+  key: enumText(
+    "appPort", "composerSpellCheck", "editorFontFamily", "editorFontSize", "editorSpellCheck",
+    "fileOpenBehavior", "harness", "projectStatusCountsExpanded", "projectsOpen", "projectTimeGroupCount",
+    "reactDevelopmentMode", "reloadNecessaryOpen", "showUnopenableFiles", "sidebarCollapsed",
+    "theme", "threadCodeBlockWrap", "threadCodeDetails", "threadGitArcProposalsOpen", "threadVisOpen",
+    "transcriptProjectionMode", "voiceInputEnabled", "gitPeerSyncMode",
+    "openMarkdownFilesWith", "openSvgFilesWith", "openOtherFilesWith", "userName", "markTags", "threadAnimationStyle",
+    "threadAnimationPerParagraph", "threadModeDenials", "threadUnknownToolCalls", "composerLimitsDetailed",
+    "statsPricing", "statsRange", "userAway", "threadDetailsHidden", "agentNames", "sidebarFolderHeader",
+  ).primaryKey(),
+}, table => ({
+  constraints: [unique([table.key, table.deleted]), check(sql`
+    (${table.deleted} = ${literal(1)} AND ${table.boolean_value} IS NULL AND ${table.integer_value} IS NULL AND ${table.text_value} IS NULL)
+    OR (${table.deleted} = ${literal(0)} AND (
+      (${table.key} IN (${literal("composerLimitsDetailed")}, ${literal("composerSpellCheck")}, ${literal("editorSpellCheck")}, ${literal("projectStatusCountsExpanded")}, ${literal("projectsOpen")}, ${literal("reactDevelopmentMode")}, ${literal("reloadNecessaryOpen")}, ${literal("showUnopenableFiles")}, ${literal("sidebarCollapsed")}, ${literal("threadAnimationPerParagraph")}, ${literal("threadCodeBlockWrap")}, ${literal("threadCodeDetails")}, ${literal("threadGitArcProposalsOpen")}, ${literal("threadModeDenials")}, ${literal("threadUnknownToolCalls")}, ${literal("threadVisOpen")}, ${literal("userAway")}, ${literal("voiceInputEnabled")}) AND ${table.boolean_value} IS NOT NULL AND ${table.integer_value} IS NULL AND ${table.text_value} IS NULL)
+      OR (${table.key} IN (${literal("appPort")}, ${literal("editorFontSize")}, ${literal("projectTimeGroupCount")}) AND ${table.boolean_value} IS NULL AND ${table.integer_value} IS NOT NULL AND ${table.text_value} IS NULL)
+      OR (${table.key} IN (${literal("editorFontFamily")}, ${literal("fileOpenBehavior")}, ${literal("harness")}, ${literal("theme")}, ${literal("transcriptProjectionMode")}) AND ${table.boolean_value} IS NULL AND ${table.integer_value} IS NULL AND ${table.text_value} IS NOT NULL)
+      OR (${table.key} = ${literal("gitPeerSyncMode")} AND ${table.boolean_value} IS NULL AND ${table.integer_value} IS NULL
+        AND ${table.text_value} IS NOT NULL AND ${table.text_value} IN (${literal("merge")}, ${literal("rebase")}))
+      OR (${table.key} IN (${literal("openMarkdownFilesWith")}, ${literal("openSvgFilesWith")}) AND ${table.boolean_value} IS NULL AND ${table.integer_value} IS NULL
+        AND ${table.text_value} IS NOT NULL AND ${table.text_value} IN (${literal("workbench")}, ${literal("vscode")}))
+      OR (${table.key} = ${literal("openOtherFilesWith")} AND ${table.boolean_value} IS NULL AND ${table.integer_value} IS NULL
+        AND ${table.text_value} IS NOT NULL AND ${table.text_value} IN (${literal("vscode")}, ${literal("none")}))
+      OR (${table.key} = ${literal("userName")} AND ${table.boolean_value} IS NULL AND ${table.integer_value} IS NULL
+        AND ${table.text_value} IS NOT NULL AND length(${table.text_value}) <= ${literal(40)})
+      OR (${table.key} IN (${literal("markTags")}, ${literal("threadDetailsHidden")}) AND ${table.boolean_value} IS NULL AND ${table.integer_value} IS NULL AND ${table.text_value} IS NULL)
+      OR (${table.key} = ${literal("threadAnimationStyle")} AND ${table.boolean_value} IS NULL AND ${table.integer_value} IS NULL
+        AND ${table.text_value} IS NOT NULL AND ${table.text_value} IN (${literal("soft")}, ${literal("calm")}, ${literal("ink")}, ${literal("pop")}, ${literal("glide")}, ${literal("glow")}, ${literal("typewriter")}))
+      OR (${table.key} = ${literal("statsPricing")} AND ${table.boolean_value} IS NULL AND ${table.integer_value} IS NULL
+        AND ${table.text_value} IS NOT NULL AND ${table.text_value} IN (${literal("api")}, ${literal("subscription")}))
+      OR (${table.key} = ${literal("statsRange")} AND ${table.boolean_value} IS NULL AND ${table.integer_value} IS NULL
+        AND ${table.text_value} IS NOT NULL AND ${table.text_value} IN (${literal("7d")}, ${literal("14d")}, ${literal("30d")}, ${literal("90d")}, ${literal("365d")}))
+      OR (${table.key} = ${literal("agentNames")} AND ${table.boolean_value} IS NULL AND ${table.integer_value} IS NULL
+        AND ${table.text_value} IS NOT NULL AND ${table.text_value} IN (${literal("prominent")}, ${literal("tooltips")}))
+      OR (${table.key} = ${literal("sidebarFolderHeader")} AND ${table.boolean_value} IS NULL AND ${table.integer_value} IS NULL
+        AND ${table.text_value} IS NOT NULL AND ${table.text_value} IN (${literal("row")}, ${literal("heading")}))
+    ))
+  `)],
+}));
+
 const globalPreferencesHistory = defineTableHistory({
   versions: [
     tableVersion({ migration: createTable(globalPreferencesV1), schemaVersion: appStateReleases.initialAppState.version, table: globalPreferencesV1 }),
@@ -997,8 +1039,13 @@ const globalPreferencesHistory = defineTableHistory({
       schemaVersion: appStateReleases.agentNames.version,
       table: globalPreferencesV23,
     }),
+    tableVersion({
+      migration: rebuildTable({ from: globalPreferencesV23, to: globalPreferencesV24 }),
+      schemaVersion: appStateReleases.sidebarFolders.version,
+      table: globalPreferencesV24,
+    }),
   ],
-  current: globalPreferencesV23,
+  current: globalPreferencesV24,
 });
 
 /** One row per tag of the live global `markTags` preference, in keybind order. */
@@ -1032,7 +1079,7 @@ const globalMarkTagsHistory = defineTableHistory({
 });
 
 /** One row per detail the live global `threadDetailsHidden` preference hides, by display and status. */
-const globalThreadHiddenDetails = defineTable("global_thread_hidden_details", {
+const globalThreadHiddenDetailsV1 = defineTable("global_thread_hidden_details", {
   owner_key: enumText("threadDetailsHidden").notNull().default("threadDetailsHidden"),
   owner_deleted: booleanInteger().notNull().default(0),
   surface: enumText("rows", "subagentTabs").notNull(),
@@ -1051,13 +1098,53 @@ const globalThreadHiddenDetails = defineTable("global_thread_hidden_details", {
     check(sql`${table.owner_deleted} = ${literal(0)}`),
   ],
 }));
+/** Closed sidebar folders became a display of their own. */
+const globalThreadHiddenDetails = defineTable("global_thread_hidden_details", {
+  owner_key: enumText("threadDetailsHidden").notNull().default("threadDetailsHidden"),
+  owner_deleted: booleanInteger().notNull().default(0),
+  surface: enumText("rows", "subagentTabs", "folders").notNull(),
+  status: enumText("working", "needsAttention", "finished").notNull(),
+  detail: enumText(
+    "questionnaires", "draft", "draftFiles", "heldAgentMessages", "todos", "feedback", "proposals", "claims", "stash", "time",
+  ).notNull(),
+}, table => ({
+  constraints: [
+    primaryKey([table.owner_key, table.surface, table.status, table.detail]),
+    foreignKey([table.owner_key, table.owner_deleted], {
+      columns: ["key", "deleted"],
+      onDelete: "CASCADE",
+      table: "global_preferences",
+    }),
+    check(sql`${table.owner_deleted} = ${literal(0)}`),
+  ],
+}));
 const globalThreadHiddenDetailsHistory = defineTableHistory({
   current: globalThreadHiddenDetails,
-  versions: [tableVersion({
-    migration: createTable(globalThreadHiddenDetails),
-    schemaVersion: appStateReleases.threadDetailsHidden.version,
-    table: globalThreadHiddenDetails,
-  })],
+  versions: [
+    tableVersion({
+      migration: createTable(globalThreadHiddenDetailsV1),
+      schemaVersion: appStateReleases.threadDetailsHidden.version,
+      table: globalThreadHiddenDetailsV1,
+    }),
+    tableVersion({
+      migration: rebuildTable({ from: globalThreadHiddenDetailsV1, to: globalThreadHiddenDetails }),
+      schemaVersion: appStateReleases.sidebarFolders.version,
+      table: globalThreadHiddenDetails,
+    }),
+    // Its own release: a list the user already wrote predates folders, so it starts them on the fresh-install defaults.
+    tableVersion({
+      migration: sqlData([`INSERT OR IGNORE INTO global_thread_hidden_details (owner_key, owner_deleted, surface, status, detail)
+          SELECT 'threadDetailsHidden', 0, 'folders', defaults.status, defaults.detail
+          FROM global_preferences, (
+            SELECT 'working' AS status, 'stash' AS detail UNION ALL SELECT 'working', 'draft' UNION ALL SELECT 'working', 'todos'
+            UNION ALL SELECT 'needsAttention', 'draft' UNION ALL SELECT 'needsAttention', 'todos' UNION ALL SELECT 'needsAttention', 'stash'
+            UNION ALL SELECT 'finished', 'feedback' UNION ALL SELECT 'finished', 'stash'
+          ) AS defaults
+          WHERE global_preferences.key = 'threadDetailsHidden' AND global_preferences.deleted = 0`]),
+      schemaVersion: appStateReleases.sidebarFolderDetails.version,
+      table: globalThreadHiddenDetails,
+    }),
+  ],
 });
 
 const projectPreferencesV1 = defineTable("project_preferences", {

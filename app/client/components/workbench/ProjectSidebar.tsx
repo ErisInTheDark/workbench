@@ -22,7 +22,7 @@ import {
 } from "./workbench-class-names";
 import { EllipsisIcon, FolderClosedIcon, HomeIcon, ProjectIcon, type IconProps } from "./workbench-icons";
 import WorkbenchDaemonStartupFailure from "./WorkbenchDaemonStartupFailure";
-import WorkbenchProjectIcon from "./WorkbenchProjectIcon";
+import WorkbenchProjectIconStrip from "./WorkbenchProjectIconStrip";
 import { useWorkbenchSidebarPreferences } from "./workbench-sidebar-preferences-context";
 import WorkbenchProjectListItem from "./WorkbenchProjectListItem";
 import WorkbenchSidebarSectionDisclosure from "./WorkbenchSidebarSectionDisclosure";
@@ -30,7 +30,6 @@ import WorkbenchThreadStatusCounts from "./WorkbenchThreadStatusCounts";
 import WorkbenchThreadStatusCountsButton from "./WorkbenchThreadStatusCountsButton";
 import { useWorkbenchClientController } from "./workbench-client-context";
 import useSidebarMotion from "./sidebar/use-sidebar-motion";
-import { swapMotionClassName } from "../../tailwind/enter-motion-classes";
 
 type FolderTarget = { daemonId: DaemonId; projectId: ProjectId };
 
@@ -89,24 +88,10 @@ function projectFolderMenu(
 
 const SUMMARY_ICON_LIMIT = 7;
 
-/** The collapsed summary's icon strip; past the limit, the last slot counts the rest. */
+/** The collapsed summary's icon strip. */
 function SelectedProjectIcons({ entries }: { entries: readonly DisplaySidebarProject[] }) {
-  const overflow = entries.length > SUMMARY_ICON_LIMIT;
-  const shown = overflow ? entries.slice(0, SUMMARY_ICON_LIMIT - 1) : entries;
   return (
-    <span className="flex shrink-0 items-center gap-1.5">
-      {shown.map(entry => (
-        <span className={`inline-flex ${swapMotionClassName}`} key={entry.project.id}><WorkbenchProjectIcon project={entry.project} /></span>
-      ))}
-      {overflow ? (
-        <span className={`
-          inline-flex size-5 shrink-0 items-center justify-center rounded-[0.3rem] border border-fg/10
-          text-[0.6rem] font-semibold leading-none text-fg/muted ${swapMotionClassName}
-        `} key={entries.length}>
-          +{entries.length - shown.length}
-        </span>
-      ) : null}
-    </span>
+    <WorkbenchProjectIconStrip limit={SUMMARY_ICON_LIMIT} projects={entries.map(entry => entry.project)} />
   );
 }
 

@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - default WorkbenchThreadPriorityDropZone: expose one sidebar priority group as a temporary drag target with an empty-group affordance, offered only to rows that may take that priority.
+ * - default WorkbenchThreadPriorityDropZone: expose one sidebar priority group as a temporary row-sized drag landing, offered only to rows that may take that priority.
+ * - ThreadDropPill: a row-sized dashed landing for a sidebar drag, accent while selected.
  */
 "use client";
 
@@ -12,11 +13,36 @@ import {
 } from "../../workbench/layout/workbench-drag";
 import type { WorkbenchThreadPriority } from "workbench-shared/workbench/thread/thread-state";
 import DropTarget from "./drag/DropTarget";
+import { OpenThreadIcon, PinIcon, SnoozedThreadIcon } from "./workbench-icons";
 
 function isCompatible(payload: WorkbenchDragPayload, priority: WorkbenchThreadPriority): payload is WorkbenchThreadRowDragPayload {
   return isWorkbenchThreadRowDragPayload(payload)
     && payload.section !== priority
     && payload.priorities.includes(priority);
+}
+
+const PILLS: Record<WorkbenchThreadPriority, { Icon: typeof PinIcon; label: string }> = {
+  pinned: { Icon: PinIcon, label: "Pin" },
+  main: { Icon: OpenThreadIcon, label: "Back to the list" },
+  snoozed: { Icon: SnoozedThreadIcon, label: "Snooze" },
+};
+
+/** A row-sized landing a drag can take: dashed while offered, accent while a drop would land on it. */
+export function ThreadDropPill({ Icon, label, selected }: { Icon: typeof PinIcon; label: string; selected: boolean }) {
+  return (
+    <div
+      aria-hidden="true"
+      className={`
+        pointer-events-none flex min-h-8 items-center gap-2 rounded-[0.8rem] border border-dashed px-2 text-[0.8rem] font-medium
+        transition-[background-color,border-color,color,opacity,transform] duration-surface-exit ease-surface
+        starting:(opacity-0 scale-y-75) motion-reduce:transition-none
+        ${selected ? "border-accent bg-accent-soft text-accent" : "border-fg/15 text-fg/muted"}
+      `}
+    >
+      <Icon size={16} />
+      <span className="truncate">{label}</span>
+    </div>
+  );
 }
 
 export default function WorkbenchThreadPriorityDropZone({
@@ -28,31 +54,18 @@ export default function WorkbenchThreadPriorityDropZone({
   onDrop: (payload: WorkbenchThreadRowDragPayload) => void;
   priority: WorkbenchThreadPriority;
 }) {
-  const active = Boolean(activePayload && isCompatible(activePayload, priority));
-  if (!active) return null;
-  const label = `move to ${priority}`;
+  if (!activePayload || !isCompatible(activePayload, priority)) return null;
+  const { Icon, label } = PILLS[priority];
   return (
     <DropTarget
-      className="relative h-1 rounded-full"
+      className="relative my-1"
       dropTargetId={WORKBENCH_THREAD_PRIORITY_DROP_TARGET_ID}
       enabled={(payload) => isCompatible(payload, priority)}
       onDrop={(payload) => { if (isCompatible(payload, priority)) onDrop(payload); }}
-      preview={() => ({ action: priority, label })}
-      range={{ x: 16, y: 6 }}
+      preview={() => ({ action: priority, label: `move to ${priority}` })}
       selectionPriority={10}
     >
-      {({ selected }) => (
-        <div
-          aria-hidden="true"
-          className={`
-            pointer-events-none absolute inset-0 rounded-full
-            transition-[background-color,transform,opacity] duration-200 ease-out
-            starting:(scale-x-0 opacity-0) motion-reduce:transition-none
-            ${selected ? "scale-y-150 bg-accent" : "bg-fg/10"}
-          `}
-          data-thread-priority-drop-target={priority}
-        />
-      )}
+      {({ selected }) => <div data-thread-priority-drop-target={priority}><ThreadDropPill Icon={Icon} label={label} selected={selected} /></div>}
     </DropTarget>
   );
 }

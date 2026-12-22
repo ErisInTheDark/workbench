@@ -50,6 +50,8 @@ const appStateReleases = Object.freeze({
   retiredDraftImageContent: release(40, "215f1356ce70a389b1e28f7652efd27a2d7a0fb28f62f637184e30b6ad3e451a"),
   threadDetailsHidden: release(41, "da7458b8758f78f4e61a93e2f04fc4d21eb2a4f2c5af27efae172be0f43563d8"),
   agentNames: release(42, "fc7350caf37412af3f7f97305fa5f256f60cc270933bd525046e8ff42177d413"),
+  sidebarFolders: release(43, "2da9c5c74ac32a1b7a1eb3bb233631dab284f193a7ef4dddbbfab40b98bc8c07"),
+  sidebarFolderDetails: release(44, "947b451421d8d7c07ad277b423eb6b4c2452befe63be1e78e6a1b0e5df4f7c45"),
 });
 
 export default appStateReleases;

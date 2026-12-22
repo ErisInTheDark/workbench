@@ -32,27 +32,27 @@ const ACTION_ICONS = {
 export default function WorkbenchDragProvider ({ children, controller: suppliedController }: { children: ReactNode; controller?: WorkbenchDragController }) {
   const ownedController = useMemo(() => suppliedController ?? new WorkbenchDragController(), [suppliedController]);
   const snapshot = useSyncExternalStore(ownedController.subscribe, ownedController.getSnapshot, ownedController.getSnapshot);
+  const preview = snapshot.targetPreview;
+  const PreviewIcon = preview ? ACTION_ICONS[preview.action] : null;
   useEffect(() => () => { if (!suppliedController) ownedController.dispose(); }, [ownedController, suppliedController]);
   useEffect(() => ownedController.observeFileDrags(), [ownedController]);
+  // One chip: what is dragged, swapped for what the drop would do while over a target.
   return (
     <WorkbenchDragContext.Provider value={ownedController}>
       {children}
       {snapshot.active ? (
         <div
           aria-hidden="true"
-          className="pointer-events-none fixed z-50 flex flex-col gap-1 items-start whitespace-nowrap"
+          className={`
+            pointer-events-none fixed z-50 inline-flex max-w-[20rem] items-center whitespace-nowrap rounded-[0.7rem] px-2.5 py-1.5
+            text-[0.78rem] shadow-float backdrop-blur bg-[color-mix(in_srgb,var(--bg)_90%,transparent)]
+          `}
           style={{ left: 0, top: 0, transform: `translate3d(${snapshot.x + 12}px, ${snapshot.y + 12}px, 0)` }}
         >
-          <span className="max-w-[18rem] truncate rounded-[0.7rem] bg-[color-mix(in_srgb,var(--bg)_88%,transparent)] px-3 py-1.5 text-[0.78rem] font-medium text-text shadow-float backdrop-blur">{snapshot.label}</span>
-          {snapshot.targetPreview ? (() => {
-            const ActionIcon = ACTION_ICONS[snapshot.targetPreview.action];
-            return (
-              <span className="inline-flex shrink-0 items-center gap-1 px-3 py-1.5 text-[0.92rem] font-bold text-accent border border-[color-mix(in_srgb,var(--text)_18%,transparent)] rounded-full bg-[color-mix(in_srgb,var(--bg)_8%,transparent)] backdrop-blur">
-                <ActionIcon size={14} />
-                {snapshot.targetPreview.label}
-              </span>
-            );
-          })() : null}
+          {preview && PreviewIcon ? <span className={`inline-flex max-w-full items-center gap-1.5 ${preview.action === "wait" ? "text-thread-attention-secondary" : "text-accent"}`}>
+            <PreviewIcon className="shrink-0" size={14} />
+            <span className="truncate font-medium first-letter:uppercase">{preview.label}</span>
+          </span> : <span className="max-w-full truncate font-medium text-text">{snapshot.label}</span>}
         </div>
       ) : null}
     </WorkbenchDragContext.Provider>

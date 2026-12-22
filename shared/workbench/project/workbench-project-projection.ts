@@ -10,10 +10,11 @@
  * - preferredTaskLaunchTarget: the same choice skipping daemon projects, for new tasks.
  * - projectLogicalSummaries/LogicalProjectSummary: combine source-qualified thread summaries and the app's pinned rows without rewriting ids.
  * - projectLogicalGroups: combine daemon placement and app drafts into ordered cross-daemon project groups.
- * - projectLogicalThreadRows/projectLogicalThreadDisplayOrder/projectLogicalHomeDisplayOrder/projectLogicalPinnedDisplayOrder: retain sources and app-owned layouts.
+ * - projectLogicalThreadRows/projectLogicalThreadDisplayOrder/projectLogicalHomeDisplayOrder: retain sources and app-owned layouts.
  * - projectPresentationDraftRow: one listed presentation draft as a sidebar row; in-flight launches stand in for their thread.
  * - WorkbenchProjectedThreadRow/projectWorkspaceThreadMember/materializeWorkspaceThreadRow: rows as sidebar members and back.
- * - projectWorkbenchThreadMembership: members, combined home placement keys and saved folders for listed projects.
+ * - projectWorkbenchThreadMembership: members, combined home placement keys (unpinned working threads tucked for their turn,
+ *   home folders) and saved folders for listed projects.
  */
 import { presentationDraftAttachmentUrl, type PresentationSnapshot } from "workbench-shared/state/workbench-presentation-state";
 import type { WorkbenchLogicalProject, WorkbenchLogicalProjectSummary, WorkbenchLogicalThreadRow, WorkbenchProjectOption } from "workbench-shared/types";
@@ -29,14 +30,13 @@ import type { WorkbenchDraftLaunchStage } from "workbench-shared/workbench/threa
 import {
   createDraftTitle, createWorkbenchPinnedThreadSummaryEntry, WorkbenchThreadDraftSchema, type DraftReferenceKind,
 } from "workbench-shared/workbench/thread/thread-state";
-import { getThreadSidebarGroup } from "workbench-shared/workbench/thread/thread-state";
+import { isThreadTuckedForTurn } from "workbench-shared/workbench/thread/thread-state";
 import {
   compareThreadSidebarEntries, getWorkbenchThreadDisplayKey, getWorkbenchThreadDisplaySection,
   type WorkbenchThreadDisplayOrder,
 } from "workbench-shared/workbench/thread/thread-display-order";
 import { getWorkbenchThreadFolderKey } from "workbench-shared/workbench/thread/thread-display-order";
 import { DraftIdSchema, FolderIdSchema } from "workbench-shared/workbench/identity";
-import { getProjectQualifiedThreadDisplayKey } from "workbench-shared/workbench/thread/thread-display-layout";
 import {
   getWorkbenchHomeThreadKey, projectWorkbenchHomeThreadList, partitionSnoozedThreadItems,
   type WorkbenchHomeThreadDisplayItem, type WorkbenchHomeThreadDisplayOrder,
@@ -44,8 +44,9 @@ import {
 import { sidebarRowKey, type WorkbenchThreadSidebarRow } from "workbench-shared/workbench/thread/thread-sidebar-row";
 import { ThreadSnooze } from "workbench-shared/workbench/thread/thread-snooze";
 import ThreadPlacement from "workbench-shared/workbench/thread/thread-placement";
+import { HomeFolders } from "workbench-shared/workbench/thread/home-folders";
 import type {
-  WorkspaceThreadMember, WorkspaceThreadPlacementItem, WorkspaceThreadRows,
+  WorkspaceThreadHomeFolder, WorkspaceThreadMember, WorkspaceThreadPlacementItem, WorkspaceThreadRows,
 } from "workbench-shared/workbench/workspace/workspace-observation";
 
 /** Each reference kind once, in first-seen order. */
@@ -93,46 +94,6 @@ export function projectLogicalHomeDisplayOrder(
     ]));
   }
   return order;
-}
-
-export function projectLogicalPinnedDisplayOrder(
-  rows: readonly WorkbenchLogicalThreadRow[],
-  presentation: PresentationSnapshot,
-): WorkbenchThreadDisplayOrder {
-  const byThread = new Map<string, WorkbenchLogicalThreadRow>(rows.flatMap(row => row.entry.entryKind === "draft" ? [] : [[
-    `${row.location.daemonId}/${row.location.projectId}/${row.entry.threadId}`, row,
-  ] as const]));
-  const byDraft = new Map<string, WorkbenchLogicalThreadRow>(rows.flatMap(row => row.entry.entryKind === "draft"
-    ? [[row.entry.draft.draftId, row] as const] : []));
-  const members = presentation.members.filter(member => member.scope === "pinned")
-    .sort((left, right) => left.position - right.position)
-    .flatMap(member => {
-      const row = member.kind === "draft" ? byDraft.get(member.draftId ?? "")
-        : member.thread ? byThread.get(
-          `${member.thread.location.daemonId}/${member.thread.location.projectId}/${member.thread.threadId}`,
-        ) : null;
-      return row && getThreadSidebarGroup(row.entry) === "pinned" ? [{
-        folderId: member.folderId,
-        key: getProjectQualifiedThreadDisplayKey(row.logicalProjectId, getWorkbenchThreadDisplayKey(row.entry)),
-      }] : [];
-    });
-  const folders = presentation.folders.filter(folder => folder.scope === "pinned").flatMap(folder => {
-    const threadKeys = members.filter(member => member.folderId === folder.id).map(member => member.key);
-    return threadKeys.length ? [{
-      folderId: FolderIdSchema.parse(folder.id), section: "pinned" as const,
-      title: folder.title, threadKeys,
-    }] : [];
-  });
-  const keys = members.map(member => {
-    const folder = folders.find(candidate => candidate.threadKeys.includes(member.key));
-    return folder ? getWorkbenchThreadFolderKey(folder.folderId) : member.key;
-  }).filter((key, index, all) => all.indexOf(key) === index);
-  return {
-    ...(folders.length ? { folders } : {}),
-    ...(keys.length ? { pinned: Object.fromEntries(keys.map((key, index) => [
-      key, { above: keys.slice(0, index), below: keys.slice(index + 1) },
-    ])) } : {}),
-  };
 }
 
 export function projectLogicalThreadDisplayOrder(
@@ -300,27 +261,71 @@ export function projectWorkbenchThreadMembership(
     ? { kind: "folder", projectId: value.projectId, folder: value.folder, keys: value.threadKeys }
     : { kind: "thread", key: value.entry.threadKey };
   const snoozed = partitionSnoozedThreadItems(list.snoozedItems);
-  const placement = {
+  const tucked = tuckWorkingThreads({
     main: list.mainEntries.map(entry => entry.threadKey),
     archived: list.archivedEntries.map(entry => entry.threadKey),
     pinned: list.pinnedItems.map(item),
     snoozed: snoozed.snoozedItems.map(item),
     working: snoozed.workingEntries.map(entry => entry.threadKey),
     settled: list.settledItems.map(item),
-  };
+  }, new Map(logical.map(row => [getWorkbenchHomeThreadKey(row.logicalProjectId, row.entry) as string, row.entry])));
+  const placement = { ...tucked, homeFolders: projectHomeFolders(logical, presentation) };
   return {
     ...(settledLimit === undefined
       ? { members: rows.map(projectWorkspaceThreadMember), placement }
       : listedMembership(rows, placement, settledLimit)),
     folders: {
-      pinned: projectLogicalPinnedDisplayOrder(logical, presentation).folders ?? [],
       projects: Object.fromEntries([...projectOrders].map(([projectId, order]) => [projectId, order.folders ?? []])),
     },
   };
 }
 
+/**
+ * Stored home folders as placement keys. Members this app doesn't observe right now stay stored; a folder shows once at
+ * least two of its members are listed.
+ */
+function projectHomeFolders(
+  rows: readonly WorkbenchLogicalThreadRow[],
+  presentation: PresentationSnapshot,
+): WorkspaceThreadHomeFolder[] {
+  const homeKeys = new Map<string, string>();
+  for (const row of rows) {
+    if (row.entry.entryKind === "subagent") continue;
+    homeKeys.set(getWorkbenchThreadDisplayKey(row.entry), getWorkbenchHomeThreadKey(row.logicalProjectId, row.entry));
+  }
+  const homeKey = (key: string) => homeKeys.get(key) ?? null;
+  return (presentation.homeFolders ?? []).flatMap(folder => {
+    const keys = folder.keys.flatMap(key => homeKeys.get(key) ?? []);
+    return keys.length >= 2 ? [{
+      folderId: folder.folderId, title: folder.title, keys,
+      ...(folder.priority ? { priority: folder.priority } : {}),
+      ...(folder.priority === "pinned" ? {
+        pinnedBeforeKey: folder.pinnedBeforeKey ? HomeFolders.pinnedItemKey(folder.pinnedBeforeKey, homeKey) : null,
+      } : {}),
+    }] : [];
+  });
+}
+
 const placementKeys = (items: readonly WorkspaceThreadPlacementItem[]) =>
   items.flatMap(entry => entry.kind === "thread" ? [entry.key] : entry.keys);
+
+/**
+ * Unpinned working threads tuck into `working` for their turn; main keeps their spot in the active order, so a folder
+ * of working threads still sits in the active list.
+ */
+function tuckWorkingThreads(
+  placement: WorkspaceThreadRows["placement"],
+  entries: ReadonlyMap<string, WorkbenchThreadSidebarRow>,
+): WorkspaceThreadRows["placement"] {
+  const tucked = placement.main.filter(key => isThreadTuckedForTurn(entries.get(key)));
+  if (!tucked.length) return placement;
+  const working = [...placement.working ?? [], ...tucked].sort((left, right) => {
+    const a = entries.get(left);
+    const b = entries.get(right);
+    return a && b ? compareThreadSidebarEntries(a, b) : 0;
+  });
+  return { ...placement, working };
+}
 
 /**
  * Only what the sidebar shows crosses to the browser: settled threads up to the page it asked for, and no subagent

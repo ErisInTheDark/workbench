@@ -89,6 +89,7 @@ import { subagentShellPolicySchemaHistory } from "../lib/workbench/database/sche
 import { threadInstructionOverlaySchemaHistory } from "../lib/workbench/database/schema/thread-instruction-overlay-schema.ts";
 import { openCodeProviderSchemaHistory } from "../lib/workbench/database/schema/opencode-provider-schema.ts";
 import { threadAgentNameSchemaHistory } from "../lib/workbench/database/schema/thread-agent-name-schema.ts";
+import { threadPromotionSchemaHistory } from "../lib/workbench/database/schema/thread-promotion-schema.ts";
 import {
   threadPayloadRetentionSchemaHistory,
   threadPayloadRetentionTables,
@@ -182,6 +183,7 @@ export function defineRelationalThreadStateSchema(schemaVersion: number) {
       threadGrantSchemaHistory,
       threadUsageLimitSchemaHistory,
       threadAgentNameSchemaHistory,
+      threadPromotionSchemaHistory,
     ],
   });
 }

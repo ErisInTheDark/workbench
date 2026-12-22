@@ -3,6 +3,7 @@
  * - WorkbenchTheme: available themes.
  * - WorkbenchThreadAnimationStyle: how streamed thread text, items and blocks animate in.
  * - WorkbenchAgentNamesPlacement: how prominently agents' names show.
+ * - WorkbenchSidebarFolderHeader: how a closed sidebar folder's header draws.
  * - WorkbenchEditorFontFamily: editor font choices.
  * - WorkbenchViewableFileOpenDestination: where a file kind with a Workbench view opens.
  * - WorkbenchOtherFileOpenDestination: where files without a Workbench view open.
@@ -24,6 +25,7 @@ import type { ThreadDetailHidden } from "./thread-details";
 export type WorkbenchTheme = "default" | "magical-girl" | "winter";
 export type WorkbenchThreadAnimationStyle = "soft" | "calm" | "ink" | "pop" | "glide" | "glow" | "typewriter";
 export type WorkbenchAgentNamesPlacement = "prominent" | "tooltips";
+export type WorkbenchSidebarFolderHeader = "row" | "heading";
 export type WorkbenchEditorFontFamily = "sans" | "serif" | "mono";
 export type WorkbenchViewableFileOpenDestination = "workbench" | "vscode";
 export type WorkbenchOtherFileOpenDestination = "vscode" | "none";
@@ -32,11 +34,12 @@ export type WorkbenchSettingKey =
   | "theme" | "editorFontFamily" | "editorSpellCheck" | "composerSpellCheck"
   | "editorFontSize" | WorkbenchFileOpenSettingKey | "gitPeerSyncMode"
   | "showUnopenableFiles" | "threadAnimationStyle" | "threadAnimationPerParagraph" | "threadCodeBlockWrap" | "threadCodeDetails"
-  | "threadModeDenials" | "threadUnknownToolCalls" | "userName" | "markTags" | "threadDetailsHidden" | "agentNames";
+  | "threadModeDenials" | "threadUnknownToolCalls" | "userName" | "markTags" | "threadDetailsHidden" | "agentNames"
+  | "sidebarFolderHeader";
 
 const GLOBAL_ONLY_SETTING_KEYS = [
   "threadAnimationStyle", "threadAnimationPerParagraph", "threadModeDenials", "threadUnknownToolCalls", "threadDetailsHidden",
-  "agentNames",
+  "agentNames", "sidebarFolderHeader",
 ] as const;
 /** Personal preferences that projects never override. */
 export type WorkbenchGlobalOnlySettingKey = typeof GLOBAL_ONLY_SETTING_KEYS[number];
@@ -66,13 +69,15 @@ export interface WorkbenchGlobalSettings {
   /** Suggest-mode tags in keybind order: position 0 is Alt+1, position 9 is Alt+0. */
   markTags: readonly MarkTag[];
   showUnopenableFiles: boolean;
+  /** How a closed sidebar folder's header draws: like a thread with its details, or one quiet heading line. */
+  sidebarFolderHeader: WorkbenchSidebarFolderHeader;
   theme: WorkbenchTheme;
   threadAnimationStyle: WorkbenchThreadAnimationStyle;
   /** Streaming text reveals block by block: each block shows once complete, headings and containers with their first complete content. */
   threadAnimationPerParagraph: boolean;
   threadCodeBlockWrap: boolean;
   threadCodeDetails: boolean;
-  /** Details sidebar rows and subagent tabs leave out, per status. */
+  /** Details sidebar rows, subagent tabs and closed folders leave out, per status. */
   threadDetailsHidden: readonly ThreadDetailHidden[];
   /** Show tool calls a workflow mode or lock refused. */
   threadModeDenials: boolean;
@@ -105,6 +110,13 @@ export const WORKBENCH_SETTING_DEFINITIONS: { [K in WorkbenchSettingKey]: Workbe
     options: [
       { description: "Names lead titles in thread rows, tabs and thread links.", label: "Before titles", value: "prominent" },
       { description: "Rows, tabs and thread links show titles; hover cards still name the agent.", label: "In hover cards only", value: "tooltips" },
+    ],
+  },
+  sidebarFolderHeader: {
+    description: "", key: "sidebarFolderHeader", label: "Folder header", type: "select",
+    options: [
+      { description: "Two lines with the folder's status and details.", label: "Like a thread", value: "row" },
+      { description: "One quiet line with its top status and thread count.", label: "Heading", value: "heading" },
     ],
   },
   gitPeerSyncMode: {

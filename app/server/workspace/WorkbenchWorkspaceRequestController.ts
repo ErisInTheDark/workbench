@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchWorkspaceRequestController: own one app caller's named query interests (incl. retargetable thread summary batches each daemon answers whole, projected once per burst of answers, project selections and rows, and folder peer sync) and publication fences; thread rows carry the app's pins and snoozes; parents' observations gain their children from other daemons; threads networked beyond this app's reach open only as summaries.
+ * - default WorkbenchWorkspaceRequestController: own one app caller's named query interests (incl. retargetable thread summary batches each daemon answers whole, projected once per burst of answers, project selections and rows, and folder peer sync) and publication fences; thread rows carry the app's pins and snoozes; promoted threads join their parent's home folder once; parents' observations gain their children from other daemons; threads networked beyond this app's reach open only as summaries.
  */
 import {
   RETARGETABLE_QUERY_KINDS, WorkspaceObserveSchema, WorkspaceReleaseSchema, WorkspaceRetargetSchema, applyThreadSummariesPatch,
@@ -32,6 +32,7 @@ import type WorkbenchWorkspaceController from "./WorkbenchWorkspaceController";
 import type WorkbenchWorkspaceThreads from "./WorkbenchWorkspaceThreads";
 import type WorkbenchThreadPlacementController from "../state/WorkbenchThreadPlacementController";
 import ThreadPlacement from "workbench-shared/workbench/thread/thread-placement";
+import { HomeFolders } from "workbench-shared/workbench/thread/home-folders";
 import type WorkbenchGitPeerSync from "./WorkbenchGitPeerSync";
 import type WorkbenchWorkspaceDrafts from "./WorkbenchWorkspaceDrafts";
 import { z } from "workbench-shared/schema";
@@ -45,7 +46,7 @@ import {
   WorkspaceLayoutRequestSchema, type WorkspaceLayoutRequest,
 } from "workbench-shared/workbench/workspace/workspace-commands";
 import {
-  createPresentationLayoutMutation, editPresentationHomeOrder, editPresentationPinnedOrder, editPresentationProjectOrder,
+  createPresentationLayoutMutation, editPresentationHomeOrder, editPresentationProjectOrder,
 } from "../state/workbench-presentation-layout";
 import {
   getWorkbenchThreadDisplayKey, getWorkbenchThreadDisplaySection,
@@ -136,6 +137,7 @@ function isLiveBaseline(event: WorkbenchDaemonTranscriptEvent) {
 export default class WorkbenchWorkspaceRequestController {
   private readonly interests = new Map<string, Interest>();
   private readonly pendingRefresh = new Set<Interest>();
+  private readonly sentPromotions = new Set<string>();
   /** Summary batches whose daemon answers changed since the last projection this turn. */
   private readonly deferredRefresh = new Set<Interest>();
   private refreshing = false;
@@ -203,8 +205,7 @@ export default class WorkbenchWorkspaceRequestController {
     }
     let rows = [...byIdentity.values()];
     let changePriority: (() => Promise<number>) | null = null;
-    if ((request.action === "homeEdit" || request.action === "projectEdit" || request.action === "pinnedEdit")
-      && "sourceKey" in request.intent) {
+    if ((request.action === "homeEdit" || request.action === "projectEdit") && "sourceKey" in request.intent) {
       const sourceKey = request.intent.sourceKey;
       const source = rows.find(row => request.action === "projectEdit"
         ? row.logicalProjectId === request.logicalProjectId && getWorkbenchThreadDisplayKey(row.entry) === sourceKey
@@ -212,8 +213,7 @@ export default class WorkbenchWorkspaceRequestController {
       const folderKey = request.action === "homeEdit"
         ? parseProjectQualifiedThreadDisplayKey(sourceKey)?.threadKey : sourceKey;
       if (!source && !folderKey?.startsWith("folder:")) throw new Error("The layout's source row is no longer observed.");
-      const section = request.action === "homeEdit" ? request.intent.section
-        : request.action === "projectEdit" ? request.intent.section : "pinned";
+      const section = request.intent.section;
       if (source && getWorkbenchThreadDisplaySection(source.entry) !== section) {
         if (section === "settled" || !isWorkbenchThreadPriorityAvailable(source.entry, section)) {
           throw new Error("This thread cannot move to that section.");
@@ -238,6 +238,10 @@ export default class WorkbenchWorkspaceRequestController {
     }
     const layouts: Array<ReturnType<typeof createPresentationLayoutMutation>> = [];
     switch (request.action) {
+      case "homeFolderEdit":
+        return this.options.presentation.mutate({
+          kind: "editHomeFolders", expectedRevision: snapshot.revision, edit: HomeFolders.storedEdit(request.intent),
+        });
       case "homeEdit":
         layouts.push(...editPresentationHomeOrder(snapshot, rows, request.intent)
           .map(selection => createPresentationLayoutMutation(snapshot, rows, selection)));
@@ -254,19 +258,10 @@ export default class WorkbenchWorkspaceRequestController {
       case "homeSave":
         layouts.push(createPresentationLayoutMutation(snapshot, rows, { scope: "home", logicalProjectId: null, order: request.order }));
         break;
-      case "pinnedSave":
-        layouts.push(createPresentationLayoutMutation(snapshot, rows, { scope: "pinned", logicalProjectId: null, order: request.order }));
-        break;
       case "projectEdit": {
         const order = editPresentationProjectOrder(snapshot, request.logicalProjectId, rows, request.intent);
         if (!order) throw new Error("Project layout position is no longer available.");
         layouts.push(createPresentationLayoutMutation(snapshot, rows, { scope: "project", logicalProjectId: request.logicalProjectId, order }));
-        break;
-      }
-      case "pinnedEdit": {
-        const order = editPresentationPinnedOrder(snapshot, rows, request.intent);
-        if (!order) throw new Error("Pinned layout position is no longer available.");
-        layouts.push(createPresentationLayoutMutation(snapshot, rows, { scope: "pinned", logicalProjectId: null, order }));
         break;
       }
     }
@@ -782,7 +777,7 @@ export default class WorkbenchWorkspaceRequestController {
       case "projectSelection": return { ...base, kind: "projectSelection" };
       case "projectGroups": return { ...base, kind: "projectGroups", data: this.options.workspace.getProjectGroups().data };
       case "projectThreads": return { ...base, kind: "projectThreads", data: {
-        members: [], projects: [], folders: { pinned: [], projects: {} },
+        members: [], projects: [], folders: { projects: {} },
         placement: { main: [], archived: [], pinned: [], snoozed: [], settled: [] },
       } };
       case "archivedThreads": return { ...base, kind: "archivedThreads", data: { members: [], projects: [] } };
@@ -1449,6 +1444,7 @@ export default class WorkbenchWorkspaceRequestController {
       }
     }
     interest.threadRows = rows;
+    this.groupPromotedThreads(rows);
     const discoveryPending = !projects.length && (workspace.catalogues.length === 0
       || workspace.catalogues.some(source => source.phase === "pending" || source.phase === "stale"));
     const failure = projects.find(project => project.failure)?.failure ?? null;
@@ -1456,6 +1452,31 @@ export default class WorkbenchWorkspaceRequestController {
       phase: !discoveryPending && projects.every(project => project.phase === "current") ? "current"
         : rows.length ? "stale" : failure ? "failed" : "pending",
       failure, data: { ...projectWorkbenchThreadMembership(rows, presentation, { settledLimit: query.settledLimit }), projects } });
+  }
+
+  /**
+   * A promoted thread joins its parent's home folder, or a new one named after the parent, once: the presentation
+   * store keeps a receipt, and this caller sends each thread once.
+   */
+  private groupPromotedThreads(rows: readonly WorkbenchProjectedThreadRow[]) {
+    const titles = new Map(rows.flatMap(row => row.entry.entryKind === "thread" ? [[row.entry.threadId as string, row.entry.title] as const] : []));
+    const promotions = rows.flatMap(({ entry, logicalProjectId }) => {
+      if (entry.entryKind !== "thread" || !entry.promotedFrom || !logicalProjectId || this.sentPromotions.has(entry.threadId)) return [];
+      this.sentPromotions.add(entry.threadId);
+      const title = (titles.get(entry.promotedFrom) ?? entry.title).trim().slice(0, 80).trim() || "New folder";
+      return [{ threadId: entry.threadId, parentThreadId: entry.promotedFrom, folderId: randomUUID(), title }];
+    });
+    if (!promotions.length) return;
+    // Projection runs inside presentation listeners; the write publishes its own revision afterwards.
+    queueMicrotask(() => {
+      try {
+        for (let at = 0; at < promotions.length; at += 200) {
+          this.options.presentation.mutate({ kind: "groupPromotedThreads", promotions: promotions.slice(at, at + 200) });
+        }
+      } catch (error) {
+        this.options.log({ source: "APP", subject: "promoted thread grouping", status: "failed", error });
+      }
+    });
   }
 
   private update(interest: Interest, payload: Payload) {

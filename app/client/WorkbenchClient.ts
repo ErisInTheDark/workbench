@@ -1034,7 +1034,7 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
     updatePresentationProjectLayout: (logicalProjectId, intent) => sidebar.optimistic(
       { kind: "projectLayout", logicalProjectId, intent }, () => presentation.updateProjectLayout(logicalProjectId, intent)),
     updatePresentationHomeLayout: intent => sidebar.optimistic({ kind: "homeLayout", intent }, () => presentation.updateHomeLayout(intent)),
-    updatePresentationPinnedLayout: intent => sidebar.optimistic({ kind: "pinnedLayout", intent }, () => presentation.updatePinnedLayout(intent)),
+    updatePresentationHomeFolders: intent => sidebar.optimistic({ kind: "homeFolders", intent }, () => presentation.updateHomeFolders(intent)),
     createTextFileDocumentPort: (path, explicitLocation) => {
       const location = explicitLocation ?? browseLocation;
       if (!location) throw new Error("Choose a folder before opening an editor.");

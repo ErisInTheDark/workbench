@@ -2,7 +2,7 @@
  * Exports:
  * - useThread: lease one thread store (summary or view interest) and read its summary slice and actions; transcript reads
  *   live on `useTranscript`. Members: `questionnaire` reads a leased store's pending input; `summary` leases one thread's
- *   batched summary for any thread display; `sidebarEntry` reads its project sidebar row; `titleHistory` reads previous
+ *   batched summary for any thread display, `summaries` several at once; `sidebarEntry` reads its project sidebar row; `titleHistory` reads previous
  *   titles through the summary-resolved family with rename/dismiss intent; `fileIndex` reads the owning
  *   folder's file suggestions; `models` reads the owner's account model cache; `attention` reads its questionnaire label; `subagent` reads a thread's subagent
  *   relationship; `ownerLease` holds a thread's owner lookup while mounted; `claimIntersections` reads the thread
@@ -97,6 +97,28 @@ useThread.summary = function useThreadSummary(threadId: string | null) {
   const subscribe = useCallback((listener: () => void) => store && threadId ? store.subscribe(threadId, listener) : NO_SUMMARY_LEASE(),
     [store, threadId]);
   const read = useCallback(() => store && threadId ? store.get(threadId) : null, [store, threadId]);
+  return useSyncExternalStore(subscribe, read, read);
+};
+
+type LocatedSummary = ReturnType<typeof useThread.summary>;
+
+/** Several threads' summaries in `threadIds` order, each leased like `summary`; the list keeps its identity until one changes. */
+useThread.summaries = function useThreadSummaries(threadIds: readonly string[]) {
+  const store = useContext(WorkbenchClientContext)?.mounted?.threadSummaries ?? null;
+  const key = threadIds.join("\n");
+  const last = useRef<readonly LocatedSummary[]>([]);
+  const subscribe = useCallback((listener: () => void) => {
+    if (!store) return NO_SUMMARY_LEASE();
+    const stops = key ? key.split("\n").map(threadId => store.subscribe(threadId, listener)) : [];
+    return () => { for (const stop of stops) stop(); };
+  }, [store, key]);
+  const read = useCallback(() => {
+    const next = key && store ? key.split("\n").map(threadId => store.get(threadId)) : [];
+    const kept = last.current;
+    if (kept.length === next.length && kept.every((summary, index) => summary === next[index])) return kept;
+    last.current = next;
+    return next;
+  }, [store, key]);
   return useSyncExternalStore(subscribe, read, read);
 };
 

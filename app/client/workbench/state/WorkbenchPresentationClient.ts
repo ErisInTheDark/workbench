@@ -19,7 +19,7 @@ import { z } from "workbench-shared/schema";
 import type WorkbenchWorkspaceClient from "../app/WorkbenchWorkspaceClient";
 import type { WorkspaceQueryHandle } from "../app/WorkbenchWorkspaceClient";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
-import type { WorkspaceHomeLayoutIntent, WorkspaceLayoutRequest } from "workbench-shared/workbench/workspace/workspace-commands";
+import type { WorkspaceHomeFolderIntent, WorkspaceHomeLayoutIntent, WorkspaceLayoutRequest } from "workbench-shared/workbench/workspace/workspace-commands";
 import { WorkbenchPresentationIntentSchema, type WorkbenchPresentationIntent } from "workbench-shared/http/workbench-app-rpc";
 
 type LayoutIntent = {
@@ -147,6 +147,10 @@ export default class WorkbenchPresentationClient {
     await this.layout({ action: "homeEdit", intent });
   }
 
+  async updateHomeFolders(intent: WorkspaceHomeFolderIntent) {
+    await this.layout({ action: "homeFolderEdit", intent });
+  }
+
   async saveHomeAndProjectLayouts(logicalProjectId: LogicalProjectId,
     _rows: readonly WorkbenchLogicalThreadRow[], projectOrder: WorkbenchThreadDisplayOrder,
     homeOrder: WorkbenchHomeThreadDisplayOrder) {
@@ -156,20 +160,6 @@ export default class WorkbenchPresentationClient {
   async updateProjectLayout(logicalProjectId: LogicalProjectId,
     intent: Parameters<WorkbenchControls["updatePresentationProjectLayout"]>[1]) {
     await this.layout({ action: "projectEdit", logicalProjectId, intent });
-  }
-
-  async updatePinnedLayout(
-    intent:
-      | { kind: "move"; sourceKey: string; destinationFolderId: string | null; beforeKey: string | null }
-      | { kind: "drop"; sourceKey: string; targetKey: string; destinationFolderId: string | null;
-        folderId?: string }
-      | { kind: "rename"; folderId: string; title: string },
-  ) {
-    await this.layout({ action: "pinnedEdit", intent });
-  }
-
-  async savePinnedLayout(_rows: readonly WorkbenchLogicalThreadRow[], order: WorkbenchThreadDisplayOrder) {
-    await this.layout({ action: "pinnedSave", order });
   }
 
   private async layout(intent: LayoutIntent) {

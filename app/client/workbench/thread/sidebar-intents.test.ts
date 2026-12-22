@@ -53,6 +53,12 @@ const cases: Array<{ name: string; entries: WorkbenchThreadSidebarRow[]; index: 
   { name: "snooze a working thread", index: 1, action: { kind: "snooze", snoozed: true }, entries: [
     sidebarThread(0), sidebarThread(1, { lifecycle: SIDEBAR_WORKING }),
   ] },
+  { name: "unpin a working thread: it tucks into Working and keeps its active spot", index: 1, action: { kind: "pin", pinned: false }, entries: [
+    sidebarThread(0), sidebarThread(1, { lifecycle: SIDEBAR_WORKING, metadata: { archived: false, pinned: true, snoozed: false } }),
+  ] },
+  { name: "pin a working thread: it leaves Working", index: 1, action: { kind: "pin", pinned: true }, entries: [
+    sidebarThread(0), sidebarThread(1, { lifecycle: SIDEBAR_WORKING }),
+  ] },
   { name: "wake", index: 0, action: { kind: "priority", priority: "main" }, entries: [
     sidebarThread(0, { metadata: { archived: false, pinned: false, snoozed: true } }), sidebarThread(1),
   ] },

@@ -3331,6 +3331,7 @@ test("promotion turns an unsettled subagent into a top-level thread that keeps i
     assert.equal(promoted?.entryKind, "thread");
     assert.deepEqual(promoted?.lifecycle, working("child-turn"));
     assert.deepEqual(promoted?.entryKind === "thread" ? promoted.metadata : null, { archived: false, pinned: false, snoozed: false });
+    assert.equal(promoted?.entryKind === "thread" ? promoted.promotedFrom : null, fixtureThreadIds["parent"]);
     assert.deepEqual(await controller.promoteSubagent(project, identity.threadId), { accepted: false }, "promotion is one way");
   } finally {
     await controller.dispose();

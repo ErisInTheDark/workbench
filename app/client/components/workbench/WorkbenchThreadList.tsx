@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - default WorkbenchThreadList: render pinned, main, snoozed-working, snoozed, and settled sections from listing structure or folder sidebars,
+ * - default WorkbenchThreadList: render pinned, main, working, snoozed, and settled sections from listing structure or folder sidebars,
+ *   home folders gathered at their highest member with their lower members in sub-sections, inline or counted,
  *   with New task (also opening a new task seeded with a dropped reference; unavailable while only chats are selected) and
  *   New chat create rows. Settled rows load while
  *   that section shows, placeholders holding their room until they land.
@@ -8,7 +9,8 @@
 "use client";
 
 import {
-  useEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type ReactNode,
+  useEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent,
+  type ReactNode,
 } from "react";
 import type { PresentationSnapshot } from "workbench-shared/state/workbench-presentation-state";
 import type {
@@ -50,6 +52,7 @@ import {
   isWorkbenchThreadRowDragPayload,
   WORKBENCH_NEW_THREAD_DROP_TARGET_ID,
   WORKBENCH_THREAD_ORDER_DROP_TARGET_ID,
+  WORKBENCH_THREAD_ROW_ACTION_DROP_TARGET_ID,
   type WorkbenchThreadDragSection,
   type WorkbenchThreadRowDragPayload,
 } from "../../workbench/layout/workbench-drag";
@@ -60,23 +63,36 @@ import { useWorkbenchDrag } from "./drag/workbench-drag-context";
 import Disclosure from "../ui/Disclosure";
 import { useNonTextInputShiftKey } from "./use-non-text-input-shift-key";
 import { workbenchOptionHoverClassName, workbenchOptionRowClassName, workbenchOptionSelectedClassName, workbenchThreadListButtonClassName, workbenchThreadListLabelClassName } from "./workbench-class-names";
-import { CheckIcon, EllipsisIcon, MessageCircleIcon, SnoozedThreadIcon, SparkleIcon } from "./workbench-icons";
+import { CheckIcon, EllipsisIcon, FolderOutputIcon, MessageCircleIcon, SnoozedThreadIcon, SparkleIcon } from "./workbench-icons";
 import { tooltip } from "../ui/tooltip-attributes";
 import type { ChatProject } from "../../workbench/project/project-selection";
 import { useWorkbenchSidebarPreferences } from "./workbench-sidebar-preferences-context";
 import WorkbenchThreadFolder from "./WorkbenchThreadFolder";
 import WorkbenchThreadListRow, { targetForRowEntry, type ThreadListRowContext, type ThreadListRowEntry } from "./WorkbenchThreadListRow";
 import { threadAttentionLabels } from "./thread-attention";
-import WorkbenchThreadPriorityDropZone from "./WorkbenchThreadPriorityDropZone";
+import WorkbenchThreadPriorityDropZone, { ThreadDropPill } from "./WorkbenchThreadPriorityDropZone";
 import WorkbenchThreadSidebarActionsProvider from "./WorkbenchThreadSidebarActions";
 import useSidebarMotion from "./sidebar/use-sidebar-motion";
 import SidebarLoadingSkeleton from "./SidebarLoadingSkeleton";
+import TickText from "../ui/TickText";
+import { SidebarPlacement } from "../../workbench/thread/sidebar-placement-edits";
+import { deriveSidebarTree, type SidebarTier, type SidebarTreeFolder, type SidebarTreeItem } from "../../workbench/thread/sidebar-tree";
+import { HomeFolders } from "workbench-shared/workbench/thread/home-folders";
 
 const SETTLED_THREAD_PAGE_SIZE = 50;
 const THREAD_ORDER_DROP_RANGE = { x: 24, y: 100_000 } as const;
 type ThreadActions = ReturnType<typeof WorkbenchThreadSidebarActionsProvider.useActions>;
 
 type ListHomeEntry = ThreadListRowEntry;
+type ListHomeFolder = {
+  entries: ListHomeEntry[];
+  itemKind: "homeFolder";
+  rows: ListHomeEntry[];
+  snoozed: ListHomeEntry[];
+  threadKeys: ProjectThreadDisplayKey[];
+  tree: SidebarTreeFolder;
+  working: ListHomeEntry[];
+};
 type ListDisplayItem =
   | { entry: ListHomeEntry; itemKind: "thread"; threadKeys: [ProjectThreadDisplayKey] }
   | {
@@ -85,17 +101,25 @@ type ListDisplayItem =
     itemKind: "folder";
     projectId: string;
     threadKeys: ProjectThreadDisplayKey[];
-  };
+  }
+  | ListHomeFolder;
 interface ThreadListShape {
   archivedEntries: ListHomeEntry[];
-  mainEntries: ListHomeEntry[];
+  mainItems: ListDisplayItem[];
   pinnedItems: ListDisplayItem[];
   settledItems: ListDisplayItem[];
   snoozedItems: ListDisplayItem[];
-  workingEntries: ListHomeEntry[];
+  workingItems: ListDisplayItem[];
 }
 
-/** The app server's placement for the selected projects, as slots; each row reads its own facts, pending or loaded. */
+const EMPTY_LIST: ThreadListShape = { archivedEntries: [], mainItems: [], pinnedItems: [], settledItems: [], snoozedItems: [], workingItems: [] };
+
+const threadItem = (entry: ListHomeEntry): ListDisplayItem => ({ entry, itemKind: "thread", threadKeys: [entry.threadKey] });
+
+/**
+ * The app server's placement for the selected projects, as slots; each row reads its own facts, pending or loaded.
+ * Home folders gather at their highest member.
+ */
 function listFromPlacement (
   placement: WorkspaceThreadPlacement,
   slots: Readonly<Record<string, WorkbenchThreadListingSlot>>,
@@ -107,9 +131,15 @@ function listFromPlacement (
     if (!slot?.logicalProjectId || !selected.has(slot.logicalProjectId)) return [];
     return [{ slot, projectId: slot.logicalProjectId, threadKey: ProjectThreadDisplayKeySchema.parse(key) }];
   };
-  const items = (placed: readonly WorkspaceThreadPlacementItem[]): ListDisplayItem[] => placed.flatMap((item): ListDisplayItem[] => {
-    if (item.kind === "thread") {
-      return entryFor(item.key).map(entry => ({ entry, itemKind: "thread", threadKeys: [entry.threadKey] }));
+  const tree = deriveSidebarTree(placement, key => entryFor(key).length > 0);
+  const items = (placed: readonly SidebarTreeItem[]): ListDisplayItem[] => placed.flatMap((item): ListDisplayItem[] => {
+    if (item.kind === "thread") return entryFor(item.key).map(threadItem);
+    if (item.kind === "homeFolder") {
+      const rows = item.rows.flatMap(entryFor);
+      const working = item.working.flatMap(entryFor);
+      const snoozed = item.snoozed.flatMap(entryFor);
+      const entries = [...rows, ...working, ...snoozed];
+      return [{ entries, itemKind: "homeFolder", rows, snoozed, threadKeys: entries.map(entry => entry.threadKey), tree: item, working }];
     }
     if (!selected.has(item.projectId)) return [];
     const entries = item.keys.flatMap(entryFor);
@@ -119,11 +149,11 @@ function listFromPlacement (
   });
   return {
     archivedEntries: placement.archived.flatMap(entryFor),
-    mainEntries: placement.main.flatMap(entryFor),
-    pinnedItems: items(placement.pinned),
+    mainItems: items(tree.main),
+    pinnedItems: items(tree.pinned),
     settledItems: items(placement.settled),
-    snoozedItems: items(placement.snoozed),
-    workingEntries: (placement.working ?? []).flatMap(entryFor),
+    snoozedItems: items(tree.snoozed),
+    workingItems: items(tree.working),
   };
 }
 
@@ -144,6 +174,48 @@ function ListedThreadFolder ({ listEntries, ...props }: Omit<ComponentProps<type
   return <WorkbenchThreadFolder {...props} attentionLabelsByThreadId={attentionLabelsByThreadId} entries={entries} />;
 }
 
+/** A home folder's members below its own section, in a small disclosure of their own. */
+function HomeFolderSubsection ({ children, kind }: {
+  children: ReactNode[];
+  kind: "working" | "snoozed";
+}) {
+  const [open, setOpen] = useState(false);
+  if (!children.length) return null;
+  const Icon = kind === "working" ? EllipsisIcon : SnoozedThreadIcon;
+  const label = <span className="inline-flex items-center gap-2"><Icon size={14} /><span>{kind === "working" ? "Working" : "Snoozed"}</span>
+    <TickText className="font-mono" text={String(children.length)} /></span>;
+  const labelClassName = "pl-2 text-[0.72rem] font-medium leading-[1.5] text-fg/muted";
+  return (
+    <div className="mt-1">
+      <Disclosure animated hideChevron keepMounted open={open}
+        onToggle={event => setOpen(event.currentTarget.open)} summary={label} summaryClassName={labelClassName}>
+        <ul className="m-0 flex flex-col gap-0.5 p-0">{children}</ul>
+      </Disclosure>
+    </div>
+  );
+}
+
+// Working and snoozed sections clip while they animate, so they widen by the folder bleed and pad their rows back in.
+const sectionDisclosureClassName = "-mx-1 mt-2 w-[calc(100%+0.5rem)] !max-w-none";
+const sectionSummaryClassName = "pl-3 text-[0.72rem] font-medium leading-[1.5] text-fg/muted";
+
+/** Where a drop would land between rows: a hairline in manual sections, or a rounded line with a dot where it joins a folder. */
+function InsertionLine ({ dotted, section, selected }: { dotted: boolean; section: string; selected: boolean }) {
+  return dotted ? (
+    <div aria-hidden="true" className="pointer-events-none relative z-30 mx-2 h-px" data-thread-insertion-target={section}>
+      <div className={`
+        absolute inset-x-0 top-1/2 h-0.5 -translate-y-1/2 origin-left rounded-full bg-accent transition-[opacity,transform] duration-150 ease-out
+        motion-reduce:transition-none ${selected ? "scale-x-100 opacity-100" : "scale-x-90 opacity-0"}
+      `} />
+      <div className={`absolute -left-1 top-1/2 size-2 -translate-y-1/2 rounded-full border-2 border-accent bg-bg transition-opacity duration-150 ${selected ? "opacity-100" : "opacity-0"}`} />
+    </div>
+  ) : <div aria-hidden="true" className={`
+    pointer-events-none relative z-30 h-px rounded-full transition-[background-color,transform] duration-150 ease-out
+    motion-reduce:transition-none
+    ${selected ? "scale-y-200 bg-accent" : "bg-transparent"}
+  `} data-thread-insertion-target={section} />;
+}
+
 function itemThreadCount (item: ListDisplayItem) {
   return item.threadKeys.length;
 }
@@ -156,7 +228,7 @@ function isChatProject (project: WorkbenchProjectOption | WorkbenchLogicalProjec
 function itemKey (item: ListDisplayItem) {
   return item.itemKind === "folder"
     ? getWorkbenchHomeFolderKey(item.projectId, item.folder.folderId)
-    : item.entry.threadKey;
+    : item.itemKind === "homeFolder" ? HomeFolders.itemKey(item.tree.folder.folderId) : item.entry.threadKey;
 }
 
 
@@ -240,16 +312,18 @@ export default function WorkbenchThreadList ({
   const currentList = useMemo((): ThreadListShape => {
     // Logical lists are placed by the app server; until membership arrives there is nothing to place.
     if (logicalProjects && presentation) {
-      return structure.placement
-        ? listFromPlacement(structure.placement, structure.slots, selectedProjectIds)
-        : { archivedEntries: [], mainEntries: [], pinnedItems: [], settledItems: [], snoozedItems: [], workingEntries: [] };
+      return structure.placement ? listFromPlacement(structure.placement, structure.slots, selectedProjectIds) : EMPTY_LIST;
     }
     const list = projectWorkbenchHomeThreadList({
       projects: folderSidebars?.current && projectId
         ? [{ projectId, entries: folderSidebars.current.entries, displayOrder: folderSidebars.current.displayOrder }]
         : (folderSidebars?.sidebars.projects ?? []).filter(sidebar => selectedProjectIds.includes(sidebar.projectId)),
     }, folderSidebars?.homeDisplayOrder ?? {});
-    return { ...list, ...partitionSnoozedThreadItems(list.snoozedItems) };
+    const { snoozedItems, workingEntries } = partitionSnoozedThreadItems(list.snoozedItems);
+    return {
+      archivedEntries: list.archivedEntries, mainItems: list.mainEntries.map(threadItem), pinnedItems: list.pinnedItems,
+      settledItems: list.settledItems, snoozedItems, workingItems: workingEntries.map(threadItem),
+    };
   }, [folderSidebars, logicalProjects, presentation, projectId, selectedProjectIds, structure]);
   const readRows = () => client.mounted?.threadSidebar.getListing?.().rows ?? [];
   const rowForPayload = (payload: WorkbenchThreadRowDragPayload) => readRows().find(row =>
@@ -301,13 +375,13 @@ export default function WorkbenchThreadList ({
     return () => controls.setArchivedThreadLimit(null);
   }, [archivedDemand, controls]);
   const nextSettledThreadCount = Math.min(SETTLED_THREAD_PAGE_SIZE, remainingSettledThreadCount);
-  const visibleRows = (items: ListDisplayItem[]) => items.flatMap(item => item.itemKind === "folder"
-    ? openFolderKeys.has(itemKey(item)) ? item.entries : []
-    : [item.entry]);
+  const visibleRows = (items: ListDisplayItem[]) => items.flatMap(item => item.itemKind === "thread"
+    ? [item.entry]
+    : openFolderKeys.has(itemKey(item)) ? item.entries : []);
   const navigableEntries = [
     ...visibleRows(list.pinnedItems),
-    ...list.mainEntries,
-    ...(workingThreadsOpen ? list.workingEntries : []),
+    ...visibleRows(list.mainItems),
+    ...(workingThreadsOpen ? visibleRows(list.workingItems) : []),
     ...(preferences.snoozedThreadsOpen ? visibleRows(list.snoozedItems) : []),
     ...(preferences.settledThreadsOpen ? visibleRows(displayedHistoryItems) : []),
   ];
@@ -332,6 +406,12 @@ export default function WorkbenchThreadList ({
     projectHref, projectsById, readRowForPayload: rowForPayload,
     registerRow: (threadKey, node) => { if (node) rowRefs.current.set(threadKey, node); else rowRefs.current.delete(threadKey); },
     renderThreadTooltipDetails, selectedOwnerProjectId, showProjectEyebrow,
+    // An app server that keeps home folders lists them, even none; rows then group into them instead of section folders.
+    homeFolders: structure.placement?.homeFolders && logicalProjects ? {
+      folderOf: key => structure.placement ? SidebarPlacement.homeFolderOf(structure.placement, key) : null,
+      isOpen: folderId => openFolderKeys.has(getWorkbenchHomeFolderKey("home", folderId)),
+      keyForPayload,
+    } : null,
   };
 
   const renderEntry = (
@@ -356,6 +436,8 @@ export default function WorkbenchThreadList ({
     section: WorkbenchThreadDisplaySection,
     destinationFolderKey: string | null,
     destinationProjectId: string | null,
+    /** Where a dragged thread lands; a pinned home folder is no thread position, so threads land at its own spot. */
+    threadBeforeKey: string | null = beforeKey,
   ) => homeDisplayOrderSupported ? (
     <DropTarget
       as="li"
@@ -375,24 +457,39 @@ export default function WorkbenchThreadList ({
       onDrop={(payload) => {
         if (isWorkbenchThreadRowDragPayload(payload)) {
           const dropKey = keyForPayload(payload);
-          if (dropKey) moveHome(dropKey, section, destinationFolderKey, beforeKey);
+          if (dropKey) moveHome(dropKey, section, destinationFolderKey, threadBeforeKey);
         } else if (payload.type === "home-thread-folder") {
-          moveHome(payload.sourceKey, section, destinationFolderKey, beforeKey);
+          const homeFolderId = HomeFolders.folderIdOfItemKey(payload.sourceKey);
+          if (homeFolderId) actions.onHomeFolder({ kind: "priority", folderId: homeFolderId, priority: "pinned", beforeKey });
+          else moveHome(payload.sourceKey, section, destinationFolderKey, beforeKey);
         }
       }}
       preview={(payload) => isWorkbenchThreadRowDragPayload(payload) && section !== "settled"
         ? { action: section, label: `move to ${section}` }
         : null}
     >
-      {({ selected }) => <div aria-hidden="true" className={`
-        pointer-events-none relative z-30 h-px rounded-full transition-[background-color,transform] duration-150 ease-out
-        motion-reduce:transition-none
-        ${selected ? "scale-y-200 bg-accent" : "bg-transparent"}
-      `} data-thread-insertion-target={section} />}
+      {({ selected }) => <InsertionLine dotted={false} section={section} selected={selected} />}
     </DropTarget>
   ) : null;
 
-  const renderFolderTooltip = (item: Extract<ListDisplayItem, { itemKind: "folder" }>) => (
+  // An open home folder takes a dragged thread between its rows; its order stays the main list's, so any line joins.
+  const renderJoinLine = (folder: SidebarTreeFolder["folder"], key: string, sourceKey: string | null) => sourceKey ? (
+    <DropTarget
+      as="li"
+      className="m-0 list-none"
+      dropTargetId={WORKBENCH_THREAD_ROW_ACTION_DROP_TARGET_ID}
+      key={`join:${folder.folderId}:${key}`}
+      range={THREAD_ORDER_DROP_RANGE}
+      enabled={isWorkbenchThreadRowDragPayload}
+      onDrop={() => actions.onHomeFolder({ kind: "join", folderId: folder.folderId, sourceKey })}
+      preview={() => ({ action: "folder", label: `add to ${folder.title}` })}
+      selectionPriority={110}
+    >
+      {({ selected }) => <InsertionLine dotted section="main" selected={selected} />}
+    </DropTarget>
+  ) : null;
+
+  const renderFolderTooltip = (item: Extract<ListDisplayItem, { itemKind: "folder" | "homeFolder" }>) => (
     <ul className="m-0 flex w-[min(28rem,calc(100vw-2rem))] max-w-full list-none flex-col gap-0.5 p-0">
       {item.entries.map((listEntry) => (
         <WorkbenchThreadListRow context={rowContext} key={`tooltip:${listEntry.threadKey}`} listEntry={listEntry} presentation="preview" />
@@ -448,6 +545,77 @@ export default function WorkbenchThreadList ({
     );
   };
 
+  const tierSection = (tier: SidebarTier): WorkbenchThreadDragSection => tier === "working" ? "snoozed" : tier;
+  const renderHomeFolder = (item: ListHomeFolder) => {
+    const key = itemKey(item);
+    const { folder, anchor } = item.tree;
+    const projects = [...new Set(item.entries.map(entry => entry.projectId))].flatMap(id => {
+      const project = projectsById.get(id);
+      return project ? [project] : [];
+    });
+    const members = new Set<string>(item.tree.folder.keys);
+    const draggedKey = isWorkbenchThreadRowDragPayload(activeDragPayload) ? keyForPayload(activeDragPayload) : null;
+    const draggedMember = draggedKey && members.has(draggedKey) ? draggedKey : null;
+    const open = openFolderKeys.has(getWorkbenchHomeFolderKey("home", folder.folderId));
+    // Open, it takes a newcomer on the lines between its rows instead of on its header or rows.
+    const joining = open && draggedKey && !draggedMember ? draggedKey : null;
+    const rows = (entries: readonly ListHomeEntry[], tier: SidebarTier) => entries.map(entry => renderEntry(entry, undefined, null, tierSection(tier)));
+    const mainRows = joining
+      ? [...item.rows.flatMap(entry => [renderJoinLine(folder, entry.threadKey, joining), renderEntry(entry, undefined, null, tierSection(anchor))]),
+        renderJoinLine(folder, "end", joining)]
+      : rows(item.rows, anchor);
+    return (
+      <li className="m-0 list-none" key={key} {...motion.motionKey(key)}>
+        <ListedThreadFolder
+          autoFocusName={actions.autoFocusFolderId === folder.folderId}
+          canPrependThread={(payload) => {
+            const sourceKey = keyForPayload(payload);
+            return Boolean(!open && sourceKey && !members.has(sourceKey));
+          }}
+          folder={{ folderId: folder.folderId, section: "pinned", threadKeys: [], title: folder.title }}
+          homeFolderKey={anchor === "pinned" ? key : undefined}
+          home={{
+            anchor, projects,
+            contextMenu: rename => actions.getHomeFolderContextMenu(folder, rename),
+            onDissolve: folder.keys.length === 2 ? () => actions.onHomeFolder({ kind: "dissolve", folderId: folder.folderId }) : null,
+          }}
+          listEntries={item.entries}
+          onAutoFocusComplete={actions.onAutoFocusFolderComplete}
+          onOpenChange={(open) => setFolderOpen("home", folder.folderId, open)}
+          onPrependThread={(payload) => {
+            const sourceKey = keyForPayload(payload);
+            if (sourceKey) actions.onHomeFolder({ kind: "join", folderId: folder.folderId, sourceKey });
+          }}
+          onRename={title => actions.onRenameHomeFolder(folder.folderId, title)}
+          open={open}
+          project={projects.length === 1 && showProjectEyebrow ? projects[0] : undefined}
+          tooltip={renderFolderTooltip(item)}
+          leaveTarget={draggedMember ? (
+            <DropTarget
+              className="relative mx-1 mt-1"
+              dropTargetId={WORKBENCH_THREAD_ROW_ACTION_DROP_TARGET_ID}
+              enabled={isWorkbenchThreadRowDragPayload}
+              onDrop={() => actions.onHomeFolder({ kind: "leave", sourceKey: draggedMember })}
+              preview={() => ({ action: "folder", label: `take out of ${folder.title}` })}
+              selectionPriority={120}
+            >
+              {({ selected }) => <ThreadDropPill Icon={FolderOutputIcon} label={`Take out of ${folder.title}`} selected={selected} />}
+            </DropTarget>
+          ) : null}
+        >
+          <DropTargetBoundary className="min-w-0 px-1 pb-1">
+            <ul className="m-0 flex flex-col gap-0.5 p-0">{mainRows}</ul>
+            <HomeFolderSubsection kind="working">{rows(item.working, "working")}</HomeFolderSubsection>
+            <HomeFolderSubsection kind="snoozed">{rows(item.snoozed, "snoozed")}</HomeFolderSubsection>
+          </DropTargetBoundary>
+        </ListedThreadFolder>
+      </li>
+    );
+  };
+  const renderItems = (items: ListDisplayItem[], placementSection: WorkbenchThreadDragSection) => items.map(item => item.itemKind === "homeFolder"
+    ? renderHomeFolder(item)
+    : item.itemKind === "thread" ? renderEntry(item.entry, undefined, null, placementSection) : null);
+
   const renderSection = (items: ListDisplayItem[], section: WorkbenchThreadDisplaySection) => (
     <ul className={`m-0 flex flex-col gap-0.5 p-0 ${section === "settled" ? "thread-rows:content-visibility-row" : ""}`}>
       {items.flatMap((item) => {
@@ -459,6 +627,9 @@ export default function WorkbenchThreadList ({
             renderEntry(item.entry, section),
           ];
         }
+        if (item.itemKind === "homeFolder") return section === "pinned"
+          ? [renderDropMarker(key, key, section, null, null, item.tree.folder.pinnedBeforeKey ?? null), renderHomeFolder(item)]
+          : [renderHomeFolder(item)];
         const project = projectsById.get(item.projectId) ?? null;
         if (!project && showProjectEyebrow) return [];
         return [
@@ -608,39 +779,38 @@ export default function WorkbenchThreadList ({
         <div ref={motion.overlay} aria-hidden="true" className="pointer-events-none absolute inset-0 z-20" />
         {list.pinnedItems.length ? renderSection(list.pinnedItems, "pinned") : priorityTarget("pinned")}
         {priorityTarget("main")}
-        {list.mainEntries.length
-          ? <ul className="m-0 flex flex-col gap-1 p-0">{list.mainEntries.map((entry) => renderEntry(entry, undefined, null, "main"))}</ul>
+        {list.mainItems.length
+          ? <ul className="m-0 flex flex-col gap-1 p-0">{renderItems(list.mainItems, "main")}</ul>
           : null}
-        {list.workingEntries.length ? (
+        {list.workingItems.length ? (
           <Disclosure
             {...motion.motionKey("section:working")}
             animated
-            className="mt-2"
+            className={sectionDisclosureClassName}
             keepMounted
             hideChevron
             open={workingThreadsOpen}
             onToggle={event => setWorkingThreadsOpen(event.currentTarget.open)}
             summary={<span className="inline-flex items-center gap-2"><EllipsisIcon /><span>Working threads</span></span>}
-            summaryClassName="pl-2 text-[0.72rem] font-medium leading-[1.5] text-fg/muted"
+            summaryClassName={sectionSummaryClassName}
           >
-            <ul className="m-0 flex flex-col gap-1 p-0">
-              {list.workingEntries.map(entry => renderEntry(entry, undefined, null, "snoozed"))}
-            </ul>
+            <ul className="m-0 flex flex-col gap-1 px-1 py-0">{renderItems(list.workingItems, "snoozed")}</ul>
           </Disclosure>
         ) : null}
+        {list.snoozedItems.length ? priorityTarget("snoozed") : null}
         {list.snoozedItems.length ? (
           <Disclosure
             {...motion.motionKey("section:snoozed")}
             animated
-            className="mt-2"
+            className={sectionDisclosureClassName}
             keepMounted
             hideChevron={true}
             open={preferences.snoozedThreadsOpen}
             onToggle={(event) => setDisclosureOpen("snoozedThreadsOpen", event.currentTarget.open)}
             summary={<span className="inline-flex items-center gap-2"><SnoozedThreadIcon /><span>Snoozed threads</span></span>}
-            summaryClassName="pl-2 text-[0.72rem] font-medium leading-[1.5] text-fg/muted"
+            summaryClassName={sectionSummaryClassName}
           >
-            {renderSection(list.snoozedItems, "snoozed")}
+            <div className="px-1">{renderSection(list.snoozedItems, "snoozed")}</div>
           </Disclosure>
         ) : priorityTarget("snoozed")}
         {historyThreadCount ? (
@@ -658,7 +828,7 @@ export default function WorkbenchThreadList ({
             summary={<span className="inline-flex items-center gap-2"><CheckIcon /><span>Settled threads</span></span>}
             summaryClassName="pl-2 text-[0.72rem] font-medium leading-[1.5] text-fg/muted"
           >
-            {renderSection(displayedHistoryItems.filter(item => item.itemKind === "folder" || !archivedPlacementKeys.has(item.entry.threadKey)), "settled")}
+            {renderSection(displayedHistoryItems.filter(item => item.itemKind !== "thread" || !archivedPlacementKeys.has(item.entry.threadKey)), "settled")}
             {settledRowsLoading ? <SidebarLoadingSkeleton ariaLabel="Loading settled threads" rows={settledRowsLoading} threadRows /> : null}
             {displayedHistoryItems.some(item => item.itemKind === "thread" && archivedPlacementKeys.has(item.entry.threadKey)) ? (
               <h3 {...motion.motionKey("section:archived")} className="mt-4 mb-1 text-[0.72rem] font-medium text-fg/muted">Archived threads</h3>

@@ -53,6 +53,7 @@
  * - gitArcPreventsThreadSettlement/isWorkbenchThreadSettlementAvailable: identify Git blockers and terminal settlement.
  * - WorkbenchThreadSettlementHold/getWorkbenchThreadSettlementHold: thread-owned settlement blockers (required todos, unhandled addressed feedback) and reading them from summary facts.
  * - getThreadSidebarGroup/groupWorkbenchThreadSidebarEntries/hasUnarchivedSidebarWork: classify project placement and ordered thread sections.
+ * - isThreadTuckedForTurn: whether an active-list thread tucks into the Working section for its turn.
  * - WorkbenchThreadClaimIntersections/EMPTY_WORKBENCH_THREAD_CLAIM_INTERSECTIONS/getWorkbenchThreadClaimIntersections: sibling intersections for plan or stashed claims, derived from full entries.
  * - WorkbenchObservedClaimIntersectionsSchema/WorkbenchObservedClaimIntersections/projectWorkbenchThreadClaimIntersections: a thread observation's intersections by identity.
  * - normalizeWorkbenchTimestampMs: normalize provider second/millisecond timestamps at the sidebar boundary.
@@ -727,6 +728,8 @@ const TopLevelEntrySchema = SidebarCommonSchema.extend({
   gitCommitHistory: WorkbenchThreadGitCommitHistorySchema.optional(),
   /** The agent's name, as subagent entries carry theirs; absent until the agent names itself. */
   name: z.string().trim().min(1).optional(),
+  /** The thread it was a subagent of until promoted, on any daemon; apps place it beside that parent once. */
+  promotedFrom: WorkbenchThreadIdSchema.optional(),
   /** Derived from accepted history on read and latched from live committed proposals; never stored. */
   hasAcceptedCommits: z.literal(true).optional(),
   provider: ThreadProviderSchema,
@@ -1037,6 +1040,11 @@ export function getThreadSidebarGroup(entry: SidebarRow): WorkbenchThreadSidebar
   if (entry.entryKind !== "subagent" && entry.metadata.snoozed) return "snoozed";
   const pinned = entry.entryKind === "subagent" ? entry.pinned : entry.metadata.pinned;
   return pinned ? "pinned" : "main";
+}
+
+/** An active-list thread tucked into the Working section for its turn: working and unpinned. */
+export function isThreadTuckedForTurn(entry: SidebarRow | undefined) {
+  return entry?.entryKind === "thread" && entry.lifecycle.kind === "working" && getThreadSidebarGroup(entry) === "main";
 }
 
 export function hasUnarchivedSidebarWork(entries: readonly SidebarRow[]) {

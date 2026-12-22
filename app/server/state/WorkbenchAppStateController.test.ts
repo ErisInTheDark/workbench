@@ -236,12 +236,15 @@ test("mark tag lists keep their order and colours, replace whole, ride deltas an
 
 test("hidden thread details replace whole, survive restart, keep an emptied list and clear on delete", async context => {
   const fixture = await controllerFixture(context);
-  type Hidden = { detail: "stash" | "todos" | "claims"; status: "working" | "finished"; surface: "rows" | "subagentTabs" };
+  type Hidden = { detail: "stash" | "todos" | "claims"; status: "working" | "finished"; surface: "rows" | "subagentTabs" | "folders" };
   const record = (value: Hidden[]) => ({ kind: "globalPreference" as const, preference: { key: "threadDetailsHidden" as const, value } });
   const hidden = (response: WorkbenchClientStateResponse) => projectedRecords(response).flatMap(candidate =>
     candidate.kind === "globalPreference" && candidate.preference.key === "threadDetailsHidden"
       ? [[...candidate.preference.value].sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)))] : []);
-  const first: Hidden[] = [{ detail: "stash", status: "working", surface: "rows" }, { detail: "todos", status: "finished", surface: "subagentTabs" }];
+  const first: Hidden[] = [
+    { detail: "claims", status: "working", surface: "folders" },
+    { detail: "stash", status: "working", surface: "rows" }, { detail: "todos", status: "finished", surface: "subagentTabs" },
+  ];
   try {
     const saved = await fixture.controller.mutate({ action: "put", record: record(first) });
     assert.equal(conformWorkbenchClientStateResponse(saved).success, true);

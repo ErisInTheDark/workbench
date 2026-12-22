@@ -73,6 +73,7 @@ interface ThreadStateRow {
   settled_at: number | null;
   git_history_cleaned_at: number | null;
   mcp_generation: string | null;
+  promoted_from: WorkbenchThreadId | null;
 }
 
 /** Where each project-level composer selection is stored. */
@@ -88,7 +89,8 @@ const SELECT_THREAD_STATES = `
     child.profile_name, child.direct_subagent_index, child.created_at, child.updated_at, child.pinned AS child_pinned,
     lifecycle.lifecycle_kind, lifecycle.reason, lifecycle.settled, lifecycle.turn_id,
     lifecycle.request_key, lifecycle.agent_status, lifecycle.error_text, lifecycle.resume_at, lifecycle.resume_when_reachable,
-    lifecycle.task_slice_id, retention.settled_at, retention.git_history_cleaned_at, retention.mcp_generation
+    lifecycle.task_slice_id, retention.settled_at, retention.git_history_cleaned_at, retention.mcp_generation,
+    promotion.parent_thread_id AS promoted_from
   FROM workbench_thread_states state
   JOIN workbench_threads thread ON thread.id = state.thread_id
   LEFT JOIN workbench_thread_lifecycle lifecycle ON lifecycle.thread_id = state.thread_id
@@ -104,6 +106,7 @@ const SELECT_THREAD_STATES = `
   ) child ON child.thread_id = state.thread_id
   LEFT JOIN workbench_thread_agent_names agent ON agent.thread_id = state.thread_id
   LEFT JOIN workbench_thread_retention retention ON retention.thread_id = state.thread_id
+  LEFT JOIN workbench_thread_promotions promotion ON promotion.thread_id = state.thread_id
 `;
 
 const UNFINISHED_CHILD = `EXISTS (
@@ -535,6 +538,10 @@ export default class WorkbenchThreadStateRelationalRepository {
     if (existing?.thread_kind === "subagent" && threadKind !== "subagent") {
       if (!promoted) throw new Error("A subagent cannot be replaced by a provider discovery row.");
       // Promotion is the one way out of subagent state; its sibling roster cascades with the remote-parent row.
+      if (record.entryKind === "thread" && record.promotedFrom) {
+        this.database.prepare("INSERT OR IGNORE INTO workbench_thread_promotions(thread_id, parent_thread_id) VALUES (?, ?)")
+          .run(threadId, record.promotedFrom);
+      }
       this.database.prepare("DELETE FROM workbench_subagent_thread_states WHERE thread_id = ?").run(threadId);
       this.database.prepare("DELETE FROM workbench_remote_subagent_thread_states WHERE thread_id = ?").run(threadId);
     }
@@ -718,6 +725,7 @@ export default class WorkbenchThreadStateRelationalRepository {
       return settleWorkbenchQuestionnaireWait({
         ...common, entryKind: "thread" as const, ...(row.order_at === null ? {} : { orderAt: row.order_at }),
         ...(row.name === null ? {} : { name: row.name }),
+        ...(row.promoted_from === null ? {} : { promotedFrom: row.promoted_from }),
         metadata: row.archived
           ? { archived: true as const, pinned: false as const, snoozed: false as const }
           : { archived: false as const, pinned: false, snoozed: false },

@@ -468,7 +468,7 @@ test("only a promotion turns a subagent's stored state top-level, for local and 
     const repository = new WorkbenchThreadStateRelationalRepository(database);
     const lifecycle = { kind: "needsAttention", reason: "noActiveTurn", settled: false } as const;
     const internal = { profile: null, providerObserved: true, settledAt: null, gitHistoryCleanedAt: null, mcpGeneration: null };
-    const top = (threadId: string, title: string): WorkbenchThreadStateRecord => ({
+    const top = (threadId: string, title: string): Extract<WorkbenchThreadStateRecord, { entryKind: "thread" }> => ({
       entryKind: "thread", provider: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId),
       title, activityAt: 1, lifecycle, metadata: { archived: false, pinned: false, snoozed: false }, ...internal,
     });
@@ -484,15 +484,20 @@ test("only a promotion turns a subagent's stored state top-level, for local and 
       child(remoteId!, { threadId: "remote-parent", daemonId: "22222222-2222-4222-8222-222222222222" }),
     ]);
     assert.throws(() => repository.writeRecords([top(localId!, "discovered")]), /subagent cannot be replaced/u);
+    const promoted = (threadId: string, title: string, parent: string): WorkbenchThreadStateRecord => ({
+      ...top(threadId, title), promotedFrom: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(parent),
+    });
     repository.commit({
-      projectId: testProjectIds.project, records: [top(localId!, "local"), top(remoteId!, "remote")],
+      projectId: testProjectIds.project, records: [promoted(localId!, "local", parentId!), promoted(remoteId!, "remote", "remote-parent")],
       promotedThreadIds: [localId!, remoteId!],
     });
     // A promoted thread keeps the name its parent gave it, and a stored name never changes.
     repository.writeRecords([{ ...top(localId!, "local"), name: "renamed" }]);
     const kinds = repository.readRecords({ selection: "threads", threadIds: [localId!, remoteId!] })
-      .map(record => [record.threadId, `${record.entryKind}:${record.name}`] as const);
-    assert.deepEqual(new Map(kinds), new Map([[localId, `thread:${localId}`], [remoteId, `thread:${remoteId}`]]));
+      .map(record => [record.threadId, `${record.entryKind}:${record.name}:${record.entryKind === "thread" ? record.promotedFrom : ""}`] as const);
+    assert.deepEqual(new Map(kinds), new Map([
+      [localId, `thread:${localId}:${parentId}`], [remoteId, `thread:${remoteId}:remote-parent`],
+    ]), "a promoted thread remembers the parent it came from, on any daemon");
     assert.deepEqual(database.prepare(`SELECT COUNT(*) AS count FROM workbench_subagent_thread_states`).get(), { count: 0 });
     assert.deepEqual(database.prepare(`SELECT COUNT(*) AS count FROM workbench_remote_subagent_thread_states`).get(), { count: 0 });
     assert.deepEqual(database.pragma("foreign_key_check"), []);

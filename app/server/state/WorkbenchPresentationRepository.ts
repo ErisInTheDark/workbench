@@ -2,7 +2,7 @@
  * Exports:
  * - WorkbenchPresentationRepositoryOptions: durable shared-presentation database path.
  * - default WorkbenchPresentationRepository: own project, draft (incl. renames, chunked images and files, project file pointers), layout,
- *   thread-snooze, thread-pin and draft-import transactions, projecting compact launch
+ *   thread-snooze, thread-pin, home folder (incl. grouping promoted threads once) and draft-import transactions, projecting compact launch
  *   history and one shared frozen snapshot per revision; folder registration merges projects whose folders all re-keyed
  *   into their successor identity.
  */
@@ -26,7 +26,11 @@ import type { PresentationImportSource } from "workbench-shared/state/workbench-
 import { ThreadSnoozeSchema } from "workbench-shared/workbench/thread/thread-snooze";
 import { normalizeThreadTitle } from "workbench-shared/workbench/thread/thread-title";
 import releases from "workbench-shared/state/workbench-presentation-releases";
-import type { DaemonId } from "workbench-shared/workbench/identity";
+import {
+  DraftIdSchema, FolderIdSchema, ThreadDisplayKeySchema, WorkbenchThreadIdSchema, type DaemonId,
+} from "workbench-shared/workbench/identity";
+import { HomeFolders } from "workbench-shared/workbench/thread/home-folders";
+import { getThreadDisplayDraftKey, getThreadDisplayThreadKey } from "workbench-shared/workbench/thread/thread-display-layout";
 import { isDaemonOwnedProject } from "workbench-shared/workbench/project/workbench-project-projection";
 import type { WorkbenchHarness } from "workbench-shared/types";
 import resolveWorkbenchDataRoot from "workbench-shared/workbench-data-root";
@@ -43,6 +47,7 @@ export interface WorkbenchPresentationRepositoryOptions {
 type DraftRow = PresentationRows["drafts"];
 type LocationRow = PresentationRows["locations"];
 type ReceiptRow = PresentationRows["receipts"];
+type StoredHomeFolder = NonNullable<PresentationSnapshot["homeFolders"]>[number];
 
 const fallbackSelection = WorkbenchComposerProfileSelectionSchema.parse({
   kind: "custom",
@@ -233,7 +238,83 @@ export default class WorkbenchPresentationRepository {
       })),
       threadSnoozes: this.readThreadSnoozes(db),
       threadPins: db.prepare("SELECT thread_id FROM presentation_thread_pins ORDER BY thread_id").pluck().all(),
+      homeFolders: this.readHomeFolders(db),
     });
+  }
+
+  private readHomeFolders(db: Database.Database): StoredHomeFolder[] {
+    const folders = db.prepare("SELECT * FROM presentation_home_folders ORDER BY position, id").all() as PresentationRows["homeFolders"][];
+    const members = Map.groupBy(db.prepare("SELECT * FROM presentation_home_folder_members ORDER BY folder_id, position")
+      .all() as PresentationRows["homeFolderMembers"][], row => row.folder_id);
+    return folders.flatMap(row => {
+      const keys = (members.get(row.id) ?? []).map(member => ThreadDisplayKeySchema.parse(member.member_key));
+      return keys.length ? [{
+        folderId: FolderIdSchema.parse(row.id), title: row.title, keys,
+        ...(row.priority === "main" ? {} : { priority: row.priority }),
+        ...(row.priority === "pinned" ? { pinnedBeforeKey: row.pinned_before } : {}),
+      }] : [];
+    });
+  }
+
+  /** Replaces every home folder; list order is folder order. */
+  private writeHomeFolders(db: Database.Database, folders: readonly StoredHomeFolder[]) {
+    db.prepare("DELETE FROM presentation_home_folder_members").run();
+    db.prepare("DELETE FROM presentation_home_folders").run();
+    const folder = db.prepare("INSERT INTO presentation_home_folders(id, title, priority, pinned_before, position) VALUES (?, ?, ?, ?, ?)");
+    const member = db.prepare("INSERT INTO presentation_home_folder_members(member_key, folder_id, position) VALUES (?, ?, ?)");
+    folders.forEach((value, position) => {
+      folder.run(value.folderId, value.title, value.priority ?? "main", value.priority === "pinned" ? value.pinnedBeforeKey ?? null : null, position);
+      value.keys.forEach((key, at) => member.run(key, value.folderId, at));
+    });
+  }
+
+  /** Unchanged folders publish no revision. */
+  private editHomeFolders(input: Extract<PresentationMutation, { kind: "editHomeFolders" }>) {
+    const db = this.requireDatabase();
+    if (this.currentRevision(db) !== input.expectedRevision) throw new Error("Layout changed in another browser.");
+    const current = this.readHomeFolders(db);
+    const next = HomeFolders.edit(current, input.edit, key => ThreadDisplayKeySchema.parse(key));
+    if (areDeeplyEqual(current, next)) return;
+    this.writeHomeFolders(db, next);
+    this.nextRevision();
+  }
+
+  /** Each promoted thread joins its parent's folder, or a new one for the pair, once; a receipt keeps the user's later moves. */
+  private groupPromotedThreads(input: Extract<PresentationMutation, { kind: "groupPromotedThreads" }>) {
+    const db = this.requireDatabase();
+    const receipt = db.prepare("INSERT OR IGNORE INTO presentation_promotion_groupings(thread_id) VALUES (?)");
+    let folders = this.readHomeFolders(db);
+    const before = folders;
+    let received = 0;
+    for (const promotion of input.promotions) {
+      if (!receipt.run(promotion.threadId).changes) continue;
+      received++;
+      const sourceKey = getThreadDisplayThreadKey(promotion.threadId);
+      const parentKey = getThreadDisplayThreadKey(promotion.parentThreadId);
+      const parentFolder = folders.find(folder => folder.keys.includes(parentKey));
+      folders = HomeFolders.edit(folders, parentFolder
+        ? { kind: "join", folderId: parentFolder.folderId, sourceKey }
+        : { kind: "group", folderId: promotion.folderId, targetKey: parentKey, sourceKey, title: promotion.title },
+      key => ThreadDisplayKeySchema.parse(key));
+    }
+    if (!received) return;
+    if (!areDeeplyEqual(before, folders)) this.writeHomeFolders(db, folders);
+    this.nextRevision();
+  }
+
+  /** A launched draft's folder spot passes to its thread; a deleted draft leaves its folder. The caller publishes the revision. */
+  private replaceHomeFolderMember(db: Database.Database, draftId: string, threadId: string | null) {
+    const draftKey = getThreadDisplayDraftKey(DraftIdSchema.parse(draftId));
+    const current = this.readHomeFolders(db);
+    if (!current.some(folder => folder.keys.includes(draftKey))) return;
+    const threadKey = threadId ? getThreadDisplayThreadKey(WorkbenchThreadIdSchema.parse(threadId)) : null;
+    this.writeHomeFolders(db, threadKey
+      ? current.map(folder => ({ ...folder, keys: folder.keys.map(key => key === draftKey ? threadKey : key) }))
+      : HomeFolders.edit(current, { kind: "leave", sourceKey: draftKey }, key => ThreadDisplayKeySchema.parse(key)));
+  }
+
+  private currentRevision(db: Database.Database) {
+    return db.prepare("SELECT revision FROM presentation_metadata WHERE id = 'singleton'").pluck().get() as number;
   }
 
   private readThreadSnoozes(db: Database.Database) {
@@ -287,6 +368,8 @@ export default class WorkbenchPresentationRepository {
       case "reserveLaunch": this.reserveLaunch(mutation); break;
       case "completeLaunch": this.completeLaunch(mutation); break;
       case "releaseLaunch": this.releaseLaunch(mutation); break;
+      case "editHomeFolders": this.editHomeFolders(mutation); break;
+      case "groupPromotedThreads": this.groupPromotedThreads(mutation); break;
       case "saveLayout": this.saveLayout(mutation); break;
       case "saveLayouts": this.saveLayouts(mutation); break;
       case "importDraft": this.importDraft(mutation); break;
@@ -719,6 +802,7 @@ export default class WorkbenchPresentationRepository {
     db.prepare("UPDATE presentation_drafts SET phase = 'deleted', revision = ? WHERE id = ?")
       .run(revision, input.draftId);
     db.prepare("DELETE FROM presentation_layout_members WHERE draft_id = ?").run(input.draftId);
+    this.replaceHomeFolderMember(db, input.draftId, null);
     if (!draft.launch_id) {
       db.prepare("DELETE FROM presentation_draft_attachments WHERE draft_id = ?").run(input.draftId);
       db.prepare("DELETE FROM presentation_attachment_chunks WHERE draft_id = ?").run(input.draftId);
@@ -800,6 +884,7 @@ export default class WorkbenchPresentationRepository {
       UPDATE presentation_layout_members SET kind = 'thread', draft_id = NULL,
         daemon_id = ?, project_id = ?, thread_id = ?, revision = ? WHERE draft_id = ?
     `).run(draft.daemon_id, draft.project_id, input.threadId, revision, input.draftId);
+    this.replaceHomeFolderMember(db, input.draftId, draft.phase === "deleted" ? null : input.threadId);
     db.prepare("DELETE FROM presentation_draft_attachments WHERE draft_id = ?").run(input.draftId);
     db.prepare("DELETE FROM presentation_attachment_chunks WHERE draft_id = ?").run(input.draftId);
     this.replaceReferences(input.draftId, []);
@@ -855,9 +940,7 @@ export default class WorkbenchPresentationRepository {
 
   private saveLayouts(input: Extract<PresentationMutation, { kind: "saveLayouts" }>) {
     const db = this.requireDatabase();
-    const current = (db.prepare("SELECT revision FROM presentation_metadata WHERE id = 'singleton'")
-      .pluck().get() as number);
-    if (current !== input.expectedRevision) throw new Error("Layout changed in another browser.");
+    if (this.currentRevision(db) !== input.expectedRevision) throw new Error("Layout changed in another browser.");
     const scopes = input.layouts.map(layout => `${layout.scope}:${layout.logicalProjectId ?? ""}`);
     if (new Set(scopes).size !== scopes.length) throw new Error("Layout scope is duplicated.");
     for (const layout of input.layouts) this.replaceLayout(layout);

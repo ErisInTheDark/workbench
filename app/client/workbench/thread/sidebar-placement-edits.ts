@@ -3,12 +3,17 @@
  * - SidebarPlacementSection: a placement list a key can live in.
  * - SidebarPlacementPosition: where an item lands: section, optional folder, and the key it lands before.
  * - SidebarPlacement: pure edits over the app server's combined placement (locate, remove, insert, move, natural-order
- *   insert, folder create/rename) and `adopt`, which moves keys to their position in another placement.
+ *   insert, working tuck, folder create/rename, home folder edits and lookup) and `adopt`, which moves keys to their position
+ *   in another placement.
  */
 import type { FolderId } from "workbench-shared/workbench/identity";
-import type { WorkspaceThreadPlacement, WorkspaceThreadPlacementItem } from "workbench-shared/workbench/workspace/workspace-observation";
+import { HomeFolders } from "workbench-shared/workbench/thread/home-folders";
+import type { WorkspaceHomeFolderIntent } from "workbench-shared/workbench/workspace/workspace-commands";
+import type {
+  WorkspaceThreadHomeFolder, WorkspaceThreadPlacement, WorkspaceThreadPlacementItem,
+} from "workbench-shared/workbench/workspace/workspace-observation";
 import { getWorkbenchHomeFolderKey } from "workbench-shared/workbench/thread/home-thread-display-order";
-import { parseProjectQualifiedThreadDisplayKey } from "workbench-shared/workbench/thread/thread-display-layout";
+import { CanonicalThreadDisplayKeySchema, parseProjectQualifiedThreadDisplayKey } from "workbench-shared/workbench/thread/thread-display-layout";
 import { compareThreadSidebarEntries } from "workbench-shared/workbench/thread/thread-display-order";
 import type { WorkbenchThreadSidebarRow } from "workbench-shared/workbench/thread/thread-sidebar-row";
 
@@ -183,6 +188,21 @@ function insertNatural(
   return insertItem(without, { kind: "thread", key }, { section, beforeKey });
 }
 
+/**
+ * Tucks a key into `working` at its natural spot, or untucks it, leaving its other place alone: a thread tucked for its
+ * turn keeps its `main` spot.
+ */
+function tuck(placement: Placement, key: string, tucked: boolean, rows: ReadonlyMap<string, WorkbenchThreadSidebarRow>): Placement {
+  const working = (placement.working ?? []).filter(candidate => candidate !== key);
+  const row = rows.get(key);
+  if (!tucked) return { ...placement, working };
+  const at = row ? working.findIndex(candidate => {
+    const other = rows.get(candidate);
+    return other ? compareThreadSidebarEntries(row, other) < 0 : false;
+  }) : -1;
+  return { ...placement, working: at < 0 ? [...working, key] : insertAt(working, key, at) };
+}
+
 function createFolder(placement: Placement, input: {
   folderId: FolderId; projectId: string; targetKey: string; title: string;
 }): Placement {
@@ -208,6 +228,16 @@ function renameFolder(placement: Placement, folderId: FolderId | string, title: 
   const rename = (items: readonly Item[]) => items.map(item => item.kind === "folder" && item.folder.folderId === folderId
     ? { ...item, folder: { ...item.folder, title: trimmed } } : item);
   return { ...placement, pinned: rename(placement.pinned), snoozed: rename(placement.snoozed), settled: rename(placement.settled) };
+}
+
+/** A home folder edit by the rules the app server stores it with, predicted over placement keys. */
+function editHomeFolders(placement: Placement, intent: WorkspaceHomeFolderIntent): Placement {
+  return { ...placement, homeFolders: HomeFolders.edit(placement.homeFolders ?? [], intent, key => CanonicalThreadDisplayKeySchema.parse(key)) };
+}
+
+/** The home folder holding a thread key, if any. */
+function homeFolderOf(placement: Placement | undefined, key: string): WorkspaceThreadHomeFolder | null {
+  return placement?.homeFolders?.find(folder => folder.keys.includes(key as WorkspaceThreadHomeFolder["keys"][number])) ?? null;
 }
 
 /**
@@ -243,7 +273,10 @@ function adopt(target: Placement, source: Placement, keys: readonly string[]): P
     const beforeKey = items.slice(location.index + 1).map(itemKey).find(candidate => topLevel(next, section).includes(candidate)) ?? null;
     next = insertItem(next, { kind: "thread", key }, { section, beforeKey });
   }
-  return { ...next, ...(source.settledCount !== undefined ? { settledCount: source.settledCount } : {}) };
+  return {
+    ...next, ...(source.settledCount !== undefined ? { settledCount: source.settledCount } : {}),
+    ...(source.homeFolders ? { homeFolders: source.homeFolders } : {}),
+  };
 }
 
 function topLevel(placement: Placement, section: ItemSection) {
@@ -294,5 +327,6 @@ function precedes(placement: Placement | undefined, key: string, beforeKey: stri
 }
 
 export const SidebarPlacement = {
-  adopt, createFolder, insert, insertNatural, keys, locate, move, precedes, remove, renameFolder, sectionOf,
+  adopt, createFolder, editHomeFolders, homeFolderOf, insert, insertNatural, keys, locate, move, precedes, remove, renameFolder, sectionOf,
+  tuck,
 };

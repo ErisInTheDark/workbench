@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - createPresentationLayoutMutation: build authoritative scoped layout writes while retaining unobserved members.
- * - editPresentationProjectOrder/editPresentationPinnedOrder: apply semantic moves, drops and renames to current facts.
+ * - editPresentationProjectOrder: apply semantic moves, drops and renames to current facts.
  * - editPresentationHomeOrder: prepare home ordering and project-folder membership from authoritative facts.
  */
 import { randomUUID } from "node:crypto";
@@ -14,21 +14,15 @@ import {
   type WorkbenchThreadDisplayOrder,
 } from "workbench-shared/workbench/thread/thread-display-order";
 import {
-  createThreadDisplayFolder, getProjectQualifiedThreadDisplayKey, moveThreadDisplayLayoutItem,
-  projectThreadDisplayLayoutSection, renameThreadDisplayFolder,
-} from "workbench-shared/workbench/thread/thread-display-layout";
-import {
   getWorkbenchHomeFolderKey, getWorkbenchHomeThreadKey, moveWorkbenchHomeThreadDisplayItem,
   projectWorkbenchHomeThreadList, resolveWorkbenchHomeThreadSectionKeys, type WorkbenchHomeThreadDisplayOrder,
 } from "workbench-shared/workbench/thread/home-thread-display-order";
-import { getThreadSidebarGroup } from "workbench-shared/workbench/thread/thread-state";
-import { projectLogicalHomeDisplayOrder, projectLogicalPinnedDisplayOrder, projectLogicalThreadDisplayOrder } from "workbench-shared/workbench/project/workbench-project-projection";
+import { projectLogicalHomeDisplayOrder, projectLogicalThreadDisplayOrder } from "workbench-shared/workbench/project/workbench-project-projection";
 import type { WorkspaceHomeLayoutIntent } from "workbench-shared/workbench/workspace/workspace-commands";
 
 type Layout = Extract<PresentationMutation, { kind: "saveLayout" }>;
 type LayoutSelection =
   | { scope: "project"; logicalProjectId: LogicalProjectId; order: WorkbenchThreadDisplayOrder }
-  | { scope: "pinned"; logicalProjectId: null; order: WorkbenchThreadDisplayOrder }
   | { scope: "home"; logicalProjectId: null; order: WorkbenchHomeThreadDisplayOrder };
 
 function rowIdentity(row: WorkbenchLogicalThreadRow) {
@@ -90,7 +84,7 @@ export function createPresentationLayoutMutation(
         add(row, null);
       }
     }
-  } else if (selection.scope === "project") {
+  } else {
     const byKey = new Map(scoped.map(row => [getWorkbenchThreadDisplayKey(row.entry), row]));
     for (const section of ["pinned", "snoozed", "settled"] as const) {
       for (const item of projectWorkbenchThreadDisplaySection(scoped.map(row => row.entry), selection.order, section)) {
@@ -104,27 +98,6 @@ export function createPresentationLayoutMutation(
           if (!row) throw new Error("Project layout row is no longer available.");
           add(row, folderId);
         }
-      }
-    }
-  } else {
-    const pinned = scoped.filter(row => getThreadSidebarGroup(row.entry) === "pinned");
-    const entries = pinned.map(row => ({
-      key: getProjectQualifiedThreadDisplayKey(row.logicalProjectId, getWorkbenchThreadDisplayKey(row.entry)),
-      section: "pinned" as const,
-    }));
-    const byKey = new Map(pinned.map(row => [
-      getProjectQualifiedThreadDisplayKey(row.logicalProjectId, getWorkbenchThreadDisplayKey(row.entry)), row,
-    ]));
-    for (const item of projectThreadDisplayLayoutSection(entries, entries, selection.order, "pinned")) {
-      const folderId = item.itemKind === "folder" ? item.folder.folderId : null;
-      if (item.itemKind === "folder") folders.push({
-        id: item.folder.folderId, scope: "pinned", logicalProjectId: null,
-        title: item.folder.title, position: folders.length,
-      });
-      for (const entry of item.itemKind === "folder" ? item.entries : [item.entry]) {
-        const row = byKey.get(entry.key);
-        if (!row) throw new Error("Pinned layout row is no longer available.");
-        add(row, folderId);
       }
     }
   }
@@ -155,22 +128,6 @@ export function editPresentationProjectOrder(
   const withFolder = intent.destinationFolderId ? current
     : createWorkbenchThreadFolder(entries, current, folderId, intent.targetKey, "New folder");
   return withFolder ? moveWorkbenchThreadDisplayItem(entries, withFolder, intent.section, intent.sourceKey, folderId, null) : null;
-}
-
-export function editPresentationPinnedOrder(
-  snapshot: PresentationSnapshot, rows: readonly WorkbenchLogicalThreadRow[],
-  intent: Parameters<WorkbenchControls["updatePresentationPinnedLayout"]>[0],
-) {
-  const entries = rows.filter(row => getThreadSidebarGroup(row.entry) === "pinned").map(row => ({
-    key: getProjectQualifiedThreadDisplayKey(row.logicalProjectId, getWorkbenchThreadDisplayKey(row.entry)),
-    section: "pinned" as const,
-  }));
-  const current = projectLogicalPinnedDisplayOrder(rows, snapshot);
-  if (intent.kind === "rename") return renameThreadDisplayFolder(current, intent.folderId, intent.title);
-  if (intent.kind === "move") return moveThreadDisplayLayoutItem(entries, current, "pinned", intent.sourceKey, intent.destinationFolderId, intent.beforeKey);
-  const folderId = intent.destinationFolderId ?? intent.folderId ?? randomUUID();
-  const withFolder = intent.destinationFolderId ? current : createThreadDisplayFolder(entries, current, folderId, intent.targetKey, "New folder");
-  return withFolder ? moveThreadDisplayLayoutItem(entries, withFolder, "pinned", intent.sourceKey, folderId, null) : null;
 }
 
 export function editPresentationHomeOrder(

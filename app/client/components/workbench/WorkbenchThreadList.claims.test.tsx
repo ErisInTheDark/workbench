@@ -122,13 +122,13 @@ function createActions(): ComponentProps<typeof WorkbenchThreadList>["actions"] 
     onAutoFocusFolderComplete: () => undefined,
     onHomeMove: () => undefined,
     onMove: () => undefined,
-    onPinnedFolderDrop: () => undefined,
-    onPinnedMove: () => undefined,
     onProjectFolderDrop: () => undefined,
     onRenameFolder: async (_folderId, title) => title,
-    onRenamePinnedFolder: async (_folderId, title) => title,
     onSetPriority: () => undefined,
     onSnoozeUntil: () => undefined,
+    onHomeFolder: () => undefined,
+    onRenameHomeFolder: async (_folderId, title) => title,
+    getHomeFolderContextMenu: folder => ({ id: `home-folder:${folder.folderId}`, items: [], label: "Folder actions" }),
     reportError: () => undefined,
   };
 }
@@ -857,7 +857,7 @@ test("project thread drag exposes group outcomes and folder targets only in fold
   assert.match(html, /data-thread-insertion-target="snoozed"/u);
   assert.doesNotMatch(html, /data-thread-priority-drop-target="main"/u);
   assert.doesNotMatch(html, /data-thread-priority-drop-target="pinned"/u);
-  assert.doesNotMatch(html, /data-thread-priority-drop-target="snoozed"/u);
+  assert.match(html, /data-thread-priority-drop-target="snoozed"/u);
   assert.equal((html.match(/data-thread-drag-target="folder"/gu) ?? []).length, 3);
   assert.equal((html.match(/data-thread-drag-target="folder"[^>]*data-thread-drag-target-scope="folder"/gu) ?? []).length, 1);
   assert.equal((html.match(/data-thread-drag-target="dependent-snooze"/gu) ?? []).length, 3);
@@ -968,7 +968,7 @@ test("home renders one combined priority list with project-owned folders and for
   assert.match(html, /data-thread-insertion-target="pinned"/u);
   assert.match(html, /data-thread-insertion-target="snoozed"/u);
   assert.doesNotMatch(html, /data-thread-priority-drop-target="pinned"/u);
-  assert.doesNotMatch(html, /data-thread-priority-drop-target="snoozed"/u);
+  assert.match(html, /data-thread-priority-drop-target="snoozed"/u);
   assert.equal((html.match(/data-thread-drag-target="folder"/gu) ?? []).length, 1);
   assert.doesNotMatch(html, /data-thread-drag-target="folder"[^>]*data-thread-drag-target-scope="folder"/u);
   assert.equal((html.match(/data-thread-drag-target="dependent-snooze"/gu) ?? []).length, 2);
