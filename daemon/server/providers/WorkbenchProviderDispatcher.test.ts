@@ -1,5 +1,5 @@
 /*
- * No production exports. Tests protect provider handles across real graph replacement, account sign-in, shared message admission (reaction steers waking no waits), held agent messages opening admitted input, option pass-through, instruction selection and hidden turns.
+ * No production exports. Tests protect provider handles across real graph replacement, account sign-in, shared message admission (reaction steers waking no waits), held agent messages opening admitted input, stopped threads holding agent messages, option pass-through, instruction selection and hidden turns.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -126,6 +126,49 @@ test("an agent message holds during a usage-limit wait instead of reaching its p
     await compact.dispose();
     await admission.dispose();
   }
+});
+
+test("a stopped sidebar thread holds agent messages instead of waking or compacting, whatever their hold policy", async () => {
+  const send = async ({ stopped, hold }: { stopped: boolean; hold?: "user" | "questionnaire" }) => {
+    const effects: string[] = [];
+    const provider = { threads: {
+      messageAgent: async () => { effects.push("provider"); return { kind: "started", turnId: "turn" }; },
+      compactNow: async () => { effects.push("compact"); },
+      read: async () => ({ status: "idle" }),
+      latestTurn: async () => ({ id: "previous" }),
+      isTurnLive: async () => false,
+    } } as unknown as WorkbenchProvider;
+    const admission = new WorkbenchThreadAdmissionController();
+    const compact = new WorkbenchThreadAutoCompactController(admission, compaction, {
+      readSettings: async () => THREAD_AUTO_COMPACT_DEFAULTS,
+      // A stopped thread's cache has gone cold, so only the hold keeps it from compacting.
+      readEvidence: async () => ({ harness: "claude", nextHarness: null, activityAt: 0, contextTokens: stopped ? 200_000 : 0 }),
+      readRuntime: async () => ({ latestTurn: { id: "previous" }, status: "idle", turnLive: false }),
+      publish: () => {},
+      now: () => stopped ? 2 * 60 * 60_000 : 0,
+      log: () => {},
+    });
+    const dispatcher = new WorkbenchProviderDispatcher(async (_definition, operation) => operation(provider), {
+      messageAdmission: compact.run.bind(compact),
+      awaitsResume: async () => stopped,
+      holdAgentMessage: async () => { effects.push("hold"); },
+    });
+    try {
+      const result = await dispatcher.get("claude").threads.messageAgent({
+        threadId: WorkbenchThreadIdSchema.parse("stopped"), cwd: "C:/repo",
+        message: { senderThreadId: "child", senderName: "clover", message: "done" }, ...hold ? { hold } : {},
+      });
+      return { kind: result.kind, effects };
+    } finally {
+      await compact.dispose();
+      await admission.dispose();
+    }
+  };
+
+  for (const hold of [undefined, "user", "questionnaire"] as const) {
+    assert.deepEqual(await send({ stopped: true, hold }), { kind: "held", effects: ["hold"] }, `hold policy ${hold ?? "none"}`);
+  }
+  assert.deepEqual(await send({ stopped: false, hold: "user" }), { kind: "started", effects: ["provider"] });
 });
 
 test("accepted agent messages wake matching message waits and end others without registry cancellation, while user steers still cancel", async () => {

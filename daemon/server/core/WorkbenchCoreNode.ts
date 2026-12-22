@@ -266,6 +266,7 @@ function createWorkbenchCoreFeature(
     },
     holdAgentMessage: async (threadId, message) => await threadActions.holdAgentMessage(threadId, message),
     withHeldAgentMessages: (threadId, input, admit) => threadActions.withHeldAgentMessages(threadId, input, admit),
+    awaitsResume: async threadId => await threadActions.awaitsResume(threadId),
     usageLimitedWaiting: async threadId => await threadActions.usageLimited(threadId),
     withHeldUsageLimitSteers: (threadId, input, admit) => threadActions.withHeldUsageLimitSteers(threadId, input, admit),
     // A queue delivers by starting or steering a turn, which must never drop a held questionnaire.

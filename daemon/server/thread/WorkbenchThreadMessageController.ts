@@ -388,8 +388,8 @@ export default class WorkbenchThreadMessageController {
   /**
    * Delivers one attributed message; a parent's message also settles its child's held questionnaire, unless it is a user decision
    * (approval or permission), which only the user answers. A user's sidebar
-   * thread is never compacted by an agent, nor its held questionnaire dropped: the message is held for the user's next
-   * turn instead.
+   * thread is never woken from a stop or compacted by an agent, nor its held questionnaire dropped: the message is held for the
+   * user's next turn instead.
    */
   private async admit(
     target: Awaited<ReturnType<WorkbenchThreadMessageController["resolveThread"]>>,

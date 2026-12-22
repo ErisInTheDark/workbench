@@ -56,8 +56,8 @@ export interface WorkbenchAgentMessageAdmission {
   turnId: string;
 }
 /**
- * An agent message's outcome: admitted, held for its user's next turn because compaction was due or a questionnaire awaits its answer,
- * or queued behind the thread's running compaction.
+ * An agent message's outcome: admitted, held for the thread's next input because its user stopped it, compaction was due, a
+ * questionnaire awaits its answer or its provider waits out a usage limit, or queued behind the thread's running compaction.
  */
 export type WorkbenchAgentMessageResult = WorkbenchAgentMessageAdmission | { kind: "held" } | { kind: "queued" };
 export interface WorkbenchAgentMessageInput {
@@ -67,7 +67,8 @@ export interface WorkbenchAgentMessageInput {
   context?: WorkbenchMessageContext;
   /**
    * Workbench admission policy, never seen by providers: `user` holds the message for a due compaction or a questionnaire awaiting its
-   * answer; `questionnaire` holds it only for the questionnaire, compacting first when due. Absent, nothing holds it.
+   * answer; `questionnaire` holds it only for the questionnaire, compacting first when due. A user-stopped sidebar thread and a
+   * usage-limit wait hold it whatever the policy.
    */
   hold?: "user" | "questionnaire";
 }

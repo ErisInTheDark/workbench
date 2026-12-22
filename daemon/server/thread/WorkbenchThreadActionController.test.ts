@@ -1,4 +1,4 @@
-/* Exports: none. Protect WB action ownership, accepted-message settlement, orphaned stop settlement, parent-agent stop questionnaire dismissal, stops halting the stopped thread's subagents with their cause, compaction opening before its questionnaire hold, queued messages kept for an answer, undelivered steer resend/dismiss, user shell stops, agent messages queued behind compaction, held agent messages opening the next admitted input, agent-message redelivery, reactions steering a running turn or held without starting one, and Browse screenshots steering only their command's live turn. */
+/* Exports: none. Protect WB action ownership, accepted-message settlement, orphaned stop settlement, parent-agent stop questionnaire dismissal, stops halting the stopped thread's subagents with their cause, compaction opening before its questionnaire hold, queued messages kept for an answer, undelivered steer resend/dismiss, user shell stops, agent messages queued behind compaction, held agent messages opening the next admitted input, user-stopped sidebar threads awaiting resume, agent-message redelivery, reactions steering a running turn or held without starting one, and Browse screenshots steering only their command's live turn. */
 import assert from "node:assert/strict";
 import { formatProcessLog } from "workbench-shared/process/process-log";
 import { test } from "node:test";
@@ -971,6 +971,21 @@ test("messages and background answers queue as usage-limit holds before the rese
     threadId: "wb-thread", clientMessageId: "resume", intent: "continue", input: createWorkbenchThreadRecoveryInput(),
   }), /usage limited/);
   assert.equal(f.admitted.length, 2, "a refused resume holds nothing");
+});
+
+test("only a stopped sidebar thread with no live turn awaits its user's resume; a live turn means it already resumed", async () => {
+  const awaits = async (entryKind: "thread" | "subagent", lifecycle: "stopped" | "completed", live: boolean | null) => {
+    const f = fixture();
+    f.owners.state.getCanonicalThreadEntry = async () => ({ entryKind, lifecycle: { kind: lifecycle, settled: false } }) as never;
+    f.provider.threads.latestTurn = async () => (live === null ? null : { id: "wb-turn" }) as never;
+    f.provider.threads.isTurnLive = async () => live === true;
+    return await f.controller.awaitsResume("wb-thread");
+  };
+  assert.equal(await awaits("thread", "stopped", false), true);
+  assert.equal(await awaits("thread", "stopped", null), true);
+  assert.equal(await awaits("thread", "stopped", true), false, "a message right behind a resume steers its turn");
+  assert.equal(await awaits("thread", "completed", false), false);
+  assert.equal(await awaits("subagent", "stopped", false), false, "a stopped subagent stays wakeable by its parent");
 });
 
 test("selecting another provider escapes its usage limit: messages go through instead of queuing", async () => {

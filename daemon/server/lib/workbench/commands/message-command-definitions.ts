@@ -51,7 +51,7 @@ function renderedText(value: string | undefined) {
 }
 
 const message = defineWorkbenchAgentCommand({
-  description: "Message one Workbench thread, steering an active turn or starting an idle one. A user's thread due for compaction holds it for the user's next turn instead, returning held. A compacting thread queues it until compaction ends, returning queued.",
+  description: "Message one Workbench thread, steering an active turn or starting an idle one. A user's thread that is stopped or due for compaction holds it for the user's next turn instead, returning held. A compacting thread queues it until compaction ends, returning queued.",
   helpGroups: ["message"],
   words: ["message", "agent"],
   usage: "wb message agent (--thread <id> | --name <name> | --parent) (--message <message> | --message-file <file> [--arg <key>=<value>]...) "

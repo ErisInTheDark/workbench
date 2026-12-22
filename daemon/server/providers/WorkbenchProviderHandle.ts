@@ -8,8 +8,9 @@
  * - default WorkbenchProviderHandle: forward operations through the current definition lease, move a merged thread's native session
  *   before its next turn, supply thread instruction selections, admit compaction-queue deliveries and the hidden compaction turn inside
  *   their compaction's admission, hold agent messages for the user instead of compacting (MCP events compact instead) or dropping their
- *   held questionnaire, open admitted user and hidden-turn input with those held messages, hold agent messages during a known
- *   usage-limit wait and open admitted user input with queued usage-limit steers, queue other agent messages that find
+ *   held questionnaire, open admitted user and hidden-turn input with those held messages, hold agent messages while a user stop
+ *   leaves the thread unresumed or during a known usage-limit wait, open admitted user input with queued usage-limit steers, queue
+ *   other agent messages that find
  *   compaction due at the head of its queue, wake waits after accepted steers other than reaction-only answers,
  *   and probe whether the provider's service is reachable.
  */
@@ -88,6 +89,8 @@ export interface WorkbenchProviderHandleOptions {
     input: WorkbenchUserInput[],
     admit: (input: WorkbenchUserInput[]) => Promise<T>,
   ) => Promise<T>;
+  /** Inside the thread's admission: its user stopped it and nothing resumed it yet, so agent messages must not wake it. */
+  awaitsResume?: (threadId: string) => Promise<boolean>;
   /** Inside the thread's admission: a started turn would drop a questionnaire that only an answer can continue. */
   awaitsQuestionnaireAnswer?: (threadId: string) => Promise<boolean>;
   /**
@@ -280,24 +283,31 @@ export default class WorkbenchProviderHandle implements ForwardedWorkbenchProvid
     messageAgent: async ({ hold: policy, ...sent }) => {
       const message = await this.options.renderAgentMessage?.(this.key, sent.threadId, sent.message, sent.context) ?? sent.message;
       const input = { ...sent, message };
-      const hold = policy && this.options.holdAgentMessage;
-      const holdMessage = hold
-        ? async (): Promise<WorkbenchAgentMessageResult> => { await hold(input.threadId, input.message); return { kind: "held" }; }
+      const record = this.options.holdAgentMessage;
+      const held = record
+        ? async (): Promise<WorkbenchAgentMessageResult> => { await record(input.threadId, input.message); return { kind: "held" }; }
         : undefined;
-      const usageLimitHold = this.options.usageLimitedWaiting && this.options.holdAgentMessage
+      const holdMessage = policy ? held : undefined;
+      // Holds every policy shares, checked inside the lane before compaction is decided.
+      const conditions = [this.options.awaitsResume, this.options.usageLimitedWaiting]
+        .filter((condition): condition is (threadId: string) => Promise<boolean> => condition !== undefined);
+      const beforeAdmission = held && conditions.length
         ? async (): Promise<WorkbenchAgentMessageResult | null> => {
-            if (!await this.options.usageLimitedWaiting!(input.threadId)) return null;
-            await this.options.holdAgentMessage!(input.threadId, input.message);
-            return { kind: "held" };
+            for (const condition of conditions) if (await condition(input.threadId)) return await held();
+            return null;
           }
         : undefined;
-      if (await this.options.queueAgentMessage?.(input.threadId, input.message, { holds: holdMessage !== undefined })) return { kind: "queued" };
+      // A compaction queue would deliver it as a turn once compaction ends, so a stopped thread leaves it to admission to hold.
+      const awaitsResume = held && await this.options.awaitsResume?.(input.threadId);
+      if (!awaitsResume && await this.options.queueAgentMessage?.(input.threadId, input.message, { holds: holdMessage !== undefined })) {
+        return { kind: "queued" };
+      }
       const tracking = await this.options.trackAgentMessage?.(input.threadId, input.message);
       let steered = false;
       let result: WorkbenchAgentMessageResult;
       try {
         const compactOptions: AutoCompactRunOptions<WorkbenchAgentMessageResult> = holdMessage && policy === "user"
-          ? { hold: holdMessage, ...(usageLimitHold ? { beforeAdmission: usageLimitHold } : {}) }
+          ? { hold: holdMessage, ...(beforeAdmission ? { beforeAdmission } : {}) }
           : {
               queueWhenDue: {
                 message: {
@@ -308,7 +318,7 @@ export default class WorkbenchProviderHandle implements ForwardedWorkbenchProvid
                 queued: { kind: "queued" },
                 ...(holdMessage ? { heldInstead: async () => await this.options.awaitsQuestionnaireAnswer?.(input.threadId) ?? false } : {}),
               },
-              ...(usageLimitHold ? { beforeAdmission: usageLimitHold } : {}),
+              ...(beforeAdmission ? { beforeAdmission } : {}),
             };
         result = await this.run(providerRegistrations[this.key], provider => this.admitMessage<WorkbenchAgentMessageResult>(
           input.threadId, provider,
