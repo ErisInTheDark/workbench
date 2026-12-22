@@ -25,6 +25,25 @@ function testName(data) {
 
 const ANSI = /\x1b\[[0-9;]*m/gu;
 
+function messageLocation(location) {
+  return typeof location?.file === "string" ? `${location.file}:${location.line}:${location.column}: ` : "";
+}
+
+function isBuildMessage(value) {
+  return typeof value?.text === "string" && (value.notes === undefined || Array.isArray(value.notes));
+}
+
+/** A bundler build failure's location excerpts carry plugin stacks, so each error and note reports as one line. */
+function buildFailureText(error) {
+  const lines = [String(error.message).split("\n", 1)[0]];
+  for (const message of error.errors) {
+    const plugin = typeof message.pluginName === "string" && message.pluginName ? `[plugin: ${message.pluginName}] ` : "";
+    lines.push(`${messageLocation(message.location)}${plugin}${message.text}`);
+    for (const note of message.notes ?? []) if (typeof note?.text === "string") lines.push(`  ${messageLocation(note.location)}${note.text}`);
+  }
+  return lines.join("\n");
+}
+
 /**
  * The runner wraps a test's own failure, whose message and stack it repeats, so the wrapped error reports alone. An
  * assertion's stack already leads with its diff, which its actual and expected fields would print twice more.
@@ -33,6 +52,7 @@ function errorText(data) {
   let error = data?.details?.error ?? data?.error;
   if (error instanceof Error && error.code === "ERR_TEST_FAILURE" && error.cause instanceof Error) error = error.cause;
   const text = error instanceof Error && error.name === "AssertionError" ? error.stack ?? error.message
+    : Array.isArray(error?.errors) && error.errors.length > 0 && error.errors.every(isBuildMessage) ? buildFailureText(error)
     : typeof error === "string" ? error : inspect(error, { colors: false, depth: 6 });
   return text.replace(ANSI, "");
 }

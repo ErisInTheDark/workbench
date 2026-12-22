@@ -1,9 +1,9 @@
 /*
- * No exports. Tests protect process-level failure for uncaptured test output and failures reported once.
+ * No exports. Tests protect process-level failure for uncaptured test output, failures reported once and concise build failures.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import WorkbenchTemporaryDirectory from "../shared/WorkbenchTemporaryDirectory";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -58,6 +58,26 @@ test("one shared failure, such as a failed before hook, prints its details once 
   assert.match(output, /FAIL f\.test\.ts :: third[^\n]*\n[^\n]*same failure as f\.test\.ts :: first/u);
   assert.match(output, /other-sentinel/u);
   assert.match(output, /FAILURES \(4\)/u);
+});
+
+test("a bundler build failure reports one line per error and note, without its stack-laden source excerpts", async () => {
+  const { default: report } = await import("./concise-test-reporter.mjs");
+  const stackNoise = "\n    at stack-sentinel (internal.js:1:1)";
+  const location = (file: string, line: number) => ({ column: 4, file, length: 0, line, lineText: `source${stackNoise}`, namespace: "file", suggestion: "" });
+  const failure = Object.assign(new Error(`Build failed with 1 error:\nwatched.ts:3:4: ERROR: missing-sentinel${stackNoise}`), {
+    errors: [{
+      detail: new Error("detail-sentinel"), id: "", location: location("loader.ts", 3), pluginName: "lifecycle", text: "missing-sentinel",
+      notes: [{ location: location("importer.tsx", 79), text: "triggered by this import" }, { location: null, text: "location-free note" }],
+    }],
+    warnings: [],
+  });
+  let output = "";
+  for await (const line of report((async function* () {
+    yield { type: "test:fail", data: { file: "f.test.ts", name: "case", details: { duration_ms: 1, error: failure } } };
+  })())) output += line;
+  assert.match(output, /loader\.ts:3:4: \[plugin: lifecycle\] missing-sentinel\n {2}importer\.tsx:79:4: triggered by this import\n {2}location-free note/u);
+  assert.equal(output.split("missing-sentinel").length - 1, 1, output);
+  assert.doesNotMatch(output, /stack-sentinel|detail-sentinel/u);
 });
 
 for (const scenario of [
