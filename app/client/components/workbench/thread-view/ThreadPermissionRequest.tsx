@@ -7,7 +7,8 @@
  *   (universal ones, sign-in and adding a server, stay unnamed); Approve, Always (MCP tool calls, event subscriptions, delegated actions
  *   and Git push, commit and history edits) and Deny (Shift: Stop) render into the composer's action slot. Network requests show the
  *   target as the app draws it and what each side gets instead of the agent's reason; approval stays disabled when this app cannot reach
- *   the target's daemon. Register requests warn that the command runs unsandboxed. Git asks show their commits as the transcript's
+ *   the target's daemon. Register requests warn that the command runs unsandboxed. Git asks chip a push's new branch and upstream
+ *   change and count every commit, showing the listed ones as the transcript's
  *   commit cards in a capped scroller, a rewrite's replaced commits above their replacements; event subscriptions draw as their card and carry a help button
  *   opening MCP server settings.
  * - ThreadPermissionDecisionCard: the transcript's record of an answered permission request, naming the agent it reached and the
@@ -41,8 +42,8 @@ import { openCenteredMcpSignInPopup } from "../../../workbench/mcp-sign-in-popup
 import MarkdownRender from "../../ui/MarkdownRender";
 import PrimaryButton from "../../ui/PrimaryButton";
 import {
-  ArrowUpIcon, BookBookmarkIcon, BotIcon, CheckCheckIcon, CheckIcon, CircleQuestionMarkIcon, CopyIcon, DownloadIcon, FileIcon, GitCommitIcon,
-  GitRebaseIcon, HomeIcon, KeyRoundIcon, LockIcon,
+  ArrowUpIcon, BookBookmarkIcon, BotIcon, CheckCheckIcon, CheckIcon, CircleQuestionMarkIcon, CopyIcon, DownloadIcon, FileIcon, GitBranchIcon,
+  GitCommitIcon, GitRebaseIcon, HomeIcon, KeyRoundIcon, LinkIcon, LockIcon,
   MegaphoneIcon, NetworkIcon, ProjectIcon, SendHorizontalIcon, ShieldAlertIcon, SquareIcon, SquarePenIcon, TerminalIcon, XIcon,
   type IconProps,
 } from "../workbench-icons";
@@ -238,22 +239,26 @@ function GitCommitGroup({ commits, heading, id }: { commits: readonly GitApprova
 }
 
 /**
- * The Git action an agent asks to take: where in a line, with how many commits and files, then the commits themselves as the
+ * The Git action an agent asks to take: where in a line, whether a push creates its remote branch or sets the upstream, with
+ * how many commits and files, then the listed commits themselves as the
  * transcript's commit cards draw them; a rewrite shows the commits it replaces above the ones replacing them.
  */
 function GitCard({ git, rounded = true }: { git: Subject<"git">; rounded?: boolean }) {
   const Icon = GIT_ICONS[git.action];
   const totals = summarizeGitArcChanges(git.commits.flatMap(commit => commit.changes));
   const replacing = git.replaced.length > 0;
-  const id = `${git.action}:${git.commits[0]?.sha ?? git.summary}`;
+  const commitTotal = git.commitTotal ?? git.commits.length;
+  const id =`${git.action}:${git.commits[0]?.sha ?? git.summary}`;
   return <div className={`bg-recess px-3.5 py-3 ${rounded ? "rounded-[0.9rem]" : ""}`}>
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
       <span className="flex min-w-0 items-center gap-2 text-base font-semibold text-text">
         <Icon className="shrink-0 text-fg/60" size={16} /><span className="min-w-0 break-words">{git.summary}</span>
       </span>
       <span className="flex shrink-0 flex-wrap items-center gap-1.5">
+        {git.push?.createsBranch ? <Chip icon={GitBranchIcon}>new branch</Chip> : null}
+        {git.push?.setsUpstream ? <Chip icon={LinkIcon}>sets upstream</Chip> : null}
         {git.action !== "commit" ? <Chip icon={GitCommitIcon}>
-          {replacing ? `${git.replaced.length} into ${git.commits.length} commits` : count(git.commits.length, "commit")}
+          {replacing ? `${git.replaced.length} into ${commitTotal} commits` : count(commitTotal, "commit")}
         </Chip> : null}
         {totals.files ? <Chip icon={FileIcon}><span className="inline-flex items-baseline gap-1.5">
           {count(totals.files, "file")}<ThreadGitArcChangeTotals totals={totals} />

@@ -98,20 +98,39 @@ const commit = defineWorkbenchAgentCommand({
 });
 
 const push = defineWorkbenchAgentCommand({
-  description: `Push the checked-out branch's unpushed commits to its upstream without force; a diverged upstream refuses. ${ASKS_FIRST}`,
+  description: "Push the checked-out branch without force to its upstream, or to `remote`/`branch` when given; a missing remote "
+    + "branch is created, and tracked when the branch has no upstream or `setUpstream` is set; a diverged target refuses. "
+    + ASKS_FIRST,
   helpGroups: ["git"],
   mcpDeferred: true,
   mcpWorkdir: true,
   words: ["git", "push"],
-  usage: `wb git push [--worktree <absolute-path>] [${CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG}]`,
-  inputSchema: z.object({ targetWorktree: requiredText.optional(), ...ConfirmBlockUntilUserAvailabilityField }).strict(),
+  usage: `wb git push [--remote <name>] [--branch <remote-branch>] [--set-upstream] [--worktree <absolute-path>] [${CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG}]`,
+  inputSchema: z.object({
+    remote: requiredText.optional(),
+    branch: requiredText.optional().describe("Remote branch name; defaults to the upstream's, else the local branch's."),
+    setUpstream: z.boolean().optional(),
+    targetWorktree: requiredText.optional(),
+    ...ConfirmBlockUntilUserAvailabilityField,
+  }).strict(),
   parseCliArgs(args) {
-    const flags = new WorkbenchAgentCommandFlags(args, { boolean: [CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG], values: ["--worktree"] });
-    return { targetWorktree: flags.optional("--worktree") ?? undefined, ...UserAvailability.cliInput(flags) };
+    const flags = new WorkbenchAgentCommandFlags(args, {
+      boolean: ["--set-upstream", CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG], values: ["--remote", "--branch", "--worktree"],
+    });
+    return {
+      remote: flags.optional("--remote") ?? undefined,
+      branch: flags.optional("--branch") ?? undefined,
+      setUpstream: flags.has("--set-upstream") || undefined,
+      targetWorktree: flags.optional("--worktree") ?? undefined,
+      ...UserAvailability.cliInput(flags),
+    };
   },
   buildRequest(input, { callerThreadId, cwd }) {
     return postWorkbenchAgentCommand("/api/git", {
       action: "push", cwd,
+      ...(input.remote ? { remote: input.remote } : {}),
+      ...(input.branch ? { branch: input.branch } : {}),
+      ...(input.setUpstream ? { setUpstream: true } : {}),
       ...(input.targetWorktree ? { targetWorktree: input.targetWorktree } : {}),
       threadId: requireCallerThreadId(callerThreadId),
       ...UserAvailability.body(input),

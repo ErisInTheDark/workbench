@@ -1,5 +1,6 @@
 /* Exports: none; real Git tests protect upstream counts, peer counts that set rewritten copies apart, marked history,
- * non-forced pushes and approved pushes landing only what was approved, fetch failures that keep
+ * non-forced pushes and approved pushes landing only what was approved, pushes creating and tracking new or explicitly
+ * targeted remote branches without guessing remotes, fetch failures that keep
  * git's reason, branch listings with their
  * occupying worktrees, stash listings, and commit/stash file sides including stashed untracked files. */
 import assert from "node:assert/strict";
@@ -129,6 +130,63 @@ test("a push never overwrites upstream commits this branch lacks", async t => {
   await local.git("fetch", "--quiet");
   await assert.rejects(local.refs.push(), /pull them first/u);
   assert.equal((await execute("git", ["rev-parse", "main"], { cwd: origin, windowsHide: true })).stdout.trim(), theirs);
+});
+
+const remoteBranch = async (bare: string, branch: string) =>
+  (await execute("git", ["rev-parse", "--verify", "-q", `refs/heads/${branch}`], { cwd: bare, windowsHide: true })).stdout.trim();
+
+test("a branch without an upstream pushes as a new remote branch it then tracks", async t => {
+  const { origin, local } = await withOrigin(t);
+  await local.git("switch", "--quiet", "-c", "feat");
+  const mine = await local.commit("mine.txt");
+  const outgoing = await local.refs.outgoing();
+  assert.deepEqual({ name: outgoing.name, tip: outgoing.tip, track: outgoing.track, ahead: outgoing.ahead, commits: outgoing.commits },
+    { name: "origin/feat", tip: null, track: true, ahead: 1, commits: [mine] }, "commits origin/main already holds stay out");
+  assert.deepEqual(await local.refs.push(undefined, outgoing), { branch: "feat", upstream: "origin/feat", pushed: 1 });
+  assert.equal(await remoteBranch(origin, "feat"), mine);
+  assert.deepEqual((await local.refs.position([])).upstream, { name: "origin/feat", ahead: 0, behind: 0 });
+});
+
+test("an explicit push target creates the named remote branch, retargeting tracking only when asked", async t => {
+  const { scratch, local } = await withOrigin(t);
+  const second = path.join(scratch, "second.git");
+  await execute("git", ["init", "--quiet", "--bare", second], { windowsHide: true });
+  await local.git("remote", "add", "second", second);
+  const base = await local.git("rev-parse", "HEAD");
+  const mine = await local.commit("mine.txt");
+  const elsewhere = await local.refs.outgoing({ remote: "second", branch: "feature/x" });
+  assert.deepEqual({ name: elsewhere.name, tip: elsewhere.tip, track: elsewhere.track, commits: elsewhere.commits },
+    { name: "second/feature/x", tip: null, track: false, commits: [base, mine] });
+  assert.deepEqual(await local.refs.push(undefined, elsewhere), { branch: "main", upstream: "second/feature/x", pushed: 2 });
+  assert.equal(await remoteBranch(second, "feature/x"), mine);
+  assert.deepEqual((await local.refs.position([])).upstream, { name: "origin/main", ahead: 1, behind: 0 });
+
+  const more = await local.commit("more.txt");
+  const retarget = await local.refs.outgoing({ remote: "second", branch: "feature/x", setUpstream: true });
+  assert.deepEqual({ tip: retarget.tip, track: retarget.track, commits: retarget.commits }, { tip: mine, track: true, commits: [more] });
+  await local.refs.push(undefined, retarget);
+  assert.deepEqual((await local.refs.position([])).upstream, { name: "second/feature/x", ahead: 0, behind: 0 });
+});
+
+test("an explicit push target never overwrites remote commits this branch lacks", async t => {
+  const { origin, local, other } = await withOrigin(t);
+  await other.git("remote", "add", "origin", origin);
+  await other.commit("theirs.txt");
+  await other.git("push", "--quiet", "origin", "HEAD:refs/heads/shared");
+  await local.git("fetch", "--quiet");
+  await local.commit("mine.txt");
+  await assert.rejects(local.refs.outgoing({ branch: "shared" }), /pull them first/u);
+});
+
+test("a push target names a real remote and branch, and a new branch never guesses between remotes", async t => {
+  const { origin, local } = await withOrigin(t);
+  await assert.rejects(local.refs.outgoing({ remote: "nope" }), /nope/u);
+  await assert.rejects(local.refs.outgoing({ branch: "-f" }), /-f/u);
+  await local.git("switch", "--quiet", "-c", "feat");
+  await local.commit("mine.txt");
+  await local.git("remote", "rename", "origin", "a");
+  await local.git("remote", "add", "b", origin);
+  await assert.rejects(local.refs.outgoing(), /remote\.pushDefault/u);
 });
 
 test("a failed fetch reports git's reason, not only the remote name", async t => {

@@ -27,9 +27,10 @@ const ACTIONS: Record<GitGatedAction, string> = {
   clone: "copy this project to another device",
 };
 
-/** `summary` already says where and how much, so the question only adds the action. */
+/** `summary` already says where and how much, so the question only adds the action and what a push changes beyond commits. */
 export function describeGitApproval(subject: GitApprovalSubject) {
-  return `Let this agent ${ACTIONS[subject.action]}: ${subject.summary}?`;
+  const effects = [subject.push?.createsBranch ? "new branch" : null, subject.push?.setsUpstream ? "sets upstream" : null].filter(Boolean);
+  return `Let this agent ${ACTIONS[subject.action]}: ${subject.summary}${effects.length ? ` (${effects.join(", ")})` : ""}?`;
 }
 
 export async function approveThreadGitAction(ports: ThreadGitApprovalPorts, caller: { threadId: string; cwd: string }, subject: GitApprovalSubject, ask: {

@@ -2,8 +2,10 @@
  * Exports:
  * - default WorkbenchGitRefs: one checkout's ref facts and object reads: branch position against its upstream and peers,
  *   marked HEAD history, local branches, stashes, commit and stash details with their file sides, and the checked-out
- *   branch's upstream target, non-interactive fetch, what a push would send, and push.
- * - GitOutgoing: a push's upstream target, the HEAD it sends and the commits the upstream lacks.
+ *   branch's upstream target, non-interactive fetch, what a push would send, and push, creating and tracking a missing
+ *   remote branch.
+ * - GitPushTarget: the remote, remote branch and upstream choice a push asks for.
+ * - GitOutgoing: a push's resolved target, whether it becomes the upstream, the HEAD it sends and the commits the target lacks.
  * - GitObjectSides: the base commit and changed tree one object's file diffs and previews compare.
  */
 import type { GitBranchList, GitObjectDetail, GitObjectFile, GitObjectRef, GitStashList } from "workbench-shared/workbench/git/git-object-contracts";
@@ -23,14 +25,25 @@ const FIELD = "\u001f";
 const gitFailureReason = (error: unknown) =>
   (error instanceof GitProcessError && error.stderr.trim()) || (error instanceof Error ? error.message : String(error));
 
+/** Where a push lands; omitted fields follow the branch's upstream, then Git's push defaults. */
+export interface GitPushTarget {
+  remote?: string | undefined;
+  /** The remote branch name. */
+  branch?: string | undefined;
+  /** Make the target the branch's upstream even when it already tracks another. */
+  setUpstream?: boolean | undefined;
+}
+
 /** A push's target and what it sends: `commits` lists at most the oldest `MAX_OUTGOING_LISTED` of `ahead`. */
 export interface GitOutgoing {
   branch: string;
-  /** The upstream as `remote/branch`, its tip, and the remote and remote branch it is configured from. */
+  /** The target as `remote/branch`, its fetched tip (null when the push creates it), and the remote and remote branch ref it lands on. */
   name: string;
-  tip: string;
+  tip: string | null;
   remote: string;
   merge: string;
+  /** The push also makes the target the branch's upstream. */
+  track: boolean;
   head: string;
   ahead: number;
   commits: string[];
@@ -261,17 +274,68 @@ export default class WorkbenchGitRefs {
   }
 
   /** The checked-out branch's upstream with the remote and remote branch it is configured from; null without one. */
+  private async config(key: string) {
+    try { return (await this.repository.run(["config", "--get", key])).trim(); }
+    catch { return ""; }
+  }
+
   async upstreamTarget() {
     const branch = await this.branch();
     const upstream = await this.upstream(branch);
     if (!branch || !upstream) return null;
-    const config = async (key: string) => {
-      try { return (await this.repository.run(["config", "--get", key])).trim(); }
-      catch { return ""; }
-    };
-    const remote = await config(`branch.${branch}.remote`);
-    const merge = await config(`branch.${branch}.merge`);
+    const remote = await this.config(`branch.${branch}.remote`);
+    const merge = await this.config(`branch.${branch}.merge`);
     return remote && remote !== "." && merge.startsWith("refs/heads/") ? { branch, ...upstream, remote, merge } : null;
+  }
+
+  /** Git's push remote for a branch without an upstream: `remote.pushDefault`, else `origin`, else the only remote. */
+  private async defaultRemote(remotes: readonly string[]) {
+    const configured = await this.config("remote.pushDefault");
+    if (configured && remotes.includes(configured)) return configured;
+    if (remotes.includes("origin")) return "origin";
+    return remotes.length === 1 ? remotes[0]! : null;
+  }
+
+  private async remoteBranchRef(name: string) {
+    let valid = !name.startsWith("-");
+    if (valid) {
+      try { await this.repository.run(["check-ref-format", `refs/heads/${name}`]); }
+      catch { valid = false; }
+    }
+    if (!valid) throw new Error(`Cannot push to branch "${name}": not a valid branch name.`);
+    return `refs/heads/${name}`;
+  }
+
+  /** Resolves `request` against the branch's upstream config; only a missing upstream or `setUpstream` makes the push track it. */
+  private async pushTarget(branch: string, request: GitPushTarget) {
+    const remotes = (await this.repository.run(["remote"])).split(/\r?\n/u).map(line => line.trim()).filter(Boolean);
+    if (request.remote !== undefined && !remotes.includes(request.remote)) {
+      throw new Error(`No remote named ${request.remote}; this checkout has ${remotes.join(", ") || "none"}.`);
+    }
+    const configuredRemote = await this.config(`branch.${branch}.remote`);
+    const configuredMerge = await this.config(`branch.${branch}.merge`);
+    const configured = remotes.includes(configuredRemote) && configuredMerge.startsWith("refs/heads/")
+      ? { remote: configuredRemote, merge: configuredMerge } : null;
+    if (configuredRemote && !configured && request.remote === undefined) {
+      throw new Error(`Branch ${branch} tracks ${configuredRemote === "." ? "a local branch" : configuredRemote}, not a remote branch; name a remote to push to.`);
+    }
+    const remote = request.remote ?? configured?.remote ?? await this.defaultRemote(remotes);
+    if (!remote) {
+      throw new Error(remotes.length
+        ? `Branch ${branch} has no upstream and this checkout has several remotes; name one or set remote.pushDefault.`
+        : `Branch ${branch} has no upstream and this checkout has no remote to push to.`);
+    }
+    const merge = request.branch !== undefined ? await this.remoteBranchRef(request.branch)
+      : configured?.remote === remote ? configured.merge : `refs/heads/${branch}`;
+    const isUpstream = configured?.remote === remote && configured.merge === merge;
+    const upstream = isUpstream ? await this.upstream(branch) : null;
+    const remoteBranch = merge.slice("refs/heads/".length);
+    return {
+      branch, remote, merge,
+      name: upstream?.name ?? `${remote}/${remoteBranch}`,
+      tip: isUpstream ? upstream?.tip ?? null : await this.ref(`refs/remotes/${remote}/${remoteBranch}`),
+      track: !isUpstream && (!configuredRemote || request.setUpstream === true),
+    };
   }
 
   /**
@@ -292,42 +356,56 @@ export default class WorkbenchGitRefs {
     return true;
   }
 
-  /** What a push would send: the checked-out branch's upstream target, its HEAD and the commits the upstream lacks, oldest first. */
-  async outgoing(): Promise<GitOutgoing> {
+  /**
+   * What a push would send: the checked-out branch's target (its upstream unless `request` names another), its HEAD and the
+   * commits the target lacks, oldest first. A target not fetched yet lacks every commit no ref of its remote holds.
+   */
+  async outgoing(request: GitPushTarget = {}): Promise<GitOutgoing> {
     const branch = await this.branch();
     if (!branch) throw new Error("Pushing needs a checked-out branch.");
-    const target = await this.upstreamTarget();
-    if (!target) throw new Error(`Branch ${branch} has no upstream to push to.`);
+    const target = await this.pushTarget(branch, request);
     const head = await this.head();
     if (!head) throw new Error(`Branch ${branch} has no commits to push.`);
-    const { ahead, behind } = await this.counts(head, target.tip);
-    if (behind) throw new Error(`${target.name} has commits this branch lacks; pull them first.`);
-    const commits = (await this.repository.run(["rev-list", "--reverse", `--max-count=${MAX_OUTGOING_LISTED}`, head, "--not", target.tip, "--"]))
+    if (target.tip && (await this.counts(head, target.tip)).behind) {
+      throw new Error(`${target.name} has commits this branch lacks; pull them first.`);
+    }
+    const exclude = target.tip ?? `--remotes=${target.remote}`;
+    const ahead = Number((await this.repository.run(["rev-list", "--count", head, "--not", exclude, "--"])).trim());
+    const commits = (await this.repository.run(["rev-list", "--reverse", `--max-count=${MAX_OUTGOING_LISTED}`, head, "--not", exclude, "--"]))
       .split(/\r?\n/u).filter(Boolean);
     return { ...target, head, ahead, commits };
   }
 
   /**
-   * Pushes the checked-out branch to its upstream without force, so a diverged upstream rejects instead of losing work.
-   * `approved` pushes exactly the HEAD the user approved from `outgoing`, even if the branch moved on since.
+   * Pushes the checked-out branch without force, so a diverged target rejects instead of losing work: to its upstream, or to
+   * the target `approved` resolved, which pushes exactly the HEAD the user approved from `outgoing` even if the branch moved
+   * on since, and records the target as upstream when `track`.
    */
   async push(signal?: AbortSignal, approved?: GitOutgoing): Promise<GitPushResult> {
     const branch = approved?.branch ?? await this.branch();
     if (!branch) throw new Error("Pushing needs a checked-out branch.");
     const target = approved ?? await this.upstreamTarget();
     if (!target) throw new Error(`Branch ${branch} has no upstream to push to.`);
-    const { remote, merge, ...upstream } = target;
-    const ahead = approved?.ahead ?? (await this.counts(await this.head(), upstream.tip)).ahead;
+    const { remote, merge, name, tip } = target;
+    const ahead = approved?.ahead ?? (await this.counts(await this.head(), tip)).ahead;
     try {
-      await this.repository.run(["push", "--porcelain", remote, `${approved?.head ?? `refs/heads/${branch}`}:${merge}`], GIT_ENV, signal);
-    } catch (error) {
-      const text = error instanceof GitProcessError ? `${error.message}\n${error.stdout}` : gitFailureReason(error);
-      throw new Error(/\[rejected\]|non-fast-forward|fetch first/u.test(text)
-        ? `${upstream.name} has commits this branch lacks; pull them first.`
-        : `Could not push to ${upstream.name}: ${gitFailureReason(error)}`);
+      try {
+        await this.repository.run(["push", "--porcelain", remote, `${approved?.head ?? `refs/heads/${branch}`}:${merge}`], GIT_ENV, signal);
+      } catch (error) {
+        const text = error instanceof GitProcessError ? `${error.message}\n${error.stdout}` : gitFailureReason(error);
+        if (!/\[rejected\]|non-fast-forward|fetch first/u.test(text)) throw new Error(`Could not push to ${name}: ${gitFailureReason(error)}`);
+        throw new Error(tip
+          ? `${name} has commits this branch lacks; pull them first.`
+          : `${name} already exists with commits this branch lacks; fetch it first.`);
+      }
+      // `push -u` sets no upstream for the approved commit id it sends, so the branch config is written directly.
+      if (approved?.track) {
+        await this.repository.run(["config", `branch.${branch}.remote`, remote]);
+        await this.repository.run(["config", `branch.${branch}.merge`, merge]);
+      }
     } finally {
       WorkbenchGitRepository.forgetRefFacts(this.repository.root);
     }
-    return { branch, upstream: upstream.name, pushed: ahead };
+    return { branch, upstream: name, pushed: ahead };
   }
 }

@@ -70,14 +70,17 @@ export const WorkbenchPermissionSubjectSchema = z.discriminatedUnion("kind", [
     targetThreadId: z.string().min(1).optional(), targetTitle: z.string().optional(), requester,
   }).strict(),
   /**
-   * One gated Git action an agent asks to take: `summary` says where in a line (`branch -> upstream`, the branch committed to, or
-   * the rewrite); `commits` are those it publishes, the one it creates, or a rewrite's result; `replaced` the commits a rewrite
-   * replaces. Always grants the asking thread that action.
+   * One gated Git action an agent asks to take: `summary` says where in a line (`branch -> target`, the branch committed to, or
+   * the rewrite); `commits` are those it publishes, the one it creates, or a rewrite's result, with `commitTotal` counting them
+   * when more exist than listed; `replaced` the commits a rewrite replaces; `push` whether a push creates its remote branch or
+   * makes it the upstream. Always grants the asking thread that action.
    */
   z.object({
     kind: z.literal("git"), action: z.enum(GIT_GATED_ACTIONS), summary: z.string().min(1),
     commits: z.array(GitApprovalCommitSchema).max(200),
+    commitTotal: z.number().int().nonnegative().optional(),
     replaced: z.array(GitApprovalCommitSchema).max(200).default([]),
+    push: z.object({ createsBranch: z.literal(true).optional(), setsUpstream: z.literal(true).optional() }).strict().optional(),
     requester,
   }).strict(),
 ]);

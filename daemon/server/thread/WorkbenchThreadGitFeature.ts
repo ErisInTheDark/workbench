@@ -64,6 +64,8 @@ const MirrorRequestSchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.enum(["status", "stop"]) }),
 ]);
 
+const PushRequestSchema = z.object({ remote: requiredText.optional(), branch: requiredText.optional(), setUpstream: z.boolean().optional() });
+
 const HistoryRequestSchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("start"), plan: GitCommitHistoryPlanSchema.nullable().default(null), from: requiredText.nullable().default(null) }),
   z.object({
@@ -379,16 +381,22 @@ export default class WorkbenchThreadGitFeature {
       if (action === "push") {
         const repository = new WorkbenchGitRepository(threadGit.repoRoot);
         const refs = new WorkbenchGitRefs(repository);
-        const outgoing = await read(() => refs.outgoing());
+        const target = PushRequestSchema.parse(body);
+        const outgoing = await read(() => refs.outgoing(target));
         const route = `${outgoing.branch} -> ${outgoing.name}`;
-        if (!outgoing.ahead) return textResponse(`Nothing to push: ${route} is up to date.\n`);
+        const creates = outgoing.tip === null;
+        if (!outgoing.ahead && !creates && !outgoing.track) return textResponse(`Nothing to push: ${route} is up to date.\n`);
+        const push = { ...creates ? { createsBranch: true as const } : {}, ...outgoing.track ? { setsUpstream: true as const } : {} };
         const denied = await ask({
           action: "push", summary: route, commits: await approvalCommits(repository, outgoing.commits), replaced: [],
+          ...outgoing.ahead > outgoing.commits.length ? { commitTotal: outgoing.ahead } : {},
+          ...creates || outgoing.track ? { push } : {},
         });
         if (denied) return denied;
-        // Pushing writes only the remote and its tracking ref, so like the app's own push it takes no worktree transition.
+        // Pushing writes only the remote, its tracking ref and upstream config, so like the app's own push it takes no worktree transition.
         const pushed = await whileGitSignInMayWait(this.signInReport(ports, identity.threadId), () => refs.push(ports.signal, outgoing));
-        return textResponse(`Pushed ${pushed.pushed} ${pushed.pushed === 1 ? "commit" : "commits"} from ${pushed.branch} to ${pushed.upstream}.\n`);
+        const commits = `${pushed.pushed} ${pushed.pushed === 1 ? "commit" : "commits"}`;
+        return textResponse(`Pushed ${commits} from ${pushed.branch} to ${creates ? "new branch " : ""}${pushed.upstream}${outgoing.track ? ", now its upstream" : ""}.\n`);
       }
       const amendTarget = action === "commit" ? readString(body.amendTarget) || undefined : undefined;
       if (action === "amend" || amendTarget) {
