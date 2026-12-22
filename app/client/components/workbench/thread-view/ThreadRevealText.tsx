@@ -141,11 +141,20 @@ export function ThreadStepEntryAnimation ({ children, className, play }: { child
     const root = ref.current;
     if (!play || !motion || !root || !canAnimate(root)) return;
     const parts = stepPartOrigins(root);
-    const animations = (parts.length ? parts : [{ element: root, origin: null }]).map(({ element, origin }) => element.animate(
-      motion.keyframes(element).map(frame => origin ? { ...frame, transformOrigin: origin } : frame),
-      { duration: motion.duration, easing: motion.easing, fill: "backwards" },
-    ));
-    return () => { for (const animation of animations) animation.cancel(); };
+    // The origin is set on the element for the motion's length, not keyframed: a keyframed origin keeps the whole
+    // motion off the compositor.
+    const stops = (parts.length ? parts : [{ element: root, origin: null }]).map(({ element, origin }) => {
+      const previous = element.style.transformOrigin;
+      if (origin) element.style.transformOrigin = origin;
+      const animation = element.animate(motion.keyframes(element), { duration: motion.duration, easing: motion.easing, fill: "backwards" });
+      const restore = () => { if (origin) element.style.transformOrigin = previous; };
+      animation.onfinish = restore;
+      return () => {
+        animation.cancel();
+        restore();
+      };
+    });
+    return () => { for (const stop of stops) stop(); };
     // A step animates once when it appears; later renders of the same step never restart it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
