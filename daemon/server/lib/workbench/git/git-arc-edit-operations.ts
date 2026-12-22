@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - GitArcEditWorkFile/GitArcEditWorkInput/GitArcEditWorkChange/GitArcEditWorkResult: worker-safe snapshot in, renames and new text out.
- * - runGitArcEditOperations: apply ordered moves (with agent-defined reference rewrites) and regex replacements to an in-memory file set; pure CRLF files are matched as LF and written back as CRLF.
+ * - runGitArcEditOperations: apply ordered moves (with agent-defined reference rewrites) and regex replacements to an in-memory file set; pure CRLF files are matched as LF and written back as CRLF; warns about replacement placeholders that are unfillable or that leave capture groups unused.
  * - underGitArcEditRoots/createGitArcEditScopeFilter: shared root and root-relative glob selection used by planning and operations.
  */
 import path from "node:path";
@@ -78,6 +78,41 @@ function compile(pattern: string, flags: string, label: string) {
   }
 }
 
+/** References JavaScript replacement syntax cannot fill, and capture groups no reference uses. */
+function replacementWarnings(expression: RegExp, replacement: string, label: string) {
+  const empty = new RegExp(`${expression.source}|`, expression.flags.replace("g", "")).exec("")!;
+  const groupCount = empty.length - 1;
+  const names = Object.keys(empty.groups ?? {});
+  const warnings: string[] = [];
+  let referenced = false;
+  for (let index = replacement.indexOf("$"); index >= 0; index = replacement.indexOf("$", index + 1)) {
+    const next = replacement[index + 1] ?? "";
+    if (next === "$") {
+      index += 1;
+    } else if (/^\d$/u.test(next)) {
+      const two = replacement.slice(index + 1, index + 3);
+      const twoDigit = /^\d\d$/u.test(two) && Number(two) >= 1 && Number(two) <= groupCount;
+      if (twoDigit || (Number(next) >= 1 && Number(next) <= groupCount)) {
+        referenced = true;
+        index += twoDigit ? 2 : 1;
+      } else warnings.push(`${label}: replacement $${next} names no capture group (the pattern has ${groupCount}), so it stays literal`);
+    } else if (next === "<") {
+      const end = replacement.indexOf(">", index + 2);
+      if (end < 0) continue;
+      const name = replacement.slice(index + 2, end);
+      if (names.includes(name)) referenced = true;
+      else warnings.push(names.length
+        ? `${label}: replacement $<${name}> names no group, so it becomes empty`
+        : `${label}: replacement $<${name}> stays literal because the pattern has no named groups`);
+      index = end;
+    }
+  }
+  if (groupCount && !referenced) {
+    warnings.push(`${label}: pattern captures ${groupCount} group${groupCount === 1 ? "" : "s"} but the replacement references none; use (?:...) for grouping-only parentheses`);
+  }
+  return warnings;
+}
+
 function lineAt(text: string, offset: number) {
   let line = 1;
   for (let index = text.indexOf("\n"); index >= 0 && index < offset; index = text.indexOf("\n", index + 1)) line += 1;
@@ -104,8 +139,7 @@ function resolveDirectMoves(files: Files, from: string, to: string) {
   return contained.map(candidate => ({ from: candidate, to: `${to}${candidate.slice(from.length)}` }));
 }
 
-function resolvePatternMoves(files: Files, operation: Extract<GitArcEditOperation, { kind: "move" }>) {
-  const expression = compile(operation.pathPattern!, "u", "path");
+function resolvePatternMoves(files: Files, operation: Extract<GitArcEditOperation, { kind: "move" }>, expression: RegExp) {
   const mappings = [...files.entries()]
     .filter(([candidate, file]) => underRoots(candidate, operation.roots!) && (operation.includeIgnored || !file.ignored))
     .filter(([candidate]) => expression.test(candidate))
@@ -247,11 +281,13 @@ class ReferenceRewriter {
   }
 }
 
-function applyMove(files: Files, operation: Extract<GitArcEditOperation, { kind: "move" }>, caseInsensitive: boolean, warnings: string[]) {
-  const mappings = operation.from !== undefined
-    ? resolveDirectMoves(files, operation.from, operation.to!)
-    : resolvePatternMoves(files, operation);
+function applyMove(files: Files, operation: Extract<GitArcEditOperation, { kind: "move" }>, caseInsensitive: boolean, warnings: string[], label: string) {
+  const expression = operation.pathPattern === undefined ? null : compile(operation.pathPattern, "u", "path");
+  const mappings = expression
+    ? resolvePatternMoves(files, operation, expression)
+    : resolveDirectMoves(files, operation.from!, operation.to!);
   validateMoves(files, mappings, caseInsensitive);
+  if (expression) warnings.push(...replacementWarnings(expression, operation.pathReplacement!, label));
   const moved = new Map(mappings.map(({ from, to }) => [from, to]));
   for (const spec of operation.references) new ReferenceRewriter(spec, files, moved, warnings).rewriteAll();
   const relocated = mappings.map(({ from, to }) => [to, files.get(from)!] as const);
@@ -259,17 +295,21 @@ function applyMove(files: Files, operation: Extract<GitArcEditOperation, { kind:
   for (const [to, file] of relocated) files.set(to, file);
 }
 
-function applyReplace(files: Files, operation: Extract<GitArcEditOperation, { kind: "replace" }>, warnings: string[]) {
+function applyReplace(files: Files, operation: Extract<GitArcEditOperation, { kind: "replace" }>, warnings: string[], label: string) {
   const expression = compile(operation.pattern, `gu${operation.flags}`, "replace");
   const inScope = createGitArcEditScopeFilter(operation.roots, operation.globs);
+  let changed = false;
   for (const [filePath, file] of files) {
     if (file.text === null || (file.ignored && !operation.includeIgnored) || !inScope(filePath)) continue;
     const next = file.text.replace(expression, operation.replacement);
-    if (next !== file.text && file.lineEndings === "mixed") {
+    if (next === file.text) continue;
+    changed = true;
+    if (file.lineEndings === "mixed") {
       warnings.push(`${filePath} has mixed line endings; replace matched raw text, so \\n patterns may leave stray \\r`);
     }
     file.text = next;
   }
+  if (changed) warnings.push(...replacementWarnings(expression, operation.replacement, label));
 }
 
 function lineEndingsOf(text: string | null): LineEndings {
@@ -290,9 +330,10 @@ function savedText(file: VirtualFile) {
 export function runGitArcEditOperations(input: GitArcEditWorkInput): GitArcEditWorkResult {
   const files: Files = new Map(input.files.map(file => [file.path, loadFile(file)]));
   const warnings: string[] = [];
-  for (const operation of input.operations) {
-    if (operation.kind === "move") applyMove(files, operation, input.caseInsensitive, warnings);
-    else applyReplace(files, operation, warnings);
+  for (const [index, operation] of input.operations.entries()) {
+    const label = `${operation.kind} operation ${index + 1}`;
+    if (operation.kind === "move") applyMove(files, operation, input.caseInsensitive, warnings, label);
+    else applyReplace(files, operation, warnings, label);
   }
   const changes = [...files.entries()].flatMap(([filePath, file]): GitArcEditWorkChange[] => {
     const textChanged = file.text !== file.original;

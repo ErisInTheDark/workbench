@@ -42,6 +42,24 @@ test("identifier replacements honour word boundaries, capture groups, globs and 
   assert.deepEqual(result.changes.map(change => change.path), ["src/a.tsx"]);
 });
 
+test("replacements warn once per changing operation about placeholders they lose or cannot fill", () => {
+  const input = files({ "src/a.ts": "export default class A", "src/b.ts": "export default class B", "src/c.ts": "ab" });
+  const warningsOf = (operation: object) => run(input, [operation]).warnings;
+  // A shell that interpolated `$1` away leaves the capture group unreferenced.
+  const lost = warningsOf({ kind: "replace", pattern: "^export default (class )", flags: "m", replacement: "" });
+  assert.equal(lost.length, 1);
+  assert.match(lost[0]!, /^replace operation 1: .*captures 1 group.*references none/u);
+  assert.match(warningsOf({ kind: "replace", pattern: "(a)(b)", replacement: "$1$3" })[0]!, /\$3/u);
+  assert.match(warningsOf({ kind: "replace", pattern: "(?<x>a)", replacement: "$<nope>" })[0]!, /\$<nope>/u);
+  assert.deepEqual(warningsOf({ kind: "replace", pattern: "(?<x>a)(b)", replacement: "$<x>$2$$1" }), []);
+  assert.deepEqual(warningsOf({ kind: "replace", pattern: "(a)", replacement: "[$10]" }), []);
+  assert.deepEqual(warningsOf({ kind: "replace", pattern: "(missing)", replacement: "" }), []);
+  const moved = run(files({ "src/a.ts": "" }), [
+    { kind: "move", pathPattern: String.raw`^src/(a)\.ts$`, pathReplacement: "lib/b.ts", roots: ["src"] },
+  ]);
+  assert.match(moved.warnings[0]!, /^move operation 1: .*references none/u);
+});
+
 test("anchored globs, including exclusions, match paths relative to their root as rg does", () => {
   const input = files({ "src/game/a.ts": "token", "src/game/skip.ts": "token", "src/ui/b.ts": "token", "game/c.ts": "token" });
   const replaced = (globs: string[]) => run(input, [{ globs, kind: "replace", pattern: "token", replacement: "x", roots: ["src"] }])

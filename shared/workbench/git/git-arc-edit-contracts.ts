@@ -12,6 +12,7 @@ import { z } from "workbench-shared/schema";
 import { escapeGitArcValue, readGitArcValue } from "./git-arc-receipts";
 
 const text = z.string().trim().min(1);
+const replacementText = z.string().describe("JavaScript replacement syntax: $1, $<name>, $& insert matched text; $$ is a literal $.");
 /** Regex source is exact: edge whitespace is part of what it matches. */
 const regex = z.string().min(1);
 const scopeRoots = z.array(text).min(1).default(["."]);
@@ -38,7 +39,7 @@ const MoveOperationSchema = z.object({
   includeIgnored: z.boolean().default(false),
   kind: z.literal("move"),
   pathPattern: regex.optional(),
-  pathReplacement: z.string().optional(),
+  pathReplacement: replacementText.optional(),
   references: z.array(GitArcEditReferenceSpecSchema).default([]),
   roots: z.array(text).min(1).optional(),
   to: text.optional(),
@@ -58,7 +59,7 @@ const ReplaceOperationSchema = z.object({
   includeIgnored: z.boolean().default(false),
   kind: z.literal("replace"),
   pattern: regex,
-  replacement: z.string(),
+  replacement: replacementText,
   roots: scopeRoots,
 }).strict();
 
