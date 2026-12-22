@@ -8,13 +8,15 @@
  * - GitProcessSession: one git process fed through its stdin, read as its stdout arrives.
  * - default GitProcessHost: run every git subprocess from one worker thread with bounded concurrency, billing each run to the operations
  *   that queued it and reporting slow runs once opted in; `open` starts a session holding a slot until it exits;
- *   `background` marks sweeps whose runs yield to foreground ones; `gitProcesses` is the daemon's host.
+ *   `background` marks sweeps whose runs yield to foreground ones; `loopWorkers`/`spawnProbe` feed CPU profiles;
+ *   `gitProcesses` is the daemon's host.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import path from "node:path";
 import { SHARE_ENV, type Worker } from "node:worker_threads";
 import startBundledWorker from "../../bundled-worker";
 
+import type { CpuSampleProbe, LoopWorker } from "workbench-shared/process/cpu-profile";
 import { formatLogDuration, logProcess, type ProcessLogPort } from "workbench-shared/process/process-log";
 import operationUsage, { type OperationUsageRecorder } from "../../operation-usage";
 import { maskUrlCredentials } from "./git-url-credentials";
@@ -169,6 +171,8 @@ export default class GitProcessHost {
   #nextId = 0;
   #active = 0;
   #reportSlowRun: ProcessLogPort | null = null;
+  /** Finished spawns per subcommand since construction; probes read differences. */
+  readonly #spawns = new Map<string, number>();
 
   // SHARE_ENV keeps the worker's environment the daemon's own, so commands only send their differences.
   constructor({
@@ -222,6 +226,22 @@ export default class GitProcessHost {
   reportSlowRuns(report: ProcessLogPort) {
     this.#reportSlowRun = report;
   }
+
+  /** The worker while it runs; it stops after idling, so a profile may see it come or go. */
+  loopWorkers(): LoopWorker[] {
+    return this.#worker ? [{ name: "git processes", worker: this.#worker }] : [];
+  }
+
+  /** Git processes spawned during a CPU profile, by subcommand: their CPU is their own, outside the daemon's process figure. */
+  readonly spawnProbe: CpuSampleProbe = () => {
+    const before = new Map(this.#spawns);
+    return () => {
+      const counts = [...this.#spawns].map(([command, count]) => [command, count - (before.get(command) ?? 0)] as const)
+        .filter(([, count]) => count > 0).sort((left, right) => right[1] - left[1]);
+      const total = counts.reduce((sum, [, count]) => sum + count, 0);
+      return [`git spawns: ${total}${total ? ` (${counts.map(([command, count]) => `${command} ${count}`).join(", ")})` : ""}`];
+    };
+  };
 
   async runText(options: GitProcessRunOptions) {
     return (await this.run(options)).stdout.toString("utf8");
@@ -300,7 +320,9 @@ export default class GitProcessHost {
     const command = maskUrlCredentials(`git ${options.args.join(" ")}`).slice(0, 300);
     const endedAt = this.#now();
     usage.gitRun(endedAt - startedAt, startedAt - queuedAt);
-    usage.gitSpawn(gitSubcommand(options.args));
+    const subcommand = gitSubcommand(options.args);
+    usage.gitSpawn(subcommand);
+    this.#spawns.set(subcommand, (this.#spawns.get(subcommand) ?? 0) + 1);
     const elapsedMs = endedAt - (background ? startedAt : queuedAt);
     if (this.#reportSlowRun && elapsedMs >= SLOW_RUN_MS) {
       const answered = event.kind === "result" && !event.overflow && event.code !== null

@@ -6,6 +6,7 @@
  *   writer. Each runs one read at a time, the most urgent queued read goes next, background reads never take the last
  *   free reader, queued reads can be abandoned, and closing abandons background reads rather than waiting on them.
  */
+import type { Worker } from "node:worker_threads";
 import {
   isBackgroundDatabaseReadClass,
   WORKBENCH_DATABASE_READ_CLASSES,
@@ -21,6 +22,7 @@ export interface WorkbenchDatabaseReader {
   on(event: "exit", listener: (code: number) => void): unknown;
   terminate(): Promise<number>;
   getHeapStatistics(): Promise<{ used_heap_size: number; total_heap_size: number }>;
+  readonly performance: Worker["performance"];
 }
 
 /** The same worker and connection count the fixed per-class readers used, so memory stays flat. */
@@ -157,9 +159,14 @@ export default class WorkbenchDatabaseReadPool {
     await Promise.all(slots.map(({ reader }) => reader.terminate()));
   }
 
+  /** The current readers, in pool order. */
+  get readers() {
+    return this.#slots.map(({ reader }) => reader);
+  }
+
   /** Each reader's own V8 heap, in pool order. */
   async heaps() {
-    return await Promise.all(this.#slots.map(async ({ reader }) => {
+    return await Promise.all(this.readers.map(async (reader) => {
       const { used_heap_size: used, total_heap_size: total } = await reader.getHeapStatistics();
       return { used, total };
     }));

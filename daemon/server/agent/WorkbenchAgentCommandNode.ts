@@ -28,7 +28,8 @@ import {
   WorkbenchCpuProfileRequestSchema, WorkbenchHeapSnapshotRequestSchema, WorkbenchMcpSpyRequestSchema, WorkbenchSocketSpyRequestSchema,
   formatWorkbenchMcpSpy, formatWorkbenchSocketSpy,
 } from "../lib/workbench/commands/debug-command-definitions";
-import { captureCpuProfile, writeCpuProfile } from "workbench-shared/process/cpu-profile";
+import { captureCpuProfile, workerLoopProbe, writeCpuProfile } from "workbench-shared/process/cpu-profile";
+import { gitProcesses } from "../lib/workbench/git/GitProcessHost";
 import type { ReloadOwnershipQuery } from "workbench-shared/process/reload-ownership-exchange";
 import { writeDaemonHeapSnapshot } from "../runtime/daemon-heap-snapshot";
 import WorkbenchThreadRecallController from "../lib/workbench/thread/WorkbenchThreadRecallController";
@@ -692,7 +693,10 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         const request = WorkbenchCpuProfileRequestSchema.parse(body);
         const captured = request.process === "app"
           ? await build.run("webSocketRequests", controller => controller.profileApp(request.seconds, signal), "app CPU profile")
-          : await captureCpuProfile(request.seconds, signal);
+          : await captureCpuProfile(request.seconds, signal, [
+            workerLoopProbe(() => [...database.loopWorkers(), ...gitProcesses.loopWorkers()]),
+            gitProcesses.spawnProbe,
+          ]);
         if ("failure" in captured) return plainText(`No app server profile: ${captured.failure}\n`, 503);
         const written = await writeCpuProfile(path.join(context.dataRootPath, "daemon", "diagnostics"), request.process, captured.profile);
         return plainText(`Wrote ${written}\n${captured.summary}\n`);

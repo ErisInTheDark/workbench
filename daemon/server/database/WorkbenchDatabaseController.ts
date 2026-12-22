@@ -3,11 +3,12 @@
  * WorkbenchDatabaseRequestFailure: one rolled-back request that leaves the database lifecycle ready.
  * WorkbenchDatabaseFailure: stable controller failure carrying one bounded cause.
  * WorkbenchDatabaseController: owns the writer worker, the priority reader pool, the search worker and the delivery of the writer's
- *   history changes to it before each search call, their heap readings, the complete database lifecycle, step-sliced retention that
+ *   history changes to it before each search call, their heap readings and named loops, the complete database lifecycle, step-sliced retention that
  *   stops waiting once aborted, slow writer-call and read reports, the running writer call, and one method per registered request
  *   (./workbench-database-requests).
  */
 import type { Worker } from "node:worker_threads";
+import type { LoopWorker } from "workbench-shared/process/cpu-profile";
 import startBundledWorker from "../lib/bundled-worker";
 import type {
     WorkbenchDatabaseQuery,
@@ -417,6 +418,15 @@ class WorkbenchDatabaseController implements WorkbenchProjectPersistence {
       read(this.#searchReady ? this.#search : null),
     ]);
     return { writer, readers, search };
+  }
+
+  /** Each running worker, named for CPU profile loop shares. */
+  loopWorkers(): LoopWorker[] {
+    return [
+      ...this.#state === "closed" || this.#state === "failed" ? [] : [{ name: "database writer", worker: this.#worker }],
+      ...this.#readers.readers.map((worker, index) => ({ name: `database reader ${index + 1}`, worker })),
+      ...this.#searchReady && this.#search ? [{ name: "database search", worker: this.#search }] : [],
+    ];
   }
 
   #spawnSearch() {

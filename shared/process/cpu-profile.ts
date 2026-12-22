@@ -3,7 +3,11 @@
  * - CpuProfileSummary: idle/GC/V8-internal totals plus the top self and inclusive frames, in microseconds.
  * - summarizeCpuProfile: attribute a profile's sample time to frames.
  * - formatCpuProfileSummary: render a summary as shares and ranked frames.
- * - captureCpuProfile: sample this process's main thread for a while and summarize it at source lines beside whole-process CPU.
+ * - CpuSampleProbe: one extra measurement over a capture's window, reported beside its summary.
+ * - LoopWorker: a named worker thread whose event-loop busy share a probe can read.
+ * - workerLoopProbe: probe each listed worker's event-loop busy share over the window; the main-thread profile cannot see them.
+ * - captureCpuProfile: sample this process's main thread for a while and summarize it at source lines beside whole-process
+ *   CPU and each probe's report.
  * - writeCpuProfile: write a capture's `.cpuprofile` under a diagnostics folder and return its path.
  */
 import { mkdir, writeFile } from "node:fs/promises";
@@ -11,6 +15,7 @@ import { Session } from "node:inspector/promises";
 import { findSourceMap, type SourceMapping } from "node:module";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import type { Worker } from "node:worker_threads";
 
 import type { CapturedCpuProfile, CpuProfile } from "./cpu-profile-exchange.ts";
 
@@ -119,8 +124,44 @@ function atSourceLines(profile: CpuProfile): CpuProfile {
   };
 }
 
-/** Profiles only the main thread; worker threads, the libuv pool and native work show up in the process CPU line. */
-export async function captureCpuProfile(seconds: number, signal: AbortSignal): Promise<CapturedCpuProfile> {
+/** Starts as sampling begins; the returned function ends the window and returns its report lines. */
+export type CpuSampleProbe = () => () => string[];
+
+export interface LoopWorker {
+  name: string;
+  worker: Pick<Worker, "performance">;
+}
+
+/**
+ * A worker's loop counts as busy while it runs anything, synchronous native work such as SQLite included. Workers listed at
+ * the end but not the start count from their own start; workers gone by the end are only counted, since an exited worker
+ * has no loop left to read.
+ */
+export function workerLoopProbe(list: () => readonly LoopWorker[]): CpuSampleProbe {
+  return () => {
+    const before = new Map(list().map(({ worker }) => [worker, worker.performance.eventLoopUtilization()]));
+    return () => {
+      const after = list();
+      const rows = after.map(({ name, worker }) => {
+        const since = before.get(worker);
+        const { active, utilization } = since
+          ? worker.performance.eventLoopUtilization(since)
+          : worker.performance.eventLoopUtilization();
+        return { label: since ? name : `${name} (started during sample)`, active, utilization };
+      }).sort((left, right) => right.active - left.active);
+      const gone = [...before.keys()].filter(worker => !after.some(entry => entry.worker === worker)).length;
+      if (!rows.length && !gone) return [];
+      return [
+        "worker loops (busy share of their window):",
+        ...rows.map(({ label, active, utilization }) => `  ${percent(utilization, 1).padStart(6)} ${active.toFixed(0).padStart(7)}ms ${label}`),
+        ...gone ? [`  ${gone} worker${gone === 1 ? "" : "s"} exited during the sample`] : [],
+      ];
+    };
+  };
+}
+
+/** Profiles only the main thread; worker threads, the libuv pool and native work show up in the process CPU line and probes. */
+export async function captureCpuProfile(seconds: number, signal: AbortSignal, probes: readonly CpuSampleProbe[] = []): Promise<CapturedCpuProfile> {
   const session = new Session();
   session.connect();
   try {
@@ -128,14 +169,19 @@ export async function captureCpuProfile(seconds: number, signal: AbortSignal): P
     await session.post("Profiler.setSamplingInterval", { interval: SAMPLING_INTERVAL_US });
     const cpuBefore = process.cpuUsage();
     const startedAt = performance.now();
+    const finishProbes = probes.map(probe => probe());
     await session.post("Profiler.start");
     await sleep(seconds * 1_000, undefined, { signal });
     const { profile } = await session.post("Profiler.stop");
     const cpu = process.cpuUsage(cpuBefore);
     const elapsedMs = performance.now() - startedAt;
+    const probed = finishProbes.flatMap(finish => finish());
     const processCpu = `process CPU (all threads): ${(((cpu.user + cpu.system) / 1_000 / elapsedMs) * 100).toFixed(0)}% of one core`
       + ` (user ${(cpu.user / 1e6).toFixed(1)}s, system ${(cpu.system / 1e6).toFixed(1)}s over ${(elapsedMs / 1_000).toFixed(1)}s)`;
-    return { profile, summary: `${processCpu}\n${formatCpuProfileSummary(summarizeCpuProfile(atSourceLines(profile)))}` };
+    return {
+      profile,
+      summary: [processCpu, ...probed, formatCpuProfileSummary(summarizeCpuProfile(atSourceLines(profile)))].join("\n"),
+    };
   } finally {
     // Disconnecting stops a running profiler, so an aborted capture leaves none behind in the process.
     session.disconnect();

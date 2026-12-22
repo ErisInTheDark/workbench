@@ -15,6 +15,7 @@ class FakeReader extends EventEmitter {
   }
   async terminate() { this.terminated = true; return 0; }
   async getHeapStatistics() { return { used_heap_size: 1, total_heap_size: 2 }; }
+  readonly performance = { eventLoopUtilization: () => ({ idle: 0, active: 0, utilization: 0 }) };
   /** Finishes the read this reader is running. */
   answer(id = this.posted.at(-1)!.id) {
     this.emit("message", { id, type: "result", result: [] } satisfies WorkbenchDatabaseResponse);
