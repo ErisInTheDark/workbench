@@ -66,7 +66,7 @@ test("slow command lines carry their usage breakdown, fast ones do not", async (
   ]);
 });
 
-test("omits pending warnings for arc waits while preserving completion logs", async () => {
+test("omits pending warnings for every Long Wait while preserving completion logs", async () => {
   let scheduled = 0;
   const lines: string[] = [];
   const logger = new WorkbenchAgentCommandLogger({
@@ -79,10 +79,12 @@ test("omits pending warnings for arc waits while preserving completion logs", as
   });
 
   await logger.run("wb git arc wait", new AbortController().signal, async () => "done");
+  await logger.run("wb request user input wait", new AbortController().signal, async () => "answered");
 
   assert.equal(scheduled, 0);
   assert.deepEqual(lines, [
     " CLI wb git arc wait ok in 0ms",
+    " CLI wb request user input wait ok in 0ms",
   ]);
 });
 

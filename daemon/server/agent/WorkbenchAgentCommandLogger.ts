@@ -8,13 +8,17 @@
 
 import { formatProcessLog } from "workbench-shared/process/process-log";
 import { isWorkbenchAgentMcpRuntimeReloadInterruption } from "../lib/workbench/commands/workbench-agent-command-definition";
+import { WORKBENCH_LONG_WAIT_TOOLS } from "../lib/workbench/commands/long-wait-tools";
 import operationUsage, { SLOW_OPERATION_MS, type OperationUsage } from "../lib/operation-usage";
 
 const DEFAULT_PENDING_THRESHOLD_MS = 2_000;
 const PENDING_WARNING_INTERVAL_MS = 2_000;
 const LOG_OMISSION_LABELS = new Set(["wb shell", "wb rg", "wb request user input", "wb subagent queue"]);
-// Commands that wait by design: a "pending" warning every 2s is noise, their completion still logs.
-const PENDING_WARNING_OMISSION_LABELS = new Set(["wb git arc wait", "wb subagent wait", "wb message wait"]);
+
+/** Long Waits wait by design: a "pending" warning every 2s is noise, their completion still logs. */
+function waitsByDesign(label: string) {
+  return WORKBENCH_LONG_WAIT_TOOLS.has(label.replace(/^wb /u, "").replaceAll(" ", "_"));
+}
 
 type Timer = ReturnType<typeof setTimeout>;
 
@@ -74,7 +78,7 @@ export default class WorkbenchAgentCommandLogger {
       this.writeLine(formatProcessLog({ source: "CLI", subject: label, status: "pending", elapsedMs: this.now() - startedAt }));
       timer = this.schedule(warn, PENDING_WARNING_INTERVAL_MS);
     };
-    if (!omitted && !PENDING_WARNING_OMISSION_LABELS.has(label)) {
+    if (!omitted && !waitsByDesign(label)) {
       timer = this.schedule(warn, this.pendingThresholdMs);
     }
     let outcome: WorkbenchAgentCommandLogOutcome = "error";
