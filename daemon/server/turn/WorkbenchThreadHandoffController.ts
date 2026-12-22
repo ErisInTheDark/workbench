@@ -254,6 +254,7 @@ export default class WorkbenchThreadHandoffController {
 
   /** `compaction_include`: carry these tool results verbatim, within the total size cap. */
   async include(threadId: WorkbenchThreadId, itemIds: readonly string[]) {
+    await this.#opening.get(threadId);
     const session = this.#requireHandoff(threadId);
     const read = await Promise.all(itemIds.filter(id => !session.results.has(id)).map(async id => [id, await this.ports.readResult(threadId, id)] as const));
     const total = [...session.results.values(), ...read.map(([, text]) => text)].reduce((sum, text) => sum + text.length, 0);
@@ -273,6 +274,7 @@ export default class WorkbenchThreadHandoffController {
 
   /** `compaction_finish`: complete now; the fresh session takes over once this tool result is returned. */
   async finish(threadId: WorkbenchThreadId, narrativeFrom: string | null) {
+    await this.#opening.get(threadId);
     const session = this.#requireStarted(threadId);
     session.continues = session.mode === "live";
     await this.#complete(session, narrativeFrom);
@@ -457,7 +459,8 @@ export default class WorkbenchThreadHandoffController {
 
   #requireStarted(threadId: WorkbenchThreadId) {
     const session = this.#sessions.get(threadId);
-    if (!session?.started) throw new Error("Call compaction_start first.");
+    if (!session) throw new Error("No compaction is running; any earlier compaction already finished. Continue your task.");
+    if (!session.started) throw new Error("Call compaction_start first.");
     if (session.closing) throw new Error("This compaction is already finishing.");
     return session;
   }

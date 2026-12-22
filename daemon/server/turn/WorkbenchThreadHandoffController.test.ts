@@ -236,13 +236,23 @@ test("a live compaction whose turn just ends keeps the narrative start it named 
   assert.deepEqual(f.events, ["record:started", "queue opened", "record:completed", "replaceSession", "freshSession", "queue delivered"]);
 });
 
-test("tools refuse before compaction starts or once it is finishing", async () => {
+test("tools refuse with no compaction running, before a hidden turn's compaction starts, or once it is finishing", async () => {
   const f = fixture();
-  await assert.rejects(f.owner.include(threadId, ["item-1"]), /compaction_start first/u);
-  assert.throws(() => f.owner.note(threadId, "early"), /compaction_start first/u);
+  await assert.rejects(f.owner.include(threadId, ["item-1"]), /No compaction is running/u);
+  assert.throws(() => f.owner.note(threadId, "early"), /No compaction is running/u);
   await f.owner.start(threadId);
   await f.owner.finish(threadId, null);
-  assert.throws(() => f.owner.note(threadId, "late"), /compaction_start first|already finishing/u);
+  assert.throws(() => f.owner.note(threadId, "late"), /already finishing/u);
+  await f.settled();
+  await assert.rejects(f.owner.finish(threadId, null), /already finished/u, "a rerun after completion never asks to start another");
+
+  const hidden = fixture();
+  const work = hidden.owner.compactInTurn(threadId, Object.freeze({ threadId }));
+  await hidden.opened();
+  await assert.rejects(hidden.owner.finish(threadId, null), /compaction_start first/u);
+  await hidden.owner.start(threadId);
+  await hidden.owner.finish(threadId, null);
+  await work;
 });
 
 test("a hidden compaction turn is a known work turn, and resolves once the thread has a fresh session", async () => {

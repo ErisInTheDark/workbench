@@ -7,6 +7,9 @@ Failure pattern it targets: agents read one newest transcript page and finish on
 facts the narrative cannot show (edits made, validation output, failures, workspace claims). Finishing is gated on a concrete evidence
 list and the compaction checklist instead. The handoff below owns where tool output lives; the checklist and the agent's process own the
 recovery point and process-document rereads, so this text names neither.
+This turn runs on the session that continues afterwards, and Workbench interrupts it the moment compaction_finish succeeds (saving the
+tokens of a wrap-up), so the call reads as cut off and the next turn's interruption notice says calls may not have completed. With this
+text still in context, agents reran compaction_finish; the closing sentence tells them the interrupted call completed.
 -->
 Recover this thread's lost context now. The user sees nothing while you recover; do no task work: no edits, validation or user messages.
 
@@ -15,4 +18,4 @@ Recovered means you can state from evidence, not memory:
 - work done since: files changed, latest validation results and failures
 - half-finished work and the exact next step with its inputs
 
-Also check live workspace state, such as <tool id="git_arc_status" />. Then file the compaction checklist with <tool id="thread_state" /> and run <tool id="compaction_finish" />.
+Also check live workspace state, such as <tool id="git_arc_status" />. Then file the compaction checklist with <tool id="thread_state" /> and run <tool id="compaction_finish" />. Finishing ends this turn at once, so that call may show as interrupted; it still completed. Never rerun it.
