@@ -3,8 +3,9 @@
  * - default ThreadEventSubscriptionPanel: the MCP event subscriptions a thread holds, listening and paused rows each under a divider
  *   heading carrying its own bulk buttons (pause all and hold-to-confirm remove all, resume all), saying why events wait while the
  *   thread holds them. Each row is its subscription card (heading and limits) that opens on its heading into a card showing what
- *   it wakes on, its filter and notes, with pause or resume and a hold-to-confirm remove. Rows keep their places while the pointer
- *   is in the panel and move under their heading once it leaves. Without `onRemove` and `onPause` it is the read-only list the live
+ *   it wakes on, its filter and notes, with pause or resume and a hold-to-confirm remove. Rows keep their places against changes
+ *   the user did not make while the pointer is in the panel and move under their heading once it leaves; the user's own pause
+ *   and resume move rows at once. Without `onRemove` and `onPause` it is the read-only list the live
  *   status tooltip shows.
  */
 "use client";
@@ -51,22 +52,33 @@ export default function ThreadEventSubscriptionPanel({ hold = null, onRemove, on
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState("");
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-  /** Where rows stood when the pointer came in: they wait for it to leave before moving under their new heading. */
+  /** Where rows stood when the pointer came in: changes the user did not make wait for it to leave before moving rows. */
   const [held, setHeld] = useState<EventSubscriptionPlaces | null>(null);
   if (!subscriptions.length) return null;
   const placed = EventSubscriptionPlacement.place(subscriptions, held);
   const running = subscriptions.filter(subscription => !subscription.paused);
   const paused = subscriptions.filter(subscription => subscription.paused);
   const holdPlaces = (event: PointerEvent) => {
-    if (event.pointerType !== "touch") setHeld(EventSubscriptionPlacement.hold(placed));
+    if (event.pointerType !== "touch") setHeld(current => current ?? EventSubscriptionPlacement.hold(subscriptions));
   };
-  const run = async (selected: readonly Subscription[], act: (subscription: Subscription) => Promise<void>, failure: string) => {
+  /** `undo` gets the ids whose request failed or never ran, so rows already moved for them go back. */
+  const run = async (
+    selected: readonly Subscription[],
+    act: (subscription: Subscription) => Promise<void>,
+    failure: string,
+    undo?: (ids: readonly string[]) => void,
+  ) => {
     const ids = selected.map(subscription => subscription.id);
+    const done = new Set<string>();
     setBusy(current => new Set([...current, ...ids]));
     setError("");
     try {
-      for (const subscription of selected) await act(subscription);
+      for (const subscription of selected) {
+        await act(subscription);
+        done.add(subscription.id);
+      }
     } catch (caught) {
+      undo?.(ids.filter(id => !done.has(id)));
       setError(caught instanceof Error ? caught.message : failure);
     } finally {
       setBusy(current => {
@@ -78,9 +90,18 @@ export default function ThreadEventSubscriptionPanel({ hold = null, onRemove, on
   };
   const remove = (selected: readonly Subscription[]) => onRemove
     ? void run(selected, onRemove, "The subscription could not be removed.") : undefined;
-  const pause = (selected: readonly Subscription[], next: boolean) => onPause
-    ? void run(selected, subscription => onPause(subscription, next), `The subscription could not be ${next ? "paused" : "resumed"}.`)
-    : undefined;
+  const pause = (selected: readonly Subscription[], next: boolean) => {
+    if (!onPause) return;
+    const move = (ids: readonly string[], paused: boolean) =>
+      setHeld(current => current && EventSubscriptionPlacement.adopt(current, ids, paused));
+    move(selected.map(subscription => subscription.id), next);
+    void run(
+      selected,
+      subscription => onPause(subscription, next),
+      `The subscription could not be ${next ? "paused" : "resumed"}.`,
+      undone => move(undone, !next),
+    );
+  };
   const pauseAll = onPause && running.length ? (
     <PrimaryButton disabled={busy.size > 0} onClick={() => pause(running, true)} shape="compact">
       <PauseIcon className="mr-1.5" size={14} />Pause all
