@@ -14,6 +14,7 @@ import {
   WORKBENCH_COMMAND_PRESENTATION_NAMES,
   type WorkbenchCommandPresentationName,
 } from "./command-matchers/workbench-command-rendering.ts";
+import { getWorkbenchMcpShellWaitCommandItem, readWorkbenchShellWaitTarget } from "./command-matchers/workbench-mcp.ts";
 
 import {
   getGitArcMatcherAction,
@@ -737,6 +738,24 @@ test("wb shell MCP evidence derives ordinary command execution presentation", ()
     },
     status: "completed",
   }), PROJECT_ROOT), null);
+});
+
+test("an expired wb shell still reads as its command, and a wait still collects it", () => {
+  const expiredShell = shellMcpItem({ durationMs: 9_000, resultExpiredAt: 1_000, status: "completed" });
+  const shell = getWorkbenchMcpShellCommandItem(expiredShell, PROJECT_ROOT);
+  assert.ok(shell);
+  assert.equal(shell.command, "Get-ChildItem src");
+  assert.equal(shell.resultExpiredAt, 1_000);
+  assert.equal(getThreadCommandExecutionOutcome(shell.status, shell.exitCode), "completed");
+
+  const wait = shellMcpItem({
+    arguments: { shellId: "shell-one" }, id: "wait-one", resultExpiredAt: 2_000, status: "completed", tool: "shell_wait",
+  });
+  const target = readWorkbenchShellWaitTarget(wait, { fallbackCwd: PROJECT_ROOT, liveCommand: null, shellRow: expiredShell });
+  assert.ok(target);
+  const collected = getWorkbenchMcpShellWaitCommandItem(wait, target);
+  assert.equal(collected.command, "Get-ChildItem src");
+  assert.equal(collected.resultExpiredAt, 2_000);
 });
 
 test("wb shell evidence keeps the expensive mark and the queue time its result recorded", () => {

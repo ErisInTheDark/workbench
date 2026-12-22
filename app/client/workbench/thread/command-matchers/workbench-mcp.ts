@@ -4,8 +4,8 @@
  *   calls, including deferred tools run through `mcp_call`, and retain dedicated Git, title, and status failure presentation.
  * - getWorkbenchMcpCommandDisplay: match simple wb calls to shared summary presentation.
  * - WorkbenchMcpShellCommandItem/getWorkbenchMcpShellCommandItem: derive ordinary command presentation from wb shell evidence,
- *   including failures whose reason is only result text, the expensive mark, its recorded queue wait, its yield window and
- *   whether it yielded.
+ *   including failures whose reason is only result text and calls whose result expired, the expensive mark, its recorded
+ *   queue wait, its yield window and whether it yielded.
  * - WorkbenchShellWaitLink/WorkbenchMcpShellWaitCommandItem/getWorkbenchMcpShellWaitCommandItem/readWorkbenchShellWaitShellId:
  *   draw a `shell_wait` as the yielded command it collects, with the wait's own timing and outcome.
  * - WorkbenchShellWaitTarget/readWorkbenchShellWaitTarget: the shell a wait collects, from its loaded row or the command
@@ -117,7 +117,8 @@ export function getWorkbenchMcpShellCommandItem(
   const failureText = item.status === "failed"
     ? item.error?.message || item.result?.content.flatMap(part => readMcpTextContent(part) ?? []).join("\n") || null
     : null;
-  if (!result.success && item.status !== "inProgress" && !failureText) return null;
+  // An expired result left only the arguments, which still name the command.
+  if (!result.success && item.status !== "inProgress" && !failureText && item.resultExpiredAt === undefined) return null;
   const requestedCwd = input.data.workdir;
   const cwd = result.success
     ? result.data.cwd
@@ -149,6 +150,7 @@ export function getWorkbenchMcpShellCommandItem(
     ...(result.success && result.data.queuedMs !== undefined ? { queuedMs: result.data.queuedMs } : {}),
     ...(input.data.yield_ms !== undefined ? { yieldMs: input.data.yield_ms } : {}),
     ...(readStructuredField(item, "shellId") ? { yielded: true as const } : {}),
+    ...(item.resultExpiredAt !== undefined ? { resultExpiredAt: item.resultExpiredAt } : {}),
   };
 }
 
@@ -225,6 +227,7 @@ export function getWorkbenchMcpShellWaitCommandItem(
     source: "agent",
     status: wait.status,
     type: "commandExecution",
+    ...(wait.resultExpiredAt !== undefined ? { resultExpiredAt: wait.resultExpiredAt } : {}),
   };
 }
 
