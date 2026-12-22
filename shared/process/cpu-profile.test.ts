@@ -4,13 +4,14 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { summarizeCpuProfile, type DaemonCpuProfile } from "./daemon-cpu-profile";
+import { summarizeCpuProfile } from "./cpu-profile";
+import type { CpuProfile } from "./cpu-profile-exchange";
 
 const SOURCE = "file:///C:/git/web/workbench/daemon/server/lib/git.ts";
 const frame = (functionName: string, url = "", lineNumber = 0) => ({ functionName, url, lineNumber });
 
 test("samples charge their leaf and each distinct ancestor once, even through recursion", () => {
-  const profile: DaemonCpuProfile = {
+  const profile: CpuProfile = {
     nodes: [
       { id: 1, callFrame: frame("(root)"), children: [2, 5, 6] },
       { id: 2, callFrame: frame("poll", SOURCE, 9), children: [3] },

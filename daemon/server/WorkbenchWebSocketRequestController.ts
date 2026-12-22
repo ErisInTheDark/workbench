@@ -6,7 +6,8 @@
  * - WorkbenchWebSocketRequestControllerState: request, observer, and stream handoff.
  * - WorkbenchWebSocketRequestControllerOptions: routing, clock, scheduler, and logging ports.
  * - default WorkbenchWebSocketRequestController: route feature requests (aborting daemon requests their caller cancels), own event-stream health,
- *   answer socket spy queries from recorded frames, and hand app relay presence and results to the process-wide relay.
+ *   answer socket spy queries from recorded frames, ask the local app server for CPU profiles, and hand app relay presence
+ *   and results to the process-wide relay.
  */
 import type { WorkbenchHarness } from "workbench-shared/types";
 import { ProviderKeySchema } from "workbench-shared/workbench/provider/provider-key";
@@ -78,6 +79,9 @@ import { RELAY_PRESENCE_METHOD, RELAY_RESULT_METHOD } from "workbench-shared/wor
 import { getProcessNetworkRelay } from "./network/WorkbenchNetworkRelayController";
 import { WORKBENCH_RPC_CANCEL_METHOD, WorkbenchRpcCancelSchema, WorkbenchRpcInflight } from "workbench-shared/workbench/rpc-cancellation";
 import { randomUUID } from "node:crypto";
+import {
+  CPU_PROFILE_QUERY_METHOD, CPU_PROFILE_RESULT_METHOD, CpuProfileResultNotificationSchema, type CapturedCpuProfile,
+} from "workbench-shared/process/cpu-profile-exchange";
 
 const WORKBENCH_HARNESS_FIELD = "workbenchHarness";
 /** A keyed delta for one busy thread is hundreds of bytes; pushes past this name themselves in the log. */
@@ -85,6 +89,8 @@ const WORKSPACE_PUSH_WARNING_BYTES = 32 * 1024;
 const DEFAULT_PENDING_THRESHOLD_MS = 2_000;
 /** Owner: socket spy. A local app answers from memory in milliseconds; past this the CLI reports it unanswered. */
 const SPY_ANSWER_DEADLINE_MS = 2_000;
+/** Owner: app CPU profiles. Past the sampling time itself, the local app has this long to summarize and send its profile. */
+const PROFILE_ANSWER_GRACE_MS = 10_000;
 const PENDING_WARNING_INTERVAL_MS = 2_000;
 
 type RequestId = number | string | null;
@@ -239,6 +245,7 @@ export default class WorkbenchWebSocketRequestController {
   private readonly traffic = new WebSocketTrafficBuffer();
   private readonly connectionIds = new Map<BridgeClient, string>();
   private readonly spyQueries = new Map<string, (result: WebSocketTrafficResult) => void>();
+  private readonly profileQueries = new Map<string, (result: CapturedCpuProfile | { failure: string }) => void>();
   /** Each connection's cancellable running daemon requests. */
   private readonly inflight = new Map<string, WorkbenchRpcInflight>();
 
@@ -383,6 +390,12 @@ export default class WorkbenchWebSocketRequestController {
       const answer = WebSocketSpyResultNotificationSchema.safeParse(message);
       if (answer.success) this.spyQueries.get(answer.data.params.requestId)?.(answer.data.params.result);
       else this.log({ source: "WS", subject: "app spy result", status: "invalid", detail: "does not match its contract" });
+      return;
+    }
+    if (method === CPU_PROFILE_RESULT_METHOD) {
+      const answer = CpuProfileResultNotificationSchema.safeParse(message);
+      if (answer.success) this.profileQueries.get(answer.data.params.requestId)?.(answer.data.params.result);
+      else this.log({ source: "WS", subject: "app CPU profile", status: "invalid", detail: "does not match its contract" });
       return;
     }
     // Relay presence and results belong to the process-wide relay, which outlives this routing generation.
@@ -594,6 +607,43 @@ export default class WorkbenchWebSocketRequestController {
       signal.addEventListener("abort", abort, { once: true });
       void this.sendJsonToClient(client, { method: WEBSOCKET_SPY_QUERY_METHOD, params: { requestId, query } }).catch(error =>
         finish({ result: null, failure: `send failed: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}` }));
+    });
+  }
+
+  /**
+   * Answers `wb debug cpu --process app`: every connected app is asked, and only the local app server samples itself
+   * (others stay silent, like for the socket spy). The first profile wins; with none, the failures say why.
+   */
+  async profileApp(seconds: number, signal: AbortSignal): Promise<CapturedCpuProfile | { failure: string }> {
+    this.assertActive();
+    const clients = [...this.connectionIds].filter(([client]) => client.readyState === client.OPEN);
+    if (!clients.length) return { failure: "no app server is connected to this daemon" };
+    const answers = clients.map(([client, connection]) => this.askAppProfile(client, connection, seconds, signal));
+    const profiled = await Promise.any(answers.map(async answer => {
+      const result = await answer;
+      if ("failure" in result) throw new Error(result.failure);
+      return result;
+    })).catch(() => null);
+    if (profiled) return profiled;
+    return { failure: (await Promise.all(answers)).map(answer => "failure" in answer ? answer.failure : "").join("; ") };
+  }
+
+  private askAppProfile(client: BridgeClient, connection: string, seconds: number, signal: AbortSignal) {
+    const requestId = randomUUID();
+    const deadlineMs = seconds * 1_000 + PROFILE_ANSWER_GRACE_MS;
+    return new Promise<CapturedCpuProfile | { failure: string }>(resolve => {
+      const finish = (answer: CapturedCpuProfile | { failure: string }) => {
+        if (!this.profileQueries.delete(requestId)) return;
+        this.cancel(timer);
+        signal.removeEventListener("abort", abort);
+        resolve("failure" in answer ? { failure: `${connection}: ${answer.failure}` } : answer);
+      };
+      const abort = () => finish({ failure: "cancelled" });
+      const timer = this.schedule(() => finish({ failure: `no answer within ${deadlineMs}ms (not the local app server, or reloading)` }), deadlineMs);
+      this.profileQueries.set(requestId, finish);
+      signal.addEventListener("abort", abort, { once: true });
+      void this.sendJsonToClient(client, { method: CPU_PROFILE_QUERY_METHOD, params: { requestId, seconds } }).catch(error =>
+        finish({ failure: `send failed: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}` }));
     });
   }
 

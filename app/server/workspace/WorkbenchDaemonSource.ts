@@ -4,7 +4,7 @@
  * - WorkbenchDaemonObservationFact: received data with connection-aware freshness.
  * - WorkbenchDaemonTranscriptEvent: source-owned transcript baseline, stream and freshness delivery.
  * - default WorkbenchDaemonSource: own one daemon connection, shared read interests kept warm briefly after release
- *   and retargeted by summary-id patch, thread views dropped for daemons that reject them, operation retention, relay standby and presence, socket spy answers and the daemon's
+ *   and retargeted by summary-id patch, thread views dropped for daemons that reject them, operation retention, relay standby and presence, socket spy and CPU profile answers and the daemon's
  *   agent relay requests.
  */
 import { randomUUID } from "node:crypto";
@@ -20,6 +20,9 @@ import {
   WEBSOCKET_SPY_QUERY_METHOD, WEBSOCKET_SPY_RESULT_METHOD, WebSocketSpyQueryNotificationSchema,
   type WebSocketTrafficQuery, type WebSocketTrafficResult,
 } from "workbench-shared/process/WebSocketTrafficBuffer";
+import {
+  CPU_PROFILE_QUERY_METHOD, CPU_PROFILE_RESULT_METHOD, CpuProfileQueryNotificationSchema, type CapturedCpuProfile,
+} from "workbench-shared/process/cpu-profile-exchange";
 import {
   DaemonWorkspaceQuerySchema, diffThreadSummaryIds, type ThreadSummariesPatch, type WorkspaceObservationDelta,
   WORKSPACE_DELTA_METHOD, WORKSPACE_OBSERVE_METHOD, WORKSPACE_RELEASE_METHOD, WORKSPACE_RETARGET_METHOD, WORKSPACE_UPDATED_METHOD,
@@ -141,6 +144,8 @@ export default class WorkbenchDaemonSource {
       createSocket?: (url: string) => WebSocket;
       /** Answers `wb socket spy` for this daemon; null withholds browser traffic (e.g. from peer daemons). */
       answerSpy?: (query: WebSocketTrafficQuery) => WebSocketTrafficResult | null;
+      /** Answers `wb debug cpu --process app` for this daemon by sampling this process; null leaves the query to the app it concerns. */
+      answerCpuProfile?: (seconds: number) => Promise<CapturedCpuProfile> | null;
       /** Answers this daemon's agents' relay requests and describes the app's reach to it. */
       relay?: {
         answer(source: WorkbenchDaemonSource, request: RelayRequest, accept: () => void): Promise<RelayOutcome>;
@@ -191,6 +196,20 @@ export default class WorkbenchDaemonSource {
         }
         const result = this.options.answerSpy?.(query.data.params.query);
         if (result) this.socket.send({ method: WEBSOCKET_SPY_RESULT_METHOD, params: { requestId: query.data.params.requestId, result } });
+      }),
+      this.socket.onWorkbenchNotification(notification => {
+        if (notification.method !== CPU_PROFILE_QUERY_METHOD) return;
+        const query = CpuProfileQueryNotificationSchema.safeParse(notification);
+        if (!query.success) {
+          reportClientSchemaError("Rejected daemon CPU profile query", query.error);
+          return;
+        }
+        const { requestId, seconds } = query.data.params;
+        const capture = this.options.answerCpuProfile?.(seconds);
+        if (!capture) return;
+        void capture
+          .catch((error: unknown) => ({ failure: (error instanceof Error ? error.message : String(error)).slice(0, 300) }))
+          .then(result => this.socket.send({ method: CPU_PROFILE_RESULT_METHOD, params: { requestId, result } }));
       }),
       this.socket.onWorkbenchNotification(notification => {
         if (notification.method === RELAY_REQUEST_METHOD) this.answerRelay(notification);

@@ -28,7 +28,7 @@ import {
   WorkbenchCpuProfileRequestSchema, WorkbenchHeapSnapshotRequestSchema, WorkbenchMcpSpyRequestSchema, WorkbenchSocketSpyRequestSchema,
   formatWorkbenchMcpSpy, formatWorkbenchSocketSpy,
 } from "../lib/workbench/commands/debug-command-definitions";
-import { captureDaemonCpuProfile } from "../runtime/daemon-cpu-profile";
+import { captureCpuProfile, writeCpuProfile } from "workbench-shared/process/cpu-profile";
 import { writeDaemonHeapSnapshot } from "../runtime/daemon-heap-snapshot";
 import WorkbenchThreadRecallController from "../lib/workbench/thread/WorkbenchThreadRecallController";
 import ReloadableNode from "../runtime/ReloadableNode";
@@ -688,11 +688,13 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         );
       },
       executeCpuProfile: async (body, signal) => {
-        const { seconds } = WorkbenchCpuProfileRequestSchema.parse(body);
-        const profile = await captureDaemonCpuProfile(context.dataRootPath, seconds, signal);
-        return new Response(`Wrote ${profile.path}\n${profile.summary}\n`, {
-          headers: { "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8" },
-        });
+        const request = WorkbenchCpuProfileRequestSchema.parse(body);
+        const captured = request.process === "app"
+          ? await build.run("webSocketRequests", controller => controller.profileApp(request.seconds, signal), "app CPU profile")
+          : await captureCpuProfile(request.seconds, signal);
+        if ("failure" in captured) return plainText(`No app server profile: ${captured.failure}\n`, 503);
+        const written = await writeCpuProfile(path.join(context.dataRootPath, "daemon", "diagnostics"), request.process, captured.profile);
+        return plainText(`Wrote ${written}\n${captured.summary}\n`);
       },
       executeClaimStats: async (body, signal) => await claimStats.execute(body, signal),
       executeToolStats: async (body, signal) => await toolStats.execute(body, signal),

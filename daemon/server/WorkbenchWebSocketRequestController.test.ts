@@ -10,6 +10,7 @@ import type { BridgeClient, JsonRpcRequest, JsonRpcResponse } from "./bridge-typ
 import WorkbenchWebSocketRequestController, { type WorkbenchWebSocketRequestControllerOptions } from "./WorkbenchWebSocketRequestController";
 import WorkbenchVoiceController from "./voice/WorkbenchVoiceController";
 import { WEBSOCKET_SPY_QUERY_METHOD, WEBSOCKET_SPY_RESULT_METHOD } from "workbench-shared/process/WebSocketTrafficBuffer";
+import { CPU_PROFILE_QUERY_METHOD, CPU_PROFILE_RESULT_METHOD } from "workbench-shared/process/cpu-profile-exchange";
 import { WORKBENCH_RPC_CANCEL_METHOD } from "workbench-shared/workbench/rpc-cancellation";
 
 class FakeClock {
@@ -461,6 +462,37 @@ test("socket spy merges daemon frames with the answering app's frames and report
   assert.equal(byConnection.get("peer")?.result, null);
   assert.match(byConnection.get("peer")?.failure ?? "", /no answer/u);
   controller.dispose();
+});
+
+test("app CPU profiles take the answering app's capture without waiting out a silent peer, and fail once none answers", async () => {
+  const clock = new FakeClock();
+  const { controller } = createController({ clock });
+  const captured = { profile: { nodes: [{ id: 1, callFrame: { functionName: "(root)", url: "", lineNumber: 0 } }] }, summary: "busy" };
+  const app = createClient((data, callback) => {
+    callback?.();
+    const message = JSON.parse(String(data)) as { method?: string; params?: { requestId: string } };
+    if (message.method !== CPU_PROFILE_QUERY_METHOD) return;
+    queueMicrotask(() => void controller.handleMessage(app, "app", notificationFrame(CPU_PROFILE_RESULT_METHOD, {
+      requestId: message.params!.requestId, result: captured,
+    }), false));
+  });
+  const peer = createClient();
+  const stale = notificationFrame(CPU_PROFILE_RESULT_METHOD, { requestId: "stale", result: { failure: "x" } });
+  // Connections count once they have spoken.
+  await controller.handleMessage(app, "app", stale, false);
+  await controller.handleMessage(peer, "peer", stale, false);
+
+  assert.deepEqual(await controller.profileApp(1, new AbortController().signal), captured);
+
+  const lonely = createController({ clock }).controller;
+  await lonely.handleMessage(peer, "peer", stale, false);
+  const waiting = lonely.profileApp(1, new AbortController().signal);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  clock.advance(11_000);
+  const unanswered = await waiting;
+  assert.ok("failure" in unanswered && /peer: no answer/u.test(unanswered.failure));
+  controller.dispose();
+  lonely.dispose();
 });
 
 test("thread-scoped provider events never reach browsers, even observers; thread-less events always do", async () => {

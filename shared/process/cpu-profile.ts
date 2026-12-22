@@ -1,11 +1,10 @@
 /*
  * Exports:
- * - DaemonCpuProfile: the inspector CPU profile shape the summary reads.
  * - CpuProfileSummary: idle/GC/V8-internal totals plus the top self and inclusive frames, in microseconds.
  * - summarizeCpuProfile: attribute a profile's sample time to frames.
  * - formatCpuProfileSummary: render a summary as shares and ranked frames.
- * - captureDaemonCpuProfile: sample the daemon main thread in-process for a while, write the `.cpuprofile` under the data
- *   root's diagnostics folder, and return its path with a summary at source lines that also reports whole-process CPU.
+ * - captureCpuProfile: sample this process's main thread for a while and summarize it at source lines beside whole-process CPU.
+ * - writeCpuProfile: write a capture's `.cpuprofile` under a diagnostics folder and return its path.
  */
 import { mkdir, writeFile } from "node:fs/promises";
 import { Session } from "node:inspector/promises";
@@ -13,15 +12,7 @@ import { findSourceMap, type SourceMapping } from "node:module";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-export interface DaemonCpuProfile {
-  nodes: Array<{
-    id: number;
-    callFrame: { functionName: string; url: string; lineNumber: number; columnNumber?: number };
-    children?: number[];
-  }>;
-  samples?: number[];
-  timeDeltas?: number[];
-}
+import type { CapturedCpuProfile, CpuProfile } from "./cpu-profile-exchange.ts";
 
 const SAMPLING_INTERVAL_US = 1_000;
 const TOP_FRAMES = 15;
@@ -31,10 +22,10 @@ const GC = "(garbage collector)";
 const PROGRAM = "(program)";
 const PSEUDO_FRAMES = new Set([IDLE, GC, PROGRAM, "(root)"]);
 
-function frameLabel(frame: DaemonCpuProfile["nodes"][number]["callFrame"]) {
+function frameLabel(frame: CpuProfile["nodes"][number]["callFrame"]) {
   const name = frame.functionName || "(anonymous)";
   if (!frame.url) return name;
-  const file = frame.url.replace(/^file:\/\/\/?/u, "").replace(/\\/gu, "/").replace(/^.*?\/(daemon|shared|instructions|node_modules)\//u, "$1/");
+  const file = frame.url.replace(/^file:\/\/\/?/u, "").replace(/\\/gu, "/").replace(/^.*?\/(daemon|app|shared|instructions|node_modules)\//u, "$1/");
   return `${name} ${file}:${frame.lineNumber + 1}`;
 }
 
@@ -60,7 +51,7 @@ export interface CpuProfileSummary {
  * Each sample's delta is charged to its leaf frame (self) and once to every distinct frame on its stack (inclusive), so
  * recursion never counts a frame twice.
  */
-export function summarizeCpuProfile(profile: DaemonCpuProfile): CpuProfileSummary {
+export function summarizeCpuProfile(profile: CpuProfile): CpuProfileSummary {
   const nodes = new Map(profile.nodes.map(node => [node.id, node]));
   const parents = new Map<number, number>();
   for (const node of profile.nodes) for (const child of node.children ?? []) parents.set(child, node.id);
@@ -109,8 +100,11 @@ export function formatCpuProfileSummary(summary: CpuProfileSummary) {
   ].join("\n");
 }
 
-/** The profile with each frame at its source line: V8 reports positions in tsx's transpiled output, which packs many source lines into few. */
-function atSourceLines(profile: DaemonCpuProfile): DaemonCpuProfile {
+/**
+ * The profile with each frame at its source line: V8 reports positions in tsx's transpiled output, which packs many
+ * source lines into few. Source maps only resolve in the process that loaded the code, so the profiled process maps them.
+ */
+function atSourceLines(profile: CpuProfile): CpuProfile {
   return {
     ...profile,
     nodes: profile.nodes.map(node => {
@@ -126,10 +120,7 @@ function atSourceLines(profile: DaemonCpuProfile): DaemonCpuProfile {
 }
 
 /** Profiles only the main thread; worker threads, the libuv pool and native work show up in the process CPU line. */
-export async function captureDaemonCpuProfile(dataRootPath: string, seconds: number, signal: AbortSignal) {
-  const directory = path.join(dataRootPath, "daemon", "diagnostics");
-  await mkdir(directory, { recursive: true });
-  const target = path.join(directory, `cpu-${new Date().toISOString().replace(/[:.]/gu, "-")}.cpuprofile`);
+export async function captureCpuProfile(seconds: number, signal: AbortSignal): Promise<CapturedCpuProfile> {
   const session = new Session();
   session.connect();
   try {
@@ -142,12 +133,19 @@ export async function captureDaemonCpuProfile(dataRootPath: string, seconds: num
     const { profile } = await session.post("Profiler.stop");
     const cpu = process.cpuUsage(cpuBefore);
     const elapsedMs = performance.now() - startedAt;
-    await writeFile(target, JSON.stringify(profile));
     const processCpu = `process CPU (all threads): ${(((cpu.user + cpu.system) / 1_000 / elapsedMs) * 100).toFixed(0)}% of one core`
       + ` (user ${(cpu.user / 1e6).toFixed(1)}s, system ${(cpu.system / 1e6).toFixed(1)}s over ${(elapsedMs / 1_000).toFixed(1)}s)`;
-    return { path: target, summary: `${processCpu}\n${formatCpuProfileSummary(summarizeCpuProfile(atSourceLines(profile)))}` };
+    return { profile, summary: `${processCpu}\n${formatCpuProfileSummary(summarizeCpuProfile(atSourceLines(profile)))}` };
   } finally {
-    // Disconnecting stops a running profiler, so an aborted capture leaves none behind in the daemon.
+    // Disconnecting stops a running profiler, so an aborted capture leaves none behind in the process.
     session.disconnect();
   }
+}
+
+/** `label` names the profiled process in the file name, so daemon and app profiles sit side by side. */
+export async function writeCpuProfile(directory: string, label: string, profile: CpuProfile) {
+  await mkdir(directory, { recursive: true });
+  const target = path.join(directory, `cpu-${label}-${new Date().toISOString().replace(/[:.]/gu, "-")}.cpuprofile`);
+  await writeFile(target, JSON.stringify(profile));
+  return target;
 }

@@ -16,6 +16,7 @@ import {
 import { isWorkbenchPublicNotification, type WorkbenchTranscriptNotification } from "../workbench/provider/provider-observation.ts";
 import { WORKSPACE_DELTA_METHOD, WORKSPACE_UPDATED_METHOD } from "./workspace/workspace-observation";
 import { WEBSOCKET_SPY_QUERY_METHOD } from "../process/WebSocketTrafficBuffer.ts";
+import { CPU_PROFILE_QUERY_METHOD } from "../process/cpu-profile-exchange.ts";
 import { RELAY_REQUEST_METHOD } from "./network/network-relay-contracts";
 import { createWorkbenchRequestIdGenerator, type WorkbenchRpcResponse } from "./workbench-rpc.ts";
 import WorkbenchRpcSocketClient from "./WorkbenchRpcSocketClient.ts";
@@ -32,6 +33,7 @@ type WorkbenchNotification = {
     | typeof WORKBENCH_RELOAD_DIRT_UPDATED_METHOD
     | (typeof workbenchTranscriptNotifications)[keyof typeof workbenchTranscriptNotifications]["method"]
     | typeof WEBSOCKET_SPY_QUERY_METHOD
+    | typeof CPU_PROFILE_QUERY_METHOD
     | typeof RELAY_REQUEST_METHOD;
   params: unknown;
 };
@@ -165,6 +167,7 @@ export default class WorkbenchSocketClient {
       || workbenchMessage.method === WORKBENCH_RELOAD_DIRT_UPDATED_METHOD
       || Object.values(workbenchTranscriptNotifications).some(notification => notification.method === workbenchMessage.method)
       || workbenchMessage.method === WEBSOCKET_SPY_QUERY_METHOD
+      || workbenchMessage.method === CPU_PROFILE_QUERY_METHOD
       || workbenchMessage.method === RELAY_REQUEST_METHOD) {
       for (const listener of this.workbenchNotificationListeners) listener(parsed as unknown as WorkbenchNotification);
       return;

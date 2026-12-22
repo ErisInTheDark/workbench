@@ -2,8 +2,8 @@
  * Exports:
  * - KnownDaemon: a daemon identity this app verified (or recognised) on one network peer, remembered across restarts.
  * - default WorkbenchDaemonSources: reconcile verified daemon publications and remembered daemons into independent retained
- *   connections, holding each on relay standby, routing every daemon's agent relay requests to the app's relay, and resending
- *   presence to all of them when it changes.
+ *   connections, holding each on relay standby, routing every daemon's agent relay requests to the app's relay, answering
+ *   the attached daemon's socket spy and CPU profile queries, and resending presence to all of them when it changes.
  */
 import { DaemonIdSchema, type DaemonId } from "workbench-shared/workbench/identity";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -12,6 +12,7 @@ import WorkbenchDaemonSource, { type WorkbenchDaemonSourceDescriptor } from "./W
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import type { WorkspaceDaemonFact } from "workbench-shared/workbench/workspace/workspace-observation";
 import type WebSocketTrafficBuffer from "workbench-shared/process/WebSocketTrafficBuffer";
+import { captureCpuProfile } from "workbench-shared/process/cpu-profile";
 import WorkbenchTranscriptReservoir from "./WorkbenchTranscriptReservoir";
 type Network = Pick<WorkbenchNetworkController, "daemonSources" | "canAccessPeer" | "memberPeer" | "subscribe">;
 
@@ -220,6 +221,7 @@ export default class WorkbenchDaemonSources {
         log: this.options.log,
         transcriptReservoir: this.transcriptReservoir,
         answerSpy: traffic ? query => id === this.attachedId ? traffic.query(query) : null : undefined,
+        answerCpuProfile: seconds => id === this.attachedId ? captureCpuProfile(seconds, new AbortController().signal) : null,
         ...(this.options.relay ? { relay: this.options.relay } : {}),
       });
     const subscription = source.subscribe(() => { if (!this.reconciling) this.publish(); });

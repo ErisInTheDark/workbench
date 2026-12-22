@@ -5,7 +5,7 @@
  * - WorkbenchMcpSpyRequestSchema: validate one `{ query }` search or read of recent raw MCP server traffic.
  * - formatWorkbenchMcpSpy: render MCP traffic answers in the socket spy's format.
  * - WorkbenchHeapSnapshotRequestSchema: the (empty) `wb debug heap` request.
- * - WorkbenchCpuProfileRequestSchema: the `wb debug cpu` sampling length.
+ * - WorkbenchCpuProfileRequestSchema: the `wb debug cpu` sampling length and profiled process.
  * - WORKBENCH_DEBUG_COMMANDS: `wb debug socket`, `wb debug mcp`, `wb debug heap` and `wb debug cpu`; CLI only, shown and runnable only from the Workbench repo cwd.
  */
 import { z } from "workbench-shared/schema";
@@ -180,18 +180,23 @@ const DEFAULT_CPU_PROFILE_SECONDS = 30;
 const MAX_CPU_PROFILE_SECONDS = 120;
 export const WorkbenchCpuProfileRequestSchema = z.object({
   seconds: z.number().int().min(1).max(MAX_CPU_PROFILE_SECONDS),
+  process: z.enum(["daemon", "app"]).default("daemon"),
 }).strict();
 
 const cpu = defineWorkbenchAgentCommand({
   ...DEBUG_VISIBILITY,
-  description: "Sample the daemon main thread's CPU for a while, write the .cpuprofile, and print where the time went beside whole-process CPU.",
+  description: "Sample the daemon's or its local app server's main thread CPU for a while, write the .cpuprofile, and print where the time went beside whole-process CPU.",
   effects: { idempotent: false, openWorld: false, readOnly: false },
   words: ["debug", "cpu"],
-  usage: `wb debug cpu [--seconds <1-${MAX_CPU_PROFILE_SECONDS}>]`,
+  usage: `wb debug cpu [--process daemon|app] [--seconds <1-${MAX_CPU_PROFILE_SECONDS}>]`,
   inputSchema: WorkbenchCpuProfileRequestSchema,
   parseCliArgs: args => {
-    const seconds = new WorkbenchAgentCommandFlags(args, { values: ["--seconds"] }).optional("--seconds");
-    return WorkbenchCpuProfileRequestSchema.parse({ seconds: seconds === null ? DEFAULT_CPU_PROFILE_SECONDS : Number(seconds) });
+    const flags = new WorkbenchAgentCommandFlags(args, { values: ["--seconds", "--process"] });
+    const seconds = flags.optional("--seconds");
+    return WorkbenchCpuProfileRequestSchema.parse({
+      seconds: seconds === null ? DEFAULT_CPU_PROFILE_SECONDS : Number(seconds),
+      process: flags.optional("--process") ?? "daemon",
+    });
   },
   buildRequest(input) {
     return postWorkbenchAgentCommand("/internal/debug/cpu", input);
