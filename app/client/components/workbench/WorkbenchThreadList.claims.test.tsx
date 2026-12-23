@@ -105,6 +105,11 @@ function createThreadEntry({
 
 type FolderSidebars = NonNullable<ComponentProps<typeof WorkbenchThreadList>["folderSidebars"]>;
 
+/** Where a Working, Snoozed or Settled section starts in rendered markup. */
+function sectionMarker(kind: "working" | "snoozed" | "settled") {
+  return `data-sidebar-motion-key="section:${kind}"`;
+}
+
 function folderSidebars(sidebars: WorkbenchProjectThreadSidebars, homeDisplayOrder: FolderSidebars["homeDisplayOrder"] = {},
   current?: FolderSidebars["current"]): FolderSidebars {
   return { sidebars, homeDisplayOrder, homeDisplayOrderSupported: true, ...(current ? { current } : {}) };
@@ -900,7 +905,7 @@ test("home renders one combined priority list with foreign drag blocking", () =>
   const betaPinnedIndex = html.indexOf("Beta pinned");
   const mainIndex = html.indexOf("Alpha main");
   const snoozedIndex = html.indexOf("Beta snoozed");
-  const settledIndex = html.indexOf("Settled threads");
+  const settledIndex = html.indexOf(sectionMarker("settled"));
   assert.equal(alphaPinnedIndex >= 0, true);
   assert.equal(betaPinnedIndex >= 0, true);
   assert.equal(mainIndex > alphaPinnedIndex && mainIndex > betaPinnedIndex, true);
@@ -932,13 +937,13 @@ test("only snoozed working threads appear beneath the working disclosure", () =>
     metadata: { archived: false as const, pinned: false, snoozed: true },
   };
   const html = renderThreads([working, sleeping]);
-  const workingHeading = html.indexOf("Working threads");
-  const snoozedHeading = html.indexOf("Snoozed threads");
+  const workingHeading = html.indexOf(sectionMarker("working"));
+  const snoozedHeading = html.indexOf(sectionMarker("snoozed"));
   assert.ok(workingHeading >= 0 && snoozedHeading > workingHeading);
   assert.ok(html.indexOf("Background work", workingHeading) < snoozedHeading);
   assert.ok(html.indexOf("Sleeping idle", snoozedHeading) > snoozedHeading);
-  assert.equal(renderThreads([sleeping]).includes("Working threads"), false);
-  assert.equal(renderThreads([{ ...working, metadata: { ...working.metadata, snoozed: false } }]).includes("Working threads"), false);
+  assert.equal(renderThreads([sleeping]).includes(sectionMarker("working")), false);
+  assert.equal(renderThreads([{ ...working, metadata: { ...working.metadata, snoozed: false } }]).includes(sectionMarker("working")), false);
 });
 
 test("snoozed threads hide behind their disclosure by default in project and home lists", () => {
@@ -967,7 +972,7 @@ test("snoozed threads hide behind their disclosure by default in project and hom
       projects,
     }),
   ]) {
-    const summaryAt = html.indexOf("Snoozed threads");
+    const summaryAt = html.indexOf(sectionMarker("snoozed"));
     const rowAt = html.indexOf("Snoozed hidden");
     assert.equal(summaryAt >= 0 && rowAt > summaryAt, true, "snoozed rows render inside their disclosure");
     const detailsAt = html.lastIndexOf("<details", summaryAt);

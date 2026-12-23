@@ -4,7 +4,7 @@
  *   home folders gathered at their highest member (or hand-ordered among pins and in Snoozed) with their lower members in
  *   sub-sections and a New task row of their own,
  *   with New task (also opening a new task seeded with a dropped reference; unavailable while only chats are selected) and
- *   New chat create rows. Settled rows load while
+ *   New chat create rows; section headers stick to the scroller's edges with rows fading out under them. Settled rows load while
  *   that section shows, placeholders holding their room until they land.
  */
 "use client";
@@ -60,10 +60,12 @@ import { useWorkbenchProjectNavigation } from "../../workbench/navigation/use-wo
 import DropTarget from "./drag/DropTarget";
 import DropTargetBoundary from "./drag/DropTargetBoundary";
 import { useWorkbenchDrag } from "./drag/workbench-drag-context";
-import Disclosure from "../ui/Disclosure";
 import { useNonTextInputShiftKey } from "./use-non-text-input-shift-key";
 import { workbenchOptionHoverClassName, workbenchOptionRowClassName, workbenchOptionSelectedClassName, workbenchThreadListButtonClassName, workbenchThreadListLabelClassName } from "./workbench-class-names";
-import { CheckIcon, EllipsisIcon, FolderOutputIcon, MessageCircleIcon, SnoozedThreadIcon, SparkleIcon } from "./workbench-icons";
+import { FolderOutputIcon, MessageCircleIcon, SparkleIcon } from "./workbench-icons";
+import WorkbenchThreadListSection, {
+  StuckSectionHeaders, useFillingMinHeight, type SectionStackPlace,
+} from "./WorkbenchThreadListSection";
 import { tooltip } from "../ui/tooltip-attributes";
 import type { ChatProject } from "../../workbench/project/project-selection";
 import { useWorkbenchSidebarPreferences } from "./workbench-sidebar-preferences-context";
@@ -74,12 +76,13 @@ import WorkbenchThreadPriorityDropZone, { ThreadDropPill } from "./WorkbenchThre
 import WorkbenchThreadSidebarActionsProvider from "./WorkbenchThreadSidebarActions";
 import useSidebarMotion from "./sidebar/use-sidebar-motion";
 import SidebarLoadingSkeleton from "./SidebarLoadingSkeleton";
-import TickText from "../ui/TickText";
 import { SidebarPlacement } from "../../workbench/thread/sidebar-placement-edits";
 import { deriveSidebarTree, folderTaskProjectIds, type SidebarTier, type SidebarTreeFolder, type SidebarTreeItem } from "../../workbench/thread/sidebar-tree";
 import { HomeFolders } from "workbench-shared/workbench/thread/home-folders";
 
 const SETTLED_THREAD_PAGE_SIZE = 50;
+/** A section preview stays a glance; the rest is one click away. */
+const SECTION_PREVIEW_ROW_LIMIT = 8;
 const THREAD_ORDER_DROP_RANGE = { x: 24, y: 100_000 } as const;
 type ThreadActions = ReturnType<typeof WorkbenchThreadSidebarActionsProvider.useActions>;
 
@@ -160,28 +163,41 @@ function ListedThreadFolder ({ listEntries, ...props }: Omit<ComponentProps<type
   return <WorkbenchThreadFolder {...props} attentionLabelsByThreadId={attentionLabelsByThreadId} entries={entries} />;
 }
 
-/** A home folder's members below its own section, in a small disclosure of their own. */
-function HomeFolderSubsection ({ children, kind }: {
-  children: ReactNode[];
-  kind: "working" | "snoozed";
+/**
+ * A home folder's own rows, then its members below its own section in sections of their own, whose headers stack just
+ * inside the list's own sections' while the folder spans an edge.
+ */
+function HomeFolderContent ({ folderId, rows, snoozed, working }: {
+  folderId: string;
+  rows: ReactNode;
+  snoozed: ReactNode[];
+  working: ReactNode[];
 }) {
-  const [open, setOpen] = useState(false);
-  if (!children.length) return null;
-  const Icon = kind === "working" ? EllipsisIcon : SnoozedThreadIcon;
-  const label = <span className="inline-flex items-center gap-2"><Icon size={14} /><span>{kind === "working" ? "Working" : "Snoozed"}</span>
-    <TickText className="font-mono" text={String(children.length)} /></span>;
-  const labelClassName = "pl-2 text-[0.72rem] font-medium leading-[1.5] text-fg/muted";
-  return (
-    <div className="mt-1">
-      <Disclosure animated hideChevron keepMounted open={open}
-        onToggle={event => setOpen(event.currentTarget.open)} summary={label} summaryClassName={labelClassName}>
+  const [workingOpen, setWorkingOpen] = useState(false);
+  const [snoozedOpen, setSnoozedOpen] = useState(false);
+  const kinds = [...working.length ? ["working" as const] : [], ...snoozed.length ? ["snoozed" as const] : []];
+  const section = (kind: "working" | "snoozed", children: ReactNode[], open: boolean, setOpen: (open: boolean) => void) => {
+    const index = kinds.indexOf(kind);
+    if (index < 0) return null;
+    return (
+      <WorkbenchThreadListSection
+        count={children.length}
+        keepMounted
+        kind={kind}
+        onOpenChange={setOpen}
+        open={open}
+        place={{ after: kinds.length - 1 - index, folderId, index }}
+      >
         <ul className="m-0 flex flex-col gap-0.5 p-0">{children}</ul>
-      </Disclosure>
-    </div>
-  );
+      </WorkbenchThreadListSection>
+    );
+  };
+  return <>
+    {rows}
+    {section("working", working, workingOpen, setWorkingOpen)}
+    {section("snoozed", snoozed, snoozedOpen, setSnoozedOpen)}
+  </>;
 }
-
-const sectionSummaryClassName = "pl-2 text-[0.72rem] font-medium leading-[1.5] text-fg/muted";
 
 /** Where a drop would land between rows: a hairline in manual sections, or a rounded line with a dot where it joins a folder. */
 function InsertionLine ({ dotted, section, selected }: { dotted: boolean; section: string; selected: boolean }) {
@@ -202,6 +218,10 @@ function InsertionLine ({ dotted, section, selected }: { dotted: boolean; sectio
 
 function itemThreadCount (item: ListDisplayItem) {
   return item.threadKeys.length;
+}
+
+function itemEntries (item: ListDisplayItem): ListHomeEntry[] {
+  return item.itemKind === "thread" ? [item.entry] : item.entries;
 }
 
 /** Daemon projects hold chats; tasks never start there. */
@@ -271,6 +291,8 @@ export default function WorkbenchThreadList ({
   const references = useReferenceLanding();
   const motion = useSidebarMotion();
   const [workingThreadsOpen, setWorkingThreadsOpen] = useState(false);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const listMinHeight = useFillingMinHeight(listRef);
   const isShiftPressed = useNonTextInputShiftKey();
   const activeDragPayload = useWorkbenchDrag.activePayload();
   const client = useWorkbenchClientController();
@@ -464,13 +486,17 @@ export default function WorkbenchThreadList ({
     </DropTarget>
   ) : null;
 
-  const renderFolderTooltip = (item: ListHomeFolder) => (
+  const renderPreviewRows = (entries: readonly ListHomeEntry[], limit = entries.length) => (
     <ul className="m-0 flex w-[min(28rem,calc(100vw-2rem))] max-w-full list-none flex-col gap-0.5 p-0">
-      {item.entries.map((listEntry) => (
+      {entries.slice(0, limit).map((listEntry) => (
         <WorkbenchThreadListRow context={rowContext} key={`tooltip:${listEntry.threadKey}`} listEntry={listEntry} presentation="preview" />
       ))}
+      {entries.length > limit ? (
+        <li className="px-2 pt-1 text-[0.72rem] text-fg/muted">and {entries.length - limit} more</li>
+      ) : null}
     </ul>
   );
+  const renderFolderTooltip = (item: ListHomeFolder) => renderPreviewRows(item.entries);
 
   /**
    * A new task started from a folder joins it, in the project its last launched task started in, else its first
@@ -527,7 +553,7 @@ export default function WorkbenchThreadList ({
         renderJoinLine(folder, "end", joining)]
       : item.rows.map(entry => member(entry, anchor));
     return (
-      <li className="m-0 list-none" key={key} {...motion.motionKey(key)}>
+      <li className="m-0 list-none" data-home-folder="" key={key} {...motion.motionKey(key)}>
         <ListedThreadFolder
           autoFocusName={actions.autoFocusFolderId === folder.folderId}
           canPrependThread={(payload) => {
@@ -566,10 +592,12 @@ export default function WorkbenchThreadList ({
           ) : null}
         >
           <DropTargetBoundary className="min-w-0 px-1 pb-1">
-            {renderFolderCreateThread(item)}
-            <ul className="m-0 flex flex-col gap-0.5 p-0">{mainRows}</ul>
-            <HomeFolderSubsection kind="working">{rows(item.working, "working")}</HomeFolderSubsection>
-            <HomeFolderSubsection kind="snoozed">{rows(item.snoozed, "snoozed")}</HomeFolderSubsection>
+            <HomeFolderContent
+              folderId={folder.folderId}
+              rows={<>{renderFolderCreateThread(item)}<ul className="m-0 flex flex-col gap-0.5 p-0">{mainRows}</ul></>}
+              snoozed={rows(item.snoozed, "snoozed")}
+              working={rows(item.working, "working")}
+            />
           </DropTargetBoundary>
         </ListedThreadFolder>
       </li>
@@ -656,6 +684,85 @@ export default function WorkbenchThreadList ({
       </span>
     </span>
   ) : null;
+  const workingThreadCount = list.workingItems.reduce((count, item) => count + itemThreadCount(item), 0);
+  const snoozedThreadCount = list.snoozedItems.reduce((count, item) => count + itemThreadCount(item), 0);
+  const sectionKinds = [
+    ...(list.workingItems.length ? ["working" as const] : []),
+    ...(list.snoozedItems.length ? ["snoozed" as const] : []),
+    ...(historyThreadCount ? ["settled" as const] : []),
+  ];
+  const placeOf = (kind: (typeof sectionKinds)[number]): SectionStackPlace => {
+    const index = sectionKinds.indexOf(kind);
+    return { after: sectionKinds.length - 1 - index, folderId: null, index };
+  };
+  const settledRows = <>
+    {renderSection(displayedHistoryItems.filter(item => item.itemKind !== "thread" || !archivedPlacementKeys.has(item.entry.threadKey)), "settled")}
+    {settledRowsLoading ? <SidebarLoadingSkeleton ariaLabel="Loading settled threads" rows={settledRowsLoading} threadRows /> : null}
+    {displayedHistoryItems.some(item => item.itemKind === "thread" && archivedPlacementKeys.has(item.entry.threadKey)) ? (
+      <h3 {...motion.motionKey("section:archived")} className="mt-4 mb-1 text-[0.72rem] font-medium text-fg/muted">Archived threads</h3>
+    ) : null}
+    <ul className="m-0 flex flex-col gap-1 p-0 thread-rows:content-visibility-row">
+      {displayedHistoryItems.flatMap(item => item.itemKind === "thread" && archivedPlacementKeys.has(item.entry.threadKey) ? [renderEntry(item.entry, undefined, "archived")] : [])}
+    </ul>
+    {remainingSettledThreadCount > 0 ? (
+      <button
+        {...motion.motionKey("settled:load-more")}
+        type="button"
+        aria-label={`Load ${nextSettledThreadCount} more historical threads`}
+        className={`${workbenchThreadListButtonClassName} mt-1 justify-center text-center text-[0.72rem] font-medium text-fg/muted`}
+        onClick={() => setSettledThreadItemLimit(preferences.settledThreadItemLimit + SETTLED_THREAD_PAGE_SIZE)}
+      >
+        Load {nextSettledThreadCount} more
+      </button>
+    ) : null}
+  </>;
+  const workingSection = list.workingItems.length ? (
+    <WorkbenchThreadListSection
+      attributes={motion.motionKey("section:working")}
+      count={workingThreadCount}
+      keepMounted
+      kind="working"
+      onOpenChange={setWorkingThreadsOpen}
+      open={workingThreadsOpen}
+      preview={() => renderPreviewRows(list.workingItems.flatMap(itemEntries), SECTION_PREVIEW_ROW_LIMIT)}
+      place={placeOf("working")}
+    >
+      <ul className="m-0 flex flex-col gap-1 p-0">{renderItems(list.workingItems, "snoozed")}</ul>
+    </WorkbenchThreadListSection>
+  ) : null;
+  const snoozedSection = <>
+    {list.snoozedItems.length ? priorityTarget("snoozed") : null}
+    {list.snoozedItems.length ? (
+      <WorkbenchThreadListSection
+        attributes={motion.motionKey("section:snoozed")}
+        count={snoozedThreadCount}
+        keepMounted
+        kind="snoozed"
+        onOpenChange={open => setDisclosureOpen("snoozedThreadsOpen", open)}
+        open={preferences.snoozedThreadsOpen}
+        preview={() => renderPreviewRows(list.snoozedItems.flatMap(itemEntries), SECTION_PREVIEW_ROW_LIMIT)}
+        place={placeOf("snoozed")}
+      >
+        {renderSection(list.snoozedItems, "snoozed")}
+      </WorkbenchThreadListSection>
+    ) : priorityTarget("snoozed")}
+  </>;
+  const settledSection = historyThreadCount ? (
+    <WorkbenchThreadListSection
+      attributes={motion.motionKey("section:settled")}
+      count={historyThreadCount}
+      kind="settled"
+      onContentHidden={() => setSettledEasingShut(false)}
+      onOpenChange={open => {
+        setSettledEasingShut(!open);
+        setDisclosureOpen("settledThreadsOpen", open);
+      }}
+      open={preferences.settledThreadsOpen}
+      place={placeOf("settled")}
+    >
+      {settledRows}
+    </WorkbenchThreadListSection>
+  ) : null;
   return (
     <DropTargetBoundary className="space-y-1">
       <div className={chatRow ? "mt-1 grid grid-cols-2 gap-1" : "mt-1"}>
@@ -704,80 +811,26 @@ export default function WorkbenchThreadList ({
       </div>)}
       {chatRow}
       </div>
-      <div ref={motion.container} role="tablist" aria-label="Threads" className="relative min-w-0">
-        <div ref={motion.overlay} aria-hidden="true" className="pointer-events-none absolute inset-0 z-20" />
-        {list.pinnedItems.length ? renderSection(list.pinnedItems, "pinned") : priorityTarget("pinned")}
-        {priorityTarget("main")}
-        {list.mainItems.length
-          ? <ul className="m-0 flex flex-col gap-1 p-0">{renderItems(list.mainItems, "main")}</ul>
-          : null}
-        {list.workingItems.length ? (
-          <Disclosure
-            {...motion.motionKey("section:working")}
-            animated
-            className="mt-2"
-            keepMounted
-            hideChevron
-            open={workingThreadsOpen}
-            onToggle={event => setWorkingThreadsOpen(event.currentTarget.open)}
-            summary={<span className="inline-flex items-center gap-2"><EllipsisIcon /><span>Working threads</span></span>}
-            summaryClassName={sectionSummaryClassName}
-          >
-            <ul className="m-0 flex flex-col gap-1 p-0">{renderItems(list.workingItems, "snoozed")}</ul>
-          </Disclosure>
-        ) : null}
-        {list.snoozedItems.length ? priorityTarget("snoozed") : null}
-        {list.snoozedItems.length ? (
-          <Disclosure
-            {...motion.motionKey("section:snoozed")}
-            animated
-            className="mt-2"
-            keepMounted
-            hideChevron={true}
-            open={preferences.snoozedThreadsOpen}
-            onToggle={(event) => setDisclosureOpen("snoozedThreadsOpen", event.currentTarget.open)}
-            summary={<span className="inline-flex items-center gap-2"><SnoozedThreadIcon /><span>Snoozed threads</span></span>}
-            summaryClassName={sectionSummaryClassName}
-          >
-            {renderSection(list.snoozedItems, "snoozed")}
-          </Disclosure>
-        ) : priorityTarget("snoozed")}
-        {historyThreadCount ? (
-          <Disclosure
-            {...motion.motionKey("section:settled")}
-            animated
-            className="mt-2"
-            hideChevron={true}
-            open={preferences.settledThreadsOpen}
-            onContentHidden={() => setSettledEasingShut(false)}
-            onToggle={(event) => {
-              setSettledEasingShut(!event.currentTarget.open);
-              setDisclosureOpen("settledThreadsOpen", event.currentTarget.open);
-            }}
-            summary={<span className="inline-flex items-center gap-2"><CheckIcon /><span>Settled threads</span></span>}
-            summaryClassName={sectionSummaryClassName}
-          >
-            {renderSection(displayedHistoryItems.filter(item => item.itemKind !== "thread" || !archivedPlacementKeys.has(item.entry.threadKey)), "settled")}
-            {settledRowsLoading ? <SidebarLoadingSkeleton ariaLabel="Loading settled threads" rows={settledRowsLoading} threadRows /> : null}
-            {displayedHistoryItems.some(item => item.itemKind === "thread" && archivedPlacementKeys.has(item.entry.threadKey)) ? (
-              <h3 {...motion.motionKey("section:archived")} className="mt-4 mb-1 text-[0.72rem] font-medium text-fg/muted">Archived threads</h3>
-            ) : null}
-            <ul className="m-0 flex flex-col gap-1 p-0 thread-rows:content-visibility-row">
-              {displayedHistoryItems.flatMap(item => item.itemKind === "thread" && archivedPlacementKeys.has(item.entry.threadKey) ? [renderEntry(item.entry, undefined, "archived")] : [])}
-            </ul>
-            {remainingSettledThreadCount > 0 ? (
-              <button
-                {...motion.motionKey("settled:load-more")}
-                type="button"
-                aria-label={`Load ${nextSettledThreadCount} more historical threads`}
-                className={`${workbenchThreadListButtonClassName} mt-1 justify-center text-center text-[0.72rem] font-medium text-fg/muted`}
-                onClick={() => setSettledThreadItemLimit(preferences.settledThreadItemLimit + SETTLED_THREAD_PAGE_SIZE)}
-              >
-                Load {nextSettledThreadCount} more
-              </button>
-            ) : null}
-          </Disclosure>
-        ) : null}
+      <div
+        ref={node => { listRef.current = node; motion.container(node); }}
+        role="tablist"
+        aria-label="Threads"
+        className="relative flex min-w-0 flex-col"
+        style={{ minHeight: listMinHeight }}
+      >
+        <StuckSectionHeaders list={listRef}>
+          <div ref={motion.overlay} aria-hidden="true" className="pointer-events-none absolute inset-0 z-20" />
+          {list.pinnedItems.length ? renderSection(list.pinnedItems, "pinned") : priorityTarget("pinned")}
+          {priorityTarget("main")}
+          {list.mainItems.length
+            ? <ul className="m-0 flex flex-col gap-1 p-0">{renderItems(list.mainItems, "main")}</ul>
+            : null}
+          {/* A short list still puts its sections on the bottom edge, where they would stack; opening one eats into it. */}
+          <div aria-hidden="true" className="grow" />
+          {workingSection}
+          {snoozedSection}
+          {settledSection}
+        </StuckSectionHeaders>
       </div>
     </DropTargetBoundary>
   );

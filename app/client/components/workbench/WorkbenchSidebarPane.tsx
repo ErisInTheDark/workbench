@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - default WorkbenchSidebarPane: the workbench sidebar: a fixed header, a panel-tabs footer, and between them (and
- *   fading under both) the threads, git, explorer or reload panel, sliding towards the picked pill as it switches. On
+ *   fading under both and under section headers stacked at its edges) the threads, git, explorer or reload panel, sliding
+ *   towards the picked pill as it switches. On
  *   desktop the active tab brings its panel forward, and choosing the git panel or a folder in it opens that folder's git
  *   tab. A pointer moving over it holds thread placement.
  */
@@ -23,6 +24,7 @@ import WorkbenchExplorerSection from "./explorer/WorkbenchExplorerSection";
 import WorkbenchGitSidebar from "./git/WorkbenchGitSidebar";
 import ProjectSidebar from "./ProjectSidebar";
 import WorkbenchReloadPanel from "./reload/WorkbenchReloadPanel";
+import SidebarEdgeStacks from "./sidebar/SidebarEdgeStacks";
 import useSidebarPointerHold from "./sidebar/use-sidebar-pointer-hold";
 import useSidebarPanelSlide from "./sidebar/use-sidebar-panel-slide";
 import { sidebarPanelForRoute, type WorkbenchSidebarPanel } from "./sidebar/sidebar-panel";
@@ -168,9 +170,11 @@ export default function WorkbenchSidebarPane ({
       ${collapsed ? "md:hidden" : ""}
     `}>
       <WorkbenchSidebarHeader />
+      <SidebarEdgeStacks className="col-start-1 row-[1/4]">
       <DropTargetBoundary className={`
-        scrollbar-hover-reveal scroll-fade-y col-start-1 row-[1/4] flex min-h-0 min-w-0 flex-col
-        overflow-x-hidden overflow-y-auto pr-2 pt-16 pb-16 [--scroll-fade-top:2.75rem] [--scroll-fade-bottom:2.5rem]
+        scrollbar-hover-reveal scroll-fade-y flex min-h-0 min-w-0 flex-col overflow-x-hidden overflow-y-auto pr-2 pt-16
+        ${panel === "threads" ? "pb-13" : "pb-16"}
+        [--scroll-fade-top:var(--edge-fade-top,2.75rem)] [--scroll-fade-bottom:var(--edge-fade-bottom,2.5rem)]
       `}>
         <div ref={slide.container} className="relative flex min-w-0 shrink-0 flex-col">
           <div ref={slide.overlay} aria-hidden="true" className="pointer-events-none absolute inset-0 z-20" />
@@ -183,7 +187,7 @@ export default function WorkbenchSidebarPane ({
           >
             {panel === "reload" ? null : <div {...slide.part} className="min-w-0 shrink-0">{projects}</div>}
             {panel === "threads" ? <div {...slide.part} className="min-w-0 shrink-0">
-              <section className="pb-3">
+              <section>
                 <WorkbenchSidebarSectionDisclosure
                   contentClassName="space-y-2"
                   icon={DraftThreadIcon}
@@ -227,6 +231,7 @@ export default function WorkbenchSidebarPane ({
           </div> : null}
         </div>
       </DropTargetBoundary>
+      </SidebarEdgeStacks>
       <WorkbenchSidebarFooter
         appRuntime={appRuntime}
         daemonRuntime={daemonRuntime}

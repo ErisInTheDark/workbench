@@ -1,0 +1,515 @@
+/*
+ * Exports:
+ * - default WorkbenchThreadListSection: one Working, Snoozed or Settled sidebar section whose header counts its threads.
+ *   While the header is past its slot at an edge of the scroll area, a copy of it shows there, stacked with the other
+ *   sections', and the header itself hides; clicking the copy goes to the section, opening it. Opening one low in the
+ *   list scrolls its rows into view; Working and Snoozed headers preview their rows while those are out of sight.
+ * - StuckSectionHeaders: lays out the copies for the sections inside `list` and tracks, as it scrolls, which copies stand
+ *   in for their headers, so they take clicks and the scroll area's fade reaches over them.
+ * - SectionStackPlace: where a section's header stacks: among the list's own sections, or a folder's.
+ * - useFillingMinHeight: the least height a list needs so a growing gap in it puts the sections on the bottom edge.
+ * - ThreadListSectionKind: the section kinds.
+ */
+"use client";
+
+import {
+  createContext, useContext, useEffect, useRef, useState, type ComponentType, type MouseEvent, type ReactNode, type RefObject,
+} from "react";
+import { createPortal } from "react-dom";
+import { stuckSectionHeaders, type SectionHeaderPlacement } from "../../workbench/thread/stuck-section-headers";
+import type { IconProps } from "./SvgIcon";
+import Disclosure, { DISCLOSURE_EASING_ATTRIBUTE } from "../ui/Disclosure";
+import DividerHeading from "../ui/DividerHeading";
+import TickText from "../ui/TickText";
+import { tooltip } from "../ui/tooltip-attributes";
+import { useWorkbenchDrag } from "./drag/workbench-drag-context";
+import { useSidebarEdgeStacks } from "./sidebar/SidebarEdgeStacks";
+import { CheckIcon, EllipsisIcon, SnoozedThreadIcon } from "./workbench-icons";
+
+export type ThreadListSectionKind = "working" | "snoozed" | "settled";
+
+export interface SectionStackPlace {
+  /** How many sections in its group follow it. */
+  after: number;
+  /** The folder whose sub-section it is, or null for the list's own sections. */
+  folderId: string | null;
+  /** Its position among its group's sections. */
+  index: number;
+}
+
+const SECTIONS: Record<ThreadListSectionKind, { Icon: ComponentType<IconProps>; label: string }> = {
+  working: { Icon: EllipsisIcon, label: "Working" },
+  snoozed: { Icon: SnoozedThreadIcon, label: "Snoozed" },
+  settled: { Icon: CheckIcon, label: "Settled" },
+};
+
+/** Longest an opening section waits for its rows' ease to end before giving up on its second scroll. */
+const OPEN_SCROLL_WAIT_MS = 2_000;
+
+/** Small caps name and rule, with the count after the rule ending where thread rows' times end. */
+const headerClassName = "h-7 pl-2 pr-2";
+
+const STACK_ID_ATTRIBUTE = "data-section-stack-id";
+const STACK_FOLDER_ATTRIBUTE = "data-section-stack-folder";
+/** Marks the list whose sections stack, set by StuckSectionHeaders. */
+const STACK_ROOT_ATTRIBUTE = "data-section-stack-root";
+
+const COPY_ID_ATTRIBUTE = "data-section-stack-copy";
+
+/** Browsers that run animations off scroll positions hand headers over to their copies on the scroll itself. */
+const SCROLL_DRIVEN = typeof CSS !== "undefined" && CSS.supports("animation-timeline", "view()");
+
+/**
+ * A header's slot in one edge stack: `offset` px in from the stack's edge, reached once the header's anchor sits `range`
+ * px above the bottom of the scrollport (its scroll timeline's `cover` offset).
+ */
+interface StackSlot {
+  offset: number;
+  range: number;
+}
+
+/**
+ * Where a section's header and its copies sit. Each copy shows while the header is past its slot, which its timeline
+ * follows on the scroll itself; a folder's sub-section copy also needs its folder to reach the slot.
+ */
+interface StackLayout {
+  bottom: StackSlot;
+  folder: { bottom: number; timeline: string; top: number } | null;
+  left: number;
+  timeline: string;
+  top: StackSlot;
+  width: number;
+}
+
+const NO_LAYOUTS: ReadonlyMap<string, StackLayout> = new Map();
+const StackLayoutsContext = createContext(NO_LAYOUTS);
+
+/** An opacity flip at `range` px into a timeline's cover range; `end` counts from its end instead. */
+function flip (name: "edge-stack-hide" | "edge-stack-show", timeline: string, range: number, end = false) {
+  const at = (px: number) => end ? `cover calc(100% - ${px}px)` : `cover ${px}px`;
+  return {
+    animationFillMode: "both",
+    animationName: name,
+    animationRange: `${at(range)} ${at(end ? range - 1 : range + 1)}`,
+    animationTimeline: timeline,
+    // A hard switch at one offset: a fractional scroll offset inside the range must never show both halfway.
+    animationTimingFunction: "step-end",
+  };
+}
+
+function stackId (place: SectionStackPlace, kind: ThreadListSectionKind) {
+  return `${place.folderId ?? ""}:${kind}`;
+}
+
+export default function WorkbenchThreadListSection ({
+  attributes,
+  children,
+  count,
+  keepMounted = false,
+  kind,
+  onContentHidden,
+  onOpenChange,
+  open,
+  place,
+  preview,
+}: {
+  /** Data attributes for its header, such as its sidebar motion key. */
+  attributes?: Readonly<Record<`data-${string}`, string>>;
+  children: ReactNode;
+  count: number;
+  keepMounted?: boolean;
+  kind: ThreadListSectionKind;
+  onContentHidden?: () => void;
+  onOpenChange: (open: boolean) => void;
+  open: boolean;
+  place: SectionStackPlace;
+  /** Its rows drawn as previews, shown on hover while they are out of sight. */
+  preview?: () => ReactNode;
+}) {
+  const dragging = Boolean(useWorkbenchDrag.activePayload());
+  // Marks where its header starts, so measuring and scrolling can find the header.
+  const anchorRef = useRef<HTMLDivElement>(null);
+  const id = stackId(place, kind);
+  const layout = useContext(StackLayoutsContext).get(id);
+  const stacks = useSidebarEdgeStacks();
+  const { Icon, label } = SECTIONS[kind];
+  const header = (previewShown: boolean) => (
+    <span
+      className="flex w-full min-w-0 items-baseline gap-2"
+      {...tooltip(previewShown && preview ? preview() : null, { interactive: true, placement: "right" })}
+    >
+      <DividerHeading className="min-w-0 flex-1 self-center" leading={<Icon className="shrink-0 self-center" size={12} />}>
+        {label}
+      </DividerHeading>
+      <TickText className="self-center font-mono text-[0.68rem] text-fg/muted" text={String(count)} />
+    </span>
+  );
+  // While a copy shows, its header hides on the same scroll frame, so the two never both show or both miss.
+  const realHeader = layout && SCROLL_DRIVEN ? (
+    <span className="flex w-full min-w-0" style={flip("edge-stack-show", layout.timeline, layout.bottom.range)}>
+      <span className="flex w-full min-w-0" style={flip("edge-stack-hide", layout.timeline, layout.top.range)}>
+        {header(!dragging && !open)}
+      </span>
+    </span>
+  ) : header(!dragging && !open);
+  const copy = (edge: "bottom" | "top") => {
+    if (!layout || !stacks) return null;
+    const slot = layout[edge];
+    const button = (
+      <button
+        aria-hidden="true"
+        className={`
+          pointer-events-none absolute flex min-w-0 cursor-pointer items-center text-fg/muted transition-colors hover:text-text
+          ${headerClassName} ${SCROLL_DRIVEN ? "" : "opacity-0"}
+        `}
+        onClick={goTo}
+        style={{
+          [edge]: slot.offset, left: layout.left, width: layout.width,
+          // A header resting on its bottom slot stays stacked, so closed sections never switch at the scroll's end.
+          ...SCROLL_DRIVEN
+            ? flip(edge === "bottom" ? "edge-stack-hide" : "edge-stack-show", layout.timeline, slot.range) : {},
+        }}
+        tabIndex={-1}
+        type="button"
+        {...{ [COPY_ID_ATTRIBUTE]: `${edge}:${id}` }}
+      >
+        {header(!dragging)}
+      </button>
+    );
+    const folder = layout.folder;
+    return createPortal(folder && SCROLL_DRIVEN ? (
+      <div
+        className="absolute inset-x-0"
+        style={edge === "bottom"
+          ? { bottom: 0, ...flip("edge-stack-show", folder.timeline, folder.bottom) }
+          : { top: 0, ...flip("edge-stack-hide", folder.timeline, folder.top, true) }}
+      >
+        {button}
+      </div>
+    ) : button, edge === "top" ? stacks.top : stacks.bottom);
+  };
+  /**
+   * A copy's click goes to its section, opening it if closed. A copy over its header resting on its own spot toggles it
+   * like the header would.
+   */
+  const goTo = (event: MouseEvent<HTMLButtonElement>) => {
+    const anchor = anchorRef.current;
+    const summary = anchor ? headerAfter(anchor) : null;
+    if (!anchor || !summary) return;
+    if (Math.abs(summary.getBoundingClientRect().top - event.currentTarget.getBoundingClientRect().top) < 1.5) {
+      onOpenChange(!open);
+      if (!open) requestAnimationFrame(() => scrollWhileOpening(anchor, () => revealRows(summary, place)));
+      return;
+    }
+    if (open) {
+      scrollToHeader(summary, place.index);
+      return;
+    }
+    onOpenChange(true);
+    requestAnimationFrame(() => scrollWhileOpening(anchor, () => scrollToHeader(summary, place.index)));
+  };
+  /** Opening at its own spot low in the list, it scrolls just far enough to show its rows. */
+  const revealOnOpen = (event: MouseEvent) => {
+    const anchor = anchorRef.current;
+    const summary = anchor ? headerAfter(anchor) : null;
+    if (open || !anchor || !summary || !summary.contains(event.target as Node)) return;
+    requestAnimationFrame(() => scrollWhileOpening(anchor, () => revealRows(summary, place)));
+  };
+  return (
+    <div className="contents" onClickCapture={revealOnOpen}>
+      <div
+        aria-hidden="true"
+        className="h-0"
+        ref={anchorRef}
+        style={layout ? { viewTimelineName: layout.timeline } : undefined}
+        {...{ [STACK_ID_ATTRIBUTE]: id, ...place.folderId ? { [STACK_FOLDER_ATTRIBUTE]: place.folderId } : {} }}
+      />
+      <Disclosure
+        {...attributes}
+        animated
+        // Laid out in the list's flex column, its rows would otherwise hold their full height until the ease ends.
+        className="contents details-content:min-h-0"
+        hideChevron
+        keepMounted={keepMounted}
+        onContentHidden={onContentHidden}
+        onToggle={event => onOpenChange(event.currentTarget.open)}
+        open={open}
+        summary={realHeader}
+        summaryClassName={`mt-1 ${headerClassName}`}
+      >
+        {children}
+      </Disclosure>
+      {copy("top")}
+      {copy("bottom")}
+    </div>
+  );
+}
+
+/** A section header inside a stacking list, as measured. */
+interface MeasuredHeader {
+  anchor: HTMLElement;
+  folder: HTMLElement | null;
+  folderId: string | null;
+  header: HTMLElement;
+  id: string;
+}
+
+function measuredHeaders (root: Element): MeasuredHeader[] {
+  return [...root.querySelectorAll<HTMLElement>(`[${STACK_ID_ATTRIBUTE}]`)].flatMap(anchor => {
+    const header = headerAfter(anchor);
+    const id = anchor.getAttribute(STACK_ID_ATTRIBUTE);
+    if (!header || !id) return [];
+    const folderId = anchor.getAttribute(STACK_FOLDER_ATTRIBUTE);
+    const folder = folderId ? anchor.closest<HTMLElement>("[data-home-folder]") : null;
+    return [{ anchor, folder, folderId, header, id }];
+  });
+}
+
+/**
+ * Lays out the copies of the section headers inside `list` in the scroll area's edge stacks, and tracks as it scrolls
+ * which of them stand in for their headers: those take clicks, and the scroll area's fade reaches over them. Where
+ * browsers run animations off scroll positions, copies and headers swap on the scroll itself; elsewhere the swap follows
+ * the scroll event. Outside edge stacks, nothing stacks.
+ */
+export function StuckSectionHeaders ({ children, list }: { children: ReactNode; list: RefObject<HTMLElement | null> }) {
+  const stacks = useSidebarEdgeStacks();
+  const [layouts, setLayouts] = useState(NO_LAYOUTS);
+  const tracking = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    const root = list.current;
+    if (!stacks || !root) {
+      setLayouts(NO_LAYOUTS);
+      return;
+    }
+    const { scroller } = stacks;
+    root.setAttribute(STACK_ROOT_ATTRIBUTE, "");
+    /** Only layout changes move slots: they sit at fixed places in the stacks and scroll timelines. */
+    const layOut = () => {
+      const headers = measuredHeaders(root);
+      const first = headers[0]?.header;
+      if (!first) {
+        setLayouts(previous => previous.size ? NO_LAYOUTS : previous);
+        return;
+      }
+      const pitch = headerPitch(first);
+      const margin = headerMargin(first);
+      const style = getComputedStyle(scroller);
+      const padTop = Number.parseFloat(style.paddingTop) || 0;
+      const padBottom = Number.parseFloat(style.paddingBottom) || 0;
+      const { trailing } = stackEdges(scroller, root);
+      const listCount = headers.filter(entry => !entry.folderId).length;
+      const origin = stacks.top.getBoundingClientRect().left;
+      const folderTimelines = new Map<HTMLElement, string>();
+      const next = new Map<string, StackLayout>();
+      headers.forEach((entry, order) => {
+        const group = headers.filter(other => other.folderId === entry.folderId);
+        const index = group.indexOf(entry);
+        // A folder's sub-sections stack above a slot for each of the list's own sections.
+        const below = group.length - 1 - index + (entry.folderId ? listCount : 0);
+        const bottom = { offset: trailing + below * pitch, range: padBottom + trailing + (below + 1) * pitch };
+        const top = { offset: index * pitch + margin, range: scroller.clientHeight - padTop - index * pitch };
+        let folder: StackLayout["folder"] = null;
+        if (entry.folder) {
+          const timeline = folderTimelines.get(entry.folder) ?? `--section-stack-folder-${folderTimelines.size}`;
+          folderTimelines.set(entry.folder, timeline);
+          folder = { bottom: bottom.range, timeline, top: padTop + (index + 1) * pitch };
+        }
+        const box = entry.header.getBoundingClientRect();
+        next.set(entry.id, { bottom, folder, left: box.left - origin, timeline: `--section-stack-${order}`, top, width: box.width });
+      });
+      for (const [folder, timeline] of folderTimelines) folder.style.setProperty("view-timeline-name", timeline);
+      stacks.scope([...[...next.values()].map(layout => layout.timeline), ...folderTimelines.values()]);
+      setLayouts(previous => sameLayouts(previous, next) ? previous : next);
+    };
+    /** Which copies stand in for their headers right now. */
+    const track = () => {
+      const headers = measuredHeaders(root);
+      const first = headers[0]?.header;
+      const edges = stackEdges(scroller, root);
+      const stuck = first ? stuckSectionHeaders(headers.map(entry => {
+        const folder = entry.folder?.getBoundingClientRect();
+        const placement: SectionHeaderPlacement = {
+          folder: entry.folderId && folder ? { bottom: folder.bottom, id: entry.folderId, top: folder.top } : null,
+          id: entry.id,
+          top: entry.anchor.getBoundingClientRect().top,
+        };
+        return placement;
+      }), { bottom: edges.bottom, pitch: headerPitch(first), top: edges.top }) : { bottom: [], top: [] };
+      let reachBottom = 0;
+      let reachTop = 0;
+      for (const copy of [stacks.top, stacks.bottom].flatMap(stack => [...stack.querySelectorAll<HTMLElement>(`[${COPY_ID_ATTRIBUTE}]`)])) {
+        const [edge, ...rest] = (copy.getAttribute(COPY_ID_ATTRIBUTE) ?? "").split(":");
+        const shown = (edge === "top" ? stuck.top : stuck.bottom).includes(rest.join(":"));
+        copy.style.pointerEvents = shown ? "auto" : "";
+        if (!SCROLL_DRIVEN) copy.style.opacity = shown ? "1" : "";
+        if (!shown) continue;
+        const extent = edge === "top" ? copy.offsetTop + copy.offsetHeight : -copy.offsetTop;
+        if (edge === "top") reachTop = Math.max(reachTop, extent);
+        else reachBottom = Math.max(reachBottom, extent);
+      }
+      stacks.reach("top", reachTop || null);
+      stacks.reach("bottom", reachBottom || null);
+    };
+    tracking.current = track;
+    layOut();
+    scroller.addEventListener("scroll", track, { passive: true });
+    const observer = new ResizeObserver(() => {
+      layOut();
+      track();
+    });
+    observer.observe(root);
+    observer.observe(scroller);
+    return () => {
+      tracking.current = null;
+      root.removeAttribute(STACK_ROOT_ATTRIBUTE);
+      stacks.reach("top", null);
+      stacks.reach("bottom", null);
+      scroller.removeEventListener("scroll", track);
+      observer.disconnect();
+    };
+  }, [list, stacks]);
+  // Copies render after their layout lands, so tracking reruns once they exist.
+  useEffect(() => tracking.current?.(), [layouts]);
+  return <StackLayoutsContext value={layouts}>{children}</StackLayoutsContext>;
+}
+
+function sameLayouts (left: ReadonlyMap<string, StackLayout>, right: ReadonlyMap<string, StackLayout>) {
+  return left.size === right.size && [...right].every(([id, layout]) => JSON.stringify(left.get(id)) === JSON.stringify(layout));
+}
+
+/** The header following a section's anchor: its disclosure's summary. */
+function headerAfter (anchor: Element): HTMLElement | null {
+  const next = anchor.nextElementSibling;
+  return next instanceof HTMLDetailsElement ? next.querySelector("summary") : null;
+}
+
+function scrollParent (element: Element | null): Element | null {
+  for (let node = element?.parentElement ?? null; node; node = node.parentElement) {
+    const overflow = getComputedStyle(node).overflowY;
+    if (overflow === "auto" || overflow === "scroll") return node;
+  }
+  return null;
+}
+
+/** Scrolls a section's header to the top, below the stacked headers of the sections before it, with its rows under it. */
+function scrollToHeader (header: HTMLElement, index: number) {
+  const scroller = scrollParent(header);
+  return scroller ? scrollBy(scroller, headerTopDistance(scroller, header, index)) : false;
+}
+
+/** Smoothly scrolls by `distance` when there is anywhere to go; reports whether it scrolled. */
+function scrollBy (scroller: Element, distance: number) {
+  const top = Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight, scroller.scrollTop + distance));
+  if (Math.abs(top - scroller.scrollTop) <= 1) return false;
+  scroller.scrollTo({ behavior: "smooth", top });
+  return true;
+}
+
+/** The space above a header, which its copy in a stack keeps too. */
+function headerMargin (header: HTMLElement) {
+  return Number.parseFloat(getComputedStyle(header).marginTop) || 0;
+}
+
+/** How far apart headers stack: one header and the space above it, as the list spaces them. */
+function headerPitch (header: HTMLElement) {
+  return header.offsetHeight + headerMargin(header);
+}
+
+/**
+ * Where the stacks' slots start at each edge, in viewport space. The bottom stack rests where the list's own headers
+ * land when scrolled to the end, `trailing` above the scroller's padding: the content after the list.
+ */
+function stackEdges (scroller: Element, root: Element) {
+  const style = getComputedStyle(scroller);
+  const box = scroller.getBoundingClientRect();
+  const padBottom = Number.parseFloat(style.paddingBottom) || 0;
+  const contentEnd = box.top + scroller.clientTop + scroller.scrollHeight - scroller.scrollTop - padBottom;
+  const trailing = Math.max(0, Math.round(contentEnd - root.getBoundingClientRect().bottom));
+  return { bottom: box.bottom - padBottom - trailing, top: box.top + (Number.parseFloat(style.paddingTop) || 0), trailing };
+}
+
+/** How far a header sits below its slot in the top stack. */
+function headerTopDistance (scroller: Element, header: HTMLElement, index: number) {
+  const top = scroller.getBoundingClientRect().top + (Number.parseFloat(getComputedStyle(scroller).paddingTop) || 0);
+  return header.getBoundingClientRect().top - headerMargin(header) - top - index * headerPitch(header);
+}
+
+/**
+ * Scrolls a header's rows into view above the stacked headers of the sections after it, but never past bringing the
+ * header itself to the top.
+ */
+function revealRows (header: HTMLElement, place: SectionStackPlace) {
+  const scroller = scrollParent(header);
+  const rows = header.nextElementSibling;
+  if (!scroller || !rows) return false;
+  const root = header.closest(`[${STACK_ROOT_ATTRIBUTE}]`);
+  const bottom = root ? stackEdges(scroller, root).bottom
+    : scroller.getBoundingClientRect().bottom - (Number.parseFloat(getComputedStyle(scroller).paddingBottom) || 0);
+  const visibleBottom = bottom - place.after * headerPitch(header);
+  const rowsBottom = header.getBoundingClientRect().bottom + rows.getBoundingClientRect().height;
+  const distance = Math.min(rowsBottom - visibleBottom, headerTopDistance(scroller, header, place.index));
+  return distance > 0 && scrollBy(scroller, distance);
+}
+
+/**
+ * Scrolls now, then once more when its rows finish easing open: until then the list is shorter, so the first scroll
+ * may stop at its end, or have nowhere to go at all.
+ */
+function scrollWhileOpening (anchor: HTMLElement, scroll: () => void) {
+  scroll();
+  const details = anchor.nextElementSibling;
+  if (!(details instanceof HTMLDetailsElement)) return;
+  // Its toggle event, which starts the ease, may still be queued, so it waits to see the ease start before its end.
+  let easing = details.hasAttribute(DISCLOSURE_EASING_ATTRIBUTE);
+  const observer = new MutationObserver(() => {
+    if (details.hasAttribute(DISCLOSURE_EASING_ATTRIBUTE)) {
+      easing = true;
+      return;
+    }
+    if (!easing) return;
+    observer.disconnect();
+    if (details.open) scroll();
+  });
+  observer.observe(details, { attributeFilter: [DISCLOSURE_EASING_ATTRIBUTE] });
+  setTimeout(() => observer.disconnect(), OPEN_SCROLL_WAIT_MS);
+}
+
+/**
+ * The height `element` must at least take for the content it ends to reach the bottom of the scroller around it. A
+ * growing gap inside it then puts what follows the gap on the bottom edge when the list is short, and gives way in the
+ * same frame as the list grows. Only content outside `element` changes it.
+ */
+export function useFillingMinHeight (element: RefObject<HTMLElement | null>) {
+  const [minHeight, setMinHeight] = useState(0);
+  useEffect(() => {
+    const list = element.current;
+    const scroller = scrollParent(list);
+    if (!list || !scroller) return;
+    const measure = () => {
+      const style = getComputedStyle(scroller);
+      const padTop = Number.parseFloat(style.paddingTop) || 0;
+      const room = scroller.clientHeight - padTop - (Number.parseFloat(style.paddingBottom) || 0);
+      const listBox = list.getBoundingClientRect();
+      const above = listBox.top - scroller.getBoundingClientRect().top - scroller.clientTop - padTop + scroller.scrollTop;
+      // What follows it, out to the scroller: each ancestor's room below it, padding, borders and margins included.
+      let below = 0;
+      let inner: HTMLElement = list;
+      for (let parent = list.parentElement; parent; parent = parent.parentElement) {
+        if (parent === scroller) {
+          below += Number.parseFloat(getComputedStyle(inner).marginBottom) || 0;
+          break;
+        }
+        if (getComputedStyle(parent).display === "contents") continue;
+        below += parent.getBoundingClientRect().bottom - inner.getBoundingClientRect().bottom;
+        inner = parent;
+      }
+      const next = Math.max(0, Math.floor(room - above - below));
+      setMinHeight(previous => previous === next ? previous : next);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    for (const watched of [scroller, list, ...scroller.children]) observer.observe(watched);
+    return () => observer.disconnect();
+  }, [element]);
+  return minHeight;
+}

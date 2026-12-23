@@ -130,17 +130,32 @@
 }
 
 /*
- * Fades a scroller's content out under fixed chrome above and below it. A second, fully opaque layer covers the
- * scrollbar gutter on the right, so the thumb stays crisp while content beside it fades.
+ * Instant opacity flips for scroll timelines: a section header and its copy in an edge stack swap at one scroll offset,
+ * on the scroll itself.
+ */
+@keyframes edge-stack-show {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes edge-stack-hide {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+/*
+ * Fades a scroller's content out under fixed chrome above and below it: transparent `--scroll-fade-top` and
+ * `--scroll-fade-bottom` in from each edge, then easing in over `--scroll-fade-top-ramp` and `--scroll-fade-bottom-ramp`
+ * (2rem unless an ancestor sets them). A second, fully opaque layer covers the scrollbar gutter on the right, so the
+ * thumb stays crisp while content beside it fades.
  */
 @utility scroll-fade-y {
   --scroll-fade-gutter: 0.7rem;
-  --scroll-fade-ramp: 2rem;
   mask-image:
     linear-gradient(to bottom,
       transparent var(--scroll-fade-top, 0px),
-      black calc(var(--scroll-fade-top, 0px) + var(--scroll-fade-ramp)),
-      black calc(100% - var(--scroll-fade-bottom, 0px) - var(--scroll-fade-ramp)),
+      black calc(var(--scroll-fade-top, 0px) + var(--scroll-fade-top-ramp, 2rem)),
+      black calc(100% - var(--scroll-fade-bottom, 0px) - var(--scroll-fade-bottom-ramp, 2rem)),
       transparent calc(100% - var(--scroll-fade-bottom, 0px))),
     linear-gradient(black, black);
   mask-position: left top, right top;
