@@ -1,7 +1,8 @@
 /*
  * Exports:
- * - default GitArcHistoryRewriter: remap affected arc objects, reusing content when parent trees are unchanged; resolve
- *   rewritten commits forward through aliases and back through origins.
+ * - default GitArcHistoryRewriter: remap affected arc objects, reusing content when parent trees are unchanged and judging
+ *   untouched checkpoints and proposals from process-wide commit digests; resolve rewritten commits forward through aliases
+ *   and back through origins.
  * - GitArcHistoryRewritePlan: prepared ref updates, deletes, commit aliases and bounded warnings.
  * - GitArcHistoryRewriteOptions: refs excluded from remapping, whether settled proposal states stay frozen, the merge
  *   every three-way remap goes through, a HEAD move that pending work follows without rewriting history, and for
@@ -12,6 +13,7 @@
  * - oneToOneOrigins: the origins an amend or replay records, each new commit from the one it replaced.
  * - COMMIT_REWRITE_MAP_REF: durable commit alias ref; with Git arc state on, aliases live in its rewrites trie instead.
  */
+import ByteBoundedCache from "../../byte-bounded-cache";
 import GitArcRegistry, { REGISTRY_REF } from "./GitArcRegistry";
 import GitObjectReadSession from "./GitObjectReadSession";
 import GitArcStateTransaction from "./arc-state/GitArcStateTransaction";
@@ -96,6 +98,82 @@ const COMMIT_TOKEN = /(?<![0-9a-f])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-f])/gu;
 /** Full commit ids named anywhere in stored metadata text, found without decoding it. */
 function commitTokens(text: string) {
   return new Set(text.match(COMMIT_TOKEN) ?? []);
+}
+
+/** Commit-mode pending work follows a HEAD move; everything else stays on the history it named. */
+function followsHead(metadata: ProposalMetadata | null) {
+  return Boolean(metadata && metadata.status === "proposed" && metadata.mode === "commit" && !metadata.messageOnly);
+}
+
+function isLiveStatus(status: ProposalMetadata["status"]) {
+  return status === "proposed" || status === "committed";
+}
+
+/** What a rewrite reads from a checkpoint or proposal commit to decide whether it must touch it at all. */
+interface ArcCommitDigest {
+  tree: string;
+  parents: readonly string[];
+  /** Every full commit id the message names: a superset of the metadata commits remapping can change. */
+  tokens: readonly string[];
+  /** The sealed layer a stack tip checkpoint records. */
+  stackLayer: (Pick<StackLayerMetadata, "threadId" | "title"> & { proposalIds: readonly string[] }) | null;
+  /** A proposal commit's metadata facts the rewrite checks before reading the whole commit. */
+  proposal: { status: ProposalMetadata["status"]; followsHead: boolean } | null;
+}
+
+const DIGEST_BUDGET_BYTES = 32 * 1_024 * 1_024;
+const DIGEST_ENTRY_OVERHEAD_BYTES = 200;
+const DIGEST_READ_CHUNK = 512;
+
+/**
+ * Every rewrite judges every arc commit a repository ever made, while their messages (checkpoint scope lists above all)
+ * outgrow the shared object cache in long-lived repositories. Commits never change, so a digest of what the judgement
+ * reads stays true for as long as the commit exists.
+ */
+const digests = ByteBoundedCache.processWide<ArcCommitDigest>("gitArcCommitDigests", DIGEST_BUDGET_BYTES);
+
+function digestCommit(commit: GitCommitIdentity): ArcCommitDigest {
+  const stackLayer = commit.message.includes("\"stackLayer\"")
+    ? parseMarkedMetadata<CheckpointMetadata>(commit.message, CHECKPOINT_METADATA_MARKER)?.stackLayer ?? null
+    : null;
+  const proposal = parseMarkedMetadata<ProposalMetadata>(commit.message, PROPOSAL_METADATA_MARKER);
+  return {
+    tree: commit.tree,
+    parents: [...commit.parents],
+    tokens: [...commitTokens(commit.message)],
+    stackLayer: stackLayer
+      ? { proposalIds: [...stackLayer.proposalIds], threadId: stackLayer.threadId, title: stackLayer.title }
+      : null,
+    proposal: proposal ? { status: proposal.status, followsHead: followsHead(proposal) } : null,
+  };
+}
+
+function digestBytes(digest: ArcCommitDigest) {
+  const ids = digest.parents.length + digest.tokens.length + (digest.stackLayer?.proposalIds.length ?? 0) + 2;
+  return DIGEST_ENTRY_OVERHEAD_BYTES + ids * 2 * 64 + 2 * (digest.stackLayer?.title.length ?? 0);
+}
+
+/** Digests of `commits`, reading only the ones no earlier rewrite digested; unreadable commits land in `errors`, uncached. */
+async function readArcCommitDigests(repository: WorkbenchGitRepository, commits: readonly string[]) {
+  const found = new Map<string, ArcCommitDigest>();
+  const errors = new Map<string, string>();
+  const missing: string[] = [];
+  for (const commit of new Set(commits)) {
+    const cached = digests.get(`${repository.root}\0${commit}`);
+    if (cached) found.set(commit, cached);
+    else missing.push(commit);
+  }
+  // Chunks bound how many whole messages are decoded at once.
+  for (let start = 0; start < missing.length; start += DIGEST_READ_CHUNK) {
+    const batch = await repository.readCommits(missing.slice(start, start + DIGEST_READ_CHUNK));
+    for (const [commit, error] of batch.errors) errors.set(commit, error);
+    for (const [commit, identity] of batch.commits) {
+      const digest = digestCommit(identity);
+      digests.set(`${repository.root}\0${commit}`, digest, digestBytes(digest));
+      found.set(commit, digest);
+    }
+  }
+  return { digests: found, errors };
 }
 
 export default class GitArcHistoryRewriter {
@@ -185,19 +263,37 @@ export default class GitArcHistoryRewriter {
     const stashRefs = refs.filter(({ objectType, ref }) => objectType === "commit" && ref.endsWith("/arc-stash"));
     const proposalRefs = refs.filter(({ objectType, ref }) => objectType === "commit" && /\/checkpoint-proposals\//u.test(ref));
     const commitBatch = await this.repository.readCommits([
-      ...checkpointRefs.map(({ value }) => value),
       ...claimLossRefs.map(({ value }) => value),
       ...stashRefs.map(({ value }) => value),
-      ...proposalRefs.map(({ value }) => value),
       ...branchCommits.keys(),
       ...branchCommits.values(),
       ...options.rebase ? [options.rebase.from, options.rebase.to] : [],
     ]);
+    // Checkpoints and proposals are judged from digests; only the ones a rewrite touches are read whole.
+    const arcDigests = await readArcCommitDigests(this.repository, [
+      ...checkpointRefs.map(({ value }) => value),
+      ...proposalRefs.map(({ value }) => value),
+    ]);
+    const wholeCommits = new Map<string, Promise<GitCommitIdentity>>();
+    const wholeCommit = (commit: string) => {
+      let read = wholeCommits.get(commit);
+      if (!read) {
+        read = this.repository.readCommits([commit]).then(batch => {
+          const identity = batch.commits.get(commit);
+          if (!identity) throw new Error(batch.errors.get(commit) ?? `Git object ${commit} is missing.`);
+          return identity;
+        });
+        wholeCommits.set(commit, read);
+      }
+      return read;
+    };
     // Newly prepared commits are not in the batch; their tree identities are known at creation.
     const preparedTrees = new Map<string, string>();
     const treeOf = (commit: string) => {
-      const tree = preparedTrees.get(commit) ?? commitBatch.commits.get(commit)?.tree;
-      if (!tree) throw new Error(commitBatch.errors.get(commit) ?? "Rewrite parent tree is unavailable.");
+      const tree = preparedTrees.get(commit) ?? commitBatch.commits.get(commit)?.tree ?? arcDigests.digests.get(commit)?.tree;
+      if (!tree) {
+        throw new Error(commitBatch.errors.get(commit) ?? arcDigests.errors.get(commit) ?? "Rewrite parent tree is unavailable.");
+      }
       return tree;
     };
     const merge: GitArcRewriteMerge = options.merge ?? (async (base, left, right) => await this.repository.mergeTree(base, left, right));
@@ -206,12 +302,13 @@ export default class GitArcHistoryRewriter {
     const parentOf = (oldParent: string | null, follows: boolean) => oldParent === null
       ? undefined
       : commits.get(oldParent) ?? (follows && rebase && oldParent === rebase.from ? rebase.to : undefined);
-    const followsHead = (metadata: ProposalMetadata | null) => Boolean(
-      metadata && metadata.status === "proposed" && metadata.mode === "commit" && !metadata.messageOnly,
-    );
     type ArcRef = (typeof refs)[number];
     const proposalsByRef = new Map(proposalRefs.map(entry => [entry.ref, entry]));
-    const layerOfProposal = new Map<string, StackLayerMetadata>();
+    const layerOfProposal = new Map<string, Pick<StackLayerMetadata, "threadId" | "title">>();
+    const readProposal = async (entry: ArcRef) => {
+      const oldCommit = await wholeCommit(entry.value);
+      return { oldCommit, metadata: parseMarkedMetadata<ProposalMetadata>(oldCommit.message, PROPOSAL_METADATA_MARKER) };
+    };
     const proposalSubject = (entry: ArcRef, metadata: ProposalMetadata | null) => {
       const proposalId = metadata?.proposalId ?? entry.ref.slice(entry.ref.lastIndexOf("/") + 1);
       const title = metadata?.title ? ` "${metadata.title}"` : "";
@@ -222,7 +319,7 @@ export default class GitArcHistoryRewriter {
         : `proposal ${proposalId}${title} (thread ${owner})`;
     };
     const proposalTrees = new Map<string, Promise<string>>();
-    const isLive = (metadata: ProposalMetadata) => metadata.status === "proposed" || metadata.status === "committed";
+    const isLive = (metadata: ProposalMetadata) => isLiveStatus(metadata.status);
     const rewriteProposalTree = async (entry: ArcRef, oldCommit: GitCommitIdentity, metadata: ProposalMetadata | null) => {
       const oldParent = oldCommit.parents[0] ?? null;
       const newParent = parentOf(oldParent, followsHead(metadata));
@@ -255,42 +352,39 @@ export default class GitArcHistoryRewriter {
     };
     const pendingCheckpoints: Array<{
       entry: ArcRef;
-      oldCommit: GitCommitIdentity;
+      digest: ArcCommitDigest;
       /** Readable single-parent proposals a stack tip seals, in sealing order. */
-      stackProposals: Array<{ entry: ArcRef; metadata: ProposalMetadata; oldCommit: GitCommitIdentity }>;
-      /** Every full commit id the message names: a superset of the metadata commits remapping can change. */
-      tokens: Set<string>;
+      stackProposals: Array<{ entry: ArcRef; digest: ArcCommitDigest & { proposal: NonNullable<ArcCommitDigest["proposal"]> } }>;
     }> = [];
     for (const entry of checkpointRefs) {
       await GitObjectReadSession.yieldSlice();
-      const oldCommit = commitBatch.commits.get(entry.value);
-      if (!oldCommit) {
-        warnings.push(`Skipped unreadable checkpoint ref ${entry.ref}: ${commitBatch.errors.get(entry.value) ?? "invalid commit object"}`);
+      const digest = arcDigests.digests.get(entry.value);
+      if (!digest) {
+        warnings.push(`Skipped unreadable checkpoint ref ${entry.ref}: ${arcDigests.errors.get(entry.value) ?? "invalid commit object"}`);
         continue;
       }
-      if (oldCommit.parents.length > 1) continue;
-      const stackLayer = oldCommit.message.includes("\"stackLayer\"")
-        ? parseMarkedMetadata<CheckpointMetadata>(oldCommit.message, CHECKPOINT_METADATA_MARKER)?.stackLayer ?? null
-        : null;
+      if (digest.parents.length > 1) continue;
+      const stackLayer = digest.stackLayer;
       const stackProposals = (stackLayer?.proposalIds ?? []).flatMap(proposalId => {
         const proposal = proposalsByRef.get(`${proposalNamespace(stackLayer!.threadId)}/${proposalId}`);
-        const proposalCommit = proposal && commitBatch.commits.get(proposal.value);
-        const metadata = proposalCommit && parseMarkedMetadata<ProposalMetadata>(proposalCommit.message, PROPOSAL_METADATA_MARKER);
-        if (!proposal || !proposalCommit || !metadata || proposalCommit.parents.length > 1) return [];
+        const proposalDigest = proposal && arcDigests.digests.get(proposal.value);
+        const metadata = proposalDigest?.proposal;
+        if (!proposal || !proposalDigest || !metadata || proposalDigest.parents.length > 1) return [];
         layerOfProposal.set(proposal.ref, stackLayer!);
-        return [{ entry: proposal, metadata, oldCommit: proposalCommit }];
+        return [{ entry: proposal, digest: { ...proposalDigest, proposal: metadata } }];
       });
-      pendingCheckpoints.push({ entry, oldCommit, stackProposals, tokens: commitTokens(oldCommit.message) });
+      pendingCheckpoints.push({ entry, digest, stackProposals });
     }
     // Remapping only changes commits already rewritten, so a message naming none of them needs no decode.
-    const namesRewrittenCommit = (tokens: ReadonlySet<string>) => {
+    const namesRewrittenCommit = (tokens: Iterable<string>) => {
       for (const token of tokens) if (commits.has(token)) return true;
       return false;
     };
-    const rewriteCheckpoint = async ({ entry, oldCommit, stackProposals, tokens }: (typeof pendingCheckpoints)[number]) => {
-      const oldParent = oldCommit.parents[0] ?? null;
-      const newParent = parentOf(oldParent, stackProposals.some(({ metadata }) => metadata.status === "proposed"));
-      if (!newParent && !namesRewrittenCommit(tokens)) return;
+    const rewriteCheckpoint = async ({ entry, digest, stackProposals }: (typeof pendingCheckpoints)[number]) => {
+      const oldParent = digest.parents[0] ?? null;
+      const newParent = parentOf(oldParent, stackProposals.some(({ digest: sealed }) => sealed.proposal.status === "proposed"));
+      if (!newParent && !namesRewrittenCommit(digest.tokens)) return;
+      const oldCommit = await wholeCommit(entry.value);
       const metadata = parseMarkedMetadata<CheckpointMetadata>(oldCommit.message, CHECKPOINT_METADATA_MARKER);
       const remappedMetadata = metadata ? remapCheckpointMetadata(metadata, commits, facts) : null;
       const metadataChanged = Boolean(
@@ -309,8 +403,11 @@ export default class GitArcHistoryRewriter {
           // A tip is its parent plus its sealed proposals, so it must hold their rewrites, not stale copies of their paths.
           const sources = [{ paths: metadata.scopePaths, source: entry.value }];
           for (const proposal of stackProposals) {
-            if (!isLive(proposal.metadata) || (options.freezeSettledProposals && proposal.metadata.status !== "proposed")) continue;
-            sources.push({ paths: proposal.metadata.paths, source: await proposalTree(proposal.entry, proposal.oldCommit, proposal.metadata) });
+            const { status } = proposal.digest.proposal;
+            if (!isLiveStatus(status) || (options.freezeSettledProposals && status !== "proposed")) continue;
+            const sealed = await readProposal(proposal.entry);
+            if (!sealed.metadata) throw new Error(`Sealed proposal ${proposal.entry.ref} lost its metadata.`);
+            sources.push({ paths: sealed.metadata.paths, source: await proposalTree(proposal.entry, sealed.oldCommit, sealed.metadata) });
           }
           tree = (await this.repository.writeTreeWithPathSources(newParent, sources)).tree;
         } else if (parentContentChanged || oldCommit.tree !== treeOf(oldParent)) {
@@ -338,8 +435,8 @@ export default class GitArcHistoryRewriter {
     const pendingByValue = new Map<string, number>();
     for (const { entry } of pendingCheckpoints) pendingByValue.set(entry.value, (pendingByValue.get(entry.value) ?? 0) + 1);
     const dependents = new Map<string, number[]>();
-    const blockers = pendingCheckpoints.map(({ entry, oldCommit, stackProposals, tokens }, index) => {
-      const dependencies = new Set([oldCommit.parents[0], ...tokens, ...stackProposals.map(proposal => proposal.oldCommit.parents[0])]
+    const blockers = pendingCheckpoints.map(({ entry, digest, stackProposals }, index) => {
+      const dependencies = new Set([digest.parents[0], ...digest.tokens, ...stackProposals.map(proposal => proposal.digest.parents[0])]
         .filter((dependency): dependency is string => Boolean(dependency && dependency !== entry.value && pendingByValue.has(dependency))));
       for (const dependency of dependencies) {
         const waiting = dependents.get(dependency);
@@ -406,19 +503,19 @@ export default class GitArcHistoryRewriter {
 
     for (const entry of proposalRefs) {
       await GitObjectReadSession.yieldSlice();
-      const oldCommit = commitBatch.commits.get(entry.value);
-      if (!oldCommit) {
-        warnings.push(`Skipped unreadable proposal ref ${entry.ref}: ${commitBatch.errors.get(entry.value) ?? "invalid commit object"}`);
+      const digest = arcDigests.digests.get(entry.value);
+      if (!digest) {
+        warnings.push(`Skipped unreadable proposal ref ${entry.ref}: ${arcDigests.errors.get(entry.value) ?? "invalid commit object"}`);
         continue;
       }
-      if (oldCommit.parents.length > 1) continue;
-      const oldParent = oldCommit.parents[0] ?? null;
-      const metadata = parseMarkedMetadata<ProposalMetadata>(oldCommit.message, PROPOSAL_METADATA_MARKER);
-      const follows = followsHead(metadata);
+      if (digest.parents.length > 1) continue;
+      const oldParent = digest.parents[0] ?? null;
+      const follows = digest.proposal?.followsHead ?? false;
       const newParent = parentOf(oldParent, follows);
-      if (!newParent && !namesRewrittenCommit(commitTokens(oldCommit.message))) continue;
-      if (options.freezeSettledProposals && metadata && metadata.status !== "proposed") continue;
-      if (!newParent && !metadata) continue;
+      if (!newParent && !namesRewrittenCommit(digest.tokens)) continue;
+      if (options.freezeSettledProposals && digest.proposal && digest.proposal.status !== "proposed") continue;
+      if (!newParent && !digest.proposal) continue;
+      const { oldCommit, metadata } = await readProposal(entry);
       // Only the moved proposal's own bases follow the HEAD move; nothing else naming the old HEAD changes.
       const positions = follows && rebase ? new Map([...commits, [rebase.from, rebase.to]]) : commits;
       const remapped = metadata ? remapProposalMetadata(metadata, positions, facts) : null;

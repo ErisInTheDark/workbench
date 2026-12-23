@@ -1,12 +1,13 @@
 /*
  * Exports: none. Tests protect frozen stash merge bases, process document backups, recorded origins, stack tips
- * recomposing from sealed proposals and settled proposals never conflicting during history remapping.
+ * recomposing from sealed proposals, settled proposals never conflicting, and repeated rewrites skipping untouched
+ * checkpoint reads during history remapping.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
-import { threadStorageRef } from "workbench-shared/workbench/git/git-arc-storage";
+import { GIT_ARC_THREAD_REFS, threadStorageRef } from "workbench-shared/workbench/git/git-arc-storage";
 
 import GitArcHistoryRewriter, { remapGitArcClaimLossHead } from "./GitArcHistoryRewriter";
 import GitArcRegistry from "./GitArcRegistry";
@@ -51,6 +52,37 @@ test("history replacement leaves process document backups alone, and reports one
     .map(entry => entry.ref === ref ? { ...entry, objectType: "missing" as const, value: missing } : entry);
   const damaged = await new GitArcHistoryRewriter(repository).prepare(new Map([[previous, next]]));
   assert.ok(damaged.warnings.some(warning => warning.includes(ref)));
+});
+
+test("a repeated rewrite judges untouched checkpoints without reading them again, yet still rewrites one it moves", async context => {
+  const fixture = await new GitTestFixtureCache().copyFresh(CONTROLLER_BASE_FIXTURE);
+  context.after(fixture.dispose);
+  const repository = await WorkbenchGitRepository.open(fixture.root);
+  await new WorkbenchGitCheckpointController().createAndStartPlan({ cwd: fixture.root, threadId: "owner", intentName: "work", paths: ["one.txt"] });
+  const head = (await repository.currentHead())!;
+  const tree = await repository.resolveTree(head);
+  const unrelated = await repository.createCommitFromTree(tree, head, "unrelated");
+  const unrelatedRewrite = await repository.createCommitFromTree(tree, head, "unrelated rewritten");
+  const checkpoints = (await repository.listRefsWithValues(GIT_ARC_THREAD_REFS))
+    .filter(({ objectType, ref }) => objectType === "commit" && ref.includes("/checkpoints/"));
+  assert.ok(checkpoints.length);
+  const prepare = async (from: string, to: string) => await GitObjectReadSession.run(async () => (
+    await new GitArcHistoryRewriter(repository).prepare(new Map([[from, to]]))
+  ));
+
+  await prepare(unrelated, unrelatedRewrite);
+  const requested: string[] = [];
+  const readCommits = repository.readCommits.bind(repository);
+  repository.readCommits = async commits => {
+    requested.push(...commits);
+    return await readCommits(commits);
+  };
+  const untouched = await prepare(unrelated, unrelatedRewrite);
+  assert.equal(untouched.updates.some(update => update.ref.includes("/checkpoints/")), false);
+  assert.equal(requested.some(commit => checkpoints.some(({ value }) => value === commit)), false);
+
+  const moved = await prepare(head, await repository.createCommitFromTree(tree, null, "replacement head"));
+  assert.ok(checkpoints.every(({ value }) => moved.commits.has(value)));
 });
 
 test("every amend records its origin, so a twice-rewritten commit still leads back to the one first accepted", async context => {
