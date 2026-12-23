@@ -7,7 +7,7 @@
  * - getBrowseMarkdownWriteDisplay: describe BrowseMD output redirection.
  * - serializeBrowseMarkdownTokens: serialize parsed pipeline tokens back into safe BrowseMD command text.
  * - isBrowseMarkdownFileCommand: identify allowlisted workspace file helpers.
- * - resolveBrowseMarkdownWorkspacePath: keep file helpers inside active workspace roots.
+ * - resolveBrowseMarkdownWorkspacePath: keep file helpers and recording outputs inside active workspace roots.
  * - runBrowseMarkdownFileCommand: execute allowlisted file and text helpers.
  * - runBrowseMarkdownDownloadCommand: wait for one managed browser download.
  */
@@ -37,9 +37,9 @@ function isPathInside(parentPath: string, childPath: string) {
   return relativePath === "" || (!relativePath.startsWith("..") && !path.isAbsolute(relativePath));
 }
 
-export function resolveBrowseMarkdownWorkspacePath(context: BrowseMarkdownFileRuntimeContext, targetPath: string) {
+export function resolveBrowseMarkdownWorkspacePath(context: Pick<BrowseMarkdownFileRuntimeContext, "cwd" | "workspaceRootPaths">, targetPath: string) {
   if (path.isAbsolute(targetPath) || targetPath.includes("\0")) {
-    throw new Error("BrowseMD file commands require project-relative paths.");
+    throw new Error("BrowseMD file paths must be project-relative.");
   }
   const absolutePath = path.resolve(context.cwd, targetPath);
   if (!context.workspaceRootPaths.some((rootPath) => isPathInside(rootPath, absolutePath))) {

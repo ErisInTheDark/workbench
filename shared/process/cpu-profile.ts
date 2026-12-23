@@ -1,5 +1,6 @@
 /*
  * Exports:
+ * - formatProfileFrame: label one V8 profile call frame by function and source line.
  * - CpuProfileSummary: idle/GC/V8-internal totals plus the top self and inclusive frames, in microseconds.
  * - summarizeCpuProfile: attribute a profile's sample time to frames.
  * - formatCpuProfileSummary: render a summary as shares and ranked frames.
@@ -27,10 +28,13 @@ const GC = "(garbage collector)";
 const PROGRAM = "(program)";
 const PSEUDO_FRAMES = new Set([IDLE, GC, PROGRAM, "(root)"]);
 
-function frameLabel(frame: CpuProfile["nodes"][number]["callFrame"]) {
+/** `name file:line` with repository-relative files and origin-relative page URLs. */
+export function formatProfileFrame(frame: CpuProfile["nodes"][number]["callFrame"]) {
   const name = frame.functionName || "(anonymous)";
   if (!frame.url) return name;
-  const file = frame.url.replace(/^file:\/\/\/?/u, "").replace(/\\/gu, "/").replace(/^.*?\/(daemon|app|shared|instructions|node_modules)\//u, "$1/");
+  const file = /^https?:\/\//u.test(frame.url)
+    ? frame.url.replace(/^https?:\/\/[^/]+\//u, "")
+    : frame.url.replace(/^file:\/\/\/?/u, "").replace(/\\/gu, "/").replace(/^.*?\/(daemon|app|shared|instructions|node_modules)\//u, "$1/");
   return `${name} ${file}:${frame.lineNumber + 1}`;
 }
 
@@ -70,11 +74,11 @@ export function summarizeCpuProfile(profile: CpuProfile): CpuProfileSummary {
     const leaf = nodes.get(id);
     if (!leaf || !time) return;
     total += time;
-    const leafLabel = frameLabel(leaf.callFrame);
+    const leafLabel = formatProfileFrame(leaf.callFrame);
     self.set(leafLabel, (self.get(leafLabel) ?? 0) + time);
     const seen = new Set<string>();
     for (let cursor: number | undefined = id; cursor !== undefined; cursor = parents.get(cursor)) {
-      const label = frameLabel(nodes.get(cursor)!.callFrame);
+      const label = formatProfileFrame(nodes.get(cursor)!.callFrame);
       if (PSEUDO_FRAMES.has(label) || seen.has(label)) continue;
       seen.add(label);
       inclusive.set(label, (inclusive.get(label) ?? 0) + time);

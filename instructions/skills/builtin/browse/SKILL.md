@@ -32,8 +32,13 @@ Keep one cohesive sequence in each Browse call. Use `help` or `help <command>` f
 | touch input | `touch scroll ... [--speed <n>] [--repeat <n>] [--interval <ms>] [--fling]` |
 | wait | `wait timeout <ms>`, `wait selector <target> [state]`, `wait load [state]` |
 | display | `viewport <width> <height> [--scale <n>]`, `emulate device <preset\|clear>`, `emulate color-scheme <light\|dark\|clear>` |
-| performance | `throttle cpu <rate\|clear>`, `throttle network <preset\|clear>`, `trace <start\|stop>` |
+| performance | `throttle cpu <rate\|clear>`, `throttle network <preset\|clear>`, `trace <start\|stop>`, `profile <start\|stop> [--out <file>]` |
+| memory | `heap usage`, `heap gc`, `heap snapshot [--out <file>]`, `heap sample <start [--garbage]\|stop [--out <file>]>` |
 | lifecycle | `status`, `doctor`, `stop` |
+
+<!-- Load-time bursts finish within seconds, so a recording started after the trigger misses them. Without
+`--garbage`, churn that GC already freed is invisible, which hides exactly the allocation spikes that kill tabs. -->
+Bracket the trigger with recordings: `start`, trigger, `wait`, `stop`; stop prints a summary. `heap sample --garbage` counts collected allocations (churn, OOM spikes); without it only survivors (leaks). `--out` keeps the raw file for DevTools.
 
 Quote arguments containing spaces, `|` or `>`: `click 'text=Save draft'`, `fill '[aria-label="Message"]' ""`, `snapshot --filter "/A|B/"`. Targets are CSS, `text=`, `xpath=` or `@ref`; `>>` inside a quoted selector enters an iframe.
 

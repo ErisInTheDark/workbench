@@ -191,6 +191,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
   requires: ["database", "daemonRequests", "harnesses", "projectCatalog", "threadActions", "threadIdentity", "transcript", "transcriptReader"],
   safeAll: true,
   scope: "server:browse",
-  // Browse CLI and daemon run as child processes.
-  entries: ["run-browse-cli.mjs", "run-browse-daemon.mjs"].map(name => path.join(__dirname, "..", "lib", "workbench", "browse", name)),
+  // Browse CLI and daemon run as child processes; the heap snapshot summary loads as a worker bundle.
+  entries: ["run-browse-cli.mjs", "run-browse-daemon.mjs", "devtools/heap-snapshot-worker.ts"]
+    .map(name => path.join(__dirname, "..", "lib", "workbench", "browse", name)),
 });

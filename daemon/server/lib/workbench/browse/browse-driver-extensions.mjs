@@ -5,11 +5,11 @@
  * - patchBrowseDriverCommandSchema: admit Workbench commands through Browse's closed daemon protocol.
  * - patchBrowseDriverExtensions: add Workbench browser commands behind the upstream driver boundary;
  *   eval returns script completion values, click/fill/targeted type fail when the selector action fails, and a targeted
- *   screenshot clips to one main-frame element.
+ *   screenshot clips to one main-frame element; DevTools recordings delegate to ./devtools/browse-driver-recordings.mjs.
  */
+import { disposeDriverRecordings, runDriverRecording, WORKBENCH_RECORDING_COMMANDS } from "./devtools/browse-driver-recordings.mjs";
+
 const MAX_ERROR_LENGTH = 8_000;
-const MAX_TRACE_EVENT_NAMES = 100;
-const traceStates = new WeakMap();
 const WORKBENCH_DRIVER_COMMANDS = [
   "workbench.emulateColorScheme",
   "workbench.emulateDevice",
@@ -17,7 +17,7 @@ const WORKBENCH_DRIVER_COMMANDS = [
   "workbench.throttleCpu",
   "workbench.throttleNetwork",
   "workbench.touchScroll",
-  "workbench.trace",
+  ...WORKBENCH_RECORDING_COMMANDS,
 ];
 
 const DEVICE_PRESETS = {
@@ -322,75 +322,6 @@ async function throttleNetwork(page, preset) {
   return { network: preset };
 }
 
-function sessionForEvents(page) {
-  const session = page.mainSession;
-  if (!session || typeof session.on !== "function" || typeof session.off !== "function") {
-    throw new Error("Trace capture is unavailable in this browser driver.");
-  }
-  return session;
-}
-
-async function runTrace(manager, page, operation) {
-  if (operation === "start") {
-    if (traceStates.has(manager)) throw new Error("A trace is already running for this session.");
-    const session = sessionForEvents(page);
-    const summary = { eventCount: 0, names: new Map() };
-    const onData = ({ value = [] } = {}) => {
-      for (const event of value) {
-        summary.eventCount += 1;
-        const name = typeof event?.name === "string" ? event.name : "unknown";
-        if (summary.names.has(name) || summary.names.size < MAX_TRACE_EVENT_NAMES) {
-          summary.names.set(name, (summary.names.get(name) ?? 0) + 1);
-        }
-      }
-    };
-    session.on("Tracing.dataCollected", onData);
-    const state = { onComplete: null, onData, session, summary };
-    traceStates.set(manager, state);
-    try {
-      await page.sendCDP("Tracing.start", {
-        categories: "-*,devtools.timeline,disabled-by-default-devtools.timeline.frame,blink.user_timing,loading",
-        transferMode: "ReportEvents",
-      });
-    } catch (error) {
-      clearTraceState(manager, state);
-      throw error;
-    }
-    return { tracing: true };
-  }
-
-  const state = traceStates.get(manager);
-  if (!state) throw new Error("No trace is running for this session.");
-  const completed = new Promise((resolve) => {
-    state.onComplete = resolve;
-    state.session.on("Tracing.tracingComplete", state.onComplete);
-  });
-  try {
-    await page.sendCDP("Tracing.end");
-    await completed;
-    return {
-      eventCount: state.summary.eventCount,
-      events: Object.fromEntries([...state.summary.names.entries()].sort((left, right) => right[1] - left[1])),
-      tracing: false,
-      truncatedEventNames: state.summary.names.size >= MAX_TRACE_EVENT_NAMES,
-    };
-  } finally {
-    clearTraceState(manager, state);
-  }
-}
-
-function clearTraceState(manager, state) {
-  state.session.off("Tracing.dataCollected", state.onData);
-  if (state.onComplete) state.session.off("Tracing.tracingComplete", state.onComplete);
-  if (traceStates.get(manager) === state) traceStates.delete(manager);
-}
-
-async function disposeTrace(manager) {
-  const state = traceStates.get(manager);
-  if (!state) return;
-  clearTraceState(manager, state);
-}
-
 export function patchBrowseDriverExtensions(sessionManagerModule) {
   const prototype = sessionManagerModule.DriverSessionManager?.prototype;
   if (!prototype || typeof prototype.execute !== "function" || prototype.execute.workbenchPatched) return;
@@ -448,13 +379,13 @@ export function patchBrowseDriverExtensions(sessionManagerModule) {
       const result = await (await page()).sendCDP("Page.addScriptToEvaluateOnNewDocument", { source: params.expression });
       return { identifier: result.identifier, installed: true };
     }
-    if (command === "workbench.trace") return await runTrace(this, await page(), params.operation);
+    if (WORKBENCH_RECORDING_COMMANDS.includes(command)) return await runDriverRecording(this, await page(), command, params);
     return await originalExecute.call(this, command, params);
   };
   patchedExecute.workbenchPatched = true;
   prototype.execute = patchedExecute;
   prototype.close = async function close(...args) {
-    await disposeTrace(this);
+    disposeDriverRecordings(this);
     return await originalClose.apply(this, args);
   };
 }

@@ -47,28 +47,6 @@ function touchEvents(cdpCalls: CdpCall[]) {
     .map(({ params }) => params);
 }
 
-class FakeCdpSession {
-  private readonly handlers = new Map<string, Set<(params?: object) => void>>();
-
-  emit(event: string, params?: object) {
-    for (const handler of this.handlers.get(event) ?? []) handler(params);
-  }
-
-  listenerCount(event: string) {
-    return this.handlers.get(event)?.size ?? 0;
-  }
-
-  off(event: string, handler: (params?: object) => void) {
-    this.handlers.get(event)?.delete(handler);
-  }
-
-  on(event: string, handler: (params?: object) => void) {
-    const handlers = this.handlers.get(event) ?? new Set();
-    handlers.add(handler);
-    this.handlers.set(event, handlers);
-  }
-}
-
 test("admits Workbench commands through the upstream closed command schema", () => {
   const DriverCommandNameSchema = z.enum(["open"]);
   patchBrowseDriverCommandSchema({ DriverCommandNameSchema });
@@ -400,18 +378,14 @@ test("cancels an active touch gesture and propagates move failures", async () =>
   assert.equal(events.some(({ type }) => type === "touchEnd"), false);
 });
 
-test("summarizes traces and removes listeners when stopped", async () => {
-  const session = new FakeCdpSession();
+test("routes DevTools recordings to the recordings owner and disposes them on close", async () => {
+  const methods: string[] = [];
   class FakeManager {
     async activePage() {
       return {
-        mainSession: session,
         sendCDP: async (method: string) => {
-          if (method === "Tracing.end") {
-            session.emit("Tracing.dataCollected", { value: [{ name: "Layout" }, { name: "Layout" }, { name: "Paint" }] });
-            session.emit("Tracing.tracingComplete");
-          }
-          return {};
+          methods.push(method);
+          return method === "Runtime.getHeapUsage" ? { totalSize: 20, usedSize: 10 } : {};
         },
       };
     }
@@ -422,71 +396,9 @@ test("summarizes traces and removes listeners when stopped", async () => {
   }
   patchBrowseDriverExtensions({ DriverSessionManager: FakeManager });
   const manager = new FakeManager();
-  await manager.execute("workbench.trace", { operation: "start" });
-  const result = await manager.execute("workbench.trace", { operation: "stop" });
-  assert.deepEqual(result, {
-    eventCount: 3,
-    events: { Layout: 2, Paint: 1 },
-    tracing: false,
-    truncatedEventNames: false,
-  });
-  assert.equal(session.listenerCount("Tracing.dataCollected"), 0);
-});
-
-test("removes trace listeners when trace completion fails", async () => {
-  const session = new FakeCdpSession();
-  class FakeManager {
-    async activePage() {
-      return {
-        mainSession: session,
-        sendCDP: async (method: string) => {
-          if (method === "Tracing.end") throw new Error("trace end failed");
-          return {};
-        },
-      };
-    }
-    async close() {}
-    async execute(command: string, _params?: object) {
-      return { command };
-    }
-  }
-  patchBrowseDriverExtensions({ DriverSessionManager: FakeManager });
-  const manager = new FakeManager();
-  await manager.execute("workbench.trace", { operation: "start" });
-  await assert.rejects(
-    manager.execute("workbench.trace", { operation: "stop" }),
-    /trace end failed/,
-  );
-  assert.equal(session.listenerCount("Tracing.dataCollected"), 0);
-  assert.equal(session.listenerCount("Tracing.tracingComplete"), 0);
-});
-
-test("removes trace listeners when trace start fails", async () => {
-  const session = new FakeCdpSession();
-  class FakeManager {
-    async activePage() {
-      return {
-        mainSession: session,
-        sendCDP: async (method: string) => {
-          if (method === "Tracing.start") throw new Error("trace start failed");
-          return {};
-        },
-      };
-    }
-    async close() {}
-    async execute(command: string, _params?: object) {
-      return { command };
-    }
-  }
-  patchBrowseDriverExtensions({ DriverSessionManager: FakeManager });
-  const manager = new FakeManager();
-  await assert.rejects(
-    manager.execute("workbench.trace", { operation: "start" }),
-    /trace start failed/,
-  );
-  assert.equal(session.listenerCount("Tracing.dataCollected"), 0);
-  await assert.rejects(
-    manager.execute("workbench.trace", { operation: "stop" }),
-    /No trace is running/,
-  );
+  await manager.execute("workbench.profile", { operation: "start" });
+  await manager.close();
+  await assert.rejects(manager.execute("workbench.profile", { operation: "stop" }), /No CPU profile is running/u);
+  assert.deepEqual(await manager.execute("workbench.heapUsage", {}), { totalBytes: 20, usedBytes: 10 });
+  assert.ok(methods.includes("Profiler.start"));
 });

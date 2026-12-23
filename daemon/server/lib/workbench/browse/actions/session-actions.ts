@@ -39,6 +39,8 @@ export type BrowseRuntimeRequest =
 export interface BrowseActionBuild {
   action: Exclude<WorkbenchBrowseAgentActionName, "cleanup" | "forget" | "sessions">;
   args: string[];
+  /** Workspace-relative raw artifact file, as typed; the request handler bounds it to workspace roots. */
+  outputPath?: string;
   rememberSession: boolean;
   runtimeRequest: BrowseRuntimeRequest;
   session: string | null;
@@ -122,7 +124,7 @@ export function buildBrowserAction(
   command: string,
   params: { [key: string]: BrowseJsonValue | undefined },
   args: string[],
-  options: { rememberSession?: boolean; timeoutMs?: number } = {},
+  options: { outputPath?: string | null; rememberSession?: boolean; timeoutMs?: number } = {},
 ): BrowseActionBuildResult {
   if ("local" in request && request.local === false) {
     return { error: "Typed Workbench Browse requests only support local browser sessions." };
@@ -131,9 +133,14 @@ export function buildBrowserAction(
   if (!session) return { error: "Typed Browse browser actions require a named session." };
   const mode = "mode" in request ? normalizeActionMode(request.mode as WorkbenchBrowseSessionMode | null | undefined) : null;
   const persistent = "persistent" in request && request.persistent === true;
+  const outputPath = options.outputPath === undefined || options.outputPath === null
+    ? null
+    : normalizeActionString(options.outputPath, BROWSE_ACTION_SELECTOR_MAX_LENGTH);
+  if (options.outputPath && !outputPath) return { error: `Browse ${action} output path must be a non-empty relative file path.` };
   return {
     action,
-    args: [...args, "--session", session, "--local", ...(mode ? [mode === "headed" ? "--headed" : "--headless"] : []), ...(persistent ? ["--persistent"] : [])],
+    args: [...args, ...(outputPath ? ["--out", outputPath] : []), "--session", session, "--local", ...(mode ? [mode === "headed" ? "--headed" : "--headless"] : []), ...(persistent ? ["--persistent"] : [])],
+    ...(outputPath ? { outputPath } : {}),
     rememberSession: options.rememberSession === true,
     runtimeRequest: {
       command,

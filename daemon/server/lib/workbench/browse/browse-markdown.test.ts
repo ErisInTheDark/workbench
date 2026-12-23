@@ -124,3 +124,36 @@ test("compiles init scripts and performance controls", () => {
     /color scheme/u,
   );
 });
+
+test("compiles heap and CPU recordings with options only where they apply", () => {
+  const { actions } = compileWorkbenchBrowseMarkdown(
+    [
+      "heap usage",
+      "heap gc",
+      "heap sample start --garbage",
+      "heap sample stop --out out/alloc.heapprofile",
+      "heap snapshot --out out/heap.heapsnapshot",
+      "profile start",
+      "profile stop --out out/cpu.cpuprofile",
+    ].join("\n"),
+    { cwd: ".", session: "perf", threadId: "thread" },
+  );
+  assert.deepEqual(actions.map((action) => [
+    action.action,
+    "operation" in action ? action.operation : null,
+    "garbage" in action ? action.garbage : null,
+    "outputPath" in action ? action.outputPath : null,
+  ]), [
+    ["heapUsage", null, null, null],
+    ["heapGc", null, null, null],
+    ["heapSample", "start", true, null],
+    ["heapSample", "stop", false, "out/alloc.heapprofile"],
+    ["heapSnapshot", null, null, "out/heap.heapsnapshot"],
+    ["profile", "start", null, null],
+    ["profile", "stop", null, "out/cpu.cpuprofile"],
+  ]);
+  const compile = (line: string) => compileWorkbenchBrowseMarkdown(line, { cwd: ".", session: "perf", threadId: "thread" });
+  assert.throws(() => compile("heap sample stop --garbage"), /--garbage at start/u);
+  assert.throws(() => compile("profile start --out out/cpu.cpuprofile"), /--out at stop/u);
+  assert.throws(() => compile("heap usage --garbage"), /does not support --garbage/u);
+});

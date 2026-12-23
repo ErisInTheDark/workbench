@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchBrowseRequestHandler: execute typed Browse actions, BrowseMD scripts, sessions, streaming sequences, screenshots, and transcript recording for the daemon-owned Browse lifecycle.
+ * - default WorkbenchBrowseRequestHandler: execute typed Browse actions, BrowseMD scripts, sessions, streaming sequences, screenshots, DevTools recording summaries, and transcript recording for the daemon-owned Browse lifecycle.
  * - WorkbenchBrowseSerializedRunner: daemon-owned FIFO callback used to serialize command producers only.
  */
 import fs from "node:fs/promises";
@@ -37,6 +37,7 @@ import {
   WorkbenchBrowseMarkdownParseError,
 } from "./browse-markdown";
 import { renderWorkbenchBrowseHelp } from "./browse-command-specs";
+import { runBrowseRecording } from "./devtools/browse-recordings";
 import WorkbenchBrowseDownloadMonitor from "./WorkbenchBrowseDownloadMonitor";
 import WorkbenchBrowseRawCli from "./WorkbenchBrowseRawCli";
 import WorkbenchBrowseRuntime, {
@@ -1167,7 +1168,11 @@ async function runBrowseAgentCommand(
   const command = normalized.command;
   const executionContext = projectExecution ?? await execution.runtime.resolveExecutionContext(command.commandRequest);
   execution.signal.throwIfAborted();
-  const result = await runBrowseCommandAndMaybeDeliverScreenshot(execution, command.commandRequest, command, executionContext, origin);
+  const result = await runBrowseRecording(
+    command,
+    { cwd: executionContext.cwd, signal: execution.signal, workspaceRootPaths: executionContext.workspaceRootPaths },
+    async (prepared) => await runBrowseCommandAndMaybeDeliverScreenshot(execution, prepared.commandRequest, prepared, executionContext, origin),
+  );
   const recordResult = (assetUrl: string | null) => {
     if (execution.signal.aborted) return;
     execution.results.record(createAutomaticBrowseResult({

@@ -191,6 +191,14 @@ test("normalizes performance and touch controls into driver-owned commands", () 
       action: { action: "trace" as const, operation: "start" as const, session: "research", threadId: "thread-1" },
       command: "workbench.trace",
     },
+    { action: { action: "heapUsage" as const, session: "research", threadId: "thread-1" }, command: "workbench.heapUsage" },
+    { action: { action: "heapGc" as const, session: "research", threadId: "thread-1" }, command: "workbench.heapGc" },
+    { action: { action: "heapSnapshot" as const, session: "research", threadId: "thread-1" }, command: "workbench.heapSnapshot" },
+    {
+      action: { action: "heapSample" as const, garbage: true, operation: "start" as const, session: "research", threadId: "thread-1" },
+      command: "workbench.heapSample",
+    },
+    { action: { action: "profile" as const, operation: "start" as const, session: "research", threadId: "thread-1" }, command: "workbench.profile" },
   ];
 
   for (const example of cases) {
@@ -206,4 +214,13 @@ test("normalizes performance and touch controls into driver-owned commands", () 
     threadId: "thread-1",
   });
   assert.equal(unsupported.ok, false);
+});
+
+test("recordings carry their output file only where it is written and choose garbage counting at start", () => {
+  const base = { session: "research", threadId: "thread-1" };
+  const stop = normalizeWorkbenchBrowseAgentRequest({ ...base, action: "profile", operation: "stop", outputPath: "out/cpu.cpuprofile" });
+  assert.ok(stop.ok && "outputPath" in stop.command);
+  assert.equal(stop.command.outputPath, "out/cpu.cpuprofile");
+  assert.equal(normalizeWorkbenchBrowseAgentRequest({ ...base, action: "profile", operation: "start", outputPath: "out/cpu.cpuprofile" }).ok, false);
+  assert.equal(normalizeWorkbenchBrowseAgentRequest({ ...base, action: "heapSample", garbage: true, operation: "stop" }).ok, false);
 });

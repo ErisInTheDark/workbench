@@ -1,6 +1,7 @@
 /*
  * Exports:
  * - CpuProfile: the inspector CPU profile shape a summary reads.
+ * - ProfileCallFrameSchema/CpuProfileSchema: validate one V8 profile call frame and one inspector CPU profile.
  * - CapturedCpuProfile: one capture's profile and its readable summary.
  * - CPU_PROFILE_QUERY_METHOD/CPU_PROFILE_RESULT_METHOD: daemon-to-app profile exchange over the shared socket.
  * - CpuProfileQueryNotificationSchema/CpuProfileResultNotificationSchema: validate that exchange.
@@ -25,10 +26,14 @@ export interface CapturedCpuProfile {
 export const CPU_PROFILE_QUERY_METHOD = "workbench/cpu-profile/query";
 export const CPU_PROFILE_RESULT_METHOD = "workbench/cpu-profile/result";
 
-const CpuProfileSchema: z.ZodType<CpuProfile> = z.object({
+export const ProfileCallFrameSchema: z.ZodType<CpuProfile["nodes"][number]["callFrame"]> = z.object({
+  functionName: z.string(), url: z.string(), lineNumber: z.number(), columnNumber: z.number().optional(),
+});
+
+export const CpuProfileSchema: z.ZodType<CpuProfile> = z.object({
   nodes: z.array(z.object({
     id: z.number(),
-    callFrame: z.object({ functionName: z.string(), url: z.string(), lineNumber: z.number(), columnNumber: z.number().optional() }),
+    callFrame: ProfileCallFrameSchema,
     children: z.array(z.number()).optional(),
   })),
   samples: z.array(z.number()).optional(),

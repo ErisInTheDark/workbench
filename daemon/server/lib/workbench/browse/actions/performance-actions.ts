@@ -3,7 +3,7 @@
  * - BROWSE_DEVICE_PRESETS: supported device-emulation presets.
  * - BROWSE_NETWORK_PRESETS: supported network-throttling presets.
  * - BROWSE_COLOR_SCHEMES: supported prefers-color-scheme overrides.
- * - performanceActionBuilders: validate and build emulation, throttling, and trace Browse actions.
+ * - performanceActionBuilders: validate and build emulation, throttling, trace, heap, and CPU-profile Browse actions.
  */
 import type {
   WorkbenchBrowseColorScheme,
@@ -19,6 +19,13 @@ import {
 export const BROWSE_DEVICE_PRESETS: ReadonlySet<string> = new Set<WorkbenchBrowseDevicePreset>(["clear", "iphone-14", "pixel-7"]);
 export const BROWSE_NETWORK_PRESETS: ReadonlySet<string> = new Set<WorkbenchBrowseNetworkPreset>(["clear", "fast-3g", "offline", "slow-3g"]);
 export const BROWSE_COLOR_SCHEMES: ReadonlySet<string> = new Set<WorkbenchBrowseColorScheme>(["clear", "dark", "light"]);
+/** Snapshotting and summarising a large heap takes minutes, not the usual command seconds. */
+const HEAP_SNAPSHOT_TIMEOUT_MS = 5 * 60_000;
+const RECORDING_STOP_TIMEOUT_MS = 60_000;
+
+function isRecordingOperation(operation: string): operation is "start" | "stop" {
+  return operation === "start" || operation === "stop";
+}
 
 export const performanceActionBuilders: readonly BrowseActionBuilder[] = [
   (action) => {
@@ -57,5 +64,42 @@ export const performanceActionBuilders: readonly BrowseActionBuilder[] = [
     return buildBrowserAction("trace", action, "workbench.trace", {
       operation: action.operation,
     }, ["trace", action.operation]);
+  },
+  (action) => action.action === "heapUsage"
+    ? buildBrowserAction("heapUsage", action, "workbench.heapUsage", {}, ["heap", "usage"])
+    : null,
+  (action) => action.action === "heapGc"
+    ? buildBrowserAction("heapGc", action, "workbench.heapGc", {}, ["heap", "gc"])
+    : null,
+  (action) => action.action === "heapSnapshot"
+    ? buildBrowserAction("heapSnapshot", action, "workbench.heapSnapshot", {}, ["heap", "snapshot"], {
+      outputPath: action.outputPath,
+      timeoutMs: HEAP_SNAPSHOT_TIMEOUT_MS,
+    })
+    : null,
+  (action) => {
+    if (action.action !== "heapSample") return null;
+    if (!isRecordingOperation(action.operation)) return { error: "Browse heapSample requires start or stop." };
+    if (action.operation === "stop" && action.garbage) return { error: "Browse heapSample chooses garbage counting at start." };
+    if (action.operation === "start" && action.outputPath) return { error: "Browse heapSample writes its output file at stop." };
+    const garbage = action.garbage === true;
+    return buildBrowserAction("heapSample", action, "workbench.heapSample", {
+      garbage,
+      operation: action.operation,
+    }, ["heap", "sample", action.operation, ...(garbage ? ["--garbage"] : [])], {
+      outputPath: action.outputPath,
+      ...(action.operation === "stop" ? { timeoutMs: RECORDING_STOP_TIMEOUT_MS } : {}),
+    });
+  },
+  (action) => {
+    if (action.action !== "profile") return null;
+    if (!isRecordingOperation(action.operation)) return { error: "Browse profile requires start or stop." };
+    if (action.operation === "start" && action.outputPath) return { error: "Browse profile writes its output file at stop." };
+    return buildBrowserAction("profile", action, "workbench.profile", {
+      operation: action.operation,
+    }, ["profile", action.operation], {
+      outputPath: action.outputPath,
+      ...(action.operation === "stop" ? { timeoutMs: RECORDING_STOP_TIMEOUT_MS } : {}),
+    });
   },
 ];

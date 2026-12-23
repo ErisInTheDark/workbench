@@ -58,6 +58,7 @@ const BROWSE_MARKDOWN_VALUE_FLAGS = new Set([
   "filter",
   "interval",
   "max-depth",
+  "out",
   "repeat",
   "scale",
   "session",
@@ -248,6 +249,8 @@ function compileCommandLine(context: LineContext): WorkbenchBrowseAgentAction {
       return compileForgetCommand(commandContext);
     case "get":
       return compileGetCommand(commandContext, args);
+    case "heap":
+      return compileHeapCommand(commandContext, second, getCommandArguments(tokens.slice(2)));
     case "highlight":
       return {
         ...createBrowserActionBase(context.options, tokens),
@@ -281,6 +284,15 @@ function compileCommandLine(context: LineContext): WorkbenchBrowseAgentAction {
         url: requireArgument(args, 0, "open requires a URL.", context.lineNumber),
         wait: readChoiceFlag(tokens, ["wait"], BROWSE_MARKDOWN_WAIT_STATES, "wait state", context.lineNumber) as WorkbenchBrowseAgentWaitState | null,
       };
+    case "profile": {
+      const operation = readRecordingOperation(args, "profile", context.lineNumber);
+      return {
+        ...createBrowserActionBase(context.options, tokens),
+        action: "profile",
+        operation,
+        outputPath: readStopOutputPath(tokens, operation, "profile", context.lineNumber),
+      };
+    }
     case "refs":
       return {
         ...createBrowserActionBase(context.options, tokens),
@@ -330,12 +342,7 @@ function compileCommandLine(context: LineContext): WorkbenchBrowseAgentAction {
       return {
         ...createBrowserActionBase(context.options, tokens),
         action: "trace",
-        operation: requireChoice(
-          requireArgument(args, 0, "trace requires start or stop.", context.lineNumber),
-          new Set(["start", "stop"]),
-          "trace operation",
-          context.lineNumber,
-        ) as "start" | "stop",
+        operation: readRecordingOperation(args, "trace", context.lineNumber),
       };
     case "type":
       return {
@@ -427,6 +434,51 @@ function compileTouchCommand(context: LineContext, subcommand: string, args: str
     x: readRequiredNumber(args[0], "touch scroll requires an x coordinate.", context.lineNumber),
     y: readRequiredNumber(args[1], "touch scroll requires a y coordinate.", context.lineNumber),
   };
+}
+
+function compileHeapCommand(context: LineContext, subcommand: string, args: string[]): WorkbenchBrowseAgentAction {
+  const base = createBrowserActionBase(context.options, context.tokens);
+  switch (subcommand) {
+    case "usage":
+      return { ...base, action: "heapUsage" };
+    case "gc":
+      return { ...base, action: "heapGc" };
+    case "snapshot":
+      return { ...base, action: "heapSnapshot", outputPath: readStringFlag(context.tokens, ["out"]) };
+    case "sample": {
+      const operation = readRecordingOperation(args, "heap sample", context.lineNumber);
+      const garbage = hasFlag(context.tokens, ["garbage"]);
+      if (garbage && operation === "stop") {
+        throw new WorkbenchBrowseMarkdownParseError("heap sample chooses --garbage at start.", context.lineNumber);
+      }
+      return {
+        ...base,
+        action: "heapSample",
+        garbage,
+        operation,
+        outputPath: readStopOutputPath(context.tokens, operation, "heap sample", context.lineNumber),
+      };
+    }
+    default:
+      throw new WorkbenchBrowseMarkdownParseError("heap supports usage, gc, snapshot, or sample.", context.lineNumber);
+  }
+}
+
+function readRecordingOperation(args: readonly string[], command: string, lineNumber: number) {
+  return requireChoice(
+    requireArgument(args, 0, `${command} requires start or stop.`, lineNumber),
+    new Set(["start", "stop"]),
+    `${command} operation`,
+    lineNumber,
+  ) as "start" | "stop";
+}
+
+function readStopOutputPath(tokens: readonly string[], operation: "start" | "stop", command: string, lineNumber: number) {
+  const outputPath = readStringFlag(tokens, ["out"]);
+  if (outputPath && operation === "start") {
+    throw new WorkbenchBrowseMarkdownParseError(`${command} writes --out at stop.`, lineNumber);
+  }
+  return outputPath;
 }
 
 function compileForgetCommand(context: LineContext): WorkbenchBrowseAgentAction {

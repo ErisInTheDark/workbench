@@ -46,6 +46,10 @@
  * - WorkbenchBrowseAgentThrottleCpuRequest: Browse CPU-throttling request.
  * - WorkbenchBrowseAgentThrottleNetworkRequest: Browse network-throttling request.
  * - WorkbenchBrowseAgentTraceRequest: Browse trace-lifecycle request.
+ * - WorkbenchBrowseAgentHeapUsageRequest/WorkbenchBrowseAgentHeapGcRequest: Browse JS heap read and forced-collection requests.
+ * - WorkbenchBrowseAgentHeapSnapshotRequest: Browse heap-snapshot summary request.
+ * - WorkbenchBrowseAgentHeapSampleRequest: Browse allocation-sampling lifecycle request.
+ * - WorkbenchBrowseAgentProfileRequest: Browse CPU-profile lifecycle request.
  * - WorkbenchBrowseAgentGetRequest: Browse property-read request.
  * - WorkbenchBrowseAgentHighlightRequest: Browse highlight request.
  * - WorkbenchBrowseAgentIsRequest: Browse predicate request.
@@ -354,6 +358,10 @@ export type WorkbenchBrowseAgentAction =
   | WorkbenchBrowseAgentForgetRequest
   | WorkbenchBrowseAgentForwardRequest
   | WorkbenchBrowseAgentGetRequest
+  | WorkbenchBrowseAgentHeapGcRequest
+  | WorkbenchBrowseAgentHeapSampleRequest
+  | WorkbenchBrowseAgentHeapSnapshotRequest
+  | WorkbenchBrowseAgentHeapUsageRequest
   | WorkbenchBrowseAgentHelpRequest
   | WorkbenchBrowseAgentHighlightRequest
   | WorkbenchBrowseAgentInitScriptRequest
@@ -364,6 +372,7 @@ export type WorkbenchBrowseAgentAction =
   | WorkbenchBrowseAgentMouseHoverRequest
   | WorkbenchBrowseAgentMouseScrollRequest
   | WorkbenchBrowseAgentOpenRequest
+  | WorkbenchBrowseAgentProfileRequest
   | WorkbenchBrowseAgentRefsRequest
   | WorkbenchBrowseAgentReloadRequest
   | WorkbenchBrowseAgentScreenshotRequest
@@ -401,6 +410,10 @@ export type WorkbenchBrowseAgentActionName =
   | "forget"
   | "forward"
   | "get"
+  | "heapGc"
+  | "heapSample"
+  | "heapSnapshot"
+  | "heapUsage"
   | "help"
   | "highlight"
   | "initScript"
@@ -411,6 +424,7 @@ export type WorkbenchBrowseAgentActionName =
   | "mouseHover"
   | "mouseScroll"
   | "open"
+  | "profile"
   | "refs"
   | "reload"
   | "screenshot"
@@ -517,6 +531,36 @@ export interface WorkbenchBrowseAgentThrottleNetworkRequest extends WorkbenchBro
 export interface WorkbenchBrowseAgentTraceRequest extends WorkbenchBrowseAgentBrowserRequest {
   action: "trace";
   operation: "start" | "stop";
+}
+
+export interface WorkbenchBrowseAgentHeapUsageRequest extends WorkbenchBrowseAgentBrowserRequest {
+  action: "heapUsage";
+}
+
+export interface WorkbenchBrowseAgentHeapGcRequest extends WorkbenchBrowseAgentBrowserRequest {
+  action: "heapGc";
+}
+
+export interface WorkbenchBrowseAgentHeapSnapshotRequest extends WorkbenchBrowseAgentBrowserRequest {
+  action: "heapSnapshot";
+  /** Workspace-relative file for the raw `.heapsnapshot`. */
+  outputPath?: string | null;
+}
+
+export interface WorkbenchBrowseAgentHeapSampleRequest extends WorkbenchBrowseAgentBrowserRequest {
+  action: "heapSample";
+  /** Start only: also count allocations collected before stop, not just survivors. */
+  garbage?: boolean | null;
+  operation: "start" | "stop";
+  /** Stop only: workspace-relative file for the raw `.heapprofile`. */
+  outputPath?: string | null;
+}
+
+export interface WorkbenchBrowseAgentProfileRequest extends WorkbenchBrowseAgentBrowserRequest {
+  action: "profile";
+  operation: "start" | "stop";
+  /** Stop only: workspace-relative file for the raw `.cpuprofile`. */
+  outputPath?: string | null;
 }
 
 export interface WorkbenchBrowseAgentGetRequest extends WorkbenchBrowseAgentBrowserRequest {
