@@ -169,6 +169,44 @@ test("oversized results spill for the model only, except tools whose text is the
   }
 });
 
+test("failures caused by the daemon shutting down still reach the agent but are not logged", async () => {
+  const reference = { threadId: "thread", turnId: "turn", itemId: "item", sourceId: "child", parentId: "parent", tool: "shell", arguments: {}, startedAt: 1 } as WorkbenchToolTranscriptReference;
+  const tools: WorkbenchProviderTools = {
+    caller: async () => ({ harness: "opencode", threadId: reference.threadId, cwd: process.cwd() }),
+    describe: async () => ({ shellDescription: "test" }),
+    patchClaims: async () => "",
+    prepareExecution: async () => preparedShell(process.cwd()).run,
+    transcript: {
+      start: async () => reference, finish: async () => { throw new Error("transcript store closed"); }, spilled: async () => {},
+    },
+  };
+  const logged: string[] = [];
+  let shuttingDown = false;
+  const controller = new WorkbenchAgentMcpController({
+    tools: () => tools, daemonOrigin: "http://127.0.0.1:4500",
+    requestRegistry: new WorkbenchAgentMcpRequestRegistry(),
+    executeShell: async () => { throw new Error("The sandbox executor is restarting; this command was stopped."); },
+    log: entry => { logged.push(entry.subject ?? ""); },
+    isShuttingDown: () => shuttingDown,
+  });
+  const server = await startController(controller);
+  const client = await connectClient(server.url);
+  try {
+    const running = await client.callTool({ name: "shell", arguments: { command: "test" } });
+    assert.match(responseText(running), /executor is restarting[\s\S]*transcript recording failed/u);
+    assert.deepEqual(logged, ["wb shell", "transcript finish"]);
+
+    logged.length = 0;
+    shuttingDown = true;
+    const stopping = await client.callTool({ name: "shell", arguments: { command: "test" } });
+    assert.match(responseText(stopping), /executor is restarting[\s\S]*transcript recording failed/u);
+    assert.deepEqual(logged, []);
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
+
 test("a provider that records its own calls still saves spilled output, under the caller's thread", async () => {
   const big = Array.from({ length: 3_000 }, (_, index) => `src/module${index}.ts:${index}: const value${index} = compute("item-${index}");\n`).join("");
   const saved: string[] = [];

@@ -167,6 +167,8 @@ export interface WorkbenchAgentMcpControllerOptions {
   executeShell?: WorkbenchMcpDetachedCall["executeShell"];
   getReloadScopeCatalog?: () => readonly DaemonReloadScopeDescriptor[];
   log?: ProcessLogPort;
+  /** True once the daemon has begun shutting down; failures it causes (stopped shells, refused transcript writes) are not logged. */
+  isShuttingDown?: () => boolean;
   daemonOrigin: string;
   requestRegistry?: WorkbenchAgentMcpRequestRegistry;
   scheduleProgress?: WorkbenchMcpProgressScheduler;
@@ -280,6 +282,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
   private readonly injectedExecuteCommand: WorkbenchAgentMcpControllerOptions["executeCommand"];
   private readonly getReloadScopeCatalog: NonNullable<WorkbenchAgentMcpControllerOptions["getReloadScopeCatalog"]>;
   private readonly log: ProcessLogPort;
+  private readonly isShuttingDown: NonNullable<WorkbenchAgentMcpControllerOptions["isShuttingDown"]>;
   private readonly daemonOrigin: string;
   private readonly requestRegistry: WorkbenchAgentMcpRequestRegistry;
   private readonly injectedScheduleProgress: WorkbenchAgentMcpControllerOptions["scheduleProgress"];
@@ -308,6 +311,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     executeShell,
     getReloadScopeCatalog = () => [],
     log = logProcess,
+    isShuttingDown = () => false,
     daemonOrigin,
     tools,
     approveHostedShell,
@@ -340,6 +344,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     this.executeCommand = executeCommand ?? (async (request, signal) => await requestRegistry.executeCommand(request, signal));
     this.getReloadScopeCatalog = getReloadScopeCatalog;
     this.log = log;
+    this.isShuttingDown = isShuttingDown;
     this.daemonOrigin = daemonOrigin;
     this.requestRegistry = requestRegistry;
     this.injectedScheduleProgress = scheduleProgress;
@@ -518,8 +523,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     });
     if (spill && caller.transcript && tools.transcript) {
       // A lost note only leaves the recorded result looking delivered whole; the call still answers.
-      await tools.transcript.spilled(caller.transcript, spill).catch((error: unknown) =>
-        this.log({ source: "MCP", subject: "transcript spill note", status: "failed", error: sanitizeError(error) }));
+      await tools.transcript.spilled(caller.transcript, spill).catch((error: unknown) => this.logTranscriptFailure("transcript spill note", error));
     }
     if (scripted && CODE_MODE_SHELL_TOOLS.has(toolName)) return withoutRepeatedShellOutput(result);
     if (toolName === WORKBENCH_SHELL_MCP_TOOL_NAME || result.structuredContent === undefined) return result;
@@ -1031,7 +1035,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     if (signal.aborted && isWorkbenchAgentMcpSteerInterruption(signal.reason)) return failed(QUEUED_SHELL_STEER_INTERRUPTION_TEXT);
     const message = sanitizeError(error) || "Workbench shell tool call failed.";
     // `wb shell` keeps out of the CLI log, so its failures are logged here.
-    if (!signal.aborted || error !== signal.reason) this.log({ source: "MCP", subject: "wb shell", status: "failed", error: message });
+    if ((!signal.aborted || error !== signal.reason) && !this.isShuttingDown()) this.log({ source: "MCP", subject: "wb shell", status: "failed", error: message });
     return failed(`Workbench shell failed: ${message}`);
   }
 
@@ -1103,7 +1107,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
         }, signal, { clientScope }) : null,
       };
     } catch (error) {
-      this.log({ source: "MCP", subject: `${tool} transcript admission`, status: "failed", error: sanitizeError(error) });
+      this.logTranscriptFailure(`${tool} transcript admission`, error);
       return { kind: "failed", result: { content: [{ type: "text", text: "Tool was not executed because transcript admission failed." }], isError: true } };
     }
   }
@@ -1112,6 +1116,11 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     tools: WorkbenchProviderTools, reference: WorkbenchToolTranscriptReference | null, result: CallToolResult,
   ): Promise<WorkbenchMcpToolStep> {
     return { kind: "result", result: await this.finishTranscript(tools, reference, result), transcript: reference };
+  }
+
+  private logTranscriptFailure(subject: string, error: unknown) {
+    if (this.isShuttingDown()) return;
+    this.log({ source: "MCP", subject, status: "failed", error: sanitizeError(error) });
   }
 
   private async finishTranscript(
@@ -1125,7 +1134,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
       await tools.transcript.finish(reference, ProviderToolResultSchema.parse(capturedResult));
       return returnedResult;
     } catch (error) {
-      this.log({ source: "MCP", subject: "transcript finish", status: "failed", error: sanitizeError(error) });
+      this.logTranscriptFailure("transcript finish", error);
       return {
         ...returnedResult, isError: true,
         content: [...returnedResult.content, {

@@ -95,6 +95,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       },
     });
     const mcp = new WorkbenchAgentMcpController({
+      isShuttingDown: () => context.isShuttingDown(),
       mirrorShell,
       tools: selector => {
         const key = installedProviderKeys.find(key => key === selector);

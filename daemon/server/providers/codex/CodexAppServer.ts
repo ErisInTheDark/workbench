@@ -195,8 +195,8 @@ export default class CodexAppServer {
     });
 
     codexProcess.once("exit", (code, signal) => {
-      this.log({ source: "CODEX", subject: `app-server pid ${codexProcess.pid ?? "unknown"}`, status: "exited", detail: `code ${code ?? "none"}, signal ${signal ?? "none"}` });
       if (!this.owns(codexProcess, generation)) return;
+      this.log({ source: "CODEX", subject: `app-server pid ${codexProcess.pid ?? "unknown"}`, status: "exited", detail: `code ${code ?? "none"}, signal ${signal ?? "none"}` });
       this.state = {
         kind: "retirement-failed",
         child: codexProcess,

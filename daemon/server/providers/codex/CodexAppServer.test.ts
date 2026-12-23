@@ -91,7 +91,7 @@ test("intentional replacement ignores stale child output and exit", async () => 
   assert.deepEqual(fatalReasons, ["Codex app-server exited."]);
   assert.deepEqual(lifecycleErrors, []);
   assert.equal(lifecycleLogs.filter((message) => message.includes("awaiting protocol initialization")).length, 2);
-  assert.equal(lifecycleLogs.filter((message) => message.includes("exited")).length, 2);
+  assert.equal(lifecycleLogs.filter((message) => message.includes("exited")).length, 1);
   assert.equal(lifecycleLogs.some((message) => /\b(?:started|ready)\b/iu.test(message)), false);
 });
 
