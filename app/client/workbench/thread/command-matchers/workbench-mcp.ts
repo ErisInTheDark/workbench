@@ -1,7 +1,9 @@
 /*
  * Exports:
  * - getWorkbenchMcpCommandRoute/shouldUseWorkbenchMcpSpecializedRenderer: route external calls an active skill presents, then wb
- *   calls, including deferred tools run through `mcp_call`, and retain dedicated Git, title, and status failure presentation.
+ *   calls, including deferred tools run through `mcp_call` and recorded CLI calls no tool route names, and retain dedicated Git,
+ *   title, and status failure presentation.
+ * - formatWorkbenchCliCommand: a recorded wb CLI call's arguments as the command line that ran them.
  * - getWorkbenchMcpCommandDisplay: match simple wb calls to shared summary presentation.
  * - WorkbenchMcpShellCommandItem/getWorkbenchMcpShellCommandItem: derive ordinary command presentation from wb shell evidence,
  *   including failures whose reason is only result text and calls whose result expired, the expensive mark, its recorded
@@ -28,8 +30,12 @@ import {
   WorkbenchShellResultSchema,
 } from "workbench-shared/workbench/commands/workbench-shell-command";
 
+import { CommandMatcher, runThreadCommandMatchers } from "./core";
+import { collapseWhitespace } from "./helpers";
+import { getCommandShellGroup } from "./shells";
 import { getSkillMcpMatcherResult, matchSkillMcpCall, readSkillMcpCallOutcome, readSkillMcpInvocation } from "./skill-mcp";
 import type { CommandShell, ThreadCommandSummaryDisplay } from "./types";
+import { WORKBENCH_CLI_COMMAND_MATCHERS } from "./workbench-cli";
 import {
   getWorkbenchCommandRoute,
   getUnknownGitArcCommandRoute,
@@ -89,6 +95,18 @@ const SHELL_FAMILY_TOOLS: ReadonlySet<string> = new Set([
 
 export function isUserStoppableWorkbenchMcpCall(item: McpToolCallItem) {
   return item.status === "inProgress" && isWorkbenchMcpServer(item.server) && !SHELL_FAMILY_TOOLS.has(item.tool);
+}
+
+/** Plain words stay bare; others are quoted the way `tokenizeCommand` reads them back. */
+function quoteCliWord(word: string) {
+  if (/^[^\s'"\\]+$/u.test(word)) return word;
+  if (!word.includes("'")) return `'${word}'`;
+  return `"${word.replace(/["\\]/gu, character => `\\${character}`)}"`;
+}
+
+/** A recorded wb CLI call's arguments as the command line that ran them. */
+export function formatWorkbenchCliCommand(argv: readonly string[]) {
+  return ["wb", ...argv.map(quoteCliWord)].join(" ");
 }
 
 /** One MCP result content part's text, or null when the part is not text. */
@@ -273,8 +291,43 @@ function getSkillMcpCommandRoute({ argumentsValue, context, item, server, tool }
   };
 }
 
+/**
+ * A recorded CLI call no tool route names reads as the shell row it replaced: a wb CLI matcher's summary, else the
+ * command itself.
+ */
+function getWorkbenchCliCallRoute(cliArgv: readonly string[], context: WorkbenchCommandPresentationContext | undefined): WorkbenchCommandRoute {
+  const command = formatWorkbenchCliCommand(cliArgv);
+  const matched = runThreadCommandMatchers({
+    command, commandActions: [], cwd: ".", cwdDisplay: null, projectRootPath: ".",
+    shell: null, shellGroup: getCommandShellGroup(null), skillMcpMatchers: context?.skillMcpMatchers, unwrappedCommand: command,
+  }, { commonMatchers: WORKBENCH_CLI_COMMAND_MATCHERS, shellMatchers: [] });
+  if (matched) {
+    return {
+      kind: "simple",
+      rendering: {
+        claimedBy: matched.claimedBy ?? "workbench-cli.call",
+        result: CommandMatcher.Result({
+          detailRows: matched.detailRows, hideCommandCwd: matched.hideCommandCwd, hideCommandOutput: matched.hideCommandOutput,
+          omitFromDisplay: matched.omitFromDisplay, ongoingSummaryParts: matched.ongoingSummaryParts, ownRow: matched.ownRow,
+          remainingCommand: null, skillMcp: matched.skillMcp, stop: true, summaryParts: matched.summaryParts, summaryStats: matched.summaryStats,
+        }),
+      },
+    };
+  }
+  const parts = [CommandMatcher.Code(collapseWhitespace(command), { clamp: true })];
+  return {
+    kind: "simple",
+    rendering: {
+      claimedBy: "workbench-cli.call",
+      result: CommandMatcher.Result({
+        ongoingSummaryParts: parts, remainingCommand: null, stop: true, summaryParts: parts, summaryStats: { otherCommands: 1 },
+      }),
+    },
+  };
+}
+
 export function getWorkbenchMcpCommandRoute(input: WorkbenchMcpCommandInput): WorkbenchCommandRoute | null {
-  const { argumentsValue, context, server, tool } = input;
+  const { argumentsValue, context, item, server, tool } = input;
   const skill = getSkillMcpCommandRoute(input);
   if (skill) return skill;
   if (!isWorkbenchMcpServer(server)) return null;
@@ -284,10 +337,10 @@ export function getWorkbenchMcpCommandRoute(input: WorkbenchMcpCommandInput): Wo
     const route = getWorkbenchMcpCommandRoute({ argumentsValue: deferred.arguments as JsonValue, context, server, tool: deferred.tool });
     if (route) return route;
   }
-  if (!isWorkbenchCommandPresentationName(tool)) {
-    return /^git_(?:arc|plan)(?:_|$)/u.test(tool) ? getUnknownGitArcCommandRoute() : null;
-  }
-  return getWorkbenchCommandRoute(tool, argumentsValue, context);
+  const route = isWorkbenchCommandPresentationName(tool)
+    ? getWorkbenchCommandRoute(tool, argumentsValue, context)
+    : /^git_(?:arc|plan)(?:_|$)/u.test(tool) ? getUnknownGitArcCommandRoute() : null;
+  return route ?? (item?.cliArgv ? getWorkbenchCliCallRoute(item.cliArgv, context) : null);
 }
 
 export function shouldUseWorkbenchMcpSpecializedRenderer(

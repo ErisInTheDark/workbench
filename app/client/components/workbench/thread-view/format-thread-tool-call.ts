@@ -1,11 +1,12 @@
 /*
  * Exports:
- * - formatMcpToolInvocation: format a recorded MCP call as the TypeScript invocation used by the tool harness. Keywords: MCP, tool call, TypeScript, arguments.
+ * - formatMcpToolInvocation: format a recorded MCP call as the TypeScript invocation used by the tool harness, or a wb CLI call as
+ *   the command it ran. Keywords: MCP, tool call, TypeScript, arguments.
  * - formatDynamicToolInvocation: format a recorded dynamic-tool call as a qualified TypeScript invocation. Keywords: dynamic tool, TypeScript, arguments.
  * - formatToolCallOutput: prefer captured text while preserving structured tool output as readable JSON. Keywords: tool call, output, text, JSON.
  */
 import type { JsonValue, DynamicToolCallOutputContentItem } from "workbench-shared/workbench/thread/workbench-thread-items";
-import { readMcpTextContent } from "../../../workbench/thread/command-matchers/workbench-mcp";
+import { formatWorkbenchCliCommand, readMcpTextContent } from "../../../workbench/thread/command-matchers/workbench-mcp";
 
 const IDENTIFIER_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/u;
 
@@ -48,14 +49,19 @@ function formatInvocation(callable: string, argumentsValue: JsonValue) {
 
 export function formatMcpToolInvocation({
   argumentsValue,
+  cliArgv,
   server,
   tool,
 }: {
   argumentsValue: JsonValue;
+  /** A wb CLI call's arguments: it ran as that command, not as a tool invocation. */
+  cliArgv?: readonly string[];
   server: string;
   tool: string;
 }) {
-  return formatInvocation(propertyAccess("tools", `mcp__${server}__${tool}`), argumentsValue);
+  return cliArgv
+    ? formatWorkbenchCliCommand(cliArgv)
+    : formatInvocation(propertyAccess("tools", `mcp__${server}__${tool}`), argumentsValue);
 }
 
 export function formatDynamicToolInvocation({

@@ -34,6 +34,15 @@ test("MCP calls render as the TypeScript tool invocation shape", () => {
   ].join("\n"));
 });
 
+test("wb CLI calls render as the command they ran, not a tool invocation", () => {
+  assert.equal(formatMcpToolInvocation({
+    argumentsValue: { seconds: 60, process: "app" },
+    cliArgv: ["debug", "cpu", "--process", "app", "--seconds", "60"],
+    server: "wb",
+    tool: "debug_cpu",
+  }), "wb debug cpu --process app --seconds 60");
+});
+
 test("dynamic calls preserve qualified and unsafe callable names", () => {
   assert.equal(
     formatDynamicToolInvocation({ argumentsValue: {}, namespace: "functions", tool: "request_user_input" }),

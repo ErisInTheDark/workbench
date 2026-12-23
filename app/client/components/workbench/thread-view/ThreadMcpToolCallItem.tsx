@@ -72,7 +72,7 @@ export function ThreadMcpCallDetails({ details, item }: { details?: ReactNode; i
       {details}
       {details && outcome !== "failed" ? null : (
         <ThreadHydratedToolCallDetails
-          invocation={formatMcpToolInvocation({ argumentsValue: item.arguments, server: item.server, tool: item.tool })}
+          invocation={formatMcpToolInvocation({ argumentsValue: item.arguments, cliArgv: item.cliArgv, server: item.server, tool: item.tool })}
           item={item}
           output={body => body.resultExpiredAt
             ? "Result expired."

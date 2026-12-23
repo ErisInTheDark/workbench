@@ -9,12 +9,14 @@ import { test } from "node:test";
 
 import type { JsonValue } from "workbench-shared/codex/generated/app-server/serde_json/JsonValue";
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
+import { tokenizeCommand } from "./command-matchers/helpers.ts";
 import type { ThreadCommandDisplayPart } from "./command-matchers/types.ts";
 import {
   WORKBENCH_COMMAND_PRESENTATION_NAMES,
   type WorkbenchCommandPresentationName,
 } from "./command-matchers/workbench-command-rendering.ts";
 import {
+  formatWorkbenchCliCommand,
   getWorkbenchMcpShellWaitCommandItem,
   getWorkbenchShellWaitSummaryDisplay,
   readWorkbenchShellWaitTarget,
@@ -28,6 +30,7 @@ import {
   getThreadCommandExecutionOutcome,
   getThreadCommandOutcomeDisplay,
   getWorkbenchThreadRecallSummaryDisplay,
+  getWorkbenchCommandRouteSummaryDisplay,
   getWorkbenchMcpCommandDisplay,
   getWorkbenchMcpCommandRoute,
   getWorkbenchMcpShellCommandItem,
@@ -494,6 +497,37 @@ test("mcp_call on server wb presents as the deferred Workbench tool it ran", () 
     argumentsValue: { server: "wb", tool: "vis_screenshot", arguments: { path: "mockups/a.tsx" } }, server: "wb", tool: "mcp_call",
   });
   assert.deepEqual(vis, getWorkbenchMcpCommandRoute({ argumentsValue: { path: "mockups/a.tsx" }, server: "wb", tool: "vis_screenshot" }));
+});
+
+test("wb CLI commands quote each argument so the command parses back to the same words", () => {
+  const argv = ["transcript", "search", "--query", "two words", "it's", 'say "hi"', "back\\slash", "plain-word"];
+  const command = formatWorkbenchCliCommand(argv);
+  assert.match(command, /^wb transcript search --query /u);
+  assert.deepEqual(tokenizeCommand(command), ["wb", ...argv]);
+});
+
+test("wb CLI calls recorded as tool rows read as the shell rows they replace", () => {
+  const cliRow = (tool: string, cliArgv: string[], argumentsValue: JsonValue = {}) => shellMcpItem({
+    arguments: argumentsValue, cliArgv, id: `cli-${tool}`, status: "completed", tool,
+  });
+  for (const [tool, cliArgv] of [
+    ["debug_cpu", ["debug", "cpu", "--process", "app", "--seconds", "60"]],
+    ["transcript_search", ["transcript", "search", "--query", "two words", "--limit", "5"]],
+    ["dirt", ["dirt", "--claimed"]],
+  ] satisfies Array<[string, string[]]>) {
+    const item = cliRow(tool, cliArgv);
+    const route = getWorkbenchMcpCommandRoute({ argumentsValue: item.arguments, item, server: item.server, tool });
+    const shown = getWorkbenchCommandRouteSummaryDisplay(route);
+    const shell = getThreadCommandDisplay({
+      command: formatWorkbenchCliCommand(cliArgv), commandActions: [], cwd: PROJECT_ROOT, projectRootPath: PROJECT_ROOT,
+    });
+    assert.ok(shown, tool);
+    assert.deepEqual(shown.summaryParts, shell.summaryParts, tool);
+    assert.deepEqual(shown.ongoingSummaryParts, shell.ongoingSummaryParts, tool);
+  }
+  const todo = cliRow("todo", ["todo", "--", "Fix it — later"], { text: "Fix it — later" });
+  const todoRoute = getWorkbenchMcpCommandRoute({ argumentsValue: todo.arguments, item: todo, server: todo.server, tool: todo.tool });
+  assert.ok(todoRoute?.kind === "specialized" && todoRoute.operation.kind === "todo");
 });
 
 test("simple typed wb MCP calls share argument-sensitive CLI presentations", () => {
