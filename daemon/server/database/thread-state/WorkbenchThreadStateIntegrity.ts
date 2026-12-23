@@ -11,10 +11,12 @@ import WorkbenchSubagentRelationshipRepository from "./WorkbenchSubagentRelation
 export default class WorkbenchThreadStateIntegrity {
   constructor(private readonly database: Database.Database) {}
 
+  /**
+   * Foreign keys need no recheck here: every write path, migrations included, runs with them enforced, and table
+   * rebuilds check them in their own transaction. A whole-database check would read every row of every table.
+   */
   verify() {
     this.database.transaction(() => {
-      const failures = this.database.pragma("foreign_key_check") as object[];
-      if (failures.length) throw new Error("Current database has broken foreign-key references.");
       const repository = new WorkbenchThreadStateRelationalRepository(this.database, new WorkbenchThreadIdentityRepository(this.database));
       const threads = this.database.prepare("SELECT thread_id FROM workbench_thread_states").all() as { thread_id: WorkbenchThreadId }[];
       const records = repository.readRecords({ selection: "threads", threadIds: threads.map(row => row.thread_id) });

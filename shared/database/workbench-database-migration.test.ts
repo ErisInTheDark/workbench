@@ -60,10 +60,19 @@ async function fixture(context: TestContext, targetVersion = 1) {
   return { database, directory, backups };
 }
 
+/** The backup copies whatever `write` produces in place of the source database, and no WAL. */
 function replaceBackupCopy(context: TestContext, write: (destination: string) => Promise<void>) {
-  context.mock.method(fs, "copyFile", async (_source: string, destination: string) => {
-    if (destination.endsWith("-wal")) throw Object.assign(new Error("no WAL"), { code: "ENOENT" });
-    await write(destination);
+  const open = fs.open.bind(fs);
+  context.mock.method(fs, "open", async (file: Parameters<typeof fs.open>[0], flags?: string, mode?: number) => {
+    if (flags === "r" && typeof file === "string" && file.endsWith("source.sqlite3-wal")) {
+      throw Object.assign(new Error("no WAL"), { code: "ENOENT" });
+    }
+    if (flags === "r" && typeof file === "string" && file.endsWith("source.sqlite3")) {
+      const replacement = `${file}.replacement`;
+      await write(replacement);
+      return await open(replacement, "r");
+    }
+    return await open(file, flags, mode);
   });
 }
 

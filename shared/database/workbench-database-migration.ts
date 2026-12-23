@@ -10,7 +10,9 @@
  * - reportWorkbenchDatabaseDiagnostic: emit through an injected owner or the existing console fallback.
  */
 import { randomUUID } from "node:crypto";
+import { createWriteStream } from "node:fs";
 import fs from "node:fs/promises";
+import { pipeline } from "node:stream/promises";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import Database from "better-sqlite3";
@@ -78,6 +80,7 @@ export async function restoreWorkbenchDatabaseBackup(backupPath: string, databas
   }
 }
 
+const COPY_CHUNK_BYTES = 4 * 1_024 * 1_024;
 const completedBackupName = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.sqlite3$/i;
 const ordinaryBackupAgeMs = 7 * 24 * 60 * 60 * 1_000;
 const failedUpgradeAgeMs = 30 * 24 * 60 * 60 * 1_000;
@@ -86,17 +89,31 @@ function boundedMessage(error: unknown) {
   return (error instanceof Error ? error.message : String(error)).replace(/[\r\n]/g, " ").slice(0, 500);
 }
 
+/**
+ * Buffered, so the copy stays in the file cache for its verification: Windows `CopyFile` writes large files around the
+ * cache, and quick_check then reads every page of a multi-gigabyte copy cold from disk, several times slower.
+ */
+async function streamFile(source: fs.FileHandle, destination: string) {
+  await pipeline(
+    source.createReadStream({ highWaterMark: COPY_CHUNK_BYTES }),
+    createWriteStream(destination, { highWaterMark: COPY_CHUNK_BYTES }),
+  );
+}
+
 async function copyDatabaseFiles(source: string, destination: string) {
   const lock = new Database(source, { fileMustExist: true });
   try {
     // Holding the write lock freezes the WAL; any main-file page a concurrent checkpoint rewrites mid-copy is overridden by the copied WAL.
     lock.exec("BEGIN IMMEDIATE");
     try {
-      await fs.copyFile(source, destination);
-      try { await fs.copyFile(`${source}-wal`, `${destination}-wal`); }
+      await streamFile(await fs.open(source, "r"), destination);
+      // Opening first keeps a missing WAL from leaving an empty destination file behind.
+      let wal: fs.FileHandle | null = null;
+      try { wal = await fs.open(`${source}-wal`, "r"); }
       catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       }
+      if (wal) await streamFile(wal, `${destination}-wal`);
     } finally { lock.exec("ROLLBACK"); }
   } finally { lock.close(); }
 }

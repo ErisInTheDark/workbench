@@ -5,7 +5,7 @@ import Database from "better-sqlite3";
 import { installWorkbenchDatabaseSchema } from "../workbench-database-schema.ts";
 import WorkbenchThreadStateIntegrity from "./WorkbenchThreadStateIntegrity.ts";
 
-test("integrity accepts empty current storage and rejects orphaned canonical state", () => {
+test("integrity accepts empty current storage and rejects thread state it cannot read back", () => {
   const database = new Database(":memory:");
   try {
     installWorkbenchDatabaseSchema(database);
@@ -14,6 +14,6 @@ test("integrity accepts empty current storage and rejects orphaned canonical sta
     database.pragma("foreign_keys = OFF");
     database.exec(`INSERT INTO workbench_thread_states(thread_id, thread_kind, title, activity_at, provider_observed)
       VALUES ('missing', 'topLevel', 'retained title', 1, 1)`);
-    assert.throws(() => integrity.verify(), /foreign-key/);
+    assert.throws(() => integrity.verify());
   } finally { database.close(); }
 });

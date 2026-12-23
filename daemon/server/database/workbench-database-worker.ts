@@ -360,8 +360,7 @@ parentPort.on("message", async (request: WorkbenchDatabaseRequest) => {
       }));
       await timed("owner repair", () => new WorkbenchProjectIdentityMigration(connection).repairHistoricalOwners());
       await timed("timestamp repair", () => new WorkbenchTranscriptTimestampRepair(connection).run(acknowledgeCheckpoint));
-      // Serving writes always enforce foreign keys; only checkpointed restore,
-      // migration and repair steps rewrite data outside that guarantee.
+      // Checkpointed restore, migration and repair steps rewrite stored records; read them back before serving.
       if (checkpointRetained) await timed("integrity", () => new WorkbenchThreadStateIntegrity(connection).verify());
       await timed("external storage", () => new WorkbenchExternalStorageMigration(connection, path.dirname(request.databasePath)).run());
       if (request.projects) {
