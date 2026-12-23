@@ -75,6 +75,8 @@ export default class WorkbenchInstallationUpdateController {
   private background: Promise<void> | null = null;
   private pendingCheck: boolean | null = null;
   private fetchFailure: string | null = null;
+  /** The last up-to-date inspection, keyed by the HEAD, upstream tip and upstream name it read. */
+  private currentInspection: { inspection: Inspection; tipsKey: string } | null = null;
   /** Aborted on dispose, so a hung fetch can never hold a reload open. */
   private readonly lifetime = new AbortController();
 
@@ -225,8 +227,22 @@ export default class WorkbenchInstallationUpdateController {
     return result.stdout;
   }
 
-  /** Reads the running checkout's upstream integration and version; callers hold the worktree lease. */
+  /**
+   * Reads the running checkout's upstream integration and version; callers hold the worktree lease. An up-to-date answer
+   * depends only on HEAD and the upstream tip, so unchanged tips reuse it; other answers also read dirty files.
+   */
   private async inspect(): Promise<Inspection> {
+    const tips = await this.git(["rev-parse", "HEAD", "@{u}", "--abbrev-ref", "--symbolic-full-name", "@{u}"]);
+    const tipsKey = tips.code ? null : tips.stdout.trim();
+    if (tipsKey !== null && this.currentInspection?.tipsKey === tipsKey) return this.currentInspection.inspection;
+    const inspection = await this.inspectTips();
+    this.currentInspection = tipsKey !== null && inspection.checkout && inspection.upstream?.plan.kind === "current"
+      ? { inspection, tipsKey }
+      : null;
+    return inspection;
+  }
+
+  private async inspectTips(): Promise<Inspection> {
     const upstream = await this.git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]);
     if (upstream.code) {
       // Missing upstream is expected; other Git failures must remain visible.

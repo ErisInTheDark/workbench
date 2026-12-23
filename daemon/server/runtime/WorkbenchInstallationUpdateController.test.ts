@@ -200,6 +200,32 @@ test("checkout version is null when git cannot read HEAD or its commit count", a
   assert.deepEqual(warnings, []);
 });
 
+test("an up-to-date checkout rechecks unchanged tips without inspecting again, yet sees new upstream work", async t => {
+  const f = await fixture(t);
+  const calls: string[][] = [];
+  const controller = new WorkbenchInstallationUpdateController({
+    repoRoot: f.local, dataRoot: path.join(f.temporary.path, "data"), transitions: f.transitions,
+    projectId: async () => null, log: () => {}, schedule: () => () => {}, watch: () => () => {},
+    git: async args => {
+      calls.push(args);
+      try {
+        const result = await execute("git", args, { cwd: f.local, windowsHide: true });
+        return { code: 0, stdout: result.stdout, stderr: result.stderr };
+      } catch (error) {
+        return { code: 1, stdout: "", stderr: String(error) };
+      }
+    },
+  });
+  t.after(() => controller.dispose());
+  assert.equal((await controller.check(false)).state, "current");
+  const inspections = () => calls.filter(args => args[0] === "rev-list").length;
+  const first = inspections();
+  assert.equal((await controller.check(false)).state, "current");
+  assert.equal(inspections(), first);
+  await f.incoming("content.txt", "upstream\n");
+  assert.equal((await controller.check()).state, "available");
+});
+
 test("pull waits for the worktree transition and rechecks dirt inside the lease", async t => {
   const f = await fixture(t);
   const head = await f.git(f.local, "rev-parse", "HEAD");
