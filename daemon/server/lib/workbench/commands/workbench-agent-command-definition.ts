@@ -9,7 +9,7 @@
  * - WorkbenchLocalCapability: a local capability setting a command can require.
  * - defineWorkbenchAgentCommand: preserve schema inference at the registry boundary, render `messageFile` templates into their text field,
  *   refuse machine-scope input from callers neither at the Workbench root nor on the daemon project, invalid tool markup in agent-facing input and calls the caller's guards on the tool
- *   that runs refuse, carry the rendered input on each request for its transcript row, keep
+ *   that runs refuse, carry the rendered input (and a template's filled fields) on each request for its transcript row, keep
  *   capability-gated commands deferred and CLI-open commands read-only and idempotent.
  * - getWorkbenchAgentCommandToolName: canonical MCP command name.
  * - isWorkbenchAgentCommandOnMcp: whether the wb MCP server offers a command at all.
@@ -80,6 +80,8 @@ export interface WorkbenchAgentCommandRequest {
   waitPhase?: (waiting: boolean) => void;
   /** The validated input the request was built from, templates rendered: what the call's transcript row shows. Never transported. */
   toolInput?: object;
+  /** The fields a `messageFile` template filled, which the call's row shows beside its raw arguments. Never transported. */
+  renderedInput?: { [field: string]: string };
 }
 
 export interface WorkbenchAgentCommandContext {
@@ -218,11 +220,14 @@ interface TypedWorkbenchAgentCommandDefinition<TSchema extends z.ZodType<object>
 }
 
 /** The input with its template rendered into `field`, so markup checks, guards and the request all see the text that is sent. */
-async function withRenderedTemplate<Input extends object>(parsed: Input, field: string | undefined, cwd: string): Promise<Input> {
-  if (!field) return parsed;
+async function withRenderedTemplate<Input extends object>(
+  parsed: Input, field: string | undefined, cwd: string,
+): Promise<{ input: Input; rendered: { [field: string]: string } | null }> {
+  if (!field) return { input: parsed, rendered: null };
   const { messageFile, messageArgs } = MessageTemplateInputSchema.parse(parsed);
-  if (!messageFile) return parsed;
-  return { ...parsed, [field]: await renderWorkbenchMessageTemplate(cwd, messageFile, messageArgs) };
+  if (!messageFile) return { input: parsed, rendered: null };
+  const text = await renderWorkbenchMessageTemplate(cwd, messageFile, messageArgs);
+  return { input: { ...parsed, [field]: text }, rendered: { [field]: text } };
 }
 
 export function defineWorkbenchAgentCommand<TSchema extends z.ZodType<object>>(
@@ -235,7 +240,7 @@ export function defineWorkbenchAgentCommand<TSchema extends z.ZodType<object>>(
     throw new Error(`CLI-open command ${definition.words.join(" ")} must be read-only and idempotent.`);
   }
   const buildValidatedRequest = async (input: unknown, context: WorkbenchAgentCommandContext) => {
-    const parsed = await withRenderedTemplate(definition.inputSchema.parse(input), definition.templateInput, context.cwd);
+    const { input: parsed, rendered } = await withRenderedTemplate(definition.inputSchema.parse(input), definition.templateInput, context.cwd);
     const crossProject = context.workbenchRoot || context.machineScope
       ? undefined : definition.machineScopeInput?.find(field => Boolean(parsed[field]));
     if (crossProject) {
@@ -256,6 +261,7 @@ export function defineWorkbenchAgentCommand<TSchema extends z.ZodType<object>>(
       value: definition.words.join(" "),
     });
     Object.defineProperty(request, "toolInput", { enumerable: false, value: parsed });
+    if (rendered) Object.defineProperty(request, "renderedInput", { enumerable: false, value: rendered });
     return request;
   };
   const shellPolicyCommand = definition.mcpShellPolicyCommand;

@@ -4,10 +4,22 @@
  * - ToolRowFacts: those facts, which the caller never sees.
  * - withToolRowFacts: a result carrying row facts beside what its caller reads.
  * - mergeToolRowFacts: the result as its row stores it, with the facts folded into its structured content.
+ * - RENDERED_INPUT_ROW_FACT/readRenderedInput: a templated call's rendered input fields, and reading them from its stored row.
  */
 import type { JsonValue, McpToolCallResult } from "./workbench-thread-items.ts";
 
 export const WORKBENCH_TOOL_ROW_FACTS_KEY = "workbench/row";
+
+/** The row fact holding a templated call's rendered input fields, such as the `message` a `messageFile` became. */
+export const RENDERED_INPUT_ROW_FACT = "renderedInput";
+
+/** The text fields a templated call's stored structured content says it sent; null when it was not templated. */
+export function readRenderedInput(structuredContent: JsonValue | undefined): { [field: string]: string } | null {
+  const rendered = isJsonRecord(structuredContent) ? structuredContent[RENDERED_INPUT_ROW_FACT] : undefined;
+  if (!isJsonRecord(rendered)) return null;
+  const fields = Object.entries(rendered).filter((entry): entry is [string, string] => typeof entry[1] === "string");
+  return fields.length ? Object.fromEntries(fields) : null;
+}
 
 export type ToolRowFacts = { [key: string]: unknown };
 

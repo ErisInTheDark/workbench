@@ -1,8 +1,8 @@
 /*
  * Exports:
  * - getWorkbenchMcpCommandRoute/shouldUseWorkbenchMcpSpecializedRenderer: route external calls an active skill presents, then wb
- *   calls, including deferred tools run through `mcp_call` and recorded CLI calls no tool route names, and retain dedicated Git,
- *   title, and status failure presentation.
+ *   calls, including deferred tools run through `mcp_call` and recorded CLI calls no tool route names, reading a templated call's
+ *   text from its row, and retain dedicated Git, title, and status failure presentation.
  * - formatWorkbenchCliCommand: a recorded wb CLI call's arguments as the command line that ran them.
  * - getWorkbenchMcpCommandDisplay: match simple wb calls to shared summary presentation.
  * - WorkbenchMcpShellCommandItem/getWorkbenchMcpShellCommandItem: derive ordinary command presentation from wb shell evidence,
@@ -20,6 +20,7 @@
  */
 import type { JsonValue, ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { readWorkbenchDeferredCall } from "workbench-shared/workbench/mcp/mcp-server-settings";
+import { readRenderedInput } from "workbench-shared/workbench/thread/tool-row-facts";
 import type { NativeFileChange } from "./native-file-changes";
 import {
   getWorkbenchShellAggregatedOutput,
@@ -326,19 +327,28 @@ function getWorkbenchCliCallRoute(cliArgv: readonly string[], context: Workbench
   };
 }
 
+/** A templated call's arguments name only its file; the fields it rendered fill in the text it actually sent. */
+function withRenderedInput(argumentsValue: JsonValue, rendered: { [field: string]: string } | null): JsonValue {
+  if (!rendered || argumentsValue === null || typeof argumentsValue !== "object" || Array.isArray(argumentsValue)) return argumentsValue;
+  return { ...rendered, ...argumentsValue };
+}
+
 export function getWorkbenchMcpCommandRoute(input: WorkbenchMcpCommandInput): WorkbenchCommandRoute | null {
   const { argumentsValue, context, item, server, tool } = input;
   const skill = getSkillMcpCommandRoute(input);
   if (skill) return skill;
   if (!isWorkbenchMcpServer(server)) return null;
+  const rendered = readRenderedInput(item?.result?.structuredContent);
   // `mcp_call` on server `wb` presents as the tool it ran.
   const deferred = readWorkbenchDeferredCall(tool, argumentsValue);
   if (deferred) {
-    const route = getWorkbenchMcpCommandRoute({ argumentsValue: deferred.arguments as JsonValue, context, server, tool: deferred.tool });
+    const route = getWorkbenchMcpCommandRoute({
+      argumentsValue: withRenderedInput(deferred.arguments as JsonValue, rendered), context, server, tool: deferred.tool,
+    });
     if (route) return route;
   }
   const route = isWorkbenchCommandPresentationName(tool)
-    ? getWorkbenchCommandRoute(tool, argumentsValue, context)
+    ? getWorkbenchCommandRoute(tool, withRenderedInput(argumentsValue, rendered), context)
     : /^git_(?:arc|plan)(?:_|$)/u.test(tool) ? getUnknownGitArcCommandRoute() : null;
   return route ?? (item?.cliArgv ? getWorkbenchCliCallRoute(item.cliArgv, context) : null);
 }

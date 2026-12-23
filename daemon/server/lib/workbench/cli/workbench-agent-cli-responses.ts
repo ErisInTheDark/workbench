@@ -3,7 +3,7 @@
  * - WorkbenchAgentCliAdaptedResponse: semantic stdout, stderr, exit status and optional typed MCP facts.
  * - adaptWorkbenchAgentCliResponse: convert known server envelopes into command-oriented output; a `tool-result` envelope
  *   (`{ text, structuredContent?, rowFacts? }`) prints its text and carries its result to MCP and its row facts to the transcript, as
- *   subagent identities in any answer are.
+ *   subagent identities in any answer and a templated request's rendered input are.
  * - WorkbenchToolCallResult/toWorkbenchToolCallResult: one adapted answer as the tool result its MCP call and its recorded CLI call
  *   share: real structured content for the caller, row facts in `_meta` for the transcript.
  * - failedWorkbenchToolCallResult: the result of a call that ended with only a reason.
@@ -15,7 +15,7 @@ import type { WorkbenchSubagentSummary } from "workbench-shared/types";
 import { createGitArcOperationRejected, formatGitArcFailureReceipt, GitArcFailureEnvelopeSchema } from "workbench-shared/workbench/git/git-arc-failures";
 import type { GitArcMcpResult } from "workbench-shared/workbench/git/git-arc-mcp-result";
 import { SUBAGENT_IDENTITIES_KEY } from "workbench-shared/workbench/thread/subagent-identity";
-import { withToolRowFacts, type ToolRowFacts } from "workbench-shared/workbench/thread/tool-row-facts";
+import { RENDERED_INPUT_ROW_FACT, withToolRowFacts, type ToolRowFacts } from "workbench-shared/workbench/thread/tool-row-facts";
 import { z } from "workbench-shared/schema";
 
 /** JSON answers up to this size print indented; larger ones print as the daemon sent them. */
@@ -63,8 +63,17 @@ export function failedWorkbenchToolCallResult(text: string): WorkbenchToolCallRe
   return { content: [{ type: "text", text }], isError: true };
 }
 
-/** Subagent identities are for the transcript, not the agent: they become row facts and the printed answer is what it was without them. */
+/**
+ * Subagent identities and a template's rendered input are for the transcript, not the agent: they become row facts and the
+ * printed answer is what it was without them.
+ */
 export function adaptWorkbenchAgentCliResponse(input: AdaptInput): WorkbenchAgentCliAdaptedResponse {
+  const adapted = adaptWithIdentities(input);
+  const rendered = input.request.renderedInput;
+  return rendered ? { ...adapted, rowFacts: { ...adapted.rowFacts, [RENDERED_INPUT_ROW_FACT]: rendered } } : adapted;
+}
+
+function adaptWithIdentities(input: AdaptInput): WorkbenchAgentCliAdaptedResponse {
   const payload = input.httpOk ? parseRecord(input.text) : null;
   const identities = payload?.[SUBAGENT_IDENTITIES_KEY];
   if (!payload || !Array.isArray(identities)) return adaptResponse(input);

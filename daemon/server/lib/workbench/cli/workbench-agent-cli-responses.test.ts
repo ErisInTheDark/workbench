@@ -1,6 +1,7 @@
 /*
- * No production exports. Tests protect that transcript-only facts (subagent identities, a `tool-result` envelope's row facts)
- * reach the tool result's row metadata, never its structured content, while the answer an agent reads stays exactly what it was.
+ * No production exports. Tests protect that transcript-only facts (subagent identities, a `tool-result` envelope's row facts,
+ * a template's rendered input) reach the tool result's row metadata, never its structured content, while the answer an agent
+ * reads stays exactly what it was.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -44,6 +45,15 @@ test("a tool result carries its real structured result to the caller and its row
   const web = toWorkbenchToolCallResult(adapt("tool-result", { text: "results\n", structuredContent: { provider: "x", results: [] } }));
   assert.deepEqual(web.structuredContent, { provider: "x", results: [] });
   assert.equal(web._meta, undefined);
+});
+
+test("a templated call's row learns the text it sent; a plain call's row gains nothing", () => {
+  const templated = { ...request("subagent-create") };
+  Object.defineProperty(templated, "renderedInput", { enumerable: false, value: { message: "one task: sweep" } });
+  const rendered = adaptWorkbenchAgentCliResponse({ httpOk: true, request: templated, text: JSON.stringify({ threadId: "mira" }) });
+  assert.deepEqual(rendered.rowFacts, { renderedInput: { message: "one task: sweep" } });
+  assert.equal(rendered.stdout, adapt("subagent-create", { threadId: "mira" }).stdout, "the agent reads the same answer");
+  assert.equal(adapt("subagent-create", { threadId: "mira" }).rowFacts, undefined);
 });
 
 test("a wait that answered in plain text prints it unchanged", () => {

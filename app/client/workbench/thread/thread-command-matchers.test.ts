@@ -83,6 +83,26 @@ test("repo warming shares CLI and MCP presentation including refs and failure ou
   }
 });
 
+test("templated spawns and messages read the text they sent from their row, directly or through mcp_call", () => {
+  const brief = "one task: sweep the registrations";
+  const row = (tool: string, argumentsValue: JsonValue): Extract<ThreadItem, { type: "mcpToolCall" }> => ({
+    type: "mcpToolCall", id: tool, server: "wb", tool, status: "completed", arguments: argumentsValue, appContext: null, pluginId: null,
+    readOnlyHint: null, error: null, durationMs: 1,
+    result: { content: [{ type: "text", text: "ok\n" }], structuredContent: { renderedInput: { message: brief } }, _meta: null },
+  });
+  const message = (item: Extract<ThreadItem, { type: "mcpToolCall" }>) => {
+    const route = getWorkbenchMcpCommandRoute({ argumentsValue: item.arguments, item, server: item.server, tool: item.tool });
+    return route?.kind === "specialized" && (route.operation.kind === "subagent" || route.operation.kind === "message")
+      ? route.operation.operation.message : undefined;
+  };
+  const create = { messageFile: "briefs/worker.md", name: "Taffy", profileId: "haiku", title: "Sweep" };
+  assert.equal(message(row("subagent_create", create)), brief);
+  assert.equal(message(row("message_agent", { messageFile: "briefs/ping.md", name: "Taffy" })), brief);
+  assert.equal(message(row("mcp_call", { server: "wb", tool: "subagent_create", arguments: create })), brief);
+  // A plain message keeps its own text.
+  assert.equal(message(row("message_agent", { message: "hello", name: "Taffy" })), "hello");
+});
+
 test("adoption commands retain the source selector in transcript intent", () => {
   assert.deepEqual(parseGitArcCommand("wb git arc adopt --name mira")?.source, { name: "mira" });
   assert.deepEqual(parseGitArcCommand("wb git arc adopt --thread child-id")?.source, { threadId: "child-id" });
