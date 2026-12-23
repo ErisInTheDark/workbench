@@ -1635,11 +1635,31 @@ test("workspace retention defers a whole thread before pruning any repository me
   ]);
   assert.deepEqual(result.deferredIdentities, [{ threadId: "deferred" }]);
   assert.deepEqual(pruned, ["C:/repo/api:eligible", "C:/repo/web:eligible"]);
+  // Rows keep the root id they were written under, so every member sees all of them.
   assert.deepEqual(durableByRepository, [
-    { cwd: "C:/repo/api", proposalIds: ["api-proposal"] },
-    { cwd: "C:/repo/web", proposalIds: ["web-proposal"] },
+    { cwd: "C:/repo/api", proposalIds: ["api-proposal", "web-proposal"] },
+    { cwd: "C:/repo/web", proposalIds: ["api-proposal", "web-proposal"] },
   ]);
   assert.equal(result.prunedRefCount, 2);
+});
+
+test("landed proposal retention reaches durable rows filed under a root id the project renamed", async () => {
+  const project = createWorkspace("C:/repo/api", "C:/repo/web");
+  const calls: Array<{ cwd: string; durableProposalIds: string[] }> = [];
+  const controller = new WorkbenchWorkspaceGitArcController({
+    pruneLandedProposals: async ({ cwd, durableProposalIds }: { cwd: string; durableProposalIds: string[] }) => {
+      calls.push({ cwd, durableProposalIds });
+      return durableProposalIds.length;
+    },
+  } as unknown as WorkbenchGitCheckpointController, new WorkbenchThreadTransitionCoordinator(), async root => root);
+  await controller.pruneLandedProposals(project, [{
+    durableProposalIds: [{ proposalIds: ["before-rename"], rootId: "old-name" }, { proposalIds: ["after-rename"], rootId: "api" }],
+    threadId: "live",
+  }]);
+  assert.deepEqual(calls, [
+    { cwd: "C:/repo/api", durableProposalIds: ["before-rename", "after-rename"] },
+    { cwd: "C:/repo/web", durableProposalIds: ["before-rename", "after-rename"] },
+  ]);
 });
 
 function createNestedWorktreeController(options: { snapshots?: WorkbenchGitClaimSnapshot[] } = {}) {

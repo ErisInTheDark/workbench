@@ -581,20 +581,21 @@ export default class WorkbenchWorkspaceGitArcController {
     return members.some(isMachineMember) ? await this.callerMember(project, members, { threadId }) : null;
   }
 
-  /** Drops each repository's landed proposals for live threads, from the durable proposal ids its own roots hold. */
+  /**
+   * Drops each repository's landed proposals for live threads. Durable rows keep the root id they were written under,
+   * which a renamed root no longer has, so every repository gets all of a thread's durable ids; each only drops the
+   * committed proposals its own state holds.
+   */
   async pruneLandedProposals(
     project: AgentEndpointProjectResolution,
     identities: ReadonlyArray<{ durableProposalIds: Array<{ proposalIds: string[]; rootId: string }>; threadId: string }>,
   ) {
     const members = await this.resolveRepoMembers(project);
     for (const identity of identities) {
+      const proposalIds = identity.durableProposalIds.flatMap(({ proposalIds: ids }) => ids);
+      if (!proposalIds.length) continue;
       for (const member of members) {
-        const proposalIds = identity.durableProposalIds
-          .filter(({ rootId }) => member.roots.some(root => root.id === rootId))
-          .flatMap(({ proposalIds: ids }) => ids);
-        if (proposalIds.length) {
-          await this.local.pruneLandedProposals({ cwd: member.repoRoot, durableProposalIds: proposalIds, threadId: identity.threadId });
-        }
+        await this.local.pruneLandedProposals({ cwd: member.repoRoot, durableProposalIds: proposalIds, threadId: identity.threadId });
       }
     }
   }
@@ -612,23 +613,17 @@ export default class WorkbenchWorkspaceGitArcController {
       prunedRefCount: 0, registryEntryRemoved: false,
     };
     for (const identity of identities) {
+      // As for landed proposals: a renamed root's rows would otherwise never cover that repository's commits.
+      const durableProposalIds = (identity.durableProposalIds ?? []).flatMap(({ proposalIds }) => proposalIds);
       try {
         const values = await this.runMembers(
           members,
           async (member) => await this.local.pruneThreadHistory({
-            cwd: member.repoRoot,
-            durableProposalIds: (identity.durableProposalIds ?? [])
-              .filter(({ rootId }) => member.roots.some(root => root.id === rootId))
-              .flatMap(({ proposalIds }) => proposalIds),
-            threadId: identity.threadId,
+            cwd: member.repoRoot, durableProposalIds, threadId: identity.threadId,
           }),
           async (member) => {
             if (!await this.local.canPruneThreadHistory({
-              cwd: member.repoRoot,
-              durableProposalIds: (identity.durableProposalIds ?? [])
-                .filter(({ rootId }) => member.roots.some(root => root.id === rootId))
-                .flatMap(({ proposalIds }) => proposalIds),
-              threadId: identity.threadId,
+              cwd: member.repoRoot, durableProposalIds, threadId: identity.threadId,
             })) {
               throw new WorkspaceGitArcRetentionDeferredError();
             }
