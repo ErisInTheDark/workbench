@@ -25,6 +25,7 @@ import WorkbenchGitSidebar from "./git/WorkbenchGitSidebar";
 import ProjectSidebar from "./ProjectSidebar";
 import WorkbenchReloadPanel from "./reload/WorkbenchReloadPanel";
 import SidebarEdgeStacks from "./sidebar/SidebarEdgeStacks";
+import SidebarLoadingSkeleton from "./SidebarLoadingSkeleton";
 import useSidebarPointerHold from "./sidebar/use-sidebar-pointer-hold";
 import useSidebarPanelSlide from "./sidebar/use-sidebar-panel-slide";
 import { sidebarPanelForRoute, type WorkbenchSidebarPanel } from "./sidebar/sidebar-panel";
@@ -96,6 +97,9 @@ export default function WorkbenchSidebarPane ({
   const panel = preferences.panel;
   const slide = useSidebarPanelSlide(panel);
   const selection = useProjects.selection();
+  // An explicit route selection resolves to nothing until project facts first land; that is loading, not "none".
+  const projectsLanded = useProjects.landed();
+  const selectionLoading = !selection.selectionProjectIds.length && (selection.pending || !projectsLanded);
   const projectOrder = (selection.displayedLogicalProjects ?? physicalProjects).map(project => project.id);
   const toggleProject = (projectId: string) => navigate(
     createToggledProjectSelectionRoute(route, selection.selectionProjectIds, projectId, projectOrder),
@@ -194,13 +198,11 @@ export default function WorkbenchSidebarPane ({
                   preferenceKey="threadsOpen"
                   title="Threads"
                 >
-                  <WorkbenchThreadSidebar
+                  {selectionLoading ? <SidebarLoadingSkeleton ariaLabel="Loading threads" rows={5} /> : <WorkbenchThreadSidebar
                     attachedDaemonId={client.mounted?.networkClient?.snapshot().snapshot?.daemon?.daemonId ?? null}
                     chatTarget={selection.chatProject}
                     createProjectId={selection.createProjectId}
-                    emptySelectionMessage={route.selectedProjectIds === null
-                      ? selection.pending ? "Loading projects..." : "No projects have unarchived threads."
-                      : undefined}
+                    emptySelectionMessage={route.selectedProjectIds === null ? "No projects have unarchived threads." : undefined}
                     logicalProject={selection.selectedLogicalProject}
                     logicalProjects={selection.displayedLogicalProjects}
                     presentation={presentation?.data}
@@ -215,7 +217,7 @@ export default function WorkbenchSidebarPane ({
                       ? route.logical?.threadOwnerProjectId ?? (route.threadOwnerProjectId || route.projectId)
                       : viewedProjectId}
                     selectedProjectIds={selection.selectionProjectIds}
-                  />
+                  />}
                 </WorkbenchSidebarSectionDisclosure>
               </section>
             </div> : null}

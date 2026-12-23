@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - useProjects: read logical projects, groups, folders, summaries and the mounted client's project selection.
+ * - useProjects: read logical projects, groups, folders, summaries, whether facts first landed, and the mounted client's project selection.
  * - useProject: read one logical project by id; members read the project owning a folder location, one project's summary,
  *   and `contextual`, the project the surrounding content belongs to (see ContextualProjectProvider).
  * - ContextualProjectContext: the nearest provided ContextualProject.
@@ -44,6 +44,11 @@ useProjects.groups = function useProjectGroups(explicitClient?: WorkbenchClientC
 /** Daemon folder catalogues and unregistered folders; null until project facts first land. */
 useProjects.folders = function useProjectFolders(explicitClient?: WorkbenchClientController) {
   return useFacts(store => store.getFolders(), null, explicitClient);
+};
+
+/** True once the mounted client's first project facts arrived or failed; false before, and while none is mounted. */
+useProjects.landed = function useProjectsLanded(explicitClient?: WorkbenchClientController) {
+  return useFacts(store => store.getData() !== undefined || Boolean(store.getFailure()), false, explicitClient);
 };
 
 useProjects.threads = function useProjectThreads(explicitClient?: WorkbenchClientController) {
