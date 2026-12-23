@@ -787,7 +787,8 @@ export class WorkbenchAgentMcpRequestRegistry {
       const signal = AbortSignal.any([callerSignal, generation.controller.signal]);
       try {
         const response = await generation.execute(request, signal);
-        callerSignal.throwIfAborted();
+        // An ok answer finished its work, whether the caller or a reload aborted it meanwhile.
+        if (callerSignal.aborted && !response.ok) throw callerSignal.reason;
         if (!generation.controller.signal.aborted) return response;
         const reason = generation.controller.signal.reason;
         if (!isWorkbenchAgentMcpRuntimeReloadInterruption(reason)) throw reason;

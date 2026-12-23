@@ -1608,6 +1608,10 @@ export default class WorkbenchWorkspaceGitArcController {
       }
     }
     const selected = members.filter((member) => refs.has(member.repoRoot));
+    if (!selected.length && request.action === "arcStart") {
+      throw new GitArcRejectionError({ reason: "missingInactiveMembers" },
+        "This thread has no inactive plan to start; its arc may already be active.");
+    }
     let started = false;
     const blockedClaims: GitArcPlanClaimCollisionResult["collisions"] = [];
     const values = await this.runMembers(

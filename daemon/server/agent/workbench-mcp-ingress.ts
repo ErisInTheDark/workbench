@@ -314,7 +314,8 @@ async function callTool(options: WorkbenchMcpIngressOptions, call: WorkbenchMcpT
       const response = detached.execute
         ? await detached.execute(detached.request, detached.signal)
         : await registry.executeCommand(detached.request, detached.signal);
-      outcome = detached.signal.aborted ? { error: detached.signal.reason } : { response };
+      // An ok answer means the command finished its work, even if the call's deadline, a steer or a stop fired meanwhile.
+      outcome = detached.signal.aborted && !response.ok ? { error: detached.signal.reason } : { response };
     }
   } catch (error) {
     outcome = { error };

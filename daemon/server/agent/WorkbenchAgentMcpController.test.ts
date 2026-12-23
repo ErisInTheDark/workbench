@@ -2843,3 +2843,60 @@ test("declared waits survive runtime drain, release their generation and finish 
     await server.close();
   }
 });
+
+test("a long wait that answers ok as its deadline fires reports that answer; a failed answer then still reads as timed out", async () => {
+  const requestRegistry = new WorkbenchAgentMcpRequestRegistry();
+  const threadId = WorkbenchThreadIdSchema.parse("thread");
+  const deadlines: AbortController[] = [];
+  const executing = { next: deferred<void>() };
+  let answer = (): Response => new Response("message arrived");
+  const tools: WorkbenchProviderTools = {
+    caller: async () => ({ harness: "claude", threadId, cwd: process.cwd() }),
+    describe: async () => ({ shellDescription: "test" }),
+    patchClaims: async () => "",
+    transcript: {
+      start: async input => ({
+        threadId, turnId: "turn", itemId: input.tool, sourceId: "source", parentId: "source", tool: input.tool, arguments: {}, startedAt: 0,
+      }) as WorkbenchToolTranscriptReference,
+      finish: async () => {},
+      spilled: async () => {},
+    },
+  };
+  const controller = new WorkbenchAgentMcpController({
+    tools: () => tools, daemonOrigin: "http://127.0.0.1:4500", requestRegistry,
+    // The wait finishes its work in the same moment its deadline fires.
+    executeCommand: async (_request, signal) => {
+      executing.next.resolve();
+      await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+      return answer();
+    },
+    createWaitDeadline: () => {
+      const deadline = new AbortController();
+      deadlines.push(deadline);
+      return deadline.signal;
+    },
+  });
+  const server = await startController(controller);
+  const client = await connectClient(server.url);
+  const waitThroughDeadline = async () => {
+    const call = client.callTool({ name: "message_wait", arguments: { threadIds: ["other"], timeoutMs: 1_000 } });
+    await executing.next.promise;
+    executing.next = deferred<void>();
+    deadlines.at(-1)!.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
+    return await call;
+  };
+  try {
+    const answered = await waitThroughDeadline();
+    assert.equal(answered.isError, false);
+    assert.match(responseText(answered), /message arrived/u);
+
+    answer = () => new Response("wait failed", { status: 400 });
+    const timedOut = await waitThroughDeadline();
+    assert.equal(timedOut.isError, false);
+    assert.match(responseText(timedOut), /call message_wait again/u);
+  } finally {
+    requestRegistry.dispose();
+    await client.close();
+    await server.close();
+  }
+});

@@ -810,6 +810,30 @@ test("successful retiring command wins and executor shutdown stays terminal", as
   await assert.rejects(shuttingDown, /shutting down/u);
 });
 
+test("a command that answers ok as its caller aborts keeps that answer; a failed answer yields to the abort", async () => {
+  const registry = new WorkbenchAgentMcpRequestRegistry();
+  const owner = {};
+  const request = { method: "POST", path: "/api/git-checkpoint", responseKind: "git-arc-wait" } satisfies WorkbenchAgentCommandRequest;
+  let answer = new Response("started");
+  registry.activateCommandExecutor(owner, async (_request, signal) => {
+    await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+    return answer;
+  });
+  const deadline = new AbortController();
+  const started = registry.executeCommand(request, deadline.signal);
+  await Promise.resolve();
+  deadline.abort(new Error("deadline"));
+  assert.equal(await (await started).text(), "started");
+
+  answer = new Response("wait failed", { status: 400 });
+  const stopped = new AbortController();
+  const failed = registry.executeCommand(request, stopped.signal);
+  await Promise.resolve();
+  stopped.abort(new Error("deadline"));
+  await assert.rejects(failed, /deadline/u);
+  registry.releaseCommandExecutor(owner);
+});
+
 test("prepared shells wait through an exec reload gap for the current runner, and only their caller cancels", async () => {
   const registry = new WorkbenchAgentMcpRequestRegistry();
   const run: WorkbenchShellRun = { kind: "approved", label: "build", expensive: false, request: {
