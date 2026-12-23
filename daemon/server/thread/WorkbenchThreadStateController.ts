@@ -1167,10 +1167,11 @@ export default class WorkbenchThreadStateController {
     return this.naturallyOrderedEntries(state).find(entry => entry.entryKind !== "draft" && entry.threadId === threadId) ?? null;
   }
 
-  async getCanonicalThreadEntry(projectId: ProjectId, threadId: WorkbenchThreadId) {
+  async getCanonicalThreadEntry(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<WorkbenchThreadStateEntry | null> {
     projectId = this.canonicalProjectId(projectId);
     const state = await this.getProject(projectId);
-    return [...state.entries.values()].find(entry => entry.entryKind !== "draft" && entry.threadId === threadId) ?? null;
+    const entry = state.entries.get(getThreadDisplayThreadKey(threadId));
+    return entry && entry.entryKind !== "draft" ? entry : null;
   }
 
   /** `turnId` is the canonical live turn the agent reported from; without one the status lands on the lifecycle's turn. */
