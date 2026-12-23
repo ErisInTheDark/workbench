@@ -4,11 +4,13 @@
  */
 import { z } from "workbench-shared/schema";
 import { DELEGATED_MANAGE_OPERATIONS as MANAGE_OPERATIONS } from "workbench-shared/workbench/thread/thread-grants";
+import {
+  CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG, ConfirmBlockUntilUserAvailabilityField, UserAvailability,
+} from "workbench-shared/workbench/thread/user-availability";
 import { WorkbenchAgentCommandFlags } from "./workbench-agent-command-arguments";
 import { defineWorkbenchAgentCommand, postWorkbenchAgentCommand } from "./workbench-agent-command-definition";
 
 const requiredText = z.string().trim().min(1);
-const confirm = { confirmBlockUntilUserAvailability: z.literal(true).optional() };
 const ASKS = "Asks you unless this thread holds that action's grant.";
 
 function caller(callerThreadId: string | null) {
@@ -22,27 +24,25 @@ function act(options: {
   parse(flags: WorkbenchAgentCommandFlags): Record<string, unknown>;
   flags: ConstructorParameters<typeof WorkbenchAgentCommandFlags>[1];
 }) {
-  const inputSchema = z.object({ ...options.input, ...confirm }).strict();
+  const inputSchema = z.object({ ...options.input, ...ConfirmBlockUntilUserAvailabilityField }).strict();
   return defineWorkbenchAgentCommand({
     description: `${options.description} ${ASKS}`,
     helpGroups: ["thread"],
     mcpDeferred: true,
     words: ["act", options.word],
-    usage: `${options.usage} [--confirm-block-until-user-availability]`,
+    usage: `${options.usage} [${CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG}]`,
     inputSchema,
     parseCliArgs(args) {
       const flags = new WorkbenchAgentCommandFlags(args, {
-        ...options.flags, boolean: [...options.flags?.boolean ?? [], "--confirm-block-until-user-availability"],
+        ...options.flags, boolean: [...options.flags?.boolean ?? [], CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG],
       });
-      return inputSchema.parse({
-        ...options.parse(flags), ...flags.has("--confirm-block-until-user-availability") ? { confirmBlockUntilUserAvailability: true } : {},
-      });
+      return inputSchema.parse({ ...options.parse(flags), ...UserAvailability.cliInput(flags) });
     },
     buildRequest(input, { callerThreadId, cwd }) {
-      const { confirmBlockUntilUserAvailability, ...request } = input as Record<string, unknown>;
+      const { confirm_block_until_user_availability: confirmed, ...request } = input as z.infer<typeof inputSchema>;
       return postWorkbenchAgentCommand("/api/act", {
         callerThreadId: caller(callerThreadId), cwd, request: { action: options.word, ...request },
-        ...confirmBlockUntilUserAvailability === true ? { confirmBlockUntilUserAvailability: true } : {},
+        ...UserAvailability.body({ confirm_block_until_user_availability: confirmed }),
       });
     },
   });
