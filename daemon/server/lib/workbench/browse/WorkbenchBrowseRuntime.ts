@@ -19,6 +19,7 @@ import type { ResolvedProject } from "../../project";
 import type { WorkbenchBrowseCommandRequest, WorkbenchBrowseCommandResponse } from "workbench-shared/types";
 import { lowerAgentProcessPriority } from "../../../process-helpers";
 import { retireProcessTreeStartedBy } from "../../../owned-process-retirement";
+import { abandonOnAbort } from "workbench-shared/process/abandon-on-abort";
 import { logProcess } from "workbench-shared/process/process-log";
 import type { AgentEndpointProjectResolver } from "../project/agent-endpoint-project";
 import type { WorkbenchBrowseAgentCommand } from "./actions/browse-action-registry";
@@ -96,24 +97,13 @@ function remainingTimeout(deadline: number, session: string) {
 }
 
 const waitForCaller: WorkbenchBrowseCallerWaiter = async (completion, { deadline, message, signal }) => {
-  const timeoutMs = Math.max(1, deadline - Date.now());
-  if (signal?.aborted) throw signal.reason;
-  return await new Promise((resolve, reject) => {
-    let settled = false;
-    const finish = (operation: () => void) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", abort);
-      operation();
-    };
-    const abort = () => finish(() => reject(signal?.reason ?? new Error("Browse request cancelled.")));
-    const timer = setTimeout(() => finish(() => reject(
-      new WorkbenchBrowseDaemonTimeoutError(message),
-    )), timeoutMs);
-    signal?.addEventListener("abort", abort, { once: true });
-    void completion.then((value) => finish(() => resolve(value)), (error) => finish(() => reject(error)));
-  });
+  const expiry = new AbortController();
+  const timer = setTimeout(() => expiry.abort(new WorkbenchBrowseDaemonTimeoutError(message)), Math.max(1, deadline - Date.now()));
+  try {
+    return await abandonOnAbort(completion, signal ? AbortSignal.any([signal, expiry.signal]) : expiry.signal);
+  } finally {
+    clearTimeout(timer);
+  }
 };
 
 function isObservationRequest(request: BrowseRuntimeRequest) {

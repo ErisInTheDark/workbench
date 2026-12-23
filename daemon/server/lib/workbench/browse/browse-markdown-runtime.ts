@@ -15,6 +15,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 
+import { abandonOnAbort } from "workbench-shared/process/abandon-on-abort";
 import type { WorkbenchBrowseCommandResponse } from "workbench-shared/types";
 import type WorkbenchBrowseDownloadMonitor from "./WorkbenchBrowseDownloadMonitor";
 import { killProcessTree } from "../../../process-helpers";
@@ -237,22 +238,6 @@ async function runBrowseMarkdownProcess(
   });
 }
 
-async function waitWithAbort<TValue>(promise: Promise<TValue>, signal: AbortSignal) {
-  if (signal.aborted) throw signal.reason;
-  return await new Promise<TValue>((resolve, reject) => {
-    const abort = () => {
-      cleanup();
-      reject(signal.reason);
-    };
-    const cleanup = () => signal.removeEventListener("abort", abort);
-    signal.addEventListener("abort", abort, { once: true });
-    void promise.then(
-      (value) => { cleanup(); resolve(value); },
-      (error) => { cleanup(); reject(error); },
-    );
-  });
-}
-
 export async function runBrowseMarkdownFileCommand(
   context: BrowseMarkdownFileRuntimeContext,
   command: string,
@@ -327,7 +312,7 @@ export async function runBrowseMarkdownDownloadCommand(context: BrowseMarkdownFi
     return fail("wait download does not support additional arguments.");
   }
   try {
-    const download = await waitWithAbort(context.downloadMonitor.waitForDownload(), context.signal);
+    const download = await abandonOnAbort(context.downloadMonitor.waitForDownload(), context.signal);
     return { durationMs: Date.now() - startedAt, exitCode: 0, ok: true, stderr: "", stdout: `${JSON.stringify(download)}\n` };
   } catch (error) {
     return fail(error instanceof Error ? error.message : String(error));

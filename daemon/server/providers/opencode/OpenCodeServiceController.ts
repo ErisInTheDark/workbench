@@ -7,6 +7,7 @@
  *   an unreachable service, stops that end running sessions first so OpenCode never resumes them itself, config reloads of
  *   a live service (it runs without OpenCode's crashing file watcher), and model warming.
  */
+import { abandonOnAbort } from "workbench-shared/process/abandon-on-abort";
 import { logProcess, type ProcessLogPort } from "workbench-shared/process/process-log";
 import type { OpenCodeClient } from "@opencode/client";
 import type { Endpoint, EnsureOptions, StopOptions } from "@opencode/client/service";
@@ -80,25 +81,6 @@ function serviceEnvironment(
     WORKBENCH_DATA_ROOT: resolveWorkbenchDataRoot({ environment }),
     XDG_STATE_HOME: serviceStateHome,
   };
-}
-
-async function awaitWhileActive<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return await promise;
-  signal.throwIfAborted();
-  return await new Promise<T>((resolve, reject) => {
-    const abort = () => reject(signal.reason);
-    signal.addEventListener("abort", abort, { once: true });
-    void promise.then(
-      value => {
-        signal.removeEventListener("abort", abort);
-        resolve(value);
-      },
-      error => {
-        signal.removeEventListener("abort", abort);
-        reject(error);
-      },
-    );
-  });
 }
 
 function companionFailure(
@@ -189,7 +171,7 @@ export default class OpenCodeServiceController {
     const acquiring = this.acquiring ??= this.create().finally(() => {
       this.acquiring = null;
     });
-    return await awaitWhileActive(acquiring, signal);
+    return await abandonOnAbort(acquiring, signal);
   }
 
   async readModelCatalog(directory?: string, options?: WorkbenchListModelsOptions) {

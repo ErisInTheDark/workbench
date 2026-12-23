@@ -4,6 +4,7 @@
  *   successful refreshes spaced five minutes apart, last good values served while a refresh runs, and nothing kept
  *   across a key or account change or after disposal, which waits for in-flight requests to abort.
  */
+import { abandonOnAbort } from "workbench-shared/process/abandon-on-abort";
 import providerAccountFingerprint from "../../../provider-account-fingerprint";
 import type { CommandCodeQuota, CommandCodeQuotaResult } from "../../opencode-workbench-rpc";
 import type { OpenCodeProviderCredential } from "./provider-credential";
@@ -79,7 +80,7 @@ export default class CommandCodeQuotaController {
     }
     if (state.quota) return { ok: true, quota: state.quota };
     if (!state.refreshing) return failure("request", "Command Code billing is temporarily unavailable.");
-    return await abandonable(state.refreshing, signal);
+    return await abandonOnAbort(state.refreshing, signal);
   }
 
   /** Settles once no refresh is in flight. */
@@ -179,14 +180,4 @@ export default class CommandCodeQuotaController {
     state.subscription = null;
     state.quota = null;
   }
-}
-
-function abandonable<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
-  if (!signal) return work;
-  if (signal.aborted) return Promise.reject(signal.reason);
-  return new Promise<T>((resolve, reject) => {
-    const abandon = () => reject(signal.reason);
-    signal.addEventListener("abort", abandon, { once: true });
-    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", abandon));
-  });
 }

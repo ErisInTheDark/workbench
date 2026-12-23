@@ -232,6 +232,7 @@ test("loaded modules and hostile boundaries generate narrow source ownership wit
 /** Shared process and reload plumbing any provider harness may own. */
 const HARNESS_PLUMBING = [
   "daemon/server/runtime/ReloadableNode.ts",
+  "shared/process/abandon-on-abort.ts",
   "shared/process/process-log.ts",
   "shared/process/terminal-style.ts",
   "shared/reload/ReloadableNode.ts",

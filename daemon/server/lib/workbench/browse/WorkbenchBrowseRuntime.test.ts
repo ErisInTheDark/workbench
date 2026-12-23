@@ -6,6 +6,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { captureTestOutput } from "../../../../../test/capture-test-output.mts";
+import { captureUnhandledRejections } from "../../../../../test/capture-unhandled-rejections.mts";
+import { abandonOnAbort } from "workbench-shared/process/abandon-on-abort";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 import type { BrowseJsonValue, WorkbenchBrowseAgentCommand } from "./actions/session-actions.ts";
 import {
@@ -43,12 +45,13 @@ class ControlledCallerWait {
   timeoutNextCompletion = false;
 
   readonly wait: WorkbenchBrowseCallerWaiter = async (completion, { message, signal }) => {
-    if (signal?.aborted) throw signal.reason;
     if (this.timeoutNextCompletion && !message.includes("previous command")) {
       this.timeoutNextCompletion = false;
-      throw new WorkbenchBrowseDaemonTimeoutError(message);
+      const expired = new AbortController();
+      expired.abort(new WorkbenchBrowseDaemonTimeoutError(message));
+      return await abandonOnAbort(completion, expired.signal);
     }
-    return await completion;
+    return await abandonOnAbort(completion, signal);
   };
 }
 
@@ -304,6 +307,20 @@ test("ordinary observation timeout never retires the session", async () => {
 
   await assert.rejects(runtime.status("research"), WorkbenchBrowseDaemonTimeoutError);
   assert.deepEqual(client.cleaned, []);
+});
+
+test("a cancelled caller never orphans the daemon request it already started", async (context) => {
+  const rejections = captureUnhandledRejections(context);
+  const client = new FakeBrowseTransport();
+  const closed = deferred<BrowseJsonValue>();
+  client.request = async () => await closed.promise;
+  const runtime = createRuntime({ client });
+  const cancelled = new AbortController();
+  cancelled.abort(new Error("caller went away"));
+
+  await assert.rejects(runtime.status("research", 1_000, cancelled.signal), /caller went away/u);
+  closed.reject(new Error("Browse daemon session research closed without a complete response."));
+  assert.deepEqual(await rejections.settled(), []);
 });
 
 test("force stop preserves runtime records when retirement fails", async (context) => {
