@@ -60,6 +60,21 @@ test("one shared failure, such as a failed before hook, prints its details once 
   assert.match(output, /FAILURES \(4\)/u);
 });
 
+test("the same error thrown from each test's own call site prints its details once", async () => {
+  const { default: report } = await import("./concise-test-reporter.mjs");
+  const thrownAt = (line: number) => Object.assign(new Error("unsealed-sentinel"), {
+    stack: `Error: unsealed-sentinel\n    at fixture (f.test.ts:22:3)\n    at TestContext.<anonymous> (f.test.ts:${line}:46)`,
+  });
+  let output = "";
+  for await (const line of report((async function* () {
+    for (const [index, name] of ["first", "second"].entries()) {
+      yield { type: "test:fail", data: { file: "f.test.ts", name, details: { duration_ms: 1, error: thrownAt(100 + index) } } };
+    }
+  })())) output += line;
+  assert.equal(output.split("unsealed-sentinel").length - 1, 1, output);
+  assert.match(output, /FAIL f\.test\.ts :: second[^\n]*\n[^\n]*same failure as f\.test\.ts :: first/u);
+});
+
 test("a bundler build failure reports one line per error and note, without its stack-laden source excerpts", async () => {
   const { default: report } = await import("./concise-test-reporter.mjs");
   const stackNoise = "\n    at stack-sentinel (internal.js:1:1)";

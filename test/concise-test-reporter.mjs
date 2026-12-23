@@ -24,6 +24,7 @@ function testName(data) {
 }
 
 const ANSI = /\x1b\[[0-9;]*m/gu;
+const STACK_FRAME = /^\s+at /u;
 
 function messageLocation(location) {
   return typeof location?.file === "string" ? `${location.file}:${location.line}:${location.column}: ` : "";
@@ -105,11 +106,13 @@ export default async function* conciseTestReporter(source) {
       if (event.type === "test:fail") {
         counts.fail += 1;
         const text = errorText(data);
-        const firstReport = reported.get(text);
+        // A shared fixture throws one error from each test's own call site, so its stack frames never decide sameness.
+        const sameness = text.split("\n").filter(line => !STACK_FRAME.test(line)).join("\n");
+        const firstReport = reported.get(sameness);
         const header = `FAIL ${location(data)} :: ${testName(data)} (${elapsed.toFixed(1)}ms)\n`;
         if (firstReport) yield `${header}[same failure as ${firstReport}]\n`;
         else {
-          reported.set(text, `${location(data)} :: ${testName(data)}`);
+          reported.set(sameness, `${location(data)} :: ${testName(data)}`);
           const bounded = boundedFailure(text, FAILURE_TOTAL_LIMIT - failureCharacters);
           failureCharacters += bounded.text.length;
           const truncation = bounded.omitted > 0 ? `\n[truncated ${bounded.omitted} failure characters]` : "";
