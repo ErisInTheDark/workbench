@@ -60,10 +60,13 @@ function useSlice<Name extends ThreadSliceName>(store: ThreadStore | null, name:
 }
 
 function useThreadStore(projectId: string, target: WorkbenchThreadRouteTarget | null, interest: ThreadInterest, explicitClient?: WorkbenchClientController) {
-  const client = useWorkbenchClientController(explicitClient);
+  const mounted = useWorkbenchClientController(explicitClient).mounted;
   const bindable = target && target.kind !== "new"
     && (target.kind === "draft" || projectId || target.kind === "provider" || target.kind === "subagent") ? target : null;
-  const store = bindable ? client.mounted?.getThreadStore(projectId, bindable) ?? null : null;
+  // Stores key by the thread's owner once it is known, so a landing owner moves every consumer onto one store.
+  const readStore = useCallback(() => bindable ? mounted?.getThreadStore(projectId, bindable) ?? null : null,
+    [bindable, mounted, projectId]);
+  const store = useSyncExternalStore(mounted?.subscribeChanges ?? EMPTY_SUBSCRIBE, readStore, readStore);
   // The lease lives with the summary subscription, so mounting starts the feed and unmounting releases it.
   const subscribe = useCallback((listener: () => void) => {
     if (!store) return () => {};
