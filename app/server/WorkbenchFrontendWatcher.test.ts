@@ -1,5 +1,6 @@
 /*
- * No production exports. Tests protect native rebuild admission, trailing changes, failures and retirement.
+ * No production exports. Tests protect native rebuild admission (shared code only as bundle input), style refresh
+ * demands, trailing changes, failures and retirement.
  */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -15,6 +16,7 @@ function fixture() {
   const callbacks = new Map<string, parcelWatcher.SubscribeCallback>();
   const errors: Error[] = [];
   let rebuilds = 0;
+  const styles: boolean[] = [];
   let rebuild: () => Promise<void> = async () => {};
   let completed = Promise.withResolvers<void>();
   const watcher = new WorkbenchFrontendWatcher({
@@ -24,11 +26,11 @@ function fixture() {
       callbacks.set(directory, callback);
       return { async unsubscribe() { callbacks.delete(directory); } };
     },
-    rebuild: async () => { rebuilds++; await rebuild(); completed.resolve(); },
+    rebuild: async changes => { rebuilds++; styles.push(changes.styles); await rebuild(); completed.resolve(); },
     onError: error => { errors.push(error); completed.resolve(); },
   });
   return {
-    root, watcher, callbacks, errors,
+    root, watcher, callbacks, errors, styles,
     get rebuilds() { return rebuilds; },
     setRebuild(next: () => Promise<void>) { rebuild = next; },
     event(relative: string, type: parcelWatcher.EventType = "update") {
@@ -51,6 +53,44 @@ test("native events rebuild sources and missing imports but ignore output and re
   assert.equal(target.rebuilds, 2);
 });
 
+test("shared edits rebuild only bundle inputs (any after a failed build), without restyling; client edits restyle", async context => {
+  const target = fixture();
+  context.after(() => target.watcher.close());
+  await target.watcher.start();
+  await target.watcher.updateDependencies(["shared/bundled.ts"], [], true);
+  target.event("shared/daemon-only.ts");
+  assert.equal(target.rebuilds, 1, "an edit to shared code the bundle never reads rebuilt it");
+
+  for (const [relative, type] of [["shared/bundled.ts", "update"], ["shared/new-module.ts", "create"], ["app/client/view.tsx", "update"]] as const) {
+    const completion = target.completion();
+    target.event(relative, type);
+    await completion;
+  }
+  assert.deepEqual(target.styles, [true, false, false, true]);
+
+  await target.watcher.updateDependencies([], [], false);
+  const fixed = target.completion();
+  target.event("shared/daemon-only.ts");
+  await fixed;
+  assert.equal(target.rebuilds, 5, "after a failed build any shared edit may be the fix");
+});
+
+test("a failed rebuild still owes the styles it was asked to refresh", async context => {
+  const target = fixture();
+  context.after(() => target.watcher.close());
+  await target.watcher.start();
+  await target.watcher.updateDependencies(["shared/bundled.ts"], [], true);
+  target.setRebuild(async () => { throw new Error("tailwind failed"); });
+  const failed = target.completion();
+  target.event("app/client/view.tsx");
+  await failed;
+  target.setRebuild(async () => {});
+  const recovered = target.completion();
+  target.event("shared/bundled.ts");
+  await recovered;
+  assert.deepEqual(target.styles, [true, true, true]);
+});
+
 test("changes during a rebuild collapse into one trailing rebuild and retirement drops queued work", async context => {
   const target = fixture();
   context.after(() => target.watcher.close());
@@ -59,7 +99,7 @@ test("changes during a rebuild collapse into one trailing rebuild and retirement
   target.setRebuild(async () => { entered.resolve(); await release.promise; });
   const starting = target.watcher.start();
   await entered.promise;
-  for (let index = 0; index < 10; index++) target.event("shared/source.ts");
+  for (let index = 0; index < 10; index++) target.event("app/client/source.ts");
   release.resolve();
   await starting;
   assert.equal(target.rebuilds, 2);

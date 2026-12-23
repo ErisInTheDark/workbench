@@ -164,10 +164,13 @@ export default class WorkbenchFrontendCompiler {
         root: this.repositoryRootPath,
         outputs: [this.outputDirectoryPath, this.workingDirectoryPath],
         subscribe: this.subscribeSources,
-        rebuild: async () => {
+        rebuild: async ({ styles }) => {
           signal.throwIfAborted();
-          await this.runTailwindOnce();
-          await this.captureStylesheetGeneration();
+          // A Tailwind run is a whole Node process; bundle-only changes keep the stylesheet they cannot change.
+          if (styles || !this.stylesheetOutput) {
+            await this.runTailwindOnce();
+            await this.captureStylesheetGeneration();
+          }
           await context.rebuild();
         },
         onError: error => {
@@ -321,7 +324,8 @@ export default class WorkbenchFrontendCompiler {
           startedAt = performance.now();
           resolutionDirectories = new Set();
         });
-        build.onResolve({ filter: /.*/ }, args => {
+        // Path imports only: bare ones name packages, and a file outside the repository is itself an input already watched.
+        build.onResolve({ filter: /^(?:\.|\/|[A-Za-z]:[\\/])/ }, args => {
           if (args.kind === "entry-point" || !args.resolveDir) return;
           // Observe resolution locations even when an import does not exist yet.
           if (args.path.startsWith(".") || path.isAbsolute(args.path)) {

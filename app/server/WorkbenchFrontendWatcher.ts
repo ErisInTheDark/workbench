@@ -1,18 +1,34 @@
 /*
  * Exports:
  * - WorkbenchFrontendWatcherOptions: native subscriptions, rebuild work and diagnostic boundaries.
- * - default WorkbenchFrontendWatcher: own event-driven frontend rebuilds and subscription retirement.
+ * - WorkbenchFrontendRebuild: what one rebuild must refresh.
+ * - default WorkbenchFrontendWatcher: own event-driven frontend rebuilds and subscription retirement; shared edits
+ *   rebuild only when the bundle reads them, and only client, package and config changes refresh styles.
  */
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import parcelWatcher from "@parcel/watcher";
 
+export interface WorkbenchFrontendRebuild {
+  /** Stylesheet sources may have changed: client files, packages or config. Bundle-only changes leave the CSS as it is. */
+  styles: boolean;
+}
+
 export interface WorkbenchFrontendWatcherOptions {
   root: string;
   outputs: readonly string[];
-  rebuild(): Promise<void>;
+  rebuild(changes: WorkbenchFrontendRebuild): Promise<void>;
   onError(error: Error): void;
   subscribe?: typeof parcelWatcher.subscribe;
+}
+
+/** Tailwind scans the client and reads packages; any change here may restyle. */
+const STYLE_ROOTS = ["app/client", "node_modules", "app/node_modules"];
+const CONFIG_FILES = ["package.json", "tsconfig.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "app/package.json", "app/tsconfig.json"];
+const SHARED_ROOT = "shared";
+
+function under(relative: string, root: string) {
+  return relative === root || relative.startsWith(`${root}/`);
 }
 
 function contains(parent: string, child: string) {
@@ -27,6 +43,9 @@ export default class WorkbenchFrontendWatcher {
   private dependencies = new Set<string>();
   private closed = false;
   private pending = false;
+  private stylesPending = false;
+  /** The last build succeeded, so `dependencies` lists every bundle input. */
+  private inputsComplete = false;
   private running: Promise<void> | null = null;
 
   constructor(private readonly options: WorkbenchFrontendWatcherOptions) {
@@ -42,6 +61,7 @@ export default class WorkbenchFrontendWatcher {
     await this.subscribe(this.root);
     if (this.closed) return;
     this.pending = true;
+    this.stylesPending = true;
     await this.run();
   }
 
@@ -74,6 +94,7 @@ export default class WorkbenchFrontendWatcher {
     }
     if (this.closed) return;
     this.dependencies = dependencies;
+    this.inputsComplete = successful;
     for (const [directory, subscription] of this.subscriptions) {
       if (directory === this.root || roots.includes(directory)) continue;
       this.subscriptions.delete(directory);
@@ -98,7 +119,14 @@ export default class WorkbenchFrontendWatcher {
           this.options.onError(error);
           return;
         }
-        if (!events.some(event => this.relevant(event))) return;
+        let relevant = false;
+        for (const event of events) {
+          const change = this.classify(event);
+          if (change === "none") continue;
+          relevant = true;
+          if (change === "styles") this.stylesPending = true;
+        }
+        if (!relevant) return;
         this.pending = true;
         if (!this.running) void this.run().catch(error => {
           this.options.onError(error instanceof Error ? error : new Error(String(error)));
@@ -110,15 +138,20 @@ export default class WorkbenchFrontendWatcher {
     else this.subscriptions.set(directory, subscription);
   }
 
-  private relevant(event: parcelWatcher.Event) {
+  /**
+   * Most of `shared` is daemon and app server code the bundle never reads, so an edit there rebuilds only when it is a
+   * bundle input. Shared files appearing or going still rebuild: an aliased import of one that did not exist yet is
+   * recorded nowhere else. After a failed build the inputs are unknown, so every shared edit may be its fix.
+   */
+  private classify(event: parcelWatcher.Event): "none" | "bundle" | "styles" {
     const absolute = path.resolve(event.path);
-    if (this.ignored.some(ignored => contains(ignored, absolute))) return false;
+    if (this.ignored.some(ignored => contains(ignored, absolute))) return "none";
     const relative = path.relative(this.root, absolute).replaceAll("\\", "/");
-    if (["app/client", "shared", "node_modules", "app/node_modules"].some(root => relative === root || relative.startsWith(`${root}/`))) return true;
-    if (["package.json", "tsconfig.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "app/package.json", "app/tsconfig.json"].includes(relative)) return true;
+    if (STYLE_ROOTS.some(root => under(relative, root)) || CONFIG_FILES.includes(relative)) return "styles";
+    if (under(relative, SHARED_ROOT) && (event.type !== "update" || !this.inputsComplete)) return "bundle";
     return [...this.dependencies].some(dependency => (
       contains(dependency, absolute) || (event.type !== "update" && contains(absolute, dependency))
-    ));
+    )) ? "bundle" : "none";
   }
 
   private run() {
@@ -136,7 +169,14 @@ export default class WorkbenchFrontendWatcher {
   private async drain() {
     while (this.pending && !this.closed) {
       this.pending = false;
-      await this.options.rebuild();
+      const styles = this.stylesPending;
+      this.stylesPending = false;
+      try { await this.options.rebuild({ styles }); }
+      catch (error) {
+        // A failed rebuild may not have refreshed the styles it was owed; the next one still owes them.
+        this.stylesPending ||= styles;
+        throw error;
+      }
     }
   }
 }
