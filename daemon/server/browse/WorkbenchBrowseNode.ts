@@ -37,8 +37,12 @@ class BrowseExecution implements DaemonBrowseExecution {
     this.runtime = new WorkbenchBrowseRuntime({ ...context.browseProjectResolvers, profileStore: this.profiles });
   }
 
-  async cleanupStaleInactiveSessions(options: Parameters<WorkbenchBrowseController["cleanupStaleInactiveSessions"]>[0]) {
-    if (this.controller) await this.controller.cleanupStaleInactiveSessions(options);
+  async stopThreadSessions(threadId: string) {
+    if (this.controller) await this.controller.stopThreadSessions(threadId);
+  }
+
+  async stopSettledThreadSessions(settled: (threadId: string) => Promise<boolean | null>) {
+    if (this.controller) await this.controller.stopSettledThreadSessions(settled);
   }
 
   async executeBrowseRequest(body: Buffer, signal: AbortSignal) {

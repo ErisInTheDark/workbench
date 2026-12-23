@@ -1,6 +1,9 @@
 /*
  * Exports:
- * - default WorkbenchBrowseSessionController: list, stop, forget and stale-clean Workbench-owned Browse sessions.
+ * - BROWSE_THREAD_SESSION_LIMIT: how many agent Browse sessions one thread may hold open at once.
+ * - BrowseOpenAdmission: whether a thread may open a session, and the warning its other open sessions earn.
+ * - default WorkbenchBrowseSessionController: admit, list, stop and forget Workbench-owned Browse sessions, and stop every
+ *   session of a settled thread.
  */
 import type {
   WorkbenchBrowseAgentResponse,
@@ -14,14 +17,17 @@ import type {
   WorkbenchBrowseSessionSource,
   WorkbenchBrowseSessionSummary,
 } from "workbench-shared/types";
+import { isVisBrowseSession } from "workbench-shared/workbench/vis/vis-contract";
 import type WorkbenchBrowseProfileStore from "./WorkbenchBrowseProfileStore";
 import type WorkbenchBrowseRuntime from "./WorkbenchBrowseRuntime";
 import type WorkbenchBrowseSessionRegistry from "./WorkbenchBrowseSessionRegistry";
 import type { WorkbenchBrowseSessionRecord } from "./WorkbenchBrowseSessionRegistry";
 
-const DEFAULT_BROWSE_TIMEOUT_MS = 120_000;
+export const BROWSE_THREAD_SESSION_LIMIT = 3;
 const MAX_SESSION_STATUS_PROBE_MS = 1_000;
 const SESSION_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,80}$/u;
+
+export type BrowseOpenAdmission = { admitted: true; warning: string | null } | { admitted: false; error: string };
 
 type BrowseProfilePort = Pick<WorkbenchBrowseProfileStore, "forgetPersistentSession">;
 type BrowseRegistryPort = Pick<WorkbenchBrowseSessionRegistry,
@@ -30,13 +36,11 @@ type BrowseRegistryPort = Pick<WorkbenchBrowseSessionRegistry,
   | "listByProjectId"
   | "listByThreadId"
   | "listOwnedThreadIds"
-  | "listStaleInactiveSessions"
-  | "markThreadActive"
-  | "markThreadInactive"
   | "remember"
 >;
 type BrowseRuntimePort = Pick<WorkbenchBrowseRuntime,
   | "inspectStatus"
+  | "isRunning"
   | "listRuntimeSessionNames"
   | "readRuntimePid"
   | "resolveExecutionContext"
@@ -75,39 +79,60 @@ export default class WorkbenchBrowseSessionController {
     this.registry = registry;
   }
 
-  async findStaleInactiveSessionStops({
-    olderThanMs,
-    readThreadActive,
-  }: {
-    olderThanMs: number;
-    readThreadActive: (threadId: string) => Promise<boolean | null>;
-  }): Promise<WorkbenchBrowseSessionControlRequest[]> {
-    const threadIds = await this.registry.listOwnedThreadIds();
-    for (const threadId of threadIds) {
-      const active = await readThreadActive(threadId);
-      if (active === null) {
-        continue;
-      }
-
-      if (active) {
-        await this.registry.markThreadActive(threadId);
-      } else {
-        await this.registry.markThreadInactive(threadId);
+  /**
+   * Registers `session` before it opens, so a failed open still leaves an owner, and counts the thread's other live agent
+   * sessions: some earn a warning, the limit refuses the open. Navigating a running session starts no browser, so it and
+   * vis-owned sessions skip the count; recorded sessions that no longer serve are retired instead of counted.
+   */
+  async admitOpen(
+    input: Parameters<WorkbenchBrowseSessionController["rememberSession"]>[0],
+    signal?: AbortSignal,
+  ): Promise<BrowseOpenAdmission> {
+    const counted = !isVisBrowseSession(input.name) && !(await this.runtime.isRunning(input.name, signal));
+    const open: string[] = [];
+    if (counted) {
+      for (const other of await this.registry.listByThreadId(input.threadId)) {
+        if (other.name === input.name || isVisBrowseSession(other.name)) continue;
+        if (await this.runtime.isRunning(other.name, signal)) {
+          open.push(other.name);
+        } else {
+          await this.runtime.stop(other.name, { force: true, signal });
+          await this.registry.forget(other.name);
+        }
       }
     }
+    if (open.length >= BROWSE_THREAD_SESSION_LIMIT) {
+      return {
+        admitted: false,
+        error: `Browse session ${input.name} was not opened: this thread already has ${open.length} open sessions `
+          + `(${open.join(", ")}). Stop one with browse_stop or reuse it.`,
+      };
+    }
+    await this.rememberSession(input);
+    return {
+      admitted: true,
+      warning: open.length
+        ? `Browse sessions ${open.join(", ")} are still open in this thread. Stop the ones you are done with (browse_stop) `
+          + `or reuse one; a thread holds at most ${BROWSE_THREAD_SESSION_LIMIT}.`
+        : null,
+    };
+  }
 
-    const staleSessions = await this.registry.listStaleInactiveSessions({
-      olderThanMs,
-    });
-    return staleSessions.flatMap((session) => session.threadId
-      ? [{
-        action: "stop",
-        force: true,
-        projectId: session.projectId,
-        session: session.name,
-        threadId: session.threadId,
-      } satisfies WorkbenchBrowseSessionControlRequest]
-      : []);
+  /** Stops every session a thread owns, its vis checks included; resolves how many it stopped. */
+  async stopThreadSessions(threadId: string, signal?: AbortSignal) {
+    let stopped = 0;
+    for (const session of await this.registry.listByThreadId(threadId)) {
+      if ((await this.runtime.stop(session.name, { signal })).stopped) stopped += 1;
+      await this.registry.forget(session.name);
+    }
+    return stopped;
+  }
+
+  /** Stops the sessions of owners that settled while nothing was following them; unknown owners keep theirs. */
+  async stopSettledThreadSessions(settled: (threadId: string) => Promise<boolean | null>, signal?: AbortSignal) {
+    for (const threadId of await this.registry.listOwnedThreadIds()) {
+      if (await settled(threadId) === true) await this.stopThreadSessions(threadId, signal);
+    }
   }
 
   async cleanupThreadSessions({
@@ -310,11 +335,7 @@ export default class WorkbenchBrowseSessionController {
     const startedAt = Date.now();
     let result: WorkbenchBrowseCommandResponse;
     try {
-      const stopped = await this.runtime.stop(request.session, {
-        force: request.force === true,
-        signal,
-        timeoutMs: request.timeoutMs ?? DEFAULT_BROWSE_TIMEOUT_MS,
-      });
+      const stopped = await this.runtime.stop(request.session, { force: request.force === true, signal });
       result = {
         durationMs: Date.now() - startedAt,
         exitCode: 0,
@@ -391,7 +412,6 @@ export default class WorkbenchBrowseSessionController {
     return {
       browserConnected: status.browserConnected,
       cwd: record?.cwd ?? null,
-      inactiveSince: record?.inactiveSince ?? null,
       initialized: status.initialized,
       lastActionAt: record?.lastActionAt ?? null,
       mode: record?.mode ?? status.mode,

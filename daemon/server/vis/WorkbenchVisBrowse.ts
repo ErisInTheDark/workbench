@@ -15,7 +15,7 @@ import { pathToFileURL } from "node:url";
 import { z } from "workbench-shared/schema";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchBrowseAgentScriptInlineRequest, WorkbenchBrowseCommandResponse } from "workbench-shared/types";
-import { formatVisScreenshotResult, type VisCheckView, type VisColorScheme } from "workbench-shared/workbench/vis/vis-contract";
+import { formatVisScreenshotResult, visBrowseSessionName, type VisCheckView, type VisColorScheme } from "workbench-shared/workbench/vis/vis-contract";
 import {
   frameVisDocument, hostVisFrame, VIS_FRAME_MAX_HEIGHT, VIS_FRAME_SETTLE_LIMIT_MS, VIS_HOST_GRADE_GLOBAL, VIS_HOST_SETTLED_GLOBAL, type VisFrameSettle,
 } from "workbench-shared/workbench/vis/vis-frame";
@@ -77,10 +77,6 @@ export default class WorkbenchVisBrowse {
     this.#log = options.log;
   }
 
-  static sessionName(sessionId: string) {
-    return `vis-${sessionId.slice(0, 8)}`;
-  }
-
   static async checkStopResponse(response: Response) {
     const parsed = conformToZodSchema(z.object({
       error: z.string().optional(),
@@ -132,9 +128,9 @@ export default class WorkbenchVisBrowse {
   async end(target: Pick<BrowseOwner, "sessionId" | "threadId" | "cwd">, options: { strict?: boolean } = {}) {
     const failures: Error[] = [];
     try {
-      await this.#port.stop({ session: WorkbenchVisBrowse.sessionName(target.sessionId), threadId: target.threadId, cwd: target.cwd });
+      await this.#port.stop({ session: visBrowseSessionName(target.sessionId), threadId: target.threadId, cwd: target.cwd });
     } catch (error) {
-      this.#log({ source: "VIS", subject: `browser ${WorkbenchVisBrowse.sessionName(target.sessionId)} stop`, status: "failed", error });
+      this.#log({ source: "VIS", subject: `browser ${visBrowseSessionName(target.sessionId)} stop`, status: "failed", error });
       failures.push(error instanceof Error ? error : new Error(String(error)));
     }
     try {
@@ -252,7 +248,7 @@ export default class WorkbenchVisBrowse {
     const response = await this.#port.execute({
       cwd: target.cwd,
       threadId: target.threadId,
-      session: WorkbenchVisBrowse.sessionName(target.sessionId),
+      session: visBrowseSessionName(target.sessionId),
       mode: "headless",
       // The agent checks its own work; the user sees the vis itself, not these screenshots.
       hiddenScreenshots: true,

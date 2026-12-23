@@ -56,7 +56,7 @@ function createController(
   };
   return new WorkbenchBrowseController(results, new WorkbenchBrowseRuntime(unusedProjectResolvers), {
     controlSession: async () => ({ result: null, session: null, stopped: false }),
-    findStaleInactiveSessionStops: async () => [],
+    stopSettledThreadSessions: async () => undefined,
     handle: async (_body, signal) => {
       await onHandle(signal);
       return Response.json({ ok: true });
@@ -79,7 +79,7 @@ test("expired identity lookup cannot launch work after rollback resumes admissio
     handle: async () => { executions++; return Response.json({ ok: true }); },
     listSessions: async () => ({ generatedAt: "", projectId: null, sessions: [] }),
     controlSession: async () => ({ result: null, session: null, stopped: false }),
-    findStaleInactiveSessionStops: async () => [], waitForIdle: async () => {},
+    stopSettledThreadSessions: async () => undefined, waitForIdle: async () => {},
   }, {
     nativeTarget: async () => { entered.resolve(); await release.promise; return { threadId: fixtureIdentitySchemas.NativeThreadIdSchema.parse("native") }; },
     publicThreadId: async () => fixtureIdentityValues.WorkbenchThreadId["public"],
@@ -196,7 +196,7 @@ test("Browse translates only declared targets and returns public session identit
   const received: object[] = [];
   const session: WorkbenchBrowseSessionSummary = {
     name: "default", threadId: "native", projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"),
-    browserConnected: null, cwd: null, inactiveSince: null, initialized: null, lastActionAt: null,
+    browserConnected: null, cwd: null, initialized: null, lastActionAt: null,
     mode: null, pid: null, projectRootPath: null, source: "registry", state: "unknown", statusError: null,
   };
   const identity = {
@@ -218,7 +218,7 @@ test("Browse translates only declared targets and returns public session identit
     handle: async (body) => { received.push(JSON.parse(body.toString())); return Response.json({ ok: true }); },
     listSessions: async (request) => { received.push(request); return { generatedAt: "", projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"), sessions: [session] }; },
     controlSession: async (request) => { received.push(request); return { result: null, session, stopped: true }; },
-    findStaleInactiveSessionStops: async () => [], waitForIdle: async () => {},
+    stopSettledThreadSessions: async () => undefined, waitForIdle: async () => {},
   }, identity);
   const signal = new AbortController().signal;
   const action = { action: "evaluate", threadId: "public", cwd: "C:/repo", expression: '({threadId:"public"})' };
@@ -259,7 +259,7 @@ test("Browse reload waits for admitted identity lookups and rejects later comman
       handle: async () => Response.json({ ok: true }),
       listSessions: async () => ({ generatedAt: "", projectId: null, sessions: [] }),
       controlSession: async () => ({ result: null, session: null, stopped: false }),
-      findStaleInactiveSessionStops: async () => [], waitForIdle: async () => {},
+      stopSettledThreadSessions: async () => undefined, waitForIdle: async () => {},
     }, {
       nativeTarget: async () => { entered.resolve(); await gate.promise; return { threadId: fixtureIdentitySchemas.NativeThreadIdSchema.parse("native") }; },
       publicThreadId: async () => fixtureIdentityValues.WorkbenchThreadId["public"],

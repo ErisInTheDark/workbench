@@ -1168,6 +1168,30 @@ async function runBrowseAgentCommand(
   const command = normalized.command;
   const executionContext = projectExecution ?? await execution.runtime.resolveExecutionContext(command.commandRequest);
   execution.signal.throwIfAborted();
+  const sessionFacts = (session: string) => ({
+    cwd: executionContext.cwd,
+    mode: command.runtimeRequest.kind === "open" || command.runtimeRequest.kind === "command" ? command.runtimeRequest.mode : null,
+    name: session,
+    projectId: executionContext.projectId,
+    projectRootPath: executionContext.projectRootPath,
+    threadId: command.commandRequest.threadId,
+  });
+  const admission = command.runtimeRequest.kind === "open" && command.session
+    ? await execution.sessions.admitOpen(sessionFacts(command.session), execution.signal)
+    : null;
+  if (admission && !admission.admitted) {
+    return {
+      action: command.action,
+      args: command.commandRequest.args,
+      durationMs: Date.now() - startedAt,
+      error: admission.error,
+      exitCode: 1,
+      ok: false,
+      session: command.session ?? undefined,
+      stderr: "",
+      stdout: "",
+    };
+  }
   const result = await runBrowseRecording(
     command,
     { cwd: executionContext.cwd, signal: execution.signal, workspaceRootPaths: executionContext.workspaceRootPaths },
@@ -1200,21 +1224,13 @@ async function runBrowseAgentCommand(
     if (command.action === "stop") {
       await execution.sessions.forgetSession(command.session);
     } else {
-      await execution.sessions.rememberSession({
-        cwd: executionContext.cwd,
-        mode: command.runtimeRequest.kind === "open" || command.runtimeRequest.kind === "command"
-          ? command.runtimeRequest.mode
-          : null,
-        name: command.session,
-        projectId: executionContext.projectId,
-        projectRootPath: executionContext.projectRootPath,
-        threadId: command.commandRequest.threadId,
-      });
+      await execution.sessions.rememberSession(sessionFacts(command.session));
     }
   }
 
   return {
     ...result,
+    ...(result.ok && admission?.admitted && admission.warning ? { stdout: `${admission.warning}\n${result.stdout}` } : {}),
     action: command.action,
     args: command.commandRequest.args,
     session: command.session ?? undefined,
@@ -1462,8 +1478,8 @@ export default class WorkbenchBrowseRequestHandler {
     }
   }
 
-  async findStaleInactiveSessionStops(options: Parameters<WorkbenchBrowseSessionController["findStaleInactiveSessionStops"]>[0]) {
-    return await this.sessions.findStaleInactiveSessionStops(options);
+  async stopSettledThreadSessions(settled: (threadId: string) => Promise<boolean | null>, signal?: AbortSignal) {
+    await this.sessions.stopSettledThreadSessions(settled, signal);
   }
 
   async waitForIdle() {

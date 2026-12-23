@@ -24,7 +24,6 @@ import { logProcess } from "workbench-shared/process/process-log";
 const capabilitiesSchema = z.object({ browseRawCommandsEnabled: z.boolean().optional().default(false) });
 const sessionSchema = z.object({
   cwd: z.string().nullable().optional().default(null),
-  inactiveSince: z.string().nullable().optional().default(null),
   lastActionAt: z.string(),
   mode: z.enum(["headed", "headless"]).nullable(),
   name: z.string().min(1),
@@ -117,7 +116,7 @@ export default class WorkbenchExternalStorageMigration {
           case "runtime/browse-sessions.json": {
             for (const value of z.object({ sessions: z.array(sessionSchema) }).parse(parsed).sessions) {
               statements.push(insertRow(browseSessions, {
-                name: value.name, cwd: value.cwd, inactive_since: value.inactiveSince, last_action_at: value.lastActionAt,
+                name: value.name, cwd: value.cwd, last_action_at: value.lastActionAt,
                 mode: value.mode, project_id: value.projectId, project_root_path: value.projectRootPath, thread_id: value.threadId,
               }));
             }

@@ -1,78 +1,41 @@
 /*
  * Exports:
- * - BrowseSessionCleanupSupervisorOptions: injected thread-activity reader and cleanup timing knobs.
- * - default BrowseSessionCleanupSupervisor: long-lived daemon owner for stale Browse session cleanup.
+ * - BrowseSessionCleanupSupervisorOptions: thread settlement ports and the Browse stops they drive.
+ * - default BrowseSessionCleanupSupervisor: long-lived daemon owner that ends a thread's Browse sessions once it settles,
+ *   and at startup those of threads that settled meanwhile. Sessions never end for time or inactivity.
  */
 import { logProcess } from "workbench-shared/process/process-log";
 
 export interface BrowseSessionCleanupSupervisorOptions {
-  cleanupStaleInactiveSessions: (options: {
-    olderThanMs: number;
-    readThreadActive: (threadId: string) => Promise<boolean | null>;
-  }) => Promise<void>;
-  inactiveCleanupMs?: number;
-  intervalMs?: number;
-  readThreadActive: (threadId: string) => Promise<boolean | null>;
+  threads: {
+    /** Calls back with a thread's id whenever its state is published settled. */
+    onSettled(listener: (threadId: string) => void): () => void;
+    /** Whether the thread settled; null when it is unknown. */
+    settled(threadId: string): Promise<boolean | null>;
+  };
+  stopThreadSessions(threadId: string): Promise<void>;
+  stopSettledThreadSessions(settled: (threadId: string) => Promise<boolean | null>): Promise<void>;
 }
 
-const DEFAULT_BROWSE_SESSION_CLEANUP_POLL_MS = 3 * 60_000;
-const DEFAULT_BROWSE_SESSION_INACTIVE_CLEANUP_MS = 30 * 60_000;
-
 export default class BrowseSessionCleanupSupervisor {
-  private inFlight = false;
-  private readonly cleanupStaleInactiveSessions: BrowseSessionCleanupSupervisorOptions["cleanupStaleInactiveSessions"];
-  private readonly inactiveCleanupMs: number;
-  private readonly intervalMs: number;
-  private readonly readThreadActive: (threadId: string) => Promise<boolean | null>;
-  private timer: NodeJS.Timeout | null = null;
+  #unsubscribe: (() => void) | null = null;
 
-  constructor({
-    cleanupStaleInactiveSessions,
-    inactiveCleanupMs = DEFAULT_BROWSE_SESSION_INACTIVE_CLEANUP_MS,
-    intervalMs = DEFAULT_BROWSE_SESSION_CLEANUP_POLL_MS,
-    readThreadActive,
-  }: BrowseSessionCleanupSupervisorOptions) {
-    this.cleanupStaleInactiveSessions = cleanupStaleInactiveSessions;
-    this.inactiveCleanupMs = inactiveCleanupMs;
-    this.intervalMs = intervalMs;
-    this.readThreadActive = readThreadActive;
+  constructor(private readonly options: BrowseSessionCleanupSupervisorOptions) {}
+
+  start() {
+    if (this.#unsubscribe) return;
+    this.#unsubscribe = this.options.threads.onSettled(threadId => {
+      void this.options.stopThreadSessions(threadId).catch(error => {
+        logProcess({ source: "BROWSE", subject: `thread ${threadId} session cleanup`, status: "failed", error });
+      });
+    });
+    void this.options.stopSettledThreadSessions(threadId => this.options.threads.settled(threadId)).catch(error => {
+      logProcess({ source: "BROWSE", subject: "settled thread session sweep", status: "failed", error });
+    });
   }
 
   dispose() {
-    if (!this.timer) {
-      return;
-    }
-
-    clearInterval(this.timer);
-    this.timer = null;
-  }
-
-  async pollOnce() {
-    if (this.inFlight) {
-      return;
-    }
-
-    this.inFlight = true;
-    try {
-      await this.cleanupStaleInactiveSessions({
-        olderThanMs: this.inactiveCleanupMs,
-        readThreadActive: this.readThreadActive,
-      });
-    } finally {
-      this.inFlight = false;
-    }
-  }
-
-  start() {
-    if (this.timer) {
-      return;
-    }
-
-    const poll = () => void this.pollOnce().catch((error) => {
-      logProcess({ source: "BROWSE", subject: "session cleanup", status: "failed", error });
-    });
-    this.timer = setInterval(poll, this.intervalMs);
-    this.timer.unref?.();
-    poll();
+    this.#unsubscribe?.();
+    this.#unsubscribe = null;
   }
 }

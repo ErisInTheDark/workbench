@@ -297,7 +297,6 @@ export type WorkbenchBrowseSessionSource =
 export interface WorkbenchBrowseSessionSummary {
   browserConnected: boolean | null;
   cwd: string | null;
-  inactiveSince: string | null;
   initialized: boolean | null;
   lastActionAt: string | null;
   mode: WorkbenchBrowseSessionMode | null;

@@ -1,4 +1,4 @@
-/* No production exports. Protect durable session ownership and inactivity transitions. */
+/* No production exports. Protect durable session ownership. */
 import assert from "node:assert/strict";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
 import { test } from "node:test";
@@ -10,7 +10,7 @@ import WorkbenchBrowseSessionRegistry from "./WorkbenchBrowseSessionRegistry";
 import { insertRow } from "workbench-shared/database/workbench-database-statements";
 import { projectTables } from "workbench-shared/workbench/database/schema/project-schema";
 
-test("session updates preserve other owners and retain the first inactive timestamp", async () => {
+test("session updates keep omitted facts and forgetting one session leaves other owners", async () => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-browse-registry-");
   const root = temporary.path;
   const database = new WorkbenchDatabaseController({ databasePath: path.join(root, "workbench.sqlite3") });
@@ -21,14 +21,13 @@ test("session updates preserve other owners and retain the first inactive timest
     await Promise.all(["a", "b"].map(name => registry.remember({
       name, threadId: name, cwd: "/repo", mode: "headless", projectId: testProjectIds.repo, projectRootPath: "/repo",
     })));
-    await registry.markThreadInactive("a");
     now = 2000;
-    await registry.markThreadInactive("a");
-    const [inactive] = await registry.listStaleInactiveSessions({ now, olderThanMs: 1000 });
-    assert.equal(inactive.name, "a");
-    assert.equal(inactive.inactiveSince, new Date(1000).toISOString());
-    await registry.markThreadActive("a");
-    assert.deepEqual(await registry.listStaleInactiveSessions({ now, olderThanMs: 0 }), []);
+    await registry.remember({ name: "a", threadId: "c", cwd: null, mode: null, projectId: null, projectRootPath: null });
+    const [moved] = await registry.listByThreadId("c");
+    assert.deepEqual(moved, {
+      cwd: "/repo", lastActionAt: new Date(2000).toISOString(), mode: "headless", name: "a",
+      projectId: testProjectIds.repo, projectRootPath: "/repo", threadId: "c",
+    });
     await registry.forget("a");
     assert.deepEqual((await new WorkbenchBrowseSessionRegistry(database).list()).map(session => session.name), ["b"]);
   } finally {

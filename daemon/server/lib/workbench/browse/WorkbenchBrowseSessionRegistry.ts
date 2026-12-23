@@ -5,12 +5,11 @@
  */
 import type WorkbenchDatabaseController from "../../../database/WorkbenchDatabaseController";
 import type { WorkbenchBrowseSessionMode } from "workbench-shared/types";
-import { deleteRows, selectRows, updateRows, upsertRow } from "workbench-shared/database/workbench-database-statements";
+import { deleteRows, selectRows, upsertRow } from "workbench-shared/database/workbench-database-statements";
 import { browseSessions } from "../database/schema/browse-persistence-schema";
 
 export interface WorkbenchBrowseSessionRecord {
   cwd: string | null;
-  inactiveSince: string | null;
   lastActionAt: string;
   mode: WorkbenchBrowseSessionMode | null;
   name: string;
@@ -34,7 +33,7 @@ export default class WorkbenchBrowseSessionRegistry {
   async list(): Promise<WorkbenchBrowseSessionRecord[]> {
     const rows = await this.database.query(selectRows(browseSessions));
     return rows.map(row => ({
-      cwd: row.cwd, inactiveSince: row.inactive_since, lastActionAt: row.last_action_at,
+      cwd: row.cwd, lastActionAt: row.last_action_at,
       mode: row.mode, name: row.name, projectId: row.project_id, projectRootPath: row.project_root_path, threadId: row.thread_id,
     })).sort((left, right) => left.name.localeCompare(right.name));
   }
@@ -51,29 +50,7 @@ export default class WorkbenchBrowseSessionRegistry {
     return [...new Set((await this.list()).flatMap(session => session.threadId ? [session.threadId] : []))].sort();
   }
 
-  async listStaleInactiveSessions({ olderThanMs, now = this.now() }: { olderThanMs: number; now?: number }) {
-    return (await this.list()).filter(session => {
-      if (!session.threadId || !session.inactiveSince) return false;
-      const inactiveSince = Date.parse(session.inactiveSince);
-      return Number.isFinite(inactiveSince) && now - inactiveSince >= olderThanMs;
-    });
-  }
-
-  async markThreadActive(threadId: string) {
-    await this.mutate(async () => {
-      await this.database.executeTransaction([updateRows(browseSessions, { inactive_since: null }, { thread_id: threadId })]);
-    });
-  }
-
-  async markThreadInactive(threadId: string) {
-    await this.mutate(async () => {
-      await this.database.executeTransaction([updateRows(browseSessions, {
-        inactive_since: new Date(this.now()).toISOString(),
-      }, { thread_id: threadId, inactive_since: null })]);
-    });
-  }
-
-  async remember(input: Omit<WorkbenchBrowseSessionRecord, "inactiveSince" | "lastActionAt" | "threadId"> & { threadId: string }) {
+  async remember(input: Omit<WorkbenchBrowseSessionRecord, "lastActionAt" | "threadId"> & { threadId: string }) {
     await this.mutate(async () => {
       const [existing] = await this.database.query(selectRows(browseSessions, { where: { name: input.name } }));
       await this.database.executeTransaction([upsertRow(browseSessions, {
@@ -81,17 +58,11 @@ export default class WorkbenchBrowseSessionRegistry {
         mode: input.mode ?? existing?.mode ?? null,
         project_id: input.projectId ?? existing?.project_id ?? null,
         project_root_path: input.projectRootPath ?? existing?.project_root_path ?? null,
-        thread_id: input.threadId, inactive_since: null, last_action_at: new Date(this.now()).toISOString(),
+        thread_id: input.threadId, last_action_at: new Date(this.now()).toISOString(),
       }, {
         conflictColumns: ["name"],
-        updateColumns: ["cwd", "mode", "project_id", "project_root_path", "thread_id", "inactive_since", "last_action_at"],
+        updateColumns: ["cwd", "mode", "project_id", "project_root_path", "thread_id", "last_action_at"],
       })]);
-    });
-  }
-
-  async touchSession(name: string) {
-    await this.mutate(async () => {
-      await this.database.executeTransaction([updateRows(browseSessions, { last_action_at: new Date(this.now()).toISOString() }, { name })]);
     });
   }
 

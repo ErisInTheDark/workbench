@@ -63,7 +63,11 @@ class FakeBrowseTransport implements WorkbenchBrowseDaemonTransport {
   getRuntimeDirectoryPath() { return "C:\\workbench-test\\browse-driver"; }
   async initialize() {}
   async listRuntimeSessionNames() { return []; }
-  async readPid() { return 123; }
+  async readPid(_session: string): Promise<number | null> { return 123; }
+  async readPidFile(session: string) {
+    const pid = await this.readPid(session);
+    return pid ? { pid, writtenAt: 1_000 } : null;
+  }
   async request(session: string, request: WorkbenchBrowseDaemonRequestWithoutId) {
     this.calls.push({
       ...("command" in request ? { command: request.command } : {}),
@@ -232,7 +236,7 @@ test("force stop retires immediately without waiting for a stuck mutation", asyn
   const retired: number[] = [];
   const runtime = createRuntime({
     client,
-    retireProcess: async (pid) => { retired.push(pid); },
+    retireProcess: async (pid) => { retired.push(pid); return true; },
     waitForCaller: caller.wait,
   });
   client.blockNextMutation = true;
@@ -243,6 +247,53 @@ test("force stop retires immediately without waiting for a stuck mutation", asyn
   assert.deepEqual(retired, [123]);
   assert.deepEqual(client.cleaned, ["research"]);
   client.blockedMutation.resolve({ clicked: true });
+});
+
+test("ordinary stop closes the daemon without waiting behind a stuck mutation", async () => {
+  const client = new FakeBrowseTransport();
+  const caller = new ControlledCallerWait();
+  const runtime = createRuntime({ client, retireProcess: async () => true, waitForCaller: caller.wait });
+  client.blockNextMutation = true;
+  caller.timeoutNextCompletion = true;
+  await runtime.run(command("research"), execution);
+
+  const stopped = await Promise.race([
+    runtime.stop("research"),
+    new Promise(resolve => setImmediate(() => resolve("still waiting"))),
+  ]);
+  assert.deepEqual(stopped, { stopped: true });
+  assert.ok(client.calls.some(call => call.type === "stop"));
+  client.blockedMutation.resolve({ clicked: true });
+});
+
+test("stop retires a daemon whose pipe is gone but whose recorded process still runs", async () => {
+  const client = new FakeBrowseTransport();
+  client.request = async () => { throw Object.assign(new Error("offline"), { code: "ENOENT" }); };
+  const retired: Array<[number, number]> = [];
+  const runtime = createRuntime({ client, retireProcess: async (pid, startedBy) => { retired.push([pid, startedBy]); return true; } });
+
+  assert.deepEqual(await runtime.stop("research"), { stopped: true });
+  assert.deepEqual(retired, [[123, 1_000]]);
+  assert.deepEqual(client.cleaned, ["research"]);
+});
+
+test("stop retires a hung daemon once its grace period passes", async () => {
+  const client = new FakeBrowseTransport();
+  const caller = new ControlledCallerWait();
+  const runtime = createRuntime({ client, retireProcess: async () => true, waitForCaller: caller.wait });
+  caller.timeoutNextCompletion = true;
+
+  assert.deepEqual(await runtime.stop("research"), { stopped: true });
+  assert.deepEqual(client.cleaned, ["research"]);
+});
+
+test("stop reports nothing stopped when the recorded pid now names another process", async () => {
+  const client = new FakeBrowseTransport();
+  client.request = async () => { throw Object.assign(new Error("offline"), { code: "ENOENT" }); };
+  const runtime = createRuntime({ client, retireProcess: async () => false });
+
+  assert.deepEqual(await runtime.stop("research"), { stopped: false });
+  assert.deepEqual(client.cleaned, ["research"]);
 });
 
 test("ordinary observation timeout never retires the session", async () => {
@@ -268,7 +319,9 @@ test("force stop preserves runtime records when retirement fails", async (contex
   assert.deepEqual(client.cleaned, []);
 });
 
-test("force stop preserves unreadable PID records", async () => {
+test("force stop preserves unreadable PID records", async (context) => {
+  const diagnostics = captureTestOutput(context, process.stderr, (text) => text.startsWith(" BROWSE session research retirement "));
+  context.after(() => assert.equal(diagnostics.length, 1));
   const client = new FakeBrowseTransport();
   client.readPid = async () => { throw new Error("pid read denied"); };
   const runtime = createRuntime({
@@ -285,7 +338,7 @@ test("cooperative stop retires the process before cleaning runtime records", asy
   client.cleanupRuntimeFiles = async () => { events.push("cleanup"); };
   const runtime = createRuntime({
     client,
-    retireProcess: async () => { events.push("retire"); },
+    retireProcess: async () => { events.push("retire"); return true; },
   });
   await runtime.stop("research");
   assert.deepEqual(events, ["retire", "cleanup"]);
@@ -310,6 +363,7 @@ test("stale process retirement completes before replacement preparation", async 
       retireProcess: async () => {
         events.push("retire");
         if (retirementFails) throw new Error("retirement denied");
+        return true;
       },
     });
     const result = await runtime.run(openCommand("research"), execution);

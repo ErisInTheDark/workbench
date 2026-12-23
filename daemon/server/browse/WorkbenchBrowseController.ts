@@ -25,7 +25,7 @@ const MAX_BROWSE_SESSION_TIMEOUT_MS = 10 * 60_000;
 const DEFAULT_BROWSE_SESSION_TIMEOUT_MS = 120_000;
 type WorkbenchBrowseRequestHandlerPort = Pick<
   WorkbenchBrowseRequestHandler,
-  "controlSession" | "findStaleInactiveSessionStops" | "handle" | "listSessions" | "waitForIdle"
+  "controlSession" | "handle" | "listSessions" | "stopSettledThreadSessions" | "waitForIdle"
 >;
 
 function normalizeString(value: string | null) {
@@ -122,13 +122,26 @@ export default class WorkbenchBrowseController {
     this.requestHandler = requestHandler;
   }
 
-  async cleanupStaleInactiveSessions(options: Parameters<WorkbenchBrowseRequestHandler["findStaleInactiveSessionStops"]>[0]) {
-    const signal = this.generation.signal;
-    const stopRequests = await this.requestHandler.findStaleInactiveSessionStops(options);
-    signal.throwIfAborted();
-    for (const stopRequest of stopRequests) {
-      signal.throwIfAborted();
-      await this.runCommand(ownedSignal => this.requestHandler.controlSession(stopRequest, ownedSignal), signal);
+  /** Stops every session of one settled Workbench thread. */
+  async stopThreadSessions(threadId: string) {
+    await this.stopSettledThreadSessions(async owner => owner === threadId || null);
+  }
+
+  /** Stops the sessions of every owner `settled` reports settled, asked by Workbench thread id. */
+  async stopSettledThreadSessions(settled: (threadId: string) => Promise<boolean | null>) {
+    await this.runCommand(async signal => await this.requestHandler.stopSettledThreadSessions(async native => {
+      const owner = await this.publicOwner(native);
+      return owner === null ? null : await settled(owner);
+    }, signal));
+  }
+
+  /** The Workbench thread owning a session's native thread; null for an owner that no longer resolves, which keeps its sessions. */
+  private async publicOwner(native: string) {
+    if (!this.identity) return native;
+    try {
+      return await this.identity.publicThreadId(native);
+    } catch {
+      return null;
     }
   }
 

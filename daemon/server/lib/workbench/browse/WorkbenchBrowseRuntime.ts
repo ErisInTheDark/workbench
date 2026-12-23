@@ -17,7 +17,8 @@ import { normalizeRelativePath } from "../../project-paths";
 import { appRoot } from "../../project-root";
 import type { ResolvedProject } from "../../project";
 import type { WorkbenchBrowseCommandRequest, WorkbenchBrowseCommandResponse } from "workbench-shared/types";
-import { killProcessTreeAsync, lowerAgentProcessPriority } from "../../../process-helpers";
+import { lowerAgentProcessPriority } from "../../../process-helpers";
+import { retireProcessTreeStartedBy } from "../../../owned-process-retirement";
 import { logProcess } from "workbench-shared/process/process-log";
 import type { AgentEndpointProjectResolver } from "../project/agent-endpoint-project";
 import type { WorkbenchBrowseAgentCommand } from "./actions/browse-action-registry";
@@ -48,6 +49,7 @@ export interface WorkbenchBrowseDaemonTransport {
   initialize(): Promise<void>;
   listRuntimeSessionNames(): Promise<string[]>;
   readPid(session: string): Promise<number | null>;
+  readPidFile(session: string): Promise<{ pid: number; writtenAt: number } | null>;
   request(
     session: string,
     request: WorkbenchBrowseDaemonRequestWithoutId,
@@ -60,7 +62,8 @@ export interface WorkbenchBrowseRuntimeProfileStore {
   resolveProfilePath(options: { persistent: boolean; sessionName: string }): Promise<string | null>;
 }
 
-type WorkbenchBrowseProcessRetirer = (pid: number) => Promise<void>;
+/** Retires a recorded daemon pid only when it still names the process recorded at `startedBy`; resolves whether it did. */
+type WorkbenchBrowseProcessRetirer = (pid: number, startedBy: number) => Promise<boolean>;
 export type WorkbenchBrowseCallerWaiter = <TValue>(
   completion: Promise<TValue>,
   options: { deadline: number; message: string; signal?: AbortSignal },
@@ -74,6 +77,9 @@ class BrowseRetirementError extends Error {
 
 const IDLE_GATE = Promise.resolve();
 const DAEMON_START_POLL_MS = 100;
+/** How long a stop asks a daemon to close itself before retiring its process; a hung daemon never answers. */
+const BROWSE_STOP_GRACE_MS = 5_000;
+const BROWSE_LIVENESS_PROBE_MS = 1_000;
 
 function delay(ms: number) {
   return new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -135,7 +141,7 @@ export default class WorkbenchBrowseRuntime {
   constructor({
     client = new WorkbenchBrowseDaemonClient(),
     profileStore,
-    retireProcess = killProcessTreeAsync,
+    retireProcess = retireProcessTreeStartedBy,
     resolveProjectById,
     resolveProjectFromCwd,
     waitForCaller: callerWaiter = waitForCaller,
@@ -197,8 +203,8 @@ export default class WorkbenchBrowseRuntime {
     const deadline = startedAt + command.runtimeRequest.timeoutMs;
     try {
       const execute = async () => await this.execute(command.runtimeRequest, execution, deadline);
-      const forceStop = command.runtimeRequest.kind === "stop" && command.runtimeRequest.force;
-      const result = forceStop
+      // A stop must never wait behind the command it may be retiring.
+      const result = command.runtimeRequest.kind === "stop"
         ? await execute()
         : command.runtimeRequest.session && !isObservationRequest(command.runtimeRequest)
         ? await this.enqueueSession(command.runtimeRequest.session, execute, deadline, signal)
@@ -240,14 +246,24 @@ export default class WorkbenchBrowseRuntime {
     return await this.status(session, timeoutMs, signal);
   }
 
-  async stop(session: string, { force = false, signal, timeoutMs = 5_000 }: { force?: boolean; signal?: AbortSignal; timeoutMs?: number } = {}) {
-    const deadline = Date.now() + timeoutMs;
-    if (force) {
-      const pid = await this.client.readPid(session);
-      await this.retireSession(session, pid);
-      return { stopped: Boolean(pid) };
+  /** Whether the session's daemon is up: answering, or busy past the probe; a session that is neither cannot serve commands. */
+  async isRunning(session: string, signal?: AbortSignal) {
+    try {
+      return Boolean(await this.status(session, BROWSE_LIVENESS_PROBE_MS, signal));
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      return error instanceof WorkbenchBrowseDaemonTimeoutError;
     }
-    return await this.enqueueSession(session, async () => await this.stopNow(session, { deadline, force: false }), deadline, signal);
+  }
+
+  /**
+   * Asks the daemon to close itself (unless forced), then retires whatever recorded process remains. Never queues behind
+   * the session's commands, and never waits on a hung daemon past the grace period.
+   */
+  async stop(session: string, { force = false, signal }: { force?: boolean; signal?: AbortSignal } = {}) {
+    const closed = force ? false : await this.closeGracefully(session, signal);
+    const retired = await this.retireSession(session);
+    return { stopped: closed || retired };
   }
 
   private async execute(request: BrowseRuntimeRequest, execution: WorkbenchBrowseExecutionContext, deadline: number) {
@@ -272,12 +288,7 @@ export default class WorkbenchBrowseRuntime {
           session: request.session,
         };
       case "stop":
-        if (request.force) {
-          const pid = await this.client.readPid(request.session);
-          await this.retireSession(request.session, pid);
-          return { stopped: Boolean(pid) };
-        }
-        return await this.stopNow(request.session, { deadline, force: request.force });
+        return await this.stop(request.session, { force: request.force });
       case "open": {
         await this.ensureDaemon(request, execution, deadline);
         const timeoutMs = remainingTimeout(deadline, request.session);
@@ -305,8 +316,7 @@ export default class WorkbenchBrowseRuntime {
   private async ensureDaemon(request: Extract<BrowseRuntimeRequest, { kind: "open" }>, execution: WorkbenchBrowseExecutionContext, deadline: number, signal?: AbortSignal) {
     const existing = await this.readStatus(request.session, Math.min(remainingTimeout(deadline, request.session), 1_000), signal);
     if (existing) return;
-    const pid = await this.client.readPid(request.session);
-    if (pid) await this.retireSession(request.session, pid);
+    await this.retireSession(request.session);
     if (signal?.aborted) throw signal.reason;
     const daemonEntrypoint = path.join(appRoot, "server", "lib", "workbench", "browse", "run-browse-daemon.mjs");
     await fs.access(daemonEntrypoint);
@@ -350,34 +360,37 @@ export default class WorkbenchBrowseRuntime {
     }
   }
 
-  private async retireSession(session: string, knownPid?: number | null) {
+  /** Retires the recorded daemon, if that pid still names it, and removes its runtime files; resolves whether it retired one. */
+  private async retireSession(session: string) {
     try {
-      const pid = knownPid === undefined ? await this.client.readPid(session) : knownPid;
-      if (pid) await this.retireProcess(pid);
+      const recorded = await this.client.readPidFile(session);
+      const retired = recorded ? await this.retireProcess(recorded.pid, recorded.writtenAt) : false;
       await this.client.cleanupRuntimeFiles(session);
+      return retired;
     } catch (error) {
       logProcess({ source: "BROWSE", subject: `session ${session} retirement`, status: "failed", error });
       throw new BrowseRetirementError(error);
     }
   }
 
-  private async stopNow(session: string, { deadline, force, signal }: { deadline: number; force: boolean; signal?: AbortSignal }) {
-    const pid = await this.client.readPid(session);
-    let result: BrowseJsonValue;
+  /** Whether the daemon answered and accepted a stop within the grace period. */
+  private async closeGracefully(session: string, signal?: AbortSignal) {
+    const deadline = Date.now() + BROWSE_STOP_GRACE_MS;
+    const close = async () => {
+      if (!await this.readStatus(session, BROWSE_STOP_GRACE_MS, signal)) return false;
+      await this.client.request(session, { type: "stop" }, remainingTimeout(deadline, session), signal);
+      return true;
+    };
     try {
-      const existing = await this.readStatus(session, remainingTimeout(deadline, session), signal);
-      if (!existing) {
-        if (!force) return { stopped: false };
-        result = { stopped: false };
-      } else {
-        result = await this.client.request(session, { type: "stop" }, remainingTimeout(deadline, session), signal);
-      }
+      return await this.waitForCaller(close(), {
+        deadline,
+        message: `Browse session ${session} did not stop within ${BROWSE_STOP_GRACE_MS / 1_000}s.`,
+        ...(signal ? { signal } : {}),
+      });
     } catch (error) {
-      if (!force) throw error;
-      result = { stopped: true };
+      if (signal?.aborted) throw error;
+      return false;
     }
-    await this.retireSession(session, pid);
-    return result;
   }
 
   private async enqueueSession<TValue>(

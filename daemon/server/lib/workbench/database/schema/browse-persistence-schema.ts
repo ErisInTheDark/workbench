@@ -33,11 +33,16 @@ const ownedSessions = evolveTable(sessions, {
   drop: ["project_id"],
   add: { project_id: text().references("workbench_projects", "id") },
 });
+const timelessSessions = evolveTable(ownedSessions, { drop: ["inactive_since"] });
 const sessionHistory = defineTableHistory({
-  current: ownedSessions,
+  current: timelessSessions,
   versions: [
     tableVersion({ schemaVersion: releases.externalCatalogues.version, table: sessions, migration: createTable(sessions) }),
     tableVersion({ schemaVersion: releases.browseProjectOwnership.version, table: ownedSessions, migration: rebuildTable({ from: sessions, to: ownedSessions }) }),
+    tableVersion({
+      schemaVersion: releases.browseSessionsWithoutInactivity.version, table: timelessSessions,
+      migration: rebuildTable({ from: ownedSessions, to: timelessSessions }),
+    }),
   ],
 });
 const profileHistory = defineTableHistory({

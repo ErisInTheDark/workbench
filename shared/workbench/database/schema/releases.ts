@@ -173,6 +173,7 @@ const databaseReleases = Object.freeze({
   threadPromotions: release(163, "d71ee0735e64d8f68510b28259fb02f4b59bae3b51d2dc5a3f1de6063ce69d3a"),
   retiredSidebarFolders: release(164, "b58d74ddd5da14b4a5bd107b832ec104325f83d0477934d07ebe962472152cff"),
   cachedStackLayers: release(165, "002ad7535064780004cd5272d7d9bbe7b65105cabcaf68200639a0c72a6ade4b"),
+  browseSessionsWithoutInactivity: release(166, "8fa4ad03331e73ee8ab96e0f5bfb8edf2211031a315dc72cb10e736b9966e9b3"),
 });
 
 export default databaseReleases;

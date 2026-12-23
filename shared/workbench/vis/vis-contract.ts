@@ -19,8 +19,19 @@
  *   drags out of a vis into a note, written `#[vis:story/<id>]` or `#[vis:question/<id>]`.
  * - formatVisControls: the `wb vis read` text for one file's control state, locked questions listed apart.
  * - formatVisScreenshotResult/parseVisScreenshotImage: the `wb vis screenshot` text and the stored image it names.
+ * - visBrowseSessionName/isVisBrowseSession: the Browse session a vis session checks itself in, which its vis owns.
  */
 import { z } from "workbench-shared/schema";
+
+const VIS_BROWSE_SESSION_PREFIX = "vis-";
+
+export function visBrowseSessionName(sessionId: string) {
+  return `${VIS_BROWSE_SESSION_PREFIX}${sessionId.slice(0, 8)}`;
+}
+
+export function isVisBrowseSession(session: string) {
+  return session.startsWith(VIS_BROWSE_SESSION_PREFIX);
+}
 
 export const VIS_MAX_SOURCE_BYTES = 2 * 1024 * 1024;
 /** Bounds what a daemon holds and stores per render; assets are served from disk, so they never count. */

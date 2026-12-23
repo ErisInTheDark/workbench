@@ -2,7 +2,8 @@
  * Exports:
  * - WorkbenchBrowseDaemonRequest/WorkbenchBrowseDaemonRequestWithoutId/WorkbenchBrowseDaemonResponse: narrow Browse daemon protocol contracts.
  * - WorkbenchBrowseDaemonTimeoutError: identify caller-visible Browse deadline failures.
- * - default WorkbenchBrowseDaemonClient: import Browse protocol validation and execute abortable named-pipe requests.
+ * - default WorkbenchBrowseDaemonClient: import Browse protocol validation, execute abortable named-pipe requests, and read and
+ *   clean each session's runtime files.
  */
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -105,9 +106,16 @@ export default class WorkbenchBrowseDaemonClient {
   }
 
   async readPid(session: string) {
+    return (await this.readPidFile(session))?.pid ?? null;
+  }
+
+  /** The session daemon's recorded pid and when it was recorded, which bounds when that daemon started. */
+  async readPidFile(session: string) {
     try {
-      const value = Number.parseInt((await fs.readFile(this.getPidPath(session), "utf8")).trim(), 10);
-      return Number.isInteger(value) && value > 0 ? value : null;
+      const pidPath = this.getPidPath(session);
+      const [text, stat] = await Promise.all([fs.readFile(pidPath, "utf8"), fs.stat(pidPath)]);
+      const pid = Number.parseInt(text.trim(), 10);
+      return Number.isInteger(pid) && pid > 0 ? { pid, writtenAt: stat.mtimeMs } : null;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw error;

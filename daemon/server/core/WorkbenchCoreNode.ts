@@ -38,7 +38,6 @@ import WorkbenchProjectCreationController from "../project/WorkbenchProjectCreat
 import { getManagedSubagentName, WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
 import { WorkbenchThreadEventHold } from "workbench-shared/workbench/thread/thread-event-hold";
 import WorkbenchHarnessController from "../providers/WorkbenchHarnessController";
-import { isThreadStatusActive } from "workbench-shared/workbench/thread/thread-runtime-state";
 import WorkbenchDaemonRequestController from "../transport/WorkbenchDaemonRequestController";
 import WorkbenchThreadActionController from "../thread/WorkbenchThreadActionController";
 import WorkbenchThreadBusyTracker from "../thread/WorkbenchThreadBusyTracker";
@@ -627,25 +626,19 @@ function createWorkbenchCoreFeature(
     threadIdentity: { resolve: (input, options) => harnesses.resolveThreadIdentity(input, options) },
   });
   const browseSessionCleanup = new BrowseSessionCleanupSupervisor({
-    readThreadActive: async threadId => {
-      if (!lease.isCurrent()) return null;
-      try {
-        const identity = await lookup.identity(threadId);
-        const key = identity ? await lookup.harness(identity.threadId) : null;
-        if (!identity || !key) return null;
-        const thread = await providers.get(key).threads.read(identity.threadId, { background: true });
-        return isThreadStatusActive(thread.status);
-      } catch (error) {
-        logProcess({ source: "BROWSE", subject: "session cleanup", status: "failed", error });
-        return null;
-      }
+    threads: {
+      onSettled: listener => threadStateController.subscribe((_projectId, entry) => {
+        if (entry.entryKind !== "draft" && entry.lifecycle.settled) listener(entry.threadId);
+      }),
+      settled: async threadId => (await lookup.entry(threadId))?.lifecycle.settled ?? null,
     },
-    cleanupStaleInactiveSessions: async (options) => {
-      if (!lease.isCurrent()) {
-        browseSessionCleanup.dispose();
-        return;
-      }
-      await run("browseExecution", execution => execution.cleanupStaleInactiveSessions(options), "Browse stale-session cleanup");
+    stopThreadSessions: async threadId => {
+      if (!lease.isCurrent()) return;
+      await run("browseExecution", execution => execution.stopThreadSessions(threadId), "Browse settled-thread cleanup");
+    },
+    stopSettledThreadSessions: async settled => {
+      if (!lease.isCurrent()) return;
+      await run("browseExecution", execution => execution.stopSettledThreadSessions(settled), "Browse settled-thread sweep");
     },
   });
   /** Apply one provider observation to thread lifecycle and its owners; a held turn end replays here once nothing carries its work. */

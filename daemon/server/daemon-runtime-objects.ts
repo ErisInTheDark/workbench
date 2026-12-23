@@ -76,7 +76,8 @@ export interface DaemonCodexAppServerRuntime {
 }
 
 export interface DaemonBrowseExecution {
-  cleanupStaleInactiveSessions(options: Parameters<WorkbenchBrowseController["cleanupStaleInactiveSessions"]>[0]): Promise<void>;
+  stopThreadSessions(threadId: string): Promise<void>;
+  stopSettledThreadSessions(settled: (threadId: string) => Promise<boolean | null>): Promise<void>;
   executeBrowseRequest(body: Buffer, signal: AbortSignal): Promise<Response>;
   executeSessionRequest(request: { body: Buffer; method: string; url: string }, signal: AbortSignal): Promise<Response>;
   handleBrowseHttpRequest: WorkbenchBrowseController["handleBrowseHttpRequest"];
