@@ -766,16 +766,6 @@ test("live lifecycle presentation outranks a hanging proposed commit", () => {
   }
 });
 
-test("thread rows expose explicit context-menu access", () => {
-  const entry = createThreadEntry({ threadId: "menu", title: "Menu work" });
-  const html = renderThreadItem(entry, {
-    id: "thread:menu",
-    items: [{ id: "open", label: "Open", onSelect: () => undefined }],
-    label: "Thread actions for Menu work",
-  });
-  assert.match(html, /aria-label="More actions for Menu work"/u);
-});
-
 test("selected project pins stay in its thread list and other projects do not leak into combined pins", () => {
   const localPinned = {
     ...createThreadEntry({ threadId: "local-pin", title: "Local pin" }),

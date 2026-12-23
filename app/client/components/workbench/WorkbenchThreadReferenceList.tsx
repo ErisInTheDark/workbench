@@ -9,6 +9,7 @@ import type { WorkbenchThreadWaitTarget } from "workbench-shared/workbench/threa
 import type { WorkbenchThreadSidebarRow as WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-sidebar-row";
 import { createLogicalExistingThreadRoute, createThreadRoute } from "workbench-shared/workbench/navigation/workbench-route";
 import { useWorkbenchProjectNavigation } from "../../workbench/navigation/use-workbench-project-navigation";
+import RouteLink from "../ui/RouteLink";
 import { ProjectIdSchema, type LogicalProjectId } from "workbench-shared/workbench/identity";
 import WorkbenchThreadListItem from "./WorkbenchThreadListItem";
 import ProjectFileLinkList from "./ProjectFileLinkList";
@@ -56,11 +57,11 @@ export default function WorkbenchThreadReferenceList({
             showTooltip={false}
             trailing={detail}
           /> : detail ? (
-            <a className="flex items-baseline justify-between gap-3 rounded-[0.65rem] px-2 py-1 text-text hover:bg-accent-soft" href={href}>
+            <RouteLink className="flex items-baseline justify-between gap-3 rounded-[0.65rem] px-2 py-1 text-text hover:bg-accent-soft" href={href}>
               <span className="min-w-0 truncate">{title}</span>
               <span className="shrink-0 text-[0.72rem] text-fg/muted">{detail}</span>
-            </a>
-          ) : <a className="block rounded-[0.65rem] px-2 py-1 text-text hover:bg-accent-soft" href={href}>{title}</a>}
+            </RouteLink>
+          ) : <RouteLink className="block rounded-[0.65rem] px-2 py-1 text-text hover:bg-accent-soft" href={href}>{title}</RouteLink>}
         </li>;
       })}
     </ul>

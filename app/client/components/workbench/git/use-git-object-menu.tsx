@@ -3,15 +3,16 @@
  * - GitObjectOpen: opens a commit, stash or the changes in a git tab, replacing the preview tab or as a kept one.
  * - GitMenuObject: the commit or stash a sidebar row was right-clicked on.
  * - StashLeaving: hears a stash the user restores or drops, from the request to its answer.
- * - default useGitObjectMenu: right-click menus for history and stash rows: open (here or kept), restore and hold-drop for
- *   stashes, copy sha and message. A restore that leaves conflicts opens the changes; a failed move opens the stash itself.
+ * - default useGitObjectMenu: build the menus history and stash rows open on right-click or hold: open (here or kept), restore
+ *   and hold-drop for stashes, copy sha and message. A restore that leaves conflicts opens the changes; a failed move opens
+ *   the stash itself.
  */
 "use client";
-import { useCallback, type MouseEvent } from "react";
+import { useCallback } from "react";
 import type { WorkbenchGitObject } from "workbench-shared/workbench/navigation/git-route-target";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import { readGitObjectDetail } from "../../../workbench/git/git-object-details";
-import { useWorkbenchContextMenu, type WorkbenchContextMenuItem } from "../WorkbenchContextMenuContext";
+import type { WorkbenchContextMenuDefinition, WorkbenchContextMenuItem } from "../WorkbenchContextMenuContext";
 import { useWorkbenchDaemonClient } from "../WorkbenchWorkspaceContext";
 import { AppWindowIcon, CopyIcon, EyeIcon, GitStashIcon, TextQuoteIcon, Trash2Icon } from "../workbench-icons";
 
@@ -24,10 +25,8 @@ const DROP_HOLD_MS = 1_000;
 export type StashLeaving = (sha: string, phase: "pending" | "done" | "failed") => void;
 
 export default function useGitObjectMenu(location: ProjectLocationReference, open: GitObjectOpen, onStashLeaving: StashLeaving) {
-  const menu = useWorkbenchContextMenu();
   const daemon = useWorkbenchDaemonClient();
-  return useCallback((event: MouseEvent, object: GitMenuObject) => {
-    event.preventDefault();
+  return useCallback((object: GitMenuObject): WorkbenchContextMenuDefinition => {
     const target = { kind: object.kind, sha: object.sha };
     const copy = (text: string) => { void navigator.clipboard.writeText(text); };
     const move = async (action: "restoreStash" | "dropStash") => {
@@ -58,9 +57,6 @@ export default function useGitObjectMenu(location: ProjectLocationReference, ope
           .then(detail => copy(detail.body ? `${detail.subject}\n\n${detail.body}` : detail.subject), () => undefined);
       } },
     ];
-    menu.openContextMenu({
-      x: event.clientX, y: event.clientY,
-      menu: { id: `git-${object.kind}:${object.sha}`, label: object.kind === "stash" ? "Stash" : "Commit", items },
-    });
-  }, [daemon, location, menu, onStashLeaving, open]);
+    return { id: `git-${object.kind}:${object.sha}`, label: object.kind === "stash" ? "Stash" : "Commit", items };
+  }, [daemon, location, onStashLeaving, open]);
 }

@@ -71,7 +71,7 @@ function ContextMenuActionRow({ action, onClose }: { action: WorkbenchContextMen
       disabled={action.disabled}
       data-tone={action.tone ?? "default"}
       className={hold.enabled ? `
-        relative isolate touch-none select-none overflow-hidden [-webkit-touch-callout:none]
+        relative isolate touch-none select-none overflow-hidden touch-callout-none
         hold-filled:![color:var(--app-bg-solid)] hold-filled:duration-200 hold-filled:ease-hold
         ${danger
           ? "[--hold-rail-fill:var(--danger)] [--hold-rail-track:color-mix(in_srgb,var(--danger)_18%,transparent)]"

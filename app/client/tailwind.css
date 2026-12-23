@@ -170,6 +170,11 @@
   font-size: calc(1rem * var(--transcript-scale));
 }
 
+/* Holds open Workbench's own menus, so iOS must not raise its link or text callout under them. Inherited, so it reaches children. */
+@utility touch-callout-none {
+  -webkit-touch-callout: none;
+}
+
 @utility bg-checkerboard {
   background-image: conic-gradient(color-mix(in srgb, currentColor 12%, transparent) 25%, transparent 0 50%, color-mix(in srgb, currentColor 12%, transparent) 0 75%, transparent 0);
   background-size: 20px 20px;

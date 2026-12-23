@@ -1,17 +1,19 @@
 /*
  * Exports:
  * - default MarkdownTableChrome: the controls around editor tables: add-column and add-row buttons on the active
- *   table's right and bottom edges, and the cell context menu inserting and deleting rows and columns.
+ *   table's right and bottom edges, and the cell context menu inserting and deleting rows and columns (on touch, opened
+ *   from a corner button).
  */
 "use client";
 
-import { useContext, useEffect, useSyncExternalStore } from "react";
+import { useContext, useEffect, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
+import { useCoarseTouchEnvironment } from "../../../workbench/dom/layout/coarse-touch-environment";
 import { EDITOR_COMMANDS, type EditorCommand } from "../../../workbench/editor/editor-commands";
 import type { TableChromeSnapshot } from "../../../workbench/editor/WorkbenchTableController";
 import type { WorkbenchFilePanelClient } from "../../../workbench/WorkbenchFilePanelClient";
 import IconButton from "../../ui/IconButton";
 import WorkbenchContextMenuContext, { type WorkbenchContextMenuItem } from "../WorkbenchContextMenuContext";
-import { PlusIcon } from "../workbench-icons";
+import { EllipsisIcon, PlusIcon } from "../workbench-icons";
 import { EDITOR_TOOLTIP } from "./MarkdownEditorToolbar";
 
 const EMPTY_SNAPSHOT: TableChromeSnapshot = { activeId: null, tables: [] };
@@ -46,10 +48,11 @@ export default function MarkdownTableChrome({ client }: { client: WorkbenchFileP
     return () => client.tables.setContextMenuHandler(null);
   }, [client, contextMenu]);
 
+  const coarseTouch = useCoarseTouchEnvironment();
   const active = snapshot.tables.find((table) => table.id === snapshot.activeId);
   if (!tables || !active) return null;
 
-  const edgeButton = (label: string, left: number, top: number, onClick: () => void) => (
+  const edgeButton = (label: string, icon: ReactNode, left: number, top: number, onClick: (event: MouseEvent<HTMLButtonElement>) => void) => (
     <IconButton
       type="button"
       label={label}
@@ -61,16 +64,22 @@ export default function MarkdownTableChrome({ client }: { client: WorkbenchFileP
       onMouseDown={keepEditorFocus}
       onClick={onClick}
     >
-      <PlusIcon size={14} />
+      {icon}
     </IconButton>
   );
 
   return (
     <div aria-label="Table controls" className="pointer-events-none absolute inset-0 z-[5]">
-      {edgeButton("Add column", active.left + active.width + EDGE_GAP_PX, active.top + active.height / 2 - BUTTON_PX / 2,
-        () => tables.appendColumn(active.id))}
-      {edgeButton("Add row", active.left + active.width / 2 - BUTTON_PX / 2, active.top + active.height + EDGE_GAP_PX / 2,
-        () => tables.appendRow(active.id))}
+      {edgeButton("Add column", <PlusIcon size={14} />, active.left + active.width + EDGE_GAP_PX,
+        active.top + active.height / 2 - BUTTON_PX / 2, () => tables.appendColumn(active.id))}
+      {edgeButton("Add row", <PlusIcon size={14} />, active.left + active.width / 2 - BUTTON_PX / 2,
+        active.top + active.height + EDGE_GAP_PX / 2, () => tables.appendRow(active.id))}
+      {/* A touch hold in a cell selects text, so touch opens the cell menu here. */}
+      {coarseTouch ? edgeButton("Table actions", <EllipsisIcon size={14} />, active.left + active.width + EDGE_GAP_PX, active.top,
+        (event) => {
+          const rect = event.currentTarget.getBoundingClientRect();
+          tables.openCaretContextMenu(rect.left, rect.bottom);
+        }) : null}
     </div>
   );
 }

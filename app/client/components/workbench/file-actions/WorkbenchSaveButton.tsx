@@ -1,13 +1,16 @@
 /*
  * Exports:
  * - default WorkbenchSaveButton: the one save button both file editors end their toolbar with; it saves, or saves as
- *   while Shift is held (or on a Shift-click), and always saves as for an unsaved new file.
+ *   while Shift is held (or on a Shift-click), and always saves as for an unsaved new file. Its right-click or hold menu
+ *   offers both.
  */
 "use client";
 
 import IconButton from "../../ui/IconButton";
+import ContextMenuCapability from "../ContextMenuCapability";
 import { commandTooltip, EDITOR_TOOLTIP } from "../markdown-editor/MarkdownEditorToolbar";
 import { useNonTextInputShiftKey } from "../use-non-text-input-shift-key";
+import type { WorkbenchContextMenuDefinition } from "../WorkbenchContextMenuContext";
 import { SaveAsIcon, SaveIcon } from "../workbench-icons";
 
 export default function WorkbenchSaveButton({
@@ -33,23 +36,33 @@ export default function WorkbenchSaveButton({
   // Toolbar presses keep focus in the editor, so Shift counts even while typing.
   const shiftHeld = useNonTextInputShiftKey({ allowWhileTextInputFocused: true });
   const saveAs = onSaveAs ? saveAsOnly || shiftHeld : false;
+  const menu: WorkbenchContextMenuDefinition | null = onSaveAs && !saveAsOnly ? {
+    id: "file-save",
+    label: "Save",
+    items: [
+      { id: "save", icon: <SaveIcon size={16} />, label: "Save", disabled: saveDisabled, onSelect: onSave },
+      { id: "save-as", icon: <SaveAsIcon size={16} />, label: "Save as", disabled: saveAsDisabled, onSelect: onSaveAs },
+    ],
+  } : null;
   return (
-    <IconButton
-      type="button"
-      tooltip={commandTooltip(saveAs ? "save-as" : "save")}
-      tooltipOptions={EDITOR_TOOLTIP}
-      label={saveAs ? "Save as" : "Save current file"}
-      size="small"
-      display="hover-border"
-      data-invalid={invalid ? "true" : "false"}
-      disabled={saveAs ? saveAsDisabled : saveDisabled}
-      pendingHalo={saving}
-      onClick={(event) => {
-        if (onSaveAs && (saveAs || event.shiftKey)) onSaveAs();
-        else onSave();
-      }}
-    >
-      {saveAs ? <SaveAsIcon size={16} /> : <SaveIcon size={16} />}
-    </IconButton>
+    <ContextMenuCapability menu={menu}>
+      <IconButton
+        type="button"
+        tooltip={commandTooltip(saveAs ? "save-as" : "save")}
+        tooltipOptions={EDITOR_TOOLTIP}
+        label={saveAs ? "Save as" : "Save current file"}
+        size="small"
+        display="hover-border"
+        data-invalid={invalid ? "true" : "false"}
+        disabled={saveAs ? saveAsDisabled : saveDisabled}
+        pendingHalo={saving}
+        onClick={(event) => {
+          if (onSaveAs && (saveAs || event.shiftKey)) onSaveAs();
+          else onSave();
+        }}
+      >
+        {saveAs ? <SaveAsIcon size={16} /> : <SaveIcon size={16} />}
+      </IconButton>
+    </ContextMenuCapability>
   );
 }

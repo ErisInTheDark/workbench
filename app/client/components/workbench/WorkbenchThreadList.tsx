@@ -58,7 +58,9 @@ import {
   type WorkbenchThreadDragSection,
   type WorkbenchThreadRowDragPayload,
 } from "../../workbench/layout/workbench-drag";
+import { isPlainLinkClick } from "../../workbench/navigation/browser-navigation";
 import { useWorkbenchProjectNavigation } from "../../workbench/navigation/use-workbench-project-navigation";
+import RouteLink from "../ui/RouteLink";
 import DropTarget from "./drag/DropTarget";
 import DropTargetBoundary from "./drag/DropTargetBoundary";
 import { useWorkbenchDrag } from "./drag/workbench-drag-context";
@@ -570,7 +572,7 @@ export default function WorkbenchThreadList ({
     const target = { folderId: folder.folderId, kind: "new" as const };
     const selected = isWorkbenchThreadTargetSelected(target, currentTarget);
     return (
-      <a
+      <RouteLink
         href={getThreadHref ? getThreadHref(target, logicalProject.id) : projectHref(createLogicalThreadRoute(null, logicalProject.id, null, target))}
         aria-current={selected ? "page" : undefined}
         className={createRowClassName(selected)}
@@ -581,7 +583,7 @@ export default function WorkbenchThreadList ({
           <SparkleIcon className="shrink-0" size={16} />
           <span className={`${workbenchThreadListLabelClassName}${selected ? " font-semibold" : ""}`}>{createThreadLabel}</span>
         </span>
-      </a>
+      </RouteLink>
     );
   };
 
@@ -710,12 +712,12 @@ export default function WorkbenchThreadList ({
     ${selected ? `${workbenchOptionSelectedClassName} font-semibold text-text` : `${workbenchOptionHoverClassName} border-transparent text-fg/muted hover:text-text`}
   `;
   const followCreateLink = (create: () => void) => (event: MouseEvent<HTMLAnchorElement>) => {
-    if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (!isPlainLinkClick(event)) return;
     event.preventDefault();
     create();
   };
   const chatRow = chatTarget && createChat ? (
-    <a
+    <RouteLink
       aria-current={blankChatSelected ? "page" : undefined}
       className={createRowClassName(blankChatSelected)}
       href={projectHref(createLogicalThreadRoute(null, chatTarget.project.id, chatTarget.location, { kind: "new" }))}
@@ -726,7 +728,7 @@ export default function WorkbenchThreadList ({
         <MessageCircleIcon className="shrink-0" size={16} />
         <span className={`${workbenchThreadListLabelClassName}${blankChatSelected ? " font-semibold" : ""}`}>New chat</span>
       </span>
-    </a>
+    </RouteLink>
   ) : null;
   const unavailableTaskRow = chatRow ? (
     <span
@@ -848,7 +850,7 @@ export default function WorkbenchThreadList ({
             )}
           </DropTarget>
         ) : null}
-        <a
+        <RouteLink
         href={getThreadHref ? getThreadHref({ kind: "new" }, createProjectId) : projectHref("matchKey" in resolvedCreateProject
           ? createLogicalThreadRoute(null, resolvedCreateProject.id, createLocation, { kind: "new" })
           : createHomeThreadRoute(resolvedCreateProject.id, { kind: "new" }))}
@@ -861,7 +863,7 @@ export default function WorkbenchThreadList ({
           <SparkleIcon className="shrink-0" size={16} />
           <span className={`${workbenchThreadListLabelClassName}${blankThreadSelected ? " font-semibold" : ""}`}>{createThreadLabel}</span>
         </span>
-      </a></div> : unavailableTaskRow ?? (canCreate ? null : <div className="px-2 py-2 text-[0.78rem] text-fg/muted">
+      </RouteLink></div> : unavailableTaskRow ?? (canCreate ? null : <div className="px-2 py-2 text-[0.78rem] text-fg/muted">
         {client.mounted?.presentationClient && logicalProjects?.length
           ? "Project folder unavailable" : "Waiting for project identities"}
       </div>)}

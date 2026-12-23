@@ -17,7 +17,10 @@ type ClickPhase = "capture" | "bubble";
 
 /** Clicks run window capture listeners, then component handlers, then window bubble listeners unless stopped. */
 class FakeNavigationTarget extends EventTarget implements BrowserNavigationTarget {
-  location = { origin: ORIGIN, pathname: "/", search: "" };
+  location = {
+    origin: ORIGIN, pathname: "/", search: "",
+    get href() { return `${ORIGIN}${this.pathname}${this.search}`; },
+  };
   pushes: string[] = [];
   components: Array<(event: Event) => void> = [];
   private readonly clickListeners: Record<ClickPhase, Set<EventListener>> = { capture: new Set(), bubble: new Set() };
@@ -91,23 +94,40 @@ type ClickInit = Partial<Record<"altKey" | "ctrlKey" | "metaKey" | "shiftKey", b
   download?: boolean;
   href: string;
   prevented?: boolean;
+  /** Rendered as touch renders route links: without `href`, carrying it in `data-route-href`. */
+  routeHref?: boolean;
   target?: string;
 };
 
-function click(target: FakeNavigationTarget, init: ClickInit) {
-  const anchor = {
-    href: new URL(init.href, ORIGIN).href,
-    target: init.target ?? "",
-    hasAttribute: (name: string) => name === "download" && Boolean(init.download),
-  };
-  const event = new Event("click", { cancelable: true });
+type Modifiers = Partial<Record<"altKey" | "ctrlKey" | "metaKey" | "shiftKey", boolean>>;
+
+function defineModifiers(event: Event, init: Modifiers) {
   Object.defineProperties(event, {
     altKey: { value: init.altKey ?? false },
-    button: { value: init.button ?? 0 },
     ctrlKey: { value: init.ctrlKey ?? false },
     metaKey: { value: init.metaKey ?? false },
     shiftKey: { value: init.shiftKey ?? false },
-    target: { value: { closest: (selector: string) => selector === "a[href]" ? anchor : null } },
+  });
+}
+
+function anchorFor(init: Pick<ClickInit, "download" | "href" | "routeHref" | "target">, onClick: () => void = () => {}) {
+  const anchor = {
+    href: init.routeHref ? "" : new URL(init.href, ORIGIN).href,
+    target: init.target ?? "",
+    click: onClick,
+    getAttribute: (name: string) => name === "data-route-href" && init.routeHref ? init.href : null,
+    hasAttribute: (name: string) => name === "download" ? Boolean(init.download) : name === "data-route-href" && Boolean(init.routeHref),
+    closest: (): unknown => anchor,
+  };
+  return anchor;
+}
+
+function click(target: FakeNavigationTarget, init: ClickInit) {
+  const event = new Event("click", { cancelable: true });
+  defineModifiers(event, init);
+  Object.defineProperties(event, {
+    button: { value: init.button ?? 0 },
+    target: { value: anchorFor(init) },
   });
   if (init.prevented) event.preventDefault();
   target.dispatchClick(event);
@@ -168,4 +188,40 @@ test("components that handle a link keep it, while links inside click-stopping s
   assert.equal(click(target, { href: "/one/@/git" }), true);
   assert.deepEqual(target.pushes, ["/one/@/thread/t1", "/one/@/git"]);
   uninstall();
+});
+
+test("route links rendered without href navigate like real ones, resolving against the current url", () => {
+  const target = new FakeNavigationTarget();
+  const uninstall = installBrowserLinkNavigation(target);
+  target.history.pushState({}, "", "/one/@/thread/t1");
+  target.pushes = [];
+  assert.equal(click(target, { href: "/one/@/git", routeHref: true }), true);
+  assert.equal(click(target, { href: "?sidebar=1", routeHref: true }), true);
+  assert.equal(click(target, { href: "/one/@/settings", routeHref: true, shiftKey: true }), false);
+  assert.equal(click(target, { href: "/api/workspace/assets/file.png", routeHref: true }), false);
+  assert.deepEqual(target.pushes, ["/one/@/git", "/one/@/git?sidebar=1"]);
+  uninstall();
+});
+
+test("Enter activates a focused route link rendered without href, and only that", () => {
+  const target = new FakeNavigationTarget();
+  const uninstall = installBrowserLinkNavigation(target);
+  const press = (init: Pick<ClickInit, "href" | "routeHref"> & Modifiers & { key?: string; prevented?: boolean }) => {
+    let clicks = 0;
+    const anchor = anchorFor(init, () => { clicks += 1; });
+    const event = new Event("keydown", { cancelable: true });
+    defineModifiers(event, init);
+    Object.defineProperties(event, { key: { value: init.key ?? "Enter" }, target: { value: anchor } });
+    if (init.prevented) event.preventDefault();
+    target.dispatchEvent(event);
+    return clicks;
+  };
+  assert.equal(press({ href: "/one/@/git", routeHref: true }), 1);
+  // Real links activate on Enter themselves; handled, modified and other keys stay with their owners.
+  assert.equal(press({ href: "/one/@/git" }), 0);
+  assert.equal(press({ href: "/one/@/git", routeHref: true, prevented: true }), 0);
+  assert.equal(press({ href: "/one/@/git", routeHref: true, ctrlKey: true }), 0);
+  assert.equal(press({ href: "/one/@/git", routeHref: true, key: " " }), 0);
+  uninstall();
+  assert.equal(press({ href: "/one/@/git", routeHref: true }), 0);
 });

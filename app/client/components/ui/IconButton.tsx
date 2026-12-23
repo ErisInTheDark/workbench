@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - default IconButton: circular or multi-glyph pill action or link with shared border, focus, pressed and invalid styling,
- *   and an optional hold-to-confirm ring.
+ * - default IconButton: circular or multi-glyph pill action or link (an in-app route renders without `href` on touch) with
+ *   shared border, focus, pressed and invalid styling, and an optional hold-to-confirm ring.
  * - iconButtonClassName: the same look for controls that render their own trigger element.
  */
 "use client";
@@ -11,6 +11,7 @@ import WorkbenchSpinningBorder from "../workbench/WorkbenchSpinningBorder";
 import HoldConfirmationRing from "./HoldConfirmationRing";
 import { tooltip as tooltipFor, type TooltipOptions } from "./tooltip-attributes";
 import useHoldToConfirm from "./use-hold-to-confirm";
+import useRouteLink from "../../workbench/navigation/use-route-link";
 
 type IconButtonProps = {
   label: string;
@@ -65,6 +66,7 @@ export default function IconButton({
   holdToConfirmMs, className = "", children, ...props
 }: IconButtonProps) {
   const hold = useHoldToConfirm(props.as === "a" ? null : holdToConfirmMs, Boolean(props.as !== "a" && props.disabled));
+  const routeLink = useRouteLink(props.as === "a" ? props.href : undefined, { role: props.role, tabIndex: props.tabIndex });
   // ChoicePill's negative choice: the bordered danger look; bare buttons keep only the red icon.
   const dangerClasses = tone === "danger" && display !== "bare" ? `
     [&:not(:disabled)]:hover:(!border-danger/50 !bg-danger/15 !text-danger)
@@ -72,7 +74,7 @@ export default function IconButton({
   ` : "";
   const holdClasses = hold.enabled
     ? `
-      relative isolate touch-none select-none [-webkit-touch-callout:none]
+      relative isolate touch-none select-none touch-callout-none
       ${tone === "danger" ? "[--hold-ring-color:var(--danger)] data-[holding=true]:text-danger" : "[--hold-ring-color:var(--text)] data-[holding=true]:text-text"}
       hold-filled:(duration-200 ease-hold [&>svg]:![color:var(--app-bg-solid)])
     `
@@ -84,8 +86,8 @@ export default function IconButton({
     {children}
   </>;
   if (props.as === "a") {
-    const { as, ref, ...linkProps } = props;
-    return <a {...linkProps} {...tooltipFor(tooltip, { ...tooltipOptions, ref })} aria-label={label} className={classes}>{content}</a>;
+    const { as, ref, href, ...linkProps } = props;
+    return <a {...linkProps} {...routeLink} {...tooltipFor(tooltip, { ...tooltipOptions, ref })} aria-label={label} className={classes}>{content}</a>;
   }
   const { as, ref, type = "button", onBlur, onClick, onKeyDown, onKeyUp, onPointerCancel, onPointerDown, onPointerUp, ...buttonProps } = props;
   const { ref: holdRef, ...holdHandlers } = hold.buttonProps({ onBlur, onClick, onKeyDown, onKeyUp, onPointerCancel, onPointerDown, onPointerUp });

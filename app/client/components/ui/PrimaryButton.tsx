@@ -170,7 +170,7 @@ function PrimaryButton ({
       disabled={disabled}
       className={joinClasses(
         primaryButtonClassName(shape, tone, pendingHalo),
-        hold.enabled && "touch-none select-none [-webkit-touch-callout:none]",
+        hold.enabled && "touch-none select-none touch-callout-none",
         rail && "hold-filled:![color:var(--app-bg-solid)] hold-filled:duration-200 hold-filled:ease-hold",
         className,
         segment && segmentClassNames[segment],

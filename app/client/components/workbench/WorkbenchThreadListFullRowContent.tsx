@@ -7,7 +7,6 @@ import type { ReactNode } from "react";
 
 export default function WorkbenchThreadListFullRowContent({
   action,
-  contextMenu = false,
   eyebrow,
   metadata,
   statusIcon,
@@ -20,7 +19,6 @@ export default function WorkbenchThreadListFullRowContent({
   /** Folds the status line away under the title, animated, keeping the title row mounted. */
   statusCollapsed?: boolean;
   action?: ReactNode;
-  contextMenu?: boolean;
   eyebrow?: ReactNode;
   metadata?: ReactNode;
   statusIcon: ReactNode;
@@ -31,12 +29,7 @@ export default function WorkbenchThreadListFullRowContent({
   title: ReactNode;
 }) {
   return (
-    <div
-      className={`
-        pointer-events-none relative z-10 min-w-0 pr-2
-        ${contextMenu ? "coarse-touch:pr-12" : ""}
-      `}
-    >
+    <div className="pointer-events-none relative z-10 min-w-0 pr-2">
       {eyebrow ? <div className="pointer-events-none min-w-0 px-2 pt-1.5">{eyebrow}</div> : null}
       <div className={`pointer-events-none grid min-w-0 grid-cols-[minmax(0,1fr)_auto] pr-0 pl-2 ${eyebrow ? "pt-0.5" : "pt-1.5"}`}>
         {title}

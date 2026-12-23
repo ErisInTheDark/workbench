@@ -2,16 +2,19 @@
  * Exports:
  * - SvgCanvasTool: canvas pointer tools.
  * - SvgCanvasAction: one-shot commands the editor sends to the canvas.
- * - default WorkbenchSvgCanvas: isolated live preview with coloured segments, guides, segment and box selection, point and selection
- *   dragging, drawing tools, keyboard edits and clipboard exchange with other canvases.
+ * - default WorkbenchSvgCanvas: isolated live preview with coloured segments, guides, segment and box selection (Shift, or a
+ *   right-click or hold menu, adds), point and selection dragging, drawing tools, keyboard edits and clipboard exchange with
+ *   other canvases.
  */
 "use client";
 
 import {
-  useEffect, useLayoutEffect, useMemo, useRef, useState,
+  useContext, useEffect, useLayoutEffect, useMemo, useRef, useState,
   type KeyboardEvent, type PointerEvent, type ReactNode,
 } from "react";
 
+import useLongPress from "../../ui/use-long-press";
+import WorkbenchContextMenuContext, { type WorkbenchContextMenuDefinition } from "../WorkbenchContextMenuContext";
 import type { TextFileEditOptions } from "../../../workbench/file/TextFileDocumentController";
 import { analyzeSvgSegments, type SvgRootSegment } from "../../../workbench/svg/svg-analysis";
 import { insertSvgMarkup, svgSelectionMarkup } from "../../../workbench/svg/svg-clipboard";
@@ -56,6 +59,12 @@ const TOOL_KEYS: Record<string, SvgCanvasTool> = { v: "select", p: "pen", l: "li
 type PenDraft = {
   elementIndex: number; parts: string[]; start: SvgPoint; last: SvgPoint; handle: SvgPoint | null; pendingHandle: SvgPoint | null; key: string;
 };
+
+type MenuTarget = { before: ReadonlySet<string> } & (
+  | { kind: "segment"; key: string }
+  | { kind: "element"; keys: readonly string[] }
+  | { kind: "canvas" }
+);
 
 type Drag =
   | { kind: "handle"; pointerId: number; key: string; text: string; element: SvgSourceElement; handleId: string; inverse: DOMMatrix }
@@ -138,6 +147,56 @@ export default function WorkbenchSvgCanvas({
   const [marquee, setMarquee] = useState<{ from: SvgPoint; to: SvgPoint } | null>(null);
   const [pointer, setPointer] = useState<SvgPoint | null>(null);
   const [penPreview, setPenPreview] = useState<{ start: SvgPoint; last: SvgPoint } | null>(null);
+  const menus = useContext(WorkbenchContextMenuContext);
+  /** What the last press landed on, with the selection before it, for the menu a right-click or hold opens there. */
+  const menuTarget = useRef<MenuTarget | null>(null);
+  /** The menu armed the next box select to add, as Shift would. */
+  const additiveBox = useRef(false);
+
+  function menuTargetAt(event: Event, before: ReadonlySet<string>): MenuTarget {
+    for (const node of event.composedPath()) {
+      if (node instanceof Element && node.hasAttribute(SVG_SOURCE_INDEX_ATTRIBUTE)) {
+        const element = document.elements[Number(node.getAttribute(SVG_SOURCE_INDEX_ATTRIBUTE))];
+        if (element && element.index > 0) return { kind: "element", keys: svgElementSelectionKeys(element), before };
+        break;
+      }
+    }
+    return { kind: "canvas", before };
+  }
+
+  // Shift's additive selection, for touch: a hold (or right-click) on a segment, shape or empty canvas.
+  function selectionMenu(target: MenuTarget): WorkbenchContextMenuDefinition {
+    if (target.kind === "canvas") {
+      return { id: "svg-canvas", label: "Selection", items: [
+        { id: "box-add", label: "Add by box select", onSelect: () => { additiveBox.current = true; } },
+      ] };
+    }
+    const keys = target.kind === "segment" ? [target.key] : target.keys;
+    const selected = keys.every(key => target.before.has(key));
+    const element = target.kind === "segment" ? document.elements[Number(target.key.split(":")[0])] ?? null : null;
+    return { id: "svg-canvas", label: "Selection", items: [
+      { id: "toggle", label: selected ? "Remove from selection" : "Add to selection", onSelect: () => {
+        const next = new Set(target.before);
+        for (const key of keys) { if (selected) next.delete(key); else next.add(key); }
+        onSelectionChange(next);
+      } },
+      ...element ? [{ id: "element", label: "Select whole element", onSelect: () => onSelectionChange(new Set(svgElementSelectionKeys(element))) }] : [],
+    ] };
+  }
+
+  function openSelectionMenu(point: { x: number; y: number }) {
+    const target = menuTarget.current;
+    const drag = dragRef.current;
+    // Shapes already moving under the finger make this a drag, not a hold.
+    if (!target || !menus || (drag && "moved" in drag && drag.moved)) return;
+    if (drag) {
+      dragRef.current = null;
+      if (frameRef.current?.hasPointerCapture(drag.pointerId)) frameRef.current.releasePointerCapture(drag.pointerId);
+      setMarquee(null);
+    }
+    menus.openContextMenu({ menu: selectionMenu(target), ...point });
+  }
+  const hold = useLongPress(openSelectionMenu, tool !== "select");
   const root = document.root;
   const viewBox = useMemo(() => readSvgViewBox(root), [root]);
   const preserveAspectRatio = root.attributes.find(attribute => attribute.name === "preserveAspectRatio")?.value ?? "xMidYMid meet";
@@ -319,9 +378,18 @@ export default function WorkbenchSvgCanvas({
   }
 
   function handleSegmentPointerDown(key: string, event: PointerEvent<SVGElement>) {
-    if (event.button !== 0 || tool !== "select") return;
+    if (tool !== "select") return;
+    if (event.button === 2) {
+      // The frame's own press handling would retarget the menu at the element beneath.
+      event.stopPropagation();
+      menuTarget.current = { kind: "segment", key, before: selection };
+      return;
+    }
+    if (event.button !== 0) return;
     event.stopPropagation();
     event.preventDefault();
+    menuTarget.current = { kind: "segment", key, before: selection };
+    hold.onPointerDown(event);
     if (event.shiftKey) {
       // Lucide's gesture: with nothing selected, Shift-click takes the whole element; otherwise it toggles one segment.
       const element = document.elements[Number(key.split(":")[0])];
@@ -399,7 +467,9 @@ export default function WorkbenchSvgCanvas({
   }
 
   function handlePointerDown(event: PointerEvent<HTMLDivElement>) {
+    if (tool === "select") menuTarget.current = menuTargetAt(event.nativeEvent, selection);
     if (event.button !== 0) return;
+    if (tool === "select") hold.onPointerDown(event);
     frameRef.current?.focus({ preventScroll: true });
     const point = clientToRoot(event.clientX, event.clientY);
     const at = snapped(point, event.altKey);
@@ -458,11 +528,14 @@ export default function WorkbenchSvgCanvas({
     }
     event.preventDefault();
     capture(event);
-    dragRef.current = { kind: "marquee", pointerId: event.pointerId, from: point, to: point, additive: event.shiftKey,
+    const additive = event.shiftKey || additiveBox.current;
+    additiveBox.current = false;
+    dragRef.current = { kind: "marquee", pointerId: event.pointerId, from: point, to: point, additive,
       startClient: { x: event.clientX, y: event.clientY }, moved: false };
   }
 
   function handlePointerMove(event: PointerEvent<HTMLDivElement>) {
+    hold.onPointerMove(event);
     const point = clientToRoot(event.clientX, event.clientY);
     if (tool !== "select") setPointer(snapped(point, event.altKey));
     const drag = dragRef.current;
@@ -524,6 +597,8 @@ export default function WorkbenchSvgCanvas({
   }
 
   function handlePointerEnd(event: PointerEvent<HTMLDivElement>) {
+    if (event.type === "pointercancel") hold.onPointerCancel(event);
+    else hold.onPointerUp(event);
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     dragRef.current = null;
@@ -729,6 +804,12 @@ export default function WorkbenchSvgCanvas({
         ${tool === "select" ? "" : "cursor-crosshair"}
       `}
       onDoubleClick={() => { if (penRef.current) finishPen(); }}
+      onContextMenu={event => {
+        hold.onContextMenu(event);
+        if (event.defaultPrevented || tool !== "select") return;
+        event.preventDefault();
+        openSelectionMenu({ x: event.clientX, y: event.clientY });
+      }}
       onKeyDown={handleKeyDown}
       onPointerCancel={handlePointerEnd}
       onPointerDown={handlePointerDown}

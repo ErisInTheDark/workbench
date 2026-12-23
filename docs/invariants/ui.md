@@ -8,6 +8,8 @@
 - Interaction states (hover, focus, filled, open) enter on `duration-surface-exit` and settle back on `duration-surface`, both `ease-surface`, with `motion-reduce:transition-none`.
 - Support both light and dark color schemes in every visual change
 - Make desktop and mobile behavior deliberate, layouts and sticky controls
+- On coarse touch, in-app route links render without `href` (`useRouteLink`); a hold opens the element's context menu, never the browser's link menu.
+- Every modifier-click alternate (Shift, Ctrl/Cmd) is also an item in its control's context menu. Touch reaches it by holding, or by tapping when the primary action holds to confirm or must not fire on a tap (`ContextMenuCapability` `tapOpens`).
 - Browser use is activated for UI validation; prefer it unless user instructions override
 - Leave disconnected daemons and their folders out of lists, pickers and menus.
 - Sidebar user actions show instantly and reconcile with daemon truth; placement changes the user did not cause wait while a mouse is over the sidebar and moved within the last second.

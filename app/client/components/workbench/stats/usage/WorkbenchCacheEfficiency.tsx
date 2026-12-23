@@ -5,6 +5,7 @@
 import { useWorkbenchProjectNavigation } from "../../../../workbench/navigation/use-workbench-project-navigation";
 import { threadHoverTooltip } from "../../thread-hover-tooltip";
 import useStats from "../use-stats";
+import RouteLink from "../../../ui/RouteLink";
 import ShareList from "../../../ui/ShareList";
 import Skeleton, { statsReloadingClassName, statsRevealClassName } from "../../../ui/Skeleton";
 import StreamChart from "../../../ui/StreamChart";
@@ -73,13 +74,13 @@ export default function WorkbenchCacheEfficiency() {
               rows={misses.map((thread) => ({
                 key: `${thread.projectId}:${thread.threadId}`,
                 label: (
-                  <a
+                  <RouteLink
                     className="rounded-sm hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft"
                     href={projectHref(threadRoute(thread))}
                     {...threadHoverTooltip({ thread: isLocal(thread.daemonId) ? statsThreadIdentity(thread) : null, title: thread.title || thread.threadId })}
                   >
                     {thread.title || thread.threadId}
-                  </a>
+                  </RouteLink>
                 ),
                 detail: `${showProjects ? `${projectName(thread.projectId, thread.daemonId)} · ` : ""}${compactNumber(thread.uncached)} uncached`,
                 share: thread.cacheHitPercent / 100,

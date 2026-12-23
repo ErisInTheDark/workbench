@@ -31,8 +31,12 @@ import { useThreadGitArcClaimChanges } from "./ThreadGitArcObservationContext";
 import { getGitArcClaimReleaseAction } from "./ThreadGitArcPresentationContext";
 import ThreadGitArcProposalList from "./ThreadGitArcProposalList";
 import { tooltip } from "../../ui/tooltip-attributes";
+import ContextMenuCapability from "../ContextMenuCapability";
+import type { WorkbenchContextMenuDefinition } from "../WorkbenchContextMenuContext";
 
 type ClaimAction = "discardStash" | "restore" | "restoreAndUnclaim" | "stash" | "unclaim" | "unstash";
+
+const REVERT_HOLD_MS = 2000;
 
 export type ThreadGitArcWorkClaim = Omit<WorkbenchGitArcLifecycleState, "phase"> & {
   phase?: "active" | "stashed" | "resolved";
@@ -139,6 +143,17 @@ export default function ThreadGitArcWork ({
   const hasHistory = Boolean(history?.count);
   if (!visibleProposals.length && !hasHistory && !sections.length) return null;
   const showCombinedAction = activeAction === "restoreAndUnclaim" || (activeAction === null && isShiftPressed);
+  // Shift swaps in the combined action on a keyboard; Revert's menu offers both, and on touch a tap opens it, since Revert holds.
+  const revertMenu: WorkbenchContextMenuDefinition = {
+    id: `git-arc-revert:${threadId}`,
+    label: "Revert claimed files",
+    items: [
+      { id: "restore", icon: <ResetIcon size={16} />, label: "Revert", tone: "danger", holdToConfirmMs: REVERT_HOLD_MS,
+        onSelect: () => void runAction("restore") },
+      { id: "restoreAndUnclaim", icon: <ResetIcon size={16} />, label: "Revert & unclaim", tone: "danger", holdToConfirmMs: REVERT_HOLD_MS,
+        onSelect: () => void runAction("restoreAndUnclaim") },
+    ],
+  };
 
   return (
     <section className="w-full" data-thread-git-arc-work="true">
@@ -201,7 +216,7 @@ export default function ThreadGitArcWork ({
                         key="restore-and-unclaim"
                         shape="compact"
                         disabled={activeAction !== null}
-                        holdToConfirmMs={2000}
+                        holdToConfirmMs={REVERT_HOLD_MS}
                         onClick={() => void runAction("restoreAndUnclaim")}
                         pendingHalo={activeAction === "restoreAndUnclaim"}
                         tone="danger"
@@ -212,18 +227,19 @@ export default function ThreadGitArcWork ({
                     ) : sectionPhase === "active" ? (
                       <>
                         {claimDirty ? (
-                          <PrimaryButton
-                            key="restore"
-                            shape="compact"
-                            disabled={activeAction !== null}
-                            holdToConfirmMs={2000}
-                            onClick={() => void runAction("restore")}
-                            pendingHalo={activeAction === "restore"}
-                            tone="danger"
-                          >
-                            <ResetIcon className="mr-1.5" size={14} />
-                            {activeAction === "restore" ? "Reverting…" : "Revert"}
-                          </PrimaryButton>
+                          <ContextMenuCapability key="restore" menu={activeAction === null ? revertMenu : null} tapOpens>
+                            <PrimaryButton
+                              shape="compact"
+                              disabled={activeAction !== null}
+                              holdToConfirmMs={REVERT_HOLD_MS}
+                              onClick={() => void runAction("restore")}
+                              pendingHalo={activeAction === "restore"}
+                              tone="danger"
+                            >
+                              <ResetIcon className="mr-1.5" size={14} />
+                              {activeAction === "restore" ? "Reverting…" : "Revert"}
+                            </PrimaryButton>
+                          </ContextMenuCapability>
                         ) : null}
                         <PrimaryButton
                           key="unclaim"

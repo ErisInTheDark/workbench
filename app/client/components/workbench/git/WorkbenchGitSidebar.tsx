@@ -13,6 +13,7 @@ import type { WorkbenchRoute } from "workbench-shared/workbench/navigation/workb
 import { WorkbenchGitTarget, type WorkbenchGitObject } from "workbench-shared/workbench/navigation/git-route-target";
 import { useGitPeerState } from "../../../workbench/git/WorkbenchGitPeerState";
 import { useWorkbenchNavigate, useWorkbenchProjectNavigation } from "../../../workbench/navigation/use-workbench-project-navigation";
+import RouteLink from "../../ui/RouteLink";
 import { useWorkbenchClientController } from "../workbench-client-context";
 import { workbenchOptionHoverClassName, workbenchOptionRowClassName, workbenchOptionSelectedClassName, workbenchThreadListLabelClassName } from "../workbench-class-names";
 import { GitArcCleanClaimIcon, GitArcDirtyClaimIcon } from "../workbench-icons";
@@ -39,13 +40,13 @@ function UnclaimedRow({ active, href }: { active: boolean; href: string | undefi
       : snapshot.summaryStatus === "unavailable" ? "Git unavailable"
         : !unclaimed ? "No unclaimed changes" : counted ? plural(unclaimed, "unclaimed change") : "Unclaimed changes";
   return (
-    <a href={href} aria-current={active ? "page" : undefined} className={`
+    <RouteLink href={href} aria-current={active ? "page" : undefined} className={`
       ${workbenchOptionRowClassName} mb-1 min-h-9 w-full md:min-h-8
       ${active ? `${workbenchOptionSelectedClassName} text-text` : `${workbenchOptionHoverClassName} border-transparent text-fg/muted hover:text-text`}
     `}>
       <span className={`inline-flex ${swapMotionClassName}`} key={`icon:${unclaimed ? "dirty" : "clean"}`}><Icon size={16} /></span>
       <span className={`${workbenchThreadListLabelClassName} ${textSwapMotionClassName}`} key={`label:${label}`}>{label}</span>
-    </a>
+    </RouteLink>
   );
 }
 
@@ -117,16 +118,16 @@ function ObjectRows({ location, object, open, commitHref, stashHref, peers }: {
   const onListed = useCallback(() => setLeaving(current => [...current.values()].includes("done")
     ? new Map([...current].filter(([, phase]) => phase === "pending")) : current), []);
   const leavingShas = useMemo(() => new Set(leaving.keys()), [leaving]);
-  const onMenu = useGitObjectMenu(location, open, onStashLeaving);
+  const menuFor = useGitObjectMenu(location, open, onStashLeaving);
   return <>
     <WorkbenchGitStashRows location={location} activeSha={object?.kind === "stash" ? object.sha : null} href={stashHref}
-      leaving={leavingShas} onListed={onListed} onMenu={onMenu} />
+      leaving={leavingShas} onListed={onListed} menuFor={menuFor} />
     <WorkbenchGitHistoryList
       activeSha={object?.kind === "commit" ? object.sha : null}
       href={commitHref}
       key={`${location.daemonId}/${location.projectId}`}
       location={location}
-      onMenu={onMenu}
+      menuFor={menuFor}
       peers={peers}
     />
   </>;

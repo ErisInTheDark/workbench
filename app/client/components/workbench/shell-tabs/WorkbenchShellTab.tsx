@@ -1,14 +1,15 @@
 /*
  * Exports:
  * - WorkbenchShellTabFrameProps: the strip's facts for one tab: destination, focus, preview state and its actions.
- * - default WorkbenchShellTab: one shell tab pill; a real link to its destination, italic while it is the preview tab,
- *   with a close control (an amber asterisk while unsaved), middle-click close, double-click or double-tap to keep open, a
- *   context menu and optional hover content.
+ * - default WorkbenchShellTab: one shell tab pill; a link to its destination (real on pointers), italic while it is the
+ *   preview tab, with a close control (an amber asterisk while unsaved), middle-click close, double-click or double-tap to
+ *   keep open, a right-click or hold menu and optional hover content.
  */
 "use client";
 
 import { useRef, type ReactNode } from "react";
 
+import RouteLink from "../../ui/RouteLink";
 import type { TooltipAttributes } from "../../ui/tooltip-attributes";
 import ContextMenuCapability from "../ContextMenuCapability";
 import type { WorkbenchContextMenuAction } from "../WorkbenchContextMenuContext";
@@ -68,7 +69,7 @@ export default function WorkbenchShellTab({
       onAuxClick={event => { if (event.button === 1) { event.preventDefault(); onClose(); } }}
       onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}
     >
-      <a
+      <RouteLink
         aria-selected={selected}
         className={`
           grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-1.5 rounded-md outline-none
@@ -95,7 +96,7 @@ export default function WorkbenchShellTab({
         {project ? (
           <span className="col-start-2 flex min-w-0 font-normal not-italic text-[0.68rem] text-fg/muted opacity-60">{project}</span>
         ) : null}
-      </a>
+      </RouteLink>
       <button
         aria-label={dirty ? "Close, unsaved changes are kept as a draft" : "Close tab"}
         className={`

@@ -3,9 +3,12 @@
 /*
  * Exports:
  * - StatsStreamSeries: one stacked category with its colour and per-bucket values; null marks an unavailable bucket.
- * - default StreamChart: stacked, smoothly curved bucket bands that are pointer- and keyboard-inspectable, with a live readout and optional bucket picking.
+ * - default StreamChart: stacked, smoothly curved bucket bands that are pointer- and keyboard-inspectable, with a live readout and optional bucket picking
+ *   (Shift extends it; a right-click or hold menu offers both).
  */
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import ContextMenuCapability from "../workbench/ContextMenuCapability";
+import type { WorkbenchContextMenuDefinition } from "../workbench/WorkbenchContextMenuContext";
 import { chartPointerIndex, chartSmoothPath, chartX } from "./chart-geometry";
 
 export interface StatsStreamSeries {
@@ -51,7 +54,7 @@ export default function StreamChart({
   maximum?: number;
   /** Value drawn on the baseline, so a narrow band such as 97% to 100% fills the height. */
   minimum?: number;
-  /** Clicking or pressing Enter on a bucket picks it; shift extends the pick. */
+  /** Clicking or pressing Enter on a bucket picks it; shift extends the pick, as does the chart's menu. */
   onPick?: (index: number, extend: boolean) => void;
   /** Inclusive bucket indexes to highlight. */
   picked?: { first: number; last: number } | null;
@@ -102,8 +105,24 @@ export default function StreamChart({
     setInspected(Math.min(latest, Math.max(0, next)));
   };
 
+  // Shift extends a pick on a keyboard; the chart's right-click or hold menu offers both at the pressed period.
+  const pickMenu = (opening: { x: number; y: number }): WorkbenchContextMenuDefinition | null => {
+    const index = onPick ? pointerIndex({ clientX: opening.x, clientY: opening.y }) : null;
+    if (index === null || !onPick) return null;
+    const period = formatBucket(buckets[index]!);
+    return {
+      id: `stream-chart-pick:${fade}`,
+      label: period,
+      items: [
+        { id: "pick", label: `Pick ${period}`, onSelect: () => onPick(index, false) },
+        { id: "extend", label: "Extend pick to here", disabled: !picked, onSelect: () => onPick(index, true) },
+      ],
+    };
+  };
+
   return (
     <figure className="m-0 min-w-0 space-y-3">
+      <ContextMenuCapability menu={onPick ? pickMenu : null}>
       <div
         aria-label={`${label}. Use left and right arrow keys to inspect each period${onPick ? ", Enter to pick it, and Shift+Enter to extend the pick" : ""}.`}
         className={`
@@ -185,6 +204,7 @@ export default function StreamChart({
           <p className="absolute inset-0 m-0 flex items-center justify-center text-[0.8rem] text-fg/muted">{emptyLabel}</p>
         ) : null}
       </div>
+      </ContextMenuCapability>
       {count ? (
         <div aria-hidden="true" className="flex justify-between text-[0.68rem] tabular-nums text-fg/muted">
           <span>{formatBucket(buckets[0]!)}</span>

@@ -4,6 +4,8 @@
  * - getPressDragTouchIntent: classify undecided touch movement before a menu owns the pointer.
  * - transitionPressDragMenu: compute highlighting, dismissal and a single confirmed action.
  */
+import { TOUCH_SLOP_PX } from "./long-press-state";
+
 export type PressDragTouchIntent = "pending" | "horizontal" | "vertical";
 
 export type PressDragMenuState =
@@ -24,7 +26,7 @@ export type PressDragMenuEvent =
 export function getPressDragTouchIntent(startX: number, startY: number, x: number, y: number): PressDragTouchIntent {
   const deltaX = Math.abs(x - startX);
   const deltaY = Math.abs(y - startY);
-  if (Math.hypot(deltaX, deltaY) <= 8) return "pending";
+  if (Math.hypot(deltaX, deltaY) <= TOUCH_SLOP_PX) return "pending";
   return deltaX > deltaY ? "horizontal" : "vertical";
 }
 

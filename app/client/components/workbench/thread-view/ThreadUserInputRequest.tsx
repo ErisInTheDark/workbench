@@ -42,7 +42,8 @@ import { OptionCard } from "../../ui/OptionCards";
 import PlaintextEditable, { threadPlaintextEditableClassName, type PlaintextEditableHandle } from "./PlaintextEditable";
 import ComposerAttachments from "./ComposerAttachments";
 import ThreadReactionPicker from "./ThreadReactionPicker";
-import { isMobileTextInputEnvironment, useMobileTextInputEnvironment } from "./mobile-text-input-environment";
+import { isCoarseTouchEnvironment } from "../../../workbench/dom/layout/coarse-touch-environment";
+import ContextMenuCapability from "../ContextMenuCapability";
 import { formatQuestionDisplay, shouldUseCompactSingleQuestionDisplay } from "./thread-user-input-request-preview";
 import { getQuestionnaireTitle } from "workbench-shared/workbench/thread/thread-questionnaire-transcript";
 import ThreadApprovalContext, { ThreadApprovalCommand } from "./ThreadApprovalContext";
@@ -52,8 +53,7 @@ import type { DraftUpdate } from "./DraftSessionController";
 import { useDraftSession } from "./use-draft-session";
 import { useNonTextInputShiftKey } from "../use-non-text-input-shift-key";
 import { ThreadAutoCompactCauses, type ThreadAutoCompactCause } from "workbench-shared/workbench/settings/thread-auto-compact";
-import AutoCompactSendBadge, { autoCompactSendLabel } from "./AutoCompactSendBadge";
-import AutoCompactSendMenu from "./AutoCompactSendMenu";
+import AutoCompactSendBadge, { autoCompactSendLabel, autoCompactSendMenu } from "./AutoCompactSendBadge";
 import { getQuestionnaireEnterAction } from "./thread-composer-controls";
 import useCompactSendHold, { COMPACT_SEND_HOLD_MS } from "./use-compact-send-hold";
 import { questionnaireDraftResponse } from "./questionnaire-draft-response";
@@ -360,7 +360,6 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
   const willAutoCompactOnSubmit = Boolean(submitCompactCause);
   const compactSubmitHold = useCompactSendHold(
     willAutoCompactOnSubmit && !isSubmitting && !isAttaching, interactiveProps?.onCompactSendHoldChange);
-  const isMobileTextInput = useMobileTextInputEnvironment();
   const hasCustomResponseContent = Object.values(customValues).some((value) => value.trim())
     || attachments.length > 0;
   const useQuickResponseLayout = Boolean(
@@ -458,7 +457,7 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
       key: event.key,
       modified: event.shiftKey || event.altKey || event.ctrlKey || event.metaKey,
       isComposing: event.nativeEvent.isComposing,
-      isMobile: isMobileTextInputEnvironment(),
+      isMobile: isCoarseTouchEnvironment(),
       holdsToCompact: willAutoCompactOnSubmit,
     });
     if (!action) return;
@@ -481,11 +480,12 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
       </span>
     )
     : renderSubmitControl();
-  const renderSubmitControl = () => submitCompactCause && autoCompactSkippable && isMobileTextInput && !isSubmitting && !isAttaching ? (
-    <span className="justify-self-end" data-thread-questionnaire-submit="true">
-      <AutoCompactSendMenu label="Submit" cause={submitCompactCause} onSend={skipAutoCompact => { void handleSubmit(skipAutoCompact); }} />
-    </span>
-  ) : (
+  // A compact-first answer asks on touch which way to go, since a tap should never compact unasked; Shift skips it on a keyboard.
+  const submitMenu = submitCompactCause && autoCompactSkippable && !isSubmitting && !isAttaching ? autoCompactSendMenu({
+    cause: submitCompactCause, Icon: SendHorizontalIcon, id: `questionnaire-submit:${request.id}`, label: "Submit",
+    onSend: skipAutoCompact => { void handleSubmit(skipAutoCompact); },
+  }) : null;
+  const renderSubmitControl = () => <ContextMenuCapability menu={submitMenu} tapOpens>
     <PrimaryButton
       type="button"
       data-thread-questionnaire-submit="true"
@@ -503,7 +503,7 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
       <SendHorizontalIcon size={20} />
       {submitCompactCause && !isSubmitting && !isAttaching ? <AutoCompactSendBadge cause={submitCompactCause} /> : null}
     </PrimaryButton>
-  );
+  </ContextMenuCapability>;
   const cancelledTextClassName = props.cancelled ? "!text-fg/muted line-through" : "";
   const lastAnswerKeyProps = {
     onBlur: compactSubmitHold.cancel,

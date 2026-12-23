@@ -1,12 +1,13 @@
 /*
  * Exports:
  * - default WorkbenchGitFileRow: one changed file (name, folder, change kind and line counts) as a focusable row, with an
- *   optional leading control; arrow keys, Home and End walk the rows of its list.
+ *   optional leading control and right-click or hold menu; arrow keys, Home and End walk the rows of its list.
  * - WorkbenchGitFileTotals: summed added and removed lines for a set of files.
  */
 "use client";
 import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 import type { GitChangesetFile } from "../../../workbench/git/git-changeset";
+import ContextMenuCapability, { type ContextMenuCapabilityMenuFactory } from "../ContextMenuCapability";
 import StateTooltip from "../../ui/StateTooltip";
 import { tooltip } from "../../ui/tooltip-attributes";
 import { FileAddIcon, FileDeleteIcon, FileMoveIcon, FileUpdateIcon } from "../workbench-icons";
@@ -42,18 +43,19 @@ function walk(event: KeyboardEvent<HTMLButtonElement>) {
   next?.click();
 }
 
-export default function WorkbenchGitFileRow({ file, active, highlighted = false, leading, onSelect, onContextMenu }: {
+export default function WorkbenchGitFileRow({ file, active, highlighted = false, leading, onSelect, menu = null }: {
   file: GitChangesetFile;
   active: boolean;
   /** Part of a multi-row pick for a context action. */
   highlighted?: boolean;
   leading?: ReactNode;
   onSelect(event: MouseEvent<HTMLButtonElement>): void;
-  onContextMenu?(event: MouseEvent<HTMLElement>): void;
+  /** Opened by right-click or touch hold. */
+  menu?: ContextMenuCapabilityMenuFactory | null;
 }) {
   const { Icon, label } = STATUS[file.status];
   const slash = file.path.lastIndexOf("/");
-  return <div onContextMenu={onContextMenu} className={`
+  return <ContextMenuCapability menu={menu}><div className={`
     flex min-w-0 items-center gap-1 rounded-lg px-1
     ${active || highlighted ? "bg-accent-soft" : "hover:bg-accent-soft/40"}
   `}>
@@ -78,5 +80,5 @@ export default function WorkbenchGitFileRow({ file, active, highlighted = false,
         }]} />)}><Icon size={12} /></span>
       </span>
     </button>
-  </div>;
+  </div></ContextMenuCapability>;
 }

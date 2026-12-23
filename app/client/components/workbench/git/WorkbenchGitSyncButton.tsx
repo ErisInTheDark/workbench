@@ -1,13 +1,14 @@
-/* Exports: default WorkbenchGitSyncButton: preference-aware Pull control choosing fast-forward, the default sync mode, the other one on Shift, or either from its context menu. */
+/* Exports: default WorkbenchGitSyncButton: preference-aware Pull control choosing fast-forward, the default sync mode, the other one on Shift, or either from its right-click or hold menu. */
 "use client";
 
-import type { MouseEvent, ReactNode } from "react";
+import type { ReactNode } from "react";
 import appStateReleases from "workbench-shared/state/workbench-app-state-releases";
 import type { GitPeerPullMode, GitPeerSyncMode } from "workbench-shared/workbench/git/git-peer-contracts";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import PrimaryButton from "../../ui/PrimaryButton";
 import { tooltip as tooltipFor } from "../../ui/tooltip-attributes";
-import { useWorkbenchContextMenu } from "../WorkbenchContextMenuContext";
+import ContextMenuCapability from "../ContextMenuCapability";
+import type { WorkbenchContextMenuDefinition } from "../WorkbenchContextMenuContext";
 import { useNonTextInputShiftKey } from "../use-non-text-input-shift-key";
 import { useSettings } from "../use-settings";
 import { useWorkbenchClientState } from "../workbench-client-state-context";
@@ -34,7 +35,6 @@ export default function WorkbenchGitSyncButton({
   // The folder's project may override the sync mode; until the project is known the setting is unavailable.
   const settings = useSettings.forLocation(location);
   const schemaReady = useWorkbenchClientState(state => state.schemaVersion >= appStateReleases.gitPeerSyncMode.version);
-  const menu = useWorkbenchContextMenu();
   const shift = useNonTextInputShiftKey({ allowWhileTextInputFocused: true });
   const defaultMode = settings.get("gitPeerSyncMode");
   const alternate: GitPeerSyncMode = defaultMode === "merge" ? "rebase" : "merge";
@@ -43,25 +43,22 @@ export default function WorkbenchGitSyncButton({
   const blocked = disabled || !available;
   const Icon = selected === "fastForward" ? GitFastForwardIcon : selected === "merge" ? GitMergeIcon : GitRebaseIcon;
   const transfer = (mode: SyncMode) => { if (!blocked) onTransfer(mode); };
-  const openMenu = (event: MouseEvent<HTMLElement>) => {
-    event.preventDefault();
-    if (blocked || fastForward) return;
-    const bounds = event.currentTarget.getBoundingClientRect();
-    menu.openContextMenu({ x: bounds.left, y: bounds.bottom, menu: {
-      id: menuId,
-      label: "Pull mode",
-      items: (["merge", "rebase"] as const).map(mode => ({
-        id: mode, label: `Pull with ${mode}`, onSelect: () => transfer(mode),
-      })),
-    } });
+  const menu: WorkbenchContextMenuDefinition | null = blocked || fastForward ? null : {
+    id: menuId,
+    label: "Pull mode",
+    items: (["merge", "rebase"] as const).map(mode => ({
+      id: mode, icon: mode === "merge" ? <GitMergeIcon size={16} /> : <GitRebaseIcon size={16} />, label: `Pull with ${mode}`,
+      onSelect: () => transfer(mode),
+    })),
   };
   const unavailable = available ? null : !schemaReady ? "App database reload needed" : "Loading project";
   return <span className="inline-flex shrink-0" {...tooltipFor(tooltip(selected, unavailable), { interactive: true, placement: "top" })}>
-    <PrimaryButton shape="compact" className={className} disabled={blocked} pendingHalo={busyMode !== null}
-      onContextMenu={openMenu}
-      onClick={event => transfer(fastForward ? "fastForward" : event.shiftKey ? alternate : defaultMode)}>
-      <Icon size={14} className="mr-1.5 shrink-0" />
-      Pull{count !== null ? ` ${count}` : ""}{selected !== "fastForward" ? ` · ${selected}` : ""}
-    </PrimaryButton>
+    <ContextMenuCapability menu={menu}>
+      <PrimaryButton shape="compact" className={className} disabled={blocked} pendingHalo={busyMode !== null}
+        onClick={event => transfer(fastForward ? "fastForward" : event.shiftKey ? alternate : defaultMode)}>
+        <Icon size={14} className="mr-1.5 shrink-0" />
+        Pull{count !== null ? ` ${count}` : ""}{selected !== "fastForward" ? ` · ${selected}` : ""}
+      </PrimaryButton>
+    </ContextMenuCapability>
   </span>;
 }

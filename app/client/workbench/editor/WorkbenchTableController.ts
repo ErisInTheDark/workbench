@@ -3,7 +3,7 @@
  * - TableCellFormats / readCellFormats: the inline formats all of a cell's text shares, for inheriting into new cells.
  * - parseCellGrid: read pasted TSV or multi-line text as rows of cells.
  * - TableChrome / TableChromeSnapshot: where each table sits over the editor shell, and which one shows its controls.
- * - TableContextMenuRequest: a right-click on a cell, with what the menu may offer.
+ * - TableContextMenuRequest: a right-click on a cell (or the chrome's touch control), with what the menu may offer.
  * - TableStructureCommand: insert and delete commands for rows and columns.
  * - WorkbenchTableControllerOptions: the editor, its shell, inline formatting and the mutation pipeline.
  * - WorkbenchTableController: every table behaviour of the rich editor.
@@ -79,8 +79,11 @@ export interface WorkbenchTableController {
   getSnapshot: () => TableChromeSnapshot;
   handleBeforeInput: (event: InputEvent) => boolean;
   handleClipboard: (event: ClipboardEvent) => boolean;
+  /** A right-click on a cell opens its menu; a touch-origin one is left to text selection. */
   handleContextMenu: (event: MouseEvent) => boolean;
   handleKeyDown: (event: KeyboardEvent) => boolean;
+  /** Open the cell menu for the caret's cell, as the table chrome's touch control does. */
+  openCaretContextMenu: (x: number, y: number) => void;
   handlePointerDown: (event: PointerEvent) => void;
   handlePointerMove: (event: PointerEvent) => void;
   handlePointerUp: () => void;
@@ -768,14 +771,26 @@ function WorkbenchTableController(options: WorkbenchTableControllerOptions): Wor
     return copyBox(event, event.type === "cut");
   }
 
+  function openContextMenu(cell: HTMLTableCellElement, x: number, y: number) {
+    if (!contextMenuHandler) return;
+    menuCell = cell;
+    if (!box && selectionCell() !== cell) placeCaretInCell(cell, true);
+    contextMenuHandler({ canDeleteRow: tableCellPosition(cell).row > 0, x, y });
+  }
+
   function handleContextMenu(event: MouseEvent) {
+    // A touch hold in a cell selects text; touch reaches the menu through the table's chrome instead.
+    if ((event as Partial<PointerEvent>).pointerType === "touch") return false;
     const cell = event.target instanceof Node ? closestTableCell(editor, event.target) : null;
     if (!cell || !contextMenuHandler || !options.isRichMode()) return false;
     event.preventDefault();
-    menuCell = cell;
-    if (!box && selectionCell() !== cell) placeCaretInCell(cell, true);
-    contextMenuHandler({ canDeleteRow: tableCellPosition(cell).row > 0, x: event.clientX, y: event.clientY });
+    openContextMenu(cell, event.clientX, event.clientY);
     return true;
+  }
+
+  function openCaretContextMenu(x: number, y: number) {
+    const cell = selectionCell();
+    if (cell && options.isRichMode()) openContextMenu(cell, x, y);
   }
 
   function handlePointerDown(event: PointerEvent) {
@@ -853,6 +868,7 @@ function WorkbenchTableController(options: WorkbenchTableControllerOptions): Wor
     handleBeforeInput,
     handleClipboard,
     handleContextMenu,
+    openCaretContextMenu,
     handleKeyDown,
     handlePointerDown,
     handlePointerMove,

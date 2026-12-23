@@ -9,6 +9,7 @@ import type { WorkbenchStatsSectionData } from "workbench-shared/workbench/stats
 import { useWorkbenchProjectNavigation } from "../../../../workbench/navigation/use-workbench-project-navigation";
 import { threadHoverTooltip } from "../../thread-hover-tooltip";
 import useStats from "../use-stats";
+import RouteLink from "../../../ui/RouteLink";
 import Skeleton, { statsRevealClassName } from "../../../ui/Skeleton";
 import { compactNumber, formatMoney, providerLabel, statsModelName } from "../stats-formatters";
 import { statsThreadIdentity } from "../stats-thread-identity";
@@ -61,13 +62,13 @@ export default function WorkbenchStatsThreadRanking({ modelHues, threads }: {
           <li className="list-none rounded-md px-2 pb-2 pt-1.5" key={key}>
             <div className="flex min-w-0 items-baseline justify-between gap-3 text-[0.8rem]">
               <span className="flex min-w-0 items-baseline gap-2">
-                <a
+                <RouteLink
                   className="min-w-0 truncate rounded-sm font-medium text-text hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft"
                   href={projectHref(threadRoute(thread))}
                   {...threadHoverTooltip({ thread: isLocal(thread.daemonId) ? statsThreadIdentity(thread) : null, title: thread.title || thread.threadId })}
                 >
                   {thread.title || thread.threadId}
-                </a>
+                </RouteLink>
                 <span className="min-w-0 shrink-[4] truncate text-[0.72rem] text-fg/muted">
                   {showProjects ? `${projectName(thread.projectId, thread.daemonId)} · ` : ""}
                   {names.map((name, index) => (

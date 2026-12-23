@@ -4,8 +4,12 @@
  *   and composition input.
  * - getQuestionnaireEnterAction: distinguish a questionnaire's last-answer submit and held compact-first submit from other
  *   Enter input.
- * - getThreadComposerStopControlState: derive settle/snooze/stop action, visibility, and availability.
+ * - ThreadComposerStopAction: what the composer's stop control can do.
+ * - getThreadComposerStopControlState: derive the settle/snooze/stop action a click (or Shift-click) takes, every action
+ *   available (its menu), visibility, and availability.
  */
+
+export type ThreadComposerStopAction = "settle" | "snooze" | "stop";
 
 /** `holdsToCompact`: the plain send would compact context first, so Enter must be held to confirm it instead. */
 export function getThreadComposerEnterAction(input: {
@@ -57,10 +61,13 @@ export function getThreadComposerStopControlState ({
   const canStop = isActiveThread || hasPendingUserInputRequest;
   const snoozeAvailable = canSnooze && !snoozed && !isApprovalBlocked;
   const settleAvailable = canSettle && !canStop && !isApprovalBlocked;
-  const action = settleAvailable && (!shiftKey || !snoozeAvailable) ? "settle" as const
-    : snoozeAvailable && (!shiftKey || !canStop) ? "snooze" as const : "stop" as const;
+  const action: ThreadComposerStopAction = settleAvailable && (!shiftKey || !snoozeAvailable) ? "settle"
+    : snoozeAvailable && (!shiftKey || !canStop) ? "snooze" : "stop";
+  const actions = ([["settle", settleAvailable], ["snooze", snoozeAvailable], ["stop", canStop]] as const)
+    .flatMap(([candidate, available]): ThreadComposerStopAction[] => available ? [candidate] : []);
   return {
     action,
+    actions,
     disabled: (!canStop && !snoozeAvailable && !settleAvailable) || isStopping,
     visible: !isCommentMode && (canStop || snoozeAvailable || settleAvailable || isStopping),
   };

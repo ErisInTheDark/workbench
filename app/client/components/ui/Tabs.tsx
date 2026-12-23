@@ -2,10 +2,13 @@
  * Exports:
  * - TabVariant: `header` (bold app-shell tabs with a hover fill and solid underline) or `inline` (faded tabs with an optional dotted underline).
  * - TabUnderline: dotted underline colour for a selected `inline` tab.
- * - Tab: one link (`as="a"`) or button (`as="button"`) tab owning selected styling, aria-current and the focus ring.
+ * - Tab: one link (`as="a"`, an in-app route renders without `href` on touch) or button (`as="button"`) tab owning selected
+ *   styling, aria-current and the focus ring.
  * - default Tabs: labelled horizontal tab row.
  */
 import type { ComponentPropsWithoutRef, CSSProperties, ReactNode } from "react";
+
+import useRouteLink from "../../workbench/navigation/use-route-link";
 
 export type TabVariant = "header" | "inline";
 
@@ -68,10 +71,11 @@ function TabContent({ children, selected, underline, variant }: Pick<TabOwnProps
 }
 
 export function Tab(props: TabProps) {
+  const routeLink = useRouteLink(props.as === "a" ? props.href : undefined, { role: props.role, tabIndex: props.tabIndex });
   if (props.as === "a") {
-    const { as: _as, children, className, selected = false, underline, variant, ...anchor } = props;
+    const { as: _as, children, className, href: _href, selected = false, underline, variant, ...anchor } = props;
     return (
-      <a aria-current={selected ? "page" : undefined} {...anchor} className={tabClassName({ className, selected, variant })}>
+      <a aria-current={selected ? "page" : undefined} {...anchor} {...routeLink} className={tabClassName({ className, selected, variant })}>
         <TabContent selected={selected} underline={underline} variant={variant}>{children}</TabContent>
       </a>
     );

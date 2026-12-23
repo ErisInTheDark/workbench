@@ -41,6 +41,8 @@ import type { GitGatedAction } from "workbench-shared/workbench/thread/thread-gr
 import { openCenteredMcpSignInPopup } from "../../../workbench/mcp-sign-in-popup";
 import MarkdownRender from "../../ui/MarkdownRender";
 import PrimaryButton from "../../ui/PrimaryButton";
+import ContextMenuCapability from "../ContextMenuCapability";
+import type { WorkbenchContextMenuDefinition } from "../WorkbenchContextMenuContext";
 import {
   ArrowUpIcon, BookBookmarkIcon, BotIcon, CheckCheckIcon, CheckIcon, CircleQuestionMarkIcon, CopyIcon, DownloadIcon, FileIcon, GitBranchIcon,
   GitCommitIcon, GitRebaseIcon, HomeIcon, KeyRoundIcon, LinkIcon, LockIcon,
@@ -374,6 +376,15 @@ export function ThreadPermissionRequestPanel({
   const unreachable = subject.kind === "network" && !subject.reachable;
   const agentName = requesterAgentName(agents, subject.requester);
   const always = alwaysOf(subject, agentName);
+  // Shift's stop, reachable from Deny's menu by right-click or touch hold.
+  const denyMenu: WorkbenchContextMenuDefinition | null = stop && !deciding && !stop.disabled ? {
+    id: "permission-deny",
+    label: "Deny",
+    items: [
+      { id: "deny", icon: <XIcon size={16} />, label: "Deny", onSelect: () => { void decide("deny"); } },
+      { id: "stop", icon: <SquareIcon size={16} />, label: stop.label, onSelect: stop.run },
+    ],
+  } : null;
   const actions: ReactNode = <>
     <PrimaryButton type="button" shape="circle" aria-label="Approve" {...tooltip(unreachable ? UNREACHABLE_NETWORK_TARGET : "Approve")}
       disabled={Boolean(deciding) || unreachable} pendingHalo={deciding === "approve"} onClick={() => { void decide("approve"); }}>
@@ -386,10 +397,12 @@ export function ThreadPermissionRequestPanel({
     {shift && stop
       ? <PrimaryButton type="button" shape="circle" aria-label={stop.label} {...tooltip(stop.label)} disabled={stop.disabled}
         pendingHalo={stop.pending} onClick={stop.run}><SquareIcon size={18} /></PrimaryButton>
-      : <PrimaryButton type="button" shape="circle" aria-label="Deny" {...tooltip(stop ? "Deny · Shift to stop" : "Deny")}
-        disabled={Boolean(deciding)} pendingHalo={deciding === "deny"} onClick={() => { void decide("deny"); }}>
-        <XIcon size={20} />
-      </PrimaryButton>}
+      : <ContextMenuCapability menu={denyMenu}>
+        <PrimaryButton type="button" shape="circle" aria-label="Deny" {...tooltip(stop ? "Deny · Shift to stop" : "Deny")}
+          disabled={Boolean(deciding)} pendingHalo={deciding === "deny"} onClick={() => { void decide("deny"); }}>
+          <XIcon size={20} />
+        </PrimaryButton>
+      </ContextMenuCapability>}
   </>;
   const url = subject.kind === "mcpAuthorization" ? subject.url : undefined;
   const network = subject.kind === "network" ? subject.target : null;

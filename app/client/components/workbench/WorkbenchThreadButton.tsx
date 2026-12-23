@@ -10,6 +10,7 @@ import { useContext, type ReactNode } from "react";
 
 import { createThreadRoute } from "workbench-shared/workbench/navigation/workbench-route";
 import { useWorkbenchProjectNavigation } from "../../workbench/navigation/use-workbench-project-navigation";
+import RouteLink from "../ui/RouteLink";
 import { describeThreadEntry } from "./thread-entry-presentation";
 import { useThread } from "./use-thread";
 import WorkbenchClientContext from "./workbench-client-context";
@@ -53,20 +54,20 @@ function LoadedWorkbenchThreadButton({ fallback, inline = false, label, relation
   const hover = threadHoverTooltip({ thread: { projectId, threadId: entry.threadId }, title: entry.title });
   if (label) {
     return (
-      <a
+      <RouteLink
         className="rounded-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft"
         data-thread-button="label"
         href={projectHref(route)}
         {...hover}
       >
         {label}
-      </a>
+      </RouteLink>
     );
   }
   if (inline || name) {
     const shown = describeThreadEntry(entry, {});
     return (
-      <a
+      <RouteLink
         className="
           inline-flex max-w-64 items-baseline gap-1 rounded-[0.4rem] bg-fg/5 px-1.5 align-baseline text-[0.92em] text-text
           no-underline transition hover:bg-fg/9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft
@@ -77,7 +78,7 @@ function LoadedWorkbenchThreadButton({ fallback, inline = false, label, relation
       >
         <shown.Icon className={`shrink-0 self-center ${shown.statusClassName ?? ""}`} size={14} />
         <span className="min-w-0 truncate">{name ? <ThreadAgentNamedTitle name={name} title={entry.title} /> : entry.title || "Thread"}</span>
-      </a>
+      </RouteLink>
     );
   }
   return (

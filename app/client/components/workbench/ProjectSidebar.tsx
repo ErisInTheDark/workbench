@@ -11,6 +11,8 @@ import type { WorkbenchLogicalProject, WorkbenchProjectOption } from "workbench-
 import type { DaemonId, ProjectId } from "workbench-shared/workbench/identity";
 import { ProjectFolderAddress } from "workbench-shared/workbench/project/project-folder-address";
 import { isDaemonOwnedProject, isDaemonProject } from "workbench-shared/workbench/project/workbench-project-projection";
+import { isPlainLinkClick } from "../../workbench/navigation/browser-navigation";
+import RouteLink from "../ui/RouteLink";
 import type { WorkbenchContextMenuDefinition } from "./WorkbenchContextMenuContext";
 import {
   groupProjectSelection, nextProjectSelectionTier, type DisplaySidebarProject,
@@ -103,7 +105,7 @@ function ProjectSectionLink({ href, icon: Icon, label, selected }: {
   selected: boolean;
 }) {
   return (
-    <a
+    <RouteLink
       aria-current={selected ? "page" : undefined}
       className={`
         ${workbenchOptionRowClassName} min-h-9 min-w-0 flex-1 md:min-h-8
@@ -113,7 +115,7 @@ function ProjectSectionLink({ href, icon: Icon, label, selected }: {
     >
       <Icon className="shrink-0" size={16} />
       <span className={workbenchThreadListLabelClassName}>{label}</span>
-    </a>
+    </RouteLink>
   );
 }
 
@@ -266,7 +268,7 @@ export default function ProjectSidebar ({
                 entry={entry}
                 locked={entry.project.id === lockedProjectId}
                 onProjectLinkClick={(event, projectId) => {
-                  if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+                  if (!isPlainLinkClick(event)) return;
                   event.preventDefault();
                   onToggleProject(projectId);
                 }}

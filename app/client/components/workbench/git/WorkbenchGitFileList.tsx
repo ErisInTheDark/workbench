@@ -1,13 +1,13 @@
-/* Exports: default WorkbenchGitFileList: the working tree's files: unclaimed ones to include, range-pick and stash or discard, then each claiming thread's inspect-only group. */
+/* Exports: default WorkbenchGitFileList: the working tree's files: unclaimed ones to include, pick (Shift/Ctrl-click, or from a row's right-click or hold menu) and stash or discard, then each claiming thread's inspect-only group. */
 "use client";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import type { WorkingTreeFile, WorkingTreeMutation } from "workbench-shared/workbench/git/working-tree-contracts";
 import { ProjectIdSchema } from "workbench-shared/workbench/identity";
 import Disclosure from "../../ui/Disclosure";
 import WorkbenchCheckbox from "../WorkbenchCheckbox";
-import { useWorkbenchContextMenu } from "../WorkbenchContextMenuContext";
+import type { WorkbenchContextMenuDefinition, WorkbenchContextMenuItem } from "../WorkbenchContextMenuContext";
 import WorkbenchThreadListItem from "../WorkbenchThreadListItem";
-import { GitStashIcon, OpenThreadIcon, Trash2Icon } from "../workbench-icons";
+import { CheckCheckIcon, CheckIcon, GitStashIcon, OpenThreadIcon, Trash2Icon, XIcon } from "../workbench-icons";
 import { useGitOwnerHref } from "./use-git-owner-href";
 import WorkbenchGitFileRow, { WorkbenchGitFileTotals } from "./WorkbenchGitFileRow";
 import { useWorkingTree, useWorkingTreeSnapshot } from "./WorkbenchWorkingTreeProvider";
@@ -19,7 +19,6 @@ const FILTER_FROM = 12;
 export default function WorkbenchGitFileList({ onSelect }: { onSelect(): void }) {
   const state = useWorkingTree();
   const snapshot = useWorkingTreeSnapshot();
-  const menu = useWorkbenchContextMenu();
   const ownerHref = useGitOwnerHref();
   const [filter, setFilter] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
@@ -36,26 +35,28 @@ export default function WorkbenchGitFileList({ onSelect }: { onSelect(): void })
     && snapshot.selections.every(selection => selection.lineIds === null);
   useEffect(() => { setPicked([]); anchor.current = null; }, [snapshot.rootId]);
 
-  const select = (file: WorkingTreeFile, event: Pick<MouseEvent, "shiftKey" | "metaKey" | "ctrlKey">) => {
+  const pick = (file: WorkingTreeFile, mode: "range" | "toggle" | "only") => {
     const paths = unclaimed.map(candidate => candidate.path);
-    if (event.shiftKey && anchor.current && paths.includes(anchor.current) && paths.includes(file.path)) {
+    if (mode === "range" && anchor.current && paths.includes(anchor.current) && paths.includes(file.path)) {
       const left = paths.indexOf(anchor.current);
       const right = paths.indexOf(file.path);
       setPicked(paths.slice(Math.min(left, right), Math.max(left, right) + 1));
-    } else if (event.ctrlKey || event.metaKey) {
+    } else if (mode === "toggle") {
       setPicked(previous => previous.includes(file.path) ? previous.filter(path => path !== file.path) : [...previous, file.path]);
       anchor.current = file.path;
     } else {
       setPicked([]);
       anchor.current = file.path;
     }
+  };
+  const select = (file: WorkingTreeFile, event: Pick<MouseEvent, "shiftKey" | "metaKey" | "ctrlKey">) => {
+    pick(file, event.shiftKey ? "range" : event.ctrlKey || event.metaKey ? "toggle" : "only");
     state.selectFile(file.path);
     onSelect();
   };
 
-  const context = (file: WorkingTreeFile, event: MouseEvent) => {
-    event.preventDefault();
-    if (file.ownerIds.length || !repository) return;
+  const context = (file: WorkingTreeFile): WorkbenchContextMenuDefinition | null => {
+    if (file.ownerIds.length || !repository) return null;
     const paths = picked.includes(file.path) ? picked : [file.path];
     setPicked(paths);
     const selected = repository.files.filter(candidate => paths.includes(candidate.path));
@@ -65,17 +66,30 @@ export default function WorkbenchGitFileList({ onSelect }: { onSelect(): void })
     };
     const disabled = state.mutationBlocked || Boolean(repository.blockedReason) || selected.some(candidate => candidate.ownerIds.length > 0);
     const count = selected.length === 1 ? "" : ` ${selected.length} files`;
-    menu.openContextMenu({
-      x: event.clientX, y: event.clientY, menu: {
-        id: "working-tree-files", label: "File actions",
-        items: [
-          { id: "stash", icon: <GitStashIcon size={16} />, label: `Stash${count}`, disabled: disabled || !repository.head,
-            onSelect: () => { void state.submit("stash", scope); } },
-          { id: "discard", icon: <Trash2Icon size={16} />, label: `Discard${count}`, disabled, tone: "danger",
-            holdToConfirmMs: DISCARD_HOLD_MS, onSelect: () => { void state.submit("discard", scope); } },
-        ],
-      },
-    });
+    // Shift and Ctrl/Cmd clicks build the pick on a keyboard; touch builds it here, from the pick the menu found.
+    const previous = picked;
+    const rangeFrom = anchor.current && anchor.current !== file.path
+      && unclaimed.some(candidate => candidate.path === anchor.current) ? anchor.current : null;
+    const pickItems: WorkbenchContextMenuItem[] = [
+      previous.includes(file.path)
+        ? { id: "unpick", icon: <XIcon size={16} />, label: "Remove from picked", disabled: previous.length < 2,
+          onSelect: () => { setPicked(previous.filter(path => path !== file.path)); anchor.current = file.path; } }
+        : { id: "pick", icon: <CheckIcon size={16} />, label: "Add to picked", disabled: !previous.length,
+          onSelect: () => { setPicked([...previous, file.path]); anchor.current = file.path; } },
+      ...rangeFrom ? [{ id: "pick-range", icon: <CheckCheckIcon size={16} />, label: "Pick range to here",
+        onSelect: () => pick(file, "range") }] : [],
+      { id: "pick-separator", kind: "separator" },
+    ];
+    return {
+      id: "working-tree-files", label: "File actions",
+      items: [
+        ...pickItems,
+        { id: "stash", icon: <GitStashIcon size={16} />, label: `Stash${count}`, disabled: disabled || !repository.head,
+          onSelect: () => { void state.submit("stash", scope); } },
+        { id: "discard", icon: <Trash2Icon size={16} />, label: `Discard${count}`, disabled, tone: "danger",
+          holdToConfirmMs: DISCARD_HOLD_MS, onSelect: () => { void state.submit("discard", scope); } },
+      ],
+    };
   };
 
   const row = (file: WorkingTreeFile) => {
@@ -83,7 +97,7 @@ export default function WorkbenchGitFileList({ onSelect }: { onSelect(): void })
     const locked = file.ownerIds.length > 0;
     return <WorkbenchGitFileRow key={file.path} file={file} active={snapshot.path === file.path}
       highlighted={picked.includes(file.path)}
-      onSelect={event => select(file, event)} onContextMenu={event => context(file, event)}
+      onSelect={event => select(file, event)} menu={() => context(file)}
       leading={locked ? null : <WorkbenchCheckbox className="shrink-0 block!" disabled={snapshot.busy}
         label={<span className="sr-only">Include {file.path}</span>}
         checked={included.has(file.path)} indeterminate={selection?.lineIds !== null && selection?.lineIds !== undefined}

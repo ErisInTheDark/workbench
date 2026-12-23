@@ -6,9 +6,11 @@
  */
 "use client";
 
-import { useContext, type MouseEvent } from "react";
+import type { MouseEvent } from "react";
 import { createLogicalProjectRoute, createProjectRoute } from "workbench-shared/workbench/navigation/workbench-route";
 import { isDaemonProject } from "workbench-shared/workbench/project/workbench-project-projection";
+import { isPlainLinkClick } from "../../workbench/navigation/browser-navigation";
+import useRouteLink from "../../workbench/navigation/use-route-link";
 import { useWorkbenchProjectNavigation } from "../../workbench/navigation/use-workbench-project-navigation";
 import type { DisplaySidebarProject, LogicalSidebarProject, ProjectSidebarProject } from "./project-sidebar-groups";
 import WorkbenchProjectLabel from "./WorkbenchProjectLabel";
@@ -17,8 +19,7 @@ import { textSwapMotionClassName } from "../../tailwind/enter-motion-classes";
 import WorkbenchThreadStatusCounts from "./WorkbenchThreadStatusCounts";
 import WorkbenchThreadSummaryRow from "./WorkbenchThreadSummaryRow";
 import ContextMenuCapability from "./ContextMenuCapability";
-import WorkbenchContextMenuContext, { type WorkbenchContextMenuDefinition } from "./WorkbenchContextMenuContext";
-import { MoreVerticalIcon } from "./workbench-icons";
+import type { WorkbenchContextMenuDefinition } from "./WorkbenchContextMenuContext";
 import { tooltip } from "../ui/tooltip-attributes";
 
 function ProjectTooltipContent({ entry }: { entry: DisplaySidebarProject }) {
@@ -80,7 +81,7 @@ function ProjectRowContent({ active, entry }: { active: boolean; entry: DisplayS
 
 type ProjectRowProps = {
   active?: boolean;
-  /** Right-click / long-press menu; coarse pointers also get a trailing more button. */
+  /** Right-click / touch-hold menu. */
   contextMenu?: WorkbenchContextMenuDefinition | null;
   entry: DisplaySidebarProject;
   href?: string;
@@ -125,25 +126,11 @@ function ProjectRow({
   tabIndex,
 }: ProjectRowProps) {
   const projectHref = useWorkbenchProjectNavigation();
-  // Rows without a menu (search results, mockups) may render outside the menu provider.
-  const menus = useContext(WorkbenchContextMenuContext);
   const { project } = entry;
   const logical = "matchKey" in project;
   const name = logical ? project.label : project.name || project.id;
   const linkLabel = role === "option" ? `Open ${name}` : locked ? `${name}, always selected for chats` : `${selected ? "Deselect" : "Select"} ${name}`;
-  const contextMenuButton = contextMenu ? (
-    <button
-      type="button"
-      aria-label={`More actions for ${name}`}
-      className="pointer-events-auto absolute right-0 top-1/2 z-30 hidden size-11 -translate-y-1/2 items-center justify-center rounded-lg text-fg/muted transition coarse-touch:inline-flex hover:bg-accent-soft hover:text-accent focus-visible:bg-accent-soft focus-visible:text-accent focus-visible:outline-none"
-      onClick={(event) => {
-        const rect = event.currentTarget.getBoundingClientRect();
-        menus?.openContextMenu({ menu: contextMenu, x: rect.right, y: rect.bottom });
-      }}
-    >
-      <MoreVerticalIcon size={20} />
-    </button>
-  ) : null;
+  const routeLink = useRouteLink(href ?? projectHref(logical ? createLogicalProjectRoute(project.id) : createProjectRoute(project.id)));
   const row = (
       <div
         className="group/project-row relative isolate m-0 min-h-11 rounded-[0.8rem] md:min-h-0"
@@ -176,16 +163,15 @@ function ProjectRow({
             absolute inset-0 z-20 rounded-[0.8rem] border border-transparent outline-none focus-visible:ring-2 focus-visible:ring-accent-soft
             ${locked ? "cursor-default" : "cursor-pointer"}
           `}
-          href={href ?? projectHref(logical ? createLogicalProjectRoute(project.id) : createProjectRoute(project.id))}
+          {...routeLink}
           id={id}
           onClick={locked
-            ? (event) => { if (event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey) event.preventDefault(); }
+            ? (event) => { if (isPlainLinkClick(event)) event.preventDefault(); }
             : onProjectLinkClick ? (event) => onProjectLinkClick(event, project.id, logical) : undefined}
           role={role}
           tabIndex={tabIndex}
         />
         <ProjectRowContent active={active} entry={entry} />
-        {contextMenuButton}
       </div>
   );
   return contextMenu ? <ContextMenuCapability menu={contextMenu}>{row}</ContextMenuCapability> : row;

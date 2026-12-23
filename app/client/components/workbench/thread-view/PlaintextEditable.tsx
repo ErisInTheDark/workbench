@@ -18,7 +18,7 @@ import {
 } from "../../../workbench/thread/inline-mention-highlights";
 import { getInlineMentionMarkClassName, getInlineMentionOverlayClassName } from "../../../workbench/thread/inline-mention-styles";
 import { getCollapsedRangeRect } from "../../../workbench/dom/layout/viewport-metrics";
-import { isMobileTextInputEnvironment } from "./mobile-text-input-environment";
+import { isCoarseTouchEnvironment } from "../../../workbench/dom/layout/coarse-touch-environment";
 import {
   getInlineMentionSuggestionsPortalStyle,
   type InlineMentionSuggestionsPortalStyle,
@@ -652,7 +652,7 @@ export default function PlaintextEditable ({
                 return;
               }
 
-              if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey && !isMobileTextInputEnvironment())) {
+              if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey && !isCoarseTouchEnvironment())) {
                 event.preventDefault();
                 acceptSuggestion(activeSuggestion);
                 return;

@@ -1,19 +1,22 @@
 /*
  * Exports:
  * - default WorkbenchGitHistoryList: a folder's HEAD history, newest first, growing as it scrolls; each row opens its commit
- *   in a git tab, hovers a commit card and right-clicks a commit menu. An accent bar and arrow mark commits not on the
- *   upstream, and a send glyph marks commits not pushed to a peer folder. New, moved and dropped commits animate, and
+ *   in a git tab, hovers a commit card and right-clicks or holds a commit menu. An accent bar and arrow mark commits not on
+ *   the upstream, and a send glyph marks commits not pushed to a peer folder. New, moved and dropped commits animate, and
  *   commit times tick.
  */
 "use client";
 
-import { memo, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 import { GIT_HISTORY_MAX_LIMIT, type GitHistory, type GitHistoryCommit } from "workbench-shared/workbench/git/git-history-contracts";
 import type { GitPeerAddress } from "workbench-shared/workbench/git/git-peer-contracts";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import { formatThreadRelativeTimestamp } from "../thread-view/thread-view-formatters";
+import RouteLink from "../../ui/RouteLink";
 import { tooltip } from "../../ui/tooltip-attributes";
+import ContextMenuCapability from "../ContextMenuCapability";
+import type { WorkbenchContextMenuDefinition } from "../WorkbenchContextMenuContext";
 import { ArrowUpIcon, SendHorizontalIcon } from "../workbench-icons";
 import { useWorkbenchWorkspace } from "../WorkbenchWorkspaceContext";
 import type { GitMenuObject } from "./use-git-object-menu";
@@ -54,17 +57,17 @@ function useGitHistory(location: ProjectLocationReference, peers: readonly GitPe
 }
 
 /** Rows re-render only when their own commit, link or highlight changes, so switching tabs stays cheap in long histories. */
-const HistoryRow = memo(function HistoryRow({ location, commit, active, href, onMenu }: {
+const HistoryRow = memo(function HistoryRow({ location, commit, active, href, menuFor }: {
   location: ProjectLocationReference;
   commit: GitHistoryCommit;
   active: boolean;
   href: string | undefined;
-  onMenu(event: MouseEvent, object: GitMenuObject): void;
+  menuFor(object: GitMenuObject): WorkbenchContextMenuDefinition;
 }) {
   const object = useMemo<GitMenuObject>(() => ({ kind: "commit", sha: commit.commit, named: Boolean(commit.subject) }),
     [commit.commit, commit.subject]);
-  return <li {...motionKey(`commit:${commit.commit}`)}>
-      <a
+  return <li {...motionKey(`commit:${commit.commit}`)}><ContextMenuCapability menu={() => menuFor(object)}>
+      <RouteLink
         {...tooltip(<WorkbenchGitObjectTooltip location={location} object={object} subject={commit.subject}
           author={commit.author} at={commit.authoredAt} unpushed={commit.unpushed} unsent={commit.unsent} />, { placement: "right" })}
         aria-current={active ? "page" : undefined}
@@ -75,7 +78,6 @@ const HistoryRow = memo(function HistoryRow({ location, commit, active, href, on
           ${commit.unpushed ? "" : "before:opacity-0"}
         `}
         href={href}
-        onContextMenu={event => onMenu(event, object)}
       >
         <span className="line-clamp-2 block text-[0.88rem] leading-snug text-text">{commit.subject}</span>
         <span className="mt-0.5 flex items-center gap-1.5 text-[0.74rem] text-fg/muted">
@@ -83,18 +85,18 @@ const HistoryRow = memo(function HistoryRow({ location, commit, active, href, on
           {commit.unpushed ? <span className={`inline-flex items-center text-accent ${swapMotionClassName}`} key="unpushed"><ArrowUpIcon size={12} /></span> : null}
           {commit.unsent ? <span className={`inline-flex items-center text-accent ${swapMotionClassName}`} key="unsent"><SendHorizontalIcon size={12} /></span> : null}
         </span>
-      </a>
-  </li>;
+      </RouteLink>
+  </ContextMenuCapability></li>;
 });
 
-export default function WorkbenchGitHistoryList({ location, peers, href, activeSha, onMenu }: {
+export default function WorkbenchGitHistoryList({ location, peers, href, activeSha, menuFor }: {
   location: ProjectLocationReference;
   peers: readonly GitPeerAddress[];
   /** Where a commit row leads. */
   href(sha: string): string | undefined;
   /** The commit the focused git tab shows. */
   activeSha: string | null;
-  onMenu(event: MouseEvent, object: GitMenuObject): void;
+  menuFor(object: GitMenuObject): WorkbenchContextMenuDefinition;
 }) {
   const [limit, setLimit] = useState(PAGE);
   const { data, loading, failure } = useGitHistory(location, peers, limit);
@@ -122,7 +124,7 @@ export default function WorkbenchGitHistoryList({ location, peers, href, activeS
     <ol ref={motion.container} aria-label="Commit history" className="relative m-0 list-none p-0">
       <li ref={motion.overlay} aria-hidden="true" className="pointer-events-none absolute inset-0 z-20" />
       {data.commits.map(commit => <HistoryRow key={commit.commit} location={location} commit={commit}
-        active={activeSha === commit.commit} href={href(commit.commit)} onMenu={onMenu} />)}
+        active={activeSha === commit.commit} href={href(commit.commit)} menuFor={menuFor} />)}
       {more ? (
         <li {...motion.motionKey("history:more")}>
           <div ref={sentinel} aria-label="Loading older commits" className="space-y-2 px-3 py-2">

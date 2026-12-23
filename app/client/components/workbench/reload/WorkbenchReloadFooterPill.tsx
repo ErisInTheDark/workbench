@@ -21,7 +21,8 @@ import { ArrowDownIcon, BotIcon, ComputerIcon, RefreshCwIcon } from "../workbenc
 import ReloadActionTip, { ReloadImpactDetails, UpdateImpactTip } from "./ReloadActionTip";
 import { formatDeviceVersion } from "./reload-device";
 import { useReloadRequest, type ReloadDeviceState } from "./use-reload-devices";
-import { ReloadWords } from "./WorkbenchReloadDevice";
+import { ReloadWords, updateMenu } from "./WorkbenchReloadDevice";
+import ContextMenuCapability from "../ContextMenuCapability";
 
 /** One fixed height so word and icon segments line up; the fill insets to leave the halo its gutter. */
 const SEGMENT = "!h-8 !shrink-0 !py-0 [&>span:first-of-type]:!inset-[3px]";
@@ -175,19 +176,24 @@ export default function WorkbenchReloadFooterPill({ local, remotes, tabOutOfDate
           </PrimaryButton>
         ) : null}
         {update ? (
-          <PrimaryButton
-            {...tooltip(<UpdateImpactTip plan={update} version={local.version?.number ?? null} />, { placement: "top" })}
-            className={SEGMENT}
-            disabled={disabled}
-            holdToConfirmMs={updateDanger ? Math.max(update.holdMs, plan.reload?.holdMs ?? 0) : update.holdMs}
-            onClick={() => request(() => ports.pull(!pullOnly))}
-            segment={plan.reload ? "middle" : "start"}
-            shape="compact"
-            tone={updateDanger ? "danger" : "default"}
+          <ContextMenuCapability
+            menu={disabled ? null : updateMenu({ update, reload: plan.reload, onUpdate: reloadAfter => request(() => ports.pull(reloadAfter)) })}
+            tapOpens
           >
-            <ArrowDownIcon size={14} />
-            <span className="ml-0.5">{pullOnly ? `Pull ${update.count}` : plan.reload ? update.count : `Update ${update.count}`}</span>
-          </PrimaryButton>
+            <PrimaryButton
+              {...tooltip(<UpdateImpactTip plan={update} version={local.version?.number ?? null} />, { placement: "top" })}
+              className={SEGMENT}
+              disabled={disabled}
+              holdToConfirmMs={updateDanger ? Math.max(update.holdMs, plan.reload?.holdMs ?? 0) : update.holdMs}
+              onClick={() => request(() => ports.pull(!pullOnly))}
+              segment={plan.reload ? "middle" : "start"}
+              shape="compact"
+              tone={updateDanger ? "danger" : "default"}
+            >
+              <ArrowDownIcon size={14} />
+              <span className="ml-0.5">{pullOnly ? `Pull ${update.count}` : plan.reload ? update.count : `Update ${update.count}`}</span>
+            </PrimaryButton>
+          </ContextMenuCapability>
         ) : null}
       </>;
     }

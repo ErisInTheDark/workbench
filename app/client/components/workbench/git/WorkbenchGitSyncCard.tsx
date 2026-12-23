@@ -2,9 +2,9 @@
  * Exports:
  * - default WorkbenchGitSyncCard: a folder's sync card: branch menu, a Copy to device entry, then its upstream and every
  *   other connected folder of its project as remotes, each with its one next step (Pull while it holds commits this
- *   folder lacks, else a fast-forward Push once nothing anywhere waits to be pulled, or a Shift-revealed force Push over
- *   rewritten copies) and the threads mirroring between them, with ask-agent prompts for blocked transfers. Rows, steps
- *   and outcomes animate as they change.
+ *   folder lacks, else a fast-forward Push once nothing anywhere waits to be pulled, or a force Push over rewritten copies,
+ *   revealed by Shift or offered by the row's right-click or hold menu) and the threads mirroring between them, with
+ *   ask-agent prompts for blocked transfers. Rows, steps and outcomes animate as they change.
  * - WorkbenchGitAskAgent: hands a blocked transfer's prompt to a new agent draft in the folder's project.
  */
 "use client";
@@ -17,8 +17,10 @@ import PrimaryButton from "../../ui/PrimaryButton";
 import StateTooltip from "../../ui/StateTooltip";
 import { tooltip } from "../../ui/tooltip-attributes";
 import { displayFolderPath } from "../new-project/folder-picker-state";
+import ContextMenuCapability from "../ContextMenuCapability";
 import { useNonTextInputShiftKey } from "../use-non-text-input-shift-key";
 import { useWorkbenchClientController } from "../workbench-client-context";
+import type { WorkbenchContextMenuDefinition } from "../WorkbenchContextMenuContext";
 import { ArrowUpIcon, BotIcon, CopyIcon, GitFastForwardIcon, GitMergeIcon, GitRebaseIcon, TriangleAlertIcon } from "../workbench-icons";
 import { useWorkbenchWorkspace } from "../WorkbenchWorkspaceContext";
 import WorkbenchGitBranchMenu from "./WorkbenchGitBranchMenu";
@@ -185,7 +187,14 @@ export default function WorkbenchGitSyncCard({ location, onAskAgent, openGit, on
           : force ? shiftHeld ? "push" : null
           : peer.ahead ? "push" : null);
         const mirrors = mirrorSummary(peer);
-        return <div key={key} className={SYNC_ROW} {...motion.motionKey(`sync:peer:${key}`)}>
+        // Shift reveals the force push on a keyboard; the row's right-click or hold menu offers it to touch too.
+        const forceMenu: WorkbenchContextMenuDefinition | null = force && peer.state === "current" && !waiting && snapshot.busy === null ? {
+          id: `git-peer-force:${key}`,
+          label: `Push to ${peer.hostname}`,
+          items: [{ id: "force-push", icon: <ArrowUpIcon size={16} />, label: `Force push ${peer.ahead || ""}`.trim(), tone: "danger",
+            onSelect: () => { void state.transfer(peer, { action: "push", force: true }); } }],
+        } : null;
+        return <ContextMenuCapability key={key} menu={forceMenu}><div className={SYNC_ROW} {...motion.motionKey(`sync:peer:${key}`)}>
           {label(`${peer.hostname}:${displayFolderPath(peer.rootPath)}`, problem ?? `${peer.hostname}:${peer.rootPath}`, "text-fg/muted")}
           {mirrors ? (
             <span className="shrink-0 text-[0.75rem] text-fg/muted" aria-label={mirrors.full} {...tooltip(mirrors.full, { placement: "right" })}>
@@ -200,7 +209,7 @@ export default function WorkbenchGitSyncCard({ location, onAskAgent, openGit, on
           ) : null}
           {action ? <WorkbenchGitPeerTransferButton key={action} className={`${BUTTON} ${swapMotionClassName}`} location={location}
             peer={peer} action={action} force={action === "push" && force} /> : null}
-        </div>;
+        </div></ContextMenuCapability>;
       })}
       {snapshot.outcome ? outcomeRow(snapshot.outcome) : null}
     </div>

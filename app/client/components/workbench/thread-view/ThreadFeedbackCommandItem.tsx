@@ -2,7 +2,8 @@
  * Exports:
  * - default ThreadFeedbackCommandItem: a wb feedback call as a card: "Reported", its category, title and importance on the
  *   line, opening into the stored report with the stats view's actions for it: archive, resolve and address in a new thread, or
- *   address here while Shift is held; reopen once resolved or archived. Its line and address button drag the report onto threads.
+ *   address here while Shift is held (both in the address button's right-click or hold menu); reopen once resolved or archived.
+ *   Its line and address button drag the report onto threads.
  */
 "use client";
 
@@ -11,6 +12,8 @@ import { useContext, useState, type ComponentProps } from "react";
 import type { WorkbenchThreadAddressedFeedback } from "workbench-shared/workbench/thread/thread-addressed-feedback";
 import { WORKBENCH_REFERENCE_DROP_TARGET_IDS } from "../../../workbench/layout/workbench-drag";
 import type { WorkbenchFeedbackOperation } from "../../../workbench/thread/thread-command-matchers";
+import ContextMenuCapability from "../ContextMenuCapability";
+import type { WorkbenchContextMenuDefinition } from "../WorkbenchContextMenuContext";
 import Draggable from "../drag/Draggable";
 import PrimaryButton from "../../ui/PrimaryButton";
 import { tooltip } from "../../ui/tooltip-attributes";
@@ -81,23 +84,34 @@ function ReportActions({ modelName, report }: { modelName: string | null; report
   const addressBlocked = inNewThread
     ? !addressing.inNewThread ? "Open Workbench to address feedback in a new thread." : !newThreadProjectId ? "Workbench's project is not open here." : null
     : null;
+  const addressInNewThread = () => void act(() => addressing.inNewThread?.(newThreadProjectId!, [reference()]),
+    "Unable to address the feedback.");
+  const addressHere = () => void act(() => addressing.here?.(reference()), "Unable to address the feedback.");
+  // Shift picks "here" on a keyboard; the button's menu offers both, which is touch's only way to the other.
+  const addressMenu: WorkbenchContextMenuDefinition | null = !busy && addressing.here && addressing.inNewThread && newThreadProjectId ? {
+    id: `feedback-address:${item.id}`,
+    label: "Address feedback",
+    items: [
+      { id: "new-thread", icon: <BotIcon size={16} />, label: "Address in new thread", onSelect: addressInNewThread },
+      { id: "here", icon: <BotIcon size={16} />, label: "Address here", onSelect: addressHere },
+    ],
+  } : null;
   const address = (
     <span className="inline-flex" {...tooltip(addressBlocked)}>
-      <Draggable {...feedbackDrag(reference())} disabled={workbenchFeedbackState(item) !== "open"}>
-        {(drag) => (
-          <PrimaryButton
-            {...drag}
-            disabled={busy || addressBlocked !== null}
-            onClick={() => void act(() => {
-              if (inNewThread) addressing.inNewThread?.(newThreadProjectId!, [reference()]);
-              else addressing.here?.(reference());
-            }, "Unable to address the feedback.")}
-            shape="compact"
-          >
-            <BotIcon className="mr-1.5" size={14} />{inNewThread ? "Address in new thread" : "Address here"}
-          </PrimaryButton>
-        )}
-      </Draggable>
+      <ContextMenuCapability menu={addressMenu}>
+        <Draggable {...feedbackDrag(reference())} disabled={workbenchFeedbackState(item) !== "open"}>
+          {(drag) => (
+            <PrimaryButton
+              {...drag}
+              disabled={busy || addressBlocked !== null}
+              onClick={inNewThread ? addressInNewThread : addressHere}
+              shape="compact"
+            >
+              <BotIcon className="mr-1.5" size={14} />{inNewThread ? "Address in new thread" : "Address here"}
+            </PrimaryButton>
+          )}
+        </Draggable>
+      </ContextMenuCapability>
     </span>
   );
   return (

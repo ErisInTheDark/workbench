@@ -1,6 +1,7 @@
 /*
  * Exports:
  * - ReloadWords: a reload button's label, naming what it restarts and whether it migrates.
+ * - updateMenu: this device's update and its pull-only alternate as a menu, each holding as long as its button would.
  * - default WorkbenchReloadDevice: one device as a disclosure: its name and checkout version, a joined Reload | update pill (or one plain
  *   "Update & reload" with impact chips for update-only devices), and its dirt tree when open; picked tree rows turn
  *   Reload into reloading just those. Its tree, status and actions animate as they change; an unreachable device says
@@ -11,7 +12,9 @@
 import { useState } from "react";
 
 import PrimaryButton from "../../ui/PrimaryButton";
+import ContextMenuCapability from "../ContextMenuCapability";
 import { useNonTextInputShiftKey } from "../use-non-text-input-shift-key";
+import type { WorkbenchContextMenuDefinition } from "../WorkbenchContextMenuContext";
 import { ArrowDownIcon, BotIcon, ChevronDownIcon, DatabaseArrowUpIcon, ReloadIcon, ResetIcon } from "../workbench-icons";
 import ReloadActionTip, { UpdateImpactTip } from "./ReloadActionTip";
 import ReloadImpactChips from "./ReloadImpactChips";
@@ -35,6 +38,28 @@ export function ReloadWords({ reload }: { reload: ReloadImpact & { danger: boole
       {reload.migrates ? <DatabaseArrowUpIcon className="ml-1 shrink-0" size={12} /> : null}
     </span>
   );
+}
+
+/**
+ * This device's update with its Shift alternate (pulling without reloading), each holding as long as its button would. On
+ * touch a tap on the update opens this, since the update holds to confirm.
+ */
+export function updateMenu({ update, reload, onUpdate }: {
+  update: NonNullable<ReloadDevicePlan["update"]>;
+  reload: ReloadDevicePlan["reload"];
+  onUpdate(reloadAfter: boolean): void;
+}): WorkbenchContextMenuDefinition {
+  const danger = update.danger || Boolean(reload?.danger);
+  return {
+    id: "reload-update",
+    label: "Update",
+    items: [
+      { id: "update", icon: <ArrowDownIcon size={16} />, label: "Update & reload", tone: danger ? "danger" : "default",
+        holdToConfirmMs: danger ? Math.max(update.holdMs, reload?.holdMs ?? 0) : update.holdMs, onSelect: () => onUpdate(true) },
+      { id: "pull", icon: <ArrowDownIcon size={16} />, label: `Pull ${update.count} without reloading`,
+        holdToConfirmMs: update.holdMs, onSelect: () => onUpdate(false) },
+    ],
+  };
 }
 
 function DeviceActions({ local, plan, selection, disabled, running, ports, version, onResolve, onRequest }: {
@@ -75,6 +100,10 @@ function DeviceActions({ local, plan, selection, disabled, running, ports, versi
   // Update & reload reloads everything, whatever is picked.
   const updateDanger = Boolean(update && !pullOnly && (update.danger || plan.reload?.danger));
   const updateButton = update ? (
+    <ContextMenuCapability
+      menu={local && !disabled ? updateMenu({ update, reload: plan.reload, onUpdate: reloadAfter => onRequest(() => ports.pull(reloadAfter)) }) : null}
+      tapOpens
+    >
       <PrimaryButton
         {...tooltip(<UpdateImpactTip plan={update} version={version} />, { placement: "right" })}
         className={SIDEBAR_BUTTON}
@@ -89,6 +118,7 @@ function DeviceActions({ local, plan, selection, disabled, running, ports, versi
         {pullOnly ? <span className="ml-1">Pull {update.count}</span>
           : reload ? <span className="ml-0.5">{update.count}</span> : <span className="ml-1">Update & reload</span>}
       </PrimaryButton>
+    </ContextMenuCapability>
   ) : null;
   const quietUpdate = plan.update && (plan.update.blocked || plan.issue && !onResolve) ? (
     <span

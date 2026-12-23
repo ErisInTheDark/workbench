@@ -55,14 +55,15 @@ import { useWorkbenchClientController } from "../workbench-client-context";
 import { useNetworkReach } from "../../../workbench/network/use-network-reach";
 import { NetworkAccessDecision } from "workbench-shared/workbench/network/network-access";
 import { useThread } from "../use-thread";
-import AutoCompactSendBadge, { autoCompactSendLabel } from "./AutoCompactSendBadge";
-import AutoCompactSendMenu from "./AutoCompactSendMenu";
+import AutoCompactSendBadge, { autoCompactSendLabel, autoCompactSendMenu } from "./AutoCompactSendBadge";
+import ContextMenuCapability from "../ContextMenuCapability";
+import type { WorkbenchContextMenuDefinition } from "../WorkbenchContextMenuContext";
 import { ThreadAutoCompactCauses } from "workbench-shared/workbench/settings/thread-auto-compact";
 import SendActionBadge from "./SendActionBadge";
 import useComposer from "../use-composer";
 import { DraftIdSchema, ThreadReferenceSchema } from "workbench-shared/workbench/identity";
 import PlaintextEditable, { threadPlaintextEditableClassName, type PlaintextEditableHandle } from "./PlaintextEditable";
-import { isMobileTextInputEnvironment, useMobileTextInputEnvironment } from "./mobile-text-input-environment";
+import { isCoarseTouchEnvironment } from "../../../workbench/dom/layout/coarse-touch-environment";
 import StickyComposerSurface from "./StickyComposerSurface";
 import useThreadComposerSettings from "./use-thread-composer-settings";
 import type DraftSessionController from "./DraftSessionController";
@@ -89,7 +90,7 @@ import ThreadUserInputRequest from "./ThreadUserInputRequest";
 import { ThreadPermissionRequestPanel, type ThreadPermissionRequestSubject } from "./ThreadPermissionRequest";
 import type { ThreadPermissionAgents } from "./ThreadRequester";
 import { mcpToolRequestResponse } from "workbench-shared/workbench/mcp/mcp-tool-request";
-import { getThreadComposerEnterAction, getThreadComposerStopControlState } from "./thread-composer-controls";
+import { getThreadComposerEnterAction, getThreadComposerStopControlState, type ThreadComposerStopAction } from "./thread-composer-controls";
 import { getThreadUserInputRequestPreviewText } from "./thread-user-input-request-preview";
 import { buildPendingUserInputRequestSubmissionOptions } from "./thread-user-input-request-submission";
 import { useNonTextInputShiftKey } from "../use-non-text-input-shift-key";
@@ -344,14 +345,14 @@ export default function ThreadComposer ({
   const isInputDisabled = isSending || isLaunchingDraft || isRecoveringInterruptedTurn || isAttaching || isThreadStateBroken;
   useLayoutEffect(() => {
     if (autoFocusOnEntry && !isInputDisabled && !showQuestionnairePanel
-      && !isStickyComposerCollapsed && !isMobileTextInputEnvironment()) {
+      && !isStickyComposerCollapsed && !isCoarseTouchEnvironment()) {
       composerInputRef.current?.focus();
     }
   }, []);
   useLayoutEffect(() => {
     if (!focusAfterSendRef.current || isInputDisabled) return;
     focusAfterSendRef.current = false;
-    if (!isMobileTextInputEnvironment()) composerInputRef.current?.focus();
+    if (!isCoarseTouchEnvironment()) composerInputRef.current?.focus();
   }, [isInputDisabled]);
   // Seeds, such as feedback being addressed or references dropped on create-new-thread, join the new-thread composer through
   // the normal draft path: taken after the draft session attaches, and again whenever one arrives while it stays open, so each
@@ -423,7 +424,6 @@ export default function ThreadComposer ({
     snoozed: sidebarEntry?.entryKind === "thread" && sidebarEntry.metadata.snoozed,
   });
   const isStopDisabled = isLaunchingDraft || stopControlState.disabled;
-  const isMobileTextInput = useMobileTextInputEnvironment();
   const helperText = isProviderUnavailable
       ? `Provider ${thread.harness} is not installed. Saved input is retained.`
       : !hasEffectiveProfile
@@ -434,17 +434,7 @@ export default function ThreadComposer ({
         ? "Attaching pasted image..."
         : isThreadStateBroken
             ? "Thread state is out of sync. Sending is disabled here."
-            : isApprovalBlocked
-              ? ""
-              : isActiveThread
-                ? isMobileTextInput
-                  ? ""
-                  : ""
-                : thread.isDraft
-                  ? ""
-                  : isMobileTextInput
-                    ? ""
-                    : "";
+            : "";
   const composerPlaceholder = isCommentMode
     ? "Write a comment..."
     : isThreadStateBroken
@@ -536,7 +526,7 @@ export default function ThreadComposer ({
     );
   };
 
-  const stop = async () => {
+  const stop = async (action: ThreadComposerStopAction = stopControlState.action) => {
     if (isStopDisabled) {
       return;
     }
@@ -544,12 +534,12 @@ export default function ThreadComposer ({
     setIsStopping(true);
     setError("");
     try {
-      if (stopControlState.action === "settle") {
+      if (action === "settle") {
         if (sidebarEntry?.entryKind !== "thread") throw new Error("The thread is no longer available.");
         const accepted = await client.controls?.threadAction(sidebarEntry.threadId, { kind: "settle" });
         if (!accepted) throw new Error("The thread changed before it could be settled.");
         onThreadSettled?.({ kind: "provider", threadId: sidebarEntry.threadId }, projectId);
-      } else if (stopControlState.action === "snooze") {
+      } else if (action === "snooze") {
         await threadController.actions.snooze(questionnaireRequestKey || undefined);
       } else {
         await onStopThread(thread.id);
@@ -590,7 +580,7 @@ export default function ThreadComposer ({
     const action = getThreadComposerEnterAction({
       key: event.key, shiftKey: event.shiftKey, ctrlKey: event.ctrlKey,
       isComposing: isComposing || event.nativeEvent.isComposing,
-      isMobile: isMobileTextInputEnvironment(),
+      isMobile: isCoarseTouchEnvironment(),
       holdsToCompact: willAutoCompactOnSend,
     });
     if (!action) return;
@@ -647,33 +637,63 @@ export default function ThreadComposer ({
     attachFiles(files);
   };
 
-  const stopPresentation = {
+  const stopPresentations: Record<ThreadComposerStopAction, { label: string; pendingLabel: string; Icon: typeof SquareIcon }> = {
     settle: { label: "Settle thread", pendingLabel: "Settling thread", Icon: SettleThreadIcon },
     snooze: { label: "Snooze thread", pendingLabel: "Snoozing thread", Icon: SnoozedThreadIcon },
     stop: { label: isActiveThread ? "Stop current turn" : "Dismiss questionnaire", pendingLabel: "Stopping current turn", Icon: SquareIcon },
-  }[stopControlState.action];
+  };
+  const stopPresentation = stopPresentations[stopControlState.action];
+  // Shift picks the button's other action on a keyboard; its menu offers every one, which is touch's only way to them.
+  const stopMenu: WorkbenchContextMenuDefinition | null = stopControlState.actions.length > 1 && !isStopDisabled ? {
+    id: `composer-stop:${thread.id}`,
+    label: "Thread actions",
+    items: stopControlState.actions.map(action => {
+      const { Icon, label } = stopPresentations[action];
+      return { id: action, icon: <Icon size={16} />, label, onSelect: () => { void stop(action); } };
+    }),
+  } : null;
   const stopButton = showStopButton ? (
-    <PrimaryButton
-      type="button"
-      aria-label={isStopping ? stopPresentation.pendingLabel : stopPresentation.label}
-      {...tooltip(stopPresentation.label)}
-      disabled={isStopDisabled}
-      pendingHalo={isStopping}
-      shape="circle"
-      onClick={() => {
-        void stop();
-      }}
-    >
-      <stopPresentation.Icon size={18} />
-    </PrimaryButton>
+    <ContextMenuCapability menu={stopMenu}>
+      <PrimaryButton
+        type="button"
+        aria-label={isStopping ? stopPresentation.pendingLabel : stopPresentation.label}
+        {...tooltip(stopPresentation.label)}
+        disabled={isStopDisabled}
+        pendingHalo={isStopping}
+        shape="circle"
+        onClick={() => {
+          void stop();
+        }}
+      >
+        <stopPresentation.Icon size={18} />
+      </PrimaryButton>
+    </ContextMenuCapability>
   ) : null;
   const resumeButtonLabel = isRecoveringInterruptedTurn ? "Resuming thread"
     : autoCompactSendLabel("Resume thread", resumeCompactCause);
-  const resumeButton = !canRecoverInterruptedTurn ? null
-    : resumeCompactCause && autoCompactSkippable && isMobileTextInput ? (
-      <AutoCompactSendMenu label="Resume" cause={resumeCompactCause} Icon={PlayIcon} iconSize={18}
-        onSend={skipAutoCompact => { void recoverInterruptedTurn(skipAutoCompact); }} />
-    ) : (
+  // Shift's alternates as menus: a compact-first send asks on touch which way to go, since a tap should never compact
+  // unasked; a draft can launch and stay in create new thread.
+  const sendable = hasSendableInput && !isSendDisabled;
+  const sendMenuOnTap = Boolean(sendable && !thread.isDraft && sendCompactCause && autoCompactSkippable);
+  const sendMenu: WorkbenchContextMenuDefinition | null = !sendable ? null
+    : sendMenuOnTap && sendCompactCause ? autoCompactSendMenu({
+      cause: sendCompactCause, Icon: SendHorizontalIcon, id: `composer-send:${thread.id}`, label: sendLabel,
+      onSend: skipAutoCompact => { void submit(skipAutoCompact); },
+    })
+    : thread.isDraft ? {
+      id: `composer-send:${thread.id}`,
+      label: sendLabel,
+      items: [
+        { id: "send", icon: <SendHorizontalIcon size={16} />, label: sendLabel, onSelect: () => { void submit(false); } },
+        { id: "stay", icon: <ListEndIcon size={16} />, label: `${sendLabel} and stay in create new thread`, onSelect: () => { void submit(true); } },
+      ],
+    } : null;
+  const resumeMenu = resumeCompactCause && autoCompactSkippable ? autoCompactSendMenu({
+    cause: resumeCompactCause, Icon: PlayIcon, id: `composer-resume:${thread.id}`, label: "Resume",
+    onSend: skipAutoCompact => { void recoverInterruptedTurn(skipAutoCompact); },
+  }) : null;
+  const resumeButton = !canRecoverInterruptedTurn ? null : (
+    <ContextMenuCapability menu={resumeMenu} tapOpens>
       <PrimaryButton
         type="button"
         aria-label={resumeButtonLabel}
@@ -687,7 +707,8 @@ export default function ThreadComposer ({
         <PlayIcon size={18} />
         {resumeCompactCause ? <AutoCompactSendBadge cause={resumeCompactCause} /> : null}
       </PrimaryButton>
-    );
+    </ContextMenuCapability>
+  );
   // Only a question the agent is stopped on signals; background asks wait quietly in the picker. While the message box shows,
   // the toggle (and the collapsed row) carry the sidebar footer's corner dot; the composer takes the needs-attention look only
   // while that question's page is the one shown.
@@ -813,8 +834,8 @@ export default function ThreadComposer ({
                   subject={pendingMcpSubject}
                   reason={visiblePendingUserInputRequest.request.questions[0]?.question ?? ""}
                   actionTarget={getPageActionTarget(PENDING_QUESTIONNAIRE_PAGE)}
-                  stop={showStopButton && stopControlState.action === "stop" ? {
-                    run: () => { void stop(); }, pending: isStopping, disabled: isStopDisabled, label: stopPresentation.label,
+                  stop={showStopButton && stopControlState.actions.includes("stop") ? {
+                    run: () => { void stop("stop"); }, pending: isStopping, disabled: isStopDisabled, label: stopPresentations.stop.label,
                   } : null}
                   onDecide={async decision => {
                     try {
@@ -978,24 +999,24 @@ export default function ThreadComposer ({
                   {composerSettings.ribbon}
                   <div className="flex shrink-0 items-center gap-2">
                     {leadingActions}
-                    {sendCompactCause && autoCompactSkippable && isMobileTextInput ? (
-                      <AutoCompactSendMenu label={sendLabel} cause={sendCompactCause} onSend={skipAutoCompact => { void submit(skipAutoCompact); }} />
-                    ) : <PrimaryButton
-                      type="submit"
-                      onClick={event => {
-                        event.preventDefault();
-                        void submit(event.shiftKey);
-                      }}
-                      disabled={!hasSendableInput || isSendDisabled}
-                      shape="circle"
-                      aria-label={sendButtonLabel}
-                      {...tooltip(sendButtonLabel)}
-                      pendingHalo={isSending && !isLaunchingDraft || isAttaching}
-                    >
-                      <SendHorizontalIcon size={20} />
-                      {sendCompactCause ? <AutoCompactSendBadge cause={sendCompactCause} /> : null}
-                      {willStayInCreate ? <SendActionBadge><ListEndIcon size={12} /></SendActionBadge> : null}
-                    </PrimaryButton>}
+                    <ContextMenuCapability menu={sendMenu} tapOpens={sendMenuOnTap}>
+                      <PrimaryButton
+                        type="submit"
+                        onClick={event => {
+                          event.preventDefault();
+                          void submit(event.shiftKey);
+                        }}
+                        disabled={!hasSendableInput || isSendDisabled}
+                        shape="circle"
+                        aria-label={sendButtonLabel}
+                        {...tooltip(sendButtonLabel)}
+                        pendingHalo={isSending && !isLaunchingDraft || isAttaching}
+                      >
+                        <SendHorizontalIcon size={20} />
+                        {sendCompactCause ? <AutoCompactSendBadge cause={sendCompactCause} /> : null}
+                        {willStayInCreate ? <SendActionBadge><ListEndIcon size={12} /></SendActionBadge> : null}
+                      </PrimaryButton>
+                    </ContextMenuCapability>
                     {trailingActions}
                     {resumeButton}
                   </div>

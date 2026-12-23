@@ -20,6 +20,7 @@ import {
 import type { WorkbenchLocationOwner } from "../../../WorkbenchClient";
 import type { WorkbenchThreadProject } from "../../../workbench/WorkbenchThreadClient";
 import { WORKBENCH_COMPOSER_TEXT_DROP_TARGET_ID } from "../../../workbench/layout/workbench-drag";
+import { isPlainLinkClick } from "../../../workbench/navigation/browser-navigation";
 import ContextMenuCapability from "../ContextMenuCapability";
 import Draggable, { type DraggableSourceProps } from "../drag/Draggable";
 import WorkbenchThreadOwnerLabel from "../WorkbenchThreadOwnerLabel";
@@ -61,7 +62,7 @@ function joinClasses (...values: Array<string | false | null | undefined>) {
 }
 
 function handleThreadLinkClick(event: MouseEvent<HTMLAnchorElement>, onSelect: () => void) {
-  if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (!isPlainLinkClick(event)) return;
   event.preventDefault();
   onSelect();
 }

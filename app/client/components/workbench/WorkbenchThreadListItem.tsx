@@ -23,7 +23,6 @@ import { workbenchThreadListLabelClassName } from "./workbench-class-names";
 import {
   ArchiveIcon,
   DiscardDraftIcon,
-  MoreVerticalIcon,
   PinIcon,
   RestoreThreadIcon,
   SettleThreadIcon,
@@ -38,7 +37,9 @@ import { useSettings } from "./use-settings";
 import { useThread } from "./use-thread";
 import WorkbenchDraftTitleIcons from "./WorkbenchDraftTitleIcons";
 import { useWorkbenchSubagentClaims } from "./use-workbench-subagent-claims";
-import { useWorkbenchContextMenu, type WorkbenchContextMenuDefinition } from "./WorkbenchContextMenuContext";
+import type { WorkbenchContextMenuDefinition } from "./WorkbenchContextMenuContext";
+import { isPlainLinkClick } from "../../workbench/navigation/browser-navigation";
+import useRouteLink from "../../workbench/navigation/use-route-link";
 import { tooltip } from "../ui/tooltip-attributes";
 import WorkbenchRelativeTime from "./WorkbenchRelativeTime";
 import { formatLongTimestamp } from "./thread-view/thread-view-formatters";
@@ -62,13 +63,13 @@ export function WorkbenchPendingThreadListItem({ activityAt, compact = false, hr
   title: string;
 }) {
   const time = <WorkbenchRelativeTime className="font-mono" format="short" tick timestampMs={activityAt} tooltip={false} />;
+  const link = useRouteLink(href, { tabIndex: -1 });
   return (
     <li className="group/thread-row relative isolate m-0 min-h-11 list-none md:min-h-0" aria-busy="true"
       {...(motionKey ? { [SIDEBAR_MOTION_KEY_ATTRIBUTE]: motionKey } : {})}>
       <a
         data-workbench-sidebar-thread-link="true"
-        href={href}
-        tabIndex={-1}
+        {...link}
         aria-label={`${project ? `${"matchKey" in project ? project.label : project.id}, ` : ""}${title}, loading`}
         className="absolute inset-0 z-10 cursor-pointer rounded-[0.8rem] border border-transparent outline-none"
       />
@@ -211,7 +212,8 @@ export default function WorkbenchThreadListItem({
   titleEditor?: ReactNode;
   tooltipDetails?: ReactNode;
 }) {
-  const { openContextMenu } = useWorkbenchContextMenu();
+  const rowLink = useRouteLink(href, { role, tabIndex });
+  const actionLink = useRouteLink(actionOverride?.href);
   const composerDraft = useWorkbenchComposerDraftPresence(
     projectId,
     entry.entryKind === "draft" ? null : entry.threadId,
@@ -291,7 +293,7 @@ export default function WorkbenchThreadListItem({
     {!actionOverride && action === "discard" ? null : <span>{visibleAction.label}</span>}
   </> : null;
   const actionButton = actionOverride ? (
-    <a href={actionOverride.href} aria-label={actionOverride.label}
+    <a {...actionLink} aria-label={actionOverride.label}
       className={actionClassName} onPointerDown={event => event.stopPropagation()}
       onClick={event => event.stopPropagation()}>{actionContent}</a>
   ) : showActions && actionDisplay ? (
@@ -301,25 +303,6 @@ export default function WorkbenchThreadListItem({
       if (selectedAction) onAction?.(selectedAction);
     }} onPointerDown={(event) => event.stopPropagation()}>
       {actionContent}
-    </button>
-  ) : null;
-  const contextMenuButton = contextMenu ? (
-    <button
-      type="button"
-      aria-label={`More actions for ${entry.title}`}
-      className={`
-        pointer-events-auto absolute right-0 top-1/2 z-30 hidden size-11 -translate-y-1/2 items-center justify-center rounded-lg
-        text-fg/muted transition coarse-touch:inline-flex hover:(bg-accent-soft text-accent)
-        focus-visible:(bg-accent-soft text-accent outline-none)
-      `}
-      onClick={(event) => {
-        event.stopPropagation();
-        const rect = event.currentTarget.getBoundingClientRect();
-        openContextMenu({ menu: contextMenu, x: rect.right, y: rect.bottom });
-      }}
-      onPointerDown={(event) => event.stopPropagation()}
-    >
-      <MoreVerticalIcon size={20} />
     </button>
   ) : null;
   const Container = presentation === "disclosure-summary" ? "div" : "li";
@@ -348,15 +331,13 @@ export default function WorkbenchThreadListItem({
               // Without the rich tooltip, the row still offers the full time its pointer-transparent timestamp cannot.
               : `Last activity: ${formatLongTimestamp(activityAt)}`, { interactive: showTooltip, placement: showTooltip ? "right" : "top", ref: anchorRef })}
             draggable={draggable}
-            href={href}
+            {...rowLink}
             id={id}
-            role={role}
-            tabIndex={tabIndex}
             aria-selected={role ? selected : undefined}
             aria-label={rowName}
             className="absolute inset-0 z-10 cursor-pointer rounded-[0.8rem] border border-transparent outline-none focus-visible:ring-2 focus-visible:ring-accent-soft"
             onClick={onActivate ? (event: MouseEvent<HTMLAnchorElement>) => {
-              if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+              if (!isPlainLinkClick(event)) return;
               event.preventDefault();
               onActivate(target);
             } : undefined}
@@ -375,13 +356,11 @@ export default function WorkbenchThreadListItem({
           />
       </ContextMenuCapability> : null}
       {dragTargets}
-      {contextMenuButton}
       {compact ? (
         <div
           className={`
             pointer-events-none relative z-10 grid min-h-11 min-w-0
             grid-cols-[auto minmax(0, 1fr) auto] items-center py-1 pr-2 pl-2 md:min-h-0
-            ${contextMenu ? "coarse-touch:pr-12" : ""}
           `}
         >
           <span className={`mr-1.5 inline-flex ${swapMotionClassName}`} key={`icon:${status}`}><Icon className={`transition-colors ${statusClassName}`} size={16} /></span>
@@ -428,7 +407,6 @@ export default function WorkbenchThreadListItem({
               {actionButton}
             </>
           )}
-          contextMenu={Boolean(contextMenu)}
           eyebrow={project ? (
             <span className="flex min-w-0 items-center gap-2">
               {project ? <WorkbenchProjectLabel project={project} source={projectSource} variant="thread" /> : null}
