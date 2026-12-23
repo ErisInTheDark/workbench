@@ -110,6 +110,8 @@
   --font-sans: "Aptos", "Segoe UI Variable Text", "Segoe UI", sans-serif;
   --font-serif: "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Georgia, serif;
   --font-mono: "Cascadia Code", "Consolas", monospace;
+  /* Detected kaomoji (kaomoji-spans.ts) render whole in the bundled family; it covers ascii so faces never mix fonts. */
+  --font-kaomoji: "Workbench Kaomoji", var(--font-sans);
   --shadow-float: 0 0.4rem 1rem var(--shadow);
 }
 
@@ -267,11 +269,6 @@
   }
 }
 
-:root[data-workbench-theme="magical-girl"], [data-workbench-theme-preview="magical-girl"] {
-  --font-sans: "Sour Gummy", "Aptos", "Segoe UI Variable Text", "Segoe UI", sans-serif;
-  --font-mono: "Workbench Comic Code Light", "Comic Code Light", "Comic Code", "Cascadia Code", "Consolas", monospace;
-}
-
 html[data-workbench-theme="magical-girl"] :where(.font-mono, code, pre, kbd, samp) {
-  font-family: "Workbench Comic Code Light", "Comic Code Light", "Comic Code", "Cascadia Code", "Consolas", monospace;
+  font-family: var(--font-mono);
 }

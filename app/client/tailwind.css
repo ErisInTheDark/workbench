@@ -3,6 +3,7 @@
 @plugin "tailwindcss-squircles";
 @plugin "./tailwind/group-has-variant.ts";
 @import "./theme.css";
+@import "./kaomoji-font.css";
 @import "./tailwind/colour-utilities.css";
 @import "./tailwind/scrollbar-utilities.css";
 @import "./tailwind/loading-utilities.css";

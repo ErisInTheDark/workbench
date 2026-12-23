@@ -4,7 +4,7 @@
  * - ThreadRenderOptions: parse options plus the live reveal cursor that animates newly streamed text and framed blocks in document order, the frontier caret, and per-paragraph holding.
  * - ThreadComponentContext: message identity and source spans for native component rendering.
  * - ThreadComponentRenderer: the message-owned native component renderer.
- * - renderThreadMarkdown: render parsed markdown (suggestion blocks included), inline content (including icon and colour markup, and thread ids as thread chips) and interactive code headers; top-level section breaks host section-action slots; partial text renders its stream frontier.
+ * - renderThreadMarkdown: render parsed markdown (suggestion blocks included), inline content (including icon and colour markup, kaomoji kept whole in their font, and thread ids as thread chips) and interactive code headers; top-level section breaks host section-action slots; partial text renders its stream frontier.
  * - renderThreadInlineMarkdown: render inline markdown without a block container.
  */
 
@@ -35,6 +35,7 @@ import {
   type UnifiedDiffDisplayLine,
 } from "workbench-shared/workbench/thread/unified-diff";
 import { isThreadIdMention, splitThreadIdMentions } from "../../../workbench/thread/thread-id-mentions";
+import { splitKaomoji } from "../../../workbench/markdown/kaomoji-spans";
 import ChevronIcon from "../ChevronIcon";
 import ProjectFilePath from "../ProjectFilePath";
 import WorkbenchThreadButton from "../WorkbenchThreadButton";
@@ -169,8 +170,17 @@ function linksThreadIds (options: ThreadRenderOptions) {
   return options.profile === "thread" && !options.insideLink;
 }
 
-/** Plain text, with standalone uuids drawn as thread chips that fall back to the uuid itself when no thread has that id. */
+/** Plain text, with kaomoji kept whole in their own font and standalone uuids drawn as thread chips. */
 function renderThreadText (text: string, options: ThreadRenderOptions, key: string): ReactNode {
+  const parts = splitKaomoji(text);
+  if (parts.length === 1 && parts[0]!.kind === "text") return renderThreadMentionText(text, options, key);
+  return parts.map((part, index) => part.kind === "text"
+    ? <Fragment key={`${key}-k${index}`}>{renderThreadMentionText(part.text, options, `${key}-k${index}`)}</Fragment>
+    : <span className="font-kaomoji whitespace-nowrap" key={`${key}-k${index}`}>{renderRevealedText(part.text, options, `${key}-k${index}`)}</span>);
+}
+
+/** Standalone uuids drawn as thread chips that fall back to the uuid itself when no thread has that id. */
+function renderThreadMentionText (text: string, options: ThreadRenderOptions, key: string): ReactNode {
   if (!linksThreadIds(options)) return renderRevealedText(text, options, key);
   const parts = splitThreadIdMentions(text);
   if (parts.length === 1 && parts[0]!.kind === "text") return renderRevealedText(text, options, key);
