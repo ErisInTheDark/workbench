@@ -24,4 +24,5 @@
 - Prefer workbench's extra tailwind features (they compose correctly)
   - nested variant grouping `motion-reduce:(transition-none stuck:(animate-none hover:bg-red-500))`
   - any whitespace within square brackets [] converts to standard tailwind `_`, allowing multiline `transition`/`transform`/gradients
+- Never put `:has()` inside `:is()` or `:where()` ahead of a descendant combinator (stock Tailwind `group-has-*`): Chrome then restyles the whole page on every DOM insert or removal. `group-has-*` is overridden to emit `:where(.group):has(…) &`.
 - Prefer mockups when tool is available, is not overridden by user instructions, and planned work is a full design instead of exact tweaks
