@@ -30,6 +30,16 @@
 }
 
 /*
+ * Keeps a scrollbar-hover-reveal flip from restyling the scroller's whole subtree: scrollbar-color inherits, so children
+ * pin it instead. Only for scrollers whose nested scrollers reveal themselves rather than inheriting the reveal.
+ */
+@utility scrollbar-reveal-contained {
+  & > * {
+    scrollbar-color: transparent transparent;
+  }
+}
+
+/*
  * Fade sizes a scroller drives from its own scroll position (see scroll-edge-fade-y); registered so they animate as lengths.
  */
 @property --scroll-edge-top {

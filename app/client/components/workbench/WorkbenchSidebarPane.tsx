@@ -172,7 +172,7 @@ export default function WorkbenchSidebarPane ({
       <WorkbenchSidebarHeader />
       <SidebarEdgeStacks className="col-start-1 row-[1/4]">
       <DropTargetBoundary className={`
-        scrollbar-hover-reveal scroll-fade-y flex min-h-0 min-w-0 flex-col overflow-x-hidden overflow-y-auto pr-2 pt-16
+        scrollbar-hover-reveal scrollbar-reveal-contained scroll-fade-y flex min-h-0 min-w-0 flex-col overflow-x-hidden overflow-y-auto pr-2 pt-16
         ${panel === "threads" ? "pb-13" : "pb-16"}
         [--scroll-fade-top:var(--edge-fade-top,2.75rem)] [--scroll-fade-bottom:var(--edge-fade-bottom,2.5rem)]
       `}>
