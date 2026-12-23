@@ -748,6 +748,7 @@ const status = defineWorkbenchAgentCommand({
 const tree = defineWorkbenchAgentCommand({
   description: "Print JSON with a Git tree of the worktree as the caller builds it: other live threads' claimed paths at HEAD plus the sealed layers the caller builds on. --hold-own holds the caller's back too, giving exactly the caller's top sealed layer apart from unclaimed dirt: the view for gates. --into mirrors the view's paths (all when none) into a gitignored directory inside the repository, rewriting only changed files and removing files it previously mirrored that left the view; files it didn't write are never touched.",
   effects: { idempotent: true },
+  forTools: true,
   helpGroups: ["git-arc"],
   mcpDeferred: true,
   words: ["git", "arc", "tree"],
@@ -773,6 +774,7 @@ const tree = defineWorkbenchAgentCommand({
 const held = defineWorkbenchAgentCommand({
   description: "Print JSON with the paths `wb git arc tree` holds (other live threads' claimed files, clean ones included) and a baseline tree whose bytes at those paths match the caller's view, without composing the view. --contents adds `contents`: each held path's bytes as a checkout writes them (base64), null when absent in the view. --hold-own holds the caller's back too.",
   effects: { idempotent: true },
+  forTools: true,
   helpGroups: ["git-arc"],
   mcpDeferred: true,
   words: ["git", "arc", "held"],
@@ -793,6 +795,7 @@ const held = defineWorkbenchAgentCommand({
 const check = defineWorkbenchAgentCommand({
   description: "Print JSON with each path's claim state for the caller, for tools that write files from an agent's shell and must pick what they may touch, and for coordinators checking a brief's files before spawning: `denial` (workflow mode or no active arc: write nothing Git-visible) and `paths` of `{ path, state }` echoing each given path (absolute or project-root-relative), state `claimed`, `ignored` (writable now), `unclaimed` (writable after `wb git arc claims --inherit -- <path>`, including new files), `held` (another thread, with `threadId` and `owner`), `planned` (unclaimed, but another thread's inactive plan covers it, with `threadId` and `owner`), `dirty` (unowned changes), `frozen` (in the caller's unsealed pending proposal, with `proposalId`) or `sliced` (a task slice holds it, with `sliceId`). Changes nothing; a tool writing every path should claim directly, since claims are atomic.",
   effects: { idempotent: true, readOnly: true },
+  forTools: true,
   // Deferred: no preloaded tool list carries it, but mcp_call and tool authors' scripts reach it.
   helpGroups: ["git-arc"],
   mcpDeferred: true,

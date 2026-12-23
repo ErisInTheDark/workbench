@@ -1199,7 +1199,7 @@ test("disconnecting after reload admission aborts terminal polling", async () =>
   }
 });
 
-test("an agent's matched CLI calls are recorded with their input, arguments and result; Workbench runs and unknown commands are not", async t => {
+test("an agent's matched CLI calls are recorded with their input, arguments and result; Workbench runs, tool-facing commands and unknown commands are not", async t => {
   const calls: Array<{ call: WorkbenchCliCall; result?: WorkbenchToolCallResult }> = [];
   const threadId = WorkbenchThreadIdSchema.parse("thread");
   const controller = new WorkbenchAgentCommandController("http://127.0.0.1:4500", {
@@ -1240,5 +1240,7 @@ test("an agent's matched CLI calls are recorded with their input, arguments and 
   assert.equal((await run(["tokens", "--", "guard"], { [WORKBENCH_RUN_TOKEN_FORM_FIELD]: runToken.token })).status, 200);
   assert.equal((await run(["no-such-command"])).status, 400);
   assert.equal((await run(["tokens", "--help"])).status, 200);
+  await run(["git", "arc", "held", "--contents"]);
+  await run(["git", "arc", "check", "--", "a.ts"]);
   assert.equal(calls.length, 2);
 });

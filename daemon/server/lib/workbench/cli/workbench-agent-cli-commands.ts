@@ -34,7 +34,7 @@ import { describeWorkbenchMcpOnlyNotice, describeWorkbenchMcpRoute, renderWorkbe
 export type WorkbenchAgentCliRequest = WorkbenchAgentCommandRequest;
 export type WorkbenchAgentCliResponseKind = WorkbenchAgentCommandResponseKind;
 
-/** The Workbench tool a matched command runs and its input: rendered when built, as given when refused. */
+/** The Workbench tool a matched command runs and its input: rendered when built, as given when refused; absent for tool-facing commands. */
 export interface WorkbenchAgentCliCall {
   tool: string;
   input: object;
@@ -43,7 +43,7 @@ export interface WorkbenchAgentCliCall {
 export type WorkbenchAgentCliParseResult =
   | { help: string; kind: "help" }
   | { error: string; kind: "error"; call?: WorkbenchAgentCliCall }
-  | { kind: "request"; request: WorkbenchAgentCommandRequest; call: WorkbenchAgentCliCall };
+  | { kind: "request"; request: WorkbenchAgentCommandRequest; call?: WorkbenchAgentCliCall };
 
 export interface WorkbenchAgentCliCommandDescriptor {
   readonly description: string;
@@ -454,8 +454,9 @@ export async function parseWorkbenchAgentCliCommand(
   }
   const tool = getWorkbenchAgentCommandToolName(matched.definition);
   const commandArgs = argv.slice(matched.words.length);
+  const transcribed = (input: () => object) => matched.definition.forTools ? {} : { call: { tool, input: input() } };
   const refused = (error: string) => ({
-    error, kind: "error" as const, call: { tool, input: matched.definition.readCliInput(commandArgs) ?? {} },
+    error, kind: "error" as const, ...transcribed(() => matched.definition.readCliInput(commandArgs) ?? {}),
   });
   const capabilities = matched.definition.audience?.requiresCapability ? await readCapabilities() : null;
   const refusal = refuseWorkbenchCommand(matched.definition, { ...audience, capabilities });
@@ -483,7 +484,7 @@ export async function parseWorkbenchAgentCliCommand(
         ? { checkGuards: async (toolName: string, input: object) => await checkToolGuards(callerThreadId, toolName, input) }
         : {}),
     });
-    return { kind: "request", request, call: { tool, input: request.toolInput ?? {} } };
+    return { kind: "request", request, ...transcribed(() => request.toolInput ?? {}) };
   } catch (error) {
     if (matched.words[0] === "git" && (matched.words[1] === "arc" || matched.words[1] === "plan")) {
       const cause = error instanceof WorkbenchCommandArgumentError

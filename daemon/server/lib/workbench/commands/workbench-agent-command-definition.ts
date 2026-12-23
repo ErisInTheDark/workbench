@@ -148,6 +148,8 @@ export interface WorkbenchAgentCommandDefinition {
   readCliInput(args: string[]): object | null;
   /** MCP-only agents may also run it through the wb CLI: it is read-only and idempotent, so skipping MCP batch ordering is harmless. */
   cliOpen?: true;
+  /** Machine data for tools an agent's shell runs (builds, linters, gates): their wb CLI calls are the tool's, not the agent's, so they record no transcript row. */
+  forTools?: true;
   description: string;
   effects: WorkbenchAgentCommandEffects;
   /** Not preloaded as an MCP tool; agents find it with `mcp_tools` and run it with `mcp_call` on server `wb`. */
@@ -185,6 +187,7 @@ interface TypedWorkbenchAgentCommandDefinition<TSchema extends z.ZodType<object>
   audience?: WorkbenchCommandAudienceRule;
   buildRequest(input: z.output<TSchema>, context: WorkbenchAgentCommandContext): Promise<WorkbenchAgentCommandRequest> | WorkbenchAgentCommandRequest;
   cliOpen?: true;
+  forTools?: true;
   description: string;
   effects?: WorkbenchAgentCommandEffects;
   /** The tool a call runs and its own input, when that is not this command and its input; guards check what runs. */
@@ -270,6 +273,7 @@ export function defineWorkbenchAgentCommand<TSchema extends z.ZodType<object>>(
       }
     },
     cliOpen: definition.cliOpen,
+    forTools: definition.forTools,
     description: definition.description,
     effects: definition.effects ?? {},
     mcpDeferred: definition.mcpDeferred,
