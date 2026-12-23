@@ -4,7 +4,7 @@
  * - ghostSidebarElement: play a removed element's exit on an inert clone left where it was.
  * - default SidebarMotionController: animate one list's keyed elements across changes: moves slide from where they
  *   were shown, entries fade in and exits leave as inert ghosts. Only the list's own renders animate; rows keep their
- *   height between them.
+ *   height between them, and renders that change nothing in the list measure nothing.
  */
 import { prefersReducedMotion, surfaceMotionTiming } from "../../../tailwind/motion-timing";
 import { DISCLOSURE_EASING_ATTRIBUTE } from "../../ui/Disclosure";
@@ -65,11 +65,32 @@ export default class SidebarMotionController {
   private capturedHeight: number | null = null;
   private resizing: Animation | null = null;
   private readonly moving = new WeakMap<HTMLElement, Animation>();
+  /** Motion this list started that has not ended; while any runs, what is on screen is not what was last measured. */
+  private readonly running = new Set<Animation>();
   private played = false;
+  /** The list changed (DOM or size) since `captured` was measured. */
+  private dirty = true;
+  private mutations: MutationObserver | null = null;
+  private resizes: ResizeObserver | null = null;
 
   attachContainer = (element: HTMLElement | null) => {
+    if (element === this.container) return;
+    this.mutations?.disconnect();
+    this.resizes?.disconnect();
+    this.mutations = null;
+    this.resizes = null;
+    this.dirty = true;
     element?.setAttribute(CONTAINER_ATTRIBUTE, "");
     this.container = element;
+    if (!element) return;
+    if (typeof MutationObserver === "function") {
+      this.mutations = new MutationObserver(records => this.noteMutations(records));
+      this.mutations.observe(element, { attributes: true, characterData: true, childList: true, subtree: true });
+    }
+    if (typeof ResizeObserver === "function") {
+      this.resizes = new ResizeObserver(() => { this.dirty = true; });
+      this.resizes.observe(element);
+    }
   };
 
   attachOverlay = (element: HTMLElement | null) => {
@@ -78,7 +99,7 @@ export default class SidebarMotionController {
 
   /** Runs while the list renders, before the commit moves anything: what is on screen now, mid-animation included. */
   capture() {
-    if (!this.container) return;
+    if (!this.container || this.unchanged()) return;
     this.captured = this.measure();
     this.capturedHeight = this.container.getBoundingClientRect().height;
   }
@@ -88,11 +109,35 @@ export default class SidebarMotionController {
     if (!this.container) return;
     const first = !this.played;
     this.played = true;
+    if (!first && this.unchanged()) return;
     this.animate(this.measure(), { first });
+    this.capturedHeight = this.container.getBoundingClientRect().height;
+    // What it measured is the list as it now stands; the only records since are this play's own ghosts.
+    this.mutations?.takeRecords();
+    this.dirty = false;
   }
 
   dispose() {
+    this.mutations?.disconnect();
+    this.resizes?.disconnect();
     this.overlay?.replaceChildren();
+  }
+
+  /** Nothing in the list changed or moves since the last measure, so it still describes the screen. */
+  private unchanged() {
+    this.noteMutations(this.mutations?.takeRecords() ?? []);
+    return !this.dirty && !this.running.size;
+  }
+
+  private noteMutations(records: readonly MutationRecord[]) {
+    if (records.some(record => !this.overlay?.contains(record.target))) this.dirty = true;
+  }
+
+  private track(animation: Animation) {
+    this.running.add(animation);
+    const done = () => { this.running.delete(animation); };
+    void animation.finished.then(done, done);
+    return animation;
   }
 
   private animate(after: Map<string, Seen>, options: { first: boolean }) {
@@ -119,12 +164,12 @@ export default class SidebarMotionController {
       const from = before.get(key)!.box!;
       if (visible && !this.overlaps(from, visible) && !this.overlaps(seen.box!, visible)) continue;
       this.moving.get(seen.element)?.cancel();
-      this.moving.set(seen.element, seen.element.animate(
-        [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], timing));
+      this.moving.set(seen.element, this.track(seen.element.animate(
+        [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], timing)));
     }
     for (const key of plan.enters) {
-      after.get(key)!.element.animate(
-        [{ opacity: 0, transform: "translateY(0.35rem) scale(0.985)" }, { opacity: 1, transform: "none" }], timing);
+      this.track(after.get(key)!.element.animate(
+        [{ opacity: 0, transform: "translateY(0.35rem) scale(0.985)" }, { opacity: 1, transform: "none" }], timing));
     }
     for (const key of plan.exits) this.ghost(before.get(key)!, timing);
   }
@@ -177,7 +222,7 @@ export default class SidebarMotionController {
     const to = container.getBoundingClientRect().height;
     this.resizing = null;
     if (from === null || Math.abs(from - to) < 0.5) return;
-    this.resizing = container.animate([{ height: `${from}px` }, { height: `${to}px` }], timing);
+    this.resizing = this.track(container.animate([{ height: `${from}px` }, { height: `${to}px` }], timing));
   }
 
   /** Inside a disclosure of this list that is shut or easing; the summary itself stays outside. */

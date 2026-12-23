@@ -18,26 +18,31 @@ export const panelTabIndicatorClassName = `
   data-[shown=false]:opacity-0 motion-reduce:transition-none
 `;
 
-/**
- * Cover `panel`'s pill from its top down to the footer's bottom edge, or fade out without one. A marker that was hidden
- * lands where it shows and fades in; a shown one slides.
- */
-function place(footer: HTMLElement | null, marker: HTMLElement | null, panel: WorkbenchSidebarPanel | null) {
-  if (!footer || !marker) return;
+type Placement = Pick<CSSStyleDeclaration, "height" | "translate" | "width"> | null;
+
+/** Where a marker covers `panel`'s pill, from its top down to the footer's bottom edge; null without one. */
+function measure(footer: HTMLElement, panel: WorkbenchSidebarPanel | null): Placement {
   const tab = panel ? footer.querySelector<HTMLElement>(`[${SIDEBAR_PANEL_TAB_ATTRIBUTE}="${panel}"]`) : null;
-  if (!tab) {
+  if (!tab) return null;
+  const origin = footer.getBoundingClientRect();
+  const box = tab.getBoundingClientRect();
+  return {
+    translate: `${box.left - origin.left}px ${box.top - origin.top}px`,
+    width: `${box.width}px`,
+    height: `${origin.bottom - box.top}px`,
+  };
+}
+
+/** Show a marker at `placement`, or fade it out without one. A hidden marker lands there and fades in; a shown one slides. */
+function place(marker: HTMLElement | null, placement: Placement) {
+  if (!marker) return;
+  if (!placement) {
     marker.dataset.shown = "false";
     return;
   }
   const landing = marker.dataset.shown !== "true";
   if (landing) marker.style.transitionProperty = "opacity";
-  const origin = footer.getBoundingClientRect();
-  const box = tab.getBoundingClientRect();
-  Object.assign(marker.style, {
-    translate: `${box.left - origin.left}px ${box.top - origin.top}px`,
-    width: `${box.width}px`,
-    height: `${origin.bottom - box.top}px`,
-  });
+  Object.assign(marker.style, placement);
   if (landing) {
     marker.getBoundingClientRect();
     marker.style.transitionProperty = "";
@@ -56,19 +61,36 @@ export default function usePanelTabIndicators(panel: WorkbenchSidebarPanel) {
   const picked = useRef<HTMLSpanElement | null>(null);
   const hovered = useRef<HTMLSpanElement | null>(null);
   const [hover, setHover] = useState<WorkbenchSidebarPanel | null>(null);
+  // Both boxes are read before either marker moves, so placing one never forces layout for the other.
   const placeAll = useCallback(() => {
-    place(footer.current, picked.current, panel);
-    place(footer.current, hovered.current, hover === panel ? null : hover);
+    const element = footer.current;
+    if (!element) return;
+    const pickedAt = measure(element, panel);
+    const hoveredAt = measure(element, hover === panel ? null : hover);
+    place(picked.current, pickedAt);
+    place(hovered.current, hoveredAt);
   }, [hover, panel]);
-  useLayoutEffect(placeAll);
-  // Pills resize without the footer rendering (the reload pill grows a segment), so sizes re-place too.
+  useLayoutEffect(placeAll, [placeAll]);
+  // Pills move or resize without the pick changing (the reload pill grows a segment, a count widens one), so sizes
+  // re-place too. One observer lives as long as the footer; pills join it as they mount.
+  const latestPlaceAll = useRef(placeAll);
+  latestPlaceAll.current = placeAll;
+  const observed = useRef<{ observer: ResizeObserver; targets: WeakSet<Element> } | null>(null);
+  useEffect(() => () => {
+    observed.current?.observer.disconnect();
+    observed.current = null;
+  }, []);
   useEffect(() => {
     const element = footer.current;
     if (!element || typeof ResizeObserver !== "function") return;
-    const observer = new ResizeObserver(placeAll);
-    observer.observe(element);
-    for (const tab of element.querySelectorAll(`[${SIDEBAR_PANEL_TAB_ATTRIBUTE}]`)) observer.observe(tab);
-    return () => observer.disconnect();
+    const current = observed.current ??= {
+      observer: new ResizeObserver(() => latestPlaceAll.current()), targets: new WeakSet(),
+    };
+    for (const target of [element, ...element.querySelectorAll(`[${SIDEBAR_PANEL_TAB_ATTRIBUTE}]`)]) {
+      if (current.targets.has(target)) continue;
+      current.targets.add(target);
+      current.observer.observe(target);
+    }
   });
   return {
     footer, picked, hovered,
