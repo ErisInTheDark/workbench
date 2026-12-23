@@ -66,7 +66,6 @@ import { isMobileTextInputEnvironment, useMobileTextInputEnvironment } from "./m
 import StickyComposerSurface from "./StickyComposerSurface";
 import useThreadComposerSettings from "./use-thread-composer-settings";
 import type DraftSessionController from "./DraftSessionController";
-import { draftSessionOwner } from "./DraftSessionController";
 import { useDraftSession } from "./use-draft-session";
 import SurfacePanels from "./SurfacePanels";
 import { subscribeNewThreadSeeds, takeNewThreadSeed } from "../../../workbench/thread/new-thread-reference-seeds";
@@ -246,7 +245,6 @@ export default function ThreadComposer ({
   const emptyDraft = useMemo<WorkbenchComposerInputDraft>(() => ({ attachments: [], text: "", updatedAt: 0 }), []);
   const composer = useComposer(projectId, thread.id, composerTarget);
   const editing = useDraftSession(composer.getDraft() ?? emptyDraft, {
-    owner: draftSessionOwner(projectId, thread.id),
     empty: () => emptyDraft,
     save: (update, options) => composer.save(update, options),
   });

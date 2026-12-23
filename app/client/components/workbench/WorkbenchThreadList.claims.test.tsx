@@ -165,7 +165,7 @@ function renderThreads(
     Object.assign(clientState, { getSnapshot: () => snapshot });
   }
   const projectId = fixtureIdentitySchemas.ProjectIdSchema.parse("project");
-  const threadSidebar = new ThreadSidebarClient({ onChange: () => {}, remove: async () => {}, move: async () => {} });
+  const threadSidebar = new ThreadSidebarClient({ onChange: () => {}, remove: async () => {} });
   threadSidebar.acceptListing({
     members: {}, rows: options.logicalThreads ?? [], archivedCount: 0, status: { listed: true, loading: false, error: "", settled: true },
   });
@@ -335,7 +335,7 @@ test("logical thread eyebrows use each thread's daemon-qualified location", () =
   };
   // The app server places logical rows; the list renders that placement.
   const membership = projectWorkbenchThreadMembership(rows, presentation);
-  const threadSidebar = new ThreadSidebarClient({ onChange: () => {}, remove: async () => {}, move: async () => {} });
+  const threadSidebar = new ThreadSidebarClient({ onChange: () => {}, remove: async () => {} });
   threadSidebar.acceptListing({
     placement: membership.placement,
     members: Object.fromEntries(membership.members.flatMap(member => member.homeKey ? [[member.homeKey, member]] : [])),

@@ -1,6 +1,6 @@
 /*
- * No production exports. Protect folder suffixes staying unique per daemon, not across daemons, folders ordering by
- * their newest thread launch, and display paths gaining or losing their daemon on demand.
+ * No production exports. Protect folder suffixes staying unique per daemon, cross-daemon collisions addressed by hostname,
+ * folders ordering by their newest thread launch, and display paths gaining or losing their daemon on demand.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -31,6 +31,25 @@ test("suffixes grow only past same-daemon collisions and mark worktrees", () => 
     folder(desktop, "C:\\git\\web\\workbench"),
   ]).map(parts => parts.join("/"));
   assert.deepEqual(suffixes, ["a/workbench", "b/workbench", "+fix", "workbench"]);
+});
+
+test("folders colliding across daemons are told apart by hostname, never by id, and never guessed", () => {
+  const option = (daemonId: typeof server, hostname: string, rootPath: string): ProjectFolderOption => ({
+    ...folder(daemonId, rootPath), daemonId, hostname, name: "dxlint", project: null, ownerProjectId: "dxlint",
+  });
+  const towerDaemon = DaemonIdSchema.parse("00000000-0000-4000-8000-000000000003");
+  const local = option(desktop, "desktop", "C:/git/dxlint");
+  const remote = option(server, "noisybox", "/home/me/dxlint");
+  const twin = option(towerDaemon, "noisybox", "/srv/dxlint");
+  const solo = option(server, "noisybox", "/home/me/kitsui");
+  const folders = [local, remote, solo];
+  assert.deepEqual(ProjectFolderAddress.forAll(folders).map(entry => entry.address),
+    [["desktop", "dxlint"], ["noisybox", "dxlint"], ["kitsui"]]);
+  assert.equal(ProjectFolderAddress.resolve(folders, ["noisybox", "dxlint"]), remote);
+  assert.equal(ProjectFolderAddress.resolve(folders, ["NoisyBox", "dxlint"]), remote);
+  assert.equal(ProjectFolderAddress.resolve(folders, ["dxlint"]), null);
+  assert.equal(ProjectFolderAddress.resolve(folders, [server, "dxlint"]), null);
+  assert.equal(ProjectFolderAddress.resolve([remote, twin], ["noisybox", "dxlint"]), null);
 });
 
 test("folders order by their newest launch, unlaunched folders keep their order below", () => {

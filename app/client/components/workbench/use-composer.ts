@@ -365,8 +365,7 @@ useComposer.send = function useComposerSend(fallbackProfiles: WorkbenchComposerP
       if (launched.id === draftThread.id || !isWorkbenchRouteOwnerOfThread(route, draftThread.id, true)) return;
       if (route.logical) {
         navigate(createLogicalExistingThreadRoute(route.logical.projectId,
-          { kind: "provider", threadId: ThreadReferenceSchema.parse(launched.id) },
-          route.logical.browseLocation ?? null), { replace: true });
+          { kind: "provider", threadId: ThreadReferenceSchema.parse(launched.id) }), { replace: true });
         return;
       }
       const ownerProjectId = route.threadOwnerProjectId || route.projectId;

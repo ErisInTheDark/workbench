@@ -402,34 +402,53 @@ test("an explicit flush waits for the follow-up save, not just the older in-flig
   assert.equal(store.saved.text, "second");
 });
 
-test("retargeting preserves pending edits until the destination owner arrives", async () => {
+test("edits made before and during a move save only once it settles", async () => {
   const store = fixture(emptyComposer(), emptyComposer);
-  store.ports.owner = "old";
   const session = store.create();
-  session.edit(draft => ({ ...draft, text: "keep this local" }));
-
-  assert.equal(await session.retarget("new", () => true), true);
-  assert.equal(store.writes, 0);
+  session.edit(draft => ({ ...draft, text: "typed before" }));
+  const move = deferred<boolean>();
+  const retargeting = session.retarget(() => move.promise);
+  await Promise.resolve();
+  session.edit(draft => ({ ...draft, text: `${draft.text}, typed mid-move` }));
   assert.equal(store.scheduled.size, 0);
 
-  const destination = { ...store.ports, owner: "new" };
-  session.updatePorts(destination);
+  move.resolve(true);
+  assert.equal(await retargeting, true);
+  assert.equal(store.writes, 0);
   assert.equal(store.scheduled.size, 1);
   store.scheduled.values().next().value?.();
   await session.flush();
-  assert.equal(store.saved.text, "keep this local");
+  assert.equal(store.saved.text, "typed before, typed mid-move");
 });
 
-test("retargeting waits for an in-flight save and failed movement resumes the current owner", async () => {
+test("a move that never re-renders its composer still lets the next move run", async () => {
   const store = fixture(emptyComposer(), emptyComposer);
-  store.ports.owner = "old";
+  const session = store.create();
+  assert.equal(await session.retarget(() => true), true);
+  let moved = false;
+  assert.equal(await session.retarget(() => { moved = true; return true; }), true);
+  assert.equal(moved, true);
+});
+
+test("a move cannot start while another runs", async () => {
+  const store = fixture(emptyComposer(), emptyComposer);
+  const session = store.create();
+  const move = deferred<boolean>();
+  const first = session.retarget(() => move.promise);
+  assert.equal(await session.retarget(() => true), false);
+  move.resolve(true);
+  assert.equal(await first, true);
+});
+
+test("retargeting waits for an in-flight save and failed movement resumes saving", async () => {
+  const store = fixture(emptyComposer(), emptyComposer);
   const saved = deferred<WorkbenchComposerInputDraft>();
   store.ports.save = update => saved.promise.then(draft => update(draft));
   const session = store.create();
   session.edit(draft => ({ ...draft, text: "saving" }));
   const saving = session.flush();
   let moved = false;
-  const retargeting = session.retarget("new", () => {
+  const retargeting = session.retarget(() => {
     moved = true;
     return false;
   });
@@ -445,14 +464,13 @@ test("retargeting waits for an in-flight save and failed movement resumes the cu
 test("retargeting never moves after an in-flight save failure", async context => {
   context.mock.method(console, "error", () => {});
   const store = fixture(emptyComposer(), emptyComposer);
-  store.ports.owner = "old";
   const failure = deferred<WorkbenchComposerInputDraft>();
   store.ports.save = () => failure.promise;
   const session = store.create();
   session.edit(draft => ({ ...draft, text: "do not lose this" }));
   const saving = session.flush();
   let moves = 0;
-  const retargeting = session.retarget("new", () => {
+  const retargeting = session.retarget(() => {
     moves += 1;
     return true;
   });
@@ -465,13 +483,12 @@ test("retargeting never moves after an in-flight save failure", async context =>
   assert.match(session.getSnapshot().error, /save failed/u);
 });
 
-test("cancelled retargeting resumes pending edits on the current owner", async () => {
+test("cancelled retargeting resumes pending edits where the draft is", async () => {
   const store = fixture(emptyComposer(), emptyComposer);
-  store.ports.owner = "old";
   const session = store.create();
   session.edit(draft => ({ ...draft, text: "still here" }));
 
-  assert.equal(await session.retarget("new", () => false), false);
+  assert.equal(await session.retarget(() => false), false);
   assert.equal(store.scheduled.size, 1);
   store.scheduled.values().next().value?.();
   await session.flush();

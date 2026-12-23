@@ -62,7 +62,7 @@ function addressIndex(folders: readonly ProjectFolderOption[]): FolderAddressInd
     const suffix = bare[index]!;
     return {
       folder,
-      address: (bareCounts.get(suffix.join("/").toLowerCase()) ?? 0) > 1 ? [folder.target.daemonId, ...suffix] : suffix,
+      address: (bareCounts.get(suffix.join("/").toLowerCase()) ?? 0) > 1 ? [folder.hostname, ...suffix] : suffix,
     };
   });
   const byKey = new Map<string, FolderAddressEntry>();
@@ -203,7 +203,7 @@ export namespace ProjectFolderAddress {
     });
   }
 
-  /** Derive every folder's url address at once: shortest daemon-unique path suffix, daemon id prefix only on cross-daemon collisions. */
+  /** Derive every folder's url address at once: shortest daemon-unique path suffix, hostname prefix only on cross-daemon collisions. */
   export function forAll(folders: readonly ProjectFolderOption[]): FolderAddressEntry[] {
     return addressIndex(folders).entries.map(entry => ({ folder: entry.folder, address: [...entry.address] }));
   }
@@ -216,16 +216,13 @@ export namespace ProjectFolderAddress {
   export function resolve(folders: readonly ProjectFolderOption[], address: readonly string[]): ProjectFolderOption | null {
     if (!address.length) return null;
     const { entries } = addressIndex(folders);
-    const exact = entries.filter(entry =>
-      addressMatches(address, entry.address)
-      || (entry.folder.target.daemonId === address[0] && addressMatches(address.slice(1), entry.address.slice(1))));
+    const onHost = (entry: FolderAddressEntry) => entry.folder.hostname.toLowerCase() === address[0]!.toLowerCase();
+    const exact = entries.filter(entry => addressMatches(address, entry.address));
     if (exact.length === 1) return exact[0]!.folder;
     if (exact.length > 1) return null;
     const fallback = entries.filter(entry => {
       const parts = folderPathParts(entry.folder.rootPath);
-      return entry.folder.target.daemonId === address[0]
-        ? isSuffixOf(address.slice(1), parts)
-        : isSuffixOf(address, parts);
+      return isSuffixOf(address, parts) || onHost(entry) && isSuffixOf(address.slice(1), parts);
     });
     return fallback.length === 1 ? fallback[0]!.folder : null;
   }

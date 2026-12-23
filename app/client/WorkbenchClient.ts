@@ -341,16 +341,6 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
       emit();
     },
     remove: async (_projectId, draftId) => presentation.discardDraft(draftId),
-    move: async (_source, destination, draftId) => {
-      const saved = presentation.draft(draftId);
-      const location = browseLocation;
-      if (!saved || !location || location.projectId !== destination) {
-        throw new Error("Choose a concrete destination folder before moving the draft.");
-      }
-      const logical = logicalFor(location);
-      if (!logical) throw new Error("The destination folder is not registered.");
-      await retargetPresentationDraft(DraftIdSchema.parse(draftId), location, logical.id);
-    },
   });
   const navigation = new WorkbenchNavigationController(initialRoute, { load: loadRoute });
   const routeIntents = new WorkbenchRouteIntentController({
@@ -587,7 +577,7 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
         selectedRows.push({ kind: "location", location: ownerFact.location });
       }
     }
-    const explicit = projectNavigator.folderForRoute(route) ?? route.logical?.browseLocation ?? route.logical?.location;
+    const explicit = projectNavigator.folderForRoute(route) ?? route.logical?.location;
     selectRows(selectedRows.length ? selectedRows : explicit ? [{ kind: "location", location: explicit }] : null);
   }
 
@@ -636,7 +626,7 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
     selectRowsForRoute(route);
     if (route.view === "thread" && (route.threadTarget?.kind === "new" || route.threadTarget?.kind === "draft")) {
       const target = route.threadTarget;
-      const location = draftLocation ?? route.logical?.browseLocation ?? route.logical?.location
+      const location = draftLocation ?? route.logical?.location
         ?? (target.kind === "draft" ? presentation.draft(target.draftId)?.target ?? localThreadLocations.get(target.draftId) : null);
       if (location) warmOpenCode(location);
     }
@@ -719,7 +709,7 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
     // A folder-scope change re-scopes the sidebar without reloading the open view.
     if (lastLoadedRoute && isSameWorkbenchRoute(
       { ...lastLoadedRoute, folderAddress: undefined }, { ...route, folderAddress: undefined })) {
-      selectFolder(projectNavigator.folderForRoute(route) ?? route.logical?.browseLocation ?? route.logical?.location ?? null);
+      selectFolder(projectNavigator.folderForRoute(route) ?? route.logical?.location ?? null);
       return { ok: true };
     }
     const result = await loadView(route, context);
@@ -735,7 +725,7 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
       ? getWorkbenchThreadTargetRootId(target) : null;
     retainRouteOwners(root && target?.kind === "subagent" ? [root, target.threadId] : root ? [root] : []);
     const logicalId = route.logical?.projectId;
-    const explicit = route.logical?.browseLocation ?? route.logical?.location;
+    const explicit = route.logical?.location;
     // The url folder owns the browse scope; the draft channel keeps its own folder intent.
     const browseFolder = projectNavigator.folderForRoute(route) ?? null;
     // A url folder resolves only once the folder catalogue has arrived; until then the route waits instead of browsing nothing.
@@ -820,9 +810,6 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
       if (route.logical?.threadOwnerProjectId && data.logicalProjectId !== route.logical.threadOwnerProjectId) {
         return { ok: false, error: "The thread does not belong to the linked project." };
       }
-      if (route.logical?.legacyOwnerLocation && !sameLocation(route.logical.legacyOwnerLocation, data.location)) {
-        return { ok: false, error: "The legacy thread address does not match its owner." };
-      }
       const project = threadProject(data.location);
       if (!project) return { ok: false, pending: true };
       // The sidebar folder follows the thread being viewed; picking a folder while it shows re-scopes until the next view.
@@ -833,9 +820,7 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
       if (!context.isCurrent() || outcome.kind === "superseded") return { ok: false };
       if (outcome.kind === "failure") return { ok: false, error: outcome.message };
       const canonical = projectNavigator.withFolder({
-        ...withProjectSelection(createLogicalExistingThreadRoute(logicalId ?? null,
-          target!, null),
-          route.selectedProjectIds),
+        ...withProjectSelection(createLogicalExistingThreadRoute(logicalId ?? null, target!), route.selectedProjectIds),
         folderAddress: route.folderAddress,
       }, data.location);
       emit();
@@ -881,7 +866,7 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
       if (registered) {
         const viewedProjectId = route.logical?.threadOwnerProjectId ? route.logical.projectId : logicalId ?? registered.id;
         const canonical = projectNavigator.withFolder(withProjectSelection(createLogicalThreadRoute(viewedProjectId, registered.id,
-          saved ? null : browseTarget, saved ? { kind: "draft", draftId: DraftIdSchema.parse(saved.id) } : target),
+          saved ? null : location, saved ? { kind: "draft", draftId: DraftIdSchema.parse(saved.id) } : target),
           route.selectedProjectIds), location);
         return { ok: true, ...(isSameWorkbenchRoute(route, canonical) ? {} : { canonicalRoute: canonical }) };
       }
@@ -923,9 +908,32 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
     });
   }
 
+  /**
+   * Move a draft to `requested` (or its project's preferred folder) before any route names it there, so edits saved
+   * meanwhile land in the new folder. Saving a known destination does not require a live daemon; launch validates it.
+   */
+  async function placeDraft(draftId: DraftId, logicalProjectId: LogicalProjectId, requested: ProjectLocationReference | null) {
+    const logical = projectFacts()?.projects.find(project => project.id === logicalProjectId);
+    if (!logical) throw new Error("That project is unavailable.");
+    const data = presentation.snapshot().data;
+    const location = requested ?? (data ? preferredLogicalLaunchLocation(logical, data) : null)
+      ?? logical.locations.find(item => item.project)?.target ?? null;
+    if (!location) throw new Error("No daemon folder for this project is available.");
+    if (!logical.locations.some(item => sameLocation(item.target, location))
+      && !logical.observedLocations?.some(item => sameLocation(item, location))) {
+      throw new Error("The chosen folder does not belong to this project.");
+    }
+    if (presentation.draft(draftId)) {
+      await retargetPresentationDraft(draftId, location, logicalProjectId);
+      return { location, saved: true };
+    }
+    if (threadClient.getSnapshot().currentThread?.id !== draftId) throw new Error("The draft editor is unavailable.");
+    if (!sameLocation(localThreadLocations.get(draftId), location)) createDraft(location, defaultProviderKey, { threadId: draftId });
+    return { location, saved: false };
+  }
+
   const controls: MountedControls = {
     daemon,
-    applyRoute: route => navigation.applyRoute(route),
     daemonRuntime: runtime,
     refreshProjectCatalog: async () => { await workspace.daemon(operationScope()).projects.catalog(); },
     createThreadDraft: (harness, options) => {
@@ -968,8 +976,7 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
       }
       if (!options.onThreadLaunched && options.selectThread !== false && navigation.getSnapshot().route === route) {
         routeIntents.request(withProjectSelection(createLogicalExistingThreadRoute(route.logical?.projectId ?? null,
-          { kind: "provider", threadId: ThreadReferenceSchema.parse(launched.threadId) },
-          route.logical?.browseLocation ?? null), route.selectedProjectIds));
+          { kind: "provider", threadId: ThreadReferenceSchema.parse(launched.threadId) }), route.selectedProjectIds));
       }
       return null;
     },
@@ -1021,10 +1028,8 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
       return result;
     },
     deleteThreadDraft: (id, projectId) => sidebar.delete(id, Date.now(), projectId),
-    moveThreadDraft: (source, destination, id) => sidebar.moveDraft(source, destination, id),
     deletePresentationDraft: id => sidebar.optimistic({ kind: "draftDiscard", draftId: id }, () => presentation.discardDraft(id)),
-    // Saving a known destination does not require a live daemon. Launch validates capabilities.
-    retargetPresentationDraft,
+    placeDraft,
     setPresentationDraftPriority: (id, priority) => sidebar.optimistic({ kind: "draftPriority", draftId: id, ...priority },
       () => presentation.setDraftPriority(id, priority)),
     setPresentationDraftTitle: (id, title) => presentation.setDraftTitle(id, title),

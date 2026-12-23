@@ -434,7 +434,7 @@ test("opening a file keeps sidebar selection and preserves its folder through a 
   for (const selection of [null, [], [first], [second, first]]) {
     const current = {
       ...withProjectSelection(createProjectRoute(""), selection),
-      folderAddress: [workbenchOnOne.daemonId, "workbench"],
+      folderAddress: [workbenchOnOne.hostname, "workbench"],
     };
     const target = createLogicalFileRoute(second, worktree.target, "notes.md");
     const href = navigation.href(target, current, "inherit");
@@ -451,7 +451,7 @@ test("opening a file keeps sidebar selection and preserves its folder through a 
 
 test("a file tab names its own folder whether or not it is the sidebar folder, keeping the selection", () => {
   const { first, second, navigation, workbenchOnOne, worktree } = createFolderNavigation();
-  const folderAddress = [workbenchOnOne.daemonId, "workbench"];
+  const folderAddress = [workbenchOnOne.hostname, "workbench"];
   const current = { ...withProjectSelection(createProjectRoute(""), [first, second]), folderAddress };
   for (const [project, location, filePath] of [
     [first, workbenchOnOne.target, "first.svg"], [second, worktree.target, "second.svg"],
@@ -485,7 +485,7 @@ test("tab destinations drop the selection and folder so a tab reopens under any 
   assert.equal(navigation.tabFor(createSettingsRoute("elsewhere")), "settings");
   assert.equal(navigation.tabFor(createLogicalProjectRoute(second)), undefined, "the selection view is not a tab");
   assert.equal(navigation.tabFor(createHomeRoute()), undefined);
-  const multi = { ...withProjectSelection(createProjectRoute(""), [first, second]), folderAddress: [workbenchOnOne.daemonId, "workbench"] };
+  const multi = { ...withProjectSelection(createProjectRoute(""), [first, second]), folderAddress: [workbenchOnOne.hostname, "workbench"] };
   for (const current of [multi, withProjectSelection(createProjectRoute(""), [second]), createHomeRoute()]) {
     const reopenedThread = navigation.readRoute(navigation.href(navigation.routeForTab("thread/one/new"), current, "inherit")!);
     assert.equal(reopenedThread.logical?.threadOwnerProjectId, first);
@@ -525,13 +525,46 @@ test("a folder equal to its project address is omitted from the path as redundan
 test("folder addresses disambiguate colliding paths across daemons and never guess", () => {
   const { first, second, navigation, workbenchOnOne, workbenchOnTwo, worktree } = createFolderNavigation();
   const route = withProjectSelection(createProjectRoute(""), [first, second]);
-  assert.deepEqual(navigation.folderAddressFor(workbenchOnOne.target, route), [workbenchOnOne.daemonId, "workbench"]);
-  assert.deepEqual(navigation.folderAddressFor(workbenchOnTwo.target, route), [workbenchOnTwo.daemonId, "workbench"]);
+  assert.deepEqual(navigation.folderAddressFor(workbenchOnOne.target, route), [workbenchOnOne.hostname, "workbench"]);
+  assert.deepEqual(navigation.folderAddressFor(workbenchOnTwo.target, route), [workbenchOnTwo.hostname, "workbench"]);
   assert.deepEqual(navigation.folderAddressFor(worktree.target, route), ["+convex-lab"]);
   assert.deepEqual(navigation.folderForAddress(["+convex-lab"]), worktree.target);
-  assert.deepEqual(navigation.folderForAddress([workbenchOnOne.daemonId, "workbench"]), workbenchOnOne.target);
+  assert.deepEqual(navigation.folderForAddress([workbenchOnOne.hostname, "workbench"]), workbenchOnOne.target);
   assert.equal(navigation.folderForAddress(["workbench"]), null);
   assert.equal(navigation.folderForAddress(["missing"]), null);
+  assert.equal(navigation.folderForAddress([workbenchOnOne.daemonId, "workbench"]), null, "folder urls never name daemon ids");
+});
+
+test("every folder a route names survives its url", () => {
+  const { first, second, navigation, worktree } = createFolderNavigation();
+  const cases: [string, ReturnType<typeof createLogicalProjectRoute>, (route: ReturnType<typeof createLogicalProjectRoute>) => unknown][] = [
+    ["new task", createLogicalThreadRoute(null, second, worktree.target, { kind: "new" }), route => route.logical?.location],
+    ["file", createLogicalFileRoute(second, worktree.target, "notes.md"), route => navigation.fileLocationFor(route)],
+    ["git", navigation.gitRoute(createLogicalProjectRoute(second), worktree.target), route => navigation.gitLocationFor(route)],
+    ["project", createLogicalProjectRoute(second, worktree.target), route => navigation.folderForRoute(route)],
+  ];
+  for (const selection of [[second], [first, second]]) {
+    for (const [name, route, read] of cases) {
+      const href = navigation.href(withProjectSelection(route, selection), undefined, "exact");
+      assert.ok(href, name);
+      assert.deepEqual(read(navigation.readRoute(href)), worktree.target, `${name} under ${selection.length} projects`);
+    }
+  }
+});
+
+test("a new task's folder is its own tab's, apart from the sidebar folder", () => {
+  const { first, second, navigation, workbenchOnOne, worktree } = createFolderNavigation();
+  const task = withProjectSelection(createLogicalThreadRoute(null, second, worktree.target, { kind: "new" }), [first, second]);
+  const opened = navigation.readRoute(navigation.href(task)!);
+  const rescoped = navigation.href({ ...opened, folderAddress: navigation.folderAddressFor(workbenchOnOne.target, opened) });
+  assert.ok(rescoped);
+  const reopened = navigation.readRoute(rescoped);
+  assert.deepEqual(navigation.folderForRoute(reopened), workbenchOnOne.target, "the sidebar browses the picked folder");
+  assert.deepEqual(reopened.logical?.location, worktree.target, "the task stays in its own folder");
+  assert.deepEqual(navigation.readRoute("/one/+/two/@/*/thread/two/%2Bconvex-lab/*/new").logical?.location, worktree.target);
+  assert.equal(navigation.readRoute("/one/+/two/@/*/thread/one/%2Bconvex-lab/*/new").logical?.location, null,
+    "another project's folder never places a task");
+  assert.equal(navigation.readRoute("/one/+/two/@/*/thread/two/missing/*/new").logical?.location, null);
 });
 
 test("an own folder is implicit only for its sole selected project and survives explicit multi-project urls", () => {

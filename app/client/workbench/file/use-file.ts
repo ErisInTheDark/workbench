@@ -75,7 +75,7 @@ export function resolveWorkbenchFileRoute({
     return owner ? createLogicalFileRoute(owner.id, source, path)
       : {
         ...createFileRoute(projectId, path),
-        logical: { projectId: null, threadOwnerProjectId: null, location: source, browseLocation: null },
+        logical: { projectId: null, threadOwnerProjectId: null, location: source },
       };
   }
   if (route.logical?.projectId) return createLogicalFileRoute(route.logical.projectId, null, path);

@@ -109,18 +109,22 @@ export default class WorkbenchProjectNavigation {
       if (selected?.some(project => !project) || (route.threadOwnerProjectId && !owner)) {
         return createInvalidWorkbenchRoute("The link mixes unresolved and logical project addresses.");
       }
+      const threadOwnerProjectId = owner?.id ?? (route.view === "thread" && selected?.length === 1
+        && (route.threadTarget?.kind === "new" || route.threadTarget?.kind === "draft")
+        ? (selected[0] as WorkbenchLogicalProject).id : null);
+      const { threadFolderAddress, ...unaddressed } = route;
+      // A new-task tab's folder is only its location when that folder belongs to the task's project.
+      const taskFolder = threadFolderAddress?.length ? ProjectFolderAddress.resolve(this.folders, threadFolderAddress) : null;
       return {
-        ...route,
+        ...unaddressed,
         projectId: "",
         threadOwnerProjectId: "",
         selectedProjectIds: selected?.map(project => (project as WorkbenchLogicalProject).id) ?? null,
         logical: {
           projectId: selected?.length === 1 ? (selected[0] as WorkbenchLogicalProject).id : null,
-          threadOwnerProjectId: owner?.id ?? (route.view === "thread" && selected?.length === 1
-            && (route.threadTarget?.kind === "new" || route.threadTarget?.kind === "draft")
-            ? (selected[0] as WorkbenchLogicalProject).id : null),
-          location: null,
-          browseLocation: null,
+          threadOwnerProjectId,
+          location: route.threadTarget?.kind === "new" && taskFolder?.ownerProjectId === threadOwnerProjectId
+            ? taskFolder.target : null,
         },
       };
     }
@@ -250,7 +254,7 @@ export default class WorkbenchProjectNavigation {
     const resolved = this.resolveRoute(route);
     const address = resolved.gitTarget?.folderAddress;
     if (address?.length) return this.folderForAddress(address);
-    return resolved.logical?.browseLocation ?? resolved.logical?.location ?? this.folderForRoute(resolved);
+    return resolved.logical?.location ?? this.folderForRoute(resolved);
   }
 
   /** `inherit` keeps the current sidebar selection for every destination except home and project views, which are selections. */
@@ -338,8 +342,15 @@ export default class WorkbenchProjectNavigation {
         return project ? this.canonicalAddress(project) : undefined;
       }) ?? null;
       if (selectedAddresses?.includes(undefined)) return undefined;
+      // The url spells every logical fact: a new task's folder in its own tab, a project view's in the sidebar slot.
+      const location = logical.location;
+      const taskFolder = location && resolved.view === "thread" && resolved.threadTarget?.kind === "new"
+        ? ProjectFolderAddress.forFolder(this.folders, location) : [];
+      const projectFolder = location && resolved.view === "project" ? this.folderAddressFor(location, resolved) : undefined;
       return {
         ...resolved,
+        ...(taskFolder.length ? { threadFolderAddress: taskFolder } : {}),
+        ...(projectFolder !== undefined ? { folderAddress: projectFolder } : {}),
         logical: undefined,
         projectId: selectedAddresses?.length === 1 ? ProjectIdSchema.parse(selectedAddresses[0]!) : "",
         selectedProjectIds: selectedAddresses as string[] | null,

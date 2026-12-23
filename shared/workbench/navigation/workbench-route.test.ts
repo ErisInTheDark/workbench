@@ -1,6 +1,6 @@
 /*
  * Exports: none.
- * Tests: the flagged tab list and every tab shape round-trip, old shapes rewrite to it; stats tabs survive href round trips and selection changes; draft folder changes survive new-to-saved promotion without accepting another route intent; the new project view survives href round trips.
+ * Tests: the flagged tab list and every tab shape round-trip (new-task tabs with their own folder), old shapes rewrite to it; stats tabs survive href round trips and selection changes; draft folder changes survive new-to-saved promotion without accepting another route intent; the new project view survives href round trips.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -20,6 +20,24 @@ test("a file tab swaps to its folder index and back, keeping its folder", () => 
   assert.equal(reopened.fileIndex, true);
   assert.equal(isSameWorkbenchRoute(reopened, file), false);
   assert.equal(createWorkbenchHref(withFileDestination(reopened, "docs/other.md")), "/a/@/*/file/%2Blab/*/docs/other.md");
+});
+
+test("a new-task tab names its own folder, with or without a home folder, and only new-task tabs may", () => {
+  for (const path of [
+    "/a/@/*/thread/a/new",
+    "/a/@/*/thread/a/noisybox/dxlint/*/new",
+    "/a/*/%2Blab/@/*/thread/a/%2Blab/*/folder/00000000-0000-4000-8000-000000000010/new",
+  ]) {
+    const route = parseWorkbenchRouteFromPath(path);
+    assert.equal(route.threadTarget?.kind, "new", path);
+    assert.equal(createWorkbenchHref(route), path);
+  }
+  assert.deepEqual(parseWorkbenchRouteFromPath("/a/@/*/thread/a/noisybox/dxlint/*/new").threadFolderAddress, ["noisybox", "dxlint"]);
+  assert.equal(isSameWorkbenchRoute(parseWorkbenchRouteFromPath("/a/@/*/thread/a/x/*/new"),
+    parseWorkbenchRouteFromPath("/a/@/*/thread/a/y/*/new")), false);
+  for (const path of ["/a/@/*/thread/a/x/*/new/00000000-0000-4000-8000-000000000001", "/a/@/*/thread/a/x/*/thread-1", "/a/@/*/thread/a/*/new"]) {
+    assert.equal(parseWorkbenchRouteFromPath(path).view, "invalid", path);
+  }
 });
 
 test("a broken url salvages its valid tabs, then its selection and folder, then home", () => {
@@ -131,8 +149,6 @@ test("folder choice remains current through draft promotion, not unrelated navig
   assert.equal(isSameDraftRouteIntent(before, promoted, draftId), true);
   assert.equal(isSameDraftRouteIntent(promoted,
     createLogicalThreadRoute(null, project, null, { kind: "draft", draftId }), draftId), true);
-  assert.equal(isSameDraftRouteIntent(promoted,
-    createLogicalThreadRoute(null, project, location, { kind: "draft", draftId }), draftId), false);
   assert.equal(isSameDraftRouteIntent(before,
     createLogicalThreadRoute(null, project, null, { kind: "draft", draftId: otherDraftId }), draftId), false);
   assert.equal(isSameDraftRouteIntent(before,

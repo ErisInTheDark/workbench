@@ -543,16 +543,15 @@ export default function WorkbenchThreadList ({
       return Boolean(project && !isChatProject(project) && project.locations.some(location => location.project));
     });
     const logicalProject = projectId ? logicalProjects?.find(project => project.id === projectId) : undefined;
-    const location = logicalProject?.locations.find(candidate => candidate.project)?.target;
-    if (!logicalProject || !location) return null;
+    if (!logicalProject?.locations.some(candidate => candidate.project)) return null;
     const target = { folderId: folder.folderId, kind: "new" as const };
     const selected = isWorkbenchThreadTargetSelected(target, currentTarget);
     return (
       <a
-        href={getThreadHref ? getThreadHref(target, logicalProject.id) : projectHref(createLogicalThreadRoute(null, logicalProject.id, location, target))}
+        href={getThreadHref ? getThreadHref(target, logicalProject.id) : projectHref(createLogicalThreadRoute(null, logicalProject.id, null, target))}
         aria-current={selected ? "page" : undefined}
         className={createRowClassName(selected)}
-        onClick={followCreateLink(() => onCreateThread(logicalProject.id, { folderId: folder.folderId, location }))}
+        onClick={followCreateLink(() => onCreateThread(logicalProject.id, { folderId: folder.folderId }))}
         onPointerDown={(event) => event.stopPropagation()}
       >
         <span className="inline-flex min-w-0 items-center gap-2">
@@ -674,8 +673,8 @@ export default function WorkbenchThreadList ({
   const canCreate = canCreateThread ?? Boolean(client.mounted && (!client.mounted.presentationClient
     || resolvedCreateProject && "matchKey" in resolvedCreateProject
     && resolvedCreateProject.locations.some(location => location.project)));
-  const createLocation = createTarget?.location ?? (resolvedCreateProject && "matchKey" in resolvedCreateProject
-    ? resolvedCreateProject.locations.find(location => location.project)?.target ?? null : null);
+  // Without a preferred target the route loader picks the project's folder.
+  const createLocation = createTarget?.location ?? null;
   const createProjectId = createLocation?.projectId ?? resolvedCreateProject?.id ?? "";
   const newTargetSelected = isWorkbenchThreadTargetSelected({ kind: "new" }, currentTarget);
   const blankThreadSelected = resolvedCreateProject?.id === selectedOwnerProjectId && newTargetSelected;

@@ -1419,7 +1419,6 @@ export type WorkbenchThreadIntent = import("zod").infer<typeof import("./workben
 
 export interface WorkbenchControls {
   daemon: WorkbenchDaemonClient;
-  applyRoute: (route: WorkbenchRoute) => Promise<WorkbenchRouteLoadResult>;
   createThreadDraft: (harness: WorkbenchHarness, options?: { select?: boolean; threadId?: DraftId }) => ThreadPayload<DraftId>;
   createThreadDraftAt: (location: ProjectLocationReference, harness: WorkbenchHarness,
     options?: { select?: boolean; threadId?: DraftId }) => ThreadPayload<DraftId>;
@@ -1427,7 +1426,6 @@ export interface WorkbenchControls {
   daemonRuntime: WorkbenchDaemonRuntimeStore;
   refreshProjectCatalog: () => Promise<void>;
   listModels: (harness: WorkbenchHarness, options?: WorkbenchListModelsOptions) => Promise<WorkbenchModelOption[]>;
-  moveThreadDraft: (sourceProjectId: ProjectId, destinationProjectId: ProjectId, draftId: DraftId) => Promise<void>;
   /** Launch a draft's thread with its first message; existing threads send through their thread store. */
   sendThreadMessage: (
     thread: ThreadPayload,
@@ -1455,9 +1453,10 @@ export interface WorkbenchControls {
   deleteFile: (filePath: string, options?: { confirmUntracked?: boolean }) => Promise<DeleteFileResponse>;
   deleteThreadDraft: (draftId: DraftId, projectId?: ProjectId) => Promise<void>;
   deletePresentationDraft: (draftId: DraftId) => Promise<void>;
-  retargetPresentationDraft: (
-    draftId: DraftId, location: ProjectLocationReference, logicalProjectId?: LogicalProjectId,
-  ) => Promise<void>;
+  /** Move a new or saved draft into a project's folder; a null folder picks the project's preferred one. */
+  placeDraft: (
+    draftId: DraftId, logicalProjectId: LogicalProjectId, location: ProjectLocationReference | null,
+  ) => Promise<{ location: ProjectLocationReference; saved: boolean }>;
   setPresentationDraftPriority: (
     draftId: DraftId, priority: { pinned: boolean; snoozed: boolean },
   ) => Promise<void>;

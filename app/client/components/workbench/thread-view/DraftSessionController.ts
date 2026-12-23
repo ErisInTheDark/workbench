@@ -6,7 +6,6 @@
  * - DraftSaveOptions: distinguish autosave, submission, and detached writes.
  * - DraftSessionPorts: existing persistence owner and scheduler boundary.
  * - DraftSessionSnapshot: rendered input and lifecycle status.
- * - draftSessionOwner: stable project-qualified owner identity for an editing session.
  */
 import type { WorkbenchThreadComposerAttachmentDraft } from "workbench-shared/types";
 import { isThreadMessageNotSentError } from "../../../workbench/thread/thread-message-submission";
@@ -22,7 +21,6 @@ export interface DraftSaveOptions {
 }
 
 export interface DraftSessionPorts<Draft> {
-  owner?: string;
   empty: () => Draft;
   /** Null means the draft is not eligible for persistence yet; retain its edits. */
   save: (update: DraftUpdate<Draft>, options: DraftSaveOptions) => Promise<Draft | null> | Draft | null;
@@ -37,10 +35,6 @@ export interface DraftSessionSnapshot<Draft> {
   isSubmitting: boolean;
 }
 
-export function draftSessionOwner(projectId: string, threadId: string) {
-  return `${projectId}\0${threadId}`;
-}
-
 export default class DraftSessionController<Draft extends DraftSessionContent> {
   #ports: DraftSessionPorts<Draft>;
   readonly #listeners = new Set<() => void>();
@@ -51,7 +45,7 @@ export default class DraftSessionController<Draft extends DraftSessionContent> {
   #timer: number | null = null;
   #attached = false;
   #submitted = false;
-  #retargetOwner: string | null = null;
+  #retargeting = false;
   readonly #attachmentReads = new Map<symbol, readonly WorkbenchThreadComposerAttachmentDraft[] | null>();
 
   constructor(draft: Draft, ports: DraftSessionPorts<Draft>) {
@@ -72,10 +66,6 @@ export default class DraftSessionController<Draft extends DraftSessionContent> {
       schedule: this.#ports.schedule,
       cancelSchedule: this.#ports.cancelSchedule,
     };
-    if (this.#retargetOwner && ports.owner === this.#retargetOwner) {
-      this.#retargetOwner = null;
-      if (this.#pending.length && !this.#saving && !this.#snapshot.isSubmitting) this.#scheduleSave();
-    }
   }
 
   attach() {
@@ -85,7 +75,7 @@ export default class DraftSessionController<Draft extends DraftSessionContent> {
   detach() {
     this.#attached = false;
     this.#cancelSave();
-    void this.flush();
+    if (!this.#retargeting) void this.flush();
   }
 
   receive(draft: Draft) {
@@ -145,23 +135,17 @@ export default class DraftSessionController<Draft extends DraftSessionContent> {
     return saved;
   }
 
-  async retarget(owner: string, move: () => Promise<boolean> | boolean): Promise<boolean> {
-    if (this.#retargetOwner || this.#snapshot.isSubmitting) return false;
+  /** Hold edits while `move` relocates the draft; they save, wherever it now lives, once the move settles. */
+  async retarget(move: () => Promise<boolean> | boolean): Promise<boolean> {
+    if (this.#retargeting || this.#snapshot.isSubmitting) return false;
     this.#cancelSave();
-    this.#retargetOwner = owner;
-    if (this.#saving && !await this.#saving && this.#snapshot.error) {
-      this.#retargetOwner = null;
-      return false;
-    }
-    let moved = false;
+    this.#retargeting = true;
     try {
-      moved = await move();
-      return moved;
+      if (this.#saving && !await this.#saving && this.#snapshot.error) return false;
+      return await move();
     } finally {
-      if (!moved && this.#retargetOwner === owner) {
-        this.#retargetOwner = null;
-        if (this.#pending.length && !this.#snapshot.error) this.#scheduleSave();
-      }
+      this.#retargeting = false;
+      if (this.#pending.length && !this.#snapshot.error) this.#scheduleSave();
     }
   }
 
@@ -270,7 +254,7 @@ export default class DraftSessionController<Draft extends DraftSessionContent> {
 
   #scheduleSave() {
     this.#cancelSave();
-    if (this.#saving || this.#snapshot.isSubmitting) return;
+    if (this.#saving || this.#snapshot.isSubmitting || this.#retargeting) return;
     if (!this.#attached) {
       void this.flush();
       return;

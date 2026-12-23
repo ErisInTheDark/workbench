@@ -26,7 +26,6 @@ import ThreadListingDisplayController, { type SidebarHoldReason } from "./Thread
 export interface ThreadSidebarClientOptions {
   onChange(snapshot: WorkbenchThreadSidebarSnapshot | null): void;
   remove(projectId: ProjectId, draftId: DraftId): Promise<void>;
-  move(source: ProjectId, destination: ProjectId, draftId: DraftId): Promise<void>;
 }
 
 const EMPTY_LISTING: WorkbenchThreadListing = {
@@ -160,10 +159,6 @@ export default class ThreadSidebarClient implements WorkbenchThreadSidebarStore 
   async delete(draftId: DraftId, _clientUpdatedAt?: number, projectId = this.selected?.projectId) {
     if (!projectId) throw new Error("The draft owner is unavailable.");
     await this.options.remove(projectId, draftId);
-  }
-
-  async moveDraft(source: ProjectId, destination: ProjectId, draftId: DraftId) {
-    await this.options.move(source, destination, draftId);
   }
 
   dispose() {

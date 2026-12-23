@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - default WorkbenchProjectLocationMenu: choose one available folder from the selectable folder universe, newest thread launch first.
+ * - default WorkbenchProjectLocationMenu: choose one available folder from the selectable folder universe, newest thread launch first;
+ *   disabled while a move is in flight.
  */
 "use client";
 
@@ -22,11 +23,14 @@ function folderDisplayPath(folder: ProjectFolderOption) {
 }
 
 export default function WorkbenchProjectLocationMenu({
+  disabled = false,
   folders,
   label,
   onSelect,
   selected,
 }: {
+  /** A move already in flight; the menu waits for it. */
+  disabled?: boolean;
   folders: readonly ProjectFolderOption[];
   label: string;
   onSelect: (location: ProjectLocationReference) => void;
@@ -42,6 +46,9 @@ export default function WorkbenchProjectLocationMenu({
   return (
     <PressDragMenu
       label={label}
+      tooltip={null}
+      disabled={disabled}
+      triggerClassName="text-fg/muted disabled:cursor-wait disabled:opacity-60"
       items={ordered.map(folder => ({
         id: `${folder.target.daemonId}/${folder.target.projectId}`,
         checked: folder === current,

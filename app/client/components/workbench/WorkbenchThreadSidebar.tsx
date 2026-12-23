@@ -124,7 +124,7 @@ export default memo(function WorkbenchThreadSidebar({
           actions,
           attachedDaemonId,
           canCreateThread: logicalProject
-            ? Boolean(client.mounted && (selectedLocation || logicalProject.locations.some(location => location.project)))
+            ? Boolean(client.mounted && logicalProject.locations.some(location => location.project))
             : undefined,
           // A single-project view creates in that project only.
           chatTarget: !logicalProject || logicalProject.id === chatTarget?.project.id ? chatTarget : null,
@@ -137,8 +137,9 @@ export default memo(function WorkbenchThreadSidebar({
             if (!row && target.kind !== "new") return undefined;
             return projectHref(target.kind === "provider" || target.kind === "subagent"
               ? createLogicalExistingThreadRoute(logicalProject.id, target)
+              // New tasks start where their create row's click starts them, never in the browsed folder.
               : createLogicalThreadRoute(logicalProject.id, logicalProject.id,
-                row?.location ?? selectedLocation ?? null, target));
+                target.kind === "new" && !target.folderId ? createTarget?.location ?? null : null, target));
           } : logicalProjects ? undefined : (target) => projectHref(createThreadRoute(projectId, target)),
           logicalProjects: logicalProjects ?? (logicalProject ? [logicalProject] : undefined),
           onCreateThread,

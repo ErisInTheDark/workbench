@@ -25,7 +25,6 @@ test("switching between equal physical project IDs never retains the previous da
   const client = new ThreadSidebarClient({
     onChange: value => snapshots.push(value),
     remove: async () => { throw new Error("Unexpected mutation."); },
-    move: async () => { throw new Error("Unexpected mutation."); },
   });
   const sidebar: WorkbenchThreadSidebarSnapshot = {
     projectId, revision: 1, displayOrder: {}, freshness: "fresh", error: null,
@@ -53,7 +52,6 @@ test("owner rows stay source-qualified when no folder is selected for browsing",
   const client = new ThreadSidebarClient({
     onChange: () => undefined,
     remove: async () => { throw new Error("Unexpected mutation."); },
-    move: async () => { throw new Error("Unexpected mutation."); },
   });
   const sidebar = {
     projectId, revision: 1, displayOrder: {}, freshness: "fresh" as const, error: null,
@@ -95,7 +93,6 @@ test("an equal listing push keeps every identity and stays silent; a changed row
   const client = new ThreadSidebarClient({
     onChange: () => undefined,
     remove: async () => { throw new Error("Unexpected mutation."); },
-    move: async () => { throw new Error("Unexpected mutation."); },
   });
   let notified = 0;
   client.subscribeListing(() => { notified += 1; });
@@ -123,7 +120,6 @@ test("thread activity leaves the listing structure untouched; a placement change
   const client = new ThreadSidebarClient({
     onChange: () => undefined,
     remove: async () => { throw new Error("Unexpected mutation."); },
-    move: async () => { throw new Error("Unexpected mutation."); },
   });
   const listing = (activityAt: number, title: string, main: string[]): WorkbenchThreadListing => ({
     members: { "home:k": member(activityAt, title) }, rows: [], archivedCount: 0, placement: placement(main),

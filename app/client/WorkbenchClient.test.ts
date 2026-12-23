@@ -48,10 +48,10 @@ async function rowsRequest(socket: ObservedSocket, after: number, accept: (proje
   return { observed, asked, query: asked.params.query };
 }
 async function openProjectHome(client: ReturnType<typeof WorkbenchClient>, route: WorkbenchRoute) {
-  const result = await client.controls.applyRoute(route);
+  const result = await client.navigation.applyRoute(route);
   assert.equal(result.ok, true);
   assert.ok(result.canonicalRoute);
-  return client.controls.applyRoute(result.canonicalRoute);
+  return client.navigation.applyRoute(result.canonicalRoute);
 }
 /** The app server's membership for these rows, as the browser receives it. */
 const membership = (rows: WorkbenchLogicalThreadRow[]) => ({ ...projectWorkbenchThreadMembership(rows, noLayout), projects: [] });
@@ -86,7 +86,7 @@ test("default and empty project list routes do not invent a browsed folder", asy
   const client = WorkbenchClient({ workspace: fixture.workspace });
   context.after(() => { client.dispose(); fixture.dispose(); });
   for (const selected of [null, []] as const) {
-    const result = await client.controls.applyRoute(createProjectSelectionRoute(selected));
+    const result = await client.navigation.applyRoute(createProjectSelectionRoute(selected));
     assert.equal(result.ok, true);
     assert.equal(result.canonicalRoute, undefined);
     assert.deepEqual(client.navigation.getSnapshot().route.selectedProjectIds, selected);
@@ -105,7 +105,7 @@ test("file routes do not wait for sidebar metadata or narrow the selected projec
     ...createProjectSelectionRoute([logicalId, second]), view: "file", filePath: "notes.md",
     fileTabs: [{ filePath: "notes.md", folderAddress: ["elsewhere"] }], fileTabIndex: 0,
   };
-  assert.equal((await client.controls.applyRoute(route)).ok, true);
+  assert.equal((await client.navigation.applyRoute(route)).ok, true);
   assert.deepEqual(client.navigation.getSnapshot().route.selectedProjectIds, [logicalId, second]);
   assert.equal(socket.sent.some(item => item.method === "workspace/observe"
     && item.params.query.kind === "projectTree"), false);
@@ -172,7 +172,7 @@ test("project home opens at the preferred folder and keeps a transient draft ide
   } });
 
   const selected = [logicalId, secondId];
-  const result = await client.controls.applyRoute(createProjectSelectionRoute(selected));
+  const result = await client.navigation.applyRoute(createProjectSelectionRoute(selected));
   assert.equal(result.ok, true);
   assert.deepEqual(result.canonicalRoute?.selectedProjectIds, selected);
   assert.equal(result.canonicalRoute?.threadTarget?.kind, "new");
@@ -180,23 +180,66 @@ test("project home opens at the preferred folder and keeps a transient draft ide
   assert.deepEqual(result.canonicalRoute?.logical?.location, latestLocation);
 
   assert.ok(result.canonicalRoute);
-  assert.equal((await client.controls.applyRoute(result.canonicalRoute)).ok, true);
+  assert.equal((await client.navigation.applyRoute(result.canonicalRoute)).ok, true);
   const draft = client.threadRuntime.getSnapshot().currentThread;
   assert.ok(draft?.isDraft);
   assert.deepEqual(client.draftLocationFor(draft.id), latestLocation);
 
   const moved = createLogicalThreadRoute(logicalId, logicalId, location, { kind: "new" });
-  assert.equal((await client.controls.applyRoute(moved)).ok, true);
+  assert.equal((await client.navigation.applyRoute(moved)).ok, true);
   assert.equal(client.threadRuntime.getSnapshot().currentThread?.id, draft.id);
   assert.deepEqual(client.draftLocationFor(draft.id), location);
   assert.equal(client.presentationClient.draft(draft.id), null);
 });
 
-test("retargeting a durable draft sends only presentation input fields", async context => {
+/** A second logical project, "other", with one folder on the fixture daemon. */
+function withOtherProject(data: ReturnType<typeof facts>) {
+  const otherId = LogicalProjectIdSchema.parse("00000000-0000-4000-8000-000000000004");
+  const otherProject = {
+    ...project, id: ProjectIdSchema.parse("local://C:/git/app/other"), name: "other", relativePath: "other", rootPath: "C:/git/app/other",
+  };
+  const otherLocation = { daemonId, projectId: otherProject.id };
+  data.projects.push({
+    id: otherId, label: "other", matchKey: "local://C:/git/app/other",
+    locations: [{ target: otherLocation, daemonId, hostname: "local", name: "other", rootPath: otherProject.rootPath, project: otherProject }],
+  });
+  return { otherId, otherLocation };
+}
+
+test("placing a new task moves it before any route names the folder, keeping its identity", async context => {
   const fixture = createWorkspaceClientFixture();
   const socket = await fixture.open();
   const client = WorkbenchClient({ workspace: fixture.workspace });
   context.after(() => { client.dispose(); fixture.dispose(); });
+  const query = await socket.request("workspace/observe", 0, request => request.params.query.kind === "projects");
+  const data = facts(true);
+  const { otherId, otherLocation } = withOtherProject(data);
+  await socket.observation(query, { kind: "projects", phase: "current", failure: null, data });
+  await providePresentation(socket);
+  assert.equal((await client.navigation.applyRoute(createLogicalThreadRoute(logicalId, logicalId, location, { kind: "new" }))).ok, true);
+  const draft = client.threadRuntime.getSnapshot().currentThread;
+  assert.ok(draft?.isDraft);
+
+  await assert.rejects(client.controls.placeDraft(DraftIdSchema.parse(draft.id), logicalId, otherLocation), /does not belong/u);
+  const placed = await client.controls.placeDraft(DraftIdSchema.parse(draft.id), otherId, null);
+  assert.deepEqual(placed, { location: otherLocation, saved: false });
+  assert.deepEqual(client.draftLocationFor(draft.id), otherLocation, "saves made before the route lands go to the new folder");
+  assert.equal(client.threadRuntime.getSnapshot().currentThread?.id, draft.id);
+
+  assert.equal((await client.navigation.applyRoute(createLogicalThreadRoute(null, otherId, otherLocation, { kind: "new" }))).ok, true);
+  assert.equal(client.threadRuntime.getSnapshot().currentThread?.id, draft.id, "the route finds the draft already placed");
+  assert.deepEqual(client.draftLocationFor(draft.id), otherLocation);
+});
+
+test("placing a durable draft sends only presentation input fields", async context => {
+  const fixture = createWorkspaceClientFixture();
+  const socket = await fixture.open();
+  const client = WorkbenchClient({ workspace: fixture.workspace });
+  context.after(() => { client.dispose(); fixture.dispose(); });
+  const query = await socket.request("workspace/observe", 0, request => request.params.query.kind === "projects");
+  const data = facts(true);
+  const { otherId: destinationLogicalId, otherLocation: destination } = withOtherProject(data);
+  await socket.observation(query, { kind: "projects", phase: "current", failure: null, data });
   const draftId = DraftIdSchema.parse("40000000-0000-4000-8000-000000000002");
   const stored = {
     id: draftId,
@@ -227,10 +270,7 @@ test("retargeting a durable draft sends only presentation input fields", async c
     writes.push(draft);
     return noLayout;
   });
-  const destination = { daemonId, projectId: ProjectIdSchema.parse("local://C:/git/app/other") };
-  const destinationLogicalId = LogicalProjectIdSchema.parse("00000000-0000-4000-8000-000000000004");
-
-  await client.controls.retargetPresentationDraft(draftId, destination, destinationLogicalId);
+  assert.deepEqual(await client.controls.placeDraft(draftId, destinationLogicalId, destination), { location: destination, saved: true });
 
   assert.equal(writes.length, 1);
   const { updatedAt, ...input } = writes[0]!;
@@ -252,7 +292,7 @@ test("settings keeps zero, one or many selected logical projects without browsin
   context.after(() => { client.dispose(); fixture.dispose(); });
   for (const selected of [[], [logicalId], [logicalId, "another-project"]]) {
     const route = withProjectSelection(createSettingsRoute(""), selected);
-    assert.equal((await client.controls.applyRoute(route)).ok, true);
+    assert.equal((await client.navigation.applyRoute(route)).ok, true);
     assert.deepEqual(client.navigation.getSnapshot().route.selectedProjectIds, selected);
   }
   assert.equal(socket.sent.some(item => item.method === "workspace/observe"
@@ -283,7 +323,7 @@ test("multi-project git follows the url folder and can change or clear it withou
     [["bak"], location], [["other"], secondLocation], [null, null], [["bak"], location],
   ] as const) {
     const addressed = { ...route, folderAddress: folderAddress ? [...folderAddress] : null };
-    assert.equal((await client.controls.applyRoute(client.projectNavigator.resolveRoute(addressed))).ok, true);
+    assert.equal((await client.navigation.applyRoute(client.projectNavigator.resolveRoute(addressed))).ok, true);
     await Promise.resolve();
     assert.deepEqual(snapshots.at(-1)?.browseLocation, expected);
     assert.deepEqual(client.navigation.getSnapshot().route.selectedProjectIds, [logicalId, secondId]);
@@ -308,12 +348,12 @@ test("default and empty project selections can open Git without inventing a fold
   await socket.observation(projects, { kind: "projects", phase: "current", failure: null, data: facts(true) });
   for (const selected of [null, []]) {
     const route = { ...createProjectSelectionRoute(selected), view: "git" as const };
-    assert.equal((await client.controls.applyRoute(route)).ok, true);
+    assert.equal((await client.navigation.applyRoute(route)).ok, true);
     await Promise.resolve();
     assert.equal(snapshots.at(-1)?.browseLocation, null);
   }
   const homeFolderGit = { ...createProjectSelectionRoute(null), view: "git" as const, folderAddress: ["bak"] };
-  assert.equal((await client.controls.applyRoute(homeFolderGit)).ok, true);
+  assert.equal((await client.navigation.applyRoute(homeFolderGit)).ok, true);
   await Promise.resolve();
   assert.deepEqual(snapshots.at(-1)?.browseLocation, location);
   assert.equal(client.navigation.getSnapshot().route.selectedProjectIds, null);
@@ -384,7 +424,7 @@ test("project row selections retarget one subscription without blanking or refet
   const select = async (ids: LogicalProjectId[], revision: number, payload: Parameters<typeof socket.observation>[1]) => {
     const offset = socket.sent.length;
     const route = createLogicalProjectRoute(logicalId);
-    assert.equal((await client.controls.applyRoute(ids.length > 1 ? withProjectSelection(route, ids) : route)).ok, true);
+    assert.equal((await client.navigation.applyRoute(ids.length > 1 ? withProjectSelection(route, ids) : route)).ok, true);
     const { asked } = await rowsRequest(socket, offset, projects => projects?.length === ids.length);
     assert.equal(asked.method, "workspace/retarget", "a selection change retargets the held rows");
     assert.equal(asked.params.subscriptionId, rows.params.subscriptionId);
@@ -428,7 +468,7 @@ test("the default project list keeps row demand on every project while composing
   const offset = socket.sent.length;
   const draft = createLogicalThreadRoute(null, logicalId, location, { kind: "new" });
   for (const route of [draft, { ...draft, folderAddress: ["bak"] }, { ...createHomeRoute(), folderAddress: ["bak"] }]) {
-    await client.controls.applyRoute(route);
+    await client.navigation.applyRoute(route);
   }
   const scoped = socket.sent.slice(offset).flatMap(item =>
     (item.method === "workspace/observe" || item.method === "workspace/retarget") && "query" in item.params
@@ -468,7 +508,7 @@ test("a no-remote folder opens a draft while another source and unrelated app qu
   assert.ok(query?.method === "workspace/observe");
   await socket.observation(query, { kind: "projects", phase: "stale", failure: null, data: facts(true) });
   const route = createLogicalThreadRoute(null, logicalId, location, { kind: "new" });
-  assert.equal((await client.controls.applyRoute(route)).ok, true);
+  assert.equal((await client.navigation.applyRoute(route)).ok, true);
   assert.equal(client.navigation.getSnapshot().route.logical?.projectId, null);
   const draft = client.threadRuntime.getSnapshot().currentThread;
   assert.ok(draft?.isDraft);
@@ -506,7 +546,7 @@ test("new-thread views warm opencode on their own daemon before provider selecti
   context.after(() => { client.dispose(); fixture.dispose(); });
   const projects = await socket.request("workspace/observe", 0, request => request.params.query.kind === "projects");
   await socket.observation(projects, { kind: "projects", phase: "current", failure: null, data: facts(true) });
-  assert.equal((await client.controls.applyRoute(createLogicalThreadRoute(logicalId, logicalId, location, { kind: "new" }))).ok, true);
+  assert.equal((await client.navigation.applyRoute(createLogicalThreadRoute(logicalId, logicalId, location, { kind: "new" }))).ok, true);
   const warming = await socket.request("workspace/command", 0, request => request.params.method === "models/list"
     && request.params.params?.provider === "opencode");
   assert.deepEqual(warming.params.scope, { kind: "installation", daemonId });
@@ -532,7 +572,7 @@ test("observed unsettled opencode threads warm their source but settled and code
   const projects = await socket.request("workspace/observe", 0, request => request.params.query.kind === "projects");
   await socket.observation(projects, { kind: "projects", phase: "current", failure: null, data: facts(true) });
   await providePresentation(socket);
-  const home = await client.controls.applyRoute(createLogicalProjectRoute(logicalId));
+  const home = await client.navigation.applyRoute(createLogicalProjectRoute(logicalId));
   assert.equal(home.ok, true);
   assert.ok(home.canonicalRoute);
   const { observed: rows } = await rowsRequest(socket, 0, projects => projects?.length === 1);
@@ -572,7 +612,7 @@ test("a registered offline folder can open a draft without claiming live explore
   data.sources[0]!.connection = "connecting";
   data.catalogues[0]!.phase = "pending";
   await socket.observation(query, { kind: "projects", phase: "stale", failure: null, data });
-  const result = await client.controls.applyRoute(createLogicalThreadRoute(logicalId, logicalId, location, { kind: "new" }));
+  const result = await client.navigation.applyRoute(createLogicalThreadRoute(logicalId, logicalId, location, { kind: "new" }));
   assert.equal(result.ok, true);
   const draft = client.threadRuntime.getSnapshot().currentThread;
   assert.ok(draft?.isDraft);
@@ -627,7 +667,7 @@ test("a preferred draft destination does not become a multi-folder browse select
   });
   await socket.observation(query, { kind: "projects", phase: "current", failure: null, data });
 
-  assert.equal((await client.controls.applyRoute(
+  assert.equal((await client.navigation.applyRoute(
     createLogicalThreadRoute(logicalId, logicalId, null, { kind: "new" }),
   )).ok, true);
   const draft = client.threadRuntime.getSnapshot().currentThread;
@@ -656,18 +696,18 @@ test("a thread owner uses its projected folder label", async context => {
   await socket.observation(projects, { kind: "projects", phase: "current", failure: null, data });
   const threadId = WorkbenchThreadIdSchema.parse(crypto.randomUUID());
   const route = createLogicalExistingThreadRoute(logicalId,
-    { kind: "provider", threadId }, null);
-  assert.equal((await client.controls.applyRoute(route)).pending, true);
+    { kind: "provider", threadId });
+  assert.equal((await client.navigation.applyRoute(route)).pending, true);
   const owner = await socket.request("workspace/observe", 0, request => request.params.query.kind === "threadOwner");
   await socket.observation(owner, { kind: "threadOwner", phase: "current", failure: null, data: {
     phase: "current", identity: { threadId, projectId: project.id, provider: "codex" },
     location, logicalProjectId: logicalId,
   } });
-  const opening = client.controls.applyRoute(route);
+  const opening = client.navigation.applyRoute(route);
   const read = await socket.request("workspace/observe", 0, request => request.params.query.kind === "thread");
   assert.equal(client.threadOwnerFor(threadId)?.displayPath, "workbench");
   assert.ok(!browsedProjectIds(socket).includes(ProjectIdSchema.parse("other-folder")));
-  await client.controls.applyRoute(createHomeRoute());
+  await client.navigation.applyRoute(createHomeRoute());
   await socket.observation(read, { kind: "thread", phase: "failed", failure: "source read unavailable",
     data: null, runtime: {}, owner: { phase: "unavailable", failure: "source read unavailable" } });
   await opening;
@@ -703,8 +743,8 @@ test("a subagent is addressed through its own owner, never its parent's", async 
   await socket.observation(projects, { kind: "projects", phase: "current", failure: null, data: facts(true) });
   const parentId = WorkbenchThreadIdSchema.parse(crypto.randomUUID());
   const childId = WorkbenchThreadIdSchema.parse(crypto.randomUUID());
-  await client.controls.applyRoute(createLogicalExistingThreadRoute(logicalId,
-    { kind: "subagent", parentThreadId: parentId, threadId: childId }, null));
+  await client.navigation.applyRoute(createLogicalExistingThreadRoute(logicalId,
+    { kind: "subagent", parentThreadId: parentId, threadId: childId }));
 
   const childOwner = ownerOf(socket, childId);
   assert.ok(childOwner, "the shown child's owner is looked up");
@@ -757,17 +797,17 @@ test("viewing a thread browses the thread's own folder over the folder the url l
   await socket.observation(projects, { kind: "projects", phase: "current", failure: null, data });
   const threadId = WorkbenchThreadIdSchema.parse(crypto.randomUUID());
   const route = { ...createLogicalExistingThreadRoute(logicalId,
-    { kind: "provider", threadId }, null), folderAddress: ["bak"] };
-  assert.equal((await client.controls.applyRoute(route)).pending, true);
+    { kind: "provider", threadId }), folderAddress: ["bak"] };
+  assert.equal((await client.navigation.applyRoute(route)).pending, true);
   const owner = await socket.request("workspace/observe", 0, request => request.params.query.kind === "threadOwner");
   await socket.observation(owner, { kind: "threadOwner", phase: "current", failure: null, data: {
     phase: "current", identity: { threadId, projectId: other.projectId, provider: "codex" },
     location: other, logicalProjectId: logicalId,
   } });
-  const opening = client.controls.applyRoute(route);
+  const opening = client.navigation.applyRoute(route);
   const read = await socket.request("workspace/observe", 0, request => request.params.query.kind === "thread");
   assert.equal(browsedProjectIds(socket).at(-1), other.projectId);
-  await client.controls.applyRoute(createHomeRoute());
+  await client.navigation.applyRoute(createHomeRoute());
   await socket.observation(read, { kind: "thread", phase: "failed", failure: "source read unavailable",
     data: null, runtime: {}, owner: { phase: "unavailable", failure: "source read unavailable" } });
   await opening;
@@ -795,11 +835,11 @@ test("a new thread in another folder rewrites the url folder to the folder the s
   });
   await socket.observation(projects, { kind: "projects", phase: "current", failure: null, data });
   const route = { ...createLogicalThreadRoute(logicalId, logicalId, other, { kind: "new" }), folderAddress: ["bak"] };
-  const result = await client.controls.applyRoute(client.projectNavigator.resolveRoute(route));
+  const result = await client.navigation.applyRoute(client.projectNavigator.resolveRoute(route));
   assert.equal(result.ok, true);
   assert.ok(result.canonicalRoute);
   assert.deepEqual(client.projectNavigator.folderForRoute(result.canonicalRoute), other);
-  assert.equal((await client.controls.applyRoute(result.canonicalRoute)).ok, true);
+  assert.equal((await client.navigation.applyRoute(result.canonicalRoute)).ok, true);
   await Promise.resolve();
   assert.deepEqual(snapshots.at(-1)?.browseLocation, other);
 });
@@ -818,21 +858,21 @@ test("a resolved existing thread starts its observation while catalogue metadata
   await socket.observation(projects, { kind: "projects", phase: "stale", failure: null, data });
   const threadId = WorkbenchThreadIdSchema.parse(crypto.randomUUID());
   const route = createLogicalExistingThreadRoute(logicalId,
-    { kind: "provider", threadId }, null);
-  assert.equal((await client.controls.applyRoute(route)).pending, true);
+    { kind: "provider", threadId });
+  assert.equal((await client.navigation.applyRoute(route)).pending, true);
   const owner = await socket.request("workspace/observe", 0, request => request.params.query.kind === "threadOwner");
   await socket.observation(owner, { kind: "threadOwner", phase: "current", failure: null, data: {
     phase: "current", identity: { threadId, projectId: project.id, provider: "codex" },
     location, logicalProjectId: logicalId,
   } });
-  const opening = client.controls.applyRoute(route);
+  const opening = client.navigation.applyRoute(route);
   const read = await socket.request("workspace/observe", 0, request => request.params.query.kind === "thread");
   const query = read.params.query;
   assert.ok(query.kind === "thread");
   const { settledSince, ...rest } = query;
   assert.deepEqual(rest, { kind: "thread", threadId });
   assert.equal(typeof settledSince, "number", "settled subagents stay out until the tab strip reveals them");
-  await client.controls.applyRoute(createHomeRoute());
+  await client.navigation.applyRoute(createHomeRoute());
   await socket.observation(read, { kind: "thread", phase: "failed", failure: "source read unavailable",
     data: null, runtime: {}, owner: { phase: "unavailable", failure: "source read unavailable" } });
   await opening;
@@ -863,15 +903,15 @@ test("a thread viewed from another project keeps demand for its owning project r
   await socket.observation(projects, { kind: "projects", phase: "stale", failure: null, data });
   const threadId = WorkbenchThreadIdSchema.parse(crypto.randomUUID());
   const route = createLogicalExistingThreadRoute(logicalId,
-    { kind: "provider", threadId }, null);
-  assert.equal((await client.controls.applyRoute(route)).pending, true);
+    { kind: "provider", threadId });
+  assert.equal((await client.navigation.applyRoute(route)).pending, true);
   const owner = await socket.request("workspace/observe", 0, request => request.params.query.kind === "threadOwner");
   const ownerRowOffset = socket.sent.length;
   await socket.observation(owner, { kind: "threadOwner", phase: "current", failure: null, data: {
     phase: "current", identity: { threadId, projectId: ownerLocation.projectId, provider: "codex" },
     location: ownerLocation, logicalProjectId: ownerLogicalId,
   } });
-  const opening = client.controls.applyRoute(route);
+  const opening = client.navigation.applyRoute(route);
   const { query: rows } = await rowsRequest(socket, ownerRowOffset, projects => projects?.length === 2);
   if (rows.kind !== "projectThreads") throw new Error("Expected owner row observation.");
   assert.deepEqual(rows.projects, [
@@ -879,7 +919,7 @@ test("a thread viewed from another project keeps demand for its owning project r
     { kind: "logical", projectId: ownerLogicalId },
   ]);
   const read = await socket.request("workspace/observe", ownerRowOffset, request => request.params.query.kind === "thread");
-  await client.controls.applyRoute(createHomeRoute());
+  await client.navigation.applyRoute(createHomeRoute());
   await socket.observation(read, { kind: "thread", phase: "failed", failure: "source read unavailable",
     data: null, runtime: {}, owner: { phase: "unavailable", failure: "source read unavailable" } });
   await opening;
@@ -923,7 +963,7 @@ async function openRetainedDraft(context: TestContext) {
   context.after(() => { client.dispose(); fixture.dispose(); });
   const projects = await socket.request("workspace/observe", 0, request => request.params.query.kind === "projects");
   await socket.observation(projects, { kind: "projects", phase: "stale", failure: null, data: facts(true) });
-  await client.controls.applyRoute(createLogicalThreadRoute(logicalId, logicalId, location, { kind: "new" }));
+  await client.navigation.applyRoute(createLogicalThreadRoute(logicalId, logicalId, location, { kind: "new" }));
   const draft = client.threadRuntime.getSnapshot().currentThread;
   assert.ok(draft?.isDraft);
   const presentation = await socket.request("workspace/observe", 0, request => request.params.query.kind === "presentation");
@@ -943,7 +983,7 @@ async function openRetainedDraft(context: TestContext) {
 
 test("continuing creation replaces the draft once and retains its fresh identity through routing", async context => {
   const { client, draft } = await openRetainedDraft(context);
-  await client.controls.applyRoute(createLogicalThreadRoute(logicalId, logicalId, null, {
+  await client.navigation.applyRoute(createLogicalThreadRoute(logicalId, logicalId, null, {
     kind: "draft", draftId: draft.id,
   }));
   const nextId = DraftIdSchema.parse(crypto.randomUUID());
@@ -952,19 +992,19 @@ test("continuing creation replaces the draft once and retains its fresh identity
   assert.equal(route.threadTarget?.kind, "new");
   assert.deepEqual(route.logical?.location, location);
   assert.equal(client.threadRuntime.getSnapshot().currentThread?.id, nextId);
-  assert.equal((await client.controls.applyRoute(route)).ok, true);
+  assert.equal((await client.navigation.applyRoute(route)).ok, true);
   assert.equal(client.threadRuntime.getSnapshot().currentThread?.id, nextId);
   assert.equal(client.controls.continueThreadCreation(draft.id, DraftIdSchema.parse(crypto.randomUUID())), null);
   const thirdId = DraftIdSchema.parse(crypto.randomUUID());
   const nextRoute = client.controls.continueThreadCreation(nextId, thirdId);
   assert.ok(nextRoute);
-  await client.controls.applyRoute(nextRoute);
+  await client.navigation.applyRoute(nextRoute);
   assert.equal(client.threadRuntime.getSnapshot().currentThread?.id, thirdId);
 });
 
 test("continuing creation cannot replace a newer selection", async context => {
   const { client, draft } = await openRetainedDraft(context);
-  await client.controls.applyRoute(createHomeRoute());
+  await client.navigation.applyRoute(createHomeRoute());
   assert.equal(client.controls.continueThreadCreation(draft.id, DraftIdSchema.parse(crypto.randomUUID())), null);
   assert.equal(client.navigation.getSnapshot().route.view, "home");
 });
@@ -974,13 +1014,13 @@ test("reopening a saved draft warms opencode on its original daemon", async cont
   const first = await socket.request("workspace/command", 0, request => request.params.method === "models/list"
     && request.params.params?.provider === "opencode");
   socket.reply(first, { data: [] });
-  assert.equal((await client.controls.applyRoute(createHomeRoute())).ok, true);
+  assert.equal((await client.navigation.applyRoute(createHomeRoute())).ok, true);
   const projects = await socket.request("workspace/observe", 0, request => request.params.query.kind === "projects");
   const changed = facts(true);
   changed.sources[0]!.generation++;
   await socket.observation(projects, { kind: "projects", phase: "current", failure: null, data: changed }, 2);
   const offset = socket.sent.length;
-  assert.equal((await client.controls.applyRoute(createLogicalThreadRoute(logicalId, logicalId, location, {
+  assert.equal((await client.navigation.applyRoute(createLogicalThreadRoute(logicalId, logicalId, location, {
     kind: "draft", draftId: DraftIdSchema.parse(draft.id),
   }))).ok, true);
   const warmed = await socket.request("workspace/command", offset, request => request.params.method === "models/list"
@@ -1001,7 +1041,7 @@ test("accepted draft launch settles without a thread read and cannot steal a new
     },
   });
   const request = await socket.request("workspace/draft/launch", offset);
-  await client.controls.applyRoute(createHomeRoute());
+  await client.navigation.applyRoute(createHomeRoute());
   const threadId = crypto.randomUUID();
   socket.reply(request, { threadId });
   assert.equal(await sending, null);

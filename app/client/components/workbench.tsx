@@ -31,10 +31,8 @@ import {
     createThreadRoute,
     getWorkbenchThreadTargetRootId,
     getWorkbenchThreadTargetSelectedId,
-    isSameDraftRouteIntent,
     isWorkbenchRouteOwnerOfThread,
     isWorkbenchThreadTargetSelected,
-    withLogicalThreadDestination,
     withProjectSelection,
     type WorkbenchRoute,
 } from "workbench-shared/workbench/navigation/workbench-route";
@@ -89,7 +87,6 @@ import WorkbenchMobileShellHeader from "./workbench/WorkbenchMobileShellHeader";
 import WorkbenchStatsView from "./workbench/stats/WorkbenchStatsView";
 import { resolveStatsProjectScope } from "./workbench/stats/stats-project-scope";
 import type DraftSessionController from "./workbench/thread-view/DraftSessionController";
-import { draftSessionOwner } from "./workbench/thread-view/DraftSessionController";
 import { seedNewThread } from "../workbench/thread/new-thread-reference-seeds";
 import { WorkbenchFeedbackAddressingContext } from "./workbench/address-feedback-context";
 import { WorkbenchShellErrorContext } from "./workbench/workbench-shell-error-context";
@@ -119,6 +116,7 @@ import WorkbenchComposerProfileProvider from "./workbench/WorkbenchComposerProfi
 import WorkbenchContextMenuProvider from "./workbench/WorkbenchContextMenuProvider";
 import IconButton from "./ui/IconButton";
 import WorkbenchHomeDraftProjectControl from "./workbench/WorkbenchHomeDraftProjectControl";
+import useDraftPlacement from "./workbench/use-draft-placement";
 import WorkbenchThreadOwnerLabel from "./workbench/WorkbenchThreadOwnerLabel";
 import WorkbenchProjectLocationMenu from "./workbench/WorkbenchProjectLocationMenu";
 import WorkbenchSearchDialog from "./workbench/search/WorkbenchSearchDialog";
@@ -271,8 +269,6 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
     route.logical?.threadOwnerProjectId,
     route.logical?.location?.daemonId,
     route.logical?.location?.projectId,
-    route.logical?.browseLocation?.daemonId,
-    route.logical?.browseLocation?.projectId,
     route.projectId,
     route.selectedProjectIds,
     route.threadId,
@@ -310,8 +306,7 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
       threadId: providerTarget.threadId,
     };
     if (route.logical) {
-      navigateToRoute(createLogicalExistingThreadRoute(route.logical.projectId, target,
-        route.logical.browseLocation ?? null), { replace: true });
+      navigateToRoute(createLogicalExistingThreadRoute(route.logical.projectId, target), { replace: true });
       return;
     }
     navigateToRoute(!route.projectId
@@ -412,8 +407,7 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
     }
 
     if (route.logical && (target.kind === "provider" || target.kind === "subagent")) {
-      navigateToRoute(createLogicalExistingThreadRoute(route.logical.projectId, target,
-        route.logical.browseLocation ?? null));
+      navigateToRoute(createLogicalExistingThreadRoute(route.logical.projectId, target));
       return true;
     }
     if (route.logical && (target.kind === "new" || target.kind === "draft")) {
@@ -558,17 +552,12 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
             location.target.projectId === ownerProjectId))
           ?? selectedLogicalProjects[0];
       if (selected) {
-        const location = options?.location
-          ?? (route.logical?.projectId === selected.id ? route.logical.location
-            ?? selected.locations.find(item => item.project)?.target
-            ?? selected.locations[0]?.target ?? null
-          : selected.locations.find(item => item.project)?.target
-            ?? selected.locations[0]?.target ?? null);
-        if (!location) {
+        if (!selected.locations.length) {
           setSelectionError("No daemon folder for this project is available.");
           return;
         }
-        navigateToRoute(createLogicalThreadRoute(route.logical?.projectId ?? null, selected.id, location, target));
+        // Without a chosen folder the route loader picks the project's preferred one.
+        navigateToRoute(createLogicalThreadRoute(route.logical?.projectId ?? null, selected.id, options?.location ?? null, target));
         return;
       }
       setSelectionError("Choose an available project before creating a thread.");
@@ -613,8 +602,7 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
   const retainedThread = retainedThreadRef.current;
   const effectiveThreadRoute = route.threadTarget
     ? route.logical && (route.threadTarget.kind === "provider" || route.threadTarget.kind === "subagent")
-      ? createLogicalExistingThreadRoute(route.logical.projectId, route.threadTarget,
-        route.logical.browseLocation ?? null)
+      ? createLogicalExistingThreadRoute(route.logical.projectId, route.threadTarget)
       : route.view === "thread" && !route.projectId && route.threadOwnerProjectId
       ? createHomeThreadRoute(route.threadOwnerProjectId, route.threadTarget)
       : route.view === "thread" && route.threadOwnerProjectId && route.threadOwnerProjectId !== route.projectId
@@ -648,8 +636,7 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
       : { kind: "subagent" as const, parentThreadId: rootThreadId, threadId: ThreadReferenceSchema.parse(selectedThreadId) };
     const ownerProjectId = route.view === "thread" ? route.threadOwnerProjectId || route.projectId : activeProjectId;
     if (route.logical) {
-      navigateToRoute(createLogicalExistingThreadRoute(route.logical.projectId, target,
-        route.logical.browseLocation ?? null));
+      navigateToRoute(createLogicalExistingThreadRoute(route.logical.projectId, target));
       return;
     }
     navigateToRoute(!activeProjectId
@@ -715,7 +702,6 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
   // A new task in a home folder may also start in any project the folder already holds.
   const listingStructure = useThreads.structure(workbenchClient);
   const homeDraftProjects = useMemo(() => {
-    if (!route.logical) return selectedPhysicalProjects;
     const target = route.threadTarget;
     const folders = listingStructure.placement?.homeFolders ?? [];
     const folder = target?.kind === "new" && target.folderId ? folders.find(item => item.folderId === target.folderId)
@@ -725,18 +711,18 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
     const inFolder = new Set<string>(folder.keys.flatMap(key => parseProjectQualifiedThreadDisplayKey(key)?.projectId ?? []));
     const selected = new Set(selectedLogicalProjects.map(project => project.id));
     return [...selectedLogicalProjects, ...logicalProjects.filter(project => inFolder.has(project.id) && !selected.has(project.id))];
-  }, [listingStructure.placement?.homeFolders, logicalProjects, route.logical, route.threadTarget, selectedLogicalProjects, selectedPhysicalProjects]);
-  const homeRotatorProject = route.logical ? logicalThreadProject
-    : explorer.projects.find(project => project.id === threadProject?.id);
-  const projectRotator = isHomeDraftRoute && homeRotatorProject ? (
+  }, [listingStructure.placement?.homeFolders, logicalProjects, route.threadTarget, selectedLogicalProjects]);
+  // One placement for both draft controls, so a move in flight holds the project pill and the folder menu alike.
+  const draftPlacement = useDraftPlacement({
+    client: workbenchClient, draftSession: activeDraftSessionRef, navigate: navigateToRoute, reportError: setSelectionError,
+    route, routeRef: currentRouteRef, thread: threadForThreadView,
+  });
+  const projectRotator = isHomeDraftRoute && route.logical && logicalThreadProject ? (
     <WorkbenchHomeDraftProjectControl
-      chatProjectId={route.logical ? projectSelection.chatProject?.project.id ?? null : null}
-      draftSession={activeDraftSessionRef}
-      project={homeRotatorProject}
+      chatProjectId={projectSelection.chatProject?.project.id ?? null}
+      placement={draftPlacement}
+      project={logicalThreadProject}
       projects={homeDraftProjects}
-      route={route}
-      routeRef={currentRouteRef}
-      thread={threadForThreadView}
     />
   ) : null;
   const isForeignThreadProject = Boolean(threadProjectId && (threadProjectId !== browseProjectId
@@ -984,40 +970,11 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
                       machineSettings={machineSettings}
                       draftTargetControl={route.logical && logicalThreadProject && threadForThreadView?.isDraft ? (
                         <WorkbenchProjectLocationMenu
+                          disabled={draftPlacement.isPending}
                           folders={projectFolderOptions([logicalThreadProject])}
                           selected={routeLaunchLocation ?? null}
                           label={`Start thread in ${logicalThreadProject.label} at`}
-                          onSelect={location => {
-                            void (async () => {
-                              const submittedRoute = route;
-                              const logicalRoute = submittedRoute.logical;
-                              const logicalOwnerProjectId = logicalRoute?.threadOwnerProjectId;
-                              // Observed folders (e.g. unregistered worktrees) are valid launch targets too.
-                              const destination = projectFolderOptions([logicalThreadProject]).find(item =>
-                                item.target.daemonId === location.daemonId && item.target.projectId === location.projectId);
-                              if (!destination?.project) throw new Error("That daemon folder is unavailable.");
-                              if (!controls || !logicalRoute || !logicalOwnerProjectId
-                                || !threadForThreadView?.isDraft) return;
-                              const draftSession = activeDraftSessionRef.current;
-                              const owner = workbenchClient.mounted?.presentationClient;
-                              if (!draftSession || !owner) throw new Error("The draft editor is unavailable.");
-                              const draftId = DraftIdSchema.parse(threadForThreadView.id);
-                              await draftSession.retarget(draftSessionOwner(location.projectId, draftId), async () => {
-                                if (!isSameDraftRouteIntent(submittedRoute, currentRouteRef.current, draftId)) return false;
-                                const draft = owner.draft(draftId);
-                                if (draft) await controls.retargetPresentationDraft(draftId, location);
-                                if (!isSameDraftRouteIntent(submittedRoute, currentRouteRef.current, draftId)) return false;
-                                const nextRoute = withLogicalThreadDestination(submittedRoute, logicalOwnerProjectId,
-                                  draft ? null : location,
-                                  draft ? { kind: "draft", draftId } : { kind: "new" });
-                                if (draft) navigateToRoute(nextRoute, { replace: true });
-                                else await controls.applyRoute(nextRoute);
-                                return true;
-                              });
-                            })().catch(error => setSelectionError(
-                              error instanceof Error ? error.message.slice(0, 500) : "Unable to change draft folder.",
-                            ));
-                          }}
+                          onSelect={location => draftPlacement.place(logicalThreadProject.id, location)}
                         />
                       ) : null}
                       onDraftSessionChange={session => { activeDraftSessionRef.current = session; }}
@@ -1025,8 +982,7 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
                       settingsLocation={routeLaunchLocation ?? browseLocation}
                       getThreadHref={(target) => route.logical
                         && (target.kind === "provider" || target.kind === "subagent")
-                        ? projectHref(createLogicalExistingThreadRoute(route.logical.projectId, target,
-                          route.logical.browseLocation ?? null))
+                        ? projectHref(createLogicalExistingThreadRoute(route.logical.projectId, target))
                         : route.logical?.threadOwnerProjectId && routeLaunchLocation
                         ? projectHref(createLogicalThreadRoute(route.logical.projectId, route.logical.threadOwnerProjectId,
                           routeLaunchLocation, target))

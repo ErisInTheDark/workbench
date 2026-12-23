@@ -6,7 +6,7 @@
  * - WorkbenchRouteView/WorkbenchRoute/WorkbenchRouteParseResult: normalized route contracts.
  * - WorkbenchFileTab/withFileTabs/getWorkbenchFileTabs: a file route's own folder address (old urls could list several file tabs).
  * - withFileDestination: the same file tab showing another entry of its folder, or that folder's index.
- * - formatWorkbenchTab: one destination as its tab after the route marker (thread, file with its folder, settings, ...).
+ * - formatWorkbenchTab: one destination as its tab after the route marker (thread, new task or file with its folder, settings, ...).
  * - createSettledThreadExitRoute: leave a settled viewed thread while keeping the project selection.
  * - createDiscardedDraftExitRoute: leave only the draft still viewed when deletion completes.
  * - WORKBENCH_STATS_TABS/WorkbenchStatsTab: stats view tabs carried in the url.
@@ -78,12 +78,14 @@ export interface WorkbenchRoute {
   threadId: string;
   threadOwnerProjectId: ProjectId | "";
   threadTarget: WorkbenchThreadRouteTarget | null;
+  /** A new-task tab's own folder as its url spells it; resolving the route turns it into `logical.location`. */
+  threadFolderAddress?: readonly string[];
+  /** Ids behind the url's addresses; every fact here must round-trip through the url. */
   logical?: {
     projectId: LogicalProjectId | null;
     threadOwnerProjectId: LogicalProjectId | null;
+    /** The folder a new task, file, git or project view is in. */
     location: ProjectLocationReference | null;
-    browseLocation?: ProjectLocationReference | null;
-    legacyOwnerLocation?: ProjectLocationReference | null;
   };
   view: WorkbenchRouteView;
 }
@@ -158,7 +160,7 @@ export function createSettledThreadExitRoute(route: WorkbenchRoute, ownerProject
   if (route.logical) {
     const projectId = route.logical.projectId;
     if (projectId && (selection === null || (selection.length === 1 && selection[0] === projectId))) {
-      return createLogicalProjectRoute(projectId, route.logical.browseLocation ?? null);
+      return createLogicalProjectRoute(projectId);
     }
     const selectionRoute = createProjectSelectionRoute(selection);
     return route.folderAddress === undefined ? selectionRoute : {
@@ -186,7 +188,6 @@ export function createLogicalProjectRoute(logicalProjectId: string, location: Pr
     projectId: LogicalProjectIdSchema.parse(logicalProjectId),
     threadOwnerProjectId: null,
     location: location ? ProjectLocationReferenceSchema.parse(location) : null,
-    browseLocation: null,
   } };
 }
 
@@ -203,17 +204,12 @@ export function createLogicalThreadRoute(
   ownerLogicalProjectId: string,
   location: ProjectLocationReference | null,
   target: string | WorkbenchThreadRouteTarget,
-  browseLocation: ProjectLocationReference | null = null,
 ): WorkbenchRoute {
   const route = createThreadRoute("", target);
-  if ((route.threadTarget?.kind === "provider" || route.threadTarget?.kind === "subagent") && !location) {
-    throw new Error("Materialized threads require a concrete daemon location.");
-  }
   return { ...route, selectedProjectIds: selectedLogicalProjectId ? [selectedLogicalProjectId] : null, logical: {
     projectId: selectedLogicalProjectId ? LogicalProjectIdSchema.parse(selectedLogicalProjectId) : null,
     threadOwnerProjectId: LogicalProjectIdSchema.parse(ownerLogicalProjectId),
-    location: location ? ProjectLocationReferenceSchema.parse(location) : null,
-    browseLocation: browseLocation ? ProjectLocationReferenceSchema.parse(browseLocation) : null,
+    location: location && route.threadTarget?.kind === "new" ? ProjectLocationReferenceSchema.parse(location) : null,
   } };
 }
 
@@ -233,15 +229,12 @@ export function withLogicalThreadDestination(
 export function createLogicalExistingThreadRoute(
   selectedLogicalProjectId: string | null,
   target: Extract<WorkbenchThreadRouteTarget, { kind: "provider" | "subagent" }>,
-  browseLocation: ProjectLocationReference | null = null,
 ): WorkbenchRoute {
   const route = createThreadRoute("", target);
   return { ...route, selectedProjectIds: selectedLogicalProjectId ? [selectedLogicalProjectId] : null, logical: {
     projectId: selectedLogicalProjectId ? LogicalProjectIdSchema.parse(selectedLogicalProjectId) : null,
     threadOwnerProjectId: null,
     location: null,
-    browseLocation: browseLocation ? ProjectLocationReferenceSchema.parse(browseLocation) : null,
-    legacyOwnerLocation: null,
   } };
 }
 
@@ -380,15 +373,9 @@ export function isWorkbenchThreadTargetSelected(
   return target.kind === "provider" && currentTarget.kind === "provider" && target.threadId === currentTarget.threadId;
 }
 
-export function isWorkbenchRouteOwnerOfThread(
-  route: WorkbenchRoute, threadId: string, isDraft = false, location?: ProjectLocationReference,
-) {
+export function isWorkbenchRouteOwnerOfThread(route: WorkbenchRoute, threadId: string, isDraft = false) {
   if (route.view !== "thread" || !route.threadTarget) return false;
   const target = route.threadTarget;
-  if (route.logical && (target.kind === "provider" || target.kind === "subagent")) {
-    const owner = route.logical.legacyOwnerLocation;
-    if (owner && (!location || owner.daemonId !== location.daemonId || owner.projectId !== location.projectId)) return false;
-  }
   if (target.kind === "new") return isDraft;
   if (target.kind === "draft") return threadId === target.draftId;
   if (target.kind === "provider") return threadId === target.threadId;
@@ -522,8 +509,15 @@ function parseTabSegments(rawSegments: string[]): WorkbenchRoute {
   if (decoded.ok === false) return createInvalidWorkbenchRoute(decoded.error);
   const [mode, ...rest] = decoded.value;
   if (mode === "thread") {
-    const [owner, ...target] = rest;
+    const [owner] = rest;
     if (!owner) return createInvalidWorkbenchRoute("Thread tabs name their owning project.");
+    // A new-task tab may name its own folder before the marker: thread/<owner>/<folder...>/*/new.
+    const marker = rawSegments.indexOf(WORKBENCH_FOLDER_MARKER, 2);
+    const folderAddress = marker < 0 ? null : rest.slice(1, marker - 1);
+    const target = marker < 0 ? rest.slice(1) : rest.slice(marker);
+    if (folderAddress && (!folderAddress.length || target.at(-1) !== "new" || target[0] === "new" && target.length > 1)) {
+      return createInvalidWorkbenchRoute("Only new-task tabs name a folder.");
+    }
     const parsed = target[0] === "folder" && target.length === 3 && target[2] === "new"
       ? WorkbenchThreadRouteTargetSchema.safeParse({ folderId: target[1], kind: "new" })
       : target[0] === "new" && target.length <= 2
@@ -533,7 +527,9 @@ function parseTabSegments(rawSegments: string[]): WorkbenchRoute {
           : target.length === 1
             ? WorkbenchThreadRouteTargetSchema.safeParse({ kind: "provider", threadId: target[0] })
             : null;
-    return parsed?.success ? createHomeThreadRoute(owner, parsed.data) : createInvalidWorkbenchRoute("Invalid thread tab.");
+    if (!parsed?.success) return createInvalidWorkbenchRoute("Invalid thread tab.");
+    const route = createHomeThreadRoute(owner, parsed.data);
+    return folderAddress ? { ...route, threadFolderAddress: folderAddress } : route;
   }
   if (mode === "file" || mode === "index") {
     const fileSegments = rawSegments.slice(1);
@@ -870,7 +866,11 @@ export function formatWorkbenchTab(route: WorkbenchRoute): string | undefined {
     const target = route.threadTarget ?? (route.threadId === "new" ? { kind: "new" as const } : { kind: "provider" as const, threadId: RouteThreadReferenceSchema.parse(route.threadId) });
     if (!owner) return undefined;
     const ownerTab = `thread/${encodeRouteSegment(owner)}`;
-    if (target.kind === "new") return target.folderId ? `${ownerTab}/folder/${encodeRouteSegment(target.folderId)}/new` : `${ownerTab}/new`;
+    if (target.kind === "new") {
+      const folder = route.threadFolderAddress?.length
+        ? `/${route.threadFolderAddress.map(encodeRouteSegment).join("/")}/${WORKBENCH_FOLDER_MARKER}` : "";
+      return `${ownerTab}${folder}/${target.folderId ? `folder/${encodeRouteSegment(target.folderId)}/new` : "new"}`;
+    }
     if (target.kind === "draft") return `${ownerTab}/new/${encodeRouteSegment(target.draftId)}`;
     if (target.kind === "subagent") return `${ownerTab}/${encodeRouteSegment(target.parentThreadId)}/sub/${encodeRouteSegment(target.threadId)}`;
     return `${ownerTab}/${encodeRouteSegment(target.threadId)}`;
@@ -937,6 +937,7 @@ export function isSameWorkbenchRoute(left: WorkbenchRoute, right: WorkbenchRoute
     && left.threadId === right.threadId
     && (left.statsTab ?? "usage") === (right.statsTab ?? "usage")
     && left.threadOwnerProjectId === right.threadOwnerProjectId
+    && areDeeplyEqual(left.threadFolderAddress ?? null, right.threadFolderAddress ?? null)
     && areDeeplyEqual(left.logical, right.logical)
     && areDeeplyEqual(left.threadTarget, right.threadTarget)
     && left.error === right.error;
@@ -949,8 +950,9 @@ export function isSameDraftRouteIntent(before: WorkbenchRoute, current: Workbenc
     return before.threadTarget.draftId === draftId && isSameWorkbenchRoute(before, current);
   }
   if (before.threadTarget?.kind !== "new" || !before.logical) return false;
+  const { threadFolderAddress: _folder, ...unplaced } = before;
   return isSameWorkbenchRoute({
-    ...before,
+    ...unplaced,
     threadId: draftId,
     threadTarget: { kind: "draft", draftId: DraftIdSchema.parse(draftId) },
     logical: { ...before.logical, location: null },
