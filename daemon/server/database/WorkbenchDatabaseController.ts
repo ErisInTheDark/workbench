@@ -3,12 +3,12 @@
  * WorkbenchDatabaseRequestFailure: one rolled-back request that leaves the database lifecycle ready.
  * WorkbenchDatabaseFailure: stable controller failure carrying one bounded cause.
  * WorkbenchDatabaseController: owns the writer worker, the priority reader pool, the search worker and the delivery of the writer's
- *   history changes to it before each search call, their heap readings and named loops, the complete database lifecycle, step-sliced retention that
+ *   history changes to it before each search call, their heap readings, named loops and per-request SQL time, the complete database lifecycle, step-sliced retention that
  *   stops waiting once aborted, slow writer-call and read reports, the running writer call, and one method per registered request
  *   (./workbench-database-requests).
  */
 import type { Worker } from "node:worker_threads";
-import type { LoopWorker } from "workbench-shared/process/cpu-profile";
+import type { CpuSampleProbe, LoopWorker } from "workbench-shared/process/cpu-profile";
 import startBundledWorker from "../lib/bundled-worker";
 import type {
     WorkbenchDatabaseQuery,
@@ -54,6 +54,7 @@ const RECLAIMED_PAGES_PER_STEP = 1_024;
 const EXPIRED_TURNS_PER_STEP = 16;
 const SLOW_WRITER_CALL_MS = 1_000;
 const SLOW_READ_MS = 1_000;
+const DATABASE_PROBE_REQUESTS = 10;
 
 /** Settles with the abort reason as soon as `signal` fires; the abandoned call keeps running and its outcome is dropped. */
 function unlessAborted<T>(call: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
@@ -116,6 +117,8 @@ class WorkbenchDatabaseController implements WorkbenchProjectPersistence {
   /** Writer calls in flight, in posting order; a slow one names the work queued ahead of it. */
   readonly #writerQueue = new Map<number, { ahead: string; describe: (() => string) | null; name: string; postedAt: number }>();
   #writerSettledAt = Number.NEGATIVE_INFINITY;
+  /** Settled calls and their worker SQL time per request since start; profiles read differences. */
+  readonly #runs = new Map<string, { count: number; ms: number }>();
   /** Pool reads in flight, so a slow one can be named when it settles. */
   readonly #reads = new Map<number, { describe: (() => string) | null; name: string; postedAt: number; readClass: string }>();
   // Thread-state reads retain write-before-read ordering across the writer and reader pool.
@@ -615,6 +618,7 @@ class WorkbenchDatabaseController implements WorkbenchProjectPersistence {
     const call = this.#writerQueue.get(id);
     if (!call) return;
     this.#writerQueue.delete(id);
+    this.#recordRun(`writer ${call.name}`, sqlMs);
     const settledAt = performance.now();
     const ranMs = settledAt - Math.max(call.postedAt, this.#writerSettledAt);
     this.#writerSettledAt = settledAt;
@@ -637,6 +641,7 @@ class WorkbenchDatabaseController implements WorkbenchProjectPersistence {
     const read = this.#reads.get(id);
     if (!read) return;
     this.#reads.delete(id);
+    this.#recordRun(`${read.readClass} reader ${read.name}`, sqlMs);
     const elapsedMs = performance.now() - read.postedAt;
     if (elapsedMs < SLOW_READ_MS) return;
     const inside = [`${read.readClass} reader`, sqlMs === undefined ? null : `sql ${(sqlMs / 1_000).toFixed(1)}s`, read.describe?.() ?? null];
@@ -645,6 +650,28 @@ class WorkbenchDatabaseController implements WorkbenchProjectPersistence {
       detail: inside.filter(Boolean).join("; "), elapsedMs, progress: null,
     });
   }
+
+  #recordRun(label: string, sqlMs: number | undefined) {
+    const run = this.#runs.get(label) ?? { count: 0, ms: 0 };
+    run.count += 1;
+    run.ms += sqlMs ?? 0;
+    this.#runs.set(label, run);
+  }
+
+  /** Worker time each request spent in its own SQL during a CPU profile, heaviest first. */
+  readonly runProbe: CpuSampleProbe = () => {
+    const before = new Map([...this.#runs].map(([label, run]) => [label, { ...run }]));
+    return () => {
+      const spent = [...this.#runs].map(([label, run]) => ({
+        label, count: run.count - (before.get(label)?.count ?? 0), ms: run.ms - (before.get(label)?.ms ?? 0),
+      })).filter(run => run.count > 0).sort((left, right) => right.ms - left.ms);
+      if (!spent.length) return [];
+      return [
+        "database work by request (worker sql time, calls):",
+        ...spent.slice(0, DATABASE_PROBE_REQUESTS).map(run => `  ${run.ms.toFixed(0).padStart(7)}ms ${String(run.count).padStart(5)}x ${run.label}`),
+      ];
+    };
+  };
 
   #receive(message: WorkbenchDatabaseWorkerMessage) {
     if (message.type !== "diagnostic") {

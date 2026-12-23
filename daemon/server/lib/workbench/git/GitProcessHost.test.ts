@@ -1,6 +1,6 @@
 /*
  * No exports. Protect the git process host: bounded concurrency, background work yielding to foreground, runs billed to the operations that
- * queued them, spawns counted by subcommand, slow failures reported with Git's reason, execFile-compatible failures with masked URL
+ * queued them, spawns counted by subcommand and, for probes, by operation or untracked caller, slow failures reported with Git's reason, execFile-compatible failures with masked URL
  * credentials, abort kills, worker loss, sessions streaming stdout while holding their slot, a real worker round trip, and
  * real commands finishing while another process holds their pipes, warned about only through an opted-in report.
  */
@@ -42,6 +42,23 @@ test("commands beyond the concurrency bound wait for a slot", async () => {
   assert.equal(worker.runs().length, 3);
   for (const run of worker.runs().slice(1)) worker.reply(ok(run.id));
   await Promise.all(results);
+});
+
+test("a spawn probe counts the window's spawns by operation, naming the caller of untracked ones", async () => {
+  const { worker, host: git } = host(4);
+  const finish = git.spawnProbe();
+  async function pollUpstream() { return await git.runText({ args: ["rev-list", "--count", "HEAD"], cwd: "." }); }
+  const runs = [
+    pollUpstream(),
+    operationUsage.track("arc status", () => git.runText({ args: ["status"], cwd: "." })).completion,
+  ];
+  await flush();
+  for (const run of worker.runs()) worker.reply(ok(run.id));
+  await Promise.all(runs);
+  const [total, byOperation] = finish();
+  assert.equal(total, "git spawns: 2 (rev-list 1, status 1)");
+  assert.match(byOperation ?? "", /arc status 1/u);
+  assert.match(byOperation ?? "", /\(untracked\) pollUpstream GitProcessHost\.test\.ts:\d+ <- [^,]+ 1/u);
 });
 
 test("background commands leave the last free slot to foreground commands queued after them", async () => {

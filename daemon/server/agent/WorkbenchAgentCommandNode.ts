@@ -712,6 +712,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
           ? await build.run("webSocketRequests", controller => controller.profileApp(request.seconds, signal), "app CPU profile")
           : await captureCpuProfile(request.seconds, signal, [
             workerLoopProbe(() => [...database.loopWorkers(), ...gitProcesses.loopWorkers()]),
+            database.runProbe,
             gitProcesses.spawnProbe,
           ]);
         if ("failure" in captured) return plainText(`No app server profile: ${captured.failure}\n`, 503);

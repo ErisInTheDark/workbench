@@ -104,6 +104,8 @@ interface Queued {
   background: boolean;
   /** Captured when queued: the pump starts commands from whichever run just finished, in that run's context. */
   usage: OperationUsageRecorder;
+  /** Who asked, for an untracked spawn queued while a CPU profile samples spawns. */
+  caller?: string;
   queuedAt: number;
   options: GitProcessRunOptions;
   /** Set for sessions: called with the open session as soon as the process starts, before it exits. */
@@ -158,6 +160,12 @@ function abortError(signal: AbortSignal) {
   });
 }
 
+const UNTRACKED_OPERATION = "(untracked)";
+const SPAWN_PROBE_OPERATIONS = 8;
+const CALLER_STACK_FRAMES = 24;
+/** Frames inside the process host and repository wrappers say nothing about who wanted the spawn. */
+const GIT_PLUMBING_FRAME = /GitProcessHost\.ts|WorkbenchGitRepository\.ts|[\\/]lib[\\/]git\.ts|new Promise|node:internal/u;
+
 export default class GitProcessHost {
   readonly #queue: Queued[] = [];
   readonly #background = new AsyncLocalStorage<true>();
@@ -171,8 +179,11 @@ export default class GitProcessHost {
   #nextId = 0;
   #active = 0;
   #reportSlowRun: ProcessLogPort | null = null;
-  /** Finished spawns per subcommand since construction; probes read differences. */
+  /** Finished spawns per subcommand, and per innermost tracked operation, since construction; probes read differences. */
   readonly #spawns = new Map<string, number>();
+  readonly #spawnsByOperation = new Map<string, number>();
+  /** Spawn probes running; while any is, untracked spawns read their caller's stack. */
+  #attributing = 0;
 
   // SHARE_ENV keeps the worker's environment the daemon's own, so commands only send their differences.
   constructor({
@@ -195,7 +206,7 @@ export default class GitProcessHost {
     const background = this.#background.getStore() ?? false;
     const usage = operationUsage.capture();
     return new Promise((resolve, reject) => {
-      this.#queue.push({ background, usage, queuedAt: this.#now(), options, resolve, reject });
+      this.#queue.push({ background, usage, caller: this.#untrackedCaller(usage), queuedAt: this.#now(), options, resolve, reject });
       this.#pump();
     });
   }
@@ -209,7 +220,9 @@ export default class GitProcessHost {
     const background = this.#background.getStore() ?? false;
     const usage = operationUsage.capture();
     return new Promise((opened, reject) => {
-      this.#queue.push({ background, usage, queuedAt: this.#now(), options, opened, resolve: () => {}, reject });
+      this.#queue.push({
+        background, usage, caller: this.#untrackedCaller(usage), queuedAt: this.#now(), options, opened, resolve: () => {}, reject,
+      });
       this.#pump();
     });
   }
@@ -234,14 +247,37 @@ export default class GitProcessHost {
 
   /** Git processes spawned during a CPU profile, by subcommand: their CPU is their own, outside the daemon's process figure. */
   readonly spawnProbe: CpuSampleProbe = () => {
-    const before = new Map(this.#spawns);
+    const before = { commands: new Map(this.#spawns), operations: new Map(this.#spawnsByOperation) };
+    this.#attributing += 1;
     return () => {
-      const counts = [...this.#spawns].map(([command, count]) => [command, count - (before.get(command) ?? 0)] as const)
+      this.#attributing -= 1;
+      const since = (now: ReadonlyMap<string, number>, then: ReadonlyMap<string, number>) => [...now]
+        .map(([key, count]) => [key, count - (then.get(key) ?? 0)] as const)
         .filter(([, count]) => count > 0).sort((left, right) => right[1] - left[1]);
-      const total = counts.reduce((sum, [, count]) => sum + count, 0);
-      return [`git spawns: ${total}${total ? ` (${counts.map(([command, count]) => `${command} ${count}`).join(", ")})` : ""}`];
+      const commands = since(this.#spawns, before.commands);
+      const total = commands.reduce((sum, [, count]) => sum + count, 0);
+      if (!total) return ["git spawns: 0"];
+      const list = (counts: ReadonlyArray<readonly [string, number]>) => counts.map(([key, count]) => `${key} ${count}`).join(", ");
+      return [
+        `git spawns: ${total} (${list(commands)})`,
+        `  by operation: ${list(since(this.#spawnsByOperation, before.operations).slice(0, SPAWN_PROBE_OPERATIONS))}`,
+      ];
     };
   };
+
+  /** The nearest two frames outside the git plumbing; only read while a probe runs, as stacks cost per spawn. */
+  #untrackedCaller(usage: OperationUsageRecorder) {
+    if (!this.#attributing || usage.label) return undefined;
+    const limit = Error.stackTraceLimit;
+    Error.stackTraceLimit = CALLER_STACK_FRAMES;
+    const stack = new Error().stack ?? "";
+    Error.stackTraceLimit = limit;
+    return stack.split("\n").slice(1).map(line => line.trim())
+      .filter(line => !GIT_PLUMBING_FRAME.test(line))
+      .slice(0, 2)
+      .map(line => line.replace(/^at (?:async )?/u, "").replace(/ \(.*[\\/]([^\\/]+:\d+):\d+\)$/u, " $1"))
+      .join(" <- ");
+  }
 
   async runText(options: GitProcessRunOptions) {
     return (await this.run(options)).stdout.toString("utf8");
@@ -280,7 +316,7 @@ export default class GitProcessHost {
     }
   }
 
-  async #start({ background, usage, queuedAt, options, opened, resolve: resolveRun, reject: rejectRun }: Queued) {
+  async #start({ background, usage, caller, queuedAt, options, opened, resolve: resolveRun, reject: rejectRun }: Queued) {
     const worker = this.#ensureWorker();
     const id = ++this.#nextId;
     const startedAt = this.#now();
@@ -323,6 +359,8 @@ export default class GitProcessHost {
     const subcommand = gitSubcommand(options.args);
     usage.gitSpawn(subcommand);
     this.#spawns.set(subcommand, (this.#spawns.get(subcommand) ?? 0) + 1);
+    const operation = usage.label ?? (caller ? `${UNTRACKED_OPERATION} ${caller}` : UNTRACKED_OPERATION);
+    this.#spawnsByOperation.set(operation, (this.#spawnsByOperation.get(operation) ?? 0) + 1);
     const elapsedMs = endedAt - (background ? startedAt : queuedAt);
     if (this.#reportSlowRun && elapsedMs >= SLOW_RUN_MS) {
       const answered = event.kind === "result" && !event.overflow && event.code !== null
