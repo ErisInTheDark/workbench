@@ -2,11 +2,11 @@
  * Exports:
  * - ThreadListRowEntry: a placed row, by key: a listed slot whose facts the row reads itself, or a folder-sidebar entry.
  * - ThreadListRowContext: list-wide state and actions every row of one list shares, home folder lookups included.
- * - default WorkbenchThreadListRow: one sidebar thread row that reads its own facts, attention and actions, so one thread's activity re-renders only its row; rows networked beyond this app's reach do not open.
+ * - default WorkbenchThreadListRow: one sidebar thread row that reads its own facts, attention and actions, so one thread's activity re-renders only its row; rows networked beyond this app's reach do not open. Its forwarded subagents follow it.
  */
 "use client";
 
-import { useState, type DragEventHandler, type KeyboardEvent as ReactKeyboardEvent, type PointerEventHandler, type ReactNode } from "react";
+import { useState, type CSSProperties, type DragEventHandler, type KeyboardEvent as ReactKeyboardEvent, type PointerEventHandler, type ReactNode } from "react";
 
 import type {
   WorkbenchControls, WorkbenchLogicalProject, WorkbenchLogicalThreadRow, WorkbenchProjectOption, WorkbenchThreadListingSlot,
@@ -48,6 +48,7 @@ import ThreadFileDropTarget from "./ThreadFileDropTarget";
 import WorkbenchThreadComposerDropTarget from "./WorkbenchThreadComposerDropTarget";
 import WorkbenchThreadDragTargets from "./WorkbenchThreadDragTargets";
 import WorkbenchThreadListItem, { WorkbenchPendingThreadListItem } from "./WorkbenchThreadListItem";
+import WorkbenchForwardedSubagentRows from "./WorkbenchForwardedSubagentRows";
 import type WorkbenchThreadSidebarActionsProvider from "./WorkbenchThreadSidebarActions";
 import type useReferenceLanding from "./use-reference-landing";
 
@@ -303,11 +304,13 @@ export default function WorkbenchThreadListRow({
     draggable: false;
     onDragStart: DragEventHandler<HTMLElement>;
     onPointerDown: PointerEventHandler<HTMLElement>;
-  }) => (
+  }, container?: { className: string; style?: CSSProperties }) => (
     <WorkbenchThreadListItem
       anchorRef={(node: HTMLAnchorElement | null) => ctx.registerRow(threadKey, node)}
       attentionLabel={attentionLabel}
+      className={container?.className}
       compact={false}
+      containerStyle={container?.style}
       contextMenu={contextMenu}
       draggable={draggable && !readOnly && !renaming}
       titleEditor={renaming && saveTitle
@@ -336,7 +339,7 @@ export default function WorkbenchThreadListRow({
       tooltipDetails={restrictedDetails ?? ctx.renderThreadTooltipDetails?.(entry)}
     />
   );
-  return (
+  const row = (container?: { className: string; style?: CSSProperties }) => (
     <Draggable
       disabled={archived || readOnly}
       dropTargetIds={[
@@ -359,7 +362,9 @@ export default function WorkbenchThreadListRow({
           ? entry.waitingOnThreads?.map(wait => wait.threadId) ?? [] : [],
       }}
     >
-      {renderRow}
+      {drag => renderRow(drag, container)}
     </Draggable>
   );
+  return archived || settled || entry.entryKind !== "thread" ? row()
+    : <WorkbenchForwardedSubagentRows currentTarget={ctx.currentTarget} parentThreadId={entry.threadId} renderParent={row} />;
 }

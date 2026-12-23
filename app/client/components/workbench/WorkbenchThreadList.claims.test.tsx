@@ -622,7 +622,7 @@ test("only completed parent thread rows show addressed feedback counts", () => {
     directSubagentIndex: 0,
     name: "child",
     parentThreadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("parent"),
-    pinned: false,
+    forwarded: false,
     profileId: "profile",
     profileName: "profile",
     projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"),

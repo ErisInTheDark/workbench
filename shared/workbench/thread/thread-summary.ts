@@ -31,6 +31,8 @@ export const ThreadSummaryFactsSchema = z.object({
   pendingTaskSliceCount: z.number().int().nonnegative().optional(),
   /** Required follow-up todos the thread still holds; they keep it from settling. */
   requiredTodoCount: z.number().int().nonnegative().optional(),
+  /** This subagent runs its parent's pending task slice for the user, so its parent cannot reach it until the slice resolves. */
+  runsTaskSlice: z.boolean().optional(),
 });
 export type ThreadSummaryFacts = z.infer<typeof ThreadSummaryFactsSchema>;
 
@@ -62,6 +64,7 @@ export function createThreadSummary(entry: ThreadSource, facts: ThreadSummaryFac
       ...(facts.networkDaemonIds?.length ? { networkDaemonIds: [...facts.networkDaemonIds] } : {}),
       ...(facts.pendingTaskSliceCount ? { pendingTaskSliceCount: facts.pendingTaskSliceCount } : {}),
       ...(facts.requiredTodoCount ? { requiredTodoCount: facts.requiredTodoCount } : {}),
+      ...(facts.runsTaskSlice ? { runsTaskSlice: true } : {}),
     },
     row: projectSidebarRow(entry) as WorkbenchThreadSidebarThreadRow,
   };

@@ -34,7 +34,7 @@ function harness(options: {
     recall: async () => { executed.push("recall"); return "history"; },
     message: async () => { executed.push("message"); },
     childStop: async () => { executed.push("stop"); },
-    childPromote: async () => { executed.push("promote"); },
+    childForward: async () => { executed.push("forward"); },
     promotedFrom: async (_threadId: WorkbenchThreadId, who: RemoteCaller) => (options.promotedFrom ?? [])
       .some(former => former.daemonId === who.daemonId && former.threadId === who.threadId),
     childTakeBack: async () => { executed.push("take back"); return { projectId: "folder", cwd: "/p", harness: "codex" }; },
@@ -92,9 +92,9 @@ test("only a child's recorded parent may stop it", async () => {
   assert.deepEqual(executed, ["stop"]);
 });
 
-test("only a child's recorded parent may promote it or read and decide its approvals and permission requests; a thread grant is not enough", async () => {
+test("only a child's recorded parent may forward it or read and decide its approvals and permission requests; a thread grant is not enough", async () => {
   const calls: RemoteCall[] = [
-    { kind: "childPromote", threadId: id("child") },
+    { kind: "childForward", threadId: id("child"), forwarded: true },
     { kind: "childApprovals", threadId: id("child") },
     { kind: "childApprovalDecide", threadId: id("child"), requestKey: "key", decision: { kind: "allowOnce" } },
     { kind: "childPermissionAnswer", threadId: id("child"), requestKey: "key", response: { answers: { decision: { answers: ["Approve"] } } } },
@@ -106,7 +106,7 @@ test("only a child's recorded parent may promote it or read and decide its appro
   assert.deepEqual(stranger.executed, []);
   const parent = harness({ threads: { child: { threadId: id("caller"), daemonId: remote } } });
   for (const call of calls) assert.equal((await run(parent.controller, call)).kind, "ok");
-  assert.deepEqual(parent.executed, ["promote", "approvals", "decide", "answer"]);
+  assert.deepEqual(parent.executed, ["forward", "approvals", "decide", "answer"]);
 });
 
 test("a sibling on the child's parent-pushed roster may message it; anyone else needs a grant and gets no prompt-free path", async () => {

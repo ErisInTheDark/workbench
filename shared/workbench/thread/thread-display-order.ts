@@ -83,7 +83,7 @@ function threadSettleSort(entry: WorkbenchThreadSidebarEntry) {
 function threadPrioritySort(entry: WorkbenchThreadSidebarEntry) {
   const snoozed = entry.entryKind !== "subagent" && entry.metadata.snoozed;
   if (snoozed) return ThreadPrioritySort.Snoozed;
-  const pinned = entry.entryKind === "subagent" ? entry.pinned : entry.metadata.pinned;
+  const pinned = entry.entryKind === "subagent" ? entry.forwarded : entry.metadata.pinned;
   return pinned ? ThreadPrioritySort.Pinned : ThreadPrioritySort.Normal;
 }
 

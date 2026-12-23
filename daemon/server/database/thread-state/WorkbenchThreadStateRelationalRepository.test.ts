@@ -476,7 +476,7 @@ test("only a promotion turns a subagent's stored state top-level, for local and 
     const child = (threadId: string, parent: Record<string, string>): WorkbenchThreadStateRecord => ({
       entryKind: "subagent", provider: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId),
       title: threadId, activityAt: 1, lifecycle, createdAt: 1, updatedAt: 1, cwd: "C:/project", directSubagentIndex: 0,
-      name: threadId, parentThreadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(parent.threadId!), pinned: true,
+      name: threadId, parentThreadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(parent.threadId!), forwarded: true,
       profileId: "default", profileName: "Default", projectId: testProjectIds.project, ...internal,
       ...(parent.daemonId ? { parentDaemonId: fixtureIdentitySchemas.DaemonIdSchema.parse(parent.daemonId), parentHostname: "tower" } : {}),
     });

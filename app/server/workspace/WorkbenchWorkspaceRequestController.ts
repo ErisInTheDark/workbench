@@ -294,6 +294,10 @@ export default class WorkbenchWorkspaceRequestController {
     return this.options.threads.withThread(threadId, async (source, owner) => {
       const projectId = owner.location.projectId;
       const threadId = owner.identity.threadId;
+      if (intent.kind === "promote") {
+        await source.request<Json>("thread/subagent/promote", { threadId });
+        return { accepted: true };
+      }
       if (intent.kind === "stop") {
         await source.daemon.threads.stop({
           threadId, intent: "stop",
@@ -1455,16 +1459,14 @@ export default class WorkbenchWorkspaceRequestController {
   }
 
   /**
-   * A promoted thread joins its parent's home folder, or a new one named after the parent, once: the presentation
-   * store keeps a receipt, and this caller sends each thread once.
+   * A promoted thread joins its parent's home folder once, when there is one: the presentation store keeps a receipt,
+   * and this caller sends each thread once.
    */
   private groupPromotedThreads(rows: readonly WorkbenchProjectedThreadRow[]) {
-    const titles = new Map(rows.flatMap(row => row.entry.entryKind === "thread" ? [[row.entry.threadId as string, row.entry.title] as const] : []));
     const promotions = rows.flatMap(({ entry, logicalProjectId }) => {
       if (entry.entryKind !== "thread" || !entry.promotedFrom || !logicalProjectId || this.sentPromotions.has(entry.threadId)) return [];
       this.sentPromotions.add(entry.threadId);
-      const title = (titles.get(entry.promotedFrom) ?? entry.title).trim().slice(0, 80).trim() || "New folder";
-      return [{ threadId: entry.threadId, parentThreadId: entry.promotedFrom, folderId: randomUUID(), title }];
+      return [{ threadId: entry.threadId, parentThreadId: entry.promotedFrom }];
     });
     if (!promotions.length) return;
     // Projection runs inside presentation listeners; the write publishes its own revision afterwards.

@@ -47,7 +47,7 @@ import { OpenCodeSessionUsage } from "./opencode-session-usage";
 import TurnUsageHydrator from "../../transcript/TurnUsageHydrator";
 import { nativeLocationKey } from "../../database/thread-identity/native-location-key";
 import type WorkbenchTranscriptReconciliationController from "../../transcript/WorkbenchTranscriptReconciliationController";
-import { getWorkbenchLifecycleTurnId } from "workbench-shared/workbench/thread/thread-state";
+import { getManagedSubagentName, getWorkbenchLifecycleTurnId } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkbenchThreadStateRecord } from "../../thread/workbench-thread-state-record";
 import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
 import type { ThreadTokenUsage } from "workbench-shared/workbench/thread/thread-context-usage";
@@ -521,7 +521,7 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
       throw new Error("OpenCode screenshot delivery needs its target turn live in this session.");
     }
     const delivery = input.intent === "newTurn" || !activeTurn ? "queue" : "steer";
-    const subagentName = entry?.entryKind === "subagent" ? entry.name : null;
+    const subagentName = getManagedSubagentName(entry);
     const deliver = (applied: WorkbenchComposerProfileTargetSelection | null) => this.deliverNative({
       input, binding, identity, execution, client, session, activeTurn, delivery, subagentName, applied,
     });

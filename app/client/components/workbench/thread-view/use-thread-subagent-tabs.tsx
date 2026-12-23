@@ -128,7 +128,7 @@ export default function useThreadSubagentTabs ({
       return {
         id: threadId,
         isLoading: !relatedThreadsById[threadId],
-        isPinned: Boolean(subagent?.pinned),
+        isForwarded: Boolean(subagent?.forwarded),
         placement: placementFor(subagent),
         subagent,
         suffix: (labelCounts.get(label) ?? 0) > 1 ? ` ${nextCount}` : "",
@@ -159,13 +159,13 @@ export default function useThreadSubagentTabs ({
     return getThreadHref?.(target) ?? projectHref(createThreadRoute(projectId, target));
   }, [getThreadHref, projectHref, projectId, thread.id]);
 
-  const togglePin = useCallback((threadId: string) => {
+  const toggleForward = useCallback((threadId: string) => {
     const subagent = getSubagentSummary(subagents, threadId);
     if (!subagent) return;
     void updateThreadState({
       threadId: subagent.threadId,
-      method: "workbench/thread-state/pin/set",
-      pinned: !subagent.pinned,
+      method: "workbench/thread-state/forward/set",
+      forwarded: !subagent.forwarded,
       projectId: subagent.projectId,
     });
   }, [subagents, updateThreadState]);
@@ -194,7 +194,7 @@ export default function useThreadSubagentTabs ({
       onRevealSettledTier={revealSettledTier}
       settledSections={settledTabSections}
       onSelectThread={onSelectThread}
-      onTogglePin={togglePin}
+      onToggleForward={toggleForward}
       onToggleSettlement={toggleSettlement}
       projectId={projectId}
       tabs={tabs}

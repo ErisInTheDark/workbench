@@ -27,7 +27,7 @@ interface Child {
   name: string;
   lifecycle: WorkbenchThreadLifecycle;
   listening?: boolean;
-  pinned?: boolean;
+  forwarded?: boolean;
   /** Its daemon's hostname, when it lives elsewhere. */
   daemon?: string;
   children?: Record<string, Child>;
@@ -45,7 +45,7 @@ function family(tree: Record<string, Child>, options: { remoteStops?: readonly s
         projectId, threadId, title: child.name, updatedAt: 1,
         ...child.daemon ? { location: { daemonId: otherDaemon, hostname: child.daemon, projectId, settledAt: null } } : {},
       }]);
-      if (!child.daemon) entries.set(threadId, { entryKind: "subagent", threadId, lifecycle: child.lifecycle, pinned: child.pinned ?? false } as never);
+      if (!child.daemon) entries.set(threadId, { entryKind: "subagent", threadId, lifecycle: child.lifecycle, forwarded: child.forwarded ?? false } as never);
       if (child.listening) listening.add(threadId);
       visit(threadId, child.children ?? {});
     }
@@ -83,7 +83,7 @@ test("a stopped thread stops its working, auto-resuming and listening children, 
     ears: { name: "ears", lifecycle: completed, listening: true },
     done: { name: "done", lifecycle: completed },
     question: { name: "question", lifecycle: asking, listening: true },
-    locked: { name: "locked", lifecycle: working, pinned: true },
+    locked: { name: "locked", lifecycle: working, forwarded: true },
     gone: { name: "gone", lifecycle: settled, listening: true },
     already: { name: "already", lifecycle: stopped, listening: true },
   });

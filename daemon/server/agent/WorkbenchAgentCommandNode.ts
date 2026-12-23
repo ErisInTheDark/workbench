@@ -50,7 +50,7 @@ import { projectWorkbenchTranscriptItems } from "workbench-shared/workbench/data
 import WorkbenchFileRemovalController from "../project/WorkbenchFileRemovalController";
 import WorkbenchTranscriptCommandController from "../transcript/WorkbenchTranscriptCommandController";
 import WorkbenchShellAuditController from "../transcript/WorkbenchShellAuditController";
-import { getWorkbenchLifecycleTurnId, WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
+import { getWorkbenchLifecycleTurnId, isManagedSubagent, WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkbenchHarness } from "workbench-shared/types";
 import { ThreadReferenceSchema, TurnReferenceSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
 import WorkbenchProviderDispatcher from "../providers/WorkbenchProviderDispatcher";
@@ -969,7 +969,8 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
           threadId: identity.threadId,
           nativeThreadId: binding.nativeThreadId,
           harness: WorkbenchHarnessSchema.parse(binding.harness),
-          subagent: entry?.entryKind === "subagent",
+          // Forwarded subagents work with the user directly, so they get top-level agents' tools.
+          subagent: isManagedSubagent(entry),
         };
       },
       readReloadDirtSnapshot: () => reloadDirt.getSnapshot(),
@@ -1113,7 +1114,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       childShellPolicy: (threadId, rules) => subagents.remote.writeShellPolicy(threadId, rules),
       childCommandAudit: (threadIds, query) => subagents.remote.auditChildren(threadIds, query),
       childActivity: threadIds => subagents.remote.activitiesOf(threadIds),
-      childPromote: (caller, threadId) => subagents.remote.promoteForRemoteParent(caller, threadId),
+      childForward: (threadId, forwarded) => subagents.remote.forwardForRemoteParent(threadId, forwarded),
       promotedFrom: (threadId, caller) => subagents.remote.promotedFrom(caller, threadId),
       childTakeBack: (caller, call) => subagents.remote.adoptForParent(caller, call),
       childApprovals: threadId => subagents.remote.approvalsOf(threadId),

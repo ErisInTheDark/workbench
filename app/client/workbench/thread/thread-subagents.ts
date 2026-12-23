@@ -66,7 +66,7 @@ function normalizeLabel(value: string | null | undefined) {
 export function sortWorkbenchSubagents(subagents: readonly WorkbenchSubagentSummary[]) {
   return subagents.slice().sort((left, right) => (
     lifecycleRank(left) - lifecycleRank(right)
-    || Number(Boolean(right.pinned)) - Number(Boolean(left.pinned))
+    || Number(Boolean(right.forwarded)) - Number(Boolean(left.forwarded))
     || right.lastActivityAt - left.lastActivityAt
     || right.createdAt - left.createdAt
     || left.threadId.localeCompare(right.threadId)

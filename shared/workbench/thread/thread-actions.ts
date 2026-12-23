@@ -256,6 +256,8 @@ export const workbenchThreadActions = {
   /** End the thread's steer-interruptible waits as a user steer would, for input that never ends them by itself. */
   "thread/waits/interrupt": { params: WorkbenchThreadTargetSchema, result: ok },
   "thread/subagent/take-back": { params: WorkbenchThreadPromotedChildTargetSchema, result: ok },
+  /** The user promotes a forwarded subagent into a top-level thread; `threadId` names the subagent. */
+  "thread/subagent/promote": { params: WorkbenchThreadTargetSchema, result: ok },
   "thread/goal/set": { params: WorkbenchThreadTargetSchema.extend({ objective: WorkbenchThreadGoalObjectiveSchema }), result: goalResult },
   "thread/goal/clear": { params: WorkbenchThreadTargetSchema, result: ok },
   "thread/todo/add": {

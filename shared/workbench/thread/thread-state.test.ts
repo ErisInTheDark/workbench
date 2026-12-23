@@ -132,7 +132,7 @@ test("observations carry a complete entry without admitting a different thread f
   const child = {
     activityAt: 1, createdAt: 1, updatedAt: 1, cwd: "/repo", directSubagentIndex: 0, entryKind: "subagent",
     provider: "opencode", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("child"), lifecycle: entry.lifecycle,
-    name: "Child", parentThreadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread"), pinned: false, profileId: "profile", profileName: "Profile", projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"), title: "Child",
+    name: "Child", parentThreadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread"), forwarded: false, profileId: "profile", profileName: "Profile", projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"), title: "Child",
   };
   const childObservation = { ...observation, entries: [entry, child],
     target: { kind: "subagent", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("child"), parentThreadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread") } };
@@ -140,6 +140,25 @@ test("observations carry a complete entry without admitting a different thread f
   assert.equal(WorkbenchThreadObservationSnapshotSchema.safeParse({
     ...childObservation, target: { ...childObservation.target, parentThreadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("another") },
   }).success, false);
+});
+
+test("an older daemon's locked subagent reads as forwarded, and an older app's pin/set request as forward/set", () => {
+  const child = {
+    activityAt: 1, createdAt: 1, updatedAt: 1, cwd: "/repo", directSubagentIndex: 0, entryKind: "subagent", provider: "codex",
+    threadId: fixtureIdentityValues.WorkbenchThreadId.child, lifecycle: { kind: "working", reason: "acceptedIntent", settled: false,
+      agent: { agentStatus: "working", turnId: fixtureIdentityValues.WorkbenchTurnId.turn } },
+    name: "Child", parentThreadId: fixtureIdentityValues.WorkbenchThreadId.parent, profileId: "profile", profileName: "Profile",
+    projectId: fixtureIdentityValues.ProjectId.project, title: "Child",
+  };
+  for (const pinned of [true, false]) {
+    const read = WorkbenchThreadSidebarEntrySchema.parse({ ...child, pinned });
+    assert.equal(read.entryKind === "subagent" && read.forwarded, pinned);
+    assert.ok(!("pinned" in read));
+  }
+  const request = WorkbenchThreadStateRequestSchema.parse({
+    method: "workbench/thread-state/pin/set", pinned: true, projectId: "project", threadId: "child",
+  });
+  assert.deepEqual(request, { method: "workbench/thread-state/forward/set", forwarded: true, projectId: "project", threadId: "child" });
 });
 
 test("a questionnaire exists only while its thread waits on it, wherever the entry came from", () => {
@@ -519,7 +538,7 @@ test("plan intersections classify active and planned siblings while stabilizing 
   const child: Extract<WorkbenchThreadSidebarEntry, { entryKind: "subagent" }> = {
     activityAt: 10, createdAt: 1, cwd: "C:/repo", directSubagentIndex: 0, entryKind: "subagent",
     gitArc: working.gitArc, provider: "codex", threadId: fixtureIdentityValues.WorkbenchThreadId["child"], lifecycle: working.lifecycle,
-    name: "child", parentThreadId: fixtureIdentityValues.WorkbenchThreadId["owner"], pinned: false, profileId: "default", profileName: "Default",
+    name: "child", parentThreadId: fixtureIdentityValues.WorkbenchThreadId["owner"], forwarded: false, profileId: "default", profileName: "Default",
     projectId: fixtureIdentityValues.ProjectId["project"], title: "child", updatedAt: 10,
   };
   const entries = [owner, settled, working, pendingAttention, completed, attention, unrelated, planned, unrelatedPlan, resolvedAttention, snoozedAttention, child];
@@ -610,7 +629,7 @@ test("a thread observation names intersecting threads by identity with their ove
   const { metadata: _metadata, ...common } = thread("child", ["src/child.ts"]);
   const child: WorkbenchThreadSidebarEntry = {
     ...common, entryKind: "subagent", createdAt: 1, updatedAt: 1, cwd: "C:/repo", directSubagentIndex: 0, name: "child",
-    parentThreadId: owner.threadId, pinned: false, profileId: "worker", profileName: "Worker",
+    parentThreadId: owner.threadId, forwarded: false, profileId: "worker", profileName: "Worker",
     projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"),
   };
   const intersections = projectWorkbenchThreadClaimIntersections([owner, child, thread("blocking", ["src/feature/card.tsx"])], owner.threadId);
@@ -986,7 +1005,7 @@ test("project summaries count each top-level thread's own status", () => {
     lifecycle: { agent: { agentStatus: "working", turnId: fixtureIdentityValues.WorkbenchTurnId["turn"] }, kind: "working", reason: "acceptedIntent", settled: false },
     name: "child",
     parentThreadId: fixtureIdentityValues.WorkbenchThreadId["parent"],
-    pinned: false,
+    forwarded: false,
     profileId: "default",
     profileName: "Default",
     projectId: fixtureIdentityValues.ProjectId["project"],

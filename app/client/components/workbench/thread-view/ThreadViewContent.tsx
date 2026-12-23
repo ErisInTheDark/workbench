@@ -154,7 +154,7 @@ export default memo(function ThreadViewContent ({
   const pendingTaskSlices = (activeThread?.taskSlices ?? []).filter(isWorkbenchTaskSlicePending);
   const taskSliceRunTab = (threadId: string): SubagentTab => {
     const subagent = subagents.find(candidate => candidate.threadId === threadId) ?? null;
-    return { id: threadId, isLoading: !subagent, isPinned: subagent?.pinned ?? true, placement: null, subagent, suffix: "", thread: relatedThreadsById[threadId] ?? null };
+    return { id: threadId, isLoading: !subagent, isForwarded: subagent?.forwarded ?? true, placement: null, subagent, suffix: "", thread: relatedThreadsById[threadId] ?? null };
   };
   const usesSqlTranscript = Boolean(activeThread && !activeThread.isDraft);
   const { source: activeTranscriptSource, projection: activeTranscriptProjection } = readActiveTranscript(activeThread, activeTurns.transcript);

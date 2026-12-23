@@ -1,10 +1,10 @@
 /*
  * Exports:
  * - SubagentTabPlacement: the folder owner label a tab shows for a child running in another folder.
- * - SubagentTab/SubagentTabLink: one subagent tab and its link: status icon, lock, coloured name, claim badge (minus details its
+ * - SubagentTab/SubagentTabLink: one subagent tab and its link: status icon, forwarded mark, coloured name, claim badge (minus details its
  *   status hides per the thread details setting), hover tooltip and
- *   copy id/lock/settle menu, dragging its id into the composer; also shown wherever else a single subagent stands for its thread.
- * - default ThreadAgentTabs: render stably ordered agent tabs with a message board tab, Lock controls, status icons, folder labels, thread tooltips, claim badges,
+ *   copy id/forward/settle menu, dragging its id into the composer; also shown wherever else a single subagent stands for its thread.
+ * - default ThreadAgentTabs: render stably ordered agent tabs with a message board tab, forward controls, status icons, folder labels, thread tooltips, claim badges,
  *   settled-history disclosure, and file drops landing in each unsettled tab's thread draft.
  */
 import { Fragment, type MouseEvent, type ReactNode } from "react";
@@ -21,13 +21,13 @@ import type { WorkbenchLocationOwner } from "../../../WorkbenchClient";
 import type { WorkbenchThreadProject } from "../../../workbench/WorkbenchThreadClient";
 import { WORKBENCH_COMPOSER_TEXT_DROP_TARGET_ID } from "../../../workbench/layout/workbench-drag";
 import ContextMenuCapability from "../ContextMenuCapability";
-import { copyIdMenuItem } from "../copy-id-menu-item";
 import Draggable, { type DraggableSourceProps } from "../drag/Draggable";
 import WorkbenchThreadOwnerLabel from "../WorkbenchThreadOwnerLabel";
 import { useWorkbenchComposerDraftPresence } from "../WorkbenchComposerDraftPresenceProvider";
 import WorkbenchThreadEntryBadge from "../WorkbenchThreadEntryBadge";
 import { threadHoverTooltip } from "../thread-hover-tooltip";
-import { CompletedThreadIcon, LockIcon, MessagesCircleIcon, NeedsAttentionThreadIcon, RestoreThreadIcon, SettleThreadIcon, StoppedThreadIcon, UnlockIcon, WorkingThreadIcon } from "../workbench-icons";
+import { CompletedThreadIcon, MessagesCircleIcon, NeedsAttentionThreadIcon, StoppedThreadIcon, WorkingThreadIcon } from "../workbench-icons";
+import { ForwardedSubagentIcon, subagentMenuItems, TaskSliceRunMark } from "../subagent-menu-items";
 import { getThreadAgentAccentHue } from "../../../workbench/thread/thread-subagents";
 import type { IdentityAccentStyle } from "../../../workbench/identity-accent-color";
 import { useSettings } from "../use-settings";
@@ -46,7 +46,8 @@ export interface SubagentTabPlacement {
 
 export interface SubagentTab {
   id: string;
-  isPinned: boolean;
+  /** Forwarded: listed under its parent in the sidebar, working with the user directly. */
+  isForwarded: boolean;
   isLoading: boolean;
   /** Where a child in another folder runs; null in the parent's own folder. */
   placement: SubagentTabPlacement | null;
@@ -105,7 +106,7 @@ export function SubagentTabLink({
   href,
   onFiles,
   onSelect,
-  onTogglePin,
+  onToggleForward,
   onToggleSettlement,
   projectId,
   selected,
@@ -117,7 +118,7 @@ export function SubagentTabLink({
   /** Lands files dropped on the tab in its thread's draft; absent where tabs take no drops. */
   onFiles?: (files: readonly File[]) => void;
   onSelect: () => void;
-  onTogglePin: () => void;
+  onToggleForward: () => void;
   onToggleSettlement: (settled: boolean) => void;
   projectId: string;
   selected: boolean;
@@ -136,31 +137,16 @@ export function SubagentTabLink({
   const hiddenDetails = ThreadDetails.hiddenFor(useSettings().get("threadDetailsHidden"), "subagentTabs",
     ThreadDetails.statusOf(tab.subagent?.lifecycle?.kind ?? null));
   const accentChromaPercent = selected ? 90 : 55;
+  const runsTaskSlice = Boolean(summary?.facts.runsTaskSlice) && !settled;
   return (
     <ContextMenuCapability
       menu={{
         id: `subagent-tab:${tab.id}`,
         label: "Subagent tab actions",
-        items: [
-          copyIdMenuItem(tab.id),
-          ...(!settled ? [{
-            icon: tab.isPinned ? <UnlockIcon size={16} /> : <LockIcon size={16} />,
-            id: tab.isPinned ? "unlock" : "lock",
-            label: tab.isPinned ? "Unlock subagent" : "Lock subagent",
-            onSelect: onTogglePin,
-          }] : []),
-          ...(settled ? [{
-            icon: <RestoreThreadIcon size={16} />,
-            id: "restore",
-            label: "Restore subagent",
-            onSelect: () => onToggleSettlement(false),
-          }] : settleable ? [{
-            icon: <SettleThreadIcon size={16} />,
-            id: "settle",
-            label: "Settle subagent",
-            onSelect: () => onToggleSettlement(true),
-          }] : []),
-        ],
+        items: subagentMenuItems({
+          forwarded: tab.isForwarded, onForward: onToggleForward, onSettlement: onToggleSettlement,
+          runsTaskSlice, settleable, settled, threadId: tab.id,
+        }),
       }}
     >
         <ThreadIdDraggable label={tab.subagent?.name ?? "Subagent"} threadId={tab.id}>
@@ -174,7 +160,7 @@ export function SubagentTabLink({
                 title: tab.subagent?.title ?? tab.subagent?.name ?? "Subagent",
               })}
               aria-busy={tab.isLoading}
-              aria-label={`${tab.subagent?.name ?? "Subagent"}, ${tab.subagent?.lifecycle?.kind ?? "unknown"}${settled ? ", settled" : ""}${tab.isPinned ? ", locked" : ""}`}
+              aria-label={`${tab.subagent?.name ?? "Subagent"}, ${tab.subagent?.lifecycle?.kind ?? "unknown"}${settled ? ", settled" : ""}${tab.isForwarded ? ", forwarded" : ""}`}
               as="a"
               href={href}
               onClick={(event) => handleThreadLinkClick(event, onSelect)}
@@ -187,8 +173,9 @@ export function SubagentTabLink({
             >
               {onFiles && !settled ? <ThreadFileDropTarget onDrop={onFiles} selectionPriority={300} /> : null}
               <ThreadLifecycleStatusIcon accentChromaPercent={accentChromaPercent} lifecycle={tab.subagent?.lifecycle ?? null} subagent={tab.subagent} />
-              {tab.isPinned ? <LockIcon className="shrink-0" size={16} /> : null}
               <ThreadAgentName accentChromaPercent={accentChromaPercent} subagent={tab.subagent} thread={tab.thread} />
+              {runsTaskSlice ? <TaskSliceRunMark />
+                : tab.isForwarded ? <ForwardedSubagentIcon className="-ml-0.5 shrink-0 text-fg/muted" size={14} /> : null}
               {tab.suffix ? <span className="text-fg/muted">{tab.suffix}</span> : null}
               {tab.placement ? <WorkbenchThreadOwnerLabel owner={tab.placement.owner} project={tab.placement.project} /> : null}
               <span className="text-[0.72rem] font-normal text-fg/muted empty:hidden">
@@ -214,7 +201,7 @@ export default function ThreadAgentTabs ({
   onOpenMessageBoard,
   onRevealSettledTier,
   onSelectThread,
-  onTogglePin,
+  onToggleForward,
   onToggleSettlement,
   projectId,
   settledSections,
@@ -234,7 +221,7 @@ export default function ThreadAgentTabs ({
   /** Revealed settled tiers, newest first, with the tabs each holds. */
   settledSections: ReadonlyArray<{ label: string; tier: number; tabIds: ReadonlySet<string> }>;
   onSelectThread: (threadId: string) => void;
-  onTogglePin: (threadId: string) => void;
+  onToggleForward: (threadId: string) => void;
   onToggleSettlement: (threadId: string, settled: boolean) => void;
   projectId: string;
   tabs: readonly SubagentTab[];
@@ -260,7 +247,7 @@ export default function ThreadAgentTabs ({
       key={tab.id}
       onFiles={landFiles({ kind: "subagent", parentThreadId, threadId: ThreadReferenceSchema.parse(tab.id) })}
       onSelect={() => onSelectThread(tab.id)}
-      onTogglePin={() => onTogglePin(tab.id)}
+      onToggleForward={() => onToggleForward(tab.id)}
       onToggleSettlement={(settled) => onToggleSettlement(tab.id, settled)}
       projectId={projectId}
       selected={!isMessageBoardOpen && activeThreadId === tab.id}

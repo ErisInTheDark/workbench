@@ -116,7 +116,7 @@ test("a child daemon stops a child waiting for a message from its remote parent 
       lifecycle = { kind: "stopped", settled: false };
     },
     threadState: {
-      getEntry: async () => ({ entryKind: "subagent", pinned: false, lifecycle }),
+      getEntry: async () => ({ entryKind: "subagent", forwarded: false, lifecycle }),
       mutate: async () => {
         const accepted = lifecycle.kind === "stopped";
         events.push(`settle:${accepted}`);

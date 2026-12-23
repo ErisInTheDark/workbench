@@ -97,7 +97,7 @@ async function createHarness() {
     threadState: {
       getEntry: async (_project, threadId) => {
         const state = child(threadId);
-        return { entryKind: "subagent", gitArc: state.gitArc, pinned: false, lifecycle: state.lifecycle } as never;
+        return { entryKind: "subagent", gitArc: state.gitArc, forwarded: false, lifecycle: state.lifecycle } as never;
       },
       mutate: async (request) => {
         mutations.push(request as unknown as Record<string, unknown>);

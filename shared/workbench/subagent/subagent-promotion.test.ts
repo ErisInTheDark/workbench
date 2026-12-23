@@ -5,9 +5,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { ThreadItem } from "../thread/workbench-thread-items";
-import { findPromotedChild, formatPromotedSubagent, formatUnpromotedSubagent } from "./subagent-promotion";
+import { findPromotedChild } from "./subagent-promotion";
 
-const output = [formatPromotedSubagent("Mira", "child-1"), formatUnpromotedSubagent("Basil", "only an unsettled subagent can be promoted.")].join("\n");
+/** Result text as older daemons stored it. */
+const output = "Mira is now a sidebar thread (child-1)\nBasil was not promoted: only an unsettled subagent can be promoted.";
 const call = (overrides: Record<string, unknown>) => ({
   type: "mcpToolCall", id: "item", server: "wb", tool: "subagent_promote", status: "completed", arguments: { names: ["Mira", "Basil"] },
   result: { content: [{ type: "text", text: output }], structuredContent: null }, error: null, durationMs: 1, ...overrides,

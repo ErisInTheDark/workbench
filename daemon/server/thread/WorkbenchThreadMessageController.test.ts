@@ -1,5 +1,6 @@
 /*
- * Exports: none. Tests protect cross-thread message admission, relationship and lock fences, and provider-independent Workbench questionnaire settlement.
+ * Exports: none. Tests protect cross-thread message admission, relationship and slice-run fences, forwarded children's kept
+ * questions, and provider-independent Workbench questionnaire settlement.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -80,7 +81,9 @@ function fixture({
   compactionDue = false,
   childCwd = "C:/repo",
   childHarness = harness,
-  childPinned = false,
+  childForwarded = false,
+  childSealed = false,
+  backgroundQuestionnaires,
   deliveryGate,
   metadataOnly = false,
   onDelivery,
@@ -96,7 +99,10 @@ function fixture({
   compactionDue?: boolean;
   childCwd?: string;
   childHarness?: WorkbenchHarness;
-  childPinned?: boolean;
+  childForwarded?: boolean;
+  /** The child runs the user's task slice. */
+  childSealed?: boolean;
+  backgroundQuestionnaires?: BackgroundStore;
   deliveryGate?: Promise<void>;
   metadataOnly?: boolean;
   onDelivery?: () => void | Promise<void>;
@@ -209,7 +215,7 @@ function fixture({
           activityAt: 2, createdAt: 1, cwd: childCwd, directSubagentIndex: 0, entryKind: "subagent" as const,
           provider: childHarness, threadId: relationship.threadId,
           lifecycle: { agent: { agentStatus: "working" as const }, kind: "working" as const, reason: "acceptedIntent" as const, settled: false as const },
-          name: relationship.name, parentThreadId: relationship.parentThreadId, pinned: childPinned,
+          name: relationship.name, parentThreadId: relationship.parentThreadId, forwarded: childForwarded,
           profileId: relationship.profileId, profileName: relationship.profileName, projectId: relationship.projectId, title: relationship.title, updatedAt: 2,
         } : threadId === "reviewer" ? { entryKind: "thread" } as never : null,
       resolvePendingQuestionnaire: questionnaireState
@@ -221,11 +227,32 @@ function fixture({
       policyNotes.delete(threadId);
       return note;
     },
+    sealedRun: async (_parentThreadId, threadId) => childSealed && threadId === relationship.threadId,
+    ...(backgroundQuestionnaires ? { backgroundQuestionnaires: backgroundQuestionnaires.port } : {}),
   }, waitHandoff);
   return { calls, controller, policyNotes };
 }
 
+type BackgroundStore = ReturnType<typeof backgroundStore>;
+
+/** A forwarded child's background questionnaires: what was kept and what was taken back. */
+function backgroundStore() {
+  const kept: Array<{ threadId: string; requestKey: string; question: string | undefined; askedAfterItemId: string | null }> = [];
+  const removed: string[] = [];
+  const port = {
+    adopt: async (input: { threadId: string; requestKey: string; questions: readonly { question: string }[]; askedAfterItemId: string | null }) => {
+      kept.push({ threadId: input.threadId, requestKey: input.requestKey, question: input.questions[0]?.question, askedAfterItemId: input.askedAfterItemId });
+      return { id: 3 };
+    },
+    remove: async (_threadId: string, requestKey: string) => { removed.push(requestKey); return null; },
+  } as unknown as NonNullable<ConstructorParameters<typeof WorkbenchThreadMessageController>[0]["backgroundQuestionnaires"]>;
+  return { kept, removed, port };
+}
+
 async function questionnaireFixture(childHarness: WorkbenchHarness, options: {
+  /** The child is forwarded, so its question belongs to the user. */
+  forwarded?: boolean;
+  background?: BackgroundStore;
   detached?: boolean;
   rejectDelivery?: boolean;
   replaceOnAnswer?: boolean;
@@ -251,7 +278,7 @@ async function questionnaireFixture(childHarness: WorkbenchHarness, options: {
     activityAt: 2, createdAt: 1, cwd: "C:/repo", directSubagentIndex: 0, entryKind: "subagent",
     provider: childHarness, threadId,
     lifecycle: { kind: "needsAttention", reason: "pendingInput", requestKey: question.requestKey, turnId, settled: false },
-    name: "luna", parentThreadId: identitySchemas.WorkbenchThreadIdSchema.parse("reviewer"), pinned: false,
+    name: "luna", parentThreadId: identitySchemas.WorkbenchThreadIdSchema.parse("reviewer"), forwarded: options.forwarded ?? false,
     profileId: "profile", profileName: "reviewer", projectId, title: "child", updatedAt: 2,
     pendingQuestionnaire: question, gitHistoryCleanedAt: null, mcpGeneration: null, profile: null,
     providerObserved: true, settledAt: null,
@@ -330,6 +357,7 @@ async function questionnaireFixture(childHarness: WorkbenchHarness, options: {
     activeChild: !options.detached, childHarness, metadataOnly: true, questionnaires, questionnaireState: state,
     rejectDelivery: options.rejectDelivery,
     onDelivery: options.replaceDuringMessage ? replace : undefined,
+    backgroundQuestionnaires: options.background,
   });
   return {
     ...messaging, answer, question, replacement,
@@ -392,6 +420,37 @@ test("a parent's message never answers its child's permission question: it stays
     assert.equal(h.calls.some(call => call.method === "recordQuestionnaire"), false);
     const settledEarly = await Promise.race([h.answer.then(() => true), new Promise(resolve => setImmediate(() => resolve(false)))]);
     assert.equal(settledEarly, false, "the child's waiting call is not answered");
+  } finally { await h.dispose(); }
+});
+
+test("a parent's message to a forwarded child moves its question to the background instead of ending it", async () => {
+  const background = backgroundStore();
+  const h = await questionnaireFixture("codex", { forwarded: true, background });
+  try {
+    await h.controller.send({
+      callerThreadId: "reviewer", cwd: "C:/repo", message: "Try the second oracle.", userVisibleSimpleVersion: "Try it.", name: "luna",
+    });
+    assert.equal(background.kept.length, 1);
+    assert.equal(background.kept[0]!.question, "continue?");
+    assert.equal(background.kept[0]!.askedAfterItemId, h.question.itemId);
+    assert.notEqual(background.kept[0]!.requestKey, h.question.requestKey, "a fresh key, so ending the blocking question leaves it");
+    assert.deepEqual(background.removed, []);
+    assert.equal((await h.read())?.pendingQuestionnaire, null, "the blocking question ends so the child reads the message");
+    const delivery = h.calls.find(call => call.method === "messageAgent")?.params as Parameters<WorkbenchProviderThreads["messageAgent"]>[0];
+    assert.match(delivery.message.message, /^Try the second oracle\.\n\n[^]*background questionnaire 3/u);
+  } finally { await h.dispose(); }
+});
+
+test("a parent's message to an unforwarded child ends its question without keeping it", async () => {
+  const background = backgroundStore();
+  const h = await questionnaireFixture("codex", { background });
+  try {
+    await h.controller.send({
+      callerThreadId: "reviewer", cwd: "C:/repo", message: "Continue.", userVisibleSimpleVersion: "Continue.", name: "luna",
+    });
+    assert.deepEqual(background.kept, []);
+    const delivery = h.calls.find(call => call.method === "messageAgent")?.params as Parameters<WorkbenchProviderThreads["messageAgent"]>[0];
+    assert.equal(delivery.message.message, "Continue.");
   } finally { await h.dispose(); }
 });
 
@@ -577,7 +636,7 @@ test("message admission emits canonical thread identities", async () => {
   await controller.dispose();
 });
 
-test("direct-child messages retain questionnaire ordering and lock fencing", async () => {
+test("direct-child messages retain questionnaire ordering, reach forwarded children, and stop at slice runs", async () => {
   const active = fixture({ activeChild: true });
   await active.controller.send({
     callerThreadId: "reviewer", cwd: "C:/repo", userVisibleSimpleVersion: "Summary.", message:"Continue with the review.", name: "luna",
@@ -587,15 +646,22 @@ test("direct-child messages retain questionnaire ordering and lock fencing", asy
   assert.equal(delivery.message.senderName, "parent agent");
   await active.controller.dispose();
 
-  const locked = fixture({ childPinned: true });
+  const forwarded = fixture({ childForwarded: true });
+  await forwarded.controller.send({
+    callerThreadId: "reviewer", cwd: "C:/repo", userVisibleSimpleVersion: "Summary.", message:"Continue.", name: "luna",
+  });
+  assert.deepEqual(forwarded.calls.map(({ method }) => method), ["messageAgent"]);
+  await forwarded.controller.dispose();
+
+  const sealed = fixture({ childForwarded: true, childSealed: true });
   await assert.rejects(
-    locked.controller.send({
+    sealed.controller.send({
       callerThreadId: "reviewer", cwd: "C:/repo", userVisibleSimpleVersion: "Summary.", message:"Continue.", name: "luna",
     }),
-    /locked/u,
+    /task slice/u,
   );
-  assert.equal(locked.calls.length, 0);
-  await locked.controller.dispose();
+  assert.equal(sealed.calls.length, 0);
+  await sealed.controller.dispose();
 });
 
 test("failed direct-child delivery leaves its questionnaire pending", async () => {
@@ -621,13 +687,13 @@ test("thread messages deliver to targets in another project", async () => {
   await controller.dispose();
 });
 
-test("locked subagents in another project stay fenced", async () => {
-  const { calls, controller } = fixture({ childCwd: "C:/other", childPinned: true });
+test("slice runs in another project stay fenced", async () => {
+  const { calls, controller } = fixture({ childCwd: "C:/other", childForwarded: true, childSealed: true });
   await assert.rejects(
     controller.send({
       callerThreadId: "target", cwd: "C:/repo", userVisibleSimpleVersion: "Summary.", message:"Continue.", threadId: "child",
     }),
-    /locked/u,
+    /task slice/u,
   );
   assert.equal(calls.length, 0);
   await controller.dispose();

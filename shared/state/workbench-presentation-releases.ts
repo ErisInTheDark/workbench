@@ -19,5 +19,6 @@ const presentationReleases = Object.freeze({
   snoozedFolderConversion: Object.freeze({ version: 14, fingerprint: "e751123d889cbedb74ca5cfa7a5ef389b864ee737b5d7a82bfe9da12b2a0d913" }),
   folderlessLayouts: Object.freeze({ version: 15, fingerprint: "2311b34135aae18e7f95ef11b9e10aaa5583aab7f82416ff382ac4d6692f7a3c" }),
   retiredProjectFolders: Object.freeze({ version: 16, fingerprint: "1cd0df47fcda9d97ac95a9465406b8bba91a318e0397afa1832c2c607ded5ac0" }),
+  layoutSections: Object.freeze({ version: 17, fingerprint: "ecc1c71eba99421516965f6eb8b0a37856b8f61a52ccd76e54c5db78f83ae121" }),
 });
 export default presentationReleases;

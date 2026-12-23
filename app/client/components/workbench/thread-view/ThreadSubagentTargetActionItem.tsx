@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - default ThreadSubagentTargetActionItem: an active or successful stop/settle command as one step line naming its
- *   subagents in their identity colours. Keywords: workbench, thread, subagent, stop, settle, target, identity.
+ * - default ThreadSubagentTargetActionItem: an active or successful stop, settle, forward or take-back command as one step
+ *   line naming its subagents in their identity colours. Keywords: workbench, thread, subagent, stop, settle, forward, target, identity.
  */
 "use client";
 
@@ -11,8 +11,10 @@ import ThreadStepRow from "./ThreadStepRow";
 import { stepLabel, stepLabels } from "./thread-step";
 
 const LABELS = {
+  forward: stepLabels("Forwarding", "Forwarded", "Failed to forward"),
   settle: stepLabels("Settling", "Settled", "Failed to settle"),
   stop: stepLabels("Stopping", "Stopped", "Failed to stop"),
+  unforward: stepLabels("Taking back", "Took back", "Failed to take back"),
 } as const;
 
 export default function ThreadSubagentTargetActionItem ({
@@ -20,7 +22,7 @@ export default function ThreadSubagentTargetActionItem ({
   active,
   entries,
 }: {
-  action: "settle" | "stop";
+  action: keyof typeof LABELS;
   active: boolean;
   entries: readonly ThreadAgentNameListEntry[];
 }) {

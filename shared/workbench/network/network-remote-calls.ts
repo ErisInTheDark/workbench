@@ -101,8 +101,8 @@ export const RemoteCallSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("childCommandAudit"), threadIds: z.array(WorkbenchThreadIdSchema).min(1), query: RemoteCommandAuditQuerySchema }).strict(),
   /** The children's live activity, answered from their own daemon's stored transcript and workflow facts; only `list` asks. */
   z.object({ kind: z.literal("childActivity"), threadIds: z.array(WorkbenchThreadIdSchema).min(1) }).strict(),
-  /** The child becomes a top-level thread on its own daemon and leaves its parent; only the user takes it back. */
-  z.object({ kind: z.literal("childPromote"), threadId: WorkbenchThreadIdSchema }).strict(),
+  /** The parent forwards the child to the user or takes it back, on the child's own daemon. */
+  z.object({ kind: z.literal("childForward"), threadId: WorkbenchThreadIdSchema, forwarded: z.boolean() }).strict(),
   /** The user takes a promoted thread back: it becomes its former parent's subagent again. */
   z.object({
     kind: z.literal("childTakeBack"), threadId: WorkbenchThreadIdSchema, name: text,
@@ -148,6 +148,7 @@ export const RemoteChildRowSchema = z.object({
   threadId: WorkbenchThreadIdSchema,
   lifecycle: WorkbenchThreadLifecycleSchema,
   activityAt: z.number().int().nonnegative(),
+  /** The child is forwarded; the wire keeps its old lock name so daemons on either side of forwarding still agree. */
   pinned: z.boolean(),
   /** The child's latest turn output or pending question, rendered by its own daemon once it stops working. */
   output: z.string().max(200_000).nullable(),

@@ -70,7 +70,7 @@ test("subagent visibility still requires provider observation", () => {
   const record = parseWorkbenchThreadStateEntry({
     ...common, entryKind: "subagent", providerObserved: false,
     createdAt: 1, updatedAt: 10, cwd: "C:/project", directSubagentIndex: 0,
-    name: "lily", parentThreadId: "parent", pinned: false,
+    name: "lily", parentThreadId: "parent", forwarded: false,
     profileId: "profile", profileName: "profile", projectId: "project",
   });
   assert.ok(record.entryKind === "subagent");

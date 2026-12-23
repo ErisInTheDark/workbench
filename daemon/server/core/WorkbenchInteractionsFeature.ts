@@ -14,7 +14,7 @@ import type { WorkbenchUserInput } from "workbench-shared/workbench/provider/pro
 import type WorkbenchGitArcFeature from "../git/WorkbenchGitArcFeature";
 import { DEFAULT_APPROVAL_MODE, resolveApprovalMode } from "workbench-shared/workbench/approval-review/approval-mode";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
-import type { ThreadRuntime } from "workbench-shared/workbench/thread/thread-state";
+import { isManagedSubagent, type ThreadRuntime } from "workbench-shared/workbench/thread/thread-state";
 import { readOpenCodeApiKey } from "../approval-review/opencode-auth-credential";
 import WorkbenchApprovalReviewController from "../approval-review/WorkbenchApprovalReviewController";
 import type { DaemonProcessContext } from "../daemon-process-context";
@@ -75,12 +75,12 @@ export default class WorkbenchInteractionsFeature {
     log: ProcessLogPort;
   }) {
     const { identities, lookup, projectCatalog, threadState, agentContext, transcript } = ports;
-    // Subagents never wait on the user's presence: their parent manages them.
+    // Managed subagents never wait on the user's presence: their parent manages them. Forwarded ones work with the user.
     const userAway = async (threadId: WorkbenchThreadId) => {
       if (getProcessNetworkRelay().userAvailable()) return false;
       const identity = await identities.resolve({ threadId });
       const entry = identity ? await threadState.controller.getCanonicalThreadEntry(identity.projectId, identity.threadId) : null;
-      return entry?.entryKind !== "subagent";
+      return !isManagedSubagent(entry);
     };
     this.questionnaires = new WorkbenchQuestionnaireController({
       beforeAnswer: async (threadId, signal) => {

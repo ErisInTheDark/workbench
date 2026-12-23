@@ -61,7 +61,7 @@ export const threadFactRequests = {
   }),
   /**
    * Every thread's stored summary facts (required todo, addressed feedback, background questionnaire, pending slice and held agent
-   * message counts, networked daemons) in one read.
+   * message counts, slice runs, networked daemons) in one read.
    */
   readThreadSummaryFactSeeds: defineDatabaseRequest({
     read: "core",
@@ -74,7 +74,9 @@ export const threadFactRequests = {
       seed(new WorkbenchThreadTodoStore(database).requiredCounts(), "requiredTodoCount");
       seed(new WorkbenchThreadBackgroundQuestionnaireStore(database).openCounts(), "backgroundQuestionnaireCount");
       seed(new WorkbenchThreadAddressedFeedbackStore(database).counts(), "addressedFeedbackCount");
-      seed(new WorkbenchTaskSliceStore(database).pendingCounts(), "pendingTaskSliceCount");
+      const slices = new WorkbenchTaskSliceStore(database);
+      seed(slices.pendingCounts(), "pendingTaskSliceCount");
+      for (const threadId of slices.pendingRunThreadIds()) facts.set(threadId, { ...facts.get(threadId), runsTaskSlice: true });
       seed(transcripts.heldAgentMessageCounts(), "heldAgentMessageCount");
       const networked = new Map(Object.entries(new WorkbenchNetworkHistoryStore(database).daemonIds()));
       for (const [threadId, parentDaemonId] of Object.entries(new WorkbenchSubagentRelationshipRepository(database).remoteParentDaemonIds())) {

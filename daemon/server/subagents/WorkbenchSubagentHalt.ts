@@ -84,8 +84,8 @@ export default class WorkbenchSubagentHalt {
     for (const threadId of threadIds) {
       try {
         const entry = await this.ports.entry(threadId);
-        // Settled children are done, and locked ones belong to the user.
-        if (entry?.entryKind !== "subagent" || entry.lifecycle.settled || entry.pinned) continue;
+        // Settled children are done, and forwarded ones work for the user.
+        if (entry?.entryKind !== "subagent" || entry.lifecycle.settled || entry.forwarded) continue;
         if (wouldRun(entry, this.ports.listening(threadId))) {
           await this.ports.stop(threadId);
           stopped.push(threadId);

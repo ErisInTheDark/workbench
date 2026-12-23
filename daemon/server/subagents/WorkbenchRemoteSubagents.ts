@@ -123,8 +123,6 @@ export default class WorkbenchRemoteSubagents {
     };
     networkHistory: { read(threadId: WorkbenchThreadId): Promise<NetworkHistoryEntry[]> };
     stopThread(threadId: WorkbenchThreadId): Promise<void>;
-    /** Into a top-level thread; a former parent on another daemon stays in its network history. */
-    promoteThread(threadId: WorkbenchThreadId, formerParent: NetworkTarget | null): Promise<void>;
     /** Every request a harness's threads wait on, as the local controller reads them. */
     pendingInputs(harness: WorkbenchHarness): Promise<readonly WorkbenchPendingUserInputRequest[]>;
     /** This daemon's children's user decisions, read and settled for a parent elsewhere. */
@@ -139,7 +137,7 @@ export default class WorkbenchRemoteSubagents {
     const reported = new Map<WorkbenchThreadId, string>();
     this.#stops.push(ports.threadState.subscribe((_projectId, entry) => {
       if (entry.entryKind !== "subagent" || !entry.parentDaemonId) return;
-      const key = `${entry.lifecycle.kind}:${entry.lifecycle.settled}:${entry.pinned}`;
+      const key = `${entry.lifecycle.kind}:${entry.lifecycle.settled}:${entry.forwarded}`;
       if (reported.get(entry.threadId) === key) return;
       reported.set(entry.threadId, key);
       this.notifyParent(entry);
@@ -340,8 +338,8 @@ export default class WorkbenchRemoteSubagents {
   }
 
   /** Turns a remote child into a top-level thread on its own daemon; ending the relationship stays with the caller. */
-  async promote(caller: RemoteSubagentCaller, record: WorkbenchSubagentRelationship, signal: AbortSignal) {
-    await this.ports.network.family(caller, record.location!.daemonId, { kind: "childPromote", threadId: record.threadId }, signal);
+  async forward(caller: RemoteSubagentCaller, record: WorkbenchSubagentRelationship, forwarded: boolean, signal: AbortSignal) {
+    await this.ports.network.family(caller, record.location!.daemonId, { kind: "childForward", threadId: record.threadId, forwarded }, signal);
   }
 
   /**
@@ -486,7 +484,7 @@ export default class WorkbenchRemoteSubagents {
       const rendered = !thread ? null : pending ? renderSubagentQuestionnaireOutput(thread, pending.request) : renderSubagentTurnOutput(thread, entry.lifecycle);
       const compacting = await this.ports.compaction?.isCompacting(threadId) ?? false;
       return {
-        threadId, lifecycle: entry.lifecycle, activityAt: entry.activityAt, pinned: entry.pinned, needsInteraction: Boolean(pending),
+        threadId, lifecycle: entry.lifecycle, activityAt: entry.activityAt, pinned: entry.forwarded, needsInteraction: Boolean(pending),
         ...compacting ? { compacting } : {},
         claimWait: working ? this.ports.gitWaits?.read(threadId) ?? null : null,
         output: rendered === null ? null : [rendered, note].filter(Boolean).join("\n\n"),
@@ -539,13 +537,14 @@ export default class WorkbenchRemoteSubagents {
     return this.ports.store.writeRoster(threadId, siblings);
   }
 
-  async promoteForRemoteParent(caller: RemoteCaller, threadId: WorkbenchThreadId) {
-    // The thread may hold what its parent sent, so a parent on another daemon keeps it networked with that daemon.
-    const formerParent: NetworkTarget | null = this.ports.network.self()?.daemonId === caller.daemonId ? null : {
-      kind: "thread", daemonId: caller.daemonId, hostname: caller.hostname, threadId: caller.threadId,
-      title: caller.title, projectName: "former parent", daemonProject: false,
-    };
-    await this.ports.promoteThread(threadId, formerParent);
+  /** A parent on another daemon forwards its child here or takes it back. */
+  async forwardForRemoteParent(threadId: WorkbenchThreadId, forwarded: boolean) {
+    const resolved = await this.ports.resolveThread(threadId);
+    if (!resolved) throw new Error(`Subagent ${threadId} is not on this daemon.`);
+    const result = await this.ports.threadState.mutate({
+      method: "workbench/thread-state/forward/set", projectId: resolved.projectId, threadId, forwarded,
+    });
+    if (!result.accepted) throw new Error(`Subagent ${threadId} cannot be ${forwarded ? "forwarded" : "taken back"} now.`);
   }
 
   /** Whether the thread still networks with `caller`, as promotion leaves a former parent on another daemon. */

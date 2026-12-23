@@ -370,7 +370,8 @@ export default function ThreadWorkbenchCommandItem({
       />
     );
   }
-  if ((subagentCommand.action === "settle" || subagentCommand.action === "stop") && targets.length && outcome !== "failed") {
+  if ((subagentCommand.action === "settle" || subagentCommand.action === "stop" || subagentCommand.action === "forward"
+    || subagentCommand.action === "unforward") && targets.length && outcome !== "failed") {
     return (
       <ThreadSubagentTargetActionItem
         action={subagentCommand.action}

@@ -16,7 +16,8 @@
 | thread priority | App-owned sidebar placement: pinned, main, or snoozed. Settled is lifecycle, not priority. |
 | arc edit session | Per-thread previewable, revertible batch of ordered moves/regex replacements run via `wb git arc edit`; claims Git-visible touched files in the active arc; stored at the thread's `edit-session` ref |
 | thread attention | `--thread-attention` (amber by default) when unsnoozed; `--thread-attention-secondary` (violet by default) when snoozed; themes may set both. Existing snooze wake rules apply. |
-| thread display order | Durable manual ordering for pinned, snoozed, and settled sidebar sections. Main remains automatically ordered by claims, lifecycle, and activity. |
+| thread display order | Durable manual ordering for pinned, snoozed, and settled sidebar sections, stored per section so a thread keeps its spot in a section it leaves. Main remains automatically ordered by claims, lifecycle, and activity. |
+| forwarded subagent | Subagent the user or its parent forwarded; listed under its parent in the sidebar; works with the user directly, with top-level agents' tools and the default workflow; its parent may message or settle it and hears quietly when it blocks. A task slice's run is one, sealed from every agent. |
 | placement hold | Sidebar display holding thread order and membership against non-user changes while the pointer is active or a thread menu is open; `ThreadListingDisplayController` |
 | dependent snooze | App-owned thread state containing one or more target threads on any daemon. Each target clears only after completion with no live Git claims. The source wakes when none remain. |
 | profile | Composer settings plus optional stored-profile id. Saved settings provide a fallback, not a frozen composer preview |

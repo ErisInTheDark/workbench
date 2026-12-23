@@ -129,7 +129,7 @@ function fixture(providerWarning?: string) {
     addressedFeedback: { detach: unused },
     taskSlices: { start: unused, stopRun: unused, resolve: unused },
     vis: { setControl: unused, endById: unused },
-    subagents: { takeBack: unused, haltChildren: async (threadId, cause) => { halts.push(`${threadId}:${cause}:${stopOrder.join(",")}`); } },
+    subagents: { takeBack: unused, promoteForUser: unused, haltChildren: async (threadId, cause) => { halts.push(`${threadId}:${cause}:${stopOrder.join(",")}`); } },
     readSkills: async () => [review],
     state: {
       getCanonicalThreadEntry: async () => null,

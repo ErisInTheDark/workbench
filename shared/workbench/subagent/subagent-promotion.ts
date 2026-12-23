@@ -1,21 +1,13 @@
 /*
  * Exports:
- * - PromotedSubagent: one child a `subagent_promote` result names, with its new sidebar thread id or why it stayed.
- * - formatPromotedSubagent/formatUnpromotedSubagent: the result line the daemon writes for each child.
- * - parsePromotedSubagents: read those lines back, for the promote card.
+ * - PromotedSubagent: one child a stored `subagent_promote` result names, with its new sidebar thread id or why it stayed.
+ * - parsePromotedSubagents: read those result lines back, for the promote cards older transcripts still hold.
  * - findPromotedChild: the child a completed promote call item names, the proof a take back needs.
  */
 import type { ThreadItem } from "../thread/workbench-thread-items";
 
+/** Parents no longer promote (the user promotes forwarded subagents), but older transcripts keep these results. */
 export type PromotedSubagent = { name: string } & ({ threadId: string; failure: null } | { threadId: null; failure: string });
-
-export function formatPromotedSubagent(name: string, threadId: string) {
-  return `${name} is now a sidebar thread (${threadId}); you no longer manage it. Next: it now belongs to the user. If it holds unproposed claims, follow the cross subagents recipe: message this thread id once as a peer to hand over remaining work for scoped Git arc proposals.`;
-}
-
-export function formatUnpromotedSubagent(name: string, failure: string) {
-  return `${name} was not promoted: ${failure}`;
-}
 
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 

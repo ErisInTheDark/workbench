@@ -6,6 +6,7 @@
  * - default ClaudeThreadOperations: own Claude admission, thread interruption, reload handoff (re-admitting adopted turn identities), context and native sessions, including relocating them and reading their latest refusal, and name the live turn behind a session scope.
  */
 import { logProcess } from "workbench-shared/process/process-log";
+import { getManagedSubagentName } from "workbench-shared/workbench/thread/thread-state";
 import withSlowPhaseLog from "../../lib/slow-phase-log";
 import { deleteSession, getSessionInfo, listSessions, renameSession } from "@anthropic-ai/claude-agent-sdk";
 import { randomUUID } from "node:crypto";
@@ -401,7 +402,7 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
     const entry = await this.options.state.controller.getCanonicalThreadEntry(projectId, identity.threadId);
     const launch = (applied: WorkbenchComposerProfileTargetSelection | null) => this.launchTurn({
       identity, projectId, binding, thread, nativeHistoryExists, input, content,
-      subagentName: entry?.entryKind === "subagent" ? entry.name : null, applied, mark,
+      subagentName: getManagedSubagentName(entry), applied, mark,
     });
     // A thread with no saved selection, and no linked subagent profile to recover one from, keeps Claude's own defaults.
     if (!entry || entry.entryKind === "draft" || (!entry.profile && !(entry.entryKind === "subagent" && entry.profileId))) {

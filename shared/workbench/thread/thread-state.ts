@@ -34,6 +34,9 @@
  * - getWorkbenchAutoResumeCause: why auto resume may continue a lifecycle, if it may.
  * - WorkbenchThreadTargetSchema/WorkbenchThreadTarget: canonical blank, draft, provider, and parent-owned subagent identity.
  * - fromLegacyThreadIdentity: read an older daemon's `identity: { harness, threadId }` as a thread id and its provider.
+ * - fromLegacySidebarEntry: read an older daemon's entry or row, including a subagent's `pinned` lock as `forwarded`.
+ * - getManagedSubagentName: the subagent name instructions and tools are built for; null once forwarded.
+ * - isManagedSubagent: whether a thread is a subagent its parent manages, so parent-only tools and user asks refuse it.
  * - withoutLegacyProvider: read an older sender's provider-stamped item or thread request as thread-keyed.
  * - WorkbenchThreadRouteTargetSchema/WorkbenchThreadRouteTarget: parsed route references or already-resolved targets.
  * - WorkbenchComposerProfileSlotSchema: strict target slot contract.
@@ -140,6 +143,18 @@ export function fromLegacyThreadIdentity(value: unknown) {
   if (!isRecord(value) || !isRecord(value.identity) || "threadId" in value) return value;
   const { identity, ...rest } = value;
   return { ...rest, threadId: identity.threadId, ...(identity.harness === undefined ? {} : { provider: identity.harness }) };
+}
+
+/** Daemons before forwarding sent a subagent's forwarded fact as `pinned` (its old "locked" name). */
+function fromLegacyLockedSubagent(value: unknown) {
+  if (!isRecord(value) || value.entryKind !== "subagent" || !("pinned" in value) || "forwarded" in value) return value;
+  const { pinned, ...rest } = value;
+  return { ...rest, forwarded: pinned };
+}
+
+/** Reads an older daemon's sidebar entry or row: its legacy thread identity and a subagent's legacy lock. */
+export function fromLegacySidebarEntry(value: unknown) {
+  return fromLegacyLockedSubagent(fromLegacyThreadIdentity(value));
 }
 
 /**
@@ -761,7 +776,8 @@ const SubagentEntryBaseSchema = SidebarCommonSchema.extend({
   /** Set when the parent lives on another daemon; absent for same-daemon children. */
   parentDaemonId: DaemonIdSchema.optional(),
   parentHostname: z.string().max(512).optional(),
-  pinned: z.boolean(),
+  /** The user follows it in the sidebar and works with it directly; its parent may only message or settle it. */
+  forwarded: z.boolean(),
   profileId: z.string(),
   profileName: z.string(),
   projectId: z.string().min(1).brand<"ProjectId">(),
@@ -771,8 +787,8 @@ const SubagentEntryBaseSchema = SidebarCommonSchema.extend({
   updatedAt: z.number().int().nonnegative(),
   waitingFor: WorkbenchThreadWaitingForSchema.optional(),
 }).strict();
-const refineSubagent = (value: { lifecycle?: { settled: boolean }; pinned?: boolean }, context: z.RefinementCtx) => {
-  if (value.lifecycle?.settled && value.pinned) context.addIssue({ code: "custom", message: "Settled subagents cannot remain locked." });
+const refineSubagent = (value: { lifecycle?: { settled: boolean }; forwarded?: boolean }, context: z.RefinementCtx) => {
+  if (value.lifecycle?.settled && value.forwarded) context.addIssue({ code: "custom", message: "Settled subagents cannot remain forwarded." });
 };
 const SubagentEntrySchema = SubagentEntryBaseSchema.superRefine(refineSubagent).transform(settleWorkbenchQuestionnaireWait);
 
@@ -784,7 +800,7 @@ export const WorkbenchThreadSidebarEntryVariants = {
   draft: DraftEntrySchema, thread: TopLevelEntrySchema, subagent: SubagentEntryBaseSchema, refineSubagent,
 };
 
-export const WorkbenchThreadSidebarEntrySchema = z.preprocess(fromLegacyThreadIdentity, z.discriminatedUnion("entryKind", [
+export const WorkbenchThreadSidebarEntrySchema = z.preprocess(fromLegacySidebarEntry, z.discriminatedUnion("entryKind", [
   DraftEntrySchema, TopLevelEntrySchema.transform(settleWorkbenchQuestionnaireWait), SubagentEntrySchema,
 ]));
 export type WorkbenchThreadSidebarEntry = z.infer<typeof WorkbenchThreadSidebarEntrySchema>;
@@ -979,11 +995,18 @@ export const WorkbenchThreadTitleMutationResultSchema = z.object({
 export type WorkbenchThreadTitleMutationResult = z.infer<typeof WorkbenchThreadTitleMutationResultSchema>;
 
 const ProjectRequestBase = z.object({ projectId: ProjectIdSchema }).strict();
-export const WorkbenchThreadStateRequestSchema = z.preprocess(withoutLegacyProvider, z.discriminatedUnion("method", [
+/** Apps before forwarding sent `pin/set` with `pinned` (the old subagent lock). */
+function fromLegacyLockRequest(value: unknown) {
+  if (!isRecord(value) || value.method !== "workbench/thread-state/pin/set") return value;
+  const { pinned, ...rest } = value;
+  return { ...rest, method: "workbench/thread-state/forward/set", forwarded: pinned };
+}
+
+export const WorkbenchThreadStateRequestSchema = z.preprocess(value => fromLegacyLockRequest(withoutLegacyProvider(value)), z.discriminatedUnion("method", [
   ProjectRequestBase.extend({ threadId: WorkbenchThreadIdSchema, method: z.literal("workbench/thread-state/title/set"), title: z.string().trim().min(1) }),
   ProjectRequestBase.extend({ threadId: WorkbenchThreadIdSchema, method: z.literal("workbench/thread-state/title/dismiss"), title: z.string().trim().min(1) }),
-  /** Locks a subagent; sidebar-thread pins are app-owned and never reach daemons. */
-  ProjectRequestBase.extend({ threadId: WorkbenchThreadIdSchema, method: z.literal("workbench/thread-state/pin/set"), pinned: z.boolean() }),
+  /** Forwards a subagent to the user or takes it back; sidebar-thread pins are app-owned and never reach daemons. */
+  ProjectRequestBase.extend({ threadId: WorkbenchThreadIdSchema, method: z.literal("workbench/thread-state/forward/set"), forwarded: z.boolean() }),
   ProjectRequestBase.extend({ threadId: WorkbenchThreadIdSchema, method: z.literal("workbench/thread-state/settle") }),
   ProjectRequestBase.extend({ threadId: WorkbenchThreadIdSchema, method: z.literal("workbench/thread-state/restore") }),
   ProjectRequestBase.extend({ threadId: WorkbenchThreadIdSchema, method: z.literal("workbench/thread-state/status/set"), status: z.enum(["needsAttention", "completed", "stopped"]) }),
@@ -1034,17 +1057,36 @@ export function resolveWorkbenchThreadTitle({
 type SidebarRow = WorkbenchThreadSidebarRow;
 type TopLevelSidebarRow = Extract<SidebarRow, { entryKind: "thread" }>;
 
+/**
+ * The name a managed subagent's instructions and tools are built for; null for threads and forwarded subagents, which work
+ * with the user under a top-level agent's instructions and tools.
+ */
+export function getManagedSubagentName(entry: SidebarRow | WorkbenchThreadSidebarEntry | null | undefined) {
+  return isManagedSubagent(entry) ? entry.name : null;
+}
+
+/** A subagent its parent manages: every subagent until it is forwarded to the user. */
+export function isManagedSubagent<Entry extends { entryKind: string; forwarded?: boolean }>(
+  entry: Entry | null | undefined,
+): entry is Extract<Entry, { entryKind: "subagent" }> {
+  return entry?.entryKind === "subagent" && !entry.forwarded;
+}
+
 export function getThreadSidebarGroup(entry: SidebarRow): WorkbenchThreadSidebarGroup {
   if (entry.entryKind !== "subagent" && entry.metadata.archived) return "archived";
   if (entry.entryKind !== "draft" && entry.lifecycle.settled) return "settled";
-  if (entry.entryKind !== "subagent" && entry.metadata.snoozed) return "snoozed";
-  const pinned = entry.entryKind === "subagent" ? entry.pinned : entry.metadata.pinned;
-  return pinned ? "pinned" : "main";
+  if (entry.entryKind === "subagent") return "main";
+  if (entry.metadata.snoozed) return "snoozed";
+  return entry.metadata.pinned ? "pinned" : "main";
 }
 
-/** An active-list thread tucked into the Working section for its turn: working and unpinned. */
+/**
+ * An active-list thread tucked into the Working section for its turn: working and unpinned, with no forwarded subagent
+ * needing attention under it.
+ */
 export function isThreadTuckedForTurn(entry: SidebarRow | undefined) {
-  return entry?.entryKind === "thread" && entry.lifecycle.kind === "working" && getThreadSidebarGroup(entry) === "main";
+  return entry?.entryKind === "thread" && entry.lifecycle.kind === "working" && getThreadSidebarGroup(entry) === "main"
+    && !entry.forwardedAttention;
 }
 
 export function hasUnarchivedSidebarWork(entries: readonly SidebarRow[]) {

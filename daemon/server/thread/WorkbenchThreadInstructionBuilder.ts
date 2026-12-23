@@ -3,7 +3,8 @@
  * - WorkbenchThreadInstructionRequest: what a provider knows about one launch; the builder supplies roots, origin and tools.
  * - WorkbenchThreadInstructionBuilderPorts: project roots, the thread's workflows, tool catalogue, capabilities, local origin and the thread's pins.
  * - default WorkbenchThreadInstructionBuilder: own building a managed thread's instructions (with its frozen skill list) and activated
- *   skill bodies, pinning what each build delivers (later, for builds made before the thread had an id), rendering agent message tool markup (and templated messages' selectors) for a recipient, rendering one Library instruction file
+ *   skill bodies, pinning what each build delivers (later, for builds made before the thread had an id), switching a thread's workflow
+ *   mid-session (its text and gates), rendering agent message tool markup (and templated messages' selectors) for a recipient, rendering one Library instruction file
  *   for a thread, rebuilding a stored prefix's hash, and showing what a thread was last given.
  */
 import type { WorkbenchLocalCapabilitySettings, WorkbenchProjectRoot } from "workbench-shared/types";
@@ -94,6 +95,28 @@ export default class WorkbenchThreadInstructionBuilder {
       this.#context(request).then(context => createManagedThreadFilter(context, () => this.ports.readLocalCapabilities())),
     ]);
     return (filter(template, `instruction:${relativePath}`) ?? "").trim();
+  }
+
+  /**
+   * A thread switched workflows mid-session (a subagent forwarded or taken back): the new workflow's text as the thread reads
+   * it now, with that workflow's modes and checklists pinned so its gates follow at once. Its prefix stays as delivered until
+   * its next fresh session builds the new one. Null when the thread was never pinned.
+   */
+  async switchWorkflow(threadId: string, workflowId: string, subagentName: string | null) {
+    const delivered = await this.ports.pins.readPrefix(threadId);
+    if (!delivered) return null;
+    const context = {
+      ...delivered.context, workflowIds: [workflowId], subagentName,
+      readInstructionTools: () => this.ports.readInstructionTools(),
+    };
+    const capabilities = () => this.ports.readLocalCapabilities();
+    const [built, filter, template] = await Promise.all([
+      workbenchPromptFiles.buildWorkbenchManagedThreadInstructions(context, capabilities),
+      createManagedThreadFilter(context, capabilities),
+      workbenchPromptFiles.readWorkbenchLibraryInstruction(`wb/workflows/${workflowId.toUpperCase()}.md`),
+    ]);
+    await this.ports.pins.pin(threadId, { base: built.overlayLayers, prefix: { hash: delivered.hash, context: delivered.context } });
+    return (filter(template, `workflow:${workflowId}`) ?? "").trim();
   }
 
   /** Templated agent message text as this recipient's instructions would read: comments, selectors and tool markup resolved. */

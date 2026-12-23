@@ -10,5 +10,5 @@ When the task cannot continue without it, slice it to the user:
 2. <tool id="task_slice" /> with a short title and a brief defined by edges only: goal, inputs and outputs, interfaces, files to read, checks. Never the stopped output.
 3. Wait with <tool id="subagent_wait" /> `sliceIds` set to the printed slice id; it needs no Feature Activation.
 
-The user owns the slice and the locked subagents they run it on: you cannot message, stop or settle them, and its files stay off-limits until it resolves. When the wait returns, review the work before proposing.
+The user owns the slice and the sealed subagents they run it on: you cannot message, stop or settle them, and its files stay off-limits until the user resolves it, even after a run ends. When the wait returns, review the work before proposing.
 </docs>

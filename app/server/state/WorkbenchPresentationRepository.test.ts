@@ -326,23 +326,25 @@ test("home folders survive reopen, pass a launched draft's spot to its thread, a
   }
 });
 
-test("a promoted thread joins its parent's folder once, and stays where the user moves it after", async () => {
+test("a promoted thread joins its parent's folder once, stays top level without one, and stays where the user moves it after", async () => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-presentation-promotions-");
   const repository = new WorkbenchPresentationRepository({ databasePath: path.join(temporary.path, "presentation.sqlite3") });
   const promote = (threadId: string, parentThreadId: string) => repository.mutate({ kind: "groupPromotedThreads", promotions: [{
     threadId: WorkbenchThreadIdSchema.parse(threadId), parentThreadId: WorkbenchThreadIdSchema.parse(parentThreadId),
-    folderId: crypto.randomUUID(), title: "Parent",
   }] });
   const homeKeys = () => repository.read().homeFolders?.map(folder => folder.keys) ?? [];
   try {
     await repository.start();
-    promote("child", "parent");
-    assert.deepEqual(homeKeys(), [["thread:parent", "thread:child"]], "a parent without a folder gets one for the pair");
+    promote("loner", "parent");
+    assert.deepEqual(homeKeys(), [], "a parent without a folder gets none made for it");
     repository.mutate({ kind: "editHomeFolders", expectedRevision: repository.read().revision, edit: {
-      kind: "join", folderId: repository.read().homeFolders![0]!.folderId, sourceKey: "thread:other",
+      kind: "group", folderId: crypto.randomUUID(), targetKey: "thread:parent", sourceKey: "thread:other", title: "Parent",
     } });
+    promote("loner", "parent");
+    assert.deepEqual(homeKeys(), [["thread:parent", "thread:other"]], "one seen before is never grouped later");
+    promote("child", "parent");
     promote("second", "parent");
-    assert.deepEqual(homeKeys(), [["thread:parent", "thread:child", "thread:other", "thread:second"]], "a later child joins the parent's folder");
+    assert.deepEqual(homeKeys(), [["thread:parent", "thread:other", "thread:child", "thread:second"]], "children join the parent's folder");
     repository.mutate({ kind: "editHomeFolders", expectedRevision: repository.read().revision, edit: { kind: "leave", sourceKey: "thread:child" } });
     const revision = repository.read().revision;
     promote("child", "parent");

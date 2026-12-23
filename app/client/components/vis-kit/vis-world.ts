@@ -4,7 +4,8 @@
  *   tab's, each with its Git, checkout version and capability rows), projects with folders per device,
  *   git facts, sidebar threads (any status, settled, archived, snoozed, event-listening, with claims, todos, plan overlaps with other
  *   threads, a questionnaire the agent waits on and live runtime facts), unsent drafts, saved section and cross-project home
- *   sidebar folders, and stats sections; threads may carry their agent's name.
+ *   sidebar folders, and stats sections; threads may carry their agent's name, and subagents (forwarded ones listed under
+ *   their parent's row) read through thread summaries.
  * - VisWorldDraft: one unsent new-thread draft.
  * - VisWorldPayload: one observation payload as the app server would publish it, minus its subscription envelope.
  * - default VisWorld: resolve an input into stable ids, answer workspace queries, daemon commands, thread actions,
@@ -117,8 +118,12 @@ export interface VisWorldThread {
   folder: string;
   id: string;
   title: string;
-  /** The agent's own name; unnamed when omitted. */
+  /** The agent's own name; unnamed when omitted. A subagent's name comes from its parent. */
   name?: string;
+  /** Makes it a subagent of this thread id: never listed itself, it shows in its parent's tabs. */
+  parent?: string;
+  /** A subagent the user or its parent forwarded: listed under its parent's sidebar row. */
+  forwarded?: boolean;
   status?: "working" | "needsAttention" | "completed" | "stopped";
   settled?: boolean;
   archived?: boolean;
@@ -265,7 +270,16 @@ export default class VisWorld {
     if (index < 0 || !current) return;
     Object.assign(current, patch);
     this.threads[index] = this.visThread(current);
-    this.reconcile([this.threads[index]!.key]);
+    // A forwarded child's attention keeps its parent out of the Working section, so the parent's row changes with it.
+    const parentIndex = current.parent ? this.threads.findIndex(thread => thread.row.threadId === current.parent) : -1;
+    const parentInput = current.parent ? this.input.threads?.find(thread => thread.id === current.parent) : undefined;
+    if (parentIndex >= 0 && parentInput) this.threads[parentIndex] = this.visThread(parentInput);
+    this.reconcile(current.parent ? parentIndex >= 0 ? [this.threads[parentIndex]!.key] : [] : [this.threads[index]!.key]);
+  }
+
+  /** A thread's subagents' rows, for mounting its agent tabs. */
+  subagentRows(parent: string) {
+    return this.threads.flatMap(thread => thread.row.entryKind === "subagent" && thread.row.parentThreadId === parent ? [thread.row] : []);
   }
 
   /** Change a folder's git facts, as work on that device would. */
@@ -344,19 +358,16 @@ export default class VisWorld {
   }
 
   /**
-   * A thread appears, as a new or promoted one would. `parent` names a thread it joins: its home folder, or a new
-   * folder of the two titled after it, as an app placing a promoted subagent by its parent would.
+   * A thread appears, as a new or promoted one would. `parent` names a thread whose home folder it joins, as an app
+   * placing a promoted subagent by its parent would; a parent outside any folder leaves it top level.
    */
   addThread(thread: VisWorldThread, parent?: string) {
     (this.input.threads ??= []).push(thread);
     const added = this.visThread(thread);
     this.threads.push(added);
     const anchor = parent ? this.thread(parent) : null;
-    if (anchor) {
-      const folder = SidebarPlacement.homeFolderOf(this.placement, anchor.key);
-      this.editHomeFolders(folder ? { kind: "join", folderId: folder.folderId, sourceKey: added.key }
-        : { kind: "group", folderId: uuid(4, this.threads.length), targetKey: anchor.key, sourceKey: added.key, title: anchor.row.title });
-    }
+    const folder = anchor ? SidebarPlacement.homeFolderOf(this.placement, anchor.key) : null;
+    if (folder) this.editHomeFolders({ kind: "join", folderId: folder.folderId, sourceKey: added.key });
     this.reconcile([added.key]);
   }
 
@@ -398,6 +409,7 @@ export default class VisWorld {
 
   /** The app server's answer to the viewer's thread action: the change it makes, and whether it accepted it. */
   threadAction(threadId: string, action: SidebarThreadAction) {
+    if (action.kind === "promote") return this.promoteSubagent(threadId);
     const thread = this.thread(threadId);
     const intent = resolveSidebarIntent({ kind: "thread", threadId, action }, this.listing());
     const next = thread && intent?.row ? intent.row(thread.key, thread.row) : null;
@@ -409,6 +421,25 @@ export default class VisWorld {
       settled: next.lifecycle.settled, archived: next.metadata.archived, pinned: next.metadata.pinned, snoozed: next.metadata.snoozed,
     });
     this.reconcile([thread.key]);
+    return true;
+  }
+
+  /** A forwarded subagent leaves its parent as a top-level thread, joining a folder with the parent as the app places it. */
+  private promoteSubagent(threadId: string) {
+    const input = this.input.threads?.find(thread => thread.id === threadId);
+    if (!input?.parent || !input.forwarded || input.settled) return false;
+    const { parent, forwarded: _forwarded, ...promoted } = input;
+    // A subagent is never placed, so it leaves without a folder edit.
+    this.threads = this.threads.filter(thread => thread.row.threadId !== threadId);
+    this.input.threads = this.input.threads?.filter(thread => thread !== input);
+    this.addThread(promoted, parent);
+    // The parent's attention fact counts its forwarded children, so its row changes with them.
+    const parentIndex = this.threads.findIndex(thread => thread.row.threadId === parent);
+    const parentInput = this.input.threads?.find(thread => thread.id === parent);
+    if (parentIndex >= 0 && parentInput) {
+      this.threads[parentIndex] = this.visThread(parentInput);
+      this.reconcile([this.threads[parentIndex]!.key]);
+    }
     return true;
   }
 
@@ -445,13 +476,19 @@ export default class VisWorld {
     const now = Math.floor(Date.now() / 1_000) * 1_000;
     const folder = this.folder(thread.folder);
     const threadId = WorkbenchThreadIdSchema.parse(thread.id);
+    if (thread.parent) return { folder, row: this.subagentRow(thread, folder, now), requiredTodos: thread.requiredTodos ?? 0, key: `subagent:${thread.id}` };
+    const pending = thread.pendingQuestionnaire;
     const row = WorkbenchThreadSidebarThreadRowSchema.parse({
       activityAt: now - (thread.minutesAgo ?? 1) * 60_000, entryKind: "thread", title: thread.title,
       ...(thread.name ? { name: thread.name } : {}),
-      provider: "codex", threadId, lifecycle: lifecycleFor(thread.status ?? "completed", Boolean(thread.settled)),
+      provider: "codex", threadId,
+      lifecycle: pending ? { kind: "needsAttention", reason: "pendingInput", requestKey: pending.id, settled: false }
+        : lifecycleFor(thread.status ?? "completed", Boolean(thread.settled)),
+      ...(pending ? { pendingQuestionnaire: { itemId: null, request: pending, requestKey: pending.id, turnId: null } } : {}),
       metadata: thread.archived ? { archived: true, pinned: false, snoozed: false }
         : { archived: false, pinned: Boolean(thread.pinned), snoozed: Boolean(thread.snoozed) },
       ...(thread.listening ? { listening: true, ...thread.status === "working" ? {} : { waitingFor: "events" } } : {}),
+      ...this.forwardedFold(thread.id),
       ...(thread.claimedPaths?.length ? { gitArc: {
         phase: "active", checkpointCommit: sha(`${thread.id}/checkpoint`), claimCount: thread.claimedPaths.length, proposals: [],
       } } : {}),
@@ -462,9 +499,44 @@ export default class VisWorld {
     };
   }
 
+  /** What the daemon folds onto a parent's row for its unsettled forwarded children. */
+  private forwardedFold(parentId: string) {
+    const forwarded = (this.input.threads ?? []).filter(child => child.parent === parentId && child.forwarded && !child.settled);
+    return {
+      ...(forwarded.length ? { forwardedSubagents: forwarded.map(child => WorkbenchThreadIdSchema.parse(child.id)) } : {}),
+      ...(forwarded.some(child => child.pendingQuestionnaire || child.status === "needsAttention") ? { forwardedAttention: true } : {}),
+    };
+  }
+
+  /** A subagent's lean row, as a summary lease reads it. */
+  private subagentRow(thread: VisWorldThread, folder: Folder, now: number) {
+    const siblings = (this.input.threads ?? []).filter(candidate => candidate.parent === thread.parent);
+    const pending = thread.pendingQuestionnaire;
+    const lifecycle = pending
+      ? { kind: "needsAttention", reason: "pendingInput", requestKey: pending.id, settled: false }
+      : lifecycleFor(thread.status ?? "completed", Boolean(thread.settled));
+    return WorkbenchThreadSidebarThreadRowSchema.parse({
+      activityAt: now - (thread.minutesAgo ?? 1) * 60_000, entryKind: "subagent", title: thread.title,
+      name: thread.name ?? "Helper", createdAt: now - 3_600_000, cwd: folder.input.path,
+      directSubagentIndex: Math.max(0, siblings.indexOf(thread)), lifecycle,
+      parentThreadId: WorkbenchThreadIdSchema.parse(thread.parent), forwarded: Boolean(thread.forwarded) && !lifecycle.settled,
+      profileId: "vis", profileName: "Codex", projectId: folder.projectId, provider: "codex",
+      threadId: WorkbenchThreadIdSchema.parse(thread.id), updatedAt: now,
+      ...(pending ? { pendingQuestionnaire: { itemId: null, request: pending, requestKey: pending.id, turnId: null } } : {}),
+      ...(thread.claimedPaths?.length ? { gitArc: {
+        phase: "active", checkpointCommit: sha(`${thread.id}/checkpoint`), claimCount: thread.claimedPaths.length, proposals: [],
+      } } : {}),
+    });
+  }
+
+  /** Listed threads: subagents live in their parent's tabs, and forwarded ones under its row. */
+  private listed() {
+    return this.threads.filter(thread => thread.row.entryKind === "thread");
+  }
+
   private rows(): WorkbenchLogicalThreadRow[] {
     return [
-      ...this.threads.map(({ folder, row }) => ({
+      ...this.listed().map(({ folder, row }) => ({
         logicalProjectId: folder.logicalProjectId, location: { daemonId: folder.daemon.id, projectId: folder.projectId },
         hostname: folder.daemon.hostname, rootPath: folder.input.path, entry: row,
       })),
@@ -501,7 +573,7 @@ export default class VisWorld {
   }
 
   private listing(): WorkbenchThreadListing {
-    const members = [...this.threads.map(thread => this.member(thread)), ...this.drafts.map(draft => this.draftMember(draft))];
+    const members = [...this.listed().map(thread => this.member(thread)), ...this.drafts.map(draft => this.draftMember(draft))];
     return {
       members: Object.fromEntries(members.map(member => [member.key, member])),
       rows: this.rows(), placement: this.placement, archivedCount: 0,
@@ -509,11 +581,14 @@ export default class VisWorld {
     };
   }
 
+  /** As the app server's membership projection builds it, carrying the parent row's forwarded children. */
   private member({ folder, row, key }: VisThread) {
+    const forwarded = row.entryKind === "thread" ? row.forwardedSubagents ?? [] : [];
     return {
       key, homeKey: key, logicalProjectId: folder.logicalProjectId, location: { daemonId: folder.daemon.id, projectId: folder.projectId },
       hostname: folder.daemon.hostname, rootPath: folder.input.path, title: row.title, activityAt: row.activityAt,
       ref: { kind: "thread" as const, threadId: row.threadId, provider: row.provider },
+      ...(forwarded.length ? { forwardedSubagents: forwarded } : {}),
     };
   }
 
@@ -555,7 +630,7 @@ export default class VisWorld {
         const inQuery = ({ folder }: { folder: Folder }) => !query.projects
           || query.projects.some(project => project.kind === "logical" ? project.projectId === folder.logicalProjectId
             : project.location.daemonId === folder.daemon.id && project.location.projectId === folder.projectId);
-        const listed = this.threads.filter(inQuery);
+        const listed = this.listed().filter(inQuery);
         const listedDrafts = this.drafts.filter(inQuery);
         const keys = new Set([...listed, ...listedDrafts].map(item => item.key));
         const placed = SidebarPlacement.keys(this.placement).filter(key => !keys.has(key))
@@ -732,6 +807,19 @@ export default class VisWorld {
         if (!threadId || typeof params.title !== "string" || !params.title.trim()) return null;
         this.updateThread(threadId, { title: params.title.trim() });
         return { ok: true, threadId, title: params.title.trim() };
+      }
+      case "workbench/thread-state/forward/set": {
+        const threadId = typeof params.threadId === "string" ? params.threadId : null;
+        const input = threadId ? this.input.threads?.find(thread => thread.id === threadId && thread.parent) : null;
+        if (!threadId || !input) return null;
+        this.updateThread(threadId, { forwarded: Boolean(params.forwarded) });
+        return { ok: true };
+      }
+      case "workbench/thread-state/settle": case "workbench/thread-state/restore": {
+        const threadId = typeof params.threadId === "string" ? params.threadId : null;
+        if (!threadId || !this.input.threads?.some(thread => thread.id === threadId && thread.parent)) return null;
+        this.updateThread(threadId, { settled: method === "workbench/thread-state/settle" });
+        return { ok: true };
       }
       case "git/arc/proposal/read": {
         const proposal = this.input.threads?.flatMap(thread => thread.proposals ?? [])

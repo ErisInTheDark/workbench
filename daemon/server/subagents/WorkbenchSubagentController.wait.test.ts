@@ -244,7 +244,7 @@ for (const order of ["child-first", "parent-first", "during-read", "cancel", "re
     if (order !== "parent-first") await Promise.race([subscribed.promise, parentWait]);
     stateListener?.(projectId, {
       ...record, entryKind: "subagent", provider: "codex", threadId: childId,
-      activityAt: 1, pinned: false,
+      activityAt: 1, forwarded: false,
       lifecycle: { kind: "completed", reason: "agentCompleted", settled: false, agent: { agentStatus: "completed" } },
     });
     const result = await parentWait;
@@ -271,7 +271,7 @@ test("a child compacting after its turn ended keeps the wait open until the comp
     threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId), projectId, projectRoot: cwd, bindings: [],
   });
   const entry: WorkbenchThreadSidebarEntry = {
-    ...record, entryKind: "subagent", provider: "codex", threadId: childId, activityAt: 1, pinned: false,
+    ...record, entryKind: "subagent", provider: "codex", threadId: childId, activityAt: 1, forwarded: false,
     lifecycle: { kind: "needsAttention", reason: "interrupted", settled: false, turnId: fixtureIdentitySchemas.WorkbenchTurnIdSchema.parse("ended-turn") },
   };
   let compacting = true;

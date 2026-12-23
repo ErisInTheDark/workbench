@@ -26,7 +26,7 @@ import {
 } from "workbench-shared/workbench/identity";
 import type { WorkbenchProviderObservation } from "workbench-shared/workbench/provider/provider-observation";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
-import { WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
+import { getManagedSubagentName, WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
 import type WorkbenchAgentContextController from "../agent/WorkbenchAgentContextController";
 import type WorkbenchProviderDispatcher from "../providers/WorkbenchProviderDispatcher";
 import type WorkbenchThreadIdentityController from "./WorkbenchThreadIdentityController";
@@ -524,7 +524,7 @@ export default class WorkbenchThreadStateFeature {
     const selection = await this.controller.readComposerProfileSnapshot(target.slot, harness);
     if (!selection) throw new Error("The thread has no available daemon composer profile.");
     const entry = await this.controller.getThreadEntry(target.projectId, target.slot.threadId);
-    return { selection, subagentName: entry?.entryKind === "subagent" ? entry.name : null, cwd: target.cwd, projectId: target.projectId };
+    return { selection, subagentName: getManagedSubagentName(entry), cwd: target.cwd, projectId: target.projectId };
   }
 
   async captureCreationProfile(harness: WorkbenchHarness | undefined, cwd: string, source: WorkbenchThreadCreationProfile) {
@@ -741,7 +741,7 @@ export default class WorkbenchThreadStateFeature {
         activityAt: provider?.activityAt ?? relationship.updatedAt, createdAt: relationship.createdAt, cwd: relationship.cwd,
         directSubagentIndex: relationship.directSubagentIndex, entryKind: "subagent", provider: harness, threadId: relationship.threadId,
         lifecycle, name: relationship.name,
-        parentThreadId: relationship.parentThreadId, pinned: false, profileId: relationship.profileId, profileName: relationship.profileName,
+        parentThreadId: relationship.parentThreadId, forwarded: false, profileId: relationship.profileId, profileName: relationship.profileName,
         ...(relationship.parent ? { parentDaemonId: relationship.parent.daemonId, parentHostname: relationship.parent.hostname } : {}),
         projectId, title: relationship.title, workbenchTitle: relationship.title, updatedAt: relationship.updatedAt,
       };

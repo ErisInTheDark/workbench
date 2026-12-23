@@ -1022,7 +1022,7 @@ export interface WorkbenchSubagentSummary extends WorkbenchSubagentRelationship 
   /** List-only live facts; absent elsewhere, including every wait read. */
   activity?: WorkbenchSubagentActivity;
   lifecycle?: import("./workbench/thread/thread-state.ts").WorkbenchThreadLifecycle;
-  pinned?: boolean;
+  forwarded?: boolean;
 }
 
 export interface WorkbenchSubagentPage {
@@ -1415,14 +1415,7 @@ export interface WorkbenchRouteLoadResult {
   pending?: boolean;
 }
 
-export type WorkbenchThreadIntent =
-  | { kind: "priority"; priority: "pinned" | "main" | "snoozed" }
-  | { kind: "snoozeUntil"; targetThreadId: WorkbenchThreadId }
-  | { kind: "pin"; pinned: boolean }
-  | { kind: "snooze"; snoozed: boolean; requestKey?: string }
-  | { kind: "archive"; archived: boolean }
-  | { kind: "status"; status: "needsAttention" | "completed" | "stopped" }
-  | { kind: "restore" | "settle" | "stop" };
+export type WorkbenchThreadIntent = import("zod").infer<typeof import("./workbench/workspace/workspace-commands.ts").WorkspaceThreadActionSchema>["intent"];
 
 export interface WorkbenchControls {
   daemon: WorkbenchDaemonClient;

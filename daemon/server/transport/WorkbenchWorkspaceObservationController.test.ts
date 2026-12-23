@@ -234,7 +234,7 @@ test("lean rows leave out archived threads and their subagents but count them", 
     provider: "codex", threadId: WorkbenchThreadIdSchema.parse("00000002-0000-4000-8000-000000000000"),
     lifecycle: { kind: "needsAttention", reason: "noActiveTurn", settled: false }, name: "child",
     parentThreadId: archived.entryKind === "thread" ? archived.threadId : threadId,
-    pinned: false, profileId: "", profileName: "", projectId: a,
+    forwarded: false, profileId: "", profileName: "", projectId: a,
   };
   const project = { ...sidebar(a), entries: [thread(0, { previousTitles: [{ title: "old", usedAt: 1 }] }), archived, child] };
   const lean = fixture(context);

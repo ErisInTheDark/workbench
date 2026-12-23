@@ -184,12 +184,12 @@ test("the live list names only calls running two minutes or more, by item, and s
   assert.ok(!idle.includes("Running over 2m"), "nothing running long is not worth a line");
 });
 
-test("the live list names edit recency only while a child works or needs attention, and control only when locked", () => {
+test("the live list names edit recency only while a child works or needs attention, and control only when forwarded", () => {
   const now = 1_000_000;
-  const child = (name: string, lifecycle: WorkbenchSubagentSummary["lifecycle"], pinned = false): WorkbenchSubagentSummary => ({
+  const child = (name: string, lifecycle: WorkbenchSubagentSummary["lifecycle"], forwarded = false): WorkbenchSubagentSummary => ({
     createdAt: 1, cwd: ".", directSubagentIndex: 0, name, parentThreadId: WorkbenchThreadIdSchema.parse("parent"),
     profileId: "p", profileName: "p", projectId: testProjectIds.project, threadId: WorkbenchThreadIdSchema.parse(name), title: name,
-    updatedAt: 1, activityStatus: "inactive", lastActivityAt: 1, lifecycle, pinned,
+    updatedAt: 1, activityStatus: "inactive", lastActivityAt: 1, lifecycle, forwarded,
     activity: { kind: "reported", lastEditAt: now - 5_000, runningCalls: [] },
   });
   const rows = renderSubagentListOutput([
@@ -201,7 +201,7 @@ test("the live list names edit recency only while a child works or needs attenti
   const row = (name: string) => rows.find(entry => entry.startsWith(`Name: ${name}\n`)) ?? "";
   for (const name of ["Posy", "Hazel"]) assert.match(row(name), /Last edit: /u, name);
   for (const name of ["Aspen", "Lost"]) assert.doesNotMatch(row(name), /Last edit/u, name);
-  assert.match(row("Hazel"), /Control: Locked/u);
+  assert.match(row("Hazel"), /Control: Forwarded/u);
   assert.doesNotMatch(row("Posy"), /Control/u, "parent control is the default, so it is never stated");
 });
 

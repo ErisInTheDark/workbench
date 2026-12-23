@@ -162,7 +162,7 @@ test("project layout keys stay aligned when non-layout rows precede reorderable 
     lifecycle: working("child-turn"),
     name: "child",
     parentThreadId: fixtureIdentityValues.WorkbenchThreadId["parent"],
-    pinned: false,
+    forwarded: false,
     profileId: "default",
     profileName: "Default",
     projectId: fixtureIdentityValues.ProjectId["project"],

@@ -1,4 +1,4 @@
-/* No production exports. Tests protect sidebar rows staying list-rendering only: per-thread detail and claim paths never ride a row, older daemons' path rows still count, and subagents fold into their parent's claims instead of listing. */
+/* No production exports. Tests protect sidebar rows staying list-rendering only: per-thread detail and claim paths never ride a row, older daemons' path rows still count, and subagents fold into their parent's claims and forwarded children instead of listing. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { WorkbenchThreadIdSchema } from "../identity.ts";
@@ -51,6 +51,28 @@ test("subagents never list as sidebar rows; their parent carries only its direct
   assert.deepEqual(parent.entryKind === "thread" ? parent.subagentClaims?.map(({ name, claimCount }) => [name, claimCount]) : null,
     [["Zed", 1]]);
   assert.equal(projectSidebarRowSnapshot(snapshot), snapshot, "folded snapshots re-project by identity, keeping their claims");
+});
+
+test("a parent row lists its unsettled forwarded children and whether one needs attention", () => {
+  const forwarded = (threadId: string, name: string, lifecycle: object, parentThreadId = parentId) =>
+    ({ ...subagent(threadId, name, parentThreadId, null), forwarded: true, lifecycle }) as unknown as WorkbenchThreadSidebarEntry;
+  const working = { kind: "working", settled: false };
+  const project = (entries: unknown[]) => projectSidebarRowSnapshot({
+    projectId: "project", revision: 1, freshness: "fresh", error: null, entries: [thread(), ...entries],
+  } as never).entries[0]!;
+  const quiet = project([
+    forwarded(id(2), "Nova", working),
+    forwarded(id(3), "Gone", { kind: "completed", settled: true }),
+    forwarded(id(4), "Other", working, id(9)),
+    { ...subagent(id(5), "Managed", parentId, null), forwarded: false, lifecycle: { kind: "needsAttention", settled: false } },
+  ]);
+  assert.ok(quiet.entryKind === "thread");
+  assert.deepEqual(quiet.forwardedSubagents, [id(2)], "settled, unforwarded and other parents' children stay off");
+  assert.equal(quiet.forwardedAttention, undefined, "an unforwarded child's attention is its parent's own business");
+  const asking = project([forwarded(id(2), "Nova", working), forwarded(id(6), "Kiko", { kind: "needsAttention", settled: false })]);
+  assert.ok(asking.entryKind === "thread");
+  assert.deepEqual(asking.forwardedSubagents, [id(2), id(6)]);
+  assert.equal(asking.forwardedAttention, true);
 });
 
 test("re-projecting unchanged full entries keeps every row's identity, so keyed diffs skip them", () => {

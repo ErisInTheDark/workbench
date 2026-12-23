@@ -3,8 +3,9 @@
  * - WorkbenchTaskSliceRuns: the subagent, Git arc and lifecycle ports a slice runs through.
  * - WorkbenchTaskSliceWaitResult: how a waited-on slice ended.
  * - default WorkbenchTaskSliceController: own each task an agent sliced up to the user: record it with the provider's stop and
- *   fence the claims it holds, run it as one locked subagent at a time (claims move to the run and back when it stops), resolve it
- *   when a run completes or the user marks it done or drops it, and wake the agent waiting on it, which needs attention meanwhile.
+ *   fence the claims it holds, run it as one forwarded subagent at a time, sealed from every agent while its slice is pending
+ *   (claims move to the run and stay there), and only when the user marks it done or drops it settle the run with everything it
+ *   holds back to the agent, resolve it, and wake the agent waiting on it, which needs attention meanwhile.
  */
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -34,14 +35,18 @@ function runName(taken: ReadonlySet<string>) {
 }
 
 export interface WorkbenchTaskSliceRuns {
-  /** Creates an unlocked child of `parentThreadId` running `message`; returns its thread id. */
+  /** Creates a child of `parentThreadId` running `message`; returns its thread id. */
   create(input: { parentThreadId: WorkbenchThreadId; cwd: string; profileId: string; name: string; title: string; message: string }): Promise<WorkbenchThreadId>;
   /** Names the parent's unsettled children hold. */
   unsettledNames(parentThreadId: WorkbenchThreadId, projectId: ProjectId): Promise<ReadonlySet<string>>;
   name(parentThreadId: WorkbenchThreadId, projectId: ProjectId, threadId: WorkbenchThreadId): Promise<string | null>;
   transferClaims(input: { parentThreadId: WorkbenchThreadId; cwd: string; childName: string; paths: readonly string[] }): Promise<void>;
-  adoptClaims(input: { parentThreadId: WorkbenchThreadId; cwd: string; childName: string; paths: readonly string[] }): Promise<void>;
-  lock(projectId: ProjectId, threadId: WorkbenchThreadId, locked: boolean): Promise<void>;
+  /** Forwards the run to the user; it stays forwarded until it settles. */
+  forward(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<void>;
+  /** Whether the run finished its turn (completed or stopped), and whether it completed. */
+  outcome(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<"working" | "completed" | "stopped">;
+  /** Settles the run with handover: its claims, stash and todos return to the parent. */
+  settle(input: { parentThreadId: WorkbenchThreadId; projectId: ProjectId; cwd: string; threadId: WorkbenchThreadId }): Promise<void>;
   stop(threadId: WorkbenchThreadId): Promise<void>;
 }
 
@@ -122,49 +127,56 @@ export default class WorkbenchTaskSliceController {
     return slice.id;
   }
 
+  /** Whether `threadId` runs one of the parent's pending slices: sealed from every agent until the user resolves it. */
+  async sealedRun(parentThreadId: WorkbenchThreadId, threadId: WorkbenchThreadId) {
+    return (await this.read(parentThreadId)).some(slice => isWorkbenchTaskSlicePending(slice) && slice.runThreadId === threadId);
+  }
+
   async start(threadId: string, sliceId: string, input: { profileId: string; brief: string }) {
     const owner = await this.#owner(threadId);
     const slice = await this.#pending(owner.threadId, sliceId);
-    if (slice.runThreadId) throw new Error("Stop the subagent running this slice before starting another.");
+    if (slice.runThreadId) {
+      if (await this.ports.runs.outcome(owner.projectId, slice.runThreadId) === "working") {
+        throw new Error("Stop the subagent running this slice before starting another.");
+      }
+      // A finished run hands everything back first, so the slice's claims can move to the next run.
+      await this.ports.runs.settle({ parentThreadId: owner.threadId, projectId: owner.projectId, cwd: owner.cwd, threadId: slice.runThreadId });
+      await this.#write(owner.threadId, { kind: "setRun", threadId: owner.threadId, sliceId, runThreadId: null });
+    }
     const taken = await this.ports.runs.unsettledNames(owner.threadId, owner.projectId);
     const name = runName(taken);
     const runThreadId = await this.ports.runs.create({
       parentThreadId: owner.threadId, cwd: owner.cwd, profileId: input.profileId, name, title: slice.title,
       message: renderRunBrief(input.brief, slice.claims),
     });
-    // Locked children refuse claim moves, so claims move first.
+    // Sealed runs refuse claim moves, and a run is sealed once recorded, so claims move first.
     if (slice.claims.length) await this.ports.runs.transferClaims({ parentThreadId: owner.threadId, cwd: owner.cwd, childName: name, paths: slice.claims });
-    await this.ports.runs.lock(owner.projectId, runThreadId, true);
+    await this.ports.runs.forward(owner.projectId, runThreadId);
     await this.#write(owner.threadId, { kind: "setRun", threadId: owner.threadId, sliceId, runThreadId });
   }
 
+  /** The user stops the run; it keeps its claims, still sealed, until the user resolves the slice or starts another run. */
   async stopRun(threadId: string, sliceId: string) {
     const owner = await this.#owner(threadId);
     const slice = await this.#pending(owner.threadId, sliceId);
-    if (!slice.runThreadId) return;
-    await this.#recallRun(owner, slice, slice.runThreadId);
-    await this.#write(owner.threadId, { kind: "setRun", threadId: owner.threadId, sliceId, runThreadId: null });
+    if (slice.runThreadId) await this.ports.runs.stop(slice.runThreadId);
   }
 
+  /**
+   * The user's last step: a run, stopped first if still working, settles with handover so everything it holds returns to
+   * the parent, and the slice resolves (completed when its run completed it), waking the parent's wait.
+   */
   async resolve(threadId: string, sliceId: string, outcome: "doneByUser" | "dropped") {
     const owner = await this.#owner(threadId);
     const slice = await this.#pending(owner.threadId, sliceId);
-    if (slice.runThreadId) await this.#recallRun(owner, slice, slice.runThreadId);
-    await this.#finish(owner, sliceId, outcome, null);
-  }
-
-  /** A child's lifecycle changed: a run that completed resolves its slice; one the user stopped leaves it. */
-  async observeRun(parentThreadId: WorkbenchThreadId, runThreadId: WorkbenchThreadId, outcome: "completed" | "stopped") {
-    const owner = await this.ports.owner(parentThreadId);
-    if (!owner) return;
-    const slice = (await this.read(owner.threadId)).find(candidate => isWorkbenchTaskSlicePending(candidate) && candidate.runThreadId === runThreadId);
-    if (!slice) return;
-    const runName = await this.#recallRun(owner, slice, runThreadId, false);
-    if (outcome === "stopped") {
-      await this.#write(owner.threadId, { kind: "setRun", threadId: owner.threadId, sliceId: slice.id, runThreadId: null });
-      return;
-    }
-    await this.#finish(owner, slice.id, "completed", runThreadId, runName);
+    const runThreadId = slice.runThreadId;
+    if (!runThreadId) return await this.#finish(owner, sliceId, outcome, null);
+    const ran = await this.ports.runs.outcome(owner.projectId, runThreadId);
+    if (ran === "working") await this.ports.runs.stop(runThreadId);
+    const runName = await this.ports.runs.name(owner.threadId, owner.projectId, runThreadId);
+    await this.ports.runs.settle({ parentThreadId: owner.threadId, projectId: owner.projectId, cwd: owner.cwd, threadId: runThreadId });
+    const completed = outcome === "doneByUser" && ran === "completed";
+    await this.#finish(owner, sliceId, completed ? "completed" : outcome, completed ? runThreadId : null, completed ? runName : null);
   }
 
   /**
@@ -206,15 +218,6 @@ export default class WorkbenchTaskSliceController {
       }
       if (attention && turnId) await this.ports.reportWait(owner.projectId, owner.threadId, attention, null);
     }
-  }
-
-  /** Stops a run if it still works and brings its claims back under the slice's fence; returns its name. */
-  async #recallRun(owner: SliceOwner, slice: WorkbenchTaskSlice, runThreadId: WorkbenchThreadId, stop = true) {
-    const name = await this.ports.runs.name(owner.threadId, owner.projectId, runThreadId);
-    await this.ports.runs.lock(owner.projectId, runThreadId, false);
-    if (stop) await this.ports.runs.stop(runThreadId);
-    if (name && slice.claims.length) await this.ports.runs.adoptClaims({ parentThreadId: owner.threadId, cwd: owner.cwd, childName: name, paths: slice.claims });
-    return name;
   }
 
   async #finish(owner: SliceOwner, sliceId: string, state: Exclude<WorkbenchTaskSliceState, "pending">, completedByThreadId: WorkbenchThreadId | null, runName: string | null = null) {

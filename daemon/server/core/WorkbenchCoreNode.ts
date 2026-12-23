@@ -35,7 +35,7 @@ import WorkbenchCoreNetworkFeature from "./WorkbenchCoreNetworkFeature";
 import createWorkbenchCoreTaskSlices from "./WorkbenchCoreTaskSlices";
 import type WorkbenchTaskSliceController from "../thread/WorkbenchTaskSliceController";
 import WorkbenchProjectCreationController from "../project/WorkbenchProjectCreationController";
-import { WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
+import { getManagedSubagentName, WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
 import { WorkbenchThreadEventHold } from "workbench-shared/workbench/thread/thread-event-hold";
 import WorkbenchHarnessController from "../providers/WorkbenchHarnessController";
 import { isThreadStatusActive } from "workbench-shared/workbench/thread/thread-runtime-state";
@@ -251,7 +251,7 @@ function createWorkbenchCoreFeature(
     renderAgentMessage: async (harness, threadId, { template, ...message }, messageContext) => {
       if (template) {
         const [identity, entry] = await Promise.all([lookup.identity(threadId), lookup.entry(threadId)]);
-        const subagentName = messageContext?.subagentName ?? (entry?.entryKind === "subagent" ? entry.name : null);
+        const subagentName = messageContext?.subagentName ?? getManagedSubagentName(entry);
         return {
           ...message,
           message: await threadInstructions.renderAgentTemplate(message.message, {
@@ -378,7 +378,7 @@ function createWorkbenchCoreFeature(
   const collaboration = new WorkbenchCoreSubagentsFeature({
     network, workbenchOrigin: context.localDaemonOrigin,
     database, transcript, identities: threadIdentity, lookup, projectCatalog, profileStore, threadState: threadStateFeature, facts, gitArc,
-    accountLimits,
+    accountLimits, threadInstructions,
     compaction: {
       isCompacting: async threadId => (await summaries.read(threadId))?.summary.facts.compacting === true,
       subscribe: listener => summaries.subscribe(listener),
@@ -392,7 +392,7 @@ function createWorkbenchCoreFeature(
     taskSlices: () => taskSlicesBuilt,
   });
   const { subagents, messages, queues } = collaboration;
-  const { controller: taskSlices, stop: stopObservingTaskSliceRuns } = createWorkbenchCoreTaskSlices({
+  const taskSlices = createWorkbenchCoreTaskSlices({
     database, lookup, gitArc, subagents, threadState: threadStateController,
     // Only the user's recall of a run stops it.
     stopThread: threadId => threadActions.stopThread(threadId, "userStopped"),
@@ -780,7 +780,7 @@ function createWorkbenchCoreFeature(
       busyThreads.dispose();
       mcpProjectServers.dispose();
       stopFollowingSubscribedThreads();
-      stopObservingTaskSliceRuns();
+      collaboration.forwarding.dispose();
       summaries.dispose();
       facts.disposeVis();
       continuations.dispose();

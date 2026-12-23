@@ -457,6 +457,8 @@ export const WorkspaceThreadMemberSchema = z.object({
   ])),
   /** Direct subagents holding active claims; their own rows are not listed, so the parent row carries their claims. */
   subagentClaims: WorkbenchSidebarSubagentClaimsSchema.optional(),
+  /** Direct subagents forwarded to the sidebar, listed under this row; their rows come from thread summaries. */
+  forwardedSubagents: z.array(WorkbenchThreadIdSchema).optional(),
 }).strict();
 export type WorkspaceThreadMember = z.infer<typeof WorkspaceThreadMemberSchema>;
 const placementKey = CanonicalThreadDisplayKeySchema;

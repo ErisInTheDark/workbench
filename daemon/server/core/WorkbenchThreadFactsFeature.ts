@@ -135,7 +135,8 @@ export default class WorkbenchThreadFactsFeature {
       readThreadKind: async threadId => {
         const entry = await lookup.entry(threadId);
         if (!entry) return null;
-        if (entry.entryKind === "subagent") return "subagent";
+        // A forwarded subagent works with the user, under the user's workflow.
+        if (entry.entryKind === "subagent") return entry.forwarded ? "thread" : "subagent";
         return (await lookup.identity(threadId))?.projectId === DAEMON_PROJECT_ID ? "daemon" : "thread";
       },
       readSkills: threadId => this.readThreadSkills(threadId),

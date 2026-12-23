@@ -122,7 +122,6 @@ export default class WorkbenchSubagentFeature {
       messageWaits: context.messageWaits,
       threadState: context.threadState,
       stopThread: context.stopThread,
-      promoteThread: context.promoteThread,
       networkHistory: context.networkHistory,
       pendingInputs,
       decisions: context.decisions,
@@ -155,6 +154,8 @@ export default class WorkbenchSubagentFeature {
       decisions: context.decisions,
       taskSlices: context.taskSlices,
       readLimits: context.readLimits,
+      noticeParent: (parentThreadId, text) => void context.notify(parentThreadId, text).catch((error: unknown) =>
+        logProcess({ source: "SUBAGENT", subject: `${parentThreadId} parent notice`, status: "failed", error })),
     });
     this.attention = new WorkbenchSubagentAttention({
       subscribe: listener => context.threadState.subscribe(listener),
@@ -172,6 +173,13 @@ export default class WorkbenchSubagentFeature {
         return await context.provider(harness).threads.readLatest(threadId);
       },
       tellParent: context.tellParent,
+      // Next-input notices reach only threads on this daemon.
+      noticeParent: (entry, text) => {
+        if (entry.parentDaemonId) return;
+        void context.notify(entry.parentThreadId, text).catch((error: unknown) =>
+          logProcess({ source: "SUBAGENT", subject: `${entry.name} forwarded notice`, status: "failed", error }));
+      },
+      sealed: entry => this.controller.sealedRun(entry.parentThreadId, entry.threadId),
       log: logProcess,
     });
     this.halt = new WorkbenchSubagentHalt({
@@ -206,6 +214,9 @@ export default class WorkbenchSubagentFeature {
     return this.controller.handleRequest(request, signal, invocation);
   }
   listRelationships(projectId: ProjectId) { return this.store.list({ projectId }); }
+  sealedRun(parentThreadId: WorkbenchThreadId, threadId: WorkbenchThreadId) { return this.controller.sealedRun(parentThreadId, threadId); }
+  settleSliceRun(...input: Parameters<WorkbenchSubagentController["settleSliceRun"]>) { return this.controller.settleSliceRun(...input); }
+  promoteForUser(projectId: ProjectId, threadId: WorkbenchThreadId) { return this.controller.promoteForUser(projectId, threadId); }
   /** The thread stopped or ran out of usage: its subagents that would run again stop too, and it hears which at its next input. */
   haltChildren(parentThreadId: WorkbenchThreadId, cause: SubagentHaltCause) { return this.halt.haltChildren(parentThreadId, cause); }
   /** A remote parent's halt of its children on this daemon; resolves the ones stopped. */

@@ -104,6 +104,8 @@ export const WORKBENCH_COMMAND_PRESENTATION_NAMES = [
   "subagent_wait",
   "subagent_stop",
   "subagent_settle",
+  "subagent_forward",
+  // Parents no longer promote; keeps earlier calls rendering as promote cards.
   "subagent_promote",
   "subagent_approval",
   "subagent_queue",
@@ -232,7 +234,7 @@ export interface GitCheckpointCommitCommandIntent {
 }
 
 export interface WorkbenchSubagentOperation {
-  action: "create" | "promote" | "settle" | "stop" | "wait";
+  action: "create" | "forward" | "promote" | "settle" | "stop" | "unforward" | "wait";
   message: string | null;
   name: string | null;
   profileId: string | null;
@@ -826,7 +828,8 @@ function renderSubagentQueue(action: "queue" | "dequeue", args: { [key: string]:
 }
 
 function renderSubagent(name: WorkbenchCommandPresentationName, args: { [key: string]: JsonValue | undefined }): WorkbenchCommandRoute {
-  const action = name.slice("subagent_".length) as "approval" | "create" | "dequeue" | "list" | "profiles" | "promote" | "queue" | "settle" | "stop" | "wait";
+  const named = name.slice("subagent_".length) as "approval" | "create" | "dequeue" | "forward" | "list" | "profiles" | "promote" | "queue" | "settle" | "stop" | "wait";
+  const action = named === "forward" && args.forwarded === false ? "unforward" : named;
   if (action === "queue" || action === "dequeue") return renderSubagentQueue(action, args);
   const names = readStringArray(args.names);
   const threadIds = readStringArray(args.threadIds);
@@ -844,13 +847,15 @@ function renderSubagent(name: WorkbenchCommandPresentationName, args: { [key: st
     || action === "stop"
     || action === "settle"
     || action === "promote"
+    || action === "forward"
+    || action === "unforward"
   ) {
     const userVisibleSimpleVersion = action === "create"
       ? readString(args.userVisibleSimpleVersion)
       : null;
     const ongoing = {
-      create: "Creating subagent", promote: "Promoting subagents", settle: "Settling subagents", stop: "Stopping subagents",
-      wait: "Waiting for subagents",
+      create: "Creating subagent", forward: "Forwarding subagents", promote: "Promoting subagents", settle: "Settling subagents",
+      stop: "Stopping subagents", unforward: "Taking back subagents", wait: "Waiting for subagents",
     }[action];
     return specialized("workbench-cli.subagent", {
       kind: "subagent",

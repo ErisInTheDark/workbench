@@ -78,7 +78,7 @@ test("settled names can be reserved again without losing history or accepting li
     const states = new WorkbenchThreadStateRelationalRepository(database);
     const writeState = (settled: boolean) => states.writeRecords([{
       ...active, entryKind: "subagent", provider: "codex", threadId: childThreadId,
-      activityAt: 1, pinned: false, lifecycle: { kind: "completed", reason: "agentCompleted", settled, agent: { agentStatus: "completed" } },
+      activityAt: 1, forwarded: false, lifecycle: { kind: "completed", reason: "agentCompleted", settled, agent: { agentStatus: "completed" } },
       profile: null, providerObserved: true, settledAt: settled ? 2 : null, gitHistoryCleanedAt: null,
       mcpGeneration: null,
     }]);
@@ -145,7 +145,7 @@ test("a child's commands are capped by its own parent's policy for its profile, 
       ...reserved, entryKind: "subagent",
       parentThreadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(randomUUID()),
       parentDaemonId: fixtureIdentitySchemas.DaemonIdSchema.parse(randomUUID()), parentHostname: "far",
-      provider: "codex", threadId: remoteChildThreadId, activityAt: 1, pinned: false,
+      provider: "codex", threadId: remoteChildThreadId, activityAt: 1, forwarded: false,
       lifecycle: { kind: "working", reason: "acceptedIntent", settled: false, agent: { agentStatus: "working" } },
       profile: null, providerObserved: true, settledAt: null, gitHistoryCleanedAt: null, mcpGeneration: null,
     }]);

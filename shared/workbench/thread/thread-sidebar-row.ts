@@ -9,13 +9,14 @@
  * - WorkbenchThreadSidebarRowSnapshotSchema/WorkbenchThreadSidebarRowSnapshot: one project's unarchived rows plus its archived count.
  * - WorkbenchProjectThreadRowSidebars: client store collection of row snapshots.
  * - projectSidebarRow: strip a full entry (or re-project a row) to its lean row.
- * - projectSidebarRowSnapshot: lean rows for one project's sidebar: no archived threads and no subagents, whose active claims fold onto their parents.
+ * - projectSidebarRowSnapshot: lean rows for one project's sidebar: no archived threads and no subagents, whose active
+ *   claims, forwarded ids and forwarded attention fold onto their parents.
  * - sidebarRowKey: stable row identity shared by every delta hop.
  * - coarseActivity: ten-second activity timestamps for observations.
  */
 import { z } from "workbench-shared/schema";
 import {
-  fromLegacyThreadIdentity, projectWorkbenchSidebarGitArc, settleWorkbenchQuestionnaireWait, WorkbenchSidebarGitArcSchema, WorkbenchThreadSidebarEntryVariants,
+  fromLegacySidebarEntry, projectWorkbenchSidebarGitArc, settleWorkbenchQuestionnaireWait, WorkbenchSidebarGitArcSchema, WorkbenchThreadSidebarEntryVariants,
   type WorkbenchThreadSidebarEntry, WorkbenchThreadSidebarSnapshotSchema, type WorkbenchThreadSidebarSnapshot,
 } from "./thread-state";
 import { getWorkbenchGitArcClaimCounts, getWorkbenchGitArcPlanScopeCount } from "./thread-git-arc-counts";
@@ -47,17 +48,23 @@ const lean = {
 /** Older browsers still ask for row version 2; rows no longer differ by version. */
 export const WorkbenchThreadSidebarRowVersionSchema = z.literal(2);
 const ThreadRowSchema = WorkbenchThreadSidebarEntryVariants.thread.omit(heavy)
-  .extend({ ...lean, subagentClaims: WorkbenchSidebarSubagentClaimsSchema.optional() }).strict()
+  .extend({
+    ...lean, subagentClaims: WorkbenchSidebarSubagentClaimsSchema.optional(),
+    /** Its unsettled forwarded subagents on this daemon, which the sidebar lists under it. */
+    forwardedSubagents: z.array(WorkbenchThreadIdSchema).min(1).optional(),
+    /** A subagent forwarded under this row needs attention, so the row stays in the active list while it works. */
+    forwardedAttention: z.literal(true).optional(),
+  }).strict()
   .transform(settleWorkbenchQuestionnaireWait);
 const SubagentRowSchema = WorkbenchThreadSidebarEntryVariants.subagent.omit(heavy).extend(lean).strict()
   .superRefine(WorkbenchThreadSidebarEntryVariants.refineSubagent)
   .transform(settleWorkbenchQuestionnaireWait);
-export const WorkbenchThreadSidebarRowSchema = z.preprocess(fromLegacyThreadIdentity, z.discriminatedUnion("entryKind", [
+export const WorkbenchThreadSidebarRowSchema = z.preprocess(fromLegacySidebarEntry, z.discriminatedUnion("entryKind", [
   WorkbenchThreadSidebarEntryVariants.draft, ThreadRowSchema, SubagentRowSchema,
 ]));
 export type WorkbenchThreadSidebarRow = z.infer<typeof WorkbenchThreadSidebarRowSchema>;
 /** A provider thread's or subagent's lean row; drafts have no thread of their own. */
-export const WorkbenchThreadSidebarThreadRowSchema = z.preprocess(fromLegacyThreadIdentity, z.discriminatedUnion("entryKind", [ThreadRowSchema, SubagentRowSchema]));
+export const WorkbenchThreadSidebarThreadRowSchema = z.preprocess(fromLegacySidebarEntry, z.discriminatedUnion("entryKind", [ThreadRowSchema, SubagentRowSchema]));
 export type WorkbenchThreadSidebarThreadRow = z.infer<typeof WorkbenchThreadSidebarThreadRowSchema>;
 
 export const WorkbenchThreadSidebarRowSnapshotSchema = WorkbenchThreadSidebarSnapshotSchema.extend({
@@ -121,33 +128,46 @@ function leanRow(entry: Exclude<RowSource, { entryKind: "draft" }>): WorkbenchTh
   } as WorkbenchThreadSidebarRow;
 }
 
-/** Direct subagents' active claims per parent; null when the snapshot lists no subagents (already folded). */
-function subagentClaimsByParent(entries: readonly RowSource[]) {
+/** What a parent row carries for its direct subagents, which never list as rows of their own. */
+interface SubagentFold {
+  subagentClaims?: WorkbenchSidebarSubagentClaims;
+  forwardedSubagents?: Extract<WorkbenchThreadSidebarRow, { entryKind: "subagent" }>["threadId"][];
+  forwardedAttention?: true;
+}
+
+/** Direct subagents' active claims and forwarded children per parent; null when the snapshot lists no subagents (already folded). */
+function subagentFoldsByParent(entries: readonly RowSource[]) {
   if (!entries.some(entry => entry.entryKind === "subagent")) return null;
-  const claims = new Map<string, WorkbenchSidebarSubagentClaims>();
+  const folds = new Map<string, SubagentFold>();
   for (const entry of entries) {
-    if (entry.entryKind !== "subagent" || entry.gitArc?.phase !== "active") continue;
-    const parent = claims.get(entry.parentThreadId) ?? [];
-    parent.push({
+    if (entry.entryKind !== "subagent") continue;
+    const fold = folds.get(entry.parentThreadId) ?? {};
+    if (entry.gitArc?.phase === "active") (fold.subagentClaims ??= []).push({
       threadId: entry.threadId, parentThreadId: entry.parentThreadId, name: entry.name, title: entry.title,
       directSubagentIndex: entry.directSubagentIndex, claimCount: getWorkbenchGitArcClaimCounts(entry.gitArc).claimed,
     });
-    claims.set(entry.parentThreadId, parent);
+    if (entry.forwarded && !entry.lifecycle.settled) {
+      (fold.forwardedSubagents ??= []).push(entry.threadId);
+      if (entry.lifecycle.kind === "needsAttention") fold.forwardedAttention = true;
+    }
+    folds.set(entry.parentThreadId, fold);
   }
-  return claims;
+  return folds;
 }
 
-/** The last claims folded onto each lean row, so unchanged claims keep returning the same folded row. */
-const claimedRows = new WeakMap<object, { claims: WorkbenchSidebarSubagentClaims; row: WorkbenchThreadSidebarRow }>();
+/** The last fold applied to each lean row, so an unchanged fold keeps returning the same folded row. */
+const foldedRows = new WeakMap<object, { fold: SubagentFold; row: WorkbenchThreadSidebarRow }>();
 
-function withSubagentClaims(row: WorkbenchThreadSidebarRow, claims: WorkbenchSidebarSubagentClaims | undefined) {
-  if (row.entryKind !== "thread" || areDeeplyEqual(row.subagentClaims, claims)) return row;
-  const { subagentClaims: _previous, ...rest } = row;
-  if (!claims) return rest;
-  const held = claimedRows.get(row);
-  if (held && areDeeplyEqual(held.claims, claims)) return held.row;
-  const folded = { ...rest, subagentClaims: claims };
-  claimedRows.set(row, { claims, row: folded });
+function withSubagentFold(row: WorkbenchThreadSidebarRow, fold: SubagentFold = {}) {
+  if (row.entryKind !== "thread") return row;
+  const { subagentClaims, forwardedSubagents, forwardedAttention, ...rest } = row;
+  if (areDeeplyEqual({ subagentClaims, forwardedSubagents, forwardedAttention }, {
+    subagentClaims: fold.subagentClaims, forwardedSubagents: fold.forwardedSubagents, forwardedAttention: fold.forwardedAttention,
+  })) return row;
+  const held = foldedRows.get(row);
+  if (held && areDeeplyEqual(held.fold, fold)) return held.row;
+  const folded = { ...rest, ...fold };
+  foldedRows.set(row, { fold, row: folded });
   return folded;
 }
 
@@ -155,7 +175,7 @@ export function projectSidebarRowSnapshot(
   snapshot: WorkbenchThreadSidebarSnapshot | WorkbenchThreadSidebarRowSnapshot,
 ): WorkbenchThreadSidebarRowSnapshot {
   const archived = new Set(snapshot.entries.flatMap(entry => entry.entryKind === "thread" && entry.metadata.archived ? [entry.threadId] : []));
-  const claims = subagentClaimsByParent(snapshot.entries);
+  const folds = subagentFoldsByParent(snapshot.entries);
   let unchanged = true;
   const entries = snapshot.entries.flatMap(entry => {
     if (entry.entryKind === "subagent" || (entry.entryKind === "thread" && entry.metadata.archived)) {
@@ -163,7 +183,7 @@ export function projectSidebarRowSnapshot(
       return [];
     }
     const lean = projectSidebarRow(entry);
-    const row = claims && lean.entryKind === "thread" ? withSubagentClaims(lean, claims.get(lean.threadId)) : lean;
+    const row = folds && lean.entryKind === "thread" ? withSubagentFold(lean, folds.get(lean.threadId)) : lean;
     if (row !== entry) unchanged = false;
     return [row];
   });

@@ -83,6 +83,7 @@ import {
   type WorkbenchThreadStateRequest,
   type WorkbenchThreadObservationSnapshot,
   type WorkbenchThreadTarget,
+  getManagedSubagentName,
 } from "workbench-shared/workbench/thread/thread-state";
 import WorkbenchThreadArchiveController from "./WorkbenchThreadArchiveController";
 import WorkbenchProjectThreadState from "./WorkbenchProjectThreadState";
@@ -119,7 +120,7 @@ function preservedQuestionnaireFields(existing: Exclude<WorkbenchThreadStateEntr
 function topLevelFromSubagent(entry: Extract<WorkbenchThreadStateEntry, { entryKind: "subagent" }>) {
   const {
     createdAt: _createdAt, cwd: _cwd, directSubagentIndex: _index, parentThreadId,
-    parentDaemonId: _parentDaemon, parentHostname: _parentHost, pinned: _pinned, profileId: _profileId,
+    parentDaemonId: _parentDaemon, parentHostname: _parentHost, forwarded: _forwarded, profileId: _profileId,
     profileName: _profileName, projectId: _projectId, updatedAt: _updatedAt, ...thread
   } = entry;
   return {
@@ -871,7 +872,7 @@ export default class WorkbenchThreadStateController {
       if (!selection) throw new Error("The thread has no available daemon composer profile.");
       if (!selection.settings.model.trim()) throw new Error("The thread has no available daemon composer model.");
       const entry = slot.kind === "thread" ? state.entries.get(getThreadDisplayThreadKey(slot.threadId)) : null;
-      return { selection, subagentName: entry?.entryKind === "subagent" ? entry.name : null };
+      return { selection, subagentName: getManagedSubagentName(entry) };
     });
   }
 
@@ -906,7 +907,7 @@ export default class WorkbenchThreadStateController {
       if (!selection.settings.model.trim()) throw new Error("The thread has no available daemon composer model.");
       const entry = state.entries.get(getThreadDisplayThreadKey(slot.threadId));
       const saved = entry && entry.entryKind !== "draft" ? entry.profile ?? null : null;
-      return { selection, kept, saved, subagentName: entry?.entryKind === "subagent" ? entry.name : null };
+      return { selection, kept, saved, subagentName: getManagedSubagentName(entry) };
     });
   }
 
@@ -2144,7 +2145,7 @@ export default class WorkbenchThreadStateController {
           mcpGeneration: existing.mcpGeneration,
           profile: existing.profile,
           ...preservedQuestionnaireFields(existing),
-          pinned: existing.entryKind === "subagent" && existing.pinned,
+          forwarded: existing.entryKind === "subagent" && existing.forwarded,
           providerObserved: true,
           settledAt: adopted ? null : existing.settledAt,
         } : { ...providerEntry, mcpGeneration: null, providerObserved: true }), workbenchTitle);
@@ -2298,13 +2299,13 @@ export default class WorkbenchThreadStateController {
           kind: "needsAttention", reason: "pendingInput", requestKey: heldQuestionnaire.requestKey, settled: false,
         });
       }
-      if (request.method === "workbench/thread-state/pin/set") {
-        if (entry.entryKind !== "subagent") return { accepted: false, revision: state.revision };
-        next = { ...entry, pinned: request.pinned };
+      if (request.method === "workbench/thread-state/forward/set") {
+        if (entry.entryKind !== "subagent" || entry.lifecycle.settled) return { accepted: false, revision: state.revision };
+        next = { ...entry, forwarded: request.forwarded };
       }
       if (request.method === "workbench/thread-state/settle") {
         const settled = withWorkbenchThreadLifecycle(entry, reduceWorkbenchThreadLifecycle(entry.lifecycle, { kind: "settle", entryKind: entry.entryKind }));
-        next = settled.entryKind === "subagent" ? { ...settled, pinned: false } : settled;
+        next = settled.entryKind === "subagent" ? { ...settled, forwarded: false } : settled;
       }
       if (request.method === "workbench/thread-state/restore" && (entry.lifecycle.kind === "completed" || entry.lifecycle.kind === "stopped")) {
         const restored = withWorkbenchThreadLifecycle(entry, reduceWorkbenchThreadLifecycle(entry.lifecycle, { kind: "restore" }));
@@ -2353,7 +2354,8 @@ export default class WorkbenchThreadStateController {
 
   /**
    * One way: an unsettled subagent becomes a top-level thread, keeping its turn, Git work, questions and agent name. The
-   * subagent lock is dropped, since top-level pins are app-owned; ending the parent relationship is the caller's.
+   * subagent's forwarding is dropped, since a top-level thread is always the user's; ending the parent relationship is the
+   * caller's.
    */
   async promoteSubagent(projectId: ProjectId, threadId: WorkbenchThreadId) {
     projectId = this.canonicalProjectId(projectId);

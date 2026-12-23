@@ -216,7 +216,7 @@ export default class WorkbenchPresentationRepository {
         kind: row.kind, draftId: row.draft_id,
         thread: row.kind === "thread" && row.daemon_id && row.project_id && row.thread_id
           ? { location: { daemonId: row.daemon_id, projectId: row.project_id }, threadId: row.thread_id } : null,
-        position: row.position,
+        position: row.position, section: row.section,
       })),
       divergences: divergences.map(row => ({
         daemonId: row.daemon_id, sourceKind: row.source_kind, sourceId: row.source_id,
@@ -276,7 +276,10 @@ export default class WorkbenchPresentationRepository {
     this.nextRevision();
   }
 
-  /** Each promoted thread joins its parent's folder, or a new one for the pair, once; a receipt keeps the user's later moves. */
+  /**
+   * Each promoted thread joins its parent's folder once, when the parent has one, and otherwise stays top level; a receipt
+   * keeps the user's later moves.
+   */
   private groupPromotedThreads(input: Extract<PresentationMutation, { kind: "groupPromotedThreads" }>) {
     const db = this.requireDatabase();
     const receipt = db.prepare("INSERT OR IGNORE INTO presentation_promotion_groupings(thread_id) VALUES (?)");
@@ -286,13 +289,12 @@ export default class WorkbenchPresentationRepository {
     for (const promotion of input.promotions) {
       if (!receipt.run(promotion.threadId).changes) continue;
       received++;
-      const sourceKey = getThreadDisplayThreadKey(promotion.threadId);
       const parentKey = getThreadDisplayThreadKey(promotion.parentThreadId);
       const parentFolder = folders.find(folder => folder.keys.includes(parentKey));
-      folders = HomeFolders.edit(folders, parentFolder
-        ? { kind: "join", folderId: parentFolder.folderId, sourceKey }
-        : { kind: "group", folderId: promotion.folderId, targetKey: parentKey, sourceKey, title: promotion.title },
-      key => ThreadDisplayKeySchema.parse(key));
+      if (!parentFolder) continue;
+      folders = HomeFolders.edit(folders, {
+        kind: "join", folderId: parentFolder.folderId, sourceKey: getThreadDisplayThreadKey(promotion.threadId),
+      }, key => ThreadDisplayKeySchema.parse(key));
     }
     if (!received) return;
     if (!areDeeplyEqual(before, folders)) this.writeHomeFolders(db, folders);
@@ -948,14 +950,14 @@ export default class WorkbenchPresentationRepository {
     const revision = this.nextRevision();
     const insertMember = db.prepare(`
       INSERT INTO presentation_layout_members
-        (id, scope, logical_project_id, kind, draft_id, daemon_id, project_id, thread_id, position, revision)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (id, scope, logical_project_id, kind, draft_id, daemon_id, project_id, thread_id, position, revision, section)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (const member of input.members) insertMember.run(
       member.id, member.scope, member.logicalProjectId, member.kind,
       member.draftId, member.thread?.location.daemonId ?? null,
       member.thread?.location.projectId ?? null, member.thread?.threadId ?? null,
-      member.position, revision,
+      member.position, revision, member.section ?? null,
     );
   }
 

@@ -275,14 +275,20 @@ const memberTableV1 = defineTable("presentation_layout_members", {
   position: integer().notNull().nonNegative(),
   revision: integer().notNull().nonNegative(),
 });
-const memberTable = evolveTable(memberTableV1, { drop: ["folder_id"] });
+const folderlessMemberTable = evolveTable(memberTableV1, { drop: ["folder_id"] });
+// The section a position orders; null rows, saved before sections were stored, order every section.
+const memberTable = evolveTable(folderlessMemberTable, { add: { section: enumText("pinned", "snoozed", "settled") } });
 const members = defineTableHistory({
   current: memberTable,
   versions: [
     tableVersion({ schemaVersion: releases.initialPresentation.version, table: memberTableV1, migration: createTable(memberTableV1) }),
     tableVersion({
-      schemaVersion: releases.folderlessLayouts.version, table: memberTable,
-      migration: rebuildTable({ from: memberTableV1, to: memberTable }),
+      schemaVersion: releases.folderlessLayouts.version, table: folderlessMemberTable,
+      migration: rebuildTable({ from: memberTableV1, to: folderlessMemberTable }),
+    }),
+    tableVersion({
+      schemaVersion: releases.layoutSections.version, table: memberTable,
+      migration: addColumns({ from: folderlessMemberTable, to: memberTable, columns: ["section"] }),
     }),
   ],
 });

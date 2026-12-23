@@ -136,7 +136,7 @@ const SUBAGENT_ACTION_METHODS = {
 /** Actions that answer in text and may wait, so they follow the caller's cancellation. */
 const SUBAGENT_TEXT_ACTION_METHODS = {
   approval: "workbench/subagent/approval",
-  promote: "workbench/subagent/promote",
+  forward: "workbench/subagent/forward",
   shellPolicy: "workbench/subagent/shell-policy",
   wait: "workbench/subagent/wait",
 } as const;

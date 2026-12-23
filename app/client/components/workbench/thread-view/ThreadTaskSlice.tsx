@@ -2,8 +2,9 @@
  * Exports:
  * - default ThreadTaskSlice: a task the thread's agent sliced up to the user after the provider stopped its response. The stop
  *   report is its collapsible header, with Done and Drop while pending; the body names the task and the files it holds, then a
- *   flush composer (editable brief, the project's saved slice profile ribbon, send) or, until the user stops it, the one locked
- *   subagent running it. Resolved, it collapses to a record of how it ended.
+ *   flush composer (editable brief, the project's saved slice profile ribbon, send) or the one sealed subagent running it,
+ *   which keeps the files after it ends until the user's Done or Drop; a stopped run can be followed by another. Resolved,
+ *   it collapses to a record of how it ended.
  * - ThreadTaskSliceRecord: the `task slice` call in the transcript: a step line while pending, the resolved slice's record after.
  */
 "use client";
@@ -126,7 +127,7 @@ function Composer({ brief, fallbackHarness, onListModels, onStart, parentThreadI
       />
       <div className="mt-2 flex min-w-0 items-center justify-end gap-2">
         {settings.ribbon}
-        <span className="inline-flex" {...tooltip(profile ? `Start a locked subagent on ${profile.name}` : "Pick a saved profile to start a subagent")}>
+        <span className="inline-flex" {...tooltip(profile ? `Start a subagent on ${profile.name}; only you can reach it until this slice resolves` : "Pick a saved profile to start a subagent")}>
           <PrimaryButton
             aria-label={profile ? `Start on ${profile.name}` : "Pick a profile to start"}
             disabled={!profile || !draft.trim() || starting}
@@ -144,7 +145,14 @@ function Composer({ brief, fallbackHarness, onListModels, onStart, parentThreadI
   );
 }
 
-function Running({ fallbackHarness, getRunHref, onOpen, onStop, projectId, tab }: {
+/** Whether the run has ended: it holds its files until the user resolves the slice. */
+function runEnded(tab: SubagentTab) {
+  const kind = tab.subagent?.lifecycle?.kind;
+  return kind === "completed" || kind === "stopped" ? kind : null;
+}
+
+function Running({ agentName, fallbackHarness, getRunHref, onOpen, onStop, projectId, tab }: {
+  agentName: string;
   fallbackHarness: WorkbenchHarness;
   getRunHref: (threadId: string) => string | undefined;
   onOpen: () => void;
@@ -154,6 +162,7 @@ function Running({ fallbackHarness, getRunHref, onOpen, onStop, projectId, tab }
 }) {
   const activity = tab.subagent?.activity;
   const verb = activity?.kind === "reported" ? activity.runningCalls?.at(-1)?.label ?? null : null;
+  const ended = runEnded(tab);
   return (
     <div className={`flex min-w-0 items-center gap-3 bg-fg/4 ${PAD} py-3`}>
       <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -162,21 +171,29 @@ function Running({ fallbackHarness, getRunHref, onOpen, onStop, projectId, tab }
             fallbackHarness={fallbackHarness}
             href={getRunHref(tab.id)}
             onSelect={onOpen}
-            onTogglePin={() => {}}
+            onToggleForward={() => {}}
             onToggleSettlement={() => {}}
             projectId={projectId}
             selected={false}
             tab={tab}
           />
         </Tabs>
-        <span aria-live="polite" className="flex min-w-0 items-center gap-2 text-[0.92em] font-medium text-fg/muted">
-          <LoaderIcon className="shrink-0" />
-          <ShimmerText className="truncate" copyClassName="truncate" key={verb ?? "working"}>{verb ?? "Working"}</ShimmerText>
-        </span>
+        {ended ? (
+          <span aria-live="polite" className="min-w-0 truncate text-[0.92em] text-fg/muted">
+            {ended === "completed" ? "Finished" : "Stopped"} · Done gives its files back to {agentName}
+          </span>
+        ) : (
+          <span aria-live="polite" className="flex min-w-0 items-center gap-2 text-[0.92em] font-medium text-fg/muted">
+            <LoaderIcon className="shrink-0" />
+            <ShimmerText className="truncate" copyClassName="truncate" key={verb ?? "working"}>{verb ?? "Working"}</ShimmerText>
+          </span>
+        )}
       </div>
-      <PrimaryButton aria-label={`Stop ${tab.subagent?.name ?? "subagent"}`} onClick={onStop} shape="circle">
-        <SquareIcon size={16} />
-      </PrimaryButton>
+      {ended ? null : (
+        <PrimaryButton aria-label={`Stop ${tab.subagent?.name ?? "subagent"}`} onClick={onStop} shape="circle">
+          <SquareIcon size={16} />
+        </PrimaryButton>
+      )}
     </div>
   );
 }
@@ -284,26 +301,31 @@ export default function ThreadTaskSlice({
       </div>
       {!pending ? (
         <div className={`bg-fg/4 ${PAD} py-3`}><MarkdownRender className="text-[0.86em]" markdown={slice.brief} /></div>
-      ) : run ? (
-        <Running
-          fallbackHarness={fallbackHarness}
-          getRunHref={getRunHref}
-          onOpen={() => onOpenRun(run.id)}
-          onStop={() => { void onStopRun(); }}
-          projectId={projectId}
-          tab={run}
-        />
-      ) : (
-        <Composer
-          brief={slice.brief}
-          fallbackHarness={fallbackHarness}
-          onListModels={onListModels}
-          onStart={onStart}
-          parentThreadId={parentThreadId}
-          projectId={projectId}
-          subscribeModelUpdates={subscribeModelUpdates}
-        />
-      )}
+      ) : <>
+        {run ? (
+          <Running
+            agentName={agentName}
+            fallbackHarness={fallbackHarness}
+            getRunHref={getRunHref}
+            onOpen={() => onOpenRun(run.id)}
+            onStop={() => { void onStopRun(); }}
+            projectId={projectId}
+            tab={run}
+          />
+        ) : null}
+        {/* A stopped run can be followed by another; starting it settles the stopped one. */}
+        {!run || runEnded(run) === "stopped" ? (
+          <Composer
+            brief={slice.brief}
+            fallbackHarness={fallbackHarness}
+            onListModels={onListModels}
+            onStart={onStart}
+            parentThreadId={parentThreadId}
+            projectId={projectId}
+            subscribeModelUpdates={subscribeModelUpdates}
+          />
+        ) : null}
+      </>}
     </AlertBubbleCard>
   );
 }

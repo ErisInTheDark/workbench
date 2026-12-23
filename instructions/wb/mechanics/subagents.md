@@ -1,4 +1,4 @@
-<docs tools="subagent_create subagent_list subagent_profiles subagent_stop subagent_settle subagent_promote subagent_approval subagent_wait">
+<docs tools="subagent_create subagent_list subagent_profiles subagent_stop subagent_settle subagent_forward subagent_approval subagent_wait">
 ## Subagents
 
 Subagents require **Feature Activation**. 
@@ -27,9 +27,11 @@ A subagent's directory is its creating call's cwd, or `workdir` when given; targ
 <docs tools="subagent_settle">
 - <tool id="subagent_settle" /> settles completed or stopped direct children and releases their names. `handover: true` first adopts each child's claims and stash and moves its todos to you; children it cannot fully hand over stay unsettled and untouched.
 </docs>
-<!-- Children in other folders cannot hand over claims, so their proposals and questions can need the user directly. -->
-<docs tools="subagent_promote">
-- <tool id="subagent_promote" /> turns a child into a user-owned sidebar thread; you stop managing it. Promote children whose proposals or questions need the user.
+<!-- Children in other folders cannot hand over claims, so their proposals and questions can need the user directly.
+Promotion used to cut such children loose; forwarding keeps them the parent's subagents, so the parent still hears when they
+block and can message or settle them, while the user drives them. -->
+<docs tools="subagent_forward">
+- <tool id="subagent_forward" /> children whose proposals or questions need the user directly; they propose their own work, and Workbench notes their blocks at your next input instead of waking you.
 </docs>
 <docs tools="subagent_approval">
 <!-- Children's permission prompts once sat unseen on child threads; a parent message silently denied them. Workbench now messages the parent, and only this tool answers them. -->
@@ -77,13 +79,13 @@ where a row per finding naming the parent's own read did not. Settle is where a 
 </proof-of-work>
 </docs>
 
-<docs tools="subagent_create subagent_promote message_agent">
+<docs tools="subagent_create subagent_forward message_agent">
 ### cross subagents
 
-Cross subagent: child created with `folder` in another project, folder or daemon. Handover cannot reach it, so its work lands through a promoted peer:
+Cross subagent: child created with `folder` in another project, folder or daemon. Handover cannot reach it, so its work lands through a forwarded peer:
 
 1. Create with `folder`; coordinate as usual: brief, approve, verify.
-2. When its work is verified, <tool id="subagent_promote" />; it now belongs to the user.
+2. When its work is verified, <tool id="subagent_forward" />; the user now drives it.
 3. <tool id="message_agent" /> its `threadId` once as a peer: hand over remaining claims and context, suggesting proposal split and titles. It reports to the user in its own thread.
 4. Do not wait on it, direct it, or relay its proposals or results to the user; the user already sees them. Message it again only for genuine coordination.
 

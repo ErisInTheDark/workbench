@@ -89,10 +89,10 @@ test("mutations and questionnaires retain canonical identity and reject foreign 
     assert.equal(questionnaire.itemId, question!.itemId);
     assert.equal(questionnaire.turnId, turn.turnId);
     const request = await mapWorkbenchThreadStateRequest(owners, {
-      method: "workbench/thread-state/pin/set", projectId: thread.projectId,
-      threadId: thread.threadId, pinned: true,
+      method: "workbench/thread-state/forward/set", projectId: thread.projectId,
+      threadId: thread.threadId, forwarded: true,
     });
-    assert.ok(request.method === "workbench/thread-state/pin/set");
+    assert.ok(request.method === "workbench/thread-state/forward/set");
     assert.equal(request.threadId, thread.threadId);
     const child = await threads.observe({
       native: { harness: "opencode", nativeLocation: "/repo", nativeThreadId: fixtureIdentityValues.NativeThreadId["native-child"] },
@@ -115,22 +115,22 @@ test("mutations and questionnaires retain canonical identity and reject foreign 
     assert.ok(items.findItemIdForSource(child.threadId, { turnId: childTurn, reference: "item-123", kind: "stable" }));
     assert.equal(items.findItemIdForSource(child.threadId, { turnId: childTurn, reference: "item-123", kind: "provisional" }), undefined);
     const childRequest = await mapWorkbenchThreadStateRequest(owners, {
-      method: "workbench/thread-state/pin/set", projectId: fixtureIdentityValues.ProjectId["project"],
-      threadId: child.threadId, pinned: true,
+      method: "workbench/thread-state/forward/set", projectId: fixtureIdentityValues.ProjectId["project"],
+      threadId: child.threadId, forwarded: true,
     });
-    assert.ok(childRequest.method === "workbench/thread-state/pin/set");
+    assert.ok(childRequest.method === "workbench/thread-state/forward/set");
     assert.equal(childRequest.threadId, child.threadId);
     for (const threadId of [request.threadId, childRequest.threadId]) {
       const aliased = await mapWorkbenchThreadStateRequest(owners, {
-        method: "workbench/thread-state/pin/set", projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("old/project"),
-        threadId, pinned: true,
+        method: "workbench/thread-state/forward/set", projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("old/project"),
+        threadId, forwarded: true,
       });
-      assert.ok(aliased.method === "workbench/thread-state/pin/set");
+      assert.ok(aliased.method === "workbench/thread-state/forward/set");
       assert.equal(aliased.threadId, threadId);
     }
     await assert.rejects(mapWorkbenchThreadStateRequest(owners, {
-      method: "workbench/thread-state/pin/set", projectId: fixtureIdentityValues.ProjectId["foreign"],
-      threadId: thread.threadId, pinned: true,
+      method: "workbench/thread-state/forward/set", projectId: fixtureIdentityValues.ProjectId["foreign"],
+      threadId: thread.threadId, forwarded: true,
     }));
   } finally {
     threads.dispose();

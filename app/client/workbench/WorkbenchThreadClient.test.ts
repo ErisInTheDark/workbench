@@ -27,7 +27,7 @@ function threadEntry(threadId: string) {
 function subagentEntry(parentThreadId: string, threadId: string) {
   return {
     activityAt: 2, title: "Child", entryKind: "subagent", provider: "codex", threadId,
-    createdAt: 1, cwd: "C:/repo", directSubagentIndex: 0, name: "Lily", parentThreadId, pinned: false,
+    createdAt: 1, cwd: "C:/repo", directSubagentIndex: 0, name: "Lily", parentThreadId, forwarded: false,
     profileId: "worker", profileName: "Worker", projectId: "project", updatedAt: 2,
     lifecycle: { kind: "completed", reason: "providerInactive", settled: false },
   };

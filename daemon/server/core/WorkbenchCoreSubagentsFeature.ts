@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchCoreSubagentsFeature: build subagent relationships and settle/handover, promotion, user decision forwarding (approvals and permission questionnaires), parent notices of waiting children, agent messages and their waits (never ending while a child compacts), subagent turn queues, the live facts an unsettled list shows, the account limits profile listings show, and the shell policy stops children owe their parents.
+ * - default WorkbenchCoreSubagentsFeature: build subagent relationships and settle/handover, forwarding (its workflow switch and notice) and the user's promotion, user decision forwarding (approvals and permission questionnaires), parent notices of waiting children, agent messages and their waits (never ending while a child compacts), subagent turn queues, the live facts an unsettled list shows, the account limits profile listings show, and the shell policy stops children owe their parents.
  */
 import { ThreadReferenceSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema, type WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import { getProcessWorkbenchAgentMcpRequestRegistry } from "../agent/workbench-agent-mcp-request-registry";
@@ -19,6 +19,8 @@ import type WorkbenchQuestionnaireResponseController from "../interactions/Workb
 import type { ChildUserDecision } from "../subagents/subagent-approvals";
 import { WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX } from "workbench-shared/workbench/thread/thread-questionnaire-identity";
 import WorkbenchSubagentFeature from "../subagents/WorkbenchSubagentFeature";
+import WorkbenchSubagentForwarding from "../subagents/WorkbenchSubagentForwarding";
+import type WorkbenchThreadInstructionBuilder from "../thread/WorkbenchThreadInstructionBuilder";
 import type { WorkbenchSubagentCompaction } from "../subagents/WorkbenchSubagentController";
 import WorkbenchSubagentQueueController, { type WorkbenchSubagentQueueHandoff } from "../subagents/WorkbenchSubagentQueueController";
 import type WorkbenchThreadActionController from "../thread/WorkbenchThreadActionController";
@@ -44,6 +46,7 @@ export default class WorkbenchCoreSubagentsFeature {
   readonly subagents: WorkbenchSubagentFeature;
   readonly messages: WorkbenchThreadMessageController;
   readonly queues: WorkbenchSubagentQueueController;
+  readonly forwarding: WorkbenchSubagentForwarding;
 
   constructor(ports: {
     database: DaemonDatabaseRegistration;
@@ -54,7 +57,7 @@ export default class WorkbenchCoreSubagentsFeature {
     profileStore: WorkbenchComposerProfileStore;
     accountLimits: Pick<WorkbenchAccountLimitsController, "fresh">;
     threadState: WorkbenchThreadStateFeature;
-    facts: Pick<WorkbenchThreadFactsFeature, "settlementHold" | "todos" | "networkHistory" | "instructionSelection" | "agentContext">;
+    facts: Pick<WorkbenchThreadFactsFeature, "settlementHold" | "todos" | "networkHistory" | "instructionSelection" | "agentContext" | "backgroundQuestionnaires">;
     gitArc: Pick<WorkbenchGitArcFeature, "executeRequest" | "waits">;
     compaction: WorkbenchSubagentCompaction;
     /** Built after this feature, read at call time. */
@@ -68,7 +71,8 @@ export default class WorkbenchCoreSubagentsFeature {
     messageWaitHandoff?: WorkbenchMessageWaitHandoff;
     subagentQueueHandoff?: WorkbenchSubagentQueueHandoff;
     /** Built after this feature, read at call time. */
-    taskSlices?: () => Pick<WorkbenchTaskSliceController, "wait"> | null;
+    taskSlices?: () => Pick<WorkbenchTaskSliceController, "wait" | "sealedRun"> | null;
+    threadInstructions: Pick<WorkbenchThreadInstructionBuilder, "switchWorkflow">;
   }) {
     const { identities, lookup, projectCatalog, threadState, facts } = ports;
     const shells = getProcessWorkbenchAgentMcpRequestRegistry();
@@ -221,6 +225,8 @@ export default class WorkbenchCoreSubagentsFeature {
       },
       identities,
       listSubagents: projectId => subagents.listRelationships(projectId),
+      sealedRun: (parentThreadId, threadId) => subagents.sealedRun(parentThreadId, threadId),
+      backgroundQuestionnaires: facts.backgroundQuestionnaires,
       provider: harness => lookup.provider(harness),
       questionnaires: {
         canDeliver: (threadId, requestKey) => ports.questionnaires().canDeliver(threadId, requestKey),
@@ -265,5 +271,16 @@ export default class WorkbenchCoreSubagentsFeature {
       sendNotice: input => this.messages.sendNotice(input),
       log: logProcess,
     }, ports.subagentQueueHandoff);
+    this.forwarding = new WorkbenchSubagentForwarding({
+      subscribe: listener => threadState.controller.subscribe(listener),
+      readWorkflowIds: async threadId => (await facts.instructionSelection.readSelection(threadId)).workflowIds,
+      resetWorkflow: threadId => facts.instructionSelection.resetToKindDefault(threadId),
+      switchWorkflow: (threadId, workflowId, subagentName) => ports.threadInstructions.switchWorkflow(threadId, workflowId, subagentName),
+      notify: async (threadId, text) => {
+        const harness = identities.provider(threadId);
+        if (harness) await facts.agentContext.publish({ harness, threadId }, text);
+      },
+      log: logProcess,
+    });
   }
 }

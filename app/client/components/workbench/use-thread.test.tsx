@@ -227,7 +227,7 @@ test("title-history previews cannot poison parent and sibling navigation, even b
       activityAt: 1, entryKind: "subagent", title: id,
       provider: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(id),
       createdAt: 1, updatedAt: 1, cwd: "C:/repo", directSubagentIndex, name: id,
-      parentThreadId: parentId, pinned: false, profileId: "worker", profileName: "Worker", projectId,
+      parentThreadId: parentId, forwarded: false, profileId: "worker", profileName: "Worker", projectId,
       lifecycle: { kind: "completed", reason: "providerInactive", settled: false },
     }));
     const family = [parent, ...children];

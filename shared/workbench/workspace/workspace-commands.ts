@@ -109,10 +109,10 @@ export type WorkspaceCommandResult<Method extends WorkspaceCommandMethod> = Work
 
 const threadMutationMethods = [
   "workbench/thread-state/title/set", "workbench/thread-state/title/dismiss",
-  "workbench/thread-state/pin/set",
+  "workbench/thread-state/forward/set",
   "workbench/thread-state/settle", "workbench/thread-state/restore", "workbench/thread-state/status/set",
   "workbench/thread-state/archive/set",
-] as const;
+] as const satisfies readonly WorkbenchThreadStateRequest["method"][];
 export type WorkspaceThreadMutation = Extract<WorkbenchThreadStateRequest, { method: typeof threadMutationMethods[number] }>;
 /** How clients address a thread mutation while app servers that predate thread-keyed identity run; drop with them. */
 export type LegacyWorkspaceThreadMutation = WorkspaceThreadMutation extends infer Mutation
@@ -154,6 +154,8 @@ export const WorkspaceThreadActionSchema = z.object({
     z.object({ kind: z.literal("status"), status: z.enum(["needsAttention", "completed", "stopped"]) }).strict(),
     z.object({ kind: z.literal("restore") }).strict(),
     z.object({ kind: z.literal("settle") }).strict(),
+    /** A forwarded subagent becomes a top-level thread, placed in a folder with its parent. */
+    z.object({ kind: z.literal("promote") }).strict(),
     z.object({
       kind: z.literal("stop"),
       requestKey: z.string().min(1).optional(),

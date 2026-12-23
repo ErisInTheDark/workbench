@@ -1,14 +1,15 @@
 /*
  * Exports:
  * - WorkbenchThreadBackgroundQuestionnairesOptions: persistence, thread, narrative and runtime publication ports.
- * - default WorkbenchThreadBackgroundQuestionnaireController: own questionnaires agents ask without waiting: asking (sidebar threads only,
- *   each right after the agent message it links back to), waiting on, cancelling, removing once answered, clearing when their thread
+ * - default WorkbenchThreadBackgroundQuestionnaireController: own questionnaires agents ask without waiting: asking (threads the
+ *   user follows: sidebar threads and forwarded subagents, each right after the agent message it links back to), adopting a
+ *   forwarded child's interrupted blocking question, waiting on, cancelling, removing once answered, clearing when their thread
  *   settles, and telling a fresh session after compaction which are still open. None holds status or mode back.
  */
 import { WORKBENCH_THREAD_RECALL_KINDS, type WorkbenchThreadRecallKind } from "workbench-shared/types";
 import type { WorkbenchThreadId } from "workbench-shared/workbench/identity";
-import type {
-  WorkbenchBackgroundQuestionnaire, WorkbenchThreadLifecycle, WorkbenchThreadSidebarEntry,
+import {
+  isManagedSubagent, type WorkbenchBackgroundQuestionnaire, type WorkbenchThreadLifecycle, type WorkbenchThreadSidebarEntry,
 } from "workbench-shared/workbench/thread/thread-state";
 import {
   buildWorkbenchQuestionnaireRequest, type WorkbenchQuestionnaireInputQuestion,
@@ -23,7 +24,7 @@ export interface WorkbenchThreadBackgroundQuestionnairesOptions {
   /** The canonical thread behind a reference and what kind of row it stores; null when unknown. */
   thread(threadId: string): Promise<{
     threadId: WorkbenchThreadId;
-    entry: { entryKind: WorkbenchThreadSidebarEntry["entryKind"]; lifecycle: WorkbenchThreadLifecycle } | null;
+    entry: { entryKind: WorkbenchThreadSidebarEntry["entryKind"]; lifecycle: WorkbenchThreadLifecycle; forwarded?: boolean } | null;
   } | null>;
   /** The narrative record `ref` names, or the thread's latest one among `latestOf`; null when there is none. */
   readNarrativeRecord(
@@ -73,19 +74,37 @@ export default class WorkbenchThreadBackgroundQuestionnaireController {
     return (await this.read(threadId)).find(questionnaire => questionnaire.requestKey === requestKey) ?? null;
   }
 
-  /** Subagents ask their parent by message instead. An ask links back to the agent message `context` names, else its latest record. */
+  /**
+   * Managed subagents ask their parent by message instead; forwarded ones work with the user, so they may ask in the
+   * background too. An ask links back to the agent message `context` names, else its latest record.
+   */
   async ask(input: { threadId: string; requestKey: string; questions: readonly WorkbenchQuestionnaireInputQuestion[]; context?: string }) {
+    return await this.#ask(input, null);
+  }
+
+  /**
+   * A forwarded child's blocking question its parent's message interrupted: it stays open for the user in the background,
+   * right after the question's own item.
+   */
+  async adopt(input: { threadId: string; requestKey: string; questions: readonly WorkbenchQuestionnaireInputQuestion[]; askedAfterItemId: string | null }) {
+    return await this.#ask(input, input.askedAfterItemId);
+  }
+
+  async #ask(
+    input: { threadId: string; requestKey: string; questions: readonly WorkbenchQuestionnaireInputQuestion[]; context?: string },
+    askedAfter: string | null,
+  ) {
     const thread = await this.options.thread(input.threadId);
     if (!thread?.entry) throw new Error("This thread is unknown to Workbench.");
     // A call replayed after a reload asks again with the same key.
     const asked = (await this.options.store({ kind: "list", threadId: thread.threadId })).questionnaires
       .find(questionnaire => questionnaire.requestKey === input.requestKey);
     if (asked) return asked;
-    if (thread.entry.entryKind === "subagent") {
-      throw new Error("Background questionnaires are for sidebar threads; a subagent messages its parent and keeps working.");
+    if (isManagedSubagent(thread.entry)) {
+      throw new Error("Background questionnaires are for threads the user follows; a subagent messages its parent and keeps working.");
     }
     const request = buildWorkbenchQuestionnaireRequest({ id: input.requestKey, questions: input.questions, waiting: false });
-    const askedAfterItemId = await this.#leadIn(thread.threadId, input.context);
+    const askedAfterItemId = askedAfter ?? await this.#leadIn(thread.threadId, input.context);
     const result = await this.#change(thread.threadId, {
       kind: "ask", threadId: thread.threadId, requestKey: input.requestKey, questions: request.questions,
       askedAfterItemId, at: this.options.now?.() ?? Date.now(),

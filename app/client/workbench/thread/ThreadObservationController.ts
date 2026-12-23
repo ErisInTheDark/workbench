@@ -130,7 +130,7 @@ export default class ThreadObservationController {
       activityStatus: entry.lifecycle.kind === "working" ? "active" as const : "inactive" as const,
       createdAt: entry.createdAt, cwd: entry.cwd, directSubagentIndex: entry.directSubagentIndex,
       harness: entry.provider, lastActivityAt: entry.activityAt, lifecycle: entry.lifecycle,
-      name: entry.name, parentThreadId: entry.parentThreadId, pinned: entry.pinned, profileId: entry.profileId,
+      name: entry.name, parentThreadId: entry.parentThreadId, forwarded: entry.forwarded, profileId: entry.profileId,
       profileName: entry.profileName, projectId: entry.projectId, threadId: entry.threadId,
       title: entry.title, updatedAt: entry.updatedAt,
     }] : []) ?? [];

@@ -198,7 +198,7 @@ test("older children remain listable and name-addressable before settled history
   const writeState = (record: WorkbenchSubagentRelationship, settled: boolean) => {
     const state: WorkbenchThreadStateRecord = {
       ...record, entryKind: "subagent", provider: "codex", threadId: record.threadId,
-      activityAt: 1, pinned: false, lifecycle: { kind: "completed", reason: "agentCompleted", settled, agent: { agentStatus: "completed" } },
+      activityAt: 1, forwarded: false, lifecycle: { kind: "completed", reason: "agentCompleted", settled, agent: { agentStatus: "completed" } },
       profile: null, providerObserved: true, settledAt: settled ? 2 : null,
       gitHistoryCleanedAt: null, mcpGeneration: null,
     };

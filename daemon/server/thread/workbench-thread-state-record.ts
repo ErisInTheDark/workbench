@@ -118,7 +118,7 @@ function storedRecordDefaults(
     lifecycle,
     name: threadId,
     parentThreadId: locator.parentThreadId,
-    pinned: false,
+    forwarded: false,
     profileId: "",
     profileName: "",
     projectId,

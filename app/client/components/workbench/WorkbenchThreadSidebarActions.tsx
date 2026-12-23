@@ -220,7 +220,7 @@ function WorkbenchThreadSidebarActionsProvider({
       && (target.kind === "draft" ? row.entry.entryKind === "draft"
         && row.entry.draft.draftId === target.draftId
         : row.entry.entryKind !== "draft" && row.entry.threadId === target.threadId)) : null;
-    const pinned = isPinnedDraftSummaryEntry(entry) ? true : entry.entryKind === "subagent" ? entry.pinned : entry.metadata.pinned;
+    const pinned = isPinnedDraftSummaryEntry(entry) ? true : entry.entryKind === "subagent" ? false : entry.metadata.pinned;
     const group = isPinnedDraftSummaryEntry(entry) ? "pinned" : getThreadSidebarGroup(entry);
     const terminal = entry.entryKind !== "draft" && (entry.lifecycle.kind === "completed" || entry.lifecycle.kind === "stopped");
     const items: WorkbenchContextMenuDefinition["items"] = [{

@@ -71,6 +71,11 @@ function projectDisplayLocations(project: WorkbenchLogicalProject) {
 
 const DISPLAY_SECTIONS = ["pinned", "snoozed", "settled"] as const;
 
+/** A stored position orders its own section; one saved before sections were stored orders every section. */
+function ordersSection(member: PresentationSnapshot["members"][number], section: typeof DISPLAY_SECTIONS[number]) {
+  return !member.section || member.section === section;
+}
+
 /** Each section's keys in order as stored positions; only moves need this quadratic form. */
 function snapshotSections<Key extends string>(sequences: Partial<Record<typeof DISPLAY_SECTIONS[number], readonly Key[]>>) {
   const order: Partial<Record<typeof DISPLAY_SECTIONS[number], ReturnType<typeof snapshotThreadDisplayKeys>>> = {};
@@ -88,27 +93,37 @@ export function projectLogicalHomeDisplayOrder(
   return snapshotSections(projectLogicalHomeDisplaySequences(rows, presentation));
 }
 
-export function projectLogicalHomeDisplaySequences(
-  rows: readonly WorkbenchLogicalThreadRow[],
-  presentation: PresentationSnapshot,
-): WorkbenchHomeThreadSequences {
+/** Home layout positions in order, each with its listed row; positions whose row is not listed drop out. */
+function storedHomePositions(rows: readonly WorkbenchLogicalThreadRow[], presentation: PresentationSnapshot) {
   const byThread = new Map<string, WorkbenchLogicalThreadRow>(rows.flatMap(row => row.entry.entryKind === "draft" ? [] : [[
     `${row.location.daemonId}/${row.location.projectId}/${row.entry.threadId}`, row,
   ] as const]));
   const byDraft = new Map<string, WorkbenchLogicalThreadRow>(rows.flatMap(row => row.entry.entryKind === "draft"
     ? [[row.entry.draft.draftId, row] as const] : []));
-  const members = presentation.members.filter(member => member.scope === "home")
+  return presentation.members.filter(member => member.scope === "home")
     .sort((left, right) => left.position - right.position)
     .flatMap(member => {
       const row = member.kind === "draft" ? byDraft.get(member.draftId ?? "")
         : member.thread ? byThread.get(
           `${member.thread.location.daemonId}/${member.thread.location.projectId}/${member.thread.threadId}`,
         ) : null;
-      const section = row && getWorkbenchThreadDisplaySection(row.entry);
-      return row && section ? [{ key: getWorkbenchHomeThreadKey(row.logicalProjectId, row.entry), section }] : [];
+      return row ? [{
+        member, key: getWorkbenchHomeThreadKey(row.logicalProjectId, row.entry), section: getWorkbenchThreadDisplaySection(row.entry),
+      }] : [];
     });
+}
+
+export function projectLogicalHomeDisplaySequences(
+  rows: readonly WorkbenchLogicalThreadRow[],
+  presentation: PresentationSnapshot,
+): WorkbenchHomeThreadSequences {
   const sequences: Partial<Record<typeof DISPLAY_SECTIONS[number], ProjectThreadDisplayKey[]>> = {};
-  for (const member of members) (sequences[member.section] ??= []).push(member.key);
+  const seen = new Set<string>();
+  for (const { member, key, section } of storedHomePositions(rows, presentation)) {
+    if (!section || !ordersSection(member, section) || seen.has(key)) continue;
+    seen.add(key);
+    (sequences[section] ??= []).push(key);
+  }
   return sequences;
 }
 
@@ -132,7 +147,7 @@ function projectLogicalProjectMembers(
           `${member.thread.location.daemonId}/${member.thread.location.projectId}/${member.thread.threadId}`,
         ) : null;
       const section = row && getWorkbenchThreadDisplaySection(row.entry);
-      return row && section ? [{ key: getWorkbenchThreadDisplayKey(row.entry), section }] : [];
+      return row && section && ordersSection(member, section) ? [{ key: getWorkbenchThreadDisplayKey(row.entry), section }] : [];
     });
 }
 
@@ -291,17 +306,38 @@ function projectHomeFolders(
     homeKeys.set(getWorkbenchThreadDisplayKey(row.entry), getWorkbenchHomeThreadKey(row.logicalProjectId, row.entry));
   }
   const homeKey = (key: string) => homeKeys.get(key) ?? null;
+  const spot = handOrderedSpot(rows, presentation);
   return (presentation.homeFolders ?? []).flatMap(folder => {
     const keys = folder.keys.flatMap(key => homeKeys.get(key) ?? []);
     return keys.length >= 2 ? [{
       folderId: folder.folderId, title: folder.title, keys,
       ...(folder.priority ? { priority: folder.priority } : {}),
       ...(HomeFolders.isHandOrdered(folder.priority) ? {
-        beforeKey: folder.beforeKey ? HomeFolders.beforeItemKey(folder.beforeKey, homeKey) : null,
+        beforeKey: folder.beforeKey ? spot(HomeFolders.beforeItemKey(folder.beforeKey, homeKey), folder.priority === "pinned" ? "pinned" : "snoozed") : null,
       } : {}),
       ...(folder.launchProjectId ? { launchProjectId: folder.launchProjectId } : {}),
     }] : [];
   });
+}
+
+/**
+ * A hand-ordered folder's spot is "before" a thread; once that thread leaves the section, the spot passes to the next
+ * thread still there in the section's stored order (null: the end), so the folder stays put.
+ */
+function handOrderedSpot(rows: readonly WorkbenchLogicalThreadRow[], presentation: PresentationSnapshot) {
+  const positions = storedHomePositions(rows, presentation);
+  const current = new Map<string, string | null>(rows.map(row => [
+    getWorkbenchHomeThreadKey(row.logicalProjectId, row.entry), getWorkbenchThreadDisplaySection(row.entry),
+  ]));
+  const orders = new Map<"pinned" | "snoozed", string[]>();
+  return (before: string | null, section: "pinned" | "snoozed") => {
+    if (!before || HomeFolders.folderIdOfItemKey(before) || current.get(before) === section) return before;
+    let order = orders.get(section);
+    if (!order) orders.set(section, order = positions.filter(({ member }) => ordersSection(member, section)).map(({ key }) => key));
+    const at = order.indexOf(before);
+    if (at < 0) return before;
+    return order.slice(at + 1).find(key => current.get(key) === section) ?? null;
+  };
 }
 
 const placementKeys = (items: readonly WorkspaceThreadPlacementItem[]) => items.map(entry => entry.key);
@@ -348,8 +384,13 @@ function listedMembership(
     if (row.entry.entryKind === "subagent") return [];
     const member = projectWorkspaceThreadMember(row);
     if (member.homeKey !== null && !listed.has(member.homeKey)) return [];
-    const claims = row.entry.entryKind === "thread" ? row.entry.subagentClaims : undefined;
-    return [claims?.length ? { ...member, subagentClaims: claims } : member];
+    if (row.entry.entryKind !== "thread") return [member];
+    const { subagentClaims, forwardedSubagents } = row.entry;
+    return [subagentClaims?.length || forwardedSubagents?.length ? {
+      ...member,
+      ...(subagentClaims?.length ? { subagentClaims } : {}),
+      ...(forwardedSubagents?.length ? { forwardedSubagents } : {}),
+    } : member];
   });
   return {
     members,

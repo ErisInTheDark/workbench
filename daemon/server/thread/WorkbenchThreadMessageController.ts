@@ -46,8 +46,15 @@ import WorkbenchMessageWaitController, {
 } from "../agent/WorkbenchMessageWaitController";
 import type { RemoteCall, RemoteCaller, SiblingRosterEntry } from "workbench-shared/workbench/network/network-remote-calls";
 import type { NetworkCaller } from "../network/WorkbenchNetworkAccessController";
+import type WorkbenchThreadBackgroundQuestionnaireController from "./WorkbenchThreadBackgroundQuestionnaireController";
+
+import { randomUUID } from "node:crypto";
 
 const PARENT_AGENT_NAME = "parent agent";
+
+function renderKeptQuestionNote(id: number) {
+  return `Your question is now background questionnaire ${id}: the user may still answer it; cancel it with request_user_input_cancel once it's moot.`;
+}
 
 interface SubagentRelationshipList {
   subagents: WorkbenchSubagentRelationship[];
@@ -66,6 +73,10 @@ export interface WorkbenchThreadMessageControllerOptions {
   };
   /** Consume the commands a subagent's shell policy stopped that its parent has not heard about, as one note. */
   takeShellPolicyNote?(threadId: WorkbenchThreadId): string | null;
+  /** A subagent running its parent's pending task slice for the user; no other agent may reach it. */
+  sealedRun?(parentThreadId: WorkbenchThreadId, threadId: WorkbenchThreadId): Promise<boolean>;
+  /** Keeps a forwarded child's interrupted question open for the user. */
+  backgroundQuestionnaires?: Pick<WorkbenchThreadBackgroundQuestionnaireController, "adopt" | "remove">;
   /** Messages to threads on other daemons; absent where no relay exists. */
   network?: {
     self(): DaemonId | null;
@@ -273,15 +284,9 @@ export default class WorkbenchThreadMessageController {
     return await this.resolveThread(request.threadId!, "Workbench message target");
   }
 
-  private async assertUnlocked(
-    projectId: ProjectId,
-    relationship: WorkbenchSubagentRelationship | null,
-  ) {
-    if (!relationship) return;
-    const entry = await this.options.threadState.getEntry(projectId, relationship.threadId);
-    if (entry?.entryKind === "subagent" && entry.pinned) {
-      throw new Error(`Subagent ${entry.name} is locked: this subagent is user-owned and may send you follow-up messages.`);
-    }
+  private async assertUnsealed(relationship: WorkbenchSubagentRelationship | null) {
+    if (!relationship || !await this.options.sealedRun?.(relationship.parentThreadId, relationship.threadId)) return;
+    throw new Error(`Subagent ${relationship.name} runs the user's task slice: no agent can reach it until the user resolves the slice.`);
   }
 
   private async sendOwned(request: WorkbenchThreadMessageRequest): Promise<WorkbenchThreadMessageSendResult> {
@@ -299,7 +304,7 @@ export default class WorkbenchThreadMessageController {
       ? relationships
       : (await this.options.listSubagents(target.projectId)).subagents;
     const targetRelationship = targetRelationships.find(record => record.threadId === target.threadId) ?? null;
-    await this.assertUnlocked(target.projectId, targetRelationship);
+    await this.assertUnsealed(targetRelationship);
 
     const directChild = !request.threadId && targetRelationship?.parentThreadId === caller.threadId
       ? targetRelationship
@@ -378,7 +383,7 @@ export default class WorkbenchThreadMessageController {
     const target = await this.resolveThread(call.threadId, "Workbench message target");
     const relationship = (await this.options.listSubagents(target.projectId)).subagents
       .find(record => record.threadId === target.threadId) ?? null;
-    await this.assertUnlocked(target.projectId, relationship);
+    await this.assertUnsealed(relationship);
     const directChild = relationship?.parent?.daemonId === caller.daemonId && relationship.parentThreadId === caller.threadId ? relationship : null;
     await this.admit(target, {
       senderName: directChild ? PARENT_AGENT_NAME : call.senderName, senderThreadId: caller.threadId, senderHost: caller.hostname,
@@ -416,11 +421,22 @@ export default class WorkbenchThreadMessageController {
       ? (await provider.interactions?.pending({ background: true }) ?? [])
         .find(pending => pending.threadId === target.threadId && !isWorkbenchUserDecisionRequest(pending.request)) ?? null
       : null;
+    // A forwarded child asked the user, so its parent's message moves the question to the background instead of ending it.
+    // Its own key: answering the blocking question below must not answer the kept one.
+    const keptKey = randomUUID();
+    const kept = question && entry?.entryKind === "subagent" && entry.forwarded && this.options.backgroundQuestionnaires
+      ? await this.options.backgroundQuestionnaires.adopt({
+        threadId: target.threadId, requestKey: keptKey, questions: question.request.questions ?? [],
+        askedAfterItemId: question.itemId,
+      })
+      : null;
     const admitted = await provider.threads.messageAgent({
       ...input,
+      ...kept ? { message: { ...input.message, message: `${input.message.message}\n\n${renderKeptQuestionNote(kept.id)}` } } : {},
       ...(directChild && !active ? { context: buildSubagentPromptContext(directChild.name, request.workbenchOrigin) } : {}),
       ...(entry?.entryKind === "thread" ? { hold: "user" as const } : {}),
     });
+    if (kept && (admitted.kind === "held" || admitted.kind === "queued")) await this.options.backgroundQuestionnaires!.remove(target.threadId, keptKey);
     if (admitted.kind === "held") return { held: true };
     if (admitted.kind === "queued") return { queued: true };
     if (question) {

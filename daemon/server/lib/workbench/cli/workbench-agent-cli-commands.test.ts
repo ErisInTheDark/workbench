@@ -375,7 +375,7 @@ test("CLI help and dispatch enforce every command audience", async () => {
     ["subagent_settle", ["--id", "child"]],
     ["subagent_stop", ["--id", "child"]],
     ["subagent_wait", ["--id", "child", "--yield-ms", "60000"]],
-    ["subagent_promote", ["--id", "child"]],
+    ["subagent_forward", ["--id", "child", "--on"]],
     ["subagent_approval", ["--id", "child", "--deny"]],
     ["subagent_shell_policy", []],
     ["task_slice", ["--title", "match", "--brief", "Add match."]],

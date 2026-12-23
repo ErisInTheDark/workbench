@@ -63,6 +63,11 @@ const member = z.object({
     threadId: z.string().min(1),
   }).strict().nullable(),
   position: revision,
+  /**
+   * The section this position orders, so a thread keeps its spot in a section it left; null orders every section, as
+   * layouts saved before sections were stored do.
+   */
+  section: z.enum(["pinned", "snoozed", "settled"]).nullable().optional(),
 }).strict();
 const layoutInput = z.object({
   scope: layoutScope,
@@ -199,14 +204,12 @@ export const PresentationMutationSchema = z.discriminatedUnion("kind", [
   /** Keys are local display keys; a position names a home folder `folder:<id>`. */
   z.object({ kind: z.literal("editHomeFolders"), expectedRevision: revision, edit: HomeFolderEditSchema }).strict(),
   /**
-   * Put each promoted thread with its parent once: into the parent's folder, or a new one for the pair. One grouped
-   * before is left where the user put it.
+   * Put each promoted thread into its parent's folder once, when the parent has one; otherwise it stays top level. One
+   * seen before is left where the user put it.
    */
   z.object({
     kind: z.literal("groupPromotedThreads"),
-    promotions: z.array(z.object({
-      threadId: WorkbenchThreadIdSchema, parentThreadId: WorkbenchThreadIdSchema, folderId: z.uuid(), title: z.string().trim().min(1).max(80),
-    }).strict()).min(1).max(200),
+    promotions: z.array(z.object({ threadId: WorkbenchThreadIdSchema, parentThreadId: WorkbenchThreadIdSchema }).strict()).min(1).max(200),
   }).strict(),
   layoutInput.extend({ kind: z.literal("saveLayout"), expectedRevision: revision }).strict(),
   z.object({

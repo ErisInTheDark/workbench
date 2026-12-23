@@ -52,7 +52,6 @@ import {
   resolveSubagentApproval, type ChildUserDecision, type ChildUserDecisionAnswer, type SubagentApprovalChoice,
 } from "./subagent-approvals";
 import { awaitSubagentSettleReadiness } from "./subagent-settle-readiness";
-import { formatPromotedSubagent, formatUnpromotedSubagent } from "workbench-shared/workbench/subagent/subagent-promotion";
 import type { RemoteCommandAuditQuery } from "workbench-shared/workbench/network/network-remote-calls";
 import {
   renderSubagentShellPolicy, SUBAGENT_SHELL_POLICY_MAX_RULES, SubagentShellRuleInputSchema,
@@ -115,7 +114,7 @@ export interface WorkbenchSubagentControllerOptions {
   moveTodos?(fromThreadId: WorkbenchThreadId, toThreadId: WorkbenchThreadId): Promise<number[]>;
   messageWaits?: Pick<WorkbenchMessageWaitController, "isWaitingFor" | "subscribePending">;
   gitWaits?: Pick<WorkbenchGitArcWaitController, "read" | "subscribe">;
-  /** One way into a top-level thread for a child in this folder; refuses settled children. */
+  /** One way into a top-level thread for a forwarded child in this folder, when the user promotes it; refuses settled children. */
   promoteThread?(threadId: WorkbenchThreadId): Promise<void>;
   /** Children's user decisions (approvals and permission questionnaires): read and settle a child's, and ask the user on a parent's thread. */
   decisions?: {
@@ -137,8 +136,10 @@ export interface WorkbenchSubagentControllerOptions {
     mutate(request: WorkbenchThreadStateRequest): Promise<{ accepted: boolean }>;
     subscribe(listener: (projectId: string, entry: WorkbenchThreadSidebarEntry) => void): () => void;
   };
-  /** Task slices the caller handed to the user; a wait may name them beside or instead of children. */
-  taskSlices?: () => Pick<WorkbenchTaskSliceController, "wait"> | null;
+  /** Task slices the caller handed to the user; a wait may name them beside or instead of children, and their runs are sealed. */
+  taskSlices?: () => Pick<WorkbenchTaskSliceController, "wait" | "sealedRun"> | null;
+  /** Tells a parent something at its next input, without waking it. */
+  noticeParent?(parentThreadId: WorkbenchThreadId, text: string): void;
   /** One provider's account limits, for the quota usage a profile listing shows; absent lists profiles without usage. */
   readLimits?: SubagentLimitsRead;
   /** Whether a child is compacting now, and each change of it; absent treats no child as compacting. */
@@ -148,6 +149,10 @@ export interface WorkbenchSubagentControllerOptions {
 export interface WorkbenchSubagentCompaction {
   isCompacting(threadId: WorkbenchThreadId): Promise<boolean>;
   subscribe(listener: (threadId: string) => void): () => void;
+}
+
+function forwardedWaitOutput(name: string, threadId: string) {
+  return `Subagent ${name} (${threadId}) is forwarded: it works with the user, and Workbench notes when it blocks. Message it with message_agent, or settle it once it is done.`;
 }
 
 function renderTaskSliceWaitOutput(sliceId: string, title: string, state: WorkbenchTaskSliceState, runName: string | null) {
@@ -239,6 +244,7 @@ export default class WorkbenchSubagentController {
   private readonly decisions: WorkbenchSubagentControllerOptions["decisions"];
   private readonly readLimits: WorkbenchSubagentControllerOptions["readLimits"];
   private readonly compaction: WorkbenchSubagentControllerOptions["compaction"];
+  private readonly noticeParent: WorkbenchSubagentControllerOptions["noticeParent"];
   /** Aborts every wait when the runtime drains, so long waits re-enter the next generation. */
   private readonly lifetime = new AbortController();
   private active = true;
@@ -271,9 +277,11 @@ export default class WorkbenchSubagentController {
     taskSlices,
     readLimits,
     compaction,
+    noticeParent,
   }: WorkbenchSubagentControllerOptions) {
     this.readLimits = readLimits;
     this.compaction = compaction;
+    this.noticeParent = noticeParent;
     this.remote = remote;
     this.network = network;
     this.promoteThread = promoteThread;
@@ -328,12 +336,12 @@ export default class WorkbenchSubagentController {
         const signal = callerSignal ? AbortSignal.any([callerSignal, this.lifetime.signal]) : this.lifetime.signal;
         return { id, result: await this.waitWithYield(params, signal) };
       }
-      if (message.method === "workbench/subagent/approval" || message.method === "workbench/subagent/promote"
+      if (message.method === "workbench/subagent/approval" || message.method === "workbench/subagent/forward"
         || message.method === "workbench/subagent/shell-policy") {
         const signal = callerSignal ? AbortSignal.any([callerSignal, this.lifetime.signal]) : this.lifetime.signal;
         await this.canonicalParams(params);
         return { id, result: message.method === "workbench/subagent/approval" ? await this.approval(params, signal, invocation)
-          : message.method === "workbench/subagent/promote" ? await this.promote(params, signal)
+          : message.method === "workbench/subagent/forward" ? await this.forward(params, signal)
           : await this.shellPolicy(params, signal) };
       }
       await this.canonicalParams(params);
@@ -449,12 +457,12 @@ export default class WorkbenchSubagentController {
       const row = remoteRows.get(relationship.threadId);
       if (row) return {
         ...relationship, activityStatus: row.lifecycle.kind === "working" ? "active" as const : "inactive" as const,
-        lastActivityAt: row.activityAt, lifecycle: row.lifecycle, pinned: row.pinned, claimWait: row.claimWait,
+        lastActivityAt: row.activityAt, lifecycle: row.lifecycle, forwarded: row.pinned, claimWait: row.claimWait,
       };
       const entry = await this.threadState?.getEntry(project.project.id, relationship.threadId);
       return entry?.entryKind === "subagent"
-        ? { ...relationship, activityStatus: entry.lifecycle.kind === "working" ? "active" as const : "inactive" as const, lastActivityAt: entry.activityAt, lifecycle: entry.lifecycle, pinned: entry.pinned, claimWait: this.gitWaits?.read(relationship.threadId) }
-        : { ...relationship, activityStatus: "unknown" as const, lastActivityAt: relationship.updatedAt, pinned: false };
+        ? { ...relationship, activityStatus: entry.lifecycle.kind === "working" ? "active" as const : "inactive" as const, lastActivityAt: entry.activityAt, lifecycle: entry.lifecycle, forwarded: entry.forwarded, claimWait: this.gitWaits?.read(relationship.threadId) }
+        : { ...relationship, activityStatus: "unknown" as const, lastActivityAt: relationship.updatedAt, forwarded: false };
     }));
     if (!joinActivity) return rows;
     const live = rows.filter(row => !row.lifecycle?.settled);
@@ -475,7 +483,7 @@ export default class WorkbenchSubagentController {
     const joined = await this.summaries(params, this.lifetime.signal, !wantsSettled);
     const filtered = joined.filter((relationship) => Boolean(relationship.lifecycle?.settled) === wantsSettled).sort((left, right) => {
       const rank = (record: WorkbenchSubagentSummary) => record.lifecycle?.kind === "needsAttention" ? 0 : record.lifecycle?.kind === "completed" || record.lifecycle?.kind === "stopped" ? 1 : 2;
-      return rank(left) - rank(right) || Number(Boolean(right.pinned)) - Number(Boolean(left.pinned)) || right.lastActivityAt - left.lastActivityAt || left.threadId.localeCompare(right.threadId);
+      return rank(left) - rank(right) || Number(Boolean(right.forwarded)) - Number(Boolean(left.forwarded)) || right.lastActivityAt - left.lastActivityAt || left.threadId.localeCompare(right.threadId);
     });
     if (!wantsSettled) return { nextCursor: null, subagents: filtered };
     const offset = typeof params.cursor === "string" && /^\d+$/u.test(params.cursor) ? Number(params.cursor) : 0;
@@ -670,7 +678,7 @@ export default class WorkbenchSubagentController {
     const record = records[0];
     if (!record) throw new Error("The owned subagent is unavailable.");
     if (record.location) throw new Error(`Subagent ${record.name} works in another folder; Git claims cannot move between folders.`);
-    await this.assertUnlocked(record.projectId, records);
+    await this.assertManaged(record.projectId, records, "move claims to or from");
     return { identity: subagentIdentity(record), threadId: record.threadId };
   }
 
@@ -713,13 +721,31 @@ export default class WorkbenchSubagentController {
     return records;
   }
 
-  /** Remote children's locks live on their own daemons, which refuse what a locked child cannot do. */
-  private async assertUnlocked(projectId: ProjectId, records: readonly WorkbenchSubagentRelationship[]) {
-    if (!this.threadState) return;
+  /** A sealed child runs one of its parent's pending task slices for the user. */
+  async sealedRun(parentThreadId: WorkbenchThreadId, threadId: WorkbenchThreadId) {
+    return await this.taskSlices?.()?.sealedRun(parentThreadId, threadId) ?? false;
+  }
+
+  /**
+   * A forwarded child works with the user, so its parent may only message it, settle it once done, and forward it or take
+   * it back; a sealed one (a task slice run) refuses even those until the user resolves its slice. Remote children's
+   * forwarding lives on their own daemons, which refuse the same.
+   */
+  private async assertManaged(
+    projectId: ProjectId, records: readonly WorkbenchSubagentRelationship[], action: string, forwardedMay = false,
+  ) {
+    for (const record of records) {
+      if (await this.sealedRun(record.parentThreadId, record.threadId)) {
+        throw new Error(`Subagent ${record.name} runs the user's task slice: you cannot reach it until the user resolves the slice.`);
+      }
+    }
+    if (forwardedMay || !this.threadState) return;
     const entries = await Promise.all(records.filter(record => !record.location)
       .map((record) => this.threadState!.getEntry(projectId, record.threadId)));
-    const locked = entries.find((entry) => entry?.entryKind === "subagent" && entry.pinned);
-    if (locked?.entryKind === "subagent") throw new Error(`Subagent ${locked.name} is locked: this subagent is user-owned and may send you follow-up messages.`);
+    const forwarded = entries.find((entry) => entry?.entryKind === "subagent" && entry.forwarded);
+    if (forwarded?.entryKind === "subagent") {
+      throw new Error(`Subagent ${forwarded.name} is forwarded: the user works with it directly, so you cannot ${action} it. Message it with message_agent; Workbench notes when it blocks.`);
+    }
   }
 
   private async pendingQuestionnaire(record: WorkbenchSubagentRelationship) {
@@ -792,7 +818,7 @@ export default class WorkbenchSubagentController {
   }
 
   private async waitOn(records: WorkbenchSubagentRelationship[], params: Record<string, unknown>, signal: AbortSignal) {
-    await this.assertUnlocked(records[0]!.projectId, records);
+    await this.assertManaged(records[0]!.projectId, records, "wait on");
     signal.throwIfAborted();
     const waitingForParent = () => records.find(record => this.messageWaits?.isWaitingFor(record.threadId, record.parentThreadId));
     const messageWaitOutput = (record: WorkbenchSubagentRelationship) => ({ output: `${record.name} is waiting for a message from you.` });
@@ -833,7 +859,7 @@ export default class WorkbenchSubagentController {
       });
       const unsubscribeState = this.threadState.subscribe((projectId, entry) => {
         if (entry.entryKind !== "subagent" || projectId !== records[0]!.projectId || !recordIds.has(entry.threadId)) return;
-        if (!entry.pinned && entry.lifecycle.kind === "working") return;
+        if (!entry.forwarded && entry.lifecycle.kind === "working") return;
         const record = records.find(candidate => candidate.threadId === entry.threadId);
         if (!record) return;
         void this.childTurnEnded(entry).then(ended => { if (ended) selected.resolve({ kind: "lifecycle", entry, record }); }, selected.reject);
@@ -855,7 +881,7 @@ export default class WorkbenchSubagentController {
       }
       if (ready.kind === "message") return messageWaitOutput(ready.record);
       if (ready.kind === "claims") return await this.claimWaitOutput(ready.record, ready.claims);
-      if (ready.entry.pinned) return { output: `Subagent ${ready.record.name} (${await this.publicThreadId(ready.record.threadId, ready.record.projectId)}) was locked by the user.` };
+      if (ready.entry.forwarded) return { output: forwardedWaitOutput(ready.record.name, await this.publicThreadId(ready.record.threadId, ready.record.projectId)) };
       const thread = await this.provider(this.threadProvider(ready.record.threadId)).threads.readLatest(ready.record.threadId);
       const pending = ready.entry.lifecycle.kind === "needsAttention" && ready.entry.lifecycle.reason === "pendingInput"
         ? await this.pendingQuestionnaire(ready.record)
@@ -953,7 +979,7 @@ export default class WorkbenchSubagentController {
             : result;
         }
         if (row && (row.pinned || (row.lifecycle.kind !== "working" && !row.compacting))) {
-          if (row.pinned) return { output: `Subagent ${record.name} (${threadId}) was locked by the user.` };
+          if (row.pinned) return { output: forwardedWaitOutput(record.name, threadId) };
           const text = row.output ?? "";
           const output = record.location!.daemonId === self ? text
             : formatUntrustedRemoteOutput({ hostname: record.location!.hostname, source: `subagent ${record.name}` }, text);
@@ -965,7 +991,7 @@ export default class WorkbenchSubagentController {
         if (record.location || !this.threadState) continue;
         const entry = await this.threadState.getEntry(record.projectId, record.threadId);
         if (entry?.entryKind !== "subagent" || !await this.childTurnEnded(entry)) continue;
-        if (entry.pinned) return { output: `Subagent ${record.name} (${threadId}) was locked by the user.` };
+        if (entry.forwarded) return { output: forwardedWaitOutput(record.name, threadId) };
         const thread = await this.provider(this.threadProvider(record.threadId)).threads.readLatest(record.threadId);
         const pending = entry.lifecycle.kind === "needsAttention" && entry.lifecycle.reason === "pendingInput"
           ? await this.pendingQuestionnaire(record) : null;
@@ -1009,7 +1035,7 @@ export default class WorkbenchSubagentController {
 
   /** A wait answers once the child's turn ended; a hidden compaction moves no lifecycle, so the child is still working through it. */
   private async childTurnEnded(entry: Extract<WorkbenchThreadSidebarEntry, { entryKind: "subagent" }>) {
-    if (entry.pinned) return true;
+    if (entry.forwarded) return true;
     return entry.lifecycle.kind !== "working" && !await this.compaction?.isCompacting(entry.threadId);
   }
 
@@ -1062,25 +1088,51 @@ export default class WorkbenchSubagentController {
     return await this.requireRemote().audit(await this.remoteCaller(params), daemonId, threadIds, query, signal);
   }
 
-  /** One way: each child becomes a user-owned top-level thread and leaves this parent, freeing its name. */
-  private async promote(params: Record<string, unknown>, signal: AbortSignal) {
+  /** The parent forwards its children to the user, or takes them back; each child's own daemon records it. */
+  private async forward(params: Record<string, unknown>, signal: AbortSignal) {
     const records = await this.ownedRecords(params);
+    if (typeof params.forwarded !== "boolean") throw new Error("forwarded must be true or false.");
+    const forwarded = params.forwarded;
+    await this.assertManaged(records[0]!.projectId, records, "forward", true);
     const caller = records.some(record => record.location) ? await this.remoteCaller(params) : null;
     const lines: string[] = [];
     for (const record of records) {
       const threadId = record.location ? record.threadId : await this.publicThreadId(record.threadId, record.projectId);
       try {
-        if (record.location) await this.requireRemote().promote(caller!, record, signal);
-        else if (this.promoteThread) await this.promoteThread(record.threadId);
-        else throw new Error("promotion is unavailable in this runtime.");
-        await this.subagentStore.remove(record.parentThreadId, record.threadId);
-        lines.push(formatPromotedSubagent(record.name, threadId));
+        if (record.location) await this.requireRemote().forward(caller!, record, forwarded, signal);
+        else await this.setForwarded(record, forwarded);
+        lines.push(`${forwarded ? "Forwarded" : "Took back"} ${record.name} (${threadId}).`);
       } catch (error) {
-        lines.push(formatUnpromotedSubagent(record.name, error instanceof Error ? error.message : String(error)));
+        lines.push(`${record.name} (${threadId}) unchanged: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    if (caller) await this.requireRemote().pushRosters(caller, signal);
-    return { output: lines.join("\n") };
+    return { output: lines.join("\n"), [SUBAGENT_IDENTITIES_KEY]: records.map(subagentIdentity) };
+  }
+
+  private async setForwarded(record: WorkbenchSubagentRelationship, forwarded: boolean) {
+    if (!this.threadState) throw new Error("Forwarding is unavailable in this runtime.");
+    const result = await this.threadState.mutate({
+      method: "workbench/thread-state/forward/set", projectId: record.projectId, threadId: record.threadId, forwarded,
+    });
+    if (!result.accepted) throw new Error("settled subagents cannot be forwarded.");
+  }
+
+  /**
+   * The user promotes a forwarded child on this daemon from the sidebar: one way, it becomes a top-level thread and leaves
+   * its parent, freeing its name. The parent hears at its next input.
+   */
+  async promoteForUser(projectId: ProjectId, threadId: WorkbenchThreadId) {
+    const entry = await this.threadState?.getEntry(projectId, threadId);
+    if (entry?.entryKind !== "subagent" || !entry.forwarded) throw new Error("Only forwarded subagents can be promoted.");
+    const record = (await this.subagentStore.getOwnedMany(entry.parentThreadId, projectId, [threadId]))?.[0];
+    if (!record || record.location) throw new Error("Only subagents on this daemon can be promoted here.");
+    if (await this.sealedRun(record.parentThreadId, record.threadId)) {
+      throw new Error(`Subagent ${record.name} runs a task slice; resolve the slice instead.`);
+    }
+    if (!this.promoteThread) throw new Error("Promotion is unavailable in this runtime.");
+    await this.promoteThread(record.threadId);
+    await this.subagentStore.remove(record.parentThreadId, record.threadId);
+    this.noticeParent?.(record.parentThreadId, `Notice: the user promoted your forwarded subagent ${record.name} to a top-level thread (${await this.publicThreadId(record.threadId, record.projectId)}); it is no longer your subagent.`);
   }
 
   /** Forward one child's user decision (approval or permission request) to the user on this thread, or deny it. */
@@ -1090,6 +1142,7 @@ export default class WorkbenchSubagentController {
     const records = await this.ownedRecords(params);
     if (records.length !== 1) throw new Error("Name exactly one subagent.");
     const record = records[0]!;
+    await this.assertManaged(record.projectId, records, "answer approvals for");
     const text = (key: string) => typeof params[key] === "string" && params[key].trim() ? params[key].trim() : null;
     const choice: SubagentApprovalChoice = params.decision === "deny"
       ? { kind: "deny", feedback: text("feedback") }
@@ -1112,7 +1165,7 @@ export default class WorkbenchSubagentController {
 
   private async stop(params: Record<string, unknown>, signal: AbortSignal) {
     const records = await this.ownedRecords(params);
-    await this.assertUnlocked(records[0]!.projectId, records);
+    await this.assertManaged(records[0]!.projectId, records, "stop");
     for (const record of records) if (!record.location) await this.stopThread(record.threadId);
     if (records.some(record => record.location)) await this.requireRemote().stop(await this.remoteCaller(params), records, signal);
     return params.settle === true ? await this.settle(params, signal) : { [SUBAGENT_IDENTITIES_KEY]: records.map(subagentIdentity) };
@@ -1136,12 +1189,25 @@ export default class WorkbenchSubagentController {
     return { ...receipt, [SUBAGENT_IDENTITIES_KEY]: owned.filter(record => settledIds.has(record.threadId)).map(subagentIdentity) };
   }
 
+  /**
+   * The user resolved the task slice `threadId` runs: it settles with handover, so its claims, stash and todos return to
+   * the parent at once. Only the slice owner calls this, as the user's agent; the parent itself cannot reach a sealed run.
+   */
+  async settleSliceRun(input: { parentThreadId: WorkbenchThreadId; projectId: ProjectId; cwd: string; threadId: WorkbenchThreadId }, signal: AbortSignal) {
+    const owned = await this.subagentStore.getOwnedMany(input.parentThreadId, input.projectId, [input.threadId]);
+    if (!owned?.length) throw new Error("The slice's subagent is no longer the parent's.");
+    const receipt = await this.settleChildren(
+      { callerThreadId: input.parentThreadId, cwd: input.cwd, handover: true }, owned, signal, true,
+    );
+    if (receipt.blocked.length) throw new Error(renderSubagentSettleOutput({ ...receipt, lanes: { unreadable: "not read" } }));
+  }
+
   private async settleChildren(
-    params: Record<string, unknown>, owned: WorkbenchSubagentRelationship[], signal: AbortSignal,
+    params: Record<string, unknown>, owned: WorkbenchSubagentRelationship[], signal: AbortSignal, sliceRun = false,
   ): Promise<SubagentSettleReceipt> {
     const threadState = this.threadState;
     if (!threadState) throw new Error("Subagent lifecycle state is unavailable.");
-    await this.assertUnlocked(owned[0]!.projectId, owned);
+    if (!sliceRun) await this.assertManaged(owned[0]!.projectId, owned, "settle", true);
     const handover = params.handover === true;
     // Children in other folders settle on their own daemons; their Git claims cannot cross folders, so handover refuses them.
     const remoteReceipt: SubagentSettleReceipt = { settled: [], blocked: [] };
@@ -1158,10 +1224,20 @@ export default class WorkbenchSubagentController {
         remoteReceipt.blocked.push({ ...target, reason: error instanceof Error ? error.message : "could not be settled." });
       }
     }
-    const records = owned.filter(item => !item.location);
-    if (!records.length) return remoteReceipt;
+    const local = owned.filter(item => !item.location);
+    if (!local.length) return remoteReceipt;
     const parent = handover ? { threadId: this.readThreadId(params, "callerThreadId") } : null;
     const entryOf = (record: WorkbenchSubagentRelationship) => threadState.getEntry(record.projectId, record.threadId);
+    // Settling stops working children; a forwarded one works for the user, so it settles only once it is done.
+    const busyForwarded = new Set<WorkbenchSubagentRelationship>();
+    for (const record of local) {
+      const entry = await entryOf(record);
+      if (!sliceRun && entry?.entryKind === "subagent" && entry.forwarded && entry.lifecycle.kind === "working") busyForwarded.add(record);
+    }
+    const records = local.filter(record => !busyForwarded.has(record));
+    for (const record of busyForwarded) {
+      remoteReceipt.blocked.push({ name: record.name, threadId: record.threadId, reason: "is forwarded and still working for the user; settle it once it is done." });
+    }
     const working = await awaitSubagentSettleReadiness(records, {
       getEntry: (projectId, threadId) => threadState.getEntry(projectId, threadId),
       isWaitingFor: (callerThreadId, senderThreadId) => this.messageWaits?.isWaitingFor(callerThreadId, senderThreadId) ?? false,

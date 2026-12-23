@@ -100,7 +100,7 @@ export interface WorkbenchThreadActionOwners {
   taskSlices: Pick<WorkbenchTaskSliceController, "start" | "stopRun" | "resolve">;
   vis: Pick<import("../vis/WorkbenchVisController").default, "setControl" | "endById">;
   /** Same-folder subagent relationships, for the user taking a promoted child back; a stop halts the stopped thread's subagents. */
-  subagents: Pick<import("../subagents/WorkbenchSubagentFeature").default, "takeBack" | "haltChildren">;
+  subagents: Pick<import("../subagents/WorkbenchSubagentFeature").default, "takeBack" | "haltChildren" | "promoteForUser">;
   /** Skills the thread's messages can activate; claimed activations are checked against them. */
   readSkills(threadId: string): Promise<readonly WorkbenchSkillSummary[]>;
   log: ProcessLogPort;
@@ -302,6 +302,11 @@ export default class WorkbenchThreadActionController {
     "thread/shell/start": input => this.startShellNow(input),
     "thread/waits/interrupt": input => this.interruptWaits(input),
     "thread/subagent/take-back": input => this.takeBackSubagent(input),
+    "thread/subagent/promote": async ({ threadId }) => {
+      const { identity } = await this.target(threadId);
+      await this.owners.subagents.promoteForUser(identity.projectId, identity.threadId);
+      return { ok: true as const };
+    },
   };
 
   async handle<Method extends keyof WorkbenchThreadActionMap>(method: Method, params: object, connectionId?: string) {

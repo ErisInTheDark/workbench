@@ -36,6 +36,7 @@
  * - StopIcon/PlayIcon/PauseIcon/ClockIcon/WarningIcon/CircleAlertIcon: execution status and alert glyphs.
  * - PinIcon/FolderClosedIcon/FolderOpenIcon/FolderInputIcon/FolderOutputIcon/FolderPlusIcon/FolderXIcon/LockIcon/UnlockIcon:
  *   folder and ownership glyphs.
+ * - ArrowUpFromLineIcon: promoting a forwarded subagent to a thread.
  * - PencilIcon: rename glyph.
  * - KeyRoundIcon/KeyRoundOffIcon: credential glyphs for authenticating and removing a credential.
  * - PennantIcon: claim pennant.
@@ -758,6 +759,10 @@ export function LockIcon(props: IconProps) {
 
 export function UnlockIcon(props: IconProps) {
   return <SvgIcon {...props}><rect width="18" height="11" x="3" y="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 9.9-1" /></SvgIcon>;
+}
+
+export function ArrowUpFromLineIcon(props: IconProps) {
+  return <SvgIcon {...props}><path d="m18 9-6-6-6 6" /><path d="M12 3v14" /><path d="M5 21h14" /></SvgIcon>;
 }
 
 export function KeyRoundIcon(props: IconProps) {

@@ -47,7 +47,7 @@ export interface RemoteCallPorts {
   childCommandAudit(threadIds: readonly WorkbenchThreadId[], query: RemoteCommandAuditQuery): Promise<RemoteCommandAuditResult>;
   /** These children's live activity, derived from this daemon's stored transcript and workflow facts. */
   childActivity(threadIds: readonly WorkbenchThreadId[]): Promise<RemoteChildActivity[]>;
-  childPromote(caller: RemoteCaller, threadId: WorkbenchThreadId): Promise<void>;
+  childForward(threadId: WorkbenchThreadId, forwarded: boolean): Promise<void>;
   /** Whether `threadId`'s unrevoked network history holds `caller`; promotion records a former parent on another daemon there. */
   promotedFrom(threadId: WorkbenchThreadId, caller: RemoteCaller): Promise<boolean>;
   childTakeBack(caller: RemoteCaller, input: Extract<RemoteCall, { kind: "childTakeBack" }>): Promise<RemoteTakenBackChild>;
@@ -198,11 +198,11 @@ export const remoteCallRegistry: { [Kind in RemoteCall["kind"]]: RemoteCallEntry
     authorize: (ports, caller, call) => ownChildren(ports, caller, call.threadIds),
     execute: async (ports, _caller, call) => data(await ports.childActivity(call.threadIds)),
   },
-  childPromote: {
+  childForward: {
     authorize: (ports, caller, call) => ownChildren(ports, caller, [call.threadId]),
-    execute: async (ports, caller, call) => {
-      await ports.childPromote(caller, call.threadId);
-      return text("Promoted.");
+    execute: async (ports, _caller, call) => {
+      await ports.childForward(call.threadId, call.forwarded);
+      return text(call.forwarded ? "Forwarded." : "Taken back.");
     },
   },
   childTakeBack: {

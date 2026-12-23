@@ -232,16 +232,23 @@ const settle = defineWorkbenchAgentCommand({
   },
 });
 
-const promote = defineWorkbenchAgentCommand({
-  description: "Turn direct children into user-owned sidebar threads in their own projects, one way; you stop managing them and their names free up; does not start turns or propose changes.",
+const forward = defineWorkbenchAgentCommand({
+  description: "Forward direct children to the user, or take them back: forwarded children list under you in the user's sidebar and work with the user directly; you may only message them, settle them once done, and take them back.",
   helpGroups: ["subagent"],
-  words: ["subagent", "promote"],
-  usage: "wb subagent promote (--id <id> | --name <name>) [...]",
-  inputSchema: targetsSchema,
-  parseCliArgs: parseTargets,
+  words: ["subagent", "forward"],
+  usage: "wb subagent forward (--id <id> | --name <name>) [...] (--on | --off)",
+  inputSchema: z.object({
+    ...targetFields,
+    forwarded: z.boolean().describe("true forwards them to the user; false takes them back."),
+  }).strict().superRefine(refineTargets),
+  parseCliArgs(args) {
+    const flags = new WorkbenchAgentCommandFlags(args, { boolean: ["--on", "--off"], repeatable: ["--id", "--name"] });
+    if (flags.has("--on") === flags.has("--off")) throw new Error("Pass exactly one of --on or --off.");
+    return { names: flags.repeated("--name"), threadIds: flags.repeated("--id"), forwarded: flags.has("--on") };
+  },
   buildRequest(input, { callerThreadId, cwd }) {
     return postWorkbenchAgentCommand("/api/subagents", {
-      action: "promote", callerThreadId: requireCallerThreadId(callerThreadId), cwd, ...targetsBody(input),
+      action: "forward", callerThreadId: requireCallerThreadId(callerThreadId), cwd, ...targetsBody(input), forwarded: input.forwarded,
     });
   },
 });
@@ -375,4 +382,4 @@ const dequeue = defineWorkbenchAgentCommand({
   },
 });
 
-export const WORKBENCH_SUBAGENT_COMMANDS = [list, profiles, create, wait, stop, settle, promote, approval, shellPolicy, queue, dequeue] as const;
+export const WORKBENCH_SUBAGENT_COMMANDS = [list, profiles, create, wait, stop, settle, forward, approval, shellPolicy, queue, dequeue] as const;

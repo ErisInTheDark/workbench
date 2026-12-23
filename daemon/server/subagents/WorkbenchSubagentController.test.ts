@@ -1,5 +1,5 @@
 /*
- * Exports: none. Tests protect subagent-controller request draining during reload.
+ * Exports: none. Tests protect subagent-controller request draining during reload, the user's promote route, and forwarded fences.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -64,14 +64,16 @@ test("subagent disposal drains admitted requests and rejects new admission", asy
   }
 });
 
-test("promotion ends the relationship only for children whose thread actually became top-level", async () => {
+test("the user promotes only forwarded children not running a slice; promotion ends the relationship and tells the parent", async () => {
   const parentThreadId = identitySchemas.WorkbenchThreadIdSchema.parse("parent");
   const child = (name: string): WorkbenchSubagentRelationship => ({
     createdAt: 1, updatedAt: 1, cwd: "C:/repo", directSubagentIndex: 0, name, parentThreadId, projectId,
     threadId: identitySchemas.WorkbenchThreadIdSchema.parse(name), profileId: "profile", profileName: "profile", title: name,
   });
-  const children = [child("mira"), child("settled")];
+  const children = [child("mira"), child("managed"), child("slice"), child("broken")];
   const removed: string[] = [];
+  const promoted: string[] = [];
+  const notices: string[] = [];
   const controller = new WorkbenchSubagentController({
     provider: () => { throw new Error("No provider turn is needed."); },
     stopThread: async () => { throw new Error("No thread stop is needed."); },
@@ -95,17 +97,36 @@ test("promotion ends the relationship only for children whose thread actually be
       replace: async () => {}, reserve: async record => ({ ...record, directSubagentIndex: 0 }),
       ...noShellPolicy,
     },
-    promoteThread: async threadId => { if (threadId === "settled") throw new Error("only an unsettled subagent can be promoted."); },
+    threadState: {
+      getEntry: async (_project, threadId) => ({
+        entryKind: "subagent", threadId, parentThreadId, name: threadId, forwarded: threadId !== "managed",
+      }) as never,
+      mutate: async () => ({ accepted: true }),
+      subscribe: () => () => {},
+    },
+    taskSlices: () => ({ wait: async () => { throw new Error("No slice wait."); }, sealedRun: async (_parent, threadId) => threadId === "slice" }),
+    noticeParent: (_parent, text) => { notices.push(text); },
+    promoteThread: async threadId => {
+      if (threadId === "broken") throw new Error("only an unsettled subagent can be promoted.");
+      promoted.push(threadId);
+    },
   });
+  const id = identitySchemas.WorkbenchThreadIdSchema.parse;
   try {
-    const response = await controller.handleRequest({ id: 1, method: "workbench/subagent/promote", params: {
-      cwd: "C:/repo", callerThreadId: "parent", threadIds: ["mira", "settled"],
-    } });
-    assert.equal(response.error, undefined);
-    const output = (response.result as { output: string }).output;
-    assert.match(output, /mira is now a sidebar thread/u);
-    assert.match(output, /settled was not promoted: only an unsettled/u);
+    await controller.promoteForUser(projectId, id("mira"));
+    assert.deepEqual(promoted, ["mira"]);
     assert.deepEqual(removed, ["mira"]);
+    assert.equal(notices.length, 1);
+    assert.match(notices[0]!, /promoted your forwarded subagent mira/u);
+    await assert.rejects(controller.promoteForUser(projectId, id("managed")), /Only forwarded subagents/u);
+    await assert.rejects(controller.promoteForUser(projectId, id("slice")), /task slice/u);
+    await assert.rejects(controller.promoteForUser(projectId, id("broken")), /only an unsettled/u);
+    assert.deepEqual(removed, ["mira"], "a failed or refused promotion keeps the relationship");
+    assert.equal(notices.length, 1);
+    const tool = await controller.handleRequest({ id: 1, method: "workbench/subagent/promote", params: {
+      cwd: "C:/repo", callerThreadId: "parent", threadIds: ["mira"],
+    } });
+    assert.match(tool.error?.message ?? "", /Unsupported/u, "parents no longer promote");
   } finally { await controller.dispose(); }
 });
 
@@ -246,7 +267,6 @@ function crossTakeBackFixture(options: { childProjectId: string | null; family?:
     threadState,
     networkHistory: { read: async () => [] },
     stopThread: async () => {},
-    promoteThread: async () => {},
     pendingInputs: async () => [],
     decisions: { pendingFor: async () => [], decide: async () => {} },
     workbenchOrigin: null,
@@ -325,7 +345,7 @@ test("taking back a child on another daemon asks that daemon, and a refusal rele
   } finally { await refused.controller.dispose(); refused.remote.dispose(); }
 });
 
-test("Git adoption names resolve only an unsettled unlocked direct child", async () => {
+test("Git adoption names resolve only an unsettled, unforwarded direct child", async () => {
   const parentThreadId = identitySchemas.WorkbenchThreadIdSchema.parse("parent");
   const childThreadId = identitySchemas.WorkbenchThreadIdSchema.parse("child");
   const relationship: WorkbenchSubagentRelationship = {
@@ -338,7 +358,7 @@ test("Git adoption names resolve only an unsettled unlocked direct child", async
     location: { daemonId: identitySchemas.DaemonIdSchema.parse("22222222-2222-4222-8222-222222222222"), hostname: "far", projectId, settledAt: 5 },
   };
   let settled = false;
-  let pinned = false;
+  let forwarded = false;
   const controller = new WorkbenchSubagentController({
     provider: () => { throw new Error("No provider turn is needed."); },
     stopThread: async () => { throw new Error("No thread stop is needed."); },
@@ -370,7 +390,7 @@ test("Git adoption names resolve only an unsettled unlocked direct child", async
     },
     threadState: {
       getEntry: async (_project: string, threadId: string) =>
-        threadId === childThreadId ? ({ entryKind: "subagent", pinned, lifecycle: { settled } }) as never : null,
+        threadId === childThreadId ? ({ entryKind: "subagent", name: "mira", forwarded, lifecycle: { settled } }) as never : null,
     } as never,
   });
   try {
@@ -387,8 +407,8 @@ test("Git adoption names resolve only an unsettled unlocked direct child", async
     settled = true;
     await assert.rejects(select(), /not found/i);
     settled = false;
-    pinned = true;
-    await assert.rejects(select(), /locked/i);
+    forwarded = true;
+    await assert.rejects(select(), /forwarded/i);
   } finally { await controller.dispose(); }
 });
 
@@ -423,7 +443,7 @@ test("the list asks only for unsettled children's live facts, and settle lanes n
     } as never,
     threadState: {
       getEntry: async (_projectId: string, threadId: string) => ({
-        entryKind: "subagent", pinned: false, activityAt: 5,
+        entryKind: "subagent", forwarded: false, activityAt: 5,
         lifecycle: { kind: "completed", reason: "agentCompleted", settled: threadId === "done" },
       }) as never,
       mutate: async () => ({ accepted: true }),

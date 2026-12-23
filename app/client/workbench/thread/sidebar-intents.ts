@@ -111,7 +111,7 @@ function divergence(listing: WorkbenchThreadListing, keys: readonly string[],
 }
 
 function withPriority(row: Row, metadata: { pinned: boolean; snoozed: boolean }): Row {
-  if (row.entryKind === "subagent") return { ...row, pinned: metadata.pinned };
+  if (row.entryKind === "subagent") return row;
   return { ...row, metadata: { archived: false as const, ...metadata } };
 }
 
@@ -153,7 +153,7 @@ function threadActionRow(row: Row, action: ThreadAction): Row | null {
     case "pin": return row.metadata.archived ? null : withPriority(row, { pinned: action.pinned, snoozed: row.metadata.snoozed });
     case "snooze": return row.metadata.archived ? null : withPriority(row, { pinned: row.metadata.pinned, snoozed: action.snoozed });
     case "priority": return row.metadata.archived ? null : withPriority(row, priorityMetadata(action.priority, row.metadata.pinned));
-    case "snoozeUntil": return null;
+    case "snoozeUntil": case "promote": return null;
   }
 }
 

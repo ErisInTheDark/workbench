@@ -713,7 +713,8 @@ test("merged project rows keep priority and lifecycle layers across daemon folde
   assert.deepEqual(titles(snoozedWork.placement.main), ["claimed", "draft", "attention", "complete"]);
   assert.deepEqual(itemTitles(snoozedWork.placement.snoozed), ["snoozed"]);
 
-  // A browser's settled page lists only that much history, and a parent's member carries its row's subagent claims.
+  // A browser's settled page lists only that much history, and a parent's member carries its row's subagent claims and
+  // forwarded children.
   const parentIndex = rows.findIndex(row => row.entry.title === "claimed");
   const parent = rows[parentIndex]!;
   if (parent.entry.entryKind !== "thread") throw new Error("Expected the claimed parent thread.");
@@ -721,15 +722,60 @@ test("merged project rows keep priority and lifecycle layers across daemon folde
     threadId: WorkbenchThreadIdSchema.parse("child"), parentThreadId: parent.entry.threadId,
     name: "Lily", title: "child", directSubagentIndex: 0, claimedPaths: ["child.ts"],
   }];
-  const claimed = rows.map((row, index) => index === parentIndex ? { ...parent, entry: { ...parent.entry, subagentClaims: claims } } : row);
+  const forwardedSubagents = [WorkbenchThreadIdSchema.parse("forwarded-child")];
+  const claimed = rows.map((row, index) => index === parentIndex
+    ? { ...parent, entry: { ...parent.entry, subagentClaims: claims, forwardedSubagents } } : row);
   const closed = projectWorkbenchThreadMembership(claimed, snapshot, { settledLimit: 0 });
   const closedTitles = closed.members.map(member => member.title);
   assert.deepEqual(closed.placement.settled, []);
   assert.equal(closed.placement.settledCount, 1);
   assert.ok(!closedTitles.includes("settled"), "closed history stays app-side");
   assert.deepEqual(closed.members.find(member => member.title === "claimed")?.subagentClaims?.map(claim => claim.claimedPaths), [["child.ts"]]);
+  assert.deepEqual(closed.members.find(member => member.title === "claimed")?.forwardedSubagents, forwardedSubagents);
+  assert.ok(closed.members.every(member => member.title === "claimed" || !member.forwardedSubagents), "only the parent carries them");
   const open = projectWorkbenchThreadMembership(claimed, snapshot, { settledLimit: 5 });
   assert.ok(open.members.some(member => member.title === "settled"));
+});
+
+test("a pinned folder placed before a thread keeps its spot when that thread leaves Pinned", () => {
+  const ids = ["p1", "p2", "p3", "f1", "f2"].map(id => WorkbenchThreadIdSchema.parse(id));
+  const base: PresentationSnapshot = {
+    revision: 1, daemons: [{ id: first, hostname: "desktop" }],
+    projects: [{ id: remoteId, matchKey: "remote://example.test/team/repo", label: "repo" }],
+    locations: [{ target: { daemonId: first, projectId: concrete }, logicalProjectId: remoteId,
+      identityKey: "remote://example.test/team/repo", name: "repo", rootPath: "C:/repo" }],
+    defaults: [], drafts: [], divergences: [], sourceMappings: [],
+    // Pinned positions p1, p2, p3, saved per section.
+    members: ids.slice(0, 3).map((threadId, position) => ({
+      id: `33333333-3333-4333-8333-${String(position).padStart(12, "0")}`, scope: "home", logicalProjectId: null,
+      kind: "thread", draftId: null, thread: { location: { daemonId: first, projectId: concrete }, threadId }, position, section: "pinned",
+    })),
+    threadPins: ids,
+    homeFolders: [{
+      folderId: FolderIdSchema.parse("44444444-4444-4444-8444-444444444444"), title: "Pair",
+      keys: [getThreadDisplayThreadKey(ids[3]!), getThreadDisplayThreadKey(ids[4]!)], priority: "pinned",
+      beforeKey: getThreadDisplayThreadKey(ids[0]!),
+    }],
+  };
+  const completed: WorkbenchThreadLifecycle = { kind: "completed", reason: "providerInactive", settled: false };
+  const sources: ReadonlyMap<typeof first, WorkbenchProjectThreadSidebars> = new Map([[first, { projects: [{
+    projectId: concrete, revision: 1, error: null, freshness: "fresh", entries: ids.map(threadId => ({
+      entryKind: "thread", title: threadId, activityAt: 1, provider: "codex", threadId, lifecycle: completed,
+      metadata: { archived: false, pinned: false, snoozed: false },
+    }) satisfies WorkbenchThreadSidebarEntry),
+  }] }]]);
+  const folderSpot = (snapshot: PresentationSnapshot) => {
+    const rows = projectLogicalThreadRows(projectLogicalProjects(snapshot, new Map()), sources, snapshot, new Map());
+    const membership = projectWorkbenchThreadMembership(rows, snapshot);
+    const before = membership.placement.homeFolders?.[0]?.beforeKey;
+    return before ? membership.members.find(member => member.homeKey === before)?.title ?? before : before;
+  };
+  const snooze = (threadId: string) => ({ threadId: WorkbenchThreadIdSchema.parse(threadId), targets: [],
+    basis: { lifecycleKind: "completed" as const, turnId: null, questionnaireKey: null } });
+  assert.equal(folderSpot(base), "p1");
+  assert.equal(folderSpot({ ...base, threadSnoozes: [snooze("p1")] }), "p2", "a snoozed anchor passes the spot to the next pin");
+  assert.equal(folderSpot({ ...base, threadPins: ids.filter(id => id !== "p1" && id !== "p2") }), "p3", "so does an unpinned one");
+  assert.equal(folderSpot({ ...base, threadPins: ids.slice(3) }), null, "with no pin after it, the folder goes last");
 });
 
 test("observed daemon facts show Home rows without becoming persisted launch targets", () => {

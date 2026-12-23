@@ -7,7 +7,7 @@
  */
 "use client";
 
-import type { ComponentType, DragEventHandler, KeyboardEvent as ReactKeyboardEvent, MouseEvent, PointerEvent, ReactNode, Ref } from "react";
+import type { ComponentType, CSSProperties, DragEventHandler, KeyboardEvent as ReactKeyboardEvent, MouseEvent, PointerEvent, ReactNode, Ref } from "react";
 
 import type { WorkbenchLogicalProject, WorkbenchProjectOption } from "workbench-shared/types";
 import type { ProjectId } from "workbench-shared/workbench/identity";
@@ -47,8 +47,7 @@ import LoaderIcon from "./LoaderIcon";
 import { getThreadRowActions, type ThreadRowAction } from "./thread-row-actions";
 import { SIDEBAR_MOTION_KEY_ATTRIBUTE } from "./sidebar/SidebarMotionController";
 import { swapMotionClassName, textSwapMotionClassName } from "../../tailwind/enter-motion-classes";
-import { ThreadAgentNamedTitle, useLeadingAgentName } from "./thread-view/ThreadAgentName";
-
+import ThreadAgentName, { ThreadAgentNamedTitle, useLeadingAgentName } from "./thread-view/ThreadAgentName";
 /**
  * A placed row whose thread summary has not landed: its title and activity show at once, a spinner holds the status
  * slot, and badges, actions and tooltip details wait for the summary. Its identity-only menu works meanwhile, so a
@@ -132,6 +131,9 @@ export default function WorkbenchThreadListItem({
   className = "",
   compact: compactOverride,
   contextMenu = null,
+  badgeAfterTitle = false,
+  containerStyle,
+  detailsSurface = "rows",
   dimmedOverride,
   draggable,
   dragTargets,
@@ -159,10 +161,19 @@ export default function WorkbenchThreadListItem({
   showTooltip = true,
   statusLeading,
   tabIndex,
+  title: titleOverride,
   titleEditor,
   tooltipDetails,
   trailing,
 }: {
+  /** Compact layout: its metadata follows the title, as on a subagent tab, instead of sitting by the time. */
+  badgeAfterTitle?: boolean;
+  /** Inline style for the row's own container, beside `className`, such as a group's border drawn as an inset shadow. */
+  containerStyle?: CSSProperties;
+  /** Which thread details setting hides its metadata: a row's, or a subagent tab's for rows standing in for one. */
+  detailsSurface?: "rows" | "subagentTabs";
+  /** Shown in place of the title text, such as a subagent's name; the row's label still names its title. */
+  title?: ReactNode;
   action?: { Icon: ThreadStatusIcon; label: string; href: string };
   anchorRef?: Ref<HTMLAnchorElement>;
   attentionLabel?: string;
@@ -198,9 +209,8 @@ export default function WorkbenchThreadListItem({
   showFrame?: boolean;
   showPinPriorityIcon?: boolean;
   showTooltip?: boolean;
-  /** Full layout only: shown before the status, such as a coloured subagent name. */
-  statusLeading?: ReactNode;
-  tabIndex?: number;
+  /** Shown before the status (full layout) or the title (compact), such as a coloured subagent name. */
+  statusLeading?: ReactNode;  tabIndex?: number;
   /** Shown in place of the title while it is being renamed. */
   titleEditor?: ReactNode;
   tooltipDetails?: ReactNode;
@@ -216,7 +226,7 @@ export default function WorkbenchThreadListItem({
     activityAt, claimCount, group, Icon, lifecycle, showProposedCommit,
     stashCount, stashed, status, statusClassName, statusTone, tooltipStatus, waiting,
   } = describeThreadEntry(entry, { attentionLabel, facts, hasTooltipDetails: Boolean(tooltipDetails) });
-  const hiddenDetails = ThreadDetails.hiddenFor(useSettings().get("threadDetailsHidden"), "rows", ThreadDetails.statusOf(lifecycle?.kind ?? null));
+  const hiddenDetails = ThreadDetails.hiddenFor(useSettings().get("threadDetailsHidden"), detailsSurface, ThreadDetails.statusOf(lifecycle?.kind ?? null));
   // Row text is pointer-transparent under the link overlay; the row tooltip's own time carries the full form.
   const rowTime = hiddenDetails.has("time") ? null
     : <WorkbenchRelativeTime className="font-mono" format="short" tick timestampMs={activityAt} tooltip={false} />;
@@ -233,7 +243,8 @@ export default function WorkbenchThreadListItem({
     : isPinnedDraftSummaryEntry(entry) ? entry.referenceKinds : entry.draft.referenceKinds;
   const ownName = entry.entryKind === "thread" && "name" in entry ? entry.name : undefined;
   const leadingName = useLeadingAgentName(ownName);
-  const titleContent = titleEditor ? <span className="pointer-events-auto relative z-30 flex min-w-0">{titleEditor}</span> : <span className="inline-flex min-w-0 items-center gap-1">
+  const titleContent = titleEditor ? <span className="pointer-events-auto relative z-30 flex min-w-0">{titleEditor}</span>
+    : titleOverride !== undefined ? <span className="inline-flex min-w-0 items-center gap-1">{titleOverride}</span> : <span className="inline-flex min-w-0 items-center gap-1">
     <WorkbenchDraftTitleIcons hasImages={hasDraftImages} referenceKinds={draftReferenceKinds} />
     <span className={`truncate ${textSwapMotionClassName}`} key={entry.title}>
       {leadingName ? <ThreadAgentNamedTitle name={leadingName} title={entry.title} /> : entry.title}
@@ -242,7 +253,7 @@ export default function WorkbenchThreadListItem({
   const archived = entry.entryKind === "thread" && group === "archived";
   // A settled thread keeps its stored pin only for restoring, so it never shows as pinned.
   const pinned = group === "settled" || archived ? false
-    : isPinnedDraftSummaryEntry(entry) ? true : entry.entryKind === "subagent" ? entry.pinned : entry.metadata.pinned;
+    : isPinnedDraftSummaryEntry(entry) ? true : entry.entryKind === "subagent" ? false : entry.metadata.pinned;
   const { baseAction, shiftAction } = getThreadRowActions(entry, group, facts);
   const action = isShiftPressed && shiftAction ? shiftAction : baseAction;
   const priority = group === "snoozed" ? "snoozed" : showPinPriorityIcon && pinned ? "pinned" : null;
@@ -325,6 +336,7 @@ export default function WorkbenchThreadListItem({
         ${className}
       `}
       data-thread-status-tone={restingDraft ? "draft" : statusTone}
+      style={containerStyle}
       role={role === "option" ? "presentation" : undefined}
       {...(motionKey ? { [SIDEBAR_MOTION_KEY_ATTRIBUTE]: motionKey } : {})}
     >
@@ -336,7 +348,7 @@ export default function WorkbenchThreadListItem({
           <a
             data-workbench-sidebar-thread-link="true"
             {...tooltip(isDragActive || !(showTooltip || trailing === undefined) ? null : showTooltip
-              ? <ThreadTooltipContent activityAt={activityAt} claimCount={claimCount} ownName={ownName} claimsTarget={claimsTargetFor(entry)} extraDetails={tooltipDetails} Icon={Icon} projectId={projectId} snoozed={group === "snoozed"} status={tooltipStatus} statusClassName={statusClassName} stashed={stashed} subagentClaims={subagentClaims} title={entry.title} identity={entry.entryKind === "draft" ? undefined : { threadId: entry.threadId }} />
+              ? <ThreadTooltipContent activityAt={activityAt} agentName={entry.entryKind === "subagent" ? <ThreadAgentName subagent={entry} thread={null} /> : undefined} claimCount={claimCount} ownName={ownName} claimsTarget={claimsTargetFor(entry)} extraDetails={tooltipDetails} Icon={Icon} projectId={projectId} snoozed={group === "snoozed"} status={tooltipStatus} statusClassName={statusClassName} stashed={stashed} subagentClaims={subagentClaims} title={entry.title} identity={entry.entryKind === "draft" ? undefined : { threadId: entry.threadId }} />
               // Without the rich tooltip, the row still offers the full time its pointer-transparent timestamp cannot.
               : `Last activity: ${formatLongTimestamp(activityAt)}`, { interactive: showTooltip, placement: showTooltip ? "right" : "top", ref: anchorRef })}
             draggable={draggable}
@@ -377,7 +389,10 @@ export default function WorkbenchThreadListItem({
           `}
         >
           <span className={`mr-1.5 inline-flex ${swapMotionClassName}`} key={`icon:${status}`}><Icon className={`transition-colors ${statusClassName}`} size={16} /></span>
-          <span className={`${workbenchThreadListLabelClassName} min-w-0 truncate${selected ? " font-semibold text-text" : ""}`}>{titleContent}</span>
+          <span className={`${workbenchThreadListLabelClassName} min-w-0 ${statusLeading || badgeAfterTitle ? "flex items-center" : "truncate"}${selected ? " font-semibold text-text" : ""}`}>
+            {statusLeading ? <span className="mr-1.5 shrink-0">{statusLeading}</span> : null}{titleContent}
+            {badgeAfterTitle ? <span className="ml-1.5 inline-flex shrink-0 items-center text-[0.72rem] font-normal text-fg/muted">{badge}</span> : null}
+          </span>
           <span className={`
             col-start-3 row-start-1 ml-2 inline-flex items-center gap-1.5 text-[0.72rem] text-fg/muted
             [transition:opacity_150ms_ease-out,visibility_150ms_allow-discrete] motion-reduce:[transition:none]
@@ -386,7 +401,7 @@ export default function WorkbenchThreadListItem({
               group-has-[:focus-visible]/thread-row:invisible group-has-[:focus-visible]/thread-row:opacity-0
             ` : ""}
           `}>
-            {badge}
+            {badgeAfterTitle ? null : badge}
             {PriorityIcon ? <span data-role="thread-priority-icon" data-thread-priority={priority} className={`inline-flex size-4 shrink-0 items-center justify-center ${swapMotionClassName}`} key={priority}><PriorityIcon size={16} /></span> : null}
             {trailing ?? rowTime}
           </span>

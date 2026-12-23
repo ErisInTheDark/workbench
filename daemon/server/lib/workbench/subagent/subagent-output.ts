@@ -245,11 +245,13 @@ export function renderSubagentListOutput(
       `Last activity: ${new Date(subagent.lastActivityAt).toLocaleString()}`,
       ...(!settled && subagent.claimWait ? [renderSubagentClaimWait(subagent.name, subagent.claimWait, subagent.parentThreadId, names)] : []),
       `Thread ID: ${subagent.threadId}`,
-      ...(settled ? [] : [...subagent.pinned ? ["Control: Locked"] : [], ...renderActivity(subagent.activity, status, now)]),
+      ...(settled ? [] : [...subagent.forwarded ? ["Control: Forwarded"] : [], ...renderActivity(subagent.activity, status, now)]),
     ].join("\n");
   });
   const hints = [] as string[];
-  if (!settled && subagents.some((subagent) => subagent.pinned)) hints.push("locked: this subagent is user-owned and may send you follow-up messages");
+  if (!settled && subagents.some((subagent) => subagent.forwarded)) {
+    hints.push("forwarded: the user works with this subagent directly; message it, settle it once done, or take it back with subagent_forward");
+  }
   if (!settled && subagents.some(subagent => longCalls(subagent.activity, now).length)) {
     hints.push(`running over 2m: inspect a call with ${formatTool("transcript_show")}, passing the child's thread id and the call's item id`);
   }

@@ -40,6 +40,12 @@ export default class WorkbenchTaskSliceStore {
     return Object.fromEntries(rows.map(({ thread_id: threadId, count }) => [threadId, count]));
   }
 
+  /** Subagents running a pending slice now. */
+  pendingRunThreadIds(): string[] {
+    return (this.database.prepare("SELECT run_thread_id FROM workbench_task_slices WHERE state = 'pending' AND run_thread_id IS NOT NULL")
+      .all() as Array<{ run_thread_id: string }>).map(row => row.run_thread_id);
+  }
+
   /** The thread's slices after the command, pending first, then newest first. */
   execute(command: TaskSliceCommand): WorkbenchTaskSlice[] {
     return this.database.transaction(() => {

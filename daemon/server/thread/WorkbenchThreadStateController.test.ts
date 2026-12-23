@@ -1043,7 +1043,7 @@ test("task status requires every direct child to be settled without changing rej
         ...common, entryKind: "subagent", provider: "opencode", threadId: fixtureThreadIds.child,
         lifecycle: { kind: "working", reason: "acceptedIntent", settled: false, agent: { agentStatus: "working" } },
         createdAt: 1, updatedAt: 1, cwd: "C:/workspace", directSubagentIndex: 0,
-        name: "mimi", parentThreadId: parent.threadId, pinned: false,
+        name: "mimi", parentThreadId: parent.threadId, forwarded: false,
         profileId: "profile", profileName: "profile", projectId: fixtureProjectIds.project,
       };
       await controller.ensureProviderEntry(fixtureProjectIds.project, child);
@@ -1126,7 +1126,7 @@ test("status notices follow committed input transitions, not repeats or notifica
     await controller.ensureProviderEntry(fixtureProjectIds.project, {
       ...common, entryKind: "subagent", provider: "codex", threadId: fixtureThreadIds.child,
       createdAt: 1, updatedAt: 1, cwd: "C:/workspace", directSubagentIndex: 0,
-      name: "child", parentThreadId: fixtureThreadIds.thread, pinned: false,
+      name: "child", parentThreadId: fixtureThreadIds.thread, forwarded: false,
       profileId: "profile", profileName: "profile", projectId: fixtureProjectIds.project,
     });
     await controller.applyLifecycle(fixtureProjectIds.project, fixtureThreadIds.child, { kind: "agentStatus", status: "blocked" });
@@ -1160,7 +1160,7 @@ test("questionnaire completion revalidates the captured item after interruption 
     const { metadata: _metadata, ...common } = provider;
     const record: Exclude<WorkbenchThreadSidebarEntry, { entryKind: "draft" }> = outcome === "subagent" ? {
       ...common, entryKind: "subagent", createdAt: 1, updatedAt: 1, cwd: "C:/workspace", directSubagentIndex: 0,
-      name: "child", parentThreadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("parent"), pinned: false, profileId: "profile", profileName: "profile", projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"),
+      name: "child", parentThreadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("parent"), forwarded: false, profileId: "profile", profileName: "profile", projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project"),
     } : provider;
     const controller = new WorkbenchThreadStateController({
       storageRoot: `questionnaire-completion-${outcome}`, threadStateStore: new MemoryThreadStatePersistence(),
@@ -1383,7 +1383,7 @@ test("stopping a subagent questionnaire leaves the child stopped instead of prov
     activityAt: 1, createdAt: 1, cwd: "C:/project", directSubagentIndex: 0, entryKind: "subagent",
     provider: "codex", threadId: fixtureThreadIds["child"],
     lifecycle: { kind: "needsAttention", reason: "pendingInput", requestKey: "child-request", settled: false },
-    name: "Child", parentThreadId: fixtureThreadIds["parent"], pinned: false, profileId: "default", profileName: "Default",
+    name: "Child", parentThreadId: fixtureThreadIds["parent"], forwarded: false, profileId: "default", profileName: "Default",
     projectId: fixtureProjectIds["project"], title: "Child", updatedAt: 1,
     pendingQuestionnaire: question,
   };
@@ -1699,7 +1699,7 @@ test("a subagent observation includes its root without granting authority throug
     lifecycle: { kind: "completed", reason: "providerInactive", settled: false },
     name: "Child",
     parentThreadId: fixtureThreadIds["root-thread"],
-    pinned: false,
+    forwarded: false,
     profileId: "default",
     profileName: "Default",
     projectId: fixtureProjectIds["owner"],
@@ -3192,7 +3192,7 @@ test("provider reconciliation cannot release a questionnaire its turn still owns
     lifecycle: { agent: { agentStatus: "working", turnId: fixtureTurnIds["child-turn"] }, kind: "working", reason: "acceptedIntent", settled: false },
     name: "Child",
     parentThreadId: fixtureThreadIds["parent"],
-    pinned: false,
+    forwarded: false,
     profileId: "default",
     profileName: "Default",
     projectId: fixtureProjectIds["project"],
@@ -3252,7 +3252,7 @@ function lifecycleFixture(storageRoot: string) {
   const child = (lifecycle: Extract<WorkbenchThreadSidebarEntry, { entryKind: "subagent" }>["lifecycle"]): Extract<WorkbenchThreadSidebarEntry, { entryKind: "subagent" }> => ({
     activityAt: 1, createdAt: 1, cwd: "C:/repo", directSubagentIndex: 0, entryKind: "subagent",
     provider: "codex", threadId: fixtureThreadIds["child"], lifecycle, name: "Child",
-    parentThreadId: fixtureThreadIds["parent"], pinned: false, profileId: "default", profileName: "Default",
+    parentThreadId: fixtureThreadIds["parent"], forwarded: false, profileId: "default", profileName: "Default",
     projectId: project, title: "Child", updatedAt: 1,
   });
   const read = async (threadId: string) => {
@@ -3324,7 +3324,7 @@ test("promotion turns an unsettled subagent into a top-level thread that keeps i
   const { child, controller, project, read, working } = lifecycleFixture("subagent-promotion");
   const identity = { harness: "codex" as const, threadId: fixtureThreadIds["child"] };
   try {
-    await controller.ensureProviderEntry(project, { ...child(working("child-turn")), pinned: true });
+    await controller.ensureProviderEntry(project, { ...child(working("child-turn")), forwarded: true });
     assert.deepEqual(await controller.promoteSubagent(project, identity.threadId), { accepted: true });
     const promoted = await read("child");
     assert.equal(promoted?.entryKind, "thread");
@@ -3771,7 +3771,7 @@ test("restarted preview refreshes linked profiles, retains deleted snapshots and
     lifecycle: { kind: "needsAttention", reason: "noActiveTurn", settled: false },
     entryKind: "subagent", createdAt: 1, cwd: root,
     directSubagentIndex: 0, name: "child", parentThreadId: fixtureThreadIds["existing"], profileId: "missing",
-    profileName: "Child", pinned: false, projectId: fixtureProjectIds["project"], updatedAt: 1,
+    profileName: "Child", forwarded: false, projectId: fixtureProjectIds["project"], updatedAt: 1,
   };
   await restarted.ensureProviderEntry(fixtureProjectIds["project"], child);
   const childSlot = { ...slot, threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("child") };
@@ -3807,7 +3807,7 @@ test("adopting an idle settled top-level row as a subagent starts the child unse
     lifecycle: { kind: "completed", reason: "providerInactive", settled: false },
     entryKind: "subagent", createdAt: 1, cwd: "C:/project",
     directSubagentIndex: 0, name: "child", parentThreadId: fixtureThreadIds["existing"], profileId: "named",
-    profileName: "Named", pinned: false, projectId: fixtureProjectIds["project"], updatedAt: 1,
+    profileName: "Named", forwarded: false, projectId: fixtureProjectIds["project"], updatedAt: 1,
   });
   assert.equal(adopted?.entryKind, "subagent");
   assert.equal(adopted?.lifecycle.settled, false);
@@ -4060,7 +4060,7 @@ test("provider completion auto-completes subagents while top-level turns still n
   const child: WorkbenchThreadSidebarEntry = {
     activityAt: 1, createdAt: 1, cwd: root, directSubagentIndex: 0, entryKind: "subagent", provider: "codex", threadId: fixtureThreadIds["child"],
     lifecycle: { agent: { agentStatus: "working", turnId: fixtureTurnIds["child-turn"] }, kind: "working", reason: "acceptedIntent", settled: false },
-    name: "Child", parentThreadId: fixtureThreadIds["parent"], pinned: false, profileId: "default", profileName: "Default", projectId: fixtureProjectIds["project"], title: "Child", updatedAt: 1,
+    name: "Child", parentThreadId: fixtureThreadIds["parent"], forwarded: false, profileId: "default", profileName: "Default", projectId: fixtureProjectIds["project"], title: "Child", updatedAt: 1,
   };
   const parent = withWorkbenchThreadLifecycle(working("parent"), { kind: "completed", reason: "providerInactive", settled: true });
   const controller = new WorkbenchThreadStateController({

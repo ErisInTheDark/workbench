@@ -1,4 +1,4 @@
-/* No production exports. Tests protect where a task slice's claims live, what resolves it, and when its waiting agent needs attention. */
+/* No production exports. Tests protect where a task slice's claims live, that its run stays sealed until the user resolves it, and when its waiting agent needs attention. */
 import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
@@ -17,6 +17,7 @@ function harness({ claimed = claims }: { claimed?: readonly string[] } = {}) {
   let slices: WorkbenchTaskSlice[] = [];
   const events: string[] = [];
   const children = new Map<string, string>();
+  const outcomes = new Map<string, "working" | "completed" | "stopped">();
   const store = async (command: TaskSliceCommand) => {
     if (command.kind === "create") slices = [...slices, { ...command.slice, state: "pending", runThreadId: null, completedByThreadId: null }];
     const thread = (value: string | null) => value === null ? null : WorkbenchThreadIdSchema.parse(value);
@@ -36,21 +37,23 @@ function harness({ claimed = claims }: { claimed?: readonly string[] } = {}) {
       create: async ({ name }) => {
         const threadId = WorkbenchThreadIdSchema.parse(`run-${children.size + 1}`);
         children.set(threadId, name);
+        outcomes.set(threadId, "working");
         events.push(`create ${name}`);
         return threadId;
       },
       unsettledNames: async () => new Set([...children.values()].map(name => name.toLocaleLowerCase())),
       name: async (_parent, _project, threadId) => children.get(threadId) ?? null,
       transferClaims: async ({ childName, paths }) => { events.push(`transfer ${childName} ${paths.join(",")}`); },
-      adoptClaims: async ({ childName, paths }) => { events.push(`adopt ${childName} ${paths.join(",")}`); },
-      lock: async (_project, threadId, locked) => { events.push(`${locked ? "lock" : "unlock"} ${children.get(threadId)}`); },
-      stop: async threadId => { events.push(`stop ${children.get(threadId)}`); },
+      forward: async (_project, threadId) => { events.push(`forward ${children.get(threadId)}`); },
+      outcome: async (_project, threadId) => outcomes.get(threadId) ?? "working",
+      settle: async ({ threadId }) => { events.push(`settle ${children.get(threadId)}`); },
+      stop: async threadId => { events.push(`stop ${children.get(threadId)}`); outcomes.set(threadId, "stopped"); },
     },
     activeTurn: async () => turn,
     reportWait: async (_project, _thread, sliceId, turnId) => { events.push(turnId ? `attention ${sliceId === slices[0]?.id}` : "attention ended"); },
     now: () => 1,
   });
-  return { controller, events, slices: () => slices };
+  return { controller, events, outcomes, slices: () => slices };
 }
 
 test("a slice refuses paths its agent does not hold, and paths another pending slice holds", async () => {
@@ -82,45 +85,56 @@ test("run names stay letters-only after the preferred names are taken", async ()
   for (const name of names) assert.match(name, /^\p{L}+$/u);
 });
 
-test("claims move to a run before it locks, come back when the user stops it, and a replacement gets them again", async () => {
+test("a run stays sealed with its claims after the user stops it; the next run starts only after it settles them back", async () => {
   const { controller, events, slices } = harness();
   const sliceId = await controller.create(parent, { title: "Match", brief: "Goal", claims });
   await controller.start(parent, sliceId, { profileId: "opus", brief: "Goal" });
+  const wren = slices()[0]!.runThreadId!;
+  assert.equal(await controller.sealedRun(parent, wren), true);
   await assert.rejects(controller.start(parent, sliceId, { profileId: "gpt", brief: "Goal" }), /Stop the subagent running this slice/);
   await controller.stopRun(parent, sliceId);
-  assert.equal(slices()[0]!.runThreadId, null);
-  assert.equal(slices()[0]!.state, "pending");
+  assert.equal(slices()[0]!.runThreadId, wren, "a stopped run keeps its slice and claims");
+  assert.equal(await controller.sealedRun(parent, wren), true);
   await controller.start(parent, sliceId, { profileId: "gpt", brief: "Goal" });
+  assert.equal(await controller.sealedRun(parent, wren), false);
   assert.deepEqual(events, [
-    "create Wren", "transfer Wren src/parser.ts,src/transforms.ts", "lock Wren",
-    "unlock Wren", "stop Wren", "adopt Wren src/parser.ts,src/transforms.ts",
-    "create Moss", "transfer Moss src/parser.ts,src/transforms.ts", "lock Moss",
+    "create Wren", "transfer Wren src/parser.ts,src/transforms.ts", "forward Wren",
+    "stop Wren", "settle Wren",
+    "create Moss", "transfer Moss src/parser.ts,src/transforms.ts", "forward Moss",
   ]);
 });
 
-test("only a completing run, Done or Drop resolves a waited slice; a run the user stopped leaves the agent waiting", async () => {
-  const { controller, events, slices } = harness();
+test("a run finishing resolves nothing; only the user's Done settles it and resolves the waited slice", async () => {
+  const { controller, events, outcomes, slices } = harness();
   const sliceId = await controller.create(parent, { title: "Match", brief: "Goal", claims });
   await controller.start(parent, sliceId, { profileId: "opus", brief: "Goal" });
   let settled = false;
   const wait = controller.wait(parent, [sliceId], new AbortController().signal, false).then(result => { settled = true; return result; });
   await new Promise(resolve => setImmediate(resolve));
   assert.ok(events.includes("attention true"));
-  await controller.observeRun(parent, WorkbenchThreadIdSchema.parse("run-1"), "stopped");
+  const wren = slices()[0]!.runThreadId!;
+  outcomes.set(wren, "completed");
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(settled, false);
-  assert.equal(slices()[0]!.runThreadId, null);
-  await controller.start(parent, sliceId, { profileId: "gpt", brief: "Goal" });
-  await controller.observeRun(parent, WorkbenchThreadIdSchema.parse("run-2"), "completed");
+  assert.equal(settled, false, "a completed run still waits on the user");
+  assert.equal(await controller.sealedRun(parent, wren), true);
+  await controller.resolve(parent, sliceId, "doneByUser");
   const result = await wait;
   assert.equal(result.slice.state, "completed");
-  assert.equal(result.runName, "Moss");
+  assert.equal(result.runName, "Wren");
   assert.equal(events.at(-1), "attention ended");
-  assert.ok(events.includes("adopt Moss src/parser.ts,src/transforms.ts"));
-  assert.deepEqual(await controller.heldPaths(parent, [path.resolve(cwd, "src/parser.ts")]), []);
+  assert.ok(events.includes("settle Wren"));
+  assert.ok(!events.includes("stop Wren"), "a finished run is not stopped again");
+  assert.equal(await controller.sealedRun(parent, wren), false);
 });
 
-test("Drop stops a working run and returns its claims; waiting beside children never needs attention", async () => {
+test("Done on a stopped run records the user's own completion; Drop stops a working run and settles it", async () => {
+  const done = harness();
+  const doneId = await done.controller.create(parent, { title: "Match", brief: "Goal", claims });
+  await done.controller.start(parent, doneId, { profileId: "opus", brief: "Goal" });
+  await done.controller.stopRun(parent, doneId);
+  await done.controller.resolve(parent, doneId, "doneByUser");
+  assert.equal(done.slices()[0]!.state, "doneByUser");
+
   const { controller, events, slices } = harness();
   const sliceId = await controller.create(parent, { title: "Match", brief: "Goal", claims });
   await controller.start(parent, sliceId, { profileId: "opus", brief: "Goal" });
@@ -128,7 +142,7 @@ test("Drop stops a working run and returns its claims; waiting beside children n
   await controller.resolve(parent, sliceId, "dropped");
   assert.equal((await wait).slice.state, "dropped");
   assert.equal(slices()[0]!.state, "dropped");
-  assert.ok(events.includes("stop Wren"));
+  assert.deepEqual(events.slice(-2), ["stop Wren", "settle Wren"]);
   assert.ok(!events.some(event => event.startsWith("attention")));
   await assert.rejects(controller.resolve(parent, sliceId, "doneByUser"), /already resolved/);
 });

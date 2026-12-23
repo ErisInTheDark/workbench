@@ -2,7 +2,7 @@
  * Exports:
  * - WORKBENCH_PARENT_ONLY_TOOLS: tools whose work belongs to the coordinating parent.
  * - isWorkbenchAgentCliOpenTo: whether a managed agent may use the wb CLI for a command its MCP server also offers.
- * - isWorkbenchToolVisibleTo: select tools for parent or subagent presentation and admission.
+ * - isWorkbenchToolVisibleTo: select tools for parent or managed-subagent presentation and admission.
  * - WORKBENCH_CODE_MODE_TOOL_META/isWorkbenchCodeModeTool: MCP tool `_meta` marking tools served nested in provider code mode rather than directly.
  */
 import type { WorkbenchProviderKey } from "../provider/provider-registrations";
@@ -13,7 +13,7 @@ export function isWorkbenchCodeModeTool(meta: Record<string, unknown> | undefine
   return meta?.["workbench/codeMode"] === true;
 }
 
-// Parents own child lifecycle and proposal operations.
+// Parents own child lifecycle and proposal operations; a forwarded subagent works with the user, so it counts as a parent.
 export const WORKBENCH_PARENT_ONLY_TOOLS: readonly string[] = [
   "git_arc_propose",
   "subagent_create",
@@ -22,12 +22,12 @@ export const WORKBENCH_PARENT_ONLY_TOOLS: readonly string[] = [
   "subagent_settle",
   "subagent_stop",
   "subagent_wait",
-  "subagent_promote",
+  "subagent_forward",
   "subagent_approval",
   "subagent_shell_policy",
-  // A slice runs as the slicing thread's subagent, and subagents cannot have their own.
+  // A slice is handed to the user, whom a managed subagent never reaches directly.
   "task_slice",
-  // Background questionnaires belong to sidebar threads; a subagent's parent manages it.
+  // Background questionnaires belong to threads the user follows; a managed subagent's parent manages it.
   "request_user_input_wait",
   "request_user_input_cancel",
 ];

@@ -113,7 +113,7 @@ test("subagent pending input retains its existing action restrictions", () => {
   const { metadata: _metadata, ...common } = pending;
   const subagent: WorkbenchThreadSidebarEntry = {
     ...common, entryKind: "subagent", createdAt: 1, updatedAt: 1, cwd: "C:/workspace",
-    directSubagentIndex: 0, name: "child", parentThreadId: fixtureIdentityValues.WorkbenchThreadId["parent"], pinned: false,
+    directSubagentIndex: 0, name: "child", parentThreadId: fixtureIdentityValues.WorkbenchThreadId["parent"], forwarded: false,
     profileId: "profile", profileName: "profile", projectId: fixtureIdentityValues.ProjectId["project"],
   };
   assert.deepEqual(getThreadRowActions(subagent, "main"), { baseAction: null, shiftAction: null });
