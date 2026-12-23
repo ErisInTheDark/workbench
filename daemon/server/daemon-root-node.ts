@@ -12,6 +12,7 @@ import {
   completeReloadSourceGeneration,
 } from "./lib/workbench/reload-source-observer";
 import WorkbenchAgentCliNode from "./agent/WorkbenchAgentCliNode";
+import WorkbenchDaemonFaultNode from "./runtime/WorkbenchDaemonFaultNode";
 import OpenCodeServiceNode from "./providers/opencode/OpenCodeServiceNode";
 import ClaudeSessionNode from "./providers/claude/ClaudeSessionNode";
 
@@ -19,6 +20,7 @@ const generation = beginReloadSourceGeneration();
 const graph = (() => {
   try {
     const graph = defineReloadableNodeGraph<DaemonProcessContext, DaemonRuntimeObjects, DaemonProviderNotification>([
+      WorkbenchDaemonFaultNode,
       WorkbenchAgentCliNode,
       require("./turn/WorkbenchTurnLifecycleNode").default,
       require("./runtime/WorkbenchTransitionLeaseNode").default,

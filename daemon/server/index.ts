@@ -299,6 +299,7 @@ function createDaemonFeatureContext(endpoint: WorkbenchDaemonEndpoint, providers
       },
       label,
     ),
+    shutdownAfterFault: (error) => shutdownAndExit(1, error),
   };
 }
 
@@ -579,8 +580,6 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   process.on(signal, () => shutdownAndExit(0));
 }
 
-process.on("uncaughtException", (error) => shutdownAndExit(1, error));
-process.on("unhandledRejection", (reason) => shutdownAndExit(1, reason));
 process.on("exit", () => {
   shuttingDown = true;
   busyLease.close();

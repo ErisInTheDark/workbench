@@ -61,4 +61,6 @@ export interface DaemonProcessContext {
   refreshWorkbenchPromptFiles(): Promise<void>;
   reportDiagnostic(diagnostic: DaemonDiagnosticMessage["diagnostic"]): void;
   runTurnRecoveryTask(owner: WorkbenchTurnRecoveryController, label: string, task: () => Promise<void>): Promise<void>;
+  /** Shuts the process down after a fault that may have left state half-mutated. */
+  shutdownAfterFault(error: unknown): void;
 }
