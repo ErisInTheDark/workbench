@@ -192,9 +192,10 @@ function unpredicted(listing: WorkbenchThreadListing, keys: readonly string[]): 
   return { keys: () => keys, landed: changed, diverged: changed };
 }
 
+/** `leavesHomeFolder`: a home move, which the server also takes out of its home folder in the same write. */
 function layoutMove(listing: WorkbenchThreadListing, input: {
   sourceKey: string; section: SidebarPlacementSection; beforeKey: string | null;
-}): SidebarIntent {
+}, leavesHomeFolder = false): SidebarIntent {
   const source = rowFor(listing, input.sourceKey)?.entry ?? null;
   const current = SidebarPlacement.sectionOf(listing.placement, input.sourceKey);
   // A move into another priority section changes the thread's priority first.
@@ -203,10 +204,14 @@ function layoutMove(listing: WorkbenchThreadListing, input: {
   return {
     keys: () => [input.sourceKey],
     ...(priority ? { row: (key: string, row: Row) => key === input.sourceKey ? priority : row } : {}),
-    placement: placement => SidebarPlacement.move(placement, input.sourceKey, input),
+    placement: placement => {
+      const moved = SidebarPlacement.move(placement, input.sourceKey, input);
+      return leavesHomeFolder && moved.homeFolders ? SidebarPlacement.editHomeFolders(moved, { kind: "leave", sourceKey: input.sourceKey }) : moved;
+    },
     landed: server => {
       const location = server.placement ? SidebarPlacement.locate(server.placement, input.sourceKey) : null;
       if (!location || location.section !== input.section) return false;
+      if (leavesHomeFolder && SidebarPlacement.homeFolderOf(server.placement, input.sourceKey)) return false;
       return !input.beforeKey || SidebarPlacement.precedes(server.placement, input.sourceKey, input.beforeKey);
     },
     diverged: divergence(listing, [input.sourceKey], (_key, before) => ({
@@ -244,7 +249,7 @@ export function resolveSidebarIntent(input: SidebarIntentInput, listing: Workben
       };
     }
     case "homeLayout":
-      return layoutMove(listing, input.intent);
+      return layoutMove(listing, input.intent, true);
     case "homeFolders": {
       const membership = (server: WorkbenchThreadListing) => JSON.stringify(server.placement?.homeFolders ?? []);
       const before = membership(listing);

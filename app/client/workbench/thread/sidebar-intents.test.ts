@@ -105,3 +105,21 @@ test("a home move shows at once and lands when the server orders it there", () =
   assert.equal(intent.landed(listing), false);
   assert.equal(intent.landed({ ...listing, placement: shown }), true);
 });
+
+test("a home move takes a folder member out of its folder, and lands only once the server agrees", () => {
+  const pinned = { archived: false as const, pinned: true, snoozed: false };
+  const entries = [sidebarThread(0, { metadata: pinned }), sidebarThread(1), sidebarThread(2), sidebarThread(3)];
+  const [first, second, third, fourth] = entries.map(sidebarKey) as [string, string, string, string];
+  const listed = sidebarListing(entries);
+  const listing = { ...listed, placement: { ...listed.placement!, homeFolders: [
+    { folderId: "00000000-0000-4000-8000-0000000000f1", title: "Folder", keys: [second, third, fourth] },
+  ] } } as WorkbenchThreadListing;
+  const folders = listing.placement!.homeFolders!;
+  const intent = resolveSidebarIntent({ kind: "homeLayout", intent: { sourceKey: second, section: "pinned", beforeKey: first } }, listing);
+  assert.ok(intent?.placement);
+  const shown = intent.placement(listing.placement!, new Map());
+  assert.deepEqual(shown.homeFolders?.map(({ keys }) => keys), [[third, fourth]]);
+  assert.deepEqual(sections({ placement: shown }).pinned, [second, first]);
+  assert.equal(intent.landed({ ...listing, placement: { ...shown, homeFolders: folders } }), false, "still in its folder");
+  assert.equal(intent.landed({ ...listing, placement: shown }), true);
+});

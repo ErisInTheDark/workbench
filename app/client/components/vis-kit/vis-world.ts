@@ -468,6 +468,7 @@ export default class VisWorld {
       if (row && row !== thread.row && row.entryKind === "thread") thread.row = row;
     }
     this.placement = intent.placement(this.placement, rows);
+    if (request.action === "homeEdit") this.editHomeFolders({ kind: "leave", sourceKey: request.intent.sourceKey });
     this.reconcile([]);
   }
 

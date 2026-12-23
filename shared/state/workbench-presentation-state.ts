@@ -212,9 +212,11 @@ export const PresentationMutationSchema = z.discriminatedUnion("kind", [
     promotions: z.array(z.object({ threadId: WorkbenchThreadIdSchema, parentThreadId: WorkbenchThreadIdSchema }).strict()).min(1).max(200),
   }).strict(),
   layoutInput.extend({ kind: z.literal("saveLayout"), expectedRevision: revision }).strict(),
+  /** `leaveHomeFolder`: the local key of a thread or draft the same write takes out of its home folder. */
   z.object({
     kind: z.literal("saveLayouts"), expectedRevision: revision,
     layouts: z.array(layoutInput).min(1).max(2),
+    leaveHomeFolder: z.string().min(1).optional(),
   }).strict(),
   z.object({
     kind: z.literal("importDraft"), daemonId: DaemonIdSchema, sourceId: z.string().min(1),

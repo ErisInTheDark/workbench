@@ -29,7 +29,7 @@ import releases from "workbench-shared/state/workbench-presentation-releases";
 import {
   DraftIdSchema, FolderIdSchema, LogicalProjectIdSchema, ThreadDisplayKeySchema, WorkbenchThreadIdSchema, type DaemonId,
 } from "workbench-shared/workbench/identity";
-import { HomeFolders } from "workbench-shared/workbench/thread/home-folders";
+import { HomeFolders, type HomeFolderEdit } from "workbench-shared/workbench/thread/home-folders";
 import { getThreadDisplayDraftKey, getThreadDisplayThreadKey } from "workbench-shared/workbench/thread/thread-display-layout";
 import { isDaemonOwnedProject } from "workbench-shared/workbench/project/workbench-project-projection";
 import type { WorkbenchHarness } from "workbench-shared/types";
@@ -269,8 +269,13 @@ export default class WorkbenchPresentationRepository {
   private editHomeFolders(input: Extract<PresentationMutation, { kind: "editHomeFolders" }>) {
     const db = this.requireDatabase();
     if (this.currentRevision(db) !== input.expectedRevision) throw new Error("Layout changed in another browser.");
+    this.applyHomeFolderEdit(input.edit);
+  }
+
+  private applyHomeFolderEdit(edit: HomeFolderEdit) {
+    const db = this.requireDatabase();
     const current = this.readHomeFolders(db);
-    const next = HomeFolders.edit(current, input.edit, key => ThreadDisplayKeySchema.parse(key));
+    const next = HomeFolders.edit(current, edit, key => ThreadDisplayKeySchema.parse(key));
     if (areDeeplyEqual(current, next)) return;
     this.writeHomeFolders(db, next);
     this.nextRevision();
@@ -935,6 +940,7 @@ export default class WorkbenchPresentationRepository {
     const scopes = input.layouts.map(layout => `${layout.scope}:${layout.logicalProjectId ?? ""}`);
     if (new Set(scopes).size !== scopes.length) throw new Error("Layout scope is duplicated.");
     for (const layout of input.layouts) this.replaceLayout(layout);
+    if (input.leaveHomeFolder) this.applyHomeFolderEdit({ kind: "leave", sourceKey: input.leaveHomeFolder });
   }
 
   private replaceLayout(input: Extract<PresentationMutation, { kind: "saveLayouts" }>["layouts"][number]) {

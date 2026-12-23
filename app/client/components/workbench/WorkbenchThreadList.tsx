@@ -2,8 +2,8 @@
  * Exports:
  * - default WorkbenchThreadList: render pinned, main, working, snoozed, and settled sections from listing structure or folder sidebars,
  *   home folders gathered at their highest member (or hand-ordered among pins and in Snoozed) with their lower members in
- *   sub-sections and a New task row of their own, working threads asking a background questionnaire kept at their active spot,
- *   with New task (also opening a new task seeded with a dropped reference; unavailable while only chats are selected) and
+ *   sub-sections and a New task row of their own (a member dropped anywhere outside its folder leaves it), working threads
+ *   asking a background questionnaire kept at their active spot, with New task (also opening a new task seeded with a dropped reference; unavailable while only chats are selected) and
  *   New chat create rows; section headers stick to the scroller's edges with rows fading out under them. Settled rows load while
  *   that section shows, placeholders holding their room until they land.
  */
@@ -41,6 +41,7 @@ import {
 import { getProjectQualifiedThreadDisplayKey } from "workbench-shared/workbench/thread/thread-display-layout";
 import {
   getWorkbenchThreadDisplayKey,
+  getWorkbenchThreadDisplaySection,
   type WorkbenchThreadDisplayOrder,
   type WorkbenchThreadDisplaySection,
 } from "workbench-shared/workbench/thread/thread-display-order";
@@ -53,6 +54,7 @@ import {
   WORKBENCH_NEW_THREAD_DROP_TARGET_ID,
   WORKBENCH_THREAD_ORDER_DROP_TARGET_ID,
   WORKBENCH_THREAD_ROW_ACTION_DROP_TARGET_ID,
+  type WorkbenchDragPayload,
   type WorkbenchThreadDragSection,
   type WorkbenchThreadRowDragPayload,
 } from "../../workbench/layout/workbench-drag";
@@ -62,7 +64,7 @@ import DropTargetBoundary from "./drag/DropTargetBoundary";
 import { useWorkbenchDrag } from "./drag/workbench-drag-context";
 import { useNonTextInputShiftKey } from "./use-non-text-input-shift-key";
 import { workbenchOptionHoverClassName, workbenchOptionRowClassName, workbenchOptionSelectedClassName, workbenchThreadListButtonClassName, workbenchThreadListLabelClassName } from "./workbench-class-names";
-import { FolderOutputIcon, MessageCircleIcon, SparkleIcon } from "./workbench-icons";
+import { MessageCircleIcon, SparkleIcon } from "./workbench-icons";
 import WorkbenchThreadListSection, {
   StuckSectionHeaders, useFillingMinHeight, type SectionStackPlace,
 } from "./WorkbenchThreadListSection";
@@ -72,7 +74,7 @@ import { useWorkbenchSidebarPreferences } from "./workbench-sidebar-preferences-
 import WorkbenchThreadFolder from "./WorkbenchThreadFolder";
 import WorkbenchThreadListRow, { targetForRowEntry, type ThreadListRowContext, type ThreadListRowEntry } from "./WorkbenchThreadListRow";
 import { threadAttentionLabels } from "./thread-attention";
-import WorkbenchThreadPriorityDropZone, { ThreadDropPill } from "./WorkbenchThreadPriorityDropZone";
+import WorkbenchThreadPriorityDropZone from "./WorkbenchThreadPriorityDropZone";
 import WorkbenchThreadSidebarActionsProvider from "./WorkbenchThreadSidebarActions";
 import useSidebarMotion from "./sidebar/use-sidebar-motion";
 import SidebarLoadingSkeleton from "./SidebarLoadingSkeleton";
@@ -84,6 +86,12 @@ const SETTLED_THREAD_PAGE_SIZE = 50;
 /** A section preview stays a glance; the rest is one click away. */
 const SECTION_PREVIEW_ROW_LIMIT = 8;
 const THREAD_ORDER_DROP_RANGE = { x: 24, y: 100_000 } as const;
+/**
+ * A folder member over the main list leaves its folder there, ahead of the far-reaching section lines but behind rows
+ * and the priority pills; over its own folder it stays put.
+ */
+const MAIN_LIST_DROP_PRIORITY = 5;
+const FOLDER_KEEP_DROP_PRIORITY = 6;
 type ThreadActions = ReturnType<typeof WorkbenchThreadSidebarActionsProvider.useActions>;
 
 type ListHomeEntry = ThreadListRowEntry;
@@ -377,6 +385,21 @@ export default function WorkbenchThreadList ({
     return row ? getWorkbenchHomeThreadKey(row.logicalProjectId, row.entry) : null;
   };
   const moveHome = actions.onHomeMove;
+  /** The home folder a dragged row sits in, with its key. */
+  const draggedFolderMember = (payload: WorkbenchDragPayload | null) => {
+    if (!isWorkbenchThreadRowDragPayload(payload) || !structure.placement) return null;
+    const key = keyForPayload(payload);
+    const folder = key ? SidebarPlacement.homeFolderOf(structure.placement, key) : null;
+    return key && folder ? { key, folder } : null;
+  };
+  /** Back to the main list: out of its home folder, and out of Pinned or Snoozed. */
+  const moveToMain = (payload: WorkbenchThreadRowDragPayload) => {
+    const member = draggedFolderMember(payload);
+    if (member) actions.onHomeFolder({ kind: "leave", sourceKey: member.key });
+    const row = logicalProjects ? rowForPayload(payload) : null;
+    const section = row ? getWorkbenchThreadDisplaySection(row.entry) : payload.section;
+    if ((section === "pinned" || section === "snoozed") && payload.priorities.includes("main")) actions.onSetPriority(payload, "main");
+  };
   const list = currentList;
   const archivedPlacementKeys = new Set(list.archivedEntries.map(entry => entry.threadKey));
   const settledLimit = preferences.settledThreadItemLimit;
@@ -587,52 +610,48 @@ export default function WorkbenchThreadList ({
       : item.rows.map(entry => member(entry, anchor));
     return (
       <li className="m-0 list-none" data-home-folder="" key={key} {...motion.motionKey(key)}>
-        <ListedThreadFolder
-          autoFocusName={actions.autoFocusFolderId === folder.folderId}
-          canPrependThread={(payload) => {
-            const sourceKey = keyForPayload(payload);
-            return Boolean(!open && sourceKey && !members.has(sourceKey));
-          }}
-          folder={folder}
-          folderKey={key}
-          home={{
-            anchor, projects,
-            contextMenu: rename => actions.getHomeFolderContextMenu(folder, rename),
-            onDissolve: folder.keys.length === 2 ? () => actions.onHomeFolder({ kind: "dissolve", folderId: folder.folderId }) : null,
-          }}
-          listEntries={item.entries}
-          onAutoFocusComplete={actions.onAutoFocusFolderComplete}
-          onOpenChange={(open) => setFolderOpen("home", folder.folderId, open)}
-          onPrependThread={(payload) => {
-            const sourceKey = keyForPayload(payload);
-            if (sourceKey) actions.onHomeFolder({ kind: "join", folderId: folder.folderId, sourceKey });
-          }}
-          onRename={title => actions.onRenameHomeFolder(folder.folderId, title)}
-          open={open}
-          showProjects={showProjectEyebrow}
-          tooltip={renderFolderTooltip(item)}
-          leaveTarget={draggedMember ? (
-            <DropTarget
-              className="relative mx-1 mt-1"
-              dropTargetId={WORKBENCH_THREAD_ROW_ACTION_DROP_TARGET_ID}
-              enabled={isWorkbenchThreadRowDragPayload}
-              onDrop={() => actions.onHomeFolder({ kind: "leave", sourceKey: draggedMember })}
-              preview={() => ({ action: "folder", label: `take out of ${folder.title}` })}
-              selectionPriority={120}
-            >
-              {({ selected }) => <ThreadDropPill Icon={FolderOutputIcon} label={`Take out of ${folder.title}`} selected={selected} />}
-            </DropTarget>
-          ) : null}
+        {/* A member dropped back on its own folder stays, rather than landing in the list around it. */}
+        <DropTarget
+          dropTargetId={WORKBENCH_THREAD_ROW_ACTION_DROP_TARGET_ID}
+          enabled={payload => draggedFolderMember(payload)?.folder.folderId === folder.folderId}
+          onDrop={() => {}}
+          selectionPriority={FOLDER_KEEP_DROP_PRIORITY}
         >
-          <DropTargetBoundary className="min-w-0 px-1 pb-1">
-            <HomeFolderContent
-              folderId={folder.folderId}
-              rows={<>{renderFolderCreateThread(item)}<ul className="m-0 flex flex-col gap-0.5 p-0">{mainRows}</ul></>}
-              snoozed={rows(item.snoozed, "snoozed")}
-              working={rows(item.working, "working")}
-            />
-          </DropTargetBoundary>
-        </ListedThreadFolder>
+          <ListedThreadFolder
+            autoFocusName={actions.autoFocusFolderId === folder.folderId}
+            canPrependThread={(payload) => {
+              const sourceKey = keyForPayload(payload);
+              return Boolean(!open && sourceKey && !members.has(sourceKey));
+            }}
+            folder={folder}
+            folderKey={key}
+            home={{
+              anchor, projects,
+              contextMenu: rename => actions.getHomeFolderContextMenu(folder, rename),
+              onDissolve: folder.keys.length === 2 ? () => actions.onHomeFolder({ kind: "dissolve", folderId: folder.folderId }) : null,
+            }}
+            listEntries={item.entries}
+            onAutoFocusComplete={actions.onAutoFocusFolderComplete}
+            onOpenChange={(open) => setFolderOpen("home", folder.folderId, open)}
+            onPrependThread={(payload) => {
+              const sourceKey = keyForPayload(payload);
+              if (sourceKey) actions.onHomeFolder({ kind: "join", folderId: folder.folderId, sourceKey });
+            }}
+            onRename={title => actions.onRenameHomeFolder(folder.folderId, title)}
+            open={open}
+            showProjects={showProjectEyebrow}
+            tooltip={renderFolderTooltip(item)}
+          >
+            <DropTargetBoundary className="min-w-0 px-1 pb-1">
+              <HomeFolderContent
+                folderId={folder.folderId}
+                rows={<>{renderFolderCreateThread(item)}<ul className="m-0 flex flex-col gap-0.5 p-0">{mainRows}</ul></>}
+                snoozed={rows(item.snoozed, "snoozed")}
+                working={rows(item.working, "working")}
+              />
+            </DropTargetBoundary>
+          </ListedThreadFolder>
+        </DropTarget>
       </li>
     );
   };
@@ -657,9 +676,13 @@ export default function WorkbenchThreadList ({
     <WorkbenchThreadPriorityDropZone
       activePayload={activeDragPayload}
       onDrop={(payload) => {
+        if (priority === "main") {
+          moveToMain(payload);
+          return;
+        }
         // Logical pinned and snoozed drops also choose a position: the home layout move changes priority first.
         const row = logicalProjects ? rowForPayload(payload) : null;
-        if (row && priority !== "main") moveHome(getWorkbenchHomeThreadKey(row.logicalProjectId, row.entry), priority, null);
+        if (row) moveHome(getWorkbenchHomeThreadKey(row.logicalProjectId, row.entry), priority, null);
         else actions.onSetPriority(payload, priority);
       }}
       priority={priority}
@@ -854,12 +877,23 @@ export default function WorkbenchThreadList ({
         <StuckSectionHeaders list={listRef}>
           <div ref={motion.overlay} aria-hidden="true" className="pointer-events-none absolute inset-0 z-20" />
           {list.pinnedItems.length ? renderSection(list.pinnedItems, "pinned") : priorityTarget("pinned")}
-          {priorityTarget("main")}
-          {list.mainItems.length
-            ? <ul className="m-0 flex flex-col gap-1 p-0">{renderItems(list.mainItems, "main")}</ul>
-            : null}
           {/* A short list still puts its sections on the bottom edge, where they would stack; opening one eats into it. */}
-          <div aria-hidden="true" className="grow" />
+          <DropTarget
+            className="flex grow flex-col"
+            dropTargetId={WORKBENCH_THREAD_ROW_ACTION_DROP_TARGET_ID}
+            enabled={payload => Boolean(draggedFolderMember(payload))}
+            onDrop={payload => { if (isWorkbenchThreadRowDragPayload(payload)) moveToMain(payload); }}
+            preview={payload => {
+              const member = draggedFolderMember(payload);
+              return member ? { action: "folder", label: `take out of ${member.folder.title}` } : null;
+            }}
+            selectionPriority={MAIN_LIST_DROP_PRIORITY}
+          >
+            {priorityTarget("main")}
+            {list.mainItems.length
+              ? <ul className="m-0 flex flex-col gap-1 p-0">{renderItems(list.mainItems, "main")}</ul>
+              : null}
+          </DropTarget>
           {workingSection}
           {snoozedSection}
           {settledSection}

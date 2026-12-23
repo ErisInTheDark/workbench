@@ -136,7 +136,6 @@ export default function WorkbenchThreadFolder({
   folder,
   folderKey,
   home,
-  leaveTarget,
   onAutoFocusComplete,
   onOpenChange,
   onPrependThread,
@@ -154,8 +153,6 @@ export default function WorkbenchThreadFolder({
   /** Its key among sidebar items, which drags and positions name it by. */
   folderKey: string;
   home: WorkbenchHomeFolderFacts;
-  /** Shown under it while one of its members is dragged: the landing that takes the member out. */
-  leaveTarget?: ReactNode;
   onAutoFocusComplete?: () => void;
   onOpenChange: (open: boolean) => void;
   onPrependThread?: (payload: WorkbenchThreadRowDragPayload) => void;
@@ -360,7 +357,6 @@ export default function WorkbenchThreadFolder({
             {children}
           </Disclosure>
           </div>
-          {leaveTarget}
         </div>
       )}
     </Draggable>

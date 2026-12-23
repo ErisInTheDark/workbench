@@ -214,6 +214,8 @@ export default class WorkbenchWorkspaceRequestController {
     }
     let rows = [...byIdentity.values()];
     let changePriority: (() => Promise<number>) | null = null;
+    // Home moves only start outside folders, so a moved thread leaves the folder it sat in.
+    let leaveHomeFolder: string | undefined;
     if ((request.action === "homeEdit" || request.action === "projectEdit") && "sourceKey" in request.intent) {
       const sourceKey = request.intent.sourceKey;
       const source = rows.find(row => request.action === "projectEdit"
@@ -222,6 +224,10 @@ export default class WorkbenchWorkspaceRequestController {
       const folderKey = request.action === "homeEdit"
         ? parseProjectQualifiedThreadDisplayKey(sourceKey)?.threadKey : sourceKey;
       if (!source && !folderKey?.startsWith("folder:")) throw new Error("The layout's source row is no longer observed.");
+      if (source && request.action === "homeEdit") {
+        const stored = HomeFolders.storedEdit({ kind: "leave", sourceKey });
+        if (stored.kind === "leave") leaveHomeFolder = stored.sourceKey;
+      }
       const section = request.intent.section;
       if (source && getWorkbenchThreadDisplaySection(source.entry) !== section) {
         if (section === "settled" || !isWorkbenchThreadPriorityAvailable(source.entry, section)) {
@@ -282,6 +288,7 @@ export default class WorkbenchWorkspaceRequestController {
     return this.options.presentation.mutate({
       kind: "saveLayouts", expectedRevision: snapshot.revision,
       layouts: layouts.map(({ kind: _kind, expectedRevision: _revision, ...layout }) => layout),
+      ...leaveHomeFolder ? { leaveHomeFolder } : {},
     });
   }
 

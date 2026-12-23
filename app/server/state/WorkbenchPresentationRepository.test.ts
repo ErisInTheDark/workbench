@@ -326,6 +326,34 @@ test("home folders survive reopen, pass a launched draft's spot to its thread, a
   }
 });
 
+test("a home layout save that takes a thread out of its folder changes both in one write", async () => {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-presentation-layout-leave-");
+  const repository = new WorkbenchPresentationRepository({ databasePath: path.join(temporary.path, "presentation.sqlite3") });
+  const homeKeys = () => repository.read().homeFolders?.map(folder => folder.keys) ?? [];
+  try {
+    await repository.start();
+    repository.mutate({ kind: "editHomeFolders", expectedRevision: repository.read().revision, edit: {
+      kind: "group", folderId: crypto.randomUUID(), targetKey: "thread:one", sourceKey: "thread:two", title: "Trio",
+    } });
+    repository.mutate({ kind: "editHomeFolders", expectedRevision: repository.read().revision, edit: {
+      kind: "join", folderId: repository.read().homeFolders![0]!.folderId, sourceKey: "thread:three",
+    } });
+    const save = (leaveHomeFolder?: string) => repository.mutate({
+      kind: "saveLayouts", expectedRevision: repository.read().revision,
+      layouts: [{ scope: "home", logicalProjectId: null, members: [] }], ...leaveHomeFolder ? { leaveHomeFolder } : {},
+    });
+    save();
+    assert.deepEqual(homeKeys(), [["thread:one", "thread:two", "thread:three"]], "a plain save keeps folders");
+    save("thread:two");
+    assert.deepEqual(homeKeys(), [["thread:one", "thread:three"]]);
+    save("thread:three");
+    assert.deepEqual(homeKeys(), [], "a folder left with one member dissolves");
+  } finally {
+    await repository.close();
+    await temporary.dispose();
+  }
+});
+
 test("a promoted thread joins its parent's folder once, stays top level without one, and stays where the user moves it after", async () => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-presentation-promotions-");
   const repository = new WorkbenchPresentationRepository({ databasePath: path.join(temporary.path, "presentation.sqlite3") });
