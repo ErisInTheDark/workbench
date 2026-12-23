@@ -172,6 +172,7 @@ const databaseReleases = Object.freeze({
   gitSignInLifecycle: release(162, "c9688f6412e60d196eaf36e4f0778620c5f957af360e530d66a1b538d92d2378"),
   threadPromotions: release(163, "d71ee0735e64d8f68510b28259fb02f4b59bae3b51d2dc5a3f1de6063ce69d3a"),
   retiredSidebarFolders: release(164, "b58d74ddd5da14b4a5bd107b832ec104325f83d0477934d07ebe962472152cff"),
+  cachedStackLayers: release(165, "002ad7535064780004cd5272d7d9bbe7b65105cabcaf68200639a0c72a6ade4b"),
 });
 
 export default databaseReleases;

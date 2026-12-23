@@ -197,11 +197,42 @@ export function defineThreadGitObservationSchema(schemaVersion: number) {
     ],
   })));
 
+  const stackLayers = install(defineTable("workbench_thread_git_stack_layers", {
+    entry_id: text().notNull(),
+    observation_kind: enumText("arc").notNull(),
+    layer_index: integer().notNull().nonNegative(),
+    layer_id: text().notNull(),
+    title: text().notNull(),
+    sealed_at: text().notNull(),
+  }, (table) => ({
+    constraints: [
+      primaryKey([table.entry_id, table.layer_index]),
+      foreignKey([table.entry_id, table.observation_kind], {
+        table: "workbench_thread_git_entries", columns: ["id", "observation_kind"], onDelete: "CASCADE",
+      }),
+    ],
+  })), databaseReleases.cachedStackLayers.version);
+
+  const stackLayerProposals = install(defineTable("workbench_thread_git_stack_layer_proposals", {
+    entry_id: text().notNull(),
+    layer_index: integer().notNull().nonNegative(),
+    member_index: integer().notNull().nonNegative(),
+    proposal_id: text().notNull(),
+  }, (table) => ({
+    constraints: [
+      primaryKey([table.entry_id, table.layer_index, table.member_index]),
+      foreignKey([table.entry_id, table.layer_index], {
+        table: "workbench_thread_git_stack_layers", columns: ["entry_id", "layer_index"], onDelete: "CASCADE",
+      }),
+    ],
+  })), databaseReleases.cachedStackLayers.version);
+
   return {
     tables: {
       observations: observations.current, entries: entries.current, paths: paths.current,
       proposals: proposals.current, memberRoots: memberRoots.current,
+      stackLayers: stackLayers.current, stackLayerProposals: stackLayerProposals.current,
     },
-    history: defineSubsystemHistory([observations, entries, paths, proposals, proposalChanges, memberRoots]),
+    history: defineSubsystemHistory([observations, entries, paths, proposals, proposalChanges, memberRoots, stackLayers, stackLayerProposals]),
   };
 }

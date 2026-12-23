@@ -73,6 +73,10 @@ function observations(): WorkbenchThreadGitObservations {
         },
       ],
       memberRefs: [{ ...member, phase: "active" }],
+      stackLayers: [
+        { layerId: "lower", proposalIds: ["second", "first"], sealedAt: "2026-09-09T00:00:00.000Z", title: "lower layer" },
+        { layerId: "upper", proposalIds: [], sealedAt: "2026-09-10T00:00:00.000Z", title: "upper layer" },
+      ],
     },
     gitArcPlan: {
       ...common, scopePaths: [],
@@ -125,14 +129,14 @@ test("stashed Git observations preserve retained paths without restoring live cl
 
 /** Observes one committed proposal in the live arc, which is how permanent history grows. */
 function promote(repository: WorkbenchThreadStateGitRepository, threadId: string, commit: {
-  committedAt?: string; commitSha: string; description?: string; proposalId: string; replacedSha?: string; title: string;
+  committedAt?: string; commitSha: string; description?: string; proposalId: string; replacedSha?: string; rootId?: string; title: string;
 }) {
   const arc = observations().gitArc!;
   repository.replace(threadId, {
     gitArc: {
       ...arc,
       proposals: [{
-        proposalId: commit.proposalId, rootId: "root-a", status: "committed",
+        proposalId: commit.proposalId, rootId: commit.rootId ?? "root-a", status: "committed",
         summary: {
           ...(commit.committedAt ? { committedAt: commit.committedAt } : {}), committedSha: commit.commitSha,
           description: commit.description ?? "", mode: commit.replacedSha ? "amend" : "commit",
@@ -164,6 +168,22 @@ test("accepted amends replace their target's permanent row in its history positi
     promote(repository, threadId, { commitSha: "f".repeat(40), proposalId: "unknown-target", replacedSha: "9".repeat(40), title: "other" });
     assert.deepEqual(history(), [["second-amendment", "e", 0], ["later", "b", 1], ["unknown-target", "f", 2]]);
     assert.equal(repository.read(threadId).gitArc?.proposals[0]?.summary?.replacedSha, undefined);
+  } finally {
+    database.close();
+  }
+});
+
+test("rows recorded under a since-renamed root still take amends and backfilled times", () => {
+  const { database, repository, threadId } = fixture();
+  try {
+    promote(repository, threadId, { commitSha: "a".repeat(40), proposalId: "before-rename", rootId: "old-root", title: "fix" });
+    promote(repository, threadId, { commitSha: "b".repeat(40), proposalId: "untimed", rootId: "old-root", title: "untimed" });
+    promote(repository, threadId, { commitSha: "c".repeat(40), proposalId: "amendment", replacedSha: "a".repeat(40), title: "fix" });
+    const committedAt = "2026-10-01T00:00:00.000Z";
+    repository.recordCommitTimes(threadId, [{ commitSha: "b".repeat(40), committedAt, rootId: "root-a" }]);
+    assert.deepEqual(repository.readCommits([threadId]).get(threadId)?.map(
+      ({ committedAt: time, historyIndex, sourceProposalId }) => [sourceProposalId, historyIndex, time],
+    ), [["amendment", 0, undefined], ["untimed", 1, committedAt]]);
   } finally {
     database.close();
   }

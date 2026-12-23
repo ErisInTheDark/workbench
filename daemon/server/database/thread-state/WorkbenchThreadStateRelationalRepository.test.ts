@@ -367,7 +367,7 @@ test("relational batches roll back invalid references and preserve valid draft p
   } finally { database.close(); }
 });
 
-test("the git startup cache retains compact summaries while live stack facts never rewrite or drift into it", () => {
+test("the git startup cache retains compact summaries and layer outlines while live acceptance never rewrites or drifts into it", () => {
   const database = openDatabase();
   try {
     const [threadId] = seedIdentities(database, "project", "arc");
@@ -398,7 +398,7 @@ test("the git startup cache retains compact summaries while live stack facts nev
       CREATE TEMP TRIGGER reject_cache_rewrite BEFORE UPDATE ON workbench_thread_git_observations
       BEGIN SELECT RAISE(ABORT, 'unchanged cache rewritten'); END
     `);
-    // Acceptance and stack layers remain live Git facts: the unchanged persisted subset is not rewritten.
+    // Acceptance remains a live Git fact: the unchanged persisted subset is not rewritten.
     repository.commit({ projectId: testProjectIds.project, records: [record("updated", "observed title")] });
     const loaded = repository.readRecords({ selection: "threads", threadIds: [threadId!] })[0]!;
     assert.equal(loaded.title, "updated");
@@ -413,7 +413,8 @@ test("the git startup cache retains compact summaries while live stack facts nev
         totals: { files: 1, premise: { additions: 2, deletions: 1 }, tests: { additions: 0, deletions: 0 } },
       },
     }]);
-    assert.equal(loaded.gitArc?.stackLayers, undefined);
+    assert.deepEqual(loaded.gitArc?.stackLayers, [{ layerId: "layer", proposalIds: ["proposal"], sealedAt: "sealed", title: "layer" }]);
+    assert.equal(loaded.gitArc && "acceptance" in loaded.gitArc ? loaded.gitArc.acceptance : undefined, undefined);
   } finally { database.close(); }
 });
 

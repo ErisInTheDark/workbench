@@ -44,12 +44,16 @@ type GitEntry = {
 type ArcMember = WorkbenchGitArcMemberRef;
 type PlanMember = NonNullable<WorkbenchGitArcPlanState["members"]>[number];
 type GitEntryBase = Pick<WorkbenchGitArcPlanState, "checkpointCommit" | "intentDescription" | "intentName" | "updatedAt">;
+type StackLayers = NonNullable<WorkbenchGitArcLifecycleState["stackLayers"]>;
 type GitEntryFacts = {
   phase: WorkbenchGitArcLifecycleState["phase"] | null;
   paths: readonly string[];
   proposals: WorkbenchGitArcLifecycleState["proposals"];
+  stackLayers?: StackLayers;
   member?: ArcMember | PlanMember;
 };
+type GitStackLayerRow = { entry_id: string; layer_index: number; layer_id: string; title: string; sealed_at: string };
+type GitStackLayerProposalRow = { entry_id: string; layer_index: number; member_index: number; proposal_id: string };
 type GitObservationRow = { id: string; thread_id: string; observation_kind: ObservationKind; has_value: 0 | 1 };
 type GitPathRow = { entry_id: string; path_index: number; path: string };
 type GitRootRow = { entry_id: string; root_index: number; root_id: string };
@@ -87,6 +91,8 @@ interface GitReadBatch {
   paths: Map<string, GitPathRow[]>;
   roots: Map<string, GitRootRow[]>;
   proposals: Map<string, GitProposalRow[]>;
+  stackLayers: Map<string, GitStackLayerRow[]>;
+  stackLayerProposals: Map<string, GitStackLayerProposalRow[]>;
 }
 
 export default class WorkbenchThreadStateGitRepository {
@@ -113,11 +119,17 @@ export default class WorkbenchThreadStateGitRepository {
         .all(...ids) as GitRootRow[];
       const proposals = this.database.prepare(`SELECT * FROM workbench_thread_git_proposals WHERE entry_id IN (${entrySelection}) ORDER BY proposal_index`)
         .all(...ids) as GitProposalRow[];
+      const stackLayers = this.database.prepare(`SELECT * FROM workbench_thread_git_stack_layers WHERE entry_id IN (${entrySelection}) ORDER BY layer_index`)
+        .all(...ids) as GitStackLayerRow[];
+      const stackLayerProposals = this.database.prepare(`SELECT * FROM workbench_thread_git_stack_layer_proposals WHERE entry_id IN (${entrySelection}) ORDER BY layer_index, member_index`)
+        .all(...ids) as GitStackLayerProposalRow[];
       const batch: GitReadBatch = {
         entries: Map.groupBy(entries, entry => entry.observation_id),
         paths: Map.groupBy(paths, entry => entry.entry_id),
         roots: Map.groupBy(roots, entry => entry.entry_id),
         proposals: Map.groupBy(proposals, entry => entry.entry_id),
+        stackLayers: Map.groupBy(stackLayers, entry => entry.entry_id),
+        stackLayerProposals: Map.groupBy(stackLayerProposals, entry => `${entry.entry_id}\0${entry.layer_index}`),
       };
       const byThread = Map.groupBy(observations, observation => observation.thread_id);
       for (const id of ids) result.set(id, this.decode(byThread.get(id) ?? [], batch));
@@ -180,14 +192,14 @@ export default class WorkbenchThreadStateGitRepository {
     `).all(storedProjectId) as Array<{ id: string }>).map(({ id }) => id));
   }
 
-  /** Fills only commits still stored without a time. */
+  /** Fills only commits still stored without a time, under whichever root id their row was written. */
   recordCommitTimes(threadId: string, times: readonly WorkbenchThreadGitCommitTime[]) {
     const update = this.database.prepare(`
       UPDATE workbench_thread_git_commits SET committed_at = ?
-      WHERE thread_id = ? AND root_id = ? AND commit_sha = ? AND committed_at IS NULL
+      WHERE thread_id = ? AND commit_sha = ? AND committed_at IS NULL
     `);
     this.database.transaction(() => {
-      for (const { commitSha, committedAt, rootId } of times) update.run(committedAt, threadId, rootId, commitSha);
+      for (const { commitSha, committedAt } of times) update.run(committedAt, threadId, commitSha);
     })();
   }
 
@@ -232,10 +244,12 @@ export default class WorkbenchThreadStateGitRepository {
   // Caches written before arcs carried member refs also hold member paths and proposals; refs ignore them.
   private decodeArc(observation: GitObservationRow, batch: GitReadBatch) {
     const { summary, members } = this.decodeEntries(observation, batch);
+    const stackLayers = this.readStackLayers(summary.id, batch);
     return WorkbenchGitArcLifecycleStateSchema.parse({
       ...this.readBase(summary),
       ...this.readArcPaths(summary, batch),
       proposals: this.readProposals(summary.id, batch),
+      ...(stackLayers.length ? { stackLayers } : {}),
       ...(members.length ? {
         memberRefs: members.map((entry) => ({ ...this.readBase(entry), ...this.readMember(entry, batch), phase: entry.phase })),
       } : {}),
@@ -257,8 +271,9 @@ export default class WorkbenchThreadStateGitRepository {
 
   /**
    * The persisted startup-cache subset of live observations: exactly what `read` returns after `replace(value)`.
-   * Git-derived facts outside it (proposal summaries, stack layers, acceptance, saved stash beside live claims) are
-   * never cached, so they cannot drift; compare against this, not the live value, to skip unchanged writes.
+   * Git-derived facts outside it (acceptance, saved stash beside live claims) are never cached, so they cannot drift.
+   * Stack layers are, so a reload groups cached proposals before Git loads. Compare against this, not the live value,
+   * to skip unchanged writes.
    */
   project(value: WorkbenchThreadGitObservations): WorkbenchThreadGitObservations {
     const arcPaths = (arc: { claimedPaths: string[]; phase: string; stashedPaths?: string[] }) => arc.phase === "stashed"
@@ -279,6 +294,9 @@ export default class WorkbenchThreadStateGitRepository {
       const arc = value.gitArc;
       result.gitArc = arc === null ? null : WorkbenchGitArcLifecycleStateSchema.parse({
         ...base(arc), ...arcPaths(arc), proposals: proposals(arc.proposals),
+        ...(arc.stackLayers?.length ? {
+          stackLayers: arc.stackLayers.map(({ layerId, proposalIds, sealedAt, title }) => ({ layerId, proposalIds, sealedAt, title })),
+        } : {}),
         ...(arc.memberRefs?.length ? {
           memberRefs: arc.memberRefs.map((entry) => ({ ...base(entry), ...member(entry), phase: entry.phase })),
         } : {}),
@@ -332,18 +350,21 @@ export default class WorkbenchThreadStateGitRepository {
     });
   }
 
-  /** An accepted amend takes over its target's row: the replaced commit leaves history and its position passes on. */
+  /**
+   * An accepted amend takes over its target's row: the replaced commit leaves history and its position passes on. The
+   * target is found by commit, since a row keeps the root id it was written under even after that root is renamed.
+   */
   private replaceAmendedCommit(threadId: string, commit: PromotedCommit) {
     if (!commit.replacedSha) return commit;
     const replaced = this.database.prepare(`
-      SELECT source_proposal_id, history_index FROM workbench_thread_git_commits
-      WHERE thread_id = ? AND root_id = ? AND commit_sha = ? AND source_proposal_id != ?
-    `).get(threadId, commit.rootId, commit.replacedSha, commit.sourceProposalId) as
-      Pick<GitCommitRow, "history_index" | "source_proposal_id"> | undefined;
+      SELECT root_id, source_proposal_id, history_index FROM workbench_thread_git_commits
+      WHERE thread_id = ? AND commit_sha = ? AND source_proposal_id != ?
+    `).get(threadId, commit.replacedSha, commit.sourceProposalId) as
+      Pick<GitCommitRow, "history_index" | "root_id" | "source_proposal_id"> | undefined;
     if (!replaced) return commit;
     this.database.prepare(`
       DELETE FROM workbench_thread_git_commits WHERE thread_id = ? AND root_id = ? AND source_proposal_id = ?
-    `).run(threadId, commit.rootId, replaced.source_proposal_id);
+    `).run(threadId, replaced.root_id, replaced.source_proposal_id);
     this.database.prepare(`
       UPDATE workbench_thread_git_commits SET history_index = ?
       WHERE thread_id = ? AND root_id = ? AND source_proposal_id = ?
@@ -391,7 +412,7 @@ export default class WorkbenchThreadStateGitRepository {
     if (value === null) return;
     if ("claimedPaths" in value) {
       const paths = value.phase === "stashed" ? value.stashedPaths ?? [] : value.claimedPaths;
-      this.writeEntry(id, kind, value, 0, { phase: value.phase, paths, proposals: value.proposals });
+      this.writeEntry(id, kind, value, 0, { phase: value.phase, paths, proposals: value.proposals, stackLayers: value.stackLayers ?? [] });
       value.memberRefs?.forEach((member, memberIndex) => this.writeEntry(id, kind, member, memberIndex, {
         phase: member.phase, paths: [], proposals: [], member,
       }));
@@ -440,6 +461,19 @@ export default class WorkbenchThreadStateGitRepository {
           totals?.premise.additions ?? null, totals?.premise.deletions ?? null,
           totals?.tests.additions ?? null, totals?.tests.deletions ?? null,
         );
+      });
+    }
+    if (facts.stackLayers?.length) {
+      const insertLayer = this.database.prepare(`
+        INSERT INTO workbench_thread_git_stack_layers(entry_id, observation_kind, layer_index, layer_id, title, sealed_at)
+        VALUES (?, 'arc', ?, ?, ?, ?)
+      `);
+      const insertLayerProposal = this.database.prepare(`
+        INSERT INTO workbench_thread_git_stack_layer_proposals(entry_id, layer_index, member_index, proposal_id) VALUES (?, ?, ?, ?)
+      `);
+      facts.stackLayers.forEach((layer, layerIndex) => {
+        insertLayer.run(id, layerIndex, layer.layerId, layer.title, layer.sealedAt);
+        layer.proposalIds.forEach((proposalId, memberIndex) => insertLayerProposal.run(id, layerIndex, memberIndex, proposalId));
       });
     }
     if (member) {
@@ -501,6 +535,16 @@ export default class WorkbenchThreadStateGitRepository {
         } satisfies WorkbenchGitArcProposalSummary,
       }),
     }));
+  }
+
+  private readStackLayers(entryId: string, batch: GitReadBatch): StackLayers {
+    const layers = batch.stackLayers.get(entryId) ?? [];
+    this.requireOrdered(layers.map((layer) => layer.layer_index));
+    return layers.map((layer) => {
+      const members = batch.stackLayerProposals.get(`${entryId}\0${layer.layer_index}`) ?? [];
+      this.requireOrdered(members.map((member) => member.member_index));
+      return { layerId: layer.layer_id, proposalIds: members.map((member) => member.proposal_id), sealedAt: layer.sealed_at, title: layer.title };
+    });
   }
 
   private requireOrdered(indices: readonly number[]) {
