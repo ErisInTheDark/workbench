@@ -399,7 +399,7 @@ const specsByGitTestFile = new Map<string, GitTestFileSpec>([
     demand(THREAD_GIT_BASE_FIXTURE, 1),
   ], nested: false }],
   ["GitArcRetentionController.test.ts", { fixtures: [
-    demand(CONTROLLER_PARTIAL_READY_FIXTURE, 2),
+    demand(CONTROLLER_PARTIAL_READY_FIXTURE, 3),
   ], nested: false }],
   ["GitArcClaimLossStore.test.ts", { fixtures: [
     demand(CLAIM_LOSS_OPERATIONS_FIXTURE, 1),

@@ -13,7 +13,7 @@
  * - oneToOneOrigins: the origins an amend or replay records, each new commit from the one it replaced.
  * - COMMIT_REWRITE_MAP_REF: durable commit alias ref; with Git arc state on, aliases live in its rewrites trie instead.
  */
-import ByteBoundedCache from "../../byte-bounded-cache";
+import { commitTokens, followsHead, readArcCommitDigests, type ArcCommitDigest } from "./git-arc-commit-digests";
 import GitArcRegistry, { REGISTRY_REF } from "./GitArcRegistry";
 import GitObjectReadSession from "./GitObjectReadSession";
 import GitArcStateTransaction from "./arc-state/GitArcStateTransaction";
@@ -93,87 +93,8 @@ function replaceCheckpointSuffix(ref: string, shortCommit: string) {
   return ref.replace(/-[a-f0-9]{7,64}$/iu, `-${shortCommit}`);
 }
 
-const COMMIT_TOKEN = /(?<![0-9a-f])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-f])/gu;
-
-/** Full commit ids named anywhere in stored metadata text, found without decoding it. */
-function commitTokens(text: string) {
-  return new Set(text.match(COMMIT_TOKEN) ?? []);
-}
-
-/** Commit-mode pending work follows a HEAD move; everything else stays on the history it named. */
-function followsHead(metadata: ProposalMetadata | null) {
-  return Boolean(metadata && metadata.status === "proposed" && metadata.mode === "commit" && !metadata.messageOnly);
-}
-
 function isLiveStatus(status: ProposalMetadata["status"]) {
   return status === "proposed" || status === "committed";
-}
-
-/** What a rewrite reads from a checkpoint or proposal commit to decide whether it must touch it at all. */
-interface ArcCommitDigest {
-  tree: string;
-  parents: readonly string[];
-  /** Every full commit id the message names: a superset of the metadata commits remapping can change. */
-  tokens: readonly string[];
-  /** The sealed layer a stack tip checkpoint records. */
-  stackLayer: (Pick<StackLayerMetadata, "threadId" | "title"> & { proposalIds: readonly string[] }) | null;
-  /** A proposal commit's metadata facts the rewrite checks before reading the whole commit. */
-  proposal: { status: ProposalMetadata["status"]; followsHead: boolean } | null;
-}
-
-const DIGEST_BUDGET_BYTES = 32 * 1_024 * 1_024;
-const DIGEST_ENTRY_OVERHEAD_BYTES = 200;
-const DIGEST_READ_CHUNK = 512;
-
-/**
- * Every rewrite judges every arc commit a repository ever made, while their messages (checkpoint scope lists above all)
- * outgrow the shared object cache in long-lived repositories. Commits never change, so a digest of what the judgement
- * reads stays true for as long as the commit exists.
- */
-const digests = ByteBoundedCache.processWide<ArcCommitDigest>("gitArcCommitDigests", DIGEST_BUDGET_BYTES);
-
-function digestCommit(commit: GitCommitIdentity): ArcCommitDigest {
-  const stackLayer = commit.message.includes("\"stackLayer\"")
-    ? parseMarkedMetadata<CheckpointMetadata>(commit.message, CHECKPOINT_METADATA_MARKER)?.stackLayer ?? null
-    : null;
-  const proposal = parseMarkedMetadata<ProposalMetadata>(commit.message, PROPOSAL_METADATA_MARKER);
-  return {
-    tree: commit.tree,
-    parents: [...commit.parents],
-    tokens: [...commitTokens(commit.message)],
-    stackLayer: stackLayer
-      ? { proposalIds: [...stackLayer.proposalIds], threadId: stackLayer.threadId, title: stackLayer.title }
-      : null,
-    proposal: proposal ? { status: proposal.status, followsHead: followsHead(proposal) } : null,
-  };
-}
-
-function digestBytes(digest: ArcCommitDigest) {
-  const ids = digest.parents.length + digest.tokens.length + (digest.stackLayer?.proposalIds.length ?? 0) + 2;
-  return DIGEST_ENTRY_OVERHEAD_BYTES + ids * 2 * 64 + 2 * (digest.stackLayer?.title.length ?? 0);
-}
-
-/** Digests of `commits`, reading only the ones no earlier rewrite digested; unreadable commits land in `errors`, uncached. */
-async function readArcCommitDigests(repository: WorkbenchGitRepository, commits: readonly string[]) {
-  const found = new Map<string, ArcCommitDigest>();
-  const errors = new Map<string, string>();
-  const missing: string[] = [];
-  for (const commit of new Set(commits)) {
-    const cached = digests.get(`${repository.root}\0${commit}`);
-    if (cached) found.set(commit, cached);
-    else missing.push(commit);
-  }
-  // Chunks bound how many whole messages are decoded at once.
-  for (let start = 0; start < missing.length; start += DIGEST_READ_CHUNK) {
-    const batch = await repository.readCommits(missing.slice(start, start + DIGEST_READ_CHUNK));
-    for (const [commit, error] of batch.errors) errors.set(commit, error);
-    for (const [commit, identity] of batch.commits) {
-      const digest = digestCommit(identity);
-      digests.set(`${repository.root}\0${commit}`, digest, digestBytes(digest));
-      found.set(commit, digest);
-    }
-  }
-  return { digests: found, errors };
 }
 
 export default class GitArcHistoryRewriter {

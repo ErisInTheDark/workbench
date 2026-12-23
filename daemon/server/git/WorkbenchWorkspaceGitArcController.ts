@@ -582,21 +582,20 @@ export default class WorkbenchWorkspaceGitArcController {
   }
 
   /**
-   * Drops each repository's landed proposals for live threads. Durable rows keep the root id they were written under,
-   * which a renamed root no longer has, so every repository gets all of a thread's durable ids; each only drops the
-   * committed proposals its own state holds.
+   * Trims each repository's live threads: landed proposals and finished arcs' checkpoints. Durable rows keep the root id
+   * they were written under, which a renamed root no longer has, so every repository gets all of a thread's durable ids;
+   * each only drops the committed proposals its own state holds.
    */
-  async pruneLandedProposals(
+  async pruneLiveHistory(
     project: AgentEndpointProjectResolution,
     identities: ReadonlyArray<{ durableProposalIds: Array<{ proposalIds: string[]; rootId: string }>; threadId: string }>,
   ) {
-    const members = await this.resolveRepoMembers(project);
-    for (const identity of identities) {
-      const proposalIds = identity.durableProposalIds.flatMap(({ proposalIds: ids }) => ids);
-      if (!proposalIds.length) continue;
-      for (const member of members) {
-        await this.local.pruneLandedProposals({ cwd: member.repoRoot, durableProposalIds: proposalIds, threadId: identity.threadId });
-      }
+    const threads = identities.map(identity => ({
+      durableProposalIds: identity.durableProposalIds.flatMap(({ proposalIds }) => proposalIds), threadId: identity.threadId,
+    }));
+    if (!threads.length) return;
+    for (const member of await this.resolveRepoMembers(project)) {
+      await this.local.pruneLiveHistory({ cwd: member.repoRoot, threads });
     }
   }
 

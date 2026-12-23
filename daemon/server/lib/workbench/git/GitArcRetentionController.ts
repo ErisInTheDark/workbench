@@ -1,10 +1,11 @@
 /*
  * Exports:
  * - default GitArcRetentionController: expire one resolved thread's refs (with Git arc state on, its state node, cutting
- *   the state's history) only after rechecking all actionable work; and drop live threads' durably committed proposals
- *   that nothing still names.
+ *   the state's history) only after rechecking all actionable work; and trim live threads: durably committed proposals,
+ *   then finished arcs' checkpoints, that nothing still names.
  * - GitArcRetentionResult: exact thread-namespace cleanup result.
  */
+import { commitTokens, readArcCommitDigests } from "./git-arc-commit-digests";
 import GitArcRegistry, { getGitArcLiveClaimPaths } from "./GitArcRegistry";
 import GitArcStackController from "./GitArcStackController";
 import GitCheckpointStore from "./GitCheckpointStore";
@@ -27,6 +28,13 @@ export interface GitArcRetentionResult {
   prunedRefCount: number;
   registryEntryRemoved: boolean;
 }
+
+const FINISHED_ARC_RETENTION_MS = 24 * 60 * 60 * 1_000;
+const FINISHED_ARC_PASS_INTERVAL_MS = 24 * 60 * 60 * 1_000;
+const BLOB_READ_CHUNK = 512;
+const TIMELINE_PATH = /^threads\/([^/]+)\/checkpoints\//u;
+/** When each repository's thread last had its finished arcs trimmed; the pass reads the whole state, so daily at most. */
+const finishedArcPasses = new Map<string, number>();
 
 /** Provider-keyed refs the storage conversion left under the thread's own id: shadowed duplicates of what it moved. */
 function isLegacyRefOf(ref: string, threadId: string) {
@@ -113,14 +121,107 @@ export default class GitArcRetentionController {
   }
 
   /**
-   * With Git arc state on, drops a live thread's committed proposals whose commits SQLite already holds durably, so the
-   * state keeps only proposals that can still change. Anything a lifecycle, saved stash or sealed layer still names stays.
-   * Returns how many were dropped.
+   * With Git arc state on, trims one repository's live threads: their landed proposals (see `#pruneLandedProposals`),
+   * then at most daily, checkpoints of their finished arcs (see `#pruneFinishedArcCheckpoints`).
    */
-  async pruneLandedProposals({ cwd, durableProposalIds, threadId }: {
+  async pruneLiveHistory({ cwd, now = Date.now(), threads }: {
+    cwd: string;
+    now?: number;
+    threads: ReadonlyArray<{ durableProposalIds: readonly string[]; threadId: string }>;
+  }): Promise<{ checkpoints: number; proposals: number }> {
+    if (!gitArcStateEnabled() || !threads.length) return { checkpoints: 0, proposals: 0 };
+    let proposals = 0;
+    for (const thread of threads) proposals += await this.#pruneLandedProposals({ cwd, ...thread });
+    const repository = await WorkbenchGitRepository.tryOpen(cwd);
+    if (!repository) return { checkpoints: 0, proposals };
+    const passKey = (threadId: string) => `${repository.root}\0${threadId}`;
+    const due = threads.map(({ threadId }) => threadId).filter(threadId => {
+      const lastPass = finishedArcPasses.get(passKey(threadId));
+      return lastPass === undefined || now - lastPass >= FINISHED_ARC_PASS_INTERVAL_MS;
+    });
+    if (!due.length) return { checkpoints: 0, proposals };
+    const checkpoints = await GitObjectReadSession.run(async () => await this.#pruneFinishedArcCheckpoints(repository, due, now));
+    for (const threadId of due) finishedArcPasses.set(passKey(threadId), now);
+    return { checkpoints, proposals };
+  }
+
+  /**
+   * A live thread's checkpoints older than its newest `plan` checkpoint belong to finished arcs. Each leaves the timeline
+   * once the arc after it began a day ago, unless anything else still names it: any id-shaped text or gitlink in the
+   * rest of the state (as object maintenance counts names), or the parents and message of any checkpoint that stays.
+   * Committed proposals name their checkpoints until landed retention drops them, so revertable work keeps its arc.
+   */
+  async #pruneFinishedArcCheckpoints(repository: WorkbenchGitRepository, threadIds: readonly string[], now: number) {
+    const transaction = await GitArcStateTransaction.forOperation(repository);
+    const tree = transaction.view.tree;
+    if (!tree) return 0;
+    const timelines = new Map<string, string[]>();
+    const named = new Set<string>();
+    const linked: string[] = [];
+    const blobs: string[] = [];
+    for (const record of (await repository.run(["ls-tree", "-r", "-z", tree])).split("\0")) {
+      const tab = record.indexOf("\t");
+      if (tab < 0) continue;
+      const [, type, id] = record.slice(0, tab).split(" ");
+      const statePath = record.slice(tab + 1);
+      const timeline = TIMELINE_PATH.exec(statePath);
+      if (timeline && type === "commit" && id) {
+        timelines.set(timeline[1]!, [...timelines.get(timeline[1]!) ?? [], id]);
+        continue;
+      }
+      for (const token of commitTokens(statePath)) named.add(token);
+      if (type === "commit" && id) {
+        named.add(id);
+        linked.push(id);
+      } else if (type === "blob" && id) blobs.push(id);
+    }
+    for (let start = 0; start < blobs.length; start += BLOB_READ_CHUNK) {
+      for (const object of await GitObjectReadSession.read(repository.root, blobs.slice(start, start + BLOB_READ_CHUNK))) {
+        if (object?.contents) for (const token of commitTokens(object.contents.toString("utf8"))) named.add(token);
+      }
+    }
+    const allCheckpoints = [...timelines.values()].flat();
+    const { digests } = await readArcCommitDigests(repository, [...allCheckpoints, ...linked]);
+    const candidates = new Map<string, string>();
+    for (const threadId of threadIds) {
+      const storageId = normalizeThreadId((await this.resolveThreadIdentity({ repositoryRoot: repository.root, threadId }))?.threadId ?? threadId);
+      const commits = timelines.get(storageId) ?? [];
+      const plans = commits.flatMap(commit => digests.get(commit)?.kind === "plan" ? [digests.get(commit)!.committedAt] : [])
+        .sort((left, right) => left - right);
+      for (const commit of commits) {
+        const committedAt = digests.get(commit)?.committedAt;
+        if (committedAt === undefined || named.has(commit)) continue;
+        const nextArc = plans.find(planAt => planAt > committedAt);
+        if (nextArc !== undefined && now - nextArc >= FINISHED_ARC_RETENTION_MS) candidates.set(commit, storageId);
+      }
+    }
+    // Everything kept keeps what it names, walked through so a kept chain never loses a link.
+    const kept = new Set([...allCheckpoints, ...linked].filter(commit => !candidates.has(commit)));
+    const pending = [...kept];
+    while (pending.length) {
+      const digest = digests.get(pending.pop()!);
+      for (const next of [...digest?.parents ?? [], ...digest?.tokens ?? []]) {
+        if (!candidates.has(next) || kept.has(next)) continue;
+        kept.add(next);
+        pending.push(next);
+      }
+    }
+    const pruned = [...candidates].flatMap(([commit, threadId]) => kept.has(commit) ? [] : [{ commit, present: false, threadId }]);
+    if (!pruned.length) return 0;
+    await transaction.setTimeline(pruned);
+    await repository.updateRefs([]);
+    return pruned.length;
+  }
+
+  /**
+   * Drops a live thread's committed proposals whose commits SQLite already holds durably, so the state keeps only
+   * proposals that can still change. Anything a lifecycle, saved stash or sealed layer still names stays. Returns how
+   * many were dropped.
+   */
+  async #pruneLandedProposals({ cwd, durableProposalIds, threadId }: {
     cwd: string; durableProposalIds: readonly string[]; threadId: string;
   }): Promise<number> {
-    if (!gitArcStateEnabled() || !durableProposalIds.length) return 0;
+    if (!durableProposalIds.length) return 0;
     return await GitObjectReadSession.run(async () => {
       const repository = await WorkbenchGitRepository.tryOpen(cwd);
       if (!repository) return 0;

@@ -4,7 +4,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { checkpointNamespace, proposalMessage, proposalNamespace, type ProposalMetadata } from "workbench-shared/workbench/git/git-arc-storage";
+import {
+  checkpointMessage, checkpointNamespace, proposalMessage, proposalNamespace, type ProposalMetadata,
+} from "workbench-shared/workbench/git/git-arc-storage";
 import GitArcRegistry from "./GitArcRegistry";
 import GitArcRetentionController from "./GitArcRetentionController";
 import GitArcClaimLossStore from "./GitArcClaimLossStore";
@@ -43,13 +45,59 @@ test("landed proposals leave a live arc's state once durable, unless its lifecyc
   await write("pending", "proposed");
   await registry.set({ ...active, proposalIds: [...active.proposalIds ?? [], "named"] }, active.checkpointCommit);
 
-  const pruned = await new GitArcRetentionController(resolve).pruneLandedProposals({
-    cwd: fixture.root, durableProposalIds: ["landed", "named", "pending"], threadId,
+  const pruned = await new GitArcRetentionController(resolve).pruneLiveHistory({
+    cwd: fixture.root, threads: [{ durableProposalIds: ["landed", "named", "pending"], threadId }],
   });
 
-  assert.equal(pruned, 1);
+  assert.equal(pruned.proposals, 1);
   const remaining = (await repository.listRefsWithValues(proposalNamespace(threadId))).map(({ ref }) => ref.split("/").at(-1));
   assert.deepEqual(remaining.filter(id => ["landed", "named", "pending"].includes(id!)).sort(), ["named", "pending"]);
+});
+
+test("a live thread's finished arcs drop their unnamed checkpoints a day after the next arc began", { skip: !gitArcStateEnabled() }, async (context) => {
+  const fixture = await fixtureCache.copy(CONTROLLER_PARTIAL_READY_FIXTURE);
+  context.after(fixture.dispose);
+  const repository = await WorkbenchGitRepository.open(fixture.root);
+  const threadId = "partial-thread";
+  const resolve: GitArcThreadIdentityResolver = async (input) => (input.threadId === threadId ? { threadId } : null);
+  const base = await repository.currentHead();
+  const tree = await repository.resolveTree(base);
+  const now = Date.now();
+  const hours = (count: number) => count * 60 * 60 * 1_000;
+  const refOf = (commit: string) => `${checkpointNamespace(threadId)}/test-${commit}`;
+  // Each checkpoint scopes its own label, so same-aged ones stay distinct commits.
+  const checkpoint = async (label: string, kind: "arc" | "plan", ageMs: number, parent = base) => {
+    const date = `${Math.floor((now - ageMs) / 1_000)} +0000`;
+    const commit = await repository.createCommitFromTree(tree, parent, checkpointMessage({
+      amendedFrom: null, kind, scopePaths: [label], version: 3,
+    }), { authorDate: date, committerDate: date });
+    await repository.updateRef(refOf(commit), commit);
+    return commit;
+  };
+  const finished = await checkpoint("finished", "arc", hours(120));
+  const namedByProposal = await checkpoint("named", "arc", hours(120));
+  const parentOfKept = await checkpoint("parent", "arc", hours(120));
+  await checkpoint("plan-one", "plan", hours(72));
+  const recentlyFinished = await checkpoint("recent", "arc", hours(48));
+  await checkpoint("plan-two", "plan", hours(12));
+  const current = await checkpoint("current", "arc", hours(1), parentOfKept);
+  const proposal = await repository.createCommitFromTree(tree, base, proposalMessage({
+    amendTargetSha: null, baseCommit: base, committedSha: null, description: "", liveBaseCommit: base,
+    livePaths: ["one.txt"], mode: "commit", paths: ["one.txt"], proposalId: "names-old", sourceCheckpoint: namedByProposal,
+    status: "proposed", supersededByProposalId: null, supersededBySha: null, title: "names old", unavailableReason: null, version: 2,
+  }));
+  await repository.updateRef(`${proposalNamespace(threadId)}/names-old`, proposal);
+
+  const retention = new GitArcRetentionController(resolve);
+  const first = await retention.pruneLiveHistory({ cwd: fixture.root, now, threads: [{ durableProposalIds: [], threadId }] });
+
+  assert.equal(first.checkpoints, 1);
+  assert.equal(await repository.readRef(refOf(finished)), null);
+  for (const kept of [namedByProposal, parentOfKept, recentlyFinished, current]) assert.equal(await repository.readRef(refOf(kept)), kept);
+  const later = await checkpoint("later", "arc", hours(120));
+  assert.deepEqual(await retention.pruneLiveHistory({ cwd: fixture.root, now, threads: [{ durableProposalIds: [], threadId }] }),
+    { checkpoints: 0, proposals: 0 }, "the pass runs at most daily per thread");
+  assert.equal(await repository.readRef(refOf(later)), later);
 });
 
 test("expired plan-only thread cleanup removes its refs without touching another owner", async (context) => {
