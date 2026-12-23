@@ -52,6 +52,7 @@ import {
   type WorkbenchThreadRecallOperation,
 } from "../../../workbench/thread/thread-command-matchers";
 import { parseSleepCommandMs } from "../../../workbench/thread/command-matchers/sleep-command";
+import { readSoleCommandStage } from "../../../workbench/thread/command-matchers/shells";
 import { readCodexImageViewCall } from "../../../workbench/thread/command-matchers/codex";
 import type { CommandDisplayContext } from "../../../workbench/thread/command-matchers/types";
 import type { WorkbenchCommandPresentationContext } from "../../../workbench/thread/command-matchers/workbench-command-rendering";
@@ -657,7 +658,15 @@ export function buildCommandSequenceRenderSegments({ items, ...context }: Comman
       flushCommands(); flushWaits(); segments.push({ kind: "threadStatus", item, status: status.status }); continue;
     }
     const gitArcAction = getGitArcMatcherAction(display.claimedBy);
-    if (gitArcAction) { flushCommands(); flushWaits(); segments.push({ action: gitArcAction, kind: "gitArc", item }); continue; }
+    if (gitArcAction) {
+      flushCommands(); flushWaits(); segments.push({ action: gitArcAction, kind: "gitArc", item });
+      // Other commands ran alongside it: the card stays in view, and the row with its whole output joins the run.
+      if (!readSoleCommandStage(item.command, item.shell ?? null)) {
+        if (outcome === "completed") commands.push(item);
+        else segments.push({ kind: "commands", items: [item] });
+      }
+      continue;
+    }
     // A grouped label is built only from stats, so a dedicated row joins a group only when a stat names it.
     if (display.ownRow && !countKnownCommandSummaryStats(display.summaryStats)) {
       flushCommands(); flushWaits(); segments.push({ claimedBy: display.claimedBy ?? null, item, kind: "ownRow" }); continue;

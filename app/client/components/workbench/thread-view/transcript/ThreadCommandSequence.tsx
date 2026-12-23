@@ -201,6 +201,7 @@ export default function ThreadCommandSequence ({
             return (
               <ThreadCommandExecutionDetails
                 activeStartedAtMs={getActiveItemStartedAtMs(segment.item, itemTimeline)}
+                gitArcCard={segment.kind === "gitArc"}
                 item={segment.item}
                 key={`${segment.kind}:${segment.item.id}`}
               />

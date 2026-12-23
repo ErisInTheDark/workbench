@@ -2,6 +2,7 @@
  * Exports:
  * - consumeNextCommandStage: consume the next shell-aware command stage and its trailing remainder. Keywords: thread, command, shell, stage.
  * - getCommandShellGroup: map shell launchers to matcher families. Keywords: thread, command, shell, matcher.
+ * - readSoleCommandStage: the single stage a whole shell command runs, or null for sequences and pipelines.
  * - PowerShellLiteralHereStringAssignment: literal binding metadata for a following PowerShell command. Keywords: powershell, here-string, assignment, command.
  * - unwrapLeadingPowerShellLiteralHereStringAssignment: peel one literal here-string binding from a following PowerShell command. Keywords: powershell, here-string, assignment, command.
  * - unwrapShellCommand: unwrap shell launchers like powershell, bash, and cmd. Keywords: thread, command, shell, unwrap.
@@ -102,6 +103,13 @@ export function getCommandShellGroup(shell: CommandShell): CommandShellGroup {
     default:
       return "unknown";
   }
+}
+
+/** The one stage a whole shell command runs once launchers are unwrapped; null for sequences and pipelines. */
+export function readSoleCommandStage(command: string, shell: CommandShell): CommandStage | null {
+  const unwrapped = unwrapShellCommand(command);
+  const stage = consumeNextCommandStage(unwrapped.command, getCommandShellGroup(unwrapped.shell ?? shell));
+  return stage && !stage.remainingCommand ? stage : null;
 }
 
 export function consumeNextCommandStage(command: string, shellGroup: CommandShellGroup): CommandStage | null {

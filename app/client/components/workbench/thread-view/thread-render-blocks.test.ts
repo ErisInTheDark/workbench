@@ -532,3 +532,15 @@ test("block timing changes only when one of its own item observations changes", 
   assert.equal(hasSameBlockTimeline(block, [first], [first, other]), true);
   assert.equal(hasSameBlockTimeline(block, [first], [{ ...first, completedAt: 5 }, other]), false);
 });
+
+test("an arc call stays its own card, and a row that also ran other commands joins the run as well", () => {
+  const arcOnly = command("arc-only", "wb git arc held");
+  const mixed = { ...command("mixed", "wb git arc held > out/probe.json; (Get-Item out/probe.json).Length"), shell: "pwsh" as const };
+  const shape = (segments: ReturnType<typeof buildCommandSequenceRenderSegments>) => segments.map(segment => (
+    "items" in segment ? [segment.kind, segment.items.map(({ id }) => id)] : "item" in segment ? [segment.kind, segment.item.id] : [segment.kind]
+  ));
+  assert.deepEqual(shape(buildCommandSequenceRenderSegments({ items: [arcOnly] })), [["gitArc", "arc-only"]]);
+  assert.deepEqual(shape(buildCommandSequenceRenderSegments({ items: [mixed, command("after")] })), [
+    ["gitArc", "mixed"], ["commands", ["mixed", "after"]],
+  ]);
+});

@@ -2,8 +2,8 @@
  * Exports:
  * - GitArcCardState/GitArcCardStyle/GitArcPathGroup/GitArcCard: one Git arc call as a card: its line, its flat body and its
  *   closed preview.
- * - buildGitArcCard: derive that card from the call's intent, outcome, receipt, restack result, history report or typed
- *   failure, and status facts.
+ * - buildGitArcCard: derive that card from the call's intent, outcome, receipt, restack result, history report, tool-facing
+ *   read (held, check, tree) or typed failure, and status facts.
  */
 import {
   createGitArcOperationRejected,
@@ -26,6 +26,7 @@ import {
   type ThreadGitArcCollapsedSummaryContent,
 } from "./ThreadGitArcCollapsedSummary";
 import { summarizeGitArcRestack, type GitArcRestackSummary } from "./ThreadGitArcRestackEdits";
+import { presentGitArcToolRead, type GitArcToolRead } from "./thread-git-arc-reads";
 
 /** Declined Git arc calls read as failures: the arc did not change. */
 export type GitArcCardState = Exclude<StepState, "declined">;
@@ -83,8 +84,10 @@ export interface GitArcCard {
   editTotals: { additions: number; deletions: number } | null;
   /** What a completed restack dropped, stripped, folded and rebased. */
   restack: GitArcRestackSummary | null;
-  /** Where a stack history session stands after this call, and its line's facts: stack sizes, then step progress. */
-  history: { report: GitArcHistoryReport; meta: string[] } | null;
+  /** Where a stack history session stands after this call. */
+  history: { report: GitArcHistoryReport } | null;
+  /** Facts on the line: a history's stack sizes and step progress, or what a tool-facing read found. */
+  meta: string[];
 }
 
 const HISTORY_PHASE_LABELS: Record<GitArcHistoryReport["phase"], string> = {
@@ -166,7 +169,7 @@ const START_WITH_ADOPTED_LABELS = stepLabels("Adopting changes and starting", "S
 const ADOPT_AND_START_LABELS = stepLabels("Adopting changes and starting", "Adopted changes and started", "Failed to adopt and start");
 
 const CARD_STYLES: Record<GitArcCommandAction, Exclude<GitArcCardStyle, "step">> = {
-  adopt: "card", check: "card", claims: "card", compare: "card", continue: "card", diff: "card", edit: "cardPreview", held: "card", history: "card", plan: "card",
+  adopt: "card", check: "cardPreview", claims: "card", compare: "card", continue: "card", diff: "card", edit: "cardPreview", held: "card", history: "card", plan: "card",
   planStart: "card", propose: "card", release: "card", rescind: "card", restack: "cardPreview", restore: "cardPreview", scope: "cardPreview",
   stack: "card", start: "card", stash: "card", status: "card", tree: "card", unknown: "card", unstack: "card", unstash: "card",
 };
@@ -273,6 +276,10 @@ export function buildGitArcCard(input: {
   statusFacts: Partial<GitArcStatusPresentation> | null | undefined;
   statusOutput: string | undefined;
   typedFailure: GitArcFailure | null;
+  /** What a completed `held`, `check` or `tree` call printed, when its output came with the row. */
+  read?: GitArcToolRead | null;
+  /** Names a thread a read mentions: a known subagent's name, else a short id. */
+  threadName?: (threadId: string) => string;
 }): GitArcCard {
   const { editResult, intent, receipt } = input;
   const { action } = intent;
@@ -330,6 +337,9 @@ export function buildGitArcCard(input: {
   const adoptGroup = group("adopt", state === "failed" ? "Failed to adopt" : state === "timedOut" ? "Timed out adopting" : state === "inProgress" ? "Adopting"
     : action === "planStart" ? "Adopted and claimed" : "Adopted into plan", state === "failed" ? "unclaimed" : adoptedMarker, ignored ? [] : adoptPaths, { danger: failed });
   const heldGroup = group("held", "Claimed", "claimed", claimedPaths);
+  const read = state === "completed" && input.read
+    ? presentGitArcToolRead(input.read, input.threadName ?? (threadId => `thread ${threadId.slice(0, 8)}`))
+    : null;
   // A scope update's change is the news; its full inventory only matters when nothing changed.
   const pathGroups = [
     ...updates,
@@ -356,7 +366,8 @@ export function buildGitArcCard(input: {
   const restack = action === "restack" && state === "completed" && input.restackResult ? summarizeGitArcRestack(input.restackResult) : null;
   // Only preview cards keep a result visible while closed: restack edits, edited files, or the first file list.
   const editRows = editResult ? createThreadGitArcEditSummaryRows(editResult.files) : [];
-  const first = pathGroups[0];
+  // A read's lists draw in its opened body, which loads them; the closed line previews the first when it already has it.
+  const first = pathGroups[0] ?? read?.pathGroups[0];
   const preview: ThreadGitArcCollapsedSummaryContent | null = style !== "cardPreview" ? null
     : restack?.edits.length ? { kind: "restack", summary: restack }
     : editRows.length ? { changes: editRows, kind: "files" }
@@ -390,6 +401,7 @@ export function buildGitArcCard(input: {
     conflictedPaths: action === "unstash" ? receipt?.conflictedPaths ?? [] : [],
     editTotals: editResult?.phase === "applied" ? { additions: editResult.additions, deletions: editResult.deletions } : null,
     restack,
-    history: historyReport ? { report: historyReport, meta: historyMeta(historyReport) } : null,
+    history: historyReport ? { report: historyReport } : null,
+    meta: historyReport ? historyMeta(historyReport) : read?.meta ?? [],
   };
 }

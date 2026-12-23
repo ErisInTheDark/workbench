@@ -37,7 +37,7 @@ test("a history card names where the session stands, keeps it in view while clos
   };
   const paused = card("history", { intent: intent("history", { historyStep: "resolve" }), historyReport: report });
   assert.equal(paused.label, "Paused stack history");
-  assert.deepEqual(paused.history?.meta, ["978 → 65 proposals", "step 57 of 65"]);
+  assert.deepEqual(paused.meta, ["978 → 65 proposals", "step 57 of 65"]);
   assert.equal(paused.style, "cardPreview");
 
   const refused = card("history", {
@@ -45,7 +45,7 @@ test("a history card names where the session stands, keeps it in view while clos
     historyReport: { ...report, phase: "finished", paused: null, top: { differing: ["a.ts"], unexplained: ["a.ts"] } },
   });
   assert.equal(refused.label, "Stack history apply would refuse");
-  assert.deepEqual(refused.history?.meta, ["978 → 65 proposals"]);
+  assert.deepEqual(refused.meta, ["978 → 65 proposals"]);
 
   const applied = card("history", { intent: intent("history", { historyStep: "apply" }), historyReport: { ...report, phase: "applied", paused: null, undoable: true } });
   assert.equal(applied.label, "Applied stack history");

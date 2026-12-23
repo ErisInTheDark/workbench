@@ -279,6 +279,7 @@ export default function ThreadWorkbenchCommandItem({
           : structured?.kind === "success" ? structured.history ?? null : hasStructuredResult ? null : parseGitArcHistoryText(output)}
         statusFacts={structured?.kind === "success" ? structured.status : undefined}
         statusIncomplete={Boolean(typed?.error)}
+        readSource={{ item, output: read => read.type === "mcpToolCall" ? getMcpOutput(read) : "" }}
         statusOutput={intent.action === "status" ? output : undefined}
         typedFailure={structured?.kind === "failure" ? structured.failure : null}
       />

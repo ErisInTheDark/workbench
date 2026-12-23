@@ -5,7 +5,7 @@
  */
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { tokenizeCommand } from "../../../workbench/thread/command-matchers/helpers";
-import { consumeNextCommandStage, getCommandShellGroup, unwrapShellCommand } from "../../../workbench/thread/command-matchers/shells";
+import { readSoleCommandStage } from "../../../workbench/thread/command-matchers/shells";
 import type { CommandShell } from "../../../workbench/thread/command-matchers/types";
 import { getWorkbenchMcpShellCommandItem, isWorkbenchMcpServer } from "../../../workbench/thread/command-matchers/workbench-mcp";
 
@@ -16,10 +16,8 @@ function readSoleWbCommandWords(item: ThreadItem) {
   const shell: { command: string; shell: CommandShell } | null = item.type === "commandExecution"
     ? { command: item.command, shell: null }
     : item.type === "mcpToolCall" ? getWorkbenchMcpShellCommandItem(item) : null;
-  if (!shell) return null;
-  const unwrapped = unwrapShellCommand(shell.command);
-  const stage = consumeNextCommandStage(unwrapped.command, getCommandShellGroup(unwrapped.shell ?? shell.shell));
-  if (!stage || stage.remainingCommand) return null;
+  const stage = shell ? readSoleCommandStage(shell.command, shell.shell) : null;
+  if (!stage) return null;
   const tokens = tokenizeCommand(stage.text);
   if (!tokens || !WB_LAUNCHER.test(tokens[0] ?? "") || tokens.includes("--help") || tokens[1] === "help") return null;
   const flag = tokens.findIndex((token, index) => index > 0 && token.startsWith("-"));

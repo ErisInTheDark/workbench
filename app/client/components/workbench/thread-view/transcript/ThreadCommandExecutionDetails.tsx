@@ -3,7 +3,7 @@
  * - default ThreadCommandExecutionDetails: one shell command through its dedicated renderer (feedback, todo, vis, git arc,
  *   subagent, message) or as a step row opening onto its output, Browse steps, checkpoint changes or a skill's call
  *   component; running wb shells and the waits collecting them can be stopped, and a wait whose command nothing names
- *   reads as itself.
+ *   reads as itself. A row running an arc call among other commands is a command row unless asked for its arc card.
  */
 "use client";
 
@@ -66,6 +66,7 @@ import ThreadWebCommandItem from "../ThreadWebCommandItem";
 import ThreadHtmlCommandItem from "../ThreadHtmlCommandItem";
 import { parseWorkbenchHtmlCommand, parseWorkbenchWebCommand } from "../../../../workbench/thread/command-matchers/workbench-cli";
 import { getWorkbenchShellWaitSummaryDisplay } from "../../../../workbench/thread/command-matchers/workbench-mcp";
+import { readSoleCommandStage } from "../../../../workbench/thread/command-matchers/shells";
 import { getBrowseItemSteps } from "../thread-browse-steps";
 import { readThreadGitArcProposalTranscriptItem } from "../thread-git-arc-presentation";
 import type { CommandItem } from "../thread-render-blocks";
@@ -116,11 +117,14 @@ function readYielded(item: CommandItem, liveYielded: boolean) {
 
 export default function ThreadCommandExecutionDetails ({
   activeStartedAtMs,
+  gitArcCard = false,
   item,
   subagentWaitTiming,
   unwrapSubagentCreate = false,
 }: {
   activeStartedAtMs?: number | null;
+  /** Draw the row's arc call as its card even when the row also ran other commands. */
+  gitArcCard?: boolean;
   item: CommandItem;
   subagentWaitTiming?: ThreadSubagentWaitTiming;
   unwrapSubagentCreate?: boolean;
@@ -184,7 +188,8 @@ export default function ThreadCommandExecutionDetails ({
   } = readGitCheckpointPresentation(item, commandDisplay.claimedBy);
   const gitArcProposal = readThreadGitArcProposalTranscriptItem(item, commandDisplay);
   const gitArcReceipt = gitArcProposal?.receipt ?? parseGitArcReceipt(item.aggregatedOutput ?? "");
-  const gitArcAction = getGitArcMatcherAction(commandDisplay.claimedBy);
+  // A row that also ran other commands stays a command row; its arc card is drawn beside it, out of the run.
+  const gitArcAction = gitArcCard || readSoleCommandStage(item.command, item.shell ?? null) ? getGitArcMatcherAction(commandDisplay.claimedBy) : null;
   const gitArcCommandIntent = gitArcAction
     ? parseGitArcCommand(commandDisplay.unwrappedCommand) ?? {
       action: gitArcAction,
@@ -307,6 +312,7 @@ export default function ThreadCommandExecutionDetails ({
           : checkpointDiff}
         operationSummaryRows={checkpointSummaryRows}
         outcome={commandOutcome}
+        readSource={{ item, output: read => read.type === "commandExecution" ? read.aggregatedOutput ?? "" : "" }}
         receipt={gitArcReceipt}
       />
     );
