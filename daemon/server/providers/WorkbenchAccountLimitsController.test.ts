@@ -1,8 +1,8 @@
-/* No production exports. Protect the shared limits read cadence: demand, activity spacing, idle refresh and release. */
+/* No production exports. Protect the shared limits read cadence (demand, activity spacing, idle refresh and release) and quiet disconnected reads. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { WorkbenchAccountLimits } from "workbench-shared/workbench/provider/provider-account";
-import WorkbenchAccountLimitsController from "./WorkbenchAccountLimitsController";
+import WorkbenchAccountLimitsController, { WorkbenchAccountDisconnectedError } from "./WorkbenchAccountLimitsController";
 
 const limits = (usedPercent: number): WorkbenchAccountLimits => ({
   preferredLimitId: null, limitIdByModelProvider: null,
@@ -16,7 +16,7 @@ const limits = (usedPercent: number): WorkbenchAccountLimits => ({
 });
 const usedOf = (value: WorkbenchAccountLimits | null | undefined) => value?.sources[0]?.rateLimits.windows[0]?.usedPercent;
 
-function fixture() {
+function fixture(log: (entry: { subject?: string }) => void = () => {}) {
   let now = 0;
   let reads = 0;
   let next: () => Promise<WorkbenchAccountLimits> = async () => limits(reads);
@@ -25,7 +25,7 @@ function fixture() {
   const owner = new WorkbenchAccountLimitsController({
     read: () => { reads++; return next(); },
     record: (_harness, value) => recorded.push(usedOf(value) ?? -1),
-    log: () => {},
+    log,
     now: () => now,
     schedule: (run, delayMs) => {
       const timer = { due: now + delayMs, run };
@@ -37,7 +37,7 @@ function fixture() {
   return {
     owner, recorded, timers,
     get reads() { return reads; },
-    fail(message: string) { next = async () => { throw new Error(message); }; },
+    fail(failure: string | Error) { next = async () => { throw typeof failure === "string" ? new Error(failure) : failure; }; },
     async advance(ms: number) {
       const target = now + ms;
       for (;;) {
@@ -68,6 +68,18 @@ test("a caller's current limits reuse a recent or running read, and say nothing 
   assert.equal(await f.owner.current("claude"), null);
   assert.equal(f.reads, 2);
   assert.equal(f.timers.size, 0, "nothing keeps reading without an observer");
+});
+
+test("a read that finds no connected account fails without logging, while other failures log", async () => {
+  const logged: string[] = [];
+  const f = fixture((entry: { subject?: string }) => { logged.push(entry.subject ?? ""); });
+  f.fail(new WorkbenchAccountDisconnectedError("no credential"));
+  assert.equal(await f.owner.current("opencode"), null);
+  assert.deepEqual(logged, []);
+  await f.advance(15_000);
+  f.fail(new Error("down"));
+  assert.equal(await f.owner.current("opencode"), null);
+  assert.deepEqual(logged, ["opencode account limits read"]);
 });
 
 test("tabs share one read; activity rereads at most every 15s, idle every 5 minutes, and nothing reads unobserved", async () => {

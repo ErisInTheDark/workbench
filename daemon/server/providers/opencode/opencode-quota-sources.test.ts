@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { WorkbenchAccountLimits } from "workbench-shared/workbench/provider/provider-account";
 import { openCodeAccountLimits, readOpenCodeQuotaSources, type OpenCodeQuotaRpc } from "./opencode-quota-sources";
+import { WorkbenchAccountDisconnectedError } from "../WorkbenchAccountLimitsController";
 
 const goQuota = {
   ok: true as const,
@@ -95,5 +96,8 @@ test("one source failing, disconnected or missing from the companion leaves the 
       goQuota: async () => disconnected, commandCodeQuota: async () => disconnected, syntheticQuota: async () => disconnected,
       openDesignGoQuota: async () => disconnected,
     }), log);
-  assert.throws(() => openCodeAccountLimits(none), /no available credential/u);
+  assert.throws(() => openCodeAccountLimits(none), (error: unknown) =>
+    error instanceof WorkbenchAccountDisconnectedError && /no available credential/u.test(error.message), "no connected account at all");
+  assert.throws(() => openCodeAccountLimits([...none.slice(1), { ok: false, error: { kind: "request", message: "down" } }]),
+    (error: unknown) => !(error instanceof WorkbenchAccountDisconnectedError), "a real failure still fails loudly");
 });

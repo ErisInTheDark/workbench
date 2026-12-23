@@ -3,9 +3,11 @@
  * - OpenCodeQuotaRpc: the companion quota methods the sources read.
  * - OpenCodeQuotaOutcome: one source's read: its snapshot and account, or why it has none.
  * - readOpenCodeQuotaSources: read every quota source independently; a failing or missing method fails only its source.
- * - openCodeAccountLimits: combine source outcomes into separate, model-selected sources, failing only when none answered.
+ * - openCodeAccountLimits: combine source outcomes into separate, model-selected sources, failing only when none answered, as
+ *   disconnected when none has a credential.
  */
 import { logProcess, type ProcessLogPort } from "workbench-shared/process/process-log";
+import { WorkbenchAccountDisconnectedError } from "../WorkbenchAccountLimitsController";
 import type {
   WorkbenchAccountIdentity, WorkbenchAccountLimits, WorkbenchRateLimitSnapshot,
 } from "workbench-shared/workbench/provider/provider-account";
@@ -136,7 +138,11 @@ export async function readOpenCodeQuotaSources(rpc: OpenCodeQuotaRpc, log: Proce
 
 export function openCodeAccountLimits(outcomes: readonly OpenCodeQuotaOutcome[]): WorkbenchAccountLimits {
   const sources = outcomes.flatMap(outcome => outcome.ok ? [{ rateLimits: outcome.rateLimits, identity: outcome.identity }] : []);
-  if (!sources.length) throw new Error(outcomes.flatMap(outcome => outcome.ok ? [] : [outcome.error.message]).join(" "));
+  if (!sources.length) {
+    const message = outcomes.flatMap(outcome => outcome.ok ? [] : [outcome.error.message]).join(" ");
+    throw outcomes.every(outcome => !outcome.ok && outcome.error.kind === "credential")
+      ? new WorkbenchAccountDisconnectedError(message) : new Error(message);
+  }
   return {
     sources,
     preferredLimitId: sources[0]!.rateLimits.limitId,

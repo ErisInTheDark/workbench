@@ -1,6 +1,7 @@
 /*
  * Exports:
  * - WorkbenchAccountLimitsFact: one provider's observed limits and read freshness.
+ * - WorkbenchAccountDisconnectedError: a limits read that found no connected account; it fails the read without logging.
  * - default WorkbenchAccountLimitsController: own one shared, demand-driven limits read per provider: on first demand, at most
  *   every 15s while that provider is active, and every 5 minutes otherwise; `fresh` and `current` answer one caller from
  *   that same read, so every limits read in the daemon shares it.
@@ -14,6 +15,8 @@ import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 const ACTIVE_READ_INTERVAL_MS = 15_000;
 /** Usage elsewhere (another device, the provider's own app) still shows up while Workbench is idle. */
 const IDLE_READ_INTERVAL_MS = 300_000;
+
+export class WorkbenchAccountDisconnectedError extends Error {}
 
 export interface WorkbenchAccountLimitsFact {
   phase: "pending" | "current" | "stale" | "failed" | "unavailable";
@@ -158,7 +161,9 @@ export default class WorkbenchAccountLimitsController {
       if (this.disposed) return;
       const failure = (error instanceof Error ? error.message : "Account limits read failed.")
         .replace(/[\u0000-\u001f\u007f-\u009f]/gu, "").slice(0, 500);
-      this.options.log({ source: "PROVIDER", subject: `${harness} account limits read`, status: "failed", error });
+      if (!(error instanceof WorkbenchAccountDisconnectedError)) {
+        this.options.log({ source: "PROVIDER", subject: `${harness} account limits read`, status: "failed", error });
+      }
       this.publish(state, { phase: state.fact.limits ? "stale" : "failed", failure, limits: state.fact.limits });
     }).finally(() => {
       if (this.disposed) return;
