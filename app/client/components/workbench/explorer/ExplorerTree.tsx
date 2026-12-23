@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - default ExplorerTree: the selected folder's recursive file tree with current, modified, change-count and new-draft
- *   state; folders and files carry their context menus. Folders opening and closing, and entries arriving, leaving or
+ * - default ExplorerTree: the selected folder's recursive file tree with current, modified (named on the row's hover), change-count
+ *   and new-draft state; folders and files carry their context menus. Folders opening and closing, and entries arriving, leaving or
  *   moving, animate.
  */
 "use client";
@@ -10,6 +10,7 @@ import { useMemo, type MouseEvent } from "react";
 
 import type { ChangeSummary, TreeNode } from "workbench-shared/types";
 import IconButton from "../../ui/IconButton";
+import StateTooltip, { type TooltipState } from "../../ui/StateTooltip";
 import { tooltip } from "../../ui/tooltip-attributes";
 import ChevronIcon from "../ChevronIcon";
 import ContextMenuCapability from "../ContextMenuCapability";
@@ -87,6 +88,18 @@ function ExplorerModifiedDot({ hidden }: { hidden: boolean }) {
   );
 }
 
+/** A tree row's hover: each state the row shows, the modified dot drawn beside its name. */
+function ExplorerRowStates({ folder, modified, newDraft, openable }: {
+  folder: boolean; modified: boolean; newDraft: boolean; openable: boolean;
+}) {
+  const states: TooltipState[] = [
+    ...!openable ? [{ label: "Can't be opened in Workbench" }] : [],
+    ...newDraft ? [{ label: "Not saved yet" }] : [],
+    ...modified ? [{ icon: <span className="size-2 rounded-full bg-attention" />, label: folder ? "Holds unsaved drafts" : "Unsaved draft" }] : [],
+  ];
+  return <StateTooltip states={states} />;
+}
+
 function ExplorerChangeSummary({ summary }: { summary: ChangeSummary | null }) {
   if (!summary || (!summary.additions && !summary.deletions)) return null;
   return (
@@ -146,6 +159,7 @@ export default function ExplorerTree({
                       aria-expanded={isExpanded}
                       className={`${workbenchOptionRowClassName} ${workbenchOptionHoverClassName} max-w-full border-transparent text-fg/muted hover:text-text`}
                       onClick={() => controls?.toggleDirectory(node.path)}
+                      {...tooltip(isModified ? <ExplorerRowStates folder modified newDraft={false} openable /> : null, { placement: "right" })}
                     >
                       <ChevronIcon
                         data-role="tree-chevron"
@@ -153,7 +167,7 @@ export default function ExplorerTree({
                         size={18}
                         style={{ transform: isExpanded ? "rotate(0deg)" : "rotate(-90deg)" }}
                       />
-                      <span data-role="tree-label" className="min-w-0 truncate">{node.name}</span>
+                      <span data-role="tree-label" className="min-w-0 truncate" {...tooltip(node.name, { whenClipped: true })}>{node.name}</span>
                       <ExplorerModifiedDot hidden={!isModified} />
                       <ExplorerChangeSummary summary={changeSummary} />
                     </button>
@@ -186,7 +200,9 @@ export default function ExplorerTree({
                     type="button"
                     aria-disabled={!isOpenable}
                     disabled={!isOpenable}
-                    {...tooltip(!isOpenable ? "Can't be opened in Workbench" : isNewDraft ? "Not saved yet" : null)}
+                    {...tooltip(!isOpenable || isNewDraft || isModified
+                      ? <ExplorerRowStates folder={false} modified={isModified} newDraft={isNewDraft} openable={isOpenable} /> : null,
+                      { placement: "right" })}
                     aria-current={isCurrent ? "page" : undefined}
                     className={`
                       ${workbenchOptionRowClassName} max-w-full

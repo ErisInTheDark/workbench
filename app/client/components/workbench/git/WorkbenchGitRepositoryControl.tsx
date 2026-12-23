@@ -9,7 +9,7 @@ export default function WorkbenchGitRepositoryControl() {
   const snapshot = useWorkingTreeSnapshot();
   const repositories = snapshot.data.repositories;
   if (repositories.length < 2) return null;
-  return <PressDragMenu label="Repository" align="start" disabled={snapshot.busy} triggerClassName="text-text"
+  return <PressDragMenu label="Repository" tooltip={null} align="start" disabled={snapshot.busy} triggerClassName="text-text"
     items={repositories.map(repository => ({
       id: repository.rootId, checked: repository.rootId === snapshot.rootId,
       content: <span className="flex items-center gap-2">

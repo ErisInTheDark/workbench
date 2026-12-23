@@ -67,7 +67,7 @@ export default function WorkbenchGitBranchMenu({ location, current, openFolder, 
   }, [list?.current, switching]);
   const base = { projectId: location.projectId };
   return <div className="min-w-0 space-y-1">
-    <PressDragMenu label="Branch" align="start" triggerAppearance="plain" disabled={busy || branches.length < 2}
+    <PressDragMenu label="Branch" tooltip={null} align="start" triggerAppearance="plain" disabled={busy || branches.length < 2}
       triggerClassName="max-w-full gap-1.5 rounded-full bg-fg/8 px-2 py-0.5 text-[0.76rem] text-text enabled:hover:bg-fg/12"
       items={branches.map(branch => ({
         id: branch.name, checked: branch.name === shown,

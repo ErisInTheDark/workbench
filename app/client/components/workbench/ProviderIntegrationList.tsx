@@ -152,7 +152,7 @@ function ConnectMethods({ integration, label, busy, onKey, onBrowser }: {
       <KeyRoundIcon size={16} />
     </IconButton>;
   }
-  return <PressDragMenu label={`Connect ${label}`} align="end" disabled={busy} onSelect={choose}
+  return <PressDragMenu label={`Connect ${label}`} tooltip="Connect" align="end" disabled={busy} onSelect={choose}
     triggerAppearance="plain" triggerClassName={iconButtonClassName({ size: "small", display: "hover-border" })}
     items={integration.methods.map(method => ({ id: method.id, content: <SettingsMenuItem icon={<KeyRoundIcon />}>{method.label}</SettingsMenuItem> }))}>
     <KeyRoundIcon size={16} />

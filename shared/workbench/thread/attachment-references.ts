@@ -11,7 +11,7 @@
  */
 export const attachmentReferenceDragType = "application/x-workbench-attachment-reference";
 
-export function isAttachmentPart(part: { type: string }) {
+export function isAttachmentPart<Part extends { type: string }>(part: Part): part is Part & { type: "image" | "localImage" | "file" } {
   return part.type === "image" || part.type === "localImage" || part.type === "file";
 }
 

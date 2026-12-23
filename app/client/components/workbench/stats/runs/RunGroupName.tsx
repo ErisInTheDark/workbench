@@ -30,7 +30,7 @@ export default function RunGroupName({ effort, hue, model, onEffort }: {
       />
       <span className="min-w-0 truncate font-medium text-text">{name}</span>
       {model.efforts.length === 1 ? (
-        <span className={PILL} {...tooltip("Reasoning effort")}>{model.efforts[0]!.effort}</span>
+        <span className={PILL}>{model.efforts[0]!.effort}</span>
       ) : model.efforts.length ? (
         <PressDragMenu
           align="start"
@@ -44,6 +44,7 @@ export default function RunGroupName({ effort, hue, model, onEffort }: {
             })),
           ]}
           label={`Reasoning effort shown for ${name}: ${effort ?? ALL}`}
+          tooltip={null}
           onSelect={(id) => onEffort(model.efforts.some((entry) => entry.effort === id) ? id : null)}
           triggerAppearance="plain"
           triggerClassName={`${PILL} hover:bg-fg/12 hover:text-text`}

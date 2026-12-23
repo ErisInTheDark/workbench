@@ -23,7 +23,13 @@ function render(lifecycle: WorkbenchThreadLifecycle) {
     skills: null,
     threadId: "thread",
     threadLifecycle: lifecycle,
-    todos: { count: 0, feedbackCount: 1, goalSet: false, renderPanel: () => null },
+    todos: {
+      goal: null, todos: [], renderPanel: () => null,
+      feedback: [{
+        kind: "feedback", id: 1, daemonId: "daemon", category: "bug", title: "Snooze tooltip echoes its button",
+        author: "agent", thread: "thread", createdAt: 1, report: "The row action repeats its label on hover.",
+      }],
+    },
     vis: null,
   })));
 }

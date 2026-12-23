@@ -88,6 +88,11 @@
     background-color: var(--selection);
   }
 
+  /* Transcript sizes multiply by this; thread views set it from their Text size. */
+  :root {
+    --transcript-scale: 1;
+  }
+
   /* Mark tag palette; each tag's colour is chosen in settings and applied per editor by `mark-tag-styles`. */
   :root {
     --mark-tag-red: light-dark(#dc2626, #f87171);
@@ -157,6 +162,11 @@
 /* Trims the text box to cap height over the baseline, so flex centring lines letters up with icons instead of with leading. */
 @utility text-trim {
   text-box: trim-both cap alphabetic;
+}
+
+/* Transcript base size: rem times the Text size multiplier a thread view sets on its root; tooltips carry it over from their anchor. */
+@utility text-transcript {
+  font-size: calc(1rem * var(--transcript-scale));
 }
 
 @utility bg-checkerboard {

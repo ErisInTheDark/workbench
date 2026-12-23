@@ -6,7 +6,7 @@
  */
 "use client";
 
-import { memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 
 import type { WorkbenchComposerInputDraft, WorkbenchProjectRoot } from "workbench-shared/types";
 import { ProjectIdSchema, ThreadReferenceSchema } from "workbench-shared/workbench/identity";
@@ -319,7 +319,7 @@ export default memo(function ThreadViewContent ({
             showDraftComposer && bottomPaddingClassName,
           )}
           onClick={handleThreadViewClick}
-          style={{ fontSize: `${fontSizeRem}rem` }}
+          style={{ fontSize: `${fontSizeRem}rem`, "--transcript-scale": fontSizeRem } as CSSProperties}
         >
         {/* Anywhere on the view lands in its composer; tabs and rows inside it take their own drops first. */}
         <ThreadFileDropTarget onDrop={files => composerFileSink.current?.(files)} selectionPriority={0} />

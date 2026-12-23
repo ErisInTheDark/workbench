@@ -1,6 +1,7 @@
 /*
  * Exports:
  * - ThreadTooltipSection: one flush tooltip section under a hairline; `bleed` spans the tooltip surface's padding for edge-to-edge notices.
+ * - ThreadTooltipProposals: a thread's pending proposal cards as one tooltip section.
  * - default ThreadTooltipContent: render thread title (after a subagent's coloured name, or the thread's own agent name) with its title history beneath, status, then caller sections and active claim paths (leased from the thread observation) grouped per coloured, titled subagent, without exposing stashed paths.
  */
 "use client";
@@ -9,6 +10,7 @@ import type { ComponentProps, ComponentType, ReactNode } from "react";
 
 import type { ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import ClaimedPathsPanel from "./ClaimedPathsPanel";
+import ThreadGitArcProposalList from "./thread-view/ThreadGitArcProposalList";
 import ThreadAgentName, { ThreadAgentNamedTitle } from "./thread-view/ThreadAgentName";
 import type { WorkbenchThreadRouteTarget } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkbenchSubagentClaims } from "./use-workbench-subagent-claims";
@@ -23,6 +25,17 @@ export function ThreadTooltipSection({ bleed = false, className = "", ...section
   bleed?: boolean;
 }) {
   return <section {...section} className={`min-w-0 border-t border-fg/10 pt-2 ${bleed ? "-mx-3" : ""} ${className}`} />;
+}
+
+/** A thread's pending proposal cards as a tooltip section, at the thread's text size. */
+export function ThreadTooltipProposals(props: ComponentProps<typeof ThreadGitArcProposalList>) {
+  return (
+    <ThreadTooltipSection aria-label="Commit proposals" className="!pt-0" data-thread-tooltip-proposal="commit">
+      <div className="-mx-3 text-transcript">
+        <ThreadGitArcProposalList {...props} />
+      </div>
+    </ThreadTooltipSection>
+  );
 }
 
 /** Rows only count claims; the open tooltip leases the thread, whose observation carries the paths. */

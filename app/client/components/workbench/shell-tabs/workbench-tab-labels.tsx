@@ -46,6 +46,11 @@ function fileName(path: string) {
   return path.slice(path.lastIndexOf("/") + 1) || path;
 }
 
+/** A tab labelled by its last path segment shows the whole path only when folders lead it. */
+function pathHover(path: string) {
+  return tooltip(path.includes("/") ? path : null, { placement: "bottom" });
+}
+
 function staticTab(label: string, Icon: ComponentType<IconProps>) {
   return function StaticTab({ frame }: WorkbenchTabKindProps) {
     return <WorkbenchShellTab {...frame} icon={<Icon size={ICON_SIZE} />} label={label} />;
@@ -78,7 +83,7 @@ function FileTab({ frame, route }: WorkbenchTabKindProps) {
         {...frame}
         icon={<BookBookmarkIcon size={ICON_SIZE} />}
         label={folder ? fileName(folder) : "index"}
-        hover={tooltip(`Index of ${folder || "the project"}`, { placement: "bottom" })}
+        hover={pathHover(folder)}
         project={<TabProjectRow location={location} />}
       />
     );
@@ -87,7 +92,7 @@ function FileTab({ frame, route }: WorkbenchTabKindProps) {
     <WorkbenchShellTab
       {...frame}
       dirty={dirty}
-      hover={tooltip(path, { placement: "bottom" })}
+      hover={pathHover(path)}
       icon={<FileKindIcon path={path} size={ICON_SIZE} />}
       label={fileName(path)}
       project={<TabProjectRow location={location} />}

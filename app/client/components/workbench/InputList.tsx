@@ -9,7 +9,6 @@
 import { useLayoutEffect, useRef, useState, type ClipboardEvent, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { InputListRows, type InputListHistory, type InputListRow } from "./input-list-rows";
 import { EyeIcon, EyeOffIcon, GripVerticalIcon, XIcon } from "./workbench-icons";
-import { tooltip } from "../ui/tooltip-attributes";
 
 const fieldClassName = "w-full min-w-0 bg-transparent py-2 pl-3 text-[0.85rem] text-text outline-none";
 const rowButtonClassName = "flex size-7 items-center justify-center rounded-md bg-transparent text-fg/muted outline-none hover:bg-surface-hover hover:text-text focus-visible:bg-surface-hover focus-visible:text-text";
@@ -289,7 +288,6 @@ export default function InputList<Extra extends object = Record<never, never>>({
                     <input
                       {...shared}
                       ref={bind(row, "value")}
-                      {...tooltip(row.value.includes("\n") ? "Show this multi-line value to edit it" : undefined)}
                       id={inputId}
                       aria-label={`${label} value`}
                       className={`${fieldClassName} pr-3 font-mono`}

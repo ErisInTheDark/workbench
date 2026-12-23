@@ -8,8 +8,7 @@
 import { useContext, useMemo } from "react";
 
 import type { WorkbenchSkillSummary } from "workbench-shared/types";
-import { ThreadReferenceSchema } from "workbench-shared/workbench/identity";
-import type { WorkbenchThreadRouteTarget } from "workbench-shared/workbench/thread/thread-state";
+import { ThreadReferenceSchema } from "workbench-shared/workbench/identity";import type { WorkbenchThreadRouteTarget } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkspaceFileLinkRoot } from "../../../workbench/markdown/markdown-links";
 import useWorkspaceObservation from "../../../workbench/app/use-workspace-observation";
 import { useProject } from "../use-projects";
@@ -140,9 +139,10 @@ export default function ThreadViewStatus ({
         } : null}
         vis={!isDraftThreadView && vis?.sessions.length ? { sessions: vis.sessions, ...visActions } : null}
         todos={entry && !isDraftThreadView ? {
-          goalSet: Boolean(active.head?.goal),
-          count: headTodos?.length ?? 0,
-          feedbackCount: headFeedback?.length ?? 0,
+          goal: active.head?.goal?.objective ?? null,
+          todos: headTodos ?? [],
+          controls: todoControls,
+          feedback: headFeedback ?? [],
           renderPanel: () => (
             <>
               <ThreadTodoPanel

@@ -122,10 +122,12 @@ function MarkTagMenu({ active, client, disabled, tags }: {
 }) {
   const apple = isApplePlatform();
   const activeTag = tags.find(tag => tag.name === active);
+  const label = active ? `Mark tag: ${active}` : "Mark tag";
   return (
     <span data-editor-command="mark-tag" className="flex shrink-0">
       <PressDragMenu
-        label={active ? `Mark tag: ${active}` : "Mark tag"}
+        label={label}
+        tooltip={label}
         heading="Mark as"
         disabled={disabled || !tags.length}
         triggerAppearance="plain"

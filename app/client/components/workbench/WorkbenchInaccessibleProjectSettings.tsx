@@ -77,6 +77,7 @@ export default function WorkbenchInaccessibleProjectSettings () {
               </span>
               <PressDragMenu
                 label={`Merge ${project.name} into`}
+                tooltip={null}
                 heading="Merge into"
                 disabled={mergingId !== null || !projects.targets.length}
                 items={projects.targets.map(item => ({

@@ -63,6 +63,15 @@ test("top placement centres above its trigger, clamps inside the viewport, and d
   assert.deepEqual([below.top, below.maxHeight], [68, 420], "too little room above opens below");
 });
 
+test("top-start placement shares its trigger's left edge, clamping and flipping like top", () => {
+  const above = { placement: "top-start" as const, tooltipHeight: 60, tooltipWidth: 100, viewportHeight: 500, viewportWidth: 900 };
+  assert.deepEqual(getTooltipPosition({ ...above, triggerRect }), { left: triggerRect.left, maxHeight: 80, maxWidth: 876, top: 32 });
+  const nearEdge = { ...triggerRect, left: 850, right: 890 };
+  assert.equal(getTooltipPosition({ ...above, triggerRect: nearEdge }).left, 788, "the right gutter still holds it");
+  const nearTop = { ...triggerRect, top: 20, bottom: 60 };
+  assert.equal(getTooltipPosition({ ...above, triggerRect: nearTop }).top, 68, "too little room above opens below");
+});
+
 test("over placement covers its trigger from the trigger's right edge and narrows before leaving the viewport", () => {
   const over = { placement: "over" as const, tooltipHeight: 100, viewportHeight: 500, viewportWidth: 900 };
   const fits = getTooltipPosition({ ...over, tooltipWidth: 150, triggerRect });

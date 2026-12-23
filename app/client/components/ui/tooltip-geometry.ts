@@ -2,7 +2,8 @@
  * Exports:
  * - isTooltipPointerSupported: identify pointer input that can intentionally activate a hover tooltip. Keywords: tooltip, pointer, mouse, touch.
  * - TooltipPlacement: which side of its trigger a tooltip prefers to open on.
- * - getTooltipPosition: place a tooltip beside (right), over (covering it, sharing its right edge), above (top) or below (bottom) its trigger, flipping
+ * - getTooltipPosition: place a tooltip beside (right), over (covering it, sharing its right edge), above (top, or top-start
+ *   sharing its left edge) or below (bottom) its trigger, flipping
  *   vertically when the preferred side lacks room, clamped inside viewport gutters.
  * - isPointWithinTooltipArea: test trigger and optional interactive-surface pointer proximity. Keywords: tooltip, hover, proximity, interaction.
  */
@@ -35,7 +36,8 @@ export function isPointWithinTooltipArea(
     || Boolean(interactive && tooltipRect && pointWithinExpandedRect(x, y, tooltipRect, hoverDistancePx));
 }
 
-export type TooltipPlacement = "right" | "over" | "top" | "bottom";
+/** `top-start` opens above like `top`, sharing the trigger's left edge instead of centring on it. */
+export type TooltipPlacement = "right" | "over" | "top" | "top-start" | "bottom";
 
 export function getTooltipPosition({
   anchorGapPx = TOOLTIP_ANCHOR_GAP_PX,
@@ -57,17 +59,17 @@ export function getTooltipPosition({
   viewportHeight: number;
   viewportWidth: number;
 }) {
-  if (placement === "top" || placement === "bottom") {
+  if (placement === "top" || placement === "top-start" || placement === "bottom") {
     const width = Math.max(tooltipWidth, 0);
     const above = Math.max(0, triggerRect.top - anchorGapPx - viewportGutterPx);
     const below = Math.max(0, viewportHeight - triggerRect.bottom - anchorGapPx - viewportGutterPx);
-    const opensAbove = placement === "top"
-      ? tooltipHeight <= above || above >= below
-      : tooltipHeight > below && above > below;
+    const opensAbove = placement === "bottom"
+      ? tooltipHeight > below && above > below
+      : tooltipHeight <= above || above >= below;
     const maxHeight = opensAbove ? above : below;
-    const centred = triggerRect.left + (triggerRect.width - width) / 2;
+    const preferred = placement === "top-start" ? triggerRect.left : triggerRect.left + (triggerRect.width - width) / 2;
     return {
-      left: Math.max(viewportGutterPx, Math.min(centred, viewportWidth - width - viewportGutterPx)),
+      left: Math.max(viewportGutterPx, Math.min(preferred, viewportWidth - width - viewportGutterPx)),
       maxHeight,
       maxWidth: Math.max(0, viewportWidth - viewportGutterPx * 2),
       top: opensAbove

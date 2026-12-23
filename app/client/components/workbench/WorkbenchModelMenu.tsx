@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - default WorkbenchModelMenu: grouped favourite/recent/provider model drag menu over supplied catalogues.
+ * - default WorkbenchModelMenu: grouped favourite/recent/provider model drag menu over supplied catalogues, whose trigger
+ *   can describe the selected model on hover.
  */
 "use client";
 
@@ -14,14 +15,32 @@ import {
   groupWorkbenchModels, selectFavouriteModels, selectModelGroupDisclosures, type WorkbenchGroupedModel,
 } from "./workbench-model-groups";
 import PressDragMenu, { type PressDragMenuGroup } from "../ui/PressDragMenu";
+import { ModelPickerRow } from "./thread-view/ThreadModelPicker";
+
+/** A model as its menu row shows it: provider glyph and name. */
+function ModelChoiceContent({ harness, model }: { harness: WorkbenchHarness; model: WorkbenchModelOption }) {
+  return <span className="flex min-w-0 items-center gap-2">
+    <ModelProviderIcon harness={harness} modelId={model.id} size={16} className="shrink-0" />
+    <span className="truncate">{model.displayName}</span>
+  </span>;
+}
+
+/** What a model-name trigger leaves out, as the profile editor's model row shows it: where the model runs and its facts. */
+function WorkbenchModelDetails({ harness, model }: { harness: WorkbenchHarness; model: WorkbenchModelOption }) {
+  return <div className="-mx-2 -my-1 max-w-[min(26rem,80vw)] min-w-0 text-transcript">
+    <ModelPickerRow harness={harness} model={model} showProvider />
+  </div>;
+}
 
 export default function WorkbenchModelMenu ({
-  catalogues, allowedHarnesses, selected, label, align, children, onOpen, onSelect,
+  catalogues, allowedHarnesses, selected, label, describeSelected, align, children, onOpen, onSelect,
 }: {
   catalogues: Partial<Record<WorkbenchHarness, readonly WorkbenchModelOption[]>>;
   allowedHarnesses: readonly WorkbenchHarness[];
   selected: { harness: WorkbenchHarness; modelId: string } | null;
   label: string;
+  /** The trigger's hover describes the selected model, for triggers that show only its name. */
+  describeSelected: boolean;
   align?: "center" | "end";
   /** Trigger content. */
   children: ReactNode;
@@ -46,15 +65,15 @@ export default function WorkbenchModelMenu ({
       return {
         id,
         checked: selected?.harness === entry.harness && matchesWorkbenchModelOption(entry.model, selected.modelId),
-        content: <span className="flex min-w-0 items-center gap-2">
-          <ModelProviderIcon harness={entry.harness} modelId={entry.model.id} size={16} className="shrink-0" />
-          <span className="truncate">{entry.model.displayName}</span>
-        </span>,
+        content: <ModelChoiceContent harness={entry.harness} model={entry.model} />,
       };
     }),
   }));
+  const selectedModel = describeSelected && selected
+    ? catalogues[selected.harness]?.find(model => matchesWorkbenchModelOption(model, selected.modelId)) ?? null : null;
   return <PressDragMenu
     label={label}
+    tooltip={selectedModel && selected ? <WorkbenchModelDetails harness={selected.harness} model={selectedModel} /> : null}
     groupNavigationLabel="Model sections"
     align={align}
     triggerClassName="text-text"

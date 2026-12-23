@@ -295,11 +295,11 @@ export default function WorkbenchThreadListItem({
     {!actionOverride && action === "discard" ? null : <span>{visibleAction.label}</span>}
   </> : null;
   const actionButton = actionOverride ? (
-    <a href={actionOverride.href} aria-label={actionOverride.label} {...tooltip(actionOverride.label)}
+    <a href={actionOverride.href} aria-label={actionOverride.label}
       className={actionClassName} onPointerDown={event => event.stopPropagation()}
       onClick={event => event.stopPropagation()}>{actionContent}</a>
   ) : showActions && actionDisplay ? (
-    <button type="button" aria-label={actionDisplay.label} {...tooltip(actionDisplay.label)} className={actionClassName} onClick={(event) => {
+    <button type="button" aria-label={actionDisplay.label} {...tooltip(action === "discard" ? actionDisplay.label : null)} className={actionClassName} onClick={(event) => {
       event.stopPropagation();
       const selectedAction = event.shiftKey && shiftAction ? shiftAction : baseAction;
       if (selectedAction) onAction?.(selectedAction);

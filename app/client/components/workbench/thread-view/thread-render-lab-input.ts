@@ -2,7 +2,8 @@
  * Exports:
  * - parseThreadRenderInput: parse canonical thread payloads/items without rewriting them, while adapting shorthand lab fixtures into renderable thread data.
  * - createThreadRenderFixture: one completed turn of canonical or shorthand items (command strings, `{ command }`, and
- *   `{ type }` user/agent messages, reasoning, web searches, MCP calls and a subscription's delivered `events` without an `id`),
+ *   `{ type }` user messages (with optional image or file `attachments`), agent messages, reasoning, web searches, MCP
+ *   calls and a subscription's delivered `events` without an `id`),
  *   optionally with its start and end times.
  * - ThreadRenderFixtureTimes: a fixture turn's optional start and end, in epoch seconds.
  */
@@ -170,13 +171,27 @@ function createCommandExecutionItem(value: string | JsonObject, index: number): 
   };
 }
 
+/** `{ image: url }` or `{ file: name, path }`, in the order `#[attach:N]` numbers them. */
+function readUserAttachments(record: JsonObject): UserMessageItem["content"] {
+  const attachments = record.attachments;
+  if (!Array.isArray(attachments)) return [];
+  return attachments.flatMap((value): UserMessageItem["content"] => {
+    if (!isJsonObject(value)) return [];
+    const image = readString(value, "image");
+    if (image) return [{ type: "image", url: image }];
+    const name = readString(value, "file");
+    const path = readString(value, "path");
+    return name && path ? [{ type: "file", name, path }] : [];
+  });
+}
+
 function createUserMessageItem(record: JsonObject, index: number): UserMessageItem {
   const text = readString(record, "text");
   return {
     type: "userMessage",
     id: readString(record, "id") ?? `lab-user-${index + 1}`,
     clientId: readString(record, "clientId") ?? null,
-    content: text ? [{ type: "text", text, text_elements: [] }] : [],
+    content: [...text ? [{ type: "text" as const, text, text_elements: [] }] : [], ...readUserAttachments(record)],
   };
 }
 

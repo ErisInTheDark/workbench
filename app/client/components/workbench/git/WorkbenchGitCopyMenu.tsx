@@ -59,7 +59,7 @@ export default function WorkbenchGitCopyMenu({ location, onCopy, children, trigg
   align?: "start" | "center" | "end";
 }) {
   const devices = useGitCopyDevices(location);
-  return <PressDragMenu label="Copy to" heading="Copy this folder to" align={align} triggerAppearance="plain"
+  return <PressDragMenu label="Copy to" tooltip={null} heading="Copy this folder to" align={align} triggerAppearance="plain"
     triggerClassName={triggerClassName} disabled={!devices.length}
     items={devices.map(device => ({ id: device.daemonId, content: <GitCopyDeviceItem device={device} /> }))}
     onSelect={id => { const device = devices.find(item => item.daemonId === id); if (device) onCopy(device.hostname); }}>

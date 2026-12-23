@@ -3,6 +3,7 @@
  * - default ThreadUserMessageItem: one user message as right-aligned bubbles (references, steer state, copy, the last bubble's beside its time, undelivered-steer and
  *   reaction-picks send-now actions), led by the cards of agent messages and background answers (or set-asides) it carries, or the agent
  *   message, screenshot steer or held questionnaire answer it is; words or answers a personal agent sent for the user name that agent.
+ *   Its `#N` mentions preview the attachments they number.
  * - ThreadUserMessageSequence: consecutive steers merged into one bubble stamped with the last one's time; answers and personal
  *   agents' messages stay apart.
  * Keep runtime exports component-only for React Refresh.
@@ -11,6 +12,7 @@
 
 import type { ThreadItem, UserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { mapThreadComponentSources } from "workbench-shared/workbench/thread/thread-component-markup";
+import { isAttachmentPart } from "workbench-shared/workbench/thread/attachment-references";
 import {
   readWorkbenchAgentMessageInput, splitWorkbenchAgentMessageInput, type WorkbenchAgentMessage,
 } from "workbench-shared/workbench/thread/thread-agent-message";
@@ -40,6 +42,7 @@ import ThreadIncomingAgentMessageItem from "../ThreadIncomingAgentMessageItem";
 import ThreadMessageTimestamp from "../ThreadMessageTimestamp";
 import ThreadSteerDecoration from "../ThreadSteerDecoration";
 import ThreadTranscriptImage from "../ThreadTranscriptImage";
+import { ThreadMessageAttachmentsContext } from "../ThreadAttachmentMention";
 import { getUserMessageDeliveryState } from "../thread-render-blocks";
 import { layoutUserMessageBubbles } from "../user-message-bubbles";
 import type { ThreadComponentContext } from "../thread-markdown-render";
@@ -297,46 +300,49 @@ export default function ThreadUserMessageItem ({
     };
   };
   if (!bubbles.length) return carriedCards.length || answerCards.length ? <>{carriedCards}{answerCards}</> : null;
+  const attachments = unwrapWorkbenchSteerDisplayInput(ownInput).filter(isAttachmentPart);
   // The last bubble's copy joins the stamp's row right beneath it; its steer actions stay in its hover row.
   const stampCopyMarkdown = !delegate && startedAt !== null && Number.isFinite(startedAt) ? getUserMessageCopyMarkdown(bubbles.at(-1)!) : null;
   return (
     <>
       {carriedCards}
       {answerCards}
-      <section
-        className="flex flex-col items-end gap-2 py-3"
-        data-thread-user-message-state={isPendingInitial ? "pending-initial" : steerState ? `${steerState}-steer` : undefined}
-      >
-        {bubbles.map((bubble, bubbleIndex) => (
-          <div className="group/thread-bubble relative w-fit max-w-[min(100%,42rem)]" key={`${item.id}:bubble:${bubbleIndex}`}>
-            <ThreadSteerDecoration className="space-y-2 text-left" state={isPendingInitial ? "pending" : steerState}>
-              {/* References lead the first bubble like its opening paragraph. */}
-              {bubbleIndex === 0 ? <ComposerReferencePills references={references} /> : null}
-              {bubble.map((content, index) => (
-                <ThreadUserInputLine componentContext={contextFor(content)}
-                  key={`${item.id}:content:${bubbleIndex}:${index}:${content.type}`} input={content} />
-              ))}
-            </ThreadSteerDecoration>
-            <ThreadBubbleCopyButton
-              actions={steerState === "unsent" && bubbleIndex === bubbles.length - 1
-                ? <UndeliveredSteerActions items={sourceItems ?? [item]} />
-                : undefined}
-              markdown={stampCopyMarkdown !== null && bubbleIndex === bubbles.length - 1 ? "" : getUserMessageCopyMarkdown(bubble)}
-              side="right"
+      <ThreadMessageAttachmentsContext value={attachments}>
+        <section
+          className="flex flex-col items-end gap-2 py-3"
+          data-thread-user-message-state={isPendingInitial ? "pending-initial" : steerState ? `${steerState}-steer` : undefined}
+        >
+          {bubbles.map((bubble, bubbleIndex) => (
+            <div className="group/thread-bubble relative w-fit max-w-[min(100%,42rem)]" key={`${item.id}:bubble:${bubbleIndex}`}>
+              <ThreadSteerDecoration className="space-y-2 text-left" state={isPendingInitial ? "pending" : steerState}>
+                {/* References lead the first bubble like its opening paragraph. */}
+                {bubbleIndex === 0 ? <ComposerReferencePills references={references} /> : null}
+                {bubble.map((content, index) => (
+                  <ThreadUserInputLine componentContext={contextFor(content)}
+                    key={`${item.id}:content:${bubbleIndex}:${index}:${content.type}`} input={content} />
+                ))}
+              </ThreadSteerDecoration>
+              <ThreadBubbleCopyButton
+                actions={steerState === "unsent" && bubbleIndex === bubbles.length - 1
+                  ? <UndeliveredSteerActions items={sourceItems ?? [item]} />
+                  : undefined}
+                markdown={stampCopyMarkdown !== null && bubbleIndex === bubbles.length - 1 ? "" : getUserMessageCopyMarkdown(bubble)}
+                side="right"
+              />
+            </div>
+          ))}
+          {delegate ? (
+            <ThreadDelegateAttribution delegate={delegate} timestampSeconds={startedAt} />
+          ) : (
+            <ThreadMessageTimestamp
+              actions={stampCopyMarkdown ? <ThreadBubbleCopyButton markdown={stampCopyMarkdown} placement="stamp" side="right" /> : undefined}
+              align="right"
+              className="-mt-1"
+              timestampSeconds={startedAt}
             />
-          </div>
-        ))}
-        {delegate ? (
-          <ThreadDelegateAttribution delegate={delegate} timestampSeconds={startedAt} />
-        ) : (
-          <ThreadMessageTimestamp
-            actions={stampCopyMarkdown ? <ThreadBubbleCopyButton markdown={stampCopyMarkdown} placement="stamp" side="right" /> : undefined}
-            align="right"
-            className="-mt-1"
-            timestampSeconds={startedAt}
-          />
-        )}
-      </section>
+          )}
+        </section>
+      </ThreadMessageAttachmentsContext>
     </>
   );
 }

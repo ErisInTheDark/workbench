@@ -2,6 +2,7 @@
  * Exports:
  * - default WorkbenchSettingsView: app-wide settings pages plus one Agents and Projects page per machine, picked from the settings rail,
  *   whose red pips lead to rows asking the user to fix that machine (an outdated Git).
+ * - RailButton/RailSections: a rail page entry and its section links; one carrying the red pip names what needs fixing on hover.
  */
 "use client";
 
@@ -42,6 +43,7 @@ import WorkbenchWebSearchSettings from "./WorkbenchWebSearchSettings";
 import { WorkbenchOperationsContext } from "./WorkbenchWorkspaceContext";
 import ChevronIcon from "./ChevronIcon";
 import { ComputerIcon } from "./workbench-icons";
+import StateTooltip from "../ui/StateTooltip";
 import { tooltip } from "../ui/tooltip-attributes";
 
 type AppPage = "general" | "network";
@@ -106,27 +108,40 @@ function Unavailable({ children }: { children: ReactNode }) {
   return <p role="status" className="m-0 py-1 text-sm text-fg/muted">{children}</p>;
 }
 
-/** Marks a rail entry that leads to something the user must fix. */
+const ATTENTION_LABEL = "Git needs fixing on this machine";
+const attentionDot = (size: string) => <span className={`${size} shrink-0 rounded-full bg-danger`} />;
+
+/** Marks a rail entry that leads to something the user must fix: so far, only a machine's Git. */
 function AttentionPip() {
-  return <span aria-hidden="true" className="size-[7px] shrink-0 rounded-full bg-danger" />;
+  return <span aria-label={ATTENTION_LABEL} role="img" className="inline-flex">{attentionDot("size-[7px]")}</span>;
 }
 
-function RailButton({ active, label, attention = false, onClick }: { active: boolean; label: string; attention?: boolean; onClick: () => void }) {
+/** The hover of a rail entry carrying the pip: the pip, named. */
+const ATTENTION_TOOLTIP = <StateTooltip states={[{ icon: attentionDot("size-2"), label: ATTENTION_LABEL }]} />;
+
+/** A rail entry's label with its pip right beside it. */
+function RailLabel({ attention, label }: { attention: boolean; label: string }) {
+  return <>
+    <span className="min-w-0 truncate">{label}</span>
+    {attention ? <AttentionPip /> : null}
+  </>;
+}
+
+export function RailButton({ active, label, attention = false, onClick }: { active: boolean; label: string; attention?: boolean; onClick: () => void }) {
   return <button type="button" aria-current={active ? "page" : undefined} onClick={onClick} className={`
     flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-fg/5
     ${active ? "bg-fg/5 font-semibold text-text" : "text-fg/muted"}
-  `}>
-    <span className="min-w-0 flex-1 truncate">{label}</span>
-    {attention ? <AttentionPip /> : null}
+  `} {...tooltip(attention ? ATTENTION_TOOLTIP : null, { placement: "right" })}>
+    <RailLabel attention={attention} label={label} />
   </button>;
 }
 
-function RailSections({ sections, attention = NO_SECTIONS }: { sections: readonly Section[]; attention?: ReadonlySet<string> }) {
+export function RailSections({ sections, attention = NO_SECTIONS }: { sections: readonly Section[]; attention?: ReadonlySet<string> }) {
   return <div className="mb-1 ml-3 flex flex-col">
     {sections.map(section => <a key={section.id} href={`#${section.id}`}
-      className="flex items-center gap-2 rounded-lg px-2 py-1 text-xs text-fg/muted hover:bg-fg/5 hover:text-text">
-      <span className="min-w-0 flex-1 truncate">{section.label}</span>
-      {attention.has(section.id) ? <AttentionPip /> : null}
+      className="flex items-center gap-2 rounded-lg px-2 py-1 text-xs text-fg/muted hover:bg-fg/5 hover:text-text"
+      {...tooltip(attention.has(section.id) ? ATTENTION_TOOLTIP : null, { placement: "right" })}>
+      <RailLabel attention={attention.has(section.id)} label={section.label} />
     </a>)}
   </div>;
 }

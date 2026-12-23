@@ -17,6 +17,7 @@ import type {
 
 import type { ThreadItemApprovalState } from "../../../workbench/thread/thread-item-approvals";
 import ProjectFilePath from "../ProjectFilePath";
+import { useProject } from "../use-projects";
 import WorkbenchThreadButton from "../WorkbenchThreadButton";
 import { ArrowRightIcon, HourglassIcon, ShieldCheckIcon, ShieldCogCornerIcon, ShieldMinusIcon, ShieldQuestionIcon, WeightIcon } from "../workbench-icons";
 import StateTooltip from "../../ui/StateTooltip";
@@ -169,6 +170,7 @@ export function ThreadCommandStageParts ({
   plainCode?: boolean;
 }) {
   const drawSkillComponent = useThreadSkillInlineParts();
+  const project = useProject.contextual();
   return (
     <>
       {parts.map((part, index) => (
@@ -180,7 +182,7 @@ export function ThreadCommandStageParts ({
           <span
             key={`skill:${part.path}:${index}`}
             className={THREAD_SKILL_MENTION_CLASS}
-            {...tooltip(part.path)}
+            {...tooltip(project?.skill(part.path)?.description.trim() || part.path)}
           >
             /{part.name}
           </span>

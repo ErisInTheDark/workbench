@@ -15,7 +15,7 @@ import MarkdownRevealTimeline from "../../../workbench/markdown/MarkdownRevealTi
 
 test("attachment references render without filesystem navigation", () => {
   const html = renderToStaticMarkup(createElement(Fragment, null, renderThreadInlineMarkdown("#[attach:2]", { profile: "thread" }, "attachment")));
-  assert.ok(html.includes("#[attach:2]"));
+  assert.ok(html.includes(">#2<"));
   assert.ok(!html.includes("<a "));
 });
 

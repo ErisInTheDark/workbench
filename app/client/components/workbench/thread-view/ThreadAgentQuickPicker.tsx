@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - default ThreadAgentQuickPicker: compact agent selection with full-editor activation.
+ * - default ThreadAgentQuickPicker: compact agent selection with full-editor activation; a chosen agent's trigger hover
+ *   shows its profile editor row.
  * - getThreadAgentQuickChoices: derive stable quick choices and canonical selected state from the agent catalogue.
  */
 "use client";
@@ -8,6 +9,7 @@
 import type { WorkbenchAgentOption } from "workbench-shared/types";
 import { areWorkbenchAgentPathsEqual } from "workbench-shared/workbench/agent-paths";
 import PressDragMenu, { type PressDragMenuItem } from "../../ui/PressDragMenu";
+import { AgentPickerRow } from "./ThreadAgentPicker";
 
 interface ThreadAgentQuickChoice {
   id: string;
@@ -42,6 +44,15 @@ export function getThreadAgentQuickChoices(
   ];
 }
 
+/** A named agent as its menu row shows it: name, definition path, then the start of its description. */
+function AgentChoiceContent({ choice }: { choice: ThreadAgentQuickChoice }) {
+  return <>
+    <span className="block w-full truncate font-semibold text-text">{choice.name}</span>
+    <span className="block w-full truncate text-xs leading-snug text-fg/muted">{choice.path}</span>
+    {choice.description ? <span className="line-clamp-2 w-full whitespace-pre-wrap text-xs leading-snug text-fg/muted">{choice.description}</span> : null}
+  </>;
+}
+
 export default function ThreadAgentQuickPicker({
   agents,
   label,
@@ -59,6 +70,10 @@ export default function ThreadAgentQuickPicker({
 }) {
   const choices = getThreadAgentQuickChoices(agents, selectedAgentPath);
   const choicesById = new Map(choices.map(choice => [choice.id, choice]));
+  const picked = choices.find(choice => choice.checked && choice.path);
+  const hover = picked?.path
+    ? <div className="-mx-2 -my-1 max-w-[min(26rem,80vw)] min-w-0 text-transcript"><AgentPickerRow agent={{ ...picked, path: picked.path }} /></div>
+    : null;
   const openEditor = (trigger: HTMLButtonElement) => {
     const ribbon = trigger.parentElement;
     if (ribbon) onEdit(trigger, ribbon);
@@ -68,16 +83,13 @@ export default function ThreadAgentQuickPicker({
     ...choices.map(choice => ({
       id: choice.id,
       checked: choice.checked,
-      content: choice.path ? <>
-        <span className="block w-full truncate font-semibold text-text">{choice.name}</span>
-        <span className="block w-full truncate text-xs leading-snug text-fg/muted">{choice.path}</span>
-        {choice.description ? <span className="line-clamp-2 w-full whitespace-pre-wrap text-xs leading-snug text-fg/muted">{choice.description}</span> : null}
-      </> : choice.name,
+      content: choice.path ? <AgentChoiceContent choice={choice} /> : choice.name,
     })),
   ];
 
   return <PressDragMenu
     label={`Composer agent: ${label}`}
+    tooltip={hover}
     align="end"
     triggerClassName="max-w-48 truncate text-text"
     items={items}

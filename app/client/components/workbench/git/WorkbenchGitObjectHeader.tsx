@@ -9,8 +9,8 @@ import type { GitCheckoutOwner, GitObjectDetail, GitRefMutation } from "workbenc
 import { ProjectIdSchema } from "workbench-shared/workbench/identity";
 import PrimaryButton from "../../ui/PrimaryButton";
 import { tooltip } from "../../ui/tooltip-attributes";
-import { formatLongTimestamp, formatThreadRelativeTimestamp } from "../thread-view/thread-view-formatters";
 import { useWorkbenchDaemonClient } from "../WorkbenchWorkspaceContext";
+import WorkbenchRelativeTime from "../WorkbenchRelativeTime";
 import { CheckIcon, CopyIcon, GitStashIcon, Trash2Icon, Undo2Icon } from "../workbench-icons";
 import WorkbenchGitThreadChip from "./WorkbenchGitThreadChip";
 import { useWorkingTree } from "./WorkbenchWorkingTreeProvider";
@@ -77,7 +77,7 @@ export default function WorkbenchGitObjectHeader({ detail, onLeave }: {
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.8rem] text-fg/muted">
       {detail.threads.map(owner => <WorkbenchGitThreadChip key={owner.id} owner={owner} />)}
       <span>{detail.author}</span>
-      <span {...tooltip(formatLongTimestamp(detail.authoredAt))}>{formatThreadRelativeTimestamp(detail.authoredAt / 1000, Date.now())}</span>
+      <WorkbenchRelativeTime timestampMs={detail.authoredAt} />
       <CopySha sha={object.sha} />
     </div>
     {detail.body ? <p className="m-0 whitespace-pre-wrap text-sm text-fg/muted">{detail.body}</p> : null}

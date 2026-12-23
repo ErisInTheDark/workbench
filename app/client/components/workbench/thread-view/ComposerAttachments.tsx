@@ -51,7 +51,7 @@ export default function ComposerAttachments({ attachments, compact, disabled, on
       <ComposerAttachmentPreview attachment={attachment} className="h-full w-full rounded-[0.95rem]" index={index}
         size={compact ? "small" : "large"} />
       <button type="button" disabled={disabled || !onReference} draggable={!disabled && Boolean(onReference)}
-        aria-label={`Mention attachment ${index + 1}`} {...tooltip(`Mention attachment ${index + 1}`)}
+        aria-label={`Mention attachment ${index + 1}`}
         className="
           absolute top-1.5 left-1.5 z-10 inline-flex h-7 min-w-7 items-center justify-center rounded-full px-1.5
           text-sm font-medium text-black/65 cursor-grab transition

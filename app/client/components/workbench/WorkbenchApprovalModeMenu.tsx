@@ -1,17 +1,21 @@
 /*
  * Exports:
  * - APPROVAL_MODE_OPTIONS: display label, tone and glyph for each approval mode.
- * - useApprovalReviewerReady: selected auto-approve reviewer readiness on the view's daemon, with a refresh.
+ * - useApprovalReviewerReady: selected auto-approve reviewer and its readiness on the view's daemon, with a refresh.
+ * - ApprovalReviewerSummary: that reviewer's name and readiness, without its secret.
  * - ApprovalReviewerSetupNotice: composer alert linking to reviewer settings when auto-approve cannot work.
- * - default WorkbenchApprovalModeMenu: daemon-project composer control choosing approvals on, skip approvals, or auto-approve.
+ * - default WorkbenchApprovalModeMenu: daemon-project composer control choosing approvals on, skip approvals, or auto-approve;
+ *   under auto-approve its hover names the reviewer and why it cannot review.
  */
 "use client";
 
 import { useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import type { WorkbenchApprovalMode } from "workbench-shared/types";
+import { APPROVAL_REVIEWERS } from "workbench-shared/workbench/approval-review/approval-reviewers";
 import ApprovalReviewSettingsController, { selectedReviewerReady } from "../../workbench/ApprovalReviewSettingsController";
 import { useWorkbenchDaemonClient } from "./WorkbenchWorkspaceContext";
 import PressDragMenu from "../ui/PressDragMenu";
+import StateTooltip from "../ui/StateTooltip";
 import { ShieldAlertIcon, ShieldCheckIcon, ShieldQuestionIcon, type IconProps } from "./workbench-icons";
 
 type IconSize = NonNullable<IconProps["size"]>;
@@ -45,7 +49,29 @@ export function useApprovalReviewerReady(enabled: boolean) {
     return () => controller.dispose();
   }, [controller]);
   const state = useSyncExternalStore(controller?.subscribe ?? noSubscription, controller?.getSnapshot ?? noSnapshot, controller?.getSnapshot ?? noSnapshot);
-  return { ready: selectedReviewerReady(state.settings), refresh: () => { void controller?.refresh(); } };
+  const selected = state.settings?.selected ?? null;
+  const entry = selected ? state.settings?.reviewers.find(reviewer => reviewer.id === selected) ?? null : null;
+  const reviewer: ApprovalReviewerSummary | null = selected
+    ? { label: APPROVAL_REVIEWERS[selected].label, ready: entry?.ready ?? false, detail: entry?.detail ?? null } : null;
+  return { ready: selectedReviewerReady(state.settings), reviewer, refresh: () => { void controller?.refresh(); } };
+}
+
+/** The selected auto-approve reviewer as the composer names it; never its secret. */
+export interface ApprovalReviewerSummary {
+  label: string;
+  ready: boolean;
+  /** Why it cannot judge requests, while it cannot. */
+  detail: string | null;
+}
+
+/** Who judges requests under auto-approve, and whether they can. */
+function ApprovalReviewerTooltip({ reviewer }: { reviewer: ApprovalReviewerSummary | null }) {
+  const auto = APPROVAL_MODE_OPTIONS.auto;
+  return <StateTooltip states={[reviewer ? {
+    icon: <span className={reviewer.ready ? auto.tone : "text-danger"}>{auto.icon(14)}</span>,
+    label: `Reviewed by ${reviewer.label}`,
+    detail: reviewer.ready ? undefined : reviewer.detail ?? "Not ready to review",
+  } : { icon: <span className="text-danger">{auto.icon(14)}</span>, label: "No reviewer chosen" }]} />;
 }
 
 const idleSnapshot = { settings: null, busy: false, error: "" };
@@ -64,17 +90,21 @@ export function ApprovalReviewerSetupNotice({ onOpenSettings }: { onOpenSettings
 export default function WorkbenchApprovalModeMenu({
   mode,
   disabled = false,
+  reviewer,
   onOpen,
   onSelect,
 }: {
   mode: WorkbenchApprovalMode;
   disabled?: boolean;
+  /** Who judges requests under auto-approve; null when none is chosen. */
+  reviewer: ApprovalReviewerSummary | null;
   onOpen?: () => void;
   onSelect: (mode: WorkbenchApprovalMode) => void;
 }) {
   return (
     <PressDragMenu
       label={`Unsandboxed shell usage: ${APPROVAL_MODE_OPTIONS[mode].label}`}
+      tooltip={mode === "auto" ? <ApprovalReviewerTooltip reviewer={reviewer} /> : null}
       heading="Unsandboxed shell usage"
       disabled={disabled}
       onOpen={onOpen}

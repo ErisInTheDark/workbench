@@ -4,7 +4,8 @@
  *   opening right of, above or below it. A context menu on the anchor closes it; empty content never opens. An anchor
  *   inside another tooltip's surface opens one layer higher and keeps that tooltip open while the pointer is on it. Inside
  *   a warm section that just showed a tooltip, it opens without the delay. It fades in and out, and glides from a warm neighbour's spot when taking over from it (tooltip-motion).
- *   Open state, exclusivity and pointer safety live in tooltip-layers. Hover content comes from `tooltip()`.
+ *   Open state, exclusivity and pointer safety live in tooltip-layers. Hover content comes from `tooltip()`. The surface
+ *   carries its anchor's `--transcript-scale`, so `text-transcript` content reads at the thread's Text size.
  */
 "use client";
 
@@ -33,6 +34,8 @@ import { animateTooltipEnter, animateTooltipExit } from "./tooltip-motion";
 const DEFAULT_DELAY_MS = 500;
 const HOVER_DISTANCE_PX = 12;
 const BASE_LAYER_Z_INDEX = 90;
+/** Portals land under the document root's scale of 1, so the anchor's transcript scale is carried onto the surface. */
+const TRANSCRIPT_SCALE = "--transcript-scale";
 
 interface TooltipPosition {
   left: number;
@@ -281,12 +284,13 @@ export default function Tooltip({
   }, [anchor, enabled, interactive, tooltipId, visible]);
 
   const tooltipStyle: CSSProperties | undefined = position ? {
+    [TRANSCRIPT_SCALE]: getComputedStyle(anchor).getPropertyValue(TRANSCRIPT_SCALE) || undefined,
     left: position.left,
     maxHeight: position.maxHeight,
     maxWidth: position.maxWidth,
     top: position.top,
     visibility: position.ready ? "visible" : "hidden",
-  } : undefined;
+  } as CSSProperties : undefined;
 
   if (!enabled || !visible || !mounted || !position) return null;
   return createPortal(

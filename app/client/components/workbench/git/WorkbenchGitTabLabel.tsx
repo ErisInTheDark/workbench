@@ -64,7 +64,7 @@ export default function WorkbenchGitTabLabel({ location, object, path, render }:
     return render({
       icon: <Icon size={14} />,
       label: file ?? label,
-      tooltip: <div className="max-w-96 space-y-0.5"><div>{label}</div>{path ? <div className="break-all text-fg/muted">{path}</div> : null}</div>,
+      tooltip: path ? <div className="max-w-96 space-y-0.5"><div>{label}</div><div className="break-all text-fg/muted">{path}</div></div> : null,
     });
   }
   const Icon = object.kind === "commit" ? GitCommitIcon : GitStashIcon;

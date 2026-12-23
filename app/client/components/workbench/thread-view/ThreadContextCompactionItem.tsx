@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - default ThreadContextCompactionItem: render compaction activity, outcome, and elapsed duration in one label; a Workbench
+ * - default ThreadContextCompactionItem: render compaction activity, outcome, and elapsed duration in one label, with its
+ *   finishing time on hover; a Workbench
  *   compaction's label opens onto the agent's work producing the handoff and the handoff its fresh session received, one disclosure
  *   per section with the narrative rendered as Thread Recall shows it and included tool results collapsed. A cold-cache compaction's
  *   label reads as recovery and opens onto the automatic handoff it received, then the recovery work. A provider-switching
@@ -17,6 +18,7 @@ import {
 
 import Disclosure from "../../ui/Disclosure";
 import { tooltip } from "../../ui/tooltip-attributes";
+import { formatLongTimestamp } from "./thread-view-formatters";
 import ThreadProfileChange from "./ThreadProfileChange";
 import ThreadRecallOutput from "./ThreadRecallOutput";
 import ThreadRecallItem from "./transcript/ThreadRecallItem";
@@ -60,8 +62,9 @@ export default function ThreadContextCompactionItem ({
     ${isActive ? "" : "italic text-fg/muted"}
   `;
   const timed = `${duration ? ` ${duration}` : ""}`;
+  const when = completedAt === null ? null : formatLongTimestamp(completedAt);
   const plainLine = (
-    <div className={lineClassName} {...tooltip(item.id)}>
+    <div className={lineClassName} {...tooltip(when, { placement: "top" })}>
       {rule}
       <p className={textClassName}><ShimmerText shimmering={isActive}>{label}{timed}</ShimmerText></p>
       {rule}

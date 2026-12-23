@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - default ThreadProfileQuickPicker: compact profile actions using authoritative composer selection, grouping the
- *   user's own profiles apart from subagent ones.
+ *   user's own profiles apart from subagent ones; a selected profile's trigger hover shows its profile editor row, naming
+ *   what its ribbon hides.
  */
 "use client";
 
@@ -17,6 +18,7 @@ import { BotIcon, SparkleIcon } from "../workbench-icons";
 import ComposerProfileLabel from "./ComposerProfileLabel";
 import ComposerProfileSummary from "./ComposerProfileSummary";
 import { getComposerProfileDisplayParts, type ComposerProfileDisplayParts } from "./composer-profile-label";
+import { ProfilePickerRow } from "./ThreadProfilePicker";
 import { composerProfileRecency, orderComposerProfiles } from "./composer-profile-order";
 import WorkbenchRelativeTime from "../WorkbenchRelativeTime";
 
@@ -39,14 +41,18 @@ export default function ThreadProfileQuickPicker({
     const ribbon = trigger.parentElement;
     if (ribbon) onEdit(trigger, ribbon);
   };
+  const describe = (profile: WorkbenchComposerProfile) => {
+    const agent = agents.find(entry => entry.path === profile.agentPath)?.name
+      ?? getWorkbenchAgentPathLabel(profile.agentPath) ?? "Default agent";
+    const model = modelsByHarness[profile.harness]?.find(entry => entry.id === profile.model);
+    return { agent, model: model?.displayName ?? profile.model, name: getComposerProfileDisplayParts(profile, agent, model?.displayName) };
+  };
+  const selected = profiles.controller.getSelectedProfile(slot);
   const getGroups = (): PressDragMenuGroup[] => {
     const selection = profiles.controller.getDisplaySelection(slot);
     const selectedId = selection.kind === "profile" ? selection.profileId : null;
     const item = (profile: WorkbenchComposerProfile): PressDragMenuItem => {
-      const agent = agents.find(entry => entry.path === profile.agentPath)?.name
-        ?? getWorkbenchAgentPathLabel(profile.agentPath) ?? "Default agent";
-      const model = modelsByHarness[profile.harness]?.find(entry => entry.id === profile.model);
-      const name = getComposerProfileDisplayParts(profile, agent, model?.displayName);
+      const { agent, model, name } = describe(profile);
       const recency = composerProfileRecency(profile);
       return {
         id: `profile:${profile.id}`,
@@ -58,7 +64,7 @@ export default function ThreadProfileQuickPicker({
               <WorkbenchRelativeTime label={profile.lastUsedAt == null ? "Last edited" : "Last used"} timestampMs={recency} />
             </span>
           </span>
-          <ComposerProfileSummary agent={agent} model={model?.displayName ?? profile.model} settings={profile} />
+          <ComposerProfileSummary agent={agent} model={model} settings={profile} />
         </>,
       };
     };
@@ -74,6 +80,9 @@ export default function ThreadProfileQuickPicker({
   };
   return <PressDragMenu
     label={`Composer profile: ${label}`}
+    tooltip={selected ? <div className="-mx-2 -my-1 max-w-[min(26rem,80vw)] min-w-0 text-transcript">
+      <ProfilePickerRow agents={agents} modelsByHarness={modelsByHarness} profile={selected} />
+    </div> : null}
     align="end"
     triggerClassName="text-text"
     groupNavigationLabel="Profile kinds"

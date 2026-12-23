@@ -1,6 +1,8 @@
 /*
  * Exports:
- * - ThreadStatusPanel: one status-row control: its segmented pill and the panel it opens.
+ * - ThreadStatusSegment: one pill cell's glyph, value and the state it names.
+ * - ThreadStatusPanel: one status-row control: its segmented pill, whose hover shows what it stands for (or names each cell),
+ *   and the panel it opens.
  * - ThreadStatusAttention: the panel a thread wants open, keyed so each change opens it once, and whether its paused turn keeps it open.
  * - getThreadStatusAttentionAction: what new attention does to the row's open panel.
  * - threadStatusSegmentClassName/threadStatusPressedClassName: the default pill segment and open-control looks, for status
@@ -16,16 +18,30 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { enterMotionClassName } from "../../../tailwind/enter-motion-classes";
 import ShimmerText from "../../ui/ShimmerText";
 import IconButton from "../../ui/IconButton";
+import StateTooltip from "../../ui/StateTooltip";
 import { LoaderIcon } from "../workbench-icons";
 import SurfacePanels from "./SurfacePanels";
 import ThreadMeasuredContent from "./ThreadMeasuredContent";
 import useThreadViewBleed from "./use-thread-view-bleed";
 
+/** One pill cell: a glyph, an optional value beside it (a count, a time) and what the two say together. */
+export interface ThreadStatusSegment {
+  key: string;
+  className?: string;
+  icon: ReactNode;
+  value?: ReactNode;
+  /** Plain text naming the cell's state, such as "3 proposals"; the pill's accessible name and hover rows read it. */
+  label: string;
+}
+
 export interface ThreadStatusPanel {
   id: string;
-  label: string;
+  /** Names the panel the pill opens, such as "Git arc". */
+  title: string;
   /** Pill cells, side by side at the button's height; an empty list hides the control. */
-  segments: readonly { key: string; className?: string; content: ReactNode }[];
+  segments: readonly ThreadStatusSegment[];
+  /** What the pill stands for, drawn as the app already shows it elsewhere; without one the hover names each cell. */
+  hover?: { content: ReactNode; surfaceClassName?: string };
   /** Replaces the default pressed chrome while this panel is open. */
   pressedClassName?: string;
   /** Shown only on narrow rows, for controls whose wide form is the row's inline content. */
@@ -33,6 +49,11 @@ export interface ThreadStatusPanel {
   /** While open, the panel area widens past the thread column to the whole thread view. */
   wide?: boolean;
   render(): ReactNode;
+}
+
+/** Names each glyph a status pill shows. */
+function ThreadStatusPillNames({ segments }: { segments: readonly ThreadStatusSegment[] }) {
+  return <StateTooltip states={segments.map(({ icon, label }) => ({ icon, label }))} />;
 }
 
 export interface ThreadStatusAttention {
@@ -131,7 +152,7 @@ export default function ThreadStatusRow({ attention = null, busy = false, inline
             {inline ? <span className="flex max-w-[60%] shrink-0 items-center @max-[32rem]/status:hidden">{inline}</span> : null}
             {visiblePanels.length ? (
               <span className="flex shrink-0 items-center gap-1 @max-[32rem]/status:gap-0.5">
-                {visiblePanels.map(({ id, label, narrowOnly, pressedClassName, segments }) => {
+                {visiblePanels.map(({ hover, id, title, narrowOnly, pressedClassName, segments }) => {
                   const pressed = activePanel === id;
                   const control = (
                     <IconButton
@@ -141,13 +162,15 @@ export default function ThreadStatusRow({ attention = null, busy = false, inline
                       className={pressed ? pressedClassName ?? threadStatusPressedClassName : ""}
                       display="hover-border"
                       key={id}
-                      label={label}
+                      label={`${title}: ${segments.map(segment => segment.label).join(", ")}`}
+                      tooltip={hover ? <div className="min-w-0 text-transcript">{hover.content}</div> : <ThreadStatusPillNames segments={segments} />}
+                      tooltipOptions={hover ? { interactive: true, placement: "top", surfaceClassName: hover.surfaceClassName } : undefined}
                       onClick={() => toggle(id)}
                       shape="pill"
                       size="small"
                     >
-                      {segments.map(({ className = threadStatusSegmentClassName, content, key }) => (
-                        <span className={className} key={key}>{content}</span>
+                      {segments.map(({ className = threadStatusSegmentClassName, icon, key, value }) => (
+                        <span className={className} key={key}>{icon}{value}</span>
                       ))}
                     </IconButton>
                   );

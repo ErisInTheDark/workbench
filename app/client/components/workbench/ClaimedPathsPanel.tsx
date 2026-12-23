@@ -18,7 +18,8 @@ const COLLAPSED_PATH_COUNT = 10;
 export default function ClaimedPathsPanel({ label, paths, projectId, title }: {
   label?: ReactNode;
   paths: readonly string[];
-  projectId: ProjectId;
+  /** The project the paths open in; absent resolves them through the contextual project. */
+  projectId?: ProjectId;
   title?: string;
 }) {
   const [expanded, setExpanded] = useState(false);

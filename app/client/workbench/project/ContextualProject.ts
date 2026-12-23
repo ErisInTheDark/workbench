@@ -1,8 +1,9 @@
 /*
  * Exports:
  * - ContextualProjectFacts: what a surface knows about the project its content belongs to.
- * - default ContextualProject: the answer owner for those facts. Descendants ask it to summarise commands, show paths and
- *   render links instead of holding the facts; one instance exists per fact content, so the instance is dependency-safe.
+ * - default ContextualProject: the answer owner for those facts. Descendants ask it to summarise commands, show paths,
+ *   look up known skills and render links instead of holding the facts; one instance exists per fact content, so the
+ *   instance is dependency-safe.
  */
 import type { WorkbenchSkillSummary } from "workbench-shared/types";
 import type { SkillMcpMatchers } from "workbench-shared/workbench/skills/SkillMcpMatcherRuntime";
@@ -70,7 +71,7 @@ export default class ContextualProject {
       facts.cwd ?? "",
       facts.pathDisambiguation?.key ?? listKey(facts.filePaths, path => path),
       listKey(facts.workspaceRoots, root => `${root.id}:${root.openPathMode ?? ""}:${root.projectId ?? ""}:${root.rootPath}`),
-      listKey(facts.skills, skill => `${skill.name}:${skill.path}`),
+      listKey(facts.skills, skill => `${skill.name}:${skill.path}:${skill.description}`),
       facts.skillMcpMatchers?.key ?? "matchers:none",
       facts.mentions?.cacheKey ?? "mentions:none",
     ].join("|");
@@ -128,6 +129,11 @@ export default class ContextualProject {
       this.#commandDisplays.set(cacheKey, display);
     }
     return display;
+  }
+
+  /** The known skill at a skill file path, or null when this content does not know it. */
+  skill(path: string) {
+    return this.#facts.skills?.find(skill => skill.path === path) ?? null;
   }
 
   /** A path as this project shows it: workspace-relative wherever a root holds it. */

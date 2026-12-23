@@ -1,10 +1,27 @@
 /*
  * Exports:
+ * - AgentPickerRow: one agent's row (name, definition path, description), pickable or shown alone.
  * - default ThreadAgentPicker: agent rows with descriptions and catalogue status.
  */
 "use client";
 import type { WorkbenchAgentOption } from "workbench-shared/types";
 import ThreadPickerRow from "./ThreadPickerRow";
+
+export function AgentPickerRow ({ agent, onClick, selected }: {
+	agent: Pick<WorkbenchAgentOption, "description" | "name" | "path">;
+	onClick?: () => void;
+	selected?: boolean;
+}) {
+	return <ThreadPickerRow
+		selected={selected}
+		onClick={onClick}
+		label={agent.name}
+		description={<>
+			<span className="block truncate">{agent.path}</span>
+			{agent.description ? <span className="line-clamp-3 whitespace-pre-wrap">{agent.description}</span> : null}
+		</>}
+	/>;
+}
 
 export default function ThreadAgentPicker ({
 	agents,
@@ -28,15 +45,11 @@ export default function ThreadAgentPicker ({
 			) : (
 				<div className="grid grid-cols-1 gap-px">
 					<ThreadPickerRow selected={selectedAgentPath === null} label="Default agent" onClick={() => onSelectAgent(null)} />
-					{agents.map((agent) => <ThreadPickerRow
+					{agents.map((agent) => <AgentPickerRow
+						agent={agent}
 						key={agent.path}
 						selected={selectedAgentPath === agent.path}
 						onClick={() => onSelectAgent(agent.path)}
-						label={agent.name}
-						description={<>
-							<span className="block truncate">{agent.path}</span>
-							{agent.description ? <span className="line-clamp-3 whitespace-pre-wrap">{agent.description}</span> : null}
-						</>}
 					/>)}
 					{!agents.length && !error ? (
 						<p className={`${note} text-fg/muted`}>No user-invocable agent files are available in this workspace.</p>

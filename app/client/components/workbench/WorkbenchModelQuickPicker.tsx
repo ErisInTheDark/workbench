@@ -26,6 +26,7 @@ export default function WorkbenchModelQuickPicker ({
   const catalogues = Object.fromEntries(allowedHarnesses.map(key => [key, modelCatalogues.get(key) ?? []]));
   return <WorkbenchModelMenu
     label={`Composer model: ${providerLabel} ${modelName}`}
+    describeSelected
     align="end"
     catalogues={catalogues}
     allowedHarnesses={allowedHarnesses}

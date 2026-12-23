@@ -11,7 +11,6 @@ import type { WorkspaceFileLinkRoot } from "../../workbench/markdown/markdown-li
 import { useMemo, useState } from "react";
 
 import ThreadCheckpointCommitActions from "./thread-view/ThreadCheckpointCommitActions";
-import ThreadGitArcProposalList from "./thread-view/ThreadGitArcProposalList";
 import ContextualProjectProvider from "./ContextualProjectProvider";
 import ThreadGitArcIntersectionCard from "./thread-view/ThreadGitArcIntersectionCard";
 import { ThreadStoreGitArcObservationProvider } from "./thread-view/ThreadGitArcObservationContext";
@@ -25,7 +24,7 @@ import { useThread } from "./use-thread";
 import { useThreads } from "./use-threads";
 import { useSettings } from "./use-settings";
 import WorkbenchThreadReferenceList from "./WorkbenchThreadReferenceList";
-import { ThreadTooltipSection } from "./WorkbenchThreadTooltipContent";
+import { ThreadTooltipProposals, ThreadTooltipSection } from "./WorkbenchThreadTooltipContent";
 import WorkbenchThreadTooltipTodos from "./WorkbenchThreadTooltipTodos";
 
 const NO_SUBAGENTS: ThreadPermissionAgents["subagents"] = [];
@@ -158,19 +157,14 @@ export default function WorkbenchThreadTooltipDetails({
       ) : null}
       {shown.filter(overlapsActive).map(entry => intersectionSection(entry, true))}
       {pendingProposals.length && cwd ? (
-        <ThreadTooltipSection aria-label="Commit proposals" className="!pt-0" data-thread-tooltip-proposal="commit">
-          {/* The list insets its own rows; its em-sized type is read here at the tooltip's section scale. */}
-          <div className="-mx-3 text-[1.1em]">
-            <ThreadGitArcProposalList
-              acceptance={stack?.acceptance ?? null}
-              commitActions={commitActions}
-              cwd={cwd}
-              proposals={pendingProposals}
-              stackLayers={stack?.stackLayers ?? []}
-              threadId={threadId}
-            />
-          </div>
-        </ThreadTooltipSection>
+        <ThreadTooltipProposals
+          acceptance={stack?.acceptance ?? null}
+          commitActions={commitActions}
+          cwd={cwd}
+          proposals={pendingProposals}
+          stackLayers={stack?.stackLayers ?? []}
+          threadId={threadId}
+        />
       ) : null}
       {waitingFor.length ? (
         <ThreadTooltipSection>

@@ -105,7 +105,8 @@ export default function ThreadRenderSurface({
     ?? sqliteThreadTextSource(threadId);
   const style = {
     fontSize: `${fontSizeRem}rem`,
-  } satisfies CSSProperties;
+    "--transcript-scale": fontSizeRem,
+  } as CSSProperties;
   const transcript = projection && !transcriptExpired ? (
     <ThreadTranscriptProjection
       projection={projection}

@@ -63,6 +63,7 @@ function VoiceModel({ controller }: { controller: VoiceSettingsController }) {
     <SettingsCardRow label="Model">
       <WorkbenchModelMenu
         label="Voice model"
+        describeSelected={false}
         catalogues={state.catalogues}
         allowedHarnesses={installedProviderKeys}
         selected={selection ? { harness: selection.harness, modelId: selection.model } : null}

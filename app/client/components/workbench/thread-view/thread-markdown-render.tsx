@@ -45,6 +45,7 @@ import Disclosure from "../../ui/Disclosure";
 import ThreadColorText from "./ThreadColorText";
 import ThreadFileList from "./ThreadFileList";
 import ThreadInlineCode from "./ThreadInlineCode";
+import ThreadAttachmentMention from "./ThreadAttachmentMention";
 import ThreadInlineIcon from "./ThreadInlineIcon";
 import ThreadMarkdownSectionActions from "./ThreadMarkdownSectionActions";
 import ThreadNotice from "./ThreadNotice";
@@ -329,10 +330,7 @@ function renderThreadInlineNodes (
           </ThreadColorText>
         );
       case "attachmentMention":
-        return renderRevealedAtom(<span key={key} {...tooltip(node.number === null ? "Removed attachment" : `Attachment ${node.number}`)}
-          className={`${getInlineMentionMarkClassName("attachment")} rounded-[0.35rem] px-[0.34em] py-[0.08em] ${node.number === null ? "text-danger" : ""}`}>
-          {node.text}
-        </span>, node.text.length, options, key);
+        return renderRevealedAtom(<ThreadAttachmentMention key={key} number={node.number} text={node.text} />, node.text.length, options, key);
       case "knownSkillMention":
         return renderRevealedAtom(
           <span

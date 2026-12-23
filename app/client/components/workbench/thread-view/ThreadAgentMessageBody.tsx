@@ -8,7 +8,6 @@
 import { useState, type ComponentProps, type KeyboardEvent, type MouseEvent } from "react";
 
 import MarkdownRender from "../../ui/MarkdownRender";
-import { tooltip } from "../../ui/tooltip-attributes";
 
 export interface ThreadAgentMessageBodyPart {
   markdown: string;
@@ -44,7 +43,6 @@ export default function ThreadAgentMessageBody({
       onKeyDown={toggle}
       role="button"
       tabIndex={0}
-      {...tooltip(isFull ? "Show simple version" : "Show full message")}
     >
       {isFull ? fullMarkdown : (
         <div className="space-y-[0.9em]">

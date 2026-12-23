@@ -210,6 +210,7 @@ export default function ThreadViewComposer ({
   const approvalModeControl = approvalMode && activeProfileSlot ? (
     <WorkbenchApprovalModeMenu
       mode={approvalMode}
+      reviewer={approvalReviewer.reviewer}
       onOpen={approvalReviewer.refresh}
       onSelect={mode => {
         const harness = resolvedActiveThread?.harness ?? activeThread.harness;

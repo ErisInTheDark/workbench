@@ -25,6 +25,14 @@ import ThreadNetworkPanel from "./ThreadNetworkPill";
 import type { NetworkHistoryEntry } from "workbench-shared/workbench/network/network-access";
 import type { WorkbenchThreadEventSubscription } from "workbench-shared/workbench/thread/thread-event-subscription";
 import { WorkbenchThreadEventHold } from "workbench-shared/workbench/thread/thread-event-hold";
+import type { WorkbenchThreadAddressedFeedback } from "workbench-shared/workbench/thread/thread-addressed-feedback";
+import type { WorkbenchThreadTodo } from "workbench-shared/workbench/thread/thread-todo";
+import ClaimedPathsPanel from "../ClaimedPathsPanel";
+import { ThreadTooltipProposals, ThreadTooltipSection } from "../WorkbenchThreadTooltipContent";
+import ComposerReferencePills from "./ComposerReferencePills";
+import ThreadCheckpointCommitActions from "./ThreadCheckpointCommitActions";
+import { ThreadTodoRow } from "./ThreadTodoPanel";
+import type { ThreadTodoControls } from "./thread-todo-controls";
 import { useThread } from "../use-thread";
 import ThreadEventSubscriptionPanel from "./ThreadEventSubscriptionPanel";
 import {
@@ -36,7 +44,9 @@ import ThreadGrantsPanel from "./ThreadGrantsPanel";
 import { GitArcClaimIcon, GitArcUnclaimIcon } from "./GitArcIcon";
 import ThreadGitArcIntersectionCard from "./ThreadGitArcIntersectionCard";
 import ThreadSkillPills, { skillPillToneClassName } from "./ThreadSkillPills";
-import ThreadStatusRow, { threadStatusSegmentClassName, type ThreadStatusAttention, type ThreadStatusPanel } from "./ThreadStatusRow";
+import ThreadStatusRow, {
+  threadStatusSegmentClassName, type ThreadStatusAttention, type ThreadStatusPanel, type ThreadStatusSegment,
+} from "./ThreadStatusRow";
 import ThreadVisSessionCard, { getVisSessionsUpdatedAt } from "./ThreadVisSessionCard";
 import ThreadGitArcWork, { type ThreadGitArcWorkProps } from "./ThreadGitArcWork";
 import { countThreadAcceptedGitCommits } from "./ThreadGitArcProposalList";
@@ -45,8 +55,57 @@ import { getGitArcClaimReleaseAction } from "./ThreadGitArcPresentationContext";
 import { FEEDBACK_TEXT_TONE_CLASS_NAME } from "../feedback-presentation";
 import { claimOverlapTone as overlapTone } from "./claim-overlap-tone";
 
+/** "1 proposal", "3 proposals". */
+function counted(value: number, noun: string) {
+  return `${value} ${noun}${value === 1 ? "" : "s"}`;
+}
+
 function count(value: number) {
   return <span>{value}</span>;
+}
+
+/** A panel shown edge to edge as its own tooltip. */
+const FLUSH_SURFACE = "!px-0 !py-0 !backdrop-blur-none !bg-[var(--app-bg-solid)]";
+
+/** Each todo in full: live rows as a todo card opens onto, or without controls its whole text as a removal card shows it. */
+function TodosList({ controls, todos }: { controls: ThreadTodoControls | null; todos: readonly WorkbenchThreadTodo[] }) {
+  const [error, setError] = useState("");
+  if (controls) {
+    return <>
+      <ul aria-label="Todos" className="-mx-1 m-0 list-none p-0">
+        {todos.map(todo => <ThreadTodoRow controls={controls} key={todo.id} onError={setError} todo={todo} />)}
+      </ul>
+      {error ? <p className="m-0 px-2 text-[length:calc(0.74rem*var(--transcript-scale))] text-danger" role="alert">{error}</p> : null}
+    </>;
+  }
+  return <div className="flex min-w-0 flex-col gap-1.5">
+    {todos.map(todo => <p className="m-0 whitespace-pre-wrap break-words text-[length:calc(0.86rem*var(--transcript-scale))] text-text" key={todo.id}>
+      <span className="font-semibold tabular-nums">#{todo.id}</span>{todo.required ? <span className="text-fg/muted"> required</span> : null} {todo.text}
+    </p>)}
+  </div>;
+}
+
+/** The goal, then the todos, then addressed feedback as messages show it. */
+function TodosHover({ controls, feedback, goal, todos }: {
+  controls: ThreadTodoControls | null;
+  feedback: readonly WorkbenchThreadAddressedFeedback[]; goal: string | null; todos: readonly WorkbenchThreadTodo[];
+}) {
+  return (
+    <div className="flex max-h-full min-w-0 max-w-[min(28rem,calc(100vw-2rem))] flex-col gap-2">
+      {goal ? (
+        <div className="flex min-w-0 items-start gap-1.5 text-[length:calc(0.86rem*var(--transcript-scale))] text-text">
+          <span aria-hidden="true" className="inline-flex size-5 shrink-0 items-center justify-center text-fg/muted"><FlagFilledIcon size={16} /></span>
+          <span className="line-clamp-4 min-w-0 whitespace-pre-wrap pt-0.5">{goal}</span>
+        </div>
+      ) : null}
+      {todos.length ? <ThreadTooltipSection aria-label="Todos" className={goal ? "" : "!border-t-0 !pt-0"}>
+        <TodosList controls={controls} todos={todos} />
+      </ThreadTooltipSection> : null}
+      {feedback.length ? <ThreadTooltipSection aria-label="Addressed feedback" className={goal || todos.length ? "" : "!border-t-0 !pt-0"}>
+        <ComposerReferencePills references={feedback} />
+      </ThreadTooltipSection> : null}
+    </div>
+  );
 }
 
 /** First match wins; each target's key changes when its work does, so new work reopens a panel the user closed. */
@@ -102,8 +161,15 @@ export default function ThreadStatusArea({
   skills: { onDeactivate: (path: string) => Promise<void>; skills: readonly WorkbenchThreadSkill[] } | null;
   threadId: string;
   threadLifecycle: WorkbenchThreadLifecycle | null;
-  /** Absent where a thread has no goal or todos to manage; the panel also lists the feedback the thread addresses. */
-  todos: { count: number; feedbackCount: number; goalSet: boolean; renderPanel(): ReactNode } | null;
+  /**
+   * Absent where a thread has no goal or todos to manage; the panel also lists the feedback the thread addresses. Todos
+   * and feedback are their titles, for the pill's hover.
+   */
+  todos: {
+    goal: string | null; todos: readonly WorkbenchThreadTodo[]; feedback: readonly WorkbenchThreadAddressedFeedback[]; renderPanel(): ReactNode;
+    /** Edits the todos in place from the pill's hover; absent shows them read-only. */
+    controls?: ThreadTodoControls;
+  } | null;
   vis: { onControl: (sessionId: string, controlId: string, value: string) => Promise<void>; onEnd: (sessionId: string) => void; sessions: readonly VisLiveSession[] } | null;
   /** The live turn is blocked on this thread's proposal acceptance, so the arc panel opens for it. */
   waitingForProposalAcceptance?: boolean;
@@ -117,7 +183,8 @@ export default function ThreadStatusArea({
   const accepted = countThreadAcceptedGitCommits(claim?.proposals ?? [], gitCommitHistory);
   const claimed = claim?.claimedPaths.length ?? 0;
   const stashed = claim?.stashedPaths?.length ?? 0;
-  const feedbackCount = todos?.feedbackCount ?? 0;
+  const feedbackCount = todos?.feedback.length ?? 0;
+  const todoCount = todos?.todos.length ?? 0;
   // Once the work is done, unhandled feedback is what holds settlement.
   const highlightFeedback = threadLifecycle?.kind === "completed" || threadLifecycle?.kind === "stopped";
 
@@ -139,27 +206,44 @@ export default function ThreadStatusArea({
     waitingForProposalAcceptance,
   });
 
-  const arcSegments: ThreadStatusPanel["segments"][number][] = [
+  const arcSegments: ThreadStatusSegment[] = [
     ...(overlapCount || plannedOverlapCount ? [{
       key: "overlap",
       ...(overlapCount ? { className: `${threadStatusSegmentClassName} ${overlapTone.text}` } : {}),
-      content: <><GitArcUnclaimIcon size={14} />{count(overlapCount || plannedOverlapCount)}</>,
+      icon: <GitArcUnclaimIcon size={14} />,
+      value: count(overlapCount || plannedOverlapCount),
+      label: overlapCount ? counted(overlapCount, "overlapping active thread") : counted(plannedOverlapCount, "overlapping planned thread"),
     }] : []),
-    ...(proposals.length ? [{ key: "proposals", content: <><GitArcProposalIcon size={14} />{count(proposals.length)}</> }] : []),
-    ...(claimed ? [{ key: "claims", content: <><GitArcClaimIcon size={14} />{count(claimed)}</> }] : []),
-    ...(stashed ? [{ key: "stash", content: <><GitArcIcon action="stash" size={14} />{count(stashed)}</> }] : []),
+    ...(proposals.length ? [{ key: "proposals", icon: <GitArcProposalIcon size={14} />, value: count(proposals.length), label: counted(proposals.length, "proposal") }] : []),
+    ...(claimed ? [{ key: "claims", icon: <GitArcClaimIcon size={14} />, value: count(claimed), label: counted(claimed, "claimed file") }] : []),
+    ...(stashed ? [{ key: "stash", icon: <GitArcIcon action="stash" size={14} />, value: count(stashed), label: counted(stashed, "stashed file") }] : []),
   ];
   if (!arcSegments.length && accepted) {
-    arcSegments.push({ key: "accepted", content: <><CheckCheckIcon size={14} />{count(accepted)}</> });
+    arcSegments.push({ key: "accepted", icon: <CheckCheckIcon size={14} />, value: count(accepted), label: counted(accepted, "accepted commit") });
   }
   const showIntersections = intersections.hasScope && Boolean(overlapCount || plannedOverlapCount);
-  const arcLabel = [
-    overlapCount ? `${overlapCount} overlapping active threads` : plannedOverlapCount ? `${plannedOverlapCount} overlapping planned threads` : null,
-    proposals.length ? `${proposals.length} proposals` : null,
-    claimed ? `${claimed} claimed files` : null,
-    stashed ? `${stashed} stashed files` : null,
-    accepted && !proposals.length ? `${accepted} accepted commits` : null,
-  ].filter(Boolean).join(", ") || "Git arc work";
+  const [hoverCommitActions] = useState(() => new ThreadCheckpointCommitActions());
+  // The sidebar's thread hover card already sums up a thread's arc: an active overlap notice, pending proposals, claimed paths.
+  const arcHover = gitArc && (overlapCount || proposals.length || claimed) ? <div className="
+    flex max-h-full min-w-0 max-w-[min(28rem,calc(100vw-2rem))] flex-col gap-2
+    *:first:border-t-0 *:first:pt-0
+  ">
+    {overlapCount && ownerProjectId ? (
+      <ThreadTooltipSection bleed>
+        <ThreadGitArcIntersectionCard chrome="notice" intersections={intersections} logicalProjectId={logicalProjectId}
+          mode="plan" ownerProjectId={ownerProjectId} presentation="compact" />
+      </ThreadTooltipSection>
+    ) : null}
+    {proposals.length ? (
+      <ThreadTooltipProposals acceptance={claim?.acceptance ?? null} commitActions={hoverCommitActions} cwd={gitArc.cwd}
+        proposals={proposals} stackLayers={claim?.stackLayers ?? []} threadId={threadId} />
+    ) : null}
+    {claimed ? (
+      <ThreadTooltipSection aria-label="Claimed files">
+        <ClaimedPathsPanel paths={claim?.claimedPaths ?? []} projectId={ownerProjectId ?? undefined} />
+      </ThreadTooltipSection>
+    ) : null}
+  </div> : null;
 
   const [visTheatre, setVisTheatre] = useState(false);
   const visUpdatedAt = vis ? getVisSessionsUpdatedAt(vis.sessions) : 0;
@@ -169,6 +253,11 @@ export default function ThreadStatusArea({
   const eventHold = WorkbenchThreadEventHold.of(threadLifecycle);
   const listeningSummary = WorkbenchThreadEventHold.summary(subscriptions, eventHold);
   const pausedCount = subscriptions.filter(subscription => subscription.paused).length;
+  /** The listening notice and the subscriptions pill both hover with the panel itself, edge to edge. */
+  const eventsHover = {
+    content: <div className="text-transcript"><ThreadEventSubscriptionPanel hold={eventHold} subscriptions={subscriptions} /></div>,
+    surfaceClassName: FLUSH_SURFACE,
+  };
 
   const activeNetworkCount = network?.history.filter(entry => entry.revokedAt === null).length ?? 0;
   const activeNetwork = activeNetworkCount ? network : null;
@@ -177,28 +266,29 @@ export default function ThreadStatusArea({
   const panels: ThreadStatusPanel[] = [
     ...(skills?.skills.length ? [{
       id: "skills",
-      label: `${skills.skills.length} active skills`,
+      title: "Skills",
       narrowOnly: true,
       pressedClassName: skillPillToneClassName,
       render: () => <ThreadSkillPills layout="panel" onDeactivate={skills.onDeactivate} skills={skills.skills} />,
-      segments: [{ key: "skills", content: <><SlashIcon size={14} />{count(skills.skills.length)}</> }],
+      segments: [{ key: "skills", icon: <SlashIcon size={14} />, value: count(skills.skills.length), label: counted(skills.skills.length, "active skill") }],
+      // The wide row's overflow pill already shows hidden skills this way.
+      hover: { content: <ThreadSkillPills layout="list" onDeactivate={skills.onDeactivate} skills={skills.skills} /> },
     }] : []),
     ...(vis?.sessions.length ? [{
       id: "vis",
-      label: "Live vis",
+      title: "Live vis",
       wide: visTheatre,
       render: () => <ThreadVisSessionCard {...vis} onTheatreChange={setVisTheatre} theatre={visTheatre} threadId={threadId} />,
       segments: [{
         key: "vis",
-        content: <>
-          {visRendering ? <LoaderIcon size={14} /> : <WallpaperIcon size={14} />}
-          {visUpdatedAt ? <WorkbenchRelativeTime format="short" timestampMs={visUpdatedAt} tooltip={false} /> : null}
-        </>,
+        icon: visRendering ? <LoaderIcon size={14} /> : <WallpaperIcon size={14} />,
+        value: visUpdatedAt ? <WorkbenchRelativeTime format="short" timestampMs={visUpdatedAt} tooltip={false} /> : null,
+        label: visRendering ? "Rendering" : counted(vis.sessions.length, "live session"),
       }],
     }] : []),
     {
       id: "arc",
-      label: arcLabel,
+      title: "Git arc",
       render: () => (
         <div className="[&>*+*]:(border-t border-fg-alpha/16)">
           {showIntersections ? (
@@ -213,50 +303,65 @@ export default function ThreadStatusArea({
         </div>
       ),
       segments: arcSegments,
+      ...(arcHover ? { hover: { content: arcHover } } : {}),
     },
     ...(activeNetwork ? [{
       id: "network",
-      label: `Network access to ${activeNetworkCount} remote targets`,
+      title: "Network access",
       render: () => <ThreadNetworkPanel history={activeNetwork.history} onRevoke={activeNetwork.onRevoke} />,
-      segments: [{ key: "network", content: <><NetworkIcon size={14} />{count(activeNetworkCount)}</> }],
+      segments: [{ key: "network", icon: <NetworkIcon size={14} />, value: count(activeNetworkCount), label: counted(activeNetworkCount, "remote target") }],
     }] : []),
     ...(activeGrants ? [{
       id: "grants",
-      label: `${activeGrantCount} standing ${activeGrantCount === 1 ? "grant" : "grants"}`,
+      title: "Standing grants",
       render: () => <ThreadGrantsPanel grants={activeGrants.grants} onRevoke={activeGrants.onRevoke} />,
-      segments: [{ key: "grants", content: <><KeyRoundIcon size={14} />{count(activeGrantCount)}</> }],
+      segments: [{ key: "grants", icon: <KeyRoundIcon size={14} />, value: count(activeGrantCount), label: counted(activeGrantCount, "standing grant") }],
     }] : []),
     ...(subscriptions.length ? [{
       id: "events",
-      label: [
-        `${subscriptions.length} event subscriptions`,
-        ...pausedCount ? [`${pausedCount} paused`] : [],
-        ...eventHold ? [WorkbenchThreadEventHold.label(eventHold).toLowerCase()] : [],
-      ].join(", "),
+      title: "Event subscriptions",
       render: () => <ThreadEventSubscriptionPanel hold={eventHold} onPause={events!.onPause} onRemove={events!.onRemove} subscriptions={subscriptions} />,
-      segments: [{ key: "events", content: <><CalendarClockIcon size={14} />{count(subscriptions.length)}</> }],
+      segments: [{
+        key: "events",
+        icon: <CalendarClockIcon size={14} />,
+        value: count(subscriptions.length),
+        label: [
+          counted(subscriptions.length, "event subscription"),
+          ...pausedCount ? [`${pausedCount} paused`] : [],
+          ...eventHold ? [WorkbenchThreadEventHold.label(eventHold).toLowerCase()] : [],
+        ].join(", "),
+      }],
+      hover: eventsHover,
     }] : []),
     ...(todos ? [{
       id: "todos",
-      label: "Goal, todos and addressed feedback",
+      title: "Goal, todos and feedback",
       render: () => (
         <div className="[&>*+*]:(border-t border-fg-alpha/16)">{todos.renderPanel()}</div>
       ),
       segments: [
-        { key: "goal", className: "", content: todos.goalSet ? <FlagFilledIcon size={14} /> : <FlagIcon size={14} /> },
+        {
+          key: "goal", className: "", icon: todos.goal ? <FlagFilledIcon size={14} /> : <FlagIcon size={14} />,
+          label: todos.goal ? "Goal set" : "No goal",
+        },
         {
           key: "todos",
-          className: todos.count || feedbackCount ? threadStatusSegmentClassName : "",
-          content: <><ClipboardListIcon size={14} />{todos.count ? count(todos.count) : null}</>,
+          className: todoCount || feedbackCount ? threadStatusSegmentClassName : "",
+          icon: <ClipboardListIcon size={14} />,
+          value: todoCount ? count(todoCount) : null,
+          label: todoCount ? counted(todoCount, "todo") : "No todos",
         },
         ...(feedbackCount ? [{
           key: "feedback",
           className: highlightFeedback
             ? `${threadStatusSegmentClassName} ${FEEDBACK_TEXT_TONE_CLASS_NAME}`
             : threadStatusSegmentClassName,
-          content: <><MegaphoneIcon size={14} />{count(feedbackCount)}</>,
+          icon: <MegaphoneIcon size={14} />,
+          value: count(feedbackCount),
+          label: `${feedbackCount} addressed feedback`,
         }] : []),
       ],
+      ...(todos.goal || todoCount || feedbackCount ? { hover: { content: <TodosHover controls={todos.controls ?? null} goal={todos.goal} feedback={todos.feedback} todos={todos.todos} /> } } : {}),
     }] : []),
   ];
 
@@ -297,8 +402,7 @@ export default function ThreadStatusArea({
       } : !liveVerb && listeningSummary ? {
         content: (
           <span className="flex min-w-0 items-center gap-2" data-thread-listening-status="true" {...tooltip(
-            <ThreadEventSubscriptionPanel hold={eventHold} subscriptions={subscriptions} />,
-            { interactive: true, placement: "top", surfaceClassName: "!px-0 !py-0 !backdrop-blur-none !bg-[var(--app-bg-solid)]" },
+            eventsHover.content, { interactive: true, placement: "top", surfaceClassName: eventsHover.surfaceClassName },
           )}>
             <CalendarClockIcon className="shrink-0" size={16} />
             <span className="truncate">{listeningSummary}</span>

@@ -36,8 +36,10 @@ export default function AutoCompactSendMenu ({ label, cause, Icon = SendHorizont
     id: choice, content: <ChoiceLabel choice={choice} label={label} Icon={Icon} />,
   }));
 
+  const menuLabel = autoCompactSendLabel(label, cause);
   return <PressDragMenu
-    label={autoCompactSendLabel(label, cause)}
+    label={menuLabel}
+    tooltip={menuLabel}
     align="end"
     items={items}
     triggerAppearance="plain"

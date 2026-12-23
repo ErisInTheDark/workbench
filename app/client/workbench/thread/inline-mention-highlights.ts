@@ -1813,7 +1813,7 @@ export function buildInlineMentionHighlights(
       targetType: resolution.targetType,
       text: text.slice(token.start, resolution.end),
       title: resolution.candidate.kind === "skill"
-        ? `Known skill: ${resolution.candidate.label}`
+        ? resolution.candidate.description.trim()
         : resolution.targetType === "directory"
           ? `Project folder: ${resolution.candidate.path}/`
           : `Project file: ${resolution.candidate.path}`,

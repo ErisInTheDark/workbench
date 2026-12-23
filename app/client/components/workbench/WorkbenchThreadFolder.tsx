@@ -271,7 +271,7 @@ export default function WorkbenchThreadFolder({
   // A heading folder is one quiet line whether open or closed: a label over its threads, not a thread itself.
   const headingFacts = (
     <span className="inline-flex shrink-0 items-center gap-1.5 text-[0.72rem]">
-      {open ? null : <span className={`inline-flex ${swapMotionClassName}`} key={`icon:${status.label}`} {...tooltipFor(status.label)}>
+      {open ? null : <span className={`inline-flex ${swapMotionClassName}`} key={`icon:${status.label}`}>
         <StatusIcon className={`transition-colors ${status.statusClassName}`} size={14} />
       </span>}
       <TickText className="font-mono text-fg/muted" text={String(entries.length)} />

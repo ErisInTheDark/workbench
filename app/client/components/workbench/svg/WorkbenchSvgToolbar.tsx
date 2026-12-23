@@ -113,6 +113,7 @@ export default function WorkbenchSvgToolbar({
     <IconButton label={options[key] ? `Hide ${label}` : `Show ${label}`} size="small" display="hover-border" aria-pressed={options[key]}
       onClick={() => onOptionsChange({ ...options, [key]: !options[key] })}>{icon}</IconButton>
   );
+  const snapLabel = options.snap === "off" ? "Snapping off" : `Snap to ${SNAP_LABELS[options.snap]} unit`;
   return (
     <TooltipWarmSection className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1.5 py-2">
       <RadioRow<SvgCanvasTool> ariaLabel="Canvas tool" value={tool} onChange={onToolChange}
@@ -130,7 +131,8 @@ export default function WorkbenchSvgToolbar({
         {toggle("guides", "guides and violations", <RulerIcon size={16} />)}
         {toggle("grid", "grid", <Grid3x3Icon size={16} />)}
         <PressDragMenu
-          label={options.snap === "off" ? "Snapping off" : `Snap to ${SNAP_LABELS[options.snap]} unit`}
+          label={snapLabel}
+          tooltip={snapLabel}
           heading="Snap points to"
           triggerAppearance="plain"
           triggerClassName="inline-flex h-8 items-center rounded-full px-2 text-fg/muted hover:bg-fg/5 hover:text-text"

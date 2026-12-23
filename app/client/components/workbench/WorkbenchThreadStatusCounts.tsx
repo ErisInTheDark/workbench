@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default WorkbenchThreadStatusCounts: render compact shared lifecycle counts (each easing in, its number ticking) and own
- *   canonical status metadata plus count helpers.
+ *   canonical status metadata plus count helpers; `.Tooltip` names each counted status for hover content.
  */
 
 import type { ComponentType } from "react";
@@ -12,6 +12,7 @@ import type {
   WorkbenchProjectThreadSummaryEntry,
 } from "workbench-shared/workbench/thread/thread-state";
 import { getWorkbenchThreadStatusClassName, type WorkbenchThreadStatusTone } from "./workbench-thread-status-colors";
+import StateTooltip from "../ui/StateTooltip";
 import TickText from "../ui/TickText";
 import { swapMotionClassName } from "../../tailwind/enter-motion-classes";
 import {
@@ -97,6 +98,14 @@ function subtractWorkbenchThreadStatusCounts(
   };
 }
 
+/** Names each status glyph the counts show, with its count. */
+function WorkbenchThreadStatusCountsTooltip({ counts }: { counts: WorkbenchProjectThreadSummaryCounts }) {
+  return <StateTooltip states={WORKBENCH_THREAD_STATUS_ITEMS.flatMap(({ Icon, key, label, tone }) => counts[key] ? [{
+    icon: <Icon className={getWorkbenchThreadStatusClassName(tone)} size={14} />,
+    label: <><span className="font-normal text-fg/muted">{label}:</span> <span className="tabular-nums">{counts[key]}</span></>,
+  }] : [])} />;
+}
+
 const WorkbenchThreadStatusCounts = Object.assign(function WorkbenchThreadStatusCounts({
   counts,
   excludeKey,
@@ -129,6 +138,7 @@ const WorkbenchThreadStatusCounts = Object.assign(function WorkbenchThreadStatus
   items: WORKBENCH_THREAD_STATUS_ITEMS,
   itemsByKey: WORKBENCH_THREAD_STATUS_ITEMS_BY_KEY,
   subtractCounts: subtractWorkbenchThreadStatusCounts,
+  Tooltip: WorkbenchThreadStatusCountsTooltip,
 });
 
 export default WorkbenchThreadStatusCounts;

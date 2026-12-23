@@ -50,13 +50,13 @@ function viewportBounds () {
 type MenuPlacement = { style: CSSProperties; below: boolean };
 
 export default function PressDragMenu ({
-  children, label, tooltip: hover = label, heading, getItems, items: suppliedItems, groups, groupNavigationLabel = "Menu sections", onOpen, onSelect, onActivate, triggerAppearance = "default", triggerClassName, triggerAttributes, align = "center", disabled = false,
+  children, label, tooltip: hover, heading, getItems, items: suppliedItems, groups, groupNavigationLabel = "Menu sections", onOpen, onSelect, onActivate, triggerAppearance = "default", triggerClassName, triggerAttributes, align = "center", disabled = false,
   flushItems = false, maxHeight = 480,
 }: {
   children: ReactNode;
   label: string;
-  /** Trigger hover content; defaults to the label. Null when the trigger's own text or its row already says it. */
-  tooltip?: ReactNode;
+  /** Trigger hover content: what the trigger does not show, or null when it shows its own text. */
+  tooltip: ReactNode | null;
   /** Title shown above an ungrouped item list. */
   heading?: string;
   align?: "start" | "center" | "end";

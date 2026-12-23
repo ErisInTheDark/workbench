@@ -1,6 +1,7 @@
 /*
  * Exports:
  * - default ThreadModelPicker: grouped model rows in their own scroller, with provider navigation and favourites.
+ * - ModelPickerRow: one model's row (provider glyph, name, facts), pickable or shown alone.
  */
 "use client";
 
@@ -60,6 +61,35 @@ function buildFeatureList (model: WorkbenchModelOption) {
 	return features;
 }
 
+/** A model's billing multiplier, context window and vision, joined for one muted line. */
+function modelFacts (model: WorkbenchModelOption) {
+	return buildFeatureList(model).map((feature, index) => <Fragment key={index}>
+		{index ? " · " : null}{feature}
+	</Fragment>);
+}
+
+export function ModelPickerRow ({ actions, harness, model, onClick, selected, showProvider }: {
+	actions?: ReactNode;
+	harness: WorkbenchHarness;
+	model: WorkbenchModelOption;
+	onClick?: () => void;
+	selected?: boolean;
+	/** Names the provider beside the model, for lists mixing providers. */
+	showProvider: boolean;
+}) {
+	const facts = modelFacts(model);
+	return <ThreadPickerRow
+		selected={selected}
+		onClick={onClick}
+		leading={<ModelProviderIcon harness={harness} modelId={model.id} size={16} className="shrink-0" />}
+		label={showProvider
+			? <>{model.displayName} <span className="pl-1 text-[0.9em] font-normal text-fg/muted">{modelProviderLabel(harness, model.id)}</span></>
+			: model.displayName}
+		description={facts.length ? facts : undefined}
+		actions={actions}
+	/>;
+}
+
 export default function ThreadModelPicker ({
 	favouriteKeys,
 	groups,
@@ -107,22 +137,17 @@ export default function ThreadModelPicker ({
 
 	const renderModel = (entry: WorkbenchGroupedModel, mixed: boolean) => {
 		const { harness, model } = entry;
-		const facts = buildFeatureList(model).map((feature, index) => <Fragment key={index}>
-			{index ? " · " : null}{feature}
-		</Fragment>);
 		const isSelected = selectedHarness === harness && selectedModelId !== null
 			&& matchesWorkbenchModelOption(model, selectedModelId);
 		const favourite = [model.id, ...(model.aliases ?? [])]
 			.some(id => favouriteKeys.has(`${harness}\0${id}`));
-		return <ThreadPickerRow
+		return <ModelPickerRow
+			harness={harness}
 			key={`${harness}:${model.id}`}
+			model={model}
+			showProvider={mixed}
 			selected={isSelected}
 			onClick={() => onSelectModel(entry)}
-			leading={<ModelProviderIcon harness={harness} modelId={model.id} size={16} className="shrink-0" />}
-			label={mixed
-				? <>{model.displayName} <span className="pl-1 text-[0.9em] font-normal text-fg/muted">{modelProviderLabel(harness, model.id)}</span></>
-				: model.displayName}
-			description={facts.length ? facts : undefined}
 			actions={<IconButton
 				size="compact"
 				display="bare"

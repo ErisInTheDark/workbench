@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - ProviderModelLine: one settings row's configured and reported model facts.
- * - default ProviderModelRow: edit a model's name and context limit, or hide, restore or remove it.
+ * - default ProviderModelRow: edit a model's name and context limit, or hide, restore or remove it; hovering the row names
+ *   where the model came from.
  */
 "use client";
 
@@ -10,6 +11,7 @@ import {
   CustomModelContextWindowSchema, type ProviderCustomModelEdit,
 } from "workbench-shared/workbench/provider/provider-custom-models";
 import IconButton from "../ui/IconButton";
+import StateTooltip from "../ui/StateTooltip";
 import { tooltip } from "../ui/tooltip-attributes";
 import LiveTextField, { liveRowClassNames as row } from "./LiveTextField";
 import WorkbenchTextField from "./WorkbenchTextField";
@@ -134,10 +136,11 @@ export default function ProviderModelRow({ providerId, line, busy, apply }: {
       onSave={tokens => edit({ kind: "setModelContextWindow", ...ref, tokens })} />
     : null;
   const hasOverride = line.contextWindowOverrideTokens != null;
-  return <li className="@container/model-row rounded-[0.6rem] hover:bg-fg/4 focus-within:bg-fg/5">
+  return <li className="@container/model-row rounded-[0.6rem] hover:bg-fg/4 focus-within:bg-fg/5"
+    {...tooltip(origin ? <StateTooltip states={[origin]} /> : null, { placement: "top-start" })}>
     <div className={`${row.row} ${contextWindow ? "@max-[30rem]/model-row:flex-wrap" : ""}`}>
       <span className={row.marker}>
-        {origin ? <span aria-label={origin.label} {...tooltip(origin.label)}>{origin.icon}</span> : null}
+        {origin ? <span aria-label={origin.label} role="img">{origin.icon}</span> : null}
       </span>
       {apply && !line.hidden
         ? <span className="min-w-[4ch] max-w-[60%] shrink">

@@ -110,7 +110,7 @@ function ProviderRow({ provider, runtime, installing, checking, account, control
       <IconLabel icon={<KeyRoundIcon size={14} />}>Sign in</IconLabel>
     </PrimaryButton> : null}
     {recheck}
-    {menu.length ? <PressDragMenu label={`More for ${label}`} items={menu} align="end" disabled={busy || pending}
+    {menu.length ? <PressDragMenu label={`More for ${label}`} tooltip="More actions" items={menu} align="end" disabled={busy || pending}
       triggerAppearance="plain" triggerClassName={iconButtonClassName({ size: "small", display: "hover-border" })}
       onSelect={id => {
         if (!primary) return;

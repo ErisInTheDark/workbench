@@ -13,7 +13,6 @@ import type { ParsedUnifiedDiff } from "workbench-shared/workbench/thread/unifie
 import WorkbenchDiffLines from "../diff/WorkbenchDiffLines";
 import ThreadAnsiOutput from "./ThreadAnsiOutput";
 import ThreadPreviewFrame from "./ThreadPreviewFrame";
-import { tooltip } from "../../ui/tooltip-attributes";
 
 type ThreadCodeDisplayProps =
   | {
@@ -68,7 +67,6 @@ export function ThreadCommandHeader ({
         focus-visible:bg-[color-mix(in_srgb,var(--text)_6%,transparent)] focus-visible:outline-none
       `}
       style={isFramed ? undefined : CODE_SURFACE_EDGE_STYLE}
-      {...tooltip(isExpanded ? "Collapse command" : "Show full command")}
       type="button"
       onClick={() => {
         setIsExpanded((current) => !current);

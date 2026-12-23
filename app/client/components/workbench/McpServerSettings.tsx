@@ -282,7 +282,7 @@ export function McpServerCard({ server, controller, busy, loopbackOrigin, daemon
     <EventChip events={server.events} open={eventsOpen} onToggle={() => setEventsOpen(open => !open)} />
     {server.catalog.status === "error" ? <IconButton size="small" display="hover-border" label={`Retry ${server.name}`} disabled={busy}
       onClick={() => { void controller.update({ action: "refresh", id: server.id }); }}><RefreshCwIcon className="size-4" /></IconButton> : null}
-    <PressDragMenu label={`More for ${server.name}`} items={menu} align="end" disabled={busy}
+    <PressDragMenu label={`More for ${server.name}`} tooltip="More actions" items={menu} align="end" disabled={busy}
       triggerAppearance="plain" triggerClassName={iconButtonClassName({ size: "small", display: "hover-border" })}
       onSelect={id => {
         if (id === "key") setKeyOpen(true);

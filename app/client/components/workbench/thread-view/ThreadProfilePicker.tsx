@@ -3,12 +3,13 @@
  * - ComposerProfileCreateButton: save the current custom settings as a new profile and select it.
  * - ThreadProfileDetails: the selected profile's name and description editors; the description shows live everywhere
  *   while typed and saves when its field is left.
+ * - ProfilePickerRow: one profile's row (provider glyph, name, what it runs, description), pickable or shown alone.
  * - default ThreadProfilePicker: profile rows under the user's own and subagent headings, containing selection, cloning
  *   and deletion.
  */
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import DividerHeading from "../../ui/DividerHeading";
 import FlushInput from "../../ui/FlushInput";
 import type {
@@ -127,6 +128,29 @@ export function ThreadProfileDetails({ agents, modelsByHarness, profile }: {
   </div>;
 }
 
+export function ProfilePickerRow ({ actions, agents, modelsByHarness, onClick, profile, selected }: {
+  actions?: ReactNode;
+  agents: readonly WorkbenchAgentOption[];
+  modelsByHarness: ModelsByHarness;
+  onClick?: () => void;
+  profile: WorkbenchComposerProfile;
+  selected?: boolean;
+}) {
+  const label = profileLabels(agents, modelsByHarness)(profile);
+  return <ThreadPickerRow
+    selected={selected}
+    ariaLabel={label.text}
+    onClick={onClick}
+    leading={<ModelProviderIcon harness={profile.harness} modelId={profile.model} size={16} />}
+    label={<ComposerProfileLabel label={label.parts} className="max-w-full font-semibold" />}
+    description={<>
+      <ComposerProfileSummary agent={label.agent} model={label.model} settings={profile} />
+      {profile.description ? <span className={`block italic ${onClick ? "truncate" : "whitespace-pre-wrap"}`}>{profile.description}</span> : null}
+    </>}
+    actions={actions}
+  />;
+}
+
 export default function ThreadProfilePicker ({ agents, currentSettings, modelsByHarness, slot }: {
   agents: readonly WorkbenchAgentOption[]; currentSettings: WorkbenchComposerSettings;
   modelsByHarness: ModelsByHarness;
@@ -145,17 +169,13 @@ export default function ThreadProfilePicker ({ agents, currentSettings, modelsBy
   const row = (profile: WorkbenchComposerProfile) => {
     const label = labelOf(profile);
     const active = selection.kind === "profile" && selection.profileId === profile.id;
-    return <ThreadPickerRow
+    return <ProfilePickerRow
+      agents={agents}
       key={profile.id}
+      modelsByHarness={modelsByHarness}
+      profile={profile}
       selected={active}
-      ariaLabel={label.text}
       onClick={() => controller.selectProfile(slot, profile.id)}
-      leading={<ModelProviderIcon harness={profile.harness} modelId={profile.model} size={16} />}
-      label={<ComposerProfileLabel label={label.parts} className="max-w-full font-semibold" />}
-      description={<>
-        <ComposerProfileSummary agent={label.agent} model={label.model} settings={profile} />
-        {profile.description ? <span className="block truncate italic">{profile.description}</span> : null}
-      </>}
       actions={<span className={`flex items-center ${active ? "" : liveRowClassNames.reveal}`}>
         <IconButton size="compact" display="bare" label={`Clone ${label.text}`}
           onClick={() => clone(profile)}><CopyIcon size={16} /></IconButton>

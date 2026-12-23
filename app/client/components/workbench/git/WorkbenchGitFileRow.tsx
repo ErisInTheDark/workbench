@@ -62,8 +62,9 @@ export default function WorkbenchGitFileRow({ file, active, highlighted = false,
       className="flex min-w-0 flex-1 items-start gap-2 rounded-lg py-1.5 text-left focus-visible:outline-2 focus-visible:outline-accent"
       onClick={onSelect} onKeyDown={walk}>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm">{file.path.slice(slash + 1)}</span>
-        {slash >= 0 || file.oldPath ? <span className="block truncate text-xs text-fg/muted">
+        <span className="block truncate text-sm" {...tooltip(file.path.slice(slash + 1), { whenClipped: true })}>{file.path.slice(slash + 1)}</span>
+        {slash >= 0 || file.oldPath ? <span className="block truncate text-xs text-fg/muted"
+          {...tooltip(`${file.oldPath ? `${file.oldPath} → ` : ""}${slash >= 0 ? file.path.slice(0, slash) : ""}`, { whenClipped: true })}>
           {file.oldPath ? `${file.oldPath} → ` : ""}{slash >= 0 ? file.path.slice(0, slash) : ""}
         </span> : null}
       </span>

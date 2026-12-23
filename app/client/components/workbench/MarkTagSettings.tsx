@@ -126,6 +126,7 @@ export default function MarkTagSettings({ disabled, label, onChange, value }: {
           return (
             <PressDragMenu
               label={`Colour of ${row.value.trim() || "new tag"}: ${COLOR_LABELS[color]}`}
+              tooltip={COLOR_LABELS[color]}
               align="end"
               disabled={disabled}
               triggerAppearance="plain"
