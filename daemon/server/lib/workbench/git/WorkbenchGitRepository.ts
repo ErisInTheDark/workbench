@@ -13,7 +13,8 @@
  * openTreeMerges answers a chain of merges through one `merge-tree --stdin` process (GitMergeTreeSession);
  * readCheckoutBytes reads selected tree entries through Git's checkout filters in one process (filtered-blob-batch),
  * and checkoutInto writes them into a directory through a temporary index, both under the tree's own attributes;
- * listWorktreeChangedPaths reuses the real index's stat cache so clean files are not re-hashed;
+ * listWorktreeChangedPaths reuses the real index's stat cache so clean files are not re-hashed, and re-hashes stat-dirty
+ * ones so content-identical stat dirt (worktree-content-changes) never counts;
  * readCommitRef finds a commit's ref through GitCommitRefLocator, which every ref writer here keeps current;
  * allAncestors checks containment in one walk; classifyHeadMovement's ancestry check and listTreePaths' listing of a
  * full object id are remembered across operations, and commit parses are shared per cached object; worktree snapshots,
@@ -75,6 +76,7 @@ import WorktreeLinks from "./worktree-links";
 import WorktreeSnapshotIndex, { copyGitIndex } from "./worktree-snapshot-index";
 import { comparablePath, isPathInside as isWithinRoot } from "../../comparable-path";
 import type { GitCheckpointFileChange } from "workbench-shared/workbench/git/checkpoint-contracts";
+import { listWorktreeContentChanges } from "workbench-shared/workbench/git/worktree-content-changes";
 
 const GIT_MAX_BUFFER = 32 * 1024 * 1024;
 const COMMIT_PATTERN = /^[a-f0-9]{7,64}$/iu;
@@ -265,11 +267,6 @@ async function gitDirectoryExists(root: string) {
 
 function parseNullPaths(output: string) {
   return output.split("\0").filter(Boolean);
-}
-
-/** Paths `status --porcelain=v1 -z --no-renames` reports changed in the worktree, or untracked; staged-only entries are not. */
-function worktreeStatusChanges(output: string) {
-  return parseNullPaths(output).flatMap(entry => entry.startsWith("??") || entry[1] !== " " ? [entry.slice(3)] : []);
 }
 
 function filterPathsByScopes(candidates: string[], scopes: readonly string[]) {
@@ -1140,15 +1137,14 @@ export default class WorkbenchGitRepository {
     const { walked } = await this.splitLinkScopes(links, scopes);
     if (scopes.length && !walked.length) return [];
     return await this.withTemporaryIndex(async (indexPath) => {
-      // Read-only, as `diff` and `ls-files` are: status must not rewrite the index it refreshes.
+      // Read-only: diff's auto-refresh must not rewrite the index it reads.
       const env = { ...process.env, GIT_INDEX_FILE: indexPath, GIT_OPTIONAL_LOCKS: "0" };
       const base = await this.contentBase(baseTreeish);
       await this.seedTemporaryIndex(indexPath, base, env, signal);
       const [outputs, boundary] = await Promise.all([
-        Promise.all(this.scopeBatches(walked).map(async (pathspecs) => worktreeStatusChanges(await this.run([
-          "status", "--porcelain=v1", "-z", "--no-renames",
-          this.walksUntracked(pathspecs) ? "--untracked-files=all" : "--untracked-files=no", ...pathspecs.length ? pathspecs : ["--"],
-        ], env, signal)))),
+        Promise.all(this.scopeBatches(walked).map(async (pathspecs) => await listWorktreeContentChanges(
+          async (args) => await this.run([...args], env, signal), pathspecs, { untracked: this.walksUntracked(pathspecs) },
+        ))),
         this.listBoundaryPaths(walked),
       ]);
       // Git diffs tracked boundary files itself; only files the base never held are new.
@@ -1736,8 +1732,7 @@ export default class WorkbenchGitRepository {
   async listStatOnlyDirtyPaths() {
     const statDirty = parseNullPaths(await this.run(["diff-files", "--name-only", "-z"]));
     if (!statDirty.length) return [];
-    // Porcelain diff re-hashes stat-dirty files and omits those whose content matches.
-    const changed = new Set(parseNullPaths(await this.run(["diff", "--name-only", "-z", "--ignore-submodules=none"])));
+    const changed = new Set(await listWorktreeContentChanges(async (args) => await this.run([...args]), [], { untracked: false }));
     return statDirty.filter(file => !changed.has(file));
   }
 

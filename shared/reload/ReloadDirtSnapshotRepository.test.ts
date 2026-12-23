@@ -29,7 +29,7 @@ async function createGitReadFailureShim(
     `const secondFailure = ${JSON.stringify(secondFailure)};`,
     `const mode = ${JSON.stringify(mode)};`,
     "const args = process.argv.slice(2);",
-    "if (args[0] === '--literal-pathspecs' && args[1] === 'status') {",
+    "if (args[0] === '--literal-pathspecs' && args.includes('diff')) {",
     "  if (!fs.existsSync(firstFailure)) { fs.writeFileSync(firstFailure, ''); process.exit(1); }",
     "  if (mode === 'twice' && !fs.existsSync(secondFailure)) { fs.writeFileSync(secondFailure, ''); process.exit(1); }",
     "}",
@@ -254,6 +254,27 @@ test("reload snapshots rehash only files changed since the real index, and still
   assert.equal(await git("cat-file", "-p", `${tree}:edited.ts`), "after\n");
   assert.deepEqual(await repository.listWorktreeChangedPaths("HEAD", ["unchanged.ts", "edited.ts"]), ["edited.ts"]);
   await assert.rejects(fs.access(markerPath), { code: "ENOENT" }, "files unchanged since the real index must not be rehashed");
+});
+
+test("worktree change detection ignores line endings autocrlf normalises away despite a stale index size", async (context) => {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-reload-stale-size-");
+  const repoRoot = temporary.path;
+  context.after(async () => { await temporary.dispose(); });
+  const git = async (...args: string[]) => (await run("git", args, { cwd: repoRoot })).stdout;
+  await git("init");
+  await git("config", "user.email", "workbench@example.invalid");
+  await git("config", "user.name", "Workbench test");
+  await git("config", "core.autocrlf", "true");
+  await fs.writeFile(path.join(repoRoot, "normalised.ts"), "one\ntwo\n");
+  await fs.writeFile(path.join(repoRoot, "edited.ts"), "before\n");
+  await git("add", ".");
+  await git("commit", "-m", "baseline");
+  await fs.writeFile(path.join(repoRoot, "normalised.ts"), "one\r\ntwo\r\n");
+  await fs.writeFile(path.join(repoRoot, "edited.ts"), "after\n");
+  assert.match(await git("status", "--porcelain"), / M normalised\.ts/u, "fixture leaves stale index stat");
+
+  const repository = new ReloadDirtSnapshotRepository(repoRoot);
+  assert.deepEqual(await repository.listWorktreeChangedPaths("HEAD", ["normalised.ts", "edited.ts"]), ["edited.ts"]);
 });
 
 test("reload snapshots commit without a configured Git identity", async (context) => {

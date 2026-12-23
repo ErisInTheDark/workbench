@@ -100,6 +100,28 @@ test("listing worktree changes hashes only files whose stat differs from the rea
   assert.deepEqual(await repository.listWorktreeChangedPaths(older), ["edited.spy", "older.spy", "staged.spy"]);
 });
 
+test("listing worktree changes ignores line endings autocrlf normalises away, yet keeps ones that change the blob", async context => {
+  const root = await initialiseRepository(context, "sha1", "files");
+  if (!root) return;
+  await git(root, ["config", "core.autocrlf", "true"]);
+  await fs.writeFile(path.join(root, "normalised.ts"), "one\ntwo\n");
+  await fs.writeFile(path.join(root, "edited.ts"), "before\n");
+  await fs.writeFile(path.join(root, "crlf-blob.ts"), "one\r\ntwo\r\n");
+  await git(root, ["add", "normalised.ts", "edited.ts"]);
+  await git(root, ["-c", "core.autocrlf=false", "add", "crlf-blob.ts"]);
+  await git(root, ["commit", "--quiet", "-m", "line endings"]);
+  const head = (await git(root, ["rev-parse", "HEAD"])).trim();
+  // The index keeps the LF size, so Git calls this modified without re-hashing it.
+  await fs.writeFile(path.join(root, "normalised.ts"), "one\r\ntwo\r\n");
+  await fs.writeFile(path.join(root, "edited.ts"), "after\n");
+  await fs.writeFile(path.join(root, "crlf-blob.ts"), "one\ntwo\n");
+  assert.match(await git(root, ["status", "--porcelain"]), / M normalised\.ts/u, "fixture leaves stale index stat");
+
+  const repository = await WorkbenchGitRepository.open(root);
+  assert.deepEqual(await repository.listWorktreeChangedPaths(head), ["crlf-blob.ts", "edited.ts"]);
+  assert.deepEqual(await repository.listWorktreeChangedPaths(head, ["normalised.ts"]), []);
+});
+
 test("worktree snapshots skip re-hashing unchanged untracked files, yet always equal a snapshot taken without the cache", async context => {
   const root = await initialiseRepository(context, "sha1", "files");
   if (!root) return;

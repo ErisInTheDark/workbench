@@ -15,6 +15,7 @@ import { WORKING_TREE_STASH_MESSAGE } from "workbench-shared/workbench/git/worki
 import GitObjectReadSession from "./GitObjectReadSession";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
 import WorkbenchGitHistoryRewriter from "./WorkbenchGitHistoryRewriter";
+import { listDirtyPaths } from "./WorkbenchGitIntegration";
 import gitRepositoryFacts from "./git-repository-facts";
 import { listTreeFileChanges } from "./git-tree-file-changes";
 
@@ -29,10 +30,7 @@ export default class WorkbenchWorkingTreeRepository {
   constructor(readonly git: WorkbenchGitRepository) {}
 
   async summary(): Promise<string[]> {
-    const status = await this.git.run(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"]);
-    return status.split("\0")
-      .filter(Boolean)
-      .map(entry => entry.slice(3));
+    return await listDirtyPaths(this.git);
   }
 
   async read(): Promise<WorkingTreeRepository> {
