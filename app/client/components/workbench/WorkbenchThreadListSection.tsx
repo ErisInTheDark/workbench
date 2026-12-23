@@ -101,6 +101,15 @@ function stackId (place: SectionStackPlace, kind: ThreadListSectionKind) {
   return `${place.folderId ?? ""}:${kind}`;
 }
 
+/**
+ * A section's scroll timeline, named after the section itself: Chrome freezes an animation whose timeline is renamed
+ * under it, so a name must never pass to another section as sections come and go.
+ */
+function sectionTimeline (id: string) {
+  const [folderId, kind] = id.split(":");
+  return `--section-stack-${folderId || "list"}-${kind}`;
+}
+
 export default function WorkbenchThreadListSection ({
   attributes,
   children,
@@ -144,9 +153,10 @@ export default function WorkbenchThreadListSection ({
       <TickText className="self-center font-mono text-[0.68rem] text-fg/muted" text={String(count)} />
     </span>
   );
-  // While a copy shows, its header hides on the same scroll frame, so the two never both show or both miss.
+  // While a copy shows, its header hides on the same scroll frame, so the two never both show or both miss. Keyed by
+  // timeline, like the copies, so a changed timeline starts fresh animations instead of freezing the old ones.
   const realHeader = layout && SCROLL_DRIVEN ? (
-    <span className="flex w-full min-w-0" style={flip("edge-stack-show", layout.timeline, layout.bottom.range)}>
+    <span className="flex w-full min-w-0" key={layout.timeline} style={flip("edge-stack-show", layout.timeline, layout.bottom.range)}>
       <span className="flex w-full min-w-0" style={flip("edge-stack-hide", layout.timeline, layout.top.range)}>
         {header(!dragging && !open)}
       </span>
@@ -162,6 +172,7 @@ export default function WorkbenchThreadListSection ({
           pointer-events-none absolute flex min-w-0 cursor-pointer items-center text-fg/muted transition-colors hover:text-text
           ${headerClassName} ${SCROLL_DRIVEN ? "" : "opacity-0"}
         `}
+        key={layout.timeline}
         onClick={goTo}
         style={{
           [edge]: slot.offset, left: layout.left, width: layout.width,
@@ -180,6 +191,7 @@ export default function WorkbenchThreadListSection ({
     return createPortal(folder && SCROLL_DRIVEN ? (
       <div
         className="absolute inset-x-0"
+        key={folder.timeline}
         style={edge === "bottom"
           ? { bottom: 0, ...flip("edge-stack-show", folder.timeline, folder.bottom) }
           : { top: 0, ...flip("edge-stack-hide", folder.timeline, folder.top, true) }}
@@ -301,7 +313,7 @@ export function StuckSectionHeaders ({ children, list }: { children: ReactNode; 
       const origin = stacks.top.getBoundingClientRect().left;
       const folderTimelines = new Map<HTMLElement, string>();
       const next = new Map<string, StackLayout>();
-      headers.forEach((entry, order) => {
+      for (const entry of headers) {
         const group = headers.filter(other => other.folderId === entry.folderId);
         const index = group.indexOf(entry);
         // A folder's sub-sections stack above a slot for each of the list's own sections.
@@ -310,19 +322,20 @@ export function StuckSectionHeaders ({ children, list }: { children: ReactNode; 
         const top = { offset: index * pitch + margin, range: scroller.clientHeight - padTop - index * pitch };
         let folder: StackLayout["folder"] = null;
         if (entry.folder) {
-          const timeline = folderTimelines.get(entry.folder) ?? `--section-stack-folder-${folderTimelines.size}`;
+          const timeline = `--section-stack-folder-${entry.folderId}`;
           folderTimelines.set(entry.folder, timeline);
           folder = { bottom: bottom.range, timeline, top: padTop + (index + 1) * pitch };
         }
         const box = entry.header.getBoundingClientRect();
-        next.set(entry.id, { bottom, folder, left: box.left - origin, timeline: `--section-stack-${order}`, top, width: box.width });
-      });
+        next.set(entry.id, { bottom, folder, left: box.left - origin, timeline: sectionTimeline(entry.id), top, width: box.width });
+      }
       for (const [folder, timeline] of folderTimelines) folder.style.setProperty("view-timeline-name", timeline);
       stacks.scope([...[...next.values()].map(layout => layout.timeline), ...folderTimelines.values()]);
       setLayouts(previous => sameLayouts(previous, next) ? previous : next);
     };
     /** Which copies stand in for their headers right now. */
     const track = () => {
+      const copies = [stacks.top, stacks.bottom].flatMap(stack => [...stack.querySelectorAll<HTMLElement>(`[${COPY_ID_ATTRIBUTE}]`)]);
       const headers = measuredHeaders(root);
       const first = headers[0]?.header;
       const edges = stackEdges(scroller, root);
@@ -337,7 +350,7 @@ export function StuckSectionHeaders ({ children, list }: { children: ReactNode; 
       }), { bottom: edges.bottom, pitch: headerPitch(first), top: edges.top }) : { bottom: [], top: [] };
       let reachBottom = 0;
       let reachTop = 0;
-      for (const copy of [stacks.top, stacks.bottom].flatMap(stack => [...stack.querySelectorAll<HTMLElement>(`[${COPY_ID_ATTRIBUTE}]`)])) {
+      for (const copy of copies) {
         const [edge, ...rest] = (copy.getAttribute(COPY_ID_ATTRIBUTE) ?? "").split(":");
         const shown = (edge === "top" ? stuck.top : stuck.bottom).includes(rest.join(":"));
         copy.style.pointerEvents = shown ? "auto" : "";
