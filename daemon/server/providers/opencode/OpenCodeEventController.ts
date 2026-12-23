@@ -40,6 +40,8 @@ export interface OpenCodeEventControllerOptions {
     currentTurn(nativeThreadId: string): ActiveTurn | null;
     markExecutionSettled(nativeThreadId: string): void;
     markExecutionStarted(nativeThreadId: string): void;
+    promptCancelled?(nativeThreadId: string, inboxID: string): void;
+    promptDelivered?(nativeThreadId: string, inboxID: string): void;
     recordUsage(nativeThreadId: string, tokens: SessionInfo["tokens"], observedAt: number): ReturnType<OpenCodeThreadOperations["recordUsage"]>;
     refreshUsage(threadId: string): void;
     syncNative(nativeThreadId: string): Promise<{
@@ -209,10 +211,12 @@ export default class OpenCodeEventController {
         return;
       case "session.inbox.cancelled":
         this.syntheticInbox.delete(event.data.inboxID);
+        this.options.threads.promptCancelled?.(sessionID, event.data.inboxID);
         return;
       case "session.inbox.delivered": {
         // A delivered hint would replace the agent's task status with fresh working intent.
         if (this.syntheticInbox.delete(event.data.inboxID)) return;
+        this.options.threads.promptDelivered?.(sessionID, event.data.inboxID);
         const identity = await this.options.threads.syncNative(sessionID);
         if (identity.maintenance) return;
         const turn = identity.turn;

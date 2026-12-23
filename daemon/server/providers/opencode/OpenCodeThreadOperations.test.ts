@@ -72,24 +72,67 @@ test("accepted OpenCode turns save their exact selection once; steers and histor
   }
 });
 
-test("passive Workbench context steers a running prompt's conversation and never touches native instructions", async () => {
-  const synthetic: Array<{ sessionID: string; text: string; delivery: string }> = [];
+/** A session whose inbox moves and synthetic steers are logged in the order they reach OpenCode. */
+function steeringSession(options: { prompt?: () => Promise<object>; update?: () => Promise<void> } = {}) {
+  const calls: string[] = [];
   const owner = operations({
     session: {
-      prompt: async () => ({}),
-      synthetic: async (input: { sessionID: string; text: string; delivery: string }) => { synthetic.push(input); },
+      prompt: options.prompt ?? (async () => ({})),
+      synthetic: async (input: { sessionID: string; text: string; delivery: string }) => {
+        calls.push(`${input.delivery} ${input.sessionID === nativeThreadId ? input.text : "elsewhere"}`);
+      },
+      inbox: {
+        list: async () => [],
+        update: async (input: { sessionID: string; inboxID: string; delivery: string }) => {
+          calls.push(`move ${input.inboxID} to ${input.delivery}`);
+          await options.update?.();
+        },
+      },
       instructions: { entry: { put: async () => assert.fail("context must not change the cached instructions") } },
     },
     message: { list: async () => ({ data: [], cursor: {} }) },
   }, { record: async () => ({ threadId, latestTurnId: turnId }) });
+  const start = async () => {
+    await owner.submit({ threadId, clientMessageId: "go", intent: "newTurn", input: [{ type: "text", text: "go", text_elements: [] }] });
+  };
+  return { calls, owner, start };
+}
+
+test("passive Workbench context steers a running prompt's conversation behind a new turn's own prompt, never touching native instructions", async () => {
+  const { calls, owner, start } = steeringSession();
   const signal = new AbortController().signal;
-  assert.equal(await owner.context.inject({ threadId, text: "notice" }, signal), "unsupported", "no running prompt holds it");
-  await owner.submit({ threadId, clientMessageId: "go", intent: "newTurn", input: [{ type: "text", text: "go", text_elements: [] }] });
-  assert.equal(await owner.context.inject({ threadId, text: "notice" }, signal), "admitted");
-  assert.deepEqual(synthetic.map(({ sessionID, text, delivery }) => ({ sessionID, text, delivery })), [
-    { sessionID: nativeThreadId, text: "notice", delivery: "steer" },
-  ]);
+  assert.equal(await owner.context.inject({ threadId, text: "idle" }, signal), "unsupported", "no running prompt holds it");
+  await start();
+  assert.equal(await owner.context.inject({ threadId, text: "early" }, signal), "admitted");
+  assert.equal(await owner.context.inject({ threadId, text: "later" }, signal), "admitted");
+  // OpenCode promotes pending steers ahead of queued input, all at once in enqueue order: the prompt must be a steer first.
+  assert.deepEqual(calls, ["move msg_go to steer", "steer early", "steer later"]);
   await owner.settle();
+});
+
+test("context still steers when the new turn's prompt was already delivered before it could move", async () => {
+  const { calls, owner, start } = steeringSession({ update: async () => { throw new Error("already delivered"); } });
+  await start();
+  assert.equal(await owner.context.inject({ threadId, text: "notice" }, new AbortController().signal), "admitted");
+  assert.deepEqual(calls, ["move msg_go to steer", "steer notice"]);
+  await owner.settle();
+});
+
+test("a new turn's prompt that is delivered, cancelled, rejected or settled is never moved", async () => {
+  for (const end of ["delivered", "cancelled", "rejected", "settled"] as const) {
+    const rejected = Promise.withResolvers<object>();
+    const { calls, owner, start } = steeringSession({ prompt: async () => end === "rejected" ? rejected.promise : {} });
+    await start();
+    if (end === "delivered") owner.promptDelivered(nativeThreadId, "msg_go");
+    if (end === "cancelled") owner.promptCancelled(nativeThreadId, "msg_go");
+    if (end === "rejected") rejected.reject(new Error("rejected"));
+    if (end === "settled") owner.markExecutionSettled(nativeThreadId);
+    await owner.settle();
+    owner.markExecutionStarted(nativeThreadId);
+    assert.equal(await owner.context.inject({ threadId, text: "notice" }, new AbortController().signal), "admitted", end);
+    assert.deepEqual(calls, ["steer notice"], end);
+    await owner.settle();
+  }
 });
 
 test("a new prompt uses current native folder metadata even when the preceding turn is still cached", async () => {

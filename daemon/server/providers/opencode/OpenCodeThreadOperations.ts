@@ -102,6 +102,8 @@ interface SessionExecution {
   /** Executions settled so far; a wait started before an execution ends compares against it. */
   settlements: number;
   turn: { threadId: WorkbenchThreadId; turnId: WorkbenchTurnId } | null;
+  /** The new turn's queued prompt until OpenCode delivers it: `enqueued` settles once OpenCode holds it, `steered` once it is a steer. */
+  pendingPrompt: { id: string; enqueued: Promise<void>; steered?: Promise<void> } | null;
   eventSequence: number;
   intentVersion: number;
   admission: Promise<void> | null;
@@ -250,11 +252,31 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
       const execution = this.execution(binding.nativeThreadId);
       if (!execution.active || execution.kind !== "prompt") return "unsupported";
       const client = await this.options.acquire();
+      await this.steerPendingPrompt(client, binding.nativeThreadId, execution);
       signal?.throwIfAborted();
       await client.session.synthetic({ sessionID: binding.nativeThreadId, text: input.text, delivery: "steer", resume: false });
       return "admitted";
     },
   };
+
+  /**
+   * OpenCode promotes pending steers ahead of queued input, all together in enqueue order; a context steer would otherwise
+   * replace a new turn's still-queued prompt in the model's first request. As a steer the earlier prompt is promoted first.
+   */
+  private async steerPendingPrompt(client: WorkbenchOpenCodeClient, sessionID: string, execution: SessionExecution) {
+    const pending = execution.pendingPrompt;
+    if (!pending) return;
+    // Concurrent context shares one move, so none of it reaches OpenCode before the prompt is a steer.
+    pending.steered ??= pending.enqueued.then(async () => {
+      if (execution.pendingPrompt !== pending) return;
+      try {
+        await client.session.inbox.update({ sessionID, inboxID: pending.id, delivery: "steer" }, { signal: this.options.signal });
+      } catch {
+        // OpenCode delivered it first, so the context already follows it.
+      }
+    });
+    await pending.steered;
+  }
 
   /** Accepted input is never undone because background context could not be collected. */
   private async collectInputContext(threadId: WorkbenchThreadId, trigger: WorkbenchContextTrigger) {
@@ -628,9 +650,11 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
         delivery,
         metadata,
       }, { signal: this.options.signal });
+      execution.pendingPrompt = { id: messageId, enqueued: providerRequest.then(() => undefined, () => undefined) };
       this.trackPrompt(providerRequest, promptOwner, binding.nativeThreadId, messageId);
     } catch (error) {
       resolvePromptOwner(null);
+      if (execution.pendingPrompt?.id === messageId) execution.pendingPrompt = null;
       const failure = openCodeFailure("prompt", error);
       if (admittedSteer) {
         this.deletePendingSteer(admittedSteer);
@@ -1070,9 +1094,24 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
     execution.active = true;
   }
 
+  /** OpenCode delivered or cancelled an inbox item; a new turn's prompt that left the inbox needs no move. */
+  promptDelivered(nativeThreadId: string, inboxID: string) {
+    this.forgetPendingPrompt(nativeThreadId, inboxID);
+  }
+
+  promptCancelled(nativeThreadId: string, inboxID: string) {
+    this.forgetPendingPrompt(nativeThreadId, inboxID);
+  }
+
+  private forgetPendingPrompt(nativeThreadId: string, inboxID: string) {
+    const execution = this.executions.get(nativeThreadId);
+    if (execution?.pendingPrompt?.id === inboxID) execution.pendingPrompt = null;
+  }
+
   markExecutionSettled(nativeThreadId: string) {
     const execution = this.execution(nativeThreadId);
     execution.active = false;
+    execution.pendingPrompt = null;
     execution.settlements++;
     for (const waiter of this.settlementWaiters.get(nativeThreadId) ?? []) waiter();
   }
@@ -1136,7 +1175,9 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
   private execution(nativeThreadId: string) {
     let execution = this.executions.get(nativeThreadId);
     if (!execution) {
-      execution = { active: false, kind: "prompt", settlements: 0, turn: null, eventSequence: -1, intentVersion: 0, admission: null };
+      execution = {
+        active: false, kind: "prompt", settlements: 0, turn: null, pendingPrompt: null, eventSequence: -1, intentVersion: 0, admission: null,
+      };
       this.executions.set(nativeThreadId, execution);
     }
     return execution;
@@ -1183,6 +1224,7 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
       );
       if (inbox.some(item => item.id === messageId)) return;
       const execution = this.execution(nativeThreadId);
+      if (execution.pendingPrompt?.id === messageId) execution.pendingPrompt = null;
       if (execution.turn?.turnId === resolvedOwner.turnId) execution.active = false;
       await this.options.observe({
         turnStarted: null,
