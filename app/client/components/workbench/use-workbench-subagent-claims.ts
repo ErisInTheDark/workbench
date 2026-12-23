@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchSubagentClaims: one direct child's active claim count with its name, colour identity, and title.
- * - useWorkbenchSubagentClaims: subscribe to a parent's direct-child claims from its listing member; the result keeps its
+ * - useWorkbenchSubagentClaims: subscribe to a parent's direct-child claims from its listing member's row; the result keeps its
  *   identity until the claims change.
  */
 "use client";
@@ -37,12 +37,12 @@ export function useWorkbenchSubagentClaims(parentThreadId: string | null) {
   }, [members, parentThreadId]);
 }
 
-/** Subagents are never listed themselves; each parent member carries its direct children's claims. */
+/** Subagents are never listed themselves; each parent member's row carries its direct children's claims. */
 function selectClaims(members: WorkbenchThreadListing["members"], parentThreadId: string | null): readonly WorkbenchSubagentClaims[] {
   if (!parentThreadId) return NO_CLAIMS;
-  const member = Object.values(members).find(candidate => candidate.ref.kind === "thread"
-    && candidate.ref.threadId === parentThreadId && candidate.subagentClaims);
-  return member?.subagentClaims?.length ? member.subagentClaims
+  const claims = Object.values(members).flatMap(({ ref }) => ref.kind === "thread" && ref.threadId === parentThreadId
+    && ref.row.entryKind === "thread" && ref.row.subagentClaims?.length ? [ref.row.subagentClaims] : [])[0];
+  return claims ? claims
     .map(({ claimedPaths: _paths, ...claim }) => ({ ...claim, claimCount: getWorkbenchSubagentClaimCount({ ...claim, claimedPaths: _paths }) }))
     .sort((left, right) => left.name.localeCompare(right.name) || left.threadId.localeCompare(right.threadId)) : NO_CLAIMS;
 }

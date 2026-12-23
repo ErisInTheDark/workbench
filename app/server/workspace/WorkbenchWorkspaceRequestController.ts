@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchWorkspaceRequestController: own one app caller's named query interests (incl. retargetable thread summary batches each daemon answers whole, projected once per burst of answers, project selections and rows, and folder peer sync) and publication fences; thread rows carry the app's pins and snoozes; promoted threads join their parent's home folder once; parents' observations gain their children from other daemons; threads networked beyond this app's reach open only as summaries.
+ * - default WorkbenchWorkspaceRequestController: own one app caller's named query interests (incl. retargetable thread summary batches each daemon answers whole, projected once per burst of answers, project selections and rows, and folder peer sync) and publication fences; a new sidebar listing waits briefly for every reachable daemon's rows; thread rows carry the app's pins and snoozes; promoted threads join their parent's home folder once; parents' observations gain their children from other daemons; threads networked beyond this app's reach open only as summaries.
  */
 import {
   RETARGETABLE_QUERY_KINDS, WorkspaceObserveSchema, WorkspaceReleaseSchema, WorkspaceRetargetSchema, applyThreadSummariesPatch,
@@ -82,6 +82,11 @@ type Payload = {
 type Observation = ReturnType<WorkbenchDaemonSource["observe"]>;
 /** How long a networked-thread check waits for the thread's summary before refusing. */
 const SUMMARY_TIMEOUT_MS = 10_000;
+/**
+ * How long a new sidebar listing waits for daemons still answering, so rows land in their sections at once instead of
+ * reshuffling as each daemon answers; a slow daemon's rows then join as they arrive.
+ */
+const FIRST_ROWS_WAIT_MS = 300;
 type Json = z.infer<ReturnType<typeof z.json>>;
 interface Interest {
   request: WorkspaceObserve;
@@ -97,6 +102,8 @@ interface Interest {
   summaryBatches: Map<DaemonId, Observation>;
   /** `projectThreads`: the full rows behind the published membership; layout edits resolve against them. */
   threadRows: readonly WorkbenchProjectedThreadRow[];
+  /** `projectThreads`: its first rows still wait for every reachable daemon, up to `FIRST_ROWS_WAIT_MS`. */
+  holdingFirstRows: boolean;
   gitPeers: ReturnType<WorkbenchGitPeerSync["observe"]> | null;
 }
 interface TranscriptSubscription {
@@ -188,6 +195,8 @@ export default class WorkbenchWorkspaceRequestController {
     log: ProcessLogPort;
     /** Runs deferred batch projections once per event-loop turn; defaults to `setImmediate`. */
     schedule?: (run: () => void) => void;
+    /** Runs `run` after `ms`, returning its cancel; defaults to `setTimeout`. */
+    delay?: (ms: number, run: () => void) => () => void;
   }) {}
 
   async layout(input: WorkspaceLayoutRequest) {
@@ -587,7 +596,7 @@ export default class WorkbenchWorkspaceRequestController {
     if (existing) this.retire(existing);
     const interest: Interest = {
       request, opening: true, stop: [], sources: new Map(), owner: null, thread: null,
-      summaryBatches: new Map(), threadRows: [], gitPeers: null,
+      summaryBatches: new Map(), threadRows: [], holdingFirstRows: false, gitPeers: null,
       value: { ...this.initial(request), subscriptionId: request.subscriptionId, generation: request.generation, revision: 0 },
     };
     this.interests.set(request.subscriptionId, interest);
@@ -658,11 +667,21 @@ export default class WorkbenchWorkspaceRequestController {
         interest.stop.push(this.options.workspace.subscribe(refresh),
           this.options.workspace.retain({ summaries: true, placement: true }));
         break;
-      case "projectThreads":
+      case "projectThreads": {
+        interest.holdingFirstRows = true;
+        const delay = this.options.delay ?? ((ms, run) => {
+          const timer = setTimeout(run, ms);
+          return () => clearTimeout(timer);
+        });
         interest.stop.push(this.options.workspace.subscribe(refresh),
           this.options.presentation.subscribe(refresh), this.options.workspace.retain(),
-          this.options.launches?.subscribe(refresh) ?? (() => {}));
+          this.options.launches?.subscribe(refresh) ?? (() => {}),
+          delay(FIRST_ROWS_WAIT_MS, () => {
+            interest.holdingFirstRows = false;
+            refresh();
+          }));
         break;
+      }
       case "projectSelection":
         interest.stop.push(this.options.workspace.subscribe(refresh),
           this.options.sources.subscribe(refresh), this.options.workspace.retain());
@@ -1452,6 +1471,11 @@ export default class WorkbenchWorkspaceRequestController {
     const discoveryPending = !projects.length && (workspace.catalogues.length === 0
       || workspace.catalogues.some(source => source.phase === "pending" || source.phase === "stale"));
     const failure = projects.find(project => project.failure)?.failure ?? null;
+    if (interest.holdingFirstRows) {
+      // Daemons without a source cannot answer, so only reachable ones are waited on.
+      if (discoveryPending || projects.some(project => project.phase === "pending" && interest.sources.has(project.location.daemonId))) return;
+      interest.holdingFirstRows = false;
+    }
     this.update(interest, { kind: "projectThreads",
       phase: !discoveryPending && projects.every(project => project.phase === "current") ? "current"
         : rows.length ? "stale" : failure ? "failed" : "pending",

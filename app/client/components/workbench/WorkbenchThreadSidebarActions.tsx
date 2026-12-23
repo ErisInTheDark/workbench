@@ -51,11 +51,6 @@ function targetForEntry(entry: ThreadListEntry): Extract<WorkbenchThreadTarget, 
     : { kind: "provider", threadId: entry.threadId };
 }
 
-/** A listed thread whose row has not loaded only knows its identity, so its menu offers what needs nothing more. */
-function getPendingThreadContextMenu(threadId: string, title: string): WorkbenchContextMenuDefinition {
-  return { id: `thread:${threadId}`, items: [copyIdMenuItem(threadId)], label: `Thread actions for ${title}`, placementScope: "thread-list" };
-}
-
 function boundedFolderMutationError(error: unknown) {
   return (error instanceof Error ? error.message : "The thread folder mutation failed.").slice(0, 500);
 }
@@ -75,7 +70,6 @@ interface WorkbenchThreadSidebarActionsValue {
   error: string;
   getThreadContextMenu: (entry: ThreadListEntry, ownerProjectId: ProjectId) => WorkbenchContextMenuDefinition;
   getThreadContextMenuFor: (entry: ThreadListEntry) => WorkbenchContextMenuDefinition | null;
-  getPendingThreadContextMenu: (threadId: string, title: string) => WorkbenchContextMenuDefinition;
   onAction: (entry: ThreadListEntry, action: ThreadRowAction, ownerProjectId: ProjectId) => void;
   onActionFor: (entry: ThreadListEntry, action: ThreadRowAction) => void;
   /** Show a sidebar failure the caller detected itself. */
@@ -376,7 +370,6 @@ function WorkbenchThreadSidebarActionsProvider({
     autoFocusFolderId,
     error: actionError,
     getThreadContextMenu,
-    getPendingThreadContextMenu,
     getThreadContextMenuFor: (entry) => {
       const row = qualifiedForEntry(entry);
       return row ? getThreadContextMenu(entry, row.location.projectId, row.location, row.logicalProjectId) : null;

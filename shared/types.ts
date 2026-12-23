@@ -1368,8 +1368,11 @@ export interface WorkbenchThreadListing {
   status: { listed: boolean; loading: boolean; error: string; settled: boolean };
 }
 
-/** A listed member's identity, without the title and activity that change while it works. */
-export type WorkbenchThreadListingSlot = Omit<import("./workbench/workspace/workspace-observation").WorkspaceThreadMember, "title" | "activityAt">;
+type ListedMember = import("./workbench/workspace/workspace-observation").WorkspaceThreadMember;
+/** A listed member's identity, without the title, activity and row that change while it works. */
+export type WorkbenchThreadListingSlot = Omit<ListedMember, "title" | "activityAt" | "ref"> & {
+  ref: Exclude<ListedMember["ref"], { kind: "thread" }> | Omit<Extract<ListedMember["ref"], { kind: "thread" }>, "row">;
+};
 
 /** What the combined list is made of: placement plus member identities, unchanged by thread activity. */
 export interface WorkbenchThreadListingStructure {

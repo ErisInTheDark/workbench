@@ -167,7 +167,7 @@ function rowFor(rows: readonly WorkbenchLogicalThreadRow[], key: string) {
   return threadRowLookup(rows).logical.get(key) ?? null;
 }
 
-/** One listed row by placement key: its member (title, activity) and its loaded row, null while its summary is pending. */
+/** One listed row by placement key: its member and its row, null only while a draft's presentation draft is pending. */
 useThreads.row = function useThreadsRow(key: string) {
   const store = useSidebarStore();
   const kept = useRef<{ member: WorkspaceThreadMember | null; row: WorkbenchLogicalThreadRow | null } | null>(null);

@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - useForwardedSubagentIds: a parent row's forwarded children, from its listing member; keeps its identity until they change.
+ * - useForwardedSubagentIds: a parent row's forwarded children, from its listing member's row; keeps its identity until they change.
  * - default WorkbenchForwardedSubagentRows: a parent row grouped with its forwarded subagents held under it, their details
  *   read from the subagent tab details setting; those not needing attention can tuck behind a centred toggle that opens
  *   upward and remembers being opened. The holder, each row and the parent's styling ease in and out as subagents come,
@@ -41,9 +41,8 @@ export function useForwardedSubagentIds(parentThreadId: string | null) {
   const members = useSyncExternalStore(store?.subscribeListing ?? EMPTY_SUBSCRIBE, getMembers, getMembers);
   const kept = useRef<readonly WorkbenchThreadId[]>(NONE);
   return useMemo(() => {
-    const member = parentThreadId ? Object.values(members).find(candidate => candidate.ref.kind === "thread"
-      && candidate.ref.threadId === parentThreadId && candidate.forwardedSubagents?.length) : undefined;
-    const next = member?.forwardedSubagents ?? NONE;
+    const next = (parentThreadId ? Object.values(members).flatMap(({ ref }) => ref.kind === "thread" && ref.threadId === parentThreadId
+      && ref.row.entryKind === "thread" && ref.row.forwardedSubagents?.length ? [ref.row.forwardedSubagents] : [])[0] : undefined) ?? NONE;
     if (!areDeeplyEqual(kept.current, next)) kept.current = next;
     return kept.current;
   }, [members, parentThreadId]);

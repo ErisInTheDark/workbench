@@ -702,8 +702,9 @@ test("merged project rows keep priority and lifecycle layers across daemon folde
   assert.deepEqual(foldered.placement.homeFolders?.map(folder => [folder.title, titles(folder.keys), folder.beforeKey]),
     [["Pair", ["attention", "working"], HomeFolders.itemKey(otherId)]]);
   assert.deepEqual(byKey.get(membership.placement.main[1]!)?.ref, { kind: "draft", draftId: "00000000-0000-4000-8000-000000000001" });
+  // A thread member draws from its own row, so the browser never waits on its summary for it.
   for (const [index, member] of membership.members.entries()) {
-    assert.deepEqual(materializeWorkspaceThreadRow(member, rows[index]!.entry), rows[index]);
+    assert.deepEqual(materializeWorkspaceThreadRow(member, member.ref.kind === "thread" ? member.ref.row : rows[index]!.entry), rows[index]);
   }
   const snoozedWork = projectWorkbenchThreadMembership(rows.map(row =>
     row.entry.entryKind === "thread" && !row.entry.metadata.archived && row.entry.title === "working"
@@ -713,7 +714,7 @@ test("merged project rows keep priority and lifecycle layers across daemon folde
   assert.deepEqual(titles(snoozedWork.placement.main), ["claimed", "draft", "attention", "complete"]);
   assert.deepEqual(itemTitles(snoozedWork.placement.snoozed), ["snoozed"]);
 
-  // A browser's settled page lists only that much history, and a parent's member carries its row's subagent claims and
+  // A browser's settled page lists only that much history, and a parent's member row carries its subagent claims and
   // forwarded children.
   const parentIndex = rows.findIndex(row => row.entry.title === "claimed");
   const parent = rows[parentIndex]!;
@@ -730,9 +731,10 @@ test("merged project rows keep priority and lifecycle layers across daemon folde
   assert.deepEqual(closed.placement.settled, []);
   assert.equal(closed.placement.settledCount, 1);
   assert.ok(!closedTitles.includes("settled"), "closed history stays app-side");
-  assert.deepEqual(closed.members.find(member => member.title === "claimed")?.subagentClaims?.map(claim => claim.claimedPaths), [["child.ts"]]);
-  assert.deepEqual(closed.members.find(member => member.title === "claimed")?.forwardedSubagents, forwardedSubagents);
-  assert.ok(closed.members.every(member => member.title === "claimed" || !member.forwardedSubagents), "only the parent carries them");
+  const parentRow = closed.members.find(member => member.title === "claimed")?.ref;
+  assert.ok(parentRow?.kind === "thread" && parentRow.row.entryKind === "thread");
+  assert.deepEqual(parentRow.row.subagentClaims?.map(claim => claim.claimedPaths), [["child.ts"]]);
+  assert.deepEqual(parentRow.row.forwardedSubagents, forwardedSubagents);
   const open = projectWorkbenchThreadMembership(claimed, snapshot, { settledLimit: 5 });
   assert.ok(open.members.some(member => member.title === "settled"));
 });

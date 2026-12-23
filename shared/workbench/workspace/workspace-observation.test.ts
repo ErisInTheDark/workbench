@@ -66,7 +66,7 @@ test("peer commit updates preserve unchanged rows at both observation hops", () 
 const member = (activityAt: number) => ({
   key: `observed/${location.daemonId}/${location.projectId}/thread:${threadId}`, homeKey: null, logicalProjectId: null,
   location, hostname: "host", rootPath: "C:/project", title: "thread", activityAt,
-  ref: { kind: "thread", threadId, provider: "codex" },
+  ref: { kind: "thread", threadId, provider: "codex", row: entry(activityAt) },
 });
 const membership = (activityAt: number) => WorkspaceObservationSchema.parse({
   kind: "projectThreads", subscriptionId, generation: 1, revision: 1, phase: "current", failure: null,
@@ -86,7 +86,7 @@ test("a member's activity tick ships that member's changed field, not the member
   const delta = diffObservationValue(membership(10_000), membership(20_000), shape)!;
   const updates = delta.objects?.data?.collections?.members?.update ?? [];
   assert.equal(updates.length, 1);
-  assert.deepEqual(updates[0]?.delta, { set: { activityAt: 20_000 } });
+  assert.ok(!JSON.stringify(updates[0]?.delta).includes("\"title\""), "the member's unchanged row fields stay home");
   assert.deepEqual(follow(membership(10_000), delta, shape), membership(20_000));
 });
 

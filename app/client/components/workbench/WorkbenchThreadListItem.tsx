@@ -2,7 +2,7 @@
  * Exports:
  * - default WorkbenchThreadListItem: render a thread row or disclosure body with shared status (optionally led by a label), the details its
  *   status shows per the thread details setting, optional action slot, navigation and context menu.
- * - WorkbenchPendingThreadListItem: render a placed row's title and activity with a loading status until its summary lands, with an identity-only context menu.
+ * - WorkbenchPendingThreadListItem: render a placed draft's title and activity with a loading status until its presentation draft lands.
  * Status derivation is shared through thread-entry-presentation.
  */
 "use client";
@@ -49,15 +49,13 @@ import { SIDEBAR_MOTION_KEY_ATTRIBUTE } from "./sidebar/SidebarMotionController"
 import { swapMotionClassName, textSwapMotionClassName } from "../../tailwind/enter-motion-classes";
 import ThreadAgentName, { ThreadAgentNamedTitle, useLeadingAgentName } from "./thread-view/ThreadAgentName";
 /**
- * A placed row whose thread summary has not landed: its title and activity show at once, a spinner holds the status
- * slot, and badges, actions and tooltip details wait for the summary. Its identity-only menu works meanwhile, so a
- * row whose summary never lands can still be identified.
+ * A placed draft whose presentation draft has not landed: its title and activity show at once, a spinner holds the
+ * status slot, and badges and actions wait for the draft. Listed threads carry their rows, so they never show this.
  */
-export function WorkbenchPendingThreadListItem({ activityAt, compact = false, contextMenu = null, href, motionKey, project, title }: {
+export function WorkbenchPendingThreadListItem({ activityAt, compact = false, href, motionKey, project, title }: {
   activityAt: number;
-  /** Lay out like the compact row it becomes, so the row keeps its height when its summary lands. */
+  /** Lay out like the compact row it becomes, so the row keeps its height when its draft lands. */
   compact?: boolean;
-  contextMenu?: WorkbenchContextMenuDefinition | null;
   href?: string;
   motionKey?: string;
   project?: WorkbenchProjectOption | WorkbenchLogicalProject;
@@ -67,15 +65,13 @@ export function WorkbenchPendingThreadListItem({ activityAt, compact = false, co
   return (
     <li className="group/thread-row relative isolate m-0 min-h-11 list-none md:min-h-0" aria-busy="true"
       {...(motionKey ? { [SIDEBAR_MOTION_KEY_ATTRIBUTE]: motionKey } : {})}>
-      <ContextMenuCapability menu={contextMenu}>
-        <a
-          data-workbench-sidebar-thread-link="true"
-          href={href}
-          tabIndex={-1}
-          aria-label={`${project ? `${"matchKey" in project ? project.label : project.id}, ` : ""}${title}, loading`}
-          className="absolute inset-0 z-10 cursor-pointer rounded-[0.8rem] border border-transparent outline-none"
-        />
-      </ContextMenuCapability>
+      <a
+        data-workbench-sidebar-thread-link="true"
+        href={href}
+        tabIndex={-1}
+        aria-label={`${project ? `${"matchKey" in project ? project.label : project.id}, ` : ""}${title}, loading`}
+        className="absolute inset-0 z-10 cursor-pointer rounded-[0.8rem] border border-transparent outline-none"
+      />
       {compact ? (
         // A loaded compact row is as tall as its action button's cell, which this row lacks.
         <div className="pointer-events-none relative z-10 grid min-h-11 min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center py-1 pr-2 pl-2">

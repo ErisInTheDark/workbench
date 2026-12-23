@@ -108,7 +108,9 @@ export default class ThreadSidebarClient implements WorkbenchThreadSidebarStore 
       && status === previous.status && next.archivedCount === previous.archivedCount) return;
     this.listing = { members, rows, status, archivedCount: next.archivedCount, ...(placement ? { placement } : {}) };
     const slots = reuseEntries(this.structure.slots, Object.fromEntries(Object.entries(members)
-      .map(([key, { title: _title, activityAt: _activityAt, ...slot }]) => [key, slot])));
+      .map(([key, { title: _title, activityAt: _activityAt, ref, ...slot }]) => [key, {
+        ...slot, ref: ref.kind === "thread" ? { kind: ref.kind, threadId: ref.threadId, provider: ref.provider } : ref,
+      }])));
     if (slots !== this.structure.slots || placement !== this.structure.placement) {
       this.structure = { slots, ...(placement ? { placement } : {}) };
     }

@@ -236,7 +236,7 @@ export type WorkbenchProjectedThreadRow = Omit<WorkbenchLogicalThreadRow, "logic
   logicalProjectId: LogicalProjectId | null;
 };
 
-/** A row's listing: location plus the basics shown before its summary lands. */
+/** A row's listing: its location, and a thread's lean row so it draws without waiting on its summary. */
 export function projectWorkspaceThreadMember(row: WorkbenchProjectedThreadRow): WorkspaceThreadMember {
   const { entry } = row;
   return {
@@ -250,7 +250,7 @@ export function projectWorkspaceThreadMember(row: WorkbenchProjectedThreadRow): 
         kind: "draft", draftId: entry.draft.draftId,
         ...(entry.draft.launching ? { launching: true } : {}), ...(entry.draft.uploading ? { uploading: true } : {}),
       }
-      : { kind: "thread", threadId: entry.threadId, provider: entry.provider },
+      : { kind: "thread", threadId: entry.threadId, provider: entry.provider, row: entry },
   };
 }
 
@@ -362,7 +362,7 @@ function tuckWorkingThreads(
 
 /**
  * Only what the sidebar shows crosses to the browser: settled threads up to the page it asked for, and no subagent
- * rows. A parent carries its direct subagents' active claims instead, which its badge and tooltip read.
+ * rows. A parent's row carries its direct subagents' active claims and forwarded children instead.
  */
 function listedMembership(
   rows: readonly WorkbenchProjectedThreadRow[],
@@ -383,14 +383,7 @@ function listedMembership(
   const members = rows.flatMap(row => {
     if (row.entry.entryKind === "subagent") return [];
     const member = projectWorkspaceThreadMember(row);
-    if (member.homeKey !== null && !listed.has(member.homeKey)) return [];
-    if (row.entry.entryKind !== "thread") return [member];
-    const { subagentClaims, forwardedSubagents } = row.entry;
-    return [subagentClaims?.length || forwardedSubagents?.length ? {
-      ...member,
-      ...(subagentClaims?.length ? { subagentClaims } : {}),
-      ...(forwardedSubagents?.length ? { forwardedSubagents } : {}),
-    } : member];
+    return member.homeKey !== null && !listed.has(member.homeKey) ? [] : [member];
   });
   return {
     members,
@@ -398,7 +391,7 @@ function listedMembership(
   };
 }
 
-/** A member as a sidebar row once its detail is known: the thread's summary row, or the draft's presentation row. */
+/** A member as a sidebar row: a thread with the row it carries, a draft with its presentation row. */
 export function materializeWorkspaceThreadRow(
   member: WorkspaceThreadMember,
   entry: WorkbenchThreadSidebarRow,

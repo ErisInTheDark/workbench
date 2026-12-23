@@ -303,6 +303,60 @@ test("changing a row selection retargets each daemon's rows in place and reaches
   assert.equal(f.deltas.at(-1)?.subscriptionId, subscriptionId);
 });
 
+test("a new listing waits for every reachable daemon's rows, publishing once, or what it has when the wait runs out", async context => {
+  const logicalId = LogicalProjectIdSchema.parse(randomUUID());
+  const projectId = ProjectIdSchema.parse("shared");
+  const daemons = ["fast", "slow", "offline"].map(() => DaemonIdSchema.parse(randomUUID()));
+  const answers = new Map<string, { phase: string; value: object | null }>();
+  const listeners = new Map<string, () => void>();
+  const answer = (daemonId: string, title: string) => {
+    answers.set(daemonId, { phase: "current", value: { kind: "projectThreads", projects: [{ projectId, phase: "current", failure: null,
+      sidebar: { projectId, revision: 1, displayOrder: {}, error: null, freshness: "fresh", entries: [{
+        activityAt: 1_000, entryKind: "thread", provider: "codex", threadId: WorkbenchThreadIdSchema.parse(`${title}-thread`),
+        lifecycle: { kind: "working", reason: "acceptedIntent", settled: false, agent: { agentStatus: "working" } },
+        metadata: { archived: false, pinned: false, snoozed: false }, title,
+      }] } }] } });
+    listeners.get(daemonId)?.();
+  };
+  // The offline daemon has no source, so nothing waits on it.
+  const sources = daemons.slice(0, 2).map(id => ({ id, available: true, observe: (_query: object, listener: () => void) => {
+    listeners.set(id, listener);
+    return { getSnapshot: () => ({ failure: null, ...answers.get(id) ?? { phase: "pending", value: null } }),
+      retarget: () => {}, release: () => {} };
+  } }));
+  const timers: Array<() => void> = [];
+  const open = async () => {
+    const f = await fixture(context, { get: id => sources.find(source => source.id === id) }, undefined,
+      { delay: (_ms, run) => { timers.push(run); return () => {}; } });
+    const snapshot = f.workspace.getSnapshot();
+    context.mock.method(f.workspace, "getSnapshot", () => ({ ...snapshot, projects: [{
+      id: logicalId, matchKey: logicalId, label: "shared", locations: daemons.map(daemonId => ({ target: { daemonId, projectId },
+        daemonId, hostname: daemonId, name: "shared", rootPath: "/shared", project: null })),
+    }] }));
+    const value = f.owner.observe({ subscriptionId: randomUUID(), generation: 1,
+      query: { kind: "projectThreads", projects: [{ kind: "logical", projectId: logicalId }] } });
+    return { f, value };
+  };
+  const titles = (value: WorkspaceObservation) => value.kind === "projectThreads" ? value.data.members.map(member => member.title).sort() : [];
+
+  answer(daemons[0]!, "fast");
+  const waited = await open();
+  assert.equal(waited.value.phase, "pending", "a partial listing is not shown");
+  assert.deepEqual(titles(waited.value), []);
+  answer(daemons[1]!, "slow");
+  assert.equal(waited.f.deltas.length, 1, "both daemons' rows arrive in one publish");
+  assert.deepEqual(titles(waited.f.updates.at(-1)!), ["fast", "slow"]);
+
+  answers.delete(daemons[1]!);
+  timers.length = 0;
+  const timedOut = await open();
+  assert.equal(timedOut.f.deltas.length, 0);
+  for (const run of timers) run();
+  assert.deepEqual(titles(timedOut.f.updates.at(-1)!), ["fast"], "the wait is bounded");
+  answer(daemons[1]!, "slow");
+  assert.deepEqual(titles(timedOut.f.updates.at(-1)!), ["fast", "slow"]);
+});
+
 test("peer previews route first-three and full-history demand to the selected checkout and release both", async context => {
   const daemonId = DaemonIdSchema.parse(randomUUID());
   const peer = { daemonId: DaemonIdSchema.parse(randomUUID()), projectId: ProjectIdSchema.parse("peer") };
@@ -355,7 +409,11 @@ async function fixture(
   context: TestContext,
   daemons?: { get(daemonId: string): object | undefined; attached?: object; all?(): object[] },
   owners?: Partial<Pick<WorkbenchWorkspaceThreads, "observe" | "withThread">>,
-  { schedule = queueMicrotask }: { schedule?: (run: () => void) => void } = {},
+  {
+    schedule = queueMicrotask,
+    // Listings answer at once unless a test drives the first-rows wait itself.
+    delay = (_ms, run) => { run(); return () => {}; },
+  }: { schedule?: (run: () => void) => void; delay?: (ms: number, run: () => void) => () => void } = {},
 ) {
   const temporary = await WorkbenchTemporaryDirectory.create("workspace-request-owner-");
   const directory = temporary.path;
@@ -410,6 +468,7 @@ async function fixture(
     },
     log: entry => warnings.push(plainProcessLog(entry)),
     schedule,
+    delay,
   });
   context.after(async () => {
     owner.dispose(); placements.dispose(); threads.dispose(); workspace.dispose(); sources.dispose();

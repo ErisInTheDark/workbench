@@ -581,14 +581,12 @@ export default class VisWorld {
     };
   }
 
-  /** As the app server's membership projection builds it, carrying the parent row's forwarded children. */
+  /** As the app server's membership projection builds it, carrying the row with its forwarded children folded on. */
   private member({ folder, row, key }: VisThread) {
-    const forwarded = row.entryKind === "thread" ? row.forwardedSubagents ?? [] : [];
     return {
       key, homeKey: key, logicalProjectId: folder.logicalProjectId, location: { daemonId: folder.daemon.id, projectId: folder.projectId },
       hostname: folder.daemon.hostname, rootPath: folder.input.path, title: row.title, activityAt: row.activityAt,
-      ref: { kind: "thread" as const, threadId: row.threadId, provider: row.provider },
-      ...(forwarded.length ? { forwardedSubagents: forwarded } : {}),
+      ref: { kind: "thread" as const, threadId: row.threadId, provider: row.provider, row },
     };
   }
 

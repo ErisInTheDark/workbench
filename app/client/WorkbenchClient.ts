@@ -485,9 +485,11 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
       ? snapshot.value?.data ?? null : null;
   }
 
+  /** A pending listing holds no rows yet, only the server's empty start; it reads as loading, never as an empty list. */
   function visibleRows() {
+    const current = rows?.getSnapshot();
     return usableRows(rows) ?? previousRows?.getSnapshot().value?.data
-      ?? rows?.getSnapshot().value?.data ?? null;
+      ?? (current?.phase === "pending" ? null : current?.value?.data) ?? null;
   }
 
   /** Listed members: the main list's, then archived page members it does not already hold. */
@@ -498,7 +500,7 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
     return { main, archivedMembers };
   }
 
-  /** Members whose detail is known, as rows: thread summaries that have landed, and listed presentation drafts. */
+  /** Members as rows: every thread from the row it carries, and drafts whose presentation draft has landed. */
   function materializeRows(members: readonly WorkspaceThreadMember[]): WorkbenchProjectedThreadRow[] {
     const logical = projectFacts()?.projects ?? [];
     return members.flatMap(member => {
@@ -510,22 +512,11 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
             projectPresentationDraftRow(draft, logical,
               member.ref.uploading ? "uploading" : member.ref.launching ? "connecting" : null).entry)] : [];
       }
-      const located = threadSummaries.get(member.ref.threadId);
-      return located ? [materializeWorkspaceThreadRow(member, located.summary.row)] : [];
+      return [materializeWorkspaceThreadRow(member, member.ref.row)];
     });
   }
 
-  let summaryRefreshQueued = false;
-  /** One batch delivers many summaries at once; re-project the sidebar once per task, not once per thread. */
-  function summaryLanded() {
-    if (summaryRefreshQueued) return;
-    summaryRefreshQueued = true;
-    queueMicrotask(() => {
-      summaryRefreshQueued = false;
-      factsChanged();
-    });
-  }
-
+  /** Listed threads keep their summaries leased for their facts, which rows read straight from the summary store. */
   function syncMemberLeases(members: readonly WorkspaceThreadMember[]) {
     const wanted = new Set<string>(members.flatMap(member => member.ref.kind === "thread" ? [member.ref.threadId] : []));
     for (const [threadId, release] of memberLeases) {
@@ -534,7 +525,7 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
       memberLeases.delete(threadId);
     }
     for (const threadId of wanted) {
-      if (!memberLeases.has(threadId)) memberLeases.set(threadId, threadSummaries.subscribe(threadId, summaryLanded));
+      if (!memberLeases.has(threadId)) memberLeases.set(threadId, threadSummaries.subscribe(threadId, () => {}));
     }
   }
 
@@ -661,7 +652,7 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
       const logicalRows = materializeRows(listed).filter(
         (item): item is WorkbenchLogicalThreadRow => item.logicalProjectId !== null);
       const threadsError = rows?.getSnapshot().failure ?? threads.threadsError;
-      const isThreadsLoading = !!rows && !rows.getSnapshot().value;
+      const isThreadsLoading = !!rows && !rowData;
       // A folder whose daemon failed has answered too; only folders still loading keep the listing unsettled.
       const current = rows?.getSnapshot();
       if (current?.value && current.value !== rowsUnsettledValue && current.phase !== "pending"

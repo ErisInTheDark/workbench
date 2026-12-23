@@ -8,6 +8,7 @@ import {
 import type { WorkbenchThreadSidebarRowSnapshot as WorkbenchThreadSidebarSnapshot } from "workbench-shared/workbench/thread/thread-sidebar-row";
 import type { WorkspaceThreadRows } from "workbench-shared/workbench/workspace/workspace-observation";
 import ThreadSidebarClient from "./ThreadSidebarClient";
+import { sidebarThread } from "./sidebar-listing-fixture";
 
 type Location = { daemonId: ReturnType<typeof DaemonIdSchema.parse>; projectId: ReturnType<typeof ProjectIdSchema.parse> };
 function rowsFor(location: Location, sidebar: WorkbenchThreadSidebarSnapshot) {
@@ -114,7 +115,8 @@ test("thread activity leaves the listing structure untouched; a placement change
   const location = { daemonId: DaemonIdSchema.parse(crypto.randomUUID()), projectId: ProjectIdSchema.parse("project") };
   const member = (activityAt: number, title: string) => ({
     key: "k", homeKey: "home:k", logicalProjectId: null, location, hostname: "local", rootPath: "/p", title, activityAt,
-    ref: { kind: "thread" as const, provider: "codex" as const, threadId: WorkbenchThreadIdSchema.parse("t") },
+    ref: { kind: "thread" as const, provider: "codex" as const, threadId: WorkbenchThreadIdSchema.parse("t"),
+      row: { ...sidebarThread(1, { title }), activityAt } },
   });
   const placement = (main: string[]) => ({ main, archived: [], pinned: [], snoozed: [], settled: [] });
   const client = new ThreadSidebarClient({

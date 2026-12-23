@@ -11,7 +11,7 @@
  * - WorkspaceProjectsSchema/WorkspaceProjects: merged and not-yet-registered projects.
  * - WorkspaceProjectGroupsSchema/WorkspaceProjectGroups: app-owned cross-daemon sidebar project pools.
  * - WorkspaceThreadRowsSchema/WorkspaceThreadRows: selected sidebar membership (members, placement keys, home folders) per listed location.
- * - WorkspaceThreadMemberSchema/WorkspaceThreadMember: one listed thread or draft with its location and row basics.
+ * - WorkspaceThreadMemberSchema/WorkspaceThreadMember: one listed thread (with its lean row) or draft, with its location.
  * - WorkspaceThreadPlacementSchema/WorkspaceThreadPlacement/WorkspaceThreadPlacementItem/WorkspaceThreadHomeFolder: the combined
  *   sidebar sections as placement keys, plus folders whose members may sit in any section and project.
  * - WorkspaceThreadOwnerSchema/WorkspaceThreadOwner: resolved ownership or a scoped unresolved result.
@@ -75,7 +75,7 @@ import { WorkbenchAccountLimitsSchema } from "../provider/provider-account";
 import { ProviderKeySchema } from "../provider/provider-key";
 import { VisSnapshotKindSchema, VisSnapshotSchema, VisThreadSchema, type VisLiveSession } from "../vis/vis-contract";
 import {
-  WorkbenchSidebarSubagentClaimsSchema, WorkbenchThreadSidebarRowSchema, WorkbenchThreadSidebarRowSnapshotSchema,
+  WorkbenchThreadSidebarRowSchema, WorkbenchThreadSidebarRowSnapshotSchema, WorkbenchThreadSidebarThreadRowSchema,
   WorkbenchThreadSidebarRowVersionSchema, sidebarRowKey,
 } from "../thread/thread-sidebar-row";
 
@@ -428,8 +428,8 @@ function fromLegacyThreadMemberRef(value: unknown) {
 }
 
 /**
- * One listed sidebar thread or draft: where it lives plus the basics a row shows before its summary lands.
- * Thread detail rides `threadSummaries`; draft detail is the presentation draft.
+ * One listed sidebar thread or draft: where it lives plus what its row shows. A thread carries its lean row, so it draws
+ * at once in the section placement gave it; live facts ride `threadSummaries`. Draft detail is the presentation draft.
  */
 export const WorkspaceThreadMemberSchema = z.object({
   /** Delta identity, unique across every listed location. */
@@ -444,8 +444,11 @@ export const WorkspaceThreadMemberSchema = z.object({
   title: z.string(),
   activityAt: z.number(),
   ref: z.preprocess(fromLegacyThreadMemberRef, z.discriminatedUnion("kind", [
-    /** `provider`: the thread's running provider, so rows can act on it before their summary lands. */
-    z.object({ kind: z.literal("thread"), threadId: WorkbenchThreadIdSchema, provider: ProviderKeySchema }).strict(),
+    /** `row`: the lean row placement read, its direct subagents' claims and forwarded children folded on. */
+    z.object({
+      kind: z.literal("thread"), threadId: WorkbenchThreadIdSchema, provider: ProviderKeySchema,
+      row: WorkbenchThreadSidebarThreadRowSchema,
+    }).strict(),
     /**
      * `launching`: the app is launching this draft, so it stands in for its thread; `uploading` while that launch still
      * delivers the draft's files.
@@ -455,10 +458,6 @@ export const WorkspaceThreadMemberSchema = z.object({
       launching: z.literal(true).optional(), uploading: z.literal(true).optional(),
     }).strict(),
   ])),
-  /** Direct subagents holding active claims; their own rows are not listed, so the parent row carries their claims. */
-  subagentClaims: WorkbenchSidebarSubagentClaimsSchema.optional(),
-  /** Direct subagents forwarded to the sidebar, listed under this row; their rows come from thread summaries. */
-  forwardedSubagents: z.array(WorkbenchThreadIdSchema).optional(),
 }).strict();
 export type WorkspaceThreadMember = z.infer<typeof WorkspaceThreadMemberSchema>;
 const placementKey = CanonicalThreadDisplayKeySchema;
@@ -654,11 +653,17 @@ const projectTreeShape = observationShape.object({
 });
 const byProject = <Item extends { projectId: string }>(item: z.ZodType, shape?: ObservationShape) =>
   observationShape.keyed((value: Item) => value.projectId, item, shape);
-// Members are small and keyed, so a title or activity tick ships one member; placement and folders diff by field.
+// Members are keyed and a thread's row decomposes, so a status or activity tick ships only that member's changed fields;
+// placement and folders diff by field.
+const memberShape: ObservationShape = {
+  fields: { ref: observationShape.object({
+    fields: { row: observationShape.object({ validate: WorkbenchThreadSidebarThreadRowSchema, fields: entryFields }) },
+  }) },
+};
 const membersShape = (schema: z.ZodObject, project: z.ZodType) => observationShape.object({
   schema,
   fields: {
-    members: observationShape.keyed((member: { key: string }) => member.key, WorkspaceThreadMemberSchema),
+    members: observationShape.keyed((member: { key: string }) => member.key, WorkspaceThreadMemberSchema, memberShape),
     projects: observationShape.keyed((item: { location: { daemonId: string; projectId: string } }) =>
       `${item.location.daemonId}/${item.location.projectId}`, project),
   },
