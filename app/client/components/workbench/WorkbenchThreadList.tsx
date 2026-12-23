@@ -2,7 +2,7 @@
  * Exports:
  * - default WorkbenchThreadList: render pinned, main, working, snoozed, and settled sections from listing structure or folder sidebars,
  *   home folders gathered at their highest member (or hand-ordered among pins and in Snoozed) with their lower members in
- *   sub-sections and a New task row of their own,
+ *   sub-sections and a New task row of their own, working threads asking a background questionnaire kept at their active spot,
  *   with New task (also opening a new task seeded with a dropped reference; unavailable while only chats are selected) and
  *   New chat create rows; section headers stick to the scroller's edges with rows fading out under them. Settled rows load while
  *   that section shows, placeholders holding their room until they land.
@@ -10,7 +10,7 @@
 "use client";
 
 import {
-  useEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent,
+  useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent,
   type ReactNode,
 } from "react";
 import type { PresentationSnapshot } from "workbench-shared/state/workbench-presentation-state";
@@ -18,7 +18,7 @@ import type {
   WorkbenchControls, WorkbenchLogicalProject, WorkbenchProjectOption, WorkbenchThreadListingSlot,
 } from "workbench-shared/types";
 import type { WorkbenchProjectThreadRowSidebars as WorkbenchProjectThreadSidebars } from "workbench-shared/workbench/thread/thread-sidebar-row";
-import { useWorkbenchClientController } from "./workbench-client-context";
+import WorkbenchClientContext, { useWorkbenchClientController } from "./workbench-client-context";
 import { useThreads } from "./use-threads";
 import useReferenceLanding from "./use-reference-landing";
 import { ReferenceLanding } from "../../workbench/thread/reference-landings";
@@ -112,14 +112,43 @@ const EMPTY_LIST: ThreadListShape = { archivedEntries: [], mainItems: [], pinned
 
 const threadItem = (entry: ListHomeEntry): ListDisplayItem => ({ entry, itemKind: "thread", threadKeys: [entry.threadKey] });
 
+interface PlacedThread { key: string; threadId: string }
+
+/** Thread ids of placement keys, in order; keys whose slot names no thread are skipped. */
+function placementThreadIds (keys: readonly string[], slots: Readonly<Record<string, WorkbenchThreadListingSlot>>) {
+  return keys.flatMap((key): PlacedThread[] => {
+    const ref = slots[key]?.ref;
+    return ref?.kind === "thread" ? [{ key, threadId: ref.threadId }] : [];
+  });
+}
+
+/**
+ * Keys of `threads` whose summary holds an open background questionnaire. Their tucked rows already lease these
+ * summaries; the list re-renders only when the asking set changes, not on the threads' other activity.
+ */
+function useAskingKeys (threads: readonly PlacedThread[]) {
+  const store = useContext(WorkbenchClientContext)?.mounted?.threadSummaries ?? null;
+  const subscribe = useCallback((listener: () => void) => {
+    const stops = store ? threads.map(thread => store.subscribe(thread.threadId, listener)) : [];
+    return () => { for (const stop of stops) stop(); };
+  }, [store, threads]);
+  const read = useCallback(() => threads.flatMap(thread => (
+    store?.get(thread.threadId)?.summary.facts.backgroundQuestionnaireCount ? [thread.key] : []
+  )).join("\n"), [store, threads]);
+  const joined = useSyncExternalStore(subscribe, read, read);
+  return useMemo(() => new Set(joined ? joined.split("\n") : []), [joined]);
+}
+
 /**
  * The app server's placement for the selected projects, as slots; each row reads its own facts, pending or loaded.
  * Home folders gather at their highest member, whole: a folder with one selected project's thread shows every member.
+ * `asking` keys keep their active spot instead of tucking into Working.
  */
 function listFromPlacement (
   placement: WorkspaceThreadPlacement,
   slots: Readonly<Record<string, WorkbenchThreadListingSlot>>,
   selectedProjectIds: readonly string[],
+  asking: ReadonlySet<string>,
 ): ThreadListShape {
   const selected = new Set(selectedProjectIds);
   const memberFor = (key: string): ListHomeEntry[] => {
@@ -127,7 +156,7 @@ function listFromPlacement (
     return slot?.logicalProjectId ? [{ slot, projectId: slot.logicalProjectId, threadKey: ProjectThreadDisplayKeySchema.parse(key) }] : [];
   };
   const entryFor = (key: string) => memberFor(key).filter(entry => selected.has(entry.projectId));
-  const tree = deriveSidebarTree(placement, key => entryFor(key).length > 0);
+  const tree = deriveSidebarTree(placement, key => entryFor(key).length > 0, key => asking.has(key));
   const items = (placed: readonly SidebarTreeItem[]): ListDisplayItem[] => placed.flatMap((item): ListDisplayItem[] => {
     if (item.kind === "thread") return entryFor(item.key).map(threadItem);
     const rows = item.rows.flatMap(memberFor);
@@ -313,10 +342,15 @@ export default function WorkbenchThreadList ({
   // The list reads only its structure; each row reads its own facts, so one thread's activity re-renders one row.
   const structure = useThreads.structure();
   const listedArchivedCount = useThreads.archivedCount();
+  const workingThreads = useMemo(
+    () => placementThreadIds(structure.placement?.working ?? [], structure.slots), [structure.placement, structure.slots],
+  );
+  const askingKeys = useAskingKeys(workingThreads);
   const currentList = useMemo((): ThreadListShape => {
     // Logical lists are placed by the app server; until membership arrives there is nothing to place.
     if (logicalProjects && presentation) {
-      return structure.placement ? listFromPlacement(structure.placement, structure.slots, selectedProjectIds) : EMPTY_LIST;
+      return structure.placement
+        ? listFromPlacement(structure.placement, structure.slots, selectedProjectIds, askingKeys) : EMPTY_LIST;
     }
     const list = projectWorkbenchHomeThreadList({
       projects: folderSidebars?.current && projectId
@@ -328,7 +362,7 @@ export default function WorkbenchThreadList ({
       archivedEntries: list.archivedEntries, mainItems: list.mainEntries.map(threadItem), pinnedItems: list.pinnedItems,
       settledItems: list.settledItems, snoozedItems, workingItems: workingEntries.map(threadItem),
     };
-  }, [folderSidebars, logicalProjects, presentation, projectId, selectedProjectIds, structure]);
+  }, [askingKeys, folderSidebars, logicalProjects, presentation, projectId, selectedProjectIds, structure]);
   const readRows = () => client.mounted?.threadSidebar.getListing?.().rows ?? [];
   const rowForPayload = (payload: WorkbenchThreadRowDragPayload) => readRows().find(row =>
     getWorkbenchThreadDisplayKey(row.entry) === payload.projectSourceKey

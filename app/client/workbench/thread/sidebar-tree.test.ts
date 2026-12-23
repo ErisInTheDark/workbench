@@ -1,4 +1,4 @@
-/* No production exports. Protect where home folders sit: by their highest active member, tucked members inside, and hand-ordered spots. */
+/* No production exports. Protect where home folders sit (by their highest active member, tucked members inside, hand-ordered spots) and asking threads leaving Working. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { FolderIdSchema, LogicalProjectIdSchema } from "workbench-shared/workbench/identity";
@@ -18,12 +18,24 @@ test("a folder sits at its highest member in the active order, even one tucked i
   const tree = deriveSidebarTree(placement({
     main: ["x", "busy", "y", "quiet"], working: ["busy"],
     homeFolders: [{ folderId: A, title: "Folder", keys: ["quiet", "busy"] }],
-  }), () => true);
+  }), () => true, () => false);
   assert.deepEqual(names(tree.main), ["x", "Folder", "y"]);
   const folder = tree.main[1];
   assert.ok(folder?.kind === "homeFolder");
   assert.deepEqual([folder.rows, folder.working], [["quiet"], ["busy"]]);
   assert.deepEqual(names(tree.working), [], "a foldered working thread draws inside its folder");
+});
+
+test("a working thread asking a background questionnaire draws at its active spot, loose or foldered; snoozed ones stay tucked", () => {
+  const tree = deriveSidebarTree(placement({
+    main: ["asking", "x", "busy", "quiet", "foldered"], working: ["asking", "busy", "foldered", "snoozed"],
+    homeFolders: [{ folderId: A, title: "Folder", keys: ["quiet", "foldered"] }],
+  }), () => true, key => key !== "busy");
+  assert.deepEqual(names(tree.main), ["asking", "x", "Folder"]);
+  const folder = tree.main[2];
+  assert.ok(folder?.kind === "homeFolder");
+  assert.deepEqual([folder.rows, folder.working], [["quiet", "foldered"], []]);
+  assert.deepEqual(names(tree.working), ["busy", "snoozed"]);
 });
 
 test("a pinned folder before another pinned folder lands before it whatever order they arrive in", () => {
@@ -33,7 +45,7 @@ test("a pinned folder before another pinned folder lands before it whatever orde
       { folderId: A, title: "First", keys: ["a1", "a2"], priority: "pinned", beforeKey: HomeFolders.itemKey(B) },
       { folderId: B, title: "Second", keys: ["b1", "b2"], priority: "pinned", beforeKey: "p" },
     ],
-  }), () => true);
+  }), () => true, () => false);
   assert.deepEqual(names(tree.pinned), ["First", "Second", "p"]);
   assert.deepEqual(names(tree.main), []);
 });
@@ -42,7 +54,7 @@ test("a Snoozed-section folder sits at its spot, its snoozed members as rows, an
   const tree = deriveSidebarTree(placement({
     main: ["awake"], snoozed: threads("s1", "s2", "s3", "s4"),
     homeFolders: [{ folderId: A, title: "Later", keys: ["s2", "s3", "awake"], priority: "snoozedList", beforeKey: "s2" }],
-  }), () => true);
+  }), () => true, () => false);
   assert.deepEqual(names(tree.snoozed), ["s1", "Later", "s4"]);
   const folder = tree.snoozed[1];
   assert.ok(folder?.kind === "homeFolder");
@@ -63,7 +75,7 @@ test("a folder shows whole when any member is listed, and hides when none is", (
     { folderId: A, title: "Shared", keys: ["mine", "theirs"] },
     { folderId: B, title: "Elsewhere", keys: ["other1", "other2"] },
   ];
-  const tree = deriveSidebarTree(placement({ main: ["theirs", "mine", "other1", "other2"], homeFolders: folders }), key => key === "mine");
+  const tree = deriveSidebarTree(placement({ main: ["theirs", "mine", "other1", "other2"], homeFolders: folders }), key => key === "mine", () => false);
   assert.deepEqual(names(tree.main).filter(name => !name.startsWith("other")), ["Shared"]);
   const shared = tree.main[0];
   assert.ok(shared?.kind === "homeFolder");

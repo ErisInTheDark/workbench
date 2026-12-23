@@ -4,7 +4,8 @@
  * - SidebarTreeFolder/SidebarTreeItem/SidebarTree: placement as the sidebar draws it, home folders gathered in.
  * - deriveSidebarTree: gather each home folder into the active list at its highest member (a snoozed one at the list's
  *   end), or into the pinned list or Snoozed section at its own hand-ordered spot; its own rows follow the active order,
- *   with its working and snoozed members in its own small sections.
+ *   with its working and snoozed members in its own small sections. Working threads asking the user something keep their
+ *   active spot.
  * - folderTaskProjectIds: where a new task started from a folder may start, best first.
  */
 import { HomeFolders } from "workbench-shared/workbench/thread/home-folders";
@@ -99,10 +100,13 @@ export function folderTaskProjectIds(
 /**
  * `listed` names keys the sidebar shows (its selected projects): a folder shows when any member is listed, and then shows
  * every member it has. `main` is the active order; a key also in `working` is tucked there, so it draws in a Working
- * section, not main.
+ * section, not main, unless `asking` says a background questionnaire waits on the user: then it keeps its active spot.
  */
-export function deriveSidebarTree(placement: WorkspaceThreadPlacement, listed: (key: string) => boolean): SidebarTree {
-  const tucked = new Set<string>(placement.working ?? []);
+export function deriveSidebarTree(
+  placement: WorkspaceThreadPlacement, listed: (key: string) => boolean, asking: (key: string) => boolean,
+): SidebarTree {
+  const activeOrder = new Set<string>(placement.main);
+  const tucked = new Set<string>((placement.working ?? []).filter(key => !(activeOrder.has(key) && asking(key))));
   const active = [...sectionKeys(placement.pinned), ...placement.main];
   const snoozedKeys = sectionKeys(placement.snoozed);
   const workingOnly = (placement.working ?? []).filter(key => !active.includes(key));
@@ -136,7 +140,8 @@ export function deriveSidebarTree(placement: WorkspaceThreadPlacement, listed: (
   return {
     pinned: placeHandOrdered(outside(placement.pinned), sectionKeys(placement.pinned), anchored("pinned"), holder),
     main,
-    working: (placement.working ?? []).filter(key => !holder.has(key)).map((key): WorkspaceThreadPlacementItem => ({ kind: "thread", key })),
+    working: (placement.working ?? []).filter(key => tucked.has(key) && !holder.has(key))
+      .map((key): WorkspaceThreadPlacementItem => ({ kind: "thread", key })),
     snoozed: placeHandOrdered(outside(placement.snoozed), snoozedKeys, anchored("snoozedList"), holder),
   };
 }
