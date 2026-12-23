@@ -64,7 +64,13 @@ export default class ClaimedProjectTestCommand {
       catalog.validate();
       return (await ClaimedTestSelector.load(catalog)).select(paths);
     }))(claims);
-    output(`Selected ${selection.files.length} tests from ${claims.length} claims.\nReload scopes: ${selection.scopes.join(", ") || "(none)"}`);
+    const reload = selection.reload.map(({ scope, dependants }) => dependants.length
+      ? `${scope} (+${dependants.length} ${dependants.length === 1 ? "dependant" : "dependants"})`
+      : scope);
+    output(`Selected ${selection.files.length} tests from ${claims.length} claims.\nReload scopes: ${reload.join(", ") || "(none)"}`);
+    for (const hint of selection.splitHints) {
+      output(`WARNING: ${path.relative(root, hint.file)} dirties ${hint.scopes} reload scopes, but ${hint.exports.join(", ")} (${hint.exports.length} of ${hint.usedExports} used exports) alone ${hint.exports.length === 1 ? "needs" : "need"} ${hint.scopes - hint.remaining} of them. Split ${hint.exports.length === 1 ? "it" : "them"} out so edits to the rest reload ${hint.remaining}.`);
+    }
     if (args.includes("--list")) {
       output(selection.files.map(file => path.relative(root, file)).join("\n"));
       return { exitCode: 0, signal: null };

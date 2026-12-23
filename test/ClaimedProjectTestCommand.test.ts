@@ -55,7 +55,7 @@ test("automatic selection discovers current endpoint publications without inheri
       origins.push(new URL(String(url)).origin);
       return Response.json({ repoRoot: root, claimedPaths: ["test/ClaimedProjectTestCommand.ts"] });
     },
-    select: async () => ({ files: ["test/ClaimedProjectTestCommand.test.ts"], scopes: [], outsideSources: [] }),
+    select: async () => ({ files: ["test/ClaimedProjectTestCommand.test.ts"], reload: [], splitHints: [] }),
     run: async () => { runs++; return { exitCode: 0, signal: null }; },
   });
   await mkdir(path.dirname(endpoint), { recursive: true });
@@ -109,7 +109,7 @@ test("uses every live local claim without mixing repositories or launching list-
     output: (line: string) => { output.push(line); },
     select: async (paths: string[]) => {
       selected.push(paths);
-      return { files: [path.join(root, "test/ProjectTestRunner.test.ts")], scopes: [], outsideSources: [] };
+      return { files: [path.join(root, "test/ProjectTestRunner.test.ts")], reload: [], splitHints: [] };
     },
     run: async (files: string[]) => { runs.push(files); return { exitCode: 7, signal: null }; },
   };

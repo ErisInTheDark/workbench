@@ -44,7 +44,8 @@ test("selects affected consumers and reload boundaries without unrelated depende
     assert.deepEqual(selector.select(["worker.ts"]).files, ["Child.test.ts", "Parent.test.ts", "worker.test.ts"].map(file).sort());
     assert.deepEqual(selector.select(["worker-input.ts"]).files, ["Child.test.ts", "Parent.test.ts", "worker-input.test.ts", "worker.test.ts"].map(file).sort());
     assert.deepEqual(selector.select(["outside.ts"]).files, ["consumer.test.ts", "outer-consumer.test.ts", "outside.test.ts"].map(file));
-    assert.deepEqual(selector.select(["Child.ts"]).scopes, ["child"]);
+    assert.deepEqual(selector.select(["input.ts"]).reload, [{ scope: "parent", dependants: ["child"] }]);
+    assert.deepEqual(selector.select(["Child.ts"]).reload, [{ scope: "child", dependants: [] }]);
     assert.deepEqual(selector.select(["outside.test.ts"]).files, [file("outside.test.ts")]);
     assert.deepEqual(selector.select(["."]).files, tests.map(file).sort());
     assert.deepEqual(selector.select(["deleted.ts", "outside.ts"]).files, ["consumer.test.ts", "outer-consumer.test.ts", "outside.test.ts"].map(file));
