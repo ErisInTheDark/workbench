@@ -1,4 +1,4 @@
-/* Exports: none. Protect OpenCode admission, thread interruption, questionnaire history, message pagination and turns OpenCode resumed itself. */
+/* Exports: none. Protect OpenCode admission, thread interruption, questionnaire history, message pagination, list re-recording and turns OpenCode resumed itself. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -22,6 +22,7 @@ import { projectWorkbenchTranscript } from "workbench-shared/workbench/transcrip
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
 import { normalizeProviderSidebarEntry } from "../../thread/WorkbenchThreadStateFeature";
 import { createAgentScreenshotSteerText } from "workbench-shared/workbench/thread/thread-steer-markers";
+import { WorkbenchTranscriptRecoveryRequiredError } from "workbench-shared/workbench/thread/thread-actions";
 import type { WorkbenchComposerProfileTargetSelection } from "workbench-shared/types";
 
 test("accepted OpenCode turns save their exact selection once; steers and history failures never resend", async context => {
@@ -314,6 +315,7 @@ function operations(
     observe?: (facts: WorkbenchProviderObservation) => Promise<void>;
     questionnaires?: object;
     readPage?: () => Promise<object>;
+    readListing?: () => Promise<object>;
     latestTurn?: (threadId: string) => Promise<object | null>;
     resolveTurn?: (input: { threadId: string; turnId: string }) => Promise<{
       threadId: typeof threadId;
@@ -326,6 +328,9 @@ function operations(
     collect?: OpenCodeThreadOperationsOptions["collectInputContext"];
   } = {},
 ) {
+  const readPage = lifecycle.readPage ?? (async () => ({
+    thread: { id: threadId, turns: [{ id: turnId, status: "inProgress", items: [] }] },
+  }));
   const owner: OpenCodeThreadOperations = new OpenCodeThreadOperations({
     reconciliation: { reconcile: (input, signal) => owner.reconcile({ ...input, gapIds: [] }, signal ?? new AbortController().signal) },
     readProviderCursor: async () => undefined,
@@ -403,9 +408,8 @@ function operations(
     } as never,
     transcript: transcript as never,
     reader: {
-      readPage: lifecycle.readPage ?? (async () => ({
-        thread: { turns: [{ id: turnId, status: "inProgress", items: [] }] },
-      })),
+      readPage,
+      readListing: lifecycle.readListing ?? (async () => (await readPage() as { thread: object }).thread),
       latestTurn: lifecycle.latestTurn ?? (async () => null),
     } as never,
     signal: lifecycle.signal ?? new AbortController().signal,
@@ -459,6 +463,32 @@ test("cold opencode reads hydrate active canonical turns before sidebar projecti
     resolveTurn: async () => null,
   });
   await assert.rejects(missing.read(threadId), /canonical active turn does not belong/u);
+});
+
+test("listing records only sessions the provider changed since Workbench stored them", async () => {
+  let records = 0;
+  let rowStored = false;
+  let stored = { id: threadId, updatedAt: session.time.updated / 1000, turns: [] };
+  const owner = operations({
+    session: { list: async () => ({ data: [session], cursor: {} }) },
+  }, {
+    record: async () => { records += 1; return { threadId, latestTurnId: null }; },
+  }, {}, {
+    readPage: async () => { throw new Error("Listing must not read transcript pages."); },
+    readListing: async () => {
+      if (records === 0 && !rowStored) throw new WorkbenchTranscriptRecoveryRequiredError("no row");
+      return stored;
+    },
+  });
+  const list = () => owner.list({ cwd: "C:/repo", cursor: null, limit: 50, archived: false, background: true });
+  assert.deepEqual((await list()).data, [stored]);
+  assert.equal(records, 1, "a known session without a stored row is recorded");
+  rowStored = true;
+  await list();
+  assert.equal(records, 1, "an unchanged session is not recorded again");
+  stored = { ...stored, updatedAt: 1 / 1000 };
+  await list();
+  assert.equal(records, 2);
 });
 
 test("latest turn reads stored state without re-recording the live session", async () => {

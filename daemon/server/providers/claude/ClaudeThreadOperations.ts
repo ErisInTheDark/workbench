@@ -325,17 +325,20 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
         harness: "claude", nativeLocation: input.cwd,
         nativeThreadId: NativeThreadIdSchema.parse(session.sessionId),
       });
-      if (identity) data.push(await this.read(identity.threadId));
+      if (identity) data.push(this.withLiveStatus(await this.options.reader.readListing(identity.threadId)));
     }
     return { data, nextCursor: null };
   }
 
   async read(threadId: string) {
     const identity = await this.identity(threadId);
-    const { thread } = await this.options.reader.readPage({ threadId: identity.threadId, cursor: null });
-    // Live turns are this owner's runtime fact. Saved thread state can lag acceptance, and a
-    // reconciliation snapshot must never report a running turn as inactive.
-    return this.live.has(identity.threadId) && thread.status !== "active:waitingOnUserInput"
+    return this.withLiveStatus((await this.options.reader.readPage({ threadId: identity.threadId, cursor: null })).thread);
+  }
+
+  // Live turns are this owner's runtime fact. Saved thread state can lag acceptance, and a
+  // reconciliation snapshot must never report a running turn as inactive.
+  private withLiveStatus(thread: Awaited<ReturnType<WorkbenchTranscriptReader["readListing"]>>) {
+    return this.live.has(WorkbenchThreadIdSchema.parse(thread.id)) && thread.status !== "active:waitingOnUserInput"
       ? { ...thread, status: "active" as const }
       : thread;
   }

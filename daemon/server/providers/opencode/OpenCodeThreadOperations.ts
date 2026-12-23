@@ -19,7 +19,7 @@ import type { WorkbenchProviderInteractions } from "workbench-shared/workbench/p
 import type { WorkbenchProviderObservation } from "workbench-shared/workbench/provider/provider-observation";
 import type { WorkbenchContextTrigger, WorkbenchProviderContext } from "workbench-shared/workbench/provider/provider-context";
 import type { WorkbenchProviderBrowse } from "workbench-shared/workbench/provider/provider-browse";
-import type { WorkbenchThreadMessageResult } from "workbench-shared/workbench/thread/thread-actions";
+import { WorkbenchTranscriptRecoveryRequiredError, type WorkbenchThreadMessageResult } from "workbench-shared/workbench/thread/thread-actions";
 import type { WorkbenchUserInput } from "workbench-shared/workbench/provider/provider-input";
 import { createWorkbenchTextInput, WorkbenchUserInputSchema } from "workbench-shared/workbench/provider/provider-input";
 import { createWorkbenchAgentMessageText } from "workbench-shared/workbench/thread/thread-agent-message";
@@ -82,7 +82,7 @@ export interface OpenCodeThreadOperationsOptions {
   state: Pick<WorkbenchThreadStateFeature, "controller" | "installCreatedProfile" | "recordAppliedTurnProfile">;
   managed: Pick<OpenCodeManagedSessionController, "creation" | "refresh">;
   transcript: OpenCodeTranscriptAdapter;
-  reader: Pick<WorkbenchTranscriptReader, "latestTurn" | "readPage">;
+  reader: Pick<WorkbenchTranscriptReader, "latestTurn" | "readListing" | "readPage">;
   signal: AbortSignal;
   reconciliation: Pick<WorkbenchTranscriptReconciliationController, "reconcile">;
   readWorkingRecords(): Promise<Array<Pick<WorkbenchThreadStateRecord, "threadId" | "lifecycle">>>;
@@ -415,19 +415,37 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
     });
     const data = [];
     for (const session of response.data) {
+      // Reconciles list every session; only sessions the provider changed since Workbench recorded them are recorded again.
+      const known = this.options.identities.findNativeThread({
+        harness: "opencode", nativeLocation: session.location.directory, nativeThreadId: NativeThreadIdSchema.parse(session.id),
+      });
+      const stored = known ? await this.readListedThread(known.threadId).catch((error: unknown) => {
+        // A known session without a stored thread row is recorded again, which writes that row.
+        if (error instanceof WorkbenchTranscriptRecoveryRequiredError) return null;
+        throw error;
+      }) : null;
+      if (stored && stored.updatedAt * 1000 === session.time.updated) {
+        this.sessions.set(session.id, session);
+        data.push(stored);
+        continue;
+      }
       const identity = await this.syncSession(session, []);
-      data.push(await this.readHydratedThread(identity.threadId));
+      data.push(await this.readListedThread(identity.threadId));
     }
     return { data, nextCursor: response.cursor.next ?? null };
   }
 
   async read(threadId: string) {
     const identity = await this.identity(threadId);
-    return await this.readHydratedThread(identity.threadId);
+    const { thread } = await this.options.reader.readPage({ threadId: identity.threadId, cursor: null });
+    return await this.withOwnedActiveTurn(identity.threadId, thread);
   }
 
-  private async readHydratedThread(threadId: WorkbenchThreadId) {
-    const { thread } = await this.options.reader.readPage({ threadId, cursor: null });
+  private async readListedThread(threadId: WorkbenchThreadId) {
+    return await this.withOwnedActiveTurn(threadId, await this.options.reader.readListing(threadId));
+  }
+
+  private async withOwnedActiveTurn(threadId: WorkbenchThreadId, thread: Awaited<ReturnType<WorkbenchTranscriptReader["readListing"]>>) {
     const activeTurn = [...thread.turns].reverse().find(turn => turn.status === "inProgress");
     if (activeTurn) {
       const identity = await this.options.identities.resolveTurn({

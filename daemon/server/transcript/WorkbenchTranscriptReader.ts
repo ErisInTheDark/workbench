@@ -2,7 +2,7 @@
  * Exports:
  * - WorkbenchTranscriptReaderOptions: canonical storage and metadata ports, without provider access.
  * - threadPayloadStatus: thread payload status derived from a saved Workbench lifecycle.
- * - default WorkbenchTranscriptReader: own canonical pages, latest-turn facts, history projection, undelivered steers, single
+ * - default WorkbenchTranscriptReader: own canonical pages, item-free provider list rows, latest-turn facts, history projection, undelivered steers, single
  *   stored items and stored recovery facts.
  */
 import { logProcess } from "workbench-shared/process/process-log";
@@ -82,9 +82,6 @@ export default class WorkbenchTranscriptReader {
       : catalog;
     if (!snapshot) throw new Error("The requested canonical SQLite turn is not materialised.");
     const { turns, turnHistory, ...entries } = await this.withApprovals(snapshot.thread.id, this.content(snapshot));
-    const { entry, harness } = await this.options.readMetadata(snapshot.thread, catalog.turns.at(-1)?.harness_id ?? null);
-    const saved = entry?.entryKind === "draft" ? null : entry;
-    const settings = saved?.profile?.settings;
     const pageThread = { turns, workbenchTurnHistory: turnHistory };
     let nextCursor = readWorkbenchThreadPageNextCursor(pageThread);
     if (input.recoveryAware && nextCursor === null && selected?.native_turn_id && this.options.readProviderCursor
@@ -97,20 +94,45 @@ export default class WorkbenchTranscriptReader {
     }
     return {
       ...entries, nextCursor, ...(input.recoveryAware ? { recovery } : {}),
-      thread: {
-        id: WorkbenchThreadIdSchema.parse(snapshot.thread.id), isDraft: false, harness,
-        name: saved?.title ?? snapshot.thread.title, preview: "",
-        cwd: catalog.turns.at(-1)?.native_location ?? snapshot.thread.project_root,
-        createdAt: snapshot.thread.created_at / 1000, updatedAt: snapshot.thread.updated_at / 1000,
-        recencyAt: snapshot.thread.activity_at / 1000,
-        status: threadPayloadStatus(saved),
-        source: saved?.entryKind === "subagent" ? "subAgent" : "unknown",
-        agentNickname: saved?.entryKind === "subagent" ? saved.name : null,
-        agentRole: null, path: null, model: settings?.model ?? null,
-        reasoningEffort: settings?.reasoningEffort ?? null, serviceTier: settings?.serviceTier ?? null,
-        agentPath: settings?.agentPath ?? null, tokenUsage: usage?.tokenUsage ?? null,
+      thread: await this.thread(catalog, snapshot, {
         turns, turnHistory, nextPageCursor: nextCursor, browseResultEntries: entries.browseResultEntries,
-      },
+        tokenUsage: usage?.tokenUsage ?? null,
+      }),
+    };
+  }
+
+  /** A provider list row: the thread with its newest catalogued turn, never reading items, approvals or usage. */
+  async readListing(threadId: string): Promise<WorkbenchThreadPageResult["thread"]> {
+    const catalog = await this.catalog(threadId);
+    if (!catalog) throw new WorkbenchTranscriptRecoveryRequiredError("Canonical SQLite transcript requires explicit recovery.");
+    const latest = catalog.turns.at(-1);
+    return await this.thread(catalog, catalog, {
+      turns: latest ? [projectWorkbenchTranscriptTurnRow(latest)] : [],
+      turnHistory: [], nextPageCursor: null, browseResultEntries: [], tokenUsage: null,
+    });
+  }
+
+  private async thread(
+    catalog: WorkbenchTranscriptSnapshot,
+    snapshot: WorkbenchTranscriptSnapshot,
+    content: Pick<WorkbenchThreadPageResult["thread"], "turns" | "turnHistory" | "nextPageCursor" | "browseResultEntries" | "tokenUsage">,
+  ): Promise<WorkbenchThreadPageResult["thread"]> {
+    const { entry, harness } = await this.options.readMetadata(snapshot.thread, catalog.turns.at(-1)?.harness_id ?? null);
+    const saved = entry?.entryKind === "draft" ? null : entry;
+    const settings = saved?.profile?.settings;
+    return {
+      id: WorkbenchThreadIdSchema.parse(snapshot.thread.id), isDraft: false, harness,
+      name: saved?.title ?? snapshot.thread.title, preview: "",
+      cwd: catalog.turns.at(-1)?.native_location ?? snapshot.thread.project_root,
+      createdAt: snapshot.thread.created_at / 1000, updatedAt: snapshot.thread.updated_at / 1000,
+      recencyAt: snapshot.thread.activity_at / 1000,
+      status: threadPayloadStatus(saved),
+      source: saved?.entryKind === "subagent" ? "subAgent" : "unknown",
+      agentNickname: saved?.entryKind === "subagent" ? saved.name : null,
+      agentRole: null, path: null, model: settings?.model ?? null,
+      reasoningEffort: settings?.reasoningEffort ?? null, serviceTier: settings?.serviceTier ?? null,
+      agentPath: settings?.agentPath ?? null,
+      ...content,
     };
   }
 

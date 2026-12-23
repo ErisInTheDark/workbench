@@ -84,7 +84,7 @@ test("canonical pages traverse mixed-provider turns without provider reads", asy
   }
 });
 
-test("the latest turn comes from the turn catalog without reading any turn's items", async () => {
+test("the latest turn and provider list rows come from the turn catalog without reading any turn's items", async () => {
   const database = new Database(":memory:");
   installWorkbenchDatabaseSchema(database);
   const repository = new WorkbenchTranscriptRepository(database);
@@ -108,10 +108,15 @@ test("the latest turn comes from the turn catalog without reading any turn's ite
     readSnapshot: async request => { requests.push(request.turnIds); return repository.read(request); },
     readContext: async id => repository.readContext(id), readHeldSteers: async id => repository.readHeldSteers(id),
     readMaterializedTurns: async (id, ids) => repository.readMaterializedTurnIds(id, ids),
-    readContextUsage: async id => repository.readContextUsage(id),
+    readContextUsage: async () => { throw new Error("List rows never read context usage."); },
+    readApprovalOutcomes: async () => { throw new Error("List rows never read approvals."); },
     readMetadata: async () => ({ entry: null, harness: "claude" }),
   });
   try {
+    const listing = await reader.readListing(threadId);
+    assert.deepEqual(listing.turns.map(turn => [turn.id, turn.status, turn.items]), [[turns[1], "inProgress", []]]);
+    assert.equal(listing.updatedAt, 3 / 1000);
+    assert.deepEqual(requests.splice(0), [[]], "a list row reads only the turn catalog");
     const latest = await reader.latestTurn(threadId);
     assert.equal(latest?.id, turns[1]);
     assert.equal(latest?.status, "inProgress");
