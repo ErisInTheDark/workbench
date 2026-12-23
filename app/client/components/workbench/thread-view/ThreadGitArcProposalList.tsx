@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - countThreadAcceptedGitCommits: live committed proposals plus recorded history the live arc does not already show.
- * - default ThreadGitArcProposalList: the thread's interactive proposal cards and durable accepted-commit rows (whose refs load when the list shows them and details when their age group first mounts, and which load their source proposal for amend once opened); pending work sits in a recessed card under a persisted commit-all header (a lone proposal is its own persisted disclosure) with tall stacks folded past the committable layer, accepted history under one group per commit age unless a single age is the whole panel.
+ * - default ThreadGitArcProposalList: the thread's interactive proposal cards (past the first few, each mounting as it nears the view, then staying) and durable accepted-commit rows (whose refs load when the list shows them and details when their age group first mounts, and which load their source proposal for amend once opened); pending work sits in a recessed card under a persisted commit-all header (a lone proposal is its own persisted disclosure) with tall stacks folded past the committable layer, accepted history under one group per commit age unless a single age is the whole panel.
  */
 "use client";
 
@@ -26,12 +26,24 @@ import { ThreadCheckpointCommitActionsContext, type ThreadCheckpointStoredPropos
 import type ThreadCheckpointCommitActions from "./ThreadCheckpointCommitActions";
 import ThreadCheckpointCommitController from "./ThreadCheckpointCommitController";
 import Disclosure from "../../ui/Disclosure";
+import MountWhenNear from "../../ui/MountWhenNear";
 import type { ThreadCommitDisclosure } from "./ThreadCheckpointCommitCard";
 import ThreadGitArcCommitGroup, { plural, threadGitArcCommitRowClassName } from "./ThreadGitArcCommitGroup";
 import { groupCommitsByAge } from "./thread-git-commit-age";
 
 /** Stack layers shown from the committable one up before the rest fold into one row. */
 const VISIBLE_LAYER_COUNT = 3;
+/** Cards the first paint mounts outright; the rest mount as their rows near the view. */
+const EAGER_CARD_COUNT = 8;
+
+function CommitRowSkeleton() {
+  return (
+    <div aria-hidden="true" className="flex items-center gap-2 py-2">
+      <span className="size-3 shrink-0 rounded workbench-skeleton" />
+      <span className="h-[1em] w-1/2 rounded workbench-skeleton" />
+    </div>
+  );
+}
 
 /** Pure pending or pure committed lists read as one noun; mixed lists split commits from proposals. */
 function formatProposalCounts(committed: number, proposed: number) {
@@ -69,8 +81,8 @@ function useAcceptedCommitRefs(threadId: string, history: WorkbenchThreadGitComm
 }
 
 /**
- * Collapsed layers keep their cards mounted but never load them, so readiness and commits for every pending
- * proposal come from the observed summaries; a card that did load (and may hold edits) still wins.
+ * Unmounted and collapsed cards never load, so readiness and commits for every pending proposal come from the
+ * observed summaries; a card that did load (and may hold edits) still wins.
  */
 function useObservedProposalCommits(commitActions: ThreadCheckpointCommitActions, pending: readonly WorkbenchGitArcProposalState[]) {
   const [failure, setFailure] = useState<string | null>(null);
@@ -244,6 +256,13 @@ export default function ThreadGitArcProposalList({
       {commitAllAction}
     </span>
   );
+  // Tall stacks show the committable layer and a few above it; folding a lone layer would save nothing.
+  const visibleLayerEnd = (lowestPendingGroup ? layerGroups.indexOf(lowestPendingGroup) : 0) + VISIBLE_LAYER_COUNT;
+  const eagerIds = new Set([
+    ...layerGroups.slice(0, visibleLayerEnd).flatMap(({ proposals: layerProposals }) => layerProposals.map(({ proposalId }) => proposalId)),
+    ...trailingProposals.map(({ proposalId }) => proposalId),
+  ].slice(0, EAGER_CARD_COUNT));
+  // Unmounted cards still commit from their stored message, and a card stays mounted once shown, keeping its edits.
   const anchor = (proposalId: string, disclosure?: ThreadCommitDisclosure) => (
     <div
       className={`scroll-mt-6 ${threadGitArcCommitRowClassName}`}
@@ -251,14 +270,16 @@ export default function ThreadGitArcProposalList({
       data-thread-git-arc-proposal-separator="true"
       key={proposalId}
     >
-      <ThreadCheckpointCommitController
-        cwd={cwd}
-        disclosure={disclosure}
-        intent={null}
-        proposalId={proposalId}
-        sourceItemId={`lifecycle-proposal:${proposalId}`}
-        threadId={threadId}
-      />
+      <MountWhenNear eager={Boolean(disclosure) || eagerIds.has(proposalId)} placeholder={<CommitRowSkeleton />}>
+        <ThreadCheckpointCommitController
+          cwd={cwd}
+          disclosure={disclosure}
+          intent={null}
+          proposalId={proposalId}
+          sourceItemId={`lifecycle-proposal:${proposalId}`}
+          threadId={threadId}
+        />
+      </MountWhenNear>
     </div>
   );
   // A permanent commit opens onto its source proposal, which loads (and offers amend) only once opened.
@@ -266,10 +287,7 @@ export default function ThreadGitArcProposalList({
     const key = workbenchThreadGitCommitKey(ref);
     if (detail.status === "loading") return (
       <div className={threadGitArcCommitRowClassName} data-thread-git-commit={ref.commitSha} key={key}>
-        <div aria-hidden="true" className="flex items-center gap-2 py-2">
-          <span className="size-3 shrink-0 rounded workbench-skeleton" />
-          <span className="h-[1em] w-1/2 rounded workbench-skeleton" />
-        </div>
+        <CommitRowSkeleton />
       </div>
     );
     const commit = detail.commit;
@@ -340,7 +358,7 @@ export default function ThreadGitArcProposalList({
         data-thread-git-arc-stack-layer={layer.layerId}
         icon={<GitArcStackIcon size={14} />}
         iconLabel="stack layer"
-        // Sealed cards stay mounted so commit-all can walk the whole stack while layers are closed.
+        // Shown cards stay mounted while their layer is closed, so their edits survive for commit-all.
         keepMounted
         key={layer.layerId}
         title={layer.title}
@@ -349,8 +367,6 @@ export default function ThreadGitArcProposalList({
       </ThreadGitArcCommitGroup>
     );
   });
-  // Tall stacks show the committable layer and a few above it; folding a lone layer would save nothing.
-  const visibleLayerEnd = (lowestPendingGroup ? layerGroups.indexOf(lowestPendingGroup) : 0) + VISIBLE_LAYER_COUNT;
   const foldedLayers = layerRows.length - visibleLayerEnd > 1 ? layerRows.slice(visibleLayerEnd) : [];
   // Until the recorded history arrives its groups cannot be formed; the header already counts it.
   const pendingHistory = !recorded || recorded.refs.status === "ready" ? null : recorded.refs.status === "failed" ? (
@@ -367,10 +383,7 @@ export default function ThreadGitArcProposalList({
     </div>
   ) : (
     <div className={threadGitArcCommitRowClassName} data-thread-git-commit-history-loading="true" key="history-loading">
-      <div aria-hidden="true" className="flex items-center gap-2 py-2">
-        <span className="size-3 shrink-0 rounded workbench-skeleton" />
-        <span className="h-[1em] w-1/2 rounded workbench-skeleton" />
-      </div>
+      <CommitRowSkeleton />
     </div>
   );
   const anchors = [
@@ -408,7 +421,7 @@ export default function ThreadGitArcProposalList({
           {`${foldedLayers.length} more layers`}
         </button>
       ),
-      // Folded layers stay mounted for the same reason closed layers do: commit-all walks the whole stack.
+      // Folded layers stay mounted for the same reason closed layers do.
       <div className={showAllLayers ? "contents" : "hidden"} data-thread-git-arc-folded-layers="true" key="folded-layers">
         {foldedLayers}
       </div>,
@@ -439,7 +452,7 @@ export default function ThreadGitArcProposalList({
       ) : <Disclosure
         // The same recessed card a group gives its own rows: hairlines between rows, none on top.
         contentClassName="mx-3 mb-2 overflow-hidden rounded-[0.65rem] bg-fg/4 [&>*:first-child]:border-t-0"
-        // Cards stay mounted while closed so they keep their edits and commit-all can reach them.
+        // Shown cards stay mounted while closed so they keep their edits.
         keepMounted
         onToggle={(event) => setOpen(event.currentTarget.open)}
         open={open}
