@@ -11,6 +11,8 @@
 import type { GitBranchList, GitObjectDetail, GitObjectFile, GitObjectRef, GitStashList } from "workbench-shared/workbench/git/git-object-contracts";
 import type { GitBranchPosition, GitPeerAddress } from "workbench-shared/workbench/git/git-peer-contracts";
 import type { GitHistory, GitHistoryRequest, GitPushResult } from "workbench-shared/workbench/git/git-history-contracts";
+import readGitRef, { isGitRefName } from "./git-ref-files";
+import gitRepositoryFacts from "./git-repository-facts";
 import { listTreeFileChanges } from "./git-tree-file-changes";
 import WorkbenchGitHistoryRewriter from "./WorkbenchGitHistoryRewriter";
 import WorkbenchGitPeerTransport from "./WorkbenchGitPeerTransport";
@@ -51,6 +53,27 @@ export interface GitOutgoing {
 
 const MAX_OUTGOING_LISTED = 200;
 
+/**
+ * Counts between two commits never change, and positions re-read after every ref move while most pairs stay put, so
+ * each count is computed once per pair. A failed count is forgotten, so the next read retries.
+ */
+const MAX_REMEMBERED_COUNTS = 256;
+const rememberedCounts = new Map<string, Promise<unknown>>();
+
+function remembered<Value>(key: string, count: () => Promise<Value>): Promise<Value> {
+  const held = rememberedCounts.get(key) as Promise<Value> | undefined;
+  if (held) {
+    rememberedCounts.delete(key);
+    rememberedCounts.set(key, held);
+    return held;
+  }
+  const counting = count();
+  rememberedCounts.set(key, counting);
+  counting.catch(() => { if (rememberedCounts.get(key) === counting) rememberedCounts.delete(key); });
+  if (rememberedCounts.size > MAX_REMEMBERED_COUNTS) rememberedCounts.delete(rememberedCounts.keys().next().value!);
+  return counting;
+}
+
 export interface GitObjectSides {
   /** The base commit; null compares against the empty tree. */
   head: string | null;
@@ -60,18 +83,18 @@ export interface GitObjectSides {
 export default class WorkbenchGitRefs {
   constructor(readonly repository: WorkbenchGitRepository) {}
 
-  /** Reads Git directly instead of through memoised ref facts: other processes move refs a watch reports. */
+  /**
+   * Reads the ref files fresh instead of through memoised ref facts: other processes move refs a watch reports. A
+   * position read follows every ref move, so it reads files rather than spawning Git.
+   */
   private async ref(name: string) {
-    const output = await this.repository.run(["for-each-ref", "--format=%(refname) %(objectname)", name]);
-    for (const line of output.split(/\r?\n/u)) {
-      const [ref, objectId] = line.trim().split(" ");
-      if (ref === name && objectId) return objectId;
-    }
-    return null;
+    if (!isGitRefName(name)) return null;
+    const state = await readGitRef(await gitRepositoryFacts(this.repository.root), name);
+    return state.kind === "value" ? state.id : null;
   }
 
   async head() {
-    try { return (await this.repository.run(["rev-parse", "-q", "--verify", "HEAD^{commit}"])).trim() || null; }
+    try { return await this.ref("HEAD"); }
     catch { return null; }
   }
 
@@ -83,9 +106,10 @@ export default class WorkbenchGitRefs {
   /** `ahead`: commits `tip` lacks. `behind`: commits HEAD lacks; an unborn HEAD lacks all of `tip`. */
   private async counts(head: string | null, tip: string | null) {
     if (!tip || tip === head) return { ahead: 0, behind: 0 };
-    if (!head) return { ahead: 0, behind: Number((await this.repository.run(["rev-list", "--count", tip])).trim()) };
-    const [ahead, behind] = (await this.repository.run(["rev-list", "--left-right", "--count", `${head}...${tip}`]))
-      .trim().split(/\s+/u).map(Number) as [number, number];
+    if (!head) return { ahead: 0, behind: await remembered(`count ${tip}`, async () => Number((await this.repository.run(["rev-list", "--count", tip])).trim())) };
+    const [ahead, behind] = await remembered(`left-right ${head}...${tip}`, async () => (
+      (await this.repository.run(["rev-list", "--left-right", "--count", `${head}...${tip}`])).trim().split(/\s+/u).map(Number) as [number, number]
+    ));
     return { ahead, behind };
   }
 
@@ -93,7 +117,9 @@ export default class WorkbenchGitRefs {
   private async peerCounts(head: string | null, tip: string | null) {
     const counts = await this.counts(head, tip);
     if (!head || !tip || !counts.ahead || !counts.behind) return { ...counts, replaced: 0 };
-    const behind = Number((await this.repository.run(["rev-list", "--right-only", "--cherry-pick", "--count", `${head}...${tip}`])).trim());
+    const behind = await remembered(`cherry ${head}...${tip}`, async () => (
+      Number((await this.repository.run(["rev-list", "--right-only", "--cherry-pick", "--count", `${head}...${tip}`])).trim())
+    ));
     if (!Number.isSafeInteger(behind)) throw new Error("Invalid peer equivalence count.");
     return { ahead: counts.ahead, behind, replaced: counts.behind - behind };
   }
