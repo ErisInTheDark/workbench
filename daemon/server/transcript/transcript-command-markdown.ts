@@ -1,12 +1,15 @@
 /*
  * Exports:
  * - TranscriptCommandSelection: a query as its caller wrote it, before caller scope is applied.
+ * - transcriptCommandArgs: the unquoted arguments after `wb transcript <action>` that re-run a query selection, limited to options
+ *   that action accepts.
  * - transcriptCommand: build native-shell commands from validated query selections.
  * - transcriptPageOutput: attach exact continuation commands and caller warnings to bounded item data.
  * - renderTranscriptPage: render compact grouped item data, search hits as excerpts, caller warnings and incomplete-storage warnings.
  */
 import path from "node:path";
-import type { HistoryField, HistoryPage, HistoryQuery, HistoryScope } from "../database/history/history-query-contract";
+import type { HistoryCommandField, HistoryField, HistoryPage, HistoryQuery, HistoryScope } from "../database/history/history-query-contract";
+import { TRANSCRIPT_ACTION_FIELDS } from "../lib/workbench/commands/transcript-command-definitions";
 import { TRANSCRIPT_PREVIEW_CHAR_LIMIT } from "../database/history/history-item-fields";
 
 function quote(value: string) {
@@ -16,34 +19,51 @@ function quote(value: string) {
 /** A query as its caller wrote it; caller scope is reapplied on each request, so only an explicit `scope` prints. */
 export type TranscriptCommandSelection = HistoryQuery & { allProjects?: boolean; scope?: HistoryScope | null };
 
+type CommandPart = { flag: string; value?: string };
+
+function transcriptCommandParts(query: TranscriptCommandSelection) {
+  const parts: CommandPart[] = [];
+  const accepted = new Set(TRANSCRIPT_ACTION_FIELDS[query.action]);
+  const value = (field: HistoryCommandField, flag: string, input: string | number | boolean | null) => {
+    if (input !== null && accepted.has(field)) parts.push({ flag, value: String(input) });
+  };
+  const presence = (field: HistoryCommandField, flag: string, input: boolean | undefined) => {
+    if (input && accepted.has(field)) parts.push({ flag });
+  };
+  query.threads.forEach(id => value("threads", "--thread", id));
+  value("scope", "--scope", query.scope ?? null);
+  value("project", "--project", query.project);
+  presence("allProjects", "--all-projects", query.allProjects);
+  value("harness", "--harness", query.harness);
+  value("turn", "--turn", query.turn);
+  query.kinds.forEach(kind => value("kinds", "--kind", kind));
+  value("phase", "--phase", query.phase);
+  value("tool", "--tool", query.tool);
+  value("file", "--file", query.file);
+  value("since", "--since", query.since);
+  value("until", "--until", query.until);
+  value("archived", "--archived", query.archived);
+  value("settled", "--settled", query.settled);
+  value("query", "--query", query.query);
+  presence("opaque", "--opaque", query.opaque);
+  value("item", "--item", query.item);
+  value("before", "--before", query.before);
+  value("after", "--after", query.after);
+  value("around", "--around", query.around);
+  if (query.around) value("context", "--context", query.context);
+  value("limit", "--limit", query.limit);
+  value("cursor", "--cursor", query.cursor);
+  presence("json", "--json", query.json);
+  return parts;
+}
+
+export function transcriptCommandArgs(query: TranscriptCommandSelection) {
+  return transcriptCommandParts(query).flatMap(({ flag, value }) => value === undefined ? [flag] : [flag, value]);
+}
+
 export function transcriptCommand(query: TranscriptCommandSelection) {
-  const args = ["wb", "transcript", query.action];
-  const value = (flag: string, input: string | number | boolean | null) => { if (input !== null) args.push(flag, quote(String(input))); };
-  query.threads.forEach(id => value("--thread", id));
-  value("--scope", query.scope ?? null);
-  value("--project", query.project);
-  if (query.allProjects) args.push("--all-projects");
-  value("--harness", query.harness);
-  value("--turn", query.turn);
-  query.kinds.forEach(kind => value("--kind", kind));
-  value("--phase", query.phase);
-  value("--tool", query.tool);
-  value("--file", query.file);
-  value("--since", query.since);
-  value("--until", query.until);
-  value("--archived", query.archived);
-  value("--settled", query.settled);
-  value("--query", query.query);
-  if (query.opaque) args.push("--opaque");
-  value("--item", query.item);
-  value("--before", query.before);
-  value("--after", query.after);
-  value("--around", query.around);
-  if (query.around) value("--context", query.context);
-  value("--limit", query.limit);
-  value("--cursor", query.cursor);
-  if (query.json) args.push("--json");
-  return args.join(" ");
+  const args = transcriptCommandParts(query).flatMap(({ flag, value }) => value === undefined ? [flag] : [flag, quote(value)]);
+  return ["wb", "transcript", query.action, ...args].join(" ");
 }
 
 export function transcriptPageOutput(query: TranscriptCommandSelection, page: HistoryPage, warnings: readonly string[] = []) {

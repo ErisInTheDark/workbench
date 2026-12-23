@@ -2,6 +2,7 @@
  * Exports:
  * - WORKBENCH_TRANSCRIPT_COMMANDS: deferred stored-history discovery, search and reading, and a thread's delivered instructions; each action's CLI
  *   options and tool schema come from one field table.
+ * - TRANSCRIPT_ACTION_FIELDS: the options each transcript action accepts, so continuation commands print only those.
  * - parseCommandTimestamp: read a CLI time flag as epoch milliseconds.
  */
 import {
@@ -33,7 +34,7 @@ const itemFilters = ["turn", "kinds", "phase", "tool", "file"] as const;
 const recovery = ["opaque", "provider"] as const;
 
 /** The options each action accepts, over CLI flags and MCP input alike. */
-const ACTION_FIELDS: Record<Action, readonly HistoryCommandField[]> = {
+export const TRANSCRIPT_ACTION_FIELDS: Record<Action, readonly HistoryCommandField[]> = {
   projects: [...common, "limit", "cursor"],
   threads: [...common, "query", "limit", "cursor"],
   turns: [...common, "turn", "limit", "cursor"],
@@ -97,7 +98,7 @@ const FIELD_READERS: Record<Exclude<HistoryCommandField, "view">, FieldReader> =
 
 /** Only the action's own fields, still checked against every query rule so mistakes fail before a request is sent. */
 function actionSchema(action: Action) {
-  const mask = Object.fromEntries(ACTION_FIELDS[action].map(field => [field, true])) as { [Field in HistoryCommandField]?: true };
+  const mask = Object.fromEntries(TRANSCRIPT_ACTION_FIELDS[action].map(field => [field, true])) as { [Field in HistoryCommandField]?: true };
   return HistoryCommandFieldsSchema.pick(mask).superRefine((input, context) => {
     const checked = HistoryCommandQuerySchema.safeParse({ ...input, action });
     if (!checked.success) for (const issue of checked.error.issues) context.addIssue({ code: "custom", message: issue.message });
@@ -105,7 +106,7 @@ function actionSchema(action: Action) {
 }
 
 function readCliFields(action: Action, args: string[]) {
-  const readers = ACTION_FIELDS[action].map(field => [field, FIELD_READERS[field as Exclude<HistoryCommandField, "view">]] as const);
+  const readers = TRANSCRIPT_ACTION_FIELDS[action].map(field => [field, FIELD_READERS[field as Exclude<HistoryCommandField, "view">]] as const);
   const flagsOf = (kind: FieldReader["kind"]) => readers.flatMap(([, reader]) => reader.kind === kind ? [reader.flag] : []);
   const flags = new WorkbenchAgentCommandFlags(args, {
     values: flagsOf("value"),
