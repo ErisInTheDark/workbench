@@ -1,11 +1,11 @@
 /*
- * No production exports. Tests protect that subagent identities reach MCP structured content while the answer an agent
- * reads stays exactly what it was without them.
+ * No production exports. Tests protect that transcript-only facts (subagent identities, a `tool-result` envelope's row facts)
+ * reach the tool result's row metadata, never its structured content, while the answer an agent reads stays exactly what it was.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { adaptWorkbenchAgentCliResponse } from "./workbench-agent-cli-responses";
+import { adaptWorkbenchAgentCliResponse, toWorkbenchToolCallResult } from "./workbench-agent-cli-responses";
 import type { WorkbenchAgentCliRequest } from "./workbench-agent-cli-commands";
 
 const identities = [{ directSubagentIndex: 2, name: "Mira", parentThreadId: "parent", threadId: "mira" }];
@@ -18,7 +18,7 @@ function adapt(responseKind: WorkbenchAgentCliRequest["responseKind"], payload: 
   return adaptWorkbenchAgentCliResponse({ httpOk: true, request: request(responseKind), text });
 }
 
-test("identities move into structured content and leave every printed answer as it was", () => {
+test("identities become row facts and leave every printed answer as it was", () => {
   const cases: Array<[WorkbenchAgentCliRequest["responseKind"], object]> = [
     ["subagent-create", { threadId: "mira" }],
     ["subagent-settle", { settled: [{ name: "Mira", threadId: "mira" }], blocked: [], lanes: { working: [], waiting: [], idle: [] } }],
@@ -30,8 +30,20 @@ test("identities move into structured content and leave every printed answer as 
     const without = adapt(kind, payload);
     const withIdentities = adapt(kind, { ...payload, subagentIdentities: identities });
     assert.equal(withIdentities.stdout, without.stdout, kind);
-    assert.deepEqual(withIdentities.toolResult, { ...without.toolResult, subagentIdentities: identities }, kind);
+    assert.deepEqual(withIdentities.rowFacts, { ...without.rowFacts, subagentIdentities: identities }, kind);
+    assert.deepEqual(toWorkbenchToolCallResult(withIdentities).structuredContent, toWorkbenchToolCallResult(without).structuredContent, kind);
   }
+});
+
+test("a tool result carries its real structured result to the caller and its row facts only in metadata", () => {
+  const recall = toWorkbenchToolCallResult(adapt("tool-result", { text: "page\n", rowFacts: { recordKinds: ["commentary"], matches: null } }));
+  assert.deepEqual(recall, {
+    content: [{ type: "text", text: "page\n" }], isError: false,
+    _meta: { "workbench/row": { recordKinds: ["commentary"], matches: null } },
+  }, "code-mode scripts read the page, not the row's decoration");
+  const web = toWorkbenchToolCallResult(adapt("tool-result", { text: "results\n", structuredContent: { provider: "x", results: [] } }));
+  assert.deepEqual(web.structuredContent, { provider: "x", results: [] });
+  assert.equal(web._meta, undefined);
 });
 
 test("a wait that answered in plain text prints it unchanged", () => {

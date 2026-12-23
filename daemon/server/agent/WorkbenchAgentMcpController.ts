@@ -26,6 +26,7 @@ import {
 } from "workbench-shared/workbench/thread/tool-batch-turn-results";
 import { readWorkbenchMcpEndpointUrl } from "workbench-shared/workbench/mcp/workbench-mcp-endpoint";
 import { adaptWorkbenchAgentCliResponse, toWorkbenchToolCallResult } from "../lib/workbench/cli/workbench-agent-cli-responses";
+import { withToolRowFacts } from "workbench-shared/workbench/thread/tool-row-facts";
 import type { DaemonReloadScopeDescriptor } from "workbench-shared/workbench/daemon-reload";
 import { WORKBENCH_MCP_COMMANDS } from "../lib/workbench/commands/mcp-command-definitions";
 import { WORKBENCH_COMPACTION_COMMANDS } from "../lib/workbench/commands/compaction-command-definitions";
@@ -744,13 +745,12 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     }
     // Only rows learn these: a shell row that it yielded, which the transcript cannot record itself, and a wait row
     // which command it waits on, since the shell's own row may be out of view.
-    const rowFacts = {
+    const recorded = withToolRowFacts(result, {
       ...(yieldedShellId ? { shellId: yieldedShellId } : {}),
       ...(call.collect?.command ? { command: call.collect.command } : {}),
-    };
-    const recorded = Object.keys(rowFacts).length ? { ...result, structuredContent: { ...result.structuredContent, ...rowFacts } } : result;
+    });
     const reference = call.transcript as WorkbenchToolTranscriptReference | null;
-    const finished = await this.finishTranscript(tools, reference, recorded, result);
+    const finished = await this.finishTranscript(tools, reference, recorded);
     // Providers that record their own calls (Codex) leave no reference, so the call's metadata names its thread instead.
     const threadId = async () => call.collect?.threadId
       ?? (await tools.caller(ProviderToolMetadataSchema.parse(call.meta ?? {}), call.signal, { clientScope: scope.clientScope })).threadId;
@@ -855,18 +855,14 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
   private expectedWaitEnd(toolName: string, error: unknown, signal: AbortSignal): CallToolResult | null {
     if (isWorkbenchAgentMcpSteerInterruption(error)) {
       // Expected, not a failure: an empty error result reaches agents as an opaque "Unknown error".
-      return {
-        content: [{ type: "text" as const, text: error.message }],
-        isError: false,
-        structuredContent: { kind: "interruptedBySteer", version: 1 },
-      };
+      return withToolRowFacts<CallToolResult>({ content: [{ type: "text" as const, text: error.message }], isError: false }, {
+        kind: "interruptedBySteer", version: 1,
+      });
     }
     if (signal.aborted && error === signal.reason && isWorkbenchMcpWaitTimeout(error)) {
-      return {
-        content: [{ type: "text" as const, text: waitTimeoutText(toolName) }],
-        isError: false,
-        structuredContent: { kind: "timedOut", version: 1 },
-      };
+      return withToolRowFacts<CallToolResult>({ content: [{ type: "text" as const, text: waitTimeoutText(toolName) }], isError: false }, {
+        kind: "timedOut", version: 1,
+      });
     }
     return null;
   }

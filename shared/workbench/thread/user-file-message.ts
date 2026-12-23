@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - USER_FILE_MESSAGE_TOOL: the Workbench tool that shows the user a rendered Markdown file as the agent's message.
- * - createUserFileMessageResult: the call's answer: a delivery line for the model and the Markdown as transcript-only structured content.
+ * - createUserFileMessageResult: the call's answer: a delivery line for the model and the Markdown as a row fact.
  * - readUserFileMessage: the Markdown a completed call showed the user, called directly or through `mcp_call`; null for other items.
  */
 import { z } from "workbench-shared/schema";
@@ -13,7 +13,7 @@ export const USER_FILE_MESSAGE_TOOL = "message_user_file";
 const StructuredSchema = z.object({ markdown: z.string() }).passthrough();
 
 export function createUserFileMessageResult(markdown: string) {
-  return { text: `Delivered ${markdown.split("\n").length} lines to the user.`, structuredContent: { markdown } };
+  return { text: `Delivered ${markdown.split("\n").length} lines to the user.`, rowFacts: { markdown } };
 }
 
 export function readUserFileMessage(item: ThreadItem): string | null {

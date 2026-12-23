@@ -1784,6 +1784,35 @@ test("provider scopes preserve directly recorded items omitted by later snapshot
   }
 });
 
+test("Workbench tools' row facts are stored in their structured content, while other servers' metadata stays as sent", () => {
+  const { database, repository } = createRepository();
+  const facts = { "workbench/row": { subagentIdentities: [{ name: "Teasel" }] } };
+  const call = (id: string, server: string): Extract<WorkbenchTranscriptAtomicObservation, { kind: "item" }> => ({
+    kind: "item", threadId: fixtureIdentityValues.WorkbenchThreadId.thread,
+    turnId: fixtureIdentityValues.WorkbenchTurnId.turn, lifecycle: "completed", observedAt: 3,
+    item: { type: "mcpToolCall", id, server, tool: "git_arc_adopt", arguments: {}, status: "completed", error: null, durationMs: 1,
+      appContext: null, pluginId: null, readOnlyHint: null,
+      result: { content: [{ type: "text", text: "adopted" }], structuredContent: { kind: "success" }, _meta: { ...facts, other: 1 } } },
+  });
+  try {
+    repository.settle([threadObservation(), turnObservation("turn", 0), call("own", "wb"), call("foreign", "github")]);
+    const reread = projectWorkbenchTranscript(new WorkbenchTranscriptRepository(database).read({ threadId: "thread", turnLimit: 1 })!);
+    assert.ok(reread.success);
+    const result = (server: string) => {
+      const item = reread.data.turns[0]!.items.find(candidate => candidate.type === "mcpToolCall" && candidate.server === server);
+      return item?.type === "mcpToolCall" ? item.result : null;
+    };
+    assert.deepEqual(result("wb"), {
+      content: [{ type: "text", text: "adopted" }],
+      structuredContent: { kind: "success", subagentIdentities: [{ name: "Teasel" }] }, _meta: { other: 1 },
+    }, "rows read row facts where they always have, so storage, delivery and expiry stay unchanged");
+    assert.deepEqual(result("github")?._meta, { ...facts, other: 1 });
+    assert.deepEqual(result("github")?.structuredContent, { kind: "success" });
+  } finally {
+    database.close();
+  }
+});
+
 test("retains callable grouping, provider metadata and recorded CLI arguments but never persists live patch previews", () => {
   const { database, repository } = createRepository();
   const item: Extract<WorkbenchTranscriptAtomicObservation, { kind: "item" }> = {

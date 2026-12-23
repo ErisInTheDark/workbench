@@ -32,6 +32,16 @@ import type { WorkbenchAdmittedExecution, WorkbenchPreparedShell, WorkbenchProvi
 import type { ToolResultSpill } from "../database/transcript/workbench-transcript-types";
 import WorkbenchProviderDispatcher from "../providers/WorkbenchProviderDispatcher";
 import type WorkbenchProvider from "../providers/WorkbenchProvider";
+import { mergeToolRowFacts } from "workbench-shared/workbench/thread/tool-row-facts";
+import type { JsonValue } from "workbench-shared/workbench/thread/workbench-thread-items";
+
+/** The structured content a result's transcript row stores, once its row facts are folded in. */
+function storedStructured(result: { structuredContent?: unknown; _meta?: unknown } | undefined) {
+  if (!result) return undefined;
+  return mergeToolRowFacts({
+    content: [], structuredContent: (result.structuredContent ?? null) as JsonValue, _meta: (result._meta ?? null) as JsonValue,
+  }).structuredContent;
+}
 
 const EXPECTED_PARENT_ONLY_TOOLS = [
   "git_arc_propose",
@@ -1527,13 +1537,42 @@ for (const readsStructured of [false, true]) {
       const interrupted = await controller.finish(scope, wait.call, { error: wait.call.signal.reason });
       wait.call.unregister();
       assert.ok(responseText(interrupted).trim());
-      assert.equal("structuredContent" in interrupted, !readsStructured);
-      assert.deepEqual(recorded[1]?.structuredContent, { kind: "interruptedBySteer", version: 1 });
+      assert.equal("structuredContent" in interrupted, false, "an interruption's kind is for its row, not the model");
+      assert.deepEqual(storedStructured(recorded[1]), { kind: "interruptedBySteer", version: 1 });
     } finally {
       requestRegistry.dispose();
     }
   });
 }
+
+test("a recall page reaches its caller as text while only its row keeps the record kinds", async () => {
+  const threadId = WorkbenchThreadIdSchema.parse("thread");
+  const recorded: ProviderToolResult[] = [];
+  const kinds = { recordKinds: ["commentary"], matches: null };
+  const controller = new WorkbenchAgentMcpController({
+    tools: () => ({
+      caller: async () => ({ harness: "opencode", threadId, cwd: "C:/workspace" }),
+      describe: async () => ({ shellDescription: "test", nestsCodeModeTools: true }),
+      patchClaims: async () => "",
+      transcript: {
+        start: async input => ({
+          threadId, turnId: "turn", itemId: input.tool, sourceId: "source", parentId: "source", tool: input.tool, arguments: {}, startedAt: 0,
+        }) as WorkbenchToolTranscriptReference,
+        finish: async (_reference, result) => { recorded.push(result); },
+        spilled: async () => {},
+      },
+    }),
+    daemonOrigin: "http://127.0.0.1:4500", requestRegistry: new WorkbenchAgentMcpRequestRegistry(),
+    executeCommand: async () => Response.json({ text: "## recall page\n", rowFacts: kinds }),
+  });
+  const step = await controller.call({ clientScope: "client", projectLocal: true, provider: "opencode", subagent: false }, {
+    arguments: {}, detachableShell: true, meta: {}, name: "thread_recall", requestId: 1, signal: new AbortController().signal,
+  });
+  assert.ok(step.kind === "result");
+  assert.match(responseText(step.result), /## recall page/u);
+  assert.equal(step.result.structuredContent, undefined, "a code-mode script returning the result gets the page, not its row's decoration");
+  assert.deepEqual(storedStructured(recorded[0]), kinds);
+});
 
 test("keeps every detached command alive with request-owned progress until it finishes", async () => {
   const executions = new Map<string, (response: Response) => void>();
@@ -2103,7 +2142,8 @@ test("thread steer interruption ends declared waits but preserves questionnaires
     // An incoming message is expected, not a failure: the agent gets plain text naming what interrupted it.
     assert.equal(subagentResult.isError, false);
     assert.match(responseText(subagentResult), /a user steer/u);
-    assert.deepEqual(subagentResult.structuredContent, { kind: "interruptedBySteer", version: 1 });
+    assert.equal(subagentResult.structuredContent, undefined);
+    assert.deepEqual(storedStructured(subagentResult), { kind: "interruptedBySteer", version: 1 });
     assert.equal(executions.get("state")?.signal.aborted, false);
     assert.equal(executions.get("json")?.signal.aborted, false);
 
@@ -2172,7 +2212,7 @@ test("a steer during detached wait transcript admission interrupts before comman
   assert.equal(step.kind, "result");
   if (step.kind !== "result") return;
   assert.equal(step.result.isError, false);
-  assert.deepEqual(step.result.structuredContent, { kind: "interruptedBySteer", version: 1 });
+  assert.deepEqual(storedStructured(step.result), { kind: "interruptedBySteer", version: 1 });
   assert.deepEqual(recorded, [step.result]);
   requestRegistry.dispose();
 });
@@ -2238,7 +2278,7 @@ test("a timed wait ends with a non-error timed-out result, keeps timeoutMs out o
     timed.call.unregister();
     assert.equal(timedOut.isError, false);
     assert.match(responseText(timedOut), /call git_arc_wait again/u);
-    assert.deepEqual(recorded.at(-1)?.structuredContent, { kind: "timedOut", version: 1 });
+    assert.deepEqual(storedStructured(recorded.at(-1)), { kind: "timedOut", version: 1 });
 
     const steered = await callTool("git_arc_wait", { timeoutMs: 300_000 });
     assert.ok(steered.kind === "detached");
@@ -2246,7 +2286,7 @@ test("a timed wait ends with a non-error timed-out result, keeps timeoutMs out o
     timeOut(1);
     const interrupted = await controller.finish(scope, steered.call, { error: steered.call.signal.reason });
     steered.call.unregister();
-    assert.deepEqual(recorded.at(-1)?.structuredContent, { kind: "interruptedBySteer", version: 1 });
+    assert.deepEqual(storedStructured(recorded.at(-1)), { kind: "interruptedBySteer", version: 1 });
     assert.equal(interrupted.isError, false);
 
     const untimed = await callTool("git_arc_wait", {});
@@ -2562,8 +2602,8 @@ test("a yielded shell answers still running, keeps its row open, and shell_wait 
       return await wait;
     })();
     assert.equal(timedOut.isError, false);
-    assert.deepEqual(timedOut.structuredContent, { kind: "timedOut", version: 1 });
-    assert.deepEqual(finished.find(entry => entry.tool === "shell_wait")?.result.structuredContent,
+    assert.equal(timedOut.structuredContent, undefined, "a script or model reads the timeout's text");
+    assert.deepEqual(storedStructured(finished.find(entry => entry.tool === "shell_wait")?.result),
       { kind: "timedOut", version: 1, command: "build" }, "the wait's row names its shell's command, even with that row out of view");
 
     const wait = client.callTool({ name: "shell_wait", arguments: { shellId: running.shellId } });
@@ -2572,8 +2612,8 @@ test("a yielded shell answers still running, keeps its row open, and shell_wait 
     assert.match(responseText(collected), /Exit code: 0\nOutput:\nbuilt/u);
     assert.equal((collected.structuredContent as { shellId?: string }).shellId, undefined, "the wait gets the command's own result");
     assert.equal((collected.structuredContent as { command?: string }).command, undefined, "only the wait's row names the command");
-    assert.equal((finished.filter(entry => entry.tool === "shell_wait").at(-1)?.result.structuredContent as { command?: string }).command, "build");
-    assert.deepEqual(finished.find(entry => entry.tool === "shell")?.result.structuredContent,
+    assert.equal((storedStructured(finished.filter(entry => entry.tool === "shell_wait").at(-1)?.result) as { command?: string }).command, "build");
+    assert.deepEqual(storedStructured(finished.find(entry => entry.tool === "shell")?.result),
       { cwd: process.cwd(), exitCode: 0, shell: running.shell, shellId: running.shellId, stderr: "", stdout: "built" },
       "the row gets the real result, marked with the shell id it yielded as");
     const again = await client.callTool({ name: "shell_wait", arguments: { shellId: running.shellId } });
@@ -2592,7 +2632,7 @@ test("a yielded shell stops and finishes its row when its turn ends", async () =
     assert.equal(requestRegistry.stopBackgroundShells(threadId), 1);
     for (let pass = 0; pass < 5 && !finished.length; pass++) await new Promise<void>(resolve => { setImmediate(resolve); });
     assert.match(responseText(finished[0]?.result), /Stopped when its turn ended/u);
-    assert.deepEqual(finished[0]?.result.structuredContent, { shellId }, "a stopped row still records that it yielded");
+    assert.deepEqual(storedStructured(finished[0]?.result), { shellId }, "a stopped row still records that it yielded");
     const collected = await client.callTool({ name: "shell_wait", arguments: { shellId } });
     assert.equal(collected.isError, true, "a stopped turn's shell cannot be collected");
   } finally {
@@ -2637,7 +2677,7 @@ test("shell_stop ends the agent's own yielded shell like a user stop and hands b
     assert.match(responseText(stopped), stoppedWithOutput);
     const row = finished.find(entry => entry.tool === "shell")?.result;
     assert.match(responseText(row), stoppedWithOutput, "the row shows what the agent got");
-    assert.deepEqual(row?.structuredContent, { shellId }, "the stopped row still records that it yielded");
+    assert.deepEqual(storedStructured(row), { shellId }, "the stopped row still records that it yielded");
     const again = await client.callTool({ name: "shell_wait", arguments: { shellId } });
     assert.equal(again.isError, true, "a stopped shell's result was already handed back");
   } finally {

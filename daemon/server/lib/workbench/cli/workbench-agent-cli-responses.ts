@@ -2,8 +2,10 @@
  * Exports:
  * - WorkbenchAgentCliAdaptedResponse: semantic stdout, stderr, exit status and optional typed MCP facts.
  * - adaptWorkbenchAgentCliResponse: convert known server envelopes into command-oriented output; a `tool-result` envelope
- *   (`{ text, structuredContent }`) prints its text and carries its structure to MCP, as do subagent identities in any answer.
- * - WorkbenchToolCallResult/toWorkbenchToolCallResult: one adapted answer as the tool result its MCP call and its recorded CLI call share.
+ *   (`{ text, structuredContent?, rowFacts? }`) prints its text and carries its result to MCP and its row facts to the transcript, as
+ *   subagent identities in any answer are.
+ * - WorkbenchToolCallResult/toWorkbenchToolCallResult: one adapted answer as the tool result its MCP call and its recorded CLI call
+ *   share: real structured content for the caller, row facts in `_meta` for the transcript.
  * - failedWorkbenchToolCallResult: the result of a call that ended with only a reason.
  */
 import type { WorkbenchAgentCliRequest } from "./workbench-agent-cli-commands.ts";
@@ -13,6 +15,7 @@ import type { WorkbenchSubagentSummary } from "workbench-shared/types";
 import { createGitArcOperationRejected, formatGitArcFailureReceipt, GitArcFailureEnvelopeSchema } from "workbench-shared/workbench/git/git-arc-failures";
 import type { GitArcMcpResult } from "workbench-shared/workbench/git/git-arc-mcp-result";
 import { SUBAGENT_IDENTITIES_KEY } from "workbench-shared/workbench/thread/subagent-identity";
+import { withToolRowFacts, type ToolRowFacts } from "workbench-shared/workbench/thread/tool-row-facts";
 import { z } from "workbench-shared/schema";
 
 /** JSON answers up to this size print indented; larger ones print as the daemon sent them. */
@@ -23,8 +26,10 @@ export interface WorkbenchAgentCliAdaptedResponse {
   stderr: string;
   stdout: string;
   structuredContent?: GitArcMcpResult;
-  /** A `tool-result` envelope's structured result, for its transcript row. */
+  /** A `tool-result` envelope's structured result. */
   toolResult?: { [key: string]: unknown };
+  /** Facts only the call's transcript row reads. */
+  rowFacts?: ToolRowFacts;
 }
 
 type AdaptInput = {
@@ -40,16 +45,17 @@ export type WorkbenchToolCallResult = {
   content: [{ type: "text"; text: string }];
   isError: boolean;
   structuredContent?: { [key: string]: unknown };
+  _meta?: { [key: string]: unknown };
 };
 
 export function toWorkbenchToolCallResult(adapted: WorkbenchAgentCliAdaptedResponse): WorkbenchToolCallResult {
   const success = adapted.exitCode === 0;
   const structuredContent = adapted.structuredContent ?? adapted.toolResult;
-  return {
+  return withToolRowFacts({
     content: [{ type: "text", text: success ? adapted.stdout : adapted.stderr }],
     isError: !success,
     ...(structuredContent ? { structuredContent } : {}),
-  };
+  }, adapted.rowFacts);
 }
 
 /** A call that ended before any answer: refused, failed or stopped, with only its reason to show. */
@@ -57,17 +63,14 @@ export function failedWorkbenchToolCallResult(text: string): WorkbenchToolCallRe
   return { content: [{ type: "text", text }], isError: true };
 }
 
-/**
- * Subagent identities are for the transcript, not the agent: they move into MCP structured content and the printed answer
- * is what it was without them.
- */
+/** Subagent identities are for the transcript, not the agent: they become row facts and the printed answer is what it was without them. */
 export function adaptWorkbenchAgentCliResponse(input: AdaptInput): WorkbenchAgentCliAdaptedResponse {
   const payload = input.httpOk ? parseRecord(input.text) : null;
   const identities = payload?.[SUBAGENT_IDENTITIES_KEY];
   if (!payload || !Array.isArray(identities)) return adaptResponse(input);
   const { [SUBAGENT_IDENTITIES_KEY]: _identities, ...rest } = payload;
   const adapted = adaptResponse({ ...input, text: JSON.stringify(rest) });
-  return { ...adapted, toolResult: { ...adapted.toolResult, [SUBAGENT_IDENTITIES_KEY]: identities } };
+  return { ...adapted, rowFacts: { ...adapted.rowFacts, [SUBAGENT_IDENTITIES_KEY]: identities } };
 }
 
 function adaptResponse({ formatTool = id => `\`${id}\``, httpOk, request, text }: AdaptInput): WorkbenchAgentCliAdaptedResponse {
@@ -151,7 +154,8 @@ function adaptResponse({ formatTool = id => `\`${id}\``, httpOk, request, text }
       return adaptDaemonReload(payload, text);
     case "tool-result": {
       const toolResult = isRecord(payload?.structuredContent) ? payload.structuredContent : undefined;
-      return { ...succeeded(readString(payload, "text")), ...toolResult ? { toolResult } : {} };
+      const rowFacts = isRecord(payload?.rowFacts) ? payload.rowFacts : undefined;
+      return { ...succeeded(readString(payload, "text")), ...toolResult ? { toolResult } : {}, ...rowFacts ? { rowFacts } : {} };
     }
     case "json":
       return raw(formatJson(payload, text));

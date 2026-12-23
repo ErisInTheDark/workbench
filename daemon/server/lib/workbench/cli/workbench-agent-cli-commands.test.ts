@@ -730,7 +730,7 @@ before(async () => {
     executeThreadRecallRequest: async (request) => {
       const body = JSON.stringify(request.body ?? {});
       requests.push({ body, method: request.method, url: request.path });
-      return Response.json({ text: `recall page via ${request.method}`, structuredContent: { recordKinds: [], matches: null } });
+      return Response.json({ text: `recall page via ${request.method}`, rowFacts: { recordKinds: [], matches: null } });
     },
     getReloadScopeCatalog: () => reloadCatalog,
     readModeToolDenial: async threadId => threadId === gatedThreadId ? "gated thread denies every tool" : null,

@@ -268,9 +268,9 @@ test("recall shows filed proofs in order, by kind, by ref and by search, without
 test("an oversized newest record splits inside the budget and its older continuation resumes the unshown head", async () => {
   const harness = createHarness({ latestText: `LATEST_HEAD\n${"N".repeat(WORKBENCH_THREAD_RECALL_MAX_RESPONSE_CHARACTERS + 2_000)}\nLATEST_TAIL` });
   try {
-    const { text: first, structuredContent } = await harness.get();
+    const { text: first, rowFacts } = await harness.get();
     assert.ok(first.length <= WORKBENCH_THREAD_RECALL_MAX_RESPONSE_CHARACTERS);
-    assert.deepEqual(structuredContent, { recordKinds: recordKindsShown(first), matches: null });
+    assert.deepEqual(rowFacts, { recordKinds: recordKindsShown(first), matches: null });
     assert.match(first, /LATEST_TAIL/u);
     assert.doesNotMatch(first, /LATEST_HEAD/u);
     const older = /Older: `wb thread recall --thread \S+ --before (\S+@\d+)`/u.exec(first)?.[1];
@@ -380,12 +380,12 @@ test("search matches words in any order and prints an around command, while inva
   const harness = createHarness();
   try {
     while (harness.index.backfillStep());
-    const { text, structuredContent } = await harness.search({ action: "search", query: "words latest" });
+    const { text, rowFacts } = await harness.search({ action: "search", query: "words latest" });
     assert.match(text, /latest agent words/u);
     assert.match(text, /Context: `wb thread recall --thread \S+ --around \S+`/u);
-    assert.deepEqual(structuredContent.recordKinds, recordKindsShown(text));
+    assert.deepEqual(rowFacts.recordKinds, recordKindsShown(text));
     const matches = /^Matches: (\d+) with every term · (\d+) with some/mu.exec(text);
-    assert.deepEqual(structuredContent.matches, { complete: Number(matches?.[1]), partial: Number(matches?.[2]) });
+    assert.deepEqual(rowFacts.matches, { complete: Number(matches?.[1]), partial: Number(matches?.[2]) });
     const before = harness.queries();
     await assert.rejects(harness.search({ action: "search", query: "" }), /Invalid Thread Recall search/u);
     assert.equal(harness.queries(), before);

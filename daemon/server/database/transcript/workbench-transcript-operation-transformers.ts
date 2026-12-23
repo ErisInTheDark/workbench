@@ -1,8 +1,11 @@
 /*
  * Exports:
- * - transformOperationTranscriptItem: convert process, callable-tool and collaboration evidence to relational mutations.
+ * - transformOperationTranscriptItem: convert process, callable-tool and collaboration evidence to relational mutations; Workbench
+ *   tools' row facts land in their stored structured content.
  */
 import type { JsonValue } from "workbench-shared/workbench/thread/workbench-thread-items";
+import { mergeToolRowFacts } from "workbench-shared/workbench/thread/tool-row-facts";
+import { WORKBENCH_TOOL_SERVERS } from "../stats/WorkbenchToolStatsRepository.ts";
 import { operationSourceTables } from "../workbench-database-schema.ts";
 import {
   deleteRows,
@@ -83,11 +86,13 @@ export function transformOperationTranscriptItem(
   if (item.type === "mcpToolCall") {
     const resultMutations: WorkbenchDatabaseMutation[] = [];
     if (item.result) {
+      // Every recorder writes here, Codex's own items included, so Workbench tools' row facts reach stored structured content once.
+      const stored = WORKBENCH_TOOL_SERVERS.includes(item.server) ? mergeToolRowFacts(item.result) : item.result;
       resultMutations.push(insertRow(operationSourceTables.threadCallableMcpResults, {
         item_id: itemId,
         source_revision: sourceRevision,
-        structured_content_json: json(item.result.structuredContent),
-        meta_json: json(item.result._meta),
+        structured_content_json: json(stored.structuredContent),
+        meta_json: json(stored._meta),
       }));
       for (const [contentIndex, content] of item.result.content.entries()) {
         const contentRecord = record(content);

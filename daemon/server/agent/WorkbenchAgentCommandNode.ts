@@ -171,7 +171,9 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       status, headers: { "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8" },
     });
     /** A `tool-result` envelope, or the failure the agent should read; a cancelled call stays cancelled. */
-    const toolResultResponse = async (signal: AbortSignal, run: () => Promise<{ text: string; structuredContent: object }>) => {
+    const toolResultResponse = async (
+      signal: AbortSignal, run: () => Promise<{ text: string; structuredContent?: object; rowFacts?: object }>,
+    ) => {
       try {
         return Response.json(await run());
       } catch (error) {

@@ -3,7 +3,7 @@
  * - WorkbenchThreadRecallControllerRequest/WorkbenchThreadRecallControllerOptions: platform-neutral Thread Recall request and history ports.
  * - default WorkbenchThreadRecallController: read or search one thread's narrative through the history engine, recovering
  *   missing turns of the read window and any named expired turn from the provider once per request, and render bounded Markdown
- *   with its structured result; and read a compaction handoff's narrative back to a named record or the latest brief, naming where
+ *   with its row facts; and read a compaction handoff's narrative back to a named record or the latest brief, naming where
  *   it starts and why, keeping its newer pages when an older one fails to read.
  */
 import { describeErrorCauseChain } from "workbench-shared/process/error-cause-chain";
@@ -213,15 +213,15 @@ export default class WorkbenchThreadRecallController {
     return renderThreadRecallNarrative({ records, threadId: storedId, older, reach, maxPages: start.maxPages, unreadable });
   }
 
-  /** One page as agent-facing Markdown and its structured result; rejects invalid requests before any history work. */
-  async execute(request: WorkbenchThreadRecallControllerRequest, signal: AbortSignal): Promise<{ text: string; structuredContent: ThreadRecallResult }> {
+  /** One page as agent-facing Markdown, with the record kinds its transcript row shows; rejects invalid requests before any history work. */
+  async execute(request: WorkbenchThreadRecallControllerRequest, signal: AbortSignal): Promise<{ text: string; rowFacts: ThreadRecallResult }> {
     const threadId = readString(request.threadId);
     if (!threadId) throw new Error("Thread Recall requires a threadId.");
     signal.throwIfAborted();
     const page = request.method === "GET"
       ? await this.#history(threadId, request, signal)
       : await this.#search(threadId, await request.body, signal);
-    return { text: page.text, structuredContent: page.result };
+    return { text: page.text, rowFacts: page.result };
   }
 
   async #history(threadId: string, request: WorkbenchThreadRecallControllerRequest, signal: AbortSignal) {

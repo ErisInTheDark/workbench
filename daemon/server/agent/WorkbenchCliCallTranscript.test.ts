@@ -54,10 +54,14 @@ test("a call in the live turn records a running wb row, then finishes it with it
   assert.deepEqual(running?.type === "mcpToolCall" && running.arguments, call.input);
   assert.deepEqual(running?.type === "mcpToolCall" && running.cliArgv, call.argv);
 
-  await recording.finish({ content: [{ type: "text", text: "created Teasel" }], isError: false, structuredContent: { name: "Teasel" } });
+  const rowFacts = { "workbench/row": { subagentIdentities: [{ name: "Teasel" }] } };
+  await recording.finish({
+    content: [{ type: "text", text: "created Teasel" }], isError: false, structuredContent: { name: "Teasel" }, _meta: rowFacts,
+  });
   const finished = items().at(-1);
   assert.equal(finished?.type === "mcpToolCall" && finished.status, "completed");
   assert.deepEqual(finished?.type === "mcpToolCall" && finished.result?.structuredContent, { name: "Teasel" });
+  assert.deepEqual(finished?.type === "mcpToolCall" && finished.result?._meta, rowFacts, "the row keeps the facts storage folds in");
   assert.ok(recorded.every(observation => observation.kind === "item" && observation.turnId === turnId && observation.publicItemId === "item"));
 });
 

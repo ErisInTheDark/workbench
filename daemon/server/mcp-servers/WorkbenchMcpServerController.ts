@@ -995,7 +995,7 @@ export default class WorkbenchMcpServerController {
     };
     const edited = await owner.edit({ threadId: caller.threadId, id: current.id, ...changes });
     const id = WorkbenchThreadEventSubscription.shortId(edited.id);
-    const structuredContent = subscriptionSubject({
+    const rowFacts = subscriptionSubject({
       server: (await this.#serverNames()).get(edited.serverId) ?? "mcp", event: edited.event, description: edited.eventDescription ?? "",
       arguments: edited.arguments, maxPerHour: edited.maxPerHour, keepAwake: edited.keepAwake, holdWhilePaused: edited.holdWhilePaused,
       filter: edited.filter,
@@ -1003,7 +1003,7 @@ export default class WorkbenchMcpServerController {
       presentation: this.#present(edited),
     });
     const changed = Object.entries(changes).filter(([, value]) => value !== undefined).map(([name]) => name);
-    return { text: `Changed ${changed.join(", ")} of subscription ${id}; later batches follow it.\n`, structuredContent };
+    return { text: `Changed ${changed.join(", ")} of subscription ${id}; later batches follow it.\n`, rowFacts };
   }
 
   /** Workbench's own events, or a server the user added, which events can reach; thread servers live only for one turn. */

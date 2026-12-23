@@ -113,7 +113,7 @@ export default class WorkbenchCliCallTranscript {
     await this.record(call.threadId, started, {
       ...started.item,
       status: result.isError ? "failed" : "completed",
-      result: { content: parsed.content, structuredContent: parsed.structuredContent ?? null, _meta: null },
+      result: { content: parsed.content, structuredContent: parsed.structuredContent ?? null, _meta: parsed._meta ?? null },
       durationMs: Math.max(0, observedAt - started.startedAt),
     }, "completed", observedAt);
   }
