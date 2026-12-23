@@ -2,13 +2,15 @@
  * Exports:
  * - DISCLOSURE_EASING_ATTRIBUTE: set on an animated disclosure's `details` while its content eases open or shut.
  * - default Disclosure: render a styled details/summary disclosure, optionally easing open and shut (reporting when closed
- *   content stops showing), with controlled or uncontrolled open state and a leading or trailing chevron;
+ *   content stops showing; measuring its content where browsers cannot ease heights to `auto`), with controlled or uncontrolled open state and a leading or trailing chevron;
  *   uncontrolled open state syncs to a control-state store (a vis page) by `stateId` or a plain-text summary.
  * - DisclosureStaticRow: disclosure-aligned static row or optional accessible action with a supplied marker.
  */
 "use client";
 
-import { useEffect, useRef, useState, type ComponentPropsWithoutRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import {
+  useEffect, useRef, useState, type ComponentPropsWithoutRef, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject,
+} from "react";
 
 import { disclosureMotionClassName } from "../../tailwind/enter-motion-classes";
 import ChevronIcon from "../workbench/ChevronIcon";
@@ -23,6 +25,50 @@ function contentEaseMs(details: HTMLDetailsElement) {
   const seconds = (value: string) => value.split(",").map(part => Number.parseFloat(part) * (part.trim().endsWith("ms") ? 0.001 : 1) || 0);
   const delays = seconds(style.transitionDelay);
   return Math.max(0, ...seconds(style.transitionDuration).map((duration, index) => duration + (delays[index] ?? 0))) * 1_000;
+}
+
+/** Whether heights ease to `auto`; Safari cannot, so its animated disclosures ease to their content's measured height. */
+const EASES_TO_AUTO = typeof CSS === "undefined" || CSS.supports("interpolate-size", "allow-keywords");
+
+const OPEN_HEIGHT = "--disclosure-content-height";
+
+/**
+ * Where heights cannot ease to `auto`, keeps an animated disclosure's open height at its content's last measured
+ * height, so it eases shut from there and open to it. Closed content is skipped and measures nothing, so the height
+ * stays put while closed. A disclosure mounted open takes its height without easing; one mounted closed has none until
+ * it first opens.
+ */
+function useMeasuredOpenHeight (
+  details: RefObject<HTMLDetailsElement | null>,
+  content: RefObject<HTMLDivElement | null>,
+  animated: boolean,
+  contentShown: boolean,
+) {
+  const enabled = animated && !EASES_TO_AUTO;
+  useEffect(() => {
+    if (enabled && details.current && !details.current.open) details.current.style.setProperty(OPEN_HEIGHT, "0px");
+  }, [details, enabled]);
+  useEffect(() => {
+    const element = content.current;
+    if (!enabled || !contentShown || !element) return;
+    const observer = new ResizeObserver(() => {
+      const target = details.current;
+      const style = getComputedStyle(element);
+      const height = element.getBoundingClientRect().height
+        + (Number.parseFloat(style.marginTop) || 0) + (Number.parseFloat(style.marginBottom) || 0);
+      if (!target || height <= 0) return;
+      const value = `${height}px`;
+      if (!target.open || target.style.getPropertyValue(OPEN_HEIGHT) !== "0px") {
+        target.style.setProperty(OPEN_HEIGHT, value);
+        return;
+      }
+      // First opening: a change in the frame that lays its content out skips the ease, so it stays closed for that
+      // frame and eases open from the next.
+      requestAnimationFrame(() => target.style.setProperty(OPEN_HEIGHT, value));
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [content, contentShown, details, enabled]);
 }
 
 function joinClasses (...values: Array<string | undefined>) {
@@ -103,6 +149,9 @@ export default function Disclosure ({
   const [hasMountedContent, setHasMountedContent] = useState(isOpen);
   // Content mounts in the render that opens it, so an easing open measures the real content from its first frame.
   const showContent = keepMounted || hasMountedContent || isOpen;
+  const detailsRef = useRef<HTMLDetailsElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  useMeasuredOpenHeight(detailsRef, contentRef, animated, showContent);
   const easeEnd = useRef<ReturnType<typeof setTimeout> | null>(null);
   const contentHidden = useRef(onContentHidden);
   contentHidden.current = onContentHidden;
@@ -189,6 +238,7 @@ export default function Disclosure ({
         className,
       )}
       open={isOpen}
+      ref={detailsRef}
       onToggle={(event) => {
         if (!isControlled) {
           setUncontrolledOpen(event.currentTarget.open);
@@ -234,7 +284,7 @@ export default function Disclosure ({
         /> : null}
       </summary>
       {showContent ? (
-        <div className={joinClasses("min-w-0 max-w-full", contentClassName)}>{renderContent ? renderContent() : children}</div>
+        <div className={joinClasses("min-w-0 max-w-full", contentClassName)} ref={contentRef}>{renderContent ? renderContent() : children}</div>
       ) : null}
     </details>
   );

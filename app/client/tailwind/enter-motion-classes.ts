@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - enterMotionClassName: shared Tailwind entry transition with starting and reduced-motion states.
- * - disclosureMotionClassName: a `details` element whose content eases open and shut.
+ * - disclosureMotionClassName: a `details` element whose content eases open and shut; its open height is
+ *   `--disclosure-content-height` where set, for browsers that cannot ease to `auto`.
  * - swapMotionClassName/textSwapMotionClassName: a keyed icon, or keyed text, that eases in whenever its key changes.
  * - presenceMotionClassName/presenceShownClassName/presenceHiddenClassName: a mounted element easing in and out as it shows and hides.
  * The newer classes move on the theme's surface rhythm, which motion-timing hands Web Animations.
@@ -30,7 +31,7 @@ export const disclosureMotionClassName = `
       content-visibility var(--transition-duration-surface) allow-discrete
     ]
   )
-  open:details-content:(h-auto opacity-100)
+  open:details-content:(h-[var(--disclosure-content-height,auto)] opacity-100)
   motion-reduce:details-content:[transition:none]
 `;
 
