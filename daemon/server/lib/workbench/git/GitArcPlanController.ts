@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default GitArcPlanController: own inactive planning and atomic activation, turning planned folders into their current file claims and retaining dirty claims replacement scope omits.
+ * - default GitArcPlanController: own inactive planning and atomic activation, turning planned folders into their current file claims and retaining dirty claims replacement scope omits; each written plan trims the thread's finished arcs.
  * - GitCheckpointDirtyPathsError/GitCheckpointIgnoredPathsError: rejected dirty or ignored paths.
  * - partitionIgnoredGitArcPaths/rejectIgnoredGitArcPaths: ignored ownership validation.
  * - createGitArcNoopResult/GitArcNoopResult: ignored requests that changed no refs.
@@ -18,6 +18,7 @@ import GitArcRegistry, {
 } from "./GitArcRegistry";
 import GitArcClaimLossStore from "./GitArcClaimLossStore";
 import GitArcClaimOwnershipController from "./GitArcClaimOwnershipController";
+import GitArcRetentionController from "./GitArcRetentionController";
 import GitArcStackController from "./GitArcStackController";
 import GitCheckpointStore, { type StoredCheckpoint } from "./GitCheckpointStore";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
@@ -26,6 +27,7 @@ import {
   type GitArcThreadIdentityResolver,
 } from "./git-arc-thread-identity";
 import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rejections";
+import { logProcess } from "workbench-shared/process/process-log";
 import {
   type CheckpointMetadata,
   type GitArcSavedStash,
@@ -612,6 +614,13 @@ export default class GitArcPlanController {
       ...(successor?.updates ?? []),
       ...registryMutation.updates,
     ], successor?.deletions ?? []);
+    // A plan ends the thread's previous arc, so this is when older finished arcs can go; the plan stands either way.
+    try {
+      await new GitArcRetentionController(this.resolveThreadIdentity)
+        .trimFinishedArcs({ repository, threadId });
+    } catch (error) {
+      logProcess({ source: "GIT", subject: `arc retention ${threadId}`, status: "failed", error });
+    }
     return {
       checkpointCommit: plan.prepared.checkpointCommit,
       checkpointRef: plan.prepared.checkpointRef,

@@ -155,15 +155,29 @@ export default class GitCheckpointStore {
    * reads only the checkpoints it visits: a long-lived thread's timeline holds thousands of them.
    */
   async lineageContains(threadId: string, start: StoredCheckpoint, required: string) {
-    let cursor = start;
-    for (let depth = 0; depth < 100; depth += 1) {
+    let cursor: StoredCheckpoint | null = start;
+    for (let depth = 0; depth < 100 && cursor; depth += 1) {
       await GitObjectReadSession.yieldSlice();
       if (cursor.checkpointCommit === required) return true;
-      const parent = cursor.metadata?.amendedFrom;
+      const parent: string | null | undefined = cursor.metadata?.amendedFrom;
       if (!parent) return false;
-      cursor = await this.readCheckpoint(threadId, parent);
+      cursor = await this.readLineageLink(threadId, parent);
     }
     return false;
+  }
+
+  /**
+   * The checkpoint a lineage step names, or null once that step left the timeline: retention drops finished arcs, so
+   * a lineage ends where its older arcs were pruned.
+   */
+  async readLineageLink(threadId: string, commit: string): Promise<StoredCheckpoint | null> {
+    try {
+      return await this.readCheckpoint(threadId, commit);
+    } catch (error) {
+      if (error instanceof GitCheckpointMissingObjectError) return null;
+      if (error instanceof GitArcRejectionError && error.rejection.reason === "wrongCheckpointOwnership") return null;
+      throw error;
+    }
   }
 
   /**
@@ -368,7 +382,7 @@ export default class GitCheckpointStore {
       if (!resolved) throw new GitCheckpointMissingObjectError(original);
       refs = await this.repository.refsPointingAt(checkpointCommit, namespace);
     }
-    if (!refs.length) throw new GitArcRejectionError({ reason: "wrongCheckpointOwnership" }, "Checkpoint commit is not in this thread/worktree checkpoint timeline.");
+    if (!refs.length) throw new GitArcRejectionError({ reason: "wrongCheckpointOwnership" }, "Checkpoint commit is not in this thread/worktree checkpoint timeline. Finished arcs' checkpoints leave it a day after the next arc begins.");
     return this.decodeCheckpoint(checkpointCommit, refs[0]!, resolved.identity);
   }
 

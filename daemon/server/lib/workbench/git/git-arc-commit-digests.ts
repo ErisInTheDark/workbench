@@ -6,6 +6,7 @@
  * - readArcCommitDigests: process-wide cached digests of arc commits, reading only commits never digested before.
  */
 import ByteBoundedCache from "../../byte-bounded-cache";
+import { yieldEventLoopSlice } from "../../event-loop-slice";
 import type WorkbenchGitRepository from "./WorkbenchGitRepository";
 import type { GitCommitIdentity } from "./WorkbenchGitRepository";
 import {
@@ -21,6 +22,7 @@ import {
 const COMMIT_TOKEN = /(?<![0-9a-f])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-f])/gu;
 /** Checkpoint metadata is one JSON object whose nested values never use these kinds, so the key reads without parsing. */
 const CHECKPOINT_KIND = /[{,]"kind":"(arc|implement|plan|stack)"/u;
+const CHECKPOINT_AMENDED_FROM = /[{,]"amendedFrom":"([0-9a-f]{64}|[0-9a-f]{40})"/u;
 
 export function commitTokens(text: string) {
   return new Set(text.match(COMMIT_TOKEN) ?? []);
@@ -37,6 +39,8 @@ export interface ArcCommitDigest {
   committedAt: number;
   /** A checkpoint's kind; null for proposal commits. */
   kind: CheckpointKind | null;
+  /** The checkpoint this one amends; null for lineage roots and proposal commits. */
+  amendedFrom: string | null;
   /** Every full commit id the message names: a superset of the metadata commits remapping can change. */
   tokens: readonly string[];
   /** The sealed layer a stack tip checkpoint records. */
@@ -55,6 +59,9 @@ const DIGEST_READ_CHUNK = 512;
  * judgement reads stays true for as long as the commit exists.
  */
 const digests = ByteBoundedCache.processWide<ArcCommitDigest>("gitArcCommitDigests", DIGEST_BUDGET_BYTES);
+/** Keys carry the digest shape, so digests an older generation stored stay unread and age out of the shared budget. */
+const DIGEST_SHAPE = 2;
+const digestKey = (root: string, commit: string) => `${DIGEST_SHAPE}\0${root}\0${commit}`;
 
 function digestCommit(commit: GitCommitIdentity): ArcCommitDigest {
   const checkpoint = commit.message.includes(CHECKPOINT_METADATA_MARKER);
@@ -68,6 +75,7 @@ function digestCommit(commit: GitCommitIdentity): ArcCommitDigest {
     parents: [...commit.parents],
     committedAt: Number.parseInt(commit.committerDate, 10) * 1_000,
     kind: kind ?? null,
+    amendedFrom: checkpoint ? CHECKPOINT_AMENDED_FROM.exec(commit.message)?.[1] ?? null : null,
     tokens: [...commitTokens(commit.message)],
     stackLayer: stackLayer
       ? { proposalIds: [...stackLayer.proposalIds], threadId: stackLayer.threadId, title: stackLayer.title }
@@ -77,7 +85,7 @@ function digestCommit(commit: GitCommitIdentity): ArcCommitDigest {
 }
 
 function digestBytes(digest: ArcCommitDigest) {
-  const ids = digest.parents.length + digest.tokens.length + (digest.stackLayer?.proposalIds.length ?? 0) + 2;
+  const ids = digest.parents.length + digest.tokens.length + (digest.stackLayer?.proposalIds.length ?? 0) + 3;
   return DIGEST_ENTRY_OVERHEAD_BYTES + ids * 2 * 64 + 2 * (digest.stackLayer?.title.length ?? 0);
 }
 
@@ -87,7 +95,7 @@ export async function readArcCommitDigests(repository: WorkbenchGitRepository, c
   const errors = new Map<string, string>();
   const missing: string[] = [];
   for (const commit of new Set(commits)) {
-    const cached = digests.get(`${repository.root}\0${commit}`);
+    const cached = digests.get(digestKey(repository.root, commit));
     if (cached) found.set(commit, cached);
     else missing.push(commit);
   }
@@ -96,8 +104,9 @@ export async function readArcCommitDigests(repository: WorkbenchGitRepository, c
     const batch = await repository.readCommits(missing.slice(start, start + DIGEST_READ_CHUNK));
     for (const [commit, error] of batch.errors) errors.set(commit, error);
     for (const [commit, identity] of batch.commits) {
+      await yieldEventLoopSlice();
       const digest = digestCommit(identity);
-      digests.set(`${repository.root}\0${commit}`, digest, digestBytes(digest));
+      digests.set(digestKey(repository.root, commit), digest, digestBytes(digest));
       found.set(commit, digest);
     }
   }

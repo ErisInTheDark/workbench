@@ -90,7 +90,7 @@ export interface WorkbenchThreadStateFeatureContext {
       durableProposalIds?: Array<{ proposalIds: string[]; rootId: string }>;
       threadId: WorkbenchThreadId;
     }>): Promise<{ deferredIdentities: Array<{ threadId: WorkbenchThreadId }> }>;
-    pruneLiveHistory?(projectId: ProjectId, identities: ReadonlyArray<{
+    pruneLandedProposals?(projectId: ProjectId, identities: ReadonlyArray<{
       durableProposalIds: Array<{ proposalIds: string[]; rootId: string }>;
       threadId: WorkbenchThreadId;
     }>): Promise<void>;
@@ -232,10 +232,10 @@ export default class WorkbenchThreadStateFeature {
         }),
       } : {}),
       // Only state-tree storage holds proposals and timelines per node; legacy storage never pays the durable-row reads.
-      ...(context.gitArcs.pruneLiveHistory && gitArcStateEnabled() ? {
-        pruneLiveGitHistory: async (projectId, identities) => await gitProcesses.background(async () => {
+      ...(context.gitArcs.pruneLandedProposals && gitArcStateEnabled() ? {
+        pruneLandedGitProposals: async (projectId, identities) => await gitProcesses.background(async () => {
           const project = await this.resolveReconcilableProject(projectId);
-          if (project) await context.gitArcs.pruneLiveHistory!(project.id, identities);
+          if (project) await context.gitArcs.pruneLandedProposals!(project.id, identities);
         }),
       } : {}),
       ...(context.gitArcs.readCommitTimes ? {

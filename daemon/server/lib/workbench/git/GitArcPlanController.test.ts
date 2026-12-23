@@ -6,6 +6,7 @@ import test from "node:test";
 
 import GitArcPlanController from "./GitArcPlanController";
 import GitArcRegistry from "./GitArcRegistry";
+import GitArcRetentionController from "./GitArcRetentionController";
 import GitTestFixtureCache, { type GitTestFixtureSpec } from "./GitTestFixtureCache";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
 import WorkbenchGitCheckpointController from "./WorkbenchGitCheckpointController";
@@ -67,6 +68,27 @@ for (const adopted of [false, true]) {
     assert.equal((await new GitArcRegistry(repository).find({ threadId: input.threadId }))?.phase, "active");
   });
 }
+
+test("each written plan trims its thread's finished arcs, and a failed trim leaves the plan written", async (context) => {
+  const fixture = await fixtureCache.copy(THREAD_GIT_BASE_FIXTURE);
+  context.after(fixture.dispose);
+  const repository = await WorkbenchGitRepository.open(fixture.root);
+  const input = { cwd: fixture.root, threadId: "trimmed-planner" };
+  const trims = context.mock.method(GitArcRetentionController.prototype, "trimFinishedArcs", async () => {
+    throw new Error("trim failed");
+  });
+  const logged: string[] = [];
+  for (const stream of ["error", "warn"] as const) context.mock.method(console, stream, (line: string) => { logged.push(String(line)); });
+
+  const plan = await new GitArcPlanController().createPlan({ ...input, intentName: "Trim on plan", paths: ["selected.txt"] });
+
+  assert.equal(trims.mock.callCount(), 1);
+  assert.equal(trims.mock.calls[0]!.arguments[0]?.threadId, input.threadId);
+  const entry = await new GitArcRegistry(repository).find(input);
+  assert.equal(entry?.phase, "plan");
+  assert.equal(entry?.checkpointCommit, plan.checkpointCommit);
+  assert.ok(logged.some(line => line.includes("arc retention trimmed-planner")), "the failed trim is logged");
+});
 
 test("activation rejects drift without publishing or disturbing worktree and index", async (context) => {
   const fixture = await fixtureCache.copy(THREAD_GIT_BASE_FIXTURE);

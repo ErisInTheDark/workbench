@@ -7,6 +7,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 
+import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rejections";
 import GitArcLifecycleController from "./GitArcLifecycleController";
 import { GitCheckpointDirtyPathsError } from "./GitArcPlanController";
 import GitArcRegistry from "./GitArcRegistry";
@@ -184,6 +185,25 @@ test("claim edits answer accepted proposals from the outcome the previous edit l
   assert.deepEqual(edited.addedClaims, ["e.txt"]);
   // The current checkpoint, then the one whose outcome the previous edit left; walking further means the marker failed.
   assert.ok(outcomeReads.mock.callCount() <= 2, `the edit read ${outcomeReads.mock.callCount()} lineage outcomes`);
+});
+
+test("a selected ref behind a pruned lineage step is rejected as not leading to the lifecycle", async (context) => {
+  const fixture = await new GitTestFixtureCache().copyFresh(LONG_LINEAGE_FIXTURE);
+  context.after(fixture.dispose);
+  const repository = await WorkbenchGitRepository.open(fixture.root);
+  const owner = { cwd: fixture.root, threadId: "long-lineage" };
+  const store = new GitCheckpointStore(repository);
+  const current = await new GitArcRegistry(repository).find(owner);
+  assert.ok(current);
+  const lineage = [await store.readCheckpoint(owner.threadId, current.checkpointCommit)];
+  while (lineage.at(-1)!.metadata?.amendedFrom) lineage.push(await store.readCheckpoint(owner.threadId, lineage.at(-1)!.metadata!.amendedFrom!));
+  const pruned = lineage[2]!;
+  await repository.updateRefs([], [{ ref: pruned.checkpointRef, oldValue: pruned.checkpointCommit }]);
+
+  await assert.rejects(
+    new GitArcLifecycleController().continue({ ...owner, checkpointCommit: lineage.at(-1)!.checkpointCommit }),
+    (error: unknown) => error instanceof GitArcRejectionError && error.rejection.reason === "wrongLifecycleRef",
+  );
 });
 
 test("ordinary additions reactivate owned baseline guards without admitting unrelated or sibling dirt", async (context) => {

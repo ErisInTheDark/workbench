@@ -9,7 +9,7 @@ import GitArcRegistry, { findGitArcCollisions, getGitArcLiveClaimPaths, GitArcCo
 import GitArcProposalController from "./GitArcProposalController";
 import GitArcClaimOwnershipController from "./GitArcClaimOwnershipController";
 import { GitCheckpointDirtyPathsError, partitionIgnoredGitArcPaths } from "./GitArcPlanController";
-import GitCheckpointStore from "./GitCheckpointStore";
+import GitCheckpointStore, { type StoredCheckpoint } from "./GitCheckpointStore";
 import GitArcStackController from "./GitArcStackController";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
 import { expandGitArcClaimPaths } from "./git-arc-claim-expansion";
@@ -123,11 +123,11 @@ export default class GitArcLifecycleController {
     }
     if (input.checkpointCommit && input.checkpointCommit !== current.checkpointCommit) {
       const selected = await store.readCheckpoint(input.threadId, input.checkpointCommit);
-      let ancestor = checkpoint;
-      while (ancestor.checkpointCommit !== selected.checkpointCommit && ancestor.metadata?.amendedFrom) {
-        ancestor = await store.readCheckpoint(input.threadId, ancestor.metadata.amendedFrom);
+      let ancestor: StoredCheckpoint | null = checkpoint;
+      while (ancestor && ancestor.checkpointCommit !== selected.checkpointCommit && ancestor.metadata?.amendedFrom) {
+        ancestor = await store.readLineageLink(input.threadId, ancestor.metadata.amendedFrom);
       }
-      if (ancestor.checkpointCommit !== selected.checkpointCommit) {
+      if (ancestor?.checkpointCommit !== selected.checkpointCommit) {
         throw new GitArcRejectionError({ reason: "wrongLifecycleRef" }, "The selected ref does not lead to this thread's registered lifecycle.");
       }
     }

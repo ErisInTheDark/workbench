@@ -10,10 +10,12 @@ import {
 import GitArcRegistry from "./GitArcRegistry";
 import GitArcRetentionController from "./GitArcRetentionController";
 import GitArcClaimLossStore from "./GitArcClaimLossStore";
+import GitCheckpointStore from "./GitCheckpointStore";
 import GitTestFixtureCache from "./GitTestFixtureCache";
 import WorkbenchGitCheckpointController from "./WorkbenchGitCheckpointController";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
 import { CONTROLLER_PARTIAL_READY_FIXTURE } from "./WorkbenchGitTestFixtures";
+import GitArcStateTransaction from "./arc-state/GitArcStateTransaction";
 import { GIT_ARC_STATE_REF } from "./arc-state/git-arc-state-paths";
 import { gitArcStateEnabled } from "./arc-state/git-arc-state-switch";
 import type { GitArcThreadIdentityResolver } from "./git-arc-thread-identity";
@@ -45,16 +47,16 @@ test("landed proposals leave a live arc's state once durable, unless its lifecyc
   await write("pending", "proposed");
   await registry.set({ ...active, proposalIds: [...active.proposalIds ?? [], "named"] }, active.checkpointCommit);
 
-  const pruned = await new GitArcRetentionController(resolve).pruneLiveHistory({
+  const pruned = await new GitArcRetentionController(resolve).pruneLandedProposals({
     cwd: fixture.root, threads: [{ durableProposalIds: ["landed", "named", "pending"], threadId }],
   });
 
-  assert.equal(pruned.proposals, 1);
+  assert.equal(pruned, 1);
   const remaining = (await repository.listRefsWithValues(proposalNamespace(threadId))).map(({ ref }) => ref.split("/").at(-1));
   assert.deepEqual(remaining.filter(id => ["landed", "named", "pending"].includes(id!)).sort(), ["named", "pending"]);
 });
 
-test("a live thread's finished arcs drop their unnamed checkpoints a day after the next arc began", { skip: !gitArcStateEnabled() }, async (context) => {
+test("finished arcs leave with their outcomes and aliases, keeping only lineage that leads to a kept checkpoint or its plan", { skip: !gitArcStateEnabled() }, async (context) => {
   const fixture = await fixtureCache.copy(CONTROLLER_PARTIAL_READY_FIXTURE);
   context.after(fixture.dispose);
   const repository = await WorkbenchGitRepository.open(fixture.root);
@@ -65,39 +67,86 @@ test("a live thread's finished arcs drop their unnamed checkpoints a day after t
   const now = Date.now();
   const hours = (count: number) => count * 60 * 60 * 1_000;
   const refOf = (commit: string) => `${checkpointNamespace(threadId)}/test-${commit}`;
-  // Each checkpoint scopes its own label, so same-aged ones stay distinct commits.
-  const checkpoint = async (label: string, kind: "arc" | "plan", ageMs: number, parent = base) => {
+  const checkpoint = async (label: string, kind: "arc" | "plan", ageMs: number, amendedFrom: string | null) => {
     const date = `${Math.floor((now - ageMs) / 1_000)} +0000`;
-    const commit = await repository.createCommitFromTree(tree, parent, checkpointMessage({
-      amendedFrom: null, kind, scopePaths: [label], version: 3,
+    const commit = await repository.createCommitFromTree(tree, base, checkpointMessage({
+      amendedFrom, kind, scopePaths: [label], version: 3,
     }), { authorDate: date, committerDate: date });
     await repository.updateRef(refOf(commit), commit);
     return commit;
   };
-  const finished = await checkpoint("finished", "arc", hours(120));
-  const namedByProposal = await checkpoint("named", "arc", hours(120));
-  const parentOfKept = await checkpoint("parent", "arc", hours(120));
-  await checkpoint("plan-one", "plan", hours(72));
-  const recentlyFinished = await checkpoint("recent", "arc", hours(48));
-  await checkpoint("plan-two", "plan", hours(12));
-  const current = await checkpoint("current", "arc", hours(1), parentOfKept);
+  // Every checkpoint amends the one before it, as real threads chain their whole life.
+  const oldest = await checkpoint("a1", "arc", hours(200), null);
+  const outcomeHolder = await checkpoint("a2", "arc", hours(199), oldest);
+  const secondPlan = await checkpoint("plan-b", "plan", hours(150), outcomeHolder);
+  const proposalSource = await checkpoint("b1", "arc", hours(149), secondPlan);
+  const betweenKept = await checkpoint("b2", "arc", hours(148), proposalSource);
+  const thirdPlan = await checkpoint("plan-c", "plan", hours(100), betweenKept);
+  const lastFinished = await checkpoint("c1", "arc", hours(99), thirdPlan);
+  const currentPlan = await checkpoint("plan-d", "plan", hours(12), lastFinished);
+  const current = await checkpoint("d1", "arc", hours(1), currentPlan);
+  const written = await checkpoint("plan-e", "plan", 0, current);
+  const store = new GitCheckpointStore(repository);
+  await repository.updateRefs([await store.prepareOutcome(threadId, {
+    committedSha: null, proposalId: null, sourceCheckpoint: outcomeHolder, status: "continued",
+    successorCheckpoint: secondPlan, version: 1,
+  })]);
+  const aliasFrom = "e".repeat(40);
+  const aliases = await GitArcStateTransaction.forOperation(repository);
+  await aliases.setAlias(aliasFrom, outcomeHolder);
+  await repository.updateRefs([]);
   const proposal = await repository.createCommitFromTree(tree, base, proposalMessage({
     amendTargetSha: null, baseCommit: base, committedSha: null, description: "", liveBaseCommit: base,
-    livePaths: ["one.txt"], mode: "commit", paths: ["one.txt"], proposalId: "names-old", sourceCheckpoint: namedByProposal,
-    status: "proposed", supersededByProposalId: null, supersededBySha: null, title: "names old", unavailableReason: null, version: 2,
+    livePaths: ["one.txt"], mode: "commit", paths: ["one.txt"], proposalId: "older-arc", sourceCheckpoint: proposalSource,
+    status: "proposed", supersededByProposalId: null, supersededBySha: null, title: "older arc", unavailableReason: null, version: 2,
   }));
-  await repository.updateRef(`${proposalNamespace(threadId)}/names-old`, proposal);
+  await repository.updateRef(`${proposalNamespace(threadId)}/older-arc`, proposal);
 
   const retention = new GitArcRetentionController(resolve);
-  const first = await retention.pruneLiveHistory({ cwd: fixture.root, now, threads: [{ durableProposalIds: [], threadId }] });
+  const trim = async () => await retention.trimFinishedArcs({ now, repository, threadId });
 
-  assert.equal(first.checkpoints, 1);
-  assert.equal(await repository.readRef(refOf(finished)), null);
-  for (const kept of [namedByProposal, parentOfKept, recentlyFinished, current]) assert.equal(await repository.readRef(refOf(kept)), kept);
-  const later = await checkpoint("later", "arc", hours(120));
-  assert.deepEqual(await retention.pruneLiveHistory({ cwd: fixture.root, now, threads: [{ durableProposalIds: [], threadId }] }),
-    { checkpoints: 0, proposals: 0 }, "the pass runs at most daily per thread");
-  assert.equal(await repository.readRef(refOf(later)), later);
+  assert.equal(await trim(), 2);
+  for (const gone of [oldest, outcomeHolder]) assert.equal(await repository.readRef(refOf(gone)), null);
+  // The kept source keeps its arc back to the plan, where accepted-outcome walks from it stop.
+  for (const kept of [secondPlan, proposalSource, betweenKept, thirdPlan, lastFinished, currentPlan, current, written]) {
+    assert.equal(await repository.readRef(refOf(kept)), kept);
+  }
+  assert.deepEqual(await store.readAcceptedOutcomes(threadId, proposalSource), [], "a kept checkpoint's arc walk still reads");
+  assert.equal(await store.readOutcome(threadId, outcomeHolder), null);
+  const { view } = await GitArcStateTransaction.forOperation(repository);
+  assert.equal(await view.alias(aliasFrom), null);
+  const lifecycle = await store.readCheckpoint(threadId, current);
+  assert.equal(await store.lineageContains(threadId, lifecycle, proposalSource), true, "a kept older arc stays reachable");
+  assert.equal(await store.lineageContains(threadId, lifecycle, oldest), false, "lineage ends where its arcs were pruned");
+  assert.equal(await trim(), 0, "a repeat write finds nothing more to trim");
+  await repository.updateRefs([], [{ ref: `${proposalNamespace(threadId)}/older-arc`, oldValue: proposal }]);
+  assert.equal(await trim(), 3, "once nothing names the older arc it goes, with its plan");
+  assert.equal(await repository.readRef(refOf(thirdPlan)), thirdPlan, "the newest day-old boundary stays");
+});
+
+test("a plan written within a day of the previous one trims nothing", { skip: !gitArcStateEnabled() }, async (context) => {
+  const fixture = await fixtureCache.copy(CONTROLLER_PARTIAL_READY_FIXTURE);
+  context.after(fixture.dispose);
+  const repository = await WorkbenchGitRepository.open(fixture.root);
+  const threadId = "partial-thread";
+  const resolve: GitArcThreadIdentityResolver = async (input) => (input.threadId === threadId ? { threadId } : null);
+  const base = await repository.currentHead();
+  const tree = await repository.resolveTree(base);
+  const now = Date.now();
+  const hours = (count: number) => count * 60 * 60 * 1_000;
+  const checkpoint = async (label: string, kind: "arc" | "plan", ageMs: number, amendedFrom: string | null) => {
+    const date = `${Math.floor((now - ageMs) / 1_000)} +0000`;
+    const commit = await repository.createCommitFromTree(tree, base, checkpointMessage({
+      amendedFrom, kind, scopePaths: [label], version: 3,
+    }), { authorDate: date, committerDate: date });
+    await repository.updateRef(`${checkpointNamespace(threadId)}/test-${commit}`, commit);
+    return commit;
+  };
+  const old = await checkpoint("old", "arc", hours(300), null);
+  const recentPlan = await checkpoint("recent-plan", "plan", hours(20), old);
+  const written = await checkpoint("written", "plan", 0, recentPlan);
+
+  assert.equal(await new GitArcRetentionController(resolve).trimFinishedArcs({ now, repository, threadId }), 0);
 });
 
 test("expired plan-only thread cleanup removes its refs without touching another owner", async (context) => {

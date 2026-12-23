@@ -589,8 +589,8 @@ export default class WorkbenchGitArcFeature {
     return [];
   }
 
-  /** Live threads' landed proposals and finished arcs' checkpoints leave arc state; legacy storage skips this. */
-  async pruneLiveHistory(projectId: ProjectId, identities: ReadonlyArray<{
+  /** Live threads' landed proposals leave arc state; legacy storage skips this. */
+  async pruneLandedProposals(projectId: ProjectId, identities: ReadonlyArray<{
     durableProposalIds: Array<{ proposalIds: string[]; rootId: string }>;
     threadId: WorkbenchThreadId;
   }>) {
@@ -602,7 +602,7 @@ export default class WorkbenchGitArcFeature {
       });
       return identity ? [{ durableProposalIds, threadId: identity.threadId }] : [];
     }))).flat();
-    if (owners.length) await this.workspaceController.pruneLiveHistory(project, owners);
+    if (owners.length) await this.workspaceController.pruneLandedProposals(project, owners);
   }
 
   async pruneThreadHistories(projectId: ProjectId, identities: ReadonlyArray<{

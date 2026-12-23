@@ -1647,12 +1647,12 @@ test("landed proposal retention reaches durable rows filed under a root id the p
   const project = createWorkspace("C:/repo/api", "C:/repo/web");
   const calls: Array<{ cwd: string; threads: ReadonlyArray<{ durableProposalIds: readonly string[]; threadId: string }> }> = [];
   const controller = new WorkbenchWorkspaceGitArcController({
-    pruneLiveHistory: async (input: { cwd: string; threads: ReadonlyArray<{ durableProposalIds: readonly string[]; threadId: string }> }) => {
+    pruneLandedProposals: async (input: { cwd: string; threads: ReadonlyArray<{ durableProposalIds: readonly string[]; threadId: string }> }) => {
       calls.push(input);
-      return { checkpoints: 0, proposals: 0 };
+      return 0;
     },
   } as unknown as WorkbenchGitCheckpointController, new WorkbenchThreadTransitionCoordinator(), async root => root);
-  await controller.pruneLiveHistory(project, [{
+  await controller.pruneLandedProposals(project, [{
     durableProposalIds: [{ proposalIds: ["before-rename"], rootId: "old-name" }, { proposalIds: ["after-rename"], rootId: "api" }],
     threadId: "live",
   }]);

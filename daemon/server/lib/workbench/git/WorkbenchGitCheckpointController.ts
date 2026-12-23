@@ -908,8 +908,8 @@ export default class WorkbenchGitCheckpointController {
     }));
   }
 
-  async pruneLiveHistory({ cwd, threads }: { cwd: string; threads: ReadonlyArray<{ durableProposalIds: readonly string[]; threadId: string }> }) {
-    return await new GitArcRetentionController(this.resolveThreadIdentity).pruneLiveHistory({ cwd, threads });
+  async pruneLandedProposals({ cwd, threads }: { cwd: string; threads: ReadonlyArray<{ durableProposalIds: readonly string[]; threadId: string }> }) {
+    return await new GitArcRetentionController(this.resolveThreadIdentity).pruneLandedProposals({ cwd, threads });
   }
 
   /** ISO committer times by sha, through one object stream; missing or malformed commits are omitted. */

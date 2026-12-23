@@ -340,6 +340,17 @@ test("lineage walks read only the checkpoints they visit, however long the threa
   assert.equal(await objectsRead(1_000), await objectsRead(0));
 });
 
+test("a lineage ends where retention pruned its next checkpoint", async () => {
+  const repository = new HistoryRepository(99);
+  const store = new GitCheckpointStore(repository);
+  const start = await store.readCheckpoint("history", historyCommit(99));
+  repository.refs.delete(`${checkpointNamespace("history")}/50`);
+  assert.equal(await store.lineageContains("history", start, historyCommit(60)), true);
+  assert.equal(await store.lineageContains("history", start, historyCommit(1)), false);
+  repository.identities.delete(historyCommit(50));
+  assert.equal(await store.lineageContains("history", start, historyCommit(1)), false, "maintenance may also delete its object");
+});
+
 test("receipt history preserves nearest ledgers through empty outcomes and ignores unvisited corruption", async (context) => {
   const repository = new HistoryRepository(8);
   context.mock.method(WorkbenchGitRepository, "open", async () => repository);
