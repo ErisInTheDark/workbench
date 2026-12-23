@@ -20,6 +20,7 @@ import { ErrorCode, McpError, type CallToolResult, type Tool } from "@modelconte
 import { z } from "workbench-shared/schema";
 import type { WorkbenchHarness } from "workbench-shared/types";
 import { readWorkbenchDeferredCall, WORKBENCH_MCP_SERVER_NAME } from "workbench-shared/workbench/mcp/mcp-server-settings";
+import { ConfirmBlockUntilUserAvailabilityField } from "workbench-shared/workbench/thread/user-availability";
 import { spillToolResult } from "./workbench-tool-output-spill";
 import {
   BATCH_TURN_INTERRUPTION_TEXT, QUEUED_SHELL_STEER_INTERRUPTION_TEXT, SKIPPED_AFTER_FAILURE_TEXT,
@@ -214,7 +215,9 @@ const McpRoutingFieldsSchema = z.object({
   query: z.string().optional(),
   server: z.string().optional(),
   tool: z.string().optional(),
+  ...ConfirmBlockUntilUserAvailabilityField,
 });
+const CONFIRM_FIELD = "confirm_block_until_user_availability" satisfies keyof typeof ConfirmBlockUntilUserAvailabilityField;
 
 /** A thread's preloaded tool list froze with its prefix, so a rejection may only mean its schema is older than this daemon. */
 const staleToolListHint = (toolName: string) => `Your tool list may predate this daemon. mcp_tools on server ${WORKBENCH_MCP_SERVER_NAME} with query "${toolName}" shows its current schema; mcp_call runs it.\n`;
@@ -654,8 +657,12 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     }
     // Deferred tools are often called without reading their schema, so a rejection shows it for one corrected retry.
     const expected = `${WORKBENCH_MCP_SERVER_NAME}/${name} ${formatMcpInputSchema(this.toolSpec(name, definition, shape).inputSchema)}\n`;
+    // mcp_call's own away confirmation stands for the tool it runs, when that tool can ask the user.
+    const schema = definition.inputSchema;
+    const asksUser = schema instanceof z.ZodObject && CONFIRM_FIELD in schema.shape;
+    const confirm = routing.confirm_block_until_user_availability && asksUser ? { [CONFIRM_FIELD]: true } : {};
     const input = await validateToolInput(
-      getWorkbenchMcpCommandInputSchema(definition, shape), routing.arguments ?? {}, `${WORKBENCH_MCP_SERVER_NAME}/${name}`, expected,
+      getWorkbenchMcpCommandInputSchema(definition, shape), { ...routing.arguments ?? {}, ...confirm }, `${WORKBENCH_MCP_SERVER_NAME}/${name}`, expected,
     ) as object;
     return { definition, input };
   }

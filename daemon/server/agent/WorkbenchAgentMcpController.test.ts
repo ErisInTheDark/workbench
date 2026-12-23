@@ -589,10 +589,19 @@ test("a live thread reaches preloaded tools at their current schema through serv
     assert.equal(executed.length, 1);
     assert.deepEqual(denied.at(-1), { tool: "rg", input: { args: ["x"] } }, "gates judge the tool that actually runs");
 
+    const confirm = { confirm_block_until_user_availability: true };
+    const pushed = await call("mcp_call", { server: "wb", tool: "git_push", arguments: {}, ...confirm });
+    assert.equal(pushed.isError, false, responseText(pushed));
+    assert.equal(executed.at(-1)?.body?.confirmBlockUntilUserAvailability, true, "mcp_call's own confirmation reaches a tool that asks");
+    const searched = await call("mcp_call", { server: "wb", tool: "rg", arguments: { args: ["x"] }, ...confirm });
+    assert.equal(searched.isError, false, responseText(searched));
+    assert.equal(executed.at(-1)?.body?.confirmBlockUntilUserAvailability, undefined, "a tool that never asks ignores it");
+    const ranBeforeRefusal = executed.length;
+
     const refused = await call("mcp_call", { server: "wb", tool: "todo", arguments: {} });
     assert.equal(refused.isError, true);
     assert.match(responseText(refused), /Inspect mode denies todo/u);
-    assert.equal(executed.length, 1);
+    assert.equal(executed.length, ranBeforeRefusal);
 
     assert.match(responseText(await call("mcp_tools", { server: "wb", query: "thread state proofs" })), /^wb\/thread_state$/mu);
     assert.doesNotMatch(responseText(await call("mcp_tools", { server: "wb" })), /^wb\/thread_state: /mu, "a plain listing stays deferred-only");
