@@ -4,7 +4,7 @@
  *   reaches its own origin (storage, its project's files) but never the app's or the internet; a standalone document
  *   (such as a code block preview) runs opaque with no network instead. Its `window.wb` bridge
  *   starts from the file's stored control state, painted in the app's theme; the frame takes the height its page reports,
- *   follows control state set elsewhere, and forwards its own control changes to `onControl` only while focused. With
+ *   follows control state set elsewhere, and forwards its own control changes to `onControl` only while focused or hovered. With
  *   `referenceDrags`, story and question titles dragged out of the page follow the app's drag into text fields.
  *   Fullscreen lifts it over the whole page, with a close button, without reloading its page.
  */
@@ -168,7 +168,8 @@ export default function ThreadVisFrame({
         return;
       }
       if (!onControlRef.current) return;
-      const change = acceptVisFrameControl({ fromOwnFrame, frameFocused: Boolean(frame) && frame!.ownerDocument.activeElement === frame, data: event.data });
+      const userInFrame = Boolean(frame) && (frame!.ownerDocument.activeElement === frame || frame!.matches(":hover"));
+      const change = acceptVisFrameControl({ fromOwnFrame, userInFrame, data: event.data });
       if (!change) return;
       pendingRef.current.set(change.id, change.value);
       onControlRef.current(change.id, change.value);

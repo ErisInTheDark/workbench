@@ -11,7 +11,7 @@ import type { VisAudience } from "workbench-shared/workbench/vis/vis-frame";
 import { useControlState, type ControlStateStore } from "../ui/control-state";
 
 export interface VisBridge {
-  /** The file's synced control state; `set` only reaches Workbench while the user has the vis focused. */
+  /** The file's synced control state; `set` only reaches Workbench while the user has the vis focused or points at it. */
   state: ControlStateStore;
   /** `agent` in the agent's headless checks, which may show more than the user's card does. */
   audience: VisAudience;

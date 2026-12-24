@@ -180,7 +180,7 @@ export function formatVisControls({ controls, live, path }: { controls: VisContr
   const list = (ids: string[]) => `{${ids.map(id => `\n  ${JSON.stringify(id)}: ${controls[id] ?? "null"}`).join(",")}\n}`;
   return [
     `Synced control state of the vis on ${path} (session ${state}), by control id.`,
-    "Set by the page while the user had it focused; not verified user input.",
+    "Set by the page while the user was in it; not verified user input.",
     list(open),
     ...(locked.length ? ["Locked by the user as settled (null: its first option):", list(locked)] : []),
   ].join("\n") + "\n";

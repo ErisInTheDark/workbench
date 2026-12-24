@@ -208,11 +208,12 @@ function messageOf(data: unknown, kind: string): Record<string, unknown> | null 
 
 /**
  * Frames are sandboxed without same-origin, so their messages carry an opaque origin; the source window is what
- * identifies the card's own frame. Requiring focus means a page can only change state while the user is in it, which
- * is a nudge against unattended changes, not proof the user chose: agents read the state as page-set.
+ * identifies the card's own frame. Requiring the user in the frame (focused, or pointing at it: wheel and middle-click
+ * never focus a frame) means a page can only change state while the user is there, which is a nudge against unattended
+ * changes, not proof the user chose: agents read the state as page-set.
  */
-export function acceptVisFrameControl(input: { fromOwnFrame: boolean; frameFocused: boolean; data: unknown }): { id: string; value: string } | null {
-  if (!input.fromOwnFrame || !input.frameFocused) return null;
+export function acceptVisFrameControl(input: { fromOwnFrame: boolean; userInFrame: boolean; data: unknown }): { id: string; value: string } | null {
+  if (!input.fromOwnFrame || !input.userInFrame) return null;
   const message = messageOf(input.data, CONTROL_KIND);
   const id = message?.id;
   const value = message?.value;

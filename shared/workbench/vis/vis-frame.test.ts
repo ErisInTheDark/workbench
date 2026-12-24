@@ -296,13 +296,13 @@ test("control state the card relays from elsewhere replaces the page's, and othe
   assert.equal(state.get("tab"), "card");
 });
 
-test("the card's own focused frame can set a control", () => {
-  assert.deepEqual(acceptVisFrameControl({ fromOwnFrame: true, frameFocused: true, data: control("tab", "\"a\"") }), { id: "tab", value: "\"a\"" });
+test("the card's own frame can set a control while the user is in it", () => {
+  assert.deepEqual(acceptVisFrameControl({ fromOwnFrame: true, userInFrame: true, data: control("tab", "\"a\"") }), { id: "tab", value: "\"a\"" });
 });
 
-test("control messages from other windows, or while the frame is unfocused, are dropped", () => {
-  assert.equal(acceptVisFrameControl({ fromOwnFrame: false, frameFocused: true, data: control("tab", "1") }), null);
-  assert.equal(acceptVisFrameControl({ fromOwnFrame: true, frameFocused: false, data: control("tab", "1") }), null);
+test("control messages from other windows, or while the user is outside the frame, are dropped", () => {
+  assert.equal(acceptVisFrameControl({ fromOwnFrame: false, userInFrame: true, data: control("tab", "1") }), null);
+  assert.equal(acceptVisFrameControl({ fromOwnFrame: true, userInFrame: false, data: control("tab", "1") }), null);
 });
 
 test("malformed ids, non-JSON and oversized values are dropped", () => {
@@ -310,7 +310,7 @@ test("malformed ids, non-JSON and oversized values are dropped", () => {
     null, "1", { kind: "other", id: "tab", value: "1" }, control("", "1"), control("x".repeat(201), "1"), control(1, "1"),
     control("tab", 1), control("tab", ""), control("tab", "{nope"), control("tab", `"${"x".repeat(VIS_MAX_CONTROL_VALUE_LENGTH)}"`),
   ]) {
-    assert.equal(acceptVisFrameControl({ fromOwnFrame: true, frameFocused: true, data }), null);
+    assert.equal(acceptVisFrameControl({ fromOwnFrame: true, userInFrame: true, data }), null);
   }
 });
 
