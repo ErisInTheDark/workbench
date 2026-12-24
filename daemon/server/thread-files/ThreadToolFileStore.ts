@@ -63,7 +63,7 @@ export interface ThreadToolFileStoreOptions extends PublicHttpsFetchPorts {
   threads: {
     /** Calls back with a thread's id whenever its state is published as settled. */
     onSettled(listener: (threadId: string) => void): () => void;
-    /** Whether the thread is settled; null when it is unknown. */
+    /** Whether the thread is settled and so done with its files; null when it is unknown. */
     settled(threadId: string): Promise<boolean | null>;
   };
   onError(error: unknown): void;
@@ -142,12 +142,13 @@ export default class ThreadToolFileStore {
   async #start() {
     const rows = await this.options.database.query(selectRows(mcpDownloads));
     for (const row of rows) this.#owners.add(row.thread_id);
+    // `settled` has the final say: a published settle can belong to a thread still taking input.
     this.#unsubscribe = this.options.threads.onSettled(threadId => {
-      if (this.#owners.has(threadId)) this.#track(this.#release(threadId));
+      if (this.#owners.has(threadId)) this.#track(this.#releaseSettled(threadId));
     });
     for (const threadId of new Set(rows.map(row => row.thread_id))) {
       // An unknown thread may only be unloaded yet during startup; its files wait for a settle rather than risk a live thread's.
-      if ((await this.options.threads.settled(threadId)) === true) await this.#release(threadId);
+      await this.#releaseSettled(threadId);
     }
     const owned = new Set(rows.map(row => path.basename(row.directory)));
     let entries: string[] = [];
@@ -390,6 +391,10 @@ export default class ThreadToolFileStore {
     if (!entries.length) return;
     await Promise.all(entries.map(entry => rm(entry.directory, { recursive: true, force: true })));
     await this.options.database.executeTransaction(entries.map(entry => deleteRows(mcpDownloads, { id: entry.id })));
+  }
+
+  async #releaseSettled(threadId: string) {
+    if ((await this.options.threads.settled(threadId)) === true) await this.#release(threadId);
   }
 
   async #release(threadId: string) {

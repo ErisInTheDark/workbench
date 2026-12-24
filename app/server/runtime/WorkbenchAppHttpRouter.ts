@@ -40,7 +40,7 @@ const MAX_CLIENT_LOG_BODY_BYTES = 128_000;
 
 function requestKind(pathname: string) {
   if (pathname === "/api/workbench-network/events") return "network stream";
-  if (/^\/api\/workbench-presentation\/drafts\/[^/]+\/attachments\//u.test(pathname)) return "draft image";
+  if (/^\/api\/workbench-presentation\/drafts\/[^/]+\/attachments\//u.test(pathname)) return "draft attachment";
   if (pathname.startsWith("/api/workbench-presentation")) return "presentation";
   if (pathname.startsWith("/api/workbench-network")) return "network";
   if (pathname.startsWith("/api/workbench-client-state")) return "app state";

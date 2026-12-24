@@ -455,7 +455,8 @@ export default class WorkbenchAppEventSocketController {
       }).then(result => send({ id: input.id, result }, input.method), error => {
         const message = error instanceof Error ? boundedSocketError(error) : "Unknown app request failure.";
         // The browser asked for this; it is not a failure worth logging.
-        if (!cancelled) this.options.logger.log("app", { source: "WS", subject: `app RPC ${input.method}`, status: "failed", error: message });
+        const subject = input.method === "workspace/command" ? `${input.method} ${input.params.method}` : input.method;
+        if (!cancelled) this.options.logger.log("app", { source: "WS", subject: `app RPC ${subject}`, status: "failed", error: message });
         send({ id: input.id, error: { ...readAppRpcFailure(error), message } }, input.method);
       });
       this.pendingRequests.add(operation);

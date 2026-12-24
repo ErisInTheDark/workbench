@@ -57,6 +57,35 @@ test("one launch id retains its immutable intent and never reopens dispatched cr
   } finally { database.close(); }
 });
 
+test("a launched thread awaits its first input only between creation and sending", () => {
+  const database = new Database(":memory:");
+  database.pragma("foreign_keys = ON");
+  installWorkbenchDatabaseSchema(database);
+  const launchId = "0b6f9d2e-5c43-4a8e-9a51-3f0b2b7f6d11";
+  const projectId = ProjectIdSchema.parse("00000000-0000-4000-8000-000000000001");
+  try {
+    database.prepare("INSERT INTO workbench_projects(id) VALUES (?)").run(projectId);
+    const repository = new WorkbenchThreadLaunchRepository(database);
+    repository.reserve(WorkbenchThreadLaunchRequestSchema.parse({
+      launchId, projectId, clientMessageId: "first-message",
+      profile: { kind: "custom", settings: {
+        agentPath: null, harness: "codex", model: "test",
+        reasoningEffort: null, serviceTier: null,
+      } },
+      firstInput: [{ type: "fileUpload", uploadId: "5d0c7a43-28e1-4f4b-9a8e-6f2b3c1d9e07", name: "notes.md" }],
+    }), { rootPath: "/repo", roots: ["/repo"] });
+    repository.advance(launchId, "prepared", { phase: "creating", launchId });
+    const thread = new WorkbenchThreadIdentityRepository(database).observe({
+      launchId, projectId, projectRoot: "/repo", title: "new",
+      native: { harness: "codex", nativeLocation: "/repo", nativeThreadId: NativeThreadIdSchema.parse("native-thread") },
+      createdAt: 1, updatedAt: 1, activityAt: 1,
+    });
+    assert.equal(repository.awaitsFirstInput(thread.threadId), true);
+    repository.advance(launchId, "created", { phase: "sending", launchId, threadId: thread.threadId });
+    assert.equal(repository.awaitsFirstInput(thread.threadId), false);
+  } finally { database.close(); }
+});
+
 test("an interrupted first send settles only from delivered matching client-message evidence", () => {
   const database = new Database(":memory:");
   database.pragma("foreign_keys = ON");

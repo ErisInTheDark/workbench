@@ -52,6 +52,10 @@ export const projectRequests = {
       return retained ? { request: retained.request, location: retained.location, state: retained.state } : null;
     },
   }),
+  threadAwaitsLaunchInput: defineDatabaseRequest({
+    read: "core",
+    run: ({ threadLaunches }, threadId: string) => threadLaunches.awaitsFirstInput(threadId),
+  }),
   advanceThreadLaunch: defineDatabaseRequest({
     run: ({ threadLaunches }, launchId: string, from: WorkbenchThreadLaunchState["phase"], next: WorkbenchThreadLaunchState) => (
       requireLaunch(threadLaunches.advance(launchId, from, next), "settlement")

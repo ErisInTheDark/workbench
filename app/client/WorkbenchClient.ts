@@ -340,7 +340,7 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
       if (browseLocation) rendererFor(browseLocation).installThreadStateSources({ activeProjectSnapshot: snapshot });
       emit();
     },
-    remove: async (_projectId, draftId) => presentation.removeDraft(draftId),
+    remove: async (_projectId, draftId) => presentation.discardDraft(draftId),
     move: async (_source, destination, draftId) => {
       const saved = presentation.draft(draftId);
       const location = browseLocation;
@@ -1022,7 +1022,7 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
     },
     deleteThreadDraft: (id, projectId) => sidebar.delete(id, Date.now(), projectId),
     moveThreadDraft: (source, destination, id) => sidebar.moveDraft(source, destination, id),
-    deletePresentationDraft: id => sidebar.optimistic({ kind: "draftDiscard", draftId: id }, () => presentation.removeDraft(id)),
+    deletePresentationDraft: id => sidebar.optimistic({ kind: "draftDiscard", draftId: id }, () => presentation.discardDraft(id)),
     // Saving a known destination does not require a live daemon. Launch validates capabilities.
     retargetPresentationDraft,
     setPresentationDraftPriority: (id, priority) => sidebar.optimistic({ kind: "draftPriority", draftId: id, ...priority },

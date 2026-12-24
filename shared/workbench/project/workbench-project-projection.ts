@@ -15,7 +15,7 @@
  * - WorkbenchProjectedThreadRow/projectWorkspaceThreadMember/materializeWorkspaceThreadRow: rows as sidebar members and back.
  * - projectWorkbenchThreadMembership: members, combined home placement keys and saved folders for listed projects.
  */
-import type { PresentationSnapshot } from "workbench-shared/state/workbench-presentation-state";
+import { presentationDraftAttachmentUrl, type PresentationSnapshot } from "workbench-shared/state/workbench-presentation-state";
 import type { WorkbenchLogicalProject, WorkbenchLogicalProjectSummary, WorkbenchLogicalThreadRow, WorkbenchProjectOption } from "workbench-shared/types";
 import type { DaemonId, LogicalProjectId, ProjectId } from "workbench-shared/workbench/identity";
 import type { WorkspaceProjectGroups } from "workbench-shared/workbench/workspace/workspace-observation";
@@ -227,8 +227,7 @@ export function projectPresentationDraftRow(
     attachments: draft.attachments.map(item => ({
       id: item.id,
       kind: item.kind ?? "image",
-      url: item.kind === "projectFile" ? ""
-        : `/api/workbench-presentation/drafts/${encodeURIComponent(draft.id)}/attachments/${encodeURIComponent(item.id)}`,
+      url: item.kind === "projectFile" ? "" : presentationDraftAttachmentUrl(draft.id, item.id),
     })),
     clientUpdatedAt: draft.updatedAt, composerSettings: draft.selection.settings, createdAt: draft.updatedAt,
     draftId: draft.id, profileId: draft.selection.kind === "profile" ? draft.selection.profileId : null,

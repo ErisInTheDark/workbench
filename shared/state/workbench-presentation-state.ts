@@ -7,6 +7,7 @@
  * - PresentationSnapshotSchema/PresentationSnapshot: app drafts (with any rename), layout, hidden folders, thread snoozes and pins, and compact accepted-launch history.
  * - WorkbenchPresentationRevisionEventSchema: compact app presentation change notice.
  * - WorkbenchPresentationImportStatusSchema/WorkbenchPresentationImportStatus: bounded server import progress.
+ * - presentationDraftAttachmentUrl/isPresentationDraftAttachmentUrl: where a saved draft image or file's content is served.
  */
 import { z } from "workbench-shared/schema";
 import { DaemonIdSchema, LogicalProjectIdSchema, WorkbenchThreadIdSchema } from "../workbench/identity.ts";
@@ -28,6 +29,16 @@ export const PresentationDraftAttachmentSchema = z.union([
     contentHash: z.string().min(1) }).strict(),
 ]);
 export type PresentationDraftAttachment = z.infer<typeof PresentationDraftAttachmentSchema>;
+
+const DRAFT_ATTACHMENT_URL = /^\/api\/workbench-presentation\/drafts\/[^/?#]+\/attachments\/[^/?#]+$/u;
+
+export function presentationDraftAttachmentUrl(draftId: string, attachmentId: string) {
+  return `/api/workbench-presentation/drafts/${encodeURIComponent(draftId)}/attachments/${encodeURIComponent(attachmentId)}`;
+}
+
+export function isPresentationDraftAttachmentUrl(url: string) {
+  return DRAFT_ATTACHMENT_URL.test(url);
+}
 export const WorkbenchPresentationRevisionEventSchema = z.object({ revision }).strict();
 export const WorkbenchPresentationImportStatusSchema = z.object({
   phase: z.enum(["idle", "running", "complete", "partial", "failed"]),

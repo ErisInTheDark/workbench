@@ -419,7 +419,12 @@ function createWorkbenchCoreFeature(
       onSettled: listener => threadStateController.subscribe((_projectId, entry) => {
         if (entry.entryKind !== "draft" && entry.lifecycle.settled) listener(entry.threadId);
       }),
-      settled: async threadId => (await lookup.entry(threadId))?.lifecycle.settled ?? null,
+      // A launch's new thread reads as idle, hence settled, until its first message, which may carry files delivered meanwhile.
+      settled: async threadId => {
+        const entry = await lookup.entry(threadId);
+        if (!entry) return null;
+        return entry.lifecycle.settled && !await database.threadAwaitsLaunchInput(threadId);
+      },
     },
     onError: error => logProcess({ source: "MCP", subject: "download cleanup", status: "failed", error }),
   });

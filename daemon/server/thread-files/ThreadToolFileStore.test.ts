@@ -65,6 +65,8 @@ async function setup(
   return {
     store, create, directory, fetched, settledThreads,
     settle: (threadId: string) => { settledThreads.set(threadId, true); for (const listener of listeners) listener(threadId); },
+    /** A settle event the thread's own `settled` answer does not agree with, such as a launch still awaiting its first message. */
+    announceSettled: (threadId: string) => { for (const listener of listeners) listener(threadId); },
     files: async () => (await readdir(directory, { recursive: true, withFileTypes: true }))
       .filter(entry => entry.isFile() && entry.name !== ".source.json").map(entry => entry.name),
     rows: () => sqlite.prepare("SELECT thread_id FROM mcp_downloads ORDER BY thread_id").all(),
@@ -252,6 +254,23 @@ test("an attached file is received once per upload id, only by its unsettled thr
     assert.deepEqual(await files(), ["repo.zip"], "refused and oversized uploads leave nothing behind");
     settle(THREAD);
     await store.dispose();
+    assert.deepEqual(await files(), []);
+  } finally { await close(); }
+});
+
+test("a settle event keeps the files of a thread still taking input", async () => {
+  const { store, announceSettled, settle, settledThreads, files, close } = await setup({});
+  try {
+    settledThreads.set(THREAD, false);
+    store.start();
+    await store.idle();
+    await store.receive(THREAD, "upload-1", "notes.md", Readable.from([Buffer.from("notes")]), signal());
+    announceSettled(THREAD);
+    await store.idle();
+    assert.deepEqual(await files(), ["notes.md"]);
+    assert.ok(await store.findUpload(THREAD, "upload-1"));
+    settle(THREAD);
+    await store.idle();
     assert.deepEqual(await files(), []);
   } finally { await close(); }
 });

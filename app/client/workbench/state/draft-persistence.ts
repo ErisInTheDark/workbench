@@ -4,10 +4,11 @@
  * - ComposerDraftTarget: existing-thread or app-owned unsent destination.
  * - ComposerDraftTargetContext/resolveComposerDraftTarget: resolve a composer's draft destination at write time,
  *   including the new-thread route's materialise and dematerialise handoffs.
- * - presentationDraftToInput: project saved prompt, attachments (images, files, project files) and references into composer input.
+ * - presentationDraftToInput: project an unsent or still-launching draft's prompt, attachments (images, files, project files)
+ *   and references into composer input.
  * - readComposerDraft: the composer record saved at exactly one owner address.
  * - attachComposerDraftReference: append one reference to a composer draft without duplicating its identity.
- * - saveComposerDraft: merge edits and materialise eligible app drafts.
+ * - saveComposerDraft: merge edits and materialise eligible app drafts; a launching draft only sends again as reserved.
  * - clearComposerDraft: remove only the captured composer destination.
  * - saveQuestionnaireDraft: merge edits into the latest questionnaire record, keeping or setting what it answers.
  * - clearQuestionnaireDraft: remove only the captured questionnaire record.
@@ -144,7 +145,8 @@ export function resolveComposerDraftTarget(
 
 export function presentationDraftToInput(owner: WorkbenchPresentationClient, id: string): WorkbenchComposerInputDraft | null {
   const draft = owner.draft(id);
-  if (!draft || draft.phase !== "unsent") return null;
+  // A draft starting its thread still shows: its launch can stall, and sending it again resumes it.
+  if (!draft || (draft.phase !== "unsent" && draft.phase !== "submitting")) return null;
   return {
     text: draft.prompt,
     attachments: draft.attachments.map((item): WorkbenchThreadComposerAttachmentDraft => item.kind === "projectFile" ? item
@@ -211,6 +213,11 @@ export async function saveComposerDraft(
     const input = { ...update(presentationDraftToInput(target.owner, target.draftId)
       ?? { text: "", attachments: [], references: [], updatedAt: 0 }), updatedAt: Date.now() };
     const references = input.references ?? [];
+    // Its launch reserved this content: sending again resumes that launch as saved, and edits cannot land.
+    if (existing?.phase === "submitting") {
+      if (options.reason === "submission") return { ...input, references };
+      throw new Error("This draft is already starting its thread. Send it again to retry, or delete it.");
+    }
     if (!hasWorkbenchThreadDraftContent({ attachments: input.attachments, prompt: input.text, references })) {
       if (existing) await target.owner.removeDraft(target.draftId);
       if (existing && !options.detached) target.dematerialize();

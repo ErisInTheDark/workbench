@@ -608,8 +608,9 @@ export default function ThreadComposer ({
     if (event.key === "Enter" && compactSendHold.release(event.timeStamp)) void submit(false);
   };
 
-  const locateFile = projectFileLocator(
-    client.mounted?.threadContextFor(thread.id) ?? client.mounted?.draftContextFor(thread.id) ?? null);
+  // A draft has no thread on its daemon yet, so its folder answers.
+  const locateFile = projectFileLocator((thread.isDraft
+    ? client.mounted?.draftContextFor(thread.id) : client.mounted?.threadContextFor(thread.id)) ?? null);
   const attachFiles = (files: readonly File[]) => {
     setError("");
     void editing.session.addAttachments(async () => {

@@ -6,7 +6,9 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 
 import { DRAFT_ATTACHMENT_CHUNK_BYTES, DRAFT_FILE_MAX_BYTES, DRAFT_IMAGE_MAX_BYTES } from "workbench-shared/workbench/thread/draft-attachment-upload";
-import { createComposerAttachments, uploadDraftAttachmentContent } from "./composer-attachments";
+import { presentationDraftAttachmentUrl } from "workbench-shared/state/workbench-presentation-state";
+import { workbenchClientStateAttachmentUrl } from "workbench-shared/state/workbench-client-state";
+import { createComposerAttachments, needsSaveBeforeSend, uploadDraftAttachmentContent } from "./composer-attachments";
 
 const withSize = (file: File, size: number) => Object.defineProperty(file, "size", { value: size });
 let nextId = 0;
@@ -45,6 +47,14 @@ test("an image too large to inline attaches as a file instead of failing", async
   const { attachments, refused } = await createComposerAttachments([photo], options);
   assert.equal(attachments[0]?.kind, "file");
   assert.deepEqual(refused, []);
+});
+
+test("only a file this browser still holds waits to be saved; files saved with a thread or new-thread draft do not", () => {
+  const file = (url: string) => ({ id: "a", kind: "file" as const, url, name: "a.txt", bytes: 1, mediaType: "text/plain" });
+  assert.equal(needsSaveBeforeSend(file("blob:a.txt")), true);
+  assert.equal(needsSaveBeforeSend(file(presentationDraftAttachmentUrl("draft", "a"))), false);
+  assert.equal(needsSaveBeforeSend(file(workbenchClientStateAttachmentUrl("shared",
+    { kind: "composerDraft", daemonRegistrationId: "daemon", projectId: "project", threadId: "thread" }, "a"))), false);
 });
 
 test("file content uploads in ordered chunks before completing with its name and type", async () => {

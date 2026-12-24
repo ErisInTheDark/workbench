@@ -13,6 +13,7 @@
 import type { WorkbenchThreadComposerAttachmentDraft } from "workbench-shared/types";
 import type { UserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { parseWorkbenchClientStateAttachmentUrl } from "workbench-shared/state/workbench-client-state";
+import { isPresentationDraftAttachmentUrl } from "workbench-shared/state/workbench-presentation-state";
 import {
   PROJECT_FILE_FINGERPRINT_SLICE_BYTES, type WorkbenchProjectFileFingerprint,
 } from "workbench-shared/workbench/daemon/requests/project-requests";
@@ -38,7 +39,8 @@ export function isUndeliveredFilePart(part: UserInput) {
 
 /** A file still only in this browser; the thread can only receive it once its draft has saved it. */
 export function needsSaveBeforeSend(attachment: WorkbenchThreadComposerAttachmentDraft) {
-  return attachment.kind === "file" && parseWorkbenchClientStateAttachmentUrl(attachment.url) === null;
+  return attachment.kind === "file" && parseWorkbenchClientStateAttachmentUrl(attachment.url) === null
+    && !isPresentationDraftAttachmentUrl(attachment.url);
 }
 
 export function attachmentLabel(attachment: WorkbenchThreadComposerAttachmentDraft) {

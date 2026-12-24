@@ -15,10 +15,10 @@ const draft: PresentationDraftInput = {
   selection: { kind: "custom", settings: { harness: "codex", model: "",
     agentPath: null, reasoningEffort: null, serviceTier: null } },
 };
-function snapshot(revision: number, includeDraft = false): PresentationSnapshot {
+function snapshot(revision: number, includeDraft = false, phase: "unsent" | "submitting" = "unsent"): PresentationSnapshot {
   return { daemons: [], defaults: [], divergences: [], drafts: includeDraft ? [{
-    ...draft, revision: 5, phase: "unsent", pinned: false, snoozed: false,
-    launchId: null, acceptedThreadId: null, attachments: [],
+    ...draft, revision: 5, phase, pinned: false, snoozed: false,
+    launchId: phase === "submitting" ? "00000000-0000-4000-8000-000000000004" : null, acceptedThreadId: null, attachments: [],
   }] : [], folders: [], locations: [], members: [], projects: [], revision, sourceMappings: [] };
 }
 
@@ -80,6 +80,24 @@ test("own delete receipt remains exact when a newer publication overtakes its ac
   assert.equal(reopen.params.mutation.expectedRevision, 42);
   socket.reply(reopen, snapshot(44, true));
   await writing;
+});
+
+test("the user can discard a draft stuck starting its thread, while a sent composer's clear leaves it to its launch", async context => {
+  const fixture = createWorkspaceClientFixture();
+  const client = new WorkbenchPresentationClient({ workspace: fixture.workspace });
+  context.after(() => { client.dispose(); fixture.dispose(); });
+  const socket = await fixture.open();
+  client.start();
+  const query = await socket.request("workspace/observe");
+  await socket.observation(query, { kind: "presentation", phase: "current", failure: null, data: snapshot(20, true, "submitting") });
+  await client.removeDraft(draft.id);
+  assert.equal(socket.sent.filter(item => item.method === "app/presentation/mutate").length, 0);
+  const discarding = client.discardDraft(draft.id);
+  const discard = await socket.request("app/presentation/mutate");
+  assert.deepEqual(discard.params.mutation, { kind: "deleteDraft", draftId: draft.id, expectedRevision: 5 });
+  socket.reply(discard, snapshot(21));
+  await discarding;
+  assert.equal(client.draft(draft.id), null);
 });
 
 test("another client's deletion grants no reopen token and conflicting edits remain failed without retry", async context => {

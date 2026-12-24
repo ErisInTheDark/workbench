@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - default WorkbenchPresentationClient: own app presentation reads, mutations (incl. draft renames, hidden project folders), attachment
- *   transfer, and freshness.
+ * - default WorkbenchPresentationClient: own app presentation reads, mutations (incl. draft renames and user discards, hidden project
+ *   folders), attachment transfer, and freshness.
  */
 import type {
   PresentationDraftInput, PresentationSnapshot,
@@ -9,7 +9,7 @@ import type {
 import type { WorkbenchControls, WorkbenchLogicalThreadRow, WorkbenchThreadComposerAttachmentDraft } from "workbench-shared/types";
 import { uploadDraftAttachmentContent } from "../thread/composer-attachments";
 import {
-  PresentationSnapshotSchema,
+  PresentationSnapshotSchema, presentationDraftAttachmentUrl,
 } from "workbench-shared/state/workbench-presentation-state";
 import reportClientSchemaError from "workbench-shared/workbench/report-client-schema-error";
 import type { LogicalProjectId } from "workbench-shared/workbench/identity";
@@ -26,7 +26,6 @@ type LayoutIntent = {
   [Action in WorkspaceLayoutRequest["action"]]: Omit<Extract<WorkspaceLayoutRequest, { action: Action }>, "expectedRevision">;
 }[WorkspaceLayoutRequest["action"]];
 
-const path = "/api/workbench-presentation";
 const failureSchema = z.object({ error: z.string().max(512) }).strict();
 type PresentationState = {
   data: PresentationSnapshot | null;
@@ -85,7 +84,7 @@ export default class WorkbenchPresentationClient {
   }
 
   attachmentUrl(draftId: string, attachmentId: string) {
-    return `${path}/drafts/${encodeURIComponent(draftId)}/attachments/${encodeURIComponent(attachmentId)}`;
+    return presentationDraftAttachmentUrl(draftId, attachmentId);
   }
 
   async putDraft(draft: PresentationDraftInput,
@@ -97,9 +96,16 @@ export default class WorkbenchPresentationClient {
     return result;
   }
 
+  /** Clears an emptied or sent composer's draft; one already starting its thread belongs to that launch. */
   async removeDraft(id: string) {
+    if (this.draft(id)?.phase !== "unsent") return;
+    await this.discardDraft(id);
+  }
+
+  /** The user deleting a draft, including one whose launch stalled. */
+  async discardDraft(id: string) {
     const existing = this.draft(id);
-    if (!existing || existing.phase !== "unsent") return;
+    if (!existing) return;
     const result = await this.mutate({ kind: "deleteDraft", draftId: existing.id,
       expectedRevision: existing.revision });
     this.deletedDraftRevisions.set(id, result.revision);

@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - default WorkbenchThreadLaunchRepository: own immutable launch admission and durable dispatch/acceptance state.
+ * - default WorkbenchThreadLaunchRepository: own immutable launch admission and durable dispatch/acceptance state, and
+ *   whether a launched thread still awaits its first message.
  */
 import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
@@ -118,6 +119,12 @@ export default class WorkbenchThreadLaunchRepository {
         "reason" in next ? next.reason : null, now, launchId);
       return this.state(this.row(launchId)!);
     })();
+  }
+
+  /** Its launch created the thread and still waits for the first message, which may carry uploads delivered meanwhile. */
+  awaitsFirstInput(threadId: string) {
+    return Boolean(this.database.prepare("SELECT 1 FROM workbench_thread_launches WHERE thread_id = ? AND phase = 'created' LIMIT 1")
+      .get(threadId));
   }
 
   private row(id: string) {

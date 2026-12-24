@@ -10,7 +10,7 @@ import DraftSessionController from "../../components/workbench/thread-view/Draft
 import WorkbenchClientStateController from "./WorkbenchClientStateController";
 import type WorkbenchPresentationClient from "./WorkbenchPresentationClient";
 import {
-  attachComposerDraftReference, clearComposerDraft, clearQuestionnaireDraft, readComposerDraft,
+  attachComposerDraftReference, clearComposerDraft, clearQuestionnaireDraft, presentationDraftToInput, readComposerDraft,
   resolveComposerDraftTarget, saveComposerDraft, saveQuestionnaireDraft,
   type ComposerDraftTarget, type ComposerDraftTargetContext,
 } from "./draft-persistence";
@@ -242,6 +242,24 @@ test("clearing the last app draft content dematerialises its current route only 
   await assert.rejects(saveComposerDraft(new WorkbenchClientStateController(),
     { ...target, owner: failedOwner }, draft => ({ ...draft, text: "" }), autosave), /delete failed/u);
   assert.deepEqual(events, ["removed", "route"]);
+});
+
+test("a draft stuck starting its thread still shows its content, sends again as saved, and refuses edits", async () => {
+  const store = presentationFixture();
+  await saveComposerDraft(new WorkbenchClientStateController(), store.target,
+    draft => ({ ...draft, text: "launch this handoff now" }), autosave);
+  const saved = store.records.get(store.target.draftId)!;
+  store.records.set(saved.id, { ...saved, phase: "submitting", launchId: crypto.randomUUID() });
+  assert.equal(presentationDraftToInput(store.owner, saved.id)?.text, "launch this handoff now");
+
+  const revision = store.records.get(saved.id)!.revision;
+  const sent = await saveComposerDraft(new WorkbenchClientStateController(), store.target,
+    draft => draft, { reason: "submission", detached: false });
+  assert.equal(sent?.text, "launch this handoff now");
+  await assert.rejects(saveComposerDraft(new WorkbenchClientStateController(), store.target,
+    draft => ({ ...draft, text: "" }), autosave), /already starting its thread/u);
+  assert.equal(store.records.get(saved.id)?.revision, revision, "nothing was rewritten or removed");
+  assert.equal(store.records.get(saved.id)?.phase, "submitting");
 });
 
 test("a still-new presentation view retries its draft handoff after later successful saves", async () => {
