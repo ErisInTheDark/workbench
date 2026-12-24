@@ -417,7 +417,7 @@ test("project row selections retarget one subscription without blanking or refet
   assert.deepEqual(warnings, []);
 });
 
-test("composing from the default project list keeps row demand on every project", async context => {
+test("the default project list keeps row demand on every project while composing or browsing a folder", async context => {
   const fixture = createWorkspaceClientFixture();
   const socket = await fixture.open();
   const client = WorkbenchClient({ workspace: fixture.workspace });
@@ -426,10 +426,14 @@ test("composing from the default project list keeps row demand on every project"
     request => request.params.query.kind === "projects");
   await socket.observation(projects, { kind: "projects", phase: "current", failure: null, data: facts(true) });
   const offset = socket.sent.length;
-  await client.controls.applyRoute(createLogicalThreadRoute(null, logicalId, location, { kind: "new" }));
-  const scoped = socket.sent.slice(offset).filter(item => item.method === "workspace/observe"
-    && item.params.query.kind === "projectThreads" && item.params.query.projects !== null);
-  assert.deepEqual(scoped.map(item => item.method === "workspace/observe" && item.params.query), []);
+  const draft = createLogicalThreadRoute(null, logicalId, location, { kind: "new" });
+  for (const route of [draft, { ...draft, folderAddress: ["bak"] }, { ...createHomeRoute(), folderAddress: ["bak"] }]) {
+    await client.controls.applyRoute(route);
+  }
+  const scoped = socket.sent.slice(offset).flatMap(item =>
+    (item.method === "workspace/observe" || item.method === "workspace/retarget") && "query" in item.params
+      && item.params.query.kind === "projectThreads" && item.params.query.projects !== null ? [item.params.query] : []);
+  assert.deepEqual(scoped, []);
 });
 
 test("an older app broadens row demand only when project groups are unavailable", async context => {

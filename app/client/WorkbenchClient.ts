@@ -563,10 +563,13 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
       selectRows(null);
       return;
     }
-    // The default project list shows every project; a viewed thread or draft owner never narrows it.
-    const defaultSelection = route.selectedProjectIds === null;
+    // The default project list shows every project; a viewed thread, draft owner or browsed folder never narrows it.
+    if (route.selectedProjectIds === null) {
+      selectRows(null);
+      return;
+    }
     const selected = projectSelection.getSnapshot();
-    const selectedLogicalIds = defaultSelection ? [] : [...new Set([
+    const selectedLogicalIds = [...new Set([
       ...(route.logical && selected.displayedLogicalProjects ? selected.selectionProjectIds : []),
       route.logical?.threadOwnerProjectId,
     ].filter((id): id is NonNullable<typeof id> => Boolean(id)))];
@@ -584,9 +587,7 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
         selectedRows.push({ kind: "location", location: ownerFact.location });
       }
     }
-    const explicit = defaultSelection
-      ? route.folderAddress?.length ? projectNavigator.folderForRoute(route) : null
-      : projectNavigator.folderForRoute(route) ?? route.logical?.browseLocation ?? route.logical?.location;
+    const explicit = projectNavigator.folderForRoute(route) ?? route.logical?.browseLocation ?? route.logical?.location;
     selectRows(selectedRows.length ? selectedRows : explicit ? [{ kind: "location", location: explicit }] : null);
   }
 
