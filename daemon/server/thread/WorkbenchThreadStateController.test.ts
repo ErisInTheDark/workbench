@@ -3233,13 +3233,14 @@ test("provider reconciliation cannot release a questionnaire its turn still owns
   await temporary.dispose();
 });
 
-function lifecycleFixture(storageRoot: string) {
+function lifecycleFixture(storageRoot: string, notices: Array<{ threadId: string; text: string }> = []) {
   const project = fixtureProjectIds["project"];
   const controller = new WorkbenchThreadStateController({
     getProjectCatalog: projectCatalog,
     reconcileProject: async () => [],
     storageRoot,
     threadStateStore: new MemoryThreadStatePersistence(),
+    publishAgentContext: async (threadId, text) => { notices.push({ threadId, text }); },
   });
   const working = (turnId?: string) => ({
     agent: { agentStatus: "working" as const, ...(turnId ? { turnId: fixtureIdentitySchemas.WorkbenchTurnIdSchema.parse(turnId) } : {}) },
@@ -3249,10 +3250,10 @@ function lifecycleFixture(storageRoot: string) {
     activityAt: 1, entryKind: "thread", provider: "codex", threadId: fixtureThreadIds["top"],
     lifecycle, metadata: { archived: false, pinned: false, snoozed: false }, title: "Top",
   });
-  const child = (lifecycle: Extract<WorkbenchThreadSidebarEntry, { entryKind: "subagent" }>["lifecycle"]): Extract<WorkbenchThreadSidebarEntry, { entryKind: "subagent" }> => ({
+  const child = (lifecycle: Extract<WorkbenchThreadSidebarEntry, { entryKind: "subagent" }>["lifecycle"], forwarded = false): Extract<WorkbenchThreadSidebarEntry, { entryKind: "subagent" }> => ({
     activityAt: 1, createdAt: 1, cwd: "C:/repo", directSubagentIndex: 0, entryKind: "subagent",
     provider: "codex", threadId: fixtureThreadIds["child"], lifecycle, name: "Child",
-    parentThreadId: fixtureThreadIds["parent"], forwarded: false, profileId: "default", profileName: "Default",
+    parentThreadId: fixtureThreadIds["parent"], forwarded, profileId: "default", profileName: "Default",
     projectId: project, title: "Child", updatedAt: 1,
   });
   const read = async (threadId: string) => {
@@ -3317,6 +3318,34 @@ test("a subagent's status waits for turn end, so a settle cannot race its wind-d
     assert.equal(lifecycle?.kind === "needsAttention" ? lifecycle.reason : null, "agentBlocked", "turn end must not turn a blocked child into completed");
   } finally {
     await blocked.controller.dispose();
+  }
+});
+
+test("a forwarded child's turns end like a sidebar thread's: unmarked ends need attention and new input after completing says it works again", async () => {
+  const turn = (id: string) => fixtureIdentitySchemas.WorkbenchTurnIdSchema.parse(id);
+  for (const forwarded of [true, false]) {
+    const notices: Array<{ threadId: string; text: string }> = [];
+    const { child, controller, project, read, working } = lifecycleFixture(`forwarded-turn-end-${forwarded}`, notices);
+    try {
+      await controller.ensureProviderEntry(project, child(working("first"), forwarded));
+      await controller.applyLifecycle(project, fixtureThreadIds["child"], { kind: "turnCompleted", status: "completed", turnId: turn("first") });
+      const unmarked = (await read("child"))?.lifecycle;
+      assert.deepEqual(unmarked, forwarded
+        ? { kind: "needsAttention", reason: "noActiveTurn", settled: false }
+        : { agent: { agentStatus: "completed", turnId: turn("first") }, kind: "completed", reason: "agentCompleted", settled: false },
+      forwarded ? "an unmarked end leaves a forwarded child for the unfinished-turn nudge" : "a managed child's unmarked end completes");
+
+      await controller.applyLifecycle(project, fixtureThreadIds["child"], { kind: "acceptedIntent", turnId: turn("second") });
+      await controller.setAgentStatus(project, fixtureThreadIds["child"], "completed");
+      await controller.applyLifecycle(project, fixtureThreadIds["child"], { kind: "turnCompleted", status: "completed", turnId: turn("second") });
+      assert.equal((await read("child"))?.lifecycle.kind, "completed");
+      const before = notices.length;
+      await controller.applyLifecycle(project, fixtureThreadIds["child"], { kind: "acceptedIntent", turnId: turn("third") });
+      assert.equal(notices.slice(before).filter(notice => notice.text.includes("thread-status")).length, forwarded ? 1 : 0,
+        forwarded ? "new input after completing tells a forwarded child it works again" : "a managed child is never told");
+    } finally {
+      await controller.dispose();
+    }
   }
 });
 

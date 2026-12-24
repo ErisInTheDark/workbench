@@ -84,6 +84,7 @@ import {
   type WorkbenchThreadObservationSnapshot,
   type WorkbenchThreadTarget,
   getManagedSubagentName,
+  getWorkbenchLifecycleRole,
 } from "workbench-shared/workbench/thread/thread-state";
 import WorkbenchThreadArchiveController from "./WorkbenchThreadArchiveController";
 import WorkbenchProjectThreadState from "./WorkbenchProjectThreadState";
@@ -1041,24 +1042,25 @@ export default class WorkbenchThreadStateController {
       }
       const existing = state.entries.get(key);
       if (!existing || existing.entryKind === "draft") return null;
+      const role = getWorkbenchLifecycleRole(existing);
       const validatedEvent = event.kind === "inputResolved" && event.answered && (
-        existing.entryKind !== "thread"
+        role !== "thread"
         || existing.pendingQuestionnaire?.requestKey !== event.requestKey
       ) ? { ...event, answered: undefined } : event;
       const shouldClearQuestionnaire = questionnaireMutation?.kind === "clear"
         && existing.pendingQuestionnaire?.requestKey === questionnaireMutation.requestKey;
       const shouldSetQuestionnaire = questionnaireMutation?.kind === "set"
         && !areDeeplyEqual(existing.pendingQuestionnaire, questionnaireMutation.questionnaire);
-      const listened = validatedEvent.kind === "turnCompleted" && existing.entryKind === "thread" && this.listeningThreadKeys.has(key)
+      const listened = validatedEvent.kind === "turnCompleted" && role === "thread" && this.listeningThreadKeys.has(key)
         ? { ...validatedEvent, listening: true as const } : validatedEvent;
-      const reducedLifecycle = reduceWorkbenchThreadLifecycle(existing.lifecycle, listened, existing.entryKind);
+      const reducedLifecycle = reduceWorkbenchThreadLifecycle(existing.lifecycle, listened, role);
       const keepsQuestionnaire = existing.pendingQuestionnaire && !shouldClearQuestionnaire && questionnaireMutation?.kind !== "set";
-      // Acceptance may arrive after the same turn publishes its question. Only a different sidebar turn
-      // replaces that wait; a subagent's question ends only when its parent's message settles it.
+      // Acceptance may arrive after the same turn publishes its question. Only a different user-facing turn
+      // replaces that wait; a managed subagent's question ends only when its parent's message settles it.
       const lifecycle = keepsQuestionnaire && (
         (reducedLifecycle.kind === "needsAttention" && reducedLifecycle.reason !== "pendingInput")
         || (validatedEvent.kind === "acceptedIntent" && (
-          existing.entryKind === "subagent"
+          role === "subagent"
           || existing.pendingQuestionnaire?.turnId === validatedEvent.turnId
         ))
       ) ? existing.lifecycle : reducedLifecycle;
@@ -1107,7 +1109,8 @@ export default class WorkbenchThreadStateController {
   }
 
   private async publishWorkingTransition(before: WorkbenchThreadStateEntry, after: WorkbenchThreadStateEntry, answered = false) {
-    if (before.entryKind !== "thread" || after.entryKind !== "thread" || after.lifecycle.kind !== "working") return;
+    if (before.entryKind === "draft" || after.entryKind === "draft" || getWorkbenchLifecycleRole(after) !== "thread"
+      || after.lifecycle.kind !== "working") return;
     const previous = before.lifecycle;
     if (previous.kind !== "completed" && !(previous.kind === "needsAttention"
       && (previous.reason === "agentBlocked" || (answered && previous.reason === "pendingInput")))) return;

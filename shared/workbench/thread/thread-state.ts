@@ -37,6 +37,7 @@
  * - fromLegacySidebarEntry: read an older daemon's entry or row, including a subagent's `pinned` lock as `forwarded`.
  * - getManagedSubagentName: the subagent name instructions and tools are built for; null once forwarded.
  * - isManagedSubagent: whether a thread is a subagent its parent manages, so parent-only tools and user asks refuse it.
+ * - getWorkbenchLifecycleRole/WorkbenchLifecycleRole: whose turn rules a thread's lifecycle follows (managed subagent or user-facing thread).
  * - withoutLegacyProvider: read an older sender's provider-stamped item or thread request as thread-keyed.
  * - WorkbenchThreadRouteTargetSchema/WorkbenchThreadRouteTarget: parsed route references or already-resolved targets.
  * - WorkbenchComposerProfileSlotSchema: strict target slot contract.
@@ -1072,6 +1073,12 @@ export function isManagedSubagent<Entry extends { entryKind: string; forwarded?:
   return entry?.entryKind === "subagent" && !entry.forwarded;
 }
 
+/** Whose turn rules a thread's lifecycle follows: a managed subagent's parent reads its ends, everyone else works with the user. */
+export function getWorkbenchLifecycleRole(entry: { entryKind: string; forwarded?: boolean }): WorkbenchLifecycleRole {
+  return isManagedSubagent(entry) ? "subagent" : "thread";
+}
+export type WorkbenchLifecycleRole = "thread" | "subagent";
+
 export function getThreadSidebarGroup(entry: SidebarRow): WorkbenchThreadSidebarGroup {
   if (entry.entryKind !== "subagent" && entry.metadata.archived) return "archived";
   if (entry.entryKind !== "draft" && entry.lifecycle.settled) return "settled";
@@ -1275,7 +1282,7 @@ export function isWorkbenchSidebarThreadCompletionAvailable(entry: SidebarRow | 
 export function reduceWorkbenchThreadLifecycle(
   current: WorkbenchThreadLifecycle | null,
   event: WorkbenchLifecycleEvent,
-  entryKind: "thread" | "subagent" = "thread",
+  role: WorkbenchLifecycleRole = "thread",
 ): WorkbenchThreadLifecycle {
   const currentTurnId = getWorkbenchLifecycleTurnId(current);
   switch (event.kind) {
@@ -1295,11 +1302,11 @@ export function reduceWorkbenchThreadLifecycle(
       return { agent: { agentStatus: "working", turnId: event.turnId }, kind: "working", reason: "acceptedIntent", settled: false };
     case "pendingInput": {
       if (event.turnId && currentTurnId && currentTurnId !== event.turnId) return current!;
-      const turnId = event.turnId ?? (entryKind === "thread" ? currentTurnId : null);
+      const turnId = event.turnId ?? (role === "thread" ? currentTurnId : null);
       return {
         kind: "needsAttention", reason: "pendingInput", requestKey: event.requestKey, settled: false,
         ...(turnId ? { turnId } : {}),
-        ...(entryKind === "thread" && current && "agent" in current && current.agent
+        ...(role === "thread" && current && "agent" in current && current.agent
           && current.agent.agentStatus !== "working" ? { agent: { agentStatus: current.agent.agentStatus } } : {}),
       };
     }
@@ -1329,7 +1336,7 @@ export function reduceWorkbenchThreadLifecycle(
       if (event.turnId && currentTurnId !== event.turnId) {
         // The status names the canonical live turn, so that turn was accepted even if its acceptance has not landed yet.
         if (current?.kind === "stopped" || (current?.kind === "completed" && current.reason === "userCompleted")) return current;
-        return reduceWorkbenchThreadLifecycle(reduceWorkbenchThreadLifecycle(current, { kind: "acceptedIntent", turnId: event.turnId }, entryKind), event, entryKind);
+        return reduceWorkbenchThreadLifecycle(reduceWorkbenchThreadLifecycle(current, { kind: "acceptedIntent", turnId: event.turnId }, role), event, role);
       }
       if (current?.kind === "working") return { ...current, agent: { ...current.agent, agentStatus: event.status } };
       if (current?.kind === "needsAttention" && current.reason === "pendingInput") {
@@ -1357,7 +1364,7 @@ export function reduceWorkbenchThreadLifecycle(
           ? { agent: { agentStatus: "completed", turnId: event.turnId }, kind: "completed", reason: "agentCompleted", settled: false }
           : { agent: { agentStatus: "blocked", turnId: event.turnId }, kind: "needsAttention", reason: "agentBlocked", settled: false };
       }
-      return entryKind === "subagent" || event.listening
+      return role === "subagent" || event.listening
         ? { agent: { agentStatus: "completed", turnId: event.turnId }, kind: "completed", reason: "agentCompleted", settled: false }
         : { kind: "needsAttention", reason: "noActiveTurn", settled: false };
     }
