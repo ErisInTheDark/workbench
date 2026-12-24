@@ -1,5 +1,5 @@
 /*
- * Exports: none. Protect independent saved work across new live arcs and stash disposal.
+ * Exports: none. Protect independent saved work across new live arcs, sealed layers beside it, and stash disposal.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -33,6 +33,35 @@ test("discarding an adopted stash preserves the caller's live claims and changes
   assert.deepEqual(status.stashedClaims, []);
   assert.deepEqual(status.dirtyClaims, ["two.txt"]);
   assert.equal(await fs.readFile(path.join(cwd, "two.txt"), "utf8"), "live change\n");
+});
+
+test("successor work seals beside saved work, which then unstashes onto the sealed layer", async context => {
+  const fixture = await fixtures.copy(CONTROLLER_BASE_FIXTURE);
+  context.after(() => fixture.dispose());
+  const cwd = fixture.root;
+  const owner = { cwd, threadId: "owner" };
+  const controller = new WorkbenchGitCheckpointController();
+  await controller.createAndStartPlan({ ...owner, intentName: "saved", paths: ["one.txt"] });
+  await fs.writeFile(path.join(cwd, "one.txt"), "saved one\n");
+  await controller.stashArc(owner);
+  await controller.createAndStartPlan({ ...owner, intentName: "successor", paths: ["one.txt", "two.txt"] });
+  await fs.writeFile(path.join(cwd, "one.txt"), "sealed one\n");
+  await fs.writeFile(path.join(cwd, "two.txt"), "sealed two\n");
+  await controller.createProposal({ ...owner, title: "sealed work", description: "" });
+  await controller.stackArc({ ...owner, title: "layer" });
+
+  const restored = await controller.unstashArc(owner);
+  assert.deepEqual(restored.conflictedPaths, ["one.txt"]);
+  const one = await fs.readFile(path.join(cwd, "one.txt"), "utf8");
+  assert.ok(one.includes("<<<<<<<") && one.includes("sealed one") && one.includes("saved one"),
+    "saved changes merge onto the sealed layer, not onto HEAD");
+  assert.equal(await fs.readFile(path.join(cwd, "two.txt"), "utf8"), "sealed two\n");
+  const status = await controller.readStatus(owner);
+  assert.deepEqual(status.stashedClaims, []);
+  assert.deepEqual(status.stacked?.map(({ title }) => title), ["layer"]);
+  assert.deepEqual(status.baselineClaims, ["one.txt", "two.txt"], "unstash keeps the sealed layer's guards");
+  assert.ok(status.dirtyClaims.includes("one.txt") && !status.dirtyClaims.includes("two.txt"),
+    "only the conflicted file reads as edited beyond the layer");
 });
 
 test("repeated stash cycles survive claim paths whose code-unit and locale orders disagree", async context => {

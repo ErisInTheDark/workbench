@@ -218,10 +218,9 @@ export default class GitArcStackController {
 
   /**
    * Whether a thread may sit on the stack ending at `chain`. Its own layers and pending proposals name their stack base,
-   * and saved work needs real HEAD, so those stay put; a layer it would newly sit on must not change a file it holds.
+   * so those stay put; a layer it would newly sit on must not change a file it holds. Saved work unstashes onto any stack.
    */
   private async canFollow(entry: GitArcRegistryEntry, chain: readonly GitArcStackLayer[]) {
-    if (entry.savedStash || entry.phase === "stashed") return false;
     // A fully landed stack is just history, so it never pins a thread beneath its parent's next one.
     const current = await this.pendingTip(entry) ? await this.readChain(entry.stackTip) : [];
     if (this.ownLayers(current, entry).length) return false;
@@ -492,8 +491,8 @@ export default class GitArcStackController {
       if (!proposal.metadata.messageOnly) stored.push(proposal);
     }
     if (!stored.length) return null;
-    // Stash baselines are real HEAD; sealing beside saved work would strand it below the stack.
-    if (entry.savedStash || entry.phase === "stashed") throw new GitArcRejectionError({ reason: "savedWorkBlocksStack" });
+    // A stashed arc's proposals hold content that is only in the stash, with no claims left to guard it once sealed.
+    if (entry.phase === "stashed") throw new GitArcRejectionError({ reason: "savedWorkBlocksStack" });
     // Sealed work never rewrites history, so amendments seal as the fresh commits they offered.
     const freshUpdates: GitRefUpdate[] = [];
     const pending: StoredProposal[] = [];

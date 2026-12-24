@@ -124,7 +124,7 @@ follow-up scope:
 <docs tools="git_arc_release">
 ### release or hand off claims
 - Ordinary release keeps dirty claims; `disown: true` releases dirty ownership, all or selected `paths`, only on explicit user direction. Neither changes workspace or Git content.
-- <tool id="git_arc_release" /> releases clean claims, or transfers selected live claims and/or saved stash to an owned subagent. Stash transfer rejects recipients with saved work or recipient-owned pending stack layers; inherited layers may hold it but still block unstash and stacking.
+- <tool id="git_arc_release" /> releases clean claims, or transfers selected live claims and/or saved stash to an owned subagent. Stash transfer rejects recipients with saved work.
 - Child blocked by your claims: use `fromPlan`, not path lists. `addPaths`/`removePaths` edit its inactive plan; removed claims stay yours, and it starts without them.
 </docs>
 <!-- Mirrors keep ownership with the caller, unlike transfers; agents reach for transfers to offload work otherwise. -->
@@ -198,9 +198,9 @@ constraints:
 - Reshape many proposals (topic squashes, reorders, splits) with a stack history session: `wb git arc history start --plan-file <json>`. On huge stacks use `onConflict: defer`, `*` partitions and `pinned` cards instead of hand merges; `rewind` or `replan`, never restart. Apply only after `view` shows the top tree check passing; `undo` reverts until anything builds on it
 </docs>
 <docs tools="git_arc_stack">
-- Amend proposals cannot build on a pending stack. Stash is unavailable while a stack is pending
+- Amend proposals cannot build on a pending stack. Stash is unavailable while a stack is pending; saved stashes unstash onto it
 <!-- Failure: children assumed they saw a coordinator's work and validated the wrong tree, or asked for transfers just to see it. Children now read sealed layers automatically, so only unsealed parent work still needs sealing first. -->
-- Subagents build on parent's sealed layers, even before planning; each seal moves them unless they hold own layer, proposal or stash. Seal before children need unsealed parent work. Claim transfers keep sealed proposals
+- Subagents build on parent's sealed layers, even before planning; each seal moves them unless they hold own layer or proposal. Seal before children need unsealed parent work. Claim transfers keep sealed proposals
 </docs>
 </docs>
 

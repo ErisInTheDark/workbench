@@ -609,7 +609,7 @@ test("a claim transferred to an inactive plan holds at the stack for everyone, r
   assert.notEqual(await held("other", "one.txt"), "planner edit\n", "the recipient's edits stay held from other threads");
 });
 
-test("only a parent's pending stack attaches, children with no tip join the first seal, and saved work stays put", async () => {
+test("only a parent's pending stack attaches, and children with no tip join the first seal, saved work included", async () => {
   const { cwd, seal, tip } = await family("family-unstacked");
   await controller.createPlan({ cwd, threadId: "plain", intentName: "top level", paths: ["plain.txt"] });
   assert.equal(await tip("plain"), null, "top-level threads never attach");
@@ -625,7 +625,7 @@ test("only a parent's pending stack attaches, children with no tip join the firs
 
   const sealed = await seal("again\n", ["early", "stasher"]);
   assert.equal(await tip("early"), sealed);
-  assert.equal(await tip("stasher"), null, "saved work cannot sit on a pending stack");
+  assert.equal(await tip("stasher"), sealed, "saved work unstashes onto whatever stack it sits on");
 });
 
 test("pending layers shape a thread's view after its last claims leave, until they land", async () => {

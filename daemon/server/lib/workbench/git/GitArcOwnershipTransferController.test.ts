@@ -495,7 +495,6 @@ test("discarding adoption deletes only the source stash, even beside the caller'
   const parentTip = (await registry.find({ threadId: "parent" }))?.stackTip;
   assert.ok(parentTip);
 
-  await assert.rejects(controller.adoptArc({ cwd, threadId: "parent", source: child, transferStash: true }), /pending stack/i);
   await assert.rejects(controller.adoptArc({ cwd, threadId: "parent", source: child, discardStash: true, transferStash: false }), /either/i);
   await controller.adoptArc({ cwd, threadId: "parent", source: child, discardStash: true });
 
@@ -505,6 +504,26 @@ test("discarding adoption deletes only the source stash, even beside the caller'
   assert.equal((await registry.find({ threadId: "parent" }))?.stackTip, parentTip, "the caller's layers are untouched");
   assert.equal(await fs.readFile(path.join(cwd, "one.txt"), "utf8"), "one\n", "discard never rewrites the worktree");
   await assert.rejects(controller.adoptArc({ cwd, threadId: "parent", source: child, discardStash: true }), /no saved stash|owns no/i);
+});
+
+test("a stash adopted onto the caller's pending stack layers unstashes onto them", async context => {
+  const fixture = await fixtures.copyFresh(PARENT_SEALED_CHILD_STASHED_FIXTURE);
+  context.after(() => fixture.dispose());
+  const cwd = fixture.root;
+  const controller = new WorkbenchGitCheckpointController() as AdoptionOwner;
+  const parent = { cwd, threadId: "parent" };
+  const registry = new GitArcRegistry(await WorkbenchGitRepository.open(cwd));
+  const parentTip = (await registry.find(parent))?.stackTip;
+  assert.ok(parentTip);
+
+  await controller.adoptArc({ ...parent, source: { threadId: "child" }, transferStash: true });
+  assert.deepEqual((await controller.readStatus(parent)).stashedClaims, ["one.txt"]);
+  await controller.unstashArc(parent);
+
+  assert.equal(await fs.readFile(path.join(cwd, "one.txt"), "utf8"), "child saved\n");
+  assert.equal(await fs.readFile(path.join(cwd, "README.md"), "utf8"), "parent stacked\n");
+  assert.equal((await registry.find(parent))?.stackTip, parentTip, "the caller's layers are untouched");
+  assert.deepEqual((await controller.readStatus(parent)).baselineClaims, ["README.md"]);
 });
 
 test("discarding adoption moves live source claims and deletes its saved stash slot together", async context => {
@@ -607,12 +626,13 @@ test("selected release returns dirty claims to a resolved child without exposing
   assert.equal(await fs.readFile(path.join(cwd, "one.txt"), "utf8"), "child receives this dirty work\n");
   await controller.stackArc({ cwd, threadId: "parent", title: "parent layer" });
   await controller.stashArc({ cwd, threadId: "child" });
-  await assert.rejects((controller as AdoptionOwner).adoptArc({
+  await (controller as AdoptionOwner).adoptArc({
     cwd, threadId: "parent", source: { threadId: "child" }, transferStash: true,
-  }), /pending stack|stack/i);
+  });
   assert.equal((await controller.listLifecycleStates({ cwd }))
-    .find(state => state.threadId === "parent")?.stackLayers?.length, 1);
-  assert.deepEqual((await controller.readStatus({ cwd, threadId: "child" })).stashedClaims, ["one.txt"]);
+    .find(state => state.threadId === "parent")?.stackLayers?.length, 1, "saved work moves beside the parent's layer");
+  assert.deepEqual((await controller.readStatus({ cwd, threadId: "parent" })).stashedClaims, ["one.txt"]);
+  assert.deepEqual((await controller.readStatus({ cwd, threadId: "child" })).stashedClaims, []);
 });
 
 test("selected release preserves the child's ordinary stash under its side address", async context => {

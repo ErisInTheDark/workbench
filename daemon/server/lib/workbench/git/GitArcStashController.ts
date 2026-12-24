@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default GitArcStashController: keep ordinary stash storage while restoring or discarding adopted saved work; reject stash and unstash under pending stack layers.
+ * - default GitArcStashController: keep ordinary stash storage while restoring or discarding adopted saved work; reject stash under pending stack layers and unstash onto their sealed baseline.
  */
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import type { GitArcStashResult } from "./WorkbenchGitCheckpointController";
@@ -26,15 +26,17 @@ export default class GitArcStashController {
     const checkpoints = new GitCheckpointStore(repository);
     const snapshots = new GitArcClaimLossStore(repository);
     const current = await registry.find(identity);
-    // Stash baselines are real HEAD; pending stack layers would leave sealed work unclaimed or block unstash.
-    if (action !== "discard" && await new GitArcStackController(repository, this.resolveThreadIdentity).pendingTip(current)) {
+    const stack = new GitArcStackController(repository, this.resolveThreadIdentity);
+    // Stashing releases every live claim, which would leave sealed layer content unguarded.
+    if (action === "stash" && await stack.pendingTip(current)) {
       throw new GitArcRejectionError({ reason: "pendingStack" }, "Stash is unavailable while this thread's stack layers are pending.");
     }
     const saved = await snapshots.readOwnedStash(identity, current);
     const arc = current?.phase === "plan" ? current.retainedArc : current?.phase === "active" ? current : null;
-    const live = current
-      ? (await new GitArcClaimOwnershipController(repository, this.resolveThreadIdentity).project(current)).activeClaims
-      : [];
+    const ownership = current
+      ? await new GitArcClaimOwnershipController(repository, this.resolveThreadIdentity).project(current)
+      : null;
+    const live = ownership?.activeClaims ?? [];
     const head = await repository.headOrNull();
     const headTree = await repository.resolveTree(head);
     let updates: GitRefUpdate[] = [];
@@ -111,11 +113,17 @@ export default class GitArcStashController {
         if (paths.some(value => liveClaims.overlaps(value))) {
           throw new Error("Stashed paths overlap the caller's current live claims.");
         }
-        const dirty = await repository.listWorktreeChangedPaths(head, paths);
+        // Saved work restores onto the sealed layers it sits on, so their files read clean and keep their guards.
+        const baseline = await stack.sealedBaseline(current ?? undefined, head) ?? head;
+        const dirty = await repository.listWorktreeChangedPaths(baseline, paths);
         if (dirty.length) throw new Error(`Stashed paths contain current worktree changes: ${dirty.join(", ")}`);
         const collisions = await registry.collisions(identity, paths);
         if (collisions.length) throw new GitArcCollisionError(collisions);
         const combined = [...new Set([...live, ...paths])].sort((left, right) => left.localeCompare(right));
+        const sealed = new GitArcPathSet(ownership?.baselineClaims ?? []);
+        // Restored files on sealed paths read active only while they differ from the layer, like any edit beyond it.
+        const active = combined.filter(value => liveClaims.has(value) || !sealed.covers(value));
+        const guarded = [...new Set([...combined, ...ownership?.baselineClaims ?? []])].sort((left, right) => left.localeCompare(right));
         const pendingPlan = current?.phase === "plan" || current?.phase === "stashed" && current.retainedArc
           ? await checkpoints.readCheckpoint(input.threadId, current.checkpointCommit) : null;
         const planScope = new GitArcPathSet(pendingPlan?.metadata?.scopePaths);
@@ -125,12 +133,12 @@ export default class GitArcStashController {
         }
         if (arc && live.length) {
           const base = await checkpoints.readCheckpoint(input.threadId, arc.checkpointCommit);
-          const movement = await new GitArcStackController(repository, this.resolveThreadIdentity).arcDrift(current, base, live, head);
+          const movement = await stack.arcDrift(current, base, live, head);
           if (movement.incompatible || movement.changedPaths.length) {
             throw new Error("Current live claims no longer match their baseline. Re-plan before restoring saved work.");
           }
         }
-        const merged = await repository.mergeWorktreeTrees(saved.head, head, saved.commit);
+        const merged = await repository.mergeWorktreeTrees(saved.head, baseline, saved.commit);
         if (merged.unsupportedConflictTypes.length) {
           throw new Error(`The stashed changes have conflicts that cannot be represented as editable markers: ${merged.unsupportedConflictTypes.join(", ")}`);
         }
@@ -140,18 +148,18 @@ export default class GitArcStashController {
           amendedFrom: arc?.checkpointCommit ?? saved.checkpointCommit,
           intentName: arc?.intentName ?? saved.intentName,
           intentDescription: arc?.intentDescription ?? saved.intentDescription,
-          kind: "arc", registryLifecycle: true, restoredFromStash, scopePaths: combined, version: 3,
+          kind: "arc", registryLifecycle: true, restoredFromStash, scopePaths: guarded, version: 3,
         });
         const proposalIds = [...new Set([...(arc?.proposalIds ?? []), ...saved.proposalIds])];
         const retained = {
-          activeClaimedPaths: combined,
-          checkpointCommit: prepared.checkpointCommit, claimedPaths: combined,
+          activeClaimedPaths: active,
+          checkpointCommit: prepared.checkpointCommit, claimedPaths: guarded,
           intentName: arc?.intentName ?? saved.intentName,
           intentDescription: arc?.intentDescription ?? saved.intentDescription,
           phase: "active" as const, proposalIds,
         };
         const next = pendingPlan && current ? {
-          ...current, phase: "plan" as const, claimedPaths: combined, retainedArc: retained,
+          ...current, phase: "plan" as const, claimedPaths: guarded, retainedArc: retained,
           proposalId: null, proposalIds: [], savedStash: null,
         } : { ...identity, ...retained, proposalId: proposalIds.at(-1) ?? null, savedStash: null };
         const mutation = await registry.prepareOwners([{

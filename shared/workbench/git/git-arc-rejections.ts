@@ -67,7 +67,7 @@ const simpleMessages = {
   sealedProposal: "The proposal is sealed in a stack layer.",
   amendOnPendingStack: "An amend proposal can't build on pending stack layers.",
   pendingStack: "This thread's stack layers are still pending.",
-  savedWorkBlocksStack: "This thread has saved stash work, so it can't stack proposals.",
+  savedWorkBlocksStack: "This thread's arc is stashed with its proposals; unstash before stacking them.",
   stackedSource: "The source thread owns pending stack layers.",
   stackBaseMismatch: "The receiving thread builds on a different stack baseline.",
   noOwnStackLayer: "This thread has no stack layer of its own to unstack.",

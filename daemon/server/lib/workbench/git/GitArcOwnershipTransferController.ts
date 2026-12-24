@@ -193,10 +193,6 @@ export default class GitArcOwnershipTransferController {
     const stashLeaves = moveStash || discardStash;
     const stack = new GitArcStackController(repository, this.resolveThreadIdentity);
     const [sourceChain, targetChain] = await Promise.all([stack.readChain(origin?.stackTip), stack.readChain(target?.stackTip)]);
-    const targetOwn = stack.ownLayers(targetChain, caller);
-    if (moveStash && targetOwn.length && await stack.chainHasPending(targetOwn)) {
-      throw new GitArcRejectionError({ reason: "pendingStack" }, "Saved stash cannot move to a thread with its own pending stack layers.");
-    }
     const sourceOwn = stack.ownLayers(sourceChain, source);
     const adoptStack = !selectedPaths && await stack.chainHasPending(sourceOwn);
     const sourceTip = (release || !selectedPaths) && await stack.chainHasPending(sourceChain) ? sourceChain.at(-1)!.tipCommit : null;
@@ -231,7 +227,6 @@ export default class GitArcOwnershipTransferController {
         throw new GitArcRejectionError({ reason: "stackBaseMismatch" },
           "The source depends on another thread's pending sealed proposals. Adopt or land that stack before adopting this work.");
       }
-      if (adoptStack && (callerStash || moveStash)) throw new GitArcRejectionError({ reason: "savedWorkBlocksStack" });
       const overlapping = adoptStack && sourceTip && !targetAtSourceTip && !fastForward
         ? targetOwned.filter(value => sourceBaselineSet.overlaps(value)) : [];
       const divergent = overlapping.length ? await repository.listWorktreeChangedPaths(sourceTip, overlapping) : [];
