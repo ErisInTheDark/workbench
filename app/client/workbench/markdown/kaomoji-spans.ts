@@ -2,6 +2,7 @@
  * Exports:
  * - KaomojiPart: a run of plain text or one whole kaomoji (face with its arms and sparkles, or a standalone decoration).
  * - splitKaomoji: split text around kaomoji containing non-ascii face characters; prose brackets, arrows, bullets and other scripts stay text.
+ *   Code passes `decorations: false` so only bracket faces count.
  */
 
 export type KaomojiPart = { kind: "text" | "kaomoji"; text: string };
@@ -104,13 +105,14 @@ function decorationSpans(chars: readonly string[], from: number, to: number) {
   return spans;
 }
 
-export function splitKaomoji(text: string): KaomojiPart[] {
+/** `decorations: false` finds faces only, for code, where box drawing and lone symbols are content rather than kaomoji. */
+export function splitKaomoji(text: string, { decorations = true }: { decorations?: boolean } = {}): KaomojiPart[] {
   const chars = [...text];
   const faces = faceSpans(chars);
   const spans: Array<{ left: number; right: number }> = [];
   let cursor = 0;
   for (const face of [...faces, { left: chars.length, right: chars.length }]) {
-    spans.push(...decorationSpans(chars, cursor, face.left));
+    if (decorations) spans.push(...decorationSpans(chars, cursor, face.left));
     if (face.left < face.right) spans.push(face);
     cursor = face.right;
   }

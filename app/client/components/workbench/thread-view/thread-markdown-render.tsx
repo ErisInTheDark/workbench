@@ -35,6 +35,7 @@ import {
   type UnifiedDiffDisplayLine,
 } from "workbench-shared/workbench/thread/unified-diff";
 import { isThreadIdMention, splitThreadIdMentions } from "../../../workbench/thread/thread-id-mentions";
+import { kaomojiCells } from "../../../workbench/markdown/kaomoji-cells";
 import { splitKaomoji } from "../../../workbench/markdown/kaomoji-spans";
 import ChevronIcon from "../ChevronIcon";
 import ProjectFilePath from "../ProjectFilePath";
@@ -179,6 +180,33 @@ function renderThreadText (text: string, options: ThreadRenderOptions, key: stri
     : <span className="font-kaomoji whitespace-nowrap" key={`${key}-k${index}`}>{renderRevealedText(part.text, options, `${key}-k${index}`)}</span>);
 }
 
+/** A code glyph box one or two columns wide; `--code-cell` is `1ch` of the code font, resolved on the face. */
+const CODE_CELL_CLASS: Record<1 | 2, string> = {
+  1: "inline-flex w-(--code-cell) justify-center font-kaomoji",
+  2: "inline-flex w-[calc(var(--code-cell)*2)] justify-center font-kaomoji",
+};
+
+/** Code text, with kaomoji faces kept whole and each non-ascii glyph boxed to whole code columns. */
+function renderCodeText (text: string, options: ThreadRenderOptions, key: string): ReactNode {
+  const parts = splitKaomoji(text, { decorations: false });
+  if (parts.length === 1 && parts[0]!.kind === "text") return renderRevealedText(text, options, key);
+  return parts.map((part, index) => {
+    const partKey = `${key}-k${index}`;
+    if (part.kind === "text") return <Fragment key={partKey}>{renderRevealedText(part.text, options, partKey)}</Fragment>;
+    return (
+      <span className="whitespace-nowrap [--code-cell:1ch]" key={partKey}>
+        {kaomojiCells(part.text).map((cell, cellIndex) => {
+          const cellKey = `${partKey}-${cellIndex}`;
+          const content = renderRevealedText(cell.text, options, cellKey);
+          if (cell.cells === null) return <Fragment key={cellKey}>{content}</Fragment>;
+          if (Array.isArray(content) && content.length === 0) return null;
+          return <span className={CODE_CELL_CLASS[cell.cells]} key={cellKey}>{content}</span>;
+        })}
+      </span>
+    );
+  });
+}
+
 /** Standalone uuids drawn as thread chips that fall back to the uuid itself when no thread has that id. */
 function renderThreadMentionText (text: string, options: ThreadRenderOptions, key: string): ReactNode {
   if (!linksThreadIds(options)) return renderRevealedText(text, options, key);
@@ -270,7 +298,7 @@ function renderThreadInlineNodes (
         }
         return (
           <ThreadInlineCode key={key}>
-            {renderRevealedText(node.text, options, key)}
+            {renderCodeText(node.text, options, key)}
           </ThreadInlineCode>
         );
       case "break":
@@ -729,7 +757,7 @@ function renderThreadDiffCodeBlock (text: string, keyPrefix: string, options: Th
           {displayLine.prefix ? (
             <span className="sr-only" data-thread-codeblock-diff-prefix="true">{displayLine.prefix}</span>
           ) : null}
-          {renderRevealedText(displayLine.text, options, lineKey)}
+          {renderCodeText(displayLine.text, options, lineKey)}
         </span>
         {index < lines.length - 1 ? (
           <span aria-hidden="true" className="hidden" data-thread-codeblock-diff-separator="true">{"\n"}</span>
@@ -866,7 +894,7 @@ function ThreadCodeBlock ({
         >
           <code
             className="
-              block w-max min-w-full rounded-none bg-transparent p-0 font-mono text-[0.94em]
+              block w-max min-w-full rounded-none bg-transparent p-0 font-mono
               code-wrap:max-w-full code-wrap:min-w-0 code-wrap:w-full code-wrap:wrap-anywhere code-wrap:[white-space:inherit]
             "
             data-thread-codeblock-code="true"
@@ -890,7 +918,7 @@ function renderThreadCodeBlock (block: Extract<ParsedBlock, { type: "code" }>, o
   const content = <>
     {isDiffCodeBlockLanguage(header.language)
       ? renderThreadDiffCodeBlock(block.text, keyPrefix, options)
-      : renderRevealedText(block.text, options, `${keyPrefix}-code`)}
+      : renderCodeText(block.text, options, `${keyPrefix}-code`)}
     {options.caret ? <ThreadStreamCaret /> : null}
   </>;
   return (

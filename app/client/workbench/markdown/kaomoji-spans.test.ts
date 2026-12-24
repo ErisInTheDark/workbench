@@ -1,6 +1,6 @@
 /*
  * No exports. Wards for kaomoji detection: whole faces (arms and sparkles included) split out of prose,
- * while prose brackets, arrows, bullets, digits and other scripts' text stay plain.
+ * while prose brackets, arrows, bullets, digits and other scripts' text stay plain; code finds faces only.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -32,6 +32,12 @@ test("whole faces split out of prose, arms and sparkles included", () => {
   assert.deepEqual(kaomojiIn("so (๑˘︶˘๑) and then (╥﹏╥), nooo"), ["(๑˘︶˘๑)", "(╥﹏╥)"]);
   assert.deepEqual(kaomojiIn("(╯°□°)╯︵ ┻━┻"), ["(╯°□°)╯︵", "┻━┻"]);
   assert.deepEqual(kaomojiIn("かわいい♡"), ["♡"]);
+});
+
+test("code finds faces only, so box drawing and lone symbols stay content", () => {
+  const inCode = (text: string) => splitKaomoji(text, { decorations: false }).flatMap((part) => part.kind === "kaomoji" ? [part.text] : []);
+  assert.deepEqual(inCode("├── src\n│   └── index.ts ✓ ♡"), []);
+  assert.deepEqual(inCode("log(\"(╯°□°)╯︵ ┻━┻\") // ✧"), ["(╯°□°)╯︵"]);
 });
 
 test("prose, symbols and other scripts stay plain", () => {
