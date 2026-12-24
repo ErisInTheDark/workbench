@@ -34,6 +34,7 @@ import type { WorkbenchSteerHistoryEntry } from "workbench-shared/types";
 import { readQuestionnaireAnswerHoldInput } from "workbench-shared/workbench/thread/thread-held-steer-owners";
 import { isWorkbenchQuietAnswerInput, readWorkbenchSteerAnswers } from "workbench-shared/workbench/thread/thread-recovery-message";
 import { buildWorkbenchQuestionnaireRequest } from "workbench-shared/workbench/thread/thread-questionnaire-request";
+import { questionnaireAttachmentsClientId } from "workbench-shared/workbench/thread/thread-questionnaire-identity";
 import type { WorkbenchAdmissionHold } from "../thread/WorkbenchInputAdmissionController";
 
 const projectId = testProjectIds.project;
@@ -549,6 +550,9 @@ test("live approvals answer through their owner and never touch durable question
   assert.deepEqual(live.events, ["supplement", "approval"]);
   const steer = live.requests.find(({ method }) => method === "supplement");
   assert.equal((steer?.params as { turnId?: string } | undefined)?.turnId, turnId);
+  // The answer card finds its attachments by this id, which never collides with the answer's own hold.
+  assert.equal((steer?.params as { clientMessageId?: string } | undefined)?.clientMessageId,
+    questionnaireAttachmentsClientId(questionnaire.requestKey));
   assert.equal(live.settled(), false);
   assert.equal(live.requests.some(({ method }) => method === "record" || method === "submit"), false);
 });

@@ -10,6 +10,7 @@ import type { WorkbenchSkillSummary } from "workbench-shared/types";
 import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
 import type { WorkspaceFileLinkRoot } from "../../../workbench/markdown/markdown-links";
 import type { InlineMentionHighlightSources } from "../../../workbench/thread/inline-mention-highlights";
+import { collectAnswerAttachments } from "../../../workbench/thread/questionnaire-answer-attachments";
 import ContextualProjectProvider from "../ContextualProjectProvider";
 import { TranscriptScopeContext, type TranscriptScope } from "../use-transcript";
 import ThreadActivityRunController from "./ThreadActivityRunController";
@@ -53,7 +54,10 @@ export default function ThreadTestTurn({
       skills={knownSkills}
       workspaceRoots={workspaceRoots}
     >
-      <TranscriptScopeContext.Provider value={{ agentName: null, parentThreadId: null, relatedThreadsById, subagentIdentities: [], subagents, threadId }}>
+      <TranscriptScopeContext.Provider value={{
+        agentName: null, answerAttachments: collectAnswerAttachments(items ?? turn.items), parentThreadId: null, relatedThreadsById,
+        subagentIdentities: [], subagents, threadId,
+      }}>
         <ThreadTestOpenActivityRuns runIds={openActivityRunIds}>
           <ThreadTurnItems
             browseResultEntries={browseResultEntries}

@@ -47,10 +47,15 @@ function isProjectedInteractionItem(item: WorkbenchProjectedTranscriptItem): ite
   return item.type === "questionnaire" || item.type === "approval";
 }
 
-/** Relational questionnaires and approvals render through the questionnaire tool's history row, which reads the delegate beside the request. */
+/**
+ * Relational questionnaires and approvals render through the questionnaire tool's history row, which reads the delegate and
+ * the request key (naming the answer's attachments) beside the request.
+ */
 function adaptProjectedInteractionItem(item: WorkbenchProjectedInteractionItem): Extract<ThreadItem, { type: "dynamicToolCall" }> {
   return {
-    arguments: { ...item.request, ...item.delegate ? { delegate: item.delegate } : {} } as unknown as Extract<ThreadItem, { type: "dynamicToolCall" }>["arguments"],
+    arguments: {
+      ...item.request, requestKey: item.requestKey, ...item.delegate ? { delegate: item.delegate } : {},
+    } as unknown as Extract<ThreadItem, { type: "dynamicToolCall" }>["arguments"],
     contentItems: [{ text: JSON.stringify(item.response, null, 2), type: "inputText" }],
     durationMs: null,
     id: item.id,

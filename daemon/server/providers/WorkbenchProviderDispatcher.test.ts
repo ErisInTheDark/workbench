@@ -547,7 +547,7 @@ test("an approval or answer's typed extra input wakes waits once its steer is ac
     async (_registration, operation) => operation(provider),
     { interruptSteerWaits: threadId => { interrupted.push(threadId); } },
   );
-  const supplement = { threadId: "thread", turnId: "turn", input: [{ type: "text" as const, text: "also check the logs", text_elements: [] }] };
+  const supplement = { threadId: "thread", turnId: "turn", clientMessageId: "answer:attachments", input:[{ type: "text" as const, text: "also check the logs", text_elements: [] }] };
   await handle.interactions.supplement(supplement);
   assert.deepEqual(interrupted, ["thread"]);
 

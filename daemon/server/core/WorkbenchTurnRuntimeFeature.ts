@@ -24,7 +24,7 @@ import type WorkbenchProviderDispatcher from "../providers/WorkbenchProviderDisp
 import type { WorkbenchAgentMcpRequestRegistry } from "../agent/workbench-agent-mcp-request-registry";
 import WorkbenchThreadAdmissionController from "../thread/WorkbenchThreadAdmissionController";
 import type WorkbenchAccountLimitsController from "../providers/WorkbenchAccountLimitsController";
-import { joinUserInputs } from "../interactions/WorkbenchQuestionnaireSteerController";
+import { joinUserInputs } from "workbench-shared/workbench/thread/user-input-join";
 import WorkbenchThreadAutoCompactController from "../turn/WorkbenchThreadAutoCompactController";
 import WorkbenchThreadAutoResumeController from "../turn/WorkbenchThreadAutoResumeController";
 import WorkbenchThreadCompactionController from "../turn/WorkbenchThreadCompactionController";

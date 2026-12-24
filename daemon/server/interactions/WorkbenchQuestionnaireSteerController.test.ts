@@ -6,7 +6,7 @@ import { test } from "node:test";
 import type { WorkbenchSteerHistoryEntry } from "workbench-shared/types";
 import type { WorkbenchUserInput } from "workbench-shared/workbench/provider/provider-input";
 import { WorkbenchItemIdSchema } from "workbench-shared/workbench/identity";
-import WorkbenchQuestionnaireSteerController, { joinUserInputs } from "./WorkbenchQuestionnaireSteerController";
+import WorkbenchQuestionnaireSteerController from "./WorkbenchQuestionnaireSteerController";
 
 const text = (value: string, elements: Array<{ start: number; end: number }> = []): WorkbenchUserInput => ({
   type: "text", text: value, text_elements: elements.map(byteRange => ({ byteRange, placeholder: null })),
@@ -160,10 +160,4 @@ test("release keeps virtual steers while their questionnaire still waits", async
   await controller.hold("thread", message("a", "virtual"));
   await controller.release("thread");
   assert.deepEqual(steers.map(({ status }) => status), ["pending"]);
-});
-
-test("joined messages read as one blank-line separated text that keeps its element ranges", () => {
-  const image = { type: "image" as const, url: "data:image/png;base64,aGVsbG8=" };
-  const joined = joinUserInputs([[text("hé")], [text("@x", [{ start: 0, end: 2 }]), image], [text("after")]]);
-  assert.deepEqual(joined, [text("hé\n\n@x", [{ start: 5, end: 7 }]), image, text("after")]);
 });

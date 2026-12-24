@@ -34,12 +34,12 @@ import {
 } from "workbench-shared/workbench/thread/thread-recovery-message";
 import { createDelegatedInputText, type ThreadDelegate } from "workbench-shared/workbench/thread/thread-delegation";
 import {
-  isWorkbenchMcpQuestionnaireRequestKey,
+  isWorkbenchMcpQuestionnaireRequestKey, questionnaireAttachmentsClientId,
 } from "workbench-shared/workbench/thread/thread-questionnaire-identity";
 import type { WorkbenchHarness, WorkbenchSkillSummary, WorkbenchUserInputRequest, WorkbenchUserInputResponse } from "workbench-shared/types";
 import { collectActivatedSkillPaths } from "workbench-shared/workbench/thread/thread-skill-state";
 import { assertWorkbenchSkillActivations } from "workbench-shared/workbench/thread/thread-skill-mentions";
-import { joinUserInputs } from "./WorkbenchQuestionnaireSteerController";
+import { joinUserInputs } from "workbench-shared/workbench/thread/user-input-join";
 import type WorkbenchQuestionnaireSteerController from "./WorkbenchQuestionnaireSteerController";
 import type WorkbenchApprovalController from "./WorkbenchApprovalController";
 import type WorkbenchHarnessController from "../providers/WorkbenchHarnessController";
@@ -419,7 +419,10 @@ export default class WorkbenchQuestionnaireResponseController {
     if (!turnId) throw new Error("Questionnaire supplemental input requires an owning turn.");
     // Recorded first: the answer's input boundary delivers the skill bodies, with or without supplemental text.
     await this.recordSkillActivations(input.threadId, collectActivatedSkillPaths(supplementalInput, { activatedSkillPaths }));
-    if (supplementalInput.length) await this.interactions(input.harness).supplement({ turnId, input: supplementalInput, threadId: input.threadId });
+    if (!supplementalInput.length) return;
+    await this.interactions(input.harness).supplement({
+      turnId, input: supplementalInput, threadId: input.threadId, clientMessageId: questionnaireAttachmentsClientId(input.requestKey),
+    });
   }
 
   private async recordSkillActivations(threadId: string, paths: readonly string[]) {

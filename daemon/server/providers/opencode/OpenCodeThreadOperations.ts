@@ -330,7 +330,7 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
     supplement: async input => {
       await this.submit({
         threadId: input.threadId,
-        clientMessageId: randomUUID(),
+        clientMessageId: input.clientMessageId,
         input: input.input,
         intent: "steer",
         expectedTurnId: input.turnId,

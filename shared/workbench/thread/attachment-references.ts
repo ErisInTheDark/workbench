@@ -4,6 +4,7 @@
  * - AttachmentTextEdit: bounded replacement in the original text.
  * - attachmentReferences: find explicit attachment mentions.
  * - renumberAttachmentReferences: preserve attachment identity when its ordinal changes.
+ * - offsetAttachmentReferences: renumber a text part's mentions past attachments that now come before its message.
  * - applyAttachmentTextEdits: apply ordered, non-overlapping replacements.
  * - attachmentReferenceDragType: identify an attachment-reference drag payload.
  * - isAttachmentPart: whether a message part takes an `#[attach:N]` number (images and attached files, in message order).
@@ -68,6 +69,28 @@ export function renumberAttachmentReferences(
     const replacement = `#[attach:${number ?? "removed"}]`;
     return replacement === reference.text ? [] : [{ start: reference.start, end: reference.end, text: replacement }];
   });
+}
+
+type AttachmentTextPart = { text: string; text_elements: Array<{ byteRange: { start: number; end: number } }> };
+
+/** A text part whose `#[attach:N]` mentions read `#[attach:N+by]`; byte ranges after a widened mention move with it. */
+export function offsetAttachmentReferences<Part extends AttachmentTextPart>(part: Part, by: number): Part {
+  const edits = by ? attachmentReferences(part.text).flatMap(reference => reference.number === null ? [] : [{
+    start: reference.start, end: reference.end, text: `#[attach:${reference.number + by}]`,
+  }]) : [];
+  if (!edits.length) return part;
+  const encoder = new TextEncoder();
+  const shifts = edits.map(edit => ({
+    at: encoder.encode(part.text.slice(0, edit.end)).length, delta: edit.text.length - (edit.end - edit.start),
+  }));
+  const move = (offset: number) => shifts.reduce((moved, shift) => shift.at <= offset ? moved + shift.delta : moved, offset);
+  return {
+    ...part,
+    text: applyAttachmentTextEdits(part.text, edits),
+    text_elements: part.text_elements.map(element => ({
+      ...element, byteRange: { start: move(element.byteRange.start), end: move(element.byteRange.end) },
+    })),
+  };
 }
 
 export function applyAttachmentTextEdits(text: string, edits: readonly AttachmentTextEdit[]) {

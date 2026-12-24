@@ -22,6 +22,7 @@ import type { RelatedThread } from "../../../workbench/thread/ThreadStore";
 import type { ThreadTextPresentationSource } from "../../../workbench/thread/ThreadTextPresentationController";
 import SkillMcpMemoryMatchers from "../../../workbench/skills/SkillMcpMemoryMatchers";
 import { collectWorkbenchSubagentIdentities } from "../../../workbench/thread/thread-subagents";
+import { collectAnswerAttachments } from "../../../workbench/thread/questionnaire-answer-attachments";
 import { readSkillMcpItemCall } from "../../../workbench/thread/command-matchers/skill-mcp";
 import ContextualProjectProvider from "../ContextualProjectProvider";
 import { useProject } from "../use-projects";
@@ -133,9 +134,13 @@ export default function ThreadTranscriptProjection({
     () => collectWorkbenchSubagentIdentities(projection.display.segments.flatMap(segment => segment.items)),
     [projection.display.segments],
   );
+  const answerAttachments = useMemo(
+    () => collectAnswerAttachments(projection.display.segments.flatMap(segment => segment.items)),
+    [projection.display.segments],
+  );
   const scope = useMemo<TranscriptScope>(
-    () => ({ agentName, parentThreadId, relatedThreadsById, subagentIdentities, subagents, threadId }),
-    [agentName, parentThreadId, relatedThreadsById, subagentIdentities, subagents, threadId],
+    () => ({ agentName, answerAttachments, parentThreadId, relatedThreadsById, subagentIdentities, subagents, threadId }),
+    [agentName, answerAttachments, parentThreadId, relatedThreadsById, subagentIdentities, subagents, threadId],
   );
   const gaps = loadHistoryAt ? projection.display.gaps ?? NO_GAPS : NO_GAPS;
   const firstItemId = renderSegments[0]?.items[0]?.id;

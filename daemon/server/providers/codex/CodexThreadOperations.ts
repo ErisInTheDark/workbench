@@ -132,7 +132,7 @@ export default class CodexThreadOperations implements WorkbenchProviderThreads {
     supplement: async input => {
       await this.mapped({
         method: "turn/steer",
-        params: { threadId: input.threadId, expectedTurnId: input.turnId, input: input.input },
+        params: { threadId: input.threadId, expectedTurnId: input.turnId, clientUserMessageId: input.clientMessageId, input: input.input },
       });
     },
     record: async entry => this.interactionResult(await this.mapped({

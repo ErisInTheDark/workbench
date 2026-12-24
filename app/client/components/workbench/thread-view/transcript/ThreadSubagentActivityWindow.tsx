@@ -8,6 +8,7 @@
 import { useContext, useId, useMemo } from "react";
 
 import type { RelatedThread } from "../../../../workbench/thread/ThreadStore";
+import { collectAnswerAttachments } from "../../../../workbench/thread/questionnaire-answer-attachments";
 import { useThread } from "../../use-thread";
 import {
   TranscriptBodiesContext, TranscriptScopeContext, TranscriptTurnContext, useTranscript,
@@ -75,14 +76,16 @@ function ThreadSubagentActivityTail ({ thread }: { thread: RelatedThread | undef
   const project = useProject.contextual();
   const currentTurn = thread?.turns?.at(-1) ?? null;
   // The window shows a child inside its parent's transcript, so the transcript around it is the parent's.
+  const turnItems = currentTurn?.items;
   const scope = useMemo<TranscriptScope>(() => ({
     agentName: thread?.agentNickname ?? null,
+    answerAttachments: collectAnswerAttachments(turnItems ?? []),
     parentThreadId: parent.threadId,
     relatedThreadsById: parent.relatedThreadsById,
     subagentIdentities: [],
     subagents: NO_SUBAGENTS,
     threadId: thread?.id ?? "",
-  }), [parent.relatedThreadsById, parent.threadId, thread?.id, thread?.agentNickname]);
+  }), [parent.relatedThreadsById, parent.threadId, thread?.id, thread?.agentNickname, turnItems]);
   const turnScope = useMemo<TranscriptTurnScope | null>(() => currentTurn ? {
     browseResultEntries: NO_BROWSE_RESULTS,
     id: currentTurn.id,
@@ -90,7 +93,6 @@ function ThreadSubagentActivityTail ({ thread }: { thread: RelatedThread | undef
     startedAt: currentTurn.startedAt,
     status: currentTurn.status,
   } : null, [currentTurn]);
-  const turnItems = currentTurn?.items;
   const turnLive = currentTurn?.status === "inProgress";
   const codeDetails = useThreadCodeDetails();
   const hiddenProofOfWorkFamilies = useHiddenProofOfWorkFamilies();

@@ -1,6 +1,5 @@
 /*
  * Exports:
- * - joinUserInputs: join messages into one input, adjacent text separated by a blank line.
  * - default WorkbenchQuestionnaireSteerController: own virtual steers: report when a held questionnaire's turn is not live, hold messages sent meanwhile or kept by a finished compaction (adopting their admission holds), hand them to the answer's continuation, and release them undelivered, with any admitted answer dismissed, once no questionnaire waits.
  */
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -12,31 +11,6 @@ import { WorkbenchUserInputSchema, type WorkbenchUserInput } from "workbench-sha
 import { heldSteerEntryKey, heldSteerOwner } from "workbench-shared/workbench/thread/thread-held-steer-owners";
 import type { DaemonTranscriptRegistration } from "../daemon-runtime-objects";
 import { heldSteerInput, type QueuedThreadMessage } from "../turn/WorkbenchThreadCompactionController";
-
-const STEER_SEPARATOR = "\n\n";
-
-/** Each message's leading text joins the previous message's trailing text, so the agent reads `<first>\n\n<second>`. */
-export function joinUserInputs(messages: readonly (readonly WorkbenchUserInput[])[]): WorkbenchUserInput[] {
-  const merged: WorkbenchUserInput[] = [];
-  for (const message of messages) {
-    message.forEach((part, index) => {
-      const last = merged.at(-1);
-      if (index !== 0 || part.type !== "text" || last?.type !== "text") {
-        merged.push(part);
-        return;
-      }
-      const offset = Buffer.byteLength(`${last.text}${STEER_SEPARATOR}`);
-      merged[merged.length - 1] = {
-        ...last,
-        text: `${last.text}${STEER_SEPARATOR}${part.text}`,
-        text_elements: [...last.text_elements, ...part.text_elements.map(element => ({
-          ...element, byteRange: { start: element.byteRange.start + offset, end: element.byteRange.end + offset },
-        }))],
-      };
-    });
-  }
-  return merged;
-}
 
 function sendOrder(left: WorkbenchSteerHistoryEntry, right: WorkbenchSteerHistoryEntry) {
   return left.attemptedAt - right.attemptedAt || (left.dispatchSequence ?? 0) - (right.dispatchSequence ?? 0);

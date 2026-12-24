@@ -23,10 +23,12 @@ export interface WorkbenchProviderInteractions {
     insertAfterItemId: string | null;
     insertAfterItemIndex: number | null;
   }): Promise<WorkbenchProviderInteractionResponse>;
+  /** Steer an answer's extra input into its live turn, outside message admission, before the answer itself is delivered. */
   supplement(input: {
     threadId: string;
     turnId: string;
     input: WorkbenchUserInput[];
+    clientMessageId: string;
   }): Promise<void>;
   record(entry: WorkbenchQuestionnaireHistoryEntryState): Promise<WorkbenchProviderInteractionResponse>;
   /** Carry one Workbench approval decision to its live native request; false when the request is gone. Providers that never raise approvals omit it. */

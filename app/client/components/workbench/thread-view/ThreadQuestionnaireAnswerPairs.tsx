@@ -2,7 +2,7 @@
  * Exports:
  * - default ThreadQuestionnaireAnswerPairs: each question's prompt above its markdown answer bubble, a reaction question's picks as
  *   chips above its note's; an undelivered answer wears the steer delivery decoration, with its actions beside the last bubble, and a
- *   personal agent's answer names it under the last bubble.
+ *   personal agent's answer names it under the last bubble. Its `#N` mentions preview the answer's attachments.
  * - ThreadAskedSummaryLine: an answered questionnaire's summary line, with a jump back to where a background one was asked.
  */
 "use client";
@@ -10,8 +10,10 @@
 import type { ReactNode } from "react";
 import type { QuestionnaireTranscriptPair } from "workbench-shared/workbench/thread/thread-questionnaire-transcript";
 import type { ThreadDelegate } from "workbench-shared/workbench/thread/thread-delegation";
+import type { UserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
+import { isAttachmentPart } from "workbench-shared/workbench/thread/attachment-references";
+import { ThreadMessageAttachmentsContext } from "./ThreadAttachmentMention";
 import ThreadDelegateAttribution from "./ThreadDelegateAttribution";
-
 import MarkdownRender from "../../ui/MarkdownRender";
 import ThreadBubbleCopyButton from "./ThreadBubbleCopyButton";
 import { ThreadReactionChips } from "./ThreadReactionPicker";
@@ -49,12 +51,15 @@ export function ThreadAskedSummaryLine({ askedAfterItemId, children, insideDiscl
 export default function ThreadQuestionnaireAnswerPairs ({
   actions,
   answeredAt,
+  attachments,
   delegate = null,
   deliveryState = null,
   pairs,
 }: {
   actions?: ReactNode;
   answeredAt: number | null;
+  /** What the answer attached, in the order its `#N` mentions number them; absent keeps the surrounding message's. */
+  attachments?: readonly UserInput[];
   /** The personal agent that answered for the user, named under the last answer. */
   delegate?: ThreadDelegate | null;
   deliveryState?: ThreadSteerState;
@@ -66,7 +71,7 @@ export default function ThreadQuestionnaireAnswerPairs ({
   const answeredSeconds = answeredAt === null ? null : answeredAt / 1_000;
   const timestamp = <ThreadMessageTimestamp align="right" timestampSeconds={answeredSeconds} />;
 
-  return (
+  const answer = (
     <div className="mt-2 flex w-full flex-col gap-2">
       {pairs.map((pair, index) => {
         const isLast = index === pairs.length - 1;
@@ -103,4 +108,7 @@ export default function ThreadQuestionnaireAnswerPairs ({
       })}
     </div>
   );
+  return attachments
+    ? <ThreadMessageAttachmentsContext value={attachments.filter(isAttachmentPart)}>{answer}</ThreadMessageAttachmentsContext>
+    : answer;
 }

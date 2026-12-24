@@ -2,7 +2,7 @@
  * Exports:
  * - TranscriptBodiesContext: the nearest rendered transcript's deferred item body owner; absent where bodies arrive eagerly.
  * - TranscriptScope/TranscriptScopeContext: the thread a rendered transcript shows, with its agent name, parent, related threads,
- *   subagents and the subagent identities its loaded results recorded.
+ *   subagents, the subagent identities its loaded results recorded and its loaded answers' attachments.
  * - TranscriptTurnScope/TranscriptTurnContext: the turn a transcript renderer is inside.
  * - useTranscript: the nearest rendered transcript's scope. Members: `turn` its current turn;
  *   `turns/approvals` read a leased store's transcript slices; `moments` its whole moment list; `presentedText` subscribes to one exact streaming text field;
@@ -12,7 +12,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type { WorkbenchBrowseResultEntry, WorkbenchSubagentSummary } from "workbench-shared/types";
-import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
+import type { ThreadItem, UserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
 import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
 import type ThreadStore from "../../workbench/thread/ThreadStore";
 import type { WorkbenchSubagentResolutionScope } from "../../workbench/thread/thread-subagents";
@@ -33,6 +33,8 @@ export const TranscriptBodiesContext = createContext<ThreadTranscriptBodies | nu
 export interface TranscriptScope extends WorkbenchSubagentResolutionScope {
   /** The shown thread's agent name; null while it has none. Agent-scoped prompts name it. */
   agentName: string | null;
+  /** Each loaded questionnaire answer's attachments by request key; they arrive in another message than its card. */
+  answerAttachments: ReadonlyMap<string, readonly UserInput[]>;
   /** The shown thread's parent when it is a subagent; its messages read like the user's. */
   parentThreadId: string | null;
   relatedThreadsById: Readonly<Record<string, RelatedThread | undefined>>;

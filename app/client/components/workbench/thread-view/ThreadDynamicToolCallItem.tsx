@@ -1,12 +1,15 @@
 /*
  * Exports:
- * - default ThreadDynamicToolCallItem: render generic tool calls (a native read of an image showing that file as it is now) and code-mode executions as step rows, Workbench questionnaire history and MCP and network permission decisions, naming the personal agent that answered for the user.
+ * - default ThreadDynamicToolCallItem: render generic tool calls (a native read of an image showing that file as it is now) and code-mode executions as step rows, Workbench questionnaire history (its `#N` mentions previewing the answer's attachments) and MCP and network permission decisions, naming the personal agent that answered for the user.
  */
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useContext, useState, type ReactNode } from "react";
 
-import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
+import type { ThreadItem, UserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
+import { isAttachmentPart } from "workbench-shared/workbench/thread/attachment-references";
+import { TranscriptScopeContext } from "../use-transcript";
+import { ThreadMessageAttachmentsContext } from "./ThreadAttachmentMention";
 import { repairQuestionnaireQuestion } from "workbench-shared/workbench/thread/thread-questionnaire-request";
 import type {
   WorkbenchUserInputOption,
@@ -50,6 +53,7 @@ type DynamicToolCallItem = Extract<ThreadItem, { type: "dynamicToolCall" }>;
 const WORKBENCH_QUESTIONNAIRE_TOOL_NAME = "workbench_request_user_input";
 const INLINE_CODE_CLASS = "rounded-[0.35rem] bg-[color-mix(in_srgb,var(--text)_7%,transparent)] px-[0.34em] py-[0.08em] font-mono text-[0.78em] leading-[1.6] text-text";
 const MAX_QUESTIONNAIRE_SUMMARY_LABELS = 3;
+const NO_ATTACHMENTS: readonly UserInput[] = [];
 
 function asRecord (value: unknown) {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -287,8 +291,13 @@ function ThreadQuestionnaireToolCallItem ({
   const [isOpen, setIsOpen] = useState(item.status !== "completed" || !response);
   const delegate = parseDelegate(item.arguments);
   const agents = useTranscriptPermissionAgents();
+  const requestKey = asString(asRecord(item.arguments)?.requestKey);
+  // Cards also render outside a transcript, where no answer's attachments are loaded.
+  const answerAttachments = useContext(TranscriptScopeContext)?.answerAttachments;
+  const attachments = (requestKey ? answerAttachments?.get(requestKey) : undefined) ?? NO_ATTACHMENTS;
 
   return (
+    <ThreadMessageAttachmentsContext value={attachments.filter(isAttachmentPart)}>
     <Disclosure
       className="py-2"
       contentClassName="mt-2 space-y-3 pl-6"
@@ -332,6 +341,7 @@ function ThreadQuestionnaireToolCallItem ({
         {response ? <ThreadMessageTimestamp align="right" timestampSeconds={answeredAt === null ? null : answeredAt / 1_000} /> : null}
       </>
     </Disclosure>
+    </ThreadMessageAttachmentsContext>
   );
 }
 

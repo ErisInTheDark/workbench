@@ -3,7 +3,7 @@
  * - default ThreadUserMessageItem: one user message as right-aligned bubbles (references, steer state, copy, the last bubble's beside its time, undelivered-steer and
  *   reaction-picks send-now actions), led by the cards of agent messages and background answers (or set-asides) it carries, or the agent
  *   message, screenshot steer or held questionnaire answer it is; words or answers a personal agent sent for the user name that agent.
- *   Its `#N` mentions preview the attachments they number.
+ *   Its `#N` mentions, answers' included, preview the attachments they number.
  * - ThreadUserMessageSequence: consecutive steers merged into one bubble stamped with the last one's time; answers and personal
  *   agents' messages stay apart.
  * Keep runtime exports component-only for React Refresh.
@@ -12,7 +12,8 @@
 
 import type { ThreadItem, UserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { mapThreadComponentSources } from "workbench-shared/workbench/thread/thread-component-markup";
-import { isAttachmentPart } from "workbench-shared/workbench/thread/attachment-references";
+import { isAttachmentPart, offsetAttachmentReferences } from "workbench-shared/workbench/thread/attachment-references";
+import { joinUserInputs } from "workbench-shared/workbench/thread/user-input-join";
 import {
   readWorkbenchAgentMessageInput, splitWorkbenchAgentMessageInput, type WorkbenchAgentMessage,
 } from "workbench-shared/workbench/thread/thread-agent-message";
@@ -150,6 +151,7 @@ function ThreadHeldAnswerItem ({ answer, item, startedAt }: {
       <ThreadQuestionnaireAnswerPairs
         actions={steerState === "unsent" ? <UndeliveredSteerActions beforeDismiss={restoreDraft} items={[item]} subject="answer" /> : undefined}
         answeredAt={startedAt === null ? null : startedAt * 1_000}
+        attachments={answer.supplementalInput}
         deliveryState={steerState}
         pairs={buildQuestionnaireTranscriptPairs(answer.request, answer.response)}
       />
@@ -187,8 +189,8 @@ function ThreadSteerAnswerItem ({ answer, delegate, item, startedAt, withActions
         {answer.setAside && steerState === "unsent" ? actions : null}
       </div>
       {answer.setAside ? null : (
-        <ThreadQuestionnaireAnswerPairs actions={actions} answeredAt={answeredAt} delegate={delegate} deliveryState={steerState}
-          pairs={buildQuestionnaireTranscriptPairs(request, answer.response)} />
+        <ThreadQuestionnaireAnswerPairs actions={actions} answeredAt={answeredAt} attachments={item.content} delegate={delegate}
+          deliveryState={steerState} pairs={buildQuestionnaireTranscriptPairs(request, answer.response)} />
       )}
     </section>
   );
@@ -261,12 +263,7 @@ export default function ThreadUserMessageItem ({
   // `=====` lines split one stored message into several bubbles; the agent still receives the whole message.
   const { bubbles, references } = layoutUserMessageBubbles(unwrapWorkbenchSteerDisplayInput(ownInput));
   const combined = getUserMessageCopyMarkdown(unwrapWorkbenchSteerDisplayInput(ownInput)).replaceAll("\r\n", "\n");
-  const sources = mapThreadComponentSources(combined, (sourceItems ?? []).map(source => ({
-    itemId: source.id,
-    sourceText: getUserMessageCopyMarkdown(unwrapWorkbenchSteerDisplayInput(
-      splitWorkbenchAgentMessageInput(readDelegatedInput(source.content)?.parts ?? source.content).rest,
-    )),
-  })));
+  const sources = mapThreadComponentSources(combined, mergedSourceText(sourceItems ?? []));
   const answerCards = steerAnswers.map((answer, index) => (
     <ThreadSteerAnswerItem answer={answer} delegate={delegate} item={item} key={`${item.id}:answer:${index}`} startedAt={startedAt}
       withActions={!bubbles.length && index === 0} />
@@ -358,18 +355,27 @@ function groupBySender(messages: readonly WorkbenchAgentMessage[]) {
   return groups;
 }
 
+/** Each steer keeps its attachments, and its `#N` mentions move past the steers' attachments before it. */
 function mergeSteerUserMessages(items: readonly UserMessageItem[]): UserMessageItem {
   const first = items[0]!;
   const last = items.at(-1)!;
   return {
     ...last,
-    content: [{
-      text: items.map((item) => getUserMessageCopyMarkdown(unwrapWorkbenchSteerDisplayInput(item.content))).join("\n\n"),
-      text_elements: [],
-      type: "text" as const,
-    }],
+    content: joinUserInputs(items.map(item => unwrapWorkbenchSteerDisplayInput(item.content))),
     id: `${first.id}:through:${last.id}`,
   };
+}
+
+/** A merged steer's own words as the merged bubble shows them, so its thread components still find their source. */
+function mergedSourceText(items: readonly UserMessageItem[]) {
+  let attachments = 0;
+  return items.map(source => {
+    const before = attachments;
+    attachments += source.content.filter(isAttachmentPart).length;
+    const own = splitWorkbenchAgentMessageInput(readDelegatedInput(source.content)?.parts ?? source.content).rest
+      .map(part => part.type === "text" ? offsetAttachmentReferences(part, before) : part);
+    return { itemId: source.id, sourceText: getUserMessageCopyMarkdown(unwrapWorkbenchSteerDisplayInput(own)) };
+  });
 }
 
 /** Answers, held or delivered, keep their own card; the steers between them merge as usual. */

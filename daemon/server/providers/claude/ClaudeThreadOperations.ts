@@ -290,7 +290,7 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
     respond: async () => { throw new Error("Claude does not own provider-native questionnaire responses."); },
     supplement: async input => {
       await this.submit({
-        threadId: input.threadId, clientMessageId: randomUUID(),
+        threadId: input.threadId, clientMessageId: input.clientMessageId,
         input: input.input, intent: "steer", expectedTurnId: input.turnId,
       });
     },
