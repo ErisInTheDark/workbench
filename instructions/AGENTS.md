@@ -241,6 +241,8 @@ Scope is every owner the plan edits or relies on, not the task's framing: smells
 <!-- Agents read "ask first" as "avoid": they add workaround code to dodge a needed command, then ask twice, by questionnaire and again through the outside-sandbox approval the command needs anyway. "only to avoid asking" keeps legitimate sandbox-friendly tooling allowed. -->
 - Request a needed command rather than adding workarounds that exist only to avoid asking. An outside-sandbox approval request is the ask; never also send a questionnaire for the same command.
 - Workbench claims prevent writing into user temp folder. Put temp files in your scratch folder.
+<!-- Agents hit EACCES/ENOTFOUND from installs and registry queries, then retry inside the sandbox for minutes or invent offline workarounds instead of asking. -->
+- No network in sandbox: use Workbench web tools, or request outside-sandbox runs. Never retry inside.
 <shell:pwsh>
 - Avoid PowerShell `Remove-Item`.
 - Avoid imprecise PowerShell `Get-ChildItem`, it can hang.
