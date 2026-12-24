@@ -7,7 +7,7 @@
  * - createThreadSummary: build a summary from a full entry or lean row and its facts, dropping empty facts.
  */
 import { z } from "workbench-shared/schema";
-import { DaemonIdSchema, ProjectIdSchema } from "../identity";
+import { DaemonIdSchema, ProjectIdSchema, WorkbenchThreadIdSchema } from "../identity";
 import type { WorkbenchThreadSidebarEntry } from "./thread-state";
 import {
   projectSidebarRow,
@@ -33,6 +33,8 @@ export const ThreadSummaryFactsSchema = z.object({
   requiredTodoCount: z.number().int().nonnegative().optional(),
   /** This subagent runs its parent's pending task slice for the user, so its parent cannot reach it until the slice resolves. */
   runsTaskSlice: z.boolean().optional(),
+  /** This parent's unsettled children in other folders or on other daemons; each child's own summary says whether it is forwarded. */
+  subagentsElsewhere: z.array(WorkbenchThreadIdSchema).optional(),
 });
 export type ThreadSummaryFacts = z.infer<typeof ThreadSummaryFactsSchema>;
 
@@ -65,6 +67,7 @@ export function createThreadSummary(entry: ThreadSource, facts: ThreadSummaryFac
       ...(facts.pendingTaskSliceCount ? { pendingTaskSliceCount: facts.pendingTaskSliceCount } : {}),
       ...(facts.requiredTodoCount ? { requiredTodoCount: facts.requiredTodoCount } : {}),
       ...(facts.runsTaskSlice ? { runsTaskSlice: true } : {}),
+      ...(facts.subagentsElsewhere?.length ? { subagentsElsewhere: [...facts.subagentsElsewhere] } : {}),
     },
     row: projectSidebarRow(entry) as WorkbenchThreadSidebarThreadRow,
   };

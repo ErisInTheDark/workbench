@@ -377,7 +377,7 @@ function createWorkbenchCoreFeature(
   const collaboration = new WorkbenchCoreSubagentsFeature({
     network, workbenchOrigin: context.localDaemonOrigin,
     database, transcript, identities: threadIdentity, lookup, projectCatalog, profileStore, threadState: threadStateFeature, facts, gitArc,
-    accountLimits, threadInstructions,
+    accountLimits, threadInstructions, setSummaryFacts,
     compaction: {
       isCompacting: async threadId => (await summaries.read(threadId))?.summary.facts.compacting === true,
       subscribe: listener => summaries.subscribe(listener),

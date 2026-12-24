@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - RemoteSubagentNetwork: relayed calls a parent's daemon makes to its children's daemons.
+ * - RemoteSubagentNetwork: relayed calls a parent's daemon makes to its children's daemons, and which daemons are in reach.
  * - RemoteSubagentCaller: the local parent thread behind one cross-folder subagent command.
  * - adoptablePromotedThread: a promoted thread's title and profile, if it may become a subagent again.
  * - default WorkbenchRemoteSubagents: own subagents whose parent and child live in different folders or daemons: the parent side
@@ -55,6 +55,9 @@ export interface RemoteSubagentCaller {
 
 export interface RemoteSubagentNetwork {
   self(): { daemonId: DaemonId; hostname: string } | null;
+  /** Daemons some connected app reaches now; calls to any other cannot land. */
+  reachable(): ReadonlySet<DaemonId>;
+  subscribeReachable(listener: () => void): () => void;
   resolveFolder(caller: RemoteSubagentCaller, address: string, signal: AbortSignal): Promise<FolderTarget>;
   /** The daemon a thread id lives on, as the relay finds it. */
   resolveThread(threadId: WorkbenchThreadId, signal: AbortSignal): Promise<{ daemonId: DaemonId; hostname: string }>;
@@ -291,7 +294,7 @@ export default class WorkbenchRemoteSubagents {
   }
 
   /** Lifecycle rows of remote children, grouped per daemon; settlements they report free the children's names. */
-  async read(caller: RemoteSubagentCaller, records: readonly WorkbenchSubagentRelationship[], signal: AbortSignal) {
+  async read(caller: Pick<RemoteSubagentCaller, "threadId" | "title">, records: readonly WorkbenchSubagentRelationship[], signal: AbortSignal) {
     const rows = new Map<WorkbenchThreadId, RemoteChildRow>();
     for (const [daemonId, group] of Map.groupBy(records.filter(record => record.location), record => record.location!.daemonId)) {
       const outcome = await this.ports.network.family(caller, daemonId, { kind: "childRead", threadIds: group.map(record => record.threadId) }, signal);

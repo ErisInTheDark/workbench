@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default WorkbenchSubagentRelationshipRepository: transactionally own parent allocation and child membership, including reserved
- *   names until they become the child thread's agent name, children on other daemons, remote-parented children's sibling rosters, and parents' shell policies with the rules each child is capped by.
+ *   names until they become the child thread's agent name, children on other daemons (and which are unsettled), remote-parented children's sibling rosters, and parents' shell policies with the rules each child is capped by.
  */
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
@@ -13,7 +13,7 @@ import type { WorkbenchStoredSubagent, WorkbenchSubagentReservation } from "../.
 import {
   resolveSubagentShellRules, type SubagentShellLimitRule, type SubagentShellRule,
 } from "../../lib/workbench/subagent/subagent-shell-policy";
-import type { WorkbenchSubagentRelationshipRead } from "./workbench-thread-state-persistence";
+import type { WorkbenchSubagentRelationshipRead, WorkbenchUnsettledRemoteChild } from "./workbench-thread-state-persistence";
 
 type RelationshipRow = {
   id: string;
@@ -176,6 +176,26 @@ export default class WorkbenchSubagentRelationshipRepository {
       JOIN workbench_subagent_relationships relationship ON relationship.id = remote.relationship_id
       WHERE remote.child_daemon_id = ? AND remote.thread_id = ?
     `).all(daemonId, threadId) as Array<{ parent_thread_id: WorkbenchThreadId }>).map(row => row.parent_thread_id);
+  }
+
+  /** Local parents' children in other folders or on other daemons not yet known settled; one parent's alone with `parentThreadId`. */
+  unsettledRemoteChildren(parentThreadId?: WorkbenchThreadId): WorkbenchUnsettledRemoteChild[] {
+    const rows = this.database.prepare(`
+      SELECT relationship.parent_thread_id, remote.thread_id, remote.child_daemon_id FROM workbench_remote_subagent_relationships remote
+      JOIN workbench_subagent_relationships relationship ON relationship.id = remote.relationship_id
+      WHERE remote.settled_at IS NULL ${parentThreadId ? "AND relationship.parent_thread_id = ?" : ""}
+      ORDER BY relationship.parent_thread_id, relationship.direct_subagent_index
+    `).all(...parentThreadId ? [parentThreadId] : []) as Array<{
+      parent_thread_id: WorkbenchThreadId; thread_id: WorkbenchThreadId; child_daemon_id: DaemonId;
+    }>;
+    return rows.map(row => ({ parentThreadId: row.parent_thread_id, threadId: row.thread_id, daemonId: row.child_daemon_id }));
+  }
+
+  /** `unsettledRemoteChildren`' ids by parent. */
+  remoteChildIds(parentThreadId?: WorkbenchThreadId): Record<string, WorkbenchThreadId[]> {
+    const byParent: Record<string, WorkbenchThreadId[]> = {};
+    for (const child of this.unsettledRemoteChildren(parentThreadId)) (byParent[child.parentThreadId] ??= []).push(child.threadId);
+    return byParent;
   }
 
   /** The parent daemon of every local child whose parent lives elsewhere. */

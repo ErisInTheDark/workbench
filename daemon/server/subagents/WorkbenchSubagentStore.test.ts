@@ -1,5 +1,6 @@
 /*
- * No production exports. Protect exhaustive scoped reads and fresh-wrapper durability.
+ * No production exports. Protect exhaustive scoped reads, fresh-wrapper durability, and parents hearing when their children
+ * elsewhere change.
  */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -41,6 +42,8 @@ function fixture() {
     writeSubagentRoster: async (threadId, siblings) => { repository.writeRoster(threadId, siblings); },
     readSubagentRoster: async threadId => repository.readRoster(threadId),
     readRemoteSubagentParents: async (daemonId, threadId) => repository.parentsOfRemoteChild(daemonId, threadId),
+    readRemoteSubagentIds: async parent => repository.remoteChildIds(parent)[parent] ?? [],
+    readUnsettledRemoteSubagents: async () => repository.unsettledRemoteChildren(),
     writeSubagentShellPolicy: async (parent, rules) => { repository.writeShellPolicy(parent, rules); },
     readSubagentShellPolicy: async parent => repository.readShellPolicy(parent),
     writePushedSubagentShellRules: async (threadId, rules) => { repository.writePushedShellRules(threadId, rules); },
@@ -80,23 +83,31 @@ test("relationship reads include every child while retaining parent/project scop
   assert.deepEqual((await store.list({ parentThreadId: parent, projectId: fixtureIdentityValues.ProjectId["another"] })).subagents, []);
 });
 
-test("a child on another daemon keeps its parent's name until its daemon reports it settled", async (context) => {
-  const { database, observe, persistence, metadata } = fixture();
+test("a child on another daemon keeps its parent's name and listing until its daemon reports it settled", async (context) => {
+  const { database, observe, persistence, metadata, add } = fixture();
   context.after(() => database.close());
-  const store = new WorkbenchSubagentStore(persistence);
+  const announced: string[] = [];
+  const store = new WorkbenchSubagentStore(persistence, parentThreadId => announced.push(parentThreadId));
   const parent = observe("parent");
+  await add(store, parent, "local");
+  assert.deepEqual(announced, [], "a child in the parent's own folder changes nothing elsewhere");
   const daemonId = fixtureIdentitySchemas.DaemonIdSchema.parse("22222222-2222-4222-8222-222222222222");
   const { reservationId, ...reserved } = await store.reserve(metadata(parent, "remote"));
   const childId = fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("remote-child-thread");
   const location = { daemonId, hostname: "tower", projectId: fixtureIdentityValues.ProjectId.another, settledAt: null };
   await store.replace(parent, reservationId, { ...reserved, threadId: childId, location });
+  assert.deepEqual(announced, [parent]);
+  assert.deepEqual(await store.readRemoteChildIds(parent), [childId]);
 
-  const [record] = (await store.list({ parentThreadId: parent, projectId: fixtureIdentityValues.ProjectId.project })).subagents;
+  const record = (await store.list({ parentThreadId: parent, projectId: fixtureIdentityValues.ProjectId.project })).subagents
+    .find(item => item.threadId === childId);
   assert.deepEqual(record?.location, location);
   assert.deepEqual(await store.parentsOfRemoteChild(daemonId, childId), [parent]);
   await assert.rejects(store.reserve(metadata(parent, "REMOTE")));
 
   await store.setRemoteSettled(parent, childId, 5);
+  assert.deepEqual(announced, [parent, parent]);
+  assert.deepEqual(await store.readRemoteChildIds(parent), []);
   assert.equal((await store.reserve(metadata(parent, "remote"))).name, "remote");
 });
 

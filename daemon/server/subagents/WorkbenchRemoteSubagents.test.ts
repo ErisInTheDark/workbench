@@ -201,7 +201,7 @@ test("a newer child daemon's extra row fields are ignored and one unreadable row
     threadState: { subscribe: () => () => {} },
   } as never);
   try {
-    const read = await remote.read({ threadId: WorkbenchThreadIdSchema.parse("parent"), cwd: "C:/here", title: "parent", projectId },
+    const read = await remote.read({ threadId: WorkbenchThreadIdSchema.parse("parent"), title: "parent" },
       [child("mira"), child("rowan")], new AbortController().signal);
     assert.deepEqual([...read.keys()], ["mira"]);
     assert.equal("runningCommands" in read.get(WorkbenchThreadIdSchema.parse("mira"))!, false);

@@ -18,7 +18,7 @@ import type WorkbenchQuestionnaireController from "../interactions/WorkbenchQues
 import type WorkbenchQuestionnaireResponseController from "../interactions/WorkbenchQuestionnaireResponseController";
 import type { ChildUserDecision } from "../subagents/subagent-approvals";
 import { WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX } from "workbench-shared/workbench/thread/thread-questionnaire-identity";
-import WorkbenchSubagentFeature from "../subagents/WorkbenchSubagentFeature";
+import WorkbenchSubagentFeature, { type WorkbenchSubagentFeatureContext } from "../subagents/WorkbenchSubagentFeature";
 import WorkbenchSubagentForwarding from "../subagents/WorkbenchSubagentForwarding";
 import type WorkbenchThreadInstructionBuilder from "../thread/WorkbenchThreadInstructionBuilder";
 import type { WorkbenchSubagentCompaction } from "../subagents/WorkbenchSubagentController";
@@ -73,11 +73,13 @@ export default class WorkbenchCoreSubagentsFeature {
     /** Built after this feature, read at call time. */
     taskSlices?: () => Pick<WorkbenchTaskSliceController, "wait" | "sealedRun"> | null;
     threadInstructions: Pick<WorkbenchThreadInstructionBuilder, "switchWorkflow">;
+    setSummaryFacts: WorkbenchSubagentFeatureContext["setSummaryFacts"];
   }) {
     const { identities, lookup, projectCatalog, threadState, facts } = ports;
     const shells = getProcessWorkbenchAgentMcpRequestRegistry();
     const takeShellPolicyNote = (threadId: WorkbenchThreadId) => renderSubagentShellPolicyStops(shells.takeShellPolicyStops(threadId));
     const subagents = this.subagents = new WorkbenchSubagentFeature({
+      setSummaryFacts: ports.setSummaryFacts,
       network: ports.network.subagents,
       workbenchOrigin: ports.workbenchOrigin,
       taskSlices: ports.taskSlices,

@@ -1,9 +1,11 @@
 /*
  * Exports:
  * - WorkbenchSubagentFeatureContext: current-generation project, relationship, settle handover, promotion, user decision, parent
- *   message, stop, listening, next-input notice, shell policy stop, command audit, account limits, compaction and thread-state ports.
+ *   message, stop, listening, next-input notice, shell policy stop, command audit, account limits, compaction, summary fact and
+ *   thread-state ports.
  * - default WorkbenchSubagentFeature: own the reloadable subagent controller, its cross-folder and cross-daemon children, the
- *   durable relationship-store wrapper, the children a shell audit reads, the user taking a promoted child back, telling
+ *   durable relationship-store wrapper (and the children-elsewhere summary fact it keeps current), which parents' forwarded children
+ *   elsewhere need the user, the children a shell audit reads, the user taking a promoted child back, telling
  *   parents when a child waits on them, and halting a stopped or out-of-usage thread's subagents.
  */
 import { logProcess } from "workbench-shared/process/process-log";
@@ -11,6 +13,7 @@ import type {
   WorkbenchHarness, WorkbenchPendingUserInputRequest, WorkbenchSubagentActivityFacts, WorkbenchSubagentRelationship,
 } from "workbench-shared/types";
 import WorkbenchSubagentAttention, { type WorkbenchSubagentAttentionPorts } from "./WorkbenchSubagentAttention";
+import WorkbenchForwardedAttentionElsewhere from "./WorkbenchForwardedAttentionElsewhere";
 import type { WorkbenchThreadSidebarEntry, WorkbenchThreadStateRequest } from "workbench-shared/workbench/thread/thread-state";
 import type { AgentEndpointProjectResolver } from "../lib/workbench/project/agent-endpoint-project";
 import type { JsonRpcRequest, JsonRpcResponse } from "../bridge-types";
@@ -26,6 +29,7 @@ import type { NetworkHistoryEntry, NetworkTarget } from "workbench-shared/workbe
 import WorkbenchRemoteSubagents, { type RemoteSubagentNetwork } from "./WorkbenchRemoteSubagents";
 import WorkbenchSubagentHalt, { type SubagentHaltCause, type SubagentStopCause } from "./WorkbenchSubagentHalt";
 import type { RemoteCommandAuditQuery, RemoteCommandAuditResult } from "workbench-shared/workbench/network/network-remote-calls";
+import type { ThreadSummaryFacts } from "workbench-shared/workbench/thread/thread-summary";
 
 /** A halt waits this long on other daemons; their children stay as they are past it. */
 const REMOTE_HALT_TIMEOUT_MS = 30_000;
@@ -78,6 +82,8 @@ export interface WorkbenchSubagentFeatureContext {
   resolveProject(projectId: ProjectId): Promise<{ id: ProjectId; rootPath: string; daemonProject: boolean }>;
   workbenchOrigin: string | null;
   taskSlices?: WorkbenchSubagentControllerOptions["taskSlices"];
+  /** Push a thread's live summary facts; a parent's children elsewhere ride them. */
+  setSummaryFacts(threadId: WorkbenchThreadId, facts: ThreadSummaryFacts): void;
 }
 
 export default class WorkbenchSubagentFeature {
@@ -86,10 +92,17 @@ export default class WorkbenchSubagentFeature {
   /** Children whose parent and child live in different folders or daemons. */
   readonly remote: WorkbenchRemoteSubagents;
   private readonly attention: WorkbenchSubagentAttention;
+  /** Local parents whose forwarded child elsewhere needs the user, for their sidebar rows. */
+  readonly forwardedAttentionElsewhere: WorkbenchForwardedAttentionElsewhere;
   private readonly halt: WorkbenchSubagentHalt;
 
   constructor(private readonly context: WorkbenchSubagentFeatureContext) {
-    this.store = new WorkbenchSubagentStore(context.persistence);
+    this.store = new WorkbenchSubagentStore(context.persistence, parentThreadId => {
+      void this.store.readRemoteChildIds(parentThreadId).then(
+        subagentsElsewhere => context.setSummaryFacts(parentThreadId, { subagentsElsewhere }),
+        error => logProcess({ source: "SUBAGENT", subject: "children elsewhere summary fact", status: "failed", error }),
+      );
+    });
     /** Every request a harness's threads wait on: live Workbench approvals and the provider's own. */
     const pendingInputs = async (harness: WorkbenchHarness) => [
       ...context.liveApprovals().filter(entry => entry.harness === harness),
@@ -182,6 +195,27 @@ export default class WorkbenchSubagentFeature {
       sealed: entry => this.controller.sealedRun(entry.parentThreadId, entry.threadId),
       log: logProcess,
     });
+    this.forwardedAttentionElsewhere = new WorkbenchForwardedAttentionElsewhere({
+      children: () => this.store.readUnsettledRemoteChildren(),
+      readAsking: async (parentThreadId, daemonId, signal) => {
+        const identity = await context.identities.resolve({ threadId: parentThreadId });
+        if (!identity) return null;
+        const records = (await this.store.list({ parentThreadId, projectId: identity.projectId })).subagents
+          .filter(record => record.location?.daemonId === daemonId && record.location.settledAt === null);
+        if (!records.length) return { projectId: identity.projectId, asking: [] };
+        const title = (await context.threadState.getEntry(identity.projectId, parentThreadId))?.title || "agent";
+        const rows = await this.remote.read({ threadId: parentThreadId, title }, records, signal);
+        return {
+          projectId: identity.projectId,
+          asking: [...rows.values()].filter(row => row.pinned && !row.lifecycle.settled && row.lifecycle.kind === "needsAttention")
+            .map(row => row.threadId),
+        };
+      },
+      reachable: () => context.network.reachable(),
+      subscribeReachable: listener => context.network.subscribeReachable(listener),
+      subscribeChildChanges: listener => this.remote.subscribeChanges(listener),
+      log: logProcess,
+    });
     this.halt = new WorkbenchSubagentHalt({
       children: async parentThreadId => {
         const identity = await context.identities.resolve({ threadId: parentThreadId });
@@ -206,6 +240,7 @@ export default class WorkbenchSubagentFeature {
 
   beginRuntimeDrain() { this.controller.beginRuntimeDrain(); }
   dispose() {
+    this.forwardedAttentionElsewhere.dispose();
     this.attention.dispose();
     this.remote.dispose();
     return this.controller.dispose();

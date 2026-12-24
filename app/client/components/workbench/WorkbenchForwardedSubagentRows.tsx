@@ -1,7 +1,9 @@
 /*
  * Exports:
- * - useForwardedSubagentIds: a parent row's forwarded children, from its listing member's row; keeps its identity until they change.
- * - default WorkbenchForwardedSubagentRows: a parent row grouped with its forwarded subagents held under it, their details
+ * - useForwardedSubagentIds: a parent row's forwarded children in its own folder, from its listing member's row; keeps its
+ *   identity until they change.
+ * - default WorkbenchForwardedSubagentRows: a parent row grouped with its forwarded subagents held under it (its own folder's
+ *   and those in other folders or on other daemons its summary names, each shown while its own summary is forwarded), their details
  *   read from the subagent tab details setting; those not needing attention can tuck behind a centred toggle that opens
  *   upward and remembers being opened. The holder, each row and the parent's styling ease in and out as subagents come,
  *   go or change place. Each row opens its subagent view and carries the shared subagent menu (unforward, promote, settle);
@@ -246,16 +248,27 @@ const PARENT_MOTION_CLASS_NAME = `
   motion-reduce:[transition:none]
 `;
 
+/**
+ * Children this parent may hold forwarded: its own folder's forwarded ones from its row, then its children in other folders
+ * or on other daemons from its summary, whose own summaries say whether they are forwarded.
+ */
+function useCandidateSubagentIds(parentThreadId: string | null) {
+  const local = useForwardedSubagentIds(parentThreadId);
+  const elsewhere = useThread.summary(parentThreadId)?.summary.facts.subagentsElsewhere ?? NONE;
+  return useMemo(() => elsewhere.length ? [...new Set([...local, ...elsewhere])] : local, [local, elsewhere]);
+}
+
 export default function WorkbenchForwardedSubagentRows({ currentTarget, parentThreadId, renderParent }: {
   currentTarget: WorkbenchThreadRouteTarget | null;
   parentThreadId: string | null;
   /** The parent's own row, given the classes and style its row container takes while it holds subagents. */
   renderParent: (container: { className: string; style?: CSSProperties }) => ReactNode;
 }) {
-  const ids = useForwardedSubagentIds(parentThreadId);
+  const ids = useCandidateSubagentIds(parentThreadId);
   const located = useThread.summaries(ids);
   const [tuckOpen, setTuckOpen] = useControlState(`forwarded-tucked:${parentThreadId}`, false);
-  const forwarded = located.filter((entry): entry is Forwarded => entry?.summary.row.entryKind === "subagent" && !entry.summary.row.lifecycle.settled);
+  const forwarded = located.filter((entry): entry is Forwarded => entry?.summary.row.entryKind === "subagent"
+    && entry.summary.row.forwarded && !entry.summary.row.lifecycle.settled);
   const needsYou = ({ summary }: Forwarded) => summary.row.lifecycle.kind === "needsAttention";
   // A lone quiet subagent shows directly: a toggle hiding one row saves nothing.
   const quiet = forwarded.filter(entry => !needsYou(entry));

@@ -1,5 +1,6 @@
 /*
- * No production exports. Protect parent counters and membership independently of child history.
+ * No production exports. Protect parent counters and membership independently of child history, and which children
+ * elsewhere each parent still lists.
  */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -154,6 +155,33 @@ test("a child's commands are capped by its own parent's policy for its profile, 
     database.prepare("DELETE FROM workbench_remote_subagent_thread_states WHERE thread_id = ?").run(remoteChildThreadId);
     assert.deepEqual(repository.readShellLimitRules(remoteChildThreadId), []);
     assert.deepEqual(database.pragma("foreign_key_check"), []);
+  } finally {
+    database.close();
+  }
+});
+
+test("each parent lists its children elsewhere until they are known settled, apart from its local children", () => {
+  const { database, repository, reservation, parentThreadId, childThreadId, otherParentThreadId } = fixture();
+  try {
+    const location = {
+      daemonId: fixtureIdentitySchemas.DaemonIdSchema.parse(randomUUID()), hostname: "far",
+      projectId: fixtureIdentityValues.ProjectId["other-project"], settledAt: null,
+    };
+    const adopt = (parent: typeof parentThreadId, name: string, remote: boolean) => {
+      const { reservationId, ...reserved } = repository.reserve({ ...reservation, parentThreadId: parent, reservationId: randomUUID(), name });
+      const threadId = remote ? fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(randomUUID()) : childThreadId;
+      repository.activate(parent, reservationId, { ...reserved, threadId, ...remote ? { location } : {} });
+      return threadId;
+    };
+    adopt(parentThreadId, "local", false);
+    const first = adopt(parentThreadId, "pudding", true);
+    const second = adopt(parentThreadId, "mochi", true);
+    const other = adopt(otherParentThreadId, "kiko", true);
+    assert.deepEqual(repository.remoteChildIds(), { [parentThreadId]: [first, second], [otherParentThreadId]: [other] });
+    assert.equal(repository.setRemoteSettled(parentThreadId, first, 5), true);
+    assert.deepEqual(repository.remoteChildIds(parentThreadId), { [parentThreadId]: [second] }, "a settled child and other parents' leave");
+    repository.setRemoteSettled(parentThreadId, first, null);
+    assert.deepEqual(repository.remoteChildIds(parentThreadId), { [parentThreadId]: [first, second] }, "a child reported unsettled returns");
   } finally {
     database.close();
   }

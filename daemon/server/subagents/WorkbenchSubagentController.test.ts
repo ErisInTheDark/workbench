@@ -246,6 +246,8 @@ function crossTakeBackFixture(options: { childProjectId: string | null; family?:
   const remote = new WorkbenchRemoteSubagents({
     network: {
       self: () => ({ daemonId: self, hostname: "tower" }),
+      reachable: () => new Set([self, far]),
+      subscribeReachable: () => () => {},
       resolveFolder: async () => { throw new Error("Take back never resolves folders."); },
       resolveThread: async () => ({ daemonId: far, hostname: "far" }),
       call: async () => { throw new Error("Take back never prompts."); },

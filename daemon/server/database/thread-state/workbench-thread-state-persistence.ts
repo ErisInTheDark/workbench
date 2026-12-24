@@ -6,6 +6,7 @@
  * - WorkbenchThreadStateProjectDocument: assembled consumer document, never a stored JSON blob.
  * - WorkbenchThreadStatePersistence: typed worker boundary; all thread and turn references are canonical.
  * - WorkbenchSubagentRelationshipRead/WorkbenchSubagentPersistence: scoped membership reads, atomic parent allocation and shell policies.
+ * - WorkbenchUnsettledRemoteChild: a local parent's child elsewhere, not yet known settled.
  */
 import type {
   WorkbenchComposerProfileSelectionState, WorkbenchThreadDraft,
@@ -27,6 +28,13 @@ export interface WorkbenchSubagentRelationshipRead {
   parentThreadId?: WorkbenchThreadId;
 }
 
+/** A local parent's child in another folder or on another daemon, not yet known settled. */
+export interface WorkbenchUnsettledRemoteChild {
+  parentThreadId: WorkbenchThreadId;
+  threadId: WorkbenchThreadId;
+  daemonId: DaemonId;
+}
+
 export interface WorkbenchSubagentPersistence {
   readSubagents(query: WorkbenchSubagentRelationshipRead): Promise<WorkbenchSubagentRelationship[]>;
   readOwnedSubagents(parentThreadId: WorkbenchThreadId, projectId: ProjectId, threadIds: readonly WorkbenchThreadId[]): Promise<WorkbenchSubagentRelationship[] | null>;
@@ -37,6 +45,10 @@ export interface WorkbenchSubagentPersistence {
   writeSubagentRoster(threadId: WorkbenchThreadId, siblings: readonly SiblingRosterEntry[]): Promise<void>;
   readSubagentRoster(threadId: WorkbenchThreadId): Promise<SiblingRosterEntry[]>;
   readRemoteSubagentParents(daemonId: DaemonId, threadId: WorkbenchThreadId): Promise<WorkbenchThreadId[]>;
+  /** One parent's children in other folders or on other daemons not yet known settled. */
+  readRemoteSubagentIds(parentThreadId: WorkbenchThreadId): Promise<WorkbenchThreadId[]>;
+  /** Every local parent's children in other folders or on other daemons not yet known settled. */
+  readUnsettledRemoteSubagents(): Promise<WorkbenchUnsettledRemoteChild[]>;
   writeSubagentShellPolicy(parentThreadId: WorkbenchThreadId, rules: readonly SubagentShellRule[]): Promise<void>;
   readSubagentShellPolicy(parentThreadId: WorkbenchThreadId): Promise<SubagentShellRule[]>;
   writePushedSubagentShellRules(threadId: WorkbenchThreadId, rules: readonly SubagentShellLimitRule[]): Promise<void>;

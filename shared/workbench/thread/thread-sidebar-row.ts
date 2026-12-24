@@ -10,7 +10,7 @@
  * - WorkbenchProjectThreadRowSidebars: client store collection of row snapshots.
  * - projectSidebarRow: strip a full entry (or re-project a row) to its lean row.
  * - projectSidebarRowSnapshot: lean rows for one project's sidebar: no archived threads and no subagents, whose active
- *   claims, forwarded ids and forwarded attention fold onto their parents.
+ *   claims, forwarded ids and forwarded attention fold onto their parents, as does attention from forwarded children elsewhere.
  * - sidebarRowKey: stable row identity shared by every delta hop.
  * - coarseActivity: ten-second activity timestamps for observations.
  */
@@ -50,7 +50,7 @@ export const WorkbenchThreadSidebarRowVersionSchema = z.literal(2);
 const ThreadRowSchema = WorkbenchThreadSidebarEntryVariants.thread.omit(heavy)
   .extend({
     ...lean, subagentClaims: WorkbenchSidebarSubagentClaimsSchema.optional(),
-    /** Its unsettled forwarded subagents on this daemon, which the sidebar lists under it. */
+    /** Its unsettled forwarded subagents in its own folder, which the sidebar lists under it; others ride its summary's `subagentsElsewhere`. */
     forwardedSubagents: z.array(WorkbenchThreadIdSchema).min(1).optional(),
     /** A subagent forwarded under this row needs attention, so the row stays in the active list while it works. */
     forwardedAttention: z.literal(true).optional(),
@@ -135,10 +135,14 @@ interface SubagentFold {
   forwardedAttention?: true;
 }
 
-/** Direct subagents' active claims and forwarded children per parent; null when the snapshot lists no subagents (already folded). */
-function subagentFoldsByParent(entries: readonly RowSource[]) {
-  if (!entries.some(entry => entry.entryKind === "subagent")) return null;
+/**
+ * Direct subagents' active claims and forwarded children per parent, plus parents whose forwarded child elsewhere needs the
+ * user; null when there is nothing to fold (an already-folded snapshot re-projects as it is).
+ */
+function subagentFoldsByParent(entries: readonly RowSource[], askingElsewhere: ReadonlySet<string>) {
+  if (!askingElsewhere.size && !entries.some(entry => entry.entryKind === "subagent")) return null;
   const folds = new Map<string, SubagentFold>();
+  for (const parentThreadId of askingElsewhere) folds.set(parentThreadId, { forwardedAttention: true });
   for (const entry of entries) {
     if (entry.entryKind !== "subagent") continue;
     const fold = folds.get(entry.parentThreadId) ?? {};
@@ -171,11 +175,15 @@ function withSubagentFold(row: WorkbenchThreadSidebarRow, fold: SubagentFold = {
   return folded;
 }
 
+const NONE_ASKING: ReadonlySet<string> = new Set();
+
+/** `askingElsewhere`: parents whose forwarded child in another folder or on another daemon needs the user. */
 export function projectSidebarRowSnapshot(
   snapshot: WorkbenchThreadSidebarSnapshot | WorkbenchThreadSidebarRowSnapshot,
+  askingElsewhere: ReadonlySet<string> = NONE_ASKING,
 ): WorkbenchThreadSidebarRowSnapshot {
   const archived = new Set(snapshot.entries.flatMap(entry => entry.entryKind === "thread" && entry.metadata.archived ? [entry.threadId] : []));
-  const folds = subagentFoldsByParent(snapshot.entries);
+  const folds = subagentFoldsByParent(snapshot.entries, askingElsewhere);
   let unchanged = true;
   const entries = snapshot.entries.flatMap(entry => {
     if (entry.entryKind === "subagent" || (entry.entryKind === "thread" && entry.metadata.archived)) {

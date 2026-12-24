@@ -3,8 +3,8 @@
  * - RelayUnavailableError: no connected app could take a relay request; nothing was dispatched.
  * - RelayOutcomeUnknownError: an app took a request and then disconnected or fell silent; it may have run.
  * - getProcessNetworkRelay: the process-wide relay to apps, kept across reloads of the module and socket routing.
- * - default WorkbenchNetworkRelayController: own each app connection's relay presence (and the user availability it reports) and every
- *   relay request's single dispatch;
+ * - default WorkbenchNetworkRelayController: own each app connection's relay presence (the user availability and reachable daemons
+ *   it reports, with change listeners) and every relay request's single dispatch;
  *   the process kernel reaches the same state through ProcessNetworkRelay instead.
  */
 import { randomUUID } from "node:crypto";
@@ -83,6 +83,11 @@ export default class WorkbenchNetworkRelayController {
   /** Whether some connected app's user is available to answer questionnaires and approvals. */
   userAvailable() {
     return [...this.state.presence.values()].some(presence => presence.userAvailable !== false);
+  }
+
+  /** Told whenever any app's presence changes, and with it which daemons `reachable` lists. */
+  subscribePresence(listener: () => void) {
+    return this.#process.subscribe(listener);
   }
 
   /** Hostnames of every daemon some connected app reaches, for error messages and resolution hints. */

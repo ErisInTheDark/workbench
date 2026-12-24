@@ -1,9 +1,9 @@
-/* No production exports. Tests protect sidebar rows staying list-rendering only: per-thread detail and claim paths never ride a row, older daemons' path rows still count, and subagents fold into their parent's claims and forwarded children instead of listing. */
+/* No production exports. Tests protect sidebar rows staying list-rendering only: per-thread detail and claim paths never ride a row, older daemons' path rows still count, and subagents fold into their parent's claims and forwarded children instead of listing, while forwarded children elsewhere asking for the user keep their parent untucked. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { WorkbenchThreadIdSchema } from "../identity.ts";
 import { projectSidebarRow, projectSidebarRowSnapshot, WorkbenchThreadSidebarRowSchema } from "./thread-sidebar-row.ts";
-import type { WorkbenchThreadSidebarEntry } from "./thread-state.ts";
+import { isThreadTuckedForTurn, type WorkbenchThreadSidebarEntry } from "./thread-state.ts";
 import { getWorkbenchGitArcClaimCounts, getWorkbenchGitArcPlanScopeCount } from "./thread-git-arc-counts.ts";
 
 const id = (suffix: number) => WorkbenchThreadIdSchema.parse(`00000000-0000-4000-8000-${String(suffix).padStart(12, "0")}`);
@@ -73,6 +73,25 @@ test("a parent row lists its unsettled forwarded children and whether one needs 
   assert.ok(asking.entryKind === "thread");
   assert.deepEqual(asking.forwardedSubagents, [id(2), id(6)]);
   assert.equal(asking.forwardedAttention, true);
+});
+
+test("a working parent whose forwarded child elsewhere needs the user stays out of the tuck, with or without children here", () => {
+  const working = { ...thread(), lifecycle: { kind: "working", reason: "acceptedIntent", settled: false, agent: { agentStatus: "working" } } };
+  const quiet = { ...working, threadId: id(7) };
+  const project = (entries: unknown[]) => projectSidebarRowSnapshot({
+    projectId: "project", revision: 1, freshness: "fresh", error: null, entries,
+  } as never, new Set([parentId]));
+  const alone = project([working, quiet]);
+  assert.deepEqual(alone.entries.map(row => isThreadTuckedForTurn(row)), [false, true]);
+  const withChildren = project([working, quiet, subagent(id(2), "Zed", parentId, arc("active", ["src/b.ts"]))]);
+  const parent = withChildren.entries[0]!;
+  assert.ok(parent.entryKind === "thread");
+  assert.equal(isThreadTuckedForTurn(parent), false);
+  assert.equal(parent.subagentClaims?.length, 1, "local children still fold beside it");
+  assert.equal(isThreadTuckedForTurn(projectSidebarRowSnapshot(alone).entries[0]), false, "re-projecting a lean snapshot keeps it");
+  assert.equal(isThreadTuckedForTurn(projectSidebarRowSnapshot({
+    projectId: "project", revision: 2, freshness: "fresh", error: null, entries: [working],
+  } as never).entries[0]), true, "once nothing asks, the parent tucks again");
 });
 
 test("re-projecting unchanged full entries keeps every row's identity, so keyed diffs skip them", () => {

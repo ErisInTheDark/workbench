@@ -13,6 +13,7 @@ import {
 } from "workbench-shared/workbench/workspace/workspace-observation";
 import type { LocatedThreadSummary } from "workbench-shared/workbench/thread/thread-summary";
 import type WorkbenchThreadSummaryIndex from "../thread/WorkbenchThreadSummaryIndex";
+import type WorkbenchForwardedAttentionElsewhere from "../subagents/WorkbenchForwardedAttentionElsewhere";
 import type { ThreadRuntime, WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-state";
 import { diffObservationValue, type ObservationDelta } from "workbench-shared/workbench/workspace/observation-patch";
 import type { ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
@@ -113,6 +114,8 @@ export default class WorkbenchWorkspaceObservationController<Client extends obje
       | "readWorkspaceThread">;
     /** Canonical per-thread summaries for `threadSummaries` batches. */
     summaries?: Pick<WorkbenchThreadSummaryIndex, "peek" | "read" | "subscribe">;
+    /** Parents whose forwarded child elsewhere needs the user; their rows fold that attention. */
+    forwardedAttentionElsewhere?: Pick<WorkbenchForwardedAttentionElsewhere, "parentsAsking" | "subscribe">;
     projects: Pick<WorkbenchProjectSnapshotController, "observe" | "getCurrentUpdate">;
     files?: Pick<WorkbenchProjectFileController, "observe">;
     stats?: Pick<WorkbenchStatsController, "observe">;
@@ -160,6 +163,9 @@ export default class WorkbenchWorkspaceObservationController<Client extends obje
       owners.threads.subscribeProjects(projectId => this.projectChanged(projectId)),
       ...(owners.runtime ? [owners.runtime.subscribe((threadId, change) => this.runtimeChanged(threadId, change))] : []),
       ...(owners.summaries ? [owners.summaries.subscribe(threadId => this.summaryChanged(threadId))] : []),
+      ...(owners.forwardedAttentionElsewhere ? [owners.forwardedAttentionElsewhere.subscribe(projectIds => {
+        for (const projectId of projectIds) this.projectChanged(projectId);
+      })] : []),
     ];
   }
 
@@ -454,7 +460,7 @@ export default class WorkbenchWorkspaceObservationController<Client extends obje
 
   /** Observers get lean rows without archived threads; live per-thread facts ride thread summaries. */
   private sidebar(sidebar: WorkbenchThreadSidebarSnapshot) {
-    return projectSidebarRowSnapshot(sidebar);
+    return projectSidebarRowSnapshot(sidebar, this.owners.forwardedAttentionElsewhere?.parentsAsking());
   }
 
   /** Activity to ten seconds, so a running agent's stream of items is one summary tick per window. */

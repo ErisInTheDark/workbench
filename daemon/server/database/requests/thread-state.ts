@@ -151,6 +151,14 @@ export const threadStateRequests = {
     read: "core",
     run: (context, daemonId: DaemonId, threadId: WorkbenchThreadId) => subagents(context, repository => repository.parentsOfRemoteChild(daemonId, threadId)),
   }),
+  readRemoteSubagentIds: defineDatabaseRequest({
+    read: "core",
+    run: (context, parentThreadId: WorkbenchThreadId) => subagents(context, repository => repository.remoteChildIds(parentThreadId)[parentThreadId] ?? []),
+  }),
+  readUnsettledRemoteSubagents: defineDatabaseRequest({
+    read: "core",
+    run: context => subagents(context, repository => repository.unsettledRemoteChildren()),
+  }),
   readSubagentRoster: defineDatabaseRequest({
     read: "core",
     run: (context, threadId: WorkbenchThreadId) => subagents(context, repository => repository.readRoster(threadId)),

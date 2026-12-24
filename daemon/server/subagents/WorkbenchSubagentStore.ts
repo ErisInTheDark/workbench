@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default WorkbenchSubagentStore: own durable reservations, exhaustive scoped relationship reads, remote children's reported
- *   settlement, remote-parented children's sibling rosters, and parents' shell policies with the rules pushed to remote children.
+ *   settlement (announcing each parent whose remote children change), remote-parented children's sibling rosters, and parents' shell policies with the rules pushed to remote children.
  */
 import { z } from "workbench-shared/schema";
 import type { DaemonId, ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
@@ -17,7 +17,21 @@ import type { WorkbenchSubagentPersistence } from "../database/thread-state/work
 import type { SubagentShellLimitRule, SubagentShellRule } from "../lib/workbench/subagent/subagent-shell-policy";
 
 export default class WorkbenchSubagentStore {
-  constructor(private readonly persistence: WorkbenchSubagentPersistence) {}
+  constructor(
+    private readonly persistence: WorkbenchSubagentPersistence,
+    /** A parent's children in other folders or on other daemons may have changed. */
+    private readonly remoteChildrenChanged: (parentThreadId: WorkbenchThreadId) => void = () => {},
+  ) {}
+
+  /** One parent's children in other folders or on other daemons not yet known settled. */
+  readRemoteChildIds(parentThreadId: WorkbenchThreadId) {
+    return this.persistence.readRemoteSubagentIds(parentThreadId);
+  }
+
+  /** Every local parent's children in other folders or on other daemons not yet known settled, with their daemons. */
+  readUnsettledRemoteChildren() {
+    return this.persistence.readUnsettledRemoteSubagents();
+  }
 
   async list({ parentThreadId, projectId }: {
     parentThreadId?: WorkbenchThreadId | null;
@@ -35,12 +49,14 @@ export default class WorkbenchSubagentStore {
     return this.persistence.reserveSubagent(record);
   }
 
-  replace(parentThreadId: WorkbenchThreadId, reservationId: string, record: WorkbenchSubagentRelationship) {
-    return this.persistence.activateSubagent(parentThreadId, reservationId, record);
+  async replace(parentThreadId: WorkbenchThreadId, reservationId: string, record: WorkbenchSubagentRelationship) {
+    await this.persistence.activateSubagent(parentThreadId, reservationId, record);
+    if (record.location) this.remoteChildrenChanged(parentThreadId);
   }
 
-  remove(parentThreadId: WorkbenchThreadId, identifier: string) {
-    return this.persistence.removeSubagent(parentThreadId, identifier);
+  async remove(parentThreadId: WorkbenchThreadId, identifier: string) {
+    await this.persistence.removeSubagent(parentThreadId, identifier);
+    this.remoteChildrenChanged(parentThreadId);
   }
 
   async getOwned(parentThreadId: WorkbenchThreadId, projectId: ProjectId, threadId: WorkbenchThreadId) {
@@ -52,8 +68,10 @@ export default class WorkbenchSubagentStore {
   }
 
   /** Records what a remote child's daemon last reported about its settlement, freeing its name once settled. */
-  setRemoteSettled(parentThreadId: WorkbenchThreadId, threadId: WorkbenchThreadId, settledAt: number | null) {
-    return this.persistence.setRemoteSubagentSettled(parentThreadId, threadId, settledAt);
+  async setRemoteSettled(parentThreadId: WorkbenchThreadId, threadId: WorkbenchThreadId, settledAt: number | null) {
+    const changed = await this.persistence.setRemoteSubagentSettled(parentThreadId, threadId, settledAt);
+    if (changed) this.remoteChildrenChanged(parentThreadId);
+    return changed;
   }
 
   writeRoster(threadId: WorkbenchThreadId, siblings: readonly SiblingRosterEntry[]) {

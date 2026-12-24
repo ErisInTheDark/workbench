@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - threadFactRequests: database requests for thread-owned facts: skills, instruction selection and pinned layers, goals, vis, todos, background questionnaires, addressed feedback, task slices, workflow settings, agent names,
- *   summary fact seeds (including networked daemons and held agent messages) and batched runtime facts.
+ *   summary fact seeds (including networked daemons, held agent messages and children elsewhere) and batched runtime facts.
  */
 import type { ThreadSummaryFacts } from "workbench-shared/workbench/thread/thread-summary";
 import { DaemonIdSchema, type WorkbenchThreadId } from "workbench-shared/workbench/identity";
@@ -61,7 +61,7 @@ export const threadFactRequests = {
   }),
   /**
    * Every thread's stored summary facts (required todo, addressed feedback, background questionnaire, pending slice and held agent
-   * message counts, slice runs, networked daemons) in one read.
+   * message counts, slice runs, networked daemons, children in other folders or on other daemons) in one read.
    */
   readThreadSummaryFactSeeds: defineDatabaseRequest({
     read: "core",
@@ -78,8 +78,12 @@ export const threadFactRequests = {
       seed(slices.pendingCounts(), "pendingTaskSliceCount");
       for (const threadId of slices.pendingRunThreadIds()) facts.set(threadId, { ...facts.get(threadId), runsTaskSlice: true });
       seed(transcripts.heldAgentMessageCounts(), "heldAgentMessageCount");
+      const relationships = new WorkbenchSubagentRelationshipRepository(database);
+      for (const [threadId, subagentsElsewhere] of Object.entries(relationships.remoteChildIds())) {
+        facts.set(threadId, { ...facts.get(threadId), subagentsElsewhere });
+      }
       const networked = new Map(Object.entries(new WorkbenchNetworkHistoryStore(database).daemonIds()));
-      for (const [threadId, parentDaemonId] of Object.entries(new WorkbenchSubagentRelationshipRepository(database).remoteParentDaemonIds())) {
+      for (const [threadId, parentDaemonId] of Object.entries(relationships.remoteParentDaemonIds())) {
         networked.set(threadId, [...new Set([...networked.get(threadId) ?? [], parentDaemonId])].sort());
       }
       for (const [threadId, networkDaemonIds] of networked) {

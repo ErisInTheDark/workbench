@@ -54,6 +54,8 @@ export default class WorkbenchCoreNetworkFeature {
     });
     this.subagents = {
       self: () => this.relay.self(),
+      reachable: () => new Set(this.relay.reachable().keys()),
+      subscribeReachable: listener => this.relay.subscribePresence(listener),
       resolveFolder: async (caller, address, signal) => {
         const target = await access.resolveOne({ kind: "folder", address, callerProjectId: caller.projectId }, signal);
         if (target.kind !== "folder") throw new Error(`${address} is not a folder.`);
