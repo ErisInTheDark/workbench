@@ -3,7 +3,7 @@
  * - WorkbenchShellTabFrameProps: the strip's facts for one tab: destination, focus, preview state and its actions.
  * - default WorkbenchShellTab: one shell tab pill; a link to its destination (real on pointers), italic while it is the
  *   preview tab, with a close control (an amber asterisk while unsaved), middle-click close, double-click or double-tap to
- *   keep open, a right-click or hold menu and optional hover content.
+ *   keep open, a right-click or hold menu, optional hover content, and spring-loaded switching under drags.
  */
 "use client";
 
@@ -12,6 +12,7 @@ import { useRef, type ReactNode } from "react";
 import RouteLink from "../../ui/RouteLink";
 import type { TooltipAttributes } from "../../ui/tooltip-attributes";
 import ContextMenuCapability from "../ContextMenuCapability";
+import useSpringLoadTarget from "../drag/use-spring-load-target";
 import type { WorkbenchContextMenuAction } from "../WorkbenchContextMenuContext";
 import { AsteriskIcon, XIcon } from "../workbench-icons";
 import { isWorkbenchTabDoubleTap, type WorkbenchTabTap } from "./workbench-tab-gestures";
@@ -42,6 +43,8 @@ export default function WorkbenchShellTab({
   hover?: TooltipAttributes;
 }) {
   const lastTap = useRef<WorkbenchTabTap | null>(null);
+  // A drag resting on another tab switches to it, as a tap would, so it can drop there.
+  const springLoad = useSpringLoadTarget<HTMLAnchorElement>({ disabled: selected });
   const activateTwice = () => {
     if (preview) onKeepOpen();
     else if (selected) onSelectedActivate?.();
@@ -70,6 +73,7 @@ export default function WorkbenchShellTab({
       onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}
     >
       <RouteLink
+        ref={springLoad}
         aria-selected={selected}
         className={`
           grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-1.5 rounded-md outline-none

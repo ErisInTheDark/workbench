@@ -141,6 +141,25 @@
   ):not(:hover, :focus-within) {
     opacity: 0.4;
   }
+
+  /* A drag resting on a spring-loaded target (row, tab, closed folder, pane edge) pulses it until it opens. */
+  [data-spring-armed] {
+    animation: spring-armed 350ms ease-in-out infinite alternate;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    [data-spring-armed] {
+      animation: none;
+      box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent);
+    }
+  }
+}
+
+@keyframes spring-armed {
+  to {
+    background-color: color-mix(in srgb, var(--accent) 12%, transparent);
+    box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent);
+  }
 }
 
 /* Long lists skip layout and paint for rows off screen; `auto` remembers each row's real height once it has rendered. */

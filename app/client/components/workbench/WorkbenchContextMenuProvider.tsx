@@ -1,21 +1,38 @@
 /*
  * Exports:
  * - default WorkbenchContextMenuProvider: own, refresh, and render the active document context menu; an open thread-list
- *   menu holds sidebar placement so its row stays under it.
+ *   menu holds sidebar placement so its row stays under it. On touch it locks scrolling under fired holds and lets a hold
+ *   on a control show its rich hover card.
  */
 "use client";
 
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { ROUTE_HREF_ATTRIBUTE } from "../../workbench/navigation/browser-navigation";
+import { readDelegatedTooltip, tooltipAnchorChain } from "../ui/tooltip-attributes";
+import { contributeTouchPress, installTouchPressScrollLock, isTouchPressTaken } from "../ui/touch-press";
 import WorkbenchClientContext from "./workbench-client-context";
 import WorkbenchContextMenuContext, {
   type WorkbenchContextMenuController,
+  type WorkbenchContextMenuDefinition,
   type WorkbenchContextMenuRequest,
 } from "./WorkbenchContextMenuContext";
 import WorkbenchContextMenuSurface from "./WorkbenchContextMenuSurface";
 
 interface ActiveWorkbenchContextMenu extends WorkbenchContextMenuRequest {
   generation: number;
+}
+
+const HOVER_CARD_MENU: WorkbenchContextMenuDefinition = { id: "hover-card", items: [], label: "Details" };
+const CONTROL_SELECTOR = `a,button,[role='button'],[role='link'],[${ROUTE_HREF_ATTRIBUTE}]`;
+
+/**
+ * The outermost rich hover card around a pressed control, which touch cannot hover. Plain text labels and anything in
+ * running text or fields stay with the platform: holding there selects text or belongs to the control's own hold.
+ */
+function richTooltipAnchorOnControl(target: EventTarget | null) {
+  if (!(target instanceof Element) || !target.closest(CONTROL_SELECTOR) || target.closest("input,textarea,[contenteditable='true']")) return null;
+  return tooltipAnchorChain(target).find(anchor => typeof readDelegatedTooltip(anchor)?.content === "object") ?? null;
 }
 
 export default function WorkbenchContextMenuProvider ({ children }: { children: ReactNode }) {
@@ -49,6 +66,24 @@ export default function WorkbenchContextMenuProvider ({ children }: { children: 
     });
   }, []);
 
+  useEffect(() => installTouchPressScrollLock(), []);
+  useEffect(() => {
+    const offerHoverCard = (event: PointerEvent) => {
+      if (event.pointerType !== "touch" || isTouchPressTaken(event)) return;
+      const anchor = richTooltipAnchorOnControl(event.target);
+      if (!anchor) return;
+      contributeTouchPress(event, {
+        lift: anchor,
+        menu: ({ lift, x, y }) => {
+          openContextMenu({ lift, menu: HOVER_CARD_MENU, x, y });
+          return true;
+        },
+      });
+    };
+    window.addEventListener("pointerdown", offerHoverCard);
+    return () => window.removeEventListener("pointerdown", offerHoverCard);
+  }, [openContextMenu]);
+
   const controller = useMemo<WorkbenchContextMenuController>(() => ({
     closeContextMenu,
     openContextMenu,
@@ -61,6 +96,7 @@ export default function WorkbenchContextMenuProvider ({ children }: { children: 
       {activeContextMenu ? (
         <WorkbenchContextMenuSurface
           generation={activeContextMenu.generation}
+          lift={activeContextMenu.lift}
           menu={activeContextMenu.menu}
           onClose={closeContextMenu}
           x={activeContextMenu.x}

@@ -13,7 +13,7 @@ import {
   type KeyboardEvent, type PointerEvent, type ReactNode,
 } from "react";
 
-import useLongPress from "../../ui/use-long-press";
+import { contributeTouchPress } from "../../ui/touch-press";
 import WorkbenchContextMenuContext, { type WorkbenchContextMenuDefinition } from "../WorkbenchContextMenuContext";
 import type { TextFileEditOptions } from "../../../workbench/file/TextFileDocumentController";
 import { analyzeSvgSegments, type SvgRootSegment } from "../../../workbench/svg/svg-analysis";
@@ -196,7 +196,11 @@ export default function WorkbenchSvgCanvas({
     }
     menus.openContextMenu({ menu: selectionMenu(target), ...point });
   }
-  const hold = useLongPress(openSelectionMenu, tool !== "select");
+  /** A touch hold opens the selection menu; the canvas is too big to lift into it. */
+  const offerHoldMenu = (event: PointerEvent<Element>) => {
+    if (tool !== "select") return;
+    contributeTouchPress(event.nativeEvent, { lift: null, menu: (point) => { openSelectionMenu(point); return true; } });
+  };
   const root = document.root;
   const viewBox = useMemo(() => readSvgViewBox(root), [root]);
   const preserveAspectRatio = root.attributes.find(attribute => attribute.name === "preserveAspectRatio")?.value ?? "xMidYMid meet";
@@ -389,7 +393,7 @@ export default function WorkbenchSvgCanvas({
     event.stopPropagation();
     event.preventDefault();
     menuTarget.current = { kind: "segment", key, before: selection };
-    hold.onPointerDown(event);
+    offerHoldMenu(event);
     if (event.shiftKey) {
       // Lucide's gesture: with nothing selected, Shift-click takes the whole element; otherwise it toggles one segment.
       const element = document.elements[Number(key.split(":")[0])];
@@ -469,7 +473,7 @@ export default function WorkbenchSvgCanvas({
   function handlePointerDown(event: PointerEvent<HTMLDivElement>) {
     if (tool === "select") menuTarget.current = menuTargetAt(event.nativeEvent, selection);
     if (event.button !== 0) return;
-    if (tool === "select") hold.onPointerDown(event);
+    offerHoldMenu(event);
     frameRef.current?.focus({ preventScroll: true });
     const point = clientToRoot(event.clientX, event.clientY);
     const at = snapped(point, event.altKey);
@@ -535,7 +539,6 @@ export default function WorkbenchSvgCanvas({
   }
 
   function handlePointerMove(event: PointerEvent<HTMLDivElement>) {
-    hold.onPointerMove(event);
     const point = clientToRoot(event.clientX, event.clientY);
     if (tool !== "select") setPointer(snapped(point, event.altKey));
     const drag = dragRef.current;
@@ -597,8 +600,6 @@ export default function WorkbenchSvgCanvas({
   }
 
   function handlePointerEnd(event: PointerEvent<HTMLDivElement>) {
-    if (event.type === "pointercancel") hold.onPointerCancel(event);
-    else hold.onPointerUp(event);
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     dragRef.current = null;
@@ -805,7 +806,6 @@ export default function WorkbenchSvgCanvas({
       `}
       onDoubleClick={() => { if (penRef.current) finishPen(); }}
       onContextMenu={event => {
-        hold.onContextMenu(event);
         if (event.defaultPrevented || tool !== "select") return;
         event.preventDefault();
         openSelectionMenu({ x: event.clientX, y: event.clientY });

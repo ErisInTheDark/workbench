@@ -13,6 +13,8 @@ import {
   type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type TransitionEvent,
 } from "react";
 
+import { claimTouchPress } from "./touch-press";
+
 type HoldSource = "keyboard" | "pointer";
 
 export interface HoldToConfirmHandlers {
@@ -145,6 +147,8 @@ export default function useHoldToConfirm(holdMs: number | null | undefined, disa
       onPointerDown: (event: ReactPointerEvent<HTMLButtonElement>) => {
         handlers.onPointerDown?.(event);
         if (event.defaultPrevented || event.button !== 0 || !event.isPrimary) return;
+        // Holding here confirms, so no menu or drag around the button may take the same press.
+        if (enabled) claimTouchPress(event.nativeEvent);
         beginHold("pointer");
       },
       onPointerUp: (event: ReactPointerEvent<HTMLButtonElement>) => {

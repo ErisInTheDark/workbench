@@ -6,6 +6,7 @@
  * - useWorkbenchProjectNavigation: bind public href generation (path plus tab strip) to the mounted project navigator, re-rendering when its addresses change.
  * - useWorkbenchNavigate: push or replace a destination through the same hrefs links render; one stable action.
  * - useWorkbenchSwapTab: turn the focused tab into another destination in place, as a new history entry; one stable action.
+ * - useWorkbenchSwapTabHref: the href that swap pushes, for links.
  */
 import { useCallback, useContext, useMemo, useSyncExternalStore } from "react";
 import useStableAction from "../../components/workbench/use-stable-action";
@@ -78,17 +79,30 @@ export function useWorkbenchProjectNavigation(explicitClient?: WorkbenchClientCo
   }, [navigation, current, currentTab, search, strip, revision]);
 }
 
+/** The focused tab becomes the destination in the strip, in place. */
+function useSwapTabOptions(explicitClient?: WorkbenchClientController) {
+  const { current, currentTab, navigation, strip } = useWorkbenchNavigationState(explicitClient);
+  return useCallback((route: WorkbenchRoute): WorkbenchNavigateOptions => {
+    const next = navigation.tabFor(route, current);
+    return next && currentTab ? { tab: { strip: WorkbenchTabStrip.replace(strip, currentTab, next) } } : {};
+  }, [current, currentTab, navigation, strip]);
+}
+
 /**
  * Turn the focused tab into another destination in place (a file into its folder index, a document into its sibling),
  * as a new history entry so back returns to it.
  */
 export function useWorkbenchSwapTab(explicitClient?: WorkbenchClientController) {
-  const { current, currentTab, navigation, strip } = useWorkbenchNavigationState(explicitClient);
+  const options = useSwapTabOptions(explicitClient);
   const navigate = useWorkbenchNavigate(explicitClient);
-  return useStableAction((route: WorkbenchRoute) => {
-    const next = navigation.tabFor(route, current);
-    navigate(route, next && currentTab ? { tab: { strip: WorkbenchTabStrip.replace(strip, currentTab, next) } } : {});
-  });
+  return useStableAction((route: WorkbenchRoute) => navigate(route, options(route)));
+}
+
+/** The href `useWorkbenchSwapTab` pushes, for links that swap the tab when clicked and open elsewhere when middle-clicked. */
+export function useWorkbenchSwapTabHref(explicitClient?: WorkbenchClientController) {
+  const options = useSwapTabOptions(explicitClient);
+  const href = useWorkbenchProjectNavigation(explicitClient);
+  return useCallback((route: WorkbenchRoute) => href(route, options(route)), [href, options]);
 }
 
 /** Stable across url changes, so effects and memos can depend on it; it always navigates from the latest url. */

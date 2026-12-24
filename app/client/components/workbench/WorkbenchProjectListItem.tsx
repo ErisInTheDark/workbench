@@ -1,8 +1,8 @@
 /*
  * Exports:
  * - default WorkbenchProjectListItem: canonical compact project row with status counts or a ticking relative time (easing
- *   between them), an optional context menu and an optional locked (always selected) state, or a non-navigating preview of
- *   the same row that keeps its project tooltip.
+ *   between them), an optional context menu, an optional locked (always selected) state and spring-loaded selection under
+ *   drags, or a non-navigating preview of the same row that keeps its project tooltip.
  */
 "use client";
 
@@ -10,6 +10,8 @@ import type { MouseEvent } from "react";
 import { createLogicalProjectRoute, createProjectRoute } from "workbench-shared/workbench/navigation/workbench-route";
 import { isDaemonProject } from "workbench-shared/workbench/project/workbench-project-projection";
 import { isPlainLinkClick } from "../../workbench/navigation/browser-navigation";
+import { isWorkbenchThreadRowDragPayload } from "../../workbench/layout/workbench-drag";
+import useSpringLoadTarget from "./drag/use-spring-load-target";
 import useRouteLink from "../../workbench/navigation/use-route-link";
 import { useWorkbenchProjectNavigation } from "../../workbench/navigation/use-workbench-project-navigation";
 import type { DisplaySidebarProject, LogicalSidebarProject, ProjectSidebarProject } from "./project-sidebar-groups";
@@ -131,10 +133,16 @@ function ProjectRow({
   const name = logical ? project.label : project.name || project.id;
   const linkLabel = role === "option" ? `Open ${name}` : locked ? `${name}, always selected for chats` : `${selected ? "Deselect" : "Select"} ${name}`;
   const routeLink = useRouteLink(href ?? projectHref(logical ? createLogicalProjectRoute(project.id) : createProjectRoute(project.id)));
+  // A drag resting on an unselected project selects it, as a tap would, so its threads come within reach.
+  const springLoad = useSpringLoadTarget<HTMLDivElement>({
+    disabled: locked || selected,
+    enabled: payload => !isWorkbenchThreadRowDragPayload(payload),
+    open: element => element.querySelector<HTMLElement>(":scope > a")?.click(),
+  });
   const row = (
       <div
         className="group/project-row relative isolate m-0 min-h-11 rounded-[0.8rem] md:min-h-0"
-        {...tooltip(showTooltip ? <ProjectTooltipContent entry={entry} /> : null, { interactive: true, placement: "right" })}
+        {...tooltip(showTooltip ? <ProjectTooltipContent entry={entry} /> : null, { interactive: true, placement: "right", ref: springLoad })}
       >
         <svg
           aria-hidden="true"

@@ -1,11 +1,13 @@
 /*
  * Exports:
- * - default ProjectFilePath: render a project-relative file path pill or file-open button, disambiguated and opened through
- *   the contextual project unless given its own paths or project. Keywords: project path, display, button.
+ * - default ProjectFilePath: render a project-relative file path pill, file link (files opening inside Workbench) or
+ *   file-open button, disambiguated and opened through the contextual project unless given its own paths or project.
  */
 "use client";
 
 import { useFile } from "../../workbench/file/use-file";
+import { isPlainLinkClick } from "../../workbench/navigation/browser-navigation";
+import RouteLink from "../ui/RouteLink";
 import { tooltip } from "../ui/tooltip-attributes";
 
 import {
@@ -57,7 +59,7 @@ export default function ProjectFilePath ({
   const projectId = givenProjectId === undefined ? project?.id ?? null : givenProjectId;
   // Given paths are their own list; otherwise the contextual project's indexed file list disambiguates.
   const inherits = disambiguationIndex === undefined && disambiguationPaths === undefined;
-  const { display, isFileControl, open } = useFile({
+  const { display, href, isFileControl, open } = useFile({
     absolutePath,
     columnNumber,
     displayOptions: {
@@ -97,16 +99,39 @@ export default function ProjectFilePath ({
   );
 
   if (exists && isFileControl) {
+    const fileData = {
+      "data-project-file-column-number": columnNumber ?? undefined,
+      "data-project-file-line-number": lineNumber ?? undefined,
+      "data-project-file-project-id": projectId ?? undefined,
+      "data-project-file-absolute-path": absolutePath ?? undefined,
+      "data-project-file-relative-path": openPath ?? path,
+      "data-thread-summary-action": "true",
+    };
+    // A file opening inside Workbench is a link, so a middle-click opens it in a new tab; a plain click still opens it here.
+    if (href) {
+      return (
+        <RouteLink
+          className={controlClassName}
+          draggable={false}
+          href={href}
+          {...fileData}
+          onClick={(event) => {
+            event.stopPropagation();
+            if (!isPlainLinkClick(event)) return;
+            event.preventDefault();
+            open();
+          }}
+          {...hover}
+        >
+          {content}
+        </RouteLink>
+      );
+    }
     return (
       <button
         type="button"
         className={joinClasses(controlClassName, "border-0 text-left")}
-        data-project-file-column-number={columnNumber ?? undefined}
-        data-project-file-line-number={lineNumber ?? undefined}
-        data-project-file-project-id={projectId}
-        data-project-file-absolute-path={absolutePath ?? undefined}
-        data-project-file-relative-path={openPath ?? path}
-        data-thread-summary-action="true"
+        {...fileData}
         onClick={(event) => {
           event.preventDefault();
           event.stopPropagation();

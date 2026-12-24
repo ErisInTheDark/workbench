@@ -6,7 +6,7 @@
  * - WorkbenchContextMenuSeparator: menu section divider.
  * - WorkbenchContextMenuChecklistTree/WorkbenchContextMenuChecklistItem: scrollable grouped checkbox tree.
  * - WorkbenchContextMenuItem: supported menu rows.
- * - WorkbenchContextMenuDefinition/WorkbenchContextMenuRequest: document context-menu content and placement contracts.
+ * - WorkbenchContextMenuDefinition/WorkbenchContextMenuRequest: document context-menu content, placement and lifted-element contracts.
  * - WorkbenchContextMenuController: controller exposed to context-menu capabilities.
  * - useWorkbenchContextMenu: read the canonical document context-menu controller.
  * - default WorkbenchContextMenuContext: canonical React context shared by the provider and consumers.
@@ -15,6 +15,7 @@
 
 import { createContext, useContext, type ReactNode } from "react";
 
+import type { TouchPressLift } from "../ui/touch-press";
 import type { WorkbenchThreadStatusControlTone } from "./workbench-thread-status-colors";
 
 export interface WorkbenchContextMenuAction {
@@ -84,6 +85,8 @@ export interface WorkbenchContextMenuDefinition {
 }
 
 export interface WorkbenchContextMenuRequest {
+  /** A touch hold raises the held element, and the hover content under the finger, above the menu's items. */
+  lift?: TouchPressLift | null;
   menu: WorkbenchContextMenuDefinition;
   x: number;
   y: number;

@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default MobilePaneTrack: present finger-follow navigation between the mobile explorer and editor panes, and a slide-then-navigate action for pane buttons; the sidebar opens over the current route so its main pane stays mounted.
+ * - default MobilePaneTrack: present finger-follow navigation between the mobile explorer and editor panes, and a slide-then-navigate action for pane buttons; the sidebar opens over the current route so its main pane stays mounted. During a drag, a spring-loaded screen edge slides to the other pane.
  */
 "use client";
 
@@ -10,6 +10,8 @@ import MobilePaneSwipeController, { type MobilePaneDestination } from "../../wor
 import { useWorkbenchNavigate } from "../../workbench/navigation/use-workbench-project-navigation";
 import { MOBILE_MEDIA_QUERY, mobileSidebarHref, type MobilePane } from "../../workbench/state/mobile-pane-url-state";
 import useMediaQuery from "../../workbench/dom/layout/use-media-query";
+import useSpringLoadTarget from "./drag/use-spring-load-target";
+import { useWorkbenchDrag } from "./drag/workbench-drag-context";
 
 const BLOCKED_TARGETS = "input,textarea,select,button,a,label,summary,[contenteditable],[role='button'],[role='link'],[role='textbox'],[role='combobox'],[role='slider'],[role='spinbutton'],[role='switch']";
 
@@ -65,6 +67,14 @@ export default function MobilePaneTrack({ children, pane, route, slideRef }: {
   const pendingNavigation = useRef<MobilePaneDestination | null>(null);
   const pendingNavigationFrame = useRef<number | null>(null);
   const previousRoute = useRef(route);
+  const dragPayload = useWorkbenchDrag.activePayload();
+  // A drag resting on the screen edge slides to the other pane, so it can drop there.
+  const edgeToOtherPane = useSpringLoadTarget<HTMLDivElement>({
+    open: () => {
+      const destination = pane === "editor" ? "sidebar" : controller.editorRoute();
+      if (destination) slideTo(destination);
+    },
+  });
 
   const cancelPendingNavigation = () => {
     pendingNavigation.current = null;
@@ -207,10 +217,25 @@ export default function MobilePaneTrack({ children, pane, route, slideRef }: {
 
   if (slideRef) slideRef.current = isMobile ? slideTo : null;
 
+  const otherPane = pane === "editor" ? "sidebar" : controller.editorRoute();
   const transform = motion
     ? `translateX(${motion.positionPx}px)`
     : pane === "explorer" ? "translateX(0)" : "translateX(-50%)";
   return (
+    <>
+    {/* Outside the track: a transformed ancestor would pin a fixed edge to the track instead of the screen. */}
+    {isMobile && dragPayload && otherPane ? (
+      <div
+        ref={edgeToOtherPane}
+        aria-hidden="true"
+        className={`
+          fixed inset-y-0 z-40 w-6 md:hidden
+          ${pane === "editor"
+            ? "left-0 bg-[linear-gradient(to_right,color-mix(in_srgb,var(--accent)_28%,transparent),transparent)]"
+            : "right-0 bg-[linear-gradient(to_left,color-mix(in_srgb,var(--accent)_28%,transparent),transparent)]"}
+        `}
+      />
+    ) : null}
     <div
       ref={trackRef}
       className={`
@@ -240,5 +265,6 @@ export default function MobilePaneTrack({ children, pane, route, slideRef }: {
     >
       {children}
     </div>
+    </>
   );
 }

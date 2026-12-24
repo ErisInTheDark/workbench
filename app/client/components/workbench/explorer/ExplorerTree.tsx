@@ -1,15 +1,17 @@
 /*
  * Exports:
  * - default ExplorerTree: the selected folder's recursive file tree with current, modified (named on the row's hover), change-count
- *   and new-draft state; folders and files carry their context menus. Folders opening and closing, and entries arriving, leaving or
- *   moving, animate.
+ *   and new-draft state; folders and files carry their context menus, and files opening inside Workbench are links. Folders
+ *   opening and closing, and entries arriving, leaving or moving, animate.
  */
 "use client";
 
 import { useMemo, type MouseEvent } from "react";
 
 import type { ChangeSummary, TreeNode } from "workbench-shared/types";
+import { isPlainLinkClick } from "../../../workbench/navigation/browser-navigation";
 import IconButton from "../../ui/IconButton";
+import RouteLink from "../../ui/RouteLink";
 import StateTooltip, { type TooltipState } from "../../ui/StateTooltip";
 import { tooltip } from "../../ui/tooltip-attributes";
 import ChevronIcon from "../ChevronIcon";
@@ -112,6 +114,7 @@ function ExplorerChangeSummary({ summary }: { summary: ChangeSummary | null }) {
 
 export default function ExplorerTree({
   currentPath,
+  fileHref,
   getNodeContextMenu,
   isFileOpenable,
   newFileDraftPaths,
@@ -120,6 +123,8 @@ export default function ExplorerTree({
   onOpenFile,
 }: {
   currentPath: string;
+  /** Where a file opens inside Workbench, if it does. */
+  fileHref: (path: string) => string | undefined;
   getNodeContextMenu: (node: TreeNode) => WorkbenchContextMenuDefinition | null;
   isFileOpenable: (path: string) => boolean;
   /** Unsaved new files, shown in their folders until they are saved under a name or discarded. */
@@ -191,33 +196,56 @@ export default function ExplorerTree({
           const isNewDraft = newFileDraftPaths.has(node.path);
           const isOpenable = isFileOpenable(node.path);
           const isCurrent = node.path === currentPath;
+          // Files opening inside Workbench are links, so a middle-click opens them in a new browser tab.
+          const href = isOpenable && !isNewDraft ? fileHref(node.path) : undefined;
+          const rowProps = {
+            "data-role": "tree-button",
+            ...tooltip(!isOpenable || isNewDraft || isModified
+              ? <ExplorerRowStates folder={false} modified={isModified} newDraft={isNewDraft} openable={isOpenable} /> : null,
+              { placement: "right" }),
+            "aria-current": isCurrent ? "page" as const : undefined,
+            className: `
+              ${workbenchOptionRowClassName} max-w-full
+              ${isCurrent ? `${workbenchOptionSelectedClassName} font-semibold text-text`
+                : `border-transparent text-fg/muted ${isOpenable ? `${workbenchOptionHoverClassName} hover:text-text` : ""}`}
+            `,
+          };
+          const rowContent = <>
+            <span data-role="tree-spacer" aria-hidden="true" className="flex size-[1.1rem] shrink-0 items-center justify-center">
+              <FileKindIcon path={node.path} size={16} />
+            </span>
+            <span data-role="tree-label" className={`min-w-0 truncate ${isNewDraft ? "italic" : ""}`} {...tooltip(node.name, { whenClipped: true })}>{node.name}</span>
+            <ExplorerModifiedDot hidden={!isModified} />
+            <ExplorerChangeSummary summary={changeSummary} />
+          </>;
           return (
             <li key={`${node.type}:${node.path}`} className="m-0 list-none" {...item}>
               <ContextMenuCapability menu={getNodeContextMenu(node)}>
                 <div className="flex min-w-0 items-center gap-2">
-                  <button
-                    data-role="tree-button"
-                    type="button"
-                    aria-disabled={!isOpenable}
-                    disabled={!isOpenable}
-                    {...tooltip(!isOpenable || isNewDraft || isModified
-                      ? <ExplorerRowStates folder={false} modified={isModified} newDraft={isNewDraft} openable={isOpenable} /> : null,
-                      { placement: "right" })}
-                    aria-current={isCurrent ? "page" : undefined}
-                    className={`
-                      ${workbenchOptionRowClassName} max-w-full
-                      ${isCurrent ? `${workbenchOptionSelectedClassName} font-semibold text-text`
-                        : `border-transparent text-fg/muted ${isOpenable ? `${workbenchOptionHoverClassName} hover:text-text` : ""}`}
-                    `}
-                    onClick={() => { if (isOpenable) onOpenFile(node.path); }}
-                  >
-                    <span data-role="tree-spacer" aria-hidden="true" className="flex size-[1.1rem] shrink-0 items-center justify-center">
-                      <FileKindIcon path={node.path} size={16} />
-                    </span>
-                    <span data-role="tree-label" className={`min-w-0 truncate ${isNewDraft ? "italic" : ""}`} {...tooltip(node.name, { whenClipped: true })}>{node.name}</span>
-                    <ExplorerModifiedDot hidden={!isModified} />
-                    <ExplorerChangeSummary summary={changeSummary} />
-                  </button>
+                  {href ? (
+                    <RouteLink
+                      {...rowProps}
+                      draggable={false}
+                      href={href}
+                      onClick={(event) => {
+                        if (!isPlainLinkClick(event)) return;
+                        event.preventDefault();
+                        onOpenFile(node.path);
+                      }}
+                    >
+                      {rowContent}
+                    </RouteLink>
+                  ) : (
+                    <button
+                      {...rowProps}
+                      type="button"
+                      aria-disabled={!isOpenable}
+                      disabled={!isOpenable}
+                      onClick={() => { if (isOpenable) onOpenFile(node.path); }}
+                    >
+                      {rowContent}
+                    </button>
+                  )}
                 </div>
               </ContextMenuCapability>
             </li>

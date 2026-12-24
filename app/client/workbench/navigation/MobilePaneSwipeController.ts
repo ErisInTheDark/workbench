@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - MobilePaneDestination: where a finished swipe goes, the sidebar over the current route or a remembered editor route.
- * - default MobilePaneSwipeController: recognise guarded mobile pane swipes and remember the last editor route.
+ * - default MobilePaneSwipeController: recognise guarded mobile pane swipes and remember the last editor route (`editorRoute`).
  */
 
 import type { WorkbenchRoute } from "workbench-shared/workbench/navigation/workbench-route";
@@ -94,6 +94,9 @@ export default class MobilePaneSwipeController {
     if (active.pane === "explorer" && dx < 0) return this.lastEditorRoute;
     return null;
   }
+
+  /** Where leaving the sidebar for the editor goes: the last editor route, if there has been one. */
+  editorRoute() { return this.lastEditorRoute; }
 
   cancel() { this.active = null; }
 

@@ -1,12 +1,14 @@
 /*
  * Exports:
  * - default WorkbenchThreadListItem: render a thread row or disclosure body with shared status (optionally led by a label), the details its
- *   status shows per the thread details setting, optional action slot, navigation and context menu.
+ *   status shows per the thread details setting, optional action slot, navigation, context menu (holds lift the whole row)
+ *   and spring-loaded opening under drags.
  * - WorkbenchPendingThreadListItem: render a placed draft's title and activity with a loading status until its presentation draft lands.
  * Status derivation is shared through thread-entry-presentation.
  */
 "use client";
 
+import { useCallback, useRef } from "react";
 import type { ComponentType, CSSProperties, DragEventHandler, KeyboardEvent as ReactKeyboardEvent, MouseEvent, PointerEvent, ReactNode, Ref } from "react";
 
 import type { WorkbenchLogicalProject, WorkbenchProjectOption } from "workbench-shared/types";
@@ -39,6 +41,8 @@ import WorkbenchDraftTitleIcons from "./WorkbenchDraftTitleIcons";
 import { useWorkbenchSubagentClaims } from "./use-workbench-subagent-claims";
 import type { WorkbenchContextMenuDefinition } from "./WorkbenchContextMenuContext";
 import { isPlainLinkClick } from "../../workbench/navigation/browser-navigation";
+import { isWorkbenchThreadRowDragPayload } from "../../workbench/layout/workbench-drag";
+import useSpringLoadTarget from "./drag/use-spring-load-target";
 import useRouteLink from "../../workbench/navigation/use-route-link";
 import { tooltip } from "../ui/tooltip-attributes";
 import WorkbenchRelativeTime from "./WorkbenchRelativeTime";
@@ -214,6 +218,22 @@ export default function WorkbenchThreadListItem({
 }) {
   const rowLink = useRouteLink(href, { role, tabIndex });
   const actionLink = useRouteLink(actionOverride?.href);
+  // The row is what a hold lifts, and a drag resting on it opens it as a tap on its link would. A dragged row gets the
+  // row's folder and wait actions instead.
+  const containerRef = useRef<HTMLElement | null>(null);
+  const springLoad = useSpringLoadTarget<HTMLElement>({
+    disabled: presentation !== "row",
+    enabled: payload => !isWorkbenchThreadRowDragPayload(payload),
+    open: element => element.querySelector<HTMLElement>(":scope > span > a[data-workbench-sidebar-thread-link]")?.click(),
+  });
+  const container = useCallback((element: HTMLElement | null) => {
+    containerRef.current = element;
+    const unregister = springLoad(element);
+    return () => {
+      containerRef.current = null;
+      unregister?.();
+    };
+  }, [springLoad]);
   const composerDraft = useWorkbenchComposerDraftPresence(
     projectId,
     entry.entryKind === "draft" ? null : entry.threadId,
@@ -308,6 +328,7 @@ export default function WorkbenchThreadListItem({
   const Container = presentation === "disclosure-summary" ? "div" : "li";
   return (
     <Container
+      ref={container}
       className={`
         group/thread-row relative isolate m-0 min-h-11 list-none md:min-h-0
         transition-opacity duration-surface ease-surface motion-reduce:transition-none
@@ -323,7 +344,7 @@ export default function WorkbenchThreadListItem({
         className={`z-0 transition-opacity duration-surface ease-surface motion-reduce:transition-none ${statusClassName} ${selected ? "opacity-100 duration-surface-exit" : `opacity-0${isDragActive ? "" : " group-hover/thread-row:(opacity-100 duration-surface-exit) group-has-[:focus-visible]/thread-row:(opacity-100 duration-surface-exit)"}`}`}
         dashed={hasDashedBorder} fill="color-mix(in srgb, var(--text) 4%, transparent)" strokeOpacity={strokeOpacity}
       /> : null}
-      {presentation === "row" ? <ContextMenuCapability menu={contextMenu}>
+      {presentation === "row" ? <ContextMenuCapability lift={containerRef} menu={contextMenu}>
           <a
             data-workbench-sidebar-thread-link="true"
             {...tooltip(isDragActive || !(showTooltip || trailing === undefined) ? null : showTooltip

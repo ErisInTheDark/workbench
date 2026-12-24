@@ -3,14 +3,16 @@
  * - WorkbenchContextMenuSurfaceProps: active menu placement and dismissal inputs.
  * - selectWorkbenchContextMenuControl: dispatch an enabled grouped control with its dismissal policy.
  * - default WorkbenchContextMenuSurface: render action rows (optionally hold-to-confirm), separators, accessible grouped icon
- *   controls and checklist trees.
+ *   controls and checklist trees, under a touch hold's lifted element and its hover content.
  */
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 import { getWorkbenchThreadStatusControlClassName } from "./workbench-thread-status-colors";
 import HoldConfirmationRail from "../ui/HoldConfirmationRail";
+import LiftedElement from "../ui/LiftedElement";
+import { TOUCH_PRESS_SCROLLABLE_ATTRIBUTE, type TouchPressLift } from "../ui/touch-press";
 import useHoldToConfirm from "../ui/use-hold-to-confirm";
 import type {
   WorkbenchContextMenuAction, WorkbenchContextMenuControl, WorkbenchContextMenuControlGroup, WorkbenchContextMenuDefinition,
@@ -18,12 +20,13 @@ import type {
 import WorkbenchMenuSurface from "./WorkbenchMenuSurface";
 import WorkbenchMenuAction from "./WorkbenchMenuAction";
 import { WorkbenchCheckboxMarker } from "./WorkbenchCheckbox";
-import { tooltip } from "../ui/tooltip-attributes";
+import { readDelegatedTooltip, tooltip, tooltipAnchorChain } from "../ui/tooltip-attributes";
 
 const CONTEXT_MENU_VIEWPORT_PADDING = 8;
 
 export interface WorkbenchContextMenuSurfaceProps {
   generation: number;
+  lift?: TouchPressLift | null;
   menu: WorkbenchContextMenuDefinition;
   onClose: () => void;
   x: number;
@@ -87,6 +90,7 @@ function ContextMenuActionRow({ action, onClose }: { action: WorkbenchContextMen
 
 export default function WorkbenchContextMenuSurface({
   generation,
+  lift = null,
   menu,
   onClose,
   x,
@@ -111,6 +115,9 @@ export default function WorkbenchContextMenuSurface({
   }, [generation, x, y]);
 
   useEffect(() => {
+    // The finger that held the menu open is still down and wobbles; only a touch begun after opening means scrolling away.
+    const freshTouches = new Set<number>();
+
     function handlePointerDown(event: PointerEvent) {
       const target = event.target as Node;
       if (backdropRef.current?.contains(target)) return;
@@ -121,23 +128,46 @@ export default function WorkbenchContextMenuSurface({
       if (event.key === "Escape") onClose();
     }
 
+    function handleTouchStart(event: TouchEvent) {
+      for (const touch of Array.from(event.changedTouches)) freshTouches.add(touch.identifier);
+    }
+
+    function handleTouchEnd(event: TouchEvent) {
+      for (const touch of Array.from(event.changedTouches)) freshTouches.delete(touch.identifier);
+    }
+
     function handleScrollIntent(event: TouchEvent | WheelEvent) {
-      if (!menuRef.current?.contains(event.target as Node)) onClose();
+      if (menuRef.current?.contains(event.target as Node)) return;
+      if ("changedTouches" in event && !Array.from(event.changedTouches).some(touch => freshTouches.has(touch.identifier))) return;
+      onClose();
     }
 
     window.addEventListener("pointerdown", handlePointerDown, true);
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("resize", onClose);
+    window.addEventListener("touchstart", handleTouchStart, { capture: true, passive: true });
+    window.addEventListener("touchend", handleTouchEnd, { capture: true, passive: true });
+    window.addEventListener("touchcancel", handleTouchEnd, { capture: true, passive: true });
     window.addEventListener("touchmove", handleScrollIntent, { capture: true, passive: true });
     window.addEventListener("wheel", handleScrollIntent, { capture: true, passive: true });
     return () => {
       window.removeEventListener("pointerdown", handlePointerDown, true);
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("resize", onClose);
+      window.removeEventListener("touchstart", handleTouchStart, true);
+      window.removeEventListener("touchend", handleTouchEnd, true);
+      window.removeEventListener("touchcancel", handleTouchEnd, true);
       window.removeEventListener("touchmove", handleScrollIntent, true);
       window.removeEventListener("wheel", handleScrollIntent, true);
     };
   }, [onClose]);
+
+  const liftedDetails = useMemo(() => lift
+    ? tooltipAnchorChain(lift.target)
+      .filter(anchor => lift.element.contains(anchor))
+      .map(anchor => readDelegatedTooltip(anchor)?.content)
+      .filter(content => content !== undefined && content !== null && content !== "")
+    : [], [lift]);
 
   return (
     <>
@@ -157,19 +187,34 @@ export default function WorkbenchContextMenuSurface({
       <WorkbenchMenuSurface
         ref={menuRef}
         aria-label={menu.label}
+        {...{ [TOUCH_PRESS_SCROLLABLE_ATTRIBUTE]: "" }}
         className={`
           left-(--context-menu-left) top-(--context-menu-top)
           min-w-48 max-w-[min(18rem,calc(100vw-1rem))]
           pb-[calc(0.25rem+min(0.75rem,var(--workbench-safe-area-bottom,0px)))]
           coarse-touch:bottom-0 coarse-touch:left-0 coarse-touch:right-0 coarse-touch:top-auto
-          coarse-touch:w-full coarse-touch:max-h-[50dvh] coarse-touch:max-w-none
+          coarse-touch:w-full coarse-touch:max-w-none
           coarse-touch:overflow-y-auto coarse-touch:overscroll-contain coarse-touch:rounded-b-none
+          ${lift ? "coarse-touch:max-h-[80dvh]" : "coarse-touch:max-h-[50dvh]"}
         `}
         style={{
           "--context-menu-left": `${position.left}px`,
           "--context-menu-top": `${position.top}px`,
         } as CSSProperties}
       >
+      {lift ? (
+        <div className="flex flex-col gap-2 px-2 pb-2 pt-1">
+          <LiftedElement
+            element={lift.element}
+            maxHeightPx={window.innerHeight * 0.3}
+            className="mx-auto rounded-[0.8rem] bg-(--app-bg-solid) shadow-float"
+          />
+          {liftedDetails.map((content, index) => (
+            <div key={index} className="rounded-[0.8rem] bg-fg/4 px-3 py-2 text-[0.82rem] text-text">{content}</div>
+          ))}
+        </div>
+      ) : null}
+      {lift && menu.items.length ? <div role="separator" className="mx-2 mb-1 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]" /> : null}
       {menu.items.map((item) => {
         if (item.kind === "separator") {
           return <div key={item.id} role="separator" className="mx-2 my-1 border-t border-[color-mix(in_srgb,var(--text)_10%,transparent)]" />;

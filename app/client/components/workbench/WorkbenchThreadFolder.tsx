@@ -2,13 +2,13 @@
  * Exports:
  * - default WorkbenchThreadFolder: own one home folder: a status-toned sidebar disclosure that sums its members' details,
  *   shows their projects, renames from its context menu, offers dissolving at two members, and owns its tooltip, drag,
- *   drop and hover-open lifecycle.
+ *   drop and spring-loaded opening.
  * - WorkbenchHomeFolderFacts: where a home folder sits, its projects, menu and dissolve.
- * - Local helpers: rank folder lifecycle tone, and open a selected drag target after one owned delay.
+ * - Local helpers: rank folder lifecycle tone.
  */
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 
 import type { WorkbenchLogicalProject, WorkbenchProjectOption } from "workbench-shared/types";
 import {
@@ -37,6 +37,7 @@ import type { SidebarTreeFolder } from "../../workbench/thread/sidebar-tree";
 import ContextMenuCapability from "./ContextMenuCapability";
 import type { WorkbenchContextMenuDefinition } from "./WorkbenchContextMenuContext";
 import Draggable from "./drag/Draggable";
+import useSpringLoadTarget from "./drag/use-spring-load-target";
 import { useSettings } from "./use-settings";
 import { useThread } from "./use-thread";
 import WorkbenchProjectIconStrip from "./WorkbenchProjectIconStrip";
@@ -47,8 +48,6 @@ import WorkbenchThreadListFullRowContent from "./WorkbenchThreadListFullRowConte
 import { describeThreadWait } from "./thread-entry-presentation";
 import TickText from "../ui/TickText";
 import ThreadTitleInput from "./ThreadTitleInput";
-
-const THREAD_FOLDER_HOVER_OPEN_DELAY_MS = 1_000;
 
 type FolderEntry = Exclude<WorkbenchThreadSidebarEntry, { entryKind: "subagent" }> | WorkbenchPinnedThreadSummaryEntry;
 type FolderStatusIcon = ComponentType<IconProps>;
@@ -82,15 +81,6 @@ function getFolderStatus(entries: readonly FolderEntry[], attentionLabelsByThrea
     statusClassName: getWorkbenchThreadStatusClassName(tone),
     strokeOpacity: 1,
   };
-}
-
-function FolderHoverOpenTarget({ onOpen, open, selected }: { onOpen: () => void; open: boolean; selected: boolean }) {
-  useEffect(() => {
-    if (open || !selected) return;
-    const timeoutId = window.setTimeout(onOpen, THREAD_FOLDER_HOVER_OPEN_DELAY_MS);
-    return () => window.clearTimeout(timeoutId);
-  }, [onOpen, open, selected]);
-  return null;
 }
 
 type FolderProject = WorkbenchProjectOption | WorkbenchLogicalProject;
@@ -174,11 +164,11 @@ export default function WorkbenchThreadFolder({
   const activeDragPayload = useWorkbenchDrag.activePayload();
   const isDragActive = Boolean(activeDragPayload);
   const onOpenChangeRef = useRef(onOpenChange);
-  const [isDropTargetSelected, setIsDropTargetSelected] = useState(false);
   const status = getFolderStatus(entries, attentionLabelsByThreadId);
   const latestActivityAt = entries.length ? Math.max(...entries.map((entry) => entry.activityAt)) : null;
   onOpenChangeRef.current = onOpenChange;
-  const openFromHover = useCallback(() => onOpenChangeRef.current(true), []);
+  // A drag resting on a closed folder opens it, so what it carries can reach the threads inside.
+  const springLoad = useSpringLoadTarget<HTMLDivElement>({ disabled: open, open: () => onOpenChangeRef.current(true) });
 
   useEffect(() => {
     if (!autoFocusName) return;
@@ -307,9 +297,9 @@ export default function WorkbenchThreadFolder({
             group/thread-folder relative -mx-1 transition-[margin] duration-surface ease-surface motion-reduce:transition-none
             ${open ? "my-1" : "my-0"}
           `}
+          ref={springLoad}
           draggable={draggable} onDragStart={onDragStart} onPointerDown={onPointerDown}
         >
-          <FolderHoverOpenTarget onOpen={openFromHover} open={open} selected={isDropTargetSelected} />
           <WorkbenchStatusFrame
             className={`z-20 opacity-0 transition-opacity duration-surface ease-surface motion-reduce:transition-none group-hover/thread-folder:(opacity-100 duration-surface-exit) ${status.statusClassName}`}
             dashed={status.dashed} strokeOpacity={status.strokeOpacity}
@@ -323,7 +313,6 @@ export default function WorkbenchThreadFolder({
               : "pointer-events-none absolute inset-0 z-30"}
             hoverScope="folder"
             onFolderDrop={canPrependActiveThread && onPrependThread ? onPrependThread : undefined}
-            onFolderSelectedChange={setIsDropTargetSelected}
             singleLine={heading}
             targetIdentity={null}
             targetTitle={folder.title}

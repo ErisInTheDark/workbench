@@ -85,7 +85,7 @@ export default function WorkbenchExplorerSection({ currentPath, onFileDeleted, r
   const mounted = useWorkbenchClientController().mounted;
   const controls = mounted?.controls ?? null;
   const workspace = mounted?.workspace ?? null;
-  const openFile = useContext(FileActionContext);
+  const fileActions = useContext(FileActionContext);
   const navigate = useWorkbenchNavigate();
   const { openContextMenu } = useWorkbenchContextMenu();
   const browseLocation = explorer.browseLocation ?? null;
@@ -307,7 +307,8 @@ export default function WorkbenchExplorerSection({ currentPath, onFileDeleted, r
               newFileDraftPaths={newFileDraftPaths}
               nodes={visibleTree}
               onCreateIn={(event, node) => openFolderMenu(event, node.path, node.name)}
-              onOpenFile={(path) => { void openFile?.({ path, projectId }, null); }}
+              fileHref={(path) => fileActions?.href({ path, projectId }, null)}
+              onOpenFile={(path) => { void fileActions?.open({ path, projectId }, null); }}
             />
           </nav>
         )}

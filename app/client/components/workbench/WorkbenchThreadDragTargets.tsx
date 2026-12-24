@@ -26,14 +26,6 @@ function sourceIdentity(payload: WorkbenchThreadRowDragPayload): ThreadIdentity 
   return target.kind === "provider" ? { threadId: target.threadId } : null;
 }
 
-function DropSelectionEffect({ onChange, selected }: { onChange: (selected: boolean) => void; selected: boolean }) {
-  useEffect(() => {
-    onChange(selected);
-    return () => onChange(false);
-  }, [onChange, selected]);
-  return null;
-}
-
 type SegmentTone = "folder" | "wait" | "off";
 type SegmentTarget = "dependent-snooze" | "folder";
 
@@ -110,7 +102,6 @@ export default function WorkbenchThreadDragTargets({
   folderTargetClassName,
   hoverScope = "row",
   onFolderDrop,
-  onFolderSelectedChange,
   onSnoozeUntilDrop,
   singleLine = false,
   targetIdentity,
@@ -126,7 +117,6 @@ export default function WorkbenchThreadDragTargets({
   folderTargetClassName?: string;
   hoverScope?: "folder" | "row";
   onFolderDrop?: (payload: WorkbenchThreadRowDragPayload) => void;
-  onFolderSelectedChange?: (selected: boolean) => void;
   onSnoozeUntilDrop?: (payload: WorkbenchThreadRowDragPayload) => void;
   /** A one-line target (a heading folder) has no lower lines to show through, so it draws the flat veil. */
   singleLine?: boolean;
@@ -167,11 +157,10 @@ export default function WorkbenchThreadDragTargets({
         preview={() => ({ action: "folder", label: folderLabel ?? "add to folder" })}
         selectionPriority={20}
       >
-        {({ selected }) => <>
-          {onFolderSelectedChange ? <DropSelectionEffect onChange={onFolderSelectedChange} selected={selected} /> : null}
+        {({ selected }) => (
           <ActionSegment Icon={FolderInputIcon} flat={singleLine} label={folderWords} scope="folder" selected={selected} shown={selected}
             side="whole" target="folder" targetProjectId={targetProjectId} tone="folder" />
-        </>}
+        )}
       </DropTarget>
     );
   }

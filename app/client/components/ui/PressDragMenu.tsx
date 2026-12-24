@@ -12,6 +12,7 @@ import ChevronIcon from "../workbench/ChevronIcon";
 import DividerHeading from "./DividerHeading";
 import { getPressDragTouchIntent, transitionPressDragMenu, type PressDragMenuEvent, type PressDragMenuState, type PressDragTouchIntent } from "./press-drag-menu-state";
 import { tooltip } from "./tooltip-attributes";
+import { claimTouchPress } from "./touch-press";
 import { positionWorkbenchPopover } from "../workbench/workbench-popover-geometry";
 import WorkbenchMenuAction from "../workbench/WorkbenchMenuAction";
 import WorkbenchMenuSurface from "../workbench/WorkbenchMenuSurface";
@@ -260,6 +261,8 @@ export default function PressDragMenu ({
       `}
       onPointerDown={event => {
         if (event.button !== 0 || menu.interaction.kind === "dragging") return;
+        // Pressing and dragging picks here, so a hold menu around the trigger never takes the same press.
+        claimTouchPress(event.nativeEvent);
         if (pendingTouch.current) {
           pendingTouch.current = null;
           return;

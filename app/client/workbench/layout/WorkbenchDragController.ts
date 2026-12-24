@@ -2,10 +2,15 @@
  * Exports:
  * - WorkbenchDropTargetRegistration/WorkbenchDropTargetHandle/WorkbenchDropTargetSnapshot: target registration and scoped live-selection contracts.
  * - WorkbenchDragActivitySnapshot/WorkbenchDragSnapshot: stable lifecycle and live-coordinate snapshots.
- * - WorkbenchForwardedDrag: the position and ending reports of a drag whose pointer another frame owns.
+ * - WorkbenchSpringTargetRegistration: something a drag opens by resting on it.
+ * - WorkbenchDragOptions: what a drag carries, where it may drop, and the element it came from.
+ * - WorkbenchForwardedDrag: the position and ending reports of a drag whose pointer another frame or a touch hold owns.
  * - default WorkbenchDragController: own pointer threshold, cached target resolution, scoped notifications, body state, click suppression,
- *   OS file drags (observeFileDrags), forwarded drags (beginForwarded), and cleanup.
+ *   OS file drags (observeFileDrags), forwarded drags (beginForwarded), spring-loaded targets, and cleanup.
  */
+import {
+  IDLE_SPRING_LOAD, SPRING_LOAD_MS, transitionSpringLoad, type SpringLoadState, type SpringLoadTransition,
+} from "./spring-load-state";
 import { WORKBENCH_FILE_DROP_TARGET_ID, type WorkbenchDragPayload, type WorkbenchThreadDragPreview } from "./workbench-drag";
 
 export interface WorkbenchDropTargetRegistration {
@@ -32,6 +37,21 @@ export interface WorkbenchDropTargetHandle {
   unregister: () => void;
 }
 
+/** Something a drag opens by resting on it (a row, tab, closed folder or pane edge), as a tap would. */
+export interface WorkbenchSpringTargetRegistration {
+  element: HTMLElement;
+  enabled?: (payload: WorkbenchDragPayload) => boolean;
+  open: () => void;
+}
+
+export interface WorkbenchDragOptions {
+  dropTargetIds: readonly string[];
+  label: string;
+  payload: WorkbenchDragPayload;
+  /** The dragged element; it never spring-opens under its own drag. */
+  source?: Element | null;
+}
+
 /** Reports for a drag started with `beginForwarded`, in page coordinates. */
 export interface WorkbenchForwardedDrag {
   move(x: number, y: number): void;
@@ -48,6 +68,8 @@ export interface WorkbenchDragActivitySnapshot {
 export interface WorkbenchDragSnapshot {
   active: boolean;
   label: string;
+  /** A touch drag carries a copy of what was held under the finger. */
+  lift: Element | null;
   payload: WorkbenchDragPayload | null;
   selectedRegistrationId: number | null;
   targetPreview: WorkbenchThreadDragPreview | null;
@@ -74,7 +96,17 @@ interface TargetGeometry {
 /** Pixels a pressed pointer travels before a drag starts; shorter wobbles stay clicks. */
 const DRAG_START_DISTANCE = 20;
 const IDLE_ACTIVITY_SNAPSHOT: WorkbenchDragActivitySnapshot = { active: false, label: "", payload: null };
-const IDLE_SNAPSHOT: WorkbenchDragSnapshot = { active: false, label: "", payload: null, selectedRegistrationId: null, targetPreview: null, x: 0, y: 0 };
+const IDLE_SNAPSHOT: WorkbenchDragSnapshot = { active: false, label: "", lift: null, payload: null, selectedRegistrationId: null, targetPreview: null, x: 0, y: 0 };
+const SPRING_ARMED_ATTRIBUTE = "data-spring-armed";
+
+interface PendingDrag {
+  label: string;
+  lift: Element | null;
+  payload: WorkbenchDragPayload;
+  source: Element | null;
+  startX: number;
+  startY: number;
+}
 const IDLE_TARGET_SNAPSHOT: WorkbenchDropTargetSnapshot = { selected: false, x: 0, y: 0 };
 
 export default class WorkbenchDragController {
@@ -83,10 +115,13 @@ export default class WorkbenchDragController {
   private bodyState: Record<"cursor" | "userSelect", string> | null = null;
   private geometryCache: TargetGeometry[] | null = null;
   private nextRegistrationId = 1;
-  private pending: { label: string; payload: WorkbenchDragPayload; startX: number; startY: number } | null = null;
+  private pending: PendingDrag | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private snapshot = IDLE_SNAPSHOT;
+  private spring: SpringLoadState<WorkbenchSpringTargetRegistration> = IDLE_SPRING_LOAD;
+  private springTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly listeners = new Set<() => void>();
+  private readonly springTargets = new Map<Element, WorkbenchSpringTargetRegistration>();
   private readonly targets = new Map<number, RegisteredTarget>();
 
   readonly getActivitySnapshot = () => this.activitySnapshot;
@@ -126,10 +161,23 @@ export default class WorkbenchDragController {
     };
   }
 
-  begin(event: { button: number; clientX: number; clientY: number; pointerType?: string }, options: { dropTargetIds: readonly string[]; label: string; payload: WorkbenchDragPayload }) {
+  /** Returns how to unregister. */
+  registerSpringTarget(target: WorkbenchSpringTargetRegistration) {
+    this.springTargets.set(target.element, target);
+    return () => {
+      if (this.springTargets.get(target.element) !== target) return;
+      this.springTargets.delete(target.element);
+      if (this.spring.armed === target || this.spring.opened === target) this.observeSpring(null);
+    };
+  }
+
+  /** A touch press drags through `beginForwarded` once it has been held, so touch never starts here. */
+  begin(event: { button: number; clientX: number; clientY: number; pointerType?: string }, options: WorkbenchDragOptions) {
     if (event.button !== 0 || event.pointerType === "touch" || this.pending || this.snapshot.active) return false;
     this.allowedTargetIds = new Set(options.dropTargetIds);
-    this.pending = { label: options.label, payload: options.payload, startX: event.clientX, startY: event.clientY };
+    this.pending = {
+      label: options.label, lift: null, payload: options.payload, source: options.source ?? null, startX: event.clientX, startY: event.clientY,
+    };
     window.addEventListener("pointermove", this.handlePointerMove, { passive: false });
     window.addEventListener("pointerup", this.handlePointerUp, { once: true });
     window.addEventListener("pointercancel", this.handlePointerCancel, { once: true });
@@ -158,10 +206,12 @@ export default class WorkbenchDragController {
    * A drag whose pointer this window never sees, such as one a cross-origin vis frame forwards: the caller reports each
    * position in page coordinates and how it ended. Null while another drag runs; a handle outlived by its drag does nothing.
    */
-  beginForwarded(options: { dropTargetIds: readonly string[]; label: string; payload: WorkbenchDragPayload }): WorkbenchForwardedDrag | null {
+  beginForwarded(options: WorkbenchDragOptions & { lift?: Element | null }): WorkbenchForwardedDrag | null {
     if (this.pending || this.snapshot.active) return null;
     this.allowedTargetIds = new Set(options.dropTargetIds);
-    const pending = { label: options.label, payload: options.payload, startX: 0, startY: 0 };
+    const pending: PendingDrag = {
+      label: options.label, lift: options.lift ?? null, payload: options.payload, source: options.source ?? null, startX: 0, startY: 0,
+    };
     this.pending = pending;
     const current = () => this.pending === pending;
     return {
@@ -182,6 +232,7 @@ export default class WorkbenchDragController {
     this.finish();
     for (const target of this.targets.values()) target.listeners.clear();
     this.targets.clear();
+    this.springTargets.clear();
     this.listeners.clear();
   }
 
@@ -204,12 +255,55 @@ export default class WorkbenchDragController {
     this.update({
       active: true,
       label: this.pending.label,
+      lift: this.pending.lift,
       payload: this.pending.payload,
       selectedRegistrationId: selected?.registrationId ?? null,
       targetPreview: selected?.preview?.(this.pending.payload) ?? null,
       x,
       y,
     });
+    this.observeSpring(this.resolveSpringTarget(x, y));
+  }
+
+  /**
+   * The innermost enabled spring target under the point, never the dragged element or anything around it. Every layer at
+   * the point counts: drag-time overlays (drop zones) sit over the rows they belong beside.
+   */
+  private resolveSpringTarget(x: number, y: number) {
+    const pending = this.pending;
+    if (!pending || !this.springTargets.size) return null;
+    for (const hit of document.elementsFromPoint(x, y)) {
+      for (let element: Element | null = hit; element; element = element.parentElement) {
+        const target = this.springTargets.get(element);
+        if (!target || target.enabled?.(pending.payload) === false) continue;
+        if (pending.source && (element.contains(pending.source) || pending.source.contains(element))) return null;
+        return target;
+      }
+    }
+    return null;
+  }
+
+  private observeSpring(target: WorkbenchSpringTargetRegistration | null) {
+    this.applySpring(transitionSpringLoad(this.spring, { kind: "over", target }));
+  }
+
+  private applySpring(result: SpringLoadTransition<WorkbenchSpringTargetRegistration>) {
+    this.spring.armed?.element.removeAttribute(SPRING_ARMED_ATTRIBUTE);
+    this.spring = result.state;
+    this.spring.armed?.element.setAttribute(SPRING_ARMED_ATTRIBUTE, "");
+    if (result.timer) {
+      if (this.springTimer !== null) clearTimeout(this.springTimer);
+      this.springTimer = result.timer === "start"
+        ? setTimeout(() => {
+          this.springTimer = null;
+          this.applySpring(transitionSpringLoad(this.spring, { kind: "elapsed" }));
+        }, SPRING_LOAD_MS)
+        : null;
+    }
+    if (result.open) {
+      result.open.open();
+      this.invalidateGeometry();
+    }
   }
 
   private readonly handlePointerUp = (event: PointerEvent) => {
@@ -233,7 +327,9 @@ export default class WorkbenchDragController {
       this.allowedTargetIds = new Set([WORKBENCH_FILE_DROP_TARGET_ID]);
       this.pending = {
         label: count === 1 ? "1 file" : `${count} files`,
+        lift: null,
         payload: { count, files: [], type: "files" },
+        source: null,
         startX: event.clientX,
         startY: event.clientY,
       };
@@ -245,9 +341,11 @@ export default class WorkbenchDragController {
     // Dragover repeats while the pointer rests, so only a move or a new target notifies.
     if (this.snapshot.active && this.snapshot.x === event.clientX && this.snapshot.y === event.clientY
       && this.snapshot.selectedRegistrationId === selectedRegistrationId) return;
+    this.observeSpring(this.resolveSpringTarget(event.clientX, event.clientY));
     this.update({
       active: true,
       label: this.pending.label,
+      lift: null,
       payload: this.pending.payload,
       selectedRegistrationId,
       targetPreview: selected?.preview?.(this.pending.payload) ?? null,
@@ -316,6 +414,8 @@ export default class WorkbenchDragController {
     window.removeEventListener("resize", this.invalidateGeometry);
     window.removeEventListener("scroll", this.invalidateGeometry, true);
     window.removeEventListener("toggle", this.invalidateGeometry, true);
+    window.removeEventListener("transitionend", this.invalidateGeometry, true);
+    this.applySpring(transitionSpringLoad(this.spring, { kind: "end" }));
     this.pending = null;
     this.allowedTargetIds.clear();
     this.geometryCache = null;
@@ -338,6 +438,8 @@ export default class WorkbenchDragController {
     window.addEventListener("resize", this.invalidateGeometry);
     window.addEventListener("scroll", this.invalidateGeometry, true);
     window.addEventListener("toggle", this.invalidateGeometry, true);
+    // A pane sliding under the drag moves its targets without resizing or scrolling anything.
+    window.addEventListener("transitionend", this.invalidateGeometry, true);
     this.refreshGeometryObservation();
   }
 

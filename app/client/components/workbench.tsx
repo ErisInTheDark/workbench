@@ -387,11 +387,12 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
     projectId: browseProjectId,
   }), [browseDaemon, browseLocation?.daemonId, browseProjectId]);
   const fileOpenPolicyFor = useSettings.fileOpenPolicy(workbenchClient);
-  const openFileByPolicy = useFileActions({
+  const fileActions = useFileActions({
     policyFor: fileOpenPolicyFor,
     browseLocation,
     currentProjectId: explorer.currentProjectId,
     defaultDaemon: controls?.daemon ?? null,
+    hrefFor: projectHref,
     logicalProjects: logicalProjects,
     navigateToRoute,
     onInvalidLocation: onInvalidFileLocation,
@@ -498,7 +499,7 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
           navigateToRoute(createLogicalFileRoute(result.logicalProjectId, result.source, result.path));
           break;
         }
-        void openFileByPolicy({ path: result.path, projectId: result.projectId });
+        void fileActions.open({ path: result.path, projectId: result.projectId });
         break;
     }
   });
@@ -805,7 +806,7 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
     <WorkbenchShellErrorContext.Provider value={setSelectionError}>
     <WorkbenchFeedbackAddressingContext.Provider value={feedbackAddressing}>
     <WorkbenchExplorerContext.Provider value={explorer}>
-    <FileActionContext.Provider value={openFileByPolicy}>
+    <FileActionContext.Provider value={fileActions}>
     <FileScopeContext.Provider value={browseFileScope}>
     <WorkbenchNetworkClientContext.Provider value={workbenchClient.mounted?.networkClient ?? null}>
     <WorkbenchClientProvider client={workbenchClient}>

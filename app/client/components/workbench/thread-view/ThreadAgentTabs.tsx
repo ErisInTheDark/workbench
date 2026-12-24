@@ -3,7 +3,8 @@
  * - SubagentTabPlacement: the folder owner label a tab shows for a child running in another folder.
  * - SubagentTab/SubagentTabLink: one subagent tab and its link: status icon, forwarded mark, coloured name, claim badge (minus details its
  *   status hides per the thread details setting), hover tooltip and
- *   copy id/forward/settle menu, dragging its id into the composer; also shown wherever else a single subagent stands for its thread.
+ *   copy id/forward/settle menu, dragging its id into the composer and opening under a resting drag; also shown wherever
+ *   else a single subagent stands for its thread.
  * - default ThreadAgentTabs: render stably ordered agent tabs with a message board tab, forward controls, status icons, folder labels, thread tooltips, claim badges,
  *   settled-history disclosure, and file drops landing in each unsettled tab's thread draft.
  */
@@ -23,6 +24,7 @@ import { WORKBENCH_COMPOSER_TEXT_DROP_TARGET_ID } from "../../../workbench/layou
 import { isPlainLinkClick } from "../../../workbench/navigation/browser-navigation";
 import ContextMenuCapability from "../ContextMenuCapability";
 import Draggable, { type DraggableSourceProps } from "../drag/Draggable";
+import useSpringLoadTarget from "../drag/use-spring-load-target";
 import WorkbenchThreadOwnerLabel from "../WorkbenchThreadOwnerLabel";
 import { useWorkbenchComposerDraftPresence } from "../WorkbenchComposerDraftPresenceProvider";
 import WorkbenchThreadEntryBadge from "../WorkbenchThreadEntryBadge";
@@ -139,6 +141,11 @@ export function SubagentTabLink({
     ThreadDetails.statusOf(tab.subagent?.lifecycle?.kind ?? null));
   const accentChromaPercent = selected ? 90 : 55;
   const runsTaskSlice = Boolean(summary?.facts.runsTaskSlice) && !settled;
+  // A drag resting on another agent's tab opens it, as a tap would, so the drag can drop in that agent's composer.
+  const springLoad = useSpringLoadTarget<HTMLSpanElement>({
+    disabled: selected,
+    open: element => element.querySelector<HTMLElement>("a")?.click(),
+  });
   return (
     <ContextMenuCapability
       menu={{
@@ -152,6 +159,7 @@ export function SubagentTabLink({
     >
         <ThreadIdDraggable label={tab.subagent?.name ?? "Subagent"} threadId={tab.id}>
           {(drag) => (
+            <span ref={springLoad} className="contents">
             <Tab
               {...drag}
               {...threadHoverTooltip({
@@ -185,6 +193,7 @@ export function SubagentTabLink({
                   requiredTodoCount={summary?.facts.requiredTodoCount ?? 0} />
               </span>
             </Tab>
+            </span>
           )}
         </ThreadIdDraggable>
     </ContextMenuCapability>
