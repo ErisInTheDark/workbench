@@ -69,7 +69,7 @@ function Sample({ heading, hidden, status, surface }: {
         {heading ? (
           <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-1.5 py-1 pr-2 pl-2">
             {title}
-            <span className="inline-flex items-center gap-1.5 text-[0.72rem]"><Icon className={colour} size={14} /><span className="font-mono text-fg/muted">3</span></span>
+            <span className="inline-flex items-center gap-1.5 text-[0.72rem]"><Icon className={colour} size={14} /><span className="font-numeric text-fg/muted">3</span></span>
           </div>
         ) : (
           <WorkbenchThreadListFullRowContent
@@ -77,7 +77,7 @@ function Sample({ heading, hidden, status, surface }: {
             statusIcon={<Icon className={colour} size={14} />}
             statusLabel={<span className={`truncate ${colour}`}>{sampleLabel}</span>}
             timestamp={shown.has("time")
-              ? <WorkbenchRelativeTime className="font-mono" format="short" timestampMs={Date.now() - (status === "finished" ? 42 : 5) * MINUTE} tooltip={false} />
+              ? <WorkbenchRelativeTime className="font-numeric" format="short" timestampMs={Date.now() - (status === "finished" ? 42 : 5) * MINUTE} tooltip={false} />
               : <span />}
             title={title}
           />
@@ -103,7 +103,7 @@ function Sample({ heading, hidden, status, surface }: {
         statusIcon={<Icon className={colour} size={14} />}
         statusLabel={<span className={`truncate ${colour}`}>{sampleLabel}</span>}
         timestamp={shown.has("time")
-          ? <WorkbenchRelativeTime className="font-mono" format="short" timestampMs={Date.now() - (status === "finished" ? 42 : 5) * MINUTE} tooltip={false} />
+          ? <WorkbenchRelativeTime className="font-numeric" format="short" timestampMs={Date.now() - (status === "finished" ? 42 : 5) * MINUTE} tooltip={false} />
           : <span />}
         title={<span className="truncate">Example thread</span>}
       />

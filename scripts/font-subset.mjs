@@ -1,12 +1,14 @@
 /*
  * Shared steps of the bundled font generators (build-kaomoji-font.mjs, build-ui-fonts.mjs).
  * - GOOGLE_FONTS: the pinned google/fonts commit every generator reads.
+ * - MONO_CELL: the code column width in em every mono face and code kaomoji box keeps.
  * - pinnedFile: raw GitHub url of one file in a repository at a pinned commit.
  * - fetchBytes: download a url once, cached in the OS temp folder across runs.
- * - fetchText: download a url as text, uncached.
+ * - fetchText: fetchBytes decoded as utf-8 text.
  * - coverage: the set of codepoints a font file maps.
  * - variationAxes: a font file's variation axes by tag, with min, default and max.
- * - fontMetrics: a font file's cap height and one character's advance, in em.
+ * - glyphAdvances: a font file's glyph advance per codepoint, in em.
+ * - lineBoxDescriptors: the @font-face metric overrides giving a face the line box every bundled face shares.
  * - subsetWoff2: subset a font to codepoints as woff2, pinning the given variation axes.
  * - unicodeRange: format codepoints as a compact CSS unicode-range.
  * - resetDirectory: create an output folder and empty it.
@@ -15,7 +17,7 @@
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { Blob, Face, Font, MetricsTag } from "harfbuzzjs";
+import { Blob, Face, Font } from "harfbuzzjs";
 import subsetFont from "subset-font";
 
 export const GOOGLE_FONTS = { repository: "google/fonts", commit: "ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9" };
@@ -45,7 +47,7 @@ export async function fetchBytes(url) {
 }
 
 export async function fetchText(url) {
-  return (await fetchOk(url)).text();
+  return (await fetchBytes(url)).toString("utf8");
 }
 
 export function coverage(bytes) {
@@ -56,13 +58,37 @@ export function variationAxes(bytes) {
   return new Face(new Blob(bytes)).getAxisInfos();
 }
 
-/** Cap height and the advance of `char`, in em. */
-export function fontMetrics(bytes, char) {
+/** Each codepoint's glyph advance in em; codepoints the font lacks are left out. */
+export function glyphAdvances(bytes, codepoints) {
   const face = new Face(new Blob(bytes));
   const font = new Font(face);
+  const advances = new Map();
+  for (const codepoint of codepoints) {
+    const glyph = font.nominalGlyph(codepoint);
+    if (glyph) advances.set(codepoint, font.glyphHAdvance(glyph) / face.upem);
+  }
+  return advances;
+}
+
+/**
+ * Every bundled face shares one line box in em. Chrome paints each run at its font's ascent rounded to whole pixels,
+ * so faces mixed on one line at one font size only stay on a shared baseline when their ascents match exactly.
+ */
+/** Code column width in em: mono faces scale to it, and kaomoji glyphs in code box to one or two of it. */
+export const MONO_CELL = 0.564;
+
+const LINE_ASCENT = 0.92;
+const LINE_DESCENT = 0.23;
+
+const percent = (value) => `${(value * 100).toFixed(2)}%`;
+
+/** Metric descriptors for a face drawn at `scale`; `size-adjust` scales the overrides too, so they are divided back out. */
+export function lineBoxDescriptors(scale = 1) {
   return {
-    capHeight: font.getMetricPositionWithFallback(MetricsTag.CAP_HEIGHT) / face.upem,
-    advance: font.glyphHAdvance(font.nominalGlyph(char.codePointAt(0))) / face.upem,
+    ...scale === 1 ? {} : { "size-adjust": percent(scale) },
+    "ascent-override": percent(LINE_ASCENT / scale),
+    "descent-override": percent(LINE_DESCENT / scale),
+    "line-gap-override": "0%",
   };
 }
 

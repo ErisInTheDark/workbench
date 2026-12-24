@@ -2,15 +2,15 @@
  * No exports. Build the bundled UI font families that theme.css font sets name: subsets each pinned OFL source to the
  * text ranges it covers as woff2 under app/client/static/fonts/ui with its licence, and writes app/client/ui-fonts.css.
  * Variable faces keep their weight and optical size axes; every other axis is pinned to its default. Every face gets
- * metric overrides for one shared line box, and mono faces scale to one shared column width.
+ * the shared line box, mono faces scale to one shared column width, and each mono family gets an unscaled Numerals twin.
  * Usage: pnpm build:ui-fonts
  */
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  GOOGLE_FONTS, coverage, fetchBytes, fetchText, fontMetrics, pinnedFile, resetDirectory, subsetWoff2, unicodeRange, variationAxes,
-  writeFaceStylesheet,
+  GOOGLE_FONTS, MONO_CELL, coverage, fetchBytes, fetchText, glyphAdvances, lineBoxDescriptors, pinnedFile, resetDirectory, subsetWoff2,
+  unicodeRange, variationAxes, writeFaceStylesheet,
 } from "./font-subset.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -18,10 +18,10 @@ const outputDirectory = path.join(root, "app", "client", "static", "fonts", "ui"
 const stylesheetPath = path.join(root, "app", "client", "ui-fonts.css");
 const MONASPACE = { repository: "githubnext/monaspace", commit: "f31794b6e9e65698a062262e2f826f679dcb7070" };
 const KEPT_AXES = new Set(["wght", "opsz"]);
-/** Every face's line box in em, cap height centred in it, so swapping fonts never clips or shifts tight one-line boxes. */
-const LINE_BOX = 1.15;
-/** Mono faces scale until a digit spans this many em, so every code font keeps one column width. */
-const MONO_CELL = 0.6;
+/*
+ * Mono faces scale until a digit spans MONO_CELL, so every code font keeps one column width and code sits at its text's
+ * own font size. Each mono family also ships a "<family> Numerals" twin at its natural size for figures in ui.
+ */
 
 const googleFonts = (directory) => ({ file: (name) => `ofl/${directory}/${name}`, licence: `ofl/${directory}/OFL.txt`, pin: GOOGLE_FONTS });
 const variable = (file, style = "normal") => ({ file, style });
@@ -66,21 +66,6 @@ await resetDirectory(outputDirectory);
 
 const faces = [];
 let totalBytes = 0;
-const percent = (value) => `${(value * 100).toFixed(2)}%`;
-
-/** Metric overrides; `size-adjust` scales the overrides too, so they are divided back out. */
-function metricDescriptors(bytes, mono) {
-  const { capHeight, advance } = fontMetrics(bytes, "0");
-  const scale = mono ? MONO_CELL / advance : 1;
-  const ascent = (LINE_BOX + capHeight * scale) / 2;
-  return {
-    ...mono ? { "size-adjust": percent(scale) } : {},
-    "ascent-override": percent(ascent / scale),
-    "descent-override": percent((LINE_BOX - ascent) / scale),
-    "line-gap-override": "0%",
-  };
-}
-
 for (const { id, family, mono = false, source, faces: sourceFaces } of FAMILIES) {
   for (const face of sourceFaces) {
     const bytes = await fetchBytes(pinnedFile(source.pin, source.file(face.file)));
@@ -94,10 +79,10 @@ for (const { id, family, mono = false, source, faces: sourceFaces } of FAMILIES)
     const fileName = `${id}-${face.weight ?? "variable"}${face.style === "italic" ? "-italic" : ""}.woff2`;
     await writeFile(path.join(outputDirectory, fileName), subset);
     totalBytes += subset.length;
-    faces.push({
-      family, style: face.style, weight, url: `/fonts/ui/${fileName}`, range: unicodeRange(codepoints),
-      descriptors: metricDescriptors(bytes, mono),
-    });
+    const rule = { style: face.style, weight, url: `/fonts/ui/${fileName}`, range: unicodeRange(codepoints) };
+    const scale = mono ? MONO_CELL / glyphAdvances(bytes, ["0".codePointAt(0)]).get("0".codePointAt(0)) : 1;
+    faces.push({ ...rule, family, descriptors: lineBoxDescriptors(scale) });
+    if (mono) faces.push({ ...rule, family: `${family} Numerals`, descriptors: lineBoxDescriptors() });
     console.log(`${fileName}: ${codepoints.length} codepoints, ${subset.length} bytes`);
   }
   await writeFile(path.join(outputDirectory, `OFL-${id}.txt`), await fetchText(pinnedFile(source.pin, source.licence)));

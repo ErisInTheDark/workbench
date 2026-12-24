@@ -72,7 +72,7 @@ function Indicator({ className = "", count, Icon, label, role }: {
       data-shown={shown}
     >
       <Icon size={16} />
-      {count === null ? null : <TickText className="font-mono" text={String(last.current)} />}
+      {count === null ? null : <TickText className="font-numeric"text={String(last.current)} />}
     </span>
   );
 }

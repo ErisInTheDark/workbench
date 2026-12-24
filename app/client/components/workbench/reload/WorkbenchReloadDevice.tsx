@@ -153,7 +153,7 @@ export default function WorkbenchReloadDevice({ device, motionKey, startOpen = f
   const versionLabel = device.version ? (
     <span
       {...tooltip(device.version.head, { placement: "top" })}
-      className="shrink-0 whitespace-nowrap font-mono text-[0.76rem] leading-5 text-fg/muted tabular-nums"
+      className="shrink-0 whitespace-nowrap font-numeric text-[0.76rem] leading-5 text-fg/muted tabular-nums"
     >
       {formatDeviceVersion(device.version.number)}
     </span>

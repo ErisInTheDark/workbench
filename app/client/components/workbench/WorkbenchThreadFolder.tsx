@@ -251,7 +251,7 @@ export default function WorkbenchThreadFolder({
       </span>}
       statusLabel={<span className={`truncate transition-colors ${status.statusClassName} ${textSwapMotionClassName}`} key={`label:${status.label}`}>{status.label}</span>}
       metadata={metadata}
-      timestamp={latestActivityAt === null || timeHidden ? <span /> : <WorkbenchRelativeTime className="font-mono" format="short" tick timestampMs={latestActivityAt} tooltip={false} />}
+      timestamp={latestActivityAt === null || timeHidden ? <span /> : <WorkbenchRelativeTime className="font-numeric" format="short" tick timestampMs={latestActivityAt} tooltip={false} />}
       title={<span className="flex min-w-0 items-center gap-1.5">{folderIcon}{titleInput}</span>}
     />
   );
@@ -261,7 +261,7 @@ export default function WorkbenchThreadFolder({
       {open ? null : <span className={`inline-flex ${swapMotionClassName}`} key={`icon:${status.label}`}>
         <StatusIcon className={`transition-colors ${status.statusClassName}`} size={14} />
       </span>}
-      <TickText className="font-mono text-fg/muted" text={String(entries.length)} />
+      <TickText className="font-numeric text-fg/muted" text={String(entries.length)} />
     </span>
   );
   const headingSummary = (

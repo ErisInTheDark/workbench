@@ -66,7 +66,7 @@ export function WorkbenchPendingThreadListItem({ activityAt, compact = false, hr
   project?: WorkbenchProjectOption | WorkbenchLogicalProject;
   title: string;
 }) {
-  const time = <WorkbenchRelativeTime className="font-mono" format="short" tick timestampMs={activityAt} tooltip={false} />;
+  const time = <WorkbenchRelativeTime className="font-numeric" format="short" tick timestampMs={activityAt} tooltip={false} />;
   const link = useRouteLink(href, { tabIndex: -1 });
   return (
     <li className="group/thread-row relative isolate m-0 min-h-11 list-none md:min-h-0" aria-busy="true"
@@ -247,7 +247,7 @@ export default function WorkbenchThreadListItem({
   const hiddenDetails = ThreadDetails.hiddenFor(useSettings().get("threadDetailsHidden"), detailsSurface, ThreadDetails.statusOf(lifecycle?.kind ?? null));
   // Row text is pointer-transparent under the link overlay; the row tooltip's own time carries the full form.
   const rowTime = hiddenDetails.has("time") ? null
-    : <WorkbenchRelativeTime className="font-mono" format="short" tick timestampMs={activityAt} tooltip={false} />;
+    : <WorkbenchRelativeTime className="font-numeric" format="short" tick timestampMs={activityAt} tooltip={false} />;
   const subagentClaims = useWorkbenchSubagentClaims(entry.entryKind === "thread" ? entry.threadId : null);
   const counts = entry.entryKind === "draft" ? null
     : threadRowCounts(entry, facts, subagentClaims.reduce((total, child) => total + child.claimCount, 0));

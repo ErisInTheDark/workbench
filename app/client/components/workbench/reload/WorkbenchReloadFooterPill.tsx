@@ -50,7 +50,7 @@ function DeviceAttention({ devices }: { devices: readonly ReloadDeviceState[] })
             : formatDeviceVersion(device.version.number)
           : null;
         const version = versionText !== null ? (
-          <span className="shrink-0 font-mono tabular-nums text-fg/muted">{versionText}</span>
+          <span className="shrink-0 font-numeric tabular-nums text-fg/muted">{versionText}</span>
         ) : null;
         const state = <>
           {device.running ?? (plan.issue ? "needs an agent" : null)}

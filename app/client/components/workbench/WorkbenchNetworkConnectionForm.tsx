@@ -72,13 +72,13 @@ export default function WorkbenchNetworkConnectionForm() {
       <SettingsCardRow label="Ports">
         <label className="flex items-center gap-2" htmlFor="workbench-local-port">Local
           <WorkbenchTextField id="workbench-local-port" variant="dotted" type="number" min={1} max={65535} required value={value.localPort}
-            className="no-number-spinner field-sizing-content min-w-[5ch] font-mono font-semibold tabular-nums" disabled={disabled || !snapshot.localPort?.editable}
+            className="no-number-spinner field-sizing-content min-w-[5ch] font-numeric font-semibold tabular-nums" disabled={disabled || !snapshot.localPort?.editable}
             {...tooltip(snapshot.localPort && !snapshot.localPort.editable ? "Set by WORKBENCH_APP_PORT" : undefined)}
             onChange={event => edit({ localPort: event.currentTarget.value })} />
         </label>
         <label className={`ml-4 flex items-center gap-2 ${value.mode === "localhost" ? "text-fg/muted" : ""}`} htmlFor="workbench-tailnet-port">Tailnet
           <WorkbenchTextField id="workbench-tailnet-port" variant="dotted" type="number" min={1} max={65535} required value={value.tailnetPort}
-            className="no-number-spinner field-sizing-content min-w-[5ch] font-mono font-semibold tabular-nums" disabled={disabled} onChange={event => edit({ tailnetPort: event.currentTarget.value })} />
+            className="no-number-spinner field-sizing-content min-w-[5ch] font-numeric font-semibold tabular-nums" disabled={disabled} onChange={event => edit({ tailnetPort: event.currentTarget.value })} />
         </label>
       </SettingsCardRow>
       {dirty ? <SettingsCardRow>

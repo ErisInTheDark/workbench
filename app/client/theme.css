@@ -3,6 +3,7 @@
   --font-sans: var(--font-plain-main);
   --font-caps: var(--font-plain-caps);
   --font-mono: var(--font-plain-mono);
+  --font-numeric: var(--font-plain-numerals);
   --font-serif: var(--font-serif-main);
   --animate-blink: blink 1.08s steps(1, end) infinite;
   --animate-delayed-fade-in: fade-in 200ms ease-out 600ms both;
@@ -57,6 +58,13 @@
   &::-webkit-inner-spin-button, &::-webkit-outer-spin-button {
     appearance: none;
   }
+}
+
+/* Typed so `1ch` resolves on the code font, and kaomoji glyph boxes in code inherit that column, not their own font's. */
+@property --code-cell {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
 }
 
 /* Typed so StickyComposerSurface can read its pin inset as resolved px. */
@@ -144,23 +152,30 @@
   --thread-attention-secondary: oklch(54.1% 0.281 293.009);
 }
 
-/* Font sets a theme chooses from, each with main text, caps labels and code; families are bundled (ui-fonts.css). */
+/*
+ * Font sets a theme chooses from, each with main text, caps labels, code, and numerals (ui figures in the mono design at
+ * text size); families are bundled (ui-fonts.css).
+ */
 :root, [data-workbench-theme-preview] {
   --font-plain-main: "Hanken Grotesk", system-ui, sans-serif;
   --font-plain-caps: "Inter", var(--font-plain-main);
   --font-plain-mono: "Azeret Mono", ui-monospace, monospace;
+  --font-plain-numerals: "Azeret Mono Numerals", var(--font-plain-mono);
   --font-cute-main: "Mali", var(--font-plain-main);
   --font-cute-caps: "Fredoka", var(--font-cute-main);
   --font-cute-mono: var(--font-plain-mono);
+  --font-cute-numerals: var(--font-plain-numerals);
   --font-serif-main: "Literata", Georgia, serif;
   --font-serif-caps: var(--font-serif-main);
   --font-serif-mono: "Monaspace Xenon", var(--font-plain-mono);
+  --font-serif-numerals: "Monaspace Xenon Numerals", var(--font-plain-numerals);
 }
 
 [data-workbench-theme-preview] {
   --font-sans: var(--font-plain-main);
   --font-caps: var(--font-plain-caps);
   --font-mono: var(--font-plain-mono);
+  --font-numeric: var(--font-plain-numerals);
 }
 
 /* Replaces Tailwind's `uppercase`, so every all-caps label takes the theme's caps font. */
@@ -191,6 +206,7 @@
   --font-sans: var(--font-cute-main);
   --font-caps: var(--font-cute-caps);
   --font-mono: var(--font-cute-mono);
+  --font-numeric: var(--font-cute-numerals);
 }
 
 :root[data-workbench-theme="winter"], [data-workbench-theme-preview="winter"] {

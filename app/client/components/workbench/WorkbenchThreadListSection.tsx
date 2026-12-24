@@ -150,7 +150,7 @@ export default function WorkbenchThreadListSection ({
       <DividerHeading className="min-w-0 flex-1 self-center" leading={<Icon className="shrink-0 self-center" size={12} />}>
         {label}
       </DividerHeading>
-      <TickText className="self-center font-mono text-[0.68rem] text-fg/muted" text={String(count)} />
+      <TickText className="self-center font-numeric text-[0.68rem] text-fg/muted" text={String(count)} />
     </span>
   );
   // While a copy shows, its header hides on the same scroll frame, so the two never both show or both miss. Keyed by
