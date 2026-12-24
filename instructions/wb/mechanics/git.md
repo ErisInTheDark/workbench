@@ -6,7 +6,7 @@
 - Assume user does not want to contribute to remote repositories by default.
 </docs>
 <!-- Outer region: only policy that genuinely applies to every arc tool. Each line names the tools it is about, so prompt cost lands where it belongs. -->
-<docs tools="git_plan_claims git_plan_start git_arc_start git_arc_wait git_arc_continue git_arc_claims git_arc_adopt git_arc_stash git_arc_unstash git_arc_release git_arc_status git_arc_compare git_arc_diff git_arc_restore git_arc_propose git_arc_rescind git_arc_reword git_arc_stack git_arc_unstack git_arc_restack">
+<docs tools="git_plan_claims git_plan_start git_arc_start git_arc_wait git_arc_continue git_arc_claims git_arc_adopt git_stash_arc git_unstash_arc git_stash_dirt git_unstash_dirt git_arc_release git_arc_status git_arc_compare git_arc_diff git_arc_restore git_arc_propose git_arc_rescind git_arc_reword git_arc_stack git_arc_unstack git_arc_restack">
 ## Workbench Git Plans and Arcs
 
 ### lifecycle and claims
@@ -44,8 +44,8 @@ claims and safety:
 <docs tools="git_plan_claims git_plan_start">
 - Missing mechanics or failed commands do not authorise bypassing arc safety.
 </docs>
-<docs tools="git_arc_stash git_arc_unstash">
-- Stashes own no live claims. Resume saved work only with user agreement.
+<docs tools="git_stash_arc git_unstash_arc">
+- Arc stashes own no live claims. Resume saved work only with user agreement.
 </docs>
 <docs tools="git_arc_compare git_arc_diff">
 - After final claim loss, ref-free compare/diff use that boundary while claims remain absent, including during planning; explicit plan refs still inspect planning drift. Reads never refresh the boundary.
@@ -113,12 +113,17 @@ follow-up scope:
 </docs>
 
 ### stash or restore claimed work
-<docs tools="git_arc_stash git_arc_unstash">
-- <tool id="git_arc_stash" /> saves all claimed work and releases live claims. <tool id="git_arc_unstash" /> restores it alongside current claims. Neither accepts paths.
+<docs tools="git_stash_arc git_unstash_arc">
+- <tool id="git_stash_arc" /> saves all claimed work and releases live claims. <tool id="git_unstash_arc" /> restores it alongside current claims. Neither accepts paths.
 - Stash and unstash preserve pending plans and the frozen merge base; reject stash replacement.
 </docs>
-<docs tools="git_arc_unstash">
+<docs tools="git_stash_dirt git_unstash_dirt">
+<!-- Agents shelving experiments otherwise restore files and lose the work, or release claims a sibling then takes mid-experiment; dirt stashes keep the files held. -->
+- Shelve selected files' changes while keeping them, such as alternate experiments: <tool id="git_stash_dirt" /> under a unique name, <tool id="git_unstash_dirt" /> to bring them back. Status lists dirt stashes. Discard one only on explicit user direction.
+</docs>
+<docs tools="git_unstash_arc git_unstash_dirt">
 - Text conflicts are editable worktree markers, not a Git operation, so no Git continue/abort is required. Unsupported conflicts reject and preserve the stash.
+- Settling never drops stashes: they outlive settlement for 14 days, and unsettling within that window brings them back.
 </docs>
 
 <docs tools="git_arc_release">
@@ -198,7 +203,7 @@ constraints:
 - Reshape many proposals (topic squashes, reorders, splits) with a stack history session: `wb git arc history start --plan-file <json>`. On huge stacks use `onConflict: defer`, `*` partitions and `pinned` cards instead of hand merges; `rewind` or `replan`, never restart. Apply only after `view` shows the top tree check passing; `undo` reverts until anything builds on it
 </docs>
 <docs tools="git_arc_stack">
-- Amend proposals cannot build on a pending stack. Stash is unavailable while a stack is pending; saved stashes unstash onto it
+- Amend proposals cannot build on a pending stack. Arc stash is unavailable while a stack is pending; saved stashes unstash onto it
 <!-- Failure: children assumed they saw a coordinator's work and validated the wrong tree, or asked for transfers just to see it. Children now read sealed layers automatically, so only unsealed parent work still needs sealing first. -->
 - Subagents build on parent's sealed layers, even before planning; each seal moves them unless they hold own layer or proposal. Seal before children need unsealed parent work. Claim transfers keep sealed proposals
 </docs>

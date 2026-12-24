@@ -133,11 +133,13 @@ const ACTION_LABELS: Record<GitArcCommandAction, StepLabels> = {
   stack: stepLabels("Stacking", "Stacked", "Failed to stack"),
   start: stepLabels("Starting", "Started", "Failed to start"),
   stash: stepLabels("Stashing", "Stashed", "Failed to stash"),
+  stashDirt: stepLabels("Stashing dirt", "Stashed dirt", "Failed to stash dirt"),
   status: stepLabels("Reading status", "Status", "Failed to read status"),
   tree: stepLabels("Composing arc tree", "Composed arc tree", "Failed to compose arc tree"),
   unknown: stepLabels("Running action on", "Ran unrecognised action on", "Failed to run action on"),
   unstack: stepLabels("Unstacking", "Unstacked", "Failed to unstack"),
   unstash: stepLabels("Unstashing", "Unstashed", "Failed to unstash"),
+  unstashDirt: stepLabels("Unstashing dirt", "Unstashed dirt", "Failed to unstash dirt"),
 };
 
 const EDIT_STEP_LABELS: Record<GitArcEditStep, StepLabels> = {
@@ -162,6 +164,7 @@ const HISTORY_STEP_LABELS: Record<GitArcHistoryStep, StepLabels> = {
 
 const TRANSFER_LABELS = stepLabels("Transferring claims to", "Transferred claims to", "Failed to transfer claims to");
 const DISOWN_LABELS = stepLabels("Disowning", "Disowned", "Failed to disown");
+const DISCARD_DIRT_LABELS = stepLabels("Discarding dirt stash", "Discarded dirt stash", "Failed to discard dirt stash");
 const RESTACK_CHECK_LABELS = stepLabels("Checking restack", "Checked restack", "Failed to check restack");
 const PLAN_AND_ADOPT_LABELS = stepLabels("Planning and adopting changes", "Planned and adopted changes", "Failed to plan and adopt changes");
 const ADOPT_INTO_PLAN_LABELS = stepLabels("Adopting changes into plan", "Adopted changes into plan", "Failed to adopt changes");
@@ -171,14 +174,15 @@ const ADOPT_AND_START_LABELS = stepLabels("Adopting changes and starting", "Adop
 const CARD_STYLES: Record<GitArcCommandAction, Exclude<GitArcCardStyle, "step">> = {
   adopt: "card", check: "cardPreview", claims: "card", compare: "card", continue: "card", diff: "card", edit: "cardPreview", held: "card", history: "card", plan: "card",
   planStart: "card", propose: "card", release: "card", rescind: "card", restack: "cardPreview", restore: "cardPreview", scope: "cardPreview",
-  stack: "card", start: "card", stash: "card", status: "card", tree: "card", unknown: "card", unstack: "card", unstash: "card",
+  stack: "card", start: "card", stash: "card", stashDirt: "cardPreview", status: "card", tree: "card", unknown: "card", unstack: "card", unstash: "card",
+  unstashDirt: "cardPreview",
 };
 
 const FAILURE_ACTIONS: Record<Exclude<GitArcCommandAction, "edit">, GitArcFailureAction> = {
   adopt: "arcAdoptSource", check: "arcCheck", claims: "arcClaims", compare: "compare", continue: "arcContinue", diff: "diff", held: "arcHeld", history: "arcHistory", plan: "planClaims",
   planStart: "planStart", propose: "proposalCreate", release: "arcRelease", rescind: "proposalRescind", restack: "arcRestack", restore: "restore",
-  scope: "arcScope", stack: "arcStack", start: "arcStart", stash: "arcStash", status: "arcStatus", tree: "arcTree", unknown: "unknown",
-  unstack: "arcUnstack", unstash: "arcUnstash",
+  scope: "arcScope", stack: "arcStack", start: "arcStart", stash: "arcStash", stashDirt: "arcStashDirt", status: "arcStatus", tree: "arcTree", unknown: "unknown",
+  unstack: "arcUnstack", unstash: "arcUnstash", unstashDirt: "arcUnstashDirt",
 };
 
 const EDIT_STEP_FAILURE_ACTIONS: Record<GitArcEditStep, GitArcFailureAction> = {
@@ -200,6 +204,7 @@ function labelsFor(intent: GitArcCommandIntent, adoptOnly: boolean, adoptWithSel
   if (intent.action === "history" && intent.historyStep) return HISTORY_STEP_LABELS[intent.historyStep];
   if (intent.action === "release" && intent.toSubagent) return TRANSFER_LABELS;
   if (intent.action === "release" && intent.disown) return DISOWN_LABELS;
+  if (intent.action === "unstashDirt" && intent.discard) return DISCARD_DIRT_LABELS;
   if (intent.action === "restack" && intent.dryRun) return RESTACK_CHECK_LABELS;
   if (intent.action === "plan" && (adoptOnly || adoptWithSelected)) return adoptWithSelected ? PLAN_AND_ADOPT_LABELS : ADOPT_INTO_PLAN_LABELS;
   if (intent.action === "planStart" && (adoptOnly || adoptWithSelected)) return adoptWithSelected ? START_WITH_ADOPTED_LABELS : ADOPT_AND_START_LABELS;
@@ -222,7 +227,8 @@ function failurePaths(failure: GitArcFailure | null) {
 }
 
 /** What the primary path list means, from the outcome, the failure and the action. */
-function primaryLabel(action: GitArcCommandAction, state: GitArcCardState, failure: GitArcFailure | null, disown: boolean) {
+function primaryLabel(intent: GitArcCommandIntent, state: GitArcCardState, failure: GitArcFailure | null) {
+  const { action } = intent;
   if (state === "timedOut") {
     if (action === "plan") return "Timed out planning";
     if (action === "planStart" || action === "start" || action === "continue") return "Timed out claiming";
@@ -234,9 +240,14 @@ function primaryLabel(action: GitArcCommandAction, state: GitArcCardState, failu
     if (failure?.code === "planDrift") return "Failed to claim drifted file";
     if (action === "plan") return "Failed to plan";
     if (action === "planStart" || action === "start" || action === "continue") return "Failed to claim";
+    if (action === "stashDirt") return "Failed to stash";
+    if (action === "unstashDirt") return intent.discard ? "Failed to discard" : "Failed to unstash";
     return action === "release" ? "Failed to release" : "Failed to restore";
   }
-  const completed: Partial<Record<GitArcCommandAction, string>> = { plan: "Planned", release: disown ? "Disowned" : "Released", restore: "Restored", stash: "Stashed", unstash: "Unstashed" };
+  const completed: Partial<Record<GitArcCommandAction, string>> = {
+    plan: "Planned", release: intent.disown ? "Disowned" : "Released", restore: "Restored", stash: "Stashed", stashDirt: "Stashed",
+    unstash: "Unstashed", unstashDirt: intent.discard ? "Discarded" : "Restored",
+  };
   return completed[action] ?? "Claimed";
 }
 
@@ -252,6 +263,8 @@ function primaryPaths(intent: GitArcCommandIntent, receipt: GitArcReceipt | null
     case "restore": return selected;
     case "stash": return receipt?.stashedPaths ?? [];
     case "unstash": return receipt?.claimedPaths ?? [];
+    case "stashDirt": return receipt?.stashedPaths ?? selected;
+    case "unstashDirt": return receipt?.restoredPaths ?? receipt?.stashedPaths ?? [];
     case "start":
     case "continue": return failurePaths(failure);
     default: return [];
@@ -299,6 +312,7 @@ export function buildGitArcCard(input: {
   const plannedRef = failure?.code === "planDrift" ? failure.planRef : intent.ref;
   const startsCurrentPlan = action === "start" && Boolean(input.currentPlan && plannedRef && input.currentPlan.checkpointCommit.startsWith(plannedRef));
   const subjectName = input.name
+    ?? (intent.dirtStash || null)
     ?? (editResult ? `${editResult.fileCount} ${editResult.fileCount === 1 ? "file" : "files"}` : action === "edit" ? "edit session" : null)
     ?? (stackAction ? receipt?.layer ?? intent.layerTitle : null)
     ?? receipt?.intentName ?? intent.intentName
@@ -316,7 +330,7 @@ export function buildGitArcCard(input: {
     ? "unclaimed" : action === "plan" ? "planned" : "claimed";
   const adoptedMarker: ThreadClaimMarker = action === "plan" ? "planned" : "claimed";
   const primary = primaryPaths(intent, receipt, failure, selected, ordinarySelected);
-  const primaryText = primaryLabel(action, state, failure, Boolean(intent.disown));
+  const primaryText = primaryLabel(intent, state, failure);
   const group = (key: string, label: string, marker: ThreadClaimMarker, paths: readonly string[], extra: Partial<GitArcPathGroup> = {}): GitArcPathGroup =>
     ({ danger: false, key, label, marker, paths, ...extra });
   const updates = showsUpdate ? [
@@ -398,7 +412,7 @@ export function buildGitArcCard(input: {
     stackedProposals,
     stackedProposalCount: stackAction ? receipt?.stackedProposals?.length ?? receipt?.proposals?.length ?? null : null,
     status,
-    conflictedPaths: action === "unstash" ? receipt?.conflictedPaths ?? [] : [],
+    conflictedPaths: action === "unstash" || action === "unstashDirt" ? receipt?.conflictedPaths ?? [] : [],
     editTotals: editResult?.phase === "applied" ? { additions: editResult.additions, deletions: editResult.deletions } : null,
     restack,
     history: historyReport ? { report: historyReport } : null,

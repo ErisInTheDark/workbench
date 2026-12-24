@@ -2,12 +2,13 @@
  * Exports:
  * - GitArcStatusFullSchema/GitArcStatusFull: selectable expanded status groups, including baseline guards and stack layers.
  * - GitArcClaimLossSchema/GitArcClaimLoss: exact persisted ownership-loss boundary metadata.
- * - GitArcStatusSchema/GitArcStatus: complete status facts shared by inspection and transport.
+ * - GitArcStatusSchema/GitArcStatus: complete status facts shared by inspection and transport, dirt stashes included.
  * - GitArcStatusPresentationSchema/GitArcStatusPresentation/projectGitArcStatus: typed compact facts, preserving count-only groups.
  * - formatGitArcStatus/parseGitArcStatus: round-trip the compact status text used by agents and cards.
  */
 import { z } from "workbench-shared/schema";
 import { formatGitArcDriftComparison } from "./git-arc-failures";
+import { GitArcDirtStashNameSchema } from "./git-arc-storage";
 
 const text = z.string().min(1);
 const sha = text.regex(/^[a-f0-9]{7,64}$/iu);
@@ -36,6 +37,8 @@ const recovery = z.object({
 }).strict();
 const proposalSummary = z.object({ proposalId: text, title: z.string() }).strict();
 const stackLayers = z.array(z.object({ title: text, pending: z.array(proposalSummary).min(1) }).strict());
+const dirtStash = z.object({ name: GitArcDirtStashNameSchema, fileCount: z.number().int().positive(), parked: z.boolean() }).strict();
+const DIRT_STASH_PATTERN = /^(\S+) \((\d+) files?\)( parked)?$/u;
 export const GitArcStatusSchema = z.object({
   /** Pending proposals outside any sealed stack layer. */
   pending: z.array(proposalSummary),
@@ -52,6 +55,8 @@ export const GitArcStatusSchema = z.object({
   /** Pending sealed-proposal guards, emitted only when explicitly requested. */
   baselineClaims: filePaths.optional(),
   stashedClaims: filePaths,
+  /** Named dirt stashes; parked ones (left by settlement) guard nothing. Absent means none. */
+  dirtStashes: z.array(dirtStash).optional(),
   unclaimedDirt: filePaths,
   recovery: z.array(recovery),
   unavailableRecovery: filePaths,
@@ -154,6 +159,10 @@ export function formatGitArcStatus(input: GitArcStatus, full: readonly GitArcSta
     lines.push(`Stashed claims: ${summarize(status.stashedClaims)}`);
     lines.push("Arc stashed: only continue working or unstash when you and the user are on the same page about resuming this work.");
   }
+  if (status.dirtStashes?.length) {
+    lines.push(`Dirt stashes: ${status.dirtStashes.map(({ fileCount, name, parked }) =>
+      `${name} (${fileCount} ${fileCount === 1 ? "file" : "files"})${parked ? " parked" : ""}`).join(", ")}`);
+  }
   for (const evidence of status.recovery) {
     const restored = evidence.kind === "restored";
     lines.push(`${restored ? "Restored" : "Lost"} claims: ${summarize(evidence.paths)}`);
@@ -200,7 +209,7 @@ export function parseGitArcStatus(output: string) {
         result.recovery.push(evidence);
         evidence = undefined;
       }
-      if (["Stacked layers", "Proposals pending", "Proposals accepted", "Proposals unavailable", "Dirty claims", "Clean claims", "Stacked claims", "Baseline claims", "Stashed claims", "Unclaimed dirt", "Claim-loss baseline unavailable", "Arc stashed"].includes(label)) {
+      if (["Stacked layers", "Proposals pending", "Proposals accepted", "Proposals unavailable", "Dirty claims", "Clean claims", "Stacked claims", "Baseline claims", "Stashed claims", "Dirt stashes", "Unclaimed dirt", "Claim-loss baseline unavailable", "Arc stashed"].includes(label)) {
         if (seen.has(label)) throw new Error("Duplicate status group.");
         seen.add(label);
       }
@@ -240,6 +249,13 @@ export function parseGitArcStatus(output: string) {
           if (value !== "only continue working or unstash when you and the user are on the same page about resuming this work.") {
             throw new Error("Invalid stashed guidance.");
           }
+          break;
+        case "Dirt stashes":
+          result.dirtStashes = splitList(value).map(entry => {
+            const match = DIRT_STASH_PATTERN.exec(entry);
+            if (!match) throw new Error("Invalid dirt stash summary.");
+            return { name: match[1]!, fileCount: Number(match[2]), parked: Boolean(match[3]) };
+          });
           break;
         case "Unclaimed dirt": result.unclaimedDirt = parseSummary(value); break;
         case "Lost claims":

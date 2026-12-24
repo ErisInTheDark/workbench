@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - GitArcVirtualRef: a per-thread checkpoint, proposal or outcome ref name, or a single-valued thread storage ref
- *   (claim-loss, arc-stash, edit-session, process-documents, process-documents-scratch), as legacy storage kept them.
+ *   (claim-loss, arc-stash, dirt-stash, edit-session, process-documents, process-documents-scratch), as legacy storage kept them.
  * - parseVirtualArcRef: the thread and key a virtual ref names, or null for any other ref.
  * - isVirtualArcNamespace: whether a ref listing namespace covers virtual refs.
  * - stageVirtualArcRefs: turn virtual ref updates and deletions into staged state edits, returning the real ones left.
@@ -29,7 +29,7 @@ export interface GitArcVirtualRef {
 const COMMIT = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u;
 /** A thread's single-valued storage refs, each now a state node whose `tip` link holds the ref's commit. */
 const NODE_OF_REF: Readonly<Record<string, GitArcThreadNode>> = {
-  "arc-stash": "stash", "claim-loss": "claim-loss", "edit-session": "edit-session", "process-documents": "process-documents",
+  "arc-stash": "stash", "claim-loss": "claim-loss", "dirt-stash": "dirt-stash", "edit-session": "edit-session", "process-documents": "process-documents",
   "process-documents-scratch": "process-documents-scratch",
 };
 const REF_OF_NODE = Object.fromEntries(Object.entries(NODE_OF_REF).map(([ref, node]) => [node, ref])) as Record<GitArcThreadNode, string>;

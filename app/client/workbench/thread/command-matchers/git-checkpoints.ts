@@ -57,9 +57,11 @@ const ARC_MATCHER_IDS = {
   start: "git-arc.start",
   stack: "git-arc.stack",
   stash: "git-arc.stash",
+  stashDirt: "git-arc.stash-dirt",
   tree: "git-arc.tree",
   unstack: "git-arc.unstack",
   unstash: "git-arc.unstash",
+  unstashDirt: "git-arc.unstash-dirt",
   planStart: "git-arc.plan-start",
   rescind: "git-arc.rescind",
   restack: "git-arc.restack",
@@ -75,7 +77,9 @@ export interface GitArcCommandIntent {
   action: GitArcCommandAction;
   adoptPaths?: string[];
   removePaths?: string[];
+  discard?: boolean;
   disown?: boolean;
+  dirtStash?: string;
   dryRun?: boolean;
   editStep?: GitArcEditStep;
   historyStep?: GitArcHistoryStep;
@@ -201,16 +205,27 @@ export const GIT_CHECKPOINT_COMMAND_MATCHERS: CommandMatcherDefinition[] = [
     id: ARC_MATCHER_IDS.adopt,
     presentationName: "git_arc_adopt",
   }),
+  // `wb git arc stash|unstash` are the arc stash commands' earlier forms.
   createMatcher({
-    commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+stash(?:\s|$)/iu,
+    commandPattern: /^wb(?:\.cmd)?\s+git\s+(?:arc\s+stash|stash\s+arc)(?:\s|$)/iu,
     id: ARC_MATCHER_IDS.stash,
-    presentationName: "git_arc_stash",
+    presentationName: "git_stash_arc",
   }),
   createMatcher({
-    commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+unstash(?:\s|$)/iu,
+    commandPattern: /^wb(?:\.cmd)?\s+git\s+(?:arc\s+unstash|unstash\s+arc)(?:\s|$)/iu,
     id: ARC_MATCHER_IDS.unstash,
-    presentationName: "git_arc_unstash",
+    presentationName: "git_unstash_arc",
   }),
+  ...(["stashDirt", "unstashDirt"] as const).map(action => CommandMatcher({
+    id: ARC_MATCHER_IDS[action],
+    match: ({ stage }) => {
+      const intent = parseGitArcCommand(stage.text.trim());
+      if (intent?.action !== action) return null;
+      return getWorkbenchCommandRendering(action === "stashDirt" ? "git_stash_dirt" : "git_unstash_dirt", {
+        discard: intent.discard ?? false, name: intent.dirtStash ?? "", paths: intent.paths,
+      })?.result ?? null;
+    },
+  })),
   createMatcher({
     commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+stack(?:\s|$)/iu,
     id: ARC_MATCHER_IDS.stack,
@@ -303,6 +318,27 @@ function parseAdopt(tokens: readonly string[]): GitArcCommandIntent | null {
   };
 }
 
+/** `stash arc`, `unstash arc`, `stash dirt --name <name> -- <path>...` or `unstash dirt --name <name> [--discard]`. */
+function parseStashCommand(verb: "stash" | "unstash", tokens: readonly string[]): GitArcCommandIntent | null {
+  const [target, ...rest] = tokens;
+  if (target === "arc") return rest.length ? null : { action: verb, intentName: null, paths: [], ref: null };
+  if (target !== "dirt") return null;
+  let dirtStash: string | null = null;
+  let discard = false;
+  let cursor = 0;
+  for (; cursor < rest.length && rest[cursor] !== "--"; cursor += 1) {
+    const flag = rest[cursor];
+    if (flag === "--discard" && verb === "unstash" && !discard) discard = true;
+    else if (flag === "--name" && !dirtStash && rest[cursor + 1]) dirtStash = rest[++cursor]!;
+    else return null;
+  }
+  const paths = rest[cursor] === "--" ? rest.slice(cursor + 1) : [];
+  if (!dirtStash || (verb === "stash") !== (paths.length > 0)) return null;
+  return verb === "stash"
+    ? { action: "stashDirt", dirtStash, intentName: null, paths, ref: null }
+    : { action: "unstashDirt", dirtStash, discard, intentName: null, paths: [], ref: null };
+}
+
 export function parseGitArcCommand(command: string): GitArcCommandIntent | null {
   const tokens = tokenizeCommand(String(command ?? "").trim());
   if (!tokens || !/^wb(?:\.cmd)?$/iu.test(tokens[0] ?? "")) return null;
@@ -320,9 +356,11 @@ export function parseGitArcCommand(command: string): GitArcCommandIntent | null 
       return null;
     }
   }
+  const verb = tokens[cursor];
+  if (verb === "stash" || verb === "unstash") return parseStashCommand(verb, tokens.slice(cursor + 1));
   if (tokens[cursor] !== "arc") return null;
   const action = tokens[cursor + 1] as GitArcCommandAction | undefined;
-  if (!action || !(action in ARC_MATCHER_IDS) || action === "plan" || action === "planStart" || action === "unknown") return null;
+  if (!action || !(action in ARC_MATCHER_IDS) || ["plan", "planStart", "stashDirt", "unstashDirt", "unknown"].includes(action)) return null;
   cursor += 2;
 
   if (action === "edit") {

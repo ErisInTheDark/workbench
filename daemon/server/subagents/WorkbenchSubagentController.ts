@@ -1312,7 +1312,9 @@ export default class WorkbenchSubagentController {
     const arc = entry?.entryKind === "subagent" ? entry.gitArc ?? null : null;
     const stashedPathCount = arc?.phase === "stashed" ? arc.claimedPaths.length : arc?.stashedPaths?.length ?? 0;
     const claimCount = arc?.phase === "stashed" ? 0 : arc?.claimedPaths.length ?? 0;
-    if (gitArcPreventsThreadSettlement(arc)) {
+    const leftDirtStashes = arc?.dirtStashes ?? [];
+    // Settled children keep saved work, but a parent takes their arc stash as well as their claims.
+    if (claimCount || stashedPathCount) {
       try {
         await this.adoptChildGitWork({
           cwd: record.cwd, name: record.name, parentThreadId: parent.threadId,
@@ -1323,13 +1325,15 @@ export default class WorkbenchSubagentController {
         return { reason: `handover failed: ${message}${stashedPathCount ? " Adopt it with discardStash only if the user wants that stash gone." : ""}` };
       }
     }
-    return { claimCount, stashedPathCount, todoIds: await this.moveTodos(record.threadId, parent.threadId) };
+    return {
+      claimCount, ...leftDirtStashes.length ? { leftDirtStashes } : {}, stashedPathCount,
+      todoIds: await this.moveTodos(record.threadId, parent.threadId),
+    };
   }
 
   private async settlementRefusal(record: WorkbenchSubagentRelationship, entry: WorkbenchThreadSidebarEntry | null) {
     const arc = entry?.entryKind === "subagent" ? entry.gitArc ?? null : null;
-    if (arc?.claimedPaths.length && arc.phase !== "stashed") return "still holds live Git arc claims and cannot be settled.";
-    if (gitArcPreventsThreadSettlement(arc)) return "still holds a saved Git arc stash and cannot be settled.";
+    if (gitArcPreventsThreadSettlement(arc)) return "still holds live Git arc claims and cannot be settled.";
     const hold = await this.settlementHold?.(record.threadId);
     return hold ? `${SETTLEMENT_HOLD_REASONS[hold]} and cannot be settled.` : "could not be settled.";
   }

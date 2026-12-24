@@ -323,7 +323,7 @@ export default class GitArcRetentionController {
     entry: Awaited<ReturnType<GitArcRegistry["find"]>>,
   ) {
     if (!entry) return false;
-    if (entry.savedStash) return true;
+    if (entry.savedStash || entry.dirtStashes?.length) return true;
     // Other threads' chains read a thread's own layers; a tip inherited from elsewhere needs nothing kept here.
     if ((await new GitArcStackController(repository, this.resolveThreadIdentity).readOwnLayers(entry)).length) return true;
     if (entry.phase !== "resolved"

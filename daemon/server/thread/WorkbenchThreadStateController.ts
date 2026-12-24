@@ -54,6 +54,7 @@ import {
   WorkbenchComposerProfileSelectionSchema,
   WorkbenchThreadSidebarEntrySchema,
   WorkbenchThreadStateRequestSchema,
+  gitArcHoldsSavedWork,
   gitArcPreventsThreadSettlement,
   getWorkbenchLifecycleTurnId,
   getThreadSidebarGroup,
@@ -88,7 +89,7 @@ import {
   isWorkbenchFamilyRoot,
   isWorkbenchUserThreadActionable,
 } from "workbench-shared/workbench/thread/thread-state";
-import WorkbenchThreadArchiveController from "./WorkbenchThreadArchiveController";
+import WorkbenchThreadArchiveController, { SETTLED_ARCHIVE_AGE_MS } from "./WorkbenchThreadArchiveController";
 import WorkbenchProjectThreadState from "./WorkbenchProjectThreadState";
 import {
   conformStoredWorkbenchThreadDraft,
@@ -196,7 +197,10 @@ export interface WorkbenchThreadStateControllerOptions {
   recordComposerProfileUsage?: (profileId: string, at: number) => Promise<void>;
   recordComposerModelUsage?: (harness: WorkbenchHarnessId, modelId: string, at: number) => Promise<void>;
   getProjectCatalog: () => WorkbenchProjectsPayload;
-  hasGitArcBlockingSettlement: (projectId: ProjectId, threadId: WorkbenchThreadId) => Promise<boolean>;
+  /** Settlement's Git gate: false while live claims remain; otherwise parks the thread's dirt stashes and returns true. */
+  settleGitArc: (projectId: ProjectId, threadId: WorkbenchThreadId) => Promise<boolean>;
+  /** Drops saved work (arc stash and dirt stashes) of threads settled for the whole saved-work retention window. */
+  evictSettledSavedGitWork?: (projectId: ProjectId, threadIds: WorkbenchThreadId[]) => Promise<void>;
   /** Thread-owned work, such as required todos or unhandled addressed feedback, blocks settlement the same way live claims do. */
   settlementHold?: (threadId: WorkbenchThreadId) => Promise<WorkbenchThreadSettlementHold | null>;
   /**
@@ -671,6 +675,25 @@ export default class WorkbenchThreadStateController {
     } catch (error) {
       this.options.log?.({ source: "THREAD", subject: `project ${projectId} landed proposal retention`, status: "failed", error });
       return `git-landed-retention: ${sanitizeError(error)}`;
+    }
+  }
+
+  /** Saved work outlives settlement for the settled-archive window, so unsettling within it brings the work back. */
+  private async evictSettledSavedGitWork(projectId: ProjectId, state: ProjectState) {
+    const evict = this.options.evictSettledSavedGitWork;
+    if (!evict) return null;
+    const cutoff = this.now() - SETTLED_ARCHIVE_AGE_MS;
+    const due = [...state.entries.values()].flatMap(entry => (
+      entry.entryKind !== "draft" && entry.lifecycle.settled && entry.settledAt !== null && entry.settledAt < cutoff
+        && gitArcHoldsSavedWork(entry.gitArc) ? [entry.threadId] : []
+    ));
+    if (!due.length) return null;
+    try {
+      await evict(projectId, due);
+      return null;
+    } catch (error) {
+      this.options.log?.({ source: "THREAD", subject: `project ${projectId} saved work eviction`, status: "failed", error });
+      return `git-saved-work: ${sanitizeError(error)}`;
     }
   }
 
@@ -2036,7 +2059,8 @@ export default class WorkbenchThreadStateController {
     const startEntries = new Map(state.entries);
     const reconcilePromise = (async () => {
       try {
-        const retentionFailure = await this.pruneExpiredGitHistory(projectId, state)
+        const retentionFailure = (this.options.evictSettledSavedGitWork ? await this.evictSettledSavedGitWork(projectId, state) : null)
+          ?? await this.pruneExpiredGitHistory(projectId, state)
           ?? (this.options.pruneLandedGitProposals ? await this.pruneLandedGitProposals(projectId, state) : null);
         const failures = await this.options.reconcileProject(projectId, abort.signal, async (harness, entries, options) => {
           if (!this.active || generation !== state.generation) return;
@@ -2300,10 +2324,11 @@ export default class WorkbenchThreadStateController {
       if (request.method === "workbench/thread-state/settle" && !canSettle) {
         return { accepted: false, revision: state.revision };
       }
+      // The Git gate parks dirt stashes as it passes, so it runs last, once nothing else can refuse.
       if (
         request.method === "workbench/thread-state/settle"
-        && (await this.options.hasGitArcBlockingSettlement(request.projectId, entry.threadId)
-          || await this.options.settlementHold?.(entry.threadId))
+        && (await this.options.settlementHold?.(entry.threadId)
+          || !await this.options.settleGitArc(request.projectId, entry.threadId))
       ) {
         return { accepted: false, revision: state.revision };
       }

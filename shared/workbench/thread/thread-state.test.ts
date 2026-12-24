@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { getWorkbenchAutoResumeCause, getWorkbenchLifecycleTurnId, getWorkbenchThreadGitCommitHistory, isWorkbenchSidebarThreadCompletionAvailable, isWorkbenchThreadPriorityAvailable, withWorkbenchThreadLifecycle, WorkbenchThreadPrioritySchema, WorkbenchPinnedThreadSummaryEntrySchema, WorkbenchThreadObservationSnapshotSchema, WorkbenchThreadSidebarEntrySchema } from "./thread-state.ts";
-import { countDraftPromptTokens, createDraftTitle, createWorkbenchPinnedThreadSummaryEntry, createWorkbenchProjectThreadSummary, projectWorkbenchThreadClaimIntersections, getThreadSidebarGroup, getWorkbenchThreadClaimIntersections, gitArcPreventsThreadSettlement, groupWorkbenchThreadSidebarEntries, hasUnarchivedSidebarWork, isWorkbenchThreadSettlementAvailable, isWorkbenchThreadStatusProviderOwned, normalizeWorkbenchTimestampMs, reduceWorkbenchThreadLifecycle, resolveWorkbenchThreadTitle, WorkbenchDurableQuestionnaireSchema, WorkbenchGitArcLifecycleStateSchema, WorkbenchGitArcPlanStateSchema, WorkbenchThreadDraftSchema, WorkbenchThreadLifecycleSchema, WorkbenchThreadStateMutationResultSchema, WorkbenchThreadStateRequestSchema, type WorkbenchThreadSidebarEntry } from "./thread-state.ts";
+import { countDraftPromptTokens, createDraftTitle, createWorkbenchPinnedThreadSummaryEntry, createWorkbenchProjectThreadSummary, projectWorkbenchThreadClaimIntersections, getThreadSidebarGroup, getWorkbenchThreadClaimIntersections, gitArcHoldsSavedWork, gitArcPreventsThreadSettlement,groupWorkbenchThreadSidebarEntries, hasUnarchivedSidebarWork, isWorkbenchThreadSettlementAvailable, isWorkbenchThreadStatusProviderOwned, normalizeWorkbenchTimestampMs, reduceWorkbenchThreadLifecycle, resolveWorkbenchThreadTitle, WorkbenchDurableQuestionnaireSchema, WorkbenchGitArcLifecycleStateSchema, WorkbenchGitArcPlanStateSchema, WorkbenchThreadDraftSchema, WorkbenchThreadLifecycleSchema, WorkbenchThreadStateMutationResultSchema, WorkbenchThreadStateRequestSchema, type WorkbenchThreadSidebarEntry } from "./thread-state.ts";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 import { z } from "workbench-shared/schema";
 import { conformToZodSchema } from "../zod-schema-conformer.ts";
@@ -245,26 +245,31 @@ test("sidebar priority follows the placement rules: idle claims block only snooz
   assert.deepEqual(available({ ...entry, metadata: { archived: true, pinned: false, snoozed: false } }), []);
 });
 
-test("live claims prevent thread settlement while proposals do not", () => {
+test("only live claims prevent thread settlement; saved work and proposals survive it", () => {
   const resolved = {
-    checkpointCommit: "a".repeat(40), claimedPaths: [], intentDescription: "", intentName: "arc",
-    phase: "resolved" as const, proposals: [], updatedAt: "2026-08-23T00:00:00.000Z",
+    checkpointCommit: "a".repeat(40), claimedPaths: [] as string[], intentDescription: "", intentName: "arc",
+    phase: "resolved" as const, proposals: [] as Array<{ proposalId: string; status: "proposed" | "committed" }>,
+    updatedAt: "2026-08-23T00:00:00.000Z",
   };
+  const active = { ...resolved, claimedPaths: ["owned.ts"], phase: "active" as const };
   assert.equal(gitArcPreventsThreadSettlement(null), false);
   assert.equal(gitArcPreventsThreadSettlement(resolved), false);
-  assert.equal(gitArcPreventsThreadSettlement({ ...resolved, claimedPaths: ["owned.ts"], phase: "active" }), true);
-  const stashed = {
-    ...resolved,
-    phase: "stashed" as const,
-    stashedPaths: ["owned.ts"],
-  };
+  assert.equal(gitArcPreventsThreadSettlement(active), true);
+  const stashed = { ...resolved, phase: "stashed" as const, stashedPaths: ["owned.ts"] };
   assert.equal(WorkbenchGitArcLifecycleStateSchema.safeParse(stashed).success, true);
   assert.equal(WorkbenchGitArcLifecycleStateSchema.safeParse({
     ...stashed, phase: "active", claimedPaths: ["live.ts"],
   }).success, true);
-  assert.equal(gitArcPreventsThreadSettlement(stashed), true);
-  assert.equal(gitArcPreventsThreadSettlement({ ...resolved, proposals: [{ proposalId: "pending", status: "proposed" }] }), false);
-  assert.equal(gitArcPreventsThreadSettlement({ ...resolved, proposals: [{ proposalId: "accepted", status: "committed" }] }), false);
+  assert.equal(gitArcPreventsThreadSettlement(stashed), false);
+  assert.equal(gitArcHoldsSavedWork(stashed), true);
+  const dirty = { ...resolved, dirtStashes: ["perf-a"] };
+  assert.equal(gitArcPreventsThreadSettlement(dirty), false);
+  assert.equal(gitArcHoldsSavedWork(dirty), true);
+  assert.equal(gitArcHoldsSavedWork(resolved), false);
+  const pending = { ...resolved, proposals: [{ proposalId: "pending", status: "proposed" as const }] };
+  const accepted = { ...resolved, proposals: [{ proposalId: "accepted", status: "committed" as const }] };
+  assert.equal(gitArcPreventsThreadSettlement(pending), false);
+  assert.equal(gitArcPreventsThreadSettlement(accepted), false);
 });
 
 test("whole legacy arc members read as member refs, and readers that predate refs repair them away without discarding", () => {

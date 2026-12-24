@@ -18,6 +18,7 @@ import { normalizeProviderSidebarEntry as normalizeSidebarEntry } from "./Workbe
 import { parseProjectDocument } from "../database/thread-state/workbench-thread-state-document-source";
 import { createWorkbenchProjectThreadSummary, getWorkbenchAutoResumeCause, withWorkbenchThreadLifecycle } from "workbench-shared/workbench/thread/thread-state";
 import { projectWorkbenchThreadStateEntry } from "./workbench-thread-state-record";
+import { SETTLED_ARCHIVE_AGE_MS } from "./WorkbenchThreadArchiveController";
 
 import { DaemonIdSchema, ProjectIdSchema, WorkbenchTurnIdSchema, WorkbenchThreadIdSchema, type ProjectId, type WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
@@ -91,7 +92,7 @@ const fixtureThreadIds = {
   "working": WorkbenchThreadIdSchema.parse("working"),
 };
 
-type DefaultedOption = "resolveProjectId" | "hasGitArcBlockingSettlement" | "resolveGitArc" | "resolveGitArcPlan"
+type DefaultedOption = "resolveProjectId" | "settleGitArc" | "resolveGitArc" | "resolveGitArcPlan"
   | "runGitArcOwnershipTransition" | "threadStateStore" | "threadProvider";
 type TestControllerOptions = Omit<WorkbenchThreadStateControllerOptions, DefaultedOption>
   & Partial<Pick<WorkbenchThreadStateControllerOptions, DefaultedOption>>
@@ -721,7 +722,7 @@ class WorkbenchThreadStateController extends WorkbenchThreadStateControllerOwner
     } = options;
     super({
       resolveProjectId: id => id,
-      hasGitArcBlockingSettlement: async () => false,
+      settleGitArc: async () => true,
       resolveGitArc: async () => null,
       resolveGitArcPlan: async () => null,
       runGitArcOwnershipTransition: async (_threadId, operation) => await operation(),
@@ -2488,6 +2489,67 @@ test("legacy settled thread metadata receives a fresh persisted retention grace 
   await temporary.dispose();
 });
 
+test("saved work survives settlement until the settled-archive window passes, and unsettling restarts the window", async () => {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-thread-saved-work-");
+  const root = temporary.path;
+  let now = 1_000;
+  const evicted: string[][] = [];
+  const gitArc = {
+    checkpointCommit: "a".repeat(40), claimedPaths: [], dirtStashes: ["perf-a"], intentDescription: "", intentName: "perf",
+    phase: "resolved" as const, proposals: [], stashedPaths: ["one.ts"], updatedAt: new Date(0).toISOString(),
+  };
+  const providerEntry: WorkbenchThreadSidebarEntry = {
+    activityAt: 1,
+    entryKind: "thread",
+    provider: "codex", threadId: fixtureThreadIds["retained"],
+    lifecycle: { kind: "completed", reason: "providerInactive", settled: false },
+    metadata: { archived: false, pinned: false, snoozed: false },
+    title: "Stashing thread",
+  };
+  const controller = new WorkbenchThreadStateController({
+    evictSettledSavedGitWork: async (_projectId, threadIds) => { evicted.push([...threadIds]); },
+    getProjectCatalog: projectCatalog,
+    now: () => now,
+    reconcileProject: async (_projectId, _signal, acceptProviderSnapshot) => {
+      await acceptProviderSnapshot("codex", [providerEntry], { complete: true });
+      return [];
+    },
+    resolveGitArc: async () => gitArc,
+    storageRoot: root,
+  });
+  const project = fixtureIdentitySchemas.ProjectIdSchema.parse("project");
+  const settle = async (method: "workbench/thread-state/settle" | "workbench/thread-state/restore") => {
+    await controller.handleRequest("observer", { threadId: providerEntry.threadId, method, projectId: project });
+  };
+  const refresh = async () => {
+    await controller.refresh(fixtureProjectIds["project"]);
+    await waitFor(async () => (await controller.getSnapshot(fixtureProjectIds["project"])).freshness === "fresh", "Refresh did not reconcile.");
+  };
+  try {
+    await controller.readProject(fixtureProjectIds["project"]);
+    await waitFor(async () => (await controller.getSnapshot(fixtureProjectIds["project"])).freshness === "fresh", "Initial reconciliation did not finish.");
+    await controller.refreshGitArcState(fixtureProjectIds["project"], providerEntry.threadId);
+    await settle("workbench/thread-state/settle");
+    const settled = (await controller.getSnapshot(fixtureProjectIds["project"])).entries.find(entry => entry.entryKind !== "draft" && entry.threadId === providerEntry.threadId);
+    assert.equal(settled?.entryKind === "thread" && settled.lifecycle.settled, true, "saved work never holds settlement");
+
+    now += SETTLED_ARCHIVE_AGE_MS - 1;
+    await refresh();
+    assert.deepEqual(evicted, [], "saved work stays inside the window");
+    await settle("workbench/thread-state/restore");
+    await settle("workbench/thread-state/settle");
+    now += SETTLED_ARCHIVE_AGE_MS - 1;
+    await refresh();
+    assert.deepEqual(evicted, [], "unsettling restarted the window");
+    now += 2;
+    await refresh();
+    assert.deepEqual(evicted, [[providerEntry.threadId]]);
+  } finally {
+    await controller.dispose();
+    await temporary.dispose();
+  }
+});
+
 test("continuous settlement prunes once per durable epoch, retries failures, and resets on restore", async () => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-thread-git-retention-");
   const root = temporary.path;
@@ -4221,9 +4283,9 @@ test("manual status persists, restores settled threads, and rejects provider-own
   };
   const controller = new WorkbenchThreadStateController({
     getProjectCatalog: projectCatalog,
-    hasGitArcBlockingSettlement: async (_projectId, threadId) => {
+    settleGitArc: async (_projectId, threadId) => {
       assert.equal(insideGitArcTransition, threadId);
-      return terminalHasGitArc && !terminalGitArcResolved && threadId === "terminal";
+      return !(terminalHasGitArc && !terminalGitArcResolved && threadId === "terminal");
     },
     settlementHold: async threadId => terminalHasRequiredTodos && threadId === "terminal" ? "requiredTodos" : null,
     onProject: snapshot => { published.push(snapshot); },

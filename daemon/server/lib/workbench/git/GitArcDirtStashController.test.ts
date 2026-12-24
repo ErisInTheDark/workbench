@@ -1,0 +1,148 @@
+/*
+ * Exports: none. Protect named dirt stashes: saved changes come back, stashed files stay guarded until restored or parked,
+ * and settlement parking and eviction leave nothing guarded.
+ */
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import path from "node:path";
+import test from "node:test";
+import type { GitArcRejection } from "workbench-shared/workbench/git/git-arc-rejections";
+import WorkbenchGitCheckpointController from "./WorkbenchGitCheckpointController";
+import GitTestFixtureCache from "./GitTestFixtureCache";
+import { CONTROLLER_BASE_FIXTURE } from "./GitArcControllerTestFixtures";
+import GitArcRegistry from "./GitArcRegistry";
+import WorkbenchGitRepository from "./WorkbenchGitRepository";
+
+const fixtures = new GitTestFixtureCache();
+
+function rejectsWith(reason: GitArcRejection["reason"]) {
+  return (error: unknown) => {
+    assert.equal((error as { rejection?: GitArcRejection }).rejection?.reason, reason);
+    return true;
+  };
+}
+
+async function arc(context: test.TestContext) {
+  const fixture = await fixtures.copy(CONTROLLER_BASE_FIXTURE);
+  context.after(() => fixture.dispose());
+  const cwd = fixture.root;
+  const owner = { cwd, threadId: "owner" };
+  const controller = new WorkbenchGitCheckpointController();
+  await controller.createAndStartPlan({ ...owner, intentName: "perf", paths: ["one.txt", "two.txt"] });
+  const read = async (file: string) => await fs.readFile(path.join(cwd, file), "utf8");
+  const write = async (file: string, content: string) => await fs.writeFile(path.join(cwd, file), content);
+  return { controller, cwd, owner, read, write };
+}
+
+test("a dirt stash resets its files to the baseline, keeps them claimed, and brings its changes back", async context => {
+  const { controller, owner, read, write } = await arc(context);
+  await write("one.txt", "experiment a\n");
+  await write("two.txt", "kept live\n");
+  const saved = await controller.stashDirt({ ...owner, name: "perf-a", paths: ["one.txt"] });
+  assert.deepEqual(saved.paths, ["one.txt"]);
+  assert.equal(await read("one.txt"), "one\n");
+  assert.equal(await read("two.txt"), "kept live\n", "files outside the stash are untouched");
+  const status = await controller.readStatus(owner);
+  assert.deepEqual(status.dirtStashes, [{ fileCount: 1, name: "perf-a", parked: false }]);
+  assert.deepEqual(status.dirtyClaims, ["two.txt"]);
+  assert.ok(status.cleanClaims.includes("one.txt"), "the stashed file stays claimed");
+
+  await assert.rejects(controller.stashDirt({ ...owner, name: "perf-a", paths: ["two.txt"] }), rejectsWith("dirtStashNameTaken"));
+  await assert.rejects(controller.stashDirt({ ...owner, name: "perf-b", paths: ["one.txt"] }), rejectsWith("dirtStashPathsUnchanged"));
+
+  const restored = await controller.unstashDirt({ ...owner, name: "perf-a" });
+  assert.deepEqual(restored.conflictedPaths, []);
+  assert.equal(await read("one.txt"), "experiment a\n");
+  assert.equal((await controller.readStatus(owner)).dirtStashes, undefined);
+  await assert.rejects(controller.unstashDirt({ ...owner, name: "perf-a" }), rejectsWith("dirtStashNotFound"));
+});
+
+test("stashed files stay guarded after their clean claims are released", async context => {
+  const { controller, cwd, owner, write } = await arc(context);
+  await write("one.txt", "experiment a\n");
+  await write("two.txt", "kept live\n");
+  await controller.stashDirt({ ...owner, name: "perf-a", paths: ["one.txt"] });
+  await controller.releaseArc({ ...owner, disown: false });
+  const status = await controller.readStatus(owner);
+  assert.ok(!status.cleanClaims.includes("one.txt") && !status.dirtyClaims.includes("one.txt"), "release let go of the clean active claim");
+  await assert.rejects(
+    controller.createAndStartPlan({ cwd, threadId: "sibling", intentName: "grab", paths: ["one.txt"] }),
+    /one\.txt/u,
+    "a sibling cannot take a file a dirt stash still guards",
+  );
+});
+
+test("changes made after stashing merge with the restored ones, overlapping lines as markers", async context => {
+  const { controller, owner, read, write } = await arc(context);
+  await write("one.txt", "experiment a\n");
+  await write("two.txt", "two\nsaved tail\n");
+  await controller.stashDirt({ ...owner, name: "perf-a", paths: ["one.txt", "two.txt"] });
+  await write("one.txt", "experiment b\n");
+  await write("two.txt", "new head\ntwo\n");
+  const restored = await controller.unstashDirt({ ...owner, name: "perf-a" });
+  assert.deepEqual(restored.conflictedPaths, ["one.txt"]);
+  const one = await read("one.txt");
+  assert.ok(one.includes("<<<<<<<") && one.includes("experiment a") && one.includes("experiment b"));
+  assert.equal(await read("two.txt"), "new head\ntwo\nsaved tail\n", "independent edits merge cleanly");
+});
+
+test("named stashes coexist, and discard drops one without touching files", async context => {
+  const { controller, owner, read, write } = await arc(context);
+  await write("one.txt", "experiment a\n");
+  await controller.stashDirt({ ...owner, name: "perf-a", paths: ["one.txt"] });
+  await write("two.txt", "experiment b\n");
+  await controller.stashDirt({ ...owner, name: "perf-b", paths: ["two.txt"] });
+  assert.deepEqual((await controller.readStatus(owner)).dirtStashes?.map(({ name }) => name), ["perf-a", "perf-b"]);
+  await write("one.txt", "rewritten\n");
+  const dropped = await controller.unstashDirt({ ...owner, discard: true, name: "perf-a" });
+  assert.equal(dropped.operation, "discard");
+  assert.equal(await read("one.txt"), "rewritten\n");
+  await controller.unstashDirt({ ...owner, name: "perf-b" });
+  assert.equal(await read("two.txt"), "experiment b\n");
+});
+
+test("files in unsealed pending proposals cannot be stashed", async context => {
+  const { controller, owner, write } = await arc(context);
+  await write("one.txt", "proposed\n");
+  await controller.createProposal({ ...owner, title: "proposed work", description: "" });
+  await assert.rejects(controller.stashDirt({ ...owner, name: "perf-a", paths: ["one.txt"] }), rejectsWith("pathsInPendingProposal"));
+});
+
+async function parkedStash(context: test.TestContext) {
+  const parked = await arc(context);
+  const { controller, owner, write } = parked;
+  await write("one.txt", "experiment a\n");
+  await controller.stashDirt({ ...owner, name: "perf-a", paths: ["one.txt"] });
+  assert.equal(await controller.prepareDirtStashSettlement(owner), "blocked", "live claims still hold settlement");
+  await controller.releaseArc({ ...owner, disown: false });
+  const parking = await controller.prepareDirtStashSettlement(owner);
+  assert.ok(parking && parking !== "blocked");
+  await parking.apply();
+  return parked;
+}
+
+test("settlement parks dirt stashes without guards, and a parked stash restores only onto claimed files", async context => {
+  const { controller, cwd, owner, read } = await parkedStash(context);
+  assert.equal(await controller.hasLiveClaimsAtRepoRoot(owner), false, "parked stashes guard nothing");
+  assert.deepEqual((await controller.readStatus(owner)).dirtStashes, [{ fileCount: 1, name: "perf-a", parked: true }]);
+  await controller.createAndStartPlan({ cwd, threadId: "sibling", intentName: "borrow", paths: ["one.txt"] });
+  await controller.releaseArc({ cwd, threadId: "sibling", disown: false });
+
+  await controller.createAndStartPlan({ ...owner, intentName: "resume", paths: ["two.txt"] });
+  await assert.rejects(controller.unstashDirt({ ...owner, name: "perf-a" }), rejectsWith("pathsOutsideClaims"));
+  await controller.addToArc({ ...owner, paths: ["one.txt"] });
+  await controller.unstashDirt({ ...owner, name: "perf-a" });
+  assert.equal(await read("one.txt"), "experiment a\n");
+});
+
+test("eviction drops parked dirt stashes without touching files", async context => {
+  const { controller, cwd, owner, read } = await parkedStash(context);
+  const repository = new WorkbenchGitRepository(cwd);
+  assert.equal((await new GitArcRegistry(repository).find({ threadId: "owner" }))?.dirtStashes?.[0]?.parked, true);
+  const eviction = await controller.prepareDirtStashEviction(owner);
+  assert.ok(eviction);
+  await eviction.apply();
+  assert.equal((await controller.readStatus(owner)).dirtStashes, undefined);
+  assert.equal(await read("one.txt"), "one\n", "eviction never touches files");
+  assert.equal(await controller.prepareDirtStashEviction(owner), null);
+});

@@ -104,7 +104,7 @@ export default class WorkbenchCoreSubagentsFeature {
       adoptChildGitWork: async ({ cwd, name, parentThreadId, transferStash }) => {
         const response = await ports.gitArc.executeRequest({
           action: "arcAdoptSource", cwd, threadId: parentThreadId,
-          source: { kind: "subagent", name }, ...(transferStash ? { transferStash } : {}),
+          source: { kind: "subagent", name }, ...(transferStash ? { transferStash } : {}), parkSourceDirtStashes: true,
         });
         if (response.ok) return;
         const failure = await response.json().catch(() => null) as { error?: unknown } | null;

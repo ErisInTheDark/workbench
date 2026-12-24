@@ -71,7 +71,7 @@ Workbench sources and packs support standalone blocks or inline spans using `<ro
 
 Use `<tool id="git_arc_release" />` for registered Workbench tools in prose. Final-payload filtering renders the provider's callable name. Fenced and inline code examples remain literal.
 
-Wrap text that exists because of specific Workbench tools in `<docs tools="git_arc_stash git_arc_unstash">`…`</docs>`. It renders only when the caller can use at least one listed tool or its `id_*` subtools, through MCP or CLI, including capability-gated tools such as `browse_raw` only while enabled; Stats → Tools charges its tokens evenly to them, splitting a family across its subtools; nested regions charge the innermost. Docs regions also count as selectors inside `<>`.
+Wrap text that exists because of specific Workbench tools in `<docs tools="git_stash_arc git_unstash_arc">`…`</docs>`. It renders only when the caller can use at least one listed tool or its `id_*` subtools, through MCP or CLI, including capability-gated tools such as `browse_raw` only while enabled; Stats → Tools charges its tokens evenly to them, splitting a family across its subtools; nested regions charge the innermost. Docs regions also count as selectors inside `<>`.
 
 Use selectors only for role, harness, model, shell, workspace, setting or tool-docs differences. Nested selectors must all match. Keep ordinary policy/mechanics inside role:agent; retain selected agent and workflow for both roles.
 

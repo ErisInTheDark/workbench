@@ -81,7 +81,9 @@ export interface WorkbenchThreadStateFeatureContext {
     & Pick<WorkbenchDatabaseController, "recordTurnProfile" | "readLatestTurnProfile" | "claimThreadAgentName">;
   /** Keyed by project id: one root can belong to several projects, so a root path cannot name the project. */
   gitArcs: {
-    blocksThreadSettlement(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<boolean>;
+    /** False while live claims remain; otherwise parks dirt stashes and returns true. */
+    settleThread(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<boolean>;
+    evictSettledSavedWork?(projectId: ProjectId, threadIds: readonly WorkbenchThreadId[]): Promise<void>;
     findLifecycleState(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<GitArcLifecycleState | null>;
     findPlanState(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<GitArcPlanState | null>;
     listLifecycleStates(projectId: ProjectId): Promise<Array<GitArcLifecycleState>>;
@@ -265,9 +267,14 @@ export default class WorkbenchThreadStateFeature {
         if (!this.projectCatalogued(projectId)) return null;
         return projectGitArcPlan(await context.gitArcs.findPlanState(projectId, threadId) ?? undefined);
       },
-      hasGitArcBlockingSettlement: async (projectId, threadId) => (
-        this.projectCatalogued(projectId) && await context.gitArcs.blocksThreadSettlement(projectId, threadId)
+      settleGitArc: async (projectId, threadId) => (
+        !this.projectCatalogued(projectId) || await context.gitArcs.settleThread(projectId, threadId)
       ),
+      ...(context.gitArcs.evictSettledSavedWork ? {
+        evictSettledSavedGitWork: async (projectId: ProjectId, threadIds: WorkbenchThreadId[]) => {
+          if (this.projectCatalogued(projectId)) await context.gitArcs.evictSettledSavedWork!(projectId, threadIds);
+        },
+      } : {}),
       ...(context.settlementHold ? { settlementHold: (threadId: WorkbenchThreadId) => context.settlementHold!(threadId) } : {}),
       ...(context.adoptChildren ? { adoptChildren: (projectId: ProjectId, threadId: WorkbenchThreadId) => context.adoptChildren!(projectId, threadId) } : {}),
       runGitArcOwnershipTransition: async (threadId, operation) => await context.transitions.ownership([threadId], operation),

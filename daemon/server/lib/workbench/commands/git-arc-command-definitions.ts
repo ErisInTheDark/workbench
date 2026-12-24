@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - WORKBENCH_GIT_ARC_COMMANDS: typed planning, status, lifecycle, inspection and proposal commands shared by CLI/MCP, plus the deferred build view tree, its held paths, per-path claim checks for shell tools, edit sessions and stack history sessions.
+ * - WORKBENCH_GIT_ARC_COMMANDS: typed planning, status, lifecycle, arc and dirt stash, inspection and proposal commands shared by CLI/MCP, plus the deferred build view tree, its held paths, per-path claim checks for shell tools, edit sessions and stack history sessions.
  */
 import path from "node:path";
 import { z } from "workbench-shared/schema";
@@ -9,6 +9,7 @@ import { GitArcClaimsSchema, GitArcRestackEditsSchema, type GitCheckpointRequest
 import { GitArcHistoryPlanSchema, GitArcHistoryStrategySchema } from "workbench-shared/workbench/git/git-arc-history";
 import { GitArcEditOperationsSchema } from "workbench-shared/workbench/git/git-arc-edit-contracts";
 import { GitArcStatusFullSchema } from "workbench-shared/workbench/git/git-arc-status";
+import { GitArcDirtStashNameSchema } from "workbench-shared/workbench/git/git-arc-storage";
 import { parseGitClaimArguments, parseGitClaimOperands } from "workbench-shared/workbench/git/git-claim-arguments";
 import { WORKBENCH_GIT_PLAN_COMMANDS } from "./git-plan-command-definitions";
 import { WORKBENCH_GIT_ARC_PROPOSAL_COMMANDS } from "./git-arc-proposal-commands";
@@ -458,18 +459,18 @@ const adopt = defineWorkbenchAgentCommand({
   },
 });
 
-function stashCommand(action: "arcStash" | "arcUnstash", word: "stash" | "unstash") {
+function stashArcCommand(action: "arcStash" | "arcUnstash", word: "stash" | "unstash") {
   return defineWorkbenchAgentCommand({
     description: word === "stash"
       ? "Pause the caller's complete active arc, preserving its changes while releasing every claim."
       : "Resume the caller's complete stashed arc, reacquiring every claim before restoring its changes.",
     effects: { destructive: true },
     helpGroups: ["git-arc"],
-    words: ["git", "arc", word],
-    usage: `wb git arc ${word}`,
+    words: ["git", word, "arc"],
+    usage: `wb git ${word} arc`,
     inputSchema: z.object({}).strict(),
     parseCliArgs(args) {
-      if (args.length) throw new Error(`Git arc ${word} accepts no paths or flags.`);
+      if (args.length) throw new Error(`Git ${word} arc accepts no paths or flags.`);
       return {};
     },
     buildRequest(_input, { callerThreadId, cwd }) {
@@ -481,8 +482,51 @@ function stashCommand(action: "arcStash" | "arcUnstash", word: "stash" | "unstas
   });
 }
 
-const stash = stashCommand("arcStash", "stash");
-const unstash = stashCommand("arcUnstash", "unstash");
+const stashArc = stashArcCommand("arcStash", "stash");
+const unstashArc = stashArcCommand("arcUnstash", "unstash");
+
+const dirtStashName = GitArcDirtStashNameSchema.describe("Name unique among the caller's dirt stashes.");
+
+const stashDirt = defineWorkbenchAgentCommand({
+  description: "Save selected claimed files' changes as a named dirt stash and reset those files to the arc baseline; claims stay and the files stay guarded until unstashed.",
+  effects: { destructive: true },
+  helpGroups: ["git-arc"],
+  words: ["git", "stash", "dirt"],
+  usage: "wb git stash dirt --name <name> -- <path>...",
+  inputSchema: z.object({ name: dirtStashName, paths: requiredPaths }).strict(),
+  parseCliArgs(args) {
+    const flags = new WorkbenchAgentCommandFlags(preservePowerShellTrailingPaths(args, { values: ["--name"] }), {
+      trailing: true, values: ["--name"],
+    });
+    return { name: flags.required("--name"), paths: flags.trailing };
+  },
+  buildRequest(input, { callerThreadId, cwd }) {
+    return postWorkbenchAgentCommand("/api/git-checkpoint", {
+      ...baseBody(callerThreadId, cwd), action: "arcStashDirt", name: input.name, paths: input.paths,
+    }, "git-arc-stash-dirt");
+  },
+});
+
+const unstashDirt = defineWorkbenchAgentCommand({
+  description: "Three-way merge a named dirt stash back onto the files' current content, leaving text conflicts as markers, or with discard drop it without touching files.",
+  effects: { destructive: true },
+  helpGroups: ["git-arc"],
+  words: ["git", "unstash", "dirt"],
+  usage: "wb git unstash dirt --name <name> [--discard]",
+  inputSchema: z.object({
+    name: dirtStashName,
+    discard: z.boolean().default(false).describe("Drop the stash instead of restoring it."),
+  }).strict(),
+  parseCliArgs(args) {
+    const flags = new WorkbenchAgentCommandFlags(args, { boolean: ["--discard"], values: ["--name"] });
+    return { discard: flags.has("--discard"), name: flags.required("--name") };
+  },
+  buildRequest(input, { callerThreadId, cwd }) {
+    return postWorkbenchAgentCommand("/api/git-checkpoint", {
+      ...baseBody(callerThreadId, cwd), action: "arcUnstashDirt", discard: input.discard, name: input.name,
+    }, "git-arc-unstash-dirt");
+  },
+});
 
 const stack = defineWorkbenchAgentCommand({
   description: "Seal all pending unsealed proposals as one titled stack layer; their result becomes the arc baseline while claims stay.",
@@ -824,8 +868,10 @@ export const WORKBENCH_GIT_ARC_COMMANDS = [
   editRevert,
   editEnd,
   release,
-  stash,
-  unstash,
+  stashArc,
+  unstashArc,
+  stashDirt,
+  unstashDirt,
   stack,
   unstack,
   restack,

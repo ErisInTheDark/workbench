@@ -55,7 +55,7 @@ type GateState = Pick<WorkbenchThreadWorkflow, "ledger" | "overlays" | "projectR
 
 const GIT_ARC_EDIT_TOOL_PREFIX = "git_arc_edit_";
 const GIT_ARC_RESTORE_TOOL = "git_arc_restore";
-const GIT_ARC_WORKTREE_TOOLS: ReadonlySet<string> = new Set([GIT_ARC_RESTORE_TOOL, "git_arc_stash", "git_arc_unstash"]);
+const GIT_ARC_WORKTREE_TOOLS: ReadonlySet<string> = new Set([GIT_ARC_RESTORE_TOOL, "git_stash_arc", "git_unstash_arc", "git_stash_dirt", "git_unstash_dirt"]);
 const RestoreInputSchema = z.object({ ref: z.string() }).passthrough();
 
 function comparable(value: string) {

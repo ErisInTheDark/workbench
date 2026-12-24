@@ -32,7 +32,7 @@ const passthroughTransitions = {
 };
 /** A project whose repositories hold no Git arcs. */
 const noGitArcs = {
-  blocksThreadSettlement: async () => false,
+  settleThread: async () => true,
   findLifecycleState: async () => null,
   findPlanState: async () => null,
   listLifecycleStates: async () => [],
@@ -226,7 +226,7 @@ test("project reads reject unknown owners before loading or writing state", asyn
       aliases: [{ alias: "old/project", projectId }],
     }),
     gitArcs: {
-      blocksThreadSettlement: async () => { throw new Error("Non-worktree threads must not read Git."); },
+      settleThread: async () => { throw new Error("Non-worktree threads must not read Git."); },
       findLifecycleState: async () => { throw new Error("Non-worktree threads must not read Git."); },
       findPlanState: async () => { throw new Error("Non-worktree threads must not read Git."); },
       listLifecycleStates: async () => { throw new Error("Non-worktree projects must not read Git."); },
@@ -792,7 +792,7 @@ test("settlement waits only on Git ownership of the settling thread, never on un
   const feature = createFeature({
     database,
     getProjectCatalog: () => discoveredProject(storageRoot),
-    gitArcs: { ...noGitArcs, blocksThreadSettlement: async () => transferredClaims },
+    gitArcs: { ...noGitArcs, settleThread: async () => !transferredClaims },
     harnesses: createHarnesses(async (_harness, request) => ({ id: request.id ?? null, result: { data: [], nextCursor: null } })),
     listSubagents: async () => ({ subagents: [] }),
     resolveProjectById: async () => ({ id: fixtureIdentityValues.ProjectId.project, rootPath: storageRoot }),
@@ -1248,7 +1248,7 @@ test("provider reconciliation publishes its first page before deeper history and
   };
   let lifecycleListCalls = 0;
   const gitArcs = {
-    blocksThreadSettlement: async () => true,
+    settleThread: async () => false,
     findLifecycleState: async () => lifecycleState,
     findPlanState: async () => planState,
     listLifecycleStates: async () => { lifecycleListCalls += 1; return [lifecycleState]; },
@@ -1692,7 +1692,7 @@ test("provider reconciliation cannot overwrite a newer resolved Git arc projecti
     database: createThreadStateDatabase(storageRoot, [["thread-one", "codex"]]),
     getProjectCatalog: () => discoveredProject(storageRoot),
     gitArcs: {
-      blocksThreadSettlement: async () => !resolved,
+      settleThread: async () => resolved,
       findLifecycleState: async () => lifecycleState(),
       findPlanState: async () => resolved ? null : planState,
       listLifecycleStates: async () => [lifecycleState()],

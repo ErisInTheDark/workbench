@@ -210,13 +210,13 @@ test("in a mode that asks a checklist, a questionnaire waits for it answered sin
 test("a mode denies its listed tools and, with edit denials, arc tools that write the worktree; never thread_state", async () => {
   const workflow = reader([{ kind: "mode", mode: "review" }]);
   assert.notEqual(await workflow.readToolDenial("t", "shell"), null);
-  for (const tool of ["git_arc_restore", "git_arc_stash", "git_arc_unstash", "git_arc_edit_apply"]) {
+  for (const tool of ["git_arc_restore", "git_stash_arc", "git_unstash_arc", "git_stash_dirt", "git_unstash_dirt", "git_arc_edit_apply"]) {
     assert.notEqual(await workflow.readToolDenial("t", tool), null, tool);
   }
   assert.equal(await workflow.readToolDenial("t", "git_arc_restore", { ref: "process-documents" }), null, "backups restore in any mode");
   assert.equal(await workflow.readToolDenial("t", "git_arc_restore", { ref: "process-documents~2" }), null);
   assert.notEqual(await workflow.readToolDenial("t", "git_arc_restore", { ref: "abcdef1" }), null, "arc refs stay denied");
-  assert.notEqual(await workflow.readToolDenial("t", "git_arc_stash", { ref: "process-documents" }), null, "only restore reads the ref");
+  assert.notEqual(await workflow.readToolDenial("t", "git_stash_arc", { ref: "process-documents" }), null, "only restore reads the ref");
   assert.equal(await workflow.readToolDenial("t", "git_arc_adopt"), null);
   assert.equal(await workflow.readToolDenial("t", "rg"), null);
   assert.equal(await workflow.readToolDenial("t", "thread_state"), null);

@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchGitCheckpointController: route plan, lifecycle, stack (including restacks), proposal, claim-view and edit-session owners; orchestrate inspection, edit-session claiming and restoration.
+ * - default WorkbenchGitCheckpointController: route plan, lifecycle, stack (including restacks), proposal, arc and dirt stash, claim-view and edit-session owners; orchestrate inspection, edit-session claiming and restoration.
  * - GitArcNoopResult: ignored-path no-op result.
  * - GitArcLifecycleState: registered lifecycle projection.
  * - GitArcDurableProposalReader: permanent-history proposal ids that lifecycle projections leave out.
@@ -72,6 +72,7 @@ import GitProcessDocumentStore from "./GitProcessDocumentStore";
 import { absorbMachineBaseline } from "./machine-git-baseline";
 import GitArcClaimLossStore from "./GitArcClaimLossStore";
 import GitArcStashController from "./GitArcStashController";
+import GitArcDirtStashController, { type GitArcDirtStashOperation } from "./GitArcDirtStashController";
 import GitArcOwnershipTransferController, { type GitArcAdoptionInput, type GitArcPlanTransferInput, type GitArcSelectedTransferInput } from "./GitArcOwnershipTransferController";
 import { collectGitArcDrift } from "./git-arc-drift";
 import { prepareContinuedOutcome, prepareGuardReturns, type GitArcGuardReturn } from "./git-arc-guard-returns";
@@ -235,6 +236,7 @@ export default class WorkbenchGitCheckpointController {
   private readonly proposals: GitArcProposalController;
   private readonly lifecycle: GitArcLifecycleController;
   private readonly stashes: GitArcStashController;
+  private readonly dirtStashes: GitArcDirtStashController;
   private readonly transfers: GitArcOwnershipTransferController;
   private readonly views: GitArcClaimViewController;
   /** Active-arc facts and claim publication edit sessions borrow. */
@@ -251,6 +253,7 @@ export default class WorkbenchGitCheckpointController {
     this.proposals = new GitArcProposalController(proposalDiffs, resolveThreadIdentity, readDurableProposalIds);
     this.lifecycle = new GitArcLifecycleController(resolveThreadIdentity);
     this.stashes = new GitArcStashController(resolveThreadIdentity);
+    this.dirtStashes = new GitArcDirtStashController(resolveThreadIdentity);
     this.transfers = new GitArcOwnershipTransferController(resolveThreadIdentity);
     this.views = new GitArcClaimViewController(resolveThreadIdentity);
     this.editArcPort = {
@@ -477,6 +480,27 @@ export default class WorkbenchGitCheckpointController {
 
   async prepareStashOperation(input: ControllerInput, action: "stash" | "unstash" | "discard") {
     return await GitObjectReadSession.run(() => this.stashes.prepare(input, action));
+  }
+
+  async prepareDirtStashOperation(input: ControllerInput, operation: GitArcDirtStashOperation) {
+    return await GitObjectReadSession.run(() => this.dirtStashes.prepare(input, operation));
+  }
+
+  async prepareDirtStashSettlement(input: ControllerInput) {
+    return await GitObjectReadSession.run(() => this.dirtStashes.prepareSettlement(input));
+  }
+
+  async prepareDirtStashEviction(input: ControllerInput) {
+    return await GitObjectReadSession.run(() => this.dirtStashes.prepareEviction(input));
+  }
+
+  /** Local convenience over the prepared operation, as the workspace controller applies it per repository. */
+  async stashDirt(input: ControllerInput & { name: string; paths: string[] }) {
+    return await GitObjectReadSession.run(async () => await (await this.dirtStashes.prepare(input, { kind: "stash", name: input.name, paths: input.paths })).apply());
+  }
+
+  async unstashDirt(input: ControllerInput & { discard?: boolean; name: string }) {
+    return await GitObjectReadSession.run(async () => await (await this.dirtStashes.prepare(input, { kind: input.discard ? "discard" : "unstash", name: input.name })).apply());
   }
 
   async assertArcStashable(input: ControllerInput) { await this.prepareStashOperation(input, "stash"); }
@@ -712,10 +736,10 @@ export default class WorkbenchGitCheckpointController {
     });
   }
 
-  async blocksThreadSettlementAtRepoRoot({ cwd, threadId }: ControllerInput) {
+  async hasSavedArcStashAtRepoRoot({ cwd, threadId }: ControllerInput) {
     return await GitObjectReadSession.run(async () => {
       const facts = await this.registry(new WorkbenchGitRepository(cwd)).gatingFacts({ threadId });
-      return Boolean(facts && (facts.liveClaims || facts.saved));
+      return Boolean(facts?.saved);
     });
   }
 
@@ -1015,6 +1039,9 @@ export default class WorkbenchGitCheckpointController {
         ...(stackedClaims.length ? { stackedClaims } : {}),
         baselineClaims: ownership.baselineClaims,
         stashedClaims: savedPaths,
+        ...(current?.dirtStashes?.length ? {
+          dirtStashes: current.dirtStashes.map(({ name, parked, paths }) => ({ fileCount: paths.length, name, parked })),
+        } : {}),
         unclaimedDirt: await this.inspectionUnclaimed(inspection, dirt),
         recovery: [], unavailableRecovery: [],
       };
@@ -1544,6 +1571,40 @@ export default class WorkbenchGitCheckpointController {
     };
   }
 
+  /**
+   * Restore & unclaim abandons pending sealed layers, measuring only from a landed baseline tip, which is real history;
+   * otherwise it lands on the arc's logical baseline.
+   */
+  private async releasingRestoreSource(
+    repository: WorkbenchGitRepository,
+    entry: GitArcRegistryEntry | null,
+    checkpoint: { checkpointCommit: string; parent: string | null },
+    paths: string[],
+    threadId: string,
+  ) {
+    const stack = this.stack(repository);
+    const baselineTip = await stack.baselineTip(entry, checkpoint);
+    if (baselineTip && !baselineTip.pending) {
+      await stack.validateBaseline(baselineTip.commit, paths, await repository.headOrNull());
+      return await stack.sealedTree(checkpoint.checkpointCommit, baselineTip.commit);
+    }
+    const restoreSource = await this.proposals.logicalBaseline({
+      checkpointCommit: checkpoint.checkpointCommit,
+      checkpointParent: checkpoint.parent,
+      cwd: repository.root,
+      ignoreStack: true,
+      threadId,
+    });
+    const headMovement = await repository.classifyHeadMovement(restoreSource, paths, restoreSource);
+    if (headMovement.kind === "incompatible") {
+      throw new Error("Repository HEAD moved incompatibly after this checkpoint. Ask the user before restoring selected paths.");
+    }
+    if (headMovement.changedPaths.length) {
+      throw new Error(`Selected restore paths no longer match the arc baseline: ${headMovement.changedPaths.join(", ")}`);
+    }
+    return restoreSource;
+  }
+
   /** Makes `paths` match `source`, removing those it lacks; returns what changed. */
   private async writeRestoredPaths(repository: WorkbenchGitRepository, source: string | null, paths: string[]) {
     const currentTree = await repository.writeScopedWorktreeTree(paths, source);
@@ -1646,37 +1707,11 @@ export default class WorkbenchGitCheckpointController {
         ?? await readCheckpoint(repoRoot, threadId, checkpointCommit);
       const metadata = releasingArc?.metadata ?? checkpoint.metadata;
       if (!metadata?.scopePaths.length) throw new Error("This checkpoint does not contain a restorable file set.");
-      // Full restore & unclaim abandons pending sealed layers too; selected restores keep sealed content intact.
-      // Landed baseline tips are real history, so every restore measures from them.
       const stack = this.stack(repository);
-      const baselineTip = await stack.baselineTip(await this.registry(repository).find({ threadId }), checkpoint);
-      const stackTip = releasingArc && baselineTip?.pending ? null : baselineTip?.commit ?? null;
-      const restoreSource = stackTip
-        ? await stack.sealedTree(checkpoint.checkpointCommit, stackTip)
-        : releasingArc
-          ? await this.proposals.logicalBaseline({
-            checkpointCommit: checkpoint.checkpointCommit,
-            checkpointParent: checkpoint.parent,
-            cwd: repoRoot,
-            ignoreStack: true,
-            threadId,
-          })
-          : checkpoint.checkpointCommit;
-      if (stackTip) {
-        await stack.validateBaseline(stackTip, paths, await repository.headOrNull());
-      } else {
-        const headMovement = await repository.classifyHeadMovement(
-          releasingArc ? restoreSource : checkpoint.parent,
-          paths,
-          restoreSource,
-        );
-        if (headMovement.kind === "incompatible") {
-          throw new Error("Repository HEAD moved incompatibly after this checkpoint. Ask the user before restoring selected paths.");
-        }
-        if (headMovement.changedPaths.length) {
-          throw new Error(`Selected restore paths no longer match the arc baseline: ${headMovement.changedPaths.join(", ")}`);
-        }
-      }
+      const entry = await this.registry(repository).find({ threadId });
+      const restoreSource = releasingArc
+        ? await this.releasingRestoreSource(repository, entry, checkpoint, paths, threadId)
+        : await stack.selectedRestoreSource(entry, checkpoint, paths, await repository.headOrNull());
       const restoredPaths = await this.writeRestoredPaths(repository, restoreSource, paths);
       if (releasingArc) {
         const { updates: proposalUpdates } = await this.proposals.prepareUnavailableUpdates({

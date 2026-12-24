@@ -136,8 +136,13 @@ export const WORKBENCH_COMMAND_PRESENTATION_NAMES = [
   "git_arc_reword",
   "git_arc_start",
   "git_arc_adopt",
+  // The arc stash tools' earlier names; keeps earlier calls rendering as stash cards.
   "git_arc_stash",
   "git_arc_unstash",
+  "git_stash_arc",
+  "git_unstash_arc",
+  "git_stash_dirt",
+  "git_unstash_dirt",
   "git_arc_stack",
   "git_arc_unstack",
   "git_arc_restack",
@@ -197,10 +202,14 @@ export function isGitArcHistoryStep(value: string | null | undefined): value is 
 }
 
 export type WorkbenchGitArcOperation = {
-  action: "adopt" | "check" | "claims" | "scope" | "status" | "compare" | "continue" | "diff" | "edit" | "held" | "history" | "plan" | "planStart" | "propose" | "release" | "rescind" | "restack" | "restore" | "stack" | "start" | "stash" | "tree" | "unstack" | "unstash" | "unknown";
+  action: "adopt" | "check" | "claims" | "scope" | "status" | "compare" | "continue" | "diff" | "edit" | "held" | "history" | "plan" | "planStart" | "propose" | "release" | "rescind" | "restack" | "restore" | "stack" | "start" | "stash" | "stashDirt" | "tree" | "unstack" | "unstash" | "unstashDirt" | "unknown";
   adoptPaths?: string[];
   removePaths?: string[];
+  /** `unstashDirt` drops the stash instead of restoring it. */
+  discard?: boolean;
   disown?: boolean;
+  /** Dirt stash named by `stashDirt` or `unstashDirt`. */
+  dirtStash?: string;
   /** `restack` only reports what it would do. */
   dryRun?: boolean;
   /** Edit session step requested by `edit`. */
@@ -677,6 +686,10 @@ function gitArcAction(name: WorkbenchCommandPresentationName): WorkbenchGitArcOp
     git_arc_adopt: "adopt",
     git_arc_stash: "stash",
     git_arc_unstash: "unstash",
+    git_stash_arc: "stash",
+    git_unstash_arc: "unstash",
+    git_stash_dirt: "stashDirt",
+    git_unstash_dirt: "unstashDirt",
     git_arc_stack: "stack",
     git_arc_unstack: "unstack",
     git_arc_restack: "restack",
@@ -705,11 +718,13 @@ const GIT_ARC_ONGOING: Record<WorkbenchGitArcOperation["action"], string> = {
   stack: "Stacking proposals",
   start: "Starting arc",
   stash: "Stashing arc",
+  stashDirt: "Stashing dirt",
   status: "Checking arc status",
   tree: "Composing arc tree",
   unknown: "Executing arc command",
   unstack: "Unstacking proposals",
   unstash: "Unstashing arc",
+  unstashDirt: "Unstashing dirt",
 };
 
 export function getUnknownGitArcCommandRoute(): WorkbenchCommandRoute {
@@ -742,6 +757,8 @@ function renderGitArc(name: WorkbenchCommandPresentationName, args: { [key: stri
     ...(removePaths.length ? { removePaths } : {}),
     ...(action === "release" ? { disown: readBoolean(args.disown) } : {}),
     ...(action === "restack" ? { dryRun: readBoolean(args.dryRun) } : {}),
+    ...(action === "stashDirt" || action === "unstashDirt" ? { dirtStash: readString(args.name) ?? "" } : {}),
+    ...(action === "unstashDirt" ? { discard: readBoolean(args.discard) } : {}),
     ...(action === "release" && readString(args.toSubagent) ? { toSubagent: readString(args.toSubagent)! } : {}),
     ...(fromPlan ? { fromPlan } : {}),
     intentName,
@@ -792,9 +809,11 @@ function renderGitArc(name: WorkbenchCommandPresentationName, args: { [key: stri
     stack: "git-arc.stack",
     start: "git-arc.start",
     stash: "git-arc.stash",
+    stashDirt: "git-arc.stash-dirt",
     tree: "git-arc.tree",
     unstack: "git-arc.unstack",
     unstash: "git-arc.unstash",
+    unstashDirt: "git-arc.unstash-dirt",
     unknown: "git-arc.unknown",
   };
   const stats = action === "compare" || action === "diff" || action === "start"

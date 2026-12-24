@@ -323,6 +323,8 @@ export function renderSubagentProfilesOutput(
 
 export interface SubagentSettleHandover {
   claimCount: number;
+  /** Dirt stashes that stay parked with the settled child until their eviction. */
+  leftDirtStashes?: string[];
   stashedPathCount: number;
   todoIds: number[];
 }
@@ -368,7 +370,7 @@ function describeLanes(lanes: SubagentLanes) {
   ];
 }
 
-function describeHandover({ claimCount, stashedPathCount, todoIds }: SubagentSettleHandover) {
+function describeHandover({ claimCount, leftDirtStashes = [], stashedPathCount, todoIds }: SubagentSettleHandover) {
   const git = [
     claimCount ? `${claimCount} claim${claimCount === 1 ? "" : "s"}` : "",
     stashedPathCount ? "saved stash" : "",
@@ -376,6 +378,7 @@ function describeHandover({ claimCount, stashedPathCount, todoIds }: SubagentSet
   const parts = [
     git ? `adopted ${git}` : "",
     todoIds.length ? `moved todo${todoIds.length === 1 ? "" : "s"} ${todoIds.join(", ")} to you` : "",
+    leftDirtStashes.length ? `left dirt stashes ${leftDirtStashes.join(", ")} with the child, evicted 14 days after settling` : "",
   ].filter(Boolean);
   return parts.length ? ` with handover: ${parts.join("; ")}` : " with handover: nothing to move";
 }

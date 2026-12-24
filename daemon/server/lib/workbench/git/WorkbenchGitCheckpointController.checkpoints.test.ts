@@ -1129,16 +1129,16 @@ test("discard drops frozen work without changing the worktree and keeps an inact
       await controller.createPlan({ ...identity, intentName: "keep successor", paths: ["selected.txt", "future.txt"] });
     }
     await controller.stashArc(identity);
-    assert.equal(await controller.blocksThreadSettlementAtRepoRoot(identity), true);
+    assert.equal(await controller.hasSavedArcStashAtRepoRoot(identity), true);
     const before = await fs.readFile(path.join(repoRoot, "selected.txt"), "utf8");
     const discarded = await controller.discardStashedArc(identity);
     assert.equal(await fs.readFile(path.join(repoRoot, "selected.txt"), "utf8"), before);
     assert.equal((await controller.readScope(identity))?.phase, expectedPhase);
-    assert.equal(await controller.blocksThreadSettlementAtRepoRoot(identity), false);
+    assert.equal(await controller.hasSavedArcStashAtRepoRoot(identity), false);
     assert.equal(await new GitArcClaimLossStore(new WorkbenchGitRepository(repoRoot)).read({ threadId: state.threadId }), null);
     await controller.undoDiscardedStash(identity, discarded);
     assert.equal((await controller.readScope(identity))?.phase, "stashed");
-    assert.equal(await controller.blocksThreadSettlementAtRepoRoot(identity), true);
+    assert.equal(await controller.hasSavedArcStashAtRepoRoot(identity), true);
   }
 });
 

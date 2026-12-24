@@ -103,6 +103,28 @@ test("only unknown actions and conflicts open by themselves", () => {
   assert.deepEqual(conflicted.conflictedPaths, ["src/c.ts"]);
 });
 
+test("dirt stash cards name their stash, keep its files in view, and open on conflicts", () => {
+  const stashed = card("stashDirt", {
+    intent: intent("stashDirt", { dirtStash: "perf-a", paths: ["src/a.ts"] }),
+    receipt: receipt("stash-dirt", { dirtStash: "perf-a", stashedPaths: ["src/a.ts"] }),
+  });
+  assert.equal(stashed.subject, "perf-a");
+  assert.equal(stashed.preview?.kind === "claims" ? stashed.preview.label : null, "Stashed");
+  assert.deepEqual(stashed.pathGroups.flatMap(group => group.paths), ["src/a.ts"]);
+  assert.equal(stashed.defaultOpen, false);
+
+  const restored = card("unstashDirt", {
+    intent: intent("unstashDirt", { dirtStash: "perf-a" }),
+    receipt: receipt("unstash-dirt", { conflictedPaths: ["src/a.ts"], dirtStash: "perf-a", restoredPaths: ["src/a.ts", "src/b.ts"] }),
+  });
+  assert.equal(restored.defaultOpen, true);
+  assert.deepEqual(restored.conflictedPaths, ["src/a.ts"]);
+  assert.deepEqual(restored.pathGroups.flatMap(group => group.paths), ["src/a.ts", "src/b.ts"]);
+
+  const discarded = card("unstashDirt", { intent: intent("unstashDirt", { discard: true, dirtStash: "perf-a" }) });
+  assert.equal(discarded.label.startsWith("Discarded"), true, "a discard does not read as a restore");
+});
+
 test("status reads keep every relevant count on the line, whatever the agent asked to expand", () => {
   const status = card("status", { statusFacts: { cleanClaims: 8, dirtyClaims: ["src/dirty.ts"], unclaimedDirt: ["src/a.ts", "src/b.ts"] } });
   assert.equal(status.preview, null);

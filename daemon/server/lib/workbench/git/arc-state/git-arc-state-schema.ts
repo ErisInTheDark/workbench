@@ -11,7 +11,7 @@
  * - parseStateBlob: decode and validate one state blob, failing closed on anything malformed.
  */
 import { z } from "workbench-shared/schema";
-import { GitArcSavedStashSchema, type ArcOutcome, type ProposalMetadata } from "workbench-shared/workbench/git/git-arc-storage";
+import { GitArcDirtStashSchema, GitArcSavedStashSchema, type ArcOutcome, type ProposalMetadata } from "workbench-shared/workbench/git/git-arc-storage";
 import { GitMirrorClaimSchema, GitMirrorPeerFactsSchema } from "workbench-shared/workbench/git/git-mirror-contracts";
 import { DaemonIdSchema, ProjectIdSchema } from "workbench-shared/workbench/identity";
 
@@ -35,6 +35,8 @@ export const GitArcStateEntrySchema = z.object({
   proposalId: z.string().min(1).nullable(),
   stackTip: ObjectId.nullable(),
   savedStash: GitArcSavedStashSchema.nullable(),
+  /** Absent when empty, so entries without dirt stashes keep their blobs. */
+  dirtStashes: z.array(GitArcDirtStashSchema).optional(),
   /** The arc an inactive plan sits on; its claims are the live `claims` trie, the plan's own list is parked. */
   retainedArc: z.object({
     checkpointCommit: ObjectId,

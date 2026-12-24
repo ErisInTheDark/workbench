@@ -86,7 +86,7 @@ import {
 
 /** Held-path reads carry a digest per held path; projects holding tens of thousands of files stay well within this. */
 const MAX_REQUEST_BODY_BYTES = 16 * 1024 * 1024;
-const UNSTASH_CONFLICT_CONTEXT = "Git arc unstash left editable conflict markers. Inspect `wb git arc status` and resolve the markers before continuing.";
+const UNSTASH_CONFLICT_CONTEXT = "Git unstash left editable conflict markers. Inspect `wb git arc status` and resolve the markers before continuing.";
 
 export interface WorkbenchGitArcFeatureOptions {
   identities: WorkbenchThreadIdentityController;
@@ -155,7 +155,7 @@ const GIT_ARC_STATE_MUTATION_ACTIONS = new Set<GitCheckpointRequest["action"]>([
   "arcAdoptSource",
   "arcTransferClaims",
   "planClaims", "arcClaims",
-  "arcAdd", "arcAdopt", "arcContinue", "arcRelease", "arcRemove", "arcStart", "arcStack", "arcStash", "arcUnstack", "arcRestack", "arcUnstash", "arcDiscardStash", "plan", "planAdd", "planAdopt", "planRemove", "planStart",
+  "arcAdd", "arcAdopt", "arcContinue", "arcRelease", "arcRemove", "arcStart", "arcStack", "arcStash", "arcStashDirt", "arcUnstack", "arcRestack", "arcUnstash", "arcUnstashDirt", "arcDiscardStash", "plan", "planAdd", "planAdopt", "planRemove", "planStart",
   "proposalCommit", "proposalCommitMany", "proposalCreate", "proposalRescind", "restore",
 ]);
 const COALESCED_CARD_READ_ACTIONS = new Set<GitCheckpointRequest["action"]>(["compare", "proposalState"]);
@@ -649,10 +649,18 @@ export default class WorkbenchGitArcFeature {
     return await this.workspaceController.hasLiveClaims(project, owner.threadId);
   }
 
-  async blocksThreadSettlement(projectId: ProjectId, threadId: WorkbenchThreadId) {
+  /** Settlement's Git gate: false while live claims remain; otherwise parks the thread's dirt stashes and returns true. */
+  async settleThread(projectId: ProjectId, threadId: WorkbenchThreadId) {
     const project = await this.resolveProjectById(projectId);
     const owner = await this.gitThreadIdentity(project, threadId);
-    return await this.workspaceController.blocksThreadSettlement(project, owner.threadId);
+    return await this.workspaceController.settleThread(project, owner.threadId);
+  }
+
+  async evictSettledSavedWork(projectId: ProjectId, threadIds: readonly WorkbenchThreadId[]) {
+    if (!threadIds.length) return;
+    const project = await this.resolveProjectById(projectId);
+    const owners = await Promise.all(threadIds.map(async threadId => (await this.gitThreadIdentity(project, threadId)).threadId));
+    await this.workspaceController.evictSavedWork(project, owners);
   }
 
   async listLifecycleStates(projectId: ProjectId): Promise<WorkbenchGitArcLifecycleState[]> {
@@ -854,6 +862,7 @@ export default class WorkbenchGitArcFeature {
                 cwd: project.cwd, threadId: adoptionRecipient?.threadId ?? owner.threadId, source: adoptionSource,
                 transferStash: effectiveRequest.transferStash,
                 ...effectiveRequest.discardStash ? { discardStash: true } : {},
+                ...effectiveRequest.parkSourceDirtStashes ? { parkSourceDirtStashes: true } : {},
               }, async () => {
                 const owners = await Promise.all([owner, ...adoptionRecipient ? [adoptionRecipient] : []].map(async identity => (
                   await this.options.getThreadClaimContext(project.project.id, identity.threadId)
@@ -916,7 +925,7 @@ export default class WorkbenchGitArcFeature {
               throw new Error("The thread settled while its Git arc claim was starting. The new claim was released.");
             }
           }
-          if (response.ok && effectiveRequest.action === "arcUnstash") {
+          if (response.ok && (effectiveRequest.action === "arcUnstash" || effectiveRequest.action === "arcUnstashDirt")) {
             try {
               const result = await response.clone().json() as { conflictedPaths?: string[] };
               if (result.conflictedPaths?.length) {
@@ -1639,6 +1648,8 @@ export default class WorkbenchGitArcFeature {
       case "arcHistory": return responseOf(await this.controller.runHistorySession({ ...common, request: gitArcHistoryOperation(input) }));
       case "arcStash": return Response.json(await this.controller.stashArc(common));
       case "arcUnstash": return Response.json(await this.controller.unstashArc(common));
+      case "arcStashDirt": return Response.json(await this.controller.stashDirt({ ...common, name: input.name, paths: input.paths }));
+      case "arcUnstashDirt": return Response.json(await this.controller.unstashDirt({ ...common, discard: input.discard, name: input.name }));
       case "arcDiscardStash":
         await this.controller.discardStashedArc(common);
         return Response.json({ ok: true });

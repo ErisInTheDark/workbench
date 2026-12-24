@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default GitArcStackController: own stack layer tips, chain reads, baseline tips and the sealed baseline they shape, a subagent's inherited tips, rebases onto HEAD, arc drift, seal/reopen operations (sealing amendments as fresh commits, moving following children), checks that layer changes and branch rewrites spare other threads' held work, and which layer owners take back guards on disown.
+ * - default GitArcStackController: own stack layer tips, chain reads, baseline tips and the sealed baseline they shape, a subagent's inherited tips, rebases onto HEAD, arc drift, the selected-restore baseline, seal/reopen operations (sealing amendments as fresh commits, moving following children), checks that layer changes and branch rewrites spare other threads' held work, and which layer owners take back guards on disown.
  * - GitArcPreparedStackRevision: atomic ref and commit updates for one chain rebase.
  * - GitArcStackLayer: one readable stack tip with its sealed layer facts.
  * - GitArcStackStatusResolver: derived proposal status supplied by the proposal owner.
@@ -427,6 +427,31 @@ export default class GitArcStackController {
     if (tip) return { incompatible: false, changedPaths: await this.tipDrift(tip.commit, paths, head), tip };
     const movement = await this.repository.classifyHeadMovement(checkpoint.parent, paths, checkpoint.checkpointCommit, head);
     return { incompatible: movement.kind === "incompatible", changedPaths: movement.changedPaths, tip: null };
+  }
+
+  /**
+   * Where selected claimed paths restore to: the arc checkpoint, with a baseline tip's sealed paths when one applies.
+   * Rejects paths whose baseline HEAD has since moved.
+   */
+  async selectedRestoreSource(
+    entry: Pick<GitArcRegistryEntry, "stackTip"> | null | undefined,
+    checkpoint: { checkpointCommit: string; parent: string | null },
+    paths: string[],
+    head: string | null,
+  ) {
+    const tip = await this.baselineTip(entry, checkpoint);
+    if (tip) {
+      await this.validateBaseline(tip.commit, paths, head);
+      return await this.sealedTree(checkpoint.checkpointCommit, tip.commit);
+    }
+    const movement = await this.repository.classifyHeadMovement(checkpoint.parent, paths, checkpoint.checkpointCommit, head);
+    if (movement.kind === "incompatible") {
+      throw new Error("Repository HEAD moved incompatibly after this checkpoint. Ask the user before restoring selected paths.");
+    }
+    if (movement.changedPaths.length) {
+      throw new Error(`Selected restore paths no longer match the arc baseline: ${movement.changedPaths.join(", ")}`);
+    }
+    return checkpoint.checkpointCommit;
   }
 
   /** HEAD may differ from a stack tip only on paths still owned by pending chain proposals. */

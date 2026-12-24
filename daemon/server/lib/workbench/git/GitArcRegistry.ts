@@ -13,12 +13,14 @@
  * - GitArcCollision: overlapping sibling claims.
  * - GitArcCollisionError: conflicting ownership rejection.
  * - findGitArcCollisions: detect overlapping live sibling claims.
- * - getGitArcLiveClaimPaths: derive live claims from arc lifecycle.
+ * - getGitArcLiveClaimPaths: derive live claims from arc lifecycle and unparked dirt stashes.
  * - listGitArcUnclaimedPaths: changed paths no live claim covers; none on machine repositories.
  */
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import { logProcess } from "workbench-shared/process/process-log";
-import { GitArcSavedStashSchema, normalizeThreadId, type GitArcSavedStash } from "workbench-shared/workbench/git/git-arc-storage";
+import {
+  GitArcDirtStashSchema, GitArcSavedStashSchema, guardedGitArcDirtStashPaths, normalizeThreadId, type GitArcDirtStash, type GitArcSavedStash,
+} from "workbench-shared/workbench/git/git-arc-storage";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import type { DaemonReloadScope } from "workbench-shared/types";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
@@ -88,15 +90,32 @@ export interface GitArcRegistryEntry extends GitArcIdentity {
     reloadScopes?: DaemonReloadScope[];
   } | null;
   savedStash?: GitArcSavedStash | null;
+  /** Named dirt stashes; unparked ones guard their paths whatever the lifecycle phase. Absent when there are none. */
+  dirtStashes?: GitArcDirtStash[];
   /** Top stack tip this thread's work builds on; tip metadata owns layer facts. */
   stackTip?: string | null;
   updatedAt: string;
 }
 
-export function getGitArcLiveClaimPaths(entry: Pick<GitArcRegistryEntry, "claimedPaths" | "phase" | "retainedArc">) {
+function lifecycleClaimPaths(entry: Pick<GitArcRegistryEntry, "claimedPaths" | "phase" | "retainedArc">) {
   if (entry.phase === "resolved" || entry.phase === "stashed") return [];
   if (entry.phase === "plan") return entry.retainedArc?.claimedPaths ?? entry.claimedPaths;
   return entry.claimedPaths;
+}
+
+export function getGitArcLiveClaimPaths(entry: Pick<GitArcRegistryEntry, "claimedPaths" | "dirtStashes" | "phase" | "retainedArc">) {
+  const lifecycle = lifecycleClaimPaths(entry);
+  const dirt = guardedGitArcDirtStashPaths(entry.dirtStashes);
+  return dirt.length ? [...new Set([...lifecycle, ...dirt])] : lifecycle;
+}
+
+/** Writers that omit dirt stashes keep the stored ones, like saved stash and stack tip. */
+function keptDirtStashes(
+  entry: Pick<GitArcRegistryEntry, "dirtStashes">,
+  current: Pick<GitArcRegistryEntry, "dirtStashes"> | null,
+) {
+  const stashes = entry.dirtStashes === undefined ? current?.dirtStashes : entry.dirtStashes;
+  return stashes?.length ? { dirtStashes: stashes } : {};
 }
 
 /** Unclaimed machine changes are the machine itself, never someone's work, so machine repositories have none. */
@@ -166,6 +185,7 @@ const registryEntrySchema = z.object({
   reloadScopes: pathsSchema.optional(),
   retainedArc: retainedArcSchema.nullable().optional(),
   savedStash: GitArcSavedStashSchema.nullable().optional(),
+  dirtStashes: z.array(GitArcDirtStashSchema).optional(),
   stackTip: z.string().min(1).nullable().optional(),
   threadId: z.string().min(1),
   updatedAt: z.string().default(""),
@@ -557,6 +577,7 @@ export default class GitArcRegistry {
         ...replacement.next, threadId: identity.threadId,
         ...keptAcceptedVisibility(replacement.next, current),
         savedStash: replacement.next.savedStash === undefined ? current?.savedStash ?? null : replacement.next.savedStash,
+        ...keptDirtStashes(replacement.next, current),
         stackTip: replacement.next.stackTip === undefined ? current?.stackTip ?? null : replacement.next.stackTip,
         updatedAt: new Date().toISOString(),
       } satisfies GitArcRegistryEntry : null;
@@ -632,6 +653,7 @@ export default class GitArcRegistry {
       proposalIds,
       retainedArc: canonicalEntry.retainedArc ?? null,
       savedStash: canonicalEntry.savedStash === undefined ? current?.savedStash ?? null : canonicalEntry.savedStash,
+      ...keptDirtStashes(canonicalEntry, current),
       stackTip: canonicalEntry.stackTip === undefined ? current?.stackTip ?? null : canonicalEntry.stackTip,
       updatedAt: new Date().toISOString(),
     };
@@ -664,6 +686,7 @@ export default class GitArcRegistry {
     }
     if ((!blob && !gitArcStateEnabled()) || !current) return null;
     if (current.savedStash) throw new Error("Git arc ownership cannot be released while adopted saved work remains.");
+    if (current.dirtStashes?.length) throw new Error("Git arc ownership cannot be released while dirt stashes remain.");
     const ownedRaw = new Set(
       resolvedStoredEntries.filter(candidate => identityKey(candidate.resolved) === key).map(candidate => candidate.raw),
     );
@@ -734,6 +757,7 @@ export default class GitArcRegistry {
       proposalIds,
       retainedArc: canonicalEntry.retainedArc ?? null,
       savedStash: canonicalEntry.savedStash === undefined ? current?.savedStash ?? null : canonicalEntry.savedStash,
+      ...keptDirtStashes(canonicalEntry, current),
       stackTip: canonicalEntry.stackTip === undefined ? current?.stackTip ?? null : canonicalEntry.stackTip,
       updatedAt: new Date().toISOString(),
     };

@@ -649,8 +649,12 @@ test("specialized typed wb MCP calls share CLI claims without duplicate summarie
     ['wb message agent --thread review-target --message "progress"', "message_agent", { message: "progress", threadId: "review-target" }],
     ["wb git arc wait", "git_arc_wait", {}],
     ["wb git arc release --disown", "git_arc_release", { disown: true }],
-    ["wb git arc stash", "git_arc_stash", {}],
-    ["wb git arc unstash", "git_arc_unstash", {}],
+    ["wb git stash arc", "git_stash_arc", {}],
+    ["wb git unstash arc", "git_unstash_arc", {}],
+    // The earlier CLI form keeps rendering as the same arc stash card.
+    ["wb git arc stash", "git_stash_arc", {}],
+    ["wb git stash dirt --name perf-a -- src/a.ts", "git_stash_dirt", { name: "perf-a", paths: ["src/a.ts"] }],
+    ["wb git unstash dirt --name perf-a --discard", "git_unstash_dirt", { discard: true, name: "perf-a" }],
     ["wb git arc compare", "git_arc_compare", { paths: [] }],
     ["wb git arc status --full=dirty,clean", "git_arc_status", { full: ["dirty", "clean"] }],
     ["wb thread recall", "thread_recall", {}],
@@ -1428,6 +1432,15 @@ test("Workbench Git commands route to bounded selection, commit, plan, and arc o
     ref: null,
   });
   assert.equal(parseGitArcCommand("wb git arc stash -- src/file.ts"), null);
+  assert.deepEqual(parseGitArcCommand("wb git stash arc"), parseGitArcCommand("wb git arc stash"));
+  assert.deepEqual(parseGitArcCommand("wb git stash dirt --name perf-a -- src/a.ts"), {
+    action: "stashDirt", dirtStash: "perf-a", intentName: null, paths: ["src/a.ts"], ref: null,
+  });
+  assert.deepEqual(parseGitArcCommand("wb git unstash dirt --name perf-a --discard"), {
+    action: "unstashDirt", dirtStash: "perf-a", discard: true, intentName: null, paths: [], ref: null,
+  });
+  assert.equal(parseGitArcCommand("wb git stash dirt --name perf-a"), null, "a dirt stash names its files");
+  assert.equal(parseGitArcCommand("wb git unstash dirt -- src/a.ts"), null);
 
   const start = getThreadCommandDisplay({
     command: "wb git arc start --ref abc",

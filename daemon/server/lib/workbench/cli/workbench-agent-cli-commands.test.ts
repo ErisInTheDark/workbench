@@ -1765,20 +1765,20 @@ test("compare keeps CLI text and MCP file facts from the same response", () => {
   assert.deepEqual(output.structuredContent?.kind === "success" ? output.structuredContent.changes : null, [{ ...change, diff: "" }]);
 });
 
-test("stash commands are argument-free whole-arc operations with conflict guidance", async () => {
+test("arc stash commands are argument-free whole-arc operations with conflict guidance", async () => {
   for (const [word, action] of [["stash", "arcStash"], ["unstash", "arcUnstash"]] as const) {
-    const definition = listWorkbenchAgentCommands().find(({ words }) => words.join(" ") === `git arc ${word}`);
+    const definition = listWorkbenchAgentCommands().find(({ words }) => words.join(" ") === `git ${word} arc`);
     assert.ok(definition);
-    const parsed = await parseWorkbenchAgentCliCommand(["git", "arc", word], gitArcOptions);
+    const parsed = await parseWorkbenchAgentCliCommand(["git", word, "arc"], gitArcOptions);
     assert.equal(parsed.kind, "request");
     if (parsed.kind !== "request") assert.fail("Expected stash request.");
     assert.equal(parsed.request.body?.action, action);
-    assert.equal((await parseWorkbenchAgentCliCommand(["git", "arc", word, "one.ts"], gitArcOptions)).kind, "error");
+    assert.equal((await parseWorkbenchAgentCliCommand(["git", word, "arc", "one.ts"], gitArcOptions)).kind, "error");
     await assert.rejects(definition.buildRequestFromJson({ paths: ["one.ts"] }, {
       ...gitArcOptions, callerHarness: "codex", knownToolIds: new Set(), workbenchOrigin: null, workbenchRoot: false,
     }));
   }
-  const parsed = await parseWorkbenchAgentCliCommand(["git", "arc", "unstash"], gitArcOptions);
+  const parsed = await parseWorkbenchAgentCliCommand(["git", "unstash", "arc"], gitArcOptions);
   assert.equal(parsed.kind, "request");
   if (parsed.kind !== "request") assert.fail("Expected unstash request.");
   const output = adaptWorkbenchAgentCliResponse({
@@ -1795,6 +1795,44 @@ test("stash commands are argument-free whole-arc operations with conflict guidan
   });
   assert.match(output.stdout, /Resolve the conflict markers directly/u);
   assert.deepEqual(parseGitArcReceipt(output.stdout)?.conflictedPaths, ["src/a.ts"]);
+});
+
+test("dirt stash commands name their stash and receipt what they saved, restored or dropped", async () => {
+  const stash = await parseWorkbenchAgentCliCommand(["git", "stash", "dirt", "--name", "perf-a", "--", "src/a.ts"], gitArcOptions);
+  if (stash.kind !== "request") assert.fail("Expected dirt stash request.");
+  assert.deepEqual(stash.request.body && { action: stash.request.body.action, name: stash.request.body.name, paths: stash.request.body.paths },
+    { action: "arcStashDirt", name: "perf-a", paths: ["src/a.ts"] });
+  assert.equal((await parseWorkbenchAgentCliCommand(["git", "stash", "dirt", "--", "src/a.ts"], gitArcOptions)).kind, "error");
+  assert.equal((await parseWorkbenchAgentCliCommand(["git", "stash", "dirt", "--name", "perf-a"], gitArcOptions)).kind, "error");
+  assert.equal((await parseWorkbenchAgentCliCommand(["git", "stash", "dirt", "--name", "bad name", "--", "a.ts"], gitArcOptions)).kind, "error");
+  const discard = await parseWorkbenchAgentCliCommand(["git", "unstash", "dirt", "--name", "perf-a", "--discard"], gitArcOptions);
+  if (discard.kind !== "request") assert.fail("Expected dirt unstash request.");
+  assert.equal(discard.request.body?.action, "arcUnstashDirt");
+  assert.equal(discard.request.body?.discard, true);
+
+  const result = (request: typeof stash.request, operation: string, conflictedPaths: string[] = []) => adaptWorkbenchAgentCliResponse({
+    httpOk: true, request,
+    text: JSON.stringify({
+      checkpointCommit: "a".repeat(40), conflictedPaths, intentName: "perf", name: "perf-a", operation,
+      paths: ["src/a.ts"], scopePaths: ["src/a.ts", "src/b.ts"],
+    }),
+  });
+  const saved = parseGitArcReceipt(result(stash.request, "stash").stdout);
+  assert.equal(saved?.action, "stash-dirt");
+  assert.equal(saved?.dirtStash, "perf-a");
+  assert.deepEqual(saved?.stashedPaths, ["src/a.ts"]);
+  assert.equal(saved?.claimedPathCount, 2);
+  const unstash = await parseWorkbenchAgentCliCommand(["git", "unstash", "dirt", "--name", "perf-a"], gitArcOptions);
+  if (unstash.kind !== "request") assert.fail("Expected dirt unstash request.");
+  const restoredOutput = result(unstash.request, "unstash", ["src/a.ts"]).stdout;
+  const restored = parseGitArcReceipt(restoredOutput);
+  assert.equal(restored?.action, "unstash-dirt");
+  assert.deepEqual(restored?.restoredPaths, ["src/a.ts"]);
+  assert.deepEqual(restored?.conflictedPaths, ["src/a.ts"]);
+  assert.match(restoredOutput, /Resolve the conflict markers directly/u);
+  const dropped = parseGitArcReceipt(result(discard.request, "discard").stdout);
+  assert.equal(dropped?.action, "discard-dirt");
+  assert.deepEqual(dropped?.stashedPaths, ["src/a.ts"]);
 });
 
 test("agent and root launchers follow endpoint publication instead of inherited origin", async () => {

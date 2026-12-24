@@ -390,11 +390,14 @@ class FakeLocalGitArcController {
     if (!this.states.has(input.cwd)) throw new Error("This thread does not own any live Git arc claims.");
   }
 
-  async blocksThreadSettlementAtRepoRoot(input: { cwd: string; threadId: string }) {
+  async hasSavedArcStashAtRepoRoot(input: { cwd: string; threadId: string }) {
     const state = this.states.get(input.cwd);
-    return Boolean(state && state.threadId === input.threadId
-      && (state.claimedPaths.length || state.phase === "stashed"));
+    return Boolean(state && state.threadId === input.threadId && state.phase === "stashed");
   }
+
+  async prepareDirtStashSettlement() { return null; }
+
+  async prepareDirtStashEviction() { return null; }
 
   async assertArcStashable(input: { cwd: string }) {
     if (this.states.get(input.cwd)?.phase !== "active") throw new Error("This thread does not own an active Git arc.");
@@ -1345,7 +1348,7 @@ test("workspace stash and unstash compensate completed members when a later repo
   const scopePhase = async () => ScopeMembersSchema.parse(await controller.execute(project, { ...identity, action: "arcScope" })).members[0]?.phase;
   assert.equal(await scopePhase(), "stashed");
   assert.equal(await controller.hasLiveClaims(project, identity.threadId), false);
-  assert.equal(await controller.blocksThreadSettlement(project, identity.threadId), true);
+  assert.equal(await controller.settleThread(project, identity.threadId), true, "saved work never holds settlement");
   local.discardFailureRoots.add("C:/repo/web");
   await assert.rejects(controller.execute(project, { ...identity, action: "arcDiscardStash" }), /discard failed/u);
   assert.deepEqual(local.undoDiscardCalls.map(path.normalize), [path.resolve("C:/repo/api")]);

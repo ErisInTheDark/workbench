@@ -296,7 +296,7 @@ async function questionnaireFixture(childHarness: WorkbenchHarness, options: {
     threadStateStore: database.persistence,
     threadProvider: () => childHarness,
     resolveProjectId: id => id,
-    hasGitArcBlockingSettlement: async () => false,
+    settleGitArc: async () => true,
     resolveGitArc: async () => null,
     resolveGitArcPlan: async () => null,
     runGitArcOwnershipTransition: async (_threadId, operation) => operation(),

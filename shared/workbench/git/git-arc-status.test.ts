@@ -88,6 +88,17 @@ test("status round-trips proposal identities and recovery counts without section
   assert.equal(parseGitArcStatus('Dirty claims: "unterminated').success, false);
 });
 
+test("dirt stashes round trip with their file counts and parked state", () => {
+  const input: GitArcStatus = {
+    ...empty,
+    dirtStashes: [{ fileCount: 2, name: "perf-a", parked: false }, { fileCount: 1, name: "perf.b_2", parked: true }],
+  };
+  const output = formatGitArcStatus(input);
+  assert.equal(output, "Dirt stashes: perf-a (2 files), perf.b_2 (1 file) parked");
+  assert.deepEqual(parseGitArcStatus(output).data, input);
+  assert.equal(parseGitArcStatus("Dirt stashes: perf-a").success, false);
+});
+
 test("stacked layers round trip in order, separate from unsealed pending proposals", () => {
   const input: GitArcStatus = {
     ...empty,

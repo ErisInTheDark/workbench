@@ -2,7 +2,7 @@
  * Exports:
  * - WorkspaceGitArcMemberError: preserve failed/completed member facts around the original failure.
  * - GitArcStackFamily: a thread's same-folder parent and children, whose pending stacks it shares.
- * - default WorkbenchWorkspaceGitArcController: aggregate status, recovery, stack layers and paged diffs; route mutations, process documents, history retention and durable-commit time reads; admit agent file changes; report per-path claim states for shell tools.
+ * - default WorkbenchWorkspaceGitArcController: aggregate status, recovery, stack layers and paged diffs; route mutations, process documents, settlement parking, saved-work eviction, history retention and durable-commit time reads; admit agent file changes; report per-path claim states for shell tools.
  * - WorkspaceGitArcMemberState: active repository plus root identity.
  * - WorkspaceGitArcLifecycleState: workspace lifecycle projection.
  * - WorkspaceGitArcPlanMemberState: planned repository plus root identity.
@@ -28,6 +28,7 @@ import type {
   GitArcClaimCheckPath,
   GitArcClaimCheckResult,
   GitArcClaimViewResult,
+  GitArcDirtStashResult,
   GitArcHeldPathsResult,
   GitArcProposalCommitEntry,
   GitArcRootPaths,
@@ -710,6 +711,13 @@ export default class WorkbenchWorkspaceGitArcController {
             result.baselineClaims!.push(...qualify(status.baselineClaims));
           }
           result.stashedClaims.push(...qualify(status.stashedClaims));
+          // One named stash spans every repository it saved files in.
+          for (const stash of status.dirtStashes ?? []) {
+            const stashes = result.dirtStashes ??= [];
+            const existing = stashes.find(({ name }) => name === stash.name);
+            if (existing) Object.assign(existing, { fileCount: existing.fileCount + stash.fileCount, parked: existing.parked && stash.parked });
+            else stashes.push({ ...stash });
+          }
           result.unclaimedDirt.push(...qualify(status.unclaimedDirt));
           result.unavailableRecovery.push(...status.unavailableRecovery.map(() => member.roots[0]!.id));
           result.recovery.push(...status.recovery.map(lost => ({
@@ -760,6 +768,8 @@ export default class WorkbenchWorkspaceGitArcController {
       case "arcStash":
       case "arcUnstash": return await this.executeStash(project, members, request);
       case "arcDiscardStash": return await this.executeDiscardStash(project, members, request);
+      case "arcStashDirt": return await this.executeStashDirt(project, members, request);
+      case "arcUnstashDirt": return await this.executeUnstashDirt(project, members, request);
       case "arcStack":
       case "arcUnstack": return await this.executeStack(project, members, request, options.stackFamily);
       case "arcRestack": return await this.executeRestack(project, members, request);
@@ -1270,12 +1280,120 @@ export default class WorkbenchWorkspaceGitArcController {
     return this.aggregateResults(project, values);
   }
 
-  async blocksThreadSettlement(project: AgentEndpointProjectResolution, threadId: string) {
+  /**
+   * Settlement's Git gate: false while any repository holds live claims of the thread's own; otherwise parks its dirt
+   * stashes in every repository at once and returns true. Saved work never holds settlement.
+   */
+  async settleThread(project: AgentEndpointProjectResolution, threadId: string) {
     const members = await this.resolveRepoMembers(project);
-    const blocked = await Promise.all(members.map(async (member) => (
-      await this.local.blocksThreadSettlementAtRepoRoot({ cwd: member.repoRoot, threadId })
-    )));
-    return blocked.some(Boolean);
+    return await this.transitions.runMany(members.map(({ repoRoot }) => repoRoot), async () => {
+      const parking: Array<GitArcPreparedOperation<{ parked: string[] }>> = [];
+      for (const member of members) {
+        const identity = { cwd: member.repoRoot, threadId };
+        const operation = await this.local.prepareDirtStashSettlement(identity);
+        if (operation === "blocked") return false;
+        if (operation) parking.push(operation);
+        else if (await this.local.hasLiveClaimsAtRepoRoot(identity)) return false;
+      }
+      await this.applyAll(parking);
+      if (parking.length) await this.observeMemberClaims(members, { project, threadId });
+      return true;
+    });
+  }
+
+  /** Drops settled threads' saved work (arc stash and dirt stashes) in every repository, files untouched. */
+  async evictSavedWork(project: AgentEndpointProjectResolution, threadIds: readonly string[]) {
+    const members = await this.resolveRepoMembers(project);
+    for (const threadId of threadIds) {
+      await this.transitions.runMany(members.map(({ repoRoot }) => repoRoot), async () => {
+        const evictions: Array<GitArcPreparedOperation<unknown>> = [];
+        for (const member of members) {
+          const identity = { cwd: member.repoRoot, threadId };
+          const dirt = await this.local.prepareDirtStashEviction(identity);
+          if (dirt) evictions.push(dirt);
+          if (await this.local.hasSavedArcStashAtRepoRoot(identity)) evictions.push(await this.local.prepareStashOperation(identity, "discard"));
+        }
+        await this.applyAll(evictions);
+        if (evictions.length) await this.observeMemberClaims(members, { project, threadId });
+      });
+    }
+  }
+
+  /** Applies prepared operations in order, compensating the applied ones when a later one fails. */
+  private async applyAll(operations: ReadonlyArray<GitArcPreparedOperation<unknown>>) {
+    const applied: Array<GitArcPreparedOperation<unknown>> = [];
+    for (const operation of operations) {
+      try {
+        await operation.apply();
+        applied.push(operation);
+      } catch (error) {
+        const failures: unknown[] = [];
+        for (const done of applied.reverse()) {
+          try { await done.rollback(); } catch (rollbackError) { failures.push(rollbackError); }
+        }
+        if (failures.length) throw new AggregateError([error, ...failures], "Git arc operation failed and its compensation also failed.");
+        throw error;
+      }
+    }
+  }
+
+  private async executeStashDirt(
+    project: AgentEndpointProjectResolution,
+    members: readonly RepoMember[],
+    request: Extract<GitCheckpointRequest, { action: "arcStashDirt" }>,
+  ) {
+    const groups = this.groupRootPaths(project, members, request.paths, []);
+    const selected = new Map(groups.map(({ member, paths }) => [member.repoRoot, paths]));
+    const values = await this.runPreparedMembers(
+      members,
+      async () => groups.map(({ member }) => member),
+      member => this.local.prepareDirtStashOperation(
+        { cwd: member.repoRoot, threadId: request.threadId },
+        { kind: "stash", name: request.name, paths: selected.get(member.repoRoot) ?? [] },
+      ),
+      [{ project, threadId: request.threadId }],
+    );
+    return this.dirtStashResult(project, request.name, "stash", values);
+  }
+
+  private async executeUnstashDirt(
+    project: AgentEndpointProjectResolution,
+    members: readonly RepoMember[],
+    request: Extract<GitCheckpointRequest, { action: "arcUnstashDirt" }>,
+  ) {
+    const operation = request.discard ? "discard" as const : "unstash" as const;
+    const values = await this.runPreparedMembers(
+      members,
+      async () => {
+        const lifecycle = await this.findLifecycleStateInMembers(project, members, request.threadId);
+        const holding = new Set(lifecycle?.members.filter(member => member.dirtStashes?.includes(request.name)).map(member => member.repoRoot));
+        if (!holding.size) throw new GitArcRejectionError({ reason: "dirtStashNotFound", name: request.name });
+        return members.filter(member => holding.has(member.repoRoot));
+      },
+      member => this.local.prepareDirtStashOperation(
+        { cwd: member.repoRoot, threadId: request.threadId }, { kind: operation, name: request.name },
+      ),
+      [{ project, threadId: request.threadId }],
+    );
+    return this.dirtStashResult(project, request.name, operation, values);
+  }
+
+  private dirtStashResult(
+    project: AgentEndpointProjectResolution,
+    name: string,
+    operation: GitArcDirtStashResult["operation"],
+    values: ReadonlyArray<{ member: RepoMember; result: GitArcDirtStashResult }>,
+  ): GitArcDirtStashResult {
+    const qualified = (pick: (result: GitArcDirtStashResult) => readonly string[]) => values.flatMap(({ member, result }) => (
+      pick(result).map(candidate => this.qualify(project, member, candidate))
+    ));
+    const lead = values[0]?.result;
+    if (!lead) throw new GitArcRejectionError({ reason: "missingWorkspaceMembers" }, "This workspace Git arc has no matching repository members.");
+    return {
+      checkpointCommit: lead.checkpointCommit, conflictedPaths: qualified(({ conflictedPaths }) => conflictedPaths),
+      intentName: lead.intentName, name, operation, paths: qualified(({ paths }) => paths),
+      scopePaths: qualified(({ scopePaths }) => scopePaths),
+    };
   }
 
   private async runPreparedMembers<T>(
@@ -2038,6 +2156,9 @@ export default class WorkbenchWorkspaceGitArcController {
       threadId: first.threadId,
       updatedAt: members.map(({ updatedAt }) => updatedAt).sort().at(-1) ?? first.updatedAt,
       stashedPaths: members.flatMap(({ stashedPaths }) => stashedPaths ?? []),
+      ...(members.some(({ dirtStashes }) => dirtStashes?.length) ? {
+        dirtStashes: [...new Set(members.flatMap(({ dirtStashes }) => dirtStashes ?? []))].sort(),
+      } : {}),
     };
   }
 

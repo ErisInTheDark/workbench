@@ -76,7 +76,10 @@ export function renderGitArcResponse(request: WorkbenchAgentCliRequest, payload:
     text: "No registered Git arc.",
     structuredContent: { kind: "success", version: 1, receipt: null, status: {}, changes: [], diff: null, edit: null, restack: null },
   };
-  const action = (request.responseKind === "git-arc-wait" ? "start" : request.responseKind.replace("git-arc-", "")) as GitArcAction;
+  const action = (request.responseKind === "git-arc-wait" ? "start"
+    : request.responseKind === "git-arc-unstash-dirt" && payload.operation === "discard" ? "discard-dirt"
+    : request.responseKind.replace("git-arc-", "")) as GitArcAction;
+  const dirt = action === "stash-dirt" || action === "unstash-dirt" || action === "discard-dirt";
   const members = rows(payload, "members");
   const sources = members.length ? members : [payload];
   const phase = payload.phase === "workspace" ? "workspace"
@@ -120,7 +123,10 @@ export function renderGitArcResponse(request: WorkbenchAgentCliRequest, payload:
       additionalClaims: additions.filter((path) => !removed.has(path)),
       removedClaims: removals.filter((path) => !added.has(path)),
       ...(action === "stash" || action === "adopt" ? { stashedPaths: paths(payload, "stashedPaths") } : {}),
-      ...(action === "unstash" ? { conflictedPaths: paths(payload, "conflictedPaths") } : {}),
+      ...(action === "unstash" || action === "unstash-dirt" ? { conflictedPaths: paths(payload, "conflictedPaths") } : {}),
+      ...(dirt ? { dirtStash: string(payload, "name") } : {}),
+      ...(action === "stash-dirt" || action === "discard-dirt" ? { stashedPaths: paths(payload, "paths") } : {}),
+      ...(action === "unstash-dirt" ? { restoredPaths: paths(payload, "paths") } : {}),
       invalidatedProposals: sources.flatMap((member) => rows(member, "invalidatedProposals").map((invalidated) => ({ proposalId: string(invalidated, "proposalId"), reason: string(invalidated, "reason") }))),
       planningDrift,
       memberRefs: members.flatMap((member) => {
@@ -202,7 +208,7 @@ export function renderGitArcResponse(request: WorkbenchAgentCliRequest, payload:
     const restored = paths(payload, "restoredPaths");
     lines.push(`restored ${restored.length}`, ...restored.map(escapeGitArcValue));
   }
-  if (action === "unstash" && paths(payload, "conflictedPaths").length) {
+  if ((action === "unstash" || action === "unstash-dirt") && paths(payload, "conflictedPaths").length) {
     lines.push(
       "Resolve the conflict markers directly. No Git continuation or abort command is required.",
     );

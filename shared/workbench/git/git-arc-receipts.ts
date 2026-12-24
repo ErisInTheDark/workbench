@@ -57,7 +57,14 @@ export const GitArcInvalidatedProposalSchema = z.object({ proposalId: z.string()
 export type GitArcInvalidatedProposal = z.infer<typeof GitArcInvalidatedProposalSchema>;
 
 export const GitArcReceiptSchema = z.object({
-  action: z.enum(["add", "adopt", "claims", "scope", "compare", "continue", "diff", "plan", "propose", "release", "remove", "restore", "stack", "stash", "start", "unstack", "unstash"]),
+  action: z.enum([
+    "add", "adopt", "claims", "scope", "compare", "continue", "diff", "discard-dirt", "plan", "propose", "release", "remove", "restore",
+    "stack", "stash", "stash-dirt", "start", "unstack", "unstash", "unstash-dirt",
+  ]),
+  /** Dirt stash a stash-dirt, unstash-dirt or discard-dirt acted on. */
+  dirtStash: z.string().min(1).optional(),
+  /** Files an unstash-dirt brought back. */
+  restoredPaths: z.array(z.string().min(1)).optional(),
   /** Stack layer title sealed or reopened by stack/unstack. */
   layer: z.string().min(1).optional(),
   additionalClaims: z.array(z.string().min(1)).optional(),
@@ -126,7 +133,9 @@ export function projectGitArcReceipt(input: GitArcReceipt): GitArcReceipt {
     version: 1,
     ...bounded(receipt.additionalClaims, receipt.additionalClaimCount, "additionalClaims", "additionalClaimCount"),
     ...bounded(receipt.removedClaims, receipt.removedClaimCount, "removedClaims", "removedClaimCount"),
+    ...(receipt.dirtStash ? { dirtStash: receipt.dirtStash } : {}),
     ...(visible(receipt.stashedPaths) ? { stashedPaths: receipt.stashedPaths } : {}),
+    ...(visible(receipt.restoredPaths) ? { restoredPaths: receipt.restoredPaths } : {}),
     ...(visible(receipt.conflictedPaths) ? { conflictedPaths: receipt.conflictedPaths } : {}),
     ...(visible(receipt.selectedPaths) ? { selectedPaths: receipt.selectedPaths } : {}),
     ...(visible(receipt.reloadScopes) ? { reloadScopes: receipt.reloadScopes } : {}),
@@ -184,7 +193,9 @@ export function formatGitArcTextReceipt(input: GitArcReceipt) {
   list("added", receipt.additionalClaims);
   if (receipt.removedClaimCount !== undefined) lines.push(`removed-count ${receipt.removedClaimCount}`);
   list("removed", receipt.removedClaims);
+  if (receipt.dirtStash) lines.push(`dirt-stash ${escapeGitArcValue(receipt.dirtStash)}`);
   list("stashed", receipt.stashedPaths);
+  list("restored", receipt.restoredPaths);
   list("conflicts", receipt.conflictedPaths);
   list("selected", receipt.selectedPaths);
   list("reload", receipt.reloadScopes);
@@ -243,7 +254,7 @@ function parseTextReceipt(output: string) {
   };
   const lists: Record<string, string> = {
     claimed: "claimedPaths", planned: "plannedPaths", adopted: "adoptedPaths", added: "additionalClaims",
-    removed: "removedClaims", stashed: "stashedPaths", conflicts: "conflictedPaths",
+    removed: "removedClaims", stashed: "stashedPaths", restored: "restoredPaths", conflicts: "conflictedPaths",
     selected: "selectedPaths", reload: "reloadScopes",
   };
   while (index < lines.length) {
@@ -276,8 +287,9 @@ function parseTextReceipt(output: string) {
         "added-count": "additionalClaimCount", "removed-count": "removedClaimCount",
       };
       result[counts[key]] = Number(value);
-    } else if (key === "ref" || key === "intent" || key === "root" || key === "proposal" || key === "layer") {
-      result[key === "intent" ? "intentName" : key === "root" ? "rootId" : key === "proposal" ? "proposalId" : key] = readGitArcValue(value);
+    } else if (key === "ref" || key === "intent" || key === "root" || key === "proposal" || key === "layer" || key === "dirt-stash") {
+      const fields = { "dirt-stash": "dirtStash", intent: "intentName", layer: "layer", proposal: "proposalId", ref: "ref", root: "rootId" };
+      result[fields[key]] = readGitArcValue(value);
     } else if (key === "sealed") {
       result.stackedProposals = take(count(value)).map(row => GitArcStackedProposalReceiptSchema.parse(JSON.parse(row)));
     } else if (key === "unchanged") result.unchanged = true;

@@ -58,6 +58,7 @@
  * - WorkbenchThreadStateSnapshotSchema/WorkbenchThreadStateRequestSchema/WorkbenchThreadStateMutationResultSchema/WorkbenchThreadTitleMutationResultSchema: current thread-family snapshots and daemon-owned mutations.
  * - projectWorkbenchSidebarGitArc: strip a full arc to the lean arc sidebar rows and pinned summaries carry.
  * - gitArcPreventsThreadSettlement/isWorkbenchThreadSettlementAvailable: identify Git blockers and terminal settlement.
+ * - gitArcHoldsSavedWork: whether an arc keeps saved work (arc or dirt stashes) that outlives settlement until evicted.
  * - WorkbenchThreadSettlementHold/getWorkbenchThreadSettlementHold: thread-owned settlement blockers (required todos, unhandled addressed feedback) and reading them from summary facts.
  * - getThreadSidebarGroup/groupWorkbenchThreadSidebarEntries/hasUnarchivedSidebarWork: classify project placement and ordered thread sections.
  * - isThreadTuckedForTurn: whether an active-list thread tucks into the Working section for its turn.
@@ -488,6 +489,8 @@ const workbenchGitArcLifecycleState = {
   }).strict().optional(),
   stackLayers: WorkbenchGitArcStackLayersSchema,
   stashedPaths: z.array(z.string().min(1)).default([]).optional(),
+  /** Names of the thread's dirt stashes; they never hold settlement and leave 14 days after it. Absent means none. */
+  dirtStashes: z.array(z.string().min(1)).optional(),
   checkpointCommit: z.string().regex(/^[a-f0-9]{40,64}$/u),
   intentDescription: z.string(),
   intentName: z.string().min(1),
@@ -516,9 +519,14 @@ export const WorkbenchGitArcLifecycleStateSchema = z.preprocess(withGitArcMember
 ]));
 export type WorkbenchGitArcLifecycleState = z.infer<typeof WorkbenchGitArcLifecycleStateSchema>;
 
-export function gitArcPreventsThreadSettlement<Arc extends WorkbenchGitArcClaimFacts & { phase: string }>(gitArc: Arc | null | undefined) {
-  const { claimed, stashed } = getWorkbenchGitArcClaimCounts(gitArc);
-  return Boolean(claimed || stashed || gitArc?.phase === "stashed");
+/** Only live claims hold settlement; saved work survives it until eviction. */
+export function gitArcPreventsThreadSettlement(gitArc: WorkbenchGitArcClaimFacts | null | undefined) {
+  return getWorkbenchGitArcClaimCounts(gitArc).claimed > 0;
+}
+
+/** Whether an arc still holds saved work (an arc stash or dirt stashes) that settlement leaves for later eviction. */
+export function gitArcHoldsSavedWork(gitArc: (WorkbenchGitArcClaimFacts & { dirtStashes?: readonly string[]; phase: string }) | null | undefined) {
+  return Boolean(getWorkbenchGitArcClaimCounts(gitArc).stashed || gitArc?.phase === "stashed" || gitArc?.dirtStashes?.length);
 }
 
 export const WorkbenchGitArcPlanStateSchema = z.object({

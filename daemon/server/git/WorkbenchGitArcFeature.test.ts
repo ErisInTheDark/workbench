@@ -1728,15 +1728,15 @@ test("a thread of one of two projects sharing a root settles and reads its arc t
   });
   const internal = feature as unknown as {
     workspaceController: {
-      blocksThreadSettlement: (project: { project: { id: string } }) => Promise<boolean>;
+      settleThread: (project: { project: { id: string } }) => Promise<boolean>;
       findLifecycleState: (project: { project: { id: string } }) => Promise<null>;
     };
   };
   const projects: string[] = [];
-  internal.workspaceController.blocksThreadSettlement = async project => { projects.push(project.project.id); return false; };
+  internal.workspaceController.settleThread = async project => { projects.push(project.project.id); return true; };
   internal.workspaceController.findLifecycleState = async project => { projects.push(project.project.id); return null; };
 
-  assert.equal(await feature.blocksThreadSettlement(thread.projectId, thread.threadId), false);
+  assert.equal(await feature.settleThread(thread.projectId, thread.threadId), true);
   assert.equal(await feature.findLifecycleState(thread.projectId, thread.threadId), null);
   assert.deepEqual(projects, ["single", "single"]);
   assert.deepEqual(owners, [], "project-named reads never guess the project from its root");

@@ -370,6 +370,9 @@ const specsByGitTestFile = new Map<string, GitTestFileSpec>([
   ["GitArcStashController.test.ts", { fixtures: [
     demand(CONTROLLER_BASE_FIXTURE, 4),
   ], nested: false }],
+  ["GitArcDirtStashController.test.ts", { fixtures: [
+    demand(CONTROLLER_BASE_FIXTURE, 7),
+  ], nested: false }],
   ["ReloadDirtController.test.ts", { fixtures: [
     demand(RELOAD_DIRT_FIXTURE, 1),
   ], nested: false }],

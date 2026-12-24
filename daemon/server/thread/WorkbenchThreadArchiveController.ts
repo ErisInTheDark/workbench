@@ -1,10 +1,11 @@
 /*
  * Exports:
  * - default WorkbenchThreadArchiveController: judge archival due-ness, query archival deadlines and own one expiry wake.
+ * - SETTLED_ARCHIVE_AGE_MS: how long a settled thread waits before archival; saved Git work survives settlement as long.
  */
 import type { WorkbenchThreadStateRecord } from "./workbench-thread-state-record";
 
-const SETTLED_ARCHIVE_AGE_MS = 14 * 24 * 60 * 60 * 1_000;
+export const SETTLED_ARCHIVE_AGE_MS = 14 * 24 * 60 * 60 * 1_000;
 
 export default class WorkbenchThreadArchiveController {
   private cancelWake: (() => void) | null = null;

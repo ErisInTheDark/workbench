@@ -144,6 +144,9 @@ function adaptResponse({ formatTool = id => `\`${id}\``, httpOk, request, text }
         const threadId = readString(entry, "threadId");
         const handover = isRecord(entry.handover) ? {
           claimCount: typeof entry.handover.claimCount === "number" ? entry.handover.claimCount : 0,
+          ...Array.isArray(entry.handover.leftDirtStashes) ? {
+            leftDirtStashes: entry.handover.leftDirtStashes.filter((name): name is string => typeof name === "string"),
+          } : {},
           stashedPathCount: typeof entry.handover.stashedPathCount === "number" ? entry.handover.stashedPathCount : 0,
           todoIds: Array.isArray(entry.handover.todoIds) ? entry.handover.todoIds.filter((id): id is number => typeof id === "number") : [],
         } : null;

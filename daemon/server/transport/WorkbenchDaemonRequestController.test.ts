@@ -738,7 +738,7 @@ for (const harness of ["codex", "copilot", "opencode"] as const) {
           ...settings, id: selection.profileId, name: "Selected profile",
           createdAt: 1, updatedAt: 1,
         }] }),
-        hasGitArcBlockingSettlement: async () => false,
+        settleGitArc: async () => true,
         reconcileProject: async () => [],
         resolveGitArc: async () => null,
         resolveGitArcPlan: async () => null,

@@ -10,6 +10,7 @@
  * - GitCheckpointFileChangeSchema/GitCheckpointFileChange: per-file inspection changes.
  * - GitCheckpointCompareResultSchema/GitCheckpointCompareResult: local and workspace inspection results.
  * - GitArcStashResultSchema/GitArcStashResult: browser-safe stash and unstash lifecycle result.
+ * - GitArcDirtStashResultSchema/GitArcDirtStashResult: one named dirt stash's stash, unstash or discard receipt.
  * - GitArcStackResultSchema/GitArcStackResult: sealed or reopened stack layer receipt.
  * - GitArcRestackEditsSchema/GitArcRestackEdits: drops, path strips and folds one restack applies together, optionally partially or as a dry run.
  * - GitArcClaimViewSchema/GitArcClaimView/GitArcClaimViewResultSchema/GitArcClaimViewResult: per-repository build view tree, held owners and mirror counts.
@@ -25,6 +26,7 @@ import { GitArcFailureSchema } from "./git-arc-failures";
 import { GitArcHistoryPlanSchema, GitArcHistoryStrategySchema } from "./git-arc-history";
 import { GitArcStackedProposalSchema } from "./git-arc-receipts";
 import { gitArcRejectionIssue } from "./git-arc-rejections";
+import { GitArcDirtStashNameSchema } from "./git-arc-storage";
 import { GitArcStatusFullSchema } from "./git-arc-status";
 import { GitCheckpointFileChangeSchema } from "./git-checkpoint-file-change.ts";
 
@@ -128,6 +130,8 @@ export const GitCheckpointRequestSchema = z.discriminatedUnion("action", [
     transferStash: z.boolean().optional(),
     /** Delete the source's saved stash in the same transition instead of moving or leaving it. */
     discardStash: z.literal(true).optional(),
+    /** Settlement handover: park the source's dirt stashes, leaving them with it, instead of rejecting the whole move. */
+    parkSourceDirtStashes: z.literal(true).optional(),
     /** Hand the selected claims to this owned subagent instead of the caller. */
     releaseToSubagent: z.object({ kind: z.literal("subagent"), name: nonEmptyString }).strict().optional(),
     ...checkpointBaseRequest,
@@ -235,6 +239,10 @@ export const GitCheckpointRequestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("arcStash"), ...checkpointBaseRequest }).strict(),
   z.object({ action: z.literal("arcUnstash"), ...checkpointBaseRequest }).strict(),
   z.object({ action: z.literal("arcDiscardStash"), ...checkpointBaseRequest }).strict(),
+  z.object({ action: z.literal("arcStashDirt"), name: GitArcDirtStashNameSchema, paths: checkpointPaths, ...checkpointBaseRequest }).strict(),
+  z.object({
+    action: z.literal("arcUnstashDirt"), discard: z.boolean().default(false), name: GitArcDirtStashNameSchema, ...checkpointBaseRequest,
+  }).strict(),
   z.object({ action: z.literal("arcStack"), title: nonEmptyString, ...checkpointBaseRequest }).strict(),
   z.object({ action: z.literal("arcUnstack"), ...checkpointBaseRequest }).strict(),
   z.object({
@@ -444,6 +452,21 @@ export const GitArcStashResultSchema = z.object({
   stashedPaths: z.array(nonEmptyString),
 }).strict();
 export type GitArcStashResult = z.infer<typeof GitArcStashResultSchema>;
+
+/**
+ * `paths` are the files the stash saved, restored, or (discarded) dropped; text conflicts are editable markers in place.
+ * `scopePaths` are the thread's live claims afterwards, dirt guards included.
+ */
+export const GitArcDirtStashResultSchema = z.object({
+  checkpointCommit: checkpointSha,
+  conflictedPaths: z.array(nonEmptyString),
+  intentName: z.string().nullable(),
+  name: GitArcDirtStashNameSchema,
+  operation: z.enum(["stash", "unstash", "discard"]),
+  paths: z.array(nonEmptyString),
+  scopePaths: z.array(nonEmptyString),
+}).strict();
+export type GitArcDirtStashResult = z.infer<typeof GitArcDirtStashResultSchema>;
 
 export const GitArcStackResultSchema = z.object({
   checkpointCommit: checkpointSha,

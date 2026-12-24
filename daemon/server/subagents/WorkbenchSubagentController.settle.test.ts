@@ -104,7 +104,9 @@ async function createHarness() {
         const threadId = (request as { threadId: string }).threadId;
         events.push(`settle:${threadId}`);
         const state = child(threadId);
-        const accepted = !state.refuseMutation && !state.hold && !state.gitArc;
+        // Like the real settle gate: only live claims hold it, never saved work.
+        const claims = (state.gitArc as { claimedPaths?: string[]; phase?: string } | null);
+        const accepted = !state.refuseMutation && !state.hold && !(claims?.phase !== "stashed" && claims?.claimedPaths?.length);
         if (accepted) state.lifecycle = { ...state.lifecycle, settled: true };
         return { accepted };
       },
@@ -280,10 +282,6 @@ test("a settle held by thread-owned work names what holds it", async (context) =
   context.after(() => harness.controller.dispose());
   harness.setLifecycle({ kind: "completed" });
 
-  harness.setGitArc({ claimedPaths: [], stashedPaths: ["src/a.ts"], phase: "active" });
-  assert.match((await harness.settle()).error?.message ?? "", /still holds a saved Git arc stash and cannot be settled/u);
-  harness.setGitArc(null);
-
   harness.setSettlementHold("requiredTodos");
   const todos = await harness.settle();
   assert.match(todos.error?.message ?? "", /still holds required todos and cannot be settled/u);
@@ -313,6 +311,25 @@ test("handover adopts Git work with its stash, then moves todos, then settles", 
     blocked: [],
     lanes: mochiWorking,
   });
+});
+
+test("saved work never holds settlement; handover leaves dirt stashes with the child and names them", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const harness = await createHarness();
+  context.after(() => harness.controller.dispose());
+  harness.setLifecycle({ kind: "completed" });
+  harness.setGitArc({ claimedPaths: [], stashedPaths: ["src/a.ts"], phase: "resolved" });
+  assert.deepEqual((await harness.settle()).result, { settled: [{ name: "Yuzu", threadId: childThreadId }], blocked: [], lanes: mochiWorking });
+
+  harness.setLifecycle({ kind: "completed" }, secondThreadId);
+  harness.setGitArc({ claimedPaths: [], dirtStashes: ["perf-a", "perf-b"], phase: "resolved" }, secondThreadId);
+  const response = await harness.handover([secondThreadId]);
+  assert.equal(response.error, undefined);
+  assert.deepEqual(harness.adoptions, [], "dirt stashes alone move nothing to the parent");
+  assert.deepEqual((response.result as { settled: unknown[] }).settled, [{
+    name: "Mochi", threadId: secondThreadId,
+    handover: { claimCount: 0, leftDirtStashes: ["perf-a", "perf-b"], stashedPathCount: 0, todoIds: [4, 5] },
+  }]);
 });
 
 test("handover without Git work only moves todos and never asks for a stash transfer", async (context) => {

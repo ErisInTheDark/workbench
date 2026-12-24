@@ -106,6 +106,8 @@ export interface GitArcLifecycleState {
   /** Own sealed layers, bottom first; absent means none. */
   stackLayers?: Array<{ layerId: string; proposalIds: string[]; sealedAt: string; title: string }>;
   stashedPaths?: string[];
+  /** Names of the thread's dirt stashes, parked or not; absent means none. */
+  dirtStashes?: string[];
   threadId: string;
   updatedAt: string;
 }
@@ -170,6 +172,7 @@ function projectLifecycleState(
     threadId: entry.threadId,
     updatedAt: entry.updatedAt,
     ...(saved ? { stashedPaths: canonicalPathOrder(saved.paths) } : {}),
+    ...(entry.dirtStashes?.length ? { dirtStashes: entry.dirtStashes.map(({ name }) => name) } : {}),
   };
   if (lifecycle.phase === "stashed") {
     return { ...common, claimedPaths: [], phase: "stashed", stashedPaths: canonicalPathOrder(lifecycle.claimedPaths) };
