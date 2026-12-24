@@ -60,7 +60,8 @@ test("finished arcs leave with their outcomes and aliases, keeping only lineage 
   const fixture = await fixtureCache.copy(CONTROLLER_PARTIAL_READY_FIXTURE);
   context.after(fixture.dispose);
   const repository = await WorkbenchGitRepository.open(fixture.root);
-  const threadId = "partial-thread";
+  // The fixture's own checkpoints carry its build date, so trims judge a thread it never wrote.
+  const threadId = "trim-thread";
   const resolve: GitArcThreadIdentityResolver = async (input) => (input.threadId === threadId ? { threadId } : null);
   const base = await repository.currentHead();
   const tree = await repository.resolveTree(base);
@@ -128,7 +129,7 @@ test("a plan written within a day of the previous one trims nothing", { skip: !g
   const fixture = await fixtureCache.copy(CONTROLLER_PARTIAL_READY_FIXTURE);
   context.after(fixture.dispose);
   const repository = await WorkbenchGitRepository.open(fixture.root);
-  const threadId = "partial-thread";
+  const threadId = "trim-thread";
   const resolve: GitArcThreadIdentityResolver = async (input) => (input.threadId === threadId ? { threadId } : null);
   const base = await repository.currentHead();
   const tree = await repository.resolveTree(base);
