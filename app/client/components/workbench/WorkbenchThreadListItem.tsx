@@ -25,7 +25,6 @@ import { workbenchThreadListLabelClassName } from "./workbench-class-names";
 import {
   ArchiveIcon,
   DiscardDraftIcon,
-  PinIcon,
   RestoreThreadIcon,
   SettleThreadIcon,
   SnoozedThreadIcon,
@@ -34,6 +33,7 @@ import {
 } from "./workbench-icons";
 import { useWorkbenchComposerDraftPresence } from "./WorkbenchComposerDraftPresenceProvider";
 import WorkbenchThreadEntryBadge, { THREAD_ROW_INDICATORS } from "./WorkbenchThreadEntryBadge";
+import WorkbenchThreadPriorityIcon, { type WorkbenchThreadPriority } from "./WorkbenchThreadPriorityIcon";
 import { threadRowCountLabel, threadRowCounts, type ThreadRowCounts } from "workbench-shared/workbench/thread/thread-status";
 import { useSettings } from "./use-settings";
 import { useThread } from "./use-thread";
@@ -274,8 +274,7 @@ export default function WorkbenchThreadListItem({
     : isPinnedDraftSummaryEntry(entry) ? true : entry.entryKind === "subagent" ? false : entry.metadata.pinned;
   const { baseAction, shiftAction } = getThreadRowActions(entry, group, facts);
   const action = isShiftPressed && shiftAction ? shiftAction : baseAction;
-  const priority = group === "snoozed" ? "snoozed" : showPinPriorityIcon && pinned ? "pinned" : null;
-  const PriorityIcon = priority === "snoozed" ? SnoozedThreadIcon : priority === "pinned" ? PinIcon : null;
+  const priority: WorkbenchThreadPriority | null = group === "snoozed" ? "snoozed" : showPinPriorityIcon && pinned ? "pinned" : null;
   const actionDisplay = action ? THREAD_ACTIONS[action] : null;
   const logicalLabel = project && "matchKey" in project ? WorkbenchProjectLabel.describeLogical(project, projectSource) : null;
   const projectLabelParts = logicalLabel ? [logicalLabel.name, logicalLabel.text]
@@ -398,7 +397,7 @@ export default function WorkbenchThreadListItem({
             ` : ""}
           `}>
             {badgeAfterTitle ? null : badge}
-            {PriorityIcon ? <span data-role="thread-priority-icon" data-thread-priority={priority} className={`inline-flex size-4 shrink-0 items-center justify-center ${swapMotionClassName}`} key={priority}><PriorityIcon size={16} /></span> : null}
+            {priority ? <WorkbenchThreadPriorityIcon key={priority} priority={priority} size={16} /> : null}
             {trailing ?? rowTime}
           </span>
           {actionButton}
@@ -408,31 +407,28 @@ export default function WorkbenchThreadListItem({
         <WorkbenchThreadListFullRowContent
           action={(
             <>
-              {PriorityIcon ? (
-                <span
-                  data-role="thread-priority-icon"
-                  data-thread-priority={priority}
+              {priority && !project ? (
+                <WorkbenchThreadPriorityIcon
                   key={priority}
+                  priority={priority}
+                  size={16}
                   className={`
-                    col-start-2 row-start-1 inline-flex size-4 shrink-0 items-center justify-center self-center
-                    ${swapMotionClassName}
+                    col-start-2 row-start-1 self-center
                     ${actionReplacesPriority && !isDragActive ? `
                       group-hover/thread-row:invisible group-hover/thread-row:opacity-0
                       group-has-[:focus-visible]/thread-row:invisible group-has-[:focus-visible]/thread-row:opacity-0
                     ` : ""}
                   `}
-                >
-                  <PriorityIcon size={16} />
-                </span>
+                />
               ) : null}
               {actionButton}
             </>
           )}
-          eyebrow={project ? (
-            <span className="flex min-w-0 items-center gap-2">
-              {project ? <WorkbenchProjectLabel project={project} source={projectSource} variant="thread" /> : null}
-            </span>
-          ) : undefined}
+          eyebrow={project ? <WorkbenchProjectLabel project={project} source={projectSource} variant="thread" /> : undefined}
+          // With a project row above the title, the marker tops the row as a folder's does, clear of the hover action.
+          eyebrowAction={priority && project
+            ? <WorkbenchThreadPriorityIcon className="text-fg/muted" key={priority} priority={priority} size={14} />
+            : undefined}
           metadata={(
             <span className="grid items-center">
               {badge}

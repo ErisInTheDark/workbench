@@ -29,7 +29,8 @@ import {
   type WorkbenchThreadStatusTone,
 } from "./workbench-thread-status-colors";
 import LoaderIcon from "./LoaderIcon";
-import { CompletedThreadIcon, DraftThreadIcon, FolderClosedIcon, FolderOpenIcon, NeedsAttentionThreadIcon, PinIcon, ProposedCommitThreadIcon, SnoozedThreadIcon, StoppedThreadIcon, WorkingThreadIcon, XIcon, type IconProps } from "./workbench-icons";
+import { CompletedThreadIcon, DraftThreadIcon, FolderClosedIcon, FolderOpenIcon, NeedsAttentionThreadIcon, ProposedCommitThreadIcon, StoppedThreadIcon, WorkingThreadIcon, XIcon, type IconProps } from "./workbench-icons";
+import WorkbenchThreadPriorityIcon from "./WorkbenchThreadPriorityIcon";
 import { tooltip as tooltipFor } from "../ui/tooltip-attributes";
 import { ThreadDetails, type ThreadDetailStatus } from "workbench-shared/workbench/settings/thread-details";
 import { threadRowCounts, type ThreadRowCounts } from "workbench-shared/workbench/thread/thread-status";
@@ -183,8 +184,8 @@ export default function WorkbenchThreadFolder({
   const StatusIcon = status.Icon;
   const { anchor } = home;
   const sleeping = anchor === "snoozed" || anchor === "snoozedList";
-  const PriorityIcon = anchor === "pinned" ? PinIcon : sleeping ? SnoozedThreadIcon : null;
-  const priorityMarker = PriorityIcon ? <span data-role="thread-priority-icon" data-thread-priority={sleeping ? "snoozed" : anchor} className="inline-flex size-4 shrink-0 items-center justify-center"><PriorityIcon size={14} /></span> : null;
+  const priority = anchor === "pinned" ? "pinned" : sleeping ? "snoozed" : null;
+  const priorityMarker = priority ? <WorkbenchThreadPriorityIcon priority={priority} size={14} /> : null;
   const topEntry = [...entries].sort((left, right) => folderStatusRank(left) - folderStatusRank(right))[0];
   const detailStatus = topEntry && topEntry.entryKind !== "draft" ? ThreadDetails.statusOf(topEntry.lifecycle.kind) : null;
   const timeHidden = ThreadDetails.hiddenFor(detailsHidden, "folders", detailStatus).has("time");
@@ -224,9 +225,8 @@ export default function WorkbenchThreadFolder({
     </span>
   ) : null;
   const metadata = (
-    <span className="inline-flex items-center gap-1.5">
+    <span className="inline-flex items-center">
       <FolderBadge entries={entries} status={detailStatus} />
-      {priorityMarker}
     </span>
   );
   const titleInput = renaming ? (
@@ -242,7 +242,7 @@ export default function WorkbenchThreadFolder({
     <WorkbenchThreadListFullRowContent
       action={(
         <span className="ml-2 inline-flex items-center gap-1.5 empty:hidden">
-          {open ? priorityMarker : null}{stripNode}{dissolveButton}
+          {priorityMarker}{stripNode}{dissolveButton}
         </span>
       )}
       statusCollapsed={open}
