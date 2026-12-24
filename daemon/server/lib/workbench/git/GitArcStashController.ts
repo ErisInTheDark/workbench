@@ -2,7 +2,6 @@
  * Exports:
  * - default GitArcStashController: keep ordinary stash storage while restoring or discarding adopted saved work; reject stash and unstash under pending stack layers.
  */
-import fs from "node:fs/promises";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import type { GitArcStashResult } from "./WorkbenchGitCheckpointController";
 import GitArcClaimOwnershipController from "./GitArcClaimOwnershipController";
@@ -16,15 +15,6 @@ import WorkbenchGitRepository, { type GitRefUpdate } from "./WorkbenchGitReposit
 import { passthroughGitArcThreadIdentityResolver, type GitArcThreadIdentityResolver } from "./git-arc-thread-identity";
 
 interface Identity { cwd: string; threadId: string }
-
-async function replaceWorktreePaths(repository: WorkbenchGitRepository, source: string, paths: string[]) {
-  const [current, selected] = await Promise.all([repository.listWorktreePaths(paths), repository.listTreePaths(source, paths)]);
-  const sourcePaths = new Set(selected);
-  await Promise.all(current.filter(value => !sourcePaths.has(value)).map(async value => {
-    await fs.rm(repository.resolvePath(value), { recursive: true, force: true });
-  }));
-  await repository.restorePaths(source, selected);
-}
 
 export default class GitArcStashController {
   constructor(private readonly resolveThreadIdentity: GitArcThreadIdentityResolver = passthroughGitArcThreadIdentityResolver) {}
@@ -186,7 +176,7 @@ export default class GitArcStashController {
     const beforeTree = targetTree ? await repository.writeScopedWorktreeTree(paths, head) : null;
     const beforeIndex = resetIndex ? await repository.writeIndexTree() : null;
     const restoreFiles = async () => {
-      if (beforeTree) await replaceWorktreePaths(repository, beforeTree, paths);
+      if (beforeTree) await repository.replaceWorktreePaths(beforeTree, paths);
       if (beforeIndex) await repository.resetMixedPaths(beforeIndex, paths);
     };
     const rollback = async () => {
@@ -200,7 +190,7 @@ export default class GitArcStashController {
       apply: async () => {
         if (action === "stash") {
           try {
-            await replaceWorktreePaths(repository, targetTree!, paths);
+            await repository.replaceWorktreePaths(targetTree, paths);
             await repository.resetMixedPaths(headTree, paths);
             await repository.updateRefs(updates, deletes);
           } catch (error) {
@@ -212,7 +202,7 @@ export default class GitArcStashController {
         } else {
           await repository.updateRefs(updates, deletes);
           if (targetTree) {
-            try { await replaceWorktreePaths(repository, targetTree, paths); }
+            try { await repository.replaceWorktreePaths(targetTree, paths); }
             catch (error) {
               try { await rollback(); } catch (rollbackError) {
                 throw new AggregateError([error, rollbackError], "Arc restore failed and compensation also failed.");

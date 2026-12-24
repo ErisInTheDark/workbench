@@ -7,6 +7,7 @@ import { after, before, test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 
 import GitArcPublishState from "./GitArcPublishState";
+import GitIndexLock from "./GitIndexLock";
 import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rejections";
 import { GitArcProposalAlreadyCommittedError } from "workbench-shared/workbench/git/git-arc-failures";
 import createGitArcStartDiagnosticError, { GitArcStartDiagnosticError } from "./git-arc-start-diagnostics";
@@ -859,6 +860,7 @@ controllerTest("partial", "partial acceptance preserves claims and unrelated sta
   const lock = await fs.open(lockPath, "wx");
   await lock.writeFile("locked\n", "utf8");
   context.after(async () => { await lock.close(); await fs.rm(lockPath, { force: true }); });
+  context.mock.method(GitIndexLock, "pause", async () => {});
   await assert.rejects(controller.commitProposal({
     cwd: source,
     description: "",

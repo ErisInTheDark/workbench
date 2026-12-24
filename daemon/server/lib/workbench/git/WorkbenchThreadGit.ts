@@ -305,15 +305,15 @@ export default class WorkbenchThreadGit {
         `--pathspec-from-file=${pathspecFilePath}`,
         "--pathspec-file-nul",
       ];
-      await new WorkbenchGitRepository(this.repoRoot).clearOrphanedIndexLock();
-      await runGit(this.repoRoot, ["add", "-A", ...pathspecArguments]);
-      await runGit(this.repoRoot, [
+      const repository = new WorkbenchGitRepository(this.repoRoot);
+      await repository.writeRealIndex(async () => await runGit(this.repoRoot, ["add", "-A", ...pathspecArguments]));
+      await repository.writeRealIndex(async () => await runGit(this.repoRoot, [
         "commit",
         "--only",
         "-m",
         normalizedMessage,
         ...pathspecArguments,
-      ]);
+      ]));
       const commit = (await runGit(this.repoRoot, ["rev-parse", "--verify", "HEAD"])).trim();
       const committedPaths = splitNullTerminated(await runGit(this.repoRoot, [
         "diff-tree",

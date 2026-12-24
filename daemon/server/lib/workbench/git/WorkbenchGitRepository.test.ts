@@ -11,6 +11,7 @@ import { promisify } from "node:util";
 import { GIT_ARC_THREAD_REFS } from "workbench-shared/workbench/git/git-arc-storage";
 import WorkbenchTemporaryDirectory from "../WorkbenchTemporaryDirectory";
 import GitArcHistoryRewriter from "./GitArcHistoryRewriter";
+import GitIndexLock from "./GitIndexLock";
 import GitObjectReadSession from "./GitObjectReadSession";
 import GitTestFixtureCache, { type GitTestFixtureSpec } from "./GitTestFixtureCache";
 import WorkbenchGitCheckpointController from "./WorkbenchGitCheckpointController";
@@ -759,6 +760,7 @@ test("live index locks block ref publication; once their writer dies, the same o
   // A writer that created the lock and has not written yet, like the killed Git that strands a zero-byte lock.
   const writer = await fs.open(lockPath, "wx");
   context.after(async () => { await fs.rm(lockPath, { force: true }); });
+  context.mock.method(GitIndexLock, "pause", async () => {});
 
   try {
     await assert.rejects(repository.publishRefsAfterIndexNormalization(request), /index\.lock/u);

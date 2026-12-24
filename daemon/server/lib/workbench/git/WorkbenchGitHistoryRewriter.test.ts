@@ -13,6 +13,7 @@ import { NativeThreadIdSchema } from "workbench-shared/workbench/identity";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
 
 import GitCheckpointStore from "./GitCheckpointStore";
+import GitIndexLock from "./GitIndexLock";
 import GitArcClaimLossStore from "./GitArcClaimLossStore";
 import GitObjectReadSession from "./GitObjectReadSession";
 import WorkbenchGitCheckpointController from "./WorkbenchGitCheckpointController";
@@ -379,6 +380,7 @@ async function checkIndexLock(context: TestContext, { repositoryOwner: gitReposi
   const lock = await fs.open(lockPath, "wx");
   await lock.writeFile("locked\n", "utf8");
   context.after(async () => { await lock.close(); await fs.rm(lockPath, { force: true }); });
+  context.mock.method(GitIndexLock, "pause", async () => {});
 
   await assert.rejects(rewriter.amend({
     message: "locked amendment",

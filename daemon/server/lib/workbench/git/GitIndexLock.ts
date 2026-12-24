@@ -1,14 +1,26 @@
 /*
  * Exports:
- * - default GitIndexLock: remove a Git index lock only when a dead writer provably left it incomplete.
+ * - default GitIndexLock: remove a Git index lock only when a dead writer provably left it incomplete, and run index
+ *   writes that wait out a live writer's lock.
  * - GitIndexLockState: outcome of one orphan check.
+ * - GIT_INDEX_LOCK_RETRY_DELAYS_MS: waits between write attempts while another writer holds the lock.
  */
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
 import { logProcess } from "workbench-shared/process/process-log";
 import fs from "node:fs/promises";
 
 export type GitIndexLockState = "absent" | "complete" | "held" | "removed" | "unverifiable";
+
+/** Editors refresh the index after every worktree write, holding its lock for about as long as `git status` runs. */
+export const GIT_INDEX_LOCK_RETRY_DELAYS_MS = [50, 100, 200, 400, 800, 1600] as const;
+
+/** Handles Windows refuses while a lock is open without sharing or pending deletion. */
+const BUSY_CODES = new Set(["EACCES", "EBUSY", "EPERM"]);
+const LOCK_EXISTS = /index\.lock'?: File exists/u;
+
+type Wait = (milliseconds: number) => Promise<unknown>;
 
 /**
  * libuv's UV_FS_O_EXLOCK: opens with Windows share mode 0, so it fails with EBUSY while any other handle is open.
@@ -49,6 +61,7 @@ export default class GitIndexLock {
       observed = await fs.readFile(lockPath);
     } catch (error) {
       if (errorCode(error) === "ENOENT") return "absent";
+      if (BUSY_CODES.has(String(errorCode(error)))) return "held";
       throw error;
     }
     if (isCompleteIndex(observed)) return "complete";
@@ -58,7 +71,7 @@ export default class GitIndexLock {
     try {
       handle = await fs.open(lockPath, constants.O_RDONLY | WINDOWS_EXCLUSIVE_OPEN);
     } catch (error) {
-      if (errorCode(error) === "EBUSY") return "held";
+      if (BUSY_CODES.has(String(errorCode(error)))) return "held";
       if (errorCode(error) === "ENOENT") return "absent";
       throw error;
     }
@@ -85,5 +98,31 @@ export default class GitIndexLock {
       detail: `removed orphaned ${size}-byte lock, unchanged for ${Math.max(0, Math.round((Date.now() - modifiedAt) / 1000))}s`,
     });
     return "removed";
+  }
+
+  /**
+   * Runs one real-index write, first clearing orphans. Git takes the index lock before changing anything, so a write
+   * refused for a lock another process holds is rerun after a wait; the last refusal keeps Git's own error.
+   */
+  static async write<T>(
+    indexPath: string,
+    work: () => Promise<T>,
+    { wait = GitIndexLock.pause }: { wait?: Wait } = {},
+  ): Promise<T> {
+    for (let attempt = 0; ; attempt += 1) {
+      await GitIndexLock.clearOrphan(indexPath);
+      try {
+        return await work();
+      } catch (error) {
+        const nextDelay = GIT_INDEX_LOCK_RETRY_DELAYS_MS[attempt];
+        if (nextDelay === undefined || !LOCK_EXISTS.test(error instanceof Error ? error.message : String(error))) throw error;
+        await wait(nextDelay);
+      }
+    }
+  }
+
+  /** The default wait between write attempts; tests holding a lock on purpose replace it. */
+  static async pause(milliseconds: number) {
+    await delay(milliseconds);
   }
 }

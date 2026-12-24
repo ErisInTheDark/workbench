@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - createGitArcFailureFromError: preserve typed owner/schema rejections with bounded agent diagnostics.
+ * - createGitArcFailureFromError: preserve typed owner/schema rejections with bounded agent diagnostics, including every aggregated error.
  * - GitArcFailureAction/GitArcFailure/GitArcFailureEnvelope: type rejection identity, facts and HTTP transport.
  * - GitArcFailureSchema/GitArcFailureEnvelopeSchema/parseGitArcFailureEnvelope: validate failures across transport boundaries.
  * - GitArcFailureException/GitArcMissingClaimSetError/GitArcProposalAlreadyCommittedError/createGitArcOperationRejected: preserve typed failures and generic fallback.
@@ -216,12 +216,18 @@ function isPlanningAction(action: GitArcFailureAction) {
   return action === "plan" || action === "planAdd" || action === "planAdopt" || action === "planStart";
 }
 
+/** A failed compensation aggregates the operation's error beside its rollback's; its own message only summarises them. */
+function errorText(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  return [error.message, ...error instanceof AggregateError ? error.errors.map(errorText) : []].join("\n");
+}
+
 export function createGitArcFailureFromError(action: GitArcFailureAction, error: unknown): GitArcFailure {
   if (error instanceof GitArcFailureException) return error.failure;
   const rejection = error instanceof GitArcRejectionError
     ? error.rejection
     : error instanceof z.ZodError ? readGitArcValidationRejection(error.issues) : null;
-  const diagnostic = boundedMessage(error instanceof Error ? error.message : String(error));
+  const diagnostic = boundedMessage(errorText(error));
   return rejection
     ? { action, code: "rejection", rejection, diagnostic, version: 1 }
     : createGitArcOperationRejected(action, diagnostic);

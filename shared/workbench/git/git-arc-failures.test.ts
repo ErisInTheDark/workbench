@@ -46,6 +46,17 @@ test("oversized operation failures retain the command prefix, explicit failure a
   assert.ok(failure.message.length <= 4_000);
 });
 
+test("failed compensation reports the operation's and the rollback's own errors", () => {
+  const failure = createGitArcFailureFromError("arcStash", new AggregateError([
+    new Error("Command failed: git restore\nfatal: Unable to create 'repo/.git/index.lock': File exists."),
+    new Error("Command failed: git reset\nfatal: could not reset index file"),
+  ], "Arc stash failed and worktree compensation also failed."));
+  assert.ok(failure.code === "operationRejected");
+  assert.match(failure.message, /^Arc stash failed and worktree compensation also failed\./u);
+  assert.match(failure.message, /index\.lock': File exists/u);
+  assert.match(failure.message, /could not reset index file/u);
+});
+
 test("plain failures preserve collision facts without a duplicate JSON envelope", () => {
   const failure: GitArcFailure = { action: "arcStart", code: "siblingClaimCollision", conflicts: [conflict], version: 1 };
   const output = formatGitArcFailureReceipt(failure);

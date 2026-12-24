@@ -27,7 +27,7 @@
  * that fit the command line, with at most four Git processes in flight (totals for every change take one unscoped diff). listIgnoredWorktreePaths walks wholly-ignored
  * folders itself so oversized ignored scopes fail fast. Git children never take optional index locks;
  * real-index writers (resetMixedPaths, writeIndexTree, restorePaths, restoreWorktree, refreshStaleIndexStat, checkoutTreeTransition)
- * first clear provably orphaned locks; checkoutTreeTransition moves index and worktree between two commits' trees like a checkout,
+ * and WorkbenchThreadGit's commit run through writeRealIndex, which clears provably orphaned locks and waits out live ones (GitIndexLock); checkoutTreeTransition moves index and worktree between two commits' trees like a checkout,
  * after refreshStaleIndexStat re-records stale stat for listStatOnlyDirtyPaths (content-identical, e.g. line-ending-only rewrites).
  * Machine worktrees run Git against their internal Git dir; their whole-worktree reads cover tracked files only,
  * oversized scope sets batch pathspecs instead of walking the machine, and scopes inside nested repositories are walked
@@ -1712,17 +1712,16 @@ export default class WorkbenchGitRepository {
     return filterPathsByScopes([...all], scopes);
   }
 
-  /** Every real-index writer calls this first, so a lock stranded by a dead writer never needs manual removal. */
-  async clearOrphanedIndexLock() {
-    return await GitIndexLock.clearOrphan(await realIndexPath(this));
+  /** Every real-index writer runs through this: dead writers' locks never need manual removal, live ones are waited out. */
+  async writeRealIndex<T>(work: () => Promise<T>) {
+    return await GitIndexLock.write(await realIndexPath(this), work);
   }
 
   async resetMixedPaths(commit: string, paths: string[]) {
     if (!paths.length) return;
-    await this.clearOrphanedIndexLock();
-    await this.runWithInput([
+    await this.writeRealIndex(async () => await this.runWithInput([
       "reset", "--mixed", "--quiet", "--pathspec-from-file=-", "--pathspec-file-nul", commit,
-    ], pathspecInput(paths));
+    ], pathspecInput(paths)));
   }
 
   /**
@@ -1740,8 +1739,7 @@ export default class WorkbenchGitRepository {
   async refreshStaleIndexStat() {
     const stale = await this.listStatOnlyDirtyPaths();
     if (!stale.length) return;
-    await this.clearOrphanedIndexLock();
-    await this.runWithInput(["-c", "core.safecrlf=false", "update-index", "-z", "--stdin"], `${stale.join("\0")}\0`);
+    await this.writeRealIndex(async () => await this.runWithInput(["-c", "core.safecrlf=false", "update-index", "-z", "--stdin"], `${stale.join("\0")}\0`));
   }
 
   /**
@@ -1751,13 +1749,11 @@ export default class WorkbenchGitRepository {
    */
   async checkoutTreeTransition(from: string, to: string) {
     await this.refreshStaleIndexStat();
-    await this.clearOrphanedIndexLock();
-    await this.run(["read-tree", "-m", "-u", this.normalizeCommit(from), this.normalizeCommit(to)]);
+    await this.writeRealIndex(async () => await this.run(["read-tree", "-m", "-u", this.normalizeCommit(from), this.normalizeCommit(to)]));
   }
 
   async writeIndexTree() {
-    await this.clearOrphanedIndexLock();
-    return (await this.run(["write-tree"])).trim();
+    return (await this.writeRealIndex(async () => await this.run(["write-tree"]))).trim();
   }
 
   async publishRefsAfterIndexNormalization({
@@ -1792,11 +1788,11 @@ export default class WorkbenchGitRepository {
 
   async restorePaths(source: string | null, paths: string[]) {
     if (!paths.length) return;
+    const base = await this.contentBase(source);
     // `restore --worktree` still locks the index to refresh restored entries' stat info.
-    await this.clearOrphanedIndexLock();
-    await this.runWithInput([
-      "restore", "--source", await this.contentBase(source), "--worktree", "--pathspec-from-file=-", "--pathspec-file-nul",
-    ], pathspecInput(paths));
+    await this.writeRealIndex(async () => await this.runWithInput([
+      "restore", "--source", base, "--worktree", "--pathspec-from-file=-", "--pathspec-file-nul",
+    ], pathspecInput(paths)));
   }
 
   /** Makes exactly `paths` (files or folders) match `source` in the worktree, deleting files it lacks there. */
@@ -1811,8 +1807,7 @@ export default class WorkbenchGitRepository {
   }
 
   async restoreWorktree(source: string) {
-    await this.clearOrphanedIndexLock();
-    await this.run(["restore", "--source", source, "--worktree", "--", "."]);
+    await this.writeRealIndex(async () => await this.run(["restore", "--source", source, "--worktree", "--", "."]));
   }
 
   async remotes() {
