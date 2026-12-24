@@ -13,7 +13,7 @@ import { WorkbenchAccountLimits } from "workbench-shared/workbench/provider/prov
 import type { WorkbenchUserInput as UserInput } from "workbench-shared/workbench/provider/provider-input";
 import { readCompactionEdge, readCompactionWindow } from "workbench-shared/workbench/thread/thread-compaction-window";
 import { isThreadStatusActive } from "workbench-shared/workbench/thread/thread-runtime-state";
-import type { WorkbenchThreadRouteTarget } from "workbench-shared/workbench/thread/thread-state";
+import { isWorkbenchFamilyRoot, type WorkbenchThreadRouteTarget } from "workbench-shared/workbench/thread/thread-state";
 import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
 import resolveThreadComposerProfileSlot from "../../../workbench/thread/thread-composer-profile-slot";
 import { filterSubagentsByParentThreadId } from "../../../workbench/thread/thread-subagents";
@@ -103,7 +103,7 @@ export default function ThreadViewComposer ({
     setIsCompactSendHolding(holding);
     if (holding) revealEnd();
   }, [revealEnd]);
-  const holdableQuestionnaire = activeSidebarEntry?.entryKind === "thread" && Boolean(activeSidebarEntry.pendingQuestionnaire);
+  const holdableQuestionnaire = isWorkbenchFamilyRoot(activeSidebarEntry) && Boolean(activeSidebarEntry.pendingQuestionnaire);
   const { projection } = readActiveTranscript(activeThread, turns.transcript);
   const loadedTurns = activeThread?.isDraft || projection ? turns.turns : EMPTY_TURNS;
   const isDraftThreadView = Boolean(activeThread?.isDraft);

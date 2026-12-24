@@ -1,8 +1,8 @@
-/* No production exports. Tests protect sidebar rows staying list-rendering only: per-thread detail and claim paths never ride a row, older daemons' path rows still count, and subagents fold into their parent's claims and forwarded children instead of listing, while forwarded children elsewhere asking for the user keep their parent untucked. */
+/* No production exports. Tests protect sidebar rows staying list-rendering only: per-thread detail and claim paths never ride a row, older daemons' path rows still count, and subagents fold into their parent's claims instead of listing, while forwarded descendants asking for the user, here at any depth or elsewhere, keep their top row untucked. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { WorkbenchThreadIdSchema } from "../identity.ts";
-import { projectSidebarRow, projectSidebarRowSnapshot, WorkbenchThreadSidebarRowSchema } from "./thread-sidebar-row.ts";
+import { forwardedAskingAncestors, projectSidebarRow, projectSidebarRowSnapshot, WorkbenchThreadSidebarRowSchema } from "./thread-sidebar-row.ts";
 import { isThreadTuckedForTurn, type WorkbenchThreadSidebarEntry } from "./thread-state.ts";
 import { getWorkbenchGitArcClaimCounts, getWorkbenchGitArcPlanScopeCount } from "./thread-git-arc-counts.ts";
 
@@ -53,26 +53,39 @@ test("subagents never list as sidebar rows; their parent carries only its direct
   assert.equal(projectSidebarRowSnapshot(snapshot), snapshot, "folded snapshots re-project by identity, keeping their claims");
 });
 
-test("a parent row lists its unsettled forwarded children and whether one needs attention", () => {
+test("a forwarded descendant needing the user, at any depth, keeps its top-level row active", () => {
   const forwarded = (threadId: string, name: string, lifecycle: object, parentThreadId = parentId) =>
     ({ ...subagent(threadId, name, parentThreadId, null), forwarded: true, lifecycle }) as unknown as WorkbenchThreadSidebarEntry;
   const working = { kind: "working", settled: false };
+  const asks = { kind: "needsAttention", settled: false };
   const project = (entries: unknown[]) => projectSidebarRowSnapshot({
     projectId: "project", revision: 1, freshness: "fresh", error: null, entries: [thread(), ...entries],
   } as never).entries[0]!;
   const quiet = project([
     forwarded(id(2), "Nova", working),
-    forwarded(id(3), "Gone", { kind: "completed", settled: true }),
-    forwarded(id(4), "Other", working, id(9)),
-    { ...subagent(id(5), "Managed", parentId, null), forwarded: false, lifecycle: { kind: "needsAttention", settled: false } },
+    forwarded(id(3), "Gone", { kind: "needsAttention", settled: true }),
+    forwarded(id(4), "Other", asks, id(9)),
+    { ...subagent(id(5), "Managed", parentId, null), forwarded: false, lifecycle: asks },
   ]);
   assert.ok(quiet.entryKind === "thread");
-  assert.deepEqual(quiet.forwardedSubagents, [id(2)], "settled, unforwarded and other parents' children stay off");
-  assert.equal(quiet.forwardedAttention, undefined, "an unforwarded child's attention is its parent's own business");
-  const asking = project([forwarded(id(2), "Nova", working), forwarded(id(6), "Kiko", { kind: "needsAttention", settled: false })]);
+  assert.equal(quiet.forwardedAttention, undefined, "settled, managed and other families' children ask nothing of this row");
+  const asking = project([forwarded(id(2), "Nova", working), forwarded(id(6), "Kiko", asks)]);
   assert.ok(asking.entryKind === "thread");
-  assert.deepEqual(asking.forwardedSubagents, [id(2), id(6)]);
   assert.equal(asking.forwardedAttention, true);
+  const deep = project([forwarded(id(2), "Nova", working), forwarded(id(6), "Mochi", asks, id(2))]);
+  assert.ok(deep.entryKind === "thread");
+  assert.equal(deep.forwardedAttention, true, "a forwarded grandchild asking reaches the top row");
+});
+
+test("forwardedAskingAncestors marks every ancestor of an asking forwarded subagent, and of each thread asking elsewhere", () => {
+  const forwarded = (threadId: string, parentThreadId: string, kind: string) =>
+    ({ ...subagent(threadId, "Child", parentThreadId, null), forwarded: true, lifecycle: { kind, settled: false } }) as unknown as WorkbenchThreadSidebarEntry;
+  const entries = [thread(), forwarded(id(2), parentId, "working"), forwarded(id(3), id(2), "needsAttention"), forwarded(id(4), id(2), "working")];
+  assert.deepEqual([...forwardedAskingAncestors(entries, new Set())].sort(), [parentId, id(2)].sort());
+  const quiet = [thread(), forwarded(id(2), parentId, "working"), forwarded(id(4), id(2), "working")];
+  assert.deepEqual([...forwardedAskingAncestors(quiet, new Set([id(4)]))].sort(), [parentId, id(2), id(4)].sort(),
+    "a thread whose descendant elsewhere asks marks itself and its ancestors");
+  assert.equal(forwardedAskingAncestors(quiet, new Set()).size, 0);
 });
 
 test("a working parent whose forwarded child elsewhere needs the user stays out of the tuck, with or without children here", () => {

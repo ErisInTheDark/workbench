@@ -1088,8 +1088,11 @@ export default class WorkbenchWorkspaceRequestController {
         const placement = this.options.placements.read();
         const runtime = value?.runtime ?? {};
         // A thread networked with a daemon this app cannot reach shows only its summary; its detail stays out of this app.
-        const root = value?.data?.entries.find(entry => entry.entryKind === "thread");
-        const history = root ? runtime[root.threadId]?.networkHistory ?? [] : [];
+        // The family's root is a top-level thread or a forwarded subagent; the observed target names it.
+        const observedTarget = value?.data?.target;
+        const rootId = observedTarget?.kind === "subagent" ? observedTarget.parentThreadId : observedTarget?.threadId;
+        const root = value?.data?.entries.find(entry => entry.entryKind !== "draft" && entry.threadId === rootId) ?? null;
+        const history = root && root.entryKind !== "draft" ? runtime[root.threadId]?.networkHistory ?? [] : [];
         if (this.options.reach) this.options.sources.recognise(history.map(entry => entry.target));
         const missing = root && this.options.reach
           ? ThreadNetworkAccess.missing(ThreadNetworkAccess.daemonIds(history), this.options.reach()) : [];

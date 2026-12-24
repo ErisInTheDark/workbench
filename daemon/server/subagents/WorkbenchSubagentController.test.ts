@@ -216,9 +216,14 @@ test("taking back a promoted child relinks it under its parent and tells the par
     entries.mira = { ...topLevel, lifecycle: { settled: true } };
     await assert.rejects(takeBack(), /settled/u);
     entries.mira = topLevel;
-    relationships = [{ ...sibling("Parent", "parent"), parentThreadId: identitySchemas.WorkbenchThreadIdSchema.parse("grandparent") }];
+    relationships = [];
+    // The parent's role, not its relationship row, decides: a managed subagent holds no children, a forwarded one may.
+    entries.parent = { entryKind: "subagent", forwarded: false, title: "Parent", lifecycle: { settled: false } };
     await assert.rejects(takeBack(), /subagents can't have their own/u);
     assert.equal(replaced.length, 1);
+    entries.parent = { ...entries.parent, forwarded: true };
+    await takeBack();
+    assert.equal(replaced.length, 2);
   } finally { await controller.dispose(); }
 });
 
@@ -291,6 +296,7 @@ function crossTakeBackFixture(options: { childProjectId: string | null; family?:
     decisions: { pendingFor: async () => [], decide: async () => {} },
     workbenchOrigin: null,
     notice: () => {},
+    descendantsAsking: async () => false,
     log: () => {},
   });
   const controller = new WorkbenchSubagentController({

@@ -140,6 +140,12 @@ test("observations carry a complete entry without admitting a different thread f
   assert.equal(WorkbenchThreadObservationSnapshotSchema.safeParse({
     ...childObservation, target: { ...childObservation.target, parentThreadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("another") },
   }).success, false);
+  // A forwarded child is a family root of its own, with its own children; a managed one only lives in its parent's view.
+  const grandchild = { ...child, threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("grandchild"), parentThreadId: child.threadId };
+  const forwardedRoot = { ...observation, entries: [{ ...child, forwarded: true }, grandchild],
+    target: { kind: "provider", threadId: child.threadId } };
+  assert.equal(WorkbenchThreadObservationSnapshotSchema.safeParse(forwardedRoot).success, true);
+  assert.equal(WorkbenchThreadObservationSnapshotSchema.safeParse({ ...forwardedRoot, entries: [child, grandchild] }).success, false);
 });
 
 test("an older daemon's locked subagent reads as forwarded, and an older app's pin/set request as forward/set", () => {

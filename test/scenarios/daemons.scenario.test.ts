@@ -2,7 +2,8 @@
  * No exports. Two isolated installations with fake Codex models; installation A's app also reaches installation B's daemon,
  * standing in for a tailnet. Threads on A and B network only through that app relay and B's own grants; a parent forwards a
  * child across daemons and still settles it once done; a forwarded child's block reaches its parent quietly and the user promotes
- * it from the parent's app, ending the parent's record; a thread mirrored into B's folder holds its
+ * it from the parent's app, ending the parent's record; taking back a forwarded child on B moves the child it made to its
+ * parent on A once the parent confirms; a thread mirrored into B's folder holds its
  * claim there against B's threads and runs its shell there until it stops.
  */
 import assert from "node:assert/strict";
@@ -351,7 +352,8 @@ test("threads on two daemons network only through the app relay and the target's
       assert.ok(!/fail|cannot/iu.test(settle), `T must settle Ada and the forwarded Bea: ${settle.slice(0, 400)}`);
     }
     const beaSettled = await poll(() => b.threadSummary(bea, signal), summary => summary?.summary.row.lifecycle.settled === true, signal, fakes);
-    assert.equal(beaSettled?.summary.row.entryKind === "subagent" && beaSettled.summary.row.forwarded, false, "settling clears forwarding");
+    assert.equal(beaSettled?.summary.row.entryKind === "subagent" && beaSettled.summary.row.forwarded, true,
+      "settling keeps forwarding, so no managed child ever holds children");
 
     mark("a remote child's Git claim wait wakes its parent without ending the child");
     fakeB.enqueue(turn({ steps: [
@@ -452,6 +454,64 @@ test("threads on two daemons network only through the app relay and the target's
     await tJourney.waitTurn(forwarding);
     await drained(fakes, signal);
     assert.ok(!(await toolResult(tJourney, "subagent_list")).includes("Dee"), "A promoted child leaves its parent's list");
+
+    mark("a forwarded child on B makes its own child; taking it back from A moves that child to its parent on A");
+    fakeB.enqueueLane("Get forwarded too.", [
+      ...turn({ incoming: ["Get forwarded too."], subagent: true, text: "Eve is ready." }),
+      { tool: { nameSuffix: "thread_state", arguments: { mode: "Inspect" } }, requiredPromptText: ["Make a child."] },
+      // Its session started as a managed subagent's, so top-level tools reach it through mcp_call until a fresh session.
+      fakeCodexTool("mcp_call", { server: "wb", tool: "subagent_create", arguments: {
+        profileId: profile.id, name: "Taro", title: "Grandchild", message: "Say hi.", userVisibleSimpleVersion: "Say hi.",
+      } }),
+      fakeCodexTool("mcp_call", { server: "wb", tool: "subagent_wait", arguments: { names: ["Taro"], yield_ms: 60_000 } }),
+      // An unsettled child holds Eve's blocked and completed status, so she keeps working until her parent stops her.
+      fakeCodexTool("message_wait", { names: ["Taro"] }),
+    ]);
+    fakeB.enqueueLane("Say hi.", turn({ incoming: ["Say hi."], subagent: true, text: "Taro is here." }));
+    fakeA.enqueueLane("Message U.", [
+      tool("thread_state", { proofs: {
+        "coordination.notes": "Dee is promoted; this phase forwards Eve and takes her back.",
+        "coordination.lanes": "No children are working before Eve starts.",
+        "coordination.refill": "Eve is the only new independent fixture task.",
+        "coordination.own_work": "No further work I can do until Eve is ready: the fixture owes nothing else.",
+      } }),
+      tool("subagent_create", {
+        folder: "tower", profileId: profile.id, name: "Eve", title: "Forwarded parent",
+        message: "Get forwarded too.", userVisibleSimpleVersion: "Get forwarded too.",
+      }),
+      fakeCodexTool("subagent_wait", { names: ["Eve"], yield_ms: 60_000 }),
+      tool("subagent_forward", { names: ["Eve"], forwarded: true }),
+      fakeCodexTool("message_wait", { threadIds: [strangerId] }),
+      tool("subagent_forward", { names: ["Eve"], forwarded: false }),
+      tool("subagent_forward", { names: ["Eve"], forwarded: false, confirm_adopt_children: true }),
+      tool("subagent_list", {}),
+      triage("Eve"),
+      tool("subagent_stop", { names: ["Eve"], settle: true }),
+      triage("Taro"),
+      tool("subagent_settle", { names: ["Taro"] }),
+      ...turn({ text: "Eve went back." }),
+    ]);
+    const takingBack = await tJourney.submit("Forward a child and take it back.");
+    const eveId = await createdSubagent(tJourney, 4, signal, fakes);
+    await poll(() => b.threadSummary(eveId, signal), summary => summary?.summary.row.entryKind === "subagent"
+      && summary.summary.row.forwarded && summary.summary.row.lifecycle.kind === "completed", signal, fakes);
+    const eve = await follow("Eve (B, via A's app)", a, projectB.id, eveId);
+    fakeB.expectNextConversationText("you're now forwarded");
+    await eve.submit("Make a child.");
+    const eveCalls = await poll(() => toolResults(eve, "mcp_call"), results => results.length >= 2, signal, fakes);
+    const taroId = eveCalls[0]!.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/u)?.[0];
+    assert.ok(taroId, `Eve must create Taro through mcp_call: ${eveCalls[0]!.slice(0, 300)}`);
+    await tJourney.submit("Eve made a child.");
+    await tJourney.waitTurn(takingBack);
+    await drained(fakes, signal);
+    const [refusedTakeBack, tookBack] = (await toolResults(tJourney, "subagent_forward")).slice(-2);
+    assert.match(refusedTakeBack ?? "", /confirm_adopt_children/u, "A parent agent must confirm adopting its child's subagents");
+    assert.ok(!/confirm_adopt_children|fail/iu.test(tookBack ?? ""), `The confirmed take-back must succeed: ${tookBack?.slice(0, 400)}`);
+    const taro = await poll(() => b.threadSummary(taroId, signal), summary => summary?.summary.row.entryKind === "subagent"
+      && summary.summary.row.parentThreadId === tId, signal, fakes);
+    assert.equal(taro?.summary.row.entryKind === "subagent" && taro.summary.row.parentDaemonId, a.daemonId,
+      "The moved child's daemon records its new parent on A");
+    assert.ok((await toolResult(tJourney, "subagent_list")).includes("Taro"), "The parent lists the child it adopted");
 
     mark("M mirrors its claim into B's folder after approval; B's threads are denied it, M's shell runs on tower, stop frees it");
     // Mirrors measure both folders against their HEAD, and a fresh library has no commits yet.

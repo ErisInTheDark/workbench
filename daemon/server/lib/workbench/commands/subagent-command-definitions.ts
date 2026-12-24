@@ -6,7 +6,7 @@ import { z } from "workbench-shared/schema";
 import {
   CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG, ConfirmBlockUntilUserAvailabilityField, UserAvailability,
 } from "workbench-shared/workbench/thread/user-availability";
-import { AGENT_NAME_RULE, WorkbenchAgentNameSchema } from "workbench-shared/workbench/thread/agent-name";
+import { AGENT_NAME_RULE, ChoosableAgentNameSchema } from "workbench-shared/workbench/thread/agent-name";
 
 import {
   WorkbenchSubagentDequeueInputSchema,
@@ -120,7 +120,7 @@ const create = defineWorkbenchAgentCommand({
     folder: folder.optional(),
     message: requiredText.describe(WORKBENCH_TOOL_REFERENCE_INPUT_DESCRIPTION).optional(),
     ...MessageTemplateFields,
-    name: WorkbenchAgentNameSchema.describe(`A unique person-like name: ${AGENT_NAME_RULE}.`),
+    name: ChoosableAgentNameSchema.describe(`A unique person-like name: ${AGENT_NAME_RULE}.`),
     profileId: requiredText,
     title: requiredText,
     userVisibleSimpleVersion: requiredText.describe("One or two plain sentences summarising the task for the user, without technical detail."),
@@ -236,19 +236,27 @@ const forward = defineWorkbenchAgentCommand({
   description: "Forward direct children to the user, or take them back: forwarded children list under you in the user's sidebar and work with the user directly; you may only message them, settle them once done, and take them back.",
   helpGroups: ["subagent"],
   words: ["subagent", "forward"],
-  usage: "wb subagent forward (--id <id> | --name <name>) [...] (--on | --off)",
+  usage: "wb subagent forward (--id <id> | --name <name>) [...] (--on | --off [--confirm-adopt-children])",
   inputSchema: z.object({
     ...targetFields,
     forwarded: z.boolean().describe("true forwards them to the user; false takes them back."),
-  }).strict().superRefine(refineTargets),
+    confirm_adopt_children: z.literal(true).optional()
+      .describe("Taking back a child with its own subagents moves them to you; set only after a call was refused for that."),
+  }).strict().superRefine(refineTargets).superRefine((input, context) => {
+    if (input.confirm_adopt_children && input.forwarded) context.addIssue({ code: "custom", message: "confirm_adopt_children needs forwarded false." });
+  }),
   parseCliArgs(args) {
-    const flags = new WorkbenchAgentCommandFlags(args, { boolean: ["--on", "--off"], repeatable: ["--id", "--name"] });
+    const flags = new WorkbenchAgentCommandFlags(args, { boolean: ["--on", "--off", "--confirm-adopt-children"], repeatable: ["--id", "--name"] });
     if (flags.has("--on") === flags.has("--off")) throw new Error("Pass exactly one of --on or --off.");
-    return { names: flags.repeated("--name"), threadIds: flags.repeated("--id"), forwarded: flags.has("--on") };
+    return {
+      names: flags.repeated("--name"), threadIds: flags.repeated("--id"), forwarded: flags.has("--on"),
+      ...(flags.has("--confirm-adopt-children") ? { confirm_adopt_children: true as const } : {}),
+    };
   },
   buildRequest(input, { callerThreadId, cwd }) {
     return postWorkbenchAgentCommand("/api/subagents", {
       action: "forward", callerThreadId: requireCallerThreadId(callerThreadId), cwd, ...targetsBody(input), forwarded: input.forwarded,
+      ...(input.confirm_adopt_children ? { confirmAdoptChildren: true } : {}),
     });
   },
 });

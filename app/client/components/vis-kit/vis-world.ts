@@ -489,7 +489,7 @@ export default class VisWorld {
       metadata: thread.archived ? { archived: true, pinned: false, snoozed: false }
         : { archived: false, pinned: Boolean(thread.pinned), snoozed: Boolean(thread.snoozed) },
       ...(thread.listening ? { listening: true, ...thread.status === "working" ? {} : { waitingFor: "events" } } : {}),
-      ...this.forwardedFold(thread.id),
+      ...this.forwardedAttention(thread.id),
       ...(thread.claimedPaths?.length ? { gitArc: {
         phase: "active", checkpointCommit: sha(`${thread.id}/checkpoint`), claimCount: thread.claimedPaths.length, proposals: [],
       } } : {}),
@@ -500,13 +500,22 @@ export default class VisWorld {
     };
   }
 
-  /** What the daemon folds onto a parent's row for its unsettled forwarded children. */
-  private forwardedFold(parentId: string) {
-    const forwarded = (this.input.threads ?? []).filter(child => child.parent === parentId && child.forwarded && !child.settled);
-    return {
-      ...(forwarded.length ? { forwardedSubagents: forwarded.map(child => WorkbenchThreadIdSchema.parse(child.id)) } : {}),
-      ...(forwarded.some(child => child.pendingQuestionnaire || child.status === "needsAttention") ? { forwardedAttention: true } : {}),
-    };
+  /** A parent's unsettled forwarded children, as its summary fact names them. */
+  private forwardedOf(parentId: string) {
+    return (this.input.threads ?? []).filter(child => child.parent === parentId && child.forwarded && !child.settled);
+  }
+
+  /** The summary fact listing a thread's forwarded children. */
+  private forwardedChildren(parentId: string) {
+    const forwarded = this.forwardedOf(parentId);
+    return forwarded.length ? { forwardedSubagents: forwarded.map(child => WorkbenchThreadIdSchema.parse(child.id)) } : {};
+  }
+
+  /** What the daemon folds onto a top-level row: a forwarded descendant at any depth needs the user. */
+  private forwardedAttention(parentId: string): { forwardedAttention?: true } {
+    const asks = (id: string, seen: ReadonlySet<string>): boolean => this.forwardedOf(id).some(child => !seen.has(child.id)
+      && (child.pendingQuestionnaire || child.status === "needsAttention" || asks(child.id, new Set([...seen, child.id]))));
+    return asks(parentId, new Set([parentId])) ? { forwardedAttention: true } : {};
   }
 
   /** A subagent's lean row, as a summary lease reads it. */
@@ -653,7 +662,10 @@ export default class VisWorld {
         const thread = this.thread(threadId);
         return [threadId, thread ? {
           location: { daemonId: thread.folder.daemon.id, projectId: thread.folder.projectId }, logicalProjectId: thread.folder.logicalProjectId,
-          summary: { facts: thread.requiredTodos ? { requiredTodoCount: thread.requiredTodos } : {}, row: thread.row },
+          summary: { facts: {
+            ...thread.requiredTodos ? { requiredTodoCount: thread.requiredTodos } : {},
+            ...this.forwardedChildren(threadId),
+          }, row: thread.row },
         } : null];
       })) };
       case "threadOwner": {

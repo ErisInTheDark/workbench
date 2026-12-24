@@ -9,6 +9,7 @@
 import { useContext, type ReactNode } from "react";
 
 import { createThreadRoute } from "workbench-shared/workbench/navigation/workbench-route";
+import { getThreadEntryRouteTarget } from "workbench-shared/workbench/thread/thread-state";
 import { useWorkbenchProjectNavigation } from "../../workbench/navigation/use-workbench-project-navigation";
 import RouteLink from "../ui/RouteLink";
 import { describeThreadEntry } from "./thread-entry-presentation";
@@ -48,9 +49,7 @@ function LoadedWorkbenchThreadButton({ fallback, inline = false, label, relation
   if (!thread) return <>{fallback}</>;
   const entry = thread.summary.row;
   const projectId = thread.location.projectId;
-  const route = createThreadRoute(projectId, entry.entryKind === "subagent"
-    ? { kind: "subagent", parentThreadId: entry.parentThreadId, threadId: entry.threadId }
-    : { kind: "provider", threadId: entry.threadId });
+  const route = createThreadRoute(projectId, getThreadEntryRouteTarget(entry));
   const hover = threadHoverTooltip({ thread: { projectId, threadId: entry.threadId }, title: entry.title });
   if (label) {
     return (

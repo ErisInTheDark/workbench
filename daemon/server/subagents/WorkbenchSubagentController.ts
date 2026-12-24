@@ -36,14 +36,15 @@ import type WorkbenchProvider from "../providers/WorkbenchProvider";
 import { hasRecipientSelectors } from "../lib/workbench/messages/message-template";
 import type { WorkbenchMessageContext } from "workbench-shared/workbench/provider/provider-input";
 import type { WorkbenchThreadSettlementHold, WorkbenchThreadSidebarEntry, WorkbenchThreadStateRequest } from "workbench-shared/workbench/thread/thread-state";
-import { gitArcPreventsThreadSettlement, WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
+import { gitArcPreventsThreadSettlement, isManagedSubagent, WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
 import type { JsonRpcRequest, JsonRpcResponse } from "../bridge-types";
 import type WorkbenchComposerProfileStore from "../store/WorkbenchComposerProfileStore";
 import WorkbenchSubagentStore from "./WorkbenchSubagentStore";
 import type WorkbenchThreadIdentityController from "../thread/WorkbenchThreadIdentityController";
 import { ThreadReferenceSchema, type DaemonId, type ProjectId, type ThreadReference, type WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import { copyComposerSettings } from "workbench-shared/workbench/thread/thread-profile";
-import { AGENT_NAME_ERROR, WorkbenchAgentNameSchema } from "workbench-shared/workbench/thread/agent-name";
+import { AGENT_NAME_ERROR, isChoosableAgentName } from "workbench-shared/workbench/thread/agent-name";
+import { adoptionRefusal } from "./WorkbenchSubagentAdoption";
 import type WorkbenchMessageWaitController from "../agent/WorkbenchMessageWaitController";
 import type { RemoteChildRow } from "workbench-shared/workbench/network/network-remote-calls";
 import { formatUntrustedRemoteOutput } from "../network/network-untrusted-output";
@@ -141,6 +142,8 @@ export interface WorkbenchSubagentControllerOptions {
   taskSlices?: () => Pick<WorkbenchTaskSliceController, "wait" | "sealedRun"> | null;
   /** Tells a parent something at its next input, without waking it. */
   noticeParent?(parentThreadId: WorkbenchThreadId, text: string): void;
+  /** The children a forwarded child here would hand its parent when taken back. */
+  adoptableChildren?(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<readonly { name: string }[]>;
   /** One provider's account limits, for the quota usage a profile listing shows; absent lists profiles without usage. */
   readLimits?: SubagentLimitsRead;
   /** Whether a child is compacting now, and each change of it; absent treats no child as compacting. */
@@ -174,7 +177,7 @@ function requiredString(record: Record<string, unknown>, key: string) {
 }
 
 function requireAgentName(value: string) {
-  if (!WorkbenchAgentNameSchema.safeParse(value).success) throw new Error(AGENT_NAME_ERROR);
+  if (!isChoosableAgentName(value)) throw new Error(AGENT_NAME_ERROR);
   return value;
 }
 
@@ -246,6 +249,7 @@ export default class WorkbenchSubagentController {
   private readonly readLimits: WorkbenchSubagentControllerOptions["readLimits"];
   private readonly compaction: WorkbenchSubagentControllerOptions["compaction"];
   private readonly noticeParent: WorkbenchSubagentControllerOptions["noticeParent"];
+  private readonly adoptableChildren: WorkbenchSubagentControllerOptions["adoptableChildren"];
   /** Aborts every wait when the runtime drains, so long waits re-enter the next generation. */
   private readonly lifetime = new AbortController();
   private active = true;
@@ -279,7 +283,9 @@ export default class WorkbenchSubagentController {
     readLimits,
     compaction,
     noticeParent,
+    adoptableChildren,
   }: WorkbenchSubagentControllerOptions) {
+    this.adoptableChildren = adoptableChildren;
     this.readLimits = readLimits;
     this.compaction = compaction;
     this.noticeParent = noticeParent;
@@ -520,8 +526,7 @@ export default class WorkbenchSubagentController {
 
   private async create(params: Record<string, unknown>, signal: AbortSignal) {
     const caller = await this.resolveCaller(params);
-    const relationships = await this.subagentStore.list({ projectId: caller.project.id });
-    if (relationships.subagents.some(({ threadId }) => threadId === caller.callerThreadId)) {
+    if (await this.isManagedCaller(caller.project.id, caller.callerThreadId)) {
       throw new Error("Workbench subagents cannot create their own subagents.");
     }
     const template = params.template === true;
@@ -596,6 +601,16 @@ export default class WorkbenchSubagentController {
     return result;
   }
 
+  /**
+   * Whether a thread here is a managed subagent, which may hold no children. A forwarded child works like a top-level thread,
+   * so its entry, not its relationship row, decides; without thread state, any relationship row counts.
+   */
+  private async isManagedCaller(projectId: ProjectId, threadId: WorkbenchThreadId) {
+    const entry = await this.threadState?.getEntry(projectId, threadId);
+    if (entry) return isManagedSubagent(entry);
+    return (await this.subagentStore.list({ projectId })).subagents.some(record => record.threadId === threadId);
+  }
+
   private async assertChildNameFree(parentThreadId: WorkbenchThreadId, projectId: ProjectId, name: string) {
     const relationships = await this.subagentStore.list({ parentThreadId, projectId });
     const sameName = relationships.subagents.filter((relationship) => relationship.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase());
@@ -625,8 +640,7 @@ export default class WorkbenchSubagentController {
       ]);
       const parentHarness = this.identities.provider(parentThreadId);
       if (!parentHarness || parent?.projectId !== projectId) throw new Error("This thread is not on this daemon.");
-      const relationships = await this.subagentStore.list({ projectId });
-      if (relationships.subagents.some(({ threadId }) => threadId === parentThreadId)) {
+      if (await this.isManagedCaller(projectId, parentThreadId)) {
         throw new Error("This thread is a subagent, and subagents can't have their own.");
       }
       await this.assertChildNameFree(parentThreadId, projectId, name);
@@ -1094,14 +1108,20 @@ export default class WorkbenchSubagentController {
     const records = await this.ownedRecords(params);
     if (typeof params.forwarded !== "boolean") throw new Error("forwarded must be true or false.");
     const forwarded = params.forwarded;
+    const adoptChildren = params.confirmAdoptChildren === true;
     await this.assertManaged(records[0]!.projectId, records, "forward", true);
     const caller = records.some(record => record.location) ? await this.remoteCaller(params) : null;
     const lines: string[] = [];
     for (const record of records) {
       const threadId = record.location ? record.threadId : await this.publicThreadId(record.threadId, record.projectId);
       try {
-        if (record.location) await this.requireRemote().forward(caller!, record, forwarded, signal);
-        else await this.setForwarded(record, forwarded);
+        if (record.location) await this.requireRemote().forward(caller!, record, forwarded, adoptChildren, signal);
+        else {
+          // Taking back a child with its own subagents hands them to the caller, which must confirm it.
+          const children = !forwarded && !adoptChildren ? await this.adoptableChildren?.(record.projectId, record.threadId) ?? [] : [];
+          if (children.length) throw new Error(adoptionRefusal(record.name, children));
+          await this.setForwarded(record, forwarded);
+        }
         lines.push(`${forwarded ? "Forwarded" : "Took back"} ${record.name} (${threadId}).`);
       } catch (error) {
         lines.push(`${record.name} (${threadId}) unchanged: ${error instanceof Error ? error.message : String(error)}`);

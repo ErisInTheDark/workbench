@@ -10,7 +10,7 @@ import type {
 } from "workbench-shared/workbench/git/git-mirror-contracts";
 import { NetworkGrant, type NetworkNeed, type NetworkGrant as Grant } from "workbench-shared/workbench/network/network-grants";
 import type {
-  RemoteCall, RemoteCaller, RemoteCallOutcome, RemoteChildActivity, RemoteChildApproval, RemoteChildRow, RemoteCommandAuditQuery,
+  RemoteAdoptionReservation, RemoteAdoptionStep, RemoteCall, RemoteCaller, RemoteCallOutcome, RemoteChildActivity, RemoteChildApproval, RemoteChildRow, RemoteCommandAuditQuery,
   RemoteCommandAuditResult, RemoteTakenBackChild, SiblingRosterEntry,
 } from "workbench-shared/workbench/network/network-remote-calls";
 
@@ -47,7 +47,12 @@ export interface RemoteCallPorts {
   childCommandAudit(threadIds: readonly WorkbenchThreadId[], query: RemoteCommandAuditQuery): Promise<RemoteCommandAuditResult>;
   /** These children's live activity, derived from this daemon's stored transcript and workflow facts. */
   childActivity(threadIds: readonly WorkbenchThreadId[]): Promise<RemoteChildActivity[]>;
-  childForward(threadId: WorkbenchThreadId, forwarded: boolean): Promise<void>;
+  /** `adoptChildren` confirms that taking back a child with its own subagents moves them to the caller. */
+  childForward(threadId: WorkbenchThreadId, forwarded: boolean, adoptChildren: boolean): Promise<void>;
+  /** One step of moving `caller`'s own subagent up to local `parentThreadId`; a reserve answers the place it took. */
+  childAdopt(caller: RemoteCaller, parentThreadId: WorkbenchThreadId, step: RemoteAdoptionStep): Promise<RemoteAdoptionReservation | null>;
+  /** `caller`, the local child's parent, hands it to its own parent. */
+  childReparent(caller: RemoteCaller, call: Extract<RemoteCall, { kind: "childReparent" }>): Promise<void>;
   /** Whether `threadId`'s unrevoked network history holds `caller`; promotion records a former parent on another daemon there. */
   promotedFrom(threadId: WorkbenchThreadId, caller: RemoteCaller): Promise<boolean>;
   childTakeBack(caller: RemoteCaller, input: Extract<RemoteCall, { kind: "childTakeBack" }>): Promise<RemoteTakenBackChild>;
@@ -211,8 +216,20 @@ export const remoteCallRegistry: { [Kind in RemoteCall["kind"]]: RemoteCallEntry
   childForward: {
     authorize: (ports, caller, call) => ownChildren(ports, caller, [call.threadId]),
     execute: async (ports, _caller, call) => {
-      await ports.childForward(call.threadId, call.forwarded);
+      await ports.childForward(call.threadId, call.forwarded, Boolean(call.adoptChildren));
       return text(call.forwarded ? "Forwarded." : "Taken back.");
+    },
+  },
+  childAdopt: {
+    authorize: async (ports, caller, call) => await ports.isRemoteChild(call.parentThreadId, caller)
+      ? allowed : { allowed: false, need: null, failure: "You are not a subagent of that thread." },
+    execute: async (ports, caller, call) => data(await ports.childAdopt(caller, call.parentThreadId, call.step)),
+  },
+  childReparent: {
+    authorize: (ports, caller, call) => ownChildren(ports, caller, [call.threadId]),
+    execute: async (ports, caller, call) => {
+      await ports.childReparent(caller, call);
+      return text("Moved.");
     },
   },
   childTakeBack: {

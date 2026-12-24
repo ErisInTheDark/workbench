@@ -38,6 +38,9 @@
  * - getManagedSubagentName: the subagent name instructions and tools are built for; null once forwarded.
  * - isManagedSubagent: whether a thread is a subagent its parent manages, so parent-only tools and user asks refuse it.
  * - getWorkbenchLifecycleRole/WorkbenchLifecycleRole: whose turn rules a thread's lifecycle follows (managed subagent or user-facing thread).
+ * - isWorkbenchFamilyRoot: whether a thread opens as its own family view (top-level threads and forwarded subagents).
+ * - isWorkbenchUserThreadActionable: whether the user can still set a family root's status or hold its questionnaire (unarchived).
+ * - getThreadEntryRouteTarget: where a thread opens: its own view, or a managed subagent's tab in its parent's view.
  * - withoutLegacyProvider: read an older sender's provider-stamped item or thread request as thread-keyed.
  * - WorkbenchThreadRouteTargetSchema/WorkbenchThreadRouteTarget: parsed route references or already-resolved targets.
  * - WorkbenchComposerProfileSlotSchema: strict target slot contract.
@@ -65,7 +68,7 @@
  * - isWorkbenchThreadStatusProviderOwned/reduceWorkbenchThreadLifecycle: thread-owned status and provider-event fencing.
  * - isWorkbenchThreadSnoozeAvailable: permit placement snooze without hiding non-working collision claims or live approvals.
  * - isWorkbenchThreadPriorityAvailable: whether a row may take a sidebar priority; drag targets and app placement share it.
- * - isWorkbenchSidebarThreadCompletionAvailable: sidebar-only manual completion, including durable questionnaires without granting subagent authority.
+ * - isWorkbenchSidebarThreadCompletionAvailable: the user's manual completion of a top-level thread or forwarded subagent, including durable questionnaires; managed subagents never.
  * - hasWorkbenchThreadDraftContent/countDraftPromptTokens/createDraftTitle: durable draft content, materialization, and title rules.
  */
 
@@ -79,7 +82,10 @@ import { WorkbenchThreadAddressedFeedbackSchema } from "./thread-addressed-feedb
 import { WorkbenchTaskSliceSchema } from "./thread-task-slice.ts";
 import { WorkbenchThreadSkillSchema } from "./thread-skill-state.ts";
 import { ProviderKeySchema as WorkbenchHarnessSchema } from "../provider/provider-key.ts";
-import { DaemonIdSchema, DraftIdSchema, ProjectIdSchema, ThreadReferenceSchema, WorkbenchThreadIdSchema, type ProjectId, type WorkbenchTurnId } from "../identity.ts";
+import {
+  DaemonIdSchema, DraftIdSchema, ProjectIdSchema, ThreadReferenceSchema, WorkbenchThreadIdSchema, type ProjectId, type WorkbenchThreadId,
+  type WorkbenchTurnId,
+} from "../identity.ts";
 import { NetworkHistoryEntrySchema } from "../network/network-access.ts";
 import { ThreadGrantSchema } from "./thread-grants.ts";
 import { ThreadDelegateSchema } from "./thread-delegation.ts";
@@ -788,17 +794,14 @@ const SubagentEntryBaseSchema = SidebarCommonSchema.extend({
   updatedAt: z.number().int().nonnegative(),
   waitingFor: WorkbenchThreadWaitingForSchema.optional(),
 }).strict();
-const refineSubagent = (value: { lifecycle?: { settled: boolean }; forwarded?: boolean }, context: z.RefinementCtx) => {
-  if (value.lifecycle?.settled && value.forwarded) context.addIssue({ code: "custom", message: "Settled subagents cannot remain forwarded." });
-};
-const SubagentEntrySchema = SubagentEntryBaseSchema.superRefine(refineSubagent).transform(settleWorkbenchQuestionnaireWait);
+const SubagentEntrySchema = SubagentEntryBaseSchema.transform(settleWorkbenchQuestionnaireWait);
 
 /**
- * Unrefined entry variants, so derived row contracts can omit fields; reapply `refineSubagent` to subagent derivatives
- * and `settleWorkbenchQuestionnaireWait` to every thread and subagent derivative.
+ * Untransformed entry variants, so derived row contracts can omit fields; reapply `settleWorkbenchQuestionnaireWait` to every
+ * thread and subagent derivative.
  */
 export const WorkbenchThreadSidebarEntryVariants = {
-  draft: DraftEntrySchema, thread: TopLevelEntrySchema, subagent: SubagentEntryBaseSchema, refineSubagent,
+  draft: DraftEntrySchema, thread: TopLevelEntrySchema, subagent: SubagentEntryBaseSchema,
 };
 
 export const WorkbenchThreadSidebarEntrySchema = z.preprocess(fromLegacySidebarEntry, z.discriminatedUnion("entryKind", [
@@ -955,14 +958,14 @@ export const WorkbenchThreadObservationSnapshotSchema = z.object({
 }).strict().superRefine((observation, context) => {
   if (!observation.entries.length) return;
   const rootId = observation.target.kind === "subagent" ? observation.target.parentThreadId : observation.target.threadId;
-  const roots = observation.entries.filter(entry => entry.entryKind === "thread");
-  const root = roots[0];
-  if (roots.length !== 1 || root?.threadId !== rootId) {
+  const roots = observation.entries.filter(isWorkbenchFamilyRoot);
+  const root = roots.find(entry => entry.threadId === rootId);
+  if (!root || roots.some(entry => entry !== root && !(entry.entryKind === "subagent" && entry.parentThreadId === rootId))) {
     context.addIssue({ code: "custom", message: "Observation must contain its requested root.", path: ["entries"] });
   }
   const identities = new Set<string>();
   for (const [index, entry] of observation.entries.entries()) {
-    if (entry.entryKind === "draft" || (entry.entryKind === "subagent" && entry.parentThreadId !== rootId)) {
+    if (entry.entryKind === "draft" || (entry !== root && (entry.entryKind !== "subagent" || entry.parentThreadId !== rootId))) {
       context.addIssue({ code: "custom", message: "Entry does not belong to the observed family.", path: ["entries", index] });
       continue;
     }
@@ -1079,6 +1082,29 @@ export function getWorkbenchLifecycleRole(entry: { entryKind: string; forwarded?
 }
 export type WorkbenchLifecycleRole = "thread" | "subagent";
 
+/** A thread that opens as its own family view: a top-level thread or a forwarded subagent; managed subagents live in their parent's. */
+export function isWorkbenchFamilyRoot<Entry extends { entryKind: string; forwarded?: boolean }>(
+  entry: Entry | null | undefined,
+): entry is Exclude<Entry, { entryKind: "draft" }> {
+  return Boolean(entry && entry.entryKind !== "draft" && !isManagedSubagent(entry));
+}
+
+/** A thread the user works with directly and can still act on (status, questionnaire holds): an unarchived family root. */
+export function isWorkbenchUserThreadActionable<Entry extends { entryKind: string; forwarded?: boolean; metadata?: { archived: boolean } }>(
+  entry: Entry | null | undefined,
+): entry is Exclude<Entry, { entryKind: "draft" }> {
+  return isWorkbenchFamilyRoot(entry) && !(entry.entryKind === "thread" && entry.metadata?.archived);
+}
+
+/** Where a thread opens: its own view, or a managed subagent's tab in its parent's view. */
+export function getThreadEntryRouteTarget(
+  entry: { entryKind: "thread" | "subagent"; threadId: WorkbenchThreadId; forwarded?: boolean; parentThreadId?: WorkbenchThreadId },
+): Extract<WorkbenchThreadTarget, { kind: "provider" | "subagent" }> {
+  return entry.entryKind === "subagent" && !entry.forwarded && entry.parentThreadId
+    ? { kind: "subagent", parentThreadId: entry.parentThreadId, threadId: entry.threadId }
+    : { kind: "provider", threadId: entry.threadId };
+}
+
 export function getThreadSidebarGroup(entry: SidebarRow): WorkbenchThreadSidebarGroup {
   if (entry.entryKind !== "subagent" && entry.metadata.archived) return "archived";
   if (entry.entryKind !== "draft" && entry.lifecycle.settled) return "settled";
@@ -1158,7 +1184,8 @@ export function getWorkbenchThreadClaimIntersections(
   threadId: string,
   scope: "plan" | "stashed",
 ): WorkbenchThreadClaimIntersections<TopLevelSidebarEntry> {
-  const owner = entries.find((entry): entry is TopLevelSidebarEntry => entry.entryKind === "thread" && entry.threadId === threadId);
+  // A forwarded subagent's own view shows its intersections with top-level threads, like a top-level thread's does.
+  const owner = entries.find(entry => isWorkbenchFamilyRoot(entry) && entry.threadId === threadId) as Exclude<WorkbenchThreadSidebarEntry, { entryKind: "draft" }> | undefined;
   const scopePaths = scope === "stashed"
     ? owner?.gitArc?.stashedPaths ?? []
     : owner?.gitArcPlan?.scopePaths ?? [];
@@ -1272,7 +1299,7 @@ export function isWorkbenchThreadPriorityAvailable(
 }
 
 export function isWorkbenchSidebarThreadCompletionAvailable(entry: SidebarRow | WorkbenchPinnedThreadSummaryEntry) {
-  if (entry.entryKind !== "thread" || entry.metadata.archived) return false;
+  if (!isWorkbenchUserThreadActionable(entry)) return false;
   if (entry.lifecycle.kind === "stopped") return true;
   if (entry.lifecycle.kind !== "needsAttention") return false;
   if ("canCompleteQuestionnaire" in entry) return entry.lifecycle.reason !== "pendingInput" || entry.canCompleteQuestionnaire;

@@ -3,10 +3,11 @@
  * - SubagentTabPlacement: the folder owner label a tab shows for a child running in another folder.
  * - SubagentTab/SubagentTabLink: one subagent tab and its link: status icon, forwarded mark, coloured name, claim badge (minus details its
  *   status hides per the thread details setting), hover tooltip and
- *   copy id/forward/settle menu, dragging its id into the composer and opening under a resting drag; also shown wherever
- *   else a single subagent stands for its thread.
- * - default ThreadAgentTabs: render stably ordered agent tabs with a message board tab, forward controls, status icons, folder labels, thread tooltips, claim badges,
- *   settled-history disclosure, and file drops landing in each unsettled tab's thread draft.
+ *   copy id/status (forwarded)/forward/settle menu, dragging its id into the composer and opening under a resting drag; a
+ *   forwarded child's tab follows its link to its own view. Also shown wherever else a single subagent stands for its thread.
+ * - default ThreadAgentTabs: render stably ordered agent tabs (led, in a forwarded child's own view, by its parent's tab and
+ *   its own forwarded mark) with a message board tab, forward controls, status icons, folder labels, thread tooltips, claim
+ *   badges, settled-history disclosure, and file drops landing in each unsettled tab's thread draft.
  */
 import { Fragment, type MouseEvent, type ReactNode } from "react";
 
@@ -15,9 +16,11 @@ import type { RelatedThread } from "../../../workbench/thread/ThreadStore";
 import { ProjectIdSchema, ThreadReferenceSchema, WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
 import { ThreadDetails } from "workbench-shared/workbench/settings/thread-details";
 import { getWorkbenchGitArcClaimCounts } from "workbench-shared/workbench/thread/thread-git-arc-counts";
+import { createLogicalExistingThreadRoute } from "workbench-shared/workbench/navigation/workbench-route";
 import {
-  getWorkbenchThreadSettlementHold, gitArcPreventsThreadSettlement, type WorkbenchThreadLifecycle,
+  getThreadEntryRouteTarget, getWorkbenchThreadSettlementHold, gitArcPreventsThreadSettlement, type WorkbenchThreadLifecycle,
 } from "workbench-shared/workbench/thread/thread-state";
+import { useWorkbenchProjectNavigation } from "../../../workbench/navigation/use-workbench-project-navigation";
 import type { WorkbenchLocationOwner } from "../../../WorkbenchClient";
 import type { WorkbenchThreadProject } from "../../../workbench/WorkbenchThreadClient";
 import { WORKBENCH_COMPOSER_TEXT_DROP_TARGET_ID } from "../../../workbench/layout/workbench-drag";
@@ -31,6 +34,9 @@ import WorkbenchThreadEntryBadge from "../WorkbenchThreadEntryBadge";
 import { threadHoverTooltip } from "../thread-hover-tooltip";
 import { CompletedThreadIcon, MessagesCircleIcon, NeedsAttentionThreadIcon, StoppedThreadIcon, WorkingThreadIcon } from "../workbench-icons";
 import { ForwardedSubagentIcon, subagentMenuItems, TaskSliceRunMark } from "../subagent-menu-items";
+import { threadStatusControlGroup } from "../thread-lifecycle-controls";
+import { getThreadStopIntent } from "../thread-row-actions";
+import { useWorkbenchClientController } from "../workbench-client-context";
 import { getThreadAgentAccentHue } from "../../../workbench/thread/thread-subagents";
 import type { IdentityAccentStyle } from "../../../workbench/identity-accent-color";
 import { useSettings } from "../use-settings";
@@ -141,6 +147,20 @@ export function SubagentTabLink({
     ThreadDetails.statusOf(tab.subagent?.lifecycle?.kind ?? null));
   const accentChromaPercent = selected ? 90 : 55;
   const runsTaskSlice = Boolean(summary?.facts.runsTaskSlice) && !settled;
+  const controls = useWorkbenchClientController().controls;
+  const reportError = useWorkbenchShellError();
+  const act = (intent: Parameters<NonNullable<typeof controls>["threadAction"]>[1], failure: string) => {
+    void controls?.threadAction(threadId, intent).catch((error: unknown) => {
+      reportError?.(error instanceof Error ? error.message.slice(0, 500) : failure);
+    });
+  };
+  const row = summary?.row;
+  // A forwarded child works with the user, who sets its status like a sidebar thread's.
+  const status = tab.isForwarded && row && controls ? threadStatusControlGroup({
+    entry: row,
+    onStatus: next => act({ kind: "status", status: next }, "The subagent's status could not be saved."),
+    onStop: () => act(getThreadStopIntent(row), "The subagent could not be stopped."),
+  }) : undefined;
   // A drag resting on another agent's tab opens it, as a tap would, so the drag can drop in that agent's composer.
   const springLoad = useSpringLoadTarget<HTMLSpanElement>({
     disabled: selected,
@@ -153,7 +173,7 @@ export function SubagentTabLink({
         label: "Subagent tab actions",
         items: subagentMenuItems({
           forwarded: tab.isForwarded, onForward: onToggleForward, onSettlement: onToggleSettlement,
-          runsTaskSlice, settleable, settled, threadId: tab.id,
+          runsTaskSlice, settleable, settled, status, threadId: tab.id,
         }),
       }}
     >
@@ -172,7 +192,8 @@ export function SubagentTabLink({
               aria-label={`${tab.subagent?.name ?? "Subagent"}, ${tab.subagent?.lifecycle?.kind ?? "unknown"}${settled ? ", settled" : ""}${tab.isForwarded ? ", forwarded" : ""}`}
               as="a"
               href={href}
-              onClick={(event) => handleThreadLinkClick(event, onSelect)}
+              // A forwarded child opens its own view, so its tab follows its link instead of switching in place.
+              onClick={tab.isForwarded ? undefined : (event) => handleThreadLinkClick(event, onSelect)}
               selected={selected}
               underline={tab.subagent ? {
                 className: "border-hue-(--identity-hue)/35",
@@ -200,6 +221,28 @@ export function SubagentTabLink({
   );
 }
 
+/** A tab back to the parent a forwarded child works for, opening the parent's own view wherever it runs. */
+function ParentAgentTab({ threadId }: { threadId: string }) {
+  const projectHref = useWorkbenchProjectNavigation();
+  const row = useThread.summary(threadId)?.summary.row ?? null;
+  const name = row?.name ?? null;
+  const label = `Parent: ${name ?? row?.title ?? "parent agent"}`;
+  return (
+    <Tab
+      aria-label={label}
+      as="a"
+      href={row ? projectHref(createLogicalExistingThreadRoute(null, getThreadEntryRouteTarget(row))) : undefined}
+      selected={false}
+      {...tooltip(label)}
+      underline={MAIN_UNDERLINE}
+      variant="inline"
+    >
+      <ThreadLifecycleStatusIcon lifecycle={row?.lifecycle ?? null} />
+      {name ? <ThreadAgentName thread={{ agentNickname: name }} /> : <span>Parent agent</span>}
+    </Tab>
+  );
+}
+
 export default function ThreadAgentTabs ({
   activeThreadId,
   hasSettledSubagents,
@@ -213,6 +256,7 @@ export default function ThreadAgentTabs ({
   onSelectThread,
   onToggleForward,
   onToggleSettlement,
+  forwardedFromThreadId = null,
   projectId,
   settledSections,
   tabs,
@@ -233,15 +277,18 @@ export default function ThreadAgentTabs ({
   onSelectThread: (threadId: string) => void;
   onToggleForward: (threadId: string) => void;
   onToggleSettlement: (threadId: string, settled: boolean) => void;
+  /** In a forwarded child's own view: the parent it works for, whose tab leads the strip. */
+  forwardedFromThreadId?: string | null;
   projectId: string;
   tabs: readonly SubagentTab[];
 }) {
   const mainThread = useThread(projectId, { kind: "provider", threadId: ThreadReferenceSchema.parse(mainThreadId) });
   const mainThreadLifecycle = mainThread.entry?.lifecycle ?? null;
-  const mainName = mainThread.entry?.entryKind === "thread" ? mainThread.entry.name ?? null : null;
+  const mainName = mainThread.entry?.name ?? null;
+  const mainForwarded = mainThread.entry?.entryKind === "subagent" && mainThread.entry.forwarded;
   const landing = useReferenceLanding();
   const reportError = useWorkbenchShellError();
-  if (!tabs.length && !hasSettledSubagents) return null;
+  if (!tabs.length && !hasSettledSubagents && !forwardedFromThreadId) return null;
   const parentThreadId = ThreadReferenceSchema.parse(mainThreadId);
   const landFiles = (target: Parameters<typeof landing.onFiles>[1]) => (files: readonly File[]) => {
     void landing.onFiles(projectId, target, files).catch((error: unknown) => {
@@ -266,6 +313,7 @@ export default function ThreadAgentTabs ({
   );
   return (
     <Tabs className="flex flex-wrap items-center gap-0.5" label="Agents">
+      {forwardedFromThreadId ? <ParentAgentTab threadId={forwardedFromThreadId} /> : null}
       <ThreadIdDraggable label={mainThread.entry?.title ?? "Main agent"} threadId={mainThreadId}>
         {(drag) => (
           <Tab
@@ -282,6 +330,7 @@ export default function ThreadAgentTabs ({
             )}
             <ThreadLifecycleStatusIcon lifecycle={mainThreadLifecycle} />
             {mainName ? <ThreadAgentName thread={{ agentNickname: mainName }} /> : <span>Main agent</span>}
+            {mainForwarded ? <ForwardedSubagentIcon className="-ml-0.5 shrink-0 text-fg/muted" size={14} /> : null}
           </Tab>
         )}
       </ThreadIdDraggable>

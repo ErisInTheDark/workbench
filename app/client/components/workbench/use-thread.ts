@@ -4,8 +4,8 @@
  *   live on `useTranscript`. Members: `questionnaire` reads a leased store's pending input; `summary` leases one thread's
  *   batched summary for any thread display, `summaries` several at once; `sidebarEntry` reads its project sidebar row; `titleHistory` reads previous
  *   titles through the summary-resolved family with rename/dismiss intent; `fileIndex` reads the owning
- *   folder's file suggestions; `models` reads the owner's account model cache; `attention` reads its questionnaire label; `subagent` reads a thread's subagent
- *   relationship; `ownerLease` holds a thread's owner lookup while mounted; `claimIntersections` reads the thread
+ *   folder's file suggestions; `models` reads the owner's account model cache; `attention` reads its questionnaire label; `subagent` reads a thread's managed
+ *   subagent relationship; `ownerLease` holds a thread's owner lookup while mounted; `claimIntersections` reads the thread
  *   observation's intersections as owner sidebar rows; `collisions/arc` select narrow Git arc facts from the owner's source sidebar.
  */
 "use client";
@@ -15,7 +15,7 @@ import type { WorkbenchHarness, WorkbenchModelOption, WorkbenchThreadSidebarStor
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import { WorkbenchThreadIdSchema, type DaemonId, type ProjectId, type WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import {
-  EMPTY_WORKBENCH_THREAD_CLAIM_INTERSECTIONS, type WorkbenchHarnessId, type WorkbenchObservedClaimIntersections,
+  EMPTY_WORKBENCH_THREAD_CLAIM_INTERSECTIONS, getThreadEntryRouteTarget, type WorkbenchHarnessId, type WorkbenchObservedClaimIntersections,
   type WorkbenchThreadClaimIntersections, type WorkbenchThreadRouteTarget,
 } from "workbench-shared/workbench/thread/thread-state";
 import type {
@@ -143,10 +143,7 @@ useThread.titleHistory = function useThreadTitleHistory(projectId: ProjectId, th
   const client = useWorkbenchClientController();
   const summary = useThread.summary(threadId);
   const row = summary?.summary.row;
-  const target: WorkbenchThreadRouteTarget | null = !row ? null
-    : row.entryKind === "subagent"
-      ? { kind: "subagent", parentThreadId: row.parentThreadId, threadId: row.threadId }
-      : { kind: "provider", threadId: row.threadId };
+  const target: WorkbenchThreadRouteTarget | null = row ? getThreadEntryRouteTarget(row) : null;
   const thread = useThread(projectId, target);
   const reapply = useCallback(async (title: string) => {
     if (!client.controls) throw new Error("Workbench controls are not ready.");
@@ -218,11 +215,14 @@ useThread.attention = function useThreadAttention(threadId: string | null) {
 
 const NO_SUBAGENT_KEY = () => "";
 
-/** A provider thread's subagent relationship (its parent) from the runtime; null when it is no subagent. */
+/** A provider thread's managed-subagent relationship (its parent) from the runtime; null for threads and forwarded children. */
 useThread.subagent = function useThreadSubagent(threadId: string | null, explicitClient?: WorkbenchClientController) {
   const store = useWorkbenchClientController(explicitClient).mounted?.threadRuntime ?? null;
-  const getKey = useCallback(() => threadId
-    ? store?.getSnapshot().subagents.find(entry => entry.threadId === threadId)?.parentThreadId ?? "" : "", [store, threadId]);
+  // A forwarded child opens as its own view, so only a managed child names the parent whose view holds it.
+  const getKey = useCallback(() => {
+    const subagent = threadId ? store?.getSnapshot().subagents.find(entry => entry.threadId === threadId) : undefined;
+    return subagent && !subagent.forwarded ? subagent.parentThreadId : "";
+  }, [store, threadId]);
   const parentThreadId = useSyncExternalStore(store?.subscribe ?? EMPTY_SUBSCRIBE, store ? getKey : NO_SUBAGENT_KEY, NO_SUBAGENT_KEY);
   return useMemo(() => parentThreadId ? { parentThreadId } : null, [parentThreadId]);
 };

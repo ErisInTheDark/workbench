@@ -2,7 +2,8 @@
  * Exports:
  * - default useThreadSubagentTabs: a thread's subagent tab strip: stable tab order, settled tabs revealed tier by tier (and
  *   listed by the family observation only that far back), labels (placing children
- *   in other folders by folder address, with their host only off this thread's daemon), and pin/settle/link actions.
+ *   in other folders by folder address, with their host only off this thread's daemon), forward/settle/link actions (a
+ *   forwarded child's tab links to its own view), and, in a forwarded child's own view, a leading tab back to its parent.
  */
 "use client";
 
@@ -10,7 +11,7 @@ import { useCallback, useContext, useEffect, useMemo, useState, type ReactNode }
 
 import type { WorkbenchHarness, WorkbenchSubagentSummary } from "workbench-shared/types";
 import { ThreadReferenceSchema } from "workbench-shared/workbench/identity";
-import { createThreadRoute } from "workbench-shared/workbench/navigation/workbench-route";
+import { createLogicalExistingThreadRoute, createThreadRoute } from "workbench-shared/workbench/navigation/workbench-route";
 import type { WorkbenchThreadRouteTarget, WorkbenchThreadStateRequest } from "workbench-shared/workbench/thread/thread-state";
 import { useWorkbenchProjectNavigation } from "../../../workbench/navigation/use-workbench-project-navigation";
 import type { RelatedThread } from "../../../workbench/thread/ThreadStore";
@@ -149,6 +150,10 @@ export default function useThreadSubagentTabs ({
   })), [settledSections]);
 
   const getTabHref = useCallback((threadId: string) => {
+    // A forwarded child opens as its own view, wherever it runs, so its tab is a plain link there.
+    if (getSubagentSummary(subagents, threadId)?.forwarded) {
+      return projectHref(createLogicalExistingThreadRoute(null, { kind: "provider", threadId: ThreadReferenceSchema.parse(threadId) }));
+    }
     const target: WorkbenchThreadRouteTarget = threadId === thread.id
       ? { kind: "provider", threadId: ThreadReferenceSchema.parse(thread.id) }
       : {
@@ -157,7 +162,9 @@ export default function useThreadSubagentTabs ({
         threadId: ThreadReferenceSchema.parse(threadId),
       };
     return getThreadHref?.(target) ?? projectHref(createThreadRoute(projectId, target));
-  }, [getThreadHref, projectHref, projectId, thread.id]);
+  }, [getThreadHref, projectHref, projectId, subagents, thread.id]);
+  // A forwarded child's own view leads with a tab back to the parent it works for.
+  const parentThreadId = root.entry?.entryKind === "subagent" && root.entry.forwarded ? root.entry.parentThreadId : null;
 
   const toggleForward = useCallback((threadId: string) => {
     const subagent = getSubagentSummary(subagents, threadId);
@@ -180,7 +187,7 @@ export default function useThreadSubagentTabs ({
     });
   }, [subagents, updateThreadState]);
 
-  if (!tabs.length && !hasSettledSubagents) return null;
+  if (!tabs.length && !hasSettledSubagents && !parentThreadId) return null;
   return (
     <ThreadAgentTabs
       activeThreadId={activeThreadId}
@@ -192,6 +199,7 @@ export default function useThreadSubagentTabs ({
       nextSettledTier={nextSettledTier}
       onOpenMessageBoard={onOpenMessageBoard}
       onRevealSettledTier={revealSettledTier}
+      forwardedFromThreadId={parentThreadId}
       settledSections={settledTabSections}
       onSelectThread={onSelectThread}
       onToggleForward={toggleForward}

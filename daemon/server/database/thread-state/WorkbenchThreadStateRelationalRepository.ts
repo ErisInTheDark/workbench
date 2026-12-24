@@ -548,9 +548,6 @@ export default class WorkbenchThreadStateRelationalRepository {
     if (existing?.thread_kind === "topLevel" && threadKind === "subagent") {
       this.database.prepare("DELETE FROM workbench_top_level_thread_states WHERE thread_id = ?").run(threadId);
     }
-    if (record.entryKind === "subagent" && record.lifecycle.settled && record.forwarded) {
-      throw new Error("Settled subagent cannot remain forwarded.");
-    }
     this.writeDomainFact("workbench_thread_states", ["thread_id"], {
       thread_id: threadId, thread_kind: threadKind,
       title: record.title, activity_at: record.activityAt, provider_observed: Number(record.providerObserved !== false),
@@ -571,12 +568,16 @@ export default class WorkbenchThreadStateRelationalRepository {
         // The column predates forwarding, when the same fact was a subagent's lock.
         updated_at: record.updatedAt, pinned: Number(record.forwarded),
       };
-      // A parent on another daemon has no local thread row to reference.
+      // A parent on another daemon has no local thread row to reference. An adopted child may switch between the two.
       if (record.parentDaemonId) {
+        this.database.prepare("DELETE FROM workbench_subagent_thread_states WHERE thread_id = ?").run(threadId);
         this.writeDomainFact("workbench_remote_subagent_thread_states", ["thread_id"], {
           ...facts, parent_daemon_id: record.parentDaemonId, parent_hostname: record.parentHostname ?? "",
         });
-      } else this.writeDomainFact("workbench_subagent_thread_states", ["thread_id"], facts);
+      } else {
+        this.database.prepare("DELETE FROM workbench_remote_subagent_thread_states WHERE thread_id = ?").run(threadId);
+        this.writeDomainFact("workbench_subagent_thread_states", ["thread_id"], facts);
+      }
     }
     // An agent name is permanent: the first stored one wins over any later record.
     if (record.name !== undefined) {
@@ -735,7 +736,6 @@ export default class WorkbenchThreadStateRelationalRepository {
     if (row.parent_thread_id === null || row.cwd === null || row.name === null || row.profile_id === null
       || row.profile_name === null || row.direct_subagent_index === null || row.created_at === null
       || row.updated_at === null || row.child_pinned === null) throw new Error("Subagent thread metadata is incomplete.");
-    if (lifecycle.settled && row.child_pinned) throw new Error("Settled subagent cannot remain forwarded.");
     return settleWorkbenchQuestionnaireWait({
       ...common, entryKind: "subagent" as const, parentThreadId: row.parent_thread_id, projectId: row.project_id,
       ...(row.parent_daemon_id ? { parentDaemonId: row.parent_daemon_id, parentHostname: row.parent_hostname ?? "" } : {}),

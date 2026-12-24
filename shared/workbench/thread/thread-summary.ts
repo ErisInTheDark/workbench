@@ -23,6 +23,8 @@ export const ThreadSummaryFactsSchema = z.object({
   backgroundQuestionnaireCount: z.number().int().nonnegative().optional(),
   /** Context compaction is running now. */
   compacting: z.boolean().optional(),
+  /** This parent's unsettled forwarded children in its own folder, which the sidebar lists under its top-level ancestor. */
+  forwardedSubagents: z.array(WorkbenchThreadIdSchema).optional(),
   /** Agent messages waiting for the user's next turn instead of compacting their thread. */
   heldAgentMessageCount: z.number().int().nonnegative().optional(),
   /** Other daemons whose content this thread may hold; apps that cannot reach all of them show only this summary. */
@@ -62,6 +64,7 @@ export function createThreadSummary(entry: ThreadSource, facts: ThreadSummaryFac
       ...(facts.addressedFeedbackCount ? { addressedFeedbackCount: facts.addressedFeedbackCount } : {}),
       ...(facts.backgroundQuestionnaireCount ? { backgroundQuestionnaireCount: facts.backgroundQuestionnaireCount } : {}),
       ...(facts.compacting ? { compacting: true } : {}),
+      ...(facts.forwardedSubagents?.length ? { forwardedSubagents: [...facts.forwardedSubagents] } : {}),
       ...(facts.heldAgentMessageCount ? { heldAgentMessageCount: facts.heldAgentMessageCount } : {}),
       ...(facts.networkDaemonIds?.length ? { networkDaemonIds: [...facts.networkDaemonIds] } : {}),
       ...(facts.pendingTaskSliceCount ? { pendingTaskSliceCount: facts.pendingTaskSliceCount } : {}),

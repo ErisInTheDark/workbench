@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - threadFactRequests: database requests for thread-owned facts: skills, instruction selection and pinned layers, goals, vis, todos, background questionnaires, addressed feedback, task slices, workflow settings, agent names,
- *   summary fact seeds (including networked daemons, held agent messages and children elsewhere) and batched runtime facts.
+ *   summary fact seeds (including networked daemons, held agent messages, children elsewhere and forwarded children) and batched runtime facts.
  */
 import type { ThreadSummaryFacts } from "workbench-shared/workbench/thread/thread-summary";
 import { DaemonIdSchema, type WorkbenchThreadId } from "workbench-shared/workbench/identity";
@@ -81,6 +81,9 @@ export const threadFactRequests = {
       const relationships = new WorkbenchSubagentRelationshipRepository(database);
       for (const [threadId, subagentsElsewhere] of Object.entries(relationships.remoteChildIds())) {
         facts.set(threadId, { ...facts.get(threadId), subagentsElsewhere });
+      }
+      for (const [threadId, forwardedSubagents] of Object.entries(relationships.forwardedChildIds())) {
+        facts.set(threadId, { ...facts.get(threadId), forwardedSubagents });
       }
       const networked = new Map(Object.entries(new WorkbenchNetworkHistoryStore(database).daemonIds()));
       for (const [threadId, parentDaemonId] of Object.entries(relationships.remoteParentDaemonIds())) {

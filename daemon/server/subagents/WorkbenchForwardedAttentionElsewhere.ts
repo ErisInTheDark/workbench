@@ -2,8 +2,9 @@
  * Exports:
  * - WorkbenchForwardedAttentionElsewherePorts: this daemon's unsettled children elsewhere, one parent's asking children on one
  *   daemon, which daemons apps reach, and child change notices.
- * - default WorkbenchForwardedAttentionElsewhere: own which local parents have a forwarded child in another folder or on another
- *   reachable daemon needing the user, so their sidebar rows stay out of the Working tuck; a daemon out of reach holds none.
+ * - default WorkbenchForwardedAttentionElsewhere: own which local parents have a forwarded child (or descendant) in another folder
+ *   or on another reachable daemon needing the user, so their sidebar rows stay out of the Working tuck and their own parents
+ *   elsewhere can hear; a daemon out of reach holds none.
  */
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { DaemonId, ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
@@ -20,6 +21,8 @@ export interface WorkbenchForwardedAttentionElsewherePorts {
   reachable(): ReadonlySet<DaemonId>;
   subscribeReachable(listener: () => void): () => void;
   subscribeChildChanges(listener: (parentThreadIds: readonly WorkbenchThreadId[]) => void): () => void;
+  /** Whether `parentThreadId` has a child elsewhere asking changed, so its own parent elsewhere can hear. */
+  parentChanged?(parentThreadId: WorkbenchThreadId): void;
   log: ProcessLogPort;
 }
 
@@ -115,7 +118,8 @@ export default class WorkbenchForwardedAttentionElsewhere {
     } else if (held) {
       this.#asking.delete(key);
       this.#announce([held.projectId]);
-    }
+    } else return;
+    this.ports.parentChanged?.(pair.parentThreadId);
   }
 
   #announce(projectIds: readonly ProjectId[]) {

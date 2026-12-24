@@ -101,6 +101,8 @@ export interface WorkbenchThreadStateFeatureContext {
   settlementHold?(threadId: WorkbenchThreadId): Promise<WorkbenchThreadSettlementHold | null>;
   providers: Pick<WorkbenchProviderDispatcher, "get">;
   listSubagents(projectId: ProjectId): Promise<SubagentRelationshipList>;
+  /** Moves a forwarded subagent's own children to its parent before it is taken back. */
+  adoptChildren?(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<void>;
   /** Hidden compaction turns, whose provider facts never move thread lifecycle. */
   isCompactionTurn?(threadId: WorkbenchThreadId, turnId: WorkbenchTurnId): boolean;
   /** A starting hidden compaction turn runs on the session being compacted, so it keeps the applied profile. */
@@ -267,6 +269,7 @@ export default class WorkbenchThreadStateFeature {
         this.projectCatalogued(projectId) && await context.gitArcs.blocksThreadSettlement(projectId, threadId)
       ),
       ...(context.settlementHold ? { settlementHold: (threadId: WorkbenchThreadId) => context.settlementHold!(threadId) } : {}),
+      ...(context.adoptChildren ? { adoptChildren: (projectId: ProjectId, threadId: WorkbenchThreadId) => context.adoptChildren!(projectId, threadId) } : {}),
       runGitArcOwnershipTransition: async (threadId, operation) => await context.transitions.ownership([threadId], operation),
       claimAgentName: (threadId, candidates, at, currentName) => context.database.claimThreadAgentName(threadId, candidates, at, currentName),
       threadStateStore: new WorkbenchThreadStateStore(context.database),

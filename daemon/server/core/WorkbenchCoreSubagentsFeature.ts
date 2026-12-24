@@ -198,6 +198,7 @@ export default class WorkbenchCoreSubagentsFeature {
       },
       threadState: {
         getEntry: async (projectId, threadId) => threadState.controller.getThreadEntry(projectId, threadId),
+        entries: async projectId => (await threadState.controller.getSnapshot(projectId)).entries,
         mutate: async (request: WorkbenchThreadStateRequest) => {
           const response = await threadState.controller.handleRequest("subagent-controller", request);
           if (response.error) throw new Error(response.error.message);

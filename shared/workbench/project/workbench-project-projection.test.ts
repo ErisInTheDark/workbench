@@ -714,8 +714,7 @@ test("merged project rows keep priority and lifecycle layers across daemon folde
   assert.deepEqual(titles(snoozedWork.placement.main), ["claimed", "draft", "attention", "complete"]);
   assert.deepEqual(itemTitles(snoozedWork.placement.snoozed), ["snoozed"]);
 
-  // A browser's settled page lists only that much history, and a parent's member row carries its subagent claims and
-  // forwarded children.
+  // A browser's settled page lists only that much history, and a parent's member row carries its subagent claims.
   const parentIndex = rows.findIndex(row => row.entry.title === "claimed");
   const parent = rows[parentIndex]!;
   if (parent.entry.entryKind !== "thread") throw new Error("Expected the claimed parent thread.");
@@ -723,9 +722,8 @@ test("merged project rows keep priority and lifecycle layers across daemon folde
     threadId: WorkbenchThreadIdSchema.parse("child"), parentThreadId: parent.entry.threadId,
     name: "Lily", title: "child", directSubagentIndex: 0, claimedPaths: ["child.ts"],
   }];
-  const forwardedSubagents = [WorkbenchThreadIdSchema.parse("forwarded-child")];
   const claimed = rows.map((row, index) => index === parentIndex
-    ? { ...parent, entry: { ...parent.entry, subagentClaims: claims, forwardedSubagents } } : row);
+    ? { ...parent, entry: { ...parent.entry, subagentClaims: claims } } : row);
   const closed = projectWorkbenchThreadMembership(claimed, snapshot, { settledLimit: 0 });
   const closedTitles = closed.members.map(member => member.title);
   assert.deepEqual(closed.placement.settled, []);
@@ -734,7 +732,6 @@ test("merged project rows keep priority and lifecycle layers across daemon folde
   const parentRow = closed.members.find(member => member.title === "claimed")?.ref;
   assert.ok(parentRow?.kind === "thread" && parentRow.row.entryKind === "thread");
   assert.deepEqual(parentRow.row.subagentClaims?.map(claim => claim.claimedPaths), [["child.ts"]]);
-  assert.deepEqual(parentRow.row.forwardedSubagents, forwardedSubagents);
   const open = projectWorkbenchThreadMembership(claimed, snapshot, { settledLimit: 5 });
   assert.ok(open.members.some(member => member.title === "settled"));
 });

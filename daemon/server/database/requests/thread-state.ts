@@ -137,6 +137,11 @@ export const threadStateRequests = {
       subagents(context, repository => repository.remove(parentThreadId, identifier));
     },
   }),
+  renameSubagent: defineDatabaseRequest({
+    run: (context, threadId: WorkbenchThreadId, name: string, at: number) => {
+      subagents(context, repository => repository.renameChild(threadId, name, at));
+    },
+  }),
   setRemoteSubagentSettled: defineDatabaseRequest({
     run: (context, parentThreadId: WorkbenchThreadId, threadId: WorkbenchThreadId, settledAt: number | null) => (
       subagents(context, repository => repository.setRemoteSettled(parentThreadId, threadId, settledAt))

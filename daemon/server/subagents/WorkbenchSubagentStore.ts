@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchSubagentStore: own durable reservations, exhaustive scoped relationship reads, remote children's reported
+ * - default WorkbenchSubagentStore: own durable reservations, exhaustive scoped relationship reads, adopted children's new names, remote children's reported
  *   settlement (announcing each parent whose remote children change), remote-parented children's sibling rosters, and parents' shell policies with the rules pushed to remote children.
  */
 import { z } from "workbench-shared/schema";
@@ -57,6 +57,10 @@ export default class WorkbenchSubagentStore {
   async remove(parentThreadId: WorkbenchThreadId, identifier: string) {
     await this.persistence.removeSubagent(parentThreadId, identifier);
     this.remoteChildrenChanged(parentThreadId);
+  }
+
+  renameChild(threadId: WorkbenchThreadId, name: string, at: number) {
+    return this.persistence.renameSubagent(threadId, name, at);
   }
 
   async getOwned(parentThreadId: WorkbenchThreadId, projectId: ProjectId, threadId: WorkbenchThreadId) {

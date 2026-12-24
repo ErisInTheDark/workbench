@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default WorkbenchSubagentRelationshipRepository: transactionally own parent allocation and child membership, including reserved
- *   names until they become the child thread's agent name, children on other daemons (and which are unsettled), remote-parented children's sibling rosters, and parents' shell policies with the rules each child is capped by.
+ *   names until they become the child thread's agent name (and an adopted child's new name), each parent's forwarded children, children on other daemons (and which are unsettled), remote-parented children's sibling rosters, and parents' shell policies with the rules each child is capped by.
  */
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
@@ -199,6 +199,18 @@ export default class WorkbenchSubagentRelationshipRepository {
   }
 
   /** The parent daemon of every local child whose parent lives elsewhere. */
+  /** Each local parent's unsettled forwarded children in its own folder, oldest first. */
+  forwardedChildIds(): Record<string, WorkbenchThreadId[]> {
+    const rows = this.database.prepare(`
+      SELECT child.parent_thread_id, child.thread_id FROM workbench_subagent_thread_states child
+      LEFT JOIN workbench_thread_lifecycle lifecycle ON lifecycle.thread_id = child.thread_id
+      WHERE child.pinned = 1 AND COALESCE(lifecycle.settled, 0) = 0 ORDER BY child.created_at, child.thread_id
+    `).all() as Array<{ parent_thread_id: WorkbenchThreadId; thread_id: WorkbenchThreadId }>;
+    const children: Record<string, WorkbenchThreadId[]> = {};
+    for (const row of rows) (children[row.parent_thread_id] ??= []).push(row.thread_id);
+    return children;
+  }
+
   remoteParentDaemonIds(): Record<string, DaemonId> {
     const rows = this.database.prepare("SELECT thread_id, parent_daemon_id FROM workbench_remote_subagent_thread_states")
       .all() as Array<{ thread_id: string; parent_daemon_id: DaemonId }>;
@@ -270,6 +282,14 @@ export default class WorkbenchSubagentRelationshipRepository {
     return (this.database.prepare(`SELECT pattern, limit_ms, label FROM workbench_remote_subagent_shell_rules
       WHERE thread_id = ? ORDER BY position`).all(threadId) as Array<{ pattern: string | null; limit_ms: number; label: string }>)
       .map(row => ({ pattern: row.pattern, limitMs: row.limit_ms, label: row.label }));
+  }
+
+  /** An adopted child takes the name its new parent gave it; this is the one rename an agent name gets after it is set. */
+  renameChild(threadId: WorkbenchThreadId, name: string, at: number) {
+    this.database.prepare(`
+      INSERT INTO workbench_thread_agent_names(thread_id, name, named_at) VALUES (?, ?, ?)
+      ON CONFLICT(thread_id) DO UPDATE SET name = excluded.name, named_at = excluded.named_at
+    `).run(threadId, name, at);
   }
 
   remove(parentThreadId: WorkbenchThreadId, identifier: string) {

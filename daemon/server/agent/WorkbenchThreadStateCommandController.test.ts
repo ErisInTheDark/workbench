@@ -303,6 +303,18 @@ test("a name stays unless currentName names it: listing it again is accepted, ot
   assert.equal((await child.call({ names: NAMES, currentName: "mira" })).status, 400);
 });
 
+test("chosen names take letters only, while a Workbench-given name may still be listed as kept", async () => {
+  for (const invalid of ["sparkle-scout", "Lily INFINITE", "O'Brien", "Agent1"]) {
+    const naming = fixture(announced, { agent: unnamed });
+    const refused = await naming.call({ names: [...NAMES.slice(1), invalid], title: "New" });
+    assert.equal(refused.status, 400, invalid);
+    assert.match(refused.body, /Agent names are letters only/u);
+    assert.deepEqual(naming.applied, []);
+  }
+  const adopted = fixture(announced, { agent: { kind: "topLevel", name: "Little Joe" } });
+  assert.equal((await adopted.call({ names: [...NAMES.slice(1), "Little Joe"] })).status, 200);
+});
+
 test("proof-only calls and kept names never re-announce a thread's name", async () => {
   const proofOnly = fixture(announced);
   const proofResult = await proofOnly.call({ proofs: { "review.coverage": "ok" } });

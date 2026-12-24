@@ -305,7 +305,9 @@ export default function createObservedThreadSource(
       candidate.entryKind === "subagent" && candidate.parentThreadId === threadId && candidate.gitArc?.claimedPaths.length
         ? [[candidate.threadId, candidate.gitArc.claimedPaths]] : []));
     // The observation computes intersections for its root only.
-    const claimIntersections = entry?.entryKind === "thread" ? state.observation?.claimIntersections ?? null : null;
+    const observedTarget = state.observation?.target;
+    const observedRootId = observedTarget?.kind === "subagent" ? observedTarget.parentThreadId : observedTarget?.threadId;
+    const claimIntersections = entry && entry.threadId === observedRootId ? state.observation?.claimIntersections ?? null : null;
     const asked = pendingOf(entry, runtime[threadId]);
     const pendingQuestionnaire = asked && answering.has(asked.requestKey) ? null : asked;
     publish({

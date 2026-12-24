@@ -16,7 +16,7 @@ import type { WorkbenchThreadSidebarRow as WorkbenchThreadSidebarEntry } from "w
 
 export type ThreadRowAction = "archive" | "complete" | "discard" | "restore" | "settle" | "snooze" | "wake";
 
-export function getThreadStopIntent(entry: Extract<WorkbenchThreadSidebarEntry, { entryKind: "thread" }>) {
+export function getThreadStopIntent(entry: Pick<Exclude<WorkbenchThreadSidebarEntry, { entryKind: "draft" }>, "lifecycle" | "pendingQuestionnaire">) {
   const requestKey = entry.pendingQuestionnaire?.requestKey;
   if (requestKey) return { kind: "stop" as const, requestKey };
   const turnId = entry.lifecycle.kind === "working" ? getWorkbenchLifecycleTurnId(entry.lifecycle) : null;

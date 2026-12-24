@@ -221,7 +221,7 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
       member.ref.kind === "thread" && member.ref.threadId === id) ?? [];
     const first = matches[0]?.location;
     return first && matches.every(member => sameLocation(member.location, first))
-      ? first : localThreadLocations.get(id) ?? null;
+      ? first : threadSummaries.get(id)?.location ?? localThreadLocations.get(id) ?? null;
   };
   const threadProject = (location: ProjectLocationReference | null | undefined): WorkbenchThreadProject | undefined => {
     const current = folder(location);

@@ -25,7 +25,7 @@ import type WorkbenchTurnSettlementController from "../turn/WorkbenchTurnSettlem
 import type WorkbenchTurnContinuationController from "../turn/WorkbenchTurnContinuationController";
 import type WorkbenchThreadHandoffController from "../turn/WorkbenchThreadHandoffController";
 import type { WorkbenchThreadLaunchLocation } from "workbench-shared/workbench/thread/thread-launch";
-import { isManagedSubagent } from "workbench-shared/workbench/thread/thread-state";
+import { isManagedSubagent, isWorkbenchFamilyRoot } from "workbench-shared/workbench/thread/thread-state";
 import type WorkbenchApprovalController from "../interactions/WorkbenchApprovalController";
 import type WorkbenchProviderDispatcher from "../providers/WorkbenchProviderDispatcher";
 import type WorkbenchProjectCatalogController from "../project/WorkbenchProjectCatalogController";
@@ -557,10 +557,10 @@ export default class WorkbenchThreadActionController {
     if (running?.status === "inProgress") await this.owners.transcript.recordThreadStop?.(target.identity.threadId, running.id);
   }
 
-  /** A sidebar thread's waiting questionnaire is held before compacting; a subagent's stays its parent's to settle. */
+  /** A user-facing thread's waiting questionnaire is held before compacting; a managed subagent's stays its parent's to settle. */
   private async holdWaitingQuestionnaire(target: ActionTarget, connectionId: string) {
     const entry = await this.owners.state.getCanonicalThreadEntry(target.identity.projectId, target.identity.threadId);
-    const requestKey = entry?.entryKind === "thread" ? entry.pendingQuestionnaire?.requestKey : undefined;
+    const requestKey = isWorkbenchFamilyRoot(entry) ? entry.pendingQuestionnaire?.requestKey : undefined;
     if (requestKey) await this.holdQuestionnaire(target, requestKey, connectionId);
   }
 

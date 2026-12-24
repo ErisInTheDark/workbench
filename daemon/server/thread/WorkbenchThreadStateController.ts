@@ -85,6 +85,8 @@ import {
   type WorkbenchThreadTarget,
   getManagedSubagentName,
   getWorkbenchLifecycleRole,
+  isWorkbenchFamilyRoot,
+  isWorkbenchUserThreadActionable,
 } from "workbench-shared/workbench/thread/thread-state";
 import WorkbenchThreadArchiveController from "./WorkbenchThreadArchiveController";
 import WorkbenchProjectThreadState from "./WorkbenchProjectThreadState";
@@ -197,6 +199,11 @@ export interface WorkbenchThreadStateControllerOptions {
   hasGitArcBlockingSettlement: (projectId: ProjectId, threadId: WorkbenchThreadId) => Promise<boolean>;
   /** Thread-owned work, such as required todos or unhandled addressed feedback, blocks settlement the same way live claims do. */
   settlementHold?: (threadId: WorkbenchThreadId) => Promise<WorkbenchThreadSettlementHold | null>;
+  /**
+   * Before a forwarded subagent is unforwarded, its own unsettled children move to its parent; throws, unforwarding nothing,
+   * while any could not move.
+   */
+  adoptChildren?: (projectId: ProjectId, threadId: WorkbenchThreadId) => Promise<void>;
   /** A parent's unsettled children that live in another folder or daemon. */
   readRemoteSubagents?: (projectId: ProjectId, parentThreadId: WorkbenchThreadId) => Promise<{ daemonId: DaemonId; threadId: WorkbenchThreadId; name: string }[]>;
   log?: ProcessLogPort;
@@ -1140,7 +1147,7 @@ export default class WorkbenchThreadStateController {
   findPendingSidebarQuestionnaire(threadId: WorkbenchThreadId) {
     for (const [projectId, state] of this.projects) {
       const entry = state.entries.get(getThreadDisplayThreadKey(threadId));
-      if (entry?.entryKind === "thread" && !entry.metadata.archived && entry.pendingQuestionnaire) {
+      if (isWorkbenchUserThreadActionable(entry) && entry.pendingQuestionnaire) {
         return { projectId, entry, questionnaire: entry.pendingQuestionnaire };
       }
     }
@@ -1150,9 +1157,8 @@ export default class WorkbenchThreadStateController {
   listPendingQuestionnaires(harness?: WorkbenchHarnessId) {
     return [...this.projects.values()].flatMap(state =>
       [...state.entries.values()].flatMap(entry =>
-        entry.entryKind === "thread"
+        isWorkbenchUserThreadActionable(entry)
           && (!harness || entry.provider === harness)
-          && !entry.metadata.archived
           && entry.pendingQuestionnaire
           ? [{
             harness: entry.provider,
@@ -1332,7 +1338,7 @@ export default class WorkbenchThreadStateController {
         const pending = entry.pendingQuestionnaire?.requestKey === event.requestKey ? entry.pendingQuestionnaire : null;
         exactEvent = entry.lifecycle.kind === "needsAttention" && entry.lifecycle.reason === "pendingInput" && entry.lifecycle.requestKey === event.requestKey
           ? { ...event, turnId: entry.lifecycle.turnId }
-          : event.answered && pending && entry.entryKind === "thread"
+          : event.answered && pending && isWorkbenchFamilyRoot(entry)
           ? { ...event, ...(pending.turnId ? { turnId: pending.turnId } : {}) }
           : null;
       }
@@ -1853,11 +1859,11 @@ export default class WorkbenchThreadStateController {
 
     const rootThreadId = target.kind === "subagent" ? target.parentThreadId : target.threadId;
     const root = entries.find((entry) => (
-      entry.entryKind === "thread"
+      isWorkbenchFamilyRoot(entry)
       && entry.threadId === rootThreadId
       && (!requirePinned || getThreadSidebarGroup(entry) === "pinned")
     ));
-    if (!root || root.entryKind !== "thread") return null;
+    if (!root || root.entryKind === "draft") return null;
     const subagents = entries.filter((entry) => (
       entry.entryKind === "subagent"
       && entry.parentThreadId === root.threadId
@@ -1886,11 +1892,12 @@ export default class WorkbenchThreadStateController {
       : request.target, state, false);
     const targetId = request.target.kind === "subagent" ? request.target.threadId : request.focusThreadId ?? null;
     const since = request.settledSince;
+    const rootThreadId = context?.target.kind === "provider" ? context.target.threadId : null;
     const family = context?.entries.filter(entry => since === undefined || entry.entryKind !== "subagent" || !entry.lifecycle.settled
-      || entry.activityAt >= since || entry.threadId === targetId) ?? [];
+      || entry.activityAt >= since || entry.threadId === targetId || entry.threadId === rootThreadId) ?? [];
     const olderSettledSubagents = (context?.entries.length ?? 0) - family.length;
     const entries = context ? await this.withGitCommits(request.projectId, state, family) : [];
-    const root = entries.find(entry => entry.entryKind === "thread");
+    const root = entries.find((entry): entry is Exclude<typeof entry, { entryKind: "draft" }> => entry.entryKind !== "draft" && entry.threadId === rootThreadId);
     const remoteSubagents = root && this.options.readRemoteSubagents
       ? (await this.options.readRemoteSubagents(request.projectId, root.threadId)).map(({ daemonId, threadId }) => ({ daemonId, threadId }))
       : [];
@@ -2240,7 +2247,7 @@ export default class WorkbenchThreadStateController {
     const key = getThreadDisplayThreadKey(request.threadId);
     const candidate = state.entries.get(key);
     const heldQuestionnaire = request.method === "workbench/thread-state/questionnaire/hold"
-      && candidate?.entryKind === "thread" && !candidate.metadata.archived
+      && isWorkbenchUserThreadActionable(candidate)
       && candidate.pendingQuestionnaire?.requestKey === request.requestKey
       ? candidate.pendingQuestionnaire : null;
     if (request.method === "workbench/thread-state/questionnaire/hold" && !heldQuestionnaire) {
@@ -2249,7 +2256,7 @@ export default class WorkbenchThreadStateController {
     const completionQuestionnaire = request.method === "workbench/thread-state/status/set"
       && request.status === "completed" && candidate
       && isWorkbenchSidebarThreadCompletionAvailable(candidate)
-      && candidate.entryKind === "thread" && candidate.lifecycle.kind === "needsAttention"
+      && candidate.entryKind !== "draft" && candidate.lifecycle.kind === "needsAttention"
       ? candidate.pendingQuestionnaire ?? null
       : null;
     // Provider I/O must not hold the mutation queue: its interruption notification
@@ -2262,12 +2269,17 @@ export default class WorkbenchThreadStateController {
         return { accepted: false, revision: state.revision };
       }
     }
+    // Children only forwarded subagents may hold move to the parent first; their daemons' calls stay off the mutation queue.
+    if (request.method === "workbench/thread-state/forward/set" && !request.forwarded
+      && candidate?.entryKind === "subagent" && candidate.forwarded && this.options.adoptChildren) {
+      await this.options.adoptChildren(request.projectId, candidate.threadId);
+    }
     const mutate = async () => await this.enqueue(`${request.projectId}:thread:${key}`, async () => {
       const beforePublication = new Map(state.entries);
       const entry = state.entries.get(key);
       if (!entry || entry.entryKind === "draft") return { accepted: false, revision: state.revision };
       if (interruptedQuestionnaire && (
-        entry.entryKind !== "thread" || entry.metadata.archived
+        !isWorkbenchUserThreadActionable(entry)
         || entry.pendingQuestionnaire?.requestKey !== interruptedQuestionnaire.requestKey
         || entry.pendingQuestionnaire.itemId !== interruptedQuestionnaire.itemId
         || (entry.lifecycle.kind === "working"
@@ -2276,8 +2288,7 @@ export default class WorkbenchThreadStateController {
           ))
       )) return { accepted: false, revision: state.revision };
       if (request.method === "workbench/thread-state/status/set" && (
-        entry.entryKind !== "thread"
-        || entry.metadata.archived
+        !isWorkbenchUserThreadActionable(entry)
         || (isWorkbenchThreadStatusProviderOwned(entry.lifecycle)
           && !(request.status === "completed" && completionQuestionnaire))
       )) {
@@ -2285,7 +2296,7 @@ export default class WorkbenchThreadStateController {
       }
       const canSettle = entry.lifecycle.kind === "completed"
         || entry.lifecycle.kind === "stopped"
-        || (entry.entryKind === "thread" && entry.lifecycle.kind === "needsAttention" && !isWorkbenchThreadStatusProviderOwned(entry.lifecycle));
+        || (isWorkbenchFamilyRoot(entry) && entry.lifecycle.kind === "needsAttention" && !isWorkbenchThreadStatusProviderOwned(entry.lifecycle));
       if (request.method === "workbench/thread-state/settle" && !canSettle) {
         return { accepted: false, revision: state.revision };
       }
@@ -2297,7 +2308,7 @@ export default class WorkbenchThreadStateController {
         return { accepted: false, revision: state.revision };
       }
       let next = entry;
-      if (heldQuestionnaire && entry.entryKind === "thread") {
+      if (heldQuestionnaire && isWorkbenchFamilyRoot(entry)) {
         next = withWorkbenchThreadLifecycle(entry, {
           kind: "needsAttention", reason: "pendingInput", requestKey: heldQuestionnaire.requestKey, settled: false,
         });
@@ -2307,15 +2318,15 @@ export default class WorkbenchThreadStateController {
         next = { ...entry, forwarded: request.forwarded };
       }
       if (request.method === "workbench/thread-state/settle") {
-        const settled = withWorkbenchThreadLifecycle(entry, reduceWorkbenchThreadLifecycle(entry.lifecycle, { kind: "settle", entryKind: entry.entryKind }));
-        next = settled.entryKind === "subagent" ? { ...settled, forwarded: false } : settled;
+        // A settled subagent stays forwarded: unforwarding would hand its parent children only forwarded subagents may hold.
+        next = withWorkbenchThreadLifecycle(entry, reduceWorkbenchThreadLifecycle(entry.lifecycle, { kind: "settle", entryKind: entry.entryKind }));
       }
       if (request.method === "workbench/thread-state/restore" && (entry.lifecycle.kind === "completed" || entry.lifecycle.kind === "stopped")) {
         const restored = withWorkbenchThreadLifecycle(entry, reduceWorkbenchThreadLifecycle(entry.lifecycle, { kind: "restore" }));
         next = restored.entryKind === "thread" && restored.metadata.archived
           ? { ...restored, metadata: { archived: false as const, pinned: false, snoozed: false } } : restored;
       }
-      if (entry.entryKind === "thread" && request.method === "workbench/thread-state/status/set" && entry.lifecycle.kind !== request.status) {
+      if (isWorkbenchFamilyRoot(entry) && request.method === "workbench/thread-state/status/set" && entry.lifecycle.kind !== request.status) {
         // Questionnaire completion has stopped its owning turn. Do not retain
         // that turn's agent marker and let a late provider event reopen it.
         const lifecycle = reduceWorkbenchThreadLifecycle(

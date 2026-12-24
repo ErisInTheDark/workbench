@@ -1711,6 +1711,14 @@ test("a subagent observation includes its root without granting authority throug
     provider: "opencode", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("settled-child"),
     lifecycle: { kind: "completed", reason: "providerInactive", settled: true }, title: "Settled",
   };
+  const forwardedSubagent: typeof directSubagent = {
+    ...directSubagent, directSubagentIndex: 2, name: "Kiko", forwarded: true, title: "Kiko",
+    threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("forwarded-child"),
+  };
+  const grandchild: typeof directSubagent = {
+    ...directSubagent, name: "Mochi", title: "Mochi", parentThreadId: forwardedSubagent.threadId,
+    threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("grandchild"),
+  };
   const controller = new WorkbenchThreadStateController({
     getProjectCatalog: () => ({
       data: [projectOption("viewed", path.join(root, "viewed")), projectOption("owner", path.join(root, "owner"))],
@@ -1720,14 +1728,14 @@ test("a subagent observation includes its root without granting authority throug
     reconcileProject: async (projectId, _signal, acceptProviderSnapshot) => {
       if (projectId === "owner") {
         await acceptProviderSnapshot("codex", [pinnedRoot], { complete: true });
-        await acceptProviderSnapshot("opencode", [directSubagent, settledSubagent], { complete: true });
+        await acceptProviderSnapshot("opencode", [directSubagent, settledSubagent, forwardedSubagent, grandchild], { complete: true });
       }
       return [];
     },
     storageRoot: root,
   });
   await controller.readProject(fixtureProjectIds["owner"]);
-  await waitFor(async () => (await controller.getSnapshot(fixtureProjectIds["owner"])).entries.length === 3, "Pinned owner did not load.");
+  await waitFor(async () => (await controller.getSnapshot(fixtureProjectIds["owner"])).entries.length === 5, "Pinned owner did not load.");
   const ids = (snapshot: WorkbenchThreadObservationSnapshot) => snapshot.entries.map(entry =>
     entry.entryKind === "draft" ? entry.draft.draftId : entry.threadId);
   const read = (focus: "child-thread" | "settled-child", settledSince?: number) => controller.readWorkspaceThread({
@@ -1737,12 +1745,28 @@ test("a subagent observation includes its root without granting authority throug
     ...(settledSince === undefined ? {} : { settledSince }),
   });
   const observed = await read("child-thread");
-  assert.deepEqual(ids(observed), ["root-thread", "child-thread", "settled-child"], "without a cutoff every settled child lists, as older browsers expect");
+  assert.deepEqual(ids(observed), ["root-thread", "forwarded-child", "child-thread", "settled-child"],
+    "without a cutoff every settled child lists, as older browsers expect");
   const hidden = await read("child-thread", 2);
-  assert.deepEqual(ids(hidden), ["root-thread", "child-thread"]);
+  assert.deepEqual(ids(hidden), ["root-thread", "forwarded-child", "child-thread"]);
   assert.equal(hidden.olderSettledSubagents, 1, "the tab strip learns that older settled children remain");
-  assert.deepEqual(ids(await read("settled-child", 2)), ["root-thread", "child-thread", "settled-child"],
+  assert.deepEqual(ids(await read("settled-child", 2)), ["root-thread", "forwarded-child", "child-thread", "settled-child"],
     "an opened settled tab stays listed however long ago it settled");
+  const ownView = await controller.readWorkspaceThread({
+    projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("owner"),
+    subscriptionId: "8a1f2219-334a-48ce-a016-bd3c595402ee",
+    target: { kind: "provider", threadId: forwardedSubagent.threadId },
+  });
+  assert.deepEqual(ids(ownView), ["forwarded-child", "grandchild"], "a forwarded child opens as its own family's root");
+  const markStatus = async (threadId: string) => {
+    const response = await controller.handleRequest("viewer", {
+      threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId), method: "workbench/thread-state/status/set",
+      projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("owner"), status: "needsAttention",
+    });
+    return "result" in response ? (response.result as { accepted?: boolean }).accepted ?? false : false;
+  };
+  assert.equal(await markStatus("forwarded-child"), true, "the user sets a forwarded child's status like a sidebar thread's");
+  assert.equal(await markStatus("child-thread"), false, "a managed child's status stays its parent's to read");
 
   const renamed = await controller.handleRequest("viewer", {
     threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("root-thread"),

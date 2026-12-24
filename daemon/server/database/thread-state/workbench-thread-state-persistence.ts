@@ -41,6 +41,8 @@ export interface WorkbenchSubagentPersistence {
   reserveSubagent(record: Omit<WorkbenchSubagentReservation, "directSubagentIndex">): Promise<WorkbenchSubagentReservation>;
   activateSubagent(parentThreadId: WorkbenchThreadId, reservationId: string, record: WorkbenchSubagentRelationship): Promise<void>;
   removeSubagent(parentThreadId: WorkbenchThreadId, identifier: string): Promise<void>;
+  /** An adopted child's new agent name. */
+  renameSubagent(threadId: WorkbenchThreadId, name: string, at: number): Promise<void>;
   setRemoteSubagentSettled(parentThreadId: WorkbenchThreadId, threadId: WorkbenchThreadId, settledAt: number | null): Promise<boolean>;
   writeSubagentRoster(threadId: WorkbenchThreadId, siblings: readonly SiblingRosterEntry[]): Promise<void>;
   readSubagentRoster(threadId: WorkbenchThreadId): Promise<SiblingRosterEntry[]>;

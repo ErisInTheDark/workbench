@@ -31,7 +31,7 @@ import type { ChildUserDecision, ChildUserDecisionAnswer } from "./subagent-appr
 import type { WorkbenchMessageContext } from "workbench-shared/workbench/provider/provider-input";
 import type { WorkbenchThreadSidebarEntry, WorkbenchThreadStateRequest } from "workbench-shared/workbench/thread/thread-state";
 import { copyComposerSettings } from "workbench-shared/workbench/thread/thread-profile";
-import { AGENT_NAME_ERROR, WorkbenchAgentNameSchema } from "workbench-shared/workbench/thread/agent-name";
+import { AGENT_NAME_ERROR, isChoosableAgentName } from "workbench-shared/workbench/thread/agent-name";
 import {
   renderForwardedBlockedNotice, renderForwardedPromotedNotice, renderSubagentQuestionnaireOutput, renderSubagentTurnOutput,
 } from "../lib/workbench/subagent/subagent-output";
@@ -72,6 +72,8 @@ export interface RemoteSubagentNetwork {
 }
 
 const PARENT_AGENT_NAME = "parent agent";
+/** Families are shallow; a longer walk up means stale records loop. */
+const MAX_ANCESTRY = 32;
 /** Handover never crosses folders, so these children propose their own work under the default workflow. */
 const subagentContext = (name: string, workbenchOrigin: string | null): WorkbenchMessageContext => ({
   subagentName: name, workbenchOrigin, workflowIds: ["default"],
@@ -139,16 +141,20 @@ export default class WorkbenchRemoteSubagents {
     workbenchOrigin: string | null;
     /** Tell a local thread at its next input, without waking it. */
     notice(threadId: WorkbenchThreadId, text: string): void;
+    /** Whether a forwarded subagent below this local thread, here or elsewhere, needs the user. */
+    descendantsAsking(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<boolean>;
     log: ProcessLogPort;
   }) {
     // Each lifecycle change of a child whose parent lives elsewhere wakes that parent's waits on its daemon.
     const reported = new Map<WorkbenchThreadId, string>();
     this.#stops.push(ports.threadState.subscribe((_projectId, entry) => {
-      if (entry.entryKind !== "subagent" || !entry.parentDaemonId) return;
+      if (entry.entryKind !== "subagent") return;
       const key = `${entry.lifecycle.kind}:${entry.lifecycle.settled}:${entry.forwarded}`;
       if (reported.get(entry.threadId) === key) return;
       reported.set(entry.threadId, key);
-      this.notifyParent(entry);
+      // A forwarded grandchild here asking moves the attention of its ancestor's parent elsewhere too.
+      if (entry.parentDaemonId) this.notifyParent(entry);
+      else if (entry.forwarded) this.reportUpward(entry.parentThreadId);
     }));
     for (const [changes, notice] of [[ports.gitWaits, "claim-wait"], [ports.compaction, "compaction"]] as const) {
       if (changes) this.#stops.push(changes.subscribe(threadId => {
@@ -159,6 +165,24 @@ export default class WorkbenchRemoteSubagents {
         });
       }));
     }
+  }
+
+  /**
+   * A forwarded descendant of `threadId` changed whether it needs the user: the first ancestor here (itself included) whose
+   * parent lives elsewhere tells that parent's daemon.
+   */
+  reportUpward(threadId: WorkbenchThreadId) {
+    void (async () => {
+      for (let id: WorkbenchThreadId | null = threadId, depth = 0; id && depth < MAX_ANCESTRY; depth++) {
+        const resolved = await this.ports.resolveThread(id);
+        const entry: WorkbenchThreadSidebarEntry | null = resolved ? await this.ports.threadState.getEntry(resolved.projectId, id) : null;
+        if (entry?.entryKind !== "subagent") return;
+        if (entry.parentDaemonId) return this.notifyParent(entry);
+        id = entry.parentThreadId;
+      }
+    })().catch(error => {
+      if (!this.#notices.signal.aborted) this.ports.log({ source: "SUBAGENT", subject: "forwarded attention upward notice", status: "failed", error });
+    });
   }
 
   /** A change that moves no lifecycle (claim waits, compaction) still wakes the parent's waits. */
@@ -385,9 +409,12 @@ export default class WorkbenchRemoteSubagents {
     return outcome.text ?? "Settled.";
   }
 
-  /** Turns a remote child into a top-level thread on its own daemon; ending the relationship stays with the caller. */
-  async forward(caller: RemoteSubagentCaller, record: WorkbenchSubagentRelationship, forwarded: boolean, signal: AbortSignal) {
-    await this.ports.network.family(caller, record.location!.daemonId, { kind: "childForward", threadId: record.threadId, forwarded }, signal);
+  /** Forwards a remote child on its own daemon or takes it back; `adoptChildren` confirms its own subagents move to the caller. */
+  async forward(caller: RemoteSubagentCaller, record: WorkbenchSubagentRelationship, forwarded: boolean, adoptChildren: boolean,
+    signal: AbortSignal) {
+    await this.ports.network.family(caller, record.location!.daemonId, {
+      kind: "childForward", threadId: record.threadId, forwarded, ...adoptChildren ? { adoptChildren: true as const } : {},
+    }, signal);
   }
 
   /**
@@ -487,7 +514,7 @@ export default class WorkbenchRemoteSubagents {
   }
 
   async createForRemoteParent(caller: RemoteCaller, call: Extract<RemoteCall, { kind: "subagentCreate" }>) {
-    if (!WorkbenchAgentNameSchema.safeParse(call.name).success) throw new Error(AGENT_NAME_ERROR);
+    if (!isChoosableAgentName(call.name)) throw new Error(AGENT_NAME_ERROR);
     const project = await this.ports.resolveProject(call.projectId);
     if (project.daemonProject) throw new Error("Subagents cannot be created in a daemon's own project from another daemon.");
     const profile = (await this.ports.profiles()).profiles.find(candidate => candidate.id === call.profileId);
@@ -531,9 +558,11 @@ export default class WorkbenchRemoteSubagents {
       if (working) this.#endedTurnNotes.delete(threadId);
       const rendered = !thread ? null : pending ? renderSubagentQuestionnaireOutput(thread, pending.request) : renderSubagentTurnOutput(thread, entry.lifecycle);
       const compacting = await this.ports.compaction?.isCompacting(threadId) ?? false;
+      const descendantsAsking = entry.forwarded && await this.ports.descendantsAsking(resolved.projectId, threadId);
       return {
         threadId, lifecycle: entry.lifecycle, activityAt: entry.activityAt, pinned: entry.forwarded, needsInteraction: Boolean(pending),
         ...compacting ? { compacting } : {},
+        ...descendantsAsking ? { descendantsAsking: true as const } : {},
         claimWait: working ? this.ports.gitWaits?.read(threadId) ?? null : null,
         output: rendered === null ? null : [rendered, note].filter(Boolean).join("\n\n"),
       };

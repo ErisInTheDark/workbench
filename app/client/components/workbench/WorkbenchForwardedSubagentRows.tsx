@@ -1,54 +1,35 @@
 /*
  * Exports:
- * - useForwardedSubagentIds: a parent row's forwarded children in its own folder, from its listing member's row; keeps its
- *   identity until they change.
- * - default WorkbenchForwardedSubagentRows: a parent row grouped with its forwarded subagents held under it (its own folder's
- *   and those in other folders or on other daemons its summary names, each shown while its own summary is forwarded), their details
- *   read from the subagent tab details setting; those not needing attention can tuck behind a centred toggle that opens
- *   upward and remembers being opened. The holder, each row and the parent's styling ease in and out as subagents come,
- *   go or change place. Each row opens its subagent view and carries the shared subagent menu (unforward, promote, settle);
- *   a task slice's run wears its pennant instead and only copies its id.
+ * - default WorkbenchForwardedSubagentRows: a top-level row grouped with every forwarded descendant it holds, at any depth, in
+ *   any folder or on any daemon, flat under it (walked through their summaries), their details read from the subagent tab
+ *   details setting; those not needing attention can tuck behind a centred toggle that opens upward and remembers being
+ *   opened. The holder, each row and the parent's styling ease in and out as subagents come, go or change place. Each row
+ *   opens the subagent's own view and carries the shared subagent menu (status, unforward, promote, settle); a task slice's
+ *   run wears its pennant instead and only copies its id.
  */
 "use client";
 
-import {
-  useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode,
-} from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
-import type { WorkbenchThreadListing } from "workbench-shared/types";
-import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
-import type { WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import { createLogicalExistingThreadRoute, isWorkbenchThreadTargetSelected } from "workbench-shared/workbench/navigation/workbench-route";
 import {
-  getWorkbenchThreadSettlementHold, gitArcPreventsThreadSettlement, type WorkbenchThreadRouteTarget,
+  getThreadEntryRouteTarget, getWorkbenchThreadSettlementHold, gitArcPreventsThreadSettlement, type WorkbenchThreadRouteTarget,
 } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkbenchThreadSidebarThreadRow } from "workbench-shared/workbench/thread/thread-sidebar-row";
 import { useWorkbenchProjectNavigation } from "../../workbench/navigation/use-workbench-project-navigation";
+import { forwardedSubagentTree } from "../../workbench/thread/forwarded-subagent-tree";
 import { useControlState } from "../ui/control-state";
 import { fittingCount } from "../ui/fitting-count";
 import { subagentMenuItems, TaskSliceRunMark } from "./subagent-menu-items";
+import { threadStatusControlGroup } from "./thread-lifecycle-controls";
+import { getThreadStopIntent } from "./thread-row-actions";
 import { useThread } from "./use-thread";
-import WorkbenchClientContext, { useWorkbenchClientController } from "./workbench-client-context";
+import { useWorkbenchClientController } from "./workbench-client-context";
 import WorkbenchThreadListItem from "./WorkbenchThreadListItem";
 import WorkbenchThreadSidebarActionsProvider from "./WorkbenchThreadSidebarActions";
 import { describeThreadEntry } from "./thread-entry-presentation";
 
-const NONE: readonly WorkbenchThreadId[] = [];
-const EMPTY_SUBSCRIBE = () => () => undefined;
-const NO_MEMBERS: WorkbenchThreadListing["members"] = {};
-
-export function useForwardedSubagentIds(parentThreadId: string | null) {
-  const store = useContext(WorkbenchClientContext)?.mounted?.threadSidebar ?? null;
-  const getMembers = useCallback(() => store?.getListing?.().members ?? NO_MEMBERS, [store]);
-  const members = useSyncExternalStore(store?.subscribeListing ?? EMPTY_SUBSCRIBE, getMembers, getMembers);
-  const kept = useRef<readonly WorkbenchThreadId[]>(NONE);
-  return useMemo(() => {
-    const next = (parentThreadId ? Object.values(members).flatMap(({ ref }) => ref.kind === "thread" && ref.threadId === parentThreadId
-      && ref.row.entryKind === "thread" && ref.row.forwardedSubagents?.length ? [ref.row.forwardedSubagents] : [])[0] : undefined) ?? NONE;
-    if (!areDeeplyEqual(kept.current, next)) kept.current = next;
-    return kept.current;
-  }, [members, parentThreadId]);
-}
+const NONE: readonly string[] = [];
 
 type SubagentRow = Extract<WorkbenchThreadSidebarThreadRow, { entryKind: "subagent" }>;
 type Located = NonNullable<ReturnType<typeof useThread.summary>>;
@@ -132,10 +113,16 @@ function ForwardedSubagentRow({ currentTarget, forwarded }: {
   const actions = WorkbenchThreadSidebarActionsProvider.useActions();
   const { row, facts } = forwarded.summary;
   const projectId = forwarded.location.projectId;
-  const target: WorkbenchThreadRouteTarget = { kind: "subagent", parentThreadId: row.parentThreadId, threadId: row.threadId };
+  const target = getThreadEntryRouteTarget(row);
   const settleable = (row.lifecycle.kind === "completed" || row.lifecycle.kind === "stopped")
     && !gitArcPreventsThreadSettlement(row.gitArc) && !getWorkbenchThreadSettlementHold(facts);
   const runsTaskSlice = Boolean(facts.runsTaskSlice);
+  const act = (intent: Parameters<NonNullable<typeof controls>["threadAction"]>[1], failure: string) => {
+    if (!controls) return;
+    void controls.threadAction(row.threadId, intent).catch((error: unknown) => {
+      actions.reportError(error instanceof Error ? error.message.slice(0, 500) : failure);
+    });
+  };
   const update = (method: "workbench/thread-state/forward/set" | "workbench/thread-state/settle" | "workbench/thread-state/restore", forwarded?: boolean) => {
     if (!controls) return;
     const request = method === "workbench/thread-state/forward/set"
@@ -156,13 +143,13 @@ function ForwardedSubagentRow({ currentTarget, forwarded }: {
           items: subagentMenuItems({
             forwarded: true, runsTaskSlice, settleable, settled: false, threadId: row.threadId,
             onForward: next => update("workbench/thread-state/forward/set", next),
-            onPromote: () => {
-              if (!controls) return;
-              void controls.threadAction(row.threadId, { kind: "promote" }).catch((error: unknown) => {
-                actions.reportError(error instanceof Error ? error.message.slice(0, 500) : "The subagent could not be promoted.");
-              });
-            },
+            onPromote: () => act({ kind: "promote" }, "The subagent could not be promoted."),
             onSettlement: settled => update(settled ? "workbench/thread-state/settle" : "workbench/thread-state/restore"),
+            status: threadStatusControlGroup({
+              entry: row,
+              onStatus: status => act({ kind: "status", status }, "The subagent's status could not be saved."),
+              onStop: () => act(getThreadStopIntent(row), "The subagent could not be stopped."),
+            }),
           }),
         }}
         detailsSurface="subagentTabs"
@@ -249,13 +236,17 @@ const PARENT_MOTION_CLASS_NAME = `
 `;
 
 /**
- * Children this parent may hold forwarded: its own folder's forwarded ones from its row, then its children in other folders
- * or on other daemons from its summary, whose own summaries say whether they are forwarded.
+ * Every forwarded descendant this top-level thread holds, at any depth, in tree order. Each round leases the summaries the
+ * walk visited and walks again once they arrive, until no new thread appears.
  */
-function useCandidateSubagentIds(parentThreadId: string | null) {
-  const local = useForwardedSubagentIds(parentThreadId);
-  const elsewhere = useThread.summary(parentThreadId)?.summary.facts.subagentsElsewhere ?? NONE;
-  return useMemo(() => elsewhere.length ? [...new Set([...local, ...elsewhere])] : local, [local, elsewhere]);
+function useForwardedDescendants(parentThreadId: string | null) {
+  const [needed, setNeeded] = useState<readonly string[]>(parentThreadId ? [parentThreadId] : NONE);
+  const located = useThread.summaries(needed);
+  const byId = new Map(located.flatMap((entry, index) => entry ? [[needed[index]!, entry] as const] : []));
+  const tree = parentThreadId ? forwardedSubagentTree(parentThreadId, threadId => byId.get(threadId)?.summary ?? null) : null;
+  const nextNeeded = tree?.needed ?? NONE;
+  if (nextNeeded.join("\n") !== needed.join("\n")) setNeeded(nextNeeded);
+  return (tree?.forwarded ?? NONE).flatMap(threadId => byId.get(threadId) ?? []);
 }
 
 export default function WorkbenchForwardedSubagentRows({ currentTarget, parentThreadId, renderParent }: {
@@ -264,8 +255,7 @@ export default function WorkbenchForwardedSubagentRows({ currentTarget, parentTh
   /** The parent's own row, given the classes and style its row container takes while it holds subagents. */
   renderParent: (container: { className: string; style?: CSSProperties }) => ReactNode;
 }) {
-  const ids = useCandidateSubagentIds(parentThreadId);
-  const located = useThread.summaries(ids);
+  const located = useForwardedDescendants(parentThreadId);
   const [tuckOpen, setTuckOpen] = useControlState(`forwarded-tucked:${parentThreadId}`, false);
   const forwarded = located.filter((entry): entry is Forwarded => entry?.summary.row.entryKind === "subagent"
     && entry.summary.row.forwarded && !entry.summary.row.lifecycle.settled);

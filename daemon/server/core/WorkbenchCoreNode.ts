@@ -333,6 +333,7 @@ function createWorkbenchCoreFeature(
     keepsAppliedProfile: threadId => threadHandoffs.keepsAppliedProfile(threadId),
     refreshThread: (harness, target) => continuations.refresh(harness, target),
     listSubagents: (projectId) => collaboration.subagents.listRelationships(projectId),
+    adoptChildren: (projectId, threadId) => collaboration.subagents.adoption.adoptChildren(projectId, threadId),
     log: logProcess,
     resolveProjectById: (projectId) => projectCatalog.resolveProjectById(projectId),
     resolveProjectFromCwd: (cwd, options) => projectCatalog.resolveAgentEndpointProjectFromCwd(cwd, options),

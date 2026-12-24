@@ -779,6 +779,26 @@ test("a thread owner lease holds until its last holder releases", async context 
   assert.equal(client.threadOwnerFor(threadId), null);
 });
 
+test("a thread's loaded summary locates it without an owner lookup or listed row", async context => {
+  const fixture = createWorkspaceClientFixture();
+  const socket = await fixture.open();
+  const client = WorkbenchClient({ workspace: fixture.workspace });
+  context.after(() => { client.dispose(); fixture.dispose(); });
+  const threadId = WorkbenchThreadIdSchema.parse(crypto.randomUUID());
+  assert.ok(client.threadSummaries);
+  context.after(client.threadSummaries.subscribe(threadId, () => {}));
+  const summaries = await socket.request("workspace/observe", 0, request => request.params.query.kind === "threadSummaries");
+  await socket.observation(summaries, { kind: "threadSummaries", phase: "current", failure: null, data: {
+    [threadId]: { location: { daemonId, projectId: otherFolder }, logicalProjectId: logicalId, summary: { facts: {}, row: {
+      entryKind: "thread", title: "forwarded", activityAt: 1, provider: "codex", threadId,
+      metadata: { archived: false, pinned: false, snoozed: false },
+      lifecycle: { kind: "needsAttention", reason: "noActiveTurn", settled: false },
+    } } },
+  } });
+  assert.equal(ownerOf(socket, threadId), undefined);
+  assert.equal(client.threadOwnerFor(threadId)?.projectId, otherFolder);
+});
+
 test("viewing a thread browses the thread's own folder over the folder the url last chose", async context => {
   const warnings: string[] = [];
   context.mock.method(console, "warn", (message: string) => warnings.push(message));

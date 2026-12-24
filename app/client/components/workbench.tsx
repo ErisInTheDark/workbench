@@ -40,7 +40,9 @@ import { projectFolderOptions } from "workbench-shared/workbench/project/project
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import { isSvgFile } from "workbench-shared/workbench/project/tree-utils";
 import { preferredTaskLaunchTarget } from "workbench-shared/workbench/project/workbench-project-projection";
-import type { WorkbenchThreadRouteTarget as WorkbenchThreadTarget } from "workbench-shared/workbench/thread/thread-state";
+import {
+  getThreadEntryRouteTarget, type WorkbenchThreadRouteTarget as WorkbenchThreadTarget,
+} from "workbench-shared/workbench/thread/thread-state";
 import { useThread } from "./workbench/use-thread";
 import type { WorkbenchThreadSidebarRow as WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-sidebar-row";
 import { useWorkbenchAppRpc } from "../workbench/app/WorkbenchAppRpcContext";
@@ -291,20 +293,22 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
     projects: explorer.projects,
     selectedProjectIds: selectionProjectIds,
   }), [attachedDaemonId, displayedLogicalProjects, explorer.projects, selectionProjectIds]);
-  const routeProviderTarget = route.view === "thread" && route.threadTarget?.kind === "provider" ? route.threadTarget : null;
-  const routeSubagent = useThread.subagent(routeProviderTarget?.threadId ?? null, workbenchClient);
+  const routeExistingTarget = route.view === "thread"
+    && (route.threadTarget?.kind === "provider" || route.threadTarget?.kind === "subagent") ? route.threadTarget : null;
+  const routeSubagent = useThread.subagent(routeExistingTarget?.kind === "provider" ? routeExistingTarget.threadId : null, workbenchClient);
+  const routeRow = useThread.summary(routeExistingTarget?.threadId ?? null)?.summary.row ?? null;
+  // A route follows the thread's current role: a managed child opens as its tab in its parent's view, everyone else
+  // (forwarded children included) as its own view, so links made before a forward or unforward still land right.
+  const routeWantedTarget = routeRow ? getThreadEntryRouteTarget(routeRow)
+    : routeSubagent && routeExistingTarget ? {
+      kind: "subagent" as const, parentThreadId: ThreadReferenceSchema.parse(routeSubagent.parentThreadId), threadId: routeExistingTarget.threadId,
+    } : null;
   useEffect(() => {
-    if (route.view !== "thread" || route.threadTarget?.kind !== "provider") return;
-    const providerTarget = route.threadTarget;
-    const relationship = routeSubagent;
-    const parentThreadId = relationship ? ThreadReferenceSchema.parse(relationship.parentThreadId) : null;
-    if (!relationship || !parentThreadId) return;
+    if (!routeExistingTarget || !routeWantedTarget) return;
+    if (routeWantedTarget.kind === routeExistingTarget.kind && (routeWantedTarget.kind !== "subagent"
+      || routeExistingTarget.kind === "subagent" && routeWantedTarget.parentThreadId === routeExistingTarget.parentThreadId)) return;
     const ownerProjectId = route.threadOwnerProjectId || route.projectId;
-    const target = {
-      kind: "subagent" as const,
-      parentThreadId,
-      threadId: providerTarget.threadId,
-    };
+    const target = routeWantedTarget;
     if (route.logical) {
       navigateToRoute(createLogicalExistingThreadRoute(route.logical.projectId, target), { replace: true });
       return;
@@ -314,7 +318,7 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
       : ownerProjectId === route.projectId
         ? createThreadRoute(route.projectId, target)
         : createPinnedThreadRoute(route.projectId, ownerProjectId, target), { replace: true });
-  }, [routeSubagent, navigateToRoute, route]);
+  }, [routeExistingTarget, routeWantedTarget, navigateToRoute, route]);
   const currentProjectDisplayName = currentProject
     ? `${currentProject.name || currentProject.id}${currentProject.kind === "workspace" ? " workspace" : ""}`
     : null;
@@ -748,14 +752,14 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
   }, [route.threadTarget, isThreadViewReady]);
   const renderThreadTooltipDetails = useCallback((entry: WorkbenchThreadSidebarEntry) => {
     if (entry.entryKind === "draft") return null;
-    const threadId = entry.threadId;
-    const rootThreadId = entry.entryKind === "subagent" ? entry.parentThreadId : threadId;
+    const target = getThreadEntryRouteTarget(entry);
+    const rootThreadId = target.kind === "subagent" ? target.parentThreadId : target.threadId;
     return (
       <WorkbenchThreadTooltipDetails
         materialized={materializedThreadRootIds.has(rootThreadId)}
         fallbackProjectId={activeProjectId}
-        threadId={threadId}
-        parentThreadId={entry.entryKind === "subagent" ? entry.parentThreadId : undefined}
+        threadId={entry.threadId}
+        parentThreadId={target.kind === "subagent" ? target.parentThreadId : undefined}
       />
     );
   }, [

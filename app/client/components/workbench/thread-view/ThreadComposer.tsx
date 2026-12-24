@@ -45,7 +45,7 @@ import {
   createWorkbenchThreadRecoveryInput,
   isWorkbenchThreadRecoveryEligible,
 } from "workbench-shared/workbench/thread/thread-recovery-message";
-import { isWorkbenchThreadSettlementAvailable, isWorkbenchThreadSnoozeAvailable, type WorkbenchThreadRouteTarget as WorkbenchThreadTarget } from "workbench-shared/workbench/thread/thread-state";
+import { isWorkbenchFamilyRoot, isWorkbenchThreadSettlementAvailable, isWorkbenchThreadSnoozeAvailable, type WorkbenchThreadRouteTarget as WorkbenchThreadTarget } from "workbench-shared/workbench/thread/thread-state";
 import PrimaryButton from "../../ui/PrimaryButton";
 import IconButton from "../../ui/IconButton";
 import {
@@ -231,7 +231,9 @@ export default function ThreadComposer ({
   const client = useWorkbenchClientController();
   const workspaceClient = client.mounted?.workspace ?? null;
   const networkReach = useNetworkReach();
-  const summary = useThread.summary(sidebarEntry?.entryKind === "thread" ? sidebarEntry.threadId : null);
+  // Threads the user works with directly settle from here: top-level threads and forwarded children.
+  const userThread = isWorkbenchFamilyRoot(sidebarEntry) ? sidebarEntry : null;
+  const summary = useThread.summary(userThread?.threadId ?? null);
   const threadState = useMemo(() => ({ status: thread.status, turns: [...turns] }), [thread.status, turns]);
   const threadLifecycle = sidebarEntry?.lifecycle ?? null;
   const pendingUserInputRequest = questionnaire.getRequest();
@@ -417,8 +419,8 @@ export default function ThreadComposer ({
     hasPendingUserInputRequest, isActiveThread, isCommentMode, isStopping,
     // A launching draft previews the working thread it becomes, so its control does not swap on handoff.
     canSnooze: isLaunchingDraft || sidebarEntry?.entryKind === "thread" && isWorkbenchThreadSnoozeAvailable(sidebarEntry),
-    canSettle: Boolean(client.controls && summary && sidebarEntry?.entryKind === "thread"
-      && isWorkbenchThreadSettlementAvailable(sidebarEntry, summary.summary.facts)),
+    canSettle: Boolean(client.controls && summary && userThread
+      && isWorkbenchThreadSettlementAvailable(userThread, summary.summary.facts)),
     isApprovalBlocked,
     shiftKey: isShiftPressed,
     snoozed: sidebarEntry?.entryKind === "thread" && sidebarEntry.metadata.snoozed,
@@ -535,10 +537,10 @@ export default function ThreadComposer ({
     setError("");
     try {
       if (action === "settle") {
-        if (sidebarEntry?.entryKind !== "thread") throw new Error("The thread is no longer available.");
-        const accepted = await client.controls?.threadAction(sidebarEntry.threadId, { kind: "settle" });
+        if (!userThread) throw new Error("The thread is no longer available.");
+        const accepted = await client.controls?.threadAction(userThread.threadId, { kind: "settle" });
         if (!accepted) throw new Error("The thread changed before it could be settled.");
-        onThreadSettled?.({ kind: "provider", threadId: sidebarEntry.threadId }, projectId);
+        onThreadSettled?.({ kind: "provider", threadId: userThread.threadId }, projectId);
       } else if (action === "snooze") {
         await threadController.actions.snooze(questionnaireRequestKey || undefined);
       } else {

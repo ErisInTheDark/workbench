@@ -38,6 +38,7 @@ function fixture() {
     reserveSubagent: async (record) => repository.reserve(record),
     activateSubagent: async (parent, reservation, record) => repository.activate(parent, reservation, record),
     removeSubagent: async (parent, identifier) => { repository.remove(parent, identifier); },
+    renameSubagent: async (threadId, name, at) => { repository.renameChild(threadId, name, at); },
     setRemoteSubagentSettled: async (parent, threadId, settledAt) => repository.setRemoteSettled(parent, threadId, settledAt),
     writeSubagentRoster: async (threadId, siblings) => { repository.writeRoster(threadId, siblings); },
     readSubagentRoster: async threadId => repository.readRoster(threadId),

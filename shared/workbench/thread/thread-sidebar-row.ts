@@ -9,8 +9,9 @@
  * - WorkbenchThreadSidebarRowSnapshotSchema/WorkbenchThreadSidebarRowSnapshot: one project's unarchived rows plus its archived count.
  * - WorkbenchProjectThreadRowSidebars: client store collection of row snapshots.
  * - projectSidebarRow: strip a full entry (or re-project a row) to its lean row.
+ * - forwardedAskingAncestors: threads below which a forwarded subagent needs the user, at any depth, here or elsewhere.
  * - projectSidebarRowSnapshot: lean rows for one project's sidebar: no archived threads and no subagents, whose active
- *   claims, forwarded ids and forwarded attention fold onto their parents, as does attention from forwarded children elsewhere.
+ *   claims fold onto their parents and whose forwarded attention, at any depth here or elsewhere, folds onto the top row.
  * - sidebarRowKey: stable row identity shared by every delta hop.
  * - coarseActivity: ten-second activity timestamps for observations.
  */
@@ -50,14 +51,11 @@ export const WorkbenchThreadSidebarRowVersionSchema = z.literal(2);
 const ThreadRowSchema = WorkbenchThreadSidebarEntryVariants.thread.omit(heavy)
   .extend({
     ...lean, subagentClaims: WorkbenchSidebarSubagentClaimsSchema.optional(),
-    /** Its unsettled forwarded subagents in its own folder, which the sidebar lists under it; others ride its summary's `subagentsElsewhere`. */
-    forwardedSubagents: z.array(WorkbenchThreadIdSchema).min(1).optional(),
-    /** A subagent forwarded under this row needs attention, so the row stays in the active list while it works. */
+    /** A forwarded subagent below this row, at any depth, needs attention, so the row stays in the active list while it works. */
     forwardedAttention: z.literal(true).optional(),
   }).strict()
   .transform(settleWorkbenchQuestionnaireWait);
 const SubagentRowSchema = WorkbenchThreadSidebarEntryVariants.subagent.omit(heavy).extend(lean).strict()
-  .superRefine(WorkbenchThreadSidebarEntryVariants.refineSubagent)
   .transform(settleWorkbenchQuestionnaireWait);
 export const WorkbenchThreadSidebarRowSchema = z.preprocess(fromLegacySidebarEntry, z.discriminatedUnion("entryKind", [
   WorkbenchThreadSidebarEntryVariants.draft, ThreadRowSchema, SubagentRowSchema,
@@ -128,32 +126,46 @@ function leanRow(entry: Exclude<RowSource, { entryKind: "draft" }>): WorkbenchTh
   } as WorkbenchThreadSidebarRow;
 }
 
-/** What a parent row carries for its direct subagents, which never list as rows of their own. */
+/** What a parent row carries for its subagents, which never list as rows of their own. */
 interface SubagentFold {
   subagentClaims?: WorkbenchSidebarSubagentClaims;
-  forwardedSubagents?: Extract<WorkbenchThreadSidebarRow, { entryKind: "subagent" }>["threadId"][];
   forwardedAttention?: true;
 }
 
 /**
- * Direct subagents' active claims and forwarded children per parent, plus parents whose forwarded child elsewhere needs the
- * user; null when there is nothing to fold (an already-folded snapshot re-projects as it is).
+ * Threads below which a forwarded, unsettled subagent needs the user, at any depth: ancestors of such subagents among
+ * `entries`, plus each of `askingElsewhere` (threads whose forwarded descendant in another folder or on another daemon asks)
+ * and its ancestors.
+ */
+export function forwardedAskingAncestors(entries: readonly RowSource[], askingElsewhere: ReadonlySet<string>) {
+  const subagents = new Map<string, Extract<RowSource, { entryKind: "subagent" }>>();
+  for (const entry of entries) if (entry.entryKind === "subagent") subagents.set(entry.threadId, entry);
+  const asking = new Set<string>();
+  const markFrom = (threadId: string | undefined) => {
+    for (let id = threadId; id !== undefined && !asking.has(id); id = subagents.get(id)?.parentThreadId) asking.add(id);
+  };
+  for (const id of askingElsewhere) markFrom(id);
+  for (const entry of subagents.values()) {
+    if (entry.forwarded && !entry.lifecycle.settled && entry.lifecycle.kind === "needsAttention") markFrom(entry.parentThreadId);
+  }
+  return asking;
+}
+
+/**
+ * Direct subagents' active claims per parent, plus rows a forwarded descendant needing the user keeps active; null when
+ * there is nothing to fold (an already-folded snapshot re-projects as it is).
  */
 function subagentFoldsByParent(entries: readonly RowSource[], askingElsewhere: ReadonlySet<string>) {
   if (!askingElsewhere.size && !entries.some(entry => entry.entryKind === "subagent")) return null;
   const folds = new Map<string, SubagentFold>();
-  for (const parentThreadId of askingElsewhere) folds.set(parentThreadId, { forwardedAttention: true });
+  for (const threadId of forwardedAskingAncestors(entries, askingElsewhere)) folds.set(threadId, { forwardedAttention: true });
   for (const entry of entries) {
-    if (entry.entryKind !== "subagent") continue;
+    if (entry.entryKind !== "subagent" || entry.gitArc?.phase !== "active") continue;
     const fold = folds.get(entry.parentThreadId) ?? {};
-    if (entry.gitArc?.phase === "active") (fold.subagentClaims ??= []).push({
+    (fold.subagentClaims ??= []).push({
       threadId: entry.threadId, parentThreadId: entry.parentThreadId, name: entry.name, title: entry.title,
       directSubagentIndex: entry.directSubagentIndex, claimCount: getWorkbenchGitArcClaimCounts(entry.gitArc).claimed,
     });
-    if (entry.forwarded && !entry.lifecycle.settled) {
-      (fold.forwardedSubagents ??= []).push(entry.threadId);
-      if (entry.lifecycle.kind === "needsAttention") fold.forwardedAttention = true;
-    }
     folds.set(entry.parentThreadId, fold);
   }
   return folds;
@@ -164,9 +176,9 @@ const foldedRows = new WeakMap<object, { fold: SubagentFold; row: WorkbenchThrea
 
 function withSubagentFold(row: WorkbenchThreadSidebarRow, fold: SubagentFold = {}) {
   if (row.entryKind !== "thread") return row;
-  const { subagentClaims, forwardedSubagents, forwardedAttention, ...rest } = row;
-  if (areDeeplyEqual({ subagentClaims, forwardedSubagents, forwardedAttention }, {
-    subagentClaims: fold.subagentClaims, forwardedSubagents: fold.forwardedSubagents, forwardedAttention: fold.forwardedAttention,
+  const { subagentClaims, forwardedAttention, ...rest } = row;
+  if (areDeeplyEqual({ subagentClaims, forwardedAttention }, {
+    subagentClaims: fold.subagentClaims, forwardedAttention: fold.forwardedAttention,
   })) return row;
   const held = foldedRows.get(row);
   if (held && areDeeplyEqual(held.fold, fold)) return held.row;

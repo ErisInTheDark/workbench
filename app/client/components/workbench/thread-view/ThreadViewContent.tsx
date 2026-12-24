@@ -10,12 +10,14 @@ import { memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useSt
 
 import type { WorkbenchComposerInputDraft, WorkbenchProjectRoot } from "workbench-shared/types";
 import { ProjectIdSchema, ThreadReferenceSchema } from "workbench-shared/workbench/identity";
+import { createLogicalExistingThreadRoute } from "workbench-shared/workbench/navigation/workbench-route";
 import { isWorkbenchTaskSlicePending } from "workbench-shared/workbench/thread/thread-task-slice";
 import type { ProjectTreeFileCandidate } from "workbench-shared/workbench/project/ProjectTreeFileIndex";
 import type { WorkbenchThreadRouteTarget as WorkbenchThreadTarget } from "workbench-shared/workbench/thread/thread-state";
 import { workbenchThreadTodoReference } from "workbench-shared/workbench/thread/thread-todo";
 import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
 import type { WorkspaceFileLinkRoot } from "../../../workbench/markdown/markdown-links";
+import { useWorkbenchProjectNavigation } from "../../../workbench/navigation/use-workbench-project-navigation";
 import { attachComposerDraftReference } from "../../../workbench/state/draft-persistence";
 import { filterSubagentsByParentThreadId, sortWorkbenchSubagents } from "../../../workbench/thread/thread-subagents";
 import { WorkbenchFeedbackAddressingContext, type WorkbenchFeedbackAddressing } from "../address-feedback-context";
@@ -152,6 +154,7 @@ export default memo(function ThreadViewContent ({
   const relatedThreadsById = rootThread.relatedHeads;
   // Pending slices pin under the transcript, below any pending steers; resolved ones live on their `task slice` call.
   const pendingTaskSlices = (activeThread?.taskSlices ?? []).filter(isWorkbenchTaskSlicePending);
+  const projectHref = useWorkbenchProjectNavigation();
   const taskSliceRunTab = (threadId: string): SubagentTab => {
     const subagent = subagents.find(candidate => candidate.threadId === threadId) ?? null;
     return { id: threadId, isLoading: !subagent, isForwarded: subagent?.forwarded ?? true, placement: null, subagent, suffix: "", thread: relatedThreadsById[threadId] ?? null };
@@ -358,27 +361,27 @@ export default memo(function ThreadViewContent ({
                 machineSettings={machineSettings}
                 autoFocusOnEntry={entryMotion.initialThreadId === activeThreadId}
                 bottomBefore={<>
-                  {activeTarget.kind !== "subagent" ? pendingTaskSlices.map(slice => (
+                  {pendingTaskSlices.map(slice => (
                     <ThreadTaskSlice
                       agentName={activeThread.agentNickname ?? "The agent"}
                       fallbackHarness={activeThread.harness}
-                      getRunHref={threadId => getThreadHref?.({
-                        kind: "subagent", parentThreadId: ThreadReferenceSchema.parse(thread.id), threadId: ThreadReferenceSchema.parse(threadId),
-                      })}
+                      getRunHref={threadId => projectHref(createLogicalExistingThreadRoute(null, {
+                        kind: "provider", threadId: ThreadReferenceSchema.parse(threadId),
+                      }))}
                       key={slice.id}
                       onListModels={threads.listModels}
                       onOpenRun={handleSubthreadSelection}
                       onResolve={outcome => active.actions.resolveTaskSlice(slice.id, outcome)}
                       onStart={(profileId, brief) => active.actions.startTaskSlice(slice.id, profileId, brief)}
                       onStopRun={() => active.actions.stopTaskSliceRun(slice.id)}
-                      parentThreadId={thread.id}
+                      parentThreadId={activeThread.id}
                       projectId={ProjectIdSchema.parse(projectId)}
                       run={slice.runThreadId ? taskSliceRunTab(slice.runThreadId) : null}
                       runName={null}
                       slice={slice}
                       subscribeModelUpdates={threads.subscribeModelUpdates}
                     />
-                  )) : null}
+                  ))}
                   <ThreadViewStatus
                     checkpointCommitActions={checkpointCommitActions}
                     isMessageBoardOpen={isMessageBoardOpen}

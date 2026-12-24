@@ -20,7 +20,7 @@ import {
 } from "workbench-shared/workbench/identity";
 import type { WorkbenchMessageContext } from "workbench-shared/workbench/provider/provider-input";
 import type { WorkbenchQuestionnaireHistoryEntryState, WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-state";
-import { isManagedSubagent, WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
+import { isManagedSubagent, isWorkbenchFamilyRoot, WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
 import { isWorkbenchMcpQuestionnaireRequestKey } from "workbench-shared/workbench/thread/thread-questionnaire-identity";
 import { isWorkbenchUserDecisionRequest } from "workbench-shared/workbench/thread/thread-user-input-requests";
 import { isThreadStatusActive } from "workbench-shared/workbench/thread/thread-runtime-state";
@@ -195,7 +195,7 @@ export default class WorkbenchThreadMessageController {
           senderThreadId: input.senderThreadId,
           userVisibleSimpleVersion: input.userVisibleSimpleVersion,
         },
-        ...(entry?.entryKind === "thread" ? { hold: "user" as const } : {}),
+        ...(isWorkbenchFamilyRoot(entry) ? { hold: "user" as const } : {}),
       });
     })();
     this.requests.add(operation);
@@ -219,7 +219,7 @@ export default class WorkbenchThreadMessageController {
           message: input.message, senderName: input.server, senderThreadId: `mcp:${input.server}`, senderServer: input.server,
           userVisibleSimpleVersion: input.userVisibleSimpleVersion,
         },
-        ...(entry?.entryKind === "thread" ? { hold: "questionnaire" as const } : {}),
+        ...(isWorkbenchFamilyRoot(entry) ? { hold: "questionnaire" as const } : {}),
       });
     })();
     this.requests.add(operation);

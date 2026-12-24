@@ -17,9 +17,7 @@ import type { DraftId, ProjectId, WorkbenchThreadId } from "workbench-shared/wor
 import {
   getThreadSidebarGroup,
   isWorkbenchThreadSettlementAvailable,
-  isWorkbenchThreadStatusProviderOwned,
   isWorkbenchThreadSnoozeAvailable,
-  isWorkbenchSidebarThreadCompletionAvailable,
   type WorkbenchPinnedThreadSummaryEntry,
   type WorkbenchThreadPriority,
   type WorkbenchThreadTarget,
@@ -27,7 +25,6 @@ import {
 import type {
   WorkbenchThreadSidebarRow as WorkbenchThreadSidebarEntry,
 } from "workbench-shared/workbench/thread/thread-sidebar-row";
-import { getNeedsAttentionThreadStatusTone } from "./workbench-thread-status-colors";
 import { getThreadStopIntent, type ThreadRowAction } from "./thread-row-actions";
 import { isLaunchingDraftEntry, isPinnedDraftSummaryEntry, type ThreadListEntry } from "./thread-entry-presentation";
 import {
@@ -39,7 +36,9 @@ import {
   RestoreThreadIcon,
   SnoozedThreadIcon,
 } from "./workbench-icons";
-import { lifecycleControl, THREAD_CONCLUDE_CONTROLS, THREAD_LIFECYCLE_GROUP_LABELS, THREAD_STATUS_CONTROLS } from "./thread-lifecycle-controls";
+import {
+  lifecycleControl, THREAD_CONCLUDE_CONTROLS, THREAD_LIFECYCLE_GROUP_LABELS, threadStatusControlGroup,
+} from "./thread-lifecycle-controls";
 import WorkbenchComposerDraftPresenceProvider from "./WorkbenchComposerDraftPresenceProvider";
 import type { WorkbenchContextMenuDefinition } from "./WorkbenchContextMenuContext";
 import { useWorkbenchClientController } from "./workbench-client-context";
@@ -266,51 +265,21 @@ function WorkbenchThreadSidebarActionsProvider({
     });
 
     if (entry.entryKind === "thread") {
-      const providerOwned = isWorkbenchThreadStatusProviderOwned(entry.lifecycle);
-      const canComplete = isWorkbenchSidebarThreadCompletionAvailable(entry);
-      const selectStatus = (status: "completed" | "needsAttention" | "stopped") => {
-        if (providerOwned && !(status === "completed" && canComplete)) {
-          if (status === "stopped" && controls) {
-            const stopEntry = "pendingQuestionnaire" in entry ? entry
-              : qualifiedRow?.entry.entryKind === "thread" ? qualifiedRow.entry : null;
-            runDragMutation(
-              () => {
-                if (!stopEntry) throw new Error("The thread's current sidebar state is unavailable.");
-                return controls.threadAction(entry.threadId, getThreadStopIntent(stopEntry));
-              },
-              "The thread could not be stopped.",
-            );
-          }
-          return;
-        }
-        if (entry.lifecycle.kind !== status) mutateEntry(entry, ownerProjectId, "status/set", status);
-      };
-      items.push({ id: "status-separator", kind: "separator" }, {
-        closeOnSelect: false,
-        controls: [{
-          checked: entry.lifecycle.kind === "needsAttention",
-          disabled: group === "archived" || entry.lifecycle.kind === "working",
-          ...lifecycleControl(THREAD_STATUS_CONTROLS, "needs-attention"),
-          onSelect: () => selectStatus("needsAttention"),
-          tone: getNeedsAttentionThreadStatusTone(!entry.metadata.snoozed),
-        }, {
-          checked: entry.lifecycle.kind === "completed",
-          disabled: group === "archived" || (providerOwned && !canComplete),
-          ...lifecycleControl(THREAD_STATUS_CONTROLS, "completed"),
-          onSelect: () => selectStatus("completed"),
-          tone: "completed",
-        }, {
-          checked: entry.lifecycle.kind === "stopped",
-          disabled: group === "archived" || (providerOwned && !thread && !source),
-          ...lifecycleControl(THREAD_STATUS_CONTROLS, "stopped"),
-          onSelect: () => selectStatus("stopped"),
-          tone: "stopped",
-        }],
-        id: "status",
-        kind: "control-group",
-        label: THREAD_LIFECYCLE_GROUP_LABELS.status,
-        presentation: "connected",
-      });
+      const stopEntry = "pendingQuestionnaire" in entry ? entry
+        : qualifiedRow?.entry.entryKind === "thread" ? qualifiedRow.entry : null;
+      items.push({ id: "status-separator", kind: "separator" }, threadStatusControlGroup({
+        archived: group === "archived",
+        entry,
+        onStatus: status => mutateEntry(entry, ownerProjectId, "status/set", status),
+        onStop: controls && (thread || source) ? () => runDragMutation(
+          () => {
+            if (!stopEntry) throw new Error("The thread's current sidebar state is unavailable.");
+            return controls.threadAction(entry.threadId, getThreadStopIntent(stopEntry));
+          },
+          "The thread could not be stopped.",
+        ) : undefined,
+        snoozed: entry.metadata.snoozed,
+      }));
     }
 
     // The row that opened this menu leases its summary, so its settlement holds are known here.

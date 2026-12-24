@@ -143,6 +143,7 @@ export function createThreadStateTestDatabase(sqlite = new Database(":memory:"))
       relationships.activate(parent, reservation, record);
     },
     removeSubagent: async (parent, identifier) => { relationships.remove(parent, identifier); },
+    renameSubagent: async (threadId, name, at) => { relationships.renameChild(threadId, name, at); },
     setRemoteSubagentSettled: async (parent, threadId, settledAt) => relationships.setRemoteSettled(parent, threadId, settledAt),
     writeSubagentRoster: async (threadId, siblings) => { relationships.writeRoster(threadId, siblings); },
     readSubagentRoster: async threadId => relationships.readRoster(threadId),

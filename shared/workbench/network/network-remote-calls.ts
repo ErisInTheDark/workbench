@@ -2,10 +2,12 @@
  * Exports:
  * - RemoteCallerSchema/RemoteCaller: the thread behind a relayed call; daemon and hostname are stamped by the relaying app.
  * - SiblingRosterEntrySchema/SiblingRosterEntry: one child of a parent, as the parent last pushed it to a sibling's daemon.
+ * - RemoteAdoptedChildSchema/RemoteAdoptionStepSchema/RemoteAdoptionReservationSchema (and types): a grandchild moving up to its
+ *   grandparent when its forwarded parent is taken back: its record, each step on the adopting daemon, and the reserved place.
  * - RemoteCallSchema/RemoteCall: every call a daemon executes for another daemon's thread, mirror commands and removal
  *   included; anything else is refused.
  * - RemoteCallOutcomeSchema/RemoteCallOutcome: a call's text or data, a denial naming the grant it needs, or a failure.
- * - RemoteChildRowSchema/RemoteChildRow: a remote child's lifecycle, compaction and claim waits as its daemon reports them.
+ * - RemoteChildRowSchema/RemoteChildRow: a remote child's lifecycle, compaction, claim waits and asking descendants as its daemon reports them.
  * - RemoteChildActivitySchema/RemoteChildActivity: a remote child's live activity, derived by its own daemon.
  * - RemoteTakenBackChildSchema/RemoteTakenBackChild: a taken-back child's folder and profile, for the parent's record.
  * - RemoteChildApprovalSchema/RemoteChildApproval: one pending user decision of a remote child: a shown outside-sandbox request or a permission request.
@@ -75,6 +77,26 @@ export const RemoteCommandAuditResultSchema = z.object({
 });
 export type RemoteCommandAuditResult = z.infer<typeof RemoteCommandAuditResultSchema>;
 
+/** A grandchild moving up, as its new parent records it: where it lives and what its relationship shows. */
+export const RemoteAdoptedChildSchema = z.object({
+  threadId: WorkbenchThreadIdSchema, daemonId: DaemonIdSchema, hostname: z.string().max(512), projectId: ProjectIdSchema,
+  cwd: z.string().min(1), title: z.string(), profileId: z.string(), profileName: z.string(), createdAt: z.number().int().nonnegative(),
+}).strict();
+export type RemoteAdoptedChild = z.infer<typeof RemoteAdoptedChildSchema>;
+
+export const RemoteAdoptionStepSchema = z.discriminatedUnion("phase", [
+  z.object({ phase: z.literal("reserve"), name: text, child: RemoteAdoptedChildSchema }).strict(),
+  z.object({ phase: z.literal("commit"), reservationId: z.uuid(), name: text, directSubagentIndex: z.number().int().nonnegative(), child: RemoteAdoptedChildSchema }).strict(),
+  z.object({ phase: z.literal("cancel"), reservationId: z.uuid() }).strict(),
+]);
+export type RemoteAdoptionStep = z.infer<typeof RemoteAdoptionStepSchema>;
+
+/** A reserved place under the adopting parent; `local` when the child lives in that parent's own folder. */
+export const RemoteAdoptionReservationSchema = z.object({
+  reservationId: z.uuid(), name: text, directSubagentIndex: z.number().int().nonnegative(), local: z.boolean(),
+}).strict();
+export type RemoteAdoptionReservation = z.infer<typeof RemoteAdoptionReservationSchema>;
+
 export const RemoteCallSchema = z.discriminatedUnion("kind", [
   /** `wb thread recall [search]` against one granted thread; `query` is the recall URL's search string. */
   z.object({ kind: z.literal("recall"), threadId: WorkbenchThreadIdSchema, search: z.boolean(), query: z.string(), body: z.string().nullable() }).strict(),
@@ -101,8 +123,27 @@ export const RemoteCallSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("childCommandAudit"), threadIds: z.array(WorkbenchThreadIdSchema).min(1), query: RemoteCommandAuditQuerySchema }).strict(),
   /** The children's live activity, answered from their own daemon's stored transcript and workflow facts; only `list` asks. */
   z.object({ kind: z.literal("childActivity"), threadIds: z.array(WorkbenchThreadIdSchema).min(1) }).strict(),
-  /** The parent forwards the child to the user or takes it back, on the child's own daemon. */
-  z.object({ kind: z.literal("childForward"), threadId: WorkbenchThreadIdSchema, forwarded: z.boolean() }).strict(),
+  /**
+   * The parent forwards the child to the user or takes it back, on the child's own daemon; taking back a child with its own
+   * subagents moves them to the parent, and only with `adoptChildren`.
+   */
+  z.object({
+    kind: z.literal("childForward"), threadId: WorkbenchThreadIdSchema, forwarded: z.boolean(), adoptChildren: z.literal(true).optional(),
+  }).strict(),
+  /**
+   * A forwarded child being taken back moves its own subagent to its parent (`parentThreadId`, on the target): `reserve` picks
+   * a free name and tab slot, `commit` records a grandchild living elsewhere, `cancel` frees a reservation that never moved.
+   */
+  z.object({ kind: z.literal("childAdopt"), parentThreadId: WorkbenchThreadIdSchema, step: RemoteAdoptionStepSchema }).strict(),
+  /**
+   * The caller, the child's parent, hands the child to its own parent: the child takes `name` and `directSubagentIndex` under
+   * it; `reservationId` is that parent's reservation when it lives on the child's daemon.
+   */
+  z.object({
+    kind: z.literal("childReparent"), threadId: WorkbenchThreadIdSchema,
+    parent: z.object({ threadId: WorkbenchThreadIdSchema, daemonId: DaemonIdSchema, hostname: z.string().max(512) }).strict(),
+    name: text, directSubagentIndex: z.number().int().nonnegative(), reservationId: z.uuid().optional(), siblings: z.array(SiblingRosterEntrySchema),
+  }).strict(),
   /** The user takes a promoted thread back: it becomes its former parent's subagent again. */
   z.object({
     kind: z.literal("childTakeBack"), threadId: WorkbenchThreadIdSchema, name: text,
@@ -160,6 +201,8 @@ export const RemoteChildRowSchema = z.object({
   needsInteraction: z.boolean(),
   /** The child is compacting in a hidden turn, which moves no lifecycle, so its turn has not ended. */
   compacting: z.boolean().optional(),
+  /** A forwarded subagent below the child, at any depth, needs the user. */
+  descendantsAsking: z.literal(true).optional(),
 }).strict();
 export type RemoteChildRow = z.infer<typeof RemoteChildRowSchema>;
 
