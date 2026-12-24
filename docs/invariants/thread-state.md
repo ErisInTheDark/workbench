@@ -11,7 +11,7 @@
 - Agent status does not end an active sidebar or subagent turn. Apply completed/blocked on matching successful turn completion; stop, failure and pending input take precedence. A subagent's successful turn end without a status completes it. A status belongs to the canonical live turn it was reported from, even before that turn's acceptance lands; re-accepting that turn keeps it.
 - Accepted provider intent wakes the thread, drops any held sidebar questionnaire, and marks the accepted turn working. A subagent's held questionnaire ends only when its parent's message settles it; a forwarded child's moves to its background questionnaires instead, for the user.
 - Relationship-addressed parent messages may settle a child questionnaire.
-- Provider list snapshots seed unknown rows only; a lifecycle with a known turn changes through that turn's events. Snapshots may end only turnless provider-owned lifecycles.
+- Provider list snapshots seed unknown rows only; a lifecycle with a known turn changes through that turn's events. Snapshots may end only turnless provider-owned lifecycles. A provider listing may stop at sessions unchanged since its last complete listing; rows it leaves out keep their state and are never marked unobserved.
 - Settled and archived are placement, not status. Preserve lifecycle presentation.
 - Live claims, required todos and addressed feedback hold settlement; addressed feedback releases only when resolved or detached.
 - Settlement serializes only with Git ownership transfers involving that thread; unrelated Git work never delays it.

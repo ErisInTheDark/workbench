@@ -90,7 +90,8 @@ export interface WorkbenchProviderThreads {
     materialize(threadId: string, turnId: string | null, signal: AbortSignal): Promise<void>;
   };
   create(input: WorkbenchProviderThreadCreate): Promise<ThreadPayload>;
-  list(input: WorkbenchProviderThreadList): Promise<{ data: ThreadPayload[]; nextCursor: string | null }>;
+  /** `partial` pages end a listing that left out older sessions, unchanged since the provider's last finished listing. */
+  list(input: WorkbenchProviderThreadList): Promise<{ data: ThreadPayload[]; nextCursor: string | null; partial?: true }>;
   read(threadId: string, options?: { background?: boolean }): Promise<ThreadPayload>;
   readLatest(threadId: string): Promise<ThreadPayload>;
   latestTurn(threadId: string): Promise<Turn | null>;

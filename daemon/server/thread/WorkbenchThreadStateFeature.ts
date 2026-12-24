@@ -661,15 +661,15 @@ export default class WorkbenchThreadStateFeature {
       await acceptGitArcSnapshot(await readGitArcSnapshot());
     });
     const results = await Promise.all(installedProviderKeys.map(async (harness): Promise<
-      | { entries: WorkbenchObservedThreadEntry[]; harness: WorkbenchHarness }
+      | { entries: WorkbenchObservedThreadEntry[]; complete: boolean; harness: WorkbenchHarness }
       | { failure: WorkbenchThreadReconciliationFailure }
     > => {
       try {
-        const providerEntries = await this.listProviderEntries(harness, project.rootPath, signal, async (entries) => {
+        const listing = await this.listProviderEntries(harness, project.rootPath, signal, async (entries) => {
           const relationships = await this.context.listSubagents(projectId);
           await acceptProviderSnapshot(harness, this.projectProviderEntries(projectId, harness, entries, relationships), { complete: false });
         });
-        return { entries: providerEntries, harness };
+        return { ...listing, harness };
       } catch (error) {
         if (signal.aborted) throw signal.reason ?? new Error("Thread-state reconciliation cancelled.");
         return { failure: { harness, message: error instanceof Error ? error.message : String(error) } };
@@ -678,8 +678,8 @@ export default class WorkbenchThreadStateFeature {
     const completed = results.filter((result): result is Extract<typeof result, { entries: WorkbenchObservedThreadEntry[] }> => "entries" in result);
     await this.context.transitions.run(project.rootPath, async () => {
       const relationships = await this.context.listSubagents(projectId);
-      for (const { entries, harness } of completed) {
-        await acceptProviderSnapshot(harness, this.projectProviderEntries(projectId, harness, entries, relationships), { complete: true });
+      for (const { entries, complete, harness } of completed) {
+        await acceptProviderSnapshot(harness, this.projectProviderEntries(projectId, harness, entries, relationships), { complete });
       }
       await acceptGitArcSnapshot(await readGitArcSnapshot());
     });
@@ -695,6 +695,7 @@ export default class WorkbenchThreadStateFeature {
     const entries: WorkbenchObservedThreadEntry[] = [];
     let cursor: string | null = null;
     let page = 0;
+    let partial = false;
     do {
       if (signal.aborted) throw signal.reason ?? new Error("Thread-state reconciliation cancelled.");
       const read = () => this.provider(harness).threads.list({ cwd: rootPath, cursor, limit: 50, archived: false, background: true });
@@ -704,10 +705,11 @@ export default class WorkbenchThreadStateFeature {
         if (entry) entries.push(entry);
       }
       cursor = typeof result?.nextCursor === "string" && result.nextCursor ? result.nextCursor : null;
+      partial ||= result?.partial === true;
       if (page === 0 && cursor) await acceptFirstPage(entries);
       page += 1;
     } while (cursor);
-    return entries;
+    return { entries, complete: !partial };
   }
 
   private async enqueuePagination<TValue>(operation: () => Promise<TValue>) {

@@ -4,7 +4,8 @@
  *   elsewhere, `custom` registers one, `erased` hides one.
  * - openCodeProviderEndpoints: a provider's API style and base URL; required for `custom`, an override for `extend`.
  * - openCodeProviderModels: models Workbench adds or overrides (`set`), or hides (`erased`).
- * - openCodeProviderSchemaHistory: OpenCode provider config storage history.
+ * - openCodeListingMarks: per native folder, the newest session `time.updated` the last finished session listing saw.
+ * - openCodeProviderSchemaHistory: OpenCode provider storage history.
  */
 import { defineTable, enumText, evolveTable, integer, primaryKey, text } from "workbench-shared/database/schema/schema-definition";
 import { addColumns, createTable, defineSubsystemHistory, defineTableHistory, tableVersion } from "workbench-shared/database/schema/schema-history";
@@ -32,12 +33,20 @@ const modelsV1 = defineTable("opencode_provider_models", {
 }, table => ({ constraints: [primaryKey([table.provider_id, table.model_id])] }));
 const models = evolveTable(modelsV1, { add: { context_window_tokens: integer().nonNegative() } });
 
-const created = <Table extends typeof providers | typeof endpoints>(table: Table) => defineTableHistory({
+const listingMarks = defineTable("opencode_listing_marks", {
+  location_key: text().primaryKey(),
+  newest_updated_at: integer().notNull().nonNegative(),
+});
+
+const created = <Table extends typeof providers | typeof endpoints | typeof listingMarks>(
+  table: Table, schemaVersion: number = releases.openCodeProviderConfig.version,
+) => defineTableHistory({
   current: table,
-  versions: [tableVersion({ schemaVersion: releases.openCodeProviderConfig.version, table, migration: createTable(table) })],
+  versions: [tableVersion({ schemaVersion, table, migration: createTable(table) })],
 });
 const providerHistory = created(providers);
 const endpointHistory = created(endpoints);
+const listingMarkHistory = created(listingMarks, releases.openCodeListingMarks.version);
 const modelHistory = defineTableHistory({
   current: models,
   versions: [
@@ -53,4 +62,5 @@ const modelHistory = defineTableHistory({
 export const openCodeProviders = providerHistory.current;
 export const openCodeProviderEndpoints = endpointHistory.current;
 export const openCodeProviderModels = modelHistory.current;
-export const openCodeProviderSchemaHistory = defineSubsystemHistory([providerHistory, endpointHistory, modelHistory]);
+export const openCodeListingMarks = listingMarkHistory.current;
+export const openCodeProviderSchemaHistory = defineSubsystemHistory([providerHistory, endpointHistory, modelHistory, listingMarkHistory]);

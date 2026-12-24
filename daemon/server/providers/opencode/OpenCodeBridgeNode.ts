@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - default OpenCodeBridgeNode: own OpenCode event subscription, canonical reconciliation, WB thread operations, Workbench's
- *   provider config layer, and the once-per-lifetime turn usage backfill.
+ * - default OpenCodeBridgeNode: own OpenCode event subscription, canonical reconciliation, WB thread operations and their stored
+ *   listing marks, Workbench's provider config layer, and the once-per-lifetime turn usage backfill.
  */
 import ReloadableNode from "../../runtime/ReloadableNode";
 import OpenCodeProvider from "./OpenCodeProvider";
@@ -17,6 +17,8 @@ import { logProcess } from "workbench-shared/process/process-log";
 import { OpenCodePatchObservationSchema } from "./opencode-workbench-rpc";
 import { setTimeout as delay } from "node:timers/promises";
 import type { ClientError } from "@opencode/client";
+import { selectRows, upsertRow } from "workbench-shared/database/workbench-database-statements";
+import { openCodeListingMarks } from "../../lib/workbench/database/schema/opencode-provider-schema";
 
 /** The longest stats range; older turns are never shown, so their usage is not worth recovering. */
 const USAGE_BACKFILL_WINDOW_MS = 365 * 24 * 60 * 60 * 1000;
@@ -111,6 +113,16 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
           deliver(text);
           return "admitted";
         });
+      },
+      listingMarks: {
+        read: async locationKey => (await build.get("database").query(
+          selectRows(openCodeListingMarks, { where: { location_key: locationKey } }),
+        ))[0]?.newest_updated_at ?? null,
+        write: async (locationKey, updatedAt) => {
+          await build.get("database").executeTransaction([upsertRow(openCodeListingMarks,
+            { location_key: locationKey, newest_updated_at: updatedAt },
+            { conflictColumns: ["location_key"], updateColumns: ["newest_updated_at"] })]);
+        },
       },
     });
     const events = new OpenCodeEventController({

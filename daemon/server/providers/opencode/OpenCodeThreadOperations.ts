@@ -2,10 +2,12 @@
  * Exports:
  * - OpenCodeThreadOperationsOptions: provider-local dependencies for native session operations.
  * - OpenCodeNativeActivity: one connection-recovery observation from native session state.
- * - default OpenCodeThreadOperations: own OpenCode thread admission, session relocation and interruption, canonical history, session usage
- *   hydration, and turns OpenCode resumed itself after a restart (reported for the thread's session, interrupted in a session it left).
+ * - default OpenCodeThreadOperations: own OpenCode thread admission, session listings that stop at each folder's stored mark, session
+ *   relocation and interruption, canonical history, session usage hydration, and turns OpenCode resumed itself after a restart
+ *   (reported for the thread's session, interrupted in a session it left).
  */
 import { pathToFileURL } from "node:url";
+import { z } from "workbench-shared/schema";
 import { logProcess } from "workbench-shared/process/process-log";
 import { randomUUID } from "node:crypto";
 import { describeErrorCauseChain } from "workbench-shared/process/error-cause-chain";
@@ -93,7 +95,19 @@ export interface OpenCodeThreadOperationsOptions {
   collectInputContext(
     threadId: WorkbenchThreadId, trigger: WorkbenchContextTrigger, deliver: (text: string) => void, signal: AbortSignal,
   ): Promise<void>;
+  /** Per folder, the newest session `time.updated` the last finished listing saw. */
+  listingMarks: {
+    read(locationKey: string): Promise<number | null>;
+    write(locationKey: string, updatedAt: number): Promise<void>;
+  };
 }
+
+/** A listing's own paging position: OpenCode's cursor, the newest session it has seen, and the mark it stops at. */
+const ListingCursorSchema = z.object({
+  native: z.string(),
+  newest: z.number().nullable(),
+  mark: z.number().nullable(),
+});
 
 interface SessionExecution {
   active: boolean;
@@ -405,16 +419,36 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
     return await this.syncNative(nativeThreadId);
   }
 
-  async list(input: Parameters<WorkbenchProviderThreads["list"]>[0]) {
+  async list(input: Parameters<WorkbenchProviderThreads["list"]>[0]): ReturnType<WorkbenchProviderThreads["list"]> {
     const client = await this.options.acquire();
+    const locationKey = nativeLocationKey(input.cwd);
+    const position = input.cursor
+      ? ListingCursorSchema.parse(JSON.parse(input.cursor))
+      : { native: null, newest: null, mark: await this.options.listingMarks.read(locationKey) };
     const response = await client.session.list({
       directory: input.cwd,
-      cursor: input.cursor ?? undefined,
+      cursor: position.native ?? undefined,
       limit: input.limit,
       order: "desc",
     });
+    // OpenCode orders `desc` by `time.updated`: the first session is the newest, and every one past the mark is unchanged since then.
+    const { mark } = position;
+    const changed = mark === null ? response.data : response.data.filter(session => session.time.updated >= mark);
+    const newest = position.newest ?? changed[0]?.time.updated ?? null;
+    const stopped = changed.length < response.data.length;
+    const next = stopped ? null : response.cursor.next ?? null;
+    const data = await this.listedThreads(changed);
+    if (next !== null) {
+      const cursor: z.infer<typeof ListingCursorSchema> = { native: next, newest, mark };
+      return { data, nextCursor: JSON.stringify(cursor) };
+    }
+    if (newest !== null && (mark === null || newest > mark)) await this.options.listingMarks.write(locationKey, newest);
+    return { data, nextCursor: null, ...(stopped ? { partial: true as const } : {}) };
+  }
+
+  private async listedThreads(sessions: readonly SessionInfo[]) {
     const data = [];
-    for (const session of response.data) {
+    for (const session of sessions) {
       // List snapshots only seed sessions Workbench has no row for; known sessions change through their own events and reads.
       const known = this.options.identities.findNativeThread({
         harness: "opencode", nativeLocation: session.location.directory, nativeThreadId: NativeThreadIdSchema.parse(session.id),
@@ -432,7 +466,7 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
       const identity = await this.syncSession(session, []);
       data.push(await this.readListedThread(identity.threadId));
     }
-    return { data, nextCursor: response.cursor.next ?? null };
+    return data;
   }
 
   async read(threadId: string) {

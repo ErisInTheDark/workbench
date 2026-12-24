@@ -326,6 +326,7 @@ function operations(
     refresh?: OpenCodeManagedSessionController["refresh"];
     workingRecords?: OpenCodeThreadOperationsOptions["readWorkingRecords"];
     collect?: OpenCodeThreadOperationsOptions["collectInputContext"];
+    listingMarks?: OpenCodeThreadOperationsOptions["listingMarks"];
   } = {},
 ) {
   const readPage = lifecycle.readPage ?? (async () => ({
@@ -415,6 +416,7 @@ function operations(
     signal: lifecycle.signal ?? new AbortController().signal,
     readWorkingRecords: lifecycle.workingRecords ?? (async () => []),
     collectInputContext: lifecycle.collect ?? (async () => undefined),
+    listingMarks: lifecycle.listingMarks ?? { read: async () => null, write: async () => undefined },
   });
   return owner;
 }
@@ -486,6 +488,53 @@ test("listing records only sessions Workbench has no stored row for", async () =
   rowStored = true;
   await list();
   assert.equal(records, 1, "a stored session is not recorded again, even when the provider's time differs");
+});
+
+test("a listing pages only sessions changed since the last listing that finished", async () => {
+  const listed = (updated: number) => ({ ...session, id: `changed-${updated}`, time: { created: 1, updated } });
+  let sessions = [5, 4, 3, 2, 1].map(listed);
+  const nativeCursors: Array<string | undefined> = [];
+  let interruptAt: string | null = null;
+  const marks = new Map<string, number>();
+  const owner = operations({
+    session: {
+      list: async ({ cursor }: { cursor?: string }) => {
+        nativeCursors.push(cursor);
+        if (cursor !== undefined && cursor === interruptAt) throw new Error("listing interrupted");
+        const start = cursor ? Number(cursor) : 0;
+        return { data: sessions.slice(start, start + 2), cursor: start + 2 < sessions.length ? { next: String(start + 2) } : {} };
+      },
+    },
+  }, { record: async () => ({ threadId, latestTurnId: null }) }, {}, {
+    readListing: async () => ({ id: threadId, turns: [] }),
+    listingMarks: { read: async key => marks.get(key) ?? null, write: async (key, updatedAt) => { marks.set(key, updatedAt); } },
+  });
+  const listAll = async () => {
+    nativeCursors.length = 0;
+    let cursor: string | null = null;
+    let rows = 0;
+    let partial = false;
+    do {
+      const page = await owner.list({ cwd: "C:/repo", cursor, limit: 2, archived: false, background: true });
+      rows += page.data.length;
+      partial ||= page.partial === true;
+      cursor = page.nextCursor;
+    } while (cursor);
+    return { rows, partial, nativePages: nativeCursors.length };
+  };
+  assert.deepEqual(await listAll(), { rows: 5, partial: false, nativePages: 3 }, "the first listing walks every session");
+  sessions = [6, 5, 4, 3, 2, 1].map(listed);
+  assert.deepEqual(await listAll(), { rows: 2, partial: true, nativePages: 2 },
+    "the next listing stops at the first session older than the newest one the previous listing saw");
+  sessions = [8, 7, 6, 5, 4, 3, 2, 1].map(listed);
+  interruptAt = "2";
+  await assert.rejects(listAll(), /listing interrupted/u);
+  interruptAt = null;
+  assert.deepEqual(await listAll(), { rows: 3, partial: true, nativePages: 2 },
+    "an interrupted listing leaves the mark, so nothing between them is skipped");
+  sessions = [7, 6, 5, 4, 3, 2, 1].map(listed);
+  assert.deepEqual(await listAll(), { rows: 0, partial: true, nativePages: 1 });
+  assert.deepEqual([...marks.values()], [8], "losing the newest session never moves the mark back");
 });
 
 test("latest turn reads stored state without re-recording the live session", async () => {
@@ -632,6 +681,7 @@ test("fails a public read when no OpenCode binding exists", async () => {
     reader: {} as never,
     signal: new AbortController().signal,
     collectInputContext: async () => undefined,
+    listingMarks: { read: async () => null, write: async () => undefined },
   });
   await assert.rejects(owner.read("missing"), /identity is unavailable/u);
 });
