@@ -25,6 +25,7 @@ import {
   type DaemonRequestContext,
   type DaemonRequestHandlers,
   type InstallationUpdatePort,
+  type LanguagePort,
   type ProviderRuntimePort,
   type WorkbenchBrowseSessionPort,
   type WorkbenchDaemonRequestOwners,
@@ -32,6 +33,7 @@ import {
   type WindowsSandboxPort,
   type WebSearchSettingsPort,
 } from "../requests/daemon-request-handler";
+import { languageRequestHandlers } from "../requests/language-handlers";
 import { networkRequestHandlers } from "../requests/network-handlers";
 import { projectRequestHandlers } from "../requests/project-handlers";
 import { providerRequestHandlers } from "../requests/provider-handlers";
@@ -43,6 +45,7 @@ export type { WorkbenchBrowseSessionPort } from "../requests/daemon-request-hand
 
 // Typed so adding a daemon method fails typecheck until it has exactly one handler here.
 const HANDLERS: DaemonRequestHandlers<DaemonHandledMethod> = {
+  ...languageRequestHandlers,
   ...networkRequestHandlers,
   ...projectRequestHandlers,
   ...providerRequestHandlers,
@@ -72,6 +75,7 @@ export default class WorkbenchDaemonRequestController {
   private readonly providerRuntimeRegistrations = new Set<ProviderRuntimePort>();
   private readonly windowsSandboxRegistrations = new Set<WindowsSandboxPort>();
   private readonly webSearchRegistrations = new Set<WebSearchSettingsPort>();
+  private readonly languageRegistrations = new Set<LanguagePort>();
   private readonly context: Omit<DaemonRequestContext, "signal">;
 
   constructor(private readonly owners: WorkbenchDaemonRequestOwners) {
@@ -83,6 +87,7 @@ export default class WorkbenchDaemonRequestController {
       providerRuntimes: () => [...this.providerRuntimeRegistrations].at(-1) ?? null,
       windowsSandbox: () => [...this.windowsSandboxRegistrations].at(-1) ?? null,
       webSearch: () => [...this.webSearchRegistrations].at(-1) ?? null,
+      language: () => [...this.languageRegistrations].at(-1) ?? null,
     };
   }
 
@@ -104,6 +109,10 @@ export default class WorkbenchDaemonRequestController {
   registerWebSearch(port: WebSearchSettingsPort) {
     this.webSearchRegistrations.add(port);
     return () => { this.webSearchRegistrations.delete(port); };
+  }
+  registerLanguage(port: LanguagePort) {
+    this.languageRegistrations.add(port);
+    return () => { this.languageRegistrations.delete(port); };
   }
 
   /** `signal` aborts when the caller cancels; Git arc requests stop their work, other handlers finish regardless. */

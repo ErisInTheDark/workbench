@@ -235,6 +235,11 @@ export interface DaemonRuntimeObjects {
   projectCatalog: WorkbenchProjectCatalogController;
   projectSnapshot: WorkbenchProjectSnapshotController;
   projectFiles: import("./project/WorkbenchProjectFileController").default;
+  /** Each project folder's language session and the shared document drafts it sees. */
+  projectLanguage: {
+    sessions: import("./language/WorkbenchProjectLanguageController").default;
+    documents: import("./language/WorkbenchProjectDocumentController").default;
+  };
   workingTree: import("./git/WorkbenchWorkingTreeController").default;
   gitRuntime: import("./git/WorkbenchGitRuntimeController").default;
   accountLimits: import("./providers/WorkbenchAccountLimitsController").default;

@@ -26,10 +26,12 @@
  * - WORKSPACE_DELTA_METHOD/WorkspaceObservationDeltaSchema/WorkspaceObservationDelta: keyed delta onto one observation revision.
  * - WorkspaceArchivedThreadsSchema/WorkspaceArchivedThreads: paged archived members with per-project totals.
  * - daemonObservationShape/workspaceObservationShape: how each observation kind decomposes into keyed deltas.
- * Queries include live `projectSelection` demand, a thread's `threadVis` sessions and one stored `visSnapshot`.
+ * Queries include live `projectSelection` demand, a document's `projectLanguage` facts, a thread's `threadVis` sessions and one
+ * stored `visSnapshot`.
  */
 import { z } from "workbench-shared/schema";
 import { ProjectFileSnapshotSchema } from "../project/project-file";
+import { LanguageDiagnosticSchema, LanguageDocumentFactSchema, type LanguageDiagnostic } from "../language/project-language";
 import {
   DaemonIdSchema, FolderIdSchema, LogicalProjectIdSchema, ProjectIdSchema, ProjectIdentityKeySchema,
   ThreadReferenceSchema, WorkbenchThreadIdSchema,
@@ -119,6 +121,7 @@ export const DaemonWorkspaceQuerySchema = z.discriminatedUnion("kind", [
   }).strict(),
   z.object({ kind: z.literal("projectTree"), projectId: ProjectIdSchema }).strict(),
   z.object({ kind: z.literal("projectFile"), projectId: ProjectIdSchema, path: z.string().min(1) }).strict(),
+  z.object({ kind: z.literal("projectLanguage"), projectId: ProjectIdSchema, path: z.string().min(1) }).strict(),
   z.object({ kind: z.literal("workingTreeSummary"), projectId: ProjectIdSchema }).strict(),
   z.object({ kind: z.literal("branchPosition"), projectId: ProjectIdSchema, peers: z.array(GitPeerAddressSchema).max(32) }).strict(),
   GitPeerCommitsRequestSchema.extend({ kind: z.literal("branchCommits"), projectId: ProjectIdSchema }).strict(),
@@ -210,6 +213,7 @@ const archivedProject = z.object({
 
 export const DaemonWorkspaceObservationSchema = z.discriminatedUnion("kind", [
   z.object({ ...envelope, kind: z.literal("projectFile"), data: ProjectFileSnapshotSchema.nullable() }).strict(),
+  z.object({ ...envelope, kind: z.literal("projectLanguage"), data: LanguageDocumentFactSchema.nullable() }).strict(),
   z.object({ ...envelope, kind: z.literal("projectSelection") }).strict(),
   z.object({ ...envelope, kind: z.literal("runtime"), data: DaemonReloadDirtEnvelopeSchema.shape.snapshot }).strict(),
   // Null until a daemon owns installation updates; the observation then stays pending.
@@ -290,6 +294,7 @@ export const WorkspaceQuerySchema = z.discriminatedUnion("kind", [
   }).strict(),
   z.object({ kind: z.literal("projectTree"), location: ProjectLocationReferenceSchema }).strict(),
   z.object({ kind: z.literal("projectFile"), location: ProjectLocationReferenceSchema, path: z.string().min(1) }).strict(),
+  z.object({ kind: z.literal("projectLanguage"), location: ProjectLocationReferenceSchema, path: z.string().min(1) }).strict(),
   z.object({ kind: z.literal("workingTreeSummary"), location: ProjectLocationReferenceSchema }).strict(),
   /** The folder's branch against its logical project's other visible folders on other daemons. */
   z.object({ kind: z.literal("gitPeers"), location: ProjectLocationReferenceSchema }).strict(),
@@ -544,6 +549,7 @@ const runtime = z.object({
 
 export const WorkspaceObservationSchema = z.discriminatedUnion("kind", [
   z.object({ ...envelope, kind: z.literal("projectFile"), data: ProjectFileSnapshotSchema.nullable() }).strict(),
+  z.object({ ...envelope, kind: z.literal("projectLanguage"), data: LanguageDocumentFactSchema.nullable() }).strict(),
   z.object({ ...envelope, kind: z.literal("projectSelection") }).strict(),
   z.object({ ...envelope, kind: z.literal("search"), data: WorkspaceSearchResponseSchema,
     sources: z.array(z.object({
@@ -734,6 +740,7 @@ function buildDaemonObservationShape(kind: DaemonWorkspaceObservation["kind"]): 
     case "thread": return { schema, fields: { data: entriesShape(threadObservationObject), runtime: runtimeShape } };
     case "projectTree": return { schema, fields: { project: projectTreeShape } };
     case "projectFile": return { schema, fields: { data: observationShape.object({ schema: ProjectFileSnapshotSchema }) } };
+    case "projectLanguage": return { schema, fields: { data: languageDocumentShape } };
     case "threadVis": return { schema, fields: { data: visThreadShape } };
     case "stats": return { schema, fields: { data: statsDataShape } };
     // A retarget adds and removes whole threads; one thread's change ships only its changed fields.
@@ -779,6 +786,7 @@ function buildWorkspaceObservationShape(kind: WorkspaceObservation["kind"]): Obs
     case "presentation": return { schema, fields: { data: presentationShape } };
     case "projectTree": return { schema, fields: { data: projectTreeShape } };
     case "projectFile": return { schema, fields: { data: observationShape.object({ schema: ProjectFileSnapshotSchema }) } };
+    case "projectLanguage": return { schema, fields: { data: languageDocumentShape } };
     case "threadVis": return { schema, fields: { data: visThreadShape } };
     case "stats": return { schema, fields: { data: statsDataShape } };
     case "threadSummaries": return { schema, fields: { data: observationShape.record(WorkspaceThreadSummarySchema.nullable(), {
@@ -788,6 +796,11 @@ function buildWorkspaceObservationShape(kind: WorkspaceObservation["kind"]): Obs
   }
 }
 
+// A relint ships only the diagnostics it changed.
+const languageDocumentShape = observationShape.object({
+  schema: LanguageDocumentFactSchema,
+  fields: { diagnostics: observationShape.keyed((diagnostic: LanguageDiagnostic) => diagnostic.key, LanguageDiagnosticSchema) },
+});
 const peerCommitsShape = observationShape.object({
   schema: GitPeerCommitsSchema,
   fields: { commits: observationShape.keyed((commit: { commit: string }) => commit.commit, GitPeerCommitSchema) },

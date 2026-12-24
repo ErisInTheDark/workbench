@@ -242,6 +242,16 @@ class WorkbenchDaemonClient {
       reset: (params: WorkbenchDaemonParams<"project/file/reset">) => this.request("project/file/reset", params),
       save: (params: WorkbenchDaemonParams<"project/file/save">) => this.request("project/file/save", params),
     },
+    language: {
+      request: (params: WorkbenchDaemonParams<"project/language/request">, options?: WorkbenchDaemonRequestOptions) =>
+        this.request("project/language/request", params, options),
+      restart: (params: WorkbenchDaemonParams<"project/language/restart">) => this.request("project/language/restart", params),
+    },
+    documents: {
+      open: (params: WorkbenchDaemonParams<"project/document/open">) => this.request("project/document/open", params),
+      edit: (params: WorkbenchDaemonParams<"project/document/edit">) => this.request("project/document/edit", params),
+      discard: (params: WorkbenchDaemonParams<"project/document/discard">) => this.request("project/document/discard", params),
+    },
   };
 
   readonly profiles = {

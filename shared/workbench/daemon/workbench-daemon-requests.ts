@@ -11,6 +11,7 @@ import type { z } from "workbench-shared/schema";
 import { workbenchThreadActions, type WorkbenchThreadActionMap } from "../thread/thread-actions.ts";
 import type { DaemonRequestContract, DaemonRequestRoute } from "./define-daemon-request.ts";
 import { gitDaemonRequests } from "./requests/git-requests.ts";
+import { languageDaemonRequests } from "./requests/language-requests.ts";
 import { projectDaemonRequests } from "./requests/project-requests.ts";
 import { providerDaemonRequests } from "./requests/provider-requests.ts";
 import { settingsDaemonRequests } from "./requests/settings-requests.ts";
@@ -28,6 +29,7 @@ export type { WorkbenchQuestionnaireRespondRequest, WorkbenchQuestionnaireRespon
 
 export const workbenchDaemonRequests = {
   ...gitDaemonRequests,
+  ...languageDaemonRequests,
   ...projectDaemonRequests,
   ...providerDaemonRequests,
   ...settingsDaemonRequests,

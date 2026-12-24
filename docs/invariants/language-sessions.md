@@ -1,0 +1,3 @@
+- Each project folder's language session (one `dxlint lsp`, fronting the project's `.dx` hosted servers) runs on that folder's daemon; browsers send document edits and feature requests and render results, never speak LSP.
+- A document has one daemon-owned shared draft: the first upload wins and edits apply only at its current version.
+- LSP shapes convert to `project-language` types inside `daemon/server/language`; nothing past it sees LSP.

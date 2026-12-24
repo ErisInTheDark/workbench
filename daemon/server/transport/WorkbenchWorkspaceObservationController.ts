@@ -27,6 +27,7 @@ import type WorkbenchThreadIdentityController from "../thread/WorkbenchThreadIde
 import type WorkbenchThreadStateController from "../thread/WorkbenchThreadStateController";
 import type WorkbenchProjectSnapshotController from "../project/WorkbenchProjectSnapshotController";
 import type WorkbenchProjectFileController from "../project/WorkbenchProjectFileController";
+import type WorkbenchProjectLanguageController from "../language/WorkbenchProjectLanguageController";
 import type { WorkbenchReloadDirtSnapshot } from "workbench-shared/reload/workbench-reload";
 import type WorkbenchStatsController from "../stats/WorkbenchStatsController";
 import type WorkbenchWorkingTreeController from "../git/WorkbenchWorkingTreeController";
@@ -118,6 +119,7 @@ export default class WorkbenchWorkspaceObservationController<Client extends obje
     forwardedAttentionElsewhere?: Pick<WorkbenchForwardedAttentionElsewhere, "parentsAsking" | "subscribe">;
     projects: Pick<WorkbenchProjectSnapshotController, "observe" | "getCurrentUpdate">;
     files?: Pick<WorkbenchProjectFileController, "observe">;
+    language?: Pick<WorkbenchProjectLanguageController, "observe">;
     stats?: Pick<WorkbenchStatsController, "observe">;
     workingTree?: Pick<WorkbenchWorkingTreeController, "summary">;
     branchPositions?: Pick<WorkbenchBranchPositionController,
@@ -237,6 +239,19 @@ export default class WorkbenchWorkspaceObservationController<Client extends obje
         });
         observation.stopTree = handle.release;
         this.update(observation, { kind: "projectFile", ...handle.read() });
+        break;
+      }
+      case "projectLanguage": {
+        const language = this.owners.language;
+        if (!language) {
+          this.update(observation, { kind: "projectLanguage", phase: "unavailable", failure: "Language sessions are unavailable.", data: null });
+          break;
+        }
+        const handle = language.observe(request.query.projectId, request.query.path, () => {
+          this.update(observation, { kind: "projectLanguage", phase: "current", failure: null, data: handle.read() });
+        });
+        observation.stopTree = handle.release;
+        this.update(observation, { kind: "projectLanguage", phase: "current", failure: null, data: handle.read() });
         break;
       }
       case "projectTree":
@@ -521,6 +536,7 @@ export default class WorkbenchWorkspaceObservationController<Client extends obje
       };
       case "thread": return { ...envelope, kind: "thread", phase: "pending", failure: null, data: null, runtime: {} };
       case "projectFile": return { ...envelope, kind: "projectFile", phase: "pending", failure: null, data: null };
+      case "projectLanguage": return { ...envelope, kind: "projectLanguage", phase: "pending", failure: null, data: null };
       case "workingTreeSummary": return { ...envelope, kind: "workingTreeSummary", phase: "pending", failure: null, summary: null };
       case "branchPosition": return { ...envelope, kind: "branchPosition", phase: "pending", failure: null, position: null };
       case "branchCommits": return { ...envelope, kind: "branchCommits", phase: "pending", failure: null, data: null };

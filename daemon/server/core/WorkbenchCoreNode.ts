@@ -70,6 +70,7 @@ import WorkbenchTopologyNode from "../runtime/WorkbenchTopologyNode";
 import type WorkbenchReloadDirtController from "../runtime/WorkbenchReloadDirtController";
 import WorkbenchWebSocketNode from "../transport/WorkbenchWebSocketNode";
 import WorkbenchVoiceNode from "../voice/WorkbenchVoiceNode";
+import WorkbenchLanguageNode from "../language/WorkbenchLanguageNode";
 import WorkbenchInstallationUpdateNode from "../runtime/WorkbenchInstallationUpdateNode";
 import { createWorktreeGitTransitions } from "../git/worktree-git-transitions";
 import GitArcStorageLayout from "../lib/workbench/git/GitArcStorageLayout";
@@ -860,7 +861,7 @@ function createWorkbenchCoreFeature(
 
 export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects, import("../daemon-runtime-objects").DaemonProviderNotification>()({
   access: "agent",
-  children: [WorkbenchTopologyNode, WorkbenchWebNode, WorkbenchAgentCommandNode, WorkbenchMcpNode, WorkbenchCodexInstructionNode, CodexBridgeNode, OpenCodeBridgeNode, ClaudeBridgeNode, ProviderRuntimeNode, WorkbenchBrowseNode, WorkbenchVoiceNode, WorkbenchInstallationUpdateNode, WorkbenchWebSocketNode],
+  children: [WorkbenchTopologyNode, WorkbenchWebNode, WorkbenchAgentCommandNode, WorkbenchMcpNode, WorkbenchCodexInstructionNode, CodexBridgeNode, OpenCodeBridgeNode, ClaudeBridgeNode, ProviderRuntimeNode, WorkbenchBrowseNode, WorkbenchVoiceNode, WorkbenchLanguageNode, WorkbenchInstallationUpdateNode, WorkbenchWebSocketNode],
   create: (context, { get, run, lease, handoffState, isReplacing, mode }) => {
     const reloadState = handoffState as WorkbenchCoreReloadState | undefined;
     return createWorkbenchCoreFeature(
