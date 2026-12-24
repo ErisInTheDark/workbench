@@ -456,7 +456,9 @@ export default class WorkbenchVisController {
       if (signal.aborted || this.#live.get(live.stored.sessionId) !== live) return;
       this.#watch(live, rendered.inputs);
       // A failed step keeps the previous render; with nothing to keep, an unstyled document is better than none.
-      const replace = rendered.document !== null && (!rendered.failure || !live.state.render);
+      // An identical document keeps the render too, so watch events that change nothing never reload frames.
+      const replace = rendered.document !== null && rendered.document !== live.document
+        && (!rendered.failure || !live.state.render);
       if (replace) live.document = rendered.document;
       live.state = {
         ...live.state,

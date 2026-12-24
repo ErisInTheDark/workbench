@@ -1,7 +1,7 @@
 /*
  * No exports. Builds one .tsx/.jsx vis file for this repository: bundles its default export with React in memory,
  * expands Tailwind variant groups like the app build, compiles the app's Tailwind for it, and prints
- * `{ document, inputs }` to stdout. Writes no files, so it runs in a read-only sandbox.
+ * `{ document, inputs }` to stdout; inputs include the app stylesheets the page's CSS imports. Writes no files, so it runs in a read-only sandbox.
  * With `--kit` (Workbench's kit vis context) the file may live in any project: it imports `workbench/kit`,
  * `workbench/kit/thread`, React and its own relative files, always against Workbench's copies, never repository paths.
  * Any vis file may import skill matcher files, which resolve `workbench-skill` as their bundles do.
@@ -108,8 +108,23 @@ const inputs = Object.keys(bundled.metafile.inputs).filter((input) => !input.sta
 // Class names balance their brackets; an unbalanced code token like `for(var` makes Tailwind read the following
 // candidates as its argument and drop them.
 const candidates = collectTailwindCandidates(script);
+const visPageCss = path.join(app, "client", "components", "vis-kit", "vis-page.css");
+
+/** The project stylesheets a stylesheet pulls in through relative `@import`s, so editing any of them rebuilds the page. */
+async function localCssImports(file: string, seen = new Set<string>()): Promise<string[]> {
+  if (seen.has(file)) return [];
+  seen.add(file);
+  const source = await readFile(file, "utf8");
+  for (const match of source.matchAll(/@import\s+(?:url\()?["']([^"']+)["']/gu)) {
+    const target = match[1]!;
+    if (target.startsWith(".")) await localCssImports(path.resolve(path.dirname(file), target), seen);
+  }
+  return [...seen];
+}
+inputs.push(...(await localCssImports(visPageCss)).map((css) => path.relative(root, css).replaceAll("\\", "/")));
+
 const tailwindInput = [
-  `@import ${JSON.stringify(path.join(app, "client", "components", "vis-kit", "vis-page.css").replaceAll("\\", "/"))};`,
+  `@import ${JSON.stringify(visPageCss.replaceAll("\\", "/"))};`,
   `@source inline(${JSON.stringify(candidates.join(" "))});`,
 ].join("\n");
 const css = await new Promise<string>((resolve, reject) => {

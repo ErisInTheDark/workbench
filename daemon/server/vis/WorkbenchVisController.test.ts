@@ -113,6 +113,7 @@ async function fixture(context: TestContext) {
       if (browse.stopFailure) throw browse.stopFailure;
     },
   };
+  const clock = { now: 100 };
   const create = (componentPreview?: (threadId: string, markup: string, signal: AbortSignal) => Promise<string>): WorkbenchVisController => {
     const controller: WorkbenchVisController = new WorkbenchVisController({
       store,
@@ -131,7 +132,7 @@ async function fixture(context: TestContext) {
       workbenchRoot,
       browse,
       watch: (file, onChange) => { watchers.set(file, onChange); return () => watchers.delete(file); },
-      now: () => 100,
+      now: () => clock.now,
       log: () => undefined,
     });
     current = controller;
@@ -141,7 +142,7 @@ async function fixture(context: TestContext) {
   const start = (controller: WorkbenchVisController) => controller.startSession({
     threadId: "thread", cwd: root, projectId: "project", rootPath: root, path: "mock.html", project: { kind: "caller" },
   });
-  return { root, file, create, start, snapshots, sessions, watchers, css, workbenchRoot, browse };
+  return { root, file, create, start, snapshots, sessions, watchers, css, workbenchRoot, browse, clock };
 }
 
 async function served(controller: WorkbenchVisController, sessionId: string) {
@@ -371,6 +372,21 @@ test("a session's browser opens with it, follows each rebuild, checks its latest
   await controller.endSession(target);
   assert.deepEqual(f.browse.calls, ["open <p>one</p>", "refresh <p>two</p>", "screenshot <p>two</p>", `end ${sessionId}`]);
   await assert.rejects(controller.inspect(target, "snapshot"), /No vis session is live/u);
+  controller.dispose();
+});
+
+test("a rebuild that renders the same document keeps the current render, so frames never reload for it", async context => {
+  const f = await fixture(context);
+  await writeFile(f.file, "<p>one</p>");
+  const controller = f.create();
+  const { sessionId } = await f.start(controller);
+  f.clock.now = 200;
+  f.watchers.get(f.file)!();
+  const session = await until(controller, current => !current.rendering);
+  await Promise.all(f.browse.pending);
+  assert.equal(session.render?.renderedAt, 100, "an unchanged document keeps its render revision");
+  assert.deepEqual(f.browse.calls, ["open <p>one</p>"], "a spurious change event refreshes nothing");
+  assert.equal(await served(controller, sessionId), "<p>one</p>");
   controller.dispose();
 });
 
