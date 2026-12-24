@@ -1,5 +1,5 @@
 /*
- * No exports. Browser entry installs diagnostics and opt-in React Scan before loading and rendering the standalone Workbench browser shell.
+ * No exports. Browser entry installs diagnostics (log forwarding, url change log) and opt-in React Scan before loading and rendering the standalone Workbench browser shell.
  */
 import WorkbenchBrowserLogForwarder from "./WorkbenchBrowserLogForwarder.ts";
 import frontendJavaScriptGeneration, {
@@ -29,14 +29,17 @@ async function start() {
     { createRoot },
     { default: WorkbenchAppBootstrap },
     { installBrowserNavigationEvents },
+    { installRouteChangeLog },
     { default: WorkbenchBrowserApp },
   ] = await Promise.all([
     import("react-dom/client"),
     import("./workbench/app/WorkbenchAppBootstrap.ts"),
     import("./workbench/navigation/browser-navigation.ts"),
+    import("./workbench/navigation/route-change-log.ts"),
     import("./WorkbenchBrowserApp.tsx"),
   ]);
   installBrowserNavigationEvents();
+  installRouteChangeLog(logForwarder);
   const rootElement = document.getElementById("root");
   if (!rootElement) throw new Error("Workbench app root is unavailable.");
   const stylesheetGeneration = getComputedStyle(document.documentElement)

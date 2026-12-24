@@ -1,7 +1,10 @@
 /*
  * Exports:
- * - WorkbenchBrowserLogForwarderOptions/default WorkbenchBrowserLogForwarder: preserve and forward browser warnings, errors, and uncaught failures. Keywords: browser, logging, diagnostics.
+ * - WorkbenchBrowserLogForwarderOptions/default WorkbenchBrowserLogForwarder: preserve and forward browser warnings, errors,
+ *   uncaught failures and structured records to the app log.
  */
+import { CLIENT_LOG_PATH, MAX_CLIENT_LOG_BATCH, type ClientLogEntry, type ClientLogRecord } from "workbench-shared/process/client-log";
+
 export interface WorkbenchBrowserLogForwarderOptions {
   console?: Pick<Console, "error" | "warn">;
   fetcher?: typeof fetch;
@@ -9,15 +12,12 @@ export interface WorkbenchBrowserLogForwarderOptions {
   target?: Pick<Window, "addEventListener" | "removeEventListener">;
 }
 
-interface ClientLogEntry {
-  level: "error" | "warn";
-  message: string;
-}
+type ConsoleLevel = "error" | "warn";
 
 const MAX_DEPTH = 4;
 const MAX_MESSAGE_LENGTH = 8_000;
 const MAX_QUEUE_LENGTH = 500;
-const MAX_BATCH_LENGTH = 100;
+const QUEUE_OVERFLOW = "Client log queue overflowed; further entries were dropped.";
 
 function bounded(value: string) {
   return value.length <= MAX_MESSAGE_LENGTH ? value : `${value.slice(0, MAX_MESSAGE_LENGTH - 14)} [truncated]`;
@@ -116,18 +116,29 @@ export default class WorkbenchBrowserLogForwarder {
     this.enqueue("error", ["Unhandled promise rejection:", (event as PromiseRejectionEvent).reason]);
   };
 
-  private enqueue(level: ClientLogEntry["level"], values: readonly unknown[]) {
+  /** Forward one structured line, logged under its own subject and status. */
+  record(entry: ClientLogRecord) {
+    this.push({
+      ...entry,
+      detail: entry.detail === undefined ? undefined : bounded(entry.detail),
+      trace: entry.trace === undefined ? undefined : bounded(entry.trace),
+    });
+  }
+
+  private enqueue(level: ConsoleLevel, values: readonly unknown[]) {
+    this.push({ level, message: formatValues(values) || "<empty diagnostic>" });
+  }
+
+  private push(entry: ClientLogEntry) {
     if (this.disposed) return;
     if (this.queue.length >= MAX_QUEUE_LENGTH) {
-      if (this.queue.at(-1)?.message !== "Client log queue overflowed; further entries were dropped.") {
-        this.queue[MAX_QUEUE_LENGTH - 1] = {
-          level: "error",
-          message: "Client log queue overflowed; further entries were dropped.",
-        };
+      const last = this.queue.at(-1);
+      if (!last || !("message" in last) || last.message !== QUEUE_OVERFLOW) {
+        this.queue[MAX_QUEUE_LENGTH - 1] = { level: "error", message: QUEUE_OVERFLOW };
       }
       return;
     }
-    this.queue.push({ level, message: formatValues(values) || "<empty diagnostic>" });
+    this.queue.push(entry);
     this.requestFlush();
   }
 
@@ -143,9 +154,9 @@ export default class WorkbenchBrowserLogForwarder {
   private async flush() {
     if (this.flushing || this.disposed || !this.queue.length) return;
     this.flushing = true;
-    const entries = this.queue.splice(0, MAX_BATCH_LENGTH);
+    const entries = this.queue.splice(0, MAX_CLIENT_LOG_BATCH);
     try {
-      const response = await this.fetcher.call(globalThis, "/api/workbench-client-log", {
+      const response = await this.fetcher.call(globalThis, CLIENT_LOG_PATH, {
         body: JSON.stringify({ entries }),
         headers: { "Content-Type": "application/json" },
         keepalive: true,

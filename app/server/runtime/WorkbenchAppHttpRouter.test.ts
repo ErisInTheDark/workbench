@@ -82,10 +82,31 @@ test("admits bounded browser logs under the client domain", async (context) => {
   });
   assert.equal(response.status, 202);
   assert.match(errors[0] ?? "", / client {2}CLIENT browser warning \(hello\)/u);
-  assert.equal((await fetch(`${url}/api/workbench-client-log`, {
-    body: JSON.stringify({ entries: [{ level: "info", message: "nope" }] }),
+  assert.equal((await fetch(`${url}/api/workbench-client-log`, { body: "{", method: "POST" })).status, 400);
+});
+
+test("admits structured browser records and drops only the bad entries of a batch", async (context) => {
+  const lines: string[] = [];
+  const router = await fixtureRouter([], undefined, lines);
+  await router.start();
+  context.after(() => router.close());
+  const server = new HttpServer({ handleRequest: (request, response) => router.handle(request, response), hostname: "127.0.0.1" });
+  context.after(async () => await server.close());
+  const { url } = await server.start();
+  const response = await fetch(`${url}/api/workbench-client-log`, {
+    body: JSON.stringify({ entries: [
+      { level: "info", message: "nope" },
+      { subject: "url replace", status: "replaced", detail: "selection a -> all", trace: "at loadView (WorkbenchClient.ts:895)" },
+    ] }),
+    headers: { "Content-Type": "application/json" },
     method: "POST",
-  })).status, 400);
+  });
+  assert.equal(response.status, 202);
+  assert.deepEqual(await response.json(), { accepted: 1 });
+  const logged = lines.join("");
+  assert.match(logged, /CLIENT url replace replaced \(selection a -> all\)/u);
+  assert.match(logged, /CLIENT url replace .*at loadView \(WorkbenchClient\.ts:895\)/u);
+  assert.doesNotMatch(logged, /nope/u);
 });
 
 test("serves SPA and launch routes while unknown APIs return not found", async (context) => {

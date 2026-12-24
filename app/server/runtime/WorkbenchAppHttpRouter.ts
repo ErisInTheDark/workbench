@@ -9,6 +9,9 @@ import StaticHttpRequestController from "workbench-shared/http/StaticHttpRequest
 import { admitsAppConnection, isForwardedRequest } from "../network/app-ingress.ts";
 import { WORKBENCH_APP_PORT_PATH } from "workbench-shared/http/workbench-app-port";
 import type WorkbenchProcessLogger from "workbench-shared/process/WorkbenchProcessLogger";
+import type { ProcessLogEntry } from "workbench-shared/process/process-log";
+import { CLIENT_LOG_PATH, ClientLogBatchSchema, type ClientLogEntry } from "workbench-shared/process/client-log";
+import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 
 import type { WorkbenchAppPortControl } from "../WorkbenchApp.ts";
 import WorkbenchAppStateRoutes from "../state/workbench-app-state-routes.ts";
@@ -33,10 +36,7 @@ import type WorkbenchNetworkController from "../network/WorkbenchNetworkControll
 import WorkbenchNetworkRoutes from "../network/WorkbenchNetworkRoutes.ts";
 import WorkbenchAppEventSocketController from "./WorkbenchAppEventSocketController.ts";
 
-const CLIENT_LOG_PATH = "/api/workbench-client-log";
 const MAX_CLIENT_LOG_BODY_BYTES = 128_000;
-const MAX_CLIENT_LOG_ENTRIES = 100;
-const MAX_CLIENT_LOG_MESSAGE = 8_000;
 
 function requestKind(pathname: string) {
   if (pathname === "/api/workbench-network/events") return "network stream";
@@ -72,26 +72,14 @@ async function readBoundedJson(request: IncomingMessage): Promise<unknown> {
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
-function parseClientLogs(value: unknown) {
-  if (!value || typeof value !== "object" || Array.isArray(value) || !("entries" in value)) {
-    throw new Error("Client log batch is invalid.");
+/** Console captures log as the browser's warnings and errors; structured records keep their own subject and status. */
+function clientLogEntry(entry: ClientLogEntry): ProcessLogEntry {
+  if ("level" in entry) {
+    return entry.level === "error"
+      ? { source: "CLIENT", subject: "browser", status: "error", error: entry.message }
+      : { source: "CLIENT", subject: "browser", status: "warning", detail: entry.message };
   }
-  const entries = (value as { entries?: unknown }).entries;
-  if (!Array.isArray(entries) || !entries.length || entries.length > MAX_CLIENT_LOG_ENTRIES) {
-    throw new Error("Client log batch has an invalid entry count.");
-  }
-  return entries.map((entry) => {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new Error("Client log entry is invalid.");
-    const record = entry as Record<string, unknown>;
-    if (
-      (record.level !== "warn" && record.level !== "error")
-      || typeof record.message !== "string"
-      || !record.message
-      || record.message.length > MAX_CLIENT_LOG_MESSAGE
-      || Object.keys(record).some((key) => key !== "level" && key !== "message")
-    ) throw new Error("Client log entry is invalid.");
-    return { level: record.level, message: record.message };
-  });
+  return { source: "CLIENT", subject: entry.subject, status: entry.status, detail: entry.detail, trace: entry.trace };
 }
 
 export default class WorkbenchAppHttpRouter {
@@ -316,13 +304,10 @@ export default class WorkbenchAppHttpRouter {
       return;
     }
     try {
-      const entries = parseClientLogs(await readBoundedJson(request));
-      for (const entry of entries) {
-        this.options.logger.log("client", entry.level === "error"
-          ? { source: "CLIENT", subject: "browser", status: "error", error: entry.message }
-          : { source: "CLIENT", subject: "browser", status: "warning", detail: entry.message });
-      }
-      sendJson(response, 202, { accepted: entries.length });
+      const batch = conformToZodSchema(ClientLogBatchSchema, await readBoundedJson(request));
+      if (!batch.success) throw new Error("Client log batch is invalid.");
+      for (const entry of batch.data.entries) this.options.logger.log("client", clientLogEntry(entry));
+      sendJson(response, 202, { accepted: batch.data.entries.length });
     } catch (error) {
       sendJson(response, 400, {
         error: error instanceof Error ? error.message.slice(0, 500) : "Client log request failed.",
