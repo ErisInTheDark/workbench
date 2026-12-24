@@ -17,7 +17,7 @@ import NativeArtifactStage from "workbench-shared/process/NativeArtifactStage";
 import type { WorkbenchDaemonEndpoint } from "workbench-shared/http/workbench-daemon-endpoint";
 import { verifyNativeSidecarArtifact } from "workbench-shared/native/native-sidecar-artifact";
 import { publishDaemonEndpoint } from "workbench-shared/process/workbench-daemon-endpoint";
-import { WORKBENCH_LAUNCHER_ARTIFACT } from "./WorkbenchAgentCliEnvironment";
+import { LAUNCHER_SIDECAR_ARTIFACT } from "workbench-shared/native/native-sidecar-artifacts";
 import WorkbenchAgentCommandController from "./WorkbenchAgentCommandController";
 import WorkbenchAgentCommandLogger from "./WorkbenchAgentCommandLogger";
 import CodexToolsController from "../providers/codex/CodexToolsController";
@@ -135,7 +135,7 @@ test("shell store access crosses HTTP per request rather than inheriting daemon 
   t.after(server.close);
   const dataRoot = path.join(temporary.path, "data");
   await server.publish(dataRoot);
-  const artifact = await verifyNativeSidecarArtifact(path.resolve(import.meta.dirname, "../../.."), WORKBENCH_LAUNCHER_ARTIFACT);
+  const artifact = await verifyNativeSidecarArtifact(path.resolve(import.meta.dirname, "../../.."), LAUNCHER_SIDECAR_ARTIFACT);
   const launcher = await new NativeArtifactStage({ runtimeRoot: dataRoot }).stage({ label: "launcher", executable: artifact });
   for (const scenario of [
     { daemon: "", child: "1", action: "get", allowed: true },

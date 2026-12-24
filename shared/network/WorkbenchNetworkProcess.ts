@@ -6,18 +6,14 @@ import { spawn, type ChildProcessWithoutNullStreams, type SpawnOptionsWithoutStd
 import { logProcess, type ProcessLogPort } from "../process/process-log.ts";
 import { randomUUID } from "node:crypto";
 import type { WorkbenchDaemonDiscovery } from "../http/workbench-daemon-discovery.ts";
-import { nativeSidecarSourceHash, verifyNativeSidecarArtifact, type NativeSidecarArtifact } from "../native/native-sidecar-artifact.ts";
+import { nativeSidecarSourceHash, verifyNativeSidecarArtifact } from "../native/native-sidecar-artifact.ts";
+import { NETWORK_SIDECAR_ARTIFACT } from "../native/native-sidecar-artifacts.ts";
 import type { NativeArtifactStager } from "../process/NativeArtifactStage.ts";
 import {
-  WORKBENCH_NETWORK_PROTOCOL, WorkbenchNetworkCommandSchema, WorkbenchNetworkPipeResponseSchema,
+  WorkbenchNetworkCommandSchema, WorkbenchNetworkPipeResponseSchema,
   type WorkbenchNetworkCommand, type WorkbenchNetworkResult, type WorkbenchNetworkRuntime, type WorkbenchNetworkMember,
   type WorkbenchNetworkConfiguration,
 } from "workbench-shared/http/workbench-network";
-
-const NETWORK_ARTIFACT: NativeSidecarArtifact = {
-  label: "network", buildScript: "build:network", source: "shared/network/native",
-  executable: "workbench-network", protocol: WORKBENCH_NETWORK_PROTOCOL,
-};
 
 export default class WorkbenchNetworkProcess {
   private child: ChildProcessWithoutNullStreams | null = null;
@@ -52,7 +48,7 @@ export default class WorkbenchNetworkProcess {
   }
 
   static async inspect(root: string, stage?: NativeArtifactStager): Promise<string> {
-    return await verifyNativeSidecarArtifact(root, NETWORK_ARTIFACT, stage);
+    return await verifyNativeSidecarArtifact(root, NETWORK_SIDECAR_ARTIFACT, stage);
   }
 
   start() {

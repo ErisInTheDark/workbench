@@ -60,7 +60,8 @@ do not apply timeouts for validation command runs! they own their own timeouts
 2. tests:
 `pnpm test` tests full suite scoped to claims (run this first!)
 `pnpm test -- [<file>...]` tests only the specified files (useful for targeted retests)
-`pnpm test:<network|relay|repo|launcher> [--go <binary>]` runs that go sidecar's tests; use when changing `shared/network/native`, `daemon/relay`, `daemon/repo` or `daemon/launcher`
+<!-- Agents edited sidecar Go sources, ran only the tests, and left `bin/` stale: the host verifies each sidecar's source hash against its manifest and refuses to start network, relay or repo on drift, taking Workbench down. `wb dirt` lists these rebuilds, but agents often skip it. -->
+`pnpm test:<network|relay|repo|launcher> [--go <binary>]` runs that go sidecar's tests; `pnpm build:<same>` republishes its `bin/`. changing non-test `.go`/`go.mod`/`go.sum` in `shared/network/native`, `daemon/relay`, `daemon/repo` or `daemon/launcher` REQUIRES BOTH, build in the same change, `bin/` proposed with the source: stale `bin/` STOPS WORKBENCH STARTING (launcher silently runs the old build). both need outside-sandbox runs (Go downloads modules)
 
 3. expensive scenario tests if necessary:
 note: the following two scenario tests take a LONG time, and should be used for FINAL validation

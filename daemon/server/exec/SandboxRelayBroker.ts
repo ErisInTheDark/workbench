@@ -8,11 +8,12 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer, type AddressInfo, type Server, type Socket } from "node:net";
 import { verifyNativeSidecarArtifact } from "workbench-shared/native/native-sidecar-artifact";
+import { RELAY_SIDECAR_ARTIFACT } from "workbench-shared/native/native-sidecar-artifacts";
 import type { NativeArtifactStager } from "workbench-shared/process/NativeArtifactStage";
 import { logProcess } from "workbench-shared/process/process-log";
 import { readListeningLoopbackPorts } from "./proc-net-listeners";
 import {
-  RELAY_ENV_KEY, RELAY_MESSAGE_BYTES, RELAY_SIDECAR_ARTIFACT, RelayMessageSchema, encodeBrokerMessage, type BrokerMessage,
+  RELAY_ENV_KEY, RELAY_MESSAGE_BYTES, RelayMessageSchema, encodeBrokerMessage, type BrokerMessage,
   type RelayMessage,
 } from "./sandbox-relay-protocol";
 

@@ -16,7 +16,8 @@ import WorkbenchAgentCommandController from "../../../agent/WorkbenchAgentComman
 import CodexToolsController from "../../../providers/codex/CodexToolsController";
 import { NativeThreadIdSchema, WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
 import { WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
-import WorkbenchAgentCliEnvironment, { WORKBENCH_LAUNCHER_ARTIFACT } from "../../../agent/WorkbenchAgentCliEnvironment.ts";
+import WorkbenchAgentCliEnvironment from "../../../agent/WorkbenchAgentCliEnvironment.ts";
+import { LAUNCHER_SIDECAR_ARTIFACT } from "workbench-shared/native/native-sidecar-artifacts";
 import { verifyNativeSidecarArtifact } from "workbench-shared/native/native-sidecar-artifact";
 import NativeArtifactStage from "workbench-shared/process/NativeArtifactStage";
 import {
@@ -707,7 +708,7 @@ before(async () => {
   await publishDaemonEndpoint(path.join(temporaryDataRootPath, "daemon", "runtime.json"), publishedEndpoint);
   // Stage where the root `wb` script looks, as the daemon does.
   launcherPath = await verifyNativeSidecarArtifact(
-    repositoryRoot, WORKBENCH_LAUNCHER_ARTIFACT, new NativeArtifactStage({ runtimeRoot: temporaryDataRootPath }),
+    repositoryRoot, LAUNCHER_SIDECAR_ARTIFACT, new NativeArtifactStage({ runtimeRoot: temporaryDataRootPath }),
   );
 });
 

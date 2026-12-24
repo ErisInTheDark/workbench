@@ -11,7 +11,8 @@ import test, { type TestContext } from "node:test";
 import { verifyNativeSidecarArtifact } from "workbench-shared/native/native-sidecar-artifact";
 import NativeArtifactStage from "workbench-shared/process/NativeArtifactStage";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
-import WorkbenchAgentCliEnvironment, { WORKBENCH_LAUNCHER_ARTIFACT } from "./WorkbenchAgentCliEnvironment";
+import { LAUNCHER_SIDECAR_ARTIFACT } from "workbench-shared/native/native-sidecar-artifacts";
+import WorkbenchAgentCliEnvironment from "./WorkbenchAgentCliEnvironment";
 
 const execFileAsync = promisify(execFile);
 const repositoryRoot = path.resolve(import.meta.dirname, "../../..");
@@ -64,7 +65,7 @@ async function installFixture(temporary: string, dataRoot: string, legacyShimDir
 async function checkoutFixture(root: string, label: string) {
   const launcher = path.join(root, "daemon/launcher/bin", platformLauncher);
   await mkdir(path.dirname(launcher), { recursive: true });
-  await copyFile(await verifyNativeSidecarArtifact(repositoryRoot, WORKBENCH_LAUNCHER_ARTIFACT), launcher);
+  await copyFile(await verifyNativeSidecarArtifact(repositoryRoot, LAUNCHER_SIDECAR_ARTIFACT), launcher);
   await mkdir(path.join(root, "cli"), { recursive: true });
   await writeFile(path.join(root, "cli/dispatch.mjs"), `process.stdout.write(\`${label}:\${process.argv.slice(2).join(" ")}\\n\`);\n`);
   return launcher;
@@ -82,7 +83,7 @@ test("install stages the launcher outside the checkout, puts it first on PATH an
   assert.equal(path.dirname(installed.launcherPath), path.join(temporary, "runtime", "native", "launcher"));
   assert.deepEqual(
     await readFile(installed.launcherPath),
-    await readFile(await verifyNativeSidecarArtifact(repositoryRoot, WORKBENCH_LAUNCHER_ARTIFACT)),
+    await readFile(await verifyNativeSidecarArtifact(repositoryRoot, LAUNCHER_SIDECAR_ARTIFACT)),
   );
   assert.equal(env.PATH?.split(path.delimiter)[0], path.dirname(installed.launcherPath));
   assert.equal(env.WORKBENCH_CHECKOUT_ROOT, repositoryRoot);

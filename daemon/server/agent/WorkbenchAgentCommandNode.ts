@@ -70,6 +70,8 @@ import { WorkbenchNetworkRequestSchema } from "../lib/workbench/commands/network
 import { WebCommandRequestSchema } from "../lib/workbench/commands/web-command-definitions";
 import { HtmlCommandRequestSchema } from "../lib/workbench/commands/html-command-definitions";
 import { WorkbenchReloadOwnershipRequestSchema } from "../lib/workbench/commands/reload-command-definitions";
+import { nativeSidecarStale, type NativeSidecarArtifact } from "workbench-shared/native/native-sidecar-artifact";
+import { NATIVE_SIDECAR_ARTIFACTS, nativeSidecarForSourcePath } from "workbench-shared/native/native-sidecar-artifacts";
 import { instructionPrefixToolAudience } from "../lib/workbench/instructions/instruction-prefix-tool-audience";
 import { fillInstructionSlots } from "../lib/workbench/instructions/instruction-file-generation";
 import path from "node:path";
@@ -914,6 +916,11 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         };
       },
       readReloadDirtSnapshot: () => reloadDirt.getSnapshot(),
+      readStaleNativeBuilds: async () => {
+        const checkout = context.legacyMigrationProjectRoot;
+        const stale = await Promise.all(NATIVE_SIDECAR_ARTIFACTS.map(async sidecar => await nativeSidecarStale(checkout, sidecar) ? [sidecar] : []));
+        return stale.flat().map(({ label, buildScript }) => ({ label, buildScript }));
+      },
       executeReloadOwnership: async (body, signal) => {
         const request = WorkbenchReloadOwnershipRequestSchema.parse(body);
         if (request.action === "owns") {
@@ -934,12 +941,18 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         const checkout = context.legacyMigrationProjectRoot;
         const sourcePaths: string[] = [];
         const outside: string[] = [];
+        const rebuilds = new Map<NativeSidecarArtifact, string[]>();
         for (const absolutePath of absolutePaths) {
           const relative = path.relative(checkout, absolutePath).replace(/\\/gu, "/");
+          const sidecar = nativeSidecarForSourcePath(relative);
           if (!relative || relative.startsWith("../") || path.isAbsolute(relative)) outside.push(absolutePath);
+          else if (sidecar) rebuilds.set(sidecar, [...rebuilds.get(sidecar) ?? [], relative]);
           else sourcePaths.push(relative);
         }
-        return Response.json({ kind: "owners", ...reloadDirt.owners(sourcePaths), outside });
+        return Response.json({
+          kind: "owners", ...reloadDirt.owners(sourcePaths), outside,
+          rebuilds: [...rebuilds].map(([{ label, buildScript }, paths]) => ({ label, buildScript, paths })),
+        });
       },
       requestManagedThread: async (request, signal, lifetimeSignal) => request.method?.startsWith("workbench/thread/")
         ? await threadState.handleManagedThreadRequest(request)

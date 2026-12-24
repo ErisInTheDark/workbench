@@ -1,21 +1,17 @@
 /*
  * Exports:
- * - REPO_SIDECAR_ARTIFACT: committed virtual repository sidecar description.
  * - default WorkbenchRepoProcess: verify, probe and own one cancellable virtual repository sidecar pipe.
  */
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { verifyNativeSidecarArtifact, type NativeSidecarArtifact } from "workbench-shared/native/native-sidecar-artifact";
+import { verifyNativeSidecarArtifact } from "workbench-shared/native/native-sidecar-artifact";
+import { REPO_SIDECAR_ARTIFACT } from "workbench-shared/native/native-sidecar-artifacts";
 import type { NativeArtifactStager } from "workbench-shared/process/NativeArtifactStage";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import { maskUrlCredentials } from "../git/git-url-credentials";
 import {
   VirtualRepoPipeResponseSchema, VirtualRepoProbeSchema, type VirtualRepoAvailability,
 } from "workbench-shared/workbench/repo/virtual-repo-contract";
-
-export const REPO_SIDECAR_ARTIFACT: NativeSidecarArtifact = {
-  label: "repo", buildScript: "build:repo", source: "daemon/repo", executable: "workbench-repo", protocol: 1,
-};
 
 const MAX_LINE_BYTES = 1 << 20;
 

@@ -73,7 +73,10 @@ function adaptResponse({ formatTool = id => `\`${id}\``, httpOk, request, text }
         const scope = isRecord(entry) ? readString(entry, "scope") : "";
         return scope ? [scope] : [];
       }) : [];
-      return succeeded(scopes.join("\n"));
+      const staleBuilds = z.array(NativeRebuildSchema).safeParse(payload?.staleBuilds);
+      const rebuilds = (staleBuilds.success ? staleBuilds.data : [])
+        .map(({ label, buildScript }) => `rebuild: pnpm ${buildScript} (${label} sidecar sources changed)`);
+      return succeeded([...scopes, ...rebuilds].join("\n"));
     }
     case "reload-ownership": {
       const ownership = ReloadOwnershipResponseSchema.safeParse(payload);
@@ -171,8 +174,12 @@ const ReloadOwnerScopeSchema = z.object({
   paths: z.array(z.string()),
   scope: z.string(),
 });
+const NativeRebuildSchema = z.object({ label: z.string(), buildScript: z.string() });
 const ReloadOwnershipResponseSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("owners"), outside: z.array(z.string()), owners: z.array(ReloadOwnerScopeSchema), unowned: z.array(z.string()) }),
+  z.object({
+    kind: z.literal("owners"), outside: z.array(z.string()), owners: z.array(ReloadOwnerScopeSchema), unowned: z.array(z.string()),
+    rebuilds: z.array(NativeRebuildSchema.extend({ paths: z.array(z.string()) })).optional(),
+  }),
   ReloadOwnerScopeSchema.extend({ kind: z.literal("owns"), boundaryPatterns: z.array(z.string()) }),
 ]);
 type ReloadOwnershipResponse = z.infer<typeof ReloadOwnershipResponseSchema>;
@@ -191,6 +198,8 @@ function renderReloadOwnership(response: ReloadOwnershipResponse) {
     ].join("\n");
   }
   const lines = [
+    ...(response.rebuilds ?? []).flatMap(({ buildScript, paths }) =>
+      group(`rebuild with pnpm ${buildScript} (stale bin/ stops Workbench starting):`, paths)),
     ...response.owners.flatMap(owner => group(heading(owner), owner.paths)),
     ...group("no reload scope:", response.unowned),
     ...group("outside the running Workbench checkout:", response.outside),

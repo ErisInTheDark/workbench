@@ -1,6 +1,5 @@
 /*
  * Exports:
- * - RELAY_SIDECAR_ARTIFACT: committed Linux sandbox relay sidecar description.
  * - RELAY_ENV_KEY: environment variable carrying one command's broker address and token into the relay.
  * - RELAY_MESSAGE_BYTES: longest newline-delimited message either side accepts.
  * - RelayMessageSchema/RelayMessage: what a relay sends on its control connection or as a data connection's first line.
@@ -8,11 +7,6 @@
  * Mirrors `daemon/relay/protocol.go`.
  */
 import { z } from "workbench-shared/schema";
-import type { NativeSidecarArtifact } from "workbench-shared/native/native-sidecar-artifact";
-
-export const RELAY_SIDECAR_ARTIFACT: NativeSidecarArtifact = {
-  label: "relay", buildScript: "build:relay", source: "daemon/relay", executable: "workbench-relay", protocol: 1,
-};
 
 export const RELAY_ENV_KEY = "WB_RELAY";
 export const RELAY_MESSAGE_BYTES = 64 * 1024;
