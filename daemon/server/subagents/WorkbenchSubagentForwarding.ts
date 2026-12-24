@@ -6,7 +6,7 @@
  * - renderForwardingNotice: what a subagent is told when it is forwarded or taken back.
  * - default WorkbenchSubagentForwarding: switch a subagent's workflow when it is forwarded (the user's default workflow) or taken
  *   back (the subagent workflow), and tell it at its next input with the new workflow's full text, since its prompt only changes at
- *   its next fresh session.
+ *   its next fresh session; a child whose parent lives elsewhere keeps the default workflow and is only told.
  */
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchThreadId } from "workbench-shared/workbench/identity";
@@ -31,9 +31,10 @@ export function forwardingWorkflow(forwarded: boolean) {
 
 export function renderForwardingNotice(forwarded: boolean, workflowText: string | null) {
   const intro = forwarded
-    ? "Notice: you're now forwarded and using the default workflow below. The user follows you in the sidebar, approves your plans and answers your questions directly; your parent may still message you. You have top-level agents' tools; any missing from your tool list run through mcp_call (server wb)."
-    : "Notice: you're no longer forwarded and are using the subagent workflow below again. Your parent is your approver; report to it by message.";
-  return workflowText ? `${intro}\n\n${workflowText}` : intro;
+    ? "Notice: you're now forwarded. The user follows you in the sidebar, approves your plans and answers your questions directly; your parent may still message you. You have top-level agents' tools; any missing from your tool list run through mcp_call (server wb)."
+    : "Notice: you're no longer forwarded. Your parent manages you again and is your approver; report to it by message.";
+  if (!workflowText) return intro;
+  return `${intro}\n\nYou now use the ${forwarded ? "default" : "subagent"} workflow:\n\n${workflowText}`;
 }
 
 export default class WorkbenchSubagentForwarding {
@@ -54,8 +55,15 @@ export default class WorkbenchSubagentForwarding {
     });
   }
 
-  /** A first sighting switches only when the recorded workflow is still the other side's default. */
+  /**
+   * A first sighting switches only when the recorded workflow is still the other side's default. A child whose parent is in
+   * another folder or on another daemon keeps the default workflow either way, since handover never crosses folders; it is only told.
+   */
   async #reconcile(entry: SubagentEntry, firstSeen: boolean) {
+    if (entry.parentDaemonId) {
+      if (!firstSeen) await this.ports.notify(entry.threadId, renderForwardingNotice(entry.forwarded, null));
+      return;
+    }
     const { to, from } = forwardingWorkflow(entry.forwarded);
     const workflows = await this.ports.readWorkflowIds(entry.threadId);
     if (firstSeen ? !workflows.includes(from) : workflows.includes(to)) return;

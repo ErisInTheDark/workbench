@@ -973,10 +973,10 @@ test("messages and background answers queue as usage-limit holds before the rese
   assert.equal(f.admitted.length, 2, "a refused resume holds nothing");
 });
 
-test("only a stopped sidebar thread with no live turn awaits its user's resume; a live turn means it already resumed", async () => {
-  const awaits = async (entryKind: "thread" | "subagent", lifecycle: "stopped" | "completed", live: boolean | null) => {
+test("only a stopped user-facing thread with no live turn awaits its user's resume; a live turn means it already resumed", async () => {
+  const awaits = async (entryKind: "thread" | "subagent", lifecycle: "stopped" | "completed", live: boolean | null, forwarded = false) => {
     const f = fixture();
-    f.owners.state.getCanonicalThreadEntry = async () => ({ entryKind, lifecycle: { kind: lifecycle, settled: false } }) as never;
+    f.owners.state.getCanonicalThreadEntry = async () => ({ entryKind, forwarded, lifecycle: { kind: lifecycle, settled: false } }) as never;
     f.provider.threads.latestTurn = async () => (live === null ? null : { id: "wb-turn" }) as never;
     f.provider.threads.isTurnLive = async () => live === true;
     return await f.controller.awaitsResume("wb-thread");
@@ -986,6 +986,7 @@ test("only a stopped sidebar thread with no live turn awaits its user's resume; 
   assert.equal(await awaits("thread", "stopped", true), false, "a message right behind a resume steers its turn");
   assert.equal(await awaits("thread", "completed", false), false);
   assert.equal(await awaits("subagent", "stopped", false), false, "a stopped subagent stays wakeable by its parent");
+  assert.equal(await awaits("subagent", "stopped", false, true), true, "only the user stops a forwarded child, so only the user resumes it");
 });
 
 test("selecting another provider escapes its usage limit: messages go through instead of queuing", async () => {

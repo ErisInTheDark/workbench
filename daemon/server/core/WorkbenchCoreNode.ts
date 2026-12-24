@@ -35,7 +35,7 @@ import WorkbenchCoreNetworkFeature from "./WorkbenchCoreNetworkFeature";
 import createWorkbenchCoreTaskSlices from "./WorkbenchCoreTaskSlices";
 import type WorkbenchTaskSliceController from "../thread/WorkbenchTaskSliceController";
 import WorkbenchProjectCreationController from "../project/WorkbenchProjectCreationController";
-import { getManagedSubagentName, WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
+import { getManagedSubagentName, isManagedSubagent, WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
 import { WorkbenchThreadEventHold } from "workbench-shared/workbench/thread/thread-event-hold";
 import WorkbenchHarnessController from "../providers/WorkbenchHarnessController";
 import WorkbenchDaemonRequestController from "../transport/WorkbenchDaemonRequestController";
@@ -260,7 +260,7 @@ function createWorkbenchCoreFeature(
         };
       }
       if (!hasWorkbenchToolReferences(message.message)) return message;
-      const subagent = Boolean(messageContext?.subagentName) || (await lookup.entry(threadId))?.entryKind === "subagent";
+      const subagent = Boolean(messageContext?.subagentName) || isManagedSubagent(await lookup.entry(threadId));
       return { ...message, message: await threadInstructions.renderAgentText(message.message, { harness, subagent }) };
     },
     holdAgentMessage: async (threadId, message) => await threadActions.holdAgentMessage(threadId, message),

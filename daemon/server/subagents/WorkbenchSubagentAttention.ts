@@ -22,8 +22,8 @@ export interface WorkbenchSubagentAttentionPorts {
   readLatest(threadId: WorkbenchThreadId): Promise<{ turns: Turn[] }>;
   /** Message the child's parent as the child, wherever the parent lives. */
   tellParent(input: { childThreadId: WorkbenchThreadId; message: string; userVisibleSimpleVersion: string }): Promise<void>;
-  /** Tell the child's parent at its next input, without waking it. */
-  noticeParent(entry: SubagentEntry, text: string): void;
+  /** Tell the child's parent, wherever it lives, at its next input without waking it; `asks` is the question's first line. */
+  noticeParent(entry: SubagentEntry, asks: string | null): void;
   /** A forwarded child running the user's task slice, which its parent cannot reach. */
   sealed(entry: SubagentEntry): Promise<boolean>;
   log: ProcessLogPort;
@@ -72,8 +72,7 @@ export default class WorkbenchSubagentAttention {
     if (await this.ports.sealed(entry)) return;
     const request = entry.lifecycle.kind === "needsAttention" && entry.lifecycle.reason === "pendingInput"
       ? await this.ports.pendingRequest(entry) : null;
-    const asks = request ? ` (asks: ${JSON.stringify(firstLine(questionText(request)))})` : "";
-    this.ports.noticeParent(entry, `Notice: forwarded subagent ${entry.name} is blocked${asks}. Read it with thread_recall --thread ${entry.threadId}; message ${entry.name} if you can unblock it.`);
+    this.ports.noticeParent(entry, request ? firstLine(questionText(request)) : null);
   }
 
   dispose() {

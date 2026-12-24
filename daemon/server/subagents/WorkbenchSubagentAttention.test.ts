@@ -26,7 +26,7 @@ const question: WorkbenchUserInputRequest = {
 function harness(requests: Record<string, WorkbenchUserInputRequest>, sealedNames: string[] = []) {
   let listener: ((projectId: string, entry: WorkbenchThreadSidebarEntry) => void) | null = null;
   const told: Array<{ childThreadId: string; message: string }> = [];
-  const noticed: Array<{ name: string; text: string }> = [];
+  const noticed: Array<{ name: string; asks: string | null }> = [];
   let settle!: () => void;
   const attention = new WorkbenchSubagentAttention({
     subscribe: next => { listener = next; return () => { listener = null; }; },
@@ -34,7 +34,7 @@ function harness(requests: Record<string, WorkbenchUserInputRequest>, sealedName
       ? requests[entry.lifecycle.requestKey] ?? null : null,
     readLatest: async () => ({ turns: [] }),
     tellParent: async input => { told.push(input); settle?.(); },
-    noticeParent: (entry, text) => { noticed.push({ name: entry.name, text }); settle?.(); },
+    noticeParent: (entry, asks) => { noticed.push({ name: entry.name, asks }); settle?.(); },
     sealed: async entry => sealedNames.includes(entry.name),
     log: () => undefined,
   });
@@ -101,13 +101,13 @@ test("a forwarded child's question or block is one quiet notice, never a waking 
   await flush();
   assert.deepEqual(told, [], "forwarded children never wake their parent");
   assert.equal(noticed.length, 1, "repeated publishes of the same question are one notice");
-  assert.match(noticed[0]!.text, /Kiko is blocked \(asks: "Which oracle case next\?"\)/u);
+  assert.deepEqual(noticed[0], { name: "Kiko", asks: "Which oracle case next?" });
   publish(child("Kiko", { kind: "working", settled: false }, { forwarded: true }));
   sent = delivered();
   publish(child("Kiko", { kind: "needsAttention", reason: "blocked", settled: false }, { forwarded: true }));
   await sent;
   assert.equal(noticed.length, 2, "a later block is a new notice");
-  assert.doesNotMatch(noticed[1]!.text, /asks/u);
+  assert.equal(noticed[1]!.asks, null);
 });
 
 test("a child running the user's task slice tells its parent nothing", async () => {

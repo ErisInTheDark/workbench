@@ -119,6 +119,10 @@ export const RemoteCallSchema = z.discriminatedUnion("kind", [
   }).strict(),
   /** A remote child tells its parent's daemon that its lifecycle changed, waking the parent's waits. */
   z.object({ kind: z.literal("childChanged") }).strict(),
+  /** A forwarded remote child is blocked on the user; its parent's daemon writes the parent's quiet notice from its own records. */
+  z.object({ kind: z.literal("childBlocked"), asks: z.string().max(200).nullable() }).strict(),
+  /** The user promotes a forwarded remote child: its parent's daemon ends the relationship before the child becomes a top-level thread. */
+  z.object({ kind: z.literal("childPromoted") }).strict(),
   /** A remote child's `wb subagent queue|dequeue`, executed by its parent's daemon. */
   z.object({ kind: z.literal("queue"), parentThreadId: WorkbenchThreadIdSchema, body: json }).strict(),
   /** The caller settled: drop every grant it holds on the target, and every replica it mirrors there. */

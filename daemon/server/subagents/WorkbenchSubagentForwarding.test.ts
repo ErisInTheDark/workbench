@@ -26,9 +26,9 @@ function harness(recorded: Record<string, string[]>) {
     notify: async (threadId, text) => { notices.push({ threadId, text }); settle?.(); },
     log: () => undefined,
   });
-  const publish = (name: string, forwarded: boolean, settled = false) => listener!("project", {
+  const publish = (name: string, forwarded: boolean, settled = false, parentDaemonId?: string) => listener!("project", {
     entryKind: "subagent", threadId: WorkbenchThreadIdSchema.parse(name), name, forwarded,
-    lifecycle: { kind: "working", settled },
+    lifecycle: { kind: "working", settled }, ...parentDaemonId ? { parentDaemonId } : {},
   } as unknown as WorkbenchThreadSidebarEntry);
   const noticed = () => new Promise<void>(resolve => { settle = resolve; });
   const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -47,7 +47,7 @@ test("forwarding switches a child to the default workflow once, and taking it ba
   await flush();
   assert.deepEqual(events, ["reset:kiko", "switch:kiko:default:-"]);
   assert.equal(notices.length, 1);
-  assert.match(notices[0]!.text, /now forwarded and using the default workflow below[^]*\n\ndefault workflow text$/u);
+  assert.match(notices[0]!.text, /now forwarded[^]*default workflow text$/u);
   told = noticed();
   publish("kiko", false);
   await told;
@@ -65,4 +65,22 @@ test("a reload's first sighting switches only a forwarded child still on the sub
   await flush();
   assert.deepEqual(events, ["reset:nova", "switch:nova:default:-"]);
   assert.deepEqual(notices.map(notice => notice.threadId), ["nova"]);
+});
+
+test("a child whose parent lives elsewhere keeps the default workflow and is only told when forwarded or taken back", async () => {
+  const { events, notices, publish, noticed, flush } = harness({ dee: ["default"] });
+  publish("dee", false, false, "daemon-b");
+  await flush();
+  let told = noticed();
+  publish("dee", true, false, "daemon-b");
+  await told;
+  told = noticed();
+  publish("dee", false, false, "daemon-b");
+  await told;
+  await flush();
+  assert.deepEqual(events, [], "handover never crosses folders, so its workflow stays the default one");
+  assert.equal(notices.length, 2);
+  assert.match(notices[0]!.text, /now forwarded/u);
+  assert.doesNotMatch(notices[0]!.text, /workflow text/u);
+  assert.match(notices[1]!.text, /no longer forwarded/u);
 });

@@ -27,6 +27,7 @@ import {
   renderSubagentTurnOutput,
   renderSubagentWaitResultOutput,
   renderSubagentYieldOutput,
+  renderForwardedPromotedNotice,
   type SubagentSettleHandover,
   type SubagentSettleReceipt,
 } from "../lib/workbench/subagent/subagent-output";
@@ -114,7 +115,7 @@ export interface WorkbenchSubagentControllerOptions {
   moveTodos?(fromThreadId: WorkbenchThreadId, toThreadId: WorkbenchThreadId): Promise<number[]>;
   messageWaits?: Pick<WorkbenchMessageWaitController, "isWaitingFor" | "subscribePending">;
   gitWaits?: Pick<WorkbenchGitArcWaitController, "read" | "subscribe">;
-  /** One way into a top-level thread for a forwarded child in this folder, when the user promotes it; refuses settled children. */
+  /** One way into a top-level thread for a forwarded child here, when the user promotes it; refuses settled children. */
   promoteThread?(threadId: WorkbenchThreadId): Promise<void>;
   /** Children's user decisions (approvals and permission questionnaires): read and settle a child's, and ask the user on a parent's thread. */
   decisions?: {
@@ -1119,20 +1120,27 @@ export default class WorkbenchSubagentController {
 
   /**
    * The user promotes a forwarded child on this daemon from the sidebar: one way, it becomes a top-level thread and leaves
-   * its parent, freeing its name. The parent hears at its next input.
+   * its parent, freeing its name. The parent hears at its next input. A parent in another folder or on another daemon owns the
+   * relationship, so its daemon ends it first; an unreachable one changes nothing.
    */
   async promoteForUser(projectId: ProjectId, threadId: WorkbenchThreadId) {
     const entry = await this.threadState?.getEntry(projectId, threadId);
     if (entry?.entryKind !== "subagent" || !entry.forwarded) throw new Error("Only forwarded subagents can be promoted.");
+    if (entry.lifecycle.settled) throw new Error("only an unsettled subagent can be promoted.");
+    if (!this.promoteThread) throw new Error("Promotion is unavailable in this runtime.");
+    if (entry.parentDaemonId) {
+      await this.requireRemote().endForPromotion(entry);
+      await this.promoteThread(threadId);
+      return;
+    }
     const record = (await this.subagentStore.getOwnedMany(entry.parentThreadId, projectId, [threadId]))?.[0];
-    if (!record || record.location) throw new Error("Only subagents on this daemon can be promoted here.");
+    if (!record) throw new Error(`Subagent ${entry.name} has no parent record here.`);
     if (await this.sealedRun(record.parentThreadId, record.threadId)) {
       throw new Error(`Subagent ${record.name} runs a task slice; resolve the slice instead.`);
     }
-    if (!this.promoteThread) throw new Error("Promotion is unavailable in this runtime.");
     await this.promoteThread(record.threadId);
     await this.subagentStore.remove(record.parentThreadId, record.threadId);
-    this.noticeParent?.(record.parentThreadId, `Notice: the user promoted your forwarded subagent ${record.name} to a top-level thread (${await this.publicThreadId(record.threadId, record.projectId)}); it is no longer your subagent.`);
+    this.noticeParent?.(record.parentThreadId, renderForwardedPromotedNotice(record.name, await this.publicThreadId(record.threadId, record.projectId)));
   }
 
   /** Forward one child's user decision (approval or permission request) to the user on this thread, or deny it. */

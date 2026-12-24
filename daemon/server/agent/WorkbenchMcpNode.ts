@@ -109,11 +109,11 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         threadId: request.caller.threadId, turnId: request.turnId, itemId: request.itemId, subject: request.subject,
         confirmBlockUntilUserAvailability: request.confirmBlockUntilUserAvailability,
       }, signal),
-      isSubagentCaller: async caller => {
+      readCallerEntry: async caller => {
         const project = await build.get("projectCatalog").resolveAgentEndpointProjectFromCwd(caller.cwd, { endpointName: "MCP tool audience", ownerThreadId: caller.threadId });
         const identity = threadIdentity.knownThread(caller.threadId);
         if (identity.projectId !== project.project.id) throw new Error("MCP caller ownership does not match its working directory.");
-        return (await threadState.controller.getCanonicalThreadEntry(project.project.id, caller.threadId))?.entryKind === "subagent";
+        return await threadState.controller.getCanonicalThreadEntry(project.project.id, caller.threadId);
       },
       isWorkbenchRootCaller: caller => isSamePath(caller.cwd, context.legacyMigrationProjectRoot),
       isDaemonCaller: caller => isDaemonWorkspacePath(caller.cwd),

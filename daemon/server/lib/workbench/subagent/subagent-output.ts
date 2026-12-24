@@ -1,5 +1,6 @@
 /*
  * Exports:
+ * - renderForwardedBlockedNotice/renderForwardedPromotedNotice: a parent's quiet notices that its forwarded child is blocked or was promoted.
  * - createEmptySubagentQuestionnaireResponse: resolve every pending question without a selection.
  * - renderSubagentQuestionnaireOutput/renderSubagentTurnOutput: render paused and settled WB turns, leading with the lifecycle's thread error or interruption; a user decision (approval or permission) shows what it asks and the parent's forward/deny route.
  * - renderSubagentWaitResultOutput: identify which child triggered a multiplexed wait while preserving singular output.
@@ -26,6 +27,17 @@ import { renderSubagentProfileUsage, type SubagentProfileUsage } from "./subagen
 import type {
   WorkbenchComposerProfile, WorkbenchSubagentActivity, WorkbenchSubagentSummary, WorkbenchUserInputRequest, WorkbenchUserInputResponse,
 } from "workbench-shared/types";
+
+/** A parent's quiet next-input notice that its forwarded child is blocked on the user; `asks` is the question's first line. */
+export function renderForwardedBlockedNotice(name: string, threadId: WorkbenchThreadId, asks: string | null) {
+  const asked = asks ? ` (asks: ${JSON.stringify(asks)})` : "";
+  return `Notice: forwarded subagent ${name} is blocked${asked}. Read it with thread_recall --thread ${threadId}; message ${name} if you can unblock it.`;
+}
+
+/** A parent's next-input notice that the user promoted its forwarded child. */
+export function renderForwardedPromotedNotice(name: string, threadId: WorkbenchThreadId) {
+  return `Notice: the user promoted your forwarded subagent ${name} to a top-level thread (${threadId}); it is no longer your subagent.`;
+}
 
 export function createEmptySubagentQuestionnaireResponse(request: WorkbenchUserInputRequest): WorkbenchUserInputResponse {
   return { answers: Object.fromEntries(request.questions.map((question) => [question.id, { answers: [] }])) };

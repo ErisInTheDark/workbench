@@ -1,7 +1,7 @@
 /*
  * No production exports. Protect that a parent keeps reading its remote children whatever version their daemons run, that a
- * remote child's approvals and permission requests both reach its parent and take their answers back, and that a child's daemon
- * stops a child waiting on its parent before settling it.
+ * remote child's approvals and permission requests both reach its parent and take their answers back, that a child's daemon
+ * stops a child waiting on its parent before settling it, and that a forwarded child's blocks and promotion reach only its own parents.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -72,6 +72,41 @@ test("child activity answers per daemon, keeps a long command, and only trusts e
     assert.deepEqual(activity.get(WorkbenchThreadIdSchema.parse("rowan")), { kind: "unavailable", hostname: "far" });
     assert.deepEqual(activity.get(WorkbenchThreadIdSchema.parse("yuzu")), { kind: "unavailable", hostname: "far" });
     assert.deepEqual(signals.map(used => used === signal), [true, true, true]);
+  } finally {
+    remote.dispose();
+  }
+});
+
+test("a forwarded child elsewhere reaches only its own parents here: blocks are quiet notices, a promotion ends the relationship", async () => {
+  const near = DaemonIdSchema.parse("55555555-5555-4555-8555-555555555555");
+  const records = [child("mira"), { ...child("mira"), location: { ...child("mira").location!, daemonId: near } },
+    { ...child("rowan"), location: { ...child("rowan").location!, settledAt: 5 } }];
+  const removed: string[] = [];
+  const notices: Array<{ threadId: string; text: string }> = [];
+  const remote = new WorkbenchRemoteSubagents({
+    store: {
+      parentsOfRemoteChild: async () => [WorkbenchThreadIdSchema.parse("parent")],
+      list: async () => ({ nextCursor: null, subagents: records }),
+      remove: async (_parent: string, threadId: string) => { removed.push(threadId); },
+    },
+    resolveThread: async () => ({ projectId, harness: "codex" }),
+    notice: (threadId: string, text: string) => { notices.push({ threadId, text }); },
+    threadState: { subscribe: () => () => {} },
+    log: () => {},
+  } as never);
+  const caller = (name: string) => ({ daemonId: far, hostname: "far", threadId: WorkbenchThreadIdSchema.parse(name), title: name });
+  try {
+    await remote.childBlocked(caller("mira"), "Which arrow?");
+    assert.equal(notices.length, 1, "the same thread id on another daemon is another child");
+    assert.equal(notices[0]!.threadId, "parent");
+    assert.match(notices[0]!.text, /mira is blocked \(asks: "Which arrow\?"\)/u);
+    await remote.childBlocked(caller("rowan"), null);
+    assert.equal(notices.length, 1, "a settled child's record no longer speaks for it");
+
+    await remote.childPromoted(caller("mira"));
+    assert.deepEqual(removed, ["mira"]);
+    assert.equal(notices.length, 2);
+    assert.match(notices[1]!.text, /promoted your forwarded subagent mira/u);
   } finally {
     remote.dispose();
   }

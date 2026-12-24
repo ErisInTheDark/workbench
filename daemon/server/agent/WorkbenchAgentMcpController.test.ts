@@ -1259,7 +1259,7 @@ test("child catalogues omit every parent-only tool while retaining child coordin
 test("stale parent-only tools cannot dispatch for a canonical child caller", async () => {
   let dispatches = 0;
   const controller = codexController({
-    ...{ isSubagentCaller: async () => true },
+    readCallerEntry: async () => ({ entryKind: "subagent", forwarded: false }),
     executeCommand: async () => { dispatches++; return Response.json({}); },
     daemonOrigin: "http://127.0.0.1:4500",
     requestCodex: async request => ({ id: request.id ?? null, result: { thread: { cwd: "C:/authoritative" } } }),
@@ -1292,6 +1292,43 @@ test("stale parent-only tools cannot dispatch for a canonical child caller", asy
       assert.equal(result.isError, true, `${name} should reject a canonical child caller`);
     }
     assert.equal(dispatches, 0);
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
+
+test("a forwarded child finds and runs parent-only tools on a session started as a subagent, until taken back", async () => {
+  let forwarded = true;
+  let dispatches = 0;
+  const controller = codexController({
+    readCallerEntry: async () => ({ entryKind: "subagent", forwarded }),
+    executeCommand: async () => { dispatches++; return Response.json({}); },
+    daemonOrigin: "http://127.0.0.1:4500",
+    requestRegistry: new WorkbenchAgentMcpRequestRegistry(),
+    log: () => {},
+    requestCodex: async request => ({ id: request.id ?? null, result: { thread: { cwd: "C:/workspace" } } }),
+  });
+  const server = await startController(controller);
+  const childUrl = new URL(server.url);
+  childUrl.searchParams.set("subagent", "true");
+  const client = await connectClient(childUrl);
+  const search = () => client.callTool({
+    name: "mcp_tools", arguments: { server: "wb", query: "git_arc_propose" }, _meta: { threadId: "native-thread" },
+  });
+  const propose = () => client.callTool({
+    name: "mcp_call", arguments: { server: "wb", tool: "git_arc_propose", arguments: { title: "change files" } }, _meta: { threadId: "native-thread" },
+  });
+  try {
+    assert.match(responseText(await search()), /wb\/git_arc_propose/u);
+    const proposed = await propose();
+    assert.equal(proposed.isError, false, responseText(proposed));
+    assert.equal(dispatches, 1);
+
+    forwarded = false;
+    assert.doesNotMatch(responseText(await search()), /wb\/git_arc_propose/u);
+    assert.equal((await propose()).isError, true);
+    assert.equal(dispatches, 1);
   } finally {
     await client.close();
     await server.close();

@@ -74,6 +74,14 @@ test("the user promotes only forwarded children not running a slice; promotion e
   const removed: string[] = [];
   const promoted: string[] = [];
   const notices: string[] = [];
+  const ended: string[] = [];
+  const elsewhere = { parentDaemonId: "daemon-b", parentHostname: "tower" };
+  const remote = {
+    endForPromotion: async (entry: { name: string }) => {
+      if (entry.name === "unreachable") throw new Error("Its daemon is out of reach.");
+      ended.push(entry.name);
+    },
+  };
   const controller = new WorkbenchSubagentController({
     provider: () => { throw new Error("No provider turn is needed."); },
     stopThread: async () => { throw new Error("No thread stop is needed."); },
@@ -100,6 +108,8 @@ test("the user promotes only forwarded children not running a slice; promotion e
     threadState: {
       getEntry: async (_project, threadId) => ({
         entryKind: "subagent", threadId, parentThreadId, name: threadId, forwarded: threadId !== "managed",
+        lifecycle: { kind: "completed", settled: false },
+        ...threadId === "remote" || threadId === "unreachable" ? elsewhere : {},
       }) as never,
       mutate: async () => ({ accepted: true }),
       subscribe: () => () => {},
@@ -110,6 +120,7 @@ test("the user promotes only forwarded children not running a slice; promotion e
       if (threadId === "broken") throw new Error("only an unsettled subagent can be promoted.");
       promoted.push(threadId);
     },
+    remote: remote as never,
   });
   const id = identitySchemas.WorkbenchThreadIdSchema.parse;
   try {
@@ -123,6 +134,13 @@ test("the user promotes only forwarded children not running a slice; promotion e
     await assert.rejects(controller.promoteForUser(projectId, id("broken")), /only an unsettled/u);
     assert.deepEqual(removed, ["mira"], "a failed or refused promotion keeps the relationship");
     assert.equal(notices.length, 1);
+
+    await controller.promoteForUser(projectId, id("remote"));
+    assert.deepEqual(ended, ["remote"], "a parent elsewhere ends the relationship on its own daemon");
+    assert.equal(promoted.at(-1), "remote");
+    assert.deepEqual(removed, ["mira"], "this daemon holds no record of a parent elsewhere");
+    await assert.rejects(controller.promoteForUser(projectId, id("unreachable")), /out of reach/u);
+    assert.equal(promoted.includes("unreachable"), false, "a parent's daemon that cannot end the relationship leaves the child as it was");
     const tool = await controller.handleRequest({ id: 1, method: "workbench/subagent/promote", params: {
       cwd: "C:/repo", callerThreadId: "parent", threadIds: ["mira"],
     } });
@@ -272,6 +290,7 @@ function crossTakeBackFixture(options: { childProjectId: string | null; family?:
     pendingInputs: async () => [],
     decisions: { pendingFor: async () => [], decide: async () => {} },
     workbenchOrigin: null,
+    notice: () => {},
     log: () => {},
   });
   const controller = new WorkbenchSubagentController({

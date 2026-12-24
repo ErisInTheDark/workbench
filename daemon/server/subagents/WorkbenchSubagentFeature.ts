@@ -19,6 +19,7 @@ import type { AgentEndpointProjectResolver } from "../lib/workbench/project/agen
 import type { JsonRpcRequest, JsonRpcResponse } from "../bridge-types";
 import type WorkbenchComposerProfileStore from "../store/WorkbenchComposerProfileStore";
 import type { SubagentLimitsRead } from "../lib/workbench/subagent/subagent-profile-usage";
+import { renderForwardedBlockedNotice } from "../lib/workbench/subagent/subagent-output";
 import WorkbenchSubagentController from "./WorkbenchSubagentController";
 import WorkbenchSubagentStore from "./WorkbenchSubagentStore";
 import type WorkbenchThreadIdentityController from "../thread/WorkbenchThreadIdentityController";
@@ -139,6 +140,8 @@ export default class WorkbenchSubagentFeature {
       pendingInputs,
       decisions: context.decisions,
       workbenchOrigin: context.workbenchOrigin,
+      notice: (threadId, text) => void context.notify(threadId, text).catch((error: unknown) =>
+        logProcess({ source: "SUBAGENT", subject: `${threadId} remote child notice`, status: "failed", error })),
       log: logProcess,
     });
     this.controller = new WorkbenchSubagentController({
@@ -186,10 +189,12 @@ export default class WorkbenchSubagentFeature {
         return await context.provider(harness).threads.readLatest(threadId);
       },
       tellParent: context.tellParent,
-      // Next-input notices reach only threads on this daemon.
-      noticeParent: (entry, text) => {
-        if (entry.parentDaemonId) return;
-        void context.notify(entry.parentThreadId, text).catch((error: unknown) =>
+      // A parent in another folder or on another daemon writes its notice from its own record of the child.
+      noticeParent: (entry, asks) => {
+        const sent = entry.parentDaemonId
+          ? this.remote.tellBlocked(entry, asks)
+          : context.notify(entry.parentThreadId, renderForwardedBlockedNotice(entry.name, entry.threadId, asks));
+        void sent.catch((error: unknown) =>
           logProcess({ source: "SUBAGENT", subject: `${entry.name} forwarded notice`, status: "failed", error }));
       },
       sealed: entry => this.controller.sealedRun(entry.parentThreadId, entry.threadId),

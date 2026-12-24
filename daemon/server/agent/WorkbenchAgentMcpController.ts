@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - WorkbenchAgentMcpControllerOptions: inject trusted identity resolution, caller audience, cancellation, wait deadlines, hosted-shell approval, mirrored-shell routing, subagent shell policy caps, compaction state, and command execution ports.
+ * - WorkbenchAgentMcpControllerOptions: inject trusted identity resolution, the caller's thread entry (its managed-subagent role is the audience), cancellation, wait deadlines, hosted-shell approval, mirrored-shell routing, subagent shell policy caps, compaction state, and command execution ports.
  * - default WorkbenchAgentMcpController: one MCP generation's short steps (list, call, finish) for typed wb tools, served through the thin ingress, including any Workbench tool found and run at its current schema on server `wb` of `mcp_tools`/`mcp_call`, with its result kept on request, per-caller audience gates, the thread's mode and guards on calls served here (shells and
  *   server `wb` search), wait timeouts with non-error timed-out results, short time caps on a compacting thread's tools and shells, the transcript-free user-message acknowledgement for providers that host it, text-only results for providers whose model reads structured content, oversized results spilled, and the spill noted on the recorded call, except where a code-mode script reads them whole (its shell results naming their structured streams instead of repeating them), plus each audience's served tool specs for prompt-cost accounting and their content fingerprint for prefix staleness.
  */
@@ -21,6 +21,7 @@ import { z } from "workbench-shared/schema";
 import type { WorkbenchHarness } from "workbench-shared/types";
 import { readWorkbenchDeferredCall, WORKBENCH_MCP_SERVER_NAME } from "workbench-shared/workbench/mcp/mcp-server-settings";
 import { ConfirmBlockUntilUserAvailabilityField } from "workbench-shared/workbench/thread/user-availability";
+import { isManagedSubagent } from "workbench-shared/workbench/thread/thread-state";
 import { spillToolResult } from "./workbench-tool-output-spill";
 import {
   BATCH_TURN_INTERRUPTION_TEXT, QUEUED_SHELL_STEER_INTERRUPTION_TEXT, SKIPPED_AFTER_FAILURE_TEXT,
@@ -134,7 +135,8 @@ const COMPACTION_UNCAPPED_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 export interface WorkbenchAgentMcpControllerOptions {
-  isSubagentCaller?: (caller: WorkbenchProviderCaller) => Promise<boolean>;
+  /** The caller's thread entry, whose managed-subagent role gates parent-only tools; null for threads without one. */
+  readCallerEntry?: (caller: WorkbenchProviderCaller) => Promise<{ entryKind: string; forwarded?: boolean } | null>;
   /** Why the caller's current workflow mode denies a tool, or null. */
   readModeToolDenial?: (threadId: string, toolName: string, input?: unknown) => Promise<string | null>;
   /** The caller's tool guards on one call's rendered input: null lets it through, otherwise the refusal. */
@@ -296,7 +298,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
   private readonly injectedExecuteShell: WorkbenchAgentMcpControllerOptions["executeShell"];
   private readonly mirrorShell: WorkbenchAgentMcpControllerOptions["mirrorShell"];
   private readonly runtimeOwner = {};
-  private readonly isSubagentCaller: NonNullable<WorkbenchAgentMcpControllerOptions["isSubagentCaller"]>;
+  private readonly readCallerEntry: NonNullable<WorkbenchAgentMcpControllerOptions["readCallerEntry"]>;
   private readonly isWorkbenchRootCaller: NonNullable<WorkbenchAgentMcpControllerOptions["isWorkbenchRootCaller"]>;
   private readonly isDaemonCaller: NonNullable<WorkbenchAgentMcpControllerOptions["isDaemonCaller"]>;
   private readonly readLocalCapabilities: NonNullable<WorkbenchAgentMcpControllerOptions["readLocalCapabilities"]>;
@@ -322,7 +324,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     mirrorShell,
     requestRegistry = getProcessWorkbenchAgentMcpRequestRegistry(),
     scheduleProgress,
-    isSubagentCaller = async () => false,
+    readCallerEntry = async () => null,
     isWorkbenchRootCaller = () => false,
     isDaemonCaller = () => false,
     readLocalCapabilities = async () => DEFAULT_WORKBENCH_LOCAL_CAPABILITY_SETTINGS,
@@ -356,7 +358,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     this.ensureScratch = ensureScratch;
     this.injectedExecuteShell = executeShell;
     this.mirrorShell = mirrorShell;
-    this.isSubagentCaller = isSubagentCaller;
+    this.readCallerEntry = readCallerEntry;
     this.isWorkbenchRootCaller = isWorkbenchRootCaller;
     this.isDaemonCaller = isDaemonCaller;
     this.readLocalCapabilities = readLocalCapabilities;
@@ -456,12 +458,17 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
    */
   private async callerSearchableCommands(scope: WorkbenchMcpScope, call: WorkbenchMcpToolCall, tools: WorkbenchProviderTools, query: string | undefined) {
     const caller = await tools.caller(ProviderToolMetadataSchema.parse(call.meta ?? {}), call.signal, { clientScope: scope.clientScope });
+    // The live role, not the one the session started with: forwarding changes it mid-session.
     const { deferred, direct } = this.visibleCommands({
       ...scope,
       projectLocal: this.isWorkbenchRootCaller(caller),
-      subagent: scope.subagent || await this.isSubagentCaller(caller),
+      subagent: await this.isManagedSubagentCaller(caller),
     }, await this.readLocalCapabilities());
     return query ? new Map([...deferred, ...[...direct].filter(([, definition]) => !isMcpHostingCommand(definition))]) : deferred;
+  }
+
+  private async isManagedSubagentCaller(caller: WorkbenchProviderCaller) {
+    return isManagedSubagent(await this.readCallerEntry(caller));
   }
 
   private toolSpec(name: string, definition: WorkbenchAgentCommandDefinition, shape: WorkbenchMcpInputShape) {
@@ -560,8 +567,8 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
         return { kind: "result", result: { content: [{ type: "text", text: WORKBENCH_USER_MESSAGE_DELIVERED }] } };
       }
       const { direct } = this.visibleCommands(this.listingScope(scope, description));
-      // `mcp_call` reaches root-only and capability-gated commands from any connection; `prepareCommand` gates each caller.
-      const { deferred, direct: reachableDirect } = this.visibleCommands({ ...scope, projectLocal: true });
+      // `mcp_call` reaches root-only, parent-only and capability-gated commands from any connection; `prepareCommand` gates each caller.
+      const { deferred, direct: reachableDirect } = this.visibleCommands({ ...scope, projectLocal: true, subagent: false });
       const definition = direct.get(call.name);
       if (!definition) throw new McpError(ErrorCode.InvalidParams, `Tool ${call.name} not found`);
       const input = await validateToolInput(getWorkbenchMcpCommandInputSchema(definition, shape), call.arguments, call.name, staleToolListHint(call.name)) as object;
@@ -1210,7 +1217,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
       const refusal = await refuseWorkbenchCommandCaller(
         definition,
         { harness: caller.harness, workbenchRoot },
-        { isSubagent: async () => await this.isSubagentCaller(caller), readCapabilities: this.readLocalCapabilities },
+        { isSubagent: async () => await this.isManagedSubagentCaller(caller), readCapabilities: this.readLocalCapabilities },
       );
       const denial = refusal ? describeWorkbenchCommandRefusal(refusal, toolName, caller.harness) : await this.readModeToolDenial(caller.threadId, toolName, input);
       if (denial) return { kind: "result", unregister, result: { isError: true, content: [{ type: "text" as const, text: denial }] } };

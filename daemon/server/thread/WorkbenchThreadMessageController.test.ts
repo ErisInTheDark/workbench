@@ -651,6 +651,8 @@ test("direct-child messages retain questionnaire ordering, reach forwarded child
     callerThreadId: "reviewer", cwd: "C:/repo", userVisibleSimpleVersion: "Summary.", message:"Continue.", name: "luna",
   });
   assert.deepEqual(forwarded.calls.map(({ method }) => method), ["messageAgent"]);
+  const forwardedDelivery = forwarded.calls[0]?.params as Parameters<WorkbenchProviderThreads["messageAgent"]>[0];
+  assert.equal(forwardedDelivery.context, undefined, "a forwarded child runs as a top-level agent, so it gets no subagent context");
   await forwarded.controller.dispose();
 
   const sealed = fixture({ childForwarded: true, childSealed: true });

@@ -55,6 +55,10 @@ export interface RemoteCallPorts {
   childApprovalDecide(input: Extract<RemoteCall, { kind: "childApprovalDecide" }>): Promise<void>;
   childPermissionAnswer(input: Extract<RemoteCall, { kind: "childPermissionAnswer" }>): Promise<void>;
   childChanged(parentThreadIds: readonly WorkbenchThreadId[]): void;
+  /** Quietly tells `caller`'s local parents it is blocked, at their next input. */
+  childBlocked(caller: RemoteCaller, asks: string | null): Promise<void>;
+  /** Ends `caller`'s relationship with its local parents, which hear at their next input. */
+  childPromoted(caller: RemoteCaller): Promise<void>;
   queue(caller: RemoteCaller, parentThreadId: WorkbenchThreadId, body: Record<string, unknown>, signal: AbortSignal): Promise<string>;
   /** Drops every grant `caller` holds here and every replica it mirrors here; resolves the grant count. */
   release(caller: RemoteCaller): Promise<number>;
@@ -98,6 +102,12 @@ async function threadsGranted(ports: RemoteCallPorts, caller: RemoteCaller, thre
 function isParent(ports: RemoteCallPorts, thread: RemoteCallThread, caller: RemoteCaller) {
   return Boolean(thread.parent) && (thread.parent!.daemonId ?? ports.selfDaemonId()) === caller.daemonId
     && thread.parent!.threadId === caller.threadId;
+}
+
+/** Calls a child makes about itself come only from a remote child some local thread records. */
+async function remoteChildCaller(ports: RemoteCallPorts, caller: RemoteCaller): Promise<Authorization> {
+  return (await ports.remoteParentsOf(caller)).length
+    ? allowed : { allowed: false, need: null, failure: "You are not a subagent of any thread on this daemon." };
 }
 
 async function ownChildren(ports: RemoteCallPorts, caller: RemoteCaller, threadIds: readonly WorkbenchThreadId[]): Promise<Authorization> {
@@ -232,11 +242,24 @@ export const remoteCallRegistry: { [Kind in RemoteCall["kind"]]: RemoteCallEntry
     },
   },
   childChanged: {
-    authorize: async (ports, caller) => (await ports.remoteParentsOf(caller)).length
-      ? allowed : { allowed: false, need: null, failure: "You are not a subagent of any thread on this daemon." },
+    authorize: remoteChildCaller,
     execute: async (ports, caller) => {
       ports.childChanged(await ports.remoteParentsOf(caller));
       return text("Noted.");
+    },
+  },
+  childBlocked: {
+    authorize: remoteChildCaller,
+    execute: async (ports, caller, call) => {
+      await ports.childBlocked(caller, call.asks);
+      return text("Noted.");
+    },
+  },
+  childPromoted: {
+    authorize: remoteChildCaller,
+    execute: async (ports, caller) => {
+      await ports.childPromoted(caller);
+      return text("Relationship ended.");
     },
   },
   queue: {

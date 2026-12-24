@@ -4,9 +4,9 @@
  * - RemoteSubagentCaller: the local parent thread behind one cross-folder subagent command.
  * - adoptablePromotedThread: a promoted thread's title and profile, if it may become a subagent again.
  * - default WorkbenchRemoteSubagents: own subagents whose parent and child live in different folders or daemons: the parent side
- *   lists profiles with their quota usage, creates, reads, stops, halts (with their stopping parent), settles, promotes, takes back, decides user decisions (approvals and permission requests), audits commands and pushes sibling rosters and shell
+ *   lists profiles with their quota usage, creates, reads, stops, halts (with their stopping parent), settles, forwards, takes back, decides user decisions (approvals and permission requests), audits commands and pushes sibling rosters and shell
  *   policies through relayed calls; the child side executes those calls and tells the parent's daemon when a child changes, compaction
- *   included. The
+ *   included, when a forwarded child is blocked on the user, and when the user promotes one (its parent's daemon ends the relationship). The
  *   child's daemon owns its lifecycle and enforces pushed shell policy; the parent's owns the relationship and the policy.
  */
 import { randomUUID } from "node:crypto";
@@ -32,7 +32,9 @@ import type { WorkbenchMessageContext } from "workbench-shared/workbench/provide
 import type { WorkbenchThreadSidebarEntry, WorkbenchThreadStateRequest } from "workbench-shared/workbench/thread/thread-state";
 import { copyComposerSettings } from "workbench-shared/workbench/thread/thread-profile";
 import { AGENT_NAME_ERROR, WorkbenchAgentNameSchema } from "workbench-shared/workbench/thread/agent-name";
-import { renderSubagentQuestionnaireOutput, renderSubagentTurnOutput } from "../lib/workbench/subagent/subagent-output";
+import {
+  renderForwardedBlockedNotice, renderForwardedPromotedNotice, renderSubagentQuestionnaireOutput, renderSubagentTurnOutput,
+} from "../lib/workbench/subagent/subagent-output";
 import {
   readSubagentProfileUsage, SubagentProfileUsageSchema, type SubagentLimitsRead, type SubagentProfileUsage,
 } from "../lib/workbench/subagent/subagent-profile-usage";
@@ -44,6 +46,7 @@ import { awaitSubagentSettleReadiness } from "./subagent-settle-readiness";
 import type { WorkbenchSubagentCompaction } from "./WorkbenchSubagentController";
 
 type FolderTarget = Extract<NetworkTarget, { kind: "folder" }>;
+type RemoteChildEntry = Extract<WorkbenchThreadSidebarEntry, { entryKind: "subagent" }>;
 type Outcome = { text: string | null; data: unknown };
 
 export interface RemoteSubagentCaller {
@@ -134,6 +137,8 @@ export default class WorkbenchRemoteSubagents {
       decide(input: { threadId: WorkbenchThreadId; requestKey: string; answer: ChildUserDecisionAnswer }): Promise<unknown>;
     };
     workbenchOrigin: string | null;
+    /** Tell a local thread at its next input, without waking it. */
+    notice(threadId: WorkbenchThreadId, text: string): void;
     log: ProcessLogPort;
   }) {
     // Each lifecycle change of a child whose parent lives elsewhere wakes that parent's waits on its daemon.
@@ -187,6 +192,46 @@ export default class WorkbenchRemoteSubagents {
 
   childChanged(parentThreadIds: readonly WorkbenchThreadId[]) {
     for (const listener of [...this.#changes]) listener(parentThreadIds);
+  }
+
+  /** Child side: a forwarded child here is blocked on the user, so its parent elsewhere hears quietly. */
+  async tellBlocked(entry: RemoteChildEntry, asks: string | null) {
+    await this.ports.network.family({ threadId: entry.threadId, title: entry.title }, entry.parentDaemonId!,
+      { kind: "childBlocked", asks }, AbortSignal.any([this.#notices.signal, AbortSignal.timeout(60_000)]));
+  }
+
+  /** Child side: the user promotes a forwarded child here; its parent's daemon ends the relationship first, so none dangles. */
+  async endForPromotion(entry: RemoteChildEntry) {
+    await this.ports.network.family({ threadId: entry.threadId, title: entry.title }, entry.parentDaemonId!,
+      { kind: "childPromoted" }, AbortSignal.timeout(60_000));
+  }
+
+  /** Parent side: `caller`, a forwarded child elsewhere, is blocked; each local parent's notice names it from its own record. */
+  async childBlocked(caller: RemoteCaller, asks: string | null) {
+    for (const record of await this.recordsOf(caller)) {
+      this.ports.notice(record.parentThreadId, renderForwardedBlockedNotice(record.name, record.threadId, asks));
+    }
+  }
+
+  /** Parent side: the user promoted `caller`; its relationships here end and each parent hears. */
+  async childPromoted(caller: RemoteCaller) {
+    for (const record of await this.recordsOf(caller)) {
+      await this.ports.store.remove(record.parentThreadId, record.threadId);
+      this.ports.notice(record.parentThreadId, renderForwardedPromotedNotice(record.name, record.threadId));
+    }
+  }
+
+  /** The unsettled relationships local parents hold with `caller`, a child on its daemon. */
+  private async recordsOf(caller: RemoteCaller) {
+    const records: WorkbenchSubagentRelationship[] = [];
+    for (const parentThreadId of await this.parentsOf(caller)) {
+      const parent = await this.ports.resolveThread(parentThreadId);
+      if (!parent) continue;
+      const { subagents } = await this.ports.store.list({ parentThreadId, projectId: parent.projectId });
+      records.push(...subagents.filter(record => record.threadId === caller.threadId
+        && record.location?.daemonId === caller.daemonId && record.location.settledAt === null));
+    }
+    return records;
   }
 
   // Parent side.

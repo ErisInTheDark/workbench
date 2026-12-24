@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchThreadActionOwners: shared identity, profile/state, project, virtual-steer and transcript owners.
- * - default WorkbenchThreadActionController: own WB actions, user messages held on receipt then routed (bouncing only on a published compaction cause; background questionnaire answers route the same way, and messages while the selected provider waits out a stated usage-limit reset queue as usage-limit holds that open the next admitted input once it no longer does, a bare resume being refused meanwhile), full thread stop failing the thread's compaction and halting its subagents, user shell stops and queue skips, user wait cuts, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, user compaction that opens before holding its questionnaire, virtual-steer routing, compaction-queue adoption, agent messages queued behind compaction or held for the user (including while a user stop leaves a sidebar thread unresumed) and opening the next admitted input, reaction-only answers admitted as user steers that steer a running turn or else become holds opening the next input without starting one, Browse screenshots that steer only their command's live turn, queued messages kept for a questionnaire's answer, and steer redelivery.
+ * - default WorkbenchThreadActionController: own WB actions, user messages held on receipt then routed (bouncing only on a published compaction cause; background questionnaire answers route the same way, and messages while the selected provider waits out a stated usage-limit reset queue as usage-limit holds that open the next admitted input once it no longer does, a bare resume being refused meanwhile), full thread stop failing the thread's compaction and halting its subagents, user shell stops and queue skips, user wait cuts, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, user compaction that opens before holding its questionnaire, virtual-steer routing, compaction-queue adoption, agent messages queued behind compaction or held for the user (including while a user stop leaves a sidebar thread or forwarded subagent unresumed) and opening the next admitted input, reaction-only answers admitted as user steers that steer a running turn or else become holds opening the next input without starting one, Browse screenshots that steer only their command's live turn, queued messages kept for a questionnaire's answer, and steer redelivery.
  */
 import { randomUUID } from "node:crypto";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -25,6 +25,7 @@ import type WorkbenchTurnSettlementController from "../turn/WorkbenchTurnSettlem
 import type WorkbenchTurnContinuationController from "../turn/WorkbenchTurnContinuationController";
 import type WorkbenchThreadHandoffController from "../turn/WorkbenchThreadHandoffController";
 import type { WorkbenchThreadLaunchLocation } from "workbench-shared/workbench/thread/thread-launch";
+import { isManagedSubagent } from "workbench-shared/workbench/thread/thread-state";
 import type WorkbenchApprovalController from "../interactions/WorkbenchApprovalController";
 import type WorkbenchProviderDispatcher from "../providers/WorkbenchProviderDispatcher";
 import type WorkbenchProjectCatalogController from "../project/WorkbenchProjectCatalogController";
@@ -740,13 +741,14 @@ export default class WorkbenchThreadActionController {
   }
 
   /**
-   * Whether the user stopped this sidebar thread and nothing resumed it yet. A live turn means it resumed even if the stopped
-   * lifecycle has not caught up, so a message admitted right behind a resume still steers it. Subagents wake when messaged.
+   * Whether the user stopped this sidebar thread or forwarded subagent and nothing resumed it yet. A live turn means it resumed even
+   * if the stopped lifecycle has not caught up, so a message admitted right behind a resume still steers it. Managed subagents wake
+   * when messaged.
    */
   async awaitsResume(threadId: string) {
     const { identity, provider } = await this.target(threadId);
     const entry = await this.owners.state.getCanonicalThreadEntry(identity.projectId, identity.threadId);
-    if (entry?.entryKind !== "thread" || entry.lifecycle.kind !== "stopped") return false;
+    if (!entry || entry.entryKind === "draft" || isManagedSubagent(entry) || entry.lifecycle.kind !== "stopped") return false;
     const turn = await provider.threads.latestTurn(identity.threadId);
     return !turn || !await provider.threads.isTurnLive(identity.threadId, turn.id);
   }

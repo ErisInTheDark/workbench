@@ -6,6 +6,7 @@
  */
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import { COMPACTION_INCLUDED_RESULT_CHARACTERS } from "workbench-shared/workbench/thread/thread-compaction-handoff";
+import { isManagedSubagent } from "workbench-shared/workbench/thread/thread-state";
 import type { DaemonDatabaseRegistration } from "../daemon-runtime-objects";
 import { HistoryQuerySchema, type HistoryField, type HistoryPage } from "../database/history/history-query-contract";
 import type WorkbenchAgentContextController from "../agent/WorkbenchAgentContextController";
@@ -54,7 +55,7 @@ export default function createWorkbenchHandoffParts(owners: {
       return await owners.threadInstructions.instruction({
         harness, threadId: identity.threadId, projectId: identity.projectId, cwd: identity.projectRoot,
         model: entry?.profile?.settings.model ?? null,
-        ...(entry?.entryKind === "subagent" ? { subagentName: entry.name } : {}),
+        ...(isManagedSubagent(entry) ? { subagentName: entry.name } : {}),
       }, relativePath);
     },
     narrative: (threadId, start) => recall.narrative(threadId, start, signal()),

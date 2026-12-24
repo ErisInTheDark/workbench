@@ -1,7 +1,8 @@
 /*
  * No exports. Two isolated installations with fake Codex models; installation A's app also reaches installation B's daemon,
  * standing in for a tailnet. Threads on A and B network only through that app relay and B's own grants; a parent forwards a
- * child across daemons and still settles it once done; a thread mirrored into B's folder holds its
+ * child across daemons and still settles it once done; a forwarded child's block reaches its parent quietly and the user promotes
+ * it from the parent's app, ending the parent's record; a thread mirrored into B's folder holds its
  * claim there against B's threads and runs its shell there until it stops.
  */
 import assert from "node:assert/strict";
@@ -409,6 +410,48 @@ test("threads on two daemons network only through the app relay and the target's
     await tJourney.waitTurn(observation);
     await drained(fakes, signal);
     await settled(fakes, tJourney, "Observed and resolved the remote claim wait.");
+
+    mark("a forwarded child on B blocks: its parent on A hears quietly; the user promotes it from A's app and the parent's record ends");
+    fakeB.enqueue([
+      ...turn({ incoming: ["Get forwarded."], subagent: true, text: "Dee is ready." }),
+      { tool: { nameSuffix: "thread_state", arguments: { status: "blocked" } }, requiredPromptText: ["Block now."] },
+      { text: "Dee is blocked." },
+    ]);
+    fakeA.enqueueLane("Message U.", [
+      tool("thread_state", { proofs: {
+        "coordination.notes": "Cora is settled; this phase forwards Dee to the user.",
+        "coordination.lanes": "No children are working before Dee starts.",
+        "coordination.refill": "Dee is the only new independent fixture task.",
+        "coordination.own_work": "No further work I can do until Dee is ready: the fixture owes nothing else.",
+      } }),
+      tool("subagent_create", {
+        folder: "tower", profileId: profile.id, name: "Dee", title: "Forwarded child",
+        message: "Get forwarded.", userVisibleSimpleVersion: "Get forwarded.",
+      }),
+      fakeCodexTool("subagent_wait", { names: ["Dee"], yield_ms: 60_000 }),
+      tool("subagent_forward", { names: ["Dee"], forwarded: true }),
+      fakeCodexTool("message_wait", { threadIds: [strangerId] }),
+      tool("subagent_list", {}),
+      ...turn({ text: "Dee left for the user." }),
+    ]);
+    const forwarding = await tJourney.submit("Forward a child elsewhere to the user.");
+    const deeId = await createdSubagent(tJourney, 3, signal, fakes);
+    await poll(() => toolResults(tJourney, "subagent_forward"), results => results.some(result => result.includes("Dee")), signal, fakes);
+    await poll(() => b.threadSummary(deeId, signal), summary => summary?.summary.row.entryKind === "subagent"
+      && summary.summary.row.forwarded && summary.summary.row.lifecycle.kind === "completed", signal, fakes);
+    const dee = await follow("Dee (B, via A's app)", a, projectB.id, deeId);
+    fakeB.expectNextConversationText("you're now forwarded");
+    await dee.waitTurn(await dee.submit("Block now."));
+    await poll(() => b.threadSummary(deeId, signal), summary => summary?.summary.row.lifecycle.kind === "needsAttention", signal, fakes);
+    assert.ok(WorkspaceThreadActionResultSchema.parse(await a.workspace.rpc.requestRaw({
+      method: "workspace/thread/action", params: { threadId: deeId, intent: { kind: "promote" } },
+    })).accepted, "The user must promote Dee from A's app");
+    await poll(() => b.threadSummary(deeId, signal), summary => summary?.summary.row.entryKind === "thread", signal, fakes);
+    fakeA.expectNextConversationText("forwarded subagent Dee is blocked", "promoted your forwarded subagent Dee");
+    await tJourney.submit("Dee was promoted.");
+    await tJourney.waitTurn(forwarding);
+    await drained(fakes, signal);
+    assert.ok(!(await toolResult(tJourney, "subagent_list")).includes("Dee"), "A promoted child leaves its parent's list");
 
     mark("M mirrors its claim into B's folder after approval; B's threads are denied it, M's shell runs on tower, stop frees it");
     // Mirrors measure both folders against their HEAD, and a fresh library has no commits yet.

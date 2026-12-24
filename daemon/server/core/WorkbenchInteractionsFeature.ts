@@ -1,5 +1,6 @@
 /*
  * Exports:
+ * - findApprovalModeThread: the thread whose approval mode governs a thread's asks (managed subagents follow their tree's user-facing thread).
  * - default WorkbenchInteractionsFeature: build questionnaires, approval review, live approvals (daemon-thread patches inside
  *   approved machine claims auto-allow; both gate a sidebar thread's asks on connected apps' user availability), the admission holds user messages and answers wait in, questionnaire-held steers and
  *   questionnaire responses (background answers routed through thread messages, reactions through thread reaction holds), and read a
@@ -38,6 +39,20 @@ import type WorkbenchTranscriptReader from "../transcript/WorkbenchTranscriptRea
 import type WorkbenchCoreThreadLookup from "./WorkbenchCoreThreadLookup";
 import type WorkbenchThreadFactsFeature from "./WorkbenchThreadFactsFeature";
 import type { WorkbenchCoreTranscript } from "./WorkbenchTurnRuntimeFeature";
+
+/**
+ * The thread whose approval mode governs `entry`'s asks: a managed subagent follows its tree's first thread the user works with
+ * directly (the top-level thread, or a forwarded subagent); null when that thread is missing or a draft.
+ */
+export async function findApprovalModeThread<Entry extends { entryKind: string; forwarded?: boolean }>(
+  entry: Entry | null,
+  readParent: (child: Extract<Entry, { entryKind: "subagent" }>) => Promise<Entry | null>,
+): Promise<Exclude<Entry, { entryKind: "draft" }> | null> {
+  let current = entry;
+  for (let depth = 0; isManagedSubagent(current) && depth < 64; depth += 1) current = await readParent(current);
+  if (!current || current.entryKind === "draft" || isManagedSubagent(current)) return null;
+  return current as Exclude<Entry, { entryKind: "draft" }>;
+}
 
 export default class WorkbenchInteractionsFeature {
   readonly questionnaires: WorkbenchQuestionnaireController;
@@ -124,12 +139,11 @@ export default class WorkbenchInteractionsFeature {
         // Approval modes only exist in daemon projects; normal projects always ask.
         if (!identity || (await projectCatalog.resolveProjectById(identity.projectId)).kind !== "daemon") return DEFAULT_APPROVAL_MODE;
         const states = threadState.controller;
-        // Subagents follow the mode of the top-level thread that started their tree.
-        let entry = await states.getCanonicalThreadEntry(identity.projectId, identity.threadId);
-        for (let depth = 0; entry?.entryKind === "subagent" && depth < 64; depth += 1) {
-          entry = await states.getCanonicalThreadEntry(identity.projectId, entry.parentThreadId);
-        }
-        if (!entry || entry.entryKind === "draft" || entry.entryKind === "subagent") return DEFAULT_APPROVAL_MODE;
+        const entry = await findApprovalModeThread(
+          await states.getCanonicalThreadEntry(identity.projectId, identity.threadId),
+          child => states.getCanonicalThreadEntry(identity.projectId, child.parentThreadId),
+        );
+        if (!entry) return DEFAULT_APPROVAL_MODE;
         return resolveApprovalMode(await states.readComposerProfileSnapshot({
           kind: "thread", projectId: identity.projectId, threadId: entry.threadId,
         }));

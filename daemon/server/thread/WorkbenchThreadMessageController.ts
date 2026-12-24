@@ -20,7 +20,7 @@ import {
 } from "workbench-shared/workbench/identity";
 import type { WorkbenchMessageContext } from "workbench-shared/workbench/provider/provider-input";
 import type { WorkbenchQuestionnaireHistoryEntryState, WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-state";
-import { WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
+import { isManagedSubagent, WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
 import { isWorkbenchMcpQuestionnaireRequestKey } from "workbench-shared/workbench/thread/thread-questionnaire-identity";
 import { isWorkbenchUserDecisionRequest } from "workbench-shared/workbench/thread/thread-user-input-requests";
 import { isThreadStatusActive } from "workbench-shared/workbench/thread/thread-runtime-state";
@@ -433,7 +433,7 @@ export default class WorkbenchThreadMessageController {
     const admitted = await provider.threads.messageAgent({
       ...input,
       ...kept ? { message: { ...input.message, message: `${input.message.message}\n\n${renderKeptQuestionNote(kept.id)}` } } : {},
-      ...(directChild && !active ? { context: buildSubagentPromptContext(directChild.name, request.workbenchOrigin) } : {}),
+      ...(directChild && !active && isManagedSubagent(entry) ? { context: buildSubagentPromptContext(directChild.name, request.workbenchOrigin) } : {}),
       ...(entry?.entryKind === "thread" ? { hold: "user" as const } : {}),
     });
     if (kept && (admitted.kind === "held" || admitted.kind === "queued")) await this.options.backgroundQuestionnaires!.remove(target.threadId, keptKey);

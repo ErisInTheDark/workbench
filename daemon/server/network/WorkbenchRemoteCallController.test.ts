@@ -44,6 +44,8 @@ function harness(options: {
     childPermissionAnswer: async () => { executed.push("answer"); },
     subagentCreate: async () => { executed.push("create"); return { threadId: id("child"), cwd: "/p", harness: "codex" }; },
     release: async () => { executed.push("release"); return 0; },
+    childBlocked: async () => { executed.push("blocked"); },
+    childPromoted: async () => { executed.push("promoted"); },
   } as unknown as RemoteCallPorts;
   return { controller: new WorkbenchRemoteCallController(ports), executed };
 }
@@ -126,6 +128,16 @@ test("a remote child may message its local parent, and a local child's remote si
   assert.equal((await run(toParent.controller, message("parent"))).kind, "ok");
   const toSibling = harness({ threads: { sibling: { threadId: id("parent"), daemonId: null } }, remoteChildOf: [id("parent")] });
   assert.equal((await run(toSibling.controller, message("sibling"))).kind, "ok");
+});
+
+test("only a remote child some local thread records may report its block or end its relationship for promotion", async () => {
+  const calls: RemoteCall[] = [{ kind: "childBlocked", asks: "Which arrow?" }, { kind: "childPromoted" }];
+  const stranger = harness({ grants: [grant({})] });
+  for (const call of calls) assert.equal((await run(stranger.controller, call)).kind, "denied");
+  assert.deepEqual(stranger.executed, []);
+  const child = harness({ remoteChildOf: [id("parent")] });
+  for (const call of calls) assert.equal((await run(child.controller, call)).kind, "ok");
+  assert.deepEqual(child.executed, ["blocked", "promoted"]);
 });
 
 test("only a child's recorded parent may read its live activity", async () => {
