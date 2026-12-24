@@ -1,8 +1,8 @@
-@import url("https://fonts.googleapis.com/css2?family=Sour+Gummy:wght@400;500;600;700&display=swap");
 @import "tailwindcss";
 @plugin "tailwindcss-squircles";
 @plugin "./tailwind/group-has-variant.ts";
 @import "./theme.css";
+@import "./ui-fonts.css";
 @import "./kaomoji-font.css";
 @import "./tailwind/colour-utilities.css";
 @import "./tailwind/scrollbar-utilities.css";

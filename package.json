@@ -16,6 +16,7 @@
     "test:relay": "node scripts/test-relay.mjs",
     "build:launcher": "node scripts/build-launcher.mjs",
     "build:kaomoji-font": "node scripts/build-kaomoji-font.mjs",
+    "build:ui-fonts": "node scripts/build-ui-fonts.mjs",
     "test": "node --disable-warning=ExperimentalWarning --import tsx test/run-claimed-tests.mjs",
     "test:thread": "node --disable-warning=ExperimentalWarning --import tsx test/run-thread-test.mjs",
     "test:lifecycle": "node --disable-warning=ExperimentalWarning --import tsx test/run-lifecycle-test.mjs",

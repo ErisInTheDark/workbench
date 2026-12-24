@@ -72,7 +72,7 @@ export default function WorkbenchStatsStatus({ error }: {
               <li className="flex list-none gap-2" key={issue.key}>
                 <AlertTriangleIcon className="mt-0.5 shrink-0 text-hue-40 [--hue-chroma:60%]" size={14} />
                 <span className="min-w-0">
-                  <span className="block font-medium text-text first-letter:uppercase">{issue.source}</span>
+                  <span className="block font-medium text-text first-letter:capitalize">{issue.source}</span>
                   <span className="block break-words">{issue.message}</span>
                 </span>
               </li>

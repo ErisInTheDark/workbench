@@ -1,4 +1,9 @@
 @theme {
+  /* Not inline: font utilities read these variables, so theme and preview overrides reach every font class. Themes pick a font set below. */
+  --font-sans: var(--font-plain-main);
+  --font-caps: var(--font-plain-caps);
+  --font-mono: var(--font-plain-mono);
+  --font-serif: var(--font-serif-main);
   --animate-blink: blink 1.08s steps(1, end) infinite;
   --animate-delayed-fade-in: fade-in 200ms ease-out 600ms both;
   /* Backwards only: the end frame is the resting style, so finished ticks release their animations. */
@@ -107,22 +112,9 @@
   --color-thread-attention-secondary: var(--thread-attention-secondary);
   --color-approval-skip: color-mix(in oklch, oklch(76.9% 0.188 70.08) 55%, var(--text));
   --color-approval-auto: color-mix(in oklch, oklch(68.5% 0.169 237.323) 55%, var(--text));
-  --font-sans: "Aptos", "Segoe UI Variable Text", "Segoe UI", sans-serif;
-  --font-serif: "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Georgia, serif;
-  --font-mono: "Cascadia Code", "Consolas", monospace;
   /* Detected kaomoji (kaomoji-spans.ts) render whole in the bundled family; it covers ascii so faces never mix fonts. */
   --font-kaomoji: "Workbench Kaomoji", var(--font-sans);
   --shadow-float: 0 0.4rem 1rem var(--shadow);
-}
-
-@font-face {
-  font-family: "Workbench Comic Code Light";
-  font-style: normal;
-  font-weight: 300;
-  src:
-    local("Comic Code Light"),
-    local("ComicCode-Light"),
-    local("Comic Code");
 }
 
 /* `data-workbench-theme-preview` scopes a theme to one element, such as a theme picker swatch. */
@@ -152,9 +144,29 @@
   --thread-attention-secondary: oklch(54.1% 0.281 293.009);
 }
 
+/* Font sets a theme chooses from, each with main text, caps labels and code; families are bundled (ui-fonts.css). */
+:root, [data-workbench-theme-preview] {
+  --font-plain-main: "Hanken Grotesk", system-ui, sans-serif;
+  --font-plain-caps: "Inter", var(--font-plain-main);
+  --font-plain-mono: "Azeret Mono", ui-monospace, monospace;
+  --font-cute-main: "Mali", var(--font-plain-main);
+  --font-cute-caps: "Fredoka", var(--font-cute-main);
+  --font-cute-mono: var(--font-plain-mono);
+  --font-serif-main: "Literata", Georgia, serif;
+  --font-serif-caps: var(--font-serif-main);
+  --font-serif-mono: "Monaspace Xenon", var(--font-plain-mono);
+}
+
 [data-workbench-theme-preview] {
-  --font-sans: "Aptos", "Segoe UI Variable Text", "Segoe UI", sans-serif;
-  --font-mono: "Cascadia Code", "Consolas", monospace;
+  --font-sans: var(--font-plain-main);
+  --font-caps: var(--font-plain-caps);
+  --font-mono: var(--font-plain-mono);
+}
+
+/* Replaces Tailwind's `uppercase`, so every all-caps label takes the theme's caps font. */
+@utility uppercase {
+  text-transform: uppercase;
+  font-family: var(--font-caps);
 }
 
 :root[data-workbench-theme="magical-girl"], [data-workbench-theme-preview="magical-girl"] {
@@ -176,8 +188,9 @@
   --edge-fade: color-mix(in srgb, var(--accent) 15%, transparent);
   --attention: #9f246f;
   --attention-soft: color-mix(in srgb, #ffb7e5 32%, transparent);
-  --font-sans: "Sour Gummy", "Aptos", "Segoe UI Variable Text", "Segoe UI", sans-serif;
-  --font-mono: "Workbench Comic Code Light", "Comic Code Light", "Comic Code", "Cascadia Code", "Consolas", monospace;
+  --font-sans: var(--font-cute-main);
+  --font-caps: var(--font-cute-caps);
+  --font-mono: var(--font-cute-mono);
 }
 
 :root[data-workbench-theme="winter"], [data-workbench-theme-preview="winter"] {
@@ -267,8 +280,4 @@
     --attention: #dceeff;
     --attention-soft: color-mix(in srgb, #9bcaff 22%, transparent);
   }
-}
-
-html[data-workbench-theme="magical-girl"] :where(.font-mono, code, pre, kbd, samp) {
-  font-family: var(--font-mono);
 }

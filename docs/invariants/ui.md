@@ -3,8 +3,9 @@
   - avoid drop shadows
   - avoid hard corners
   - no generic browser ui
-  - no all-caps text (`uppercase`, small tracked caps headings) unless the user approved that specific use; show hierarchy with weight, size or muted color, in sentence case
+  - no all-caps text (`uppercase`, small tracked caps headings) unless the user approved that specific use; show hierarchy with weight, size or muted color, in sentence case; `uppercase` also applies the theme caps font
   - always use custom scrollbars
+- Fonts are bundled (`pnpm build:ui-fonts`, `build:kaomoji-font`); never rely on system-installed or CDN fonts
 - Interaction states (hover, focus, filled, open) enter on `duration-surface-exit` and settle back on `duration-surface`, both `ease-surface`, with `motion-reduce:transition-none`.
 - Support both light and dark color schemes in every visual change
 - Make desktop and mobile behavior deliberate, layouts and sticky controls

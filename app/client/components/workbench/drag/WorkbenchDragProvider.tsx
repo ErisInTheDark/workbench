@@ -50,7 +50,7 @@ export default function WorkbenchDragProvider ({ children, controller: suppliedC
     `}>
       {preview && PreviewIcon ? <span className={`inline-flex max-w-full items-center gap-1.5 ${preview.action === "wait" ? "text-thread-attention-secondary" : "text-accent"}`}>
         <PreviewIcon className="shrink-0" size={14} />
-        <span className="truncate font-medium first-letter:uppercase">{preview.label}</span>
+        <span className="truncate font-medium first-letter:capitalize">{preview.label}</span>
       </span> : <span className="max-w-full truncate font-medium text-text">{snapshot.label}</span>}
     </div>
   );

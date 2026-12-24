@@ -80,12 +80,12 @@
     animation: shimmer-text-band 1.45s linear infinite;
   }
 
+  /* The clip is the text's content area but a copy lays out a whole line box, so it centres that line on the clip. */
   .shimmer-text-copy {
     position: absolute;
-    top: 0;
+    top: calc(50% - 0.5lh);
     left: 0;
     width: calc(100% / 3);
-    height: 100%;
     animation: shimmer-text-copy 1.45s linear infinite;
   }
 

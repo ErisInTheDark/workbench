@@ -195,9 +195,9 @@ export const WORKBENCH_SETTING_DEFINITIONS: { [K in WorkbenchSettingKey]: Workbe
   theme: {
     description: "", key: "theme", label: "Theme", type: "select",
     options: [
-      { description: "Quiet Workbench colors and fonts.", label: "Default", value: "default" },
-      { description: "Pink sparkles with Sour Gummy and Comic Code Light.", label: "Magical girl mode", value: "magical-girl" },
-      { description: "Snowy day and night colors with the normal Workbench fonts.", label: "Winter", value: "winter" },
+      { description: "Warm paper tones, calm and quiet.", label: "Default", value: "default" },
+      { description: "Pink sparkles with soft, playful lettering.", label: "Magical girl mode", value: "magical-girl" },
+      { description: "Snowy blues for day and night.", label: "Winter", value: "winter" },
     ],
   },
 };

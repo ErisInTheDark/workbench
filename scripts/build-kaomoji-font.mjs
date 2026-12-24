@@ -5,19 +5,17 @@
  * Fails when any sample kaomoji codepoint is left unrouted.
  * Usage: pnpm build:kaomoji-font
  */
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Blob, Face } from "harfbuzzjs";
-import subsetFont from "subset-font";
+import {
+  GOOGLE_FONTS, coverage, fetchBytes, fetchText, pinnedFile, resetDirectory, subsetWoff2, unicodeRange, writeFaceStylesheet,
+} from "./font-subset.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const outputDirectory = path.join(root, "app", "client", "static", "fonts", "kaomoji");
 const stylesheetPath = path.join(root, "app", "client", "kaomoji-font.css");
-const cacheDirectory = path.join(os.tmpdir(), "workbench-kaomoji-font-sources");
 const FAMILY = "Workbench Kaomoji";
-const GOOGLE_FONTS_COMMIT = "ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9";
 const NOTO_AXES = { wdth: 100 };
 
 /**
@@ -81,36 +79,7 @@ const ROUTES = [
 const SAMPLE = `♡♥ʚɞヾ(≧▽≦)ﾉ｡˃ᵕ˂๑╹◡✿◠‿＾ᴗ˶ˆᗜ˵٩ˊˋوﻭ◕ヮ':･ﾟ✧•̀ง•́ω୧⌄૭灬˘︶≖☆⤙¬Ò﹏Óㅂᗝ￣ゞ¯⊙ˍ☉・？╥;°ㅁΣロ︿₃っ╭╮̩͈
 ツ┐ヘ┌╯□︵┻━ಠ益ノʕᴥʔづ۶^ᵒ⸜⸝◜◝₊˖꒰꒱`;
 
-async function sourceFont(directory, file) {
-  const cached = path.join(cacheDirectory, directory, file);
-  try {
-    return await readFile(cached);
-  } catch {
-    const url = `https://raw.githubusercontent.com/google/fonts/${GOOGLE_FONTS_COMMIT}/ofl/${directory}/${encodeURIComponent(file)}`;
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(`Fetching ${url} failed: ${response.status}`);
-    const bytes = Buffer.from(await response.arrayBuffer());
-    await mkdir(path.dirname(cached), { recursive: true });
-    await writeFile(cached, bytes);
-    return bytes;
-  }
-}
-
-function coverage(bytes) {
-  return new Set(new Face(new Blob(bytes)).collectUnicodes());
-}
-
-function unicodeRange(codepoints) {
-  const sorted = [...codepoints].sort((a, b) => a - b);
-  const ranges = [];
-  for (const codepoint of sorted) {
-    const last = ranges.at(-1);
-    if (last && last.end === codepoint - 1) last.end = codepoint;
-    else ranges.push({ start: codepoint, end: codepoint });
-  }
-  const hex = (value) => value.toString(16).toUpperCase().padStart(4, "0");
-  return ranges.map(({ start, end }) => start === end ? `U+${hex(start)}` : `U+${hex(start)}-${hex(end)}`).join(", ");
-}
+const sourceFont = (directory, file) => fetchBytes(pinnedFile(GOOGLE_FONTS, `ofl/${directory}/${file}`));
 
 const coverageBySource = new Map();
 for (const [id, source] of Object.entries(SOURCES)) {
@@ -137,23 +106,21 @@ if (unrouted.length) {
   throw new Error(`Sample kaomoji codepoints have no source: ${unrouted.map((codepoint) => `${String.fromCodePoint(codepoint)} U+${codepoint.toString(16)}`).join(", ")}`);
 }
 
-await mkdir(outputDirectory, { recursive: true });
-for (const entry of await readdir(outputDirectory)) await rm(path.join(outputDirectory, entry));
+await resetDirectory(outputDirectory);
 
 const faces = [];
 let totalBytes = 0;
 for (const [id, source] of Object.entries(SOURCES)) {
   const codepoints = routed.get(id);
   if (!codepoints.size) continue;
-  const text = String.fromCodePoint(...codepoints);
   for (const face of source.faces) {
-    const subset = await subsetFont(await sourceFont(source.directory, face.file), text, {
-      targetFormat: "woff2", ...face.axes ? { variationAxes: face.axes } : {},
-    });
+    const subset = await subsetWoff2(await sourceFont(source.directory, face.file), codepoints, face.axes);
     const fileName = source.faces.length > 1 ? `${id}-${face.weights.join("-")}.woff2` : `${id}.woff2`;
     await writeFile(path.join(outputDirectory, fileName), subset);
     totalBytes += subset.length;
-    for (const group of face.weights) faces.push({ fileName, weight: WEIGHT_GROUPS[group], range: unicodeRange(codepoints) });
+    for (const group of face.weights) {
+      faces.push({ family: FAMILY, weight: WEIGHT_GROUPS[group], url: `/fonts/kaomoji/${fileName}`, range: unicodeRange(codepoints) });
+    }
     console.log(`${fileName}: ${codepoints.size} codepoints, ${subset.length} bytes`);
   }
   await writeFile(path.join(outputDirectory, `OFL-${id}.txt`), await licenceText(source));
@@ -161,26 +128,9 @@ for (const [id, source] of Object.entries(SOURCES)) {
 
 async function licenceText(source) {
   const directory = source.copyright ? SOURCES.notoSans.directory : source.directory;
-  const url = `https://raw.githubusercontent.com/google/fonts/${GOOGLE_FONTS_COMMIT}/ofl/${directory}/OFL.txt`;
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`Fetching ${url} failed: ${response.status}`);
-  const text = await response.text();
+  const text = await fetchText(pinnedFile(GOOGLE_FONTS, `ofl/${directory}/OFL.txt`));
   return source.copyright ? text.replace(/^[^\n]*/, source.copyright) : text;
 }
 
-const rules = faces.map((face) => [
-  "@font-face {",
-  `  font-family: "${FAMILY}";`,
-  "  font-style: normal;",
-  `  font-weight: ${face.weight};`,
-  "  font-display: swap;",
-  `  src: url("/fonts/kaomoji/${face.fileName}") format("woff2");`,
-  `  unicode-range: ${face.range};`,
-  "}",
-].join("\n"));
-await writeFile(stylesheetPath, [
-  `/* Generated by scripts/build-kaomoji-font.mjs (pnpm build:kaomoji-font); do not edit. "${FAMILY}" faces for detected kaomoji. */`,
-  ...rules,
-  "",
-].join("\n\n").replace(/\n\n$/, "\n"));
+await writeFaceStylesheet(stylesheetPath, `Generated by scripts/build-kaomoji-font.mjs (pnpm build:kaomoji-font); do not edit. "${FAMILY}" faces for detected kaomoji.`, faces);
 console.log(`${faces.length} faces, ${totalBytes} bytes in ${path.relative(root, outputDirectory)}`);
