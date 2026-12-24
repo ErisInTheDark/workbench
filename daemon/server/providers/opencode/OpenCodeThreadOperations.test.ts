@@ -465,10 +465,10 @@ test("cold opencode reads hydrate active canonical turns before sidebar projecti
   await assert.rejects(missing.read(threadId), /canonical active turn does not belong/u);
 });
 
-test("listing records only sessions the provider changed since Workbench stored them", async () => {
+test("listing records only sessions Workbench has no stored row for", async () => {
   let records = 0;
   let rowStored = false;
-  let stored = { id: threadId, updatedAt: session.time.updated / 1000, turns: [] };
+  const stored = { id: threadId, updatedAt: 1 / 1000, turns: [] };
   const owner = operations({
     session: { list: async () => ({ data: [session], cursor: {} }) },
   }, {
@@ -485,10 +485,7 @@ test("listing records only sessions the provider changed since Workbench stored 
   assert.equal(records, 1, "a known session without a stored row is recorded");
   rowStored = true;
   await list();
-  assert.equal(records, 1, "an unchanged session is not recorded again");
-  stored = { ...stored, updatedAt: 1 / 1000 };
-  await list();
-  assert.equal(records, 2);
+  assert.equal(records, 1, "a stored session is not recorded again, even when the provider's time differs");
 });
 
 test("latest turn reads stored state without re-recording the live session", async () => {

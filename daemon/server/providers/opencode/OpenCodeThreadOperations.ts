@@ -415,7 +415,7 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
     });
     const data = [];
     for (const session of response.data) {
-      // Reconciles list every session; only sessions the provider changed since Workbench recorded them are recorded again.
+      // List snapshots only seed sessions Workbench has no row for; known sessions change through their own events and reads.
       const known = this.options.identities.findNativeThread({
         harness: "opencode", nativeLocation: session.location.directory, nativeThreadId: NativeThreadIdSchema.parse(session.id),
       });
@@ -424,7 +424,7 @@ export default class OpenCodeThreadOperations implements WorkbenchProviderThread
         if (error instanceof WorkbenchTranscriptRecoveryRequiredError) return null;
         throw error;
       }) : null;
-      if (stored && stored.updatedAt * 1000 === session.time.updated) {
+      if (stored) {
         this.sessions.set(session.id, session);
         data.push(stored);
         continue;
