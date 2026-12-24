@@ -287,8 +287,7 @@ export default class WorkbenchNetworkController {
         await this.inspect();
         this.preparing = this.configuration.privateAccess !== null;
         if (this.configuration.rename) { await this.resumeRename(); return { kind: "ok" }; }
-        const child = await this.synchronise();
-        if (child && this.configuration.privateAccess && this.configuration.privateAccess.role !== "unconfigured") await child.request({ action: "retry" });
+        await this.synchronise();
         return { kind: "ok" };
       }
       case "approve": {

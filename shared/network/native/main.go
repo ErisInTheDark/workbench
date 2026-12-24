@@ -241,11 +241,6 @@ func (owner *networkProcess) apply(ctx context.Context, request pipeRequest) (ac
 		return actionResult{Kind: "ok"}, err
 	case "remove-registration":
 		return actionResult{Kind: "ok"}, owner.authority.removeRegistration(ctx)
-	case "retry":
-		if owner.group != nil {
-			if err := owner.group.reconnect(ctx); err != nil { return actionResult{}, err }
-		}
-		return actionResult{Kind: "ok"}, owner.authority.renew(ctx)
 	case "rename-prepare", "rename-activate", "rename-retire":
 		var rename networkRename
 		if err := decodePipeValue(request.Payload, &rename); err != nil { return actionResult{}, err }
