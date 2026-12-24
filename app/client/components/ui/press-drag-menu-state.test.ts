@@ -1,7 +1,7 @@
-/* Exports: none. Tests protect press-drag confirmation, cancellation and touch intent semantics. */
+/* Exports: none. Tests protect press-drag confirmation, cancellation, touch intent and single-choice pick semantics. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { getPressDragTouchIntent, transitionPressDragMenu, type PressDragMenuState } from "./press-drag-menu-state";
+import { getPressDragMenuPick, getPressDragTouchIntent, transitionPressDragMenu, type PressDragMenuState } from "./press-drag-menu-state";
 
 const closed: PressDragMenuState = { kind: "closed" };
 const press = () => transitionPressDragMenu(closed, { kind: "press", pointerId: 1, x: 10, y: 100 }).state;
@@ -69,4 +69,18 @@ test("touch intent ignores jitter and follows the dominant movement axis", () =>
   assert.equal(getPressDragTouchIntent(10, 10, 24, 17), "horizontal");
   assert.equal(getPressDragTouchIntent(10, 10, 17, 24), "vertical");
   assert.equal(getPressDragTouchIntent(10, 10, 22, 22), "vertical");
+});
+
+test("a menu with one checked item is a picker over every item", () => {
+  assert.deepEqual(getPressDragMenuPick([[{ id: "a" }, { id: "b", checked: true }, { id: "c" }]]), { values: ["a", "b", "c"], value: "b" });
+});
+
+test("a pick listed again in another group still counts as one choice", () => {
+  const pick = getPressDragMenuPick([[{ id: "fav:b", checked: true }], [{ id: "p:a" }, { id: "p:b", checked: true }]]);
+  assert.equal(pick?.value, "fav:b");
+});
+
+test("action menus and multi-select menus are not pickers", () => {
+  assert.equal(getPressDragMenuPick([[{ id: "rename" }, { id: "archive" }]]), null);
+  assert.equal(getPressDragMenuPick([[{ id: "a", checked: true }, { id: "b", checked: true }]]), null);
 });

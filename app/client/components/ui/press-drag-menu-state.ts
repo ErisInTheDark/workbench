@@ -3,10 +3,22 @@
  * - PressDragMenuState/PressDragMenuEvent: one menu's display and pointer lifecycle.
  * - getPressDragTouchIntent: classify undecided touch movement before a menu owns the pointer.
  * - transitionPressDragMenu: compute highlighting, dismissal and a single confirmed action.
+ * - getPressDragMenuPick: a single-choice menu's item ids and current pick, or null for action and multi-select menus.
  */
 import { TOUCH_SLOP_PX } from "./long-press-state";
 
 export type PressDragTouchIntent = "pending" | "horizontal" | "vertical";
+
+/**
+ * One list per group: a pick may appear in several groups (favourites and its provider), but more than one check
+ * within a list marks a multi-select.
+ */
+export function getPressDragMenuPick(lists: ReadonlyArray<ReadonlyArray<{ id: string; checked?: boolean }>>) {
+  if (lists.some(list => list.filter(item => item.checked).length > 1)) return null;
+  const all = lists.flat();
+  const value = all.find(item => item.checked)?.id;
+  return value === undefined ? null : { values: all.map(item => item.id), value };
+}
 
 export type PressDragMenuState =
   | { kind: "closed" }

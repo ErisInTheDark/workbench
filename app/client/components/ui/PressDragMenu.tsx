@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default PressDragMenu: fit-content anchored menu (centred by default, opening above or below by room) with press-drag, click, touch and keyboard selection (right-click opens it when click is the trigger's action), an optional heading, and optional edge-to-edge item rows.
+ * - default PressDragMenu: fit-content anchored menu (centred by default, opening above or below by room) with press-drag, click, touch and keyboard selection (right-click opens it when click is the trigger's action), an optional heading, and optional edge-to-edge item rows; shift+scroll over a single-choice menu's trigger steps its pick.
  * - PressDragMenuItem/PressDragMenuGroup: stable action and optional grouped navigation content.
  * - getPressDragGroupItems: items available from a saved-open group.
  */
@@ -10,8 +10,9 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSP
 import { createPortal } from "react-dom";
 import ChevronIcon from "../workbench/ChevronIcon";
 import DividerHeading from "./DividerHeading";
-import { getPressDragTouchIntent, transitionPressDragMenu, type PressDragMenuEvent, type PressDragMenuState, type PressDragTouchIntent } from "./press-drag-menu-state";
+import { getPressDragMenuPick, getPressDragTouchIntent, transitionPressDragMenu, type PressDragMenuEvent, type PressDragMenuState, type PressDragTouchIntent } from "./press-drag-menu-state";
 import { tooltip } from "./tooltip-attributes";
+import { useShiftWheelStep } from "./use-shift-wheel-step";
 import { claimTouchPress } from "./touch-press";
 import { positionWorkbenchPopover } from "../workbench/workbench-popover-geometry";
 import WorkbenchMenuAction from "../workbench/WorkbenchMenuAction";
@@ -89,6 +90,11 @@ export default function PressDragMenu ({
   const open = menu.interaction.kind !== "closed";
   const items = useMemo(() => groups?.flatMap(getPressDragGroupItems) ?? suppliedItems ?? menu.items,
     [groups, suppliedItems, menu.items]);
+  useShiftWheelStep(trigger, () => {
+    if (disabled || open || onActivate) return null;
+    const pick = getPressDragMenuPick(groups?.map(group => group.items) ?? [suppliedItems ?? getItems?.() ?? []]);
+    return pick && { ...pick, wrap: true };
+  }, id => { if (trigger.current) onSelect(id, trigger.current); });
   const activeId = menu.interaction.kind === "closed" ? null : menu.interaction.activeId;
   const activeIndex = items.findIndex(item => item.id === activeId);
 

@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default RadioRow: render a compact or comfortable ChoicePill row of mutually exclusive Workbench modes, truncating or
- *   wrapping long rows.
+ *   wrapping long rows; shift+scroll steps the pick.
  */
 "use client";
 
@@ -10,6 +10,7 @@ import { useRef, type KeyboardEvent, type ReactNode } from "react";
 import ChoicePill from "./ChoicePill";
 import { tooltip } from "./tooltip-attributes";
 import type { TooltipPlacement } from "./tooltip-geometry";
+import { useShiftWheelStep } from "./use-shift-wheel-step";
 
 type RadioRowOption<T extends string> = {
   ariaLabel?: string;
@@ -43,6 +44,10 @@ export default function RadioRow<T extends string>({
   wrap?: boolean;
 }) {
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const row = useRef<HTMLDivElement>(null);
+  useShiftWheelStep(row, () => disabled ? null : {
+    values: options.filter(option => !option.disabled || option.value === value).map(option => option.value), value, wrap: true,
+  }, onChange);
   const selectedIndex = Math.max(0, options.findIndex((option) => option.value === value));
   const selectFromKeyboard = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1, Home: 1, End: -1 }[event.key];
@@ -67,6 +72,7 @@ export default function RadioRow<T extends string>({
         inline-flex max-w-full items-center text-fg/muted
         ${wrap ? "flex-wrap gap-1" : "gap-0.5 rounded-full bg-fg/5 p-1"}
       `}
+      ref={row}
       role="radiogroup"
     >
       {options.map((option, index) => {

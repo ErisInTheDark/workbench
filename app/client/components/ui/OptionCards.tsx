@@ -1,14 +1,15 @@
 /*
  * Exports:
  * - OptionCard: selectable card with optional contained editing, content and actions.
- * - default OptionCards: radio/checkbox-style option row group.
+ * - default OptionCards: radio/checkbox-style option row group; shift+scroll steps a radio group's pick.
  */
 
 "use client";
 
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 
 import { WorkbenchCheckboxMarker } from "../workbench/WorkbenchCheckbox";
+import { useShiftWheelStep } from "./use-shift-wheel-step";
 import { workbenchOptionHoverClassName, workbenchOptionSelectedClassName } from "../workbench/workbench-class-names";
 
 type OptionCardsProps<T extends string | boolean | number> = {
@@ -217,8 +218,11 @@ export default function OptionCards<T extends string | boolean | number> ({
   options,
   value,
 }: OptionCardsProps<T>) {
+  const group = useRef<HTMLDivElement>(null);
+  useShiftWheelStep(group, () => disabled || mode !== "radio" ? null : { values: options.map(option => option.value), value, wrap: true }, onChange);
   return (
     <div
+      ref={group}
       aria-label={ariaLabel}
       className={joinClasses(
         "grid gap-2",

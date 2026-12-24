@@ -1,11 +1,14 @@
 /*
  * Exports:
- * - default StepSlider: bordered stepped settings range with every step's dot and label visible.
+ * - default StepSlider: bordered stepped settings range with every step's dot and label visible; shift+scroll steps it.
  */
 
 "use client";
 
+import { useRef } from "react";
+
 import WorkbenchRangeInput from "../workbench/WorkbenchRangeInput";
+import { useShiftWheelStep } from "./use-shift-wheel-step";
 
 type StepSliderProps<T extends number> = {
   ariaLabel: string;
@@ -35,9 +38,14 @@ export default function StepSlider<T extends number> ({
 }: StepSliderProps<T>) {
   const activeIndex = getClosestStepIndex(steps, value);
   const maxIndex = Math.max(0, steps.length - 1);
+  const track = useRef<HTMLDivElement>(null);
+  useShiftWheelStep(track, () => disabled || !steps[activeIndex] ? null : {
+    values: steps.map(step => step.value), value: steps[activeIndex].value, wrap: false,
+  }, onChange);
 
   return (
     <div
+      ref={track}
       className={`[--slider-step-color:color-mix(in_srgb,var(--text)_24%,var(--bg)_76%)] rounded-[0.95rem] border border-[color-mix(in_srgb,var(--text)_10%,transparent)] px-3 transition hover:[--slider-step-color:color-mix(in_srgb,var(--text)_34%,var(--bg)_66%)] [&:has(input:focus-visible)]:[--slider-step-color:color-mix(in_srgb,var(--text)_42%,var(--bg)_58%)]${disabled
         ? " opacity-45"
         : " hover:bg-[color-mix(in_srgb,var(--text)_3%,transparent)]"}`}
