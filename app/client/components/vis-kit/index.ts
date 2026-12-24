@@ -3,8 +3,8 @@
  * - Workbench UI: Disclosure/DisclosureStaticRow, MarkdownRender, IconButton, PrimaryButton, RadioRow, tooltip(),
  *   PressDragMenu, PressDragSlider, StepSlider, OptionCards/OptionCard, FormSection, Tabs/Tab, ShareList, Sparkline,
  *   StreamChart, LineChart, Skeleton, every Workbench icon, and SvgIcon for drawing others (outlined or filled).
- * - Kit: Story (caption, collapsible questions, mockup stage), Question (a labelled design question, pills or a slider,
- *   real components read through useVisVariant or useVisValue), Options/Option (a labelled question whose options are full-size previews), Section,
+ * - Kit: Story (caption, collapsible questions, mockup stage), Question (a labelled design question, pills, a dropdown or a slider,
+ *   real components read through useVisVariant or useVisValue), QuestionSection (a folding group of a story's questions), Options/Option (a labelled question whose options are full-size previews), Section,
  *   Compare, Stat, Callout, Table, Swatch, PhoneFrame (real components at phone width with touch rules on).
  * - Bridge: useVisState over the injected `window.wb.state`.
  */
@@ -29,7 +29,7 @@ export * from "../workbench/workbench-icons";
 export { default as SvgIcon, type SvgIconMode } from "../workbench/SvgIcon";
 export { default as Options, Option } from "./Options";
 export { default as PhoneFrame } from "./PhoneFrame";
-export { Question, type QuestionOption, type QuestionRange } from "./Question";
+export { Question, QuestionSection, questionSectionStateId, type QuestionOption, type QuestionRange } from "./Question";
 export { default as Story } from "./Story";
 export { useVisValue, useVisVariant } from "./vis-variants";
 export { useVisState, type VisBridge } from "./vis-bridge";

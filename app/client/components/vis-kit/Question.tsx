@@ -2,23 +2,29 @@
  * Exports:
  * - QuestionOption: one answer to a Question: `[value, label]` or `[value, label, hint]`.
  * - QuestionRange: a Question's continuous answer: bounds, step, starting value and shown unit.
- * - QuestionRow: a question's label, lock and answer pills; shared by Question and Options.
- * - Question: one labelled design question answered by option pills or a slider; its pick is synced under `id`, which
+ * - QuestionDisplay: whether an options question offers pills or one dropdown menu.
+ * - QuestionRow: a question's label, lock and answer pills or dropdown, whose options middle-click marks (and unmarks)
+ *   for removal next round; shared by Question and Options.
+ * - Question: one labelled design question answered by option pills, a dropdown or a slider; its pick is synced under `id`, which
  *   `useVisVariant(id, ...)` or `useVisValue(id, ...)` in real components reads directly, so a mockup needs no glue
  *   between the question and what it changes; a dragged slider is followed live. The user locks a settled question,
  *   which shrinks it to its pick; its label drags into notes as a reference. Agent checks grade its options (or a slider's ends).
+ * - QuestionSection/questionSectionStateId: a titled, independently folding group of a story's questions, and the id its
+ *   synced open state lives under, so a vis can open or close it when a pick changes.
  * - QuestionGroup: lays out one story's questions, stacked or in a row, or shrunk to their current picks on one line.
  * - questionIds: the ids of the Questions a questions node holds, through fragments.
  * - useLockedCount: how many of the given question ids the user has locked.
  */
-import { Children, createContext, Fragment, isValidElement, useCallback, useContext, useSyncExternalStore, type ReactNode } from "react";
-import { visLockId } from "workbench-shared/workbench/vis/vis-contract";
+import { Children, createContext, Fragment, isValidElement, useCallback, useContext, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
+import { visLockId, visRemovalId } from "workbench-shared/workbench/vis/vis-contract";
 import { ControlStateContext } from "../ui/control-state";
+import Disclosure from "../ui/Disclosure";
 import IconButton from "../ui/IconButton";
+import PressDragMenu from "../ui/PressDragMenu";
 import PressDragSlider from "../ui/PressDragSlider";
 import RadioRow from "../ui/RadioRow";
 import { sliderAccentColour } from "../ui/slider-colours";
-import { LockIcon, UnlockIcon } from "../workbench/workbench-icons";
+import { ChevronDownIcon, LockIcon, UnlockIcon } from "../workbench/workbench-icons";
 import { isAgentCheck, useVisState, visReferenceDragProps } from "./vis-bridge";
 import { useVisGradeQuestion } from "./vis-grade";
 import { previewVisValue } from "./vis-variants";
@@ -29,6 +35,9 @@ export type QuestionOption = readonly [value: string, label: ReactNode, hint?: s
 export interface QuestionRange { min: number; max: number; step: number; initial: number; unit?: string }
 
 type QuestionMode = "stack" | "row" | "line";
+
+/** How an options question offers its answers: pills, or one dropdown for long lists. */
+export type QuestionDisplay = "pills" | "menu";
 
 /** How questions draw: full in a stack (label may take a column) or a row, or shrunk to their picks on one line. */
 const QuestionModeContext = createContext<QuestionMode>("stack");
@@ -120,7 +129,41 @@ function QuestionFrame({ children, id, kind, label, onLock, picked, stale }: {
   );
 }
 
-export function QuestionRow({ id, label, onPick, options, picked, stale }: {
+/** A long option list as one dropdown: the trigger names the pick, the real drag menu lists every option with its hint. */
+function QuestionMenu({ label, onPick, options, picked }: {
+  label: string;
+  onPick: (value: string) => void;
+  options: readonly QuestionOption[];
+  picked: string;
+}) {
+  return (
+    <PressDragMenu
+      align="start"
+      items={options.map(([value, title, hint]) => ({
+        id: value,
+        checked: value === picked,
+        content: <span className="flex min-w-0 flex-col">
+          <span>{title}</span>
+          {hint ? <span className="text-[0.78rem] text-fg/muted">{hint}</span> : null}
+        </span>,
+      }))}
+      label={label}
+      onSelect={onPick}
+      tooltip={null}
+      triggerAppearance="plain"
+      triggerClassName="self-start rounded-full bg-fg/6 px-3 py-1 text-[0.84rem] font-medium text-text hover:bg-fg/10"
+    >
+      <span className="flex items-center gap-1">
+        {options.find(([value]) => value === picked)?.[1]}
+        <ChevronDownIcon size={14} />
+      </span>
+    </PressDragMenu>
+  );
+}
+
+export function QuestionRow({ display = "pills", id, label, onPick, options, picked, stale }: {
+  /** `menu` lists the options in a dropdown instead of pills, for long lists. */
+  display?: QuestionDisplay;
   id: string;
   label: string;
   onPick: (value: string) => void;
@@ -128,33 +171,52 @@ export function QuestionRow({ id, label, onPick, options, picked, stale }: {
   picked: string;
   stale?: string | null;
 }) {
+  const [removed, setRemoved] = useVisState<string[]>(visRemovalId(id), []);
+  const marked = options.map(([value, title, hint]): QuestionOption => [
+    value, removed.includes(value) ? <span className="line-through opacity-45">{title}</span> : title, hint,
+  ]);
+  /** Middle-click toggles an option's removal mark: a pill by its place in the row, a dropdown row by its id, the dropdown's trigger its pick. */
+  const toggleRemoval = (event: MouseEvent<HTMLElement>) => {
+    if (event.button !== 1 || !(event.target instanceof Element)) return;
+    const row = event.target.closest<HTMLElement>("[data-menu-row]")?.dataset.menuRow;
+    const trigger = event.target.closest("[aria-haspopup]");
+    const pill = event.target.closest("[role=radio]");
+    const pills = [...event.currentTarget.querySelectorAll("[role=radio]")];
+    const value = row ?? (trigger && event.currentTarget.contains(trigger) ? picked : pill ? options[pills.indexOf(pill)]?.[0] : undefined);
+    if (value === undefined) return;
+    event.preventDefault();
+    setRemoved(removed.includes(value) ? removed.filter(entry => entry !== value) : [...removed, value]);
+  };
   return (
     <QuestionFrame
       id={id}
       kind="pills"
       label={label}
       onLock={() => onPick(picked)}
-      picked={options.find(([value]) => value === picked)?.[1]}
+      picked={marked.find(([value]) => value === picked)?.[1]}
       stale={stale}
     >
-      <RadioRow
-        ariaLabel={label}
-        onChange={onPick}
-        options={options.map(([value, title, hint]) => ({ value, label: title, tooltip: hint }))}
-        size="comfortable"
-        tooltipPlacement="top"
-        value={picked}
-        wrap
-      />
+      {/* Middle-press would start autoscroll; the click it ends in toggles the mark. */}
+      <div className="contents" onAuxClick={toggleRemoval} onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}>
+        {display === "menu" ? <QuestionMenu label={label} onPick={onPick} options={marked} picked={picked} /> : <RadioRow
+          ariaLabel={label}
+          onChange={onPick}
+          options={marked.map(([value, title, hint]) => ({ value, label: title, tooltip: hint }))}
+          size="comfortable"
+          tooltipPlacement="top"
+          value={picked}
+          wrap
+        />}
+      </div>
     </QuestionFrame>
   );
 }
 
-function OptionsQuestion({ id, label, options }: { id: string; label: string; options: readonly QuestionOption[] }) {
+function OptionsQuestion({ display, id, label, options }: { display?: QuestionDisplay; id: string; label: string; options: readonly QuestionOption[] }) {
   const [picked, setPicked] = useVisState(id, options[0]?.[0] ?? "");
   useVisGradeQuestion(id, { kind: "choice", values: options.map(([value]) => value), initial: options[0]?.[0] ?? "" });
   const shown = options.find(([value]) => value === picked)?.[0] ?? options[0]?.[0] ?? "";
-  return <QuestionRow id={id} label={label} onPick={setPicked} options={options} picked={shown} stale={shown === picked ? null : picked} />;
+  return <QuestionRow display={display} id={id} label={label} onPick={setPicked} options={options} picked={shown} stale={shown === picked ? null : picked} />;
 }
 
 function RangeQuestion({ id, label, range }: { id: string; label: string; range: QuestionRange }) {
@@ -186,16 +248,47 @@ export function Question({ id, label, ...answers }: {
   /** The control id, and the exploration id real components pass to `useVisVariant` or `useVisValue`. */
   id: string;
   label: string;
-} & ({ options: readonly QuestionOption[] } | { range: QuestionRange })) {
+} & ({ options: readonly QuestionOption[]; display?: QuestionDisplay } | { range: QuestionRange })) {
   return "range" in answers
     ? <RangeQuestion id={id} label={label} range={answers.range} />
-    : <OptionsQuestion id={id} label={label} options={answers.options} />;
+    : <OptionsQuestion display={answers.display} id={id} label={label} options={answers.options} />;
+}
+
+/**
+ * A titled group of a story's questions that folds on its own; its open state syncs under `question-section:<id>`, so
+ * the user's toggles survive edits and the vis may open or close it (`useVisState`) in response to a pick. Shrunk to
+ * picks on one line, it draws only its questions.
+ */
+export function QuestionSection({ children, id, label, defaultOpen = true }: {
+  children: ReactNode;
+  id: string;
+  label: string;
+  defaultOpen?: boolean;
+}) {
+  const mode = useContext(QuestionModeContext);
+  const [open, setOpen] = useVisState(questionSectionStateId(id), defaultOpen);
+  if (mode === "line") return <>{children}</>;
+  return (
+    <Disclosure
+      contentClassName="pt-2"
+      onToggle={event => setOpen(event.currentTarget.open)}
+      open={open}
+      summary={<span className="text-[0.8rem] font-semibold text-fg/muted">{label}</span>}
+    >
+      <div className="flex flex-col gap-3">{children}</div>
+    </Disclosure>
+  );
+}
+
+/** The synced open state of a QuestionSection. */
+export function questionSectionStateId(id: string) {
+  return `question-section:${id}`;
 }
 
 export function questionIds(node: ReactNode): string[] {
   return Children.toArray(node).flatMap(child => {
     if (!isValidElement<{ children?: ReactNode; id: string }>(child)) return [];
-    if (child.type === Fragment) return questionIds(child.props.children);
+    if (child.type === Fragment || child.type === QuestionSection) return questionIds(child.props.children);
     return child.type === Question ? [child.props.id] : [];
   });
 }

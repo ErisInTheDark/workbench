@@ -15,6 +15,7 @@
  * - VisColorSchemeSchema/VisColorScheme: the colour scheme an agent's check emulates.
  * - VisCheckView: one agent check's control overrides and colour scheme.
  * - visLockId: the control id holding whether the user locked a question as settled.
+ * - visRemovalId: the control id holding a question's option values the user marked for removal.
  * - VisReferenceKindSchema/VisReferenceKind/VisReference/VIS_REFERENCE_PREFIX/visReferenceText: one story or question the user
  *   drags out of a vis into a note, written `#[vis:story/<id>]` or `#[vis:question/<id>]`.
  * - formatVisControls: the `wb vis read` text for one file's control state, locked questions listed apart.
@@ -147,6 +148,13 @@ const VIS_LOCK_PREFIX = "lock:";
 /** The control holding whether the user locked the question `id` as settled. */
 export function visLockId(id: string) {
   return `${VIS_LOCK_PREFIX}${id}`;
+}
+
+const VIS_REMOVAL_PREFIX = "remove:";
+
+/** The control holding the option values of question `id` the user marked for removal next round. */
+export function visRemovalId(id: string) {
+  return `${VIS_REMOVAL_PREFIX}${id}`;
 }
 
 export const VisReferenceKindSchema = z.enum(["story", "question"]);
