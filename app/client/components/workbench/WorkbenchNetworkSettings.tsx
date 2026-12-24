@@ -1,6 +1,6 @@
 /*
  * Default export:
- * - WorkbenchNetworkSettings: app reachability status, any needed setup, Connection, Other devices with certificate download,
+ * - WorkbenchNetworkSettings: app reachability status, Reconnect when app or daemon publication failed, any needed setup, Connection, Other devices with certificate download,
  *   and Network rules (sync with the owner, private DNS and device grants, marked in its summary when they need attention).
  */
 "use client";
@@ -8,6 +8,7 @@ import { useContext, useState } from "react";
 import { workbenchNetworkMode, type WorkbenchNetworkAction, type WorkbenchNetworkSnapshot } from "workbench-shared/http/workbench-network";
 import { WorkbenchNetworkClientContext, useWorkbenchNetwork } from "../../workbench/app/WorkbenchNetworkClient";
 import { networkDnsCoverage } from "../../workbench/app/network-dns-coverage";
+import privateAccessStep from "../../workbench/app/private-access-step";
 import WorkbenchNetworkPrivateDns from "./WorkbenchNetworkPrivateDns";
 import WorkbenchNetworkSync, { type WorkbenchNetworkSyncState } from "./WorkbenchNetworkSync";
 import Disclosure from "../ui/Disclosure";
@@ -80,10 +81,13 @@ function NetworkSettingsContent () {
   const tailnetUrl = status.hostServe.url ? new URL("/@/settings#settings-connection", status.hostServe.url).href : null;
   const dns = service ? networkDnsCoverage(snapshot) : null;
   const sync = networkSyncState(snapshot);
-  const attention = service
+  const publicationFailed = mode !== "localhost" && (status.hostServe.phase === "failed" || status.daemonServe?.phase === "failed");
+  const wizardReconnects = service && privateAccess !== null && privateAccessStep(snapshot, network.verification.phase, false) === "failed";
+  const attention = publicationFailed || (service
     ? dns?.verdict === "broken" || !httpsReady && (network.verification.phase === "failed" || status.privateAccess.phase === "failed" || !snapshot.executable.available)
-    : mode !== "localhost" && status.hostServe.phase !== "ready";
+    : mode !== "localhost" && status.hostServe.phase !== "ready");
   const connectionStatus = mode === "localhost" ? "Only this computer"
+    : publicationFailed ? "Tailnet connection needs attention"
     : service ? httpsReady ? "HTTPS ready"
       : network.verification.phase === "checking" ? "Checking HTTPS..."
         : attention ? "HTTPS needs attention" : "Setting up HTTPS..."
@@ -130,7 +134,7 @@ function NetworkSettingsContent () {
       {messages.map(message => <p key={message} className="m-0 text-fg/muted">{message}</p>)}
       {failures.map(message => <p key={message} role="alert" className="m-0 text-danger">{message}</p>)}
     </div> : null}
-    {mode !== "localhost" && !privateAccess && status.hostServe.phase === "failed"
+    {publicationFailed && !wizardReconnects
       ? <PrimaryButton shape="compact" disabled={busy || !editable} onClick={() => { void act({ action: "retry" }); }}>Reconnect</PrimaryButton> : null}
     {service && privateAccess ? <WorkbenchPrivateAccessWizard /> : null}
     {!snapshot.capabilities ? <p role="status" className="m-0 text-sm text-fg/muted">Networking controls are waiting for the updated app runtime. Reload client:database, then refresh this page.</p> : null}
