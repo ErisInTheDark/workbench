@@ -1,4 +1,4 @@
-# scripts: rules turn on once its findings are triaged and fixed.
+# scripts: findings fixed; recommended rules on.
 files "scripts/**" {
-  # import recommended
+  import recommended
 }

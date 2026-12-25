@@ -1,4 +1,4 @@
-# package: rules turn on once its findings are triaged and fixed.
+# package: findings fixed; recommended rules on.
 files "package/**" {
-  # import recommended
+  import recommended
 }
