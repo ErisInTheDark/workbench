@@ -73,6 +73,7 @@ export function visShellCommand(
 }
 
 function bounded(text: string) {
+  // dxlint-ignore es-no-control-regex -- sanitizer keeps tab and newline
   const trimmed = text.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/gu, "").trim();
   return trimmed.length > 1_200 ? `${trimmed.slice(0, 1_200)}…` : trimmed;
 }
@@ -142,7 +143,7 @@ interface ProjectCommandInput {
   run: VisCommandRunner;
   runs: VisRenderRuns;
   signal: AbortSignal;
-  powerShellExecutable?(): Promise<string>;
+  powerShellExecutable?: () => Promise<string>;
 }
 
 async function runProjectCommand(kind: "css" | "build", input: ProjectCommandInput) {

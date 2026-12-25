@@ -9,8 +9,10 @@ import { fileURLToPath } from "node:url";
 const MAX_OUTPUT_BYTES = 1024 * 1024;
 const MAX_STDERR_BYTES = 4096;
 const MAX_DETAIL_LENGTH = 300;
+// dxlint-ignore es-no-control-regex -- strip child terminal escapes
 const ANSI_ESCAPE = /\x1b\[[0-9;?]*[A-Za-z]/gu;
-const CONTROL_OR_SPACE = /[\s\x00-\x1f\x7f]+/gu;
+// dxlint-ignore es-no-control-regex -- collapse control and space runs
+const CONTROL_OR_SPACE =/[\s\x00-\x1f\x7f]+/gu;
 const NODE_RUNTIME_WARNING = /^\(node:\d+\) \w*Warning: |^\(Use `node --trace-\w+/u;
 const PACKAGED_WB = path.join(path.dirname(fileURLToPath(import.meta.url)), "wb");
 const DANGEROUS_ACCESS = "DANGEROUSLY_ACCESS_ENV_VARS";

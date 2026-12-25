@@ -283,6 +283,7 @@ test("reports cumulative runtime pressure on one-line warnings and across reload
   assert.doesNotMatch(lines[0] ?? "", /\n/u);
   assert.match(
     lines[0] ?? "",
+    // dxlint-ignore es-no-control-regex -- asserts terminal style escapes
     /for 7\.0s \u001b\[2m\(.*warning callback: 5\.0s late, rss: 210\.0MB, heap: 120\.0MB\/160\.0MB\)\u001b\[0m$/u,
   );
 

@@ -9,11 +9,12 @@ import ReloadableNodeHost from "../../../../shared/reload/ReloadableNodeHost";
 import CodexLifecycleNode from "./CodexLifecycleNode";
 import type { DaemonProcessContext } from "../../daemon-process-context";
 import type { DaemonProviderNotification, DaemonRuntimeObjects } from "../../daemon-runtime-objects";
+import { stripTerminalStyle } from "../../../../shared/process/terminal-style";
 
 for (const failFirst of [false, true]) {
   test(`supervision survives ${failFirst ? "failed and retried" : "successful"} child replacement`, async context => {
     context.mock.timers.enable({ apis: ["setTimeout"] });
-    const plain = (text: string) => text.replace(/\u001b\[[0-9;]*m/gu, "");
+    const plain = (text: string) => stripTerminalStyle(text);
     captureTestOutput(context, process.stderr, text => plain(text).startsWith(" CODEX recovery recovered")
       || (failFirst && /^ CODEX recovery attempt 1 failed \(retrying in \d+ms\)\n.*native launch failed/u.test(plain(text))));
     let generation = 0;

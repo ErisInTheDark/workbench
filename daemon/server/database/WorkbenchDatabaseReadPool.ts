@@ -89,7 +89,7 @@ export default class WorkbenchDatabaseReadPool {
    * Queues one read. `abandon` receives the abort reason when `signal` fires before a reader takes the read;
    * a read that has started always finishes, because the reader cannot interrupt SQLite.
    */
-  run(request: WorkbenchDatabaseRequest, readClass: WorkbenchDatabaseReadClass, options: { signal?: AbortSignal; abandon(reason: unknown): void }) {
+  run(request: WorkbenchDatabaseRequest, readClass: WorkbenchDatabaseReadClass, options: { signal?: AbortSignal; abandon: (reason: unknown) => void }) {
     const { signal, abandon } = options;
     if (signal?.aborted) {
       abandon(signal.reason);

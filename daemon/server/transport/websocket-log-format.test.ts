@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { describeWebSocketEvent, formatWebSocketSendFailure } from "./websocket-log-format";
 import { formatWebSocketEventSummary } from "workbench-shared/process/websocket-traffic-format";
+import { stripTerminalStyle } from "workbench-shared/process/terminal-style";
 
 test("envelopes are described by their inner event and subject without payload values", () => {
   const hidden = "private transcript text";
@@ -19,6 +20,7 @@ test("envelopes are described by their inner event and subject without payload v
   assert.equal(describeWebSocketEvent({ delta: hidden }), null);
   assert.equal(describeWebSocketEvent(null), null);
   const forged = describeWebSocketEvent({ kind: `x\nforged\u001b[31m${"k".repeat(500)}`, threadId: "a\r\nb" })!;
+  // dxlint-ignore es-no-control-regex -- asserts controls are stripped
   assert.ok(!/[\r\n\u001b]/u.test(forged) && forged.length < 80);
 });
 
@@ -27,7 +29,7 @@ test("event traffic bounds labels and prevents forged lines or terminal controls
   assert.ok(line.includes("codex:item/delta"));
   assert.ok(line.includes("count: 84"));
   assert.ok(line.includes("out: 512B"));
-  const plain = line.replace(/\u001b\[[0-9;]*m/gu, "");
+  const plain = stripTerminalStyle(line);
   assert.ok(!plain.includes("\n") && !plain.includes("\r"));
   assert.ok(!line.includes("\u001b[31m"));
   assert.ok(line.length < 400);

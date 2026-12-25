@@ -76,8 +76,8 @@ export function projectFileLocator(context: {
  */
 export async function createComposerAttachments(files: readonly File[], options: {
   locate?: ProjectFileLocate;
-  createId?(): string;
-  createObjectUrl?(file: File): string;
+  createId?: () => string;
+  createObjectUrl?: (file: File) => string;
 }): Promise<{ attachments: WorkbenchThreadComposerAttachmentDraft[]; refused: string[] }> {
   const createId = options.createId ?? (() => crypto.randomUUID());
   const createObjectUrl = options.createObjectUrl ?? (file => URL.createObjectURL(file));

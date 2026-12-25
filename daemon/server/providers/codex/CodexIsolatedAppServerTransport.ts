@@ -25,8 +25,8 @@ export interface CodexIsolatedTransportOptions {
   /** Names the owner in failure messages, such as "Voice transformer". */
   label: string;
   resolveExecutable: CodexAppServerOptions["resolveExecutable"];
-  onMessage(message: unknown): Promise<void>;
-  onFailure(error: Error): void;
+  onMessage: (message: unknown) => Promise<void>;
+  onFailure: (error: Error) => void;
   createServer?: (options: CodexAppServerOptions) => Pick<CodexAppServer, "send" | "stopAsync">;
 }
 

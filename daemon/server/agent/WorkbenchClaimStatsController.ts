@@ -8,7 +8,7 @@ import { formatWorkspaceQualifiedPath, parseWorkspaceQualifiedPath, resolveProje
 import type { AgentEndpointProjectResolution } from "../lib/workbench/project/agent-endpoint-project";
 import type { WorkbenchClaimStatsRequest, WorkbenchClaimStatsResponse } from "workbench-shared/workbench/stats/workbench-stats-claims-contract";
 
-const oneLine = (value: string) => value.replace(/[\u0000-\u001f\u007f]/gu, " ").slice(0, 2_000);
+const oneLine = (value: string) => value.replace(/\p{Cc}/gu, " ").slice(0, 2_000);
 
 export default class WorkbenchClaimStatsController {
   constructor(private readonly options: {

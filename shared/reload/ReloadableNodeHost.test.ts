@@ -11,8 +11,9 @@ import ReloadableNodeHost, { type ReloadableNodeHostOptions } from "./Reloadable
 import type { ReloadDirtSourceState } from "./ReloadDirtController";
 import type { ReloadableNodeHandoff, ReloadableNodeLease } from "./ReloadableNode";
 import { formatProcessLog, type ProcessLogEntry } from "../process/process-log";
+import { stripTerminalStyle } from "../process/terminal-style";
 
-const plainLog = (entry: ProcessLogEntry) => formatProcessLog(entry).replace(/\u001b\[[0-9;]*m/gu, "");
+const plainLog = (entry: ProcessLogEntry) => stripTerminalStyle(formatProcessLog(entry));
 
 interface RecoveryOwner {
   generation: number;

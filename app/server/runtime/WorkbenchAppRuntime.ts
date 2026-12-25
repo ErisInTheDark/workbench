@@ -34,8 +34,8 @@ export interface WorkbenchAppRuntimeOptions {
   appPort: WorkbenchAppPortControl;
   /** The app process's busy lease; omitted runtimes publish none. */
   busy?: AppProcessContext["busy"];
-  createCompiler?(logger: WorkbenchProcessLogger, readReactDevelopmentMode: () => boolean): WorkbenchFrontendCompiler;
-  createDatabase(Repository: typeof WorkbenchAppStateRepository): WorkbenchAppStateRepository;
+  createCompiler?: (logger: WorkbenchProcessLogger, readReactDevelopmentMode: () => boolean) => WorkbenchFrontendCompiler;
+  createDatabase: (Repository: typeof WorkbenchAppStateRepository) => WorkbenchAppStateRepository;
   createNetwork?: AppProcessContext["createNetwork"];
   daemonEndpointPath?: string;
   logger: WorkbenchProcessLogger;

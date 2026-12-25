@@ -57,7 +57,7 @@ export function ThreadGitArcObservationProvider({
   /** The observed lifecycle's proposals; their Git-derived summaries need no proposal read. */
   lifecycleProposals: WorkbenchGitArcLifecycleState["proposals"] | null;
   observeClaimChanges?: () => () => void;
-  observeProposal(proposalId: string, variant?: ThreadGitArcProposalVariant): () => void;
+  observeProposal: (proposalId: string, variant?: ThreadGitArcProposalVariant) => () => void;
   proposals: Readonly<Record<string, ThreadGitArcProposalObservation>>;
   refreshClaimChanges?: () => void;
 }) {

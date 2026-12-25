@@ -386,8 +386,11 @@ test("warning rendering uses a home-relative path and distinct prefix colours", 
   });
   const [summary, source, pointer] = formatted.split("\n");
 
+  // dxlint-ignore es-no-control-regex -- asserts terminal style escapes
   assert.match(summary ?? "", /^\u001b\[31mINSTR ~\/\.workbench\/wb\/mechanics\/thread-status\.md:2 /u);
+  // dxlint-ignore es-no-control-regex -- asserts terminal style escapes
   assert.match(source ?? "", /^\u001b\[31mINSTR\u001b\[0m \u001b\[33m2\u001b\[0m <available:thread-status>$/u);
+  // dxlint-ignore es-no-control-regex -- asserts terminal style escapes
   assert.match(pointer ?? "", /^\u001b\[31mINSTR /u);
 });
 

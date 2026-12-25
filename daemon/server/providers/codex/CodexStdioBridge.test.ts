@@ -8,6 +8,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
+import { stripTerminalStyle } from "workbench-shared/process/terminal-style";
 import { captureTestOutput } from "../../../../test/capture-test-output.mts";
 
 import Database from "better-sqlite3";
@@ -95,7 +96,7 @@ beforeEach(context => {
     || /^ CODEX thread \S+ capture recovery recovered/u.test(plain(text)));
 });
 
-const plain = (text: string) => text.replace(/\u001b\[[0-9;]*m/gu, "");
+const plain = (text: string) => stripTerminalStyle(text);
 /** A Codex bridge failure line about `subject` whose error ends with `reason`. */
 const codexFailure = (subject: string, reason: string) => (text: string) => {
   const line = plain(text);

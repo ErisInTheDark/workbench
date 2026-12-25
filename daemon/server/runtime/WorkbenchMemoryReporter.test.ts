@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import WorkbenchMemoryReporter from "./WorkbenchMemoryReporter";
+import { stripTerminalStyle } from "../../../shared/process/terminal-style";
 
 const MB = 1_048_576;
 
@@ -43,7 +44,7 @@ test("one sample logs process and database worker memory in one line", async () 
 });
 
 function plain(value: string) {
-  return value.replace(/\u001b\[[0-9;]*m/gu, "");
+  return stripTerminalStyle(value);
 }
 
 test("a sample still pending at the next tick is marked instead of stacked", async () => {

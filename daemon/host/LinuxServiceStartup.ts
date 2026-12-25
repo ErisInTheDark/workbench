@@ -14,6 +14,7 @@ const RECENT_OUTPUT_CHARACTERS = 2048;
 
 // systemd parses each directive differently; every encoder must match its directive's rules.
 function specifiers(value: string) {
+  // dxlint-ignore es-no-control-regex -- systemd rejects control characters
   if (/[\r\n\u0000]/u.test(value)) throw new Error("Service paths cannot contain control characters.");
   return value.replaceAll("%", "%%");
 }

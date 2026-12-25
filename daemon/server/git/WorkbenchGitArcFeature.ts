@@ -117,7 +117,7 @@ export interface WorkbenchGitArcFeatureOptions {
   findOwnedSubagentIdentity?(input: { cwd: string; parentThreadId: WorkbenchThreadId; threadId: WorkbenchThreadId }): Promise<WorkbenchSubagentIdentity | null>;
   resolveStackFamily?(input: { projectId: ProjectId; threadId: WorkbenchThreadId }): Promise<GitArcStackFamily>;
   onReloadEligibilityChanged?: () => void;
-  observeClaimSnapshot?(snapshot: WorkbenchGitClaimSnapshot): void;
+  observeClaimSnapshot?: (snapshot: WorkbenchGitClaimSnapshot) => void;
   reloadScopeProjectRoot?: string;
   /** Catalogue projects whose linked worktrees nested in a project root join its arc; absent means none join. */
   listCatalogProjects?(): Promise<readonly NestedGitWorktreeCatalogProject[]>;

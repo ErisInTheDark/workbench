@@ -91,7 +91,7 @@ type ProjectRowProps = {
   /** A selected row that cannot be deselected, such as this device's chats; clicking it does nothing. */
   locked?: boolean;
   /** Hosts that act on the row themselves (search results) handle the click; others follow the href. */
-  onProjectLinkClick?(event: MouseEvent<HTMLAnchorElement>, projectId: string, logical?: boolean): void;
+  onProjectLinkClick?: (event: MouseEvent<HTMLAnchorElement>, projectId: string, logical?: boolean) => void;
   presentation?: "row";
   role?: "option";
   selected?: boolean;

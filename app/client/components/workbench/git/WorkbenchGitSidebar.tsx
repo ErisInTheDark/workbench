@@ -103,8 +103,8 @@ function ObjectRows({ location, object, open, commitHref, stashHref, peers }: {
   location: ProjectLocationReference;
   object: WorkbenchGitObject | null;
   open: GitObjectOpen;
-  commitHref(sha: string): string | undefined;
-  stashHref(sha: string): string | undefined;
+  commitHref: (sha: string) => string | undefined;
+  stashHref: (sha: string) => string | undefined;
   peers: readonly GitPeerAddress[];
 }) {
   // Restored and dropped stashes leave at once; once answered, the next stash list decides whether they stay gone.

@@ -72,7 +72,7 @@ export interface ReloadDirtControllerOptions {
   connectSourceObserver?(observe: (scope: WorkbenchReloadScope, sourcePath: string) => void): () => void;
   dependencySources?: readonly ReloadDependencySource[];
   getSourceState(): ReloadDirtSourceState;
-  isPotentialSourcePath?(sourcePath: string): boolean;
+  isPotentialSourcePath?: (sourcePath: string) => boolean;
   onChange?(): void;
   repository?: ReloadDirtSnapshotRepositoryPort;
   repoRoot: string;

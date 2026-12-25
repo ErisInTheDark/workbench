@@ -79,8 +79,8 @@ export interface ClaudeThreadOperationsOptions {
   state: WorkbenchThreadStateFeature;
   transcript: ClaudeTranscriptAdapter;
   signal: AbortSignal;
-  observe(facts: WorkbenchProviderObservation): Promise<unknown>;
-  broadcast(notification: WorkbenchTranscriptNotification): void;
+  observe: (facts: WorkbenchProviderObservation) => Promise<unknown>;
+  broadcast: (notification: WorkbenchTranscriptNotification) => void;
   buildInstructions(input: ClaudeInstructionInput): Promise<string>;
   /** Admit pending agent context (including activated skill bodies) at an input boundary; live turns receive it through `context.inject`. */
   collectInputContext(threadId: WorkbenchThreadId, trigger: WorkbenchContextTrigger, signal: AbortSignal): Promise<void>;

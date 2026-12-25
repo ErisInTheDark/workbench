@@ -377,6 +377,7 @@ function sanitizeMarkdownHref(value: string, options: MarkdownParseOptions) {
   }
 
   if (isEditorProfile(options)) {
+    // dxlint-ignore es-no-control-regex -- strip controls before scheme check
     return EXECUTABLE_HREF_SCHEME.test(trimmed.replace(/[\u0000-\u001f]/g, "")) ? null : trimmed;
   }
 

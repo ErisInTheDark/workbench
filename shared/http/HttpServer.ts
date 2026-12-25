@@ -16,7 +16,7 @@ export interface HttpServerAddress {
 
 export interface HttpServerOptions {
   displayHostname?: string;
-  handleRequest(request: IncomingMessage, response: ServerResponse): Promise<void> | void;
+  handleRequest: (request: IncomingMessage, response: ServerResponse) => Promise<void> | void;
   handleUpgrade?(request: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> | void;
   hostname?: string;
   onError?: (error: Error) => void;

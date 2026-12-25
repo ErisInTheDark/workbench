@@ -13,6 +13,7 @@ import type { WorkbenchThreadTurnHistoryEntry } from "workbench-shared/types";
 import type { ThreadItem } from "workbench-shared/codex/generated/app-server/v2/ThreadItem";
 import { getWorkbenchThreadItemIdentityKind } from "workbench-shared/workbench/thread/thread-item-identity";
 import { getWorkbenchInputState } from "workbench-shared/workbench/thread/thread-input-item";
+import { stripTerminalStyle } from "workbench-shared/process/terminal-style";
 import { installWorkbenchDatabaseSchema } from "../database/workbench-database-schema";
 import WorkbenchThreadIdentityRepository from "../database/thread-identity/WorkbenchThreadIdentityRepository";
 import WorkbenchTranscriptIdentityRepository from "../database/transcript/WorkbenchTranscriptIdentityRepository";
@@ -371,7 +372,7 @@ test("cold native thread lookup admits exact metadata before public request rout
 });
 
 test("repeated provider catalogues admit only new identity evidence without hiding conflicts", async (context) => {
-  const warnings = captureTestOutput(context, process.stderr, text => / TRANSCRIPT thread \S+ item identity .*conflicting alias owners kept/u.test(text.replace(/\u001b\[[0-9;]*m/gu, "")));
+  const warnings = captureTestOutput(context, process.stderr, text => / TRANSCRIPT thread \S+ item identity .*conflicting alias owners kept/u.test(stripTerminalStyle(text)));
   context.after(() => assert.equal(warnings.length, 1));
   const fixture = await setup();
   const { database, owners, native, parent, turn } = fixture;
@@ -691,7 +692,7 @@ test("socket reload preserves canonical publications without resolving their ide
       threadState: {
         handleRequest: async () => { throw new Error("Unexpected thread state request"); } },
       transcript: { read: async () => { throw new Error("Unexpected transcript read"); }, subscribe: async () => {}, unsubscribe() {} },
-      writeLine(line) { lines.push(line.replace(/\u001b\[[0-9;]*m/gu, "")); },
+      writeLine(line) { lines.push(stripTerminalStyle(line)); },
     })
   );
   let controller = create();

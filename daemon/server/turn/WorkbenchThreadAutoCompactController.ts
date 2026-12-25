@@ -136,8 +136,8 @@ export default class WorkbenchThreadAutoCompactController {
     prefixStale?(threadId: string): Promise<boolean>;
     /** What the last exact check found; observation reads only this. */
     knownPrefixStale?(threadId: string): boolean;
-    schedule?(callback: () => void, delayMs: number): unknown;
-    cancel?(timer: unknown): void;
+    schedule?: (callback: () => void, delayMs: number) => unknown;
+    cancel?: (timer: unknown) => void;
     now(): number;
     log: ProcessLogPort;
   }) {

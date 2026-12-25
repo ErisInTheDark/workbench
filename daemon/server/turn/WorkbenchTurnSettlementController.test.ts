@@ -1,6 +1,7 @@
 /* No production exports. Tests protect orphaned-turn settlement on stop, on a new turn, and on a cold daemon start, including stale-lifecycle repair, abandoned-hold retirement and stalled providers. */
 import assert from "node:assert/strict";
 import { formatProcessLog } from "workbench-shared/process/process-log";
+import { stripTerminalStyle } from "workbench-shared/process/terminal-style";
 import { test } from "node:test";
 import { NativeThreadIdSchema, ProjectIdSchema, WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
 import type { WorkbenchThreadLifecycle } from "workbench-shared/workbench/thread/thread-state";
@@ -49,7 +50,7 @@ function fixture({
       ...[...threadLifecycles].map(([threadId, lifecycle]) => ({ threadId, lifecycle })),
     ],
     readAbandonedHoldThreadIds: async () => abandoned,
-    log: entry => { warnings.push(formatProcessLog(entry).replace(/\u001b\[[0-9;]*m/gu, "")); },
+    log: entry => { warnings.push(stripTerminalStyle(formatProcessLog(entry))); },
   };
   return { controller: new WorkbenchTurnSettlementController(owners), owners, recorded, lifecycles, warnings, settlements };
 }

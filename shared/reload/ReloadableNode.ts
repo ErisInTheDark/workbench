@@ -82,10 +82,10 @@ export interface ReloadableNodeOptions<
   /** Gitignore patterns for non-module runtime inputs (markdown, scripts, binaries, static assets). */
   assets?: string;
   children: readonly ReloadableNode<TContext, TObjects, TNotification>[];
-  create(
+  create: (
     context: TContext,
     build: ReloadableNodeBuild<TObjects, TRequires[number]>,
-  ): ReloadableNodeInstance<TObjects, TNotification>;
+  ) => ReloadableNodeInstance<TObjects, TNotification>;
   description: string;
   /** Absolute paths of modules run outside this process's module graph (workers, child processes, plugins). */
   entries?: readonly string[];

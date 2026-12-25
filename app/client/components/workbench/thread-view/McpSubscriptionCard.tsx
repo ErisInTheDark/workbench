@@ -138,7 +138,7 @@ export default function McpSubscriptionCard({
   /** Failed attempts folded into a record, drawn first while the record shows them. */
   failures?: ReactNode;
   /** Makes the heading a toggle for everything under it. */
-  disclosure?: { open: boolean; onToggle(): void } | null;
+  disclosure?: { open: boolean; onToggle: () => void } | null;
   /** A control at the end of the head, such as removing the subscription. */
   action?: ReactNode;
 }) {

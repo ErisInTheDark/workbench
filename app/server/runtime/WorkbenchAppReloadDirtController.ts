@@ -17,8 +17,8 @@ export type WorkbenchAppReloadDirtControllerState = ReloadDirtControllerState;
 
 export interface WorkbenchAppReloadDirtControllerOptions {
   dependencySources?: readonly ReloadDependencySource[];
-  getSourceState(): ReloadDirtSourceState;
-  onChange?(): void;
+  getSourceState: () => ReloadDirtSourceState;
+  onChange?: () => void;
   repositoryRootPath: string;
   schemaManifests?: ReloadDirtControllerOptions["schemaManifests"];
   watchSource?: typeof import("node:fs").watch;

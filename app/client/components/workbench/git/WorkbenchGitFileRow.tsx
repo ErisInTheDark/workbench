@@ -49,7 +49,7 @@ export default function WorkbenchGitFileRow({ file, active, highlighted = false,
   /** Part of a multi-row pick for a context action. */
   highlighted?: boolean;
   leading?: ReactNode;
-  onSelect(event: MouseEvent<HTMLButtonElement>): void;
+  onSelect: (event: MouseEvent<HTMLButtonElement>) => void;
   /** Opened by right-click or touch hold. */
   menu?: ContextMenuCapabilityMenuFactory | null;
 }) {

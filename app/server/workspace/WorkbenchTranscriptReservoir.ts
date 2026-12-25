@@ -122,10 +122,10 @@ export default class WorkbenchTranscriptReservoir {
   registerSource(input: {
     daemonId: string;
     generation: number;
-    prefetch(
+    prefetch: (
       request: WorkbenchTranscriptPrefetchRequest,
       signal: AbortSignal,
-    ): Promise<WorkbenchTranscriptPrefetchResult>;
+    ) => Promise<WorkbenchTranscriptPrefetchResult>;
   }) {
     if (this.#disposed) throw new Error("Transcript reservoir is disposed.");
     const previous = this.#sources.get(input.daemonId);

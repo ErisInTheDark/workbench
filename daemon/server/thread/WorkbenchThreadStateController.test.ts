@@ -7,6 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import { formatProcessLog, type ProcessLogEntry } from "workbench-shared/process/process-log";
+import { stripTerminalStyle } from "workbench-shared/process/terminal-style";
 import WorkbenchThreadStateControllerOwner, { type WorkbenchThreadStateControllerOptions } from "./WorkbenchThreadStateController";
 import WorkbenchTurnRecoveryController from "../WorkbenchTurnRecoveryController";
 import type { WorkbenchComposerProfile, WorkbenchComposerProfileTargetSelection } from "workbench-shared/types";
@@ -23,7 +24,7 @@ import { DaemonIdSchema, ProjectIdSchema, WorkbenchTurnIdSchema, WorkbenchThread
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
 
-const plainLog = (entry: ProcessLogEntry) => formatProcessLog(entry).replace(/\u001b\[[0-9;]*m/gu, "");
+const plainLog = (entry: ProcessLogEntry) => stripTerminalStyle(formatProcessLog(entry));
 
 function normalizeProviderSidebarEntry(harness: Parameters<typeof normalizeSidebarEntry>[0], value: unknown) {
   return normalizeSidebarEntry(harness, value, {

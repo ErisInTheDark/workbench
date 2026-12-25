@@ -22,9 +22,9 @@ export interface WorkbenchProjectLanguageControllerOptions {
   /** Where each project's running dxlint copies live. */
   copiesRoot: string;
   log: ProcessLogPort;
-  createSession?(project: ResolvedProject, onChange: () => void): LanguageSessionPort;
+  createSession?: (project: ResolvedProject, onChange: () => void) => LanguageSessionPort;
   idleMs?: number;
-  setTimer?(run: () => void, ms: number): () => void;
+  setTimer?: (run: () => void, ms: number) => () => void;
 }
 
 /** Long enough that switching away and back keeps the scan and hosted servers warm. */

@@ -92,6 +92,7 @@ const EXTENSIONS: Record<string, string> = {
 
 function sanitize(name: string) {
   const base = name.split(/[\\/]/u).pop() ?? "";
+  // dxlint-ignore es-no-control-regex -- strips control characters from names
   return base.replace(/[<>:"|?*\u0000-\u001f]/gu, "").replace(/^\.+/u, "").trim().slice(0, NAME_LIMIT);
 }
 

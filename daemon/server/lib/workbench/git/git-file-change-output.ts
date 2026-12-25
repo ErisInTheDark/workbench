@@ -72,6 +72,7 @@ export default function parseGitFileChangeOutput(output: string): GitFileChangeO
     return { kind: "gitlinks", paths: entries.map(({ change }) => change.path) };
   }
   const patches = output.slice(offset());
+  // dxlint-ignore es-no-control-regex -- parses terminal style escapes
   const headers = [...patches.matchAll(/^(?:\x1b\[[0-9;]*m)*diff --git /gm)].map((match) => ({
     boundary: match.index,
     start: match.index + match[0].indexOf("diff --git "),

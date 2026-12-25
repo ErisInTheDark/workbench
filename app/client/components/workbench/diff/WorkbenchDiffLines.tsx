@@ -14,7 +14,7 @@ export interface WorkbenchDiffSelection {
   selected: ReadonlySet<string>;
   /** Lines can be picked right now. */
   enabled: boolean;
-  setLines(ids: readonly string[], included: boolean): void;
+  setLines: (ids: readonly string[], included: boolean) => void;
 }
 
 /** `review` fills its pane; `thread` bleeds to the transcript edges with faded rows; `framed` sits inside a preview frame. */
@@ -161,7 +161,7 @@ const Line = memo(function Line({ item, side, mode, surface, identity, gutter, p
 });
 
 const ChunkControl = memo(function ChunkControl({ segment, pickable, picked, onHover, picker }: {
-  segment: Segment; pickable: boolean; picked: Picked; onHover(chunk: string | null): void; picker: { current: Picker };
+  segment: Segment; pickable: boolean; picked: Picked; onHover: (chunk: string | null) => void; picker: { current: Picker };
 }) {
   const style = { gridColumn: 1, gridRow: `${segment.start + 1} / span ${segment.span}` };
   if (!segment.chunk || !pickable) return <span aria-hidden="true" style={style} className={segment.chunk && picked !== "none" ? "bg-accent/30" : ""} />;
@@ -189,7 +189,7 @@ export default function WorkbenchDiffLines({ model, mode = "unified", whitespace
   identity: string;
   selection?: WorkbenchDiffSelection;
   surface?: Surface;
-  onShowWhitespace?(): void;
+  onShowWhitespace?: () => void;
 }) {
   const [gesture, setGesture] = useState<WorkingTreeDiffGesture | null>(null);
   const [hoveredChunk, setHoveredChunk] = useState<string | null>(null);

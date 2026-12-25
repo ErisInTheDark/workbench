@@ -468,7 +468,7 @@ test("multiplexed wait immediately prefers questionnaires, then inactive turns",
   for (const threadId of [callerThreadId, inactiveThreadId, questionnaireThreadId]) database.admitThread(projectId, threadId);
   const subagentStore = new WorkbenchSubagentStore(database);
   for (const record of [inactive, waiting]) {
-    const { threadId, directSubagentIndex: _index, ...metadata } = record;
+    const { threadId: _threadId, directSubagentIndex: _index, ...metadata } = record;
     const reservationId = randomUUID();
     const reservation = await subagentStore.reserve({ ...metadata, reservationId });
     await subagentStore.replace(callerThreadId, reservationId, { ...record, directSubagentIndex: reservation.directSubagentIndex });

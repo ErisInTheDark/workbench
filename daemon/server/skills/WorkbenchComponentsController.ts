@@ -109,7 +109,7 @@ export interface WorkbenchComponentsOptions {
   /** A public https image's bytes. */
   fetchImage?: ComponentImageLoad;
   /** An image file's bytes, from inside the thread's project. */
-  readImageFile?(threadId: string, source: string, maxBytes: number): Promise<Buffer>;
+  readImageFile?: (threadId: string, source: string, maxBytes: number) => Promise<Buffer>;
   preview?(result: ThreadComponentPreview, threadId: string, signal?: AbortSignal): Promise<string>;
   quickjs?(): Promise<QuickJSWASMModule>;
   readKept(threadId: string, target: SkillComponentTarget): Promise<ThreadComponentNode | null>;

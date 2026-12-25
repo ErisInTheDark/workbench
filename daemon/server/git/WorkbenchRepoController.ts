@@ -48,7 +48,7 @@ function text(status: number, body: string) {
 }
 
 function message(error: unknown, fallback: string) {
-  return (error instanceof Error ? error.message : fallback).replace(/[\u0000-\u001f\u007f]/gu, " ").slice(0, 600);
+  return (error instanceof Error ? error.message : fallback).replace(/\p{Cc}/gu, " ").slice(0, 600);
 }
 
 function describeUnavailable(availability: VirtualRepoAvailability | null) {

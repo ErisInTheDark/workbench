@@ -16,7 +16,7 @@ export default function RunHistogram({ bins, className = "h-8", label, onSelect,
   bins: readonly number[];
   className?: string;
   label: string;
-  onSelect(bin: number | null): void;
+  onSelect: (bin: number | null) => void;
   scale: RunScale;
   /** The picked bin's index, or null. */
   selected: number | null;

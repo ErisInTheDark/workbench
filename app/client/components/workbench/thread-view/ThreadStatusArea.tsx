@@ -143,14 +143,14 @@ export default function ThreadStatusArea({
   waitingForProposalAcceptance = false,
 }: {
   /** Remote targets the user let this thread reach; absent for drafts. */
-  network?: { history: readonly NetworkHistoryEntry[]; onRevoke(entry: NetworkHistoryEntry): Promise<void> } | null;
+  network?: { history: readonly NetworkHistoryEntry[]; onRevoke: (entry: NetworkHistoryEntry) => Promise<void> } | null;
   /** Standing permissions the thread holds from the user's Always answers; absent for drafts. */
-  grants?: { grants: readonly ThreadGrant[]; onRevoke(grant: ThreadGrant): Promise<void> } | null;
+  grants?: { grants: readonly ThreadGrant[]; onRevoke: (grant: ThreadGrant) => Promise<void> } | null;
   /** MCP event subscriptions the thread holds; absent for drafts. */
   events?: {
     subscriptions: readonly WorkbenchThreadEventSubscription[];
-    onRemove(subscription: WorkbenchThreadEventSubscription): Promise<void>;
-    onPause(subscription: WorkbenchThreadEventSubscription, paused: boolean): Promise<void>;
+    onRemove: (subscription: WorkbenchThreadEventSubscription) => Promise<void>;
+    onPause: (subscription: WorkbenchThreadEventSubscription, paused: boolean) => Promise<void>;
   } | null;
   gitArc: Omit<ThreadGitArcWorkProps, "threadId"> | null;
   gitCommitHistory?: WorkbenchThreadGitCommitHistory;

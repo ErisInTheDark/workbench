@@ -24,9 +24,9 @@ export default function WorkbenchGitBranchMenu({ location, current, openFolder, 
   /** The checked-out branch as the sync card already knows it, so the chip never waits for the branch list. */
   current: string | null;
   /** Opens a branch another worktree of this checkout holds, by that worktree's path. */
-  openFolder(path: string): void;
+  openFolder: (path: string) => void;
   /** Opens a just-created worktree folder. */
-  openWorktree(location: ProjectLocationReference): void;
+  openWorktree: (location: ProjectLocationReference) => void;
 }) {
   const daemon = useWorkbenchDaemonClient();
   const list = useGitBranches(location);

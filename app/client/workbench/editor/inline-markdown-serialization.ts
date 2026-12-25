@@ -91,7 +91,7 @@ function spanMarksAcrossGaps(leaves: WrittenLeaf[]) {
       return leaf;
     }
 
-    const isWhitespaceGap = leaf.type === "text" && !isCodeTextLeaf(leaf) && /^[ \t ]+$/u.test(leaf.text);
+    const isWhitespaceGap = leaf.type === "text" && !isCodeTextLeaf(leaf) && /^[ \t\u00a0]+$/u.test(leaf.text);
     const isGap = leaf.type === "atom" || (isWhitespaceGap && !areInlineMarkListsEqual(previous.marks, next.marks));
     if (!isGap) {
       return leaf;

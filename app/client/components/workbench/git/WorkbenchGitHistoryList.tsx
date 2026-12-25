@@ -62,7 +62,7 @@ const HistoryRow = memo(function HistoryRow({ location, commit, active, href, me
   commit: GitHistoryCommit;
   active: boolean;
   href: string | undefined;
-  menuFor(object: GitMenuObject): WorkbenchContextMenuDefinition;
+  menuFor: (object: GitMenuObject) => WorkbenchContextMenuDefinition;
 }) {
   const object = useMemo<GitMenuObject>(() => ({ kind: "commit", sha: commit.commit, named: Boolean(commit.subject) }),
     [commit.commit, commit.subject]);
@@ -93,10 +93,10 @@ export default function WorkbenchGitHistoryList({ location, peers, href, activeS
   location: ProjectLocationReference;
   peers: readonly GitPeerAddress[];
   /** Where a commit row leads. */
-  href(sha: string): string | undefined;
+  href: (sha: string) => string | undefined;
   /** The commit the focused git tab shows. */
   activeSha: string | null;
-  menuFor(object: GitMenuObject): WorkbenchContextMenuDefinition;
+  menuFor: (object: GitMenuObject) => WorkbenchContextMenuDefinition;
 }) {
   const [limit, setLimit] = useState(PAGE);
   const { data, loading, failure } = useGitHistory(location, peers, limit);

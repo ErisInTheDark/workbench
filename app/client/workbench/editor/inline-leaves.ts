@@ -214,8 +214,8 @@ function normalizeInlineLeafBoundaries(leaf: InlineLeaf): InlineLeaf[] {
     return [leaf];
   }
 
-  const leadingWhitespace = leaf.text.match(/^[ \t ]+/)?.[0] ?? "";
-  const trailingWhitespace = leaf.text.match(/[ \t ]+$/)?.[0] ?? "";
+  const leadingWhitespace = leaf.text.match(/^[ \t\u00a0]+/)?.[0] ?? "";
+  const trailingWhitespace = leaf.text.match(/[ \t\u00a0]+$/)?.[0] ?? "";
   const contentEnd = leaf.text.length - trailingWhitespace.length;
   const coreText = leaf.text.slice(leadingWhitespace.length, Math.max(leadingWhitespace.length, contentEnd));
   const parts: InlineLeaf[] = [];
@@ -428,7 +428,7 @@ function normalizeInlineLeavesForMarkupSignature(leaves: InlineLeaf[], trimTrail
   for (let index = mergedLeaves.length - 2; index >= 0; index -= 1) {
     const leaf = mergedLeaves[index]!;
     if (leaf.type === "text" && mergedLeaves[index + 1]!.type === "break") {
-      leaf.text = leaf.text.replace(/[ \t ]+$/g, "");
+      leaf.text = leaf.text.replace(/[ \t\u00a0]+$/g, "");
       if (!leaf.text) {
         mergedLeaves.splice(index, 1);
       }
@@ -451,13 +451,13 @@ function normalizeInlineLeavesForMarkupSignature(leaves: InlineLeaf[], trimTrail
     // Block-edge whitespace is invisible and markdown drops it from headings and list items, so it is not structure.
     const firstLeaf = mergedLeaves[0];
     if (firstLeaf?.type === "text") {
-      firstLeaf.text = firstLeaf.text.replace(/^[ \t ]+/g, "");
+      firstLeaf.text = firstLeaf.text.replace(/^[ \t\u00a0]+/g, "");
       if (!firstLeaf.text) mergedLeaves.shift();
     }
 
     const lastLeaf = mergedLeaves.at(-1);
     if (lastLeaf?.type === "text") {
-      lastLeaf.text = lastLeaf.text.replace(/[ \t ]+$/g, "");
+      lastLeaf.text = lastLeaf.text.replace(/[ \t\u00a0]+$/g, "");
       if (!lastLeaf.text) mergedLeaves.pop();
     }
   }

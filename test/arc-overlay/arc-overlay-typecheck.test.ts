@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import WorkbenchTemporaryDirectory from "../../shared/WorkbenchTemporaryDirectory";
 import WorkbenchArcTree from "../../package/WorkbenchArcTree.mjs";
+import { stripTerminalStyle } from "../../shared/process/terminal-style";
 import { typecheckWithArcOverlay } from "./arc-overlay-typecheck";
 
 test("typecheck reads held paths from the overlay and everything else from disk", async t => {
@@ -31,7 +32,7 @@ test("typecheck reads held paths from the overlay and everything else from disk"
   ]));
 
   const { code, output } = typecheckWithArcOverlay(root, "tsconfig.json", overlay);
-  const reported = [...output.replace(/\x1b\[[0-9;]*m/gu, "").matchAll(/^(\S+):(\d+):(\d+) - error TS(\d+)/gmu)]
+  const reported = [...stripTerminalStyle(output).matchAll(/^(\S+):(\d+):(\d+) - error TS(\d+)/gmu)]
     .map(([, file, line, column, diagnostic]) => `${path.basename(file!)}:${line}:${column}:${diagnostic}`);
   assert.equal(code, 1);
   assert.deepEqual(reported, ["main.ts:3:24:2307", "main.ts:5:14:2322"]);

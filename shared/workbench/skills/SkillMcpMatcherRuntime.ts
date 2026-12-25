@@ -128,7 +128,7 @@ export default class SkillMcpMatcherRuntime implements SkillMcpMatchers {
 
   constructor(module: QuickJSWASMModule, bundles: readonly SkillMcpMatcherBundle[], options: {
     /** Called once per skill and message, so a broken matcher does not flood its reporter. */
-    onFailure?(failure: SkillMcpMatchFailure): void;
+    onFailure?: (failure: SkillMcpMatchFailure) => void;
   } = {}) {
     this.#module = module;
     this.#bundles = bundles;

@@ -67,9 +67,9 @@ function unlessAborted<T>(call: Promise<T>, signal: AbortSignal | undefined): Pr
 }
 
 export interface WorkbenchDatabaseControllerOptions {
-  beforeMigration?(backupPath: string): void;
-  onDiagnostic?(diagnostic: WorkbenchDatabaseDiagnosticEvent): void;
-  prepareProjects?(signal: AbortSignal): Promise<WorkbenchProjectPreparation>;
+  beforeMigration?: (backupPath: string) => void;
+  onDiagnostic?: (diagnostic: WorkbenchDatabaseDiagnosticEvent) => void;
+  prepareProjects?: (signal: AbortSignal) => Promise<WorkbenchProjectPreparation>;
   databasePath: string;
   workerUrl?: URL;
 }

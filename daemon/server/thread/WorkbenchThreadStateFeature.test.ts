@@ -1,6 +1,7 @@
 /* Exports: none. Tests protect provider normalization, state routing, relationships, reconciliation, Git projection, retention, resume, and titles. */
 import assert from "node:assert/strict";
 import { formatProcessLog } from "workbench-shared/process/process-log";
+import { stripTerminalStyle } from "workbench-shared/process/terminal-style";
 import fs from "node:fs/promises";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import path from "node:path";
@@ -1195,7 +1196,7 @@ test("a project gone from the catalogue reconciles quietly as stored, without as
       return { id: request.id ?? null, result: { data: [], nextCursor: null } };
     }),
     listSubagents: async () => ({ subagents: [] }),
-    log: entry => logs.push(formatProcessLog(entry).replace(/\u001b\[[0-9;]*m/gu, "")),
+    log: entry => logs.push(stripTerminalStyle(formatProcessLog(entry))),
     resolveProjectById: async () => { throw new Error("Unknown project."); },
     resolveProjectFromCwd: async () => { throw new Error("Unknown project."); },
     transitions: passthroughTransitions,
@@ -1591,7 +1592,7 @@ test("Git snapshot reconciliation failures reach the bounded feature log", async
     getProjectCatalog: () => discoveredProject("C:/workspace"),
     gitArcs: { ...noGitArcs, listLifecycleStates: async () => { throw new Error("Git snapshot exploded."); } },
     listSubagents: async () => ({ subagents: [] }),
-    log: entry => logs.push(formatProcessLog(entry).replace(/\u001b\[[0-9;]*m/gu, "")),
+    log: entry => logs.push(stripTerminalStyle(formatProcessLog(entry))),
     harnesses: createHarnesses(async () => { throw new Error("Provider reconciliation must not start after the initial Git snapshot fails."); }),
     resolveProjectById: async () => ({ id: fixtureIdentityValues.ProjectId.project, rootPath: "C:/workspace" }),
     resolveProjectFromCwd: async (cwd) => ({ cwd, project: { id: fixtureIdentityValues.ProjectId.project, rootPath: "C:/workspace" } }),

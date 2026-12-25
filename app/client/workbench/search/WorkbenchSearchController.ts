@@ -108,10 +108,10 @@ export default class WorkbenchSearchController {
   };
 
   constructor(private readonly options: {
-    clearTimeout?(timer: SearchTimer): void;
+    clearTimeout?: (timer: SearchTimer) => void;
     observe(request: WorkbenchSearchRequest,
       publish: (snapshot: WorkspaceQuerySnapshot<"search">) => void): () => void;
-    setTimeout?(callback: () => void, delay: number): SearchTimer;
+    setTimeout?: (callback: () => void, delay: number) => SearchTimer;
     summaries?: WorkbenchSearchSummaries | null;
   }) {}
 

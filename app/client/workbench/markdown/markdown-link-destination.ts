@@ -22,6 +22,7 @@ const EMAIL = /^[^\s/@:]+@[^\s/@]+\.[^\s/@]+$/u;
 const DESTINATION_UNSAFE = /[\s()<>\\]/gu;
 
 function isExecutable(href: string) {
+  // dxlint-ignore es-no-control-regex -- strip controls before scheme check
   return EXECUTABLE_HREF_SCHEME.test(href.replace(/[\u0000-\u001f]/gu, ""));
 }
 

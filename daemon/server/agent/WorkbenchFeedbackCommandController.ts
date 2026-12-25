@@ -27,7 +27,7 @@ export interface WorkbenchFeedbackCaller {
 }
 
 const TEXT_HEADERS = { "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8" };
-const oneLine = (value: string, limit = 4_000) => value.replace(/[\u0000-\u001f\u007f]+/gu, " ").trim().slice(0, limit);
+const oneLine = (value: string, limit = 4_000) => value.replace(/\p{Cc}+/gu, " ").trim().slice(0, limit);
 const optionalSetting = (value: string | null, limit: number) => value?.trim() ? oneLine(value, limit) : null;
 const formatTime = (value: number) => `${new Date(value).toISOString().slice(0, 16).replace("T", " ")}Z`;
 

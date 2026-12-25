@@ -5,6 +5,7 @@
  */
 const RESET = "\u001b[0m";
 
+// dxlint-ignore es-no-control-regex -- strip ANSI style escapes
 export function stripTerminalStyle(value: string) { return value.replace(/\u001b\[[0-9;]*m/gu, ""); }
 
 export function dim(value: string) { return `\u001b[2m${value}${RESET}`; }

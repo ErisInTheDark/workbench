@@ -14,7 +14,7 @@ export interface DaemonSleepPorts {
   send(message: DaemonSleepMessage): Promise<void>;
   commit(id: string): Promise<void>;
   log: ProcessLogPort;
-  schedule?(check: () => void): () => void;
+  schedule?: (check: () => void) => () => void;
 }
 
 export default class WorkbenchDaemonSleepController {

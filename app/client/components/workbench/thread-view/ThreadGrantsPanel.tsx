@@ -11,7 +11,7 @@ import ThreadRevocableList from "./ThreadRevocableList";
 
 export default function ThreadGrantsPanel({ grants, onRevoke }: {
   grants: readonly ThreadGrant[];
-  onRevoke(grant: ThreadGrant): Promise<void>;
+  onRevoke: (grant: ThreadGrant) => Promise<void>;
 }) {
   return <ThreadRevocableList
     dataAttribute="thread-grants"

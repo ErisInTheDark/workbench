@@ -3,7 +3,7 @@
  * - ProcessViewStatusLineOutput: minimal TTY write/measure seam for the pinned bar.
  * - default ProcessViewStatusLine: own the pinned bottom keybind bar without mixing escapes into streamed logs.
  */
-const ANSI_PATTERN = /\u001b\[[0-9;]*m/gu;
+import { stripTerminalStyle } from "../shared/process/terminal-style.ts";
 
 export interface ProcessViewStatusLineOutput {
   readonly isTTY?: boolean;
@@ -15,7 +15,7 @@ export interface ProcessViewStatusLineOutput {
 }
 
 function visibleLength(text: string) {
-  return text.replace(ANSI_PATTERN, "").length;
+  return stripTerminalStyle(text).length;
 }
 
 export default class ProcessViewStatusLine {

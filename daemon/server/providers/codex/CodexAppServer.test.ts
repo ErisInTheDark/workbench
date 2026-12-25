@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { formatProcessLog, processLogTone } from "workbench-shared/process/process-log";
+import { stripTerminalStyle } from "workbench-shared/process/terminal-style";
 import test from "node:test";
 import type { ChildProcess } from "node:child_process";
 
@@ -67,7 +68,7 @@ test("intentional replacement ignores stale child output and exit", async () => 
   const server = new CodexAppServer({
     createChild: () => children.shift() ?? second,
     log: (entry) => (processLogTone(entry.status) === "bad" && entry.status !== "exited" ? lifecycleErrors : lifecycleLogs)
-      .push(formatProcessLog(entry).replace(/\u001b\[[0-9;]*m/gu, "")),
+      .push(stripTerminalStyle(formatProcessLog(entry))),
     onFatalExit: (reason) => fatalReasons.push(reason),
     onMessage: (message) => messages.push(message),
     projectRoot: "C:/workspace", resolveExecutable: () => "codex",

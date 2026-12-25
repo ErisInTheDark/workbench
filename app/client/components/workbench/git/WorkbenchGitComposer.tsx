@@ -27,7 +27,7 @@ function suggestBranch(title: string) {
   return title.toLowerCase().replace(/[^a-z0-9]+/gu, "-").replace(/^-+|-+$/gu, "").slice(0, 48).replace(/-+$/u, "");
 }
 
-export default function WorkbenchGitComposer({ getViewport }: { getViewport(): HTMLDivElement | null }) {
+export default function WorkbenchGitComposer({ getViewport }: { getViewport: () => HTMLDivElement | null }) {
   const state = useWorkingTree();
   const snapshot = useWorkingTreeSnapshot();
   const [collapsed, setCollapsed] = useState(false);

@@ -50,6 +50,7 @@ export default class WorkbenchInstallPrompt {
 
   destination(value) {
     if (!value.trim()) throw new Error("Choose an installation directory.");
+    // dxlint-ignore es-no-control-regex -- reject control characters in paths
     if (/[\u0000-\u001f\u007f]/u.test(value)) throw new Error("Installation paths cannot contain control characters.");
     const expanded = value === "~" ? this.home
       : value.startsWith("~/") || (this.windows && value.startsWith("~\\"))
@@ -83,6 +84,7 @@ export default class WorkbenchInstallPrompt {
         else if (key.name === "end" || (key.ctrl && key.name === "e")) cursor = characters.length;
         else if (key.name === "backspace" && cursor > 0) characters.splice(--cursor, 1);
         else if (key.name === "delete") characters.splice(cursor, 1);
+        // dxlint-ignore es-no-control-regex -- drop control characters from typed input
         else if (text && !key.ctrl && !key.meta && !/[\u0000-\u001f\u007f]/u.test(text)) {
           const added = Array.from(text);
           characters.splice(cursor, 0, ...added);

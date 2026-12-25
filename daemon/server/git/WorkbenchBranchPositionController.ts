@@ -49,7 +49,7 @@ interface FetchClock {
 type FetchDemand = () => ReadonlyMap<string, UpstreamFetchFocus>;
 
 function message(error: unknown) {
-  return (error instanceof Error ? error.message : "Branch position failed.").replace(/[\u0000-\u001f\u007f]/gu, " ").slice(0, 512);
+  return (error instanceof Error ? error.message : "Branch position failed.").replace(/\p{Cc}/gu, " ").slice(0, 512);
 }
 
 export default class WorkbenchBranchPositionController {

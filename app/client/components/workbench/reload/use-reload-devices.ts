@@ -32,7 +32,7 @@ type AskAgent = (projectId: string, references: readonly PresentationDraftRefere
 
 export interface ReloadDevicePorts {
   reloadScopes(scopes: readonly string[]): Promise<unknown>;
-  reloadAll(): Promise<unknown>;
+  reloadAll: () => Promise<unknown>;
   pull(reload: boolean): Promise<unknown>;
 }
 

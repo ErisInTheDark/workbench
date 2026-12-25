@@ -30,7 +30,7 @@ export interface GitArcProposalDiffCacheValue extends GitArcProposalDiffCacheIde
 
 export interface GitArcProposalDiffCacheInput {
   baseTree: string;
-  build(signal: AbortSignal): Promise<GitCheckpointFileChange[]>;
+  build: (signal: AbortSignal) => Promise<GitCheckpointFileChange[]>;
   paths: string[];
   repositoryRoot: string;
   targetTree: string;

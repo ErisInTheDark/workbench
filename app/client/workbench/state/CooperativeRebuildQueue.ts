@@ -10,10 +10,10 @@ import {
 } from "./cooperative-work";
 
 export interface CooperativeRebuildQueueEntry<T> {
-  commit(result: T): void;
+  commit: (result: T) => void;
   key: string;
-  onError?(error: unknown): void;
-  run(budget: CooperativeWorkBudget): Promise<T>;
+  onError?: (error: unknown) => void;
+  run: (budget: CooperativeWorkBudget) => Promise<T>;
   sliceMs?: number;
 }
 
@@ -32,7 +32,7 @@ export default class CooperativeRebuildQueue {
 
   enqueue<T>(entry: CooperativeRebuildQueueEntry<T>) {
     const queuedEntry: QueuedCooperativeRebuildQueueEntry = {
-      commit: entry.commit as (result: unknown) => void,
+      commit: entry.commit,
       key: entry.key,
       onError: entry.onError,
       run: entry.run as (budget: CooperativeWorkBudget) => Promise<unknown>,

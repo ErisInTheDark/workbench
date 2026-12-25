@@ -82,7 +82,7 @@ export interface ProcessViewControls {
 export interface WorkbenchProcessViewControlsOptions {
   dataRoot: string;
   repositoryRoot: string;
-  warn(message: string): void;
+  warn: (message: string) => void;
   createHostClient?: (options: { endpointPath: string; log: ProcessLogPort }) => ProcessViewHostClient;
   createAppClient?: (options: { endpointPath: string; warn(message: string): void }) => ProcessViewAppClient;
   startApp?: () => Promise<void>;

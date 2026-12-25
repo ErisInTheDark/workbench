@@ -35,16 +35,16 @@ export interface WorkbenchAppRuntime {
 
 export interface WorkbenchAppPortControl {
   read(): WorkbenchAppPortSnapshot;
-  current?(): WorkbenchAppPortSnapshot | null;
-  subscribe?(listener: () => Promise<void>): () => void;
+  current?: () => WorkbenchAppPortSnapshot | null;
+  subscribe?: (listener: () => Promise<void>) => () => void;
   update(port: number): Promise<WorkbenchAppPortSnapshot>;
 }
 
 export interface WorkbenchAppOptions {
   acquireLaunchLease?: () => Promise<WorkbenchAppLease | null>;
   callerThreadId?: string | null;
-  createRuntime(appPort: WorkbenchAppPortControl): WorkbenchAppRuntime;
-  createServer(runtime: WorkbenchAppRuntime, port: number): WorkbenchAppServer;
+  createRuntime: (appPort: WorkbenchAppPortControl) => WorkbenchAppRuntime;
+  createServer: (runtime: WorkbenchAppRuntime, port: number) => WorkbenchAppServer;
   environmentPort?: number | null;
   onAddressChange?: (address: HttpServerAddress) => void | Promise<void>;
   onDiagnostic?: (message: string) => void;

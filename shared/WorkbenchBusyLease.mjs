@@ -18,7 +18,7 @@ function isAlive(pid) {
   catch (error) { if (error.code === "ESRCH") return false; if (error.code === "EPERM") return true; throw error; }
 }
 
-const bounded = error => (error instanceof Error ? error.message : String(error)).replace(/[\u0000-\u001f]/gu, " ").slice(0, 300);
+const bounded = error => (error instanceof Error ? error.message : String(error)).replace(/\p{Cc}/gu, " ").slice(0, 300);
 
 export default class WorkbenchBusyLease {
   #reasons = new Map();
@@ -36,7 +36,7 @@ export default class WorkbenchBusyLease {
 
   /** Set or replace one reason; null clears it. */
   hold(key, reason) {
-    const next = reason === null ? null : reason.replace(/[\u0000-\u001f]/gu, " ").slice(0, MAX_REASON_LENGTH);
+    const next = reason === null ? null : reason.replace(/\p{Cc}/gu, " ").slice(0, MAX_REASON_LENGTH);
     if ((this.#reasons.get(key) ?? null) === next) return;
     if (next === null) this.#reasons.delete(key);
     else this.#reasons.set(key, next);

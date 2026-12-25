@@ -19,7 +19,7 @@ const MAX_CHARS_PER_TOKEN = 8;
 const FALLBACK_CHARS_PER_TOKEN = 3;
 
 interface SpillOptions {
-  save(text: string): Promise<{ path: string }>;
+  save: (text: string) => Promise<{ path: string }>;
   signal?: AbortSignal | undefined;
 }
 

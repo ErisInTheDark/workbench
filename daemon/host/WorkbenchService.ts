@@ -36,7 +36,7 @@ export interface WorkbenchServiceOptions {
   restart(fatal?: boolean): void;
   stop?(): void;
   emergencyStop?(): void;
-  onDiagnostic?(message: DaemonDiagnosticMessage): void;
+  onDiagnostic?: (message: DaemonDiagnosticMessage) => void;
   writeLog?: ConstructorParameters<typeof WorkbenchDaemonHost>[0]["writeLog"];
 }
 

@@ -700,7 +700,7 @@ function WorkbenchInlineFormatController(
       }
 
       const selectedSemanticLeaves = selectedLeaves.filter((leaf): leaf is Extract<InlineLeaf, { type: "text" }> => {
-        return leaf.type === "text" && /[^\t  ]/.test(leaf.text);
+        return leaf.type === "text" && /[^\t \u00a0]/.test(leaf.text);
       });
 
       const targetMark = getInlineMarkForFormat(formatKey);

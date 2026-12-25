@@ -212,6 +212,7 @@ let evalAllowed: boolean | undefined;
 function canEval() {
   if (evalAllowed !== undefined) return evalAllowed;
   try {
+    // dxlint-ignore es-no-new-func -- probes whether schema compilation may generate code
     evalAllowed = new Function("return true")() === true;
   } catch {
     evalAllowed = false;
@@ -246,6 +247,7 @@ function generate(root: SchemaNode): CompiledSchema {
     },
   };
   const rootName = emitter.fn(root);
+  // dxlint-ignore es-no-new-func -- compiles validators; canEval() falls back to the interpreter
   const factory = new Function("R", "F", "C", `${functions.join("\n")}\nreturn ${rootName};`) as (r: Runtime, f: typeof SCHEMA_FAIL, c: unknown[]) => CompiledSchema;
   return factory(runtime, SCHEMA_FAIL, constants);
 }

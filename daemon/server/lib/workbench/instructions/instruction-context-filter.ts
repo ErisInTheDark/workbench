@@ -416,6 +416,7 @@ function matches(control: SelectorControl, context: WorkbenchInstructionFilterCo
 }
 
 function sanitizeWarningSource(source: string) {
+  // dxlint-ignore es-no-control-regex -- sanitizer keeps tab and newline
   return source.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/gu, "?");
 }
 

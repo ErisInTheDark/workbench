@@ -16,7 +16,7 @@ export type WorkbenchNetworkSyncState =
   | { kind: "failed"; owner: string | null; ownerOnline: boolean | null; detail: string | null };
 
 export default function WorkbenchNetworkSync({ state, busy, onRetry }: {
-  state: WorkbenchNetworkSyncState; busy: boolean; onRetry(): void;
+  state: WorkbenchNetworkSyncState; busy: boolean; onRetry: () => void;
 }) {
   const failed = state.kind === "failed";
   const owner = state.kind === "owner" ? null : state.owner ?? "this network's owner";

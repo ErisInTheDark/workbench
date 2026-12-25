@@ -43,24 +43,24 @@ const ROSTER_PUSH_TIMEOUT_MS = 60_000;
 export interface WorkbenchSubagentFeatureContext {
   identities: WorkbenchThreadIdentityController;
   provider: WorkbenchSubagentControllerOptions["provider"];
-  onRelationshipCommitted(record: WorkbenchSubagentRelationship): Promise<void>;
+  onRelationshipCommitted: (record: WorkbenchSubagentRelationship) => Promise<void>;
   profileStore: WorkbenchComposerProfileStore;
   /** One provider's account limits, for the quota usage profile listings show. */
   readLimits: SubagentLimitsRead;
   resolveProjectFromCwd: AgentEndpointProjectResolver;
   persistence: WorkbenchSubagentPersistence;
   /** Stop a thread on this daemon, halting its own children with it; a parent's stop by default. */
-  stopThread(threadId: WorkbenchThreadId, cause?: SubagentStopCause): Promise<void>;
+  stopThread: (threadId: WorkbenchThreadId, cause?: SubagentStopCause) => Promise<void>;
   /** Whether the thread holds MCP event subscriptions, so events would start its turns. */
-  listening(threadId: WorkbenchThreadId): boolean;
+  listening: (threadId: WorkbenchThreadId) => boolean;
   /** Tell a thread something at its next input, without starting a turn. */
-  notify(threadId: WorkbenchThreadId, text: string): Promise<void>;
+  notify: (threadId: WorkbenchThreadId, text: string) => Promise<void>;
   queueReleaseNote: NonNullable<WorkbenchSubagentControllerOptions["queueReleaseNote"]>;
   takeShellPolicyNote: NonNullable<WorkbenchSubagentControllerOptions["takeShellPolicyNote"]>;
   /** This daemon's recorded commands of some threads, for shell audits relayed from their parents. */
-  auditCommands(threadIds: readonly WorkbenchThreadId[], query: RemoteCommandAuditQuery): Promise<RemoteCommandAuditResult>;
+  auditCommands: (threadIds: readonly WorkbenchThreadId[], query: RemoteCommandAuditQuery) => Promise<RemoteCommandAuditResult>;
   /** One thread's live facts from this daemon's stored transcript and workflow state, for its parent's list. */
-  readChildActivity(threadId: WorkbenchThreadId): Promise<WorkbenchSubagentActivityFacts>;
+  readChildActivity: (threadId: WorkbenchThreadId) => Promise<WorkbenchSubagentActivityFacts>;
   settlementHold: NonNullable<WorkbenchSubagentControllerOptions["settlementHold"]>;
   adoptChildGitWork: NonNullable<WorkbenchSubagentControllerOptions["adoptChildGitWork"]>;
   moveTodos: NonNullable<WorkbenchSubagentControllerOptions["moveTodos"]>;
@@ -87,7 +87,7 @@ export interface WorkbenchSubagentFeatureContext {
   tellParent: WorkbenchSubagentAttentionPorts["tellParent"];
   /** Relayed calls to other folders and daemons. */
   network: RemoteSubagentNetwork;
-  resolveProject(projectId: ProjectId): Promise<{ id: ProjectId; rootPath: string; daemonProject: boolean }>;
+  resolveProject: (projectId: ProjectId) => Promise<{ id: ProjectId; rootPath: string; daemonProject: boolean }>;
   workbenchOrigin: string | null;
   taskSlices?: WorkbenchSubagentControllerOptions["taskSlices"];
   /** Push a thread's live summary facts; a parent's children elsewhere ride them. */

@@ -27,7 +27,7 @@ const StashRow = memo(function StashRow({ location, stash, active, href, menuFor
   stash: GitStashEntry;
   active: boolean;
   href: string | undefined;
-  menuFor(object: GitMenuObject): WorkbenchContextMenuDefinition;
+  menuFor: (object: GitMenuObject) => WorkbenchContextMenuDefinition;
 }) {
   const object = useMemo<GitMenuObject>(() => ({ kind: "stash", sha: stash.sha, named: Boolean(stash.message) }),
     [stash.message, stash.sha]);
@@ -45,14 +45,14 @@ const StashRow = memo(function StashRow({ location, stash, active, href, menuFor
 
 export default function WorkbenchGitStashRows({ location, href, activeSha, leaving, onListed, menuFor }: {
   location: ProjectLocationReference;
-  href(sha: string): string | undefined;
+  href: (sha: string) => string | undefined;
   /** The stash the focused git tab shows. */
   activeSha: string | null;
   /** Stashes the user is restoring or dropping; they leave before the folder confirms it. */
   leaving: ReadonlySet<string>;
   /** The folder listed its stashes anew, so finished removals can trust the list. */
-  onListed(): void;
-  menuFor(object: GitMenuObject): WorkbenchContextMenuDefinition;
+  onListed: () => void;
+  menuFor: (object: GitMenuObject) => WorkbenchContextMenuDefinition;
 }) {
   const listed = useGitStashes(location);
   useEffect(() => { onListed(); }, [listed, onListed]);

@@ -28,6 +28,7 @@ const AuthStatusSchema = z.object({
 }).passthrough();
 
 // CSI and OSC sequences; ConPTY and Claude's renderer both emit them around plain text.
+// dxlint-ignore es-no-control-regex -- parses terminal escape sequences
 const TERMINAL_SEQUENCE = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[()][0-9A-Za-z]/gu;
 // Trailing whitespace proves the link is complete; terminal output can arrive split mid-link.
 const AUTHORIZE_URL = /https:\/\/[^\s"'<>]+\/oauth\/authorize\?[^\s"'<>]+(?=\s)/u;

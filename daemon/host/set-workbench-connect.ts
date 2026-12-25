@@ -7,8 +7,8 @@ import type { WorkbenchServiceIntent } from "../../shared/process/WorkbenchServi
 
 export interface SetWorkbenchConnectOptions {
   enabled: boolean;
-  setStartupEnabled(enabled: boolean): Promise<void>;
-  request(intent: Extract<WorkbenchServiceIntent, { method: "service/wake/enable" }>, signal?: AbortSignal): Promise<unknown>;
+  setStartupEnabled: (enabled: boolean) => Promise<void>;
+  request: (intent: Extract<WorkbenchServiceIntent, { method: "service/wake/enable" }>, signal?: AbortSignal) => Promise<unknown>;
   signal?: AbortSignal;
 }
 

@@ -22,7 +22,7 @@ const GIT_ENV = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: 
 const PEER_REF_PREFIX = "refs/remotes/wb-";
 
 function stderrText(chunks: readonly Buffer[]) {
-  return Buffer.concat(chunks).toString("utf8").replace(/[\u0000-\u001f\u007f]/gu, " ").trim().slice(0, 512);
+  return Buffer.concat(chunks).toString("utf8").replace(/\p{Cc}/gu, " ").trim().slice(0, 512);
 }
 
 export default class WorkbenchGitPeerTransport {

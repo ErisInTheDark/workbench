@@ -70,7 +70,7 @@ export default class WorkbenchVisBrowse {
   /** Each session's page writes and removal, in order, so an older render never lands over a newer one or after the end. */
   readonly #pageWrites = new Map<string, Promise<void>>();
 
-  constructor(options: { directory: string; port: VisBrowsePort; visOrigin(): string | null; log: ProcessLogPort }) {
+  constructor(options: { directory: string; port: VisBrowsePort; visOrigin: () => string | null; log: ProcessLogPort }) {
     this.#directory = options.directory;
     this.#port = options.port;
     this.#visOrigin = options.visOrigin;

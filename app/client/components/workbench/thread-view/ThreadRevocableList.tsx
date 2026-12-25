@@ -19,12 +19,12 @@ export default function ThreadRevocableList<Item extends { id: string }>({
   /** Shown when a revoke fails without its own message. */
   failure: string;
   heading: ReactNode;
-  icon(size: 14 | 16): ReactNode;
+  icon: (size: 14 | 16) => ReactNode;
   items: readonly Item[];
   /** The list's accessible name. */
   label: string;
-  onRevoke(item: Item): Promise<void>;
-  render(item: Item): ReactNode;
+  onRevoke: (item: Item) => Promise<void>;
+  render: (item: Item) => ReactNode;
   revokeLabel: string;
 }) {
   const [revoking, setRevoking] = useState<ReadonlySet<string>>(new Set());

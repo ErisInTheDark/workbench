@@ -27,7 +27,7 @@ test("a failure is visible while the remaining test stream is still pending", as
     assert.ok(first.value?.includes("visible failure"));
   } finally {
     remaining.resolve();
-    for await (const _line of output) {}
+    await Array.fromAsync(output);
   }
 });
 
@@ -41,6 +41,7 @@ test("a failed assertion reports its diff once, without the runner's wrapper or 
     yield { type: "test:fail", data: { file: "f.test.ts", name: "case", details: { duration_ms: 1, error: wrapped } } };
   })())) output += line;
   assert.equal(output.split("left-sentinel").length - 1, 1, output);
+  // dxlint-ignore es-no-control-regex -- assert no ANSI escapes
   assert.doesNotMatch(output, /\u001b\[/u);
 });
 

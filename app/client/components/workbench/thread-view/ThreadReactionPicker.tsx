@@ -51,9 +51,9 @@ export function ThreadReactionChips({ deliveryState = null, picked }: { delivery
 
 export default function ThreadReactionPicker({ disabled = false, onChange, onSend, options, picked }: {
   disabled?: boolean;
-  onChange(values: string[]): void;
+  onChange: (values: string[]) => void;
   /** Ctrl/Cmd+click sends just that reaction at once; absent where nothing can be sent. */
-  onSend?(reaction: WorkbenchReactionId): void;
+  onSend?: (reaction: WorkbenchReactionId) => void;
   /** The question's option labels; unknown labels are left out. */
   options: readonly string[];
   picked: readonly string[];

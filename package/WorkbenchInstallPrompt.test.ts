@@ -98,6 +98,7 @@ test("a pinned header always releases its scroll region, animation and interrupt
     });
     if (outcome === "resolve") assert.equal(await result, "done");
     else await assert.rejects(result, /build failed/);
+    // dxlint-ignore es-no-control-regex -- assert scroll-region escapes
     assert.match(during, /\u001b\[\d+;40r/u, "output scrolls only below the header");
     assert.ok(during.includes("w o r k b e n c h"));
     assert.ok(io.frames.join("").includes("\u001b[r"), "the full-screen scroll region is restored");

@@ -36,6 +36,7 @@ const failure = z.string().max(512).nullable();
 const count = z.number().int().nonnegative();
 
 export const GitBranchNameSchema = z.string().min(1).max(255)
+  // dxlint-ignore es-no-control-regex -- reject control characters in branch names
   .regex(/^[^\u0000- ~^:?*[\\\u007f]+$/u)
   .refine(name => !name.startsWith("-") && !name.startsWith("/") && !name.endsWith("/") && !name.endsWith(".")
     && !name.endsWith(".lock") && !name.includes("..") && !name.includes("//") && !name.includes("@{")

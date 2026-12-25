@@ -178,7 +178,7 @@ async function walkDirectory(root: string, options: {
 export type RipgrepHydrate = (absolutePath: string, signal: AbortSignal) => Promise<void>;
 
 function errorMessage(error: unknown) {
-  return (error instanceof Error ? error.message : String(error)).replace(/[\u0000-\u001f\u007f]/gu, " ").slice(0, 300);
+  return (error instanceof Error ? error.message : String(error)).replace(/\p{Cc}/gu, " ").slice(0, 300);
 }
 
 function queryRoots(query: RipgrepQuery) {

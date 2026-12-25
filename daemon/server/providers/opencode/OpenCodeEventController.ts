@@ -197,7 +197,7 @@ export default class OpenCodeEventController {
       case "session.usage.updated": {
         const usage = await this.options.threads.recordUsage(sessionID, event.data.tokens, event.created);
         if (usage) {
-          const { contextTokens, ...notification } = usage;
+          const { contextTokens: _contextTokens, ...notification } = usage;
           this.options.broadcast?.({
             method: "thread/tokenUsage/updated",
             params: notification,

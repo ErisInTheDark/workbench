@@ -117,7 +117,7 @@ export default class WorkbenchRemoteSubagents {
     compaction?: WorkbenchSubagentCompaction;
     messageWaits?: Pick<WorkbenchMessageWaitController, "isWaitingFor">;
     provider(harness: WorkbenchHarness): Pick<WorkbenchProvider, "threads" | "interactions">;
-    profiles(): Promise<{ profiles: WorkbenchComposerProfile[] }>;
+    profiles: () => Promise<{ profiles: WorkbenchComposerProfile[] }>;
     /** One provider's account limits, for the quota usage a profile listing shows; absent lists profiles without usage. */
     readLimits?: SubagentLimitsRead;
     resolveProject(projectId: ProjectId): Promise<{ id: ProjectId; rootPath: string; daemonProject: boolean }>;

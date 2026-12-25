@@ -205,7 +205,7 @@ function EventList({ serverId, events, controller, busy }: EventProps) {
 }
 
 /** The chip opening a server's event list, shown once it has subscriptions or a failing feed. */
-function EventChip({ events, open, onToggle }: { events: McpServerEventsSnapshot; open: boolean; onToggle(): void }) {
+function EventChip({ events, open, onToggle }: { events: McpServerEventsSnapshot; open: boolean; onToggle: () => void }) {
   if (!events.subscriptions && !events.failure) return null;
   return <button type="button" aria-expanded={open} onClick={onToggle}
     className={`

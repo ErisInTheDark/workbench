@@ -22,7 +22,7 @@ export function visibleWords(root: Node) {
     if (separates) text += " ";
   };
   root.childNodes.forEach(visit);
-  return text.split(/[\s ]+/u).filter(word => word && !MARKDOWN_SYNTAX_TOKEN.test(word));
+  return text.split(/[\s\u00a0]+/u).filter(word => word && !MARKDOWN_SYNTAX_TOKEN.test(word));
 }
 
 export function renderedWords(html: string) {

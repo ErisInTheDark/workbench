@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { WORKBENCH_EVENT_STREAM_ACK_METHOD } from "workbench-shared/workbench/websocket-stream";
+import { stripTerminalStyle } from "workbench-shared/process/terminal-style";
 import { z } from "workbench-shared/schema";
 import {
   describeObservationDelta, diffObservationValue, observationDeltaSubjects, observationShape, type ObservationDelta,
@@ -26,7 +27,7 @@ function fixture({ quietBelowBytes = 0 }: { quietBelowBytes?: number } = {}) {
       return id as unknown as ReturnType<typeof setTimeout>;
     },
     clearTimeout: (timer) => { timers.delete(timer as unknown as number); },
-    writeLine: (line) => { lines.push(line.replace(/\u001b\[[0-9;]*m/gu, "")); },
+    writeLine: (line) => { lines.push(stripTerminalStyle(line)); },
   });
   return {
     logger, lines, timers,

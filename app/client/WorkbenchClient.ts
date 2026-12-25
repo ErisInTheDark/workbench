@@ -99,7 +99,7 @@ export interface MountedWorkbenchClient {
   routeIntents: WorkbenchRouteIntentController;
   voice: WorkbenchVoiceClient;
   getThreadStore: ThreadClient["getThreadStore"];
-  threadOwnerFor(threadId: string): WorkbenchLocationOwner | null;
+  threadOwnerFor: (threadId: string) => WorkbenchLocationOwner | null;
   /** Keep looking up a thread's owner for a view outside the route, such as a tooltip; the result releases this hold. */
   retainThreadOwner(threadId: string): () => void;
   locationOwnerFor(location: ProjectLocationReference): WorkbenchLocationOwner;
@@ -114,7 +114,7 @@ export interface MountedWorkbenchClient {
   projectSelection: Pick<ProjectSelectionController, "getSnapshot" | "subscribe">;
   projectSourceErrors: { getSnapshot(): string; subscribe(listener: () => void): () => void };
   /** Hear any fact or view change, batched once per task; readers re-derive what they need and compare. */
-  subscribeChanges(listener: () => void): () => void;
+  subscribeChanges: (listener: () => void) => () => void;
   selectBrowseLocation(logicalProjectId: string, location: ProjectLocationReference): Promise<void>;
   /** Re-read one daemon's project catalogue, then the app presentation that maps its folders to logical projects. */
   refreshInstallationProjects(daemonId: DaemonId): Promise<PresentationSnapshot>;

@@ -7,8 +7,9 @@ import test from "node:test";
 import WorkbenchServiceLauncher from "./WorkbenchServiceLauncher.ts";
 import type { WorkbenchServiceEndpoint } from "../../shared/http/workbench-service.ts";
 import { formatProcessLog, type ProcessLogEntry } from "../../shared/process/process-log.ts";
+import { stripTerminalStyle } from "../../shared/process/terminal-style.ts";
 
-const text = (entry: ProcessLogEntry) => formatProcessLog(entry).replace(/\u001b\[[0-9;]*m/gu, "");
+const text = (entry: ProcessLogEntry) => stripTerminalStyle(formatProcessLog(entry));
 
 test("concurrent app requests share startup and wait for verified readiness", async context => {
   let start!: () => void;

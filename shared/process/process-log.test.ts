@@ -5,8 +5,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { formatLogDuration, formatProcessLog } from "./process-log";
+import { stripTerminalStyle } from "./terminal-style";
 
-const plain = (line: string) => line.replace(/\u001b\[[0-9;]*m/gu, "");
+const plain = (line: string) => stripTerminalStyle(line);
 
 test("a line reads source, subject, status with its duration word, then dim detail", () => {
   assert.equal(plain(formatProcessLog({ source: "GIT", subject: "git add -A", status: "ok", elapsedMs: 5_049, detail: "workbench" })),

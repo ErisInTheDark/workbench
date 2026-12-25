@@ -14,6 +14,7 @@ export function describeErrorCauseChain(error: unknown, maxLength = 1000): strin
   const append = (value: string) => {
     const remaining = limit - message.length;
     if (remaining <= 0) return;
+    // dxlint-ignore es-no-control-regex -- sanitize diagnostics to one line
     const clean = value.slice(0, remaining).replace(/[\u0000-\u001f\u007f-\u009f\s]+/gu, " ").trim();
     if (clean) message += `${message ? "; " : ""}${clean}`.slice(0, remaining);
   };

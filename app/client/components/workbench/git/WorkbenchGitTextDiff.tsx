@@ -6,7 +6,7 @@ import WorkbenchDiffLines from "../diff/WorkbenchDiffLines";
 import { useGitChangeset } from "./WorkbenchGitChangesetProvider";
 
 export default function WorkbenchGitTextDiff({ mode, whitespace, onShowWhitespace }: {
-  mode: "unified" | "split"; whitespace: boolean; onShowWhitespace(): void;
+  mode: "unified" | "split"; whitespace: boolean; onShowWhitespace: () => void;
 }) {
   const { changeset, snapshot } = useGitChangeset();
   const file = changeset.file;

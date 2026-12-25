@@ -122,7 +122,7 @@ export interface WorkbenchThreadGitRequestPorts {
   /** Asks the user before a push, commit or history edit; without it those actions refuse. */
   gitApproval?: ThreadGitApprovalPorts;
   /** The caller's Git network call likely waits on a credential window (true), or has ended after that (false). */
-  signInWait?(threadId: string, waiting: boolean): Promise<void>;
+  signInWait?: (threadId: string, waiting: boolean) => Promise<void>;
 }
 
 /** Git gives no sign of a credential window; a network call still running this long most likely sits on one. */

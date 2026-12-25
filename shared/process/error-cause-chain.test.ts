@@ -20,6 +20,7 @@ test("diagnostics bound cyclic and wide causes and keep output on one line", () 
   const error = new AggregateError(Array.from({ length: 100 }, () => cyclic), "wide failure");
   const message = describeErrorCauseChain(error, 120);
   assert.ok(message.length <= 120);
+  // dxlint-ignore es-no-control-regex -- assert one-line diagnostics
   assert.doesNotMatch(message, /[\u0000-\u001f\u007f]/u);
   assert.ok(message.includes("cycle"));
 });

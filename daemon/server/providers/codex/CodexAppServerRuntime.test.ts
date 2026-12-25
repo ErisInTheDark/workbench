@@ -7,6 +7,7 @@ import test from "node:test";
 import type CodexAppServer from "./CodexAppServer";
 import CodexAppServerRuntime from "./CodexAppServerRuntime";
 import { formatProcessLog } from "workbench-shared/process/process-log";
+import { stripTerminalStyle } from "workbench-shared/process/terminal-style";
 import type CodexStdioBridge from "./CodexStdioBridge";
 
 function deferred<TValue = void>() {
@@ -275,7 +276,7 @@ function stallFixture() {
   const runtime = new CodexAppServerRuntime({
     appServer: {
       projectRoot: "C:/repo", resolveExecutable: () => "codex",
-      log: (entry) => { errors.push(formatProcessLog(entry).replace(/\u001b\[[0-9;]*m/gu, "")); },
+      log: (entry) => { errors.push(stripTerminalStyle(formatProcessLog(entry))); },
     },
     onFatalExit() {},
   }, {

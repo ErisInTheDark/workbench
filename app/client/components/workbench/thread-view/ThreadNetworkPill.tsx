@@ -12,7 +12,7 @@ import ThreadRevocableList from "./ThreadRevocableList";
 
 export default function ThreadNetworkPanel({ history, onRevoke }: {
   history: readonly NetworkHistoryEntry[];
-  onRevoke(entry: NetworkHistoryEntry): Promise<void>;
+  onRevoke: (entry: NetworkHistoryEntry) => Promise<void>;
 }) {
   const active = history.filter(entry => entry.revokedAt === null);
   return <ThreadRevocableList

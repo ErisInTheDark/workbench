@@ -12,6 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import WorkbenchArcTree from "../package/WorkbenchArcTree.mjs";
+import { stripTerminalStyle } from "../shared/process/terminal-style.ts";
 
 const scriptPath = fileURLToPath(import.meta.url);
 const projectRoot = path.resolve(path.dirname(scriptPath), "..");
@@ -38,7 +39,6 @@ export function selectTypecheckConfigs(args) {
   return [...new Set(names.flatMap((name) => typecheckProjects[name]))];
 }
 
-const ANSI = /\x1b\[[0-9;]*m/gu;
 /** Long enough for a message with a short type; a schema-inferred type is cut in the middle so both of its ends survive. */
 const LINE_HEAD = 200;
 const LINE_TAIL = 100;
@@ -48,7 +48,7 @@ const HEADER = /^\S.*(?::\d+:\d+ - |\(\d+,\d+\): )(?:error|warning) TS\d+:/u;
 const RELATED = /^\s+\S.*:\d+:\d+ - /u;
 
 function boundLine(line) {
-  const visible = line.replace(ANSI, "");
+  const visible = stripTerminalStyle(line);
   if (visible.length <= LINE_HEAD + LINE_TAIL) return line;
   return `${visible.slice(0, LINE_HEAD)} … (${visible.length - LINE_HEAD - LINE_TAIL} chars) … ${visible.slice(-LINE_TAIL)}`;
 }
@@ -69,7 +69,7 @@ export function boundTypecheckOutput(output) {
     chain = null;
   };
   for (const line of output.split(/\r?\n/u)) {
-    const visible = line.replace(ANSI, "");
+    const visible = stripTerminalStyle(line);
     if (HEADER.test(visible)) {
       flushChain();
       bounded.push(boundLine(line));
@@ -150,7 +150,7 @@ export async function runProjectTypechecks(configPaths, overlay = null) {
       result = await checkConfig(configPath, overlay);
     }
     // Colour only helps a terminal; captured output (agents, CI) would pay for every escape code.
-    const plain = result.output.replace(ANSI, "");
+    const plain = stripTerminalStyle(result.output);
     const shown = process.stdout.isTTY ? result.output : plain;
     if (shown.trim()) process.stdout.write(`${shown.trimEnd()}\n`);
     if (result.errors) process.stderr.write(result.errors);

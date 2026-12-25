@@ -53,7 +53,7 @@ function GitCopyDeviceItem({ device }: { device: GitCopyDevice }) {
 export default function WorkbenchGitCopyMenu({ location, onCopy, children, triggerClassName, align = "start" }: {
   location: ProjectLocationReference;
   /** Opens a new project tab copying `location` onto the device of that hostname. */
-  onCopy(device: string): void;
+  onCopy: (device: string) => void;
   children: ReactNode;
   triggerClassName?: string;
   align?: "start" | "center" | "end";

@@ -3,6 +3,7 @@
  * - default conciseTestReporter: report each failure once and slow tests; fail the run on uncaptured output.
  */
 import { inspect } from "node:util";
+import { stripTerminalStyle } from "../shared/process/terminal-style.ts";
 
 const FAILURE_ENTRY_LIMIT = 6_000;
 const FAILURE_TOTAL_LIMIT = 16_000;
@@ -23,7 +24,6 @@ function testName(data) {
   return typeof data?.name === "string" ? data.name : "unnamed test";
 }
 
-const ANSI = /\x1b\[[0-9;]*m/gu;
 const STACK_FRAME = /^\s+at /u;
 
 function messageLocation(location) {
@@ -55,7 +55,7 @@ function errorText(data) {
   const text = error instanceof Error && error.name === "AssertionError" ? error.stack ?? error.message
     : Array.isArray(error?.errors) && error.errors.length > 0 && error.errors.every(isBuildMessage) ? buildFailureText(error)
     : typeof error === "string" ? error : inspect(error, { colors: false, depth: 6 });
-  return text.replace(ANSI, "");
+  return stripTerminalStyle(text);
 }
 
 function boundedNoise(message, remaining) {

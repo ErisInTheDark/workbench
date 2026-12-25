@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import WorkbenchAgentCommandLogger from "./WorkbenchAgentCommandLogger";
+import { stripTerminalStyle } from "../../../shared/process/terminal-style";
 
 test("logs repeated pending warnings and one successful completion", async () => {
   let now = 0;
@@ -17,7 +18,7 @@ test("logs repeated pending warnings and one successful completion", async () =>
       callback = next;
       return 1 as never;
     },
-    writeLine: (line) => { lines.push(line.replace(/\u001b\[[0-9;]*m/gu, "")); },
+    writeLine: (line) => { lines.push(stripTerminalStyle(line)); },
   });
   let finish: (value: string) => void = () => {};
   const operation = new Promise<string>((resolve) => { finish = resolve; });
@@ -48,7 +49,7 @@ test("slow command lines carry their usage breakdown, fast ones do not", async (
       usage: { label, git: { runs: 412, runningMs: 95_100, queuedMs: 70_300 }, leaseMs: 12_900, snapshots: { count: 0, ms: 0 }, objects: { count: 0, ms: 0 }, spawns: {} },
       completion: operation(),
     }),
-    writeLine: (line) => { lines.push(...line.replace(/\u001b\[[0-9;]*m/gu, "").split("\n")); },
+    writeLine: (line) => { lines.push(...stripTerminalStyle(line).split("\n")); },
   });
 
   await logger.run("wb git arc status", new AbortController().signal, async () => { now += 166_900; return "done"; });
@@ -75,7 +76,7 @@ test("omits pending warnings for every Long Wait while preserving completion log
       scheduled += 1;
       return scheduled as never;
     },
-    writeLine: (line) => { lines.push(line.replace(/\u001b\[[0-9;]*m/gu, "")); },
+    writeLine: (line) => { lines.push(stripTerminalStyle(line)); },
   });
 
   await logger.run("wb git arc wait", new AbortController().signal, async () => "done");
@@ -117,7 +118,7 @@ test("reports failure reasons after error completions, never for cancellations, 
       activeTimers += 1;
       return activeTimers as never;
     },
-    writeLine: (line) => { lines.push(...line.replace(/\u001b\[[0-9;]*m/gu, "").split("\n")); },
+    writeLine: (line) => { lines.push(...stripTerminalStyle(line).split("\n")); },
   });
 
   const failed = Response.json({}, { status: 400 });

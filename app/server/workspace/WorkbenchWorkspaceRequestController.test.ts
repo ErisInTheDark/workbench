@@ -406,7 +406,7 @@ test("file demand addresses only its own folder and releases independently of se
 /** `daemons` replaces daemon lookup for the request owner only, standing in for connected sources. */
 async function fixture(
   context: TestContext,
-  daemons?: { get(daemonId: string): object | undefined; attached?: object; all?(): object[] },
+  daemons?: { get: (daemonId: string) => object | undefined; attached?: object; all?: () => object[] },
   owners?: Partial<Pick<WorkbenchWorkspaceThreads, "observe" | "withThread">>,
   {
     schedule = queueMicrotask,

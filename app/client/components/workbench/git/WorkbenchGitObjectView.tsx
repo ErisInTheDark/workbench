@@ -18,8 +18,8 @@ export default function WorkbenchGitObjectView({ object, path, onPath, onLeave }
   object: GitObjectRef;
   path: string | null;
   /** The focused file changed; the route records it so the tab names it. */
-  onPath(path: string): void;
-  onLeave(): void;
+  onPath: (path: string) => void;
+  onLeave: () => void;
 }) {
   const daemon = useWorkbenchDaemonClient();
   const projectId = useWorkingTree().projectId;

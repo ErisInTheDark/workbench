@@ -101,7 +101,7 @@ export function loopStallEntry(caught: WorkbenchLoopStallCatch): ProcessLogEntry
 export interface EventLoopWatchOptions {
   /** Names the process in block causes: "synchronous work held the app event loop". */
   processName: string;
-  warn(entry: ProcessLogEntry): void;
+  warn: (entry: ProcessLogEntry) => void;
   /** Measures blocks; `onBlocked` receives each block once the loop runs again. Tests replace it. */
   watchBlocks?: (onBlocked: (blockedMs: number, busyShare: number, io?: WorkbenchLoopIo) => void) => WorkbenchEventLoopWatch;
   /** Catches what holds a stalled loop; the default pauses it through its inspector from a watchdog worker. Tests replace it. */

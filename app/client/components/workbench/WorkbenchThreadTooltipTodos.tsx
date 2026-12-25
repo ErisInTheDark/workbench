@@ -32,7 +32,7 @@ export default function WorkbenchThreadTooltipTodos({ todos }: { todos: readonly
       </span>
       {shown.map((todo, index) => (
         <span className="flex h-6 min-w-0 max-w-full items-center whitespace-nowrap" key={todo.id}>
-          <span className="shrink-0 text-fg/muted">{`#${todo.id} `}</span>
+          <span className="shrink-0 text-fg/muted">{`#${todo.id}\u00a0`}</span>
           {/* Untitled todos fall back to a first line that can run for a paragraph; the tooltip holds the rest. */}
           <span
             className="min-w-0 max-w-[14rem] truncate rounded-sm hover:bg-fg/6"

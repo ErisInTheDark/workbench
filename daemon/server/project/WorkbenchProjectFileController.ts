@@ -44,7 +44,7 @@ interface FileInterest {
 
 function failureMessage(error: unknown) {
   return (error instanceof Error ? error.message : "File observation failed.")
-    .replace(/[\u0000-\u001f\u007f]/gu, " ").slice(0, 512);
+    .replace(/\p{Cc}/gu, " ").slice(0, 512);
 }
 
 function isEditableFile(filePath: string) {

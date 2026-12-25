@@ -53,7 +53,7 @@ export function validateProjectFolderName(name: string): string | null {
   if (name !== name.trim()) return "Remove leading and trailing spaces.";
   if (name === "." || name === "..") return "Choose a real folder name.";
   if (name.length > 255) return "Use 255 characters or fewer.";
-  // eslint-disable-next-line no-control-regex
+  // dxlint-ignore es-no-control-regex -- reject control characters in folder names
   if (/[<>:"/\\|?*\u0000-\u001f]/u.test(name)) return "Folder names cannot contain < > : \" / \\ | ? * or control characters.";
   if (name.endsWith(".")) return "Folder names cannot end with a dot.";
   if (RESERVED_WINDOWS_NAMES.test(name)) return "That name is reserved on Windows.";

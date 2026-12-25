@@ -17,9 +17,11 @@ export const KITTY_KEYBOARD_QUERY = "\u001b[?u";
 export const KITTY_KEYBOARD_PUSH = "\u001b[>11u";
 export const KITTY_KEYBOARD_POP = "\u001b[<u";
 
+// dxlint-ignore es-no-control-regex -- terminal kitty keyboard replies
 const KITTY_QUERY_REPLY = /\u001b\[\?\d+u/gu;
 // CSI code[:alternates] [; modifiers[:event]] u
-const KITTY_KEY = /\u001b\[(\d+)(?::[\d:]*)?(?:;(\d+)?(?::(\d))?)?u/gu;
+// dxlint-ignore es-no-control-regex -- terminal kitty key sequences
+const KITTY_KEY =/\u001b\[(\d+)(?::[\d:]*)?(?:;(\d+)?(?::(\d))?)?u/gu;
 
 const KITTY_CTRL = 4;
 

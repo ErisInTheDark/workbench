@@ -102,9 +102,9 @@ function mirrorSummary(peer: GitPeerStatus) {
 export default function WorkbenchGitSyncCard({ location, onAskAgent, openGit, onCopy }: {
   location: ProjectLocationReference;
   onAskAgent: WorkbenchGitAskAgent;
-  openGit(folder: ProjectLocationReference): void;
+  openGit: (folder: ProjectLocationReference) => void;
   /** Opens a new project tab copying this folder onto the device of that hostname. */
-  onCopy(device: string): void;
+  onCopy: (device: string) => void;
 }) {
   const { state, snapshot } = useGitPeerState(useWorkbenchWorkspace(), location);
   const client = useWorkbenchClientController();

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import WorkbenchDatabaseRetentionController from "./WorkbenchDatabaseRetentionController.ts";
+import { stripTerminalStyle } from "../../../../shared/process/terminal-style.ts";
 
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
@@ -188,5 +189,5 @@ test("retention failures surface at the owner", async () => {
     console.error = original;
   }
   assert.equal(messages.length, 1);
-  assert.match(messages[0]!.replace(/\u001b\[[0-9;]*m/gu, ""), /^ DB retention failed\n DB retention Error: retention exploded/u);
+  assert.match(stripTerminalStyle(messages[0]!),/^ DB retention failed\n DB retention Error: retention exploded/u);
 });

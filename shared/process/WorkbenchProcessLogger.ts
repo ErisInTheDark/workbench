@@ -11,6 +11,7 @@ const ANSI_GRAY = "\u001b[90m";
 const ANSI_GREEN = "\u001b[32m";
 const ANSI_PURPLE = "\u001b[35m";
 const ANSI_RESET = "\u001b[0m";
+// dxlint-ignore es-no-control-regex -- parse terminal colour escapes
 const ANSI_PATTERN = /\u001b\[[0-?]*[ -/]*[@-~]/gu;
 
 type FixedLogDomain = "app" | "client" | "daemon" | "host";

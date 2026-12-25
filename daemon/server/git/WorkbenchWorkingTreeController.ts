@@ -105,7 +105,7 @@ export default class WorkbenchWorkingTreeController {
     }));
     const owners: WorkingTreeRepository["owners"] = [];
     for (const id of ownerIds) {
-      const { claim } = claims.find(({ claim }) => claim.threadId === id)!;
+      claims.find(({ claim }) => claim.threadId === id)!;
       const owner = await this.options.readOwner(id);
       if (owner) owners.push(owner);
     }

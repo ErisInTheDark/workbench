@@ -5,6 +5,7 @@ import path from "node:path";
 import { test, type TestContext } from "node:test";
 
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
+import { stripTerminalStyle } from "workbench-shared/process/terminal-style";
 import { captureTestOutput } from "../../../../test/capture-test-output.mts";
 import CodexSandboxAclController, { type CodexSandboxAclCommandRunner, type CodexSandboxAclRunner } from "./CodexSandboxAclController";
 
@@ -20,7 +21,7 @@ type Identity = "daemon" | "sandbox";
 type FakeObject = { owner: Identity; lines: string[] };
 
 function expectRepairLogs(context: TestContext) {
-  const acl = (text: string) => / CODEX (?:patch target ACLs|sandbox ACE|sandbox ACL|sandbox root)/u.test(text.replace(/\u001b\[[0-9;]*m/gu, ""));
+  const acl = (text: string) => / CODEX (?:patch target ACLs|sandbox ACE|sandbox ACL|sandbox root)/u.test(stripTerminalStyle(text));
   captureTestOutput(context, process.stdout, acl);
   captureTestOutput(context, process.stderr, acl);
 }

@@ -74,7 +74,7 @@ function bridge(controls: Record<string, string>, options: Parameters<typeof fra
   window.window = window;
   for (const script of scripts) runInNewContext(script, window);
   const { audience, dragReference, grader, state } = window.wb as {
-    audience: string; dragReference(event: object, reference: object): void; grader(grade: (() => Promise<unknown>) | null): void; state: FakeState;
+    audience: string; dragReference: (event: object, reference: object) => void; grader: (grade: (() => Promise<unknown>) | null) => void; state: FakeState;
   };
   const dispatch = (kind: string, source: unknown = null, data: unknown = null) => handlers.get(kind)?.forEach(handler => handler({ source, data }));
   /** Delivers a DOM-shaped event to the page's window listeners. */

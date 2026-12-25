@@ -420,7 +420,7 @@ export default class WorkbenchWorkspaceGitArcController {
   async tryStartWaitingArc(
     project: AgentEndpointProjectResolution,
     request: Extract<GitCheckpointRequest, { action: "arcWait" }>,
-    options: { beforeStart(): void; throwIfAborted(): void },
+    options: { beforeStart: () => void; throwIfAborted: () => void },
   ) {
     const members = await this.resolveRepoMembers(project);
     const startRequest = {

@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { formatProcessLog } from "workbench-shared/process/process-log";
+import { stripTerminalStyle } from "workbench-shared/process/terminal-style";
 import WorkbenchCommandCapacity, { expensiveCommandSlots, type WorkbenchCommandQueueTicket } from "./WorkbenchCommandCapacity";
 
 const GB = 1_073_741_824;
@@ -21,7 +22,7 @@ function fixture(slots: number) {
   const lines: string[] = [];
   const rechecks: Array<() => void> = [];
   const capacity = new WorkbenchCommandCapacity({
-    slots, readMemory: () => memory, log: entry => lines.push(formatProcessLog(entry).replace(/\u001b\[[0-9;]*m/gu, "")), now: () => clock.now,
+    slots, readMemory: () => memory, log: entry => lines.push(stripTerminalStyle(formatProcessLog(entry))), now: () => clock.now,
     // Like a real timer: firing or cancelling removes it.
     schedule: recheck => {
       const remove = () => { const index = rechecks.indexOf(fire); if (index >= 0) rechecks.splice(index, 1); };

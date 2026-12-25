@@ -47,7 +47,7 @@ export function ReloadWords({ reload }: { reload: ReloadImpact & { danger: boole
 export function updateMenu({ update, reload, onUpdate }: {
   update: NonNullable<ReloadDevicePlan["update"]>;
   reload: ReloadDevicePlan["reload"];
-  onUpdate(reloadAfter: boolean): void;
+  onUpdate: (reloadAfter: boolean) => void;
 }): WorkbenchContextMenuDefinition {
   const danger = update.danger || Boolean(reload?.danger);
   return {
@@ -71,7 +71,7 @@ function DeviceActions({ local, plan, selection, disabled, running, ports, versi
   ports: ReloadDevicePorts;
   version: number | null;
   onResolve: (() => void) | null;
-  onRequest(request: () => Promise<unknown>): void;
+  onRequest: (request: () => Promise<unknown>) => void;
 }) {
   const shift = useNonTextInputShiftKey({ allowWhileTextInputFocused: true });
   if (running) {

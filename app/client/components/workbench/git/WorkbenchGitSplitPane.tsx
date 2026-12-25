@@ -17,7 +17,7 @@ export default function WorkbenchGitSplitPane({ files, children, showDetail, onS
   files: ReactNode;
   children: ReactNode;
   showDetail: boolean;
-  onShowFiles(): void;
+  onShowFiles: () => void;
   viewport?: RefObject<HTMLDivElement | null>;
 }) {
   const [width, setWidth] = useState(rememberedWidth);

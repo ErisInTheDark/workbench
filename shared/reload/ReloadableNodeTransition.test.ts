@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import ReloadableNodeTransition from "./ReloadableNodeTransition";
 import { formatProcessLog } from "../process/process-log";
+import { stripTerminalStyle } from "../process/terminal-style";
 
 function signal() {
   let resolve!: () => void;
@@ -90,7 +91,7 @@ test("finishing logs one timeline of slow steps with their reported sub-phases, 
   logs.length = 0;
   transition.finish();
   transition.finish();
-  assert.deepEqual(logs.map(line => line.replace(/\u001b\[[0-9;]*m/gu, "")), [
+  assert.deepEqual(logs.map(line => stripTerminalStyle(line)), [
     " RELOAD timeline ok in 85.2s (load graph 7.0s; feature graph: drain 30.0s forced; server:database: start 48.2s [worker 41.0s, thread identities 6.7s])",
   ]);
 });
@@ -101,7 +102,7 @@ test("a failed reload still logs its timeline as failed", async () => {
     { cancel() {}, expired: new Promise(() => undefined) }, 30_000, () => "", (entry) => { logs.push(formatProcessLog(entry)); }, () => 0,
   );
   transition.finish({ failed: true });
-  assert.deepEqual(logs.map(line => line.replace(/\u001b\[[0-9;]*m/gu, "")), [" RELOAD timeline failed in 0ms"]);
+  assert.deepEqual(logs.map(line => stripTerminalStyle(line)), [" RELOAD timeline failed in 0ms"]);
 });
 
 test("a finished phase reporter cannot replace the current blocked operation", async () => {

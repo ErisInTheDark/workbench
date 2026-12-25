@@ -29,8 +29,8 @@ export default function WorkbenchGitSyncButton({
   count?: number | null;
   className?: string;
   /** `unavailable` explains why the folder's sync setting cannot be read yet. */
-  tooltip(mode: SyncMode, unavailable: string | null): ReactNode;
-  onTransfer(mode: SyncMode): void;
+  tooltip: (mode: SyncMode, unavailable: string | null) => ReactNode;
+  onTransfer: (mode: SyncMode) => void;
 }) {
   // The folder's project may override the sync mode; until the project is known the setting is unavailable.
   const settings = useSettings.forLocation(location);

@@ -83,7 +83,7 @@ type WorkbenchSubagentControllerStore = Pick<
 >;
 
 export interface WorkbenchSubagentControllerOptions {
-  provider(harness: WorkbenchHarness): Pick<WorkbenchProvider, "threads" | "interactions">;
+  provider: (harness: WorkbenchHarness) => Pick<WorkbenchProvider, "threads" | "interactions">;
   /**
    * Every request a harness's threads wait on: live Workbench approvals and the provider's own; a child waiting on one needs
    * interaction, not completion. Absent means only the provider's.
@@ -91,33 +91,33 @@ export interface WorkbenchSubagentControllerOptions {
   pendingInputs?: (harness: WorkbenchHarness) => Promise<readonly WorkbenchPendingUserInputRequest[]>;
   publicThreadId: (threadId: WorkbenchThreadId | ThreadReference, projectId: ProjectId) => Promise<WorkbenchThreadId>;
   identities: Pick<WorkbenchThreadIdentityController, "resolve" | "knownThread" | "provider">;
-  onRelationshipCommitted(record: WorkbenchSubagentRelationship): Promise<void>;
+  onRelationshipCommitted: (record: WorkbenchSubagentRelationship) => Promise<void>;
   profileStore: Pick<WorkbenchComposerProfileStore, "read" | "mutate">;
   resolveProjectFromCwd: AgentEndpointProjectResolver;
   subagentStore: WorkbenchSubagentControllerStore;
   /** Stop: interrupt the live turn, dismiss its pending questionnaire and mark the thread stopped. */
-  stopThread(threadId: WorkbenchThreadId): Promise<void>;
+  stopThread: (threadId: WorkbenchThreadId) => Promise<void>;
   /** Consume queue lines (paused holds, dropped places) owed to the parent about a child whose turn ended. */
-  queueReleaseNote?(threadId: WorkbenchThreadId): string | null;
+  queueReleaseNote?: (threadId: WorkbenchThreadId) => string | null;
   /** Consume the commands a child's shell policy stopped that its parent has not heard about, as one note. */
-  takeShellPolicyNote?(threadId: WorkbenchThreadId): string | null;
+  takeShellPolicyNote?: (threadId: WorkbenchThreadId) => string | null;
   /** Thread-owned work a child still holds; names why its settlement was not accepted. */
-  settlementHold?(threadId: WorkbenchThreadId): Promise<WorkbenchThreadSettlementHold | null>;
+  settlementHold?: (threadId: WorkbenchThreadId) => Promise<WorkbenchThreadSettlementHold | null>;
   /**
    * A child's live facts from this daemon's stored transcript and workflow state. Only the list route asks, because the
    * wait routes poll child reads far more often than a user reads the list.
    */
-  readChildActivity?(threadId: WorkbenchThreadId): Promise<WorkbenchSubagentActivityFacts>;
+  readChildActivity?: (threadId: WorkbenchThreadId) => Promise<WorkbenchSubagentActivityFacts>;
   /** Settle handover: move an owned child's complete Git claims, and its saved stash when asked, to the parent; throws the Git rejection. */
-  adoptChildGitWork?(input: {
+  adoptChildGitWork?: (input: {
     cwd: string; name: string; parentThreadId: WorkbenchThreadId; transferStash?: true;
-  }): Promise<void>;
+  }) => Promise<void>;
   /** Settle handover: move every todo from one thread to another, returning the ids they received. */
-  moveTodos?(fromThreadId: WorkbenchThreadId, toThreadId: WorkbenchThreadId): Promise<number[]>;
+  moveTodos?: (fromThreadId: WorkbenchThreadId, toThreadId: WorkbenchThreadId) => Promise<number[]>;
   messageWaits?: Pick<WorkbenchMessageWaitController, "isWaitingFor" | "subscribePending">;
   gitWaits?: Pick<WorkbenchGitArcWaitController, "read" | "subscribe">;
   /** One way into a top-level thread for a forwarded child here, when the user promotes it; refuses settled children. */
-  promoteThread?(threadId: WorkbenchThreadId): Promise<void>;
+  promoteThread?: (threadId: WorkbenchThreadId) => Promise<void>;
   /** Children's user decisions (approvals and permission questionnaires): read and settle a child's, and ask the user on a parent's thread. */
   decisions?: {
     pendingFor(threadId: WorkbenchThreadId): Promise<ChildUserDecision[]>;
@@ -141,9 +141,9 @@ export interface WorkbenchSubagentControllerOptions {
   /** Task slices the caller handed to the user; a wait may name them beside or instead of children, and their runs are sealed. */
   taskSlices?: () => Pick<WorkbenchTaskSliceController, "wait" | "sealedRun"> | null;
   /** Tells a parent something at its next input, without waking it. */
-  noticeParent?(parentThreadId: WorkbenchThreadId, text: string): void;
+  noticeParent?: (parentThreadId: WorkbenchThreadId, text: string) => void;
   /** The children a forwarded child here would hand its parent when taken back. */
-  adoptableChildren?(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<readonly { name: string }[]>;
+  adoptableChildren?: (projectId: ProjectId, threadId: WorkbenchThreadId) => Promise<readonly { name: string }[]>;
   /** One provider's account limits, for the quota usage a profile listing shows; absent lists profiles without usage. */
   readLimits?: SubagentLimitsRead;
   /** Whether a child is compacting now, and each change of it; absent treats no child as compacting. */

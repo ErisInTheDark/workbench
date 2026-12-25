@@ -43,9 +43,9 @@ export default function ThreadEventSubscriptionPanel({ hold = null, onRemove, on
   /** Why the thread's events wait instead of starting its turns, if they do. */
   hold?: WorkbenchThreadEventHold | null;
   /** Absent where the list is only read, such as the live status tooltip. */
-  onRemove?(subscription: Subscription): Promise<void>;
+  onRemove?: (subscription: Subscription) => Promise<void>;
   /** Pauses or resumes one subscription; absent where the list is only read. */
-  onPause?(subscription: Subscription, paused: boolean): Promise<void>;
+  onPause?: (subscription: Subscription, paused: boolean) => Promise<void>;
   subscriptions: readonly Subscription[];
 }) {
   const motion = useSidebarMotion();

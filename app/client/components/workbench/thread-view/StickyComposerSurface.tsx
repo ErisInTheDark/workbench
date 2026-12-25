@@ -107,7 +107,7 @@ function StickyComposerSurface({
   collapsedLabel: string;
   collapsedPreviewKind?: string;
   getViewport?: () => HTMLDivElement | null;
-  onCollapsedChange(collapsed: boolean): void;
+  onCollapsedChange: (collapsed: boolean) => void;
   bottomUi?: StickyComposerSurface.BottomUi;
 }) {
   const flowReserverRef = useRef<HTMLDivElement>(null);

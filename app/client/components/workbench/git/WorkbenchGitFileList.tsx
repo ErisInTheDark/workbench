@@ -16,7 +16,7 @@ type ActionScope = Pick<WorkingTreeMutation, "rootId" | "expectedHead" | "select
 const DISCARD_HOLD_MS = 1_000;
 const FILTER_FROM = 12;
 
-export default function WorkbenchGitFileList({ onSelect }: { onSelect(): void }) {
+export default function WorkbenchGitFileList({ onSelect }: { onSelect: () => void }) {
   const state = useWorkingTree();
   const snapshot = useWorkingTreeSnapshot();
   const ownerHref = useGitOwnerHref();

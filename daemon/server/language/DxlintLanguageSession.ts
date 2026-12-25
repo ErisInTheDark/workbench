@@ -73,7 +73,7 @@ export interface DxlintLanguageSessionOptions {
   /** Calls `changed` with each name changed under `target`, relative to it; null when unnamed. Returns a closer. */
   watchTree?(target: string, changed: (name: string | null) => void): () => void;
   /** Polls one file for replacement. Returns a closer. */
-  watchFile?(file: string, changed: () => void): () => void;
+  watchFile?: (file: string, changed: () => void) => () => void;
   /** Status, diagnostics or the refresh revision changed. */
   onChange(): void;
   log: ProcessLogPort;

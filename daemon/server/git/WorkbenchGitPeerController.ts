@@ -115,7 +115,7 @@ function sendJson(response: http.ServerResponse, status: number, payload: object
 }
 
 function bounded(error: unknown) {
-  return (error instanceof Error ? error.message : "Peer request failed.").replace(/[\u0000-\u001f\u007f]/gu, " ").slice(0, 512);
+  return (error instanceof Error ? error.message : "Peer request failed.").replace(/\p{Cc}/gu, " ").slice(0, 512);
 }
 
 export default class WorkbenchGitPeerController {

@@ -22,6 +22,7 @@ export const TRAY_READY_SENTINEL = "\u001eWORKBENCH_TRAY_V1 READY";
 /** Anti-hang handoff: a living tray is never failed by this bound, it only stops observation. */
 const STARTUP_HANDOFF_MS = 3_000;
 const MAX_STARTUP_OUTPUT = 4_096;
+// dxlint-ignore es-no-control-regex -- strip control bytes, keep tab and newline
 const CONTROL_CHARACTERS = /[\u0000-\u0008\u000b-\u001f\u007f]/gu;
 
 export interface WorkbenchDesktopLauncherOptions {

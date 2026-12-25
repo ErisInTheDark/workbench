@@ -123,7 +123,7 @@ const ARROWS: Record<string, GridPoint> = {
 export function readCellFormats(cell: HTMLElement): TableCellFormats | null {
   let shared: string | null = null;
   for (const leaf of flattenInlineContent(cell.childNodes)) {
-    if (leaf.type !== "text" || !/[^\s ]/u.test(leaf.text)) continue;
+    if (leaf.type !== "text" || !/[^\s\u00a0]/u.test(leaf.text)) continue;
     const key = [...new Set(leaf.marks.map((mark) => MARK_FORMATS[mark.tag]).filter(Boolean))].sort().join(",");
     if (shared === null) shared = key;
     else if (shared !== key) return null;

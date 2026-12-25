@@ -150,7 +150,7 @@ function textPieces(container: HTMLElement) {
   }
   const own = pieces.map((piece) => piece.href);
   pieces.forEach((piece, index) => {
-    if (piece.href || !/^[ \t ]+$/u.test(piece.leaf.text)) return;
+    if (piece.href || !/^[ \t\u00a0]+$/u.test(piece.leaf.text)) return;
     if (own[index - 1] && own[index - 1] === own[index + 1]) piece.href = own[index - 1]!;
   });
   return pieces;

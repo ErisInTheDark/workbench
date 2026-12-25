@@ -151,7 +151,7 @@ export default function ProjectSidebar ({
   /** The always-selected chat project, whose row never toggles. */
   lockedProjectId?: string | null;
   /** A plain click toggles the project in the selection; its link (middle-click, new tab) opens just that project. */
-  onToggleProject (projectId: string): void;
+  onToggleProject: (projectId: string) => void;
   projects: readonly WorkbenchProjectOption[];
 }) {
   const { preferences } = useWorkbenchSidebarPreferences();

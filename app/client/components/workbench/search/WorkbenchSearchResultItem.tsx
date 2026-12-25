@@ -55,7 +55,7 @@ export default function WorkbenchSearchResultItem({
   /** Shown above the title, such as the project a thread hit belongs to. */
   eyebrow?: ReactNode;
   id: string;
-  onActivate(): void;
+  onActivate: () => void;
   result: WorkbenchSearchResult;
   selected: boolean;
 }) {

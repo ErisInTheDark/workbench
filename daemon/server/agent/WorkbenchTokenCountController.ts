@@ -21,14 +21,15 @@ interface ProjectInstructionResolution {
 
 interface WorkbenchTokenCountControllerOptions {
   projectRoot: string;
-  resolveProjectFromCwd(cwd: string): Promise<ProjectInstructionResolution>;
-  renderSkill?(request: { cwd: string; name: string; threadId: string }, signal: AbortSignal): Promise<Response>;
+  resolveProjectFromCwd: (cwd: string) => Promise<ProjectInstructionResolution>;
+  renderSkill?: (request: { cwd: string; name: string; threadId: string }, signal: AbortSignal) => Promise<Response>;
 }
 
 function boundedErrorMessage(error: unknown) {
   return (error instanceof Error ? error.message : String(error))
     .replace(/\b[A-Za-z]:[\\/][^\r\n]*/gu, "[path]")
     .replace(/(^|\s)\/[^\r\n]*/gu, "$1[path]")
+    // dxlint-ignore es-no-control-regex -- sanitizer keeps tab and newline
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "?")
     .trim()
     .slice(0, 1000);

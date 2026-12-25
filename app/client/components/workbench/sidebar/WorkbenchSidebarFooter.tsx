@@ -49,7 +49,7 @@ const PRESENCE = {
 
 function Pill ({ id, label, tooltip, panel, onPanel, children }: {
   id: WorkbenchSidebarPanel; label: string; tooltip?: ReactNode; panel: WorkbenchSidebarPanel;
-  onPanel (panel: WorkbenchSidebarPanel): void; children: ReactNode;
+  onPanel: (panel: WorkbenchSidebarPanel) => void; children: ReactNode;
 }) {
   return (
     <IconButton
@@ -82,7 +82,7 @@ function WaitingThreads ({ threads }: { threads: WaitingThread[] }) {
 
 /** The threads tab carrying the app's presence: click shows threads, press-drag or right-click sets available or away. */
 function PresenceThreadsPill ({ waitingThreads, panel, onPanel }: {
-  waitingThreads: WaitingThread[]; panel: WorkbenchSidebarPanel; onPanel (panel: WorkbenchSidebarPanel): void;
+  waitingThreads: WaitingThread[]; panel: WorkbenchSidebarPanel; onPanel: (panel: WorkbenchSidebarPanel) => void;
 }) {
   const availability = useUserAvailability();
   const waiting = waitingThreads.length;
@@ -182,14 +182,14 @@ export default function WorkbenchSidebarFooter ({
   panel, onPanel, projectIds, location, appRuntime, daemonRuntime, onAskAgent,
 }: {
   panel: WorkbenchSidebarPanel;
-  onPanel (panel: WorkbenchSidebarPanel): void;
+  onPanel: (panel: WorkbenchSidebarPanel) => void;
   /** The selected projects whose threads count. */
   projectIds: readonly string[];
   /** The browsed folder whose git state counts. */
   location: ProjectLocationReference | null;
   appRuntime: WorkbenchAppRuntimeStore | null;
   daemonRuntime: WorkbenchDaemonRuntimeStore | null;
-  onAskAgent (projectId: string, references: readonly PresentationDraftReference[]): void;
+  onAskAgent: (projectId: string, references: readonly PresentationDraftReference[]) => void;
 }) {
   const waiting = useWaitingThreads(projectIds);
   const gitWork = useGitWork(location);

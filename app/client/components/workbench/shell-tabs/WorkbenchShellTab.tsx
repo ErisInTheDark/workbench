@@ -22,8 +22,8 @@ export interface WorkbenchShellTabFrameProps {
   href: string | undefined;
   selected: boolean;
   preview: boolean;
-  onClose(): void;
-  onKeepOpen(): void;
+  onClose: () => void;
+  onKeepOpen: () => void;
 }
 
 export default function WorkbenchShellTab({

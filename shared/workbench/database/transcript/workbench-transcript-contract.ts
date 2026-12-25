@@ -349,6 +349,7 @@ function boundedDiagnosticText(value: unknown) {
   return typeof value === "string"
     && value.length > 0
     && value.length <= DIAGNOSTIC_TEXT_LIMIT
+    // dxlint-ignore es-no-control-regex -- reject control characters in diagnostics
     && !/[\u0000-\u001f\u007f]/u.test(value)
     ? value
     : null;

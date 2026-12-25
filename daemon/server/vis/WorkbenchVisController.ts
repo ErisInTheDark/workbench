@@ -39,19 +39,19 @@ export interface WorkbenchVisControllerOptions {
   /** The project root a stored session's path is relative to; null once the project is gone. */
   resolveRoot(session: ThreadVisStoredSession): Promise<string | null>;
   /** Runs a project's vis command as the session's thread, in its running provider's sandbox. */
-  runCommand(session: Pick<ThreadVisStoredSession, "threadId" | "cwd">): VisCommandRunner;
+  runCommand: (session: Pick<ThreadVisStoredSession, "threadId" | "cwd">) => VisCommandRunner;
   /** Workbench-owned directory for project command input files. */
   scratchDirectory: string;
   /** Workbench's checkout, where the kit context's commands run. */
   workbenchRoot: string;
   /** Resolves the verified absolute pwsh.exe path used for Windows project commands. */
-  powerShellExecutable?(): Promise<string>;
+  powerShellExecutable?: () => Promise<string>;
   /** Each session's headless browser, opened with it and stopped when it ends. */
   browse?: Pick<WorkbenchVisBrowse, "end" | "inspect" | "inspectDocument" | "open" | "refresh">;
   /** Renders active skill component markup through the native component renderer. */
-  componentPreview?(threadId: string, markup: string, signal: AbortSignal): Promise<string>;
+  componentPreview?: (threadId: string, markup: string, signal: AbortSignal) => Promise<string>;
   /** Runs active skills' MCP matchers on a sample call; `preview` is its component's document, when one rendered. */
-  matcherTest?(threadId: string, subject: SkillMcpMatcherSubject, signal: AbortSignal): Promise<{ report: string; preview: string | null }>;
+  matcherTest?: (threadId: string, subject: SkillMcpMatcherSubject, signal: AbortSignal) => Promise<{ report: string; preview: string | null }>;
   /** Calls `onChange` whenever the file may have changed; returns a stop function. */
   watch?(file: string, onChange: () => void): () => void;
   now?(): number;
@@ -95,6 +95,7 @@ interface Live {
 }
 
 function message(error: unknown) {
+  // dxlint-ignore es-no-control-regex -- sanitizer keeps tab and newline
   return (error instanceof Error ? error.message : "Vis rendering failed.").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/gu, "").slice(0, 2_000);
 }
 

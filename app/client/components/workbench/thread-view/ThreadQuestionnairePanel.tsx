@@ -40,16 +40,16 @@ export interface ThreadWaitingQuestionnaire {
   /** Where the agent asked it; null when there is nothing to jump to. */
   askedAfterItemId: string | null;
   draft: WorkbenchQuestionnaireDraft | null;
-  onDraftChange(update: DraftUpdate<WorkbenchQuestionnaireDraft>): Promise<WorkbenchQuestionnaireDraft> | WorkbenchQuestionnaireDraft;
-  onDraftClear(): Promise<void> | void;
-  onSubmit(
+  onDraftChange: (update: DraftUpdate<WorkbenchQuestionnaireDraft>) => Promise<WorkbenchQuestionnaireDraft> | WorkbenchQuestionnaireDraft;
+  onDraftClear: () => Promise<void> | void;
+  onSubmit: (
     response: WorkbenchUserInputResponse,
     options: Pick<WorkbenchSubmitUserInputRequestOptions, "activatedSkillPaths" | "skipAutoCompact" | "expectAutoCompact" | "supplementalInput">,
-  ): Promise<void>;
+  ) => Promise<void>;
   /** Throws the questionnaire away unanswered, with what was written in it. */
-  onDismiss?(): void;
+  onDismiss?: () => void;
   /** Keeps the questionnaire, with what was written in it, as a thread todo and removes it. */
-  onConvertToTodo?(): void;
+  onConvertToTodo?: () => void;
 }
 
 /**
@@ -129,8 +129,8 @@ const MESSAGE_PAGE = "message";
  */
 export function ThreadQuestionnairePager({ atMessage, onMessage, onPage, pages, shown }: {
   atMessage: boolean;
-  onMessage(): void;
-  onPage(page: string): void;
+  onMessage: () => void;
+  onPage: (page: string) => void;
   pages: readonly ThreadQuestionnairePageLabel[];
   shown: string | null;
 }) {

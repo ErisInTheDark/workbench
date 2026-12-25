@@ -89,7 +89,7 @@ function DevicesButton({ attention, devices, joined, afterDisabled, pressed, onO
   /** Beside a disabled segment the hairline goes; the disabled ring already draws that edge. */
   afterDisabled: boolean;
   pressed: boolean;
-  onOpen(): void;
+  onOpen: () => void;
 }) {
   const glyph = (
     <WorkbenchCornerBadge
@@ -134,7 +134,7 @@ export default function WorkbenchReloadFooterPill({ local, remotes, tabOutOfDate
   tabOutOfDate: boolean;
   /** The reload panel is showing. */
   pressed: boolean;
-  onOpen(): void;
+  onOpen: () => void;
 }) {
   const shift = useNonTextInputShiftKey({ allowWhileTextInputFocused: true });
   const { request, requesting, error: requestError } = useReloadRequest();

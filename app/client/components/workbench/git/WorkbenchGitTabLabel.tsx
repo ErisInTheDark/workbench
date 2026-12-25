@@ -53,7 +53,7 @@ export default function WorkbenchGitTabLabel({ location, object, path, render }:
   location: ProjectLocationReference | null;
   object: WorkbenchGitObject;
   path: string | null;
-  render(tab: { icon: ReactNode; label: ReactNode; tooltip: ReactNode }): ReactNode;
+  render: (tab: { icon: ReactNode; label: ReactNode; tooltip: ReactNode }) => ReactNode;
 }) {
   const subject = useObjectSubject(location, object);
   const unclaimed = useUnclaimed(object.kind === "changes" ? location : null);

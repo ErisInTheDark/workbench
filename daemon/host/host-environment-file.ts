@@ -22,6 +22,7 @@ export default async function recordHostEnvironment({
   const value = environment.PATH;
   if (!value) return;
   // Single quotes are literal in systemd environment files: no escapes, specifiers or `$` expansion.
+  // dxlint-ignore es-no-control-regex -- systemd rejects control characters
   if (/['\r\n\u0000]/u.test(value)) throw new Error("PATH contains characters a systemd environment file cannot hold literally.");
   const file = hostEnvironmentFilePath(dataRoot);
   await fs.mkdir(path.dirname(file), { recursive: true });

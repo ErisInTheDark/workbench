@@ -116,11 +116,11 @@ export default class WorkbenchThreadAutoResumeController {
     /** Starts the resume; `onFailed` means it never ran, `onHeld` that a due compaction left it for the user. Throws only when not scheduled. */
     resume(thread: AutoResumeThread, turnId: WorkbenchTurnId, outcome: {
       whenCompactionDue: (cause: ThreadAutoCompactCause) => ThreadAutoCompactAction;
-      onHeld(): Promise<void>;
-      onFailed(): void;
+      onHeld: () => Promise<void>;
+      onFailed: () => void;
     }): Promise<void>;
-    schedule?(callback: () => void, delayMs: number): unknown;
-    cancel?(timer: unknown): void;
+    schedule?: (callback: () => void, delayMs: number) => unknown;
+    cancel?: (timer: unknown) => void;
     now(): number;
     log: ProcessLogPort;
   }) {

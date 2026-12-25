@@ -69,7 +69,7 @@ export interface WorkbenchSubagentQueuePorts {
     userVisibleSimpleVersion: string;
   }): Promise<void>;
   log: ProcessLogPort;
-  now?(): number;
+  now?: () => number;
 }
 
 interface QueueCaller {

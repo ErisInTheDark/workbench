@@ -29,7 +29,7 @@ function CopySha({ sha }: { sha: string }) {
 export default function WorkbenchGitObjectHeader({ detail, onLeave }: {
   detail: GitObjectDetail;
   /** The object stopped being reviewable here (undone, restored or dropped); show the working tree instead. */
-  onLeave(): void;
+  onLeave: () => void;
 }) {
   const daemon = useWorkbenchDaemonClient();
   const projectId = useWorkingTree().projectId;

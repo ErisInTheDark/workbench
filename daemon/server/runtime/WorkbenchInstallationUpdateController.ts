@@ -55,7 +55,7 @@ type Options = {
 
 function message(error: unknown) {
   return (error instanceof Error ? error.message : String(error))
-    .replace(/[\u0000-\u001f\u007f]/gu, " ").slice(0, 512);
+    .replace(/\p{Cc}/gu, " ").slice(0, 512);
 }
 
 export default class WorkbenchInstallationUpdateController {

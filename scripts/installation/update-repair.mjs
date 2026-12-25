@@ -21,7 +21,7 @@ import WorkbenchPowerShell from "./WorkbenchPowerShell.mjs";
 import { resolveDataRoot, readJournal, writeJournal, isRepairPending, journalPath } from "./update-journal.mjs";
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-const bounded = error => (error instanceof Error ? error.message : String(error)).replace(/[\u0000-\u001f]/gu, " ").slice(0, 512);
+const bounded = error => (error instanceof Error ? error.message : String(error)).replace(/\p{Cc}/gu, " ").slice(0, 512);
 const POLL_MS = 250;
 const OWNER_PATTERN = /^owner-(\d+)-[a-f0-9-]{36}$/u;
 const OUTPUT_TAIL = 65536;
@@ -275,7 +275,7 @@ async function withRepairLock(dataRoot, files, alive, sleep, log, operation) {
         catch (readError) { if (readError.code === "ENOENT") continue; throw readError; }
         for (const entry of owners) {
           const match = entry.match(OWNER_PATTERN);
-          if (!match) throw new Error("Workbench repair lock has an invalid owner.");
+          if (!match) throw new Error("Workbench repair lock has an invalid owner.", { cause: error });
           const pid = Number(match[1]);
           if (!alive(pid)) {
             // Remove only the exact stale owner, never recursively remove a

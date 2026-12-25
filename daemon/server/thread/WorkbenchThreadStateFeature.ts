@@ -98,7 +98,7 @@ export interface WorkbenchThreadStateFeatureContext {
     }>): Promise<void>;
     readCommitTimes?(projectId: ProjectId, requests: ReadonlyArray<{ commitShas: string[]; rootId: string }>): Promise<ReadonlyMap<string, string>>;
   };
-  getProjectCatalog(): WorkbenchProjectsPayload;
+  getProjectCatalog: () => WorkbenchProjectsPayload;
   /** Thread-owned work that still keeps the thread from settling, if any. */
   settlementHold?(threadId: WorkbenchThreadId): Promise<WorkbenchThreadSettlementHold | null>;
   providers: Pick<WorkbenchProviderDispatcher, "get">;

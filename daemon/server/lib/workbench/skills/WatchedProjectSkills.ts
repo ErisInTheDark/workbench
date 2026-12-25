@@ -10,7 +10,7 @@ import { listProjectSkillsFromRoot } from "../project/project-agents-folder";
 import type { WorkbenchProjectSkills } from "./skill-discovery";
 
 export interface WatchedProjectSkillsOptions {
-  read?(root: string): Promise<WorkbenchProjectSkills>;
+  read?: (root: string) => Promise<WorkbenchProjectSkills>;
   watch?: typeof watchOffLoop;
 }
 

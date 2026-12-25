@@ -35,7 +35,7 @@ export type WorkbenchAgentContextHeld = ReadonlyMap<WorkbenchThreadId, readonly 
 export interface WorkbenchAgentContextOptions {
   sources: readonly WorkbenchAgentContextSource[];
   /** Conversation-level admission; "unsupported" means the provider cannot place it before the thread's next input. */
-  inject(target: WorkbenchAgentContextTarget, text: string, signal: AbortSignal): Promise<WorkbenchContextAdmission>;
+  inject: (target: WorkbenchAgentContextTarget, text: string, signal: AbortSignal) => Promise<WorkbenchContextAdmission>;
   log: ProcessLogPort;
   held?: WorkbenchAgentContextHeld;
 }

@@ -11,6 +11,7 @@ import WorkbenchWebSocketRequestController, { type WorkbenchWebSocketRequestCont
 import WorkbenchVoiceController from "./voice/WorkbenchVoiceController";
 import { WEBSOCKET_SPY_QUERY_METHOD, WEBSOCKET_SPY_RESULT_METHOD } from "workbench-shared/process/WebSocketTrafficBuffer";
 import { CPU_PROFILE_QUERY_METHOD, CPU_PROFILE_RESULT_METHOD } from "workbench-shared/process/cpu-profile-exchange";
+import { stripTerminalStyle } from "workbench-shared/process/terminal-style";
 import { WORKBENCH_RPC_CANCEL_METHOD } from "workbench-shared/workbench/rpc-cancellation";
 
 class FakeClock {
@@ -601,7 +602,7 @@ test("transcript diagnostics log only decoded bounded evidence and acknowledge i
   assert.deepEqual(sent.filter((message) => typeof message === "object" && message !== null && "id" in message), [
     { id: 1, result: { reported: true } },
   ]);
-  const evidence = lines.map(line => line.replace(/\u001b\[[0-9;]*m/gu, ""))
+  const evidence = lines.map(line => stripTerminalStyle(line))
     .flatMap(line => /^ TRANSCRIPT client conformance warning \((.*)\)$/u.exec(line)?.[1] ?? []);
   assert.equal(evidence.length, 1);
   assert.deepEqual(JSON.parse(evidence[0]!), conformance);

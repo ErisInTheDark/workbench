@@ -120,10 +120,6 @@ interface CheckpointInput extends ControllerInput {
   checkpointCommit: string;
 }
 
-interface ScopedCheckpointInput extends CheckpointInput {
-  paths?: string[];
-}
-
 interface GitArcRestoreResult {
   checkpointCommit: string;
   checkpointRef: string;

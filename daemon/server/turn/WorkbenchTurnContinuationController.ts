@@ -43,17 +43,17 @@ export interface WorkbenchTurnAutoResume {
   /** Undelivered user steers when there are any; the bare resume otherwise. */
   input?: WorkbenchProviderHiddenTurn["input"];
   whenCompactionDue: NonNullable<WorkbenchProviderHiddenTurn["whenCompactionDue"]>;
-  onStarted(): Promise<void>;
+  onStarted: () => Promise<void>;
   /** A due compaction left the thread for its user: nothing compacted, nothing started. */
-  onHeld(): Promise<void>;
+  onHeld: () => Promise<void>;
   /** The thread stays armed: its lifecycle still says why it stopped, so nothing is reported as failed. */
-  onFailed(): void;
+  onFailed: () => void;
 }
 
 type ProviderTurnFacts = Pick<WorkbenchProviderThreads, "latestTurn" | "isTurnLive">;
 
 interface HiddenTurnTask {
-  abort(): void;
+  abort: () => void;
   /** Set once the in-lane check passed and the provider is admitting the turn; settles with the task. */
   admitting: Promise<void> | null;
 }
