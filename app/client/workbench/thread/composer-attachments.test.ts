@@ -34,7 +34,7 @@ test("project files become pointers, other files upload, failed lookups upload, 
   assert.deepEqual(fingerprints[0], {
     projectId: "project", name: "data.csv", bytes: held.size, modifiedAtMs: 1_234, headSha256: sha, tailSha256: sha,
   });
-  assert.deepEqual(attachments.map(({ id, ...attachment }) => attachment), [
+  assert.deepEqual(attachments.map(({ id: _id, ...attachment }) => attachment), [
     { kind: "projectFile", name: "data.csv", path: "C:/project/data.csv", bytes: held.size },
     { kind: "file", url: "blob:repo.zip", name: "repo.zip", bytes: fresh.size, mediaType: "application/zip" },
     { kind: "file", url: "blob:flaky.bin", name: "flaky.bin", bytes: 1, mediaType: "application/octet-stream" },

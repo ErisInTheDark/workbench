@@ -22,7 +22,7 @@ export function nextPendingWarningDelay(elapsedMs: number) {
 export interface PendingOperationLogOptions {
   source: ProcessLogSource;
   subject: string;
-  log(entry: ProcessLogEntry): void;
+  log: (entry: ProcessLogEntry) => void;
   now?: () => number;
   setTimer?: (callback: () => void, delayMs: number) => { clear(): void };
 }

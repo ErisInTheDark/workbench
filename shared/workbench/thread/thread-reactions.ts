@@ -39,7 +39,7 @@ export const WorkbenchReactions = {
     return REACTIONS[id];
   },
 
-  is(value: string): value is WorkbenchReactionId {
+  is: (value: string): value is WorkbenchReactionId => {
     return WORKBENCH_REACTIONS.some(reaction => reaction === value);
   },
 

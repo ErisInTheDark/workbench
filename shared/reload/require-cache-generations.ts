@@ -14,7 +14,7 @@ import path from "node:path";
 
 /** Node's CommonJS loader internals this file patches; every `require` goes through `_load`. */
 interface CommonJsLoader {
-  _load(request: string, parent: NodeModule | null | undefined, isMain: boolean): unknown;
+  _load: (request: string, parent: NodeModule | null | undefined, isMain: boolean) => unknown;
   _resolveFilename(request: string, parent: NodeModule | null | undefined, isMain: boolean): string;
   _cache: Record<string, NodeModule | undefined>;
 }

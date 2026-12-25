@@ -152,6 +152,7 @@ export default class WorkbenchPowerShell {
       } catch (error) {
         try { await this.files.rm(staging, { recursive: true, force: true }); }
         catch (cleanupError) {
+          // dxlint-ignore es-preserve-caught-error -- cause is the primary failure
           throw new AggregateError([error, cleanupError], `PowerShell setup failed and staging could not be removed: ${staging}`, { cause: error });
         }
         throw error;

@@ -401,6 +401,7 @@ export default class IsolatedWorkbench {
         ?? path.dirname(managedPowerShellExecutable(resolveWorkbenchDataRoot()));
       const executable = path.join(runtime, "pwsh.exe");
       try { await fs.access(executable); }
+      // dxlint-ignore es-preserve-caught-error -- dxlint #775 shorthand
       catch (cause) { throw new Error(`Scenario PowerShell runtime is unavailable at ${executable}.`, { cause }); }
       await fs.cp(runtime, path.dirname(managedPowerShellExecutable(dataRoot)), {
         recursive: true,

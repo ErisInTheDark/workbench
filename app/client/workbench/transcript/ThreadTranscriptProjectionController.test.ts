@@ -385,6 +385,7 @@ test("a stale source retains its visible transcript and recovers from the next b
   publishState!({ subscriptionId: "view", phase: "failed", failure: "Source read failed." });
   assert.equal(sourceState.status, "failed");
   publishStream!(streamBaseline("thread"));
+  // dxlint-ignore es-no-unnecessary-type-assertion -- tsc needs it, dxlint #779
   assert.equal((sourceState as ThreadTranscriptProjectionState).status, "ready");
   assert.equal(subscriptions, 1);
 });

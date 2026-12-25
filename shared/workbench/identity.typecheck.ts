@@ -15,7 +15,7 @@ type DisplayThreadId = Parameters<typeof getThreadDisplayThreadKey>[0];
 type LocalKey = ReturnType<typeof getThreadDisplayThreadKey>;
 type QualifiedKey = ReturnType<typeof getProjectQualifiedThreadDisplayKey>;
 
-type IdentityBoundaryChecks = [
+type _IdentityBoundaryChecks = [
   Assert<Distinct<NativeThreadId, WorkbenchThreadId>>,
   Assert<Distinct<NativeTurnId, WorkbenchTurnId>>,
   Assert<Distinct<NativeItemId, WorkbenchItemId>>,

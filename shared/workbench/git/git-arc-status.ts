@@ -92,6 +92,7 @@ export function projectGitArcStatus(input: GitArcStatus, full: readonly GitArcSt
 const EMPTY_STATUS = "No claims, proposals or unclaimed dirt.";
 
 function quote(value: string) {
+  // dxlint-ignore es-no-control-regex -- quote values holding controls
   return !value || /[,"\u0000-\u001f\u007f-\u009f]/u.test(value) || /^\d+$/u.test(value) || value.trim() !== value
     ? JSON.stringify(value) : value;
 }

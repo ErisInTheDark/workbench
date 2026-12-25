@@ -43,7 +43,7 @@ function preferValue<TValue>(incoming: TValue, stored: TValue, isRicher: (value:
   return isRicher(incoming) ? incoming : stored;
 }
 
-function mergeStatus(incoming: string, stored: string) {
+function mergeStatus<Status extends string>(incoming: Status, stored: Status): Status {
   const rank = (status: string) => {
     switch (status) {
       case "failed":
@@ -103,7 +103,7 @@ export function mergeThreadItem(incoming: ThreadItem, stored: ThreadItem): Threa
         commandActions: preferValue(incoming.commandActions, storedItem.commandActions, isNonEmptyArray),
         durationMs: incoming.durationMs ?? storedItem.durationMs,
         exitCode: incoming.exitCode ?? storedItem.exitCode,
-        status: mergeStatus(incoming.status, storedItem.status) as typeof incoming.status,
+        status: mergeStatus(incoming.status, storedItem.status),
       };
     }
     case "fileChange": {
@@ -111,7 +111,7 @@ export function mergeThreadItem(incoming: ThreadItem, stored: ThreadItem): Threa
       return mergeWorkbenchFileChange({
         ...incoming,
         changes: preferValue(incoming.changes, storedItem.changes, isNonEmptyArray),
-        status: mergeStatus(incoming.status, storedItem.status) as typeof incoming.status,
+        status: mergeStatus(incoming.status, storedItem.status),
       }, storedItem);
     }
     case "mcpToolCall": {
@@ -121,7 +121,7 @@ export function mergeThreadItem(incoming: ThreadItem, stored: ThreadItem): Threa
         durationMs: incoming.durationMs ?? storedItem.durationMs,
         error: incoming.error ?? storedItem.error,
         result: incoming.result ?? storedItem.result,
-        status: mergeStatus(incoming.status, storedItem.status) as typeof incoming.status,
+        status: mergeStatus(incoming.status, storedItem.status),
       };
     }
     case "dynamicToolCall": {
@@ -130,7 +130,7 @@ export function mergeThreadItem(incoming: ThreadItem, stored: ThreadItem): Threa
         ...incoming,
         contentItems: incoming.contentItems ?? storedItem.contentItems,
         durationMs: incoming.durationMs ?? storedItem.durationMs,
-        status: mergeStatus(incoming.status, storedItem.status) as typeof incoming.status,
+        status: mergeStatus(incoming.status, storedItem.status),
         success: incoming.success ?? storedItem.success,
       };
     }
@@ -144,7 +144,7 @@ export function mergeThreadItem(incoming: ThreadItem, stored: ThreadItem): Threa
         reasoningEffort: incoming.reasoningEffort ?? storedItem.reasoningEffort,
         receiverThreadIds: incoming.receiverThreadIds.length ? incoming.receiverThreadIds : storedItem.receiverThreadIds,
         senderThreadId: incoming.senderThreadId || storedItem.senderThreadId,
-        status: mergeStatus(incoming.status, storedItem.status) as typeof incoming.status,
+        status: mergeStatus(incoming.status, storedItem.status),
       };
     }
     default:

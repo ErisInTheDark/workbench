@@ -43,6 +43,7 @@ const CURRENT_TABLE = Symbol("workbench-current-table");
 const TABLE_COLUMNS = Symbol("workbench-table-columns");
 const SQL_FRAGMENT = Symbol("workbench-schema-sql");
 const SQL_LITERAL = Symbol("workbench-schema-literal");
+// dxlint-ignore es-no-unused-vars:variables -- type-level brand key
 const SQL_EXPRESSION_VALUE = Symbol("workbench-schema-expression-value");
 
 type StorageValue = string | number | Uint8Array;

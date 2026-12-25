@@ -76,6 +76,7 @@ export function createFakeStatsWorkspace(owners: ReadonlyMap<string, typeof TEST
           : { phase: "unavailable", failure: "Unknown thread." } };
         return handle(() => value, () => null, new Set(), () => { ownerReads.delete(query.threadId); });
       }
+      // dxlint-ignore es-no-unnecessary-type-assertion -- tsc needs it, dxlint #779
       const stats = query as Query;
       const key = JSON.stringify([stats.projects, stats.request]);
       let value: object | null = null;

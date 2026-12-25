@@ -219,10 +219,10 @@ export interface WorkbenchAppRuntimeSnapshot extends WorkbenchReloadDirtSnapshot
 
 export interface WorkbenchAppRuntimeStore {
   getSnapshot(): WorkbenchAppRuntimeSnapshot;
-  subscribe(listener: () => void): () => void;
+  subscribe: (listener: () => void) => () => void;
   /** The app's in-flight reload-all / pull sequence. */
   getOperation(): import("./reload/device-reload-operation.ts").DeviceReloadOperation;
-  subscribeOperation(listener: () => void): () => void;
+  subscribeOperation: (listener: () => void) => () => void;
   /** `daemonId` targets another device's daemon alone; omitted reloads this device's app, host and daemon. */
   reloadAll(options?: { daemonId?: import("./workbench/identity.ts").DaemonId }): Promise<void>;
   /** Reload exactly these scopes in reload-all's order; `daemonId` targets another device's daemon, which keeps only server scopes. */
@@ -234,9 +234,9 @@ export type { WorkbenchFrontendGeneration };
 
 export interface WorkbenchDaemonRuntimeStore {
   getSnapshot(): WorkbenchReloadDirtSnapshot;
-  subscribe(listener: () => void): () => void;
+  subscribe: (listener: () => void) => () => void;
   getUpdate(): import("./workbench/installation-update-prediction.ts").PredictedInstallationUpdate | null;
-  subscribeUpdate(listener: () => void): () => void;
+  subscribeUpdate: (listener: () => void) => () => void;
   dismissUpdateFailure(): Promise<void>;
 }
 
@@ -816,7 +816,7 @@ export type WorkbenchBrowseResultEntryState = "completed" | "failed" | "inProgre
 export type WorkbenchBrowseResultEntryDetailKind = "error" | "result" | "text";
 
 export interface WorkbenchBrowseResultEntry {
-  action: WorkbenchBrowseAgentActionName | string;
+  action: WorkbenchBrowseAgentActionName | (string & {});
   actionIndex: number;
   assetUrl: string | null;
   commandItemId: string | null;

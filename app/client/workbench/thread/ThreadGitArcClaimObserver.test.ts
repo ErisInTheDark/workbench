@@ -134,6 +134,7 @@ test("running turns and resolved arcs read nothing, and failures publish the Git
   h.reads[0]!.reject(new Error("compare broke"));
   await settle();
   // Read afresh: the earlier null assertion narrowed the property.
+  // dxlint-ignore es-no-unnecessary-type-assertion -- tsc needs it, dxlint #779
   const state: ThreadGitArcClaimObservation | null = h.observer.claimChanges as ThreadGitArcClaimObservation | null;
   assert.equal(state?.status, "failed");
   assert.match(state?.status === "failed" ? JSON.stringify(state.failure) : "", /compare broke/u);
