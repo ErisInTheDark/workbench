@@ -9,6 +9,7 @@ import setWorkbenchConnect from "./set-workbench-connect.ts";
 import WorkbenchServiceClient from "../../shared/process/WorkbenchServiceClient.ts";
 import resolveWorkbenchDataRoot from "../../shared/workbench-data-root.ts";
 import { formatProcessLog, type ProcessLogEntry } from "../../shared/process/process-log.ts";
+import { withCleanup } from "../../shared/process/with-cleanup.ts";
 
 async function main() {
   if (process.env.WORKBENCH_THREAD_ID?.trim() || process.env.CODEX_THREAD_ID?.trim()) {
@@ -31,7 +32,7 @@ async function main() {
   const cancel = () => abort.abort(new Error("Service command cancelled."));
   process.once("SIGINT", cancel);
   process.once("SIGTERM", cancel);
-  try {
+  await withCleanup(async () => {
     await launcher.ensure(abort.signal);
     await client.start();
     if (command === "connect" || command === "disconnect") {
@@ -48,13 +49,13 @@ async function main() {
     } else {
       process.stdout.write(`${JSON.stringify(client.getSnapshot().snapshot?.identity)}\n`);
     }
-  } finally {
+  }, async () => {
     process.off("SIGINT", cancel);
     process.off("SIGTERM", cancel);
     const results = await Promise.allSettled([client.close(), launcher.close()]);
     const failures = results.filter(result => result.status === "rejected").map(result => result.reason);
     if (failures.length) throw new AggregateError(failures, "Service command cleanup failed.");
-  }
+  }, "Service command and its cleanup failed.");
 }
 
 void main().catch(error => {

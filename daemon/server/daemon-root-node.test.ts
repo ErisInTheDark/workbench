@@ -290,6 +290,7 @@ const HARNESS_FILES: Readonly<Record<string, readonly string[]>> = {
     "package/workbench-data-root.mjs",
     "shared/WorkbenchTemporaryDirectory.ts",
     "shared/http/workbench-daemon-endpoint.ts",
+    "shared/process/with-cleanup.ts",
     "shared/process/workbench-daemon-endpoint.ts",
     "shared/project-root.ts",
     "shared/schema/SchemaNode.ts",

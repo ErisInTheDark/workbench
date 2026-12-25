@@ -7,6 +7,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 
+import { withCleanup } from "../../../../../shared/process/with-cleanup";
 import WorkbenchTemporaryDirectory from "../../../lib/workbench/WorkbenchTemporaryDirectory";
 
 const execGit = promisify(execFile);
@@ -26,8 +27,7 @@ export async function diffGitContents(before: string, after: string, options: {
   if (before === after) return "";
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-content-diff-", options.temporaryRoot);
   const directory = temporary.path;
-  let failure: Error | undefined;
-  try {
+  return withCleanup(async () => {
     await Promise.all([
       fs.writeFile(path.join(directory, "before"), before, { signal: options.signal }),
       fs.writeFile(path.join(directory, "after"), after, { signal: options.signal }),
@@ -49,14 +49,5 @@ export async function diffGitContents(before: string, after: string, options: {
       }
       throw error;
     }
-  } catch (error) {
-    failure = error instanceof Error ? error : new Error("Git content comparison failed.", { cause: error });
-    throw failure;
-  } finally {
-    try {
-      await temporary.dispose();
-    } catch (error) {
-      throw new AggregateError([...(failure ? [failure] : []), error], "Git content comparison cleanup failed.");
-    }
-  }
+  }, () => temporary.dispose(), "Git content comparison and its cleanup failed.");
 }

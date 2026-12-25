@@ -11,6 +11,7 @@ import Database from "better-sqlite3";
 import type { WorkbenchComposerProfileTargetSelection } from "../../shared/types";
 import type IsolatedWorkbench from "./IsolatedWorkbench";
 import type FakeThreadModelServer from "./FakeThreadModelServer";
+import { withCleanup } from "../../shared/process/with-cleanup";
 import ProviderThreadJourney from "./ProviderThreadJourney";
 import { fakeCompactionTurn, fakeCompletedTurn } from "./provider-boundary-journey";
 
@@ -38,8 +39,7 @@ export async function runProviderSwitch(input: {
   const threadId = await runtime.launchDraft(projectId, from.selection, `Reply with exactly ${firstProof}.`);
   const journey = new ProviderThreadJourney(runtime, from.provider, projectId, threadId, signal);
   await journey.subscribe();
-  let primaryFailure: unknown = null;
-  try {
+  await withCleanup(async () => {
     const firstTurn = (await runtime.daemon.threads.page({ threadId, cursor: null })).thread.turns.at(-1)?.id;
     assert.ok(firstTurn, "The launch must admit its first turn");
     await journey.waitTurn(firstTurn);
@@ -99,16 +99,8 @@ export async function runProviderSwitch(input: {
     } finally { harness.close(); }
     assert.equal((await runtime.daemon.threads.page({ threadId, cursor: null })).thread.harness, to.provider);
     step("verified");
-  } catch (error) {
-    primaryFailure = error;
-    throw error;
-  } finally {
-    try {
-      await journey.unsubscribe();
-      await runtime.daemon.threads.stop({ threadId, intent: "stop" });
-    } catch (cleanupError) {
-      if (primaryFailure) throw new AggregateError([primaryFailure, cleanupError], `${from.provider} -> ${to.provider} switch cleanup failed.`);
-      throw cleanupError;
-    }
-  }
+  }, async () => {
+    await journey.unsubscribe();
+    await runtime.daemon.threads.stop({ threadId, intent: "stop" });
+  }, `${from.provider} -> ${to.provider} switch cleanup failed.`);
 }

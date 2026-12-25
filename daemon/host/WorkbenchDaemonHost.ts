@@ -15,6 +15,7 @@ import { createRequire } from "node:module";
 
 import WorkbenchProcessLogger from "../../shared/process/WorkbenchProcessLogger.ts";
 import { formatProcessLog } from "../../shared/process/process-log.ts";
+import { withCleanup } from "../../shared/process/with-cleanup.ts";
 import { WorkbenchDaemonReadySchema, type WorkbenchDaemonEndpoint } from "../../shared/http/workbench-daemon-endpoint.ts";
 // The heavy daemon remains CommonJS; resolve its existing process owner at that boundary.
 const { killProcessTreeAsync } = createRequire(import.meta.url)("../server/process-helpers.ts") as typeof import("../server/process-helpers.ts");
@@ -517,7 +518,7 @@ export default class WorkbenchDaemonHost {
     child.stdout?.on("data", (chunk: Buffer) => stdout.write(chunk));
     child.stderr?.on("data", (chunk: Buffer) => stderr.write(chunk));
 
-    try {
+    return await withCleanup(async () => {
       while (!this.stopping) {
         if (this.sleepTransition?.accepted) return await exited;
         if (readiness.failure) {
@@ -588,17 +589,19 @@ export default class WorkbenchDaemonHost {
         else log.error("host", `daemon WebSocket health probe failed (${action.token.attempt}/2): ${winner.message.slice(0, 500)}`);
       }
       return await exited;
-    } finally {
+    }, async () => {
       abort.abort(new Error("Daemon child supervision ended."));
       child.off("message", acceptReady);
       // During stop(), that caller awaits the same retirement and owns reporting its failure.
+      let retirement: { failed: false } | { failed: true; error: unknown } = { failed: false };
       try { await this.retireChild(); }
-      catch (error) { if (!this.stopping) throw error; }
+      catch (error) { if (!this.stopping) retirement = { failed: true, error }; }
       stdout.flush();
       stderr.flush();
       if (this.activeChild === child) this.activeChild = null;
       if (this.activeAbort === abort) this.activeAbort = null;
-    }
+      if (retirement.failed) throw retirement.error;
+    }, "Daemon child supervision and its retirement failed.");
   }
 
   private logConfiguration(log: RunnerLog) {

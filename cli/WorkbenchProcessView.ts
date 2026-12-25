@@ -8,6 +8,7 @@ import type { Readable } from "node:stream";
 import type { ReadStream } from "node:tty";
 import WorkbenchLogFollower from "../shared/process/WorkbenchLogFollower.ts";
 import { logDomainColors, logTimestampColor } from "../shared/process/WorkbenchProcessLogger.ts";
+import { withCleanup } from "../shared/process/with-cleanup.ts";
 import type { WorkbenchAppControlRuntime } from "../shared/http/workbench-app-control.ts";
 import ProcessViewStatusLine from "./ProcessViewStatusLine.ts";
 import type { ProcessViewControls, ProcessViewControlsSnapshot } from "./WorkbenchProcessViewControls.ts";
@@ -27,8 +28,8 @@ type HoldAction = "reload" | "pull" | "retry-repair" | "cancel-repair";
 
 interface WorkbenchProcessViewOptions {
   input: ViewInput;
-  write(text: string): Promise<void>;
-  warn(message: string): void;
+  write: (text: string) => Promise<void>;
+  warn: (message: string) => void;
   logDirectory: string;
   prefixes: readonly string[];
   /** May wait (for example, for a dependency repair); the view detaching aborts `signal`. */
@@ -207,9 +208,9 @@ export default class WorkbenchProcessView {
       }
       for (const event of decoded.events) this.handleKey(event);
     };
-    try {
+    await withCleanup(async () => {
       if (this.closed) return;
-      follower = (this.options.createFollower ?? (configuration => new WorkbenchLogFollower(configuration)))({
+      follower =(this.options.createFollower ?? (configuration => new WorkbenchLogFollower(configuration)))({
         directory: this.options.logDirectory,
         prefix: this.options.prefixes,
         write: this.options.write,
@@ -244,7 +245,7 @@ export default class WorkbenchProcessView {
         await this.options.write("\nViewing logs without interactive controls. Terminating this view leaves the process running.\n");
       }
       await detached;
-    } finally {
+    }, async () => {
       this.closed = true;
       this.endHold();
       this.options.input.off("data", data);
@@ -266,7 +267,7 @@ export default class WorkbenchProcessView {
       ]);
       const failures = results.filter(result => result.status === "rejected").map(result => result.reason);
       if (failures.length) throw new AggregateError(failures, "Process view cleanup failed.");
-    }
+    }, "Process view and its cleanup failed.");
   }
 
   detach() {

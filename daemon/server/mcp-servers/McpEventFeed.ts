@@ -178,6 +178,8 @@ export default class McpEventFeed {
         await this.#wait(silenceMs - silentFor, stream.signal).catch(() => undefined);
       }
     })();
+    // The store failure or the silence that aborted the stream explains its end better than the abort it caused.
+    let streamEnd: { failed: false } | { failed: true; error: unknown } = { failed: false };
     try {
       const port = await this.options.events();
       if (port.heartbeats === false) watched = false;
@@ -194,17 +196,19 @@ export default class McpEventFeed {
           this.options.failed(new Error(`The server reported: ${message}`));
         },
       }, stream.signal);
-    } finally {
-      const reason: unknown = stream.signal.reason;
-      if (!stream.signal.aborted) stream.abort(new Error("The event stream ended."));
-      lifetime.removeEventListener("abort", end);
-      await watchdog;
-      await stored;
-      if (!lifetime.aborted) {
-        if (storeFailure) throw storeFailure;
-        if (reason instanceof StreamSilentError) throw reason;
-      }
+    } catch (error) {
+      streamEnd = { failed: true, error };
     }
+    const reason: unknown = stream.signal.reason;
+    if (!stream.signal.aborted) stream.abort(new Error("The event stream ended."));
+    lifetime.removeEventListener("abort", end);
+    await watchdog;
+    await stored;
+    if (!lifetime.aborted) {
+      if (storeFailure) throw storeFailure;
+      if (reason instanceof StreamSilentError) throw reason;
+    }
+    if (streamEnd.failed) throw streamEnd.error;
   }
 
   async #pollUntilFailure(signal: AbortSignal) {

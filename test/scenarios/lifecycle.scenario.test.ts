@@ -30,6 +30,7 @@ import { ProjectDiscoverySettingsResultSchema } from "../../shared/workbench/pro
 import { formatWorkbenchDatabaseDiagnostic } from "../../shared/database/workbench-database-diagnostic";
 import { normalizePathKey } from "../../daemon/server/lib/comparable-path";
 import { setTimeout as delay } from "node:timers/promises";
+import { withCleanup } from "../../shared/process/with-cleanup";
 
 type ScenarioProcessEvent = Parameters<NonNullable<IsolatedWorkbenchOptions["processEvent"]>>[0];
 
@@ -153,9 +154,7 @@ test("a copy of the real database migrates once and the app can use it across tw
   const serverDatabase = path.join(runtime.dataRootPath, "daemon", "workbench.sqlite3");
   const browserStateId = randomUUID();
   const localPath = path.join(path.dirname(runtime.project), "fixture-local");
-  let failed = false;
-  let failure: unknown;
-  try {
+  await withCleanup(async () => {
     runtime.markPhase("copying the real daemon database");
     let reportedAt = -Infinity;
     const captured = await captureThreadStateMigrationSource(
@@ -302,16 +301,8 @@ test("a copy of the real database migrates once and the app can use it across tw
     assertNoDuplicateClaimOwners(serverDatabase);
     console.log(`database schema ${captured.version} -> ${workbenchDatabaseSchema.currentVersion}; both boots passed their app checks;`,
       `converted ${rehearsal.length} checkouts: ${JSON.stringify(converted.summary)}`);
-  } catch (error) {
-    failed = true;
-    failure = error;
-    runtime.markPhase("migration or app checks failed; preserving diagnostics");
-    throw error;
-  } finally {
-    try { await runtime.close({ preserveDiagnostics: failed }); }
-    catch (cleanupError) {
-      if (failed) throw new AggregateError([failure, cleanupError], "Migration scenario and cleanup both failed");
-      throw cleanupError;
-    }
-  }
+  }, async failed => {
+    if (failed) runtime.markPhase("migration or app checks failed; preserving diagnostics");
+    await runtime.close({ preserveDiagnostics: failed });
+  }, "Migration scenario and cleanup both failed");
 });

@@ -12,6 +12,7 @@ import type { WorkbenchComposerProfileTargetSelection } from "../../shared/types
 import { nativeLocationKey } from "../../daemon/server/database/thread-identity/native-location-key";
 import IsolatedWorkbench from "./IsolatedWorkbench";
 import type FakeThreadModelServer from "./FakeThreadModelServer";
+import { withCleanup } from "../../shared/process/with-cleanup";
 import ProviderThreadJourney from "./ProviderThreadJourney";
 import { fakeCompletedTurn as completedTurn } from "./provider-boundary-journey";
 
@@ -66,8 +67,7 @@ export async function runProviderRelocation(input: {
   const firstTurn = (await runtime.daemon.threads.page({ threadId, cursor: null })).thread.turns.at(-1)?.id;
   assert.ok(firstTurn, "The launch must admit its first turn");
   await before.waitTurn(firstTurn);
-  let primaryFailure: unknown = null;
-  try {
+  await withCleanup(async () => {
     step("moving the checkout to a same-remote clone");
     await git(["clone", "-q", oldRoot, newRoot], projects);
     await git(["remote", "set-url", "origin", remote], newRoot);
@@ -133,18 +133,10 @@ export async function runProviderRelocation(input: {
       assert.ok((await fs.readFile(log, "utf8")).includes(secondProof), "Claude must resume the session from the clone");
     }
     step("verified");
-  } catch (error) {
-    primaryFailure = error;
-    throw error;
-  } finally {
-    try {
-      await before.unsubscribe();
-      await runtime.daemon.threads.stop({ threadId, intent: "stop" });
-      // A merged thread keeps one native binding, so deleting its session stays unambiguous.
-      await runtime.daemon.threads.deleteProvider({ threadId });
-    } catch (cleanupError) {
-      if (primaryFailure) throw new AggregateError([primaryFailure, cleanupError], `${provider} relocation and its cleanup failed.`);
-      throw cleanupError;
-    }
-  }
+  }, async () => {
+    await before.unsubscribe();
+    await runtime.daemon.threads.stop({ threadId, intent: "stop" });
+    // A merged thread keeps one native binding, so deleting its session stays unambiguous.
+    await runtime.daemon.threads.deleteProvider({ threadId });
+  }, `${provider} relocation and its cleanup failed.`);
 }

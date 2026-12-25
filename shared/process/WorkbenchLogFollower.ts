@@ -5,6 +5,7 @@
 import fs, { type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { withCleanup } from "./with-cleanup.ts";
 
 type OpenLog = { file: FileHandle; offset: number; decoder: StringDecoder };
 
@@ -139,12 +140,11 @@ export default class WorkbenchLogFollower {
     this.closed = true;
     this.cancelScheduled?.();
     this.cancelScheduled = null;
-    try { await this.task; }
-    finally {
+    await withCleanup(async () => { await this.task; }, async () => {
       const closing = [...this.files.values()].map(current => current.file.close());
       this.files.clear();
       const failures = (await Promise.allSettled(closing)).filter(result => result.status === "rejected").map(result => result.reason);
       if (failures.length) throw new AggregateError(failures, "Log files could not be closed.");
-    }
+    }, "Log following and closing its files failed.");
   }
 }
