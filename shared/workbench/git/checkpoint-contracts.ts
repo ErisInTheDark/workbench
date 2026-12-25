@@ -7,7 +7,7 @@
  * - GitArcRootPathsSchema/GitArcRootPaths and GitArcPlanRootSchema/GitArcPlanRoot: root-qualified path selections.
  * - GitArcMemberRefSchema/GitArcMemberRef and GitArcInspectionMemberRefSchema/GitArcInspectionMemberRef: lifecycle and inspection refs.
  * - GitCheckpointRequestSchema/GitCheckpointRequest: stateless checkpoint and edit session requests.
- * - GitArcBaseViewRequestSchema/GitArcBaseViewRequest: thread-less base view reads and the per-thread view listing.
+ * - GitArcBaseViewRequestSchema/GitArcBaseViewRequest: thread-less base or ref view reads and the per-thread view listing.
  * - GitCheckpointFileChangeSchema/GitCheckpointFileChange: per-file inspection changes.
  * - GitCheckpointCompareResultSchema/GitCheckpointCompareResult: local and workspace inspection results.
  * - GitArcStashResultSchema/GitArcStashResult: browser-safe stash and unstash lifecycle result.
@@ -16,7 +16,7 @@
  * - GitArcRestackEditsSchema/GitArcRestackEdits: drops, path strips and folds one restack applies together, optionally partially or as a dry run.
  * - GitArcClaimViewSchema/GitArcClaimView/GitArcClaimViewResultSchema/GitArcClaimViewResult: per-repository build view tree, held owners and mirror counts.
  * - GitArcHeldPathsSchema/GitArcHeldPaths/GitArcHeldPathsResultSchema/GitArcHeldPathsResult: per-repository held owners, the baseline tree holding their view bytes, those bytes on request, and the write stamps that change when those claims may.
- * - GitArcViewSchema/GitArcView/GitArcViewsResultSchema/GitArcViewsResult: threads with live claims, each a selectable view.
+ * - GitArcViewSchema/GitArcView/GitArcViewsResultSchema/GitArcViewsResult: threads with live claims, each a selectable view, with its parent.
  * - GitArcClaimCheckPathSchema/GitArcClaimCheckPath/GitArcClaimCheckResultSchema/GitArcClaimCheckResult: per-path claim state for tools writing from an agent shell, plus any denial.
  * - GitCheckpointProposalSchema/GitCheckpointProposal: durable proposal presentation.
  * - GitArcProposalCommitEntry: one proposal's commit choices inside a batched acceptance.
@@ -147,7 +147,11 @@ const arcHeldRequest = z.object({
 export const GitArcBaseViewRequestSchema = z.discriminatedUnion("action", [
   arcTreeRequest.omit({ holdOwn: true }).extend({ cwd: nonEmptyString }).strict(),
   arcTreeFilesRequest.extend({ cwd: nonEmptyString }).strict(),
-  arcHeldRequest.omit({ holdOwn: true }).extend({ cwd: nonEmptyString }).strict(),
+  arcHeldRequest.omit({ holdOwn: true }).extend({
+    cwd: nonEmptyString,
+    /** Hold every path where the worktree differs from this commit-ish, at that commit, instead of the base view. */
+    ref: nonEmptyString.optional(),
+  }).strict(),
   z.object({ action: z.literal("arcViews"), cwd: nonEmptyString }).strict(),
 ]);
 export type GitArcBaseViewRequest = z.infer<typeof GitArcBaseViewRequestSchema>;
@@ -512,7 +516,9 @@ export type GitArcClaimView = z.infer<typeof GitArcClaimViewSchema>;
 export const GitArcClaimViewResultSchema = z.object({ repositories: z.array(GitArcClaimViewSchema) }).strict();
 export type GitArcClaimViewResult = z.infer<typeof GitArcClaimViewResultSchema>;
 
-export const GitArcHeldPathsSchema = GitArcClaimViewSchema.pick({ head: true, held: true, repoRoot: true }).extend({
+export const GitArcHeldPathsSchema = GitArcClaimViewSchema.pick({ head: true, repoRoot: true }).extend({
+  /** Paths each owner holds; a ref view's single owner is null, since the ref, not a thread, holds them. */
+  held: z.array(z.object({ paths: z.array(nonEmptyString), threadId: nonEmptyString.nullable() }).strict()),
   /** Tree whose bytes at each held path match the caller's arc tree there. */
   baseline: checkpointSha,
   /** Requested only: each held path's checkout bytes in the view (base64), null where the view lacks it. */
@@ -530,10 +536,12 @@ export const GitArcViewSchema = z.object({
   /** Files this thread's live claims hold back from every other view. */
   heldPaths: z.number().int().nonnegative(),
   intent: z.string().nullable(),
+  /** The parent of a subagent thread, so pickers can nest it; null for top-level threads. */
+  parentThreadId: nonEmptyString.nullable(),
   threadId: nonEmptyString,
   title: z.string().nullable(),
 }).strict();
-export type GitArcView = z.infer<typeof GitArcViewSchema>;
+export type GitArcView =z.infer<typeof GitArcViewSchema>;
 export const GitArcViewsResultSchema = z.object({ views: z.array(GitArcViewSchema) }).strict();
 export type GitArcViewsResult = z.infer<typeof GitArcViewsResultSchema>;
 

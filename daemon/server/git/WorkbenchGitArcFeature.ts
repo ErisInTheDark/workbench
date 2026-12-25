@@ -6,7 +6,7 @@
  * - default WorkbenchGitArcFeature: own Git arc dispatch, canonical identity ingress and registry owner resolution (mirror
  *   replica owners included), nested
  *   worktree and machine roots, machine claim approval, proposal diff lifecycle, held-path answers naming their write stamps,
- *   thread-less base view reads and the view listing, slow-operation usage lines, and observable mutation-driven waits. Thread-state
+ *   thread-less base and ref view reads and the parented view listing, slow-operation usage lines, and observable mutation-driven waits. Thread-state
  *   reads name their project by id; cwd requests resolve shared roots toward the acting thread's project.
  */
 import type http from "node:http";
@@ -1627,8 +1627,9 @@ export default class WorkbenchGitArcFeature {
   }
 
   /**
-   * Reads naming no thread: the base view, holding every live owner's claims at plain HEAD, and the threads whose
-   * claims it holds. They change nothing and belong to no owner, so they skip identity, approval and lifecycle work.
+   * Reads naming no thread: the base view, holding every live owner's claims at plain HEAD, a ref view of the cwd's
+   * repository, and the threads whose claims the base view holds. They change nothing and belong to no owner, so they
+   * skip identity, approval and lifecycle work.
    */
   private async dispatchBaseView(request: GitArcBaseViewRequest, callerSignal?: AbortSignal) {
     try {
@@ -1637,7 +1638,16 @@ export default class WorkbenchGitArcFeature {
       const viewer = { holdOwn: false, threadId: null };
       switch (request.action) {
         case "arcTreeFiles": return await this.readTreeFiles(project, request, signal);
-        case "arcHeld": return await this.respondHeld(project, { ...request, ...viewer }, undefined, callerSignal);
+        case "arcHeld": {
+          if (request.ref === undefined) return await this.respondHeld(project, { ...request, ...viewer }, undefined, callerSignal);
+          const { ref } = request;
+          // A commit never changes, so a ref view names no write stamps and readers never watch it for later claims.
+          const view = await this.readUnderGate(project.cwd, async () => ({
+            repositories: [await this.controller.readRefHeldPaths({ cwd: project.cwd, ref, signal })],
+          }));
+          if (!request.contents && !request.diskDigests) return Response.json(view);
+          return await this.withHeldContents(request.diskDigests ?? null, view, signal);
+        }
         case "arcViews": return Response.json(await this.listViews(project, signal));
         case "arcTree": {
           const views = spansRoots(project)
@@ -1653,7 +1663,7 @@ export default class WorkbenchGitArcFeature {
     }
   }
 
-  /** Threads whose live claims the base view holds, titled for pickers; one read gate per repository. */
+  /** Threads whose live claims the base view holds, titled and parented for pickers; one read gate per repository. */
   private async listViews(project: AgentEndpointProjectResolution, signal: AbortSignal): Promise<GitArcViewsResult> {
     const owners = spansRoots(project)
       ? await this.workspaceController.listViews(project, { signal })
@@ -1661,7 +1671,7 @@ export default class WorkbenchGitArcFeature {
     const views = await Promise.all(owners.map(async (owner) => {
       const threadId = WorkbenchThreadIdSchema.safeParse(owner.threadId);
       const context = threadId.success ? await this.options.getThreadClaimContext(project.project.id, threadId.data) : null;
-      return { ...owner, title: context?.title || null };
+      return { ...owner, parentThreadId: context?.parentThreadId ?? null, title: context?.title || null };
     }));
     return { views };
   }

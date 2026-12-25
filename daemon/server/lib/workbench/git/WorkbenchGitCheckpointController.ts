@@ -264,6 +264,11 @@ export default class WorkbenchGitCheckpointController {
     return await this.views.readHeldPaths(input);
   }
 
+  /** Paths where the worktree differs from a commit, held at it; hold the repository read gate around this only. */
+  async readRefHeldPaths(input: { cwd: string; ref: string; signal?: AbortSignal }) {
+    return await this.views.readRefHeldPaths(input);
+  }
+
   /** Owners whose live claims views hold; hold the repository read gate around this only. */
   async listViews(input: { cwd: string; signal?: AbortSignal }) {
     return await this.views.listViews(input);

@@ -3,12 +3,12 @@
  * Exports:
  * - DaemonTarget: the daemon data root and whose view a request reads: a thread's identity, or null for the base view
  *   (every thread's claims held back at HEAD).
- * - ArcTreeView: an explicitly chosen view, a thread's or the base view, for processes outside agent threads.
+ * - ArcTreeView: an explicitly chosen view, a thread's, a commit's or the base view, for processes outside agent threads.
  * - daemonTargetOf: the target an environment names, or null outside agent threads.
  * - viewTargetOf: the target an explicit view names, whatever the environment's own identity.
  * - requestDaemonJson: send one Git arc request through a target and resolve its JSON answer.
  * - requestArcHeldFrame: send one Git arc request through a target and decode its arc-held frame answer.
- * - heldViewFields: the hold-own field an arcHeld request carries for its target, none for the base view.
+ * - heldViewFields: the hold-own or ref field an arcHeld request carries for its target, none for the base view.
  * - fetchTreeFiles/fetchTreeFilesSync: paths' bytes in one immutable tree, through the daemon in one request; throw EIO
  *   rather than ever falling back to disk.
  * - fetchHeld/fetchHeldSync: the held-path listing an arc tree loads from, without bytes; throw EIO on failure.
@@ -29,8 +29,8 @@ import resolveWorkbenchDataRoot from "./workbench-data-root.mjs";
 import { daemonGitArcIdentity, readDaemonEndpoint } from "./workbench-daemon.mjs";
 
 /** @typedef {{ dataRoot: string; identity: { threadId: string; harness?: string } | null }} DaemonTarget */
-/** @typedef {{ threadId: string } | "base"} ArcTreeView */
-/** @typedef {{ repoRoot: string; baseline: string; held: Array<{ threadId: string; paths: string[] }> }} HeldRepository */
+/** @typedef {{ threadId: string } | { ref: string } | "base"} ArcTreeView */
+/** @typedef {{ repoRoot: string; baseline: string; held: Array<{ threadId: string | null; paths: string[] }> }} HeldRepository */
 
 const SCRIPT = fileURLToPath(import.meta.url);
 const MAX_ANSWER_BYTES = 1024 * 1024 * 1024;
@@ -43,7 +43,7 @@ export function daemonTargetOf(env) {
 
 /** @param {ArcTreeView} view @param {NodeJS.ProcessEnv} env @returns {DaemonTarget} */
 export function viewTargetOf(view, env) {
-  return { dataRoot: resolveWorkbenchDataRoot({ environment: env }), identity: view === "base" ? null : { threadId: view.threadId } };
+  return { dataRoot: resolveWorkbenchDataRoot({ environment: env }), identity: typeof view === "object" && "threadId" in view ? { threadId: view.threadId } : null };
 }
 
 /** @param {Response} response */
@@ -119,8 +119,12 @@ const treeFilesRequest = ({ repoRoot, baseline }, relatives) => ({ action: "arcT
 /** @param {FetchView} view */
 const heldRequest = ({ cwd, holdOwn, daemon }) => ({ action: "arcHeld", cwd, ...heldViewFields(daemon, holdOwn) });
 
-/** Fields an arcHeld request adds for its target: the base view has no own claims to hold back. @param {DaemonTarget} daemon @param {boolean} holdOwn */
-export function heldViewFields(daemon, holdOwn) {
+/**
+ * Fields an arcHeld request adds for its target: a ref view names its commit, and the base view has no own claims to
+ * hold back. @param {DaemonTarget} daemon @param {boolean} holdOwn @param {string} [ref]
+ */
+export function heldViewFields(daemon, holdOwn, ref) {
+  if (ref !== undefined) return { ref };
   return daemon.identity ? { holdOwn } : {};
 }
 

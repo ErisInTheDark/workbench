@@ -110,7 +110,7 @@ test("Git arc mutations and state callbacks share the canonical Workbench owner"
     getThreadClaimContext: async (_projectId, threadId) => {
       contexts.push(threadId);
       return threadId === parent.threadId
-        ? { title: "Parent", lifecycle: { kind: "needsAttention", reason: "noActiveTurn", settled: false } }
+        ? { title: "Parent", lifecycle: { kind: "needsAttention", reason: "noActiveTurn", settled: false }, parentThreadId: null }
         : null;
     },
     refreshThreadGitArcState: async (_projectId, threadId) => { refreshed.push(threadId); },

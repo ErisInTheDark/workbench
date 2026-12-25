@@ -1,4 +1,4 @@
-/* No exports. Protect arc tree loading: held paths, and paths claimed after the load, read the daemon's view bytes and shape reads; outside agent threads a chosen view still loads, else, or on failure, the filesystem shows through. */
+/* No exports. Protect arc tree loading: held paths, and paths claimed after the load, read the daemon's view bytes and shape reads; outside agent threads a chosen view (a thread's, the base view or a commit's) still loads, else, or on failure, the filesystem shows through. */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -110,12 +110,12 @@ test("outside agent threads a chosen view loads: the base view names no thread, 
   await fs.writeFile(path.join(root, "edited.txt"), "an agent's edit\n");
   const daemon = await startArcTreeDaemon(t, {
     root, data: path.join(temporary.path, "data"), held: [{ threadId: "agent", paths: ["held.txt", "edited.txt"] }],
-    baseline: { "held.txt": "held\n", "edited.txt": "committed\n" },
+    baseline: { "held.txt": "held\n", "edited.txt": "committed\n" }, parents: { agent: "coordinator" },
   });
   const terminal = { WORKBENCH_DATA_ROOT: daemon.env.WORKBENCH_DATA_ROOT };
 
   const views = await WorkbenchArcTree.views({ cwd: root, env: terminal });
-  assert.deepEqual(views, [{ threadId: "agent", title: "agent title", intent: null, heldPaths: 2 }]);
+  assert.deepEqual(views, [{ threadId: "agent", title: "agent title", intent: null, heldPaths: 2, parentThreadId: "coordinator" }]);
 
   await using base = await WorkbenchArcTree.load({ cwd: root, env: terminal, view: "base" });
   assert.equal(base.source, "arc");
@@ -132,6 +132,30 @@ test("outside agent threads a chosen view loads: the base view names no thread, 
     [undefined, undefined], [undefined, undefined], ["agent", false], ["agent", false],
   ]);
   await assert.rejects(WorkbenchArcTree.load({ cwd: root, env: terminal, view: "base", holdOwn: true }), /base view/u);
+});
+
+test("a ref view loads a commit's bytes outside agent threads and never watches for later claims", async t => {
+  const temporary = await WorkbenchTemporaryDirectory.create("arc-tree-ref-view-");
+  t.after(() => temporary.dispose());
+  const root = path.join(temporary.path, "repo");
+  await fs.mkdir(root);
+  await fs.writeFile(path.join(root, "edited.txt"), "today\n");
+  await fs.writeFile(path.join(root, "added.txt"), "added since\n");
+  const daemon = await startArcTreeDaemon(t, {
+    root, data: path.join(temporary.path, "data"), held: [{ threadId: null, paths: ["edited.txt", "added.txt"] }],
+    baseline: { "edited.txt": "back then\n", "added.txt": null },
+  });
+  const terminal = { WORKBENCH_DATA_ROOT: daemon.env.WORKBENCH_DATA_ROOT };
+
+  await using tree = await WorkbenchArcTree.load({ cwd: root, env: terminal, view: { ref: "v1.0" } });
+  assert.equal(tree.source, "arc");
+  assert.equal(await tree.readFile("edited.txt", "utf8"), "back then\n");
+  await assert.rejects(tree.readFile("added.txt"), { code: "ENOENT" });
+  assert.equal(tree.syncClaims(), false, "a commit gains no claims, so nothing watches for them");
+  assert.deepEqual(daemon.requests.filter(({ action }) => action === "arcHeld").map(({ threadId, ref, holdOwn }) => [threadId, ref, holdOwn]), [
+    [undefined, "v1.0", undefined], [undefined, "v1.0", undefined],
+  ]);
+  await assert.rejects(WorkbenchArcTree.load({ cwd: root, env: terminal, view: { ref: "v1.0" }, holdOwn: true }), /ref view/u);
 });
 
 test("a daemon predating digests answers with whole contents", async t => {

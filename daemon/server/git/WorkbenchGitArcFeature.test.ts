@@ -83,6 +83,7 @@ function waitFeature(extraOptions: object = {}) {
     getThreadClaimContext: async () => ({
       lifecycle: { agent: { agentStatus: "working", turnId: fixtureIdentitySchemas.WorkbenchTurnIdSchema.parse("turn") }, kind: "working", reason: "acceptedIntent", settled: false },
       title: "Waiting thread",
+      parentThreadId: null,
     }),
     refreshThreadGitArcState: async () => undefined,
     resolveProjectFromCwd: async () => ({ cwd: "C:/Git/Project", project: { id: fixtureIdentitySchemas.ProjectIdSchema.parse("project") } }),
@@ -291,11 +292,19 @@ test("a thread with no Git arc identity for the repository gets a typed rejectio
     [false, "arcHeld", "unmanagedRepository"]);
 });
 
-test("requests naming no thread read only the base view and its titled listing", async () => {
-  const feature = waitFeature();
+test("requests naming no thread read only the base or a ref view and the titled, parented listing", async () => {
+  const parent = wbThreadId("codex", "parent");
+  const feature = waitFeature({
+    getThreadClaimContext: async () => ({
+      lifecycle: { kind: "completed", reason: "providerInactive", settled: false },
+      parentThreadId: parent,
+      title: "Child thread",
+    }),
+  });
   const internal = feature as unknown as {
     controller: {
       readHeldPaths: (input: { threadId: string | null; holdOwn: boolean }) => Promise<object>;
+      readRefHeldPaths: (input: { ref: string }) => Promise<object>;
       listViews: () => Promise<Array<{ heldPaths: number; intent: string | null; threadId: string }>>;
     };
   };
@@ -304,6 +313,11 @@ test("requests naming no thread read only the base view and its titled listing",
     viewers.push({ threadId, holdOwn });
     return { repoRoot: "C:/Git/Project", baseline: "b".repeat(40), head: null, held: [] };
   };
+  const refs: string[] = [];
+  internal.controller.readRefHeldPaths = async ({ ref }) => {
+    refs.push(ref);
+    return { repoRoot: "C:/Git/Project", baseline: "c".repeat(40), head: null, held: [{ paths: ["one.txt"], threadId: null }] };
+  };
   const owner = wbThreadId("codex", "owner");
   internal.controller.listViews = async () => [{ heldPaths: 2, intent: "work", threadId: owner }];
 
@@ -311,8 +325,14 @@ test("requests naming no thread read only the base view and its titled listing",
   assert.equal(held.ok, true, await held.clone().text());
   assert.deepEqual(viewers, [{ threadId: null, holdOwn: false }]);
 
+  // A commit never gains claims, so its view names no write stamps to watch.
+  const ref = await feature.executeRequest({ action: "arcHeld", cwd: "C:/Git/Project", ref: "HEAD~1" });
+  assert.deepEqual([refs, viewers.length, await ref.json()], [["HEAD~1"], 1, {
+    repositories: [{ repoRoot: "C:/Git/Project", baseline: "c".repeat(40), head: null, held: [{ paths: ["one.txt"], threadId: null }] }],
+  }]);
+
   const views = await feature.executeRequest({ action: "arcViews", cwd: "C:/Git/Project" });
-  assert.deepEqual(await views.json(), { views: [{ heldPaths: 2, intent: "work", threadId: owner, title: "Waiting thread" }] });
+  assert.deepEqual(await views.json(), { views: [{ heldPaths: 2, intent: "work", parentThreadId: parent, threadId: owner, title: "Child thread" }] });
 
   for (const request of [{ action: "arcStatus", cwd: "C:/Git/Project" }, { action: "arcHeld", cwd: "C:/Git/Project", holdOwn: true }]) {
     const rejected = await feature.executeRequest(request);
@@ -534,6 +554,7 @@ for (const driftAfterRelease of [false, true]) test(`competing Git arc waits rev
     getThreadClaimContext: async (_projectId, threadId) => ({
       lifecycle: { agent: { agentStatus: "working", turnId: fixtureIdentitySchemas.WorkbenchTurnIdSchema.parse("turn") }, kind: "working", reason: "acceptedIntent", settled: false },
       title: threadId,
+      parentThreadId: null,
     }),
     refreshThreadGitArcState: async () => undefined,
     resolveProjectFromCwd: async () => ({ cwd: "C:/Git/Project", project: { id: fixtureIdentitySchemas.ProjectIdSchema.parse("project") } }),
@@ -1145,6 +1166,7 @@ test("settled threads cannot start claims", async () => {
     getThreadClaimContext: async () => ({
       lifecycle: { kind: "completed", reason: "userCompleted", settled: true },
       title: "Finished thread",
+      parentThreadId: null,
     }),
     refreshThreadGitArcState: async () => undefined,
     resolveProjectFromCwd: async () => ({ cwd: "C:/Git/Project", project: { id: fixtureIdentitySchemas.ProjectIdSchema.parse("project") } }),
@@ -1192,6 +1214,7 @@ test("atomic claim collisions use structured owner and path diagnostics", async 
     getThreadClaimContext: async (_projectId, threadId) => ({
       lifecycle: { kind: "completed", reason: "providerInactive", settled: false },
       title: threadId === "wb:project:opencode:owner-thread" ? "Render ownership" : "Starting thread",
+      parentThreadId: null,
     }),
     refreshThreadGitArcState: async () => undefined,
     resolveProjectFromCwd: async () => ({ cwd: "C:/Git/Project", project: { id: fixtureIdentitySchemas.ProjectIdSchema.parse("project") } }),
@@ -1253,6 +1276,7 @@ test("missing arc refs return one typed message without unrelated recovery", asy
     getThreadClaimContext: async () => ({
       lifecycle: { kind: "completed", reason: "providerInactive", settled: false },
       title: "Starting thread",
+      parentThreadId: null,
     }),
     refreshThreadGitArcState: async () => undefined,
     resolveProjectFromCwd: async () => ({ cwd: "C:/Git/Project", project: { id: fixtureIdentitySchemas.ProjectIdSchema.parse("project") } }),
@@ -1343,6 +1367,7 @@ test("accepted proposal receipts remain structured when a resolved arc cannot co
     getThreadClaimContext: async () => ({
       lifecycle: { kind: "completed", reason: "providerInactive", settled: false },
       title: "Resolved thread",
+      parentThreadId: null,
     }),
     refreshThreadGitArcState: async () => undefined,
     resolveProjectFromCwd: async () => ({ cwd: "C:/Git/Project", project: { id: fixtureIdentitySchemas.ProjectIdSchema.parse("project") } }),
@@ -1557,6 +1582,7 @@ test("reloadable Git arc dispatch owns current-plan and proposal lifecycle actio
     getThreadClaimContext: async () => ({
       lifecycle: { kind: "completed", reason: "providerInactive", settled: false },
       title: "Thread",
+      parentThreadId: null,
     }),
     refreshThreadGitArcState: async () => undefined,
     resolveProjectFromCwd: async () => ({ cwd: "C:/Git/Project", project: { id: fixtureIdentitySchemas.ProjectIdSchema.parse("project") } }),
@@ -1612,6 +1638,7 @@ test("status and proposal diff may inspect a cross-harness target without changi
     getThreadClaimContext: async () => ({
       lifecycle: { kind: "completed", reason: "providerInactive", settled: false },
       title: "Thread",
+      parentThreadId: null,
     }),
     refreshThreadGitArcState: async () => undefined,
     resolveProjectFromCwd: async () => ({

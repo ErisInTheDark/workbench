@@ -1,6 +1,7 @@
 /*
  * Exports: none. Protect build views holding other owners at the caller's own baseline, the base view holding every
- * owner at HEAD with its owner listing, and mirrors as checkout-byte projections of synthetic Git trees.
+ * owner at HEAD with its owner listing, ref views holding the worktree's differences from a commit, and mirrors as
+ * checkout-byte projections of synthetic Git trees.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -61,6 +62,31 @@ test("the base view holds every live owner at plain HEAD and lists exactly those
     { heldPaths: 1, intent: "other work", threadId: "other" },
     { heldPaths: 1, intent: "stacked work", threadId: "owner" },
   ]);
+});
+
+test("a ref view holds exactly the paths where the worktree differs from that commit, at its bytes", async context => {
+  const fixture = await fixtures.copyFresh(STACK_OPERATIONS_FIXTURE);
+  context.after(() => fixture.dispose());
+  const controller = new WorkbenchGitCheckpointController();
+  // sibling: one.txt holds sealed "first" on disk; HEAD's "sibling" commit changed two.txt from its parent's "two".
+  const cwd = path.join(fixture.bundleRoot, fixture.state.sibling.root);
+  await fs.writeFile(path.join(cwd, "fresh.txt"), "new\n");
+  await fs.rm(path.join(cwd, "two.txt"));
+  const repository = await WorkbenchGitRepository.open(cwd);
+
+  const view = await controller.readRefHeldPaths({ cwd, ref: "HEAD~1" });
+  assert.equal(view.baseline, await repository.resolveTree("HEAD~1"));
+  assert.deepEqual(view.held, [{ paths: ["fresh.txt", "one.txt", "two.txt"], threadId: null }]);
+  const contents = await controller.readHeldContents({ baseline: view.baseline, paths: view.held[0]!.paths, repoRoot: view.repoRoot });
+  assert.deepEqual(Object.fromEntries([...contents].map(([file, bytes]) => [file, bytes?.toString() ?? null])), {
+    "fresh.txt": null, "one.txt": "one\n", "two.txt": "two\n",
+  });
+  // An ignored file is the build's, not the commit's.
+  await fs.appendFile(path.resolve(cwd, (await repository.run(["rev-parse", "--git-path", "info/exclude"])).trim()), "\nbuild-out.txt\n");
+  await fs.writeFile(path.join(cwd, "build-out.txt"), "output\n");
+  assert.deepEqual((await controller.readRefHeldPaths({ cwd, ref: "HEAD~1" })).held, view.held);
+
+  await assert.rejects(controller.readRefHeldPaths({ cwd, ref: "--not-a-ref" }), /does not name a commit/u);
 });
 
 test("mirror applies Git checkout filters to canonical tree blobs", async context => {

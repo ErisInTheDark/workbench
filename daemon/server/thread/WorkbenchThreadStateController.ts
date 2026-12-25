@@ -271,6 +271,8 @@ export interface WorkbenchThreadGitArcSnapshot {
 
 export interface WorkbenchThreadClaimContext {
   lifecycle: WorkbenchThreadLifecycle;
+  /** A subagent's parent; null for top-level threads. */
+  parentThreadId: WorkbenchThreadId | null;
   title: string;
 }
 
@@ -1538,14 +1540,16 @@ export default class WorkbenchThreadStateController {
     const entry = state.entries.get(key);
     // Every lifecycle change lands here before it persists, so a resident entry is never behind storage. Claim checks run
     // on each arc command, so only an entry missing here reads (and decodes) the whole stored project.
-    if (entry && entry.entryKind !== "draft") return { lifecycle: entry.lifecycle, title: entry.title };
+    if (entry && entry.entryKind !== "draft") {
+      return { lifecycle: entry.lifecycle, parentThreadId: entry.entryKind === "subagent" ? entry.parentThreadId : null, title: entry.title };
+    }
     const stored = await this.loadProjectStorage(projectId);
     const storedEntry = stored.records.find((candidate) => candidate.threadId === threadId);
-    const lifecycle = storedEntry?.lifecycle ?? null;
-    if (!lifecycle) return null;
+    if (!storedEntry?.lifecycle) return null;
     return {
-      lifecycle,
-      title: entry?.title ?? storedEntry?.title.trim() ?? threadId,
+      lifecycle: storedEntry.lifecycle,
+      parentThreadId: storedEntry.entryKind === "subagent" ? storedEntry.parentThreadId : null,
+      title: entry?.title ?? storedEntry.title.trim(),
     };
   }
 

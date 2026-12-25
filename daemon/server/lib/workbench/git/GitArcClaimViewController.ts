@@ -6,7 +6,8 @@
  *   at HEAD plus the sealed layers the caller builds on, written through one index, reused while its inputs' object
  *   ids are unchanged once Git arc state is on); list just those held paths
  *   and the baseline holding their view bytes without walking the worktree; read those bytes as a checkout writes
- *   them from the shared checkout cache, only where they differ from the caller's disk when it sends digests; list the
+ *   them from the shared checkout cache, only where they differ from the caller's disk when it sends digests; list a ref
+ *   view's held paths (everywhere the worktree differs from a commit, at that commit); list the
  *   owners whose claims views hold; and mirror selected paths of a view into an ignored directory, checking out only
  *   files whose content differs and removing only files its own record says it wrote. A null owner is the base view:
  *   every live owner held at plain HEAD. All stop once the caller's signal aborts.
@@ -251,6 +252,27 @@ export default class GitArcClaimViewController {
         .filter(file => scope.covers(file))
         .sort((left, right) => order.get(left)! - order.get(right)!);
       return paths.length ? [{ paths, threadId }] : [];
+    });
+  }
+
+  /**
+   * The worktree as `ref`'s commit has it: every path where the worktree's files (untracked unignored ones included)
+   * differ from that commit is held, its baseline the commit's tree; ignored files are not the commit's to say.
+   */
+  async readRefHeldPaths(input: { cwd: string; ref: string; signal?: AbortSignal }): Promise<GitArcHeldPaths> {
+    return await GitObjectReadSession.run(async () => {
+      input.signal?.throwIfAborted();
+      const repository = await WorkbenchGitRepository.open(input.cwd);
+      const commit = await repository.resolveRevision(input.ref);
+      if (!commit) throw new Error(`Git ref ${JSON.stringify(input.ref)} does not name a commit.`);
+      const snapshot = await repository.writeWorktreeSnapshot(input.signal);
+      const paths = await repository.listAllChangedPaths(commit, snapshot.tree, input.signal);
+      return {
+        baseline: await repository.resolveTree(commit),
+        head: snapshot.head,
+        held: paths.length ? [{ paths, threadId: null }] : [],
+        repoRoot: repository.root,
+      };
     });
   }
 

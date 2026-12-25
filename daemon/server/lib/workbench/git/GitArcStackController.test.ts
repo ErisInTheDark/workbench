@@ -359,7 +359,7 @@ test("transferred claims keep sealed proposals committable, never lower a stack 
   await fs.appendFile(path.resolve(cwd, (await git("rev-parse", "--git-path", "info/exclude")).trim()), "\nbuild-out/\n");
   const out = path.join(cwd, "build-out");
   const repository = await WorkbenchGitRepository.open(cwd);
-  const sorted = (held: ReadonlyArray<{ paths: string[]; threadId: string }>) => held.map(({ paths, threadId }) => ({ paths: [...paths].sort(), threadId }));
+  const sorted = (held: ReadonlyArray<{ paths: string[]; threadId: string | null }>) => held.map(({ paths, threadId }) => ({ paths: [...paths].sort(), threadId }));
   const view = async (threadId: string, holdOwn = false) => {
     const built = await controller.readClaimView({ cwd, threadId, holdOwn });
     // Held-path reads skip composing the view but must list its held paths and read its bytes there.

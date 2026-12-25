@@ -73,15 +73,18 @@ const folderName = (repoRoot: string) => repoRoot.split(/[\\/]/u).filter(Boolean
 const group = (key: string, label: string, marker: ThreadClaimMarker, paths: string[]): GitArcPathGroup =>
   ({ danger: false, key, label, marker, paths });
 
-/** One list per owning thread, per repository; the repository leads the label only when there are several. */
+/**
+ * One list per owning thread, per repository; the repository leads the label only when there are several. A ref view's
+ * paths have no owning thread.
+ */
 function heldGroups(
-  repositories: ReadonlyArray<{ repoRoot: string; held: ReadonlyArray<{ threadId: string; paths: readonly string[] }> }>,
+  repositories: ReadonlyArray<{ repoRoot: string; held: ReadonlyArray<{ threadId: string | null; paths: readonly string[] }> }>,
   threadName: (threadId: string) => string,
 ) {
   const several = repositories.length > 1;
   return repositories.flatMap(({ repoRoot, held }) => held.filter(({ paths }) => paths.length).map(({ threadId, paths }) => group(
-    `held:${repoRoot}:${threadId}`,
-    `${several ? `${folderName(repoRoot)}: ` : ""}Held by ${threadName(threadId)}`,
+    `held:${repoRoot}:${threadId ?? ""}`,
+    `${several ? `${folderName(repoRoot)}: ` : ""}${threadId === null ? "Differs from the ref" : `Held by ${threadName(threadId)}`}`,
     "claimed",
     [...paths],
   )));

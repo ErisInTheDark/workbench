@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - WORKBENCH_GIT_ARC_COMMANDS: typed planning, status, lifecycle, arc and dirt stash, inspection and proposal commands shared by CLI/MCP, plus the deferred build view tree and its held paths (as the caller, a named thread or the thread-less base view), the listing of threads' views, per-path claim checks for shell tools, edit sessions and stack history sessions.
+ * - WORKBENCH_GIT_ARC_COMMANDS: typed planning, status, lifecycle, arc and dirt stash, inspection and proposal commands shared by CLI/MCP, plus the deferred build view tree and its held paths (as the caller, a named thread, the thread-less base view or, for held paths, a commit), the listing of threads' views, per-path claim checks for shell tools, edit sessions and stack history sessions.
  */
 import path from "node:path";
 import { z } from "workbench-shared/schema";
@@ -833,30 +833,36 @@ const tree = defineWorkbenchAgentCommand({
 });
 
 const held = defineWorkbenchAgentCommand({
-  description: "Print JSON with the paths `wb git arc tree` holds (other live threads' claimed files, clean ones included) and a baseline tree whose bytes at those paths match the caller's view, without composing the view. --contents adds `contents`: each held path's bytes as a checkout writes them (base64), null when absent in the view. --hold-own holds the caller's back too.",
+  description: "Print JSON with the paths `wb git arc tree` holds (other live threads' claimed files, clean ones included) and a baseline tree whose bytes at those paths match the caller's view, without composing the view. --contents adds `contents`: each held path's bytes as a checkout writes them (base64), null when absent in the view. --hold-own holds the caller's back too. --ref instead holds every path where the worktree differs from that commit, at that commit, as one null-owner entry of the cwd's repository; it needs no caller.",
   effects: { idempotent: true },
   forTools: true,
   helpGroups: ["git-arc"],
   mcpDeferred: true,
   words: ["git", "arc", "held"],
-  usage: "wb git arc held [--view <thread-id|base>] [--hold-own] [--contents]",
-  inputSchema: z.object({ contents: z.boolean().default(false), holdOwn: z.boolean().default(false), view: viewOption }).strict()
-    .refine(holdOwnWithBaseView, holdOwnWithBaseViewMessage),
+  usage: "wb git arc held [--view <thread-id|base> | --ref <commit-ish>] [--hold-own] [--contents]",
+  inputSchema: z.object({
+    contents: z.boolean().default(false), holdOwn: z.boolean().default(false), ref: requiredText.optional(), view: viewOption,
+  }).strict()
+    .refine(holdOwnWithBaseView, holdOwnWithBaseViewMessage)
+    .refine(input => input.ref === undefined || (!input.view && !input.holdOwn), "--ref reads a commit, not a thread's view; it takes no --view or --hold-own."),
   parseCliArgs(args) {
-    const flags = new WorkbenchAgentCommandFlags(args, { boolean: ["--contents", "--hold-own"], values: ["--view"] });
-    return { contents: flags.has("--contents"), holdOwn: flags.has("--hold-own"), view: flags.optional("--view") ?? undefined };
+    const flags = new WorkbenchAgentCommandFlags(args, { boolean: ["--contents", "--hold-own"], values: ["--ref", "--view"] });
+    return {
+      contents: flags.has("--contents"), holdOwn: flags.has("--hold-own"),
+      ref: flags.optional("--ref") ?? undefined, view: flags.optional("--view") ?? undefined,
+    };
   },
   buildRequest(input, { callerThreadId, cwd }) {
     // Contents run to megabytes of base64 read by tools, so they stream through as sent instead of being collected and re-indented.
-    return postWorkbenchAgentCommand("/api/git-checkpoint", {
-      action: "arcHeld", ...viewBody(input.view, callerThreadId, cwd), contents: input.contents,
-      ...input.view === BASE_VIEW ? {} : { holdOwn: input.holdOwn },
-    }, input.contents ? "native" : "json");
+    const view: Record<string, string | boolean> = input.ref !== undefined
+      ? { cwd, ref: input.ref }
+      : { ...viewBody(input.view, callerThreadId, cwd), ...input.view === BASE_VIEW ? {} : { holdOwn: input.holdOwn } };
+    return postWorkbenchAgentCommand("/api/git-checkpoint", { action: "arcHeld", ...view, contents: input.contents }, input.contents ? "native" : "json");
   },
 });
 
 const views = defineWorkbenchAgentCommand({
-  description: "Print JSON with `views`: each thread whose live claims other views hold, with `threadId`, `title`, `intent` and `heldPaths` (files held). Pass a listed id to `tree` or `held` `--view` to read that thread's view. Needs no caller.",
+  description: "Print JSON with `views`: each thread whose live claims other views hold, with `threadId`, `title`, `intent`, `heldPaths` (files held) and `parentThreadId` (a subagent's parent, else null). Pass a listed id to `tree` or `held` `--view` to read that thread's view. Needs no caller.",
   effects: { idempotent: true, readOnly: true },
   forTools: true,
   helpGroups: ["git-arc"],
