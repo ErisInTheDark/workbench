@@ -1,4 +1,4 @@
-# cli: rules turn on once its findings are triaged and fixed.
+# cli: findings fixed; recommended rules on.
 files "cli/**" {
-  # import recommended
+  import recommended
 }
