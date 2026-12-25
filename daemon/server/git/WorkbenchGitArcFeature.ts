@@ -174,7 +174,7 @@ function sanitizeError(error: unknown) {
 }
 
 /** A Git arc mutation succeeded, but the passive context telling an affected thread about it did not land. */
-function reportPassiveContext(subject: string, threadId: string, outcome: "unsupported" | "failed" | string) {
+function reportPassiveContext(subject: string, threadId: string, outcome: "unsupported" | "failed" | (string & {})) {
   logProcess({
     source: "GIT", subject: `${subject} context for ${threadId.slice(0, 8)}`,
     status: outcome === "unsupported" ? "unavailable" : "failed",

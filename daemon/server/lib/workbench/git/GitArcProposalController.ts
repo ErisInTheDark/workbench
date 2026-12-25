@@ -1473,6 +1473,7 @@ export default class GitArcProposalController {
       });
     } catch (error) {
       const cause = (error instanceof Error ? error.message : String(error)).replace(/\p{Cc}/gu, "?").slice(0, 500);
+      // dxlint-ignore es-preserve-caught-error -- cause keeps only sanitized text
       throw new Error(`Commit message was not amended. ${proposal.metadata.status === "proposed" ? "The amendment proposal remains pending. " : "The committed proposal is unchanged. "}Cause: ${cause}`, { cause });
     }
     if (!committedMetadata || !amendedCommit) throw new Error("Commit message amendment metadata was not committed.");

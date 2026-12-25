@@ -1461,7 +1461,7 @@ export default class WorkbenchWorkspaceGitArcController {
               }
             }
             if (rollbackErrors.length) {
-              throw new AggregateError([operationError, ...rollbackErrors], "Workspace Git arc operation failed and member rollback also failed.");
+              throw new AggregateError([operationError, ...rollbackErrors], "Workspace Git arc operation failed and member rollback also failed.", { cause: error });
             }
             throw operationError;
           }
