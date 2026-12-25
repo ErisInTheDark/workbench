@@ -59,11 +59,11 @@ function RowButtons ({ onRemove, onToggleRequired, removeLabel, required }: {
 /** Runs a todo mutation, reporting its failure (and clearing the last one) through `onError`. */
 function todoRunner(onError: (message: string) => void) {
   return {
-    run(operation: () => Promise<void>, fallback: string) {
+    run: (operation: () => Promise<void>, fallback: string) => {
       onError("");
       void operation().catch((failure: unknown) => onError(failure instanceof Error ? failure.message : fallback));
     },
-    tooLong(text: string, limit: number) {
+    tooLong: (text: string, limit: number) => {
       if (text.length <= limit) return false;
       onError(`Over ${limit.toLocaleString()} characters.`);
       return true;

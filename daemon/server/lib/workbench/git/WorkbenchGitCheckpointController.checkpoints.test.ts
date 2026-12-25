@@ -547,6 +547,7 @@ checkpointTest("dirty disown preserves inactive plans and proposals remain commi
     threadId: commitThreadId,
   });
   assert.equal(stillProposed.status, "proposed");
+  // dxlint-ignore es-unbound-method -- wrapper rebinds via apply
   const snapshot = WorkbenchGitRepository.prototype.writeScopedWorktreeTree;
   let unscopedSnapshots = 0;
   context.mock.method(WorkbenchGitRepository.prototype, "writeScopedWorktreeTree", function (

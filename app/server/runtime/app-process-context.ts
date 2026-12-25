@@ -26,18 +26,18 @@ export interface AppProcessContext {
   createCompiler?(logger: WorkbenchProcessLogger, readReactDevelopmentMode: () => boolean): WorkbenchFrontendCompiler;
   createDatabase(Repository: typeof WorkbenchAppStateRepository): WorkbenchAppStateRepository;
   createNetwork?: (options: ConstructorParameters<typeof WorkbenchNetworkController>[0]) => WorkbenchNetworkController;
-  executeReloadScopes(scopes: WorkbenchReloadScope[]): Promise<WorkbenchReloadScope[]>;
+  executeReloadScopes: (scopes: WorkbenchReloadScope[]) => Promise<WorkbenchReloadScope[]>;
   runRuntimeObject<Key extends keyof AppRuntimeObjects, Result>(
     key: Key, operation: (owner: AppRuntimeObjects[Key]) => Promise<Result> | Result,
   ): Promise<Result>;
-  admitAppReload(scopes: string[], options?: { installFromSha?: string }): WorkbenchAppReloadAdmission;
+  admitAppReload: (scopes: string[], options?: { installFromSha?: string }) => WorkbenchAppReloadAdmission;
   reloadOperations: Pick<WorkbenchAppReloadOrchestrator, "read" | "subscribe" | "admitReloadAll" | "admitReloadScopes" | "admitPull">;
-  readControlDaemonFacts(): { dirt: WorkbenchReloadDirtSnapshot | null; update: InstallationUpdate | null };
-  isLocalDaemon(daemonId: DaemonId): boolean;
+  readControlDaemonFacts: () => { dirt: WorkbenchReloadDirtSnapshot | null; update: InstallationUpdate | null };
+  isLocalDaemon: (daemonId: DaemonId) => boolean;
   outputDirectoryPath: string;
   processLogger: WorkbenchProcessLogger;
   readAppRuntimeSnapshot(): ReturnType<typeof projectWorkbenchAppRuntimeSnapshot>;
-  readAppliedReactDevelopmentMode(): boolean;
+  readAppliedReactDevelopmentMode: () => boolean;
   repositoryRootPath: string;
   supportsAppWebSockets?: true;
   subscribeAppRuntimeChanges(listener: () => void): () => void;

@@ -30,7 +30,7 @@ export interface WorkbenchAppReloadOrchestratorPorts {
   refreshAppDirt(signal?: AbortSignal): Promise<void>;
   reloadDaemon(scopes: string[], daemonId?: DaemonId, signal?: AbortSignal): Promise<void>;
   reloadHost(scopes: string[], signal?: AbortSignal): Promise<void>;
-  admitClient(scopes: string[], options?: { installFromSha?: string }): WorkbenchAppReloadAdmission;
+  admitClient: (scopes: string[], options?: { installFromSha?: string }) => WorkbenchAppReloadAdmission;
   /** The process busy reason this orchestrator owns; null when no operation runs. */
   holdBusy(reason: string | null): void;
   log: ProcessLogPort;

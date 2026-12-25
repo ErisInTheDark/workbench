@@ -77,6 +77,7 @@ export default function WorkbenchEnvironmentSettings({ daemonId, projectId }: { 
   return <div className="space-y-5 py-3">
     <section className="space-y-2">
       <h3 className="m-0 text-sm font-semibold text-text">Store</h3>
+      {/* dxlint-ignore es-no-template-curly-in-string -- UI text shows wb syntax */}
       <p className="m-0 text-detail text-fg/muted">Encrypted for this folder on its device. Reference values as <code>{"${wb:KEY}"}</code> in .env files.</p>
       <InputList kind="pairs" idPrefix="project-store" rowLabel="Store entry" keyPlaceholder="KEY" placeholder="value" secret
         disabled={store.state.status === "loading"} errors={store.state.issues}

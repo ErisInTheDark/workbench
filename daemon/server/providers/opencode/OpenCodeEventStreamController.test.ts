@@ -57,6 +57,7 @@ test("failed connection, caller cancellation and disposal reject readiness witho
     const caller = new AbortController();
     const controller = new OpenCodeEventStreamController({
       subscribe: signal => ({
+        // dxlint-ignore es-require-yield -- iterator waits for abort
         async *[Symbol.asyncIterator]() {
           await Promise.race([end.promise, new Promise<void>(resolve => {
             signal.addEventListener("abort", () => resolve(), { once: true });

@@ -12,6 +12,7 @@ const PSEUDO_CLASSES = ["active", "checked", "disabled", "focus", "focus-visible
  * insert or removal anywhere restyles the whole page (~25ms on a busy thread). The same match, at the same specificity,
  * written as a plain descendant selector stays incremental.
  */
+// dxlint-ignore es-unbound-method -- tailwind plugin API
 export default plugin(({ matchVariant }) => {
   matchVariant("group-has", (value, { modifier }) => `:where(.group${modifier ? `\\/${modifier}` : ""}):has(${value}) &`, {
     values: Object.fromEntries(PSEUDO_CLASSES.map(name => [name, `:${name}`])),

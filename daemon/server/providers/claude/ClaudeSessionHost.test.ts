@@ -102,6 +102,7 @@ test("harness disposal closes live processes and fails hooks still waiting for a
     createQuery: (({ options }: { options: { hooks: Hooks } }) => {
       hooks = options.hooks;
       return {
+        // dxlint-ignore es-require-yield -- iterator waits until closed
         async *[Symbol.asyncIterator]() {
           while (!closed) await new Promise(resolve => setImmediate(resolve));
         },

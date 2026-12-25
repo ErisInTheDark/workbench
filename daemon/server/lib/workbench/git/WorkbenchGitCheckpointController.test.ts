@@ -529,7 +529,7 @@ controllerTest("diagnostics", "activation diagnostics preserve scoped drift, cau
   const compared = await controller.compare({ ...identity, ref: plan.checkpointCommit });
   await assert.rejects(controller.startArc(identity), (error: unknown) => {
     assert(error instanceof GitArcStartDiagnosticError);
-    assert.deepEqual(error.details.comparison, compared.changes.map(({ diff, ...change }) => ({
+    assert.deepEqual(error.details.comparison, compared.changes.map(({ diff: _diff, ...change }) => ({
       ...change, kind: change.kind.type, binary: change.path === "nested/data.bin",
     })));
     const additions = compared.changes.reduce((sum, change) => sum + change.additions, 0);

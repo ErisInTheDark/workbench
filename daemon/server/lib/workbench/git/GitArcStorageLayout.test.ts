@@ -159,6 +159,7 @@ test("a repository checked before the state tree turned on still cuts over, and 
   await layout.ensure(fixture.root, exclusive);
   assert.equal(await repository.readRef(GIT_ARC_STATE_REF), null);
 
+  // dxlint-ignore es-unbound-method -- wrapper rebinds via call
   const convert = GitArcStateConversion.convert;
   let attempts = 0;
   context.mock.method(GitArcStateConversion, "convert", async (target: WorkbenchGitRepository) => {

@@ -656,7 +656,7 @@ test("a new task's draft joins its home folder atomically, and autosaves never p
   let result = repository.mutate({ kind: "putDraft", expectedRevision: null, draft, placement: { homeFolderId } });
   assert.deepEqual(result.homeFolders?.[0]?.keys, ["thread:a", "thread:b", draftKey]);
   const saved = result.drafts.find(item => item.id === draft.id)!;
-  result = repository.mutate({ kind: "editHomeFolders", expectedRevision: result.revision, edit: { kind: "leave", sourceKey: draftKey } });
+  repository.mutate({ kind: "editHomeFolders", expectedRevision: result.revision, edit: { kind: "leave", sourceKey: draftKey } });
   result = repository.mutate({ kind: "putDraft", expectedRevision: saved.revision,
     draft: { ...draft, prompt: "newer content" }, placement: { homeFolderId } });
   assert.deepEqual(result.homeFolders?.[0]?.keys, ["thread:a", "thread:b"]);

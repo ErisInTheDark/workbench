@@ -123,7 +123,7 @@ function compilerTools() {
   return {
     context,
     setStylesheet(value: string | null) { stylesheet = value; },
-    async subscribeSources(directory: string, callback: parcelWatcher.SubscribeCallback) {
+    subscribeSources: async (directory: string, callback: parcelWatcher.SubscribeCallback) => {
       sourceObservers.set(directory, callback);
       return { async unsubscribe() { sourceObservers.delete(directory); } };
     },
@@ -134,7 +134,7 @@ function compilerTools() {
     },
     get watches() { return watches; },
     get disposals() { return disposals; },
-    async createContext(options: esbuild.BuildOptions) {
+    createContext: async (options: esbuild.BuildOptions) => {
       outputPaths = options.outfile ? [options.outfile] : Object.keys(options.entryPoints ?? {}).map(name => path.join(options.outdir!, `${name}.js`));
       const build: Pick<esbuild.PluginBuild, "onStart" | "onEnd" | "onResolve" | "onLoad"> = {
         onStart(callback) { onStart = callback as typeof onStart; },
@@ -144,7 +144,7 @@ function compilerTools() {
       for (const plugin of options.plugins ?? []) await plugin.setup(build as esbuild.PluginBuild);
       return context;
     },
-    spawnTailwind(args: readonly string[]) {
+    spawnTailwind: (args: readonly string[]) => {
       const child = Object.assign(new EventEmitter(), {
         exitCode: null as number | null, signalCode: null as NodeJS.Signals | null, killed: false,
         stdin: new PassThrough(),

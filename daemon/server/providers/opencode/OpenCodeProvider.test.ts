@@ -28,7 +28,7 @@ async function prepareRestrictedPwsh(context: test.TestContext) {
       return "elevated";
     } },
   };
-  const instance = await OpenCodeProvider.create({ dataRootPath: temporary.path } as never, {
+  const instance = OpenCodeProvider.create({ dataRootPath: temporary.path } as never, {
     get: (key: keyof typeof registrations) => registrations[key],
   } as never);
   const run = await instance.registrations!.openCodeProvider!.tools!.prepareExecution!({

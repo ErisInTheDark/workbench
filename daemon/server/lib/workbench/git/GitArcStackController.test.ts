@@ -441,6 +441,7 @@ test("a stack accepted in one batch lands as one claim transition and outcome", 
   const before = await refCounts();
   const classifications = context.mock.method(WorkbenchGitHistoryRewriter.prototype, "classifyAmendability");
   const progress: string[] = [];
+  // dxlint-ignore es-unbound-method -- wrapper rebinds via apply
   const publishRefs = WorkbenchGitRepository.prototype.publishRefsAfterIndexNormalization;
   const publications = context.mock.method(WorkbenchGitRepository.prototype, "publishRefsAfterIndexNormalization", function (
     this: WorkbenchGitRepository, ...args: Parameters<typeof publishRefs>

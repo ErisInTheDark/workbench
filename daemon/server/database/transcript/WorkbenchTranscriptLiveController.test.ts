@@ -66,7 +66,7 @@ function viewer() {
   return {
     events,
     read: () => projection!,
-    publish(update: TranscriptStreamUpdate) {
+    publish: (update: TranscriptStreamUpdate) => {
       events.push(update);
       if (update.kind === "structure") {
         layout = applyTranscriptLayoutPatch(update.reset ? null : layout, update.layout);

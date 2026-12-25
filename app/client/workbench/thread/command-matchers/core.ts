@@ -179,7 +179,6 @@ export function runThreadCommandMatchers(
       ongoingSummaryParts.push(CommandMatcher.Code(collapseWhitespace(remainingCommand), { clamp: true }));
       summaryStats.otherCommands += countCommandStages(remainingCommand, context.shellGroup);
       hadUnmatchedRemainder = true;
-      remainingCommand = null;
       break;
     }
 
@@ -211,7 +210,6 @@ export function runThreadCommandMatchers(
       : matchedResult.remainingCommand;
 
     if (!matchedResult.stop && collapseWhitespace(nextRemainingCommand ?? "") === collapseWhitespace(remainingCommand)) {
-      remainingCommand = null;
       break;
     }
 

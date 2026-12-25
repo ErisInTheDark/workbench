@@ -1409,6 +1409,7 @@ test("fails and releases a root when rejected prompt admission is absent from th
       inbox: { list: async () => [] },
       prompt: async (input: { delivery: string }) => {
         deliveries.push(input.delivery);
+        // dxlint-ignore es-no-throw-literal -- simulates non-Error provider throw
         if (++promptCalls === 1) throw { _tag: "ProviderAuthError", message: "This API key has expired." };
         return { id: "root", sessionID: nativeThreadId, time: { created: 4 }, type: "user" };
       },
@@ -1453,6 +1454,7 @@ test("fails an admitted steer without failing its active turn when OpenCode reje
   const owner = operations({
     session: {
       prompt: async () => {
+        // dxlint-ignore es-no-throw-literal -- simulates non-Error provider throw
         throw {
           _tag: "InvalidRequestError",
           field: "model",

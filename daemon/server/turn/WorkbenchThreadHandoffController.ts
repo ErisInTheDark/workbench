@@ -76,7 +76,7 @@ export interface WorkbenchThreadHandoffPorts {
   /** Full specs of the tools the thread's current context has not yet been shown; empty when it has seen them all. */
   revealTools(threadId: WorkbenchThreadId, toolIds: readonly string[]): Promise<string>;
   /** Start a hidden turn inside an admission the caller holds; it never changes thread lifecycle. */
-  startCompactionTurn(threadId: WorkbenchThreadId, input: UserInput[], admission: WorkbenchThreadAdmissionTicket): Promise<WorkbenchTurnId>;
+  startCompactionTurn: (threadId: WorkbenchThreadId, input: UserInput[], admission: WorkbenchThreadAdmissionTicket) => Promise<WorkbenchTurnId>;
   /**
    * Start a hidden turn that continues the work, unless a turn runs or anything newer than `after` was admitted first. False when no
    * turn carries the work, such as when a due compaction held it for the user.

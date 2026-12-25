@@ -147,6 +147,7 @@ async function promptsAfterBootstrap(workspace: string, name: string, serverAcco
 
 async function catalogue(workspace: string, name: string, view: ClaudeConfigView | null) {
   const lifetime = new AbortController();
+  // dxlint-ignore es-require-yield -- generator waits for abort
   async function* idle(): AsyncGenerator<SDKUserMessage> {
     await new Promise<void>(resolve => lifetime.signal.addEventListener("abort", () => resolve(), { once: true }));
   }

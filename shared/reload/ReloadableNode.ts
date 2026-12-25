@@ -58,7 +58,7 @@ export interface ReloadableNodeBuild<
   TObjects extends object,
   TAllowed extends keyof TObjects = keyof TObjects,
 > {
-  getSourceState(): ReloadDirtSourceState;
+  getSourceState: () => ReloadDirtSourceState;
   get<TKey extends TAllowed>(key: TKey): TObjects[TKey];
   run<TKey extends keyof TObjects, TResult>(
     key: TKey,

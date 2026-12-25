@@ -81,7 +81,7 @@ export default class ProjectImportGraph {
       if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
         const clause = node.importClause;
         const bindings = clause?.namedBindings;
-        const erased = clause?.isTypeOnly || (clause && !clause.name && bindings && ts.isNamedImports(bindings)
+        const erased = clause?.phaseModifier === ts.SyntaxKind.TypeKeyword || (clause && !clause.name && bindings && ts.isNamedImports(bindings)
           && bindings.elements.length > 0 && bindings.elements.every(element => element.isTypeOnly));
         if (!erased) specifiers.push(node.moduleSpecifier.text);
       } else if (ts.isExportDeclaration(node) && !node.isTypeOnly && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {

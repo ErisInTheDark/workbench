@@ -709,7 +709,7 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
   }
 
   async function loadView(route: WorkbenchRoute,
-    context: { isCurrent(): boolean; signal: AbortSignal }): Promise<WorkbenchRouteLoadResult> {
+    context: { isCurrent: () => boolean; signal: AbortSignal }): Promise<WorkbenchRouteLoadResult> {
     const target = route.threadTarget;
     if (route.view !== "thread" || target?.kind !== "new" && target?.kind !== "draft") draftRoute = null;
     const root = target && (target.kind === "provider" || target.kind === "subagent")

@@ -72,6 +72,7 @@ test("shared workspace reads isolate browser identities and adopt changed bindin
 
 test("failed shared workspace reads can retry and closed stores cannot serve retained snapshots", async context => {
   const { registry } = await fixture(context);
+  // dxlint-ignore es-unbound-method -- rebound by bind.apply
   const bind = WorkbenchAppStateController.prototype.bindDaemons;
   let fail = true;
   context.mock.method(WorkbenchAppStateController.prototype, "bindDaemons", function (
@@ -91,6 +92,7 @@ test("a superseded workspace read cannot discard a newer revision after failing"
   const { registry } = await fixture(context);
   const entered = Promise.withResolvers<void>();
   const stalled = Promise.withResolvers<Awaited<ReturnType<WorkbenchAppStateController["bindDaemons"]>>>();
+  // dxlint-ignore es-unbound-method -- rebound by original.apply
   const original = WorkbenchAppStateController.prototype.bindDaemons;
   let first = true;
   const bind = context.mock.method(WorkbenchAppStateController.prototype, "bindDaemons", function (

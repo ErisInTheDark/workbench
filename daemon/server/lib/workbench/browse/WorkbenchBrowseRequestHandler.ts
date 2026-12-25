@@ -1066,7 +1066,7 @@ function createAutomaticBrowseResult(
     assetUrl,
     detailOverride,
   }: {
-    action: WorkbenchBrowseAgentAction["action"] | string;
+    action: WorkbenchBrowseAgentAction["action"] | (string & {});
     actionIndex: number;
     result: WorkbenchBrowseAgentResponse;
     session: string | null;

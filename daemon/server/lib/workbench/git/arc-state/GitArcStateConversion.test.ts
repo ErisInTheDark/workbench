@@ -149,6 +149,7 @@ test("a state tree beside live legacy arcs still refuses to convert twice", asyn
 test("a conversion that does not verify leaves the legacy storage untouched", async (context) => {
   const { repository } = await legacyRepository(context);
   const before = await legacy(async () => await repository.listRefsWithValues(GIT_ARC_THREAD_REFS));
+  // dxlint-ignore es-unbound-method -- wrapper rebinds via call
   const setRow = GitArcStateTransaction.prototype.setRow;
   // A converter that loses one claim on the way.
   context.mock.method(GitArcStateTransaction.prototype, "setRow", async function (

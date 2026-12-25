@@ -15,13 +15,13 @@ export interface ServiceProcessContext {
   sessions: WorkbenchServiceSessions;
   ingressToken: string;
   brokerOrigin(): string;
-  daemonAvailable(): boolean;
+  daemonAvailable: () => boolean;
   identity(): WorkbenchDaemonIdentity;
   daemonTarget(signal: AbortSignal, remote: boolean): Promise<string>;
   proxyActivityChanged?(): void;
-  publish(): void;
+  publish: () => void;
   log: ProcessLogPort;
-  reload(scopes: readonly WorkbenchReloadScope[]): Promise<void>;
-  restart(): void;
+  reload: (scopes: readonly WorkbenchReloadScope[]) => Promise<void>;
+  restart: () => void;
   control(request: IncomingMessage, socket: Duplex, head: Buffer): void;
 }

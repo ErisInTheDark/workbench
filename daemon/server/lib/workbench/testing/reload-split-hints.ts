@@ -106,14 +106,14 @@ function exportUse(importer: string, target: string): ExportUse {
       const clause = node.importClause;
       const bindings = clause?.namedBindings;
       if (!clause) all = true;
-      if (!clause?.isTypeOnly) {
+      if (clause?.phaseModifier !== ts.SyntaxKind.TypeKeyword) {
         if (clause?.name) names.add("default");
         if (bindings && ts.isNamespaceImport(bindings)) all = true;
         if (bindings && ts.isNamedImports(bindings)) {
           for (const element of bindings.elements) if (!element.isTypeOnly) names.add((element.propertyName ?? element.name).text);
         }
       }
-      found ||= !clause?.isTypeOnly;
+      found ||= clause?.phaseModifier !== ts.SyntaxKind.TypeKeyword;
     } else if (ts.isExportDeclaration(node) && !node.isTypeOnly && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)
       && resolves(node.moduleSpecifier.text)) {
       found = true;

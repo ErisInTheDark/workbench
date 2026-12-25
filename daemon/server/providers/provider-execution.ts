@@ -103,7 +103,7 @@ export type WorkbenchPatchClaimCheck = (request: {
 export interface WorkbenchProviderTools {
   transcript?: WorkbenchToolTranscript;
   /** Prepare a Workbench-admitted command in this provider's sandbox; the exec node runs it. */
-  prepareExecution?(request: WorkbenchAdmittedExecution, signal: AbortSignal): Promise<WorkbenchShellRun>;
+  prepareExecution?: (request: WorkbenchAdmittedExecution, signal: AbortSignal) => Promise<WorkbenchShellRun>;
   patchClaims(input: { raw: string; callerThreadId: string | null }, check: WorkbenchPatchClaimCheck, signal: AbortSignal): Promise<string>;
   describe(): Promise<{
     /** Workbench hosts the shell tool and admits every command; the provider supplies `caller` and `prepareExecution`. */

@@ -50,7 +50,7 @@ type BrowseRuntimePort = Pick<WorkbenchBrowseRuntime,
 interface BrowseStatusPayload {
   browserConnected?: boolean;
   initialized?: boolean;
-  mode?: WorkbenchBrowseSessionMode | string | null;
+  mode?: WorkbenchBrowseSessionMode | (string & {}) | null;
   pages?: unknown[];
   pid?: number;
   session?: string;

@@ -48,7 +48,7 @@ function touchFixture() {
   });
   return {
     slider,
-    advance(time: number) {
+    advance: (time: number) => {
       now += time;
       for (const task of tasks.splice(0)) {
         if (task.at > now) tasks.push(task);

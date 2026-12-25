@@ -143,7 +143,9 @@ export function installBrowserLinkNavigation(target: BrowserNavigationTarget = c
 }
 
 export function installBrowserNavigationEvents(target: BrowserNavigationTarget = currentWindow()) {
+  // dxlint-ignore es-unbound-method -- rebound by operation.call
   const originalPushState = target.history.pushState;
+  // dxlint-ignore es-unbound-method -- rebound by operation.call
   const originalReplaceState = target.history.replaceState;
 
   const publishAfter = (operation: typeof originalPushState) => function (

@@ -57,7 +57,7 @@ interface RunnerLog {
 }
 
 export interface WorkbenchDaemonHostOptions {
-  hasDemand?(): boolean;
+  hasDemand?: () => boolean;
   onDiagnostic?(message: DaemonDiagnosticMessage): void;
   onSleep?(): Promise<void>;
   environment?: NodeJS.ProcessEnv;

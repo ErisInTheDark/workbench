@@ -334,7 +334,7 @@ function renderRootHelp(allCommands = listWorkbenchAgentCommands(), machineScope
     "Project ownership is derived from the current working directory.", "",
   ].join("\n");
 }
-function renderReloadOptions(catalog: readonly DaemonReloadScopeDescriptor[], includeUnsafe: boolean) {
+function renderReloadOptions(catalog: readonly DaemonReloadScopeDescriptor[], _includeUnsafe: boolean) {
   const regular = catalog.filter((entry) => !entry.destructive && entry.scope !== "server:process");
   const destructive = catalog.filter((entry) => entry.destructive && entry.scope !== "server:process");
   return [

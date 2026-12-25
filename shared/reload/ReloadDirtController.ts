@@ -35,7 +35,7 @@ export interface ReloadDirtSourceDescriptor extends WorkbenchReloadScopeDescript
 }
 
 export interface ReloadDirtSourceState {
-  dependantClosure(scopes: readonly WorkbenchReloadScope[]): WorkbenchReloadScope[];
+  dependantClosure: (scopes: readonly WorkbenchReloadScope[]) => WorkbenchReloadScope[];
   descriptors: readonly ReloadDirtSourceDescriptor[];
 }
 

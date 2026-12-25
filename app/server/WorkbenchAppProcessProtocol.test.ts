@@ -10,7 +10,7 @@ import WorkbenchAppProcessProtocol from "./WorkbenchAppProcessProtocol.ts";
 test("announces structured loopback readiness", () => {
   const output = new PassThrough();
   let written = "";
-  output.on("data", (chunk) => {
+  output.on("data", (chunk: Buffer) => {
     written += chunk.toString();
   });
   const protocol = new WorkbenchAppProcessProtocol({
@@ -28,7 +28,7 @@ test("announces structured loopback readiness", () => {
 test("announces the tray launch URL and refuses non-browser schemes", () => {
   const output = new PassThrough();
   let written = "";
-  output.on("data", (chunk) => {
+  output.on("data", (chunk: Buffer) => {
     written += chunk.toString();
   });
   const protocol = new WorkbenchAppProcessProtocol({
@@ -47,7 +47,7 @@ test("announces the tray launch URL and refuses non-browser schemes", () => {
 test("encodes native lifecycle intents independently of human log output", () => {
   const output = new PassThrough();
   let written = "";
-  output.on("data", (chunk) => {
+  output.on("data", (chunk: Buffer) => {
     written += chunk.toString();
   });
   const protocol = new WorkbenchAppProcessProtocol({
@@ -66,7 +66,7 @@ test("encodes native lifecycle intents independently of human log output", () =>
 test("announces an existing app owner without scraping human logs", () => {
   const output = new PassThrough();
   let written = "";
-  output.on("data", (chunk) => {
+  output.on("data", (chunk: Buffer) => {
     written += chunk.toString();
   });
   const protocol = new WorkbenchAppProcessProtocol({

@@ -68,9 +68,6 @@ export default memo(function ThreadViewContent ({
   mobileFullBleed = false,
   fontSizeRem,
   getThreadHref,
-  hideFinalAgentMessage = false,
-  hideWorkbenchControlAgentMessages = false,
-  hideWorkbenchControlUserMessages = true,
   onThreadCodeBlockWrapChange,
   onThreadSettled,
   onSelectedThreadChange,
@@ -102,9 +99,6 @@ export default memo(function ThreadViewContent ({
   mobileFullBleed?: boolean;
   fontSizeRem: number;
   getThreadHref?: (target: WorkbenchThreadTarget) => string | undefined;
-  hideFinalAgentMessage?: boolean;
-  hideWorkbenchControlAgentMessages?: boolean;
-  hideWorkbenchControlUserMessages?: boolean;
   onThreadCodeBlockWrapChange: (nextValue: boolean) => void;
   onThreadSettled?: (target: WorkbenchThreadTarget, ownerProjectId: string) => void;
   onSelectedThreadChange?: (threadId: string) => void;

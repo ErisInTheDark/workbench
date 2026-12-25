@@ -10,6 +10,7 @@ import { OPENCODE_COMMENTARY_TOOL_NAME, OPENCODE_END_TURN_TOOL_NAME } from "../o
 import { OPENCODE_COMMENTARY_HINT, openCodeCommentaryResult } from "./open-code-commentary-tool";
 import { openCodeEndTurnResult } from "./open-code-end-turn-tool";
 
+// dxlint-ignore es-require-yield -- generator waits for abort
 async function* lifecycleEvents({ signal }: { signal: AbortSignal }) {
   if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
 }

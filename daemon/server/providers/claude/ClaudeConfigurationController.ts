@@ -263,6 +263,7 @@ export default class ClaudeConfigurationController {
   ): Promise<T> {
     if (this.disposed) throw new Error(`${name} is closing.`);
     const lifetime = new AbortController();
+    // dxlint-ignore es-require-yield -- generator waits for abort
     async function* idlePrompt(): AsyncGenerator<SDKUserMessage> {
       if (!lifetime.signal.aborted) {
         await new Promise<void>(resolve => lifetime.signal.addEventListener("abort", () => resolve(), { once: true }));

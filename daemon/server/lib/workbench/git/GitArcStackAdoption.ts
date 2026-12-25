@@ -48,7 +48,7 @@ export default class GitArcStackAdoption {
           sourceCheckpoint: recipientCheckpoint,
         });
         updates.push({
-          ref: await store.proposalRefName(recipientThreadId, nextId), oldValue: null, newValue: created.commit,
+          ref: store.proposalRefName(recipientThreadId, nextId), oldValue: null, newValue: created.commit,
         });
         ids.set(proposalId, nextId);
         movedIds.set(proposalId, nextId);

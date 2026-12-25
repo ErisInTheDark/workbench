@@ -66,7 +66,7 @@ export default ReloadableNode.define<AppProcessContext, AppRuntimeObjects, never
       shutdown: () => network.suspend(),
       registrations: { network },
       start: async () => {
-        await network.start();
+        network.start();
         unsubscribe = context.appPort.subscribe?.(() => network.targetChanged());
       },
       dispose,

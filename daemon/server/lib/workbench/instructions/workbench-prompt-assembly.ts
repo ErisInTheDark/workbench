@@ -297,7 +297,7 @@ export async function buildWorkbenchActivatedSkillCatalog(
 }
 
 export async function buildWorkbenchThreadUtilityDeveloperInstructions(
-  context: WorkbenchPromptContext = {},
+  _context: WorkbenchPromptContext = {},
 ): Promise<string | null> {
   await ensureWorkbenchPromptFiles();
 

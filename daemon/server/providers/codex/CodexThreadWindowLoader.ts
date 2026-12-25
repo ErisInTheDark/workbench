@@ -314,14 +314,14 @@ export default class CodexThreadWindowLoader {
   private async discoverPreviousCursor(store: CodexThreadWindowStore, thread: Thread, turnId: string) {
     let cursor: string | null = null;
     const visited = new Set<string>();
-    do {
+    for (;;) {
       const page = await this.requestTurns({
         threadId: thread.id, itemsView: "notLoaded", limit: 100, sortDirection: "desc",
         ...(cursor === null ? {} : { cursor }),
       });
       if (page.data.some(turn => turn.id === turnId)) {
         // Opaque cursors address page boundaries, so replay only the matching metadata page.
-        do {
+        for (;;) {
           const single = await this.requestTurns({
             threadId: thread.id, itemsView: "notLoaded", limit: 1, sortDirection: "desc",
             ...(cursor === null ? {} : { cursor }),
@@ -338,13 +338,13 @@ export default class CodexThreadWindowLoader {
           cursor = single.nextCursor;
           if (cursor === null || visited.has(cursor)) break;
           visited.add(cursor);
-        } while (true);
+        }
         break;
       }
       cursor = page.nextCursor;
       if (cursor === null || visited.has(cursor)) break;
       visited.add(cursor);
-    } while (true);
+    }
     logProcess({ source: "TRANSCRIPT", subject: "codex paging boundary", status: "unavailable", detail: "provider metadata did not recover it" });
     return undefined;
   }

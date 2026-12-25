@@ -90,12 +90,12 @@ export interface McpEventStreamListener {
    * The stream is live from `cursor`; `truncated` means events between the asked cursor and this one were skipped. `heartbeatMs` is
    * the interval the server granted, absent from servers that grant none.
    */
-  active(state: { cursor: string | null; truncated: boolean; heartbeatMs?: number }): void;
-  event(occurrence: McpEventOccurrence): void;
+  active: (state: { cursor: string | null; truncated: boolean; heartbeatMs?: number }) => void;
+  event: (occurrence: McpEventOccurrence) => void;
   /** The server is alive and has checked up to `cursor`. */
-  heartbeat(cursor: string | null): void;
+  heartbeat: (cursor: string | null) => void;
   /** A recoverable failure the server retries itself, such as one upstream fetch. */
-  error(message: string): void;
+  error: (message: string) => void;
 }
 
 /** The server ended a subscription for good, such as when access was revoked or the event type removed. */

@@ -15,7 +15,7 @@ export type McpWrapperRawCall = (name: string, args: Record<string, unknown>, si
 export interface McpWrapperPorts {
   call: McpWrapperRawCall;
   /** Read a public https link the wrapper server handed out, such as an exported file. */
-  download(url: string, signal: AbortSignal): Promise<Buffer>;
+  download: (url: string, signal: AbortSignal) => Promise<Buffer>;
 }
 
 export interface McpWrapperSession {

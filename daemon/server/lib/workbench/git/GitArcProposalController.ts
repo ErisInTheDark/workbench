@@ -962,7 +962,7 @@ export default class GitArcProposalController {
       threadId,
     }, current ? { expectedCheckpointCommit: current.checkpointCommit } : undefined);
     await repository.updateRefs([
-      { newValue: proposalCommit, oldValue: null, ref: await store.proposalRefName(threadId, proposalId) },
+      { newValue: proposalCommit, oldValue: null, ref: store.proposalRefName(threadId, proposalId) },
       ...registryMutation.updates,
     ]);
     return {
@@ -1270,7 +1270,7 @@ export default class GitArcProposalController {
       }),
     }, active.checkpointCommit);
     await repository.updateRefs([
-      { newValue: proposalCommit, oldValue: null, ref: await store.proposalRefName(threadId, proposalId) },
+      { newValue: proposalCommit, oldValue: null, ref: store.proposalRefName(threadId, proposalId) },
       ...registryMutation.updates,
       ...retiredRevivalTarget ? [retiredRevivalTarget] : [],
     ]);

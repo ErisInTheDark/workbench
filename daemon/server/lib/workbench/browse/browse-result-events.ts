@@ -19,7 +19,7 @@ export interface WorkbenchBrowseResultOrigin {
 }
 
 export interface WorkbenchBrowseResultEvent {
-  action: WorkbenchBrowseAgentActionName | string;
+  action: WorkbenchBrowseAgentActionName | (string & {});
   actionIndex: number;
   assetUrl: string | null;
   detailKind: WorkbenchBrowseResultEntryDetailKind | null;

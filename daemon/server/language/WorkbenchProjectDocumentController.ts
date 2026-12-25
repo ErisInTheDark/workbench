@@ -30,7 +30,7 @@ export interface LanguageDocumentChange {
 
 export interface LanguageDocumentDisk {
   /** Null when the file does not exist. */
-  read(projectId: string, filePath: string): Promise<{ text: string; mtimeMs: number } | null>;
+  read: (projectId: string, filePath: string) => Promise<{ text: string; mtimeMs: number } | null>;
   /** `expectedMtimeMs` null: the file must not exist yet. Returns null on a conflict. */
   write(projectId: string, filePath: string, text: string, expectedMtimeMs: number | null): Promise<{ mtimeMs: number } | null>;
   rename(projectId: string, from: string, to: string): Promise<void>;

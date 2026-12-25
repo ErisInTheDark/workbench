@@ -12,7 +12,7 @@ export interface ThreadReferenceSelection {
   selected: readonly ComposerReference[];
   isSelected(reference: ComposerReference): boolean;
   toggle(reference: ComposerReference): void;
-  deselect(references: readonly ComposerReference[]): void;
+  deselect: (references: readonly ComposerReference[]) => void;
 }
 
 const NONE: readonly ComposerReference[] = [];

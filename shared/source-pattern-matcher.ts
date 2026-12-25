@@ -5,7 +5,7 @@
  */
 
 export interface GitignoreMatcher {
-  matches(relativePath: string): boolean;
+  matches: (relativePath: string) => boolean;
   matchesPathOrDescendant(relativePath: string): boolean;
 }
 

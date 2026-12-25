@@ -45,21 +45,21 @@ export interface DaemonProcessContext {
     resolveProjectById: WorkbenchBrowseProjectIdResolver;
     resolveProjectFromCwd: WorkbenchBrowseProjectResolver;
   };
-  executeBrowseRequest(body: Buffer, signal: AbortSignal): Promise<Response>;
-  executeBrowseSessionRequest(request: { body: Buffer; method: string; url: string }, signal: AbortSignal): Promise<Response>;
-  executeReloadScopes(scopes: DaemonReloadScope[]): Promise<void>;
-  getReloadScopeCatalog(): readonly DaemonReloadScopeDescriptor[];
+  executeBrowseRequest: (body: Buffer, signal: AbortSignal) => Promise<Response>;
+  executeBrowseSessionRequest: (request: { body: Buffer; method: string; url: string }, signal: AbortSignal) => Promise<Response>;
+  executeReloadScopes: (scopes: DaemonReloadScope[]) => Promise<void>;
+  getReloadScopeCatalog: () => readonly DaemonReloadScopeDescriptor[];
   getReloadScopesForPaths(paths: readonly string[]): DaemonReloadScope[];
   hardReload: WorkbenchHardReloadOptions;
   installSubagentRelationship(record: WorkbenchSubagentRelationship): Promise<void>;
   legacyMigrationProjectRoot: string;
   localDaemonOrigin: string;
   /** A manual resume failed outside the recovery boundary. */
-  logTurnRecovery(error: unknown): void;
+  logTurnRecovery: (error: unknown) => void;
   publishThreadState(connectionId: string, snapshot: WorkbenchThreadStateSnapshot): void;
-  reportWebSocketDelivery(delivery: WorkbenchWebSocketDelivery): void;
+  reportWebSocketDelivery: (delivery: WorkbenchWebSocketDelivery) => void;
   refreshWorkbenchPromptFiles(): Promise<void>;
-  reportDiagnostic(diagnostic: DaemonDiagnosticMessage["diagnostic"]): void;
+  reportDiagnostic: (diagnostic: DaemonDiagnosticMessage["diagnostic"]) => void;
   runTurnRecoveryTask(owner: WorkbenchTurnRecoveryController, label: string, task: () => Promise<void>): Promise<void>;
   /** Shuts the process down after a fault that may have left state half-mutated. */
   shutdownAfterFault(error: unknown): void;

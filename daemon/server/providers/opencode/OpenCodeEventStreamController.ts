@@ -10,7 +10,7 @@ export interface OpenCodeEventStreamControllerOptions {
   subscribe(signal: AbortSignal): AsyncIterable<OpenCodeEvent>;
   onEvent(event: OpenCodeEvent): Promise<void>;
   /** Baseline native activity: every session after connecting, or `sessionID` alone after its event failed. */
-  reconcile(input: { signal: AbortSignal; wasTouched(sessionID: string): boolean; sessionID?: string }): Promise<void>;
+  reconcile(input: { signal: AbortSignal; wasTouched: (sessionID: string) => boolean; sessionID?: string }): Promise<void>;
   waitBeforeRetry(signal: AbortSignal): Promise<void>;
   log: ProcessLogPort;
 }

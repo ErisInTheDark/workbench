@@ -44,7 +44,7 @@ export interface WorkbenchDatabaseWorkerContext {
   readonly proposalDiffs: GitArcProposalDiffRepository;
   readonly retention: WorkbenchTranscriptRetentionRepository;
   inventory(): WorkbenchDatabaseInventory;
-  postDiagnostic(diagnostic: WorkbenchDatabaseDiagnosticEvent): void;
+  postDiagnostic: (diagnostic: WorkbenchDatabaseDiagnosticEvent) => void;
 }
 
 export interface WorkbenchDatabaseRequestDefinition<Args extends unknown[], Result> {

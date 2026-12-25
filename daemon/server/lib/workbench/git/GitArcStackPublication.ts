@@ -119,7 +119,7 @@ export default class GitArcStackPublication {
         } : {}),
       };
       const created = await store.createProposalCommit(result.tree, metadata);
-      proposalUpdates.push({ newValue: created.commit, oldValue: null, ref: await store.proposalRefName(identity.threadId, result.newId) });
+      proposalUpdates.push({ newValue: created.commit, oldValue: null, ref: store.proposalRefName(identity.threadId, result.newId) });
       replacements.set(result.newId, created.metadata);
       if (result.supersedesOriginal !== false) {
         await settle(proposal, { ...remapped, status: "superseded", supersededByProposalId: result.newId, supersededBySha: null, unavailableReason: null });
