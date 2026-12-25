@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default ThreadVisCommandItem: a vis call as one step line: a start or end opens into the document snapshotted at that
- *   moment, a state read or browser snapshot into what the agent read, a screenshot into the image the agent saw (its
+ *   moment, a state read or browser snapshot into what the agent read, a screenshot into every image the agent saw (its
  *   delivery is transcript-hidden, so this is its only place), and an MCP matcher test into its report and component image.
  * - ThreadVisSnapshotRow: the completed start or end step over its snapshot, shared with the user's card-end item.
  */
@@ -9,7 +9,7 @@
 
 import { useContext, useMemo, type ReactNode } from "react";
 import { ThreadReferenceSchema } from "workbench-shared/workbench/identity";
-import { parseVisScreenshotImage, parseVisSessionResult } from "workbench-shared/workbench/vis/vis-contract";
+import { parseVisScreenshotImages, parseVisSessionResult } from "workbench-shared/workbench/vis/vis-contract";
 import type { WorkbenchVisOperation } from "../../../workbench/thread/thread-command-matchers";
 import useWorkspaceObservation from "../../../workbench/app/use-workspace-observation";
 import WorkbenchWorkspaceContext from "../WorkbenchWorkspaceContext";
@@ -112,16 +112,20 @@ export default function ThreadVisCommandItem({ durationMs, operation, outcome, o
 }) {
   const result = parseVisSessionResult(output);
   const step = { action: operation.action, durationMs, path: operation.path, state: outcome };
-  const screenshot = (operation.action === "screenshot" || operation.action === "test" || operation.action === "match") && outcome === "completed"
-    ? parseVisScreenshotImage(output) : null;
+  const screenshots = (operation.action === "screenshot" || operation.action === "test" || operation.action === "match") && outcome === "completed"
+    ? parseVisScreenshotImages(output) : [];
   if (operation.action === "match" && outcome === "completed") {
     // A matcher test reports what each skill said, then shows the component it named.
     return <VisStep {...step} renderContent={() => <>
       <pre className="m-0 whitespace-pre-wrap break-words font-mono text-[0.8em] text-fg/muted">{output.replace(/^Image: .*$/mu, "").trim()}</pre>
-      {screenshot ? <ThreadTranscriptImage alt={`Component for ${operation.path}`} src={screenshot} /> : null}
+      {screenshots[0] ? <ThreadTranscriptImage alt={`Component for ${operation.path}`} src={screenshots[0]} /> : null}
     </>} />;
   }
-  if (screenshot) return <VisStep {...step} renderContent={() => <ThreadTranscriptImage alt={`Screenshot of ${operation.path}`} src={screenshot} />} />;
+  if (screenshots.length) {
+    return <VisStep {...step} renderContent={() => <div className="space-y-2">
+      {screenshots.map((src, index) => <ThreadTranscriptImage alt={`Screenshot ${index + 1} of ${operation.path}`} key={src + index} src={src} />)}
+    </div>} />;
+  }
   if ((operation.action === "read" || operation.action === "snapshot") && outcome === "completed") {
     return <VisStep {...step} renderContent={() => <pre className="m-0 whitespace-pre-wrap break-words font-mono text-[0.8em] text-fg/muted">{output.trim()}</pre>} />;
   }

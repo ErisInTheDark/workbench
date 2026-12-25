@@ -1,12 +1,13 @@
-/* No production exports. Protect the vis frame bridge: the app's palette, injected control state, page-set controls and parent-synced controls, which frame messages become control changes (own focused frame, bounded id and JSON), frame heights, forwarded reference drags, when an agent's check page counts as settled, the control overrides a check page hands its frame, and grade requests between them. */
+/* No production exports. Protect the vis frame bridge: the app's palette, injected control state, page-set controls and parent-synced controls, which frame messages become control changes (own focused frame, bounded id and JSON), frame heights, forwarded reference drags, when an agent's check page counts as settled, the control overrides a check page hands its frame, grade and layout requests between them, a sheet frame's focus, and how a sheet relays, sizes and settles its frames. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { VIS_MAX_CONTROL_VALUE_LENGTH } from "./vis-contract";
 import {
-  acceptVisFrameControl, frameVisDocument, hostVisFrame, readVisFrameHeight, readVisFrameReferenceDrag, VIS_REFERENCE_DRAG_THRESHOLD_PX, VIS_FRAME_GRADE_LIMIT_MS, VIS_FRAME_GRADE_REPORT_KIND,
-  VIS_FRAME_GRADE_REQUEST_KIND, VIS_FRAME_MAX_HEIGHT, VIS_FRAME_MIN_HEIGHT, VIS_FRAME_QUIET_MS, VIS_FRAME_SETTLE_LIMIT_MS,
-  VIS_HOST_GRADE_GLOBAL, VIS_HOST_SETTLED_GLOBAL, visFrameControlsMessage, visFrameThemeMessage, type VisFrameSettle,
+  acceptVisFrameControl, frameVisDocument, hostVisFrame, hostVisSheet, readVisFrameHeight, readVisFrameReferenceDrag, VIS_REFERENCE_DRAG_THRESHOLD_PX,
+  VIS_FRAME_GRADE_LIMIT_MS, VIS_FRAME_GRADE_REPORT_KIND, VIS_FRAME_GRADE_REQUEST_KIND, VIS_FRAME_LAYOUT_LIMIT_MS, VIS_FRAME_LAYOUT_REPORT_KIND,
+  VIS_FRAME_LAYOUT_REQUEST_KIND, VIS_FRAME_MAX_HEIGHT, VIS_FRAME_MIN_HEIGHT, VIS_FRAME_QUIET_MS, VIS_FRAME_SETTLE_LIMIT_MS,
+  VIS_HOST_GRADE_GLOBAL, VIS_HOST_LAYOUT_GLOBAL, VIS_HOST_SETTLED_GLOBAL, visFrameControlsMessage, visFrameThemeMessage, type VisFrameSettle,
 } from "./vis-frame";
 
 const control = (id: unknown, value: unknown) => ({ kind: "workbench-vis-control", id, value });
@@ -41,7 +42,13 @@ interface PageGlobals {
 }
 
 /** Runs the framed document's bridge script against a fake window, which is also the page's global scope, as in a frame. */
-function bridge(controls: Record<string, string>, options: Parameters<typeof frameVisDocument>[2] = {}) {
+function bridge(
+  controls: Record<string, string>,
+  options: Parameters<typeof frameVisDocument>[2] = {},
+  stories: Array<Record<string, string>> = [],
+  /** Gives the page a ResizeObserver and this content height, so it follows its height like a real frame. */
+  content: { height: number } | null = null,
+) {
   const framed = frameVisDocument("<!doctype html><p>page</p>", controls, options);
   const scripts = [...framed.matchAll(/<script>([\s\S]*?)<\/script>/gu)].map(match => match[1]!);
   const posted: unknown[] = [];
@@ -51,7 +58,11 @@ function bridge(controls: Record<string, string>, options: Parameters<typeof fra
     handlers.set(kind, [...handlers.get(kind) ?? [], handler]);
   };
   const attributes: Record<string, string> = {};
-  const documentElement = { setAttribute: (name: string, value: string) => { attributes[name] = value; } };
+  const documentElement = {
+    setAttribute: (name: string, value: string) => { attributes[name] = value; },
+    getBoundingClientRect: () => ({ height: content?.height ?? 0 }),
+  };
+  const observers: Array<() => void> = [];
   const mutations: Array<() => void> = [];
   const resources: Array<() => void> = [];
   const requests: Array<{ resolve(value: unknown): void; reject(error: unknown): void }> = [];
@@ -60,7 +71,12 @@ function bridge(controls: Record<string, string>, options: Parameters<typeof fra
     handlers.set(kind, (handlers.get(kind) ?? []).filter(other => other !== handler));
   };
   const window: Record<string, unknown> = {
-    addEventListener, removeEventListener, parent, document: { documentElement }, JSON, Object, Array, innerWidth: 400,
+    addEventListener, removeEventListener, parent, JSON, Object, Array, Math, innerWidth: 400, innerHeight: 48,
+    document: {
+      documentElement, addEventListener: () => undefined,
+      querySelectorAll: () => stories.map(attributes => ({ getAttribute: (name: string) => attributes[name] ?? null })),
+    },
+    ...(content ? { ResizeObserver: class { constructor(callback: () => void) { observers.push(callback); } observe() {} } } : {}),
     setTimeout: time.setTimeout, clearTimeout: time.clearTimeout,
     fetch: () => new Promise((resolve, reject) => { requests.push({ resolve, reject }); }),
     XMLHttpRequest: class {
@@ -73,8 +89,9 @@ function bridge(controls: Record<string, string>, options: Parameters<typeof fra
   };
   window.window = window;
   for (const script of scripts) runInNewContext(script, window);
-  const { audience, dragReference, grader, state } = window.wb as {
-    audience: string; dragReference: (event: object, reference: object) => void; grader: (grade: (() => Promise<unknown>) | null) => void; state: FakeState;
+  const { audience, dragReference, focus, grader, state, whenSized } = window.wb as {
+    audience: string; dragReference: (event: object, reference: object) => void; focus: string | null;
+    grader: (grade: (() => Promise<unknown>) | null) => void; state: FakeState; whenSized: (run: () => void) => void;
   };
   const dispatch = (kind: string, source: unknown = null, data: unknown = null) => handlers.get(kind)?.forEach(handler => handler({ source, data }));
   /** Delivers a DOM-shaped event to the page's window listeners. */
@@ -83,7 +100,11 @@ function bridge(controls: Record<string, string>, options: Parameters<typeof fra
     [...handlers.get(kind) ?? []].forEach(handler => (handler as unknown as (event: object) => void)(sent));
   };
   return {
-    attributes, audience, dragReference, fire, framed, grader, posted, state, parent, clock: time, dispatch, requests,
+    attributes, audience, dragReference, fire, focus, framed, grader, posted, state, parent, clock: time, dispatch, requests, whenSized,
+    /** The page's content changes size, so its observer reports. */
+    observe: () => observers.forEach(callback => callback()),
+    /** The card sets the frame's height. */
+    resizeTo: (height: number) => { window.innerHeight = height; dispatch("resize"); },
     page: window as unknown as PageGlobals,
     watching: mutations.length + resources.length > 0,
     mutate: () => mutations.forEach(callback => callback()),
@@ -93,20 +114,25 @@ function bridge(controls: Record<string, string>, options: Parameters<typeof fra
   };
 }
 
-/** Runs the check page's script, as the headless browser would. */
-function host(controls: Record<string, string> = {}) {
-  const script = /<script>([\s\S]*?)<\/script>/u.exec(hostVisFrame("http://127.0.0.1:4000/daemon/vis/x/live/", controls))![1]!;
+function fakeFrame() {
   const received: unknown[] = [];
   const loads: Array<() => void> = [];
-  const frame = {
+  return {
+    received, loads,
     contentWindow: { postMessage: (message: unknown) => received.push(message) },
-    style: {},
+    style: {} as { height?: string },
     addEventListener: (kind: string, handler: () => void) => { if (kind === "load") loads.push(handler); },
   };
+}
+
+/** Runs a check page's script over `count` frames, as the headless browser would. */
+function hostPage(html: string, count = 1) {
+  const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gu)].at(-1)![1]!;
+  const frames = Array.from({ length: count }, fakeFrame);
   let handlers: Array<(event: { source: unknown; data: unknown }) => void> = [];
   const time = clock();
   const page: Record<string, unknown> = {
-    document: { querySelector: () => frame },
+    document: { querySelector: () => frames[0], querySelectorAll: () => frames },
     addEventListener: (kind: string, handler: (typeof handlers)[number]) => { if (kind === "message") handlers.push(handler); },
     removeEventListener: (_kind: string, handler: (typeof handlers)[number]) => { handlers = handlers.filter(other => other !== handler); },
     setTimeout: time.setTimeout, clearTimeout: time.clearTimeout, Math, isFinite,
@@ -114,11 +140,20 @@ function host(controls: Record<string, string> = {}) {
   page.window = page;
   runInNewContext(script, page);
   return {
-    frame, clock: time, received,
-    load: () => loads.forEach(handler => handler()),
+    frames, clock: time, page,
     settled: page[VIS_HOST_SETTLED_GLOBAL] as Promise<VisFrameSettle>,
-    grade: page[VIS_HOST_GRADE_GLOBAL] as () => Promise<unknown>,
     deliver: (source: unknown, data: unknown) => handlers.forEach(handler => handler({ source, data })),
+  };
+}
+
+/** The single-frame check page. */
+function host(controls: Record<string, string> = {}) {
+  const { frames: [frame], clock: time, page, settled, deliver } = hostPage(hostVisFrame("http://127.0.0.1:4000/daemon/vis/x/live/", controls));
+  return {
+    frame: frame!, clock: time, received: frame!.received, settled, deliver,
+    load: () => frame!.loads.forEach(handler => handler()),
+    grade: page[VIS_HOST_GRADE_GLOBAL] as () => Promise<unknown>,
+    layout: page[VIS_HOST_LAYOUT_GLOBAL] as () => Promise<unknown>,
   };
 }
 
@@ -349,6 +384,101 @@ test("reference drags come only from the card's own frame, with a known kind and
   assert.equal(readVisFrameReferenceDrag({ fromOwnFrame: true, data: drag({ ...good, label: "x".repeat(201) }) }), null);
   assert.equal(readVisFrameReferenceDrag({ fromOwnFrame: true, data: { ...drag(good), phase: "teleport" } }), null);
   assert.equal(readVisFrameReferenceDrag({ fromOwnFrame: true, data: { ...drag(good), width: 0 } }), null, "no width, no way to place it");
+});
+
+test("a frame reports its stories to the check page: each one's questions with their current picks, its states and its view", () => {
+  const { deliver, parent, posted } = bridge({ look: "\"card\"", gone: "\"removed\"", "story-view:code": "\"menu open\"" }, { audience: "agent" }, [{
+    "data-vis-story": "code", "data-vis-title": "you open a code file", "data-vis-states": JSON.stringify(["menu open"]),
+    "data-vis-questions": JSON.stringify([
+      { id: "look", label: "look", values: ["row", "card"] },
+      { id: "gone", label: "gone", values: ["a", "b"] },
+      { id: "empty", label: "empty", values: [] },
+    ]),
+  }, { "data-vis-story": "bare" }]);
+  const request = { kind: VIS_FRAME_LAYOUT_REQUEST_KIND };
+  deliver({}, request);
+  assert.deepEqual(posted, [], "only the check page may ask");
+  deliver(parent, request);
+  assert.deepEqual(asData(posted), [{ kind: VIS_FRAME_LAYOUT_REPORT_KIND, stories: [
+    { id: "code", title: "you open a code file", view: "menu open", states: ["menu open"], questions: [
+      { id: "look", label: "look", values: ["row", "card"], picked: "card" },
+      { id: "gone", label: "gone", values: ["a", "b"], picked: "a" },
+    ] },
+    { id: "bare", title: "bare", view: null, states: [], questions: [] },
+  ] }]);
+});
+
+test("the check page's layout takes its own frame's stories, or nothing at the limit", async () => {
+  const answered = host();
+  const answer = answered.layout();
+  assert.deepEqual(asData(answered.received), [{ kind: VIS_FRAME_LAYOUT_REQUEST_KIND }]);
+  answered.deliver({}, { kind: VIS_FRAME_LAYOUT_REPORT_KIND, stories: [{ id: "stranger" }] });
+  answered.deliver(answered.frame.contentWindow, { kind: VIS_FRAME_LAYOUT_REPORT_KIND, stories: [{ id: "code" }] });
+  assert.deepEqual(asData(await answer), [{ id: "code" }]);
+
+  const silent = host();
+  const nothing = silent.layout();
+  silent.clock.advance(VIS_FRAME_LAYOUT_LIMIT_MS);
+  assert.equal(await nothing, null);
+});
+
+test("a sheet frame knows the story it focuses; other pages focus none", () => {
+  assert.equal(bridge({}, { audience: "agent", focus: "code" }).focus, "code");
+  assert.equal(bridge({}).focus, null);
+});
+
+test("a sheet hands each frame its own overrides, sizes each by its own height, and settles once every frame has", async () => {
+  const html = hostVisSheet([
+    { label: "as picked", url: "http://127.0.0.1:4000/a", controls: {} },
+    { label: "look: card", url: "http://127.0.0.1:4000/b", controls: { look: "\"card\"" } },
+  ], { columns: 2, width: 870 });
+  const sheet = hostPage(html, 2);
+  const [picked, card] = sheet.frames as [ReturnType<typeof fakeFrame>, ReturnType<typeof fakeFrame>];
+  [picked, card].forEach(frame => frame.loads.forEach(handler => handler()));
+  assert.deepEqual(asData(picked.received), []);
+  assert.deepEqual(asData(card.received), [visFrameControlsMessage({ look: "\"card\"" })]);
+  sheet.deliver(card.contentWindow, height(300));
+  assert.deepEqual([picked.style.height, card.style.height], [undefined, "300px"]);
+
+  let done: VisFrameSettle | null = null;
+  void sheet.settled.then(result => { done = result; });
+  sheet.deliver(picked.contentWindow, SETTLED);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(done, null, "one frame is still settling");
+  sheet.deliver(card.contentWindow, SETTLED);
+  assert.equal(await sheet.settled, "quiet");
+
+  const slow = hostPage(html, 2);
+  slow.deliver(slow.frames[0]!.contentWindow, SETTLED);
+  slow.clock.advance(VIS_FRAME_SETTLE_LIMIT_MS);
+  assert.equal(await slow.settled, "busy");
+});
+
+test("a framed page runs whenSized work only once the card has grown the frame to its content, capped at the frame's bounds", () => {
+  const page = bridge({}, {}, [], { height: 320 });
+  const ran: string[] = [];
+  page.whenSized(() => ran.push("menu"));
+  page.observe();
+  assert.deepEqual([...ran], []);
+  page.resizeTo(200);
+  assert.deepEqual([...ran], []);
+  page.resizeTo(320);
+  assert.deepEqual([...ran], ["menu"]);
+  page.whenSized(() => ran.push("again"));
+  assert.deepEqual([...ran], ["menu", "again"]);
+
+  const tall = bridge({}, {}, [], { height: VIS_FRAME_MAX_HEIGHT * 2 });
+  tall.observe();
+  tall.resizeTo(VIS_FRAME_MAX_HEIGHT);
+  let capped = false;
+  tall.whenSized(() => { capped = true; });
+  assert.equal(capped, true);
+});
+
+test("a page that cannot follow its height runs whenSized work at once", () => {
+  let ran = false;
+  bridge({}).whenSized(() => { ran = true; });
+  assert.equal(ran, true);
 });
 
 test("frame heights come only from the card's own frame and stay within bounds", () => {

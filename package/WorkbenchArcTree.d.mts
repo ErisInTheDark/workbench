@@ -6,7 +6,7 @@
  * - WorkbenchArcTreeRepository: one repository's daemon view: HEAD, other threads' held paths and the baseline holding their bytes.
  * - WorkbenchArcTreeNodeEnvironmentOptions: base environment and manifest parent directory for Node children.
  * - default WorkbenchArcTree: the worktree as the calling agent thread (or a chosen view) builds it, readable in process
- *   and by Node children, taking in paths other threads claim after it loads; the plain filesystem outside agent threads
+ *   and by Node children, naming the paths other threads hold, taking in paths other threads claim after it loads; the plain filesystem outside agent threads
  *   without a chosen view, or when the daemon view fails.
  */
 /** A thread's view by id (as `views()` lists them), or `"base"`: every thread's live claims held back at plain HEAD. */
@@ -94,6 +94,8 @@ export default class WorkbenchArcTree implements AsyncDisposable {
   readFile(path: string): Promise<Buffer>;
   readFile(path: string, encoding: BufferEncoding): Promise<string>;
   exists(path: string): boolean;
+  /** Whether another thread holds the path in this view, counting claims since the load; builds leave such paths unwatched. */
+  holds(path: string): boolean;
   /** Takes in paths other threads claimed since the last check, at the loaded baseline; true when `files` grew. */
   syncClaims(): boolean;
   /**

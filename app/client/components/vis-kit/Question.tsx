@@ -13,6 +13,7 @@
  *   synced open state lives under, so a vis can open or close it when a pick changes.
  * - QuestionGroup: lays out one story's questions, stacked or in a row, or shrunk to their current picks on one line.
  * - questionIds: the ids of the Questions a questions node holds, through fragments.
+ * - questionOptions: the id, label and option values of each options Question a questions node holds, for agent sheets.
  * - useLockedCount: how many of the given question ids the user has locked.
  */
 import { Children, createContext, Fragment, isValidElement, useCallback, useContext, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
@@ -285,12 +286,25 @@ export function questionSectionStateId(id: string) {
   return `question-section:${id}`;
 }
 
-export function questionIds(node: ReactNode): string[] {
+type QuestionProps = Parameters<typeof Question>[0];
+
+function questionElements(node: ReactNode): QuestionProps[] {
   return Children.toArray(node).flatMap(child => {
-    if (!isValidElement<{ children?: ReactNode; id: string }>(child)) return [];
-    if (child.type === Fragment || child.type === QuestionSection) return questionIds(child.props.children);
-    return child.type === Question ? [child.props.id] : [];
+    if (!isValidElement<{ children?: ReactNode }>(child)) return [];
+    if (child.type === Fragment || child.type === QuestionSection) return questionElements(child.props.children);
+    return child.type === Question ? [child.props as QuestionProps] : [];
   });
+}
+
+export function questionIds(node: ReactNode): string[] {
+  return questionElements(node).map(question => question.id);
+}
+
+/** Each options Question a questions node holds, through fragments and sections: its id, label and option values; sliders are left out. */
+export function questionOptions(node: ReactNode): Array<{ id: string; label: string; values: string[] }> {
+  return questionElements(node).flatMap(question => "options" in question
+    ? [{ id: question.id, label: question.label, values: question.options.map(([value]) => value) }]
+    : []);
 }
 
 const NO_SUBSCRIPTION = () => () => {};

@@ -2,7 +2,7 @@
  * Exports:
  * - default WorkbenchArcTree: the worktree as the calling agent thread builds it (other threads' held paths at the
  *   caller's arc baseline, everything else from disk), or as an explicitly chosen view (a listed thread's, or the base
- *   view holding every thread's claims at HEAD) for processes outside agent threads, with in-process reads, a Node
+ *   view holding every thread's claims at HEAD) for processes outside agent threads, with in-process reads, held-path checks, a Node
  *   child-process environment and a listing of the threads whose views exist.
  *   Loads by hashing held files on disk and receiving only the baseline bytes that differ, as an arc-held frame; it
  *   holds the exact disk bytes it hashed for the rest, so a sibling's later edit never shows through. Older daemons
@@ -262,6 +262,11 @@ export default class WorkbenchArcTree {
       if (!this.#held.has(key)) return onDisk;
     }
     return this.#held.get(key) !== null;
+  }
+
+  holds(target) {
+    this.syncClaims();
+    return this.#held.has(arcTreePathKey(path.resolve(this.cwd, target)));
   }
 
   /** Takes in paths other threads claimed since the last check, at the loaded baseline; true when any joined. */

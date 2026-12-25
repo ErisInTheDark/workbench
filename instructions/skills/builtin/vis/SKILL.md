@@ -103,7 +103,7 @@ unsandboxed, so they never saw it. Pages now load from a dedicated vis origin th
 picks into a context by hand; users could not tell what each row of tabs asked. -->
 - Kit (`workbench/kit`):
   - layout: `Section`, `Compare` (columns 2-4), `Stat`, `Table`, `Swatch`, `Callout` (Markdown in thread notice style)
-  - stories and questions: `Story title description? questions? tuning? layout?="row"|"side"` (children = the mockup, drawn in a framed stage under the story's collapsible questions, then its tuning sliders, closed by default; users fold finished stories; `row` puts questions side by side, `side` beside the mockup, narrow frames stack); `Question id label options|range` (`options`: `[value, label, hint?]` tuples, read with `useVisVariant(id, variants)`, `display="menu"` for long lists; group many in `QuestionSection id label`, open state `question-section:<id>`; `range`: `{ min, max, step, initial, unit? }` for continuous values, read with `useVisValue(id, initial)`); `Options label id?` wrapping `Option title value? hint?` (children = that option's full-size preview)
+  - stories and questions: `Story id? title description? questions? tuning? states? layout?="row"|"side"` (one story per page, with previous, next and a story picker; children = the mockup, drawn in a framed stage under the story's collapsible questions, then its tuning sliders, closed by default; `states`: `{ name, render? | act?(stage) }` tabs beside the playable Demo; `row` puts questions side by side, `side` beside the mockup, narrow frames stack); `Question id label options|range` (`options`: `[value, label, hint?]` tuples, read with `useVisVariant(id, variants)`, `display="menu"` for long lists; group many in `QuestionSection id label`, open state `question-section:<id>`; `range`: `{ min, max, step, initial, unit? }` for continuous values, read with `useVisValue(id, initial)`); `Options label id?` wrapping `Option title value? hint?` (children = that option's full-size preview)
   - Workbench UI: `Disclosure`, `MarkdownRender`, `IconButton`, `PrimaryButton`, `RadioRow`, `{...tooltip(content, options?)}` (hover content, spread on the element), `PressDragMenu`, `PressDragSlider`, `StepSlider`, `OptionCards`/`OptionCard`, `FormSection`, `Tabs`/`Tab`, `ShareList`, `Sparkline`, `StreamChart`, `LineChart`, `Skeleton`, all icons (`XIcon`, ...), `SvgIcon size? mode?="stroke"|"fill" viewBox?` for other icons (children = paths)
   - state: `useVisState(id, initial)`
 - Transcript (`workbench/kit/thread`): `ThreadPreview items matchers? components?`, real Workbench transcript from render-lab shorthand items (command strings, `{ type: "userMessage" | "agentMessage", text }`, `{ type: "mcpToolCall", server, tool, arguments, result?, status?, error? }`); pass a skill's matcher files and components to preview its MCP calls. Your checks show every card and step open unless `asUser`; the user's view stays collapsed like the app
@@ -126,10 +126,13 @@ questions to stories; `Story` owns them, collapses them, and frames the mockup a
 
 - One `Question` per design question (layout, wording, size, when it collapses): independent questions never share one, and one question never splits across several. Every combination must render coherently.
 - A question whose answers are whole previews: one `Options` set. Previews real, not placeholder boxes.
-- Several similar things (stories, screens, states): one `Story` each, one after another down the page. Each story's `questions` holds every question it is judged by, with ids shared across stories, so a pick anywhere switches every one; never park questions outside a story. Never grid alternatives side by side; never make the things themselves tabs.
+- Several similar things (stories, screens, states): one `Story` each; the vis pages through them. Each story's `questions` holds every question it is judged by, with ids shared across stories, so a pick anywhere switches every one; never park questions outside a story. Never grid alternatives side by side; never make the things themselves tabs.
 - Each option changes what the user sees or does; relabelled or reordered copies of one design are one option.
 - Each section shows a distinct real state of its thing, reached through fake data, route or the user's own interaction, and every option visibly changes at least one section; add the section that shows it; cut sections no option changes. Same preview with another caption is a failure.
 - Surfaces start as the app starts them (collapsed where it collapses). Changes over time (live updates, animation) get a replay or step control on each story.
+<!-- Agents could only see moments behind an interaction (open menus, hover cards) by scripting clicks per check, so they
+skipped them and handed over menus they never looked at. States bake each moment into the story once. -->
+- Moments reached only by interacting (an open menu, a hover card, mid-drag) are Story `states`: Demo stays playable, each state is what checks show.
 - Outer tabs (an `Options` around the page) only for genuinely separate mockups or states (empty, error, held key).
 <!-- Users tuning layout got binary size picks, padding sliders that missed the gap they meant, and margins nobody could
 reach; each round added one control after an angry note. Separate per-state sets for hover, focus and filled made the
@@ -147,9 +150,9 @@ unlocked questions again until the user complained, then added the bare minimum.
 <!-- Checks used to show only the user's picks, painted blank past the first screen and opened every transcript card, so
 agents handed over unchecked options, inverted light modes and noise the user saw collapsed. Users asked for real
 review passes before each handoff. -->
-**Hard rule: hand over only polished rounds.** Check every option of every question on every story, in light and dark, as the user sees it, against their notes and neighbouring product UI (alignment, widths, spacing, contrast, icons, redundancy). Fix, then check again; say in chat what you could not check.
+**Hard rule: hand over only polished rounds.** Check every option of every question on every story, in light and dark, as the user sees it, against their notes and neighbouring product UI (alignment, widths, spacing, contrast, icons, redundancy). Fix, then check again. A state no check shows is a tooling gap: fix the vis tools if the project owns them, else tell the user; never skip it.
 
-- `wb vis screenshot <path>`: whole-page image of current render, sent to you; user sees it only inside that call's row. `wb vis snapshot <path>`: accessibility tree.
+- `wb vis screenshot <path>`: per story and scheme, one sheet showing it as picked, under each other option of its questions and in each other view (states, or Demo), sent to you; user sees them only inside that call's row. `--story` and `colorScheme` narrow it. `wb vis snapshot <path>`: accessibility tree, every story stacked.
 <!-- Agents graded their own rounds in checklist proofs that described compliance the vis did not have (options changing
 nothing on screen, stories no option touched). The page measures itself instead; notes, not refusals, by user choice. -->
 - Screenshots end with grade notes measured in the page: options changing nothing visible, look-alike options, stories no option changes, and changes since the user's last `wb vis read`. They measure visibility only; still judge whether each option is a design the user would want to pick.
@@ -157,7 +160,7 @@ nothing on screen, stories no option touched). The page measures itself instead;
 - Both run in the session's headless Browse session (`vis-…`, 870px wide: vis panel's widest), opened with the vis, stopped when it ends.
 <!-- Agents "fixed" a radius three times from screenshots: the theme scaled rounded-* by a corner factor, invisible at
 screenshot resolution. The vis session's frame is cross-origin, so its own Browse session cannot read styles. -->
-- Pixel details (radii, gaps, margins, hover states) need measured computed styles; screenshots are too coarse and theme utilities may scale values. Open the vis frame's URL in your own Browse session; read `getComputedStyle`, hover with `mouse hover <x> <y>`.
+- Pixel details (radii, gaps, margins, hover states) need measured computed styles; screenshots are too coarse and theme utilities may scale values. Open the vis frame's URL in your own Browse session (it never syncs the user's picks); read `getComputedStyle`, hover with `mouse hover <x> <y>`.
 - Blank render means a runtime error: wrap frames in an error boundary that prints it. A blank page with no boundary output means a module-level throw: move fixture setup into a component.
 - Build/CSS failures show on card and in `wb vis start` output; fix and save.
 
@@ -225,4 +228,5 @@ Root `.wb.json` (JSON schema: `wb.schema.json` in the `@inthedark/wb` package):
 - `css` prints CSS to stdout; inserted as leading `<style>`.
 - `build` prints JSON `{ "document": "<!doctype html>...", "inputs": ["relative/or/absolute/paths"] }`: whole page, which may load build-root files by relative URL; `inputs` = files read, watched for re-render (`node_modules` ignored).
 - Build script: bundle in memory (esbuild `write: false`), mount default export into page, inline Tailwind output; escape `</script`, `<script`, `<!--` in inlined JS. Workbench's `scripts/vis-build.mts` is a reference.
+- Node build scripts: read sources through `WorkbenchArcTree.load()` from `@inthedark/wb` (`readFile`; esbuild `onLoad` returning contents) and drop `holds(path)` inputs, so other threads' edits neither show nor rebuild. Builds without Node read the disk.
 - Invalid entries are ignored individually; the error names them.

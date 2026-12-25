@@ -5,8 +5,9 @@
  * - VisDocumentTarget: a throwaway document, such as a skill component preview, with no session behind it.
  * - VisGradeOutcome: what a live vis graded about itself after a screenshot.
  * - default WorkbenchVisBrowse: own each vis session's headless Browse session: keep its page framing the session's
- *   served render in the card's sandbox, open it, return a snapshot or whole-height screenshot of it once it settles
- *   (optionally under a VisCheckView) with the page's own grade for plain screenshots, and stop it with the vis.
+ *   served render in the card's sandbox, open it, return a snapshot of it once it settles, or screenshots: one sheet per
+ *   story and colour scheme showing every option and state it asks (a whole-page image for pages without Stories),
+ *   optionally under a VisCheckView, with the page's own grade for checks of the user's picks; and stop it with the vis.
  *   Throwaway documents get a standalone page instead.
  */
 import { mkdir, rm, writeFile } from "node:fs/promises";
@@ -15,12 +16,16 @@ import { pathToFileURL } from "node:url";
 import { z } from "workbench-shared/schema";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchBrowseAgentScriptInlineRequest, WorkbenchBrowseCommandResponse } from "workbench-shared/types";
-import { formatVisScreenshotResult, visBrowseSessionName, type VisCheckView, type VisColorScheme } from "workbench-shared/workbench/vis/vis-contract";
 import {
-  frameVisDocument, hostVisFrame, VIS_FRAME_MAX_HEIGHT, VIS_FRAME_SETTLE_LIMIT_MS, VIS_HOST_GRADE_GLOBAL, VIS_HOST_SETTLED_GLOBAL, type VisFrameSettle,
+  formatVisScreenshotResult, formatVisSheetResult, visBrowseSessionName, type VisCheckView, type VisColorScheme,
+} from "workbench-shared/workbench/vis/vis-contract";
+import {
+  frameVisDocument, hostVisFrame, hostVisSheet, VIS_FRAME_LAYOUT_LIMIT_MS, VIS_FRAME_MAX_HEIGHT, VIS_FRAME_SETTLE_LIMIT_MS, VIS_HOST_GRADE_GLOBAL,
+  VIS_HOST_LAYOUT_GLOBAL, VIS_HOST_SETTLED_GLOBAL, type VisFrameSettle,
 } from "workbench-shared/workbench/vis/vis-frame";
 import { VisGradeReportSchema, type VisGradeReport } from "workbench-shared/workbench/vis/vis-grade";
-import { daemonVisPath, VIS_AUDIENCE_PARAM, VIS_CHECK_PARAM, VIS_REVISION_PARAM } from "workbench-shared/workbench/vis/vis-url";
+import { VisLayoutSchema, visSheets, type VisLayout, type VisSheet } from "workbench-shared/workbench/vis/vis-sheet";
+import { daemonVisPath, VIS_AUDIENCE_PARAM, VIS_CHECK_PARAM, VIS_FOCUS_PARAM, VIS_REVISION_PARAM } from "workbench-shared/workbench/vis/vis-url";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 
 export interface VisBrowsePort {
@@ -56,7 +61,11 @@ export interface VisGradeOutcome {
  * status panel's 1px borders and the card's 0.75rem side padding.
  */
 const FRAME_WIDTH = 870;
-const VIEWPORT = `viewport ${FRAME_WIDTH} ${FRAME_WIDTH}`;
+
+/** The colour scheme and viewport a load or capture states; the session keeps both between scripts. */
+function sized(width: number, height: number, colorScheme: VisColorScheme | undefined) {
+  return `emulate color-scheme ${colorScheme ?? "clear"}\nviewport ${width} ${height}`;
+}
 
 function message(error: unknown) {
   return (error instanceof Error ? error.message : String(error)).slice(0, 500);
@@ -111,13 +120,25 @@ export default class WorkbenchVisBrowse {
   /**
    * Reopens the current render each time, since the page may have re-rendered since the last check, and captures it
    * once it settles, so a page still booting is never mistaken for the result. `view` changes only this check's page.
-   * Screenshots of the user's own picks then ask the page to grade itself; other checks never do.
+   * Screenshots of the user's own picks then ask the page to grade itself; other checks never do. A screenshot of a
+   * page with Stories captures one sheet per story and colour scheme (see visSheets); a page without any, the whole page.
    */
   async inspect(target: VisBrowseTarget, kind: "snapshot" | "screenshot", view: VisCheckView = {}): Promise<{ output: string; grade: VisGradeOutcome | null }> {
-    const output = await this.#check(target, this.#hostPage(target, view), kind, true, view.colorScheme);
-    const graded = kind === "screenshot" && !Object.keys(view.controls ?? {}).length;
-    // A failed grade must not cost the screenshot already taken.
-    return { output, grade: graded ? await this.#grade(target).catch((error: unknown) => ({ report: null, error: message(error) })) : null };
+    if (kind === "snapshot") return { output: await this.#check(target, this.#hostPage(target, view), kind, true, view.colorScheme), grade: null };
+    // Without Stories the whole page is the capture, in the asked scheme; with them, sheets reload it in each scheme.
+    await this.#load(target, this.#hostPage(target, view), `Screenshotting vis of ${target.path}`, view.colorScheme);
+    const settled = await this.#settle(target);
+    const layout = await this.#layout(target);
+    if (view.stories?.length && !layout.length) throw new Error(`${target.path} has no Stories to pick from.`);
+    const whole = layout.length ? null : await this.#capture(target, kind, settled, view.colorScheme);
+    // A failed grade must not cost the screenshots.
+    const grade = Object.keys(view.controls ?? {}).length ? null : await this.#grade(target).catch((error: unknown) => ({ report: null, error: message(error) }));
+    if (whole !== null) return { output: whole, grade };
+    const { sheets, unmatched } = visSheets(layout, view.stories);
+    if (unmatched.length) {
+      throw new Error(`No story of ${target.path} has the id or title ${unmatched.map(name => JSON.stringify(name)).join(", ")}; its stories: ${layout.map(story => JSON.stringify(story.title)).join(", ")}.`);
+    }
+    return { output: await this.#sheets(target, sheets, view), grade };
   }
 
   /** Screenshots a document on a standalone page, with no network and no session to serve it. */
@@ -143,24 +164,77 @@ export default class WorkbenchVisBrowse {
     if (options.strict && failures.length) throw new AggregateError(failures, "Vis browser cleanup failed.");
   }
 
-  #hostPage(target: VisBrowseTarget, view: VisCheckView = {}) {
+  #frameUrl(target: VisBrowseTarget, view: VisCheckView, focus: string | null = null) {
     const origin = this.#visOrigin();
     if (!origin) throw new Error("Vis browser checks are unavailable until the daemon's vis listener is up.");
     const url = new URL(daemonVisPath(target.sessionId, "live"), origin);
     url.searchParams.set(VIS_AUDIENCE_PARAM, view.asUser ? "user" : "agent");
     url.searchParams.set(VIS_CHECK_PARAM, "1");
     url.searchParams.set(VIS_REVISION_PARAM, String(target.revision));
-    return hostVisFrame(url.href, view.controls);
+    if (focus !== null) url.searchParams.set(VIS_FOCUS_PARAM, focus);
+    return url.href;
+  }
+
+  #hostPage(target: VisBrowseTarget, view: VisCheckView = {}) {
+    return hostVisFrame(this.#frameUrl(target, view), view.controls);
   }
 
   /**
-   * The check runs as its own one-line script: a script's output joins every line's JSON, so only a single line parses
-   * as one value.
+   * Each sheet loads as its own page, once per colour scheme (frames follow the page's), and is captured at its full size
+   * once every frame has settled; the check's own overrides apply under each frame's.
    */
+  async #sheets(target: VisBrowseTarget, sheets: readonly VisSheet[], view: VisCheckView) {
+    const schemes: readonly VisColorScheme[] = view.colorScheme ? [view.colorScheme] : ["light", "dark"];
+    const captured: Parameters<typeof formatVisSheetResult>[1][number][] = [];
+    const notes = new Set<string>();
+    for (const sheet of sheets) {
+      const html = hostVisSheet(sheet.frames.map(frame => ({
+        label: frame.label, url: this.#frameUrl(target, view, sheet.id), controls: { ...view.controls, ...frame.controls },
+      })), { columns: sheet.frames.length > 1 ? 2 : 1, width: FRAME_WIDTH });
+      for (const colorScheme of schemes) {
+        const summary = `Screenshotting story ${sheet.title} of vis ${target.path} in ${colorScheme}`;
+        await this.#load(target, html, summary, colorScheme);
+        const size = await this.#settleSheet(target);
+        if (size.settled === "busy") notes.add(`Some frames of ${JSON.stringify(sheet.title)} were still changing after ${VIS_FRAME_SETTLE_LIMIT_MS / 1_000}s; they may be mid-update.\n`);
+        if (size.tallest >= VIS_FRAME_MAX_HEIGHT) notes.add(`${JSON.stringify(sheet.title)} is taller than the ${VIS_FRAME_MAX_HEIGHT}px frame; only its top shows, for you and the user.\n`);
+        captured.push({ title: sheet.title, colorScheme, frames: sheet.frames.map(frame => frame.label), imageUrl: await this.#sizedScreenshot(target, size, colorScheme, summary) });
+      }
+    }
+    return `${formatVisSheetResult(target.path, captured)}${[...notes].join("")}`;
+  }
+
+  /** The sheet page's own report of every frame settling, then its full size and its tallest frame. */
+  async #settleSheet(target: BrowseOwner) {
+    // The body shrink-wraps the grid; the root's scroll size never drops below the viewport, so it cannot size one.
+    const script = `\`\`\`js\nconst settled = await window.${VIS_HOST_SETTLED_GLOBAL};\nconst sheet = document.body.getBoundingClientRect();\n`
+      + `return { settled, width: Math.ceil(sheet.width), height: Math.ceil(sheet.height), `
+      + `tallest: Math.max(0, ...[...document.querySelectorAll("iframe")].map(frame => Math.ceil(frame.getBoundingClientRect().height))) };\n\`\`\``;
+    const stdout = await this.#script(target, script, `Waiting for a sheet of ${target.path} to settle`);
+    const size = z.number().int().nonnegative();
+    const schema = z.object({ result: z.object({ settled: z.enum(["quiet", "busy"]), width: size, height: size, tallest: size }) });
+    const result = conformToZodSchema(schema, JSON.parse(stdout));
+    if (!result.success || result.discardedPaths.length || result.repairedPaths.length) throw new Error("The vis sheet page never said whether it settled.");
+    return result.data.result;
+  }
+
+  /** The loaded check page's stories, as its frame reports them; a frame that never answers fails the check. */
+  async #layout(target: BrowseOwner): Promise<VisLayout> {
+    const stdout = await this.#script(target, `\`\`\`js\nreturn await window.${VIS_HOST_LAYOUT_GLOBAL}();\n\`\`\``, `Reading the stories of vis ${target.path}`);
+    const answer = conformToZodSchema(z.object({ result: VisLayoutSchema.nullable() }), JSON.parse(stdout));
+    if (!answer.success || answer.discardedPaths.length || answer.repairedPaths.length) throw new Error("The vis page reported its stories in an unreadable shape.");
+    if (answer.data.result === null) throw new Error(`The vis page never reported its stories within ${VIS_FRAME_LAYOUT_LIMIT_MS / 1_000}s.`);
+    return answer.data.result;
+  }
+
   async #check(target: BrowseOwner, html: string, kind: "snapshot" | "screenshot", framed: boolean, colorScheme?: VisColorScheme) {
     const verb = kind === "snapshot" ? "Snapshotting" : "Screenshotting";
     await this.#load(target, html, `${verb} vis of ${target.path}`, colorScheme);
-    const settled = framed ? await this.#settle(target) : null;
+    return await this.#capture(target, kind, framed ? await this.#settle(target) : null, colorScheme);
+  }
+
+  /** Captures the loaded page; `settled` is its frame's settling, or null for a standalone page. */
+  async #capture(target: BrowseOwner, kind: "snapshot" | "screenshot", settled: { result: VisFrameSettle; height: number } | null, colorScheme: VisColorScheme | undefined) {
+    const verb = kind === "snapshot" ? "Snapshotting" : "Screenshotting";
     const notes = [
       settled?.result === "busy" ? `The page was still changing after ${VIS_FRAME_SETTLE_LIMIT_MS / 1_000}s; this capture may be mid-update.\n` : "",
       settled && settled.height >= VIS_FRAME_MAX_HEIGHT
@@ -175,15 +249,29 @@ export default class WorkbenchVisBrowse {
       }
       return `${result.data.tree}\n${notes}`;
     }
-    // Chromium leaves a cross-origin frame unpainted below the viewport during full-page capture, so the viewport grows
-    // to hold the whole frame and a plain capture takes it.
-    if (settled) await this.#script(target, `viewport ${FRAME_WIDTH} ${Math.max(FRAME_WIDTH, settled.height)}`, `Sizing vis of ${target.path}`);
-    const stdout = await this.#script(target, settled ? "screenshot" : "screenshot --full-page", `${verb} vis of ${target.path}`);
-    const result = conformToZodSchema(z.object({ assetUrl: z.string().min(1) }), JSON.parse(stdout));
-    if (!result.success || result.discardedPaths.length || result.repairedPaths.length) {
-      throw new Error("Browse screenshot did not return an image.");
-    }
-    return `${formatVisScreenshotResult(target.path, result.data.assetUrl)}${notes}`;
+    const imageUrl = settled
+      ? await this.#sizedScreenshot(target, { width: FRAME_WIDTH, height: Math.max(FRAME_WIDTH, settled.height) }, colorScheme, `${verb} vis of ${target.path}`)
+      : await this.#screenshot(target, "screenshot --full-page", `${verb} vis of ${target.path}`);
+    return `${formatVisScreenshotResult(target.path, imageUrl)}${notes}`;
+  }
+
+  /**
+   * Chromium leaves a cross-origin frame unpainted below the viewport during full-page capture, so the viewport grows to
+   * hold the whole page and a plain capture takes it, in one script.
+   */
+  async #sizedScreenshot(target: BrowseOwner, size: { width: number; height: number }, colorScheme: VisColorScheme | undefined, summary: string) {
+    return await this.#screenshot(target, `${sized(size.width, size.height, colorScheme)}\nscreenshot`, summary);
+  }
+
+  /** The stored image of a script ending in a screenshot; a script's output joins each line's pretty JSON, so the last one is the capture's. */
+  async #screenshot(target: BrowseOwner, script: string, summary: string) {
+    const stdout = await this.#script(target, script, summary);
+    const last = stdout.trim().split(/\n(?=\{)/u).at(-1) ?? "";
+    let parsed: unknown = null;
+    try { parsed = JSON.parse(last); } catch { /* reported below */ }
+    const result = conformToZodSchema(z.object({ assetUrl: z.string().min(1) }), parsed);
+    if (!result.success || result.discardedPaths.length || result.repairedPaths.length) throw new Error("Browse screenshot did not return an image.");
+    return result.data.assetUrl;
   }
 
   /**
@@ -239,7 +327,7 @@ export default class WorkbenchVisBrowse {
    */
   async #load(target: BrowseOwner, html: string, summary: string, colorScheme?: VisColorScheme) {
     await this.#writePage(target.sessionId, html);
-    const script = `open ${pathToFileURL(this.#page(target.sessionId)).href} --headless\n${VIEWPORT}\nemulate color-scheme ${colorScheme ?? "clear"}`;
+    const script = `open ${pathToFileURL(this.#page(target.sessionId)).href} --headless\n${sized(FRAME_WIDTH, FRAME_WIDTH, colorScheme)}`;
     await this.#script(target, script, summary);
   }
 

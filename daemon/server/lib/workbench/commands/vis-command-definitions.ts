@@ -1,9 +1,9 @@
 /*
  * Exports:
- * - WorkbenchVisRequestSchema: validate a managed caller's vis session, check (with its control overrides, colour scheme
- *   and user's-eye view), component markup check or MCP matcher check.
+ * - WorkbenchVisRequestSchema: validate a managed caller's vis session, check (with its control overrides, colour scheme,
+ *   user's-eye view and, for screenshots, stories), component markup check or MCP matcher check.
  * - visMatchSubject: the sample call or batch of delivered events a matcher check asks about.
- * - visCheckView: a check request's view for the vis page: overrides as the JSON text it holds, colour scheme, user's eye.
+ * - visCheckView: a check request's view for the vis page: overrides as the JSON text it holds, colour scheme, user's eye, stories.
  * - WORKBENCH_VIS_COMMANDS: `wb vis start|end|read|snapshot|screenshot|test|match`, deferred: most threads never use vis, so
  *   its tools stay out of every thread's preloaded MCP list and the /vis and skill-extensions skills teach them when needed.
  */
@@ -64,29 +64,37 @@ export function visMatchSubject(input: MatchInput): SkillMcpMatcherSubject {
     status: input.status ?? "completed", error: input.error ?? null, result: input.result ?? null,
   } };
 }
-/** One check's control values (by control id, as the page would set them), colour scheme and user's-eye view. */
+/** One check's control values (by control id, as the page would set them), colour scheme, user's-eye view and stories. */
 const checkView = {
   controls: z.record(VisControlIdSchema, json).optional(),
   colorScheme: VisColorSchemeSchema.optional(),
   asUser: z.boolean().optional(),
 };
+const screenshotView = { ...checkView, stories: z.array(z.string().trim().min(1).max(200)).min(1).max(50).optional() };
 export const WorkbenchVisRequestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.enum(["start", "end", "read"]), path: visPath, project: visProject.optional(), ...caller }).strict(),
-  z.object({ action: z.enum(["snapshot", "screenshot"]), path: visPath, ...checkView, ...caller }).strict(),
+  z.object({ action: z.literal("snapshot"), path: visPath, ...checkView, ...caller }).strict(),
+  z.object({ action: z.literal("screenshot"), path: visPath, ...screenshotView, ...caller }).strict(),
   z.object({ action: z.literal("test"), markup, ...caller }).strict(),
   z.object({ ...matchFields, action: z.literal("match"), ...caller }).strict().refine(isOneSample, ONE_SAMPLE),
 ]);
 
 const inputSchema = z.object({ path: visPath }).strict();
-const checkInputSchema = z.object({ path: visPath, ...checkView }).strict();
+const checkInputSchemas = {
+  snapshot: z.object({ path: visPath, ...checkView }).strict(),
+  screenshot: z.object({ path: visPath, ...screenshotView }).strict(),
+};
 
 /** The page-ready view of a check: each control value as the JSON text the bridge holds. */
-export function visCheckView({ asUser, controls, colorScheme }: {
-  asUser?: boolean; controls?: Record<string, unknown>; colorScheme?: VisColorScheme;
+export function visCheckView({ asUser, controls, colorScheme, stories }: {
+  asUser?: boolean; controls?: Record<string, unknown>; colorScheme?: VisColorScheme; stories?: readonly string[];
 }): VisCheckView {
   const texts = controls ? VisControlsSchema.safeParse(Object.fromEntries(Object.entries(controls).map(([id, value]) => [id, JSON.stringify(value)]))) : null;
   if (texts && !texts.success) throw new Error(`Each control value must be JSON of at most ${VIS_MAX_CONTROL_VALUE_LENGTH} characters.`);
-  return { ...(texts ? { controls: texts.data } : {}), ...(colorScheme ? { colorScheme } : {}), ...(asUser ? { asUser } : {}) };
+  return {
+    ...(texts ? { controls: texts.data } : {}), ...(colorScheme ? { colorScheme } : {}), ...(asUser ? { asUser } : {}),
+    ...(stories?.length ? { stories } : {}),
+  };
 }
 const startInputSchema = z.object({ path: visPath, project: visProject.optional() }).strict();
 const testInputSchema = z.object({ markup }).strict();
@@ -131,8 +139,8 @@ function parseStart(args: readonly string[]) {
   return { path: flags.trailing[0]!, ...(project ? { project } : {}) };
 }
 
-function parseCheck(args: readonly string[]) {
-  const values = ["--controls-json", "--color-scheme"];
+function parseCheck(args: readonly string[], action: "snapshot" | "screenshot") {
+  const values = ["--controls-json", "--color-scheme", ...action === "screenshot" ? ["--story"] : []];
   const boolean = ["--as-user"];
   const flags = new WorkbenchAgentCommandFlags(preservePowerShellTrailingPaths([...args], { boolean, values }), { boolean, trailing: true, values });
   if (flags.trailing.length !== 1) throw new WorkbenchCommandArgumentError("missingArgument", "<path>", "Name exactly one vis file.");
@@ -148,28 +156,32 @@ function parseCheck(args: readonly string[]) {
   if (controls !== undefined && (typeof controls !== "object" || controls === null || Array.isArray(controls))) {
     throw new WorkbenchCommandArgumentError("unexpectedArgument", "--controls-json", "--controls-json must be an object of control id to value.");
   }
+  const stories = flags.repeated("--story");
   return {
     path: flags.trailing[0]!,
     ...(controls ? { controls: controls as Record<string, z.infer<typeof json>> } : {}),
     ...(colorScheme.success ? { colorScheme: colorScheme.data } : {}),
     ...(flags.has("--as-user") ? { asUser: true } : {}),
+    ...(stories.length ? { stories } : {}),
   };
 }
 
 const CHECK_VIEW = "Shows the user's control picks unless `controls` replaces some (by control id, this check only, never the user's); "
-  + "`colorScheme` emulates light or dark; `asUser` keeps transcript previews collapsed as the user sees them instead of opening every body.";
+  + "`asUser` keeps transcript previews collapsed as the user sees them instead of opening every body.";
 
 function checkCommand(action: "snapshot" | "screenshot", description: string) {
   return defineWorkbenchAgentCommand({
     words: ["vis", action],
-    usage: `wb vis ${action} [--controls-json <json>] [--color-scheme <light|dark>] [--as-user] <path>`,
+    usage: action === "screenshot"
+      ? "wb vis screenshot [--controls-json <json>] [--color-scheme <light|dark>] [--as-user] [--story <id-or-title>]... <path>"
+      : "wb vis snapshot [--controls-json <json>] [--color-scheme <light|dark>] [--as-user] <path>",
     description,
     effects: { readOnly: true },
     helpGroups: ["vis"],
     mcpDeferred: true,
     mcpWorkdir: true,
-    inputSchema: checkInputSchema,
-    parseCliArgs: parseCheck,
+    inputSchema: checkInputSchemas[action],
+    parseCliArgs: args => parseCheck(args, action),
     buildRequest: (input, context) => postWorkbenchAgentCommand("/internal/vis", { action, ...input, ...managedWorkbenchAgentCommandBody(context) }),
   });
 }
@@ -234,6 +246,8 @@ export const WORKBENCH_VIS_COMMANDS = [
   match,
   visCommand("end", "End a live vis session and snapshot its final content.", false),
   visCommand("read", "Read a vis file's synced control state (tab picks and other controls the user set), by control id.", true),
-  checkCommand("snapshot", `Accessibility snapshot of a live vis's latest render, from its headless browser, once any rebuild finishes and the page settles; notes a failed build or a page still changing. ${CHECK_VIEW}`),
-  checkCommand("screenshot", `Whole-page screenshot of a live vis's latest render, from its headless browser, once any rebuild finishes and the page settles; notes a failed build, a page still changing or one taller than the frame. The image is sent to you. ${CHECK_VIEW}`),
+  checkCommand("snapshot", `Accessibility snapshot of a live vis's latest render, every story stacked, from its headless browser, once any rebuild finishes and the page settles; notes a failed build or a page still changing. \`colorScheme\` emulates light or dark. ${CHECK_VIEW}`),
+  checkCommand("screenshot", "Screenshots of a live vis's latest render, from its headless browser, once any rebuild finishes and it settles: per Story and colour scheme, one sheet of frames showing it as picked, then under each other option of its questions and each other view (its states, or its demo). "
+    + "`stories` (ids or titles) and `colorScheme` narrow the sheets; a page without Stories is one whole-page image. Notes a failed build, frames still changing or taller than the frame. The images are sent to you. "
+    + CHECK_VIEW),
 ] as const;

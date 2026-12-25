@@ -1,4 +1,4 @@
-/* No production exports. Protect the vis browser's page (the served render framed in the card's sandbox; previews standalone with no network), waiting for the page to settle before a check, whole-height screenshots, per-check control overrides and colour scheme, snapshot text, screenshot image references, page grades on plain screenshots only, surfaced Browse failures, and cleanup on end. */
+/* No production exports. Protect the vis browser's page (the served render framed in the card's sandbox; previews standalone with no network), waiting for the page to settle before a check, whole-height screenshots of pages without Stories, per-story sheets in each scheme with focused frames under their own picks, story narrowing, per-check control overrides and colour scheme, snapshot text, screenshot image references, page grades on plain screenshots only, surfaced Browse failures, and cleanup on end. */
 import assert from "node:assert/strict";
 import { plainProcessLog } from "workbench-shared/process/process-log";
 import { access, readFile } from "node:fs/promises";
@@ -6,9 +6,9 @@ import { fileURLToPath } from "node:url";
 import test, { type TestContext } from "node:test";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import type { WorkbenchBrowseAgentScriptInlineRequest } from "workbench-shared/types";
-import { parseVisScreenshotImage } from "workbench-shared/workbench/vis/vis-contract";
+import { parseVisScreenshotImages } from "workbench-shared/workbench/vis/vis-contract";
 import {
-  VIS_FRAME_MAX_HEIGHT, VIS_FRAME_SANDBOX, VIS_HOST_GRADE_GLOBAL, visFrameControlsMessage, type VisFrameSettle,
+  VIS_FRAME_MAX_HEIGHT, VIS_FRAME_SANDBOX, VIS_HOST_GRADE_GLOBAL, VIS_HOST_LAYOUT_GLOBAL, type VisFrameSettle,
 } from "workbench-shared/workbench/vis/vis-frame";
 import { readVisFrameQuery } from "workbench-shared/workbench/vis/vis-url";
 import WorkbenchVisBrowse from "./WorkbenchVisBrowse";
@@ -41,20 +41,25 @@ const json = (value: object) => `${JSON.stringify(value, null, 2)}\n`;
 const stepOf = (request: WorkbenchBrowseAgentScriptInlineRequest) =>
   request.script.startsWith("open ") ? "open"
     : request.script.includes(VIS_HOST_GRADE_GLOBAL) ? "grade"
+    : request.script.includes(VIS_HOST_LAYOUT_GLOBAL) ? "layout"
+    : request.script.includes("document.body") ? "sheet"
     : request.script.startsWith("```js") ? "settle"
-    : request.script.startsWith("viewport ") ? "size"
     : "check";
 
 /**
- * Answers each step of a check: opening the page, waiting for it to settle (reporting the frame's height), sizing the
- * viewport, the snapshot or screenshot itself, then the page's grade (null: the page never answered).
+ * Answers each step of a check: opening the page, waiting for it to settle (reporting the frame's height), reading its
+ * stories (none: a whole-page capture), waiting on a sheet, sizing the viewport, the snapshot or screenshot itself, then
+ * the page's grade (null: the page never answered).
  */
-const steps = (check: object, settle: VisFrameSettle = "quiet", height = 1_200, grade: object | null = null) => (request: WorkbenchBrowseAgentScriptInlineRequest) => {
+const steps = (check: object, settle: VisFrameSettle = "quiet", height = 1_200, grade: object | null = null, layout: object[] = []) => (request: WorkbenchBrowseAgentScriptInlineRequest) => {
   const step = stepOf(request);
   if (step === "open") return reply(`${json({ url: "file:///page" })}${json({ viewport: true })}`);
-  if (step === "size") return reply(json({ viewport: true }));
   if (step === "grade") return reply(json({ result: grade }));
-  return reply(json(step === "settle" ? { result: { settled: settle, height } } : check));
+  if (step === "layout") return reply(json({ result: layout }));
+  if (step === "sheet") return reply(json({ result: { settled: settle, width: 1788, height, tallest: height } }));
+  if (step === "settle") return reply(json({ result: { settled: settle, height } }));
+  // A sized capture's script reports its viewport line before the capture.
+  return reply(`${request.script.includes("\nscreenshot") ? `${json({ colorScheme: "clear" })}${json({ viewport: true })}` : ""}${json(check)}`);
 };
 
 async function openedPage(request: WorkbenchBrowseAgentScriptInlineRequest) {
@@ -75,8 +80,7 @@ test("a snapshot frames the session's served render the way the card does and re
   assert.deepEqual(await f.browse.inspect(f.target, "snapshot"), { output: "[0-1] RootWebArea\n", grade: null });
   const [request] = f.requests;
   assert.equal(request!.session, "vis-01234567");
-  assert.ok(f.requests.every(({ hiddenScreenshots }) => hiddenScreenshots === true), "vis checks stay out of the user's transcript");
-  const { page, html } = await openedPage(request!);
+  assert.ok(f.requests.every(({ hiddenScreenshots }) => hiddenScreenshots === true), "vis checks stay out of the user's transcript");  const { page, html } = await openedPage(request!);
   const frame = /<iframe sandbox="([^"]*)" src="([^"]*)"/u.exec(html);
   assert.equal(frame?.[1], VIS_FRAME_SANDBOX, "the check gets the card's origin rules, storage included");
   const url = new URL(frame![2]!.replaceAll("&amp;", "&"));
@@ -116,15 +120,45 @@ test("a screenshot names the stored image so its transcript entry can show it", 
   const assetUrl = "/api/transcript-assets/thread/shot.png";
   const f = await fixture(context, steps({ screenshot: "captured", assetUrl, injected: true }));
   const { output } = await f.browse.inspect(f.target, "screenshot");
-  assert.equal(parseVisScreenshotImage(output), assetUrl);
-  assert.equal(parseVisScreenshotImage("Image: https://example.com/x.png"), null, "only Workbench transcript assets render");
+  assert.deepEqual(parseVisScreenshotImages(output), [assetUrl]);
+  assert.deepEqual(parseVisScreenshotImages("Image: https://example.com/x.png"), [], "only Workbench transcript assets render");
+});
+
+const CODE_STORY = {
+  id: "code", title: "you open a code file", view: null, states: ["menu open"],
+  questions: [{ id: "counts", label: "counts", values: ["button", "label"], picked: "button" }],
+};
+
+test("a page with Stories screenshots one sheet per story and scheme, each frame focused on its story under its own picks", async context => {
+  const assetUrl = "/api/transcript-assets/thread/shot.png";
+  const f = await fixture(context, steps({ screenshot: "captured", assetUrl }, "quiet", 900, null, [CODE_STORY]));
+  const { output } = await f.browse.inspect(f.target, "screenshot", { controls: { theme: "\"dark\"" } });
+  assert.deepEqual(f.requests.map(stepOf), ["open", "settle", "layout", "open", "sheet", "check", "open", "sheet", "check"]);
+  const opens = f.requests.filter(request => stepOf(request) === "open");
+  assert.deepEqual(opens.slice(1).map(request => request.script.split("\n")[1]), ["emulate color-scheme light", "emulate color-scheme dark"]);
+  const sheet = (await openedPage(opens[1]!)).html;
+  const urls = [...sheet.matchAll(/<iframe [^>]*src="([^"]*)"/gu)].map(match => new URL(match[1]!.replaceAll("&amp;", "&")));
+  assert.deepEqual(urls.map(url => readVisFrameQuery(url.searchParams).focus), ["code", "code", "code"]);
+  assert.ok(sheet.includes(JSON.stringify([
+    { theme: "\"dark\"" }, { theme: "\"dark\"", counts: "\"label\"" }, { theme: "\"dark\"", "story-view:code": "\"menu open\"" },
+  ])), "the check's overrides apply under each frame's own");
+  assert.equal(f.requests.filter(request => stepOf(request) === "check")[0]?.script, "emulate color-scheme light\nviewport 1788 900\nscreenshot");
+  assert.deepEqual(parseVisScreenshotImages(output), [assetUrl, assetUrl]);
+  assert.match(output, /Sheet "you open a code file" · dark: as picked \| counts: label \| state: menu open/u);
+});
+
+test("stories narrow the sheets, and a name matching no story fails with the ones there are", async context => {
+  const f = await fixture(context, steps({ screenshot: "captured", assetUrl: "/api/transcript-assets/thread/shot.png" }, "quiet", 900, null, [CODE_STORY]));
+  await assert.rejects(f.browse.inspect(f.target, "screenshot", { stories: ["nope"] }), /"nope".*"you open a code file"/u);
+  const { output } = await f.browse.inspect(f.target, "screenshot", { stories: ["code"], colorScheme: "dark" });
+  assert.equal(parseVisScreenshotImages(output).length, 1);
 });
 
 test("a check captures once the page settles, and says when it never did", async context => {
   const assetUrl = "/api/transcript-assets/thread/shot.png";
   const quiet = await fixture(context, steps({ screenshot: "captured", assetUrl }));
   const settled = (await quiet.browse.inspect(quiet.target, "screenshot")).output;
-  assert.deepEqual(quiet.requests.map(stepOf), ["open", "settle", "size", "check", "grade"]);
+  assert.deepEqual(quiet.requests.map(stepOf), ["open", "settle", "layout", "check", "grade"]);
   assert.doesNotMatch(settled, /still changing/u);
 
   const busy = await fixture(context, steps({ tree: "[0-1] RootWebArea" }, "busy"));
@@ -137,9 +171,8 @@ test("a screenshot holds the whole frame in the viewport instead of stitching a 
   const assetUrl = "/api/transcript-assets/thread/shot.png";
   const f = await fixture(context, steps({ screenshot: "captured", assetUrl }, "quiet", 2_480));
   const { output } = await f.browse.inspect(f.target, "screenshot");
-  const [size, capture] = f.requests.filter(request => stepOf(request) !== "grade").slice(-2);
-  assert.equal(size!.script, "viewport 870 2480");
-  assert.equal(capture!.script, "screenshot");
+  const capture = f.requests.find(request => stepOf(request) === "check");
+  assert.equal(capture!.script, "emulate color-scheme clear\nviewport 870 2480\nscreenshot", "the capture sizes the viewport to the whole frame first");
   assert.doesNotMatch(output, /taller/u);
 
   const tall = await fixture(context, steps({ screenshot: "captured", assetUrl }, "quiet", VIS_FRAME_MAX_HEIGHT));
@@ -150,7 +183,7 @@ test("a check emulates its asked colour scheme, and the next check clears it", a
   const f = await fixture(context, steps({ tree: "[0-1] RootWebArea" }));
   await f.browse.inspect(f.target, "snapshot", { colorScheme: "dark" });
   await f.browse.inspect(f.target, "snapshot");
-  const opens = f.requests.filter(request => stepOf(request) === "open").map(request => request.script.split("\n").at(-1));
+  const opens = f.requests.filter(request => stepOf(request) === "open").map(request => request.script.split("\n")[1]);
   assert.deepEqual(opens, ["emulate color-scheme dark", "emulate color-scheme clear"]);
 });
 
@@ -168,10 +201,10 @@ test("control overrides reach only the check page that asked for them", async co
   const f = await fixture(context, steps({ tree: "[0-1] RootWebArea" }));
   await f.browse.inspect(f.target, "snapshot", { controls: { "closed record": "\"line\"" } });
   const overridden = (await openedPage(f.requests[0]!)).html;
-  assert.ok(overridden.includes(JSON.stringify(visFrameControlsMessage({ "closed record": "\"line\"" }))));
+  assert.ok(overridden.includes(JSON.stringify({ "closed record": "\"line\"" })));
   await f.browse.inspect(f.target, "snapshot");
   const plain = (await openedPage(f.requests.filter(request => stepOf(request) === "open")[1]!)).html;
-  assert.doesNotMatch(plain, /postMessage\(\{"kind"/u);
+  assert.doesNotMatch(plain, /closed record/u);
 });
 
 test("only a screenshot of the user's own picks is graded, and a page's report or failure comes back with it", async context => {
@@ -188,7 +221,7 @@ test("only a screenshot of the user's own picks is graded, and a page's report o
   const malformed = await fixture(context, steps({ screenshot: "captured", assetUrl }, "quiet", 1_200, { report: { stages: 3 }, error: null }));
   const graded = await malformed.browse.inspect(malformed.target, "screenshot");
   assert.equal(graded.grade?.report, null);
-  assert.equal(parseVisScreenshotImage(graded.output), assetUrl, "a bad grade never costs the screenshot");
+  assert.deepEqual(parseVisScreenshotImages(graded.output), [assetUrl], "a bad grade never costs the screenshot");
 });
 
 test("a screenshot without an image reports failure", async context => {

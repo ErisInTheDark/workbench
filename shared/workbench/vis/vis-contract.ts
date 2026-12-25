@@ -13,13 +13,16 @@
  * - VIS_MAX_CONTROL_ID_LENGTH/VIS_MAX_CONTROL_VALUE_LENGTH/VIS_MAX_CONTROLS: bounds of a vis file's synced control state.
  * - VisControlIdSchema/VisControlValueSchema/VisControlsSchema/VisControls: synced control state, by control id, as JSON text.
  * - VisColorSchemeSchema/VisColorScheme: the colour scheme an agent's check emulates.
- * - VisCheckView: one agent check's control overrides and colour scheme.
+ * - VisCheckView: one agent check's control overrides, colour scheme, user's-eye view and stories.
  * - visLockId: the control id holding whether the user locked a question as settled.
  * - visRemovalId: the control id holding a question's option values the user marked for removal.
+ * - VIS_STORY_CONTROL_ID/VIS_STORY_VIEW_PREFIX/visStoryViewId: the controls holding which story a paged vis shows, and which
+ *   view (demo or state) each story shows.
  * - VisReferenceKindSchema/VisReferenceKind/VisReference/VIS_REFERENCE_PREFIX/visReferenceText: one story or question the user
  *   drags out of a vis into a note, written `#[vis:story/<id>]` or `#[vis:question/<id>]`.
  * - formatVisControls: the `wb vis read` text for one file's control state, locked questions listed apart.
- * - formatVisScreenshotResult/parseVisScreenshotImage: the `wb vis screenshot` text and the stored image it names.
+ * - formatVisScreenshotResult/formatVisSheetResult/parseVisScreenshotImages: one-image check text, `wb vis screenshot` sheet
+ *   text, and the stored images either names.
  * - visBrowseSessionName/isVisBrowseSession: the Browse session a vis session checks itself in, which its vis owns.
  */
 import { z } from "workbench-shared/schema";
@@ -76,8 +79,11 @@ export type VisColorScheme = z.infer<typeof VisColorSchemeSchema>;
  */
 export interface VisCheckView {
   controls?: VisControls;
+  /** Screenshots: only this scheme's sheets; snapshots: emulate it. */
   colorScheme?: VisColorScheme;
   asUser?: boolean;
+  /** Screenshots: only these stories' sheets, by id or title. */
+  stories?: readonly string[];
 }
 
 export const VisSnapshotKindSchema = z.enum(["start", "end"]);
@@ -157,6 +163,16 @@ export function visRemovalId(id: string) {
   return `${VIS_REMOVAL_PREFIX}${id}`;
 }
 
+/** The control holding which story a paged vis shows. */
+export const VIS_STORY_CONTROL_ID = "vis-story";
+
+export const VIS_STORY_VIEW_PREFIX = "story-view:";
+
+/** The control holding which view of story `id` shows: null for its demo, else one of its states' names. */
+export function visStoryViewId(id: string) {
+  return `${VIS_STORY_VIEW_PREFIX}${id}`;
+}
+
 export const VisReferenceKindSchema = z.enum(["story", "question"]);
 export type VisReferenceKind = z.infer<typeof VisReferenceKindSchema>;
 export interface VisReference { kind: VisReferenceKind; id: string }
@@ -186,14 +202,22 @@ export function formatVisControls({ controls, live, path }: { controls: VisContr
   ].join("\n") + "\n";
 }
 
-/** `wb vis screenshot` output; the image line lets its transcript entry show what the agent saw. */
+/** One-image check output (component and matcher tests); the image line lets its transcript entry show what the agent saw. */
 export function formatVisScreenshotResult(path: string, imageUrl: string | null) {
   return `Screenshot of ${path} attached.\n${imageUrl ? `Image: ${imageUrl}\n` : ""}`;
 }
 
+/** `wb vis screenshot` output: each sheet's story, scheme and frame labels in order, then its image line. */
+export function formatVisSheetResult(path: string, sheets: ReadonlyArray<{ title: string; colorScheme: VisColorScheme; frames: readonly string[]; imageUrl: string | null }>) {
+  return [
+    `Screenshots of ${path} attached: one sheet per story and colour scheme, frames left to right, top to bottom.`,
+    ...sheets.map(sheet => `Sheet ${JSON.stringify(sheet.title)} · ${sheet.colorScheme}: ${sheet.frames.join(" | ")}${sheet.imageUrl ? `\nImage: ${sheet.imageUrl}` : ""}`),
+  ].join("\n") + "\n";
+}
+
 /** Only Workbench transcript asset paths render; anything else in the output is ignored. */
-export function parseVisScreenshotImage(output: string) {
-  return /^Image: (\/api\/transcript-assets\/\S+)$/mu.exec(output)?.[1] ?? null;
+export function parseVisScreenshotImages(output: string) {
+  return [...output.matchAll(/^Image: (\/api\/transcript-assets\/\S+)$/gmu)].map(match => match[1]!);
 }
 
 export function parseVisSessionResult(output: string) {

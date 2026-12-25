@@ -4,14 +4,19 @@
  * - VIS_FRAME_SANDBOX/VIS_STANDALONE_SANDBOX: frame sandboxes for served pages (same-origin only with the vis origin,
  *   never the app's) and for standalone documents (opaque).
  * - frameVisDocument: prepend the `window.wb` bridge, seeded with the file's synced control state, the app's palette and
- *   who it draws for (VisAudience), whether it reports settling for a check, and the `grader` hook answering a check
- *   page's grade request (null without one), to a rendered vis document; standalone
+ *   who it draws for (VisAudience), the one story a sheet frame focuses, whether it reports settling for a check, its
+ *   answer to a check page's layout request, and the `grader` hook answering a grade request (null without one), to a
+ *   rendered vis document; standalone
  *   pages also get a no-network policy.
  * - hostVisFrame: a page holding one served vis in the card's sandbox, sized by the height it reports, for headless checks,
  *   optionally overriding control values for that page only; its VIS_HOST_SETTLED_GLOBAL promise resolves (VisFrameSettle)
  *   once the frame goes quiet or VIS_FRAME_SETTLE_LIMIT_MS passes, and its VIS_HOST_GRADE_GLOBAL function asks the frame
  *   to grade itself, resolving to the frame's report or null after VIS_FRAME_GRADE_LIMIT_MS.
+ *   Its VIS_HOST_LAYOUT_GLOBAL function asks the frame for its stories (VisLayout rows), or null after VIS_FRAME_LAYOUT_LIMIT_MS.
+ * - hostVisSheet: a page holding one story's sheet: captioned frames in a grid, each under its own control overrides,
+ *   whose VIS_HOST_SETTLED_GLOBAL resolves once all of them settle.
  * - VIS_FRAME_GRADE_REQUEST_KIND/VIS_FRAME_GRADE_REPORT_KIND: the check page's grade request and the frame's answer.
+ * - VIS_FRAME_LAYOUT_REQUEST_KIND/VIS_FRAME_LAYOUT_REPORT_KIND: the check page's layout request and the frame's answer.
  * - VIS_FRAME_QUIET_MS: how long an agent's check frame must stay unchanged after load to count as settled.
  * - visFrameControlsMessage: the card's message relaying the file's control state into a running frame.
  * - visFrameThemeMessage: the card's message repainting a running frame in the app's palette.
@@ -24,7 +29,7 @@
  */
 import type { WorkbenchTheme } from "../settings/workbench-setting-definitions";
 import {
-  VIS_MAX_CONTROL_ID_LENGTH, VIS_MAX_CONTROL_VALUE_LENGTH, VisReferenceKindSchema, type VisControls, type VisReference,
+  VIS_MAX_CONTROL_ID_LENGTH, VIS_MAX_CONTROL_VALUE_LENGTH, VIS_STORY_VIEW_PREFIX, VisReferenceKindSchema, type VisControls, type VisReference,
 } from "./vis-contract";
 
 const CONTROL_KIND = "workbench-vis-control";
@@ -51,6 +56,12 @@ export const VIS_FRAME_GRADE_REPORT_KIND = "workbench-vis-grade-report";
 export const VIS_FRAME_GRADE_LIMIT_MS = 40_000;
 /** The check page's global function asking its frame for a grade. */
 export const VIS_HOST_GRADE_GLOBAL = "workbenchVisGrade";
+export const VIS_FRAME_LAYOUT_REQUEST_KIND = "workbench-vis-layout";
+export const VIS_FRAME_LAYOUT_REPORT_KIND = "workbench-vis-layout-report";
+/** The frame reads its layout straight from the DOM, so a frame that never answers is broken, not busy. */
+export const VIS_FRAME_LAYOUT_LIMIT_MS = 5_000;
+/** The check page's global function asking its frame for its stories (VisLayout), resolving null after the limit. */
+export const VIS_HOST_LAYOUT_GLOBAL = "workbenchVisLayout";
 
 // Standalone pages (component previews) have no origin to load from: inline code and embedded data only.
 const STANDALONE_CONTENT_POLICY = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:">`;
@@ -108,9 +119,23 @@ const DRAG_SCRIPT = `var dragging=false;function dragReference(event,reference){
  * `wb.state` holds the file's synced controls. A page's own `set` updates it at once and posts the JSON text to the card,
  * which stores it; state the card relays (another device, a later reload) replaces it. Values are copy-on-write, so
  * an unchanged control keeps its identity for React's external-store reads. Embedded pages also report their content
- * height, since the opaque-origin frame cannot be measured from outside.
+ * height, since the opaque-origin frame cannot be measured from outside; `wb.whenSized` runs once the frame has grown
+ * to that height, because the resize undoes moments such as an open menu.
  */
-const BRIDGE_SCRIPT = (initial: string, theme: WorkbenchTheme | null, audience: VisAudience, check: boolean) => `<script>(function(){function post(m){parent.postMessage(m,"*");}`
+/**
+ * Every Story section names its questions and states (see vis-sheet's VisLayout); the frame adds each one's current
+ * pick and view from its own state, so a sheet varies exactly what the user has not picked.
+ */
+const LAYOUT_SCRIPT = `function layout(){var stories=[];var nodes=document.querySelectorAll("[data-vis-story]");`
+  + `for(var i=0;i<nodes.length;i++){var node=nodes[i];var id=node.getAttribute("data-vis-story");var questions=[],states=[];`
+  + `try{questions=JSON.parse(node.getAttribute("data-vis-questions")||"[]");states=JSON.parse(node.getAttribute("data-vis-states")||"[]");}catch(error){}`
+  + `var view=state.get(${JSON.stringify(VIS_STORY_VIEW_PREFIX)}+id);`
+  + `stories.push({id:id,title:node.getAttribute("data-vis-title")||id,view:typeof view==="string"?view:null,states:states,`
+  + `questions:questions.filter(function(q){return q&&Array.isArray(q.values)&&q.values.length;}).map(function(q){var picked=state.get(q.id);`
+  + `return{id:q.id,label:q.label,values:q.values,picked:typeof picked==="string"&&q.values.indexOf(picked)>=0?picked:q.values[0]};})});}`
+  + `return stories;}`;
+
+const BRIDGE_SCRIPT = (initial: string, theme: WorkbenchTheme | null, audience: VisAudience, check: boolean, focus: string | null) => `<script>(function(){function post(m){parent.postMessage(m,"*");}`
   + `var root=document.documentElement;function theme(name){if(root&&typeof name==="string"&&/^[a-z-]{1,32}$/.test(name))root.setAttribute("data-workbench-theme",name);}`
   + `theme(${JSON.stringify(theme)});`
   + `var has=Object.prototype.hasOwnProperty;var values=${initial};var listeners=[];`
@@ -122,10 +147,17 @@ const BRIDGE_SCRIPT = (initial: string, theme: WorkbenchTheme | null, audience: 
   + `if(json.length>${VIS_MAX_CONTROL_VALUE_LENGTH})throw new RangeError("wb.state.set is limited to ${VIS_MAX_CONTROL_VALUE_LENGTH} characters of JSON.");`
   + `var next=Object.assign({},values);next[id]=JSON.parse(json);values=next;notify();post({kind:"${CONTROL_KIND}",id:id,value:json});},`
   + `subscribe:function(listener){listeners.push(listener);return function(){listeners=listeners.filter(function(other){return other!==listener;});};}`
-  + `});var grader=null;${DRAG_SCRIPT}`
-  + `window.wb=Object.freeze({state:state,audience:${JSON.stringify(audience)},grader:function(next){grader=typeof next==="function"?next:null;},dragReference:dragReference});`
+  + `});var grader=null;${DRAG_SCRIPT}${LAYOUT_SCRIPT}`
+  + `var last=-1;var follows=parent!==window&&typeof ResizeObserver==="function";var waiting=[];`
+  + `function sized(){return !follows||(last>=0&&Math.abs(innerHeight-Math.min(${VIS_FRAME_MAX_HEIGHT},Math.max(${VIS_FRAME_MIN_HEIGHT},last)))<=1);}`
+  + `function release(){if(!waiting.length||!sized())return;var ready=waiting;waiting=[];ready.forEach(function(run){try{run();}catch(error){setTimeout(function(){throw error;});}});}`
+  + `window.addEventListener("resize",release);`
+  + `window.wb=Object.freeze({state:state,audience:${JSON.stringify(audience)},focus:${JSON.stringify(focus).replaceAll("<", "\\u003c")},`
+  + `grader:function(next){grader=typeof next==="function"?next:null;},dragReference:dragReference,`
+  + `whenSized:function(run){if(typeof run==="function"){waiting.push(run);release();}}});`
   + `window.addEventListener("message",function(event){var data=event.data;if(event.source!==parent||!data)return;`
   + `if(data.kind==="${THEME_KIND}"){theme(data.theme);return;}`
+  + `if(data.kind==="${VIS_FRAME_LAYOUT_REQUEST_KIND}"){var stories=[];try{stories=layout();}catch(error){}post({kind:"${VIS_FRAME_LAYOUT_REPORT_KIND}",stories:stories});return;}`
   + `if(data.kind==="${VIS_FRAME_GRADE_REQUEST_KIND}"){if(!grader){post({kind:"${VIS_FRAME_GRADE_REPORT_KIND}",report:null});return;}`
   + `Promise.resolve().then(grader).then(function(report){post({kind:"${VIS_FRAME_GRADE_REPORT_KIND}",report:report});},`
   + `function(error){post({kind:"${VIS_FRAME_GRADE_REPORT_KIND}",report:null,error:String(error&&error.message||error).slice(0,500)});});return;}`
@@ -134,8 +166,8 @@ const BRIDGE_SCRIPT = (initial: string, theme: WorkbenchTheme | null, audience: 
   + `Object.keys(data.controls).forEach(function(id){var json=data.controls[id];if(typeof json!=="string"||JSON.stringify(next[id])===json)return;`
   + `try{next[id]=JSON.parse(json);changed=true;}catch(error){}});if(changed){values=next;notify();}});`
   + `if(parent===window)return;${check ? SETTLE_SCRIPT : ""}`
-  + `if(typeof ResizeObserver!=="function")return;var last=-1;`
-  + `function report(){var h=Math.ceil(document.documentElement.getBoundingClientRect().height);if(h!==last){last=h;post({kind:"${HEIGHT_KIND}",height:h});}}`
+  + `if(!follows)return;`
+  + `function report(){var h=Math.ceil(document.documentElement.getBoundingClientRect().height);if(h!==last){last=h;post({kind:"${HEIGHT_KIND}",height:h});}release();}`
   + `var observer=new ResizeObserver(report);observer.observe(document.documentElement);`
   + `document.addEventListener("DOMContentLoaded",function(){if(document.body)observer.observe(document.body);report();});})();</script>`;
 
@@ -159,11 +191,11 @@ export type VisAudience = "user" | "agent";
  * `check` makes the page report when it settles, for an agent's headless check; agent pages always do.
  * Served pages take their policy from the response header instead, which a meta policy could only narrow.
  */
-export function frameVisDocument(document: string, controls: VisControls, { audience = "user", check = audience === "agent", served = false, theme = null }: {
-  audience?: VisAudience; check?: boolean; served?: boolean; theme?: WorkbenchTheme | null;
+export function frameVisDocument(document: string, controls: VisControls, { audience = "user", check = audience === "agent", focus = null, served = false, theme = null }: {
+  audience?: VisAudience; check?: boolean; focus?: string | null; served?: boolean; theme?: WorkbenchTheme | null;
 } = {}) {
   const doctype = /^\s*<!doctype[^>]*>/iu.exec(document);
-  const head = `${served ? "" : STANDALONE_CONTENT_POLICY}${BRIDGE_SCRIPT(controlsLiteral(controls), theme, audience, check)}`;
+  const head = `${served ? "" : STANDALONE_CONTENT_POLICY}${BRIDGE_SCRIPT(controlsLiteral(controls), theme, audience, check, focus)}`;
   return doctype ? `${doctype[0]}${head}${document.slice(doctype[0].length)}` : `${head}${document}`;
 }
 
@@ -175,21 +207,61 @@ function attribute(value: string) {
  * Hosts the page the way the card does, so a check sees the card's origin rules and content height. `controls` replace
  * synced values for this page only, relayed once the frame loads; the host never forwards control changes anywhere.
  */
+/**
+ * Per frame: relays its control overrides once it loads, follows its reported height, and resolves `settled(frame)` once
+ * it goes quiet or the settle limit passes.
+ */
+const HOST_FRAME_SCRIPT = `function relay(frame,controls){if(Object.keys(controls).length)frame.addEventListener("load",function(){`
+  + `frame.contentWindow.postMessage({kind:"${CONTROLS_KIND}",controls:controls},"*");});}`
+  + `addEventListener("message",function(event){var data=event.data;if(!data||data.kind!=="${HEIGHT_KIND}"||typeof data.height!=="number"||!isFinite(data.height))return;`
+  + `var frames=document.querySelectorAll("iframe");for(var i=0;i<frames.length;i++)if(frames[i].contentWindow===event.source)`
+  + `frames[i].style.height=Math.min(${VIS_FRAME_MAX_HEIGHT},Math.max(${VIS_FRAME_MIN_HEIGHT},Math.ceil(data.height)))+"px";});`
+  + `function settled(frame){return new Promise(function(resolve){setTimeout(function(){resolve("busy");},${VIS_FRAME_SETTLE_LIMIT_MS});`
+  + `addEventListener("message",function(event){if(event.source===frame.contentWindow&&event.data&&event.data.kind==="${SETTLED_KIND}")resolve("quiet");});});}`;
+
+/** Embeds JSON in a script, where `</script` or `<!--` inside a string must not end or re-nest the element. */
+function scriptJson(value: unknown) {
+  return JSON.stringify(value).replaceAll("<", "\\u003c");
+}
+
+/**
+ * Hosts the page the way the card does, so a check sees the card's origin rules and content height. `controls` replace
+ * synced values for this page only, relayed once the frame loads; the host never forwards control changes anywhere.
+ * Its frame answers grade and layout requests through `ask`, each with its own limit.
+ */
 export function hostVisFrame(url: string, controls: VisControls = {}) {
-  const relay = Object.keys(controls).length
-    ? `frame.addEventListener("load",function(){frame.contentWindow.postMessage(${JSON.stringify(visFrameControlsMessage(controls)).replaceAll("<", "\\u003c")},"*");});`
-    : "";
   return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0}iframe{display:block;width:100%;height:${VIS_FRAME_MIN_HEIGHT}px;border:0}</style></head>`
     + `<body><iframe sandbox="${VIS_FRAME_SANDBOX}" src="${attribute(url)}" title="vis"></iframe>`
-    + `<script>(function(){var frame=document.querySelector("iframe");${relay}addEventListener("message",function(event){`
-    + `var data=event.data;if(event.source!==frame.contentWindow||!data||data.kind!=="${HEIGHT_KIND}"||typeof data.height!=="number"||!isFinite(data.height))return;`
-    + `frame.style.height=Math.min(${VIS_FRAME_MAX_HEIGHT},Math.max(${VIS_FRAME_MIN_HEIGHT},Math.ceil(data.height)))+"px";});`
-    + `window.${VIS_HOST_SETTLED_GLOBAL}=new Promise(function(resolve){setTimeout(function(){resolve("busy");},${VIS_FRAME_SETTLE_LIMIT_MS});`
-    + `addEventListener("message",function(event){if(event.source===frame.contentWindow&&event.data&&event.data.kind==="${SETTLED_KIND}")resolve("quiet");});});`
-    + `window.${VIS_HOST_GRADE_GLOBAL}=function(){return new Promise(function(resolve){var timer=setTimeout(function(){removeEventListener("message",answer);resolve(null);},${VIS_FRAME_GRADE_LIMIT_MS});`
-    + `function answer(event){if(event.source!==frame.contentWindow||!event.data||event.data.kind!=="${VIS_FRAME_GRADE_REPORT_KIND}")return;`
-    + `clearTimeout(timer);removeEventListener("message",answer);resolve({report:event.data.report===undefined?null:event.data.report,error:typeof event.data.error==="string"?event.data.error:null});}`
-    + `addEventListener("message",answer);frame.contentWindow.postMessage({kind:"${VIS_FRAME_GRADE_REQUEST_KIND}"},"*");});};`
+    + `<script>(function(){${HOST_FRAME_SCRIPT}var frame=document.querySelector("iframe");relay(frame,${scriptJson(controls)});`
+    + `window.${VIS_HOST_SETTLED_GLOBAL}=settled(frame);`
+    + `function ask(request,report,limit,read){return new Promise(function(resolve){var timer=setTimeout(function(){removeEventListener("message",answer);resolve(null);},limit);`
+    + `function answer(event){if(event.source!==frame.contentWindow||!event.data||event.data.kind!==report)return;`
+    + `clearTimeout(timer);removeEventListener("message",answer);resolve(read(event.data));}`
+    + `addEventListener("message",answer);frame.contentWindow.postMessage({kind:request},"*");});}`
+    + `window.${VIS_HOST_GRADE_GLOBAL}=function(){return ask("${VIS_FRAME_GRADE_REQUEST_KIND}","${VIS_FRAME_GRADE_REPORT_KIND}",${VIS_FRAME_GRADE_LIMIT_MS},function(data){`
+    + `return{report:data.report===undefined?null:data.report,error:typeof data.error==="string"?data.error:null};});};`
+    + `window.${VIS_HOST_LAYOUT_GLOBAL}=function(){return ask("${VIS_FRAME_LAYOUT_REQUEST_KIND}","${VIS_FRAME_LAYOUT_REPORT_KIND}",${VIS_FRAME_LAYOUT_LIMIT_MS},function(data){`
+    + `return Array.isArray(data.stories)?data.stories:null;});};`
+    + `})();</script></body></html>`;
+}
+
+/** Space around and between a sheet's frames, in CSS pixels. */
+const SHEET_GAP_PX = 16;
+
+/**
+ * One story's frames in a grid, `width` px each, every frame captioned and drawn under its own control overrides, like
+ * the card would draw it at that width. Its VIS_HOST_SETTLED_GLOBAL resolves "quiet" once every frame went quiet, else
+ * "busy" once the slowest reached the settle limit. Page colours follow the emulated colour scheme, as the frames' do.
+ */
+export function hostVisSheet(frames: ReadonlyArray<{ label: string; url: string; controls: VisControls }>, { columns, width }: { columns: number; width: number }) {
+  const cells = frames.map(frame => `<figure><figcaption>${attribute(frame.label)}</figcaption>`
+    + `<iframe sandbox="${VIS_FRAME_SANDBOX}" src="${attribute(frame.url)}" title="${attribute(frame.label)}"></iframe></figure>`).join("");
+  return `<!doctype html><html><head><meta charset="utf-8"><style>:root{color-scheme:light dark}html,body{margin:0;background:Canvas;color:CanvasText}`
+    + `body{width:max-content;display:grid;grid-template-columns:repeat(${columns},${width}px);gap:${SHEET_GAP_PX}px;padding:${SHEET_GAP_PX}px;align-items:start;font:600 13px/1.4 system-ui,sans-serif}`
+    + `figure{margin:0}figcaption{padding-bottom:6px;opacity:.75}iframe{display:block;width:100%;height:${VIS_FRAME_MIN_HEIGHT}px;border:0;outline:1px dashed color-mix(in srgb,CanvasText 25%,transparent)}</style></head>`
+    + `<body>${cells}<script>(function(){${HOST_FRAME_SCRIPT}var frames=document.querySelectorAll("iframe");var controls=${scriptJson(frames.map(frame => frame.controls))};`
+    + `var waits=[];for(var i=0;i<frames.length;i++){relay(frames[i],controls[i]);waits.push(settled(frames[i]));}`
+    + `window.${VIS_HOST_SETTLED_GLOBAL}=Promise.all(waits).then(function(all){return all.indexOf("busy")>=0?"busy":"quiet";});`
     + `})();</script></body></html>`;
 }
 

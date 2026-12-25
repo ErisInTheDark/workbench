@@ -110,10 +110,7 @@ export interface VisBuildContext {
 
 /** Workbench's own build, run from its checkout: Workbench Tailwind, and `.tsx` files may import `workbench/kit`. */
 export const WORKBENCH_KIT_VIS_CONFIG: NonNullable<VisBuildContext["config"]> = {
-  css: {
-    command: ["node", "app/node_modules/@tailwindcss/cli/dist/index.mjs", "--input", "{input}"],
-    input: "@import \"{root}/app/client/components/vis-kit/vis-page.css\";\n@source \"{file}\";\n",
-  },
+  css: { command: ["node", "--disable-warning=ExperimentalWarning", "--import", "tsx", "scripts/vis-build.mts", "--css", "{file}"] },
   build: { command: ["node", "--disable-warning=ExperimentalWarning", "--import", "tsx", "scripts/vis-build.mts", "--kit", "{file}"] },
 };
 
