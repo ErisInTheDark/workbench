@@ -1,0 +1,33 @@
+# workbench's rules: dxlint's recommended set, tuned. each folder's file imports this once the folder is clean.
+import rules:recommended
+
+# async marks promise contracts and turns sync throws into rejections here, on purpose.
+rule es-require-await off
+
+# a `_` name is intentionally unused (discards, rest-omit destructures).
+rule es-no-unused-vars:variables {
+  set ignorePattern /^_/
+}
+rule es-no-unused-vars:parameters {
+  set ignorePattern /^_/
+}
+rule es-no-unused-vars:caught-errors {
+  set ignorePattern /^_/
+}
+
+# off until dxlint fixes them: #774 flags `type X` + `const X` merges, #772 flags function-typed params, #775 misses use through another instance.
+rule es-no-redeclare off
+rule es-no-implied-eval off
+rule es-no-unused-private-class-members off
+
+# #773: dxlint ignores jsdoc types, so every javascript param reads as `any`.
+files "**/*.mjs" "**/*.cjs" "**/*.js" {
+  rule es-no-unsafe-* off
+  rule es-await-thenable off
+  rule es-restrict-template-expressions off
+}
+
+# tests quote `${...}` placeholders as fixture text.
+files "**/*.test.ts" "**/*.test.tsx" {
+  rule es-no-template-curly-in-string off
+}

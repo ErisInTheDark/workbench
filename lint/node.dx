@@ -1,0 +1,10 @@
+# node globals for javascript files; dxlint knows only ecmascript builtins (request #771, drop this once it ships an environment).
+language .js {
+  set globals {
+    AbortController: "readonly", AbortSignal: "readonly", Buffer: "readonly", DOMException: "readonly",
+    TextDecoder: "readonly", TextEncoder: "readonly", URL: "readonly", URLSearchParams: "readonly", WebSocket: "readonly",
+    clearImmediate: "readonly", clearInterval: "readonly", clearTimeout: "readonly", console: "readonly",
+    fetch: "readonly", performance: "readonly", process: "readonly", queueMicrotask: "readonly",
+    setImmediate: "readonly", setInterval: "readonly", setTimeout: "readonly", structuredClone: "readonly"
+  }
+}

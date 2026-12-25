@@ -1,5 +1,6 @@
 # workbench lints itself with this file.
 import .ts
+import lint/node
 import lint/app
 import lint/cli
 import lint/daemon
