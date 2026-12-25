@@ -6,9 +6,10 @@
  *   at HEAD plus the sealed layers the caller builds on, written through one index, reused while its inputs' object
  *   ids are unchanged once Git arc state is on); list just those held paths
  *   and the baseline holding their view bytes without walking the worktree; read those bytes as a checkout writes
- *   them from the shared checkout cache, only where they differ from the caller's disk when it sends digests; and
- *   mirror selected paths of a view into an ignored directory, checking out only files whose content differs and
- *   removing only files its own record says it wrote. All stop once the caller's signal aborts.
+ *   them from the shared checkout cache, only where they differ from the caller's disk when it sends digests; list the
+ *   owners whose claims views hold; and mirror selected paths of a view into an ignored directory, checking out only
+ *   files whose content differs and removing only files its own record says it wrote. A null owner is the base view:
+ *   every live owner held at plain HEAD. All stop once the caller's signal aborts.
  */
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -37,7 +38,13 @@ export interface GitArcClaimViewInput {
   signal?: AbortSignal;
   /** The caller's same-folder parent, whose pending stack a caller with no stack reads through. */
   stackParentThreadId?: string | null;
-  threadId: string;
+  /** Null for the base view: every live owner held, at plain HEAD. */
+  threadId: string | null;
+}
+
+/** Claims an entry holds in every view but its own; inactive plans with no retained arc own nothing yet. */
+function heldClaimsOf(entry: GitArcRegistryEntry) {
+  return entry.phase === "plan" && !entry.retainedArc ? [] : getGitArcLiveClaimPaths(entry);
 }
 
 export interface GitArcHeldContentsInput {
@@ -163,7 +170,8 @@ export default class GitArcClaimViewController {
       // The composed tree is a pure function of the snapshot, every owner's claims (the state tree) and the baseline, so
       // repeated views of an unchanged worktree reuse it instead of rewriting every held path.
       const state = gitArcStateEnabled() ? (await GitArcStateTransaction.forOperation(repository)).view.tree : null;
-      const key = state ? [repository.root, snapshot.tree, state, baseline, normalizeThreadId(input.threadId), Boolean(input.holdOwn)].join("\0") : null;
+      const viewer = input.threadId === null ? "" : normalizeThreadId(input.threadId);
+      const key = state ? [repository.root, snapshot.tree, state, baseline, viewer, Boolean(input.holdOwn)].join("\0") : null;
       const cached = key ? composedViews.get(key) : undefined;
       // Unreferenced trees expire under object maintenance, so a reused tree must still exist.
       const reusable = cached && (await GitObjectReadSession.read(repository.root, [cached.tree], "info"))[0];
@@ -246,21 +254,39 @@ export default class GitArcClaimViewController {
     });
   }
 
+  /** Every owner whose live claims other views hold, with how many files those claims cover. */
+  async listViews(input: { cwd: string; signal?: AbortSignal }) {
+    return await GitObjectReadSession.run(async () => {
+      input.signal?.throwIfAborted();
+      const repository = await WorkbenchGitRepository.open(input.cwd);
+      const [head, entries] = await Promise.all([
+        repository.headOrNull(),
+        new GitArcRegistry(repository, this.resolveThreadIdentity).list(),
+      ]);
+      const owners = entries.flatMap(entry => {
+        const claimed = heldClaimsOf(entry);
+        return claimed.length ? [{ claimed, intent: entry.intentName || null, threadId: entry.threadId }] : [];
+      });
+      input.signal?.throwIfAborted();
+      const held = new Map((await this.heldFiles(repository, head, owners, null)).map(({ paths, threadId }) => [threadId, paths.length]));
+      return owners.map(({ intent, threadId }) => ({ heldPaths: held.get(threadId) ?? 0, intent, threadId }));
+    });
+  }
+
   /** Other live owners (and the caller's with `holdOwn`) and the caller's baseline they are held at. */
   private async readOwners(repository: WorkbenchGitRepository, input: GitArcClaimViewInput) {
-    const caller = normalizeThreadId(input.threadId);
+    const caller = input.threadId === null ? null : normalizeThreadId(input.threadId);
     const [head, entries] = await Promise.all([
       repository.headOrNull(),
       new GitArcRegistry(repository, this.resolveThreadIdentity).list(),
     ]);
     const isCaller = (entry: GitArcRegistryEntry) => entry.threadId === caller;
     const owners = entries.flatMap((entry) => {
-      // Inactive plans with no retained arc own nothing yet; their listed paths are only planned scope.
-      if (entry.phase === "plan" && !entry.retainedArc) return [];
-      const claimed = getGitArcLiveClaimPaths(entry);
+      const claimed = heldClaimsOf(entry);
       return claimed.length && (input.holdOwn || !isCaller(entry)) ? [{ claimed, threadId: entry.threadId }] : [];
     });
-    return { baseline: await this.callerBaseline(repository, input, entries.find(isCaller), head), head, owners };
+    const baseline = caller === null ? head : await this.callerBaseline(repository, input, entries.find(isCaller), head);
+    return { baseline, head, owners };
   }
 
   /**

@@ -1,16 +1,23 @@
 /*
  * Exports:
- * - WorkbenchArcTreeOptions: cwd, hold-own, environment, fetch, cancellation and warning boundaries for loading.
+ * - WorkbenchArcTreeView: a chosen view, a thread's or the base view.
+ * - WorkbenchArcTreeOptions: cwd, chosen view, hold-own, environment, fetch, cancellation and warning boundaries for loading.
+ * - WorkbenchArcTreeViewsOptions/WorkbenchArcTreeViewEntry: listing the threads whose views exist.
  * - WorkbenchArcTreeRepository: one repository's daemon view: HEAD, other threads' held paths and the baseline holding their bytes.
  * - WorkbenchArcTreeNodeEnvironmentOptions: base environment and manifest parent directory for Node children.
- * - default WorkbenchArcTree: the worktree as the calling agent thread builds it, readable in process and by Node
- *   children, taking in paths other threads claim after it loads; the plain filesystem outside agent threads or when the
- *   daemon view fails.
+ * - default WorkbenchArcTree: the worktree as the calling agent thread (or a chosen view) builds it, readable in process
+ *   and by Node children, taking in paths other threads claim after it loads; the plain filesystem outside agent threads
+ *   without a chosen view, or when the daemon view fails.
  */
+/** A thread's view by id (as `views()` lists them), or `"base"`: every thread's live claims held back at plain HEAD. */
+export type WorkbenchArcTreeView = { threadId: string } | "base";
+
 export interface WorkbenchArcTreeOptions {
   /** Directory whose repositories to view; relative reads resolve from it. Defaults to `process.cwd()`. */
   cwd?: string;
-  /** Hold the caller's own dirty claims back too: its top sealed layer apart from unclaimed dirt, for gates and matched "before" builds. */
+  /** Load this view instead of the calling agent thread's own; works outside agent threads. */
+  view?: WorkbenchArcTreeView;
+  /** Hold the viewing thread's own dirty claims back too: its top sealed layer apart from unclaimed dirt, for gates and matched "before" builds. Rejects with the base view. */
   holdOwn?: boolean;
   /** Agent identity and data root come from here. Defaults to `process.env`. */
   env?: NodeJS.ProcessEnv;
@@ -19,6 +26,25 @@ export interface WorkbenchArcTreeOptions {
   signal?: AbortSignal;
   /** Fallback and dropped-entry notices. Silent by default. */
   warn?: (message: string) => void;
+}
+
+export interface WorkbenchArcTreeViewsOptions {
+  /** Directory whose repositories to list views for. Defaults to `process.cwd()`. */
+  cwd?: string;
+  /** Data root comes from here; agent identity is ignored. Defaults to `process.env`. */
+  env?: NodeJS.ProcessEnv;
+  fetch?: typeof globalThis.fetch;
+  signal?: AbortSignal;
+}
+
+/** A thread whose live claims other views hold back; its id selects its own view. */
+export interface WorkbenchArcTreeViewEntry {
+  threadId: string;
+  title: string | null;
+  /** Its arc's intent name. */
+  intent: string | null;
+  /** Files its claims hold back from every other view. */
+  heldPaths: number;
 }
 
 export interface WorkbenchArcTreeRepository {
@@ -41,11 +67,13 @@ export interface WorkbenchArcTreeNodeEnvironmentOptions {
 export default class WorkbenchArcTree implements AsyncDisposable {
   private constructor();
   /**
-   * Outside agent threads, the plain filesystem without asking the daemon. A daemon or Git failure warns and also
+   * Outside agent threads without a `view`, the plain filesystem without asking the daemon. A daemon or Git failure warns and also
    * yields the plain filesystem, so callers still run, visibly against the live worktree. Never rejects for
-   * unavailability; only `signal` aborts reject.
+   * unavailability; only `signal` aborts and `holdOwn` with the base view reject.
    */
   static load(options?: WorkbenchArcTreeOptions): Promise<WorkbenchArcTree>;
+  /** Threads whose views exist, for picking a `view`; works outside agent threads. Rejects when the daemon cannot answer. */
+  static views(options?: WorkbenchArcTreeViewsOptions): Promise<WorkbenchArcTreeViewEntry[]>;
   /** A tree holding `files` (paths relative to `cwd`; null where the tree lacks them) without asking the daemon. */
   static fromFiles(cwd: string, files: ReadonlyMap<string, Buffer | null>, repositories?: readonly WorkbenchArcTreeRepository[]): WorkbenchArcTree;
 

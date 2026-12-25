@@ -1,11 +1,13 @@
 /*
  * Exports:
  * - default WorkbenchArcTree: the worktree as the calling agent thread builds it (other threads' held paths at the
- *   caller's arc baseline, everything else from disk), with in-process reads and a Node child-process environment.
+ *   caller's arc baseline, everything else from disk), or as an explicitly chosen view (a listed thread's, or the base
+ *   view holding every thread's claims at HEAD) for processes outside agent threads, with in-process reads, a Node
+ *   child-process environment and a listing of the threads whose views exist.
  *   Loads by hashing held files on disk and receiving only the baseline bytes that differ, as an arc-held frame; it
  *   holds the exact disk bytes it hashed for the rest, so a sibling's later edit never shows through. Older daemons
  *   get the whole-contents JSON request. Paths other threads claim after the load join the view at its baseline once a
- *   read notices them, in process and in Node children alike. Falls back to the plain filesystem outside agent threads or when the daemon view fails. Node children fetch baselines as the loading
+ *   read notices them, in process and in Node children alike. Falls back to the plain filesystem outside agent threads without a chosen view, or when the daemon view fails. Node children fetch baselines as the loading
  *   caller, whatever identity and data root their own environment carries.
  */
 import { createHash } from "node:crypto";
@@ -13,9 +15,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import ArcTreeClaimWatch from "./ArcTreeClaimWatch.mjs";
-import { daemonTargetOf, requestArcHeldFrame } from "./arc-tree-fetch.mjs";
+import { daemonTargetOf, heldViewFields, requestArcHeldFrame, requestDaemonJson, viewTargetOf } from "./arc-tree-fetch.mjs";
 import { ARC_TREE_MANIFEST_ENV, ARC_TREE_PRELOAD_OPTION, arcTreePathKey, writeArcTreeManifest } from "./arc-tree-manifest.mjs";
-import { requestDaemonGitArc } from "./workbench-daemon.mjs";
 
 const TREE_SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
 
@@ -78,8 +79,8 @@ async function readDiskFiles(targets, signal) {
 }
 
 /** The whole-contents JSON request older daemons answer: every held path's baseline bytes as base64. */
-async function loadWholeContents({ root, holdOwn, env, fetch, signal, warn }) {
-  const body = await requestDaemonGitArc({ action: "arcHeld", contents: true, cwd: root, holdOwn }, { env, fetch, signal });
+async function loadWholeContents({ root, holdOwn, daemon, fetch, signal, warn }) {
+  const body = await requestDaemonJson({ action: "arcHeld", contents: true, cwd: root, ...heldViewFields(daemon, holdOwn) }, daemon, { fetch, signal });
   const contentsOf = (index) => {
     const contents = body?.repositories?.[index]?.contents;
     return contents && typeof contents === "object" ? contents : {};
@@ -105,8 +106,9 @@ async function loadWholeContents({ root, holdOwn, env, fetch, signal, warn }) {
  * set grew in between); every other held path keeps the exact disk bytes that were hashed. The listing names the
  * daemon's write stamps, read before the frame request lists again, so claims that listing misses change them.
  */
-async function loadDigested({ root, holdOwn, env, fetch, signal, warn }) {
-  const listed = await requestDaemonGitArc({ action: "arcHeld", cwd: root, holdOwn }, { env, fetch, signal });
+async function loadDigested({ root, holdOwn, daemon, fetch, signal, warn }) {
+  const viewFields = heldViewFields(daemon, holdOwn);
+  const listed = await requestDaemonJson({ action: "arcHeld", cwd: root, ...viewFields }, daemon, { fetch, signal });
   const listing = conformRepositories(listed, () => {});
   const stamps = Array.isArray(listed.writeStamps) ? ArcTreeClaimWatch.readStamps(listed.writeStamps.filter(nonEmptyString)) : null;
   const disk = await readDiskFiles([...new Set(listing.flatMap(({ root: repoRoot, held }) => held.flatMap(({ paths }) => (
@@ -115,7 +117,7 @@ async function loadDigested({ root, holdOwn, env, fetch, signal, warn }) {
   const diskDigests = Object.fromEntries(listing.map(({ root: repoRoot, held }) => [repoRoot, Object.fromEntries(held.flatMap(({ paths }) => (
     paths.map(relative => [relative, digest(disk.get(path.resolve(repoRoot, relative)) ?? null)])
   )))]));
-  const frame = await requestArcHeldFrame({ action: "arcHeld", cwd: root, diskDigests, holdOwn }, { env, fetch, signal });
+  const frame = await requestArcHeldFrame({ action: "arcHeld", cwd: root, diskDigests, ...viewFields }, daemon, { fetch, signal });
   const shipped = new Map(frame.files.flatMap(({ repository, path: relative, contents }) => (
     Number.isInteger(repository) && nonEmptyString(relative) ? [[`${repository}\0${relative}`, contents]] : []
   )));
@@ -181,17 +183,19 @@ export default class WorkbenchArcTree {
     this.#held = new Map([...files].map(([target, content]) => [arcTreePathKey(target), content]));
   }
 
-  static async load({ cwd = process.cwd(), holdOwn = false, env = process.env, fetch, signal, warn = () => {} } = {}) {
+  static async load({ cwd = process.cwd(), view: chosen, holdOwn = false, env = process.env, fetch, signal, warn = () => {} } = {}) {
     const root = path.resolve(cwd);
     signal?.throwIfAborted();
-    const daemon = daemonTargetOf(env);
+    if (chosen === "base" && holdOwn) throw new Error("holdOwn needs a thread's view; the base view holds every thread already.");
+    const daemon = chosen ? viewTargetOf(chosen, env) : daemonTargetOf(env);
     if (!daemon) return new WorkbenchArcTree("filesystem", root, new Map(), []);
-    const request = { root, holdOwn, env, fetch, signal, warn };
+    const request = { root, holdOwn, daemon, fetch, signal, warn };
     let view;
     try {
-      // A daemon predating digests rejects them; it still answers the whole-contents request.
+      // A daemon predating digests rejects them; it still answers the whole-contents request. Chosen views postdate both.
       view = await loadDigested(request).catch(async (error) => {
         signal?.throwIfAborted();
+        if (chosen) throw error;
         return await loadWholeContents(request).catch(() => { throw error; });
       });
       if (!view.repositories.length) throw new Error(`no Workbench arc covers ${root}`);
@@ -206,6 +210,15 @@ export default class WorkbenchArcTree {
       cwd: root, holdOwn, daemon, stamps, repositories: repositories.map(({ root: repoRoot, baseline }) => ({ repoRoot, baseline })),
     }) : null;
     return new WorkbenchArcTree("arc", root, files, repositories, verified, daemon, watch, fetch);
+  }
+
+  static async views({ cwd = process.cwd(), env = process.env, fetch, signal } = {}) {
+    const body = await requestDaemonJson({ action: "arcViews", cwd: path.resolve(cwd) }, viewTargetOf("base", env), { fetch, signal });
+    if (!body || typeof body !== "object" || !Array.isArray(body.views)) throw new Error("the daemon's arc views response lacks views");
+    const text = (value) => nonEmptyString(value) ? value : null;
+    return body.views.flatMap((entry) => entry && typeof entry === "object" && nonEmptyString(entry.threadId) && Number.isInteger(entry.heldPaths)
+      ? [{ threadId: entry.threadId, title: text(entry.title), intent: text(entry.intent), heldPaths: entry.heldPaths }]
+      : []);
   }
 
   static fromFiles(cwd, files, repositories = []) {

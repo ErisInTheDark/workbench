@@ -172,10 +172,11 @@ function record(value) {
   return value && typeof value === "object" ? /** @type {Record<string, unknown>} */ (value) : null;
 }
 
-/** @param {unknown} value @returns {value is import("./arc-tree-fetch.mjs").DaemonTarget} */
+/** A null identity is the base view's target. @param {unknown} value @returns {value is import("./arc-tree-fetch.mjs").DaemonTarget} */
 function isDaemonTarget(value) {
   if (!value || typeof value !== "object") return false;
   const { dataRoot, identity } = /** @type {{ dataRoot?: unknown; identity?: { threadId?: unknown; harness?: unknown } | null }} */ (value);
-  return typeof dataRoot === "string" && !!dataRoot && typeof identity?.threadId === "string" && !!identity.threadId
-    && (identity.harness === undefined || typeof identity.harness === "string");
+  if (typeof dataRoot !== "string" || !dataRoot) return false;
+  return identity === null || (typeof identity?.threadId === "string" && !!identity.threadId
+    && (identity.harness === undefined || typeof identity.harness === "string"));
 }

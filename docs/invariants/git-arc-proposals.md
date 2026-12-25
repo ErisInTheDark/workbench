@@ -58,7 +58,7 @@
 - Live plan waits expose current claim blockers to the owner's parent. Reporting never transfers claims; retries preserve the selected plan baseline.
 - Arc tree and held-path composition and mirroring stop once their caller disconnects.
 - Held-path reads list exactly an arc tree's held paths, and their baseline holds the arc tree's bytes there, without snapshotting the worktree. Their contents read from that immutable baseline outside the Git gate and ship only paths whose bytes differ from the caller's disk digests.
-- Arc trees hold every file of other threads' live claims, clean and planned new files included, at HEAD plus the sealed layers the caller builds on, in any lifecycle phase, never those threads' unrelated sealed layers.
+- Arc trees hold every file of other threads' live claims, clean and planned new files included, at HEAD plus the sealed layers the caller builds on, in any lifecycle phase, never those threads' unrelated sealed layers. A view with no caller holds every live owner's claims at plain HEAD.
 - Arc trees also hold paths other threads claim after load, at the load baseline; every worktree write lease bumps that worktree's write stamp before its operation runs, and readers relist held paths only when a stamp changed.
 - A same-folder subagent builds on its parent's pending stack: its builds read that stack even before it plans, its first plan attaches and each seal moves it in the same ref transaction, unless it holds its own layer or pending proposal. Promotion stops following. Claims still move only by transfer.
 - Stacking rewrites pending content amends into fresh-commit proposals over their live base and paths, using their fresh message; message-only amends stay unsealed. Sealed proposals never rewrite history.

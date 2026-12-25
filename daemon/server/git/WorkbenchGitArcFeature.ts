@@ -6,7 +6,7 @@
  * - default WorkbenchGitArcFeature: own Git arc dispatch, canonical identity ingress and registry owner resolution (mirror
  *   replica owners included), nested
  *   worktree and machine roots, machine claim approval, proposal diff lifecycle, held-path answers naming their write stamps,
- *   slow-operation usage lines, and observable mutation-driven waits. Thread-state
+ *   thread-less base view reads and the view listing, slow-operation usage lines, and observable mutation-driven waits. Thread-state
  *   reads name their project by id; cwd requests resolve shared roots toward the acting thread's project.
  */
 import type http from "node:http";
@@ -50,9 +50,12 @@ import { GitArcStartDiagnosticError } from "../lib/workbench/git/git-arc-start-d
 import { GitArcCollisionError } from "../lib/workbench/git/GitArcRegistry";
 import { GitCheckpointMissingObjectError } from "../lib/workbench/git/GitCheckpointStore";
 import {
+  GitArcBaseViewRequestSchema,
   GitCheckpointProposalSchema,
   GitCheckpointRequestSchema,
+  type GitArcBaseViewRequest,
   type GitArcClaimViewResult,
+  type GitArcViewsResult,
   type GitArcClaimCheckResult,
   type GitArcHeldPathsResult,
   type GitArcProposalCommitManyResult,
@@ -275,8 +278,15 @@ function machinePathKey(candidate: string) {
   return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 
+/** A held-path read as one thread, or with a null thread the base view. */
+type HeldViewRequest = Pick<Extract<GitCheckpointRequest, { action: "arcHeld" }>, "contents" | "diskDigests" | "holdOwn"> & { threadId: string | null };
+
+function spansRoots(project: AgentEndpointProjectResolution) {
+  return project.project.roots.length > 1;
+}
+
 function usesWorkspaceController(project: AgentEndpointProjectResolution, request: GitCheckpointRequest) {
-  if (project.project.roots.length > 1) return true;
+  if (spansRoots(project)) return true;
   if ("roots" in request && request.roots.length) return true;
   if ("refs" in request && request.refs.length) return true;
   return "rootId" in request && Boolean(request.rootId);
@@ -734,6 +744,11 @@ export default class WorkbenchGitArcFeature {
   }
 
   private async dispatchRequest(input: object, signal?: AbortSignal, invocation?: AbortSignal, waitPhase?: GitArcWaitPhase) {
+    // Processes outside agent threads name no thread; only base view reads answer them, anything else fails below.
+    if (typeof Reflect.get(input, "threadId") !== "string") {
+      const base = GitArcBaseViewRequestSchema.safeParse(input);
+      if (base.success) return await this.dispatchBaseView(base.data, signal);
+    }
     // Packages and clients keep sending a provider while older daemons still need it; the thread id alone decides here.
     const parsed = GitCheckpointRequestSchema.safeParse(withoutLegacyProvider(input));
     if (!parsed.success) return failureResponse(createGitArcFailureFromError("unknown", parsed.error));
@@ -895,16 +910,9 @@ export default class WorkbenchGitArcFeature {
                     : await this.readUnderGate(project.cwd, async () => await this.dispatch(effectiveRequest, modifiedSince ?? undefined, this.lifecycleSignal(signal), stackFamily));
             // Mirroring copies an immutable view tree into an ignored folder, so it runs after the Git gate is released.
             if (response.ok && effectiveRequest.action === "arcTree" && effectiveRequest.into) {
-              const { into, paths } = effectiveRequest;
-              const [view, ...others] = (await response.json() as GitArcClaimViewResult).repositories;
-              if (!view || others.length) {
-                throw new Error("A mirror directory holds one repository's view; this workspace spans several repositories.");
-              }
-              response = Response.json({
-                repositories: [{ ...view, ...await this.controller.mirrorClaimView({
-                  into, paths, repoRoot: view.repoRoot, signal: this.lifecycleSignal(signal), tree: view.tree,
-                }) }],
-              } satisfies GitArcClaimViewResult);
+              response = Response.json(await this.mirrorView(
+                await response.json() as GitArcClaimViewResult, effectiveRequest.into, effectiveRequest.paths, this.lifecycleSignal(signal),
+              ));
             }
             // Only an owner reading its own status has viewed its accepted rows; the stamp takes its own lease.
             if (response.ok && effectiveRequest.action === "arcStatus" && !effectiveRequest.targetThreadId) {
@@ -1553,15 +1561,15 @@ export default class WorkbenchGitArcFeature {
    */
   private async respondHeld(
     project: AgentEndpointProjectResolution,
-    request: Extract<GitCheckpointRequest, { action: "arcHeld" }>,
+    request: HeldViewRequest,
     stackFamily: GitArcStackFamily | undefined,
     signal?: AbortSignal,
   ) {
-    const view = usesWorkspaceController(project, request)
+    const view = spansRoots(project)
       ? await this.workspaceController.readHeldPaths(project, request, { signal: this.lifecycleSignal(signal), stackFamily })
       : await this.readUnderGate(project.cwd, async () => ({
         repositories: [await this.controller.readHeldPaths({
-          cwd: request.cwd, threadId: request.threadId, holdOwn: request.holdOwn,
+          cwd: project.cwd, threadId: request.threadId, holdOwn: request.holdOwn,
           signal: this.lifecycleSignal(signal), stackParentThreadId: stackFamily?.parentThreadId ?? null,
         })],
       }));
@@ -1598,13 +1606,64 @@ export default class WorkbenchGitArcFeature {
   }
 
   /** Bytes at `paths` of an immutable tree in the project's repository or one nested inside it, as an arc-held frame. */
-  private async readTreeFiles(project: AgentEndpointProjectResolution, request: Extract<GitCheckpointRequest, { action: "arcTreeFiles" }>, signal?: AbortSignal) {
+  private async readTreeFiles(project: AgentEndpointProjectResolution, request: { paths: string[]; repoRoot: string; tree: string }, signal?: AbortSignal) {
     if (!isPathWithinRoot(request.repoRoot, project.cwd)) throw new Error("Tree reads stay inside the caller's project.");
     const contents = await this.controller.readHeldContents({ baseline: request.tree, paths: request.paths, repoRoot: request.repoRoot, signal });
     return streamedResponse(encodeArcHeldFrame({
       repositories: [],
       files: request.paths.map(relative => ({ repository: 0, path: relative, contents: contents.get(relative) ?? null })),
     }), ARC_HELD_FRAME_TYPE);
+  }
+
+  /** Mirroring copies an immutable view tree into an ignored folder, so it runs after the Git gate is released. */
+  private async mirrorView(views: GitArcClaimViewResult, into: string, paths: string[], signal: AbortSignal): Promise<GitArcClaimViewResult> {
+    const [view, ...others] = views.repositories;
+    if (!view || others.length) {
+      throw new Error("A mirror directory holds one repository's view; this workspace spans several repositories.");
+    }
+    return {
+      repositories: [{ ...view, ...await this.controller.mirrorClaimView({ into, paths, repoRoot: view.repoRoot, signal, tree: view.tree }) }],
+    };
+  }
+
+  /**
+   * Reads naming no thread: the base view, holding every live owner's claims at plain HEAD, and the threads whose
+   * claims it holds. They change nothing and belong to no owner, so they skip identity, approval and lifecycle work.
+   */
+  private async dispatchBaseView(request: GitArcBaseViewRequest, callerSignal?: AbortSignal) {
+    try {
+      const project = await this.resolveProject(request.cwd);
+      const signal = this.lifecycleSignal(callerSignal);
+      const viewer = { holdOwn: false, threadId: null };
+      switch (request.action) {
+        case "arcTreeFiles": return await this.readTreeFiles(project, request, signal);
+        case "arcHeld": return await this.respondHeld(project, { ...request, ...viewer }, undefined, callerSignal);
+        case "arcViews": return Response.json(await this.listViews(project, signal));
+        case "arcTree": {
+          const views = spansRoots(project)
+            ? await this.workspaceController.readClaimViews(project, { ...viewer, ...request.into ? { into: request.into } : {} }, { signal })
+            : await this.readUnderGate(project.cwd, async () => ({
+              repositories: [await this.controller.readClaimView({ cwd: project.cwd, ...viewer, signal })],
+            }));
+          return Response.json(request.into ? await this.mirrorView(views, request.into, request.paths, signal) : views);
+        }
+      }
+    } catch (error) {
+      return failureResponse(createGitArcFailureFromError(request.action, error));
+    }
+  }
+
+  /** Threads whose live claims the base view holds, titled for pickers; one read gate per repository. */
+  private async listViews(project: AgentEndpointProjectResolution, signal: AbortSignal): Promise<GitArcViewsResult> {
+    const owners = spansRoots(project)
+      ? await this.workspaceController.listViews(project, { signal })
+      : await this.readUnderGate(project.cwd, async () => await this.controller.listViews({ cwd: project.cwd, signal }));
+    const views = await Promise.all(owners.map(async (owner) => {
+      const threadId = WorkbenchThreadIdSchema.safeParse(owner.threadId);
+      const context = threadId.success ? await this.options.getThreadClaimContext(project.project.id, threadId.data) : null;
+      return { ...owner, title: context?.title || null };
+    }));
+    return { views };
   }
 
   private async dispatch(input: GitCheckpointRequest, modifiedSince?: number, signal?: AbortSignal, stackFamily?: GitArcStackFamily) {

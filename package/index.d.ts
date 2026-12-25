@@ -5,15 +5,18 @@
  * - WorkbenchConfigLookupFailure: one failed store reference behind a missing name.
  * - WorkbenchConfigError: rejection for missing required names; `retryable` marks temporarily unavailable stores.
  * - config: load and map dotenv values; resolve stores and check required names before environment writes.
- * - WorkbenchArcTree/WorkbenchArcTreeOptions/WorkbenchArcTreeRepository/WorkbenchArcTreeNodeEnvironmentOptions: arc tree types.
- * - arcTree: the worktree as the calling agent thread builds it, or the plain filesystem outside agent threads.
+ * - WorkbenchArcTree/WorkbenchArcTreeOptions/WorkbenchArcTreeRepository/WorkbenchArcTreeNodeEnvironmentOptions/WorkbenchArcTreeView/
+ *   WorkbenchArcTreeViewsOptions/WorkbenchArcTreeViewEntry: arc tree types.
+ * - arcTree: the worktree as the calling agent thread (or a chosen view) builds it, or the plain filesystem outside agent threads.
+ * - arcTreeViews: the threads whose views `arcTree` can load by `view`, from any process.
  */
 import type WorkbenchArcTree from "./WorkbenchArcTree.mjs";
-import type { WorkbenchArcTreeOptions } from "./WorkbenchArcTree.mjs";
+import type { WorkbenchArcTreeOptions, WorkbenchArcTreeViewEntry, WorkbenchArcTreeViewsOptions } from "./WorkbenchArcTree.mjs";
 
 export type { WorkbenchArcTree };
 export type {
   WorkbenchArcTreeNodeEnvironmentOptions, WorkbenchArcTreeOptions, WorkbenchArcTreeRepository,
+  WorkbenchArcTreeView, WorkbenchArcTreeViewEntry, WorkbenchArcTreeViewsOptions,
 } from "./WorkbenchArcTree.mjs";
 export type WorkbenchConfigOptions = {
   /** One file or several; earlier files win unless `override` is set. Defaults to `.env`. */
@@ -75,7 +78,11 @@ export class WorkbenchConfigError extends Error {
 export function config(options?: WorkbenchConfigOptions): Promise<WorkbenchConfigOutput>;
 
 /**
- * Other threads' held paths read at the caller's arc baseline; everything else reads from disk. Outside agent
- * threads, or when the daemon view fails (reported through `warn`), the plain filesystem. Only `signal` aborts reject.
+ * Other threads' held paths read at the caller's arc baseline (or the chosen `view`'s); everything else reads from disk.
+ * Outside agent threads without a `view`, or when the daemon view fails (reported through `warn`), the plain filesystem.
+ * Only `signal` aborts and `holdOwn` with the base view reject.
  */
 export function arcTree(options?: WorkbenchArcTreeOptions): Promise<WorkbenchArcTree>;
+
+/** Threads whose views `arcTree` loads by `view: { threadId }`; works outside agent threads. */
+export function arcTreeViews(options?: WorkbenchArcTreeViewsOptions): Promise<WorkbenchArcTreeViewEntry[]>;

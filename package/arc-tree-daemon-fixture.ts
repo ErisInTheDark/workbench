@@ -1,8 +1,8 @@
 /*
  * Exports:
  * - startArcTreeDaemon: a fake Workbench daemon over HTTP for arc tree tests, holding one repository at one baseline: held
- *   listings naming one write stamp, digest frames of the held paths whose disk bytes differ, baseline tree reads, and
- *   sibling claims that bump the stamp first, as a write lease would. Records every request.
+ *   listings naming one write stamp, digest frames of the held paths whose disk bytes differ, baseline tree reads, a view
+ *   listing of the held threads, and sibling claims that bump the stamp first, as a write lease would. Records every request.
  */
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -15,7 +15,9 @@ import { ARC_HELD_FRAME_TYPE, encodeArcHeldFrame } from "./arc-held-wire.mjs";
 
 interface ArcTreeDaemonRequest {
   action: string;
-  threadId: string;
+  /** Absent for base view reads and the view listing. */
+  threadId?: string;
+  holdOwn?: boolean;
   paths?: string[];
   diskDigests?: Record<string, Record<string, string | null>>;
 }
@@ -44,6 +46,10 @@ export async function startArcTreeDaemon(t: test.TestContext, { root, data, held
   const server = http.createServer(async (request, response) => {
     const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)).toString()) as ArcTreeDaemonRequest;
     requests.push(body);
+    if (body.action === "arcViews") {
+      response.setHeader("Content-Type", "application/json");
+      return response.end(JSON.stringify({ views: held.map(({ threadId, paths }) => ({ threadId, title: `${threadId} title`, intent: null, heldPaths: paths.length })) }));
+    }
     if (body.action === "arcTreeFiles") return frame(response, {}, (body.paths ?? []).map(relative => ({ repository: 0, path: relative, contents: bytes(relative) })));
     if (body.diskDigests) {
       const disk = body.diskDigests[root] ?? {};

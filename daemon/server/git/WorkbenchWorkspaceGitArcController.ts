@@ -2,7 +2,7 @@
  * Exports:
  * - WorkspaceGitArcMemberError: preserve failed/completed member facts around the original failure.
  * - GitArcStackFamily: a thread's same-folder parent and children, whose pending stacks it shares.
- * - default WorkbenchWorkspaceGitArcController: aggregate status, recovery, stack layers and paged diffs; route mutations, process documents, settlement parking, saved-work eviction, history retention and durable-commit time reads; admit agent file changes; report per-path claim states for shell tools.
+ * - default WorkbenchWorkspaceGitArcController: aggregate status, recovery, stack layers and paged diffs; route mutations, process documents, settlement parking, saved-work eviction, history retention and durable-commit time reads; admit agent file changes; report per-path claim states for shell tools; read build views as a thread or as nobody, and list the threads whose claims they hold.
  * - WorkspaceGitArcMemberState: active repository plus root identity.
  * - WorkspaceGitArcLifecycleState: workspace lifecycle projection.
  * - WorkspaceGitArcPlanMemberState: planned repository plus root identity.
@@ -71,6 +71,12 @@ export class WorkspaceGitArcMemberError extends Error {
     super(`Workspace Git arc member ${workspace.failedRootIds.join(", ")} failed${stage}: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
     this.name = "WorkspaceGitArcMemberError";
   }
+}
+
+/** Whose view to read: a thread's own, or with a null thread the base view holding every live owner at HEAD. */
+interface GitArcViewerRequest {
+  holdOwn: boolean;
+  threadId: string | null;
 }
 
 interface GitTransitions {
@@ -662,10 +668,10 @@ export default class WorkbenchWorkspaceGitArcController {
     }), undefined, "write");
   }
 
-  /** Every joined member's held paths, each under its own read lease. */
+  /** Every joined member's held paths, each under its own read lease; a null viewer reads the base view. */
   async readHeldPaths(
     project: AgentEndpointProjectResolution,
-    request: Extract<GitCheckpointRequest, { action: "arcHeld" }>,
+    request: GitArcViewerRequest,
     options: { signal?: AbortSignal; stackFamily?: GitArcStackFamily } = {},
   ): Promise<GitArcHeldPathsResult> {
     const members = await this.joinedMembers(await this.resolveRepoMembers(project), request.threadId);
@@ -674,6 +680,35 @@ export default class WorkbenchWorkspaceGitArcController {
       signal: options.signal, stackParentThreadId: options.stackFamily?.parentThreadId ?? null,
     }), undefined, "read");
     return { repositories: values.map(({ result }) => result) };
+  }
+
+  /** Every joined member's composed view, or the mirror target's alone; a null viewer reads the base view. */
+  async readClaimViews(
+    project: AgentEndpointProjectResolution,
+    request: GitArcViewerRequest & { into?: string },
+    options: { signal?: AbortSignal; stackFamily?: GitArcStackFamily } = {},
+  ): Promise<GitArcClaimViewResult> {
+    const members = await this.resolveRepoMembers(project);
+    const selected = request.into ? [this.mirrorMember(members, request.into)] : await this.joinedMembers(members, request.threadId);
+    // Mirroring happens at ingress after these member read gates are released.
+    const values = await this.runMembers(selected, async member => await this.local.readClaimView({
+      cwd: member.repoRoot, threadId: request.threadId, holdOwn: request.holdOwn, signal: options.signal,
+      stackParentThreadId: options.stackFamily?.parentThreadId ?? null,
+    }), undefined, "read");
+    return { repositories: values.map(({ result }) => result) };
+  }
+
+  /** Owners whose live claims any primary member's views hold, merged across members. */
+  async listViews(project: AgentEndpointProjectResolution, options: { signal?: AbortSignal } = {}) {
+    const members = await this.joinedMembers(await this.resolveRepoMembers(project), null);
+    const values = await this.runMembers(members, async member => await this.local.listViews({ cwd: member.repoRoot, signal: options.signal }), undefined, "read");
+    const views = new Map<string, { heldPaths: number; intent: string | null; threadId: string }>();
+    for (const view of values.flatMap(({ result }) => result)) {
+      const existing = views.get(view.threadId);
+      if (existing) existing.heldPaths += view.heldPaths;
+      else views.set(view.threadId, { ...view });
+    }
+    return [...views.values()];
   }
 
   async execute(
@@ -728,17 +763,7 @@ export default class WorkbenchWorkspaceGitArcController {
         for (const key of ["dirtyClaims", "cleanClaims", "stashedClaims", "unclaimedDirt"] as const) result[key] = unique(result[key]).sort();
         return result;
       }
-      case "arcTree": {
-        const selected = request.into
-          ? [this.mirrorMember(members, request.into)]
-          : await this.joinedMembers(members, request.threadId);
-        // Mirroring happens at ingress after these member read gates are released.
-        const values = await this.runMembers(selected, async member => await this.local.readClaimView({
-          cwd: member.repoRoot, threadId: request.threadId, holdOwn: request.holdOwn, signal: options.signal,
-          stackParentThreadId: options.stackFamily?.parentThreadId ?? null,
-        }), undefined, "read");
-        return { repositories: values.map(({ result }) => result) } satisfies GitArcClaimViewResult;
-      }
+      case "arcTree": return await this.readClaimViews(project, request, options);
       case "arcHeld": return await this.readHeldPaths(project, request, options);
       case "planClaims":
       case "arcClaims": return await this.executeClaimChanges(project, members, request, options.stackFamily);
@@ -827,9 +852,11 @@ export default class WorkbenchWorkspaceGitArcController {
   }
 
   /** Nested worktrees join a thread's agent-facing reads only once it holds arc state there; configured roots always do. */
-  private async joinedMembers(members: readonly RepoMember[], threadId: string) {
+  /** Primary members, plus nested worktrees the thread holds arc state in; a null thread joins none of those. */
+  private async joinedMembers(members: readonly RepoMember[], threadId: string | null) {
     const joined = await Promise.all(members.map(async (member) => {
       if (!member.roots.every(isNestedGitWorktreeRoot)) return true;
+      if (threadId === null) return false;
       const input = { cwd: member.repoRoot, threadId };
       return Boolean(await this.local.findLifecycleState(input) ?? await this.local.findPlanState(input));
     }));

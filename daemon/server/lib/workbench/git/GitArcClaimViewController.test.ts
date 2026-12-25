@@ -1,6 +1,6 @@
 /*
- * Exports: none. Protect build views holding other owners at the caller's own baseline, and mirrors as checkout-byte
- * projections of synthetic Git trees.
+ * Exports: none. Protect build views holding other owners at the caller's own baseline, the base view holding every
+ * owner at HEAD with its owner listing, and mirrors as checkout-byte projections of synthetic Git trees.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -35,6 +35,32 @@ test("views hold other owners at the caller's own or inherited sealed layers, ne
   assert.equal(await child("one.txt"), "parent one\n");
   assert.equal(await child("two.txt"), await child("two.txt", "HEAD"));
   assert.equal(await child("three.txt"), "child start\n");
+});
+
+test("the base view holds every live owner at plain HEAD and lists exactly those owners", async context => {
+  const fixture = await fixtures.copyFresh(STACK_OPERATIONS_FIXTURE);
+  context.after(() => fixture.dispose());
+  const controller = new WorkbenchGitCheckpointController();
+  // owner sealed "first" into one.txt; other claims two.txt; a plan-only thread owns nothing yet.
+  const cwd = path.join(fixture.bundleRoot, fixture.state.sealed.root);
+  await controller.createPlan({ cwd, threadId: "planner", intentName: "later work", paths: ["one.txt"] });
+  const repository = await WorkbenchGitRepository.open(cwd);
+  const show = async (treeish: string, file: string) => await repository.run(["show", `${treeish}:${file}`]);
+
+  const { tree, held } = await controller.readClaimView({ cwd, threadId: null, holdOwn: false });
+  assert.equal(await show(tree, "one.txt"), "one\n");
+  assert.equal(await show(tree, "two.txt"), "two\n");
+  assert.deepEqual(held.map(({ threadId }) => threadId).sort(), ["other", "owner"]);
+
+  const listing = await controller.readHeldPaths({ cwd, threadId: null, holdOwn: false });
+  assert.equal(listing.baseline, await repository.resolveTree(await repository.currentHead()));
+  assert.deepEqual(listing.held, held);
+
+  const views = await controller.listViews({ cwd });
+  assert.deepEqual(views.sort((left, right) => left.threadId.localeCompare(right.threadId)), [
+    { heldPaths: 1, intent: "other work", threadId: "other" },
+    { heldPaths: 1, intent: "stacked work", threadId: "owner" },
+  ]);
 });
 
 test("mirror applies Git checkout filters to canonical tree blobs", async context => {

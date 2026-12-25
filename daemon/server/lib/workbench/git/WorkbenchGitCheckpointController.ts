@@ -254,14 +254,19 @@ export default class WorkbenchGitCheckpointController {
     this.editSessions = new GitArcEditSessionController(this.editArcPort);
   }
 
-  /** The worktree as one owner builds it; hold the repository read gate around this only. */
-  async readClaimView(input: ControllerInput & Pick<GitArcClaimViewInput, "holdOwn" | "signal" | "stackParentThreadId">) {
+  /** The worktree as one owner (null: nobody) builds it; hold the repository read gate around this only. */
+  async readClaimView(input: GitArcClaimViewInput) {
     return await this.views.readClaimView(input);
   }
 
   /** That view's held paths and baseline, without composing it; hold the repository read gate around this only. */
-  async readHeldPaths(input: ControllerInput & Pick<GitArcClaimViewInput, "holdOwn" | "signal" | "stackParentThreadId">) {
+  async readHeldPaths(input: GitArcClaimViewInput) {
     return await this.views.readHeldPaths(input);
+  }
+
+  /** Owners whose live claims views hold; hold the repository read gate around this only. */
+  async listViews(input: { cwd: string; signal?: AbortSignal }) {
+    return await this.views.listViews(input);
   }
 
   /** Held paths' baseline bytes, outside any Git gate: the baseline tree is immutable. */

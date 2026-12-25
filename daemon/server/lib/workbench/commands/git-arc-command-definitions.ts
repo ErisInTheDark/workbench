@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - WORKBENCH_GIT_ARC_COMMANDS: typed planning, status, lifecycle, arc and dirt stash, inspection and proposal commands shared by CLI/MCP, plus the deferred build view tree, its held paths, per-path claim checks for shell tools, edit sessions and stack history sessions.
+ * - WORKBENCH_GIT_ARC_COMMANDS: typed planning, status, lifecycle, arc and dirt stash, inspection and proposal commands shared by CLI/MCP, plus the deferred build view tree and its held paths (as the caller, a named thread or the thread-less base view), the listing of threads' views, per-path claim checks for shell tools, edit sessions and stack history sessions.
  */
 import path from "node:path";
 import { z } from "workbench-shared/schema";
@@ -66,6 +66,19 @@ function requireCallerThreadId(callerThreadId: string | null) {
 
 function baseBody(callerThreadId: string | null, cwd: string) {
   return { cwd, threadId: requireCallerThreadId(callerThreadId) };
+}
+
+const BASE_VIEW = "base";
+const viewOption = requiredText.optional().describe(
+  "Read this thread id's view, or `base`: every thread's claims held back at HEAD. Needs no caller; omit for the caller's own view.",
+);
+const holdOwnWithBaseView = (input: { holdOwn: boolean; view?: string | undefined }) => !(input.holdOwn && input.view === BASE_VIEW);
+const holdOwnWithBaseViewMessage = "--hold-own needs a thread's view; the base view holds every thread already.";
+
+/** Whose view a read asks for: the named thread's, the base view (no thread at all), or the caller's own. */
+function viewBody(view: string | undefined, callerThreadId: string | null, cwd: string) {
+  if (view === BASE_VIEW) return { cwd };
+  return view ? { cwd, threadId: view } : baseBody(callerThreadId, cwd);
 }
 
 const start = defineWorkbenchAgentCommand({
@@ -796,18 +809,19 @@ const tree = defineWorkbenchAgentCommand({
   helpGroups: ["git-arc"],
   mcpDeferred: true,
   words: ["git", "arc", "tree"],
-  usage: "wb git arc tree [--hold-own] [--into <ignored-dir>] [-- <path>...]",
-  inputSchema: z.object({ holdOwn: z.boolean().default(false), into: requiredText.optional(), paths: paths.default([]) }).strict()
-    .refine(input => input.into || !input.paths.length, "Paths select what --into mirrors; supply --into with them."),
+  usage: "wb git arc tree [--view <thread-id|base>] [--hold-own] [--into <ignored-dir>] [-- <path>...]",
+  inputSchema: z.object({ holdOwn: z.boolean().default(false), into: requiredText.optional(), paths: paths.default([]), view: viewOption }).strict()
+    .refine(input => input.into || !input.paths.length, "Paths select what --into mirrors; supply --into with them.")
+    .refine(holdOwnWithBaseView, holdOwnWithBaseViewMessage),
   parseCliArgs(args) {
-    const flags = new WorkbenchAgentCommandFlags(preservePowerShellTrailingPaths(args, { boolean: ["--hold-own"], values: ["--into"] }), {
-      boolean: ["--hold-own"], trailing: true, values: ["--into"],
+    const flags = new WorkbenchAgentCommandFlags(preservePowerShellTrailingPaths(args, { boolean: ["--hold-own"], values: ["--into", "--view"] }), {
+      boolean: ["--hold-own"], trailing: true, values: ["--into", "--view"],
     });
-    return { holdOwn: flags.has("--hold-own"), into: flags.optional("--into") ?? undefined, paths: flags.trailing };
+    return { holdOwn: flags.has("--hold-own"), into: flags.optional("--into") ?? undefined, paths: flags.trailing, view: flags.optional("--view") ?? undefined };
   },
   buildRequest(input, { callerThreadId, cwd }) {
     return postWorkbenchAgentCommand("/api/git-checkpoint", {
-      action: "arcTree", ...baseBody(callerThreadId, cwd), holdOwn: input.holdOwn,
+      action: "arcTree", ...viewBody(input.view, callerThreadId, cwd), ...input.view === BASE_VIEW ? {} : { holdOwn: input.holdOwn },
       // The caller's cwd anchors a relative mirror; the daemon resolves requests from the project root.
       ...(input.into ? { into: path.resolve(cwd, input.into) } : {}),
       paths: input.paths,
@@ -822,17 +836,37 @@ const held = defineWorkbenchAgentCommand({
   helpGroups: ["git-arc"],
   mcpDeferred: true,
   words: ["git", "arc", "held"],
-  usage: "wb git arc held [--hold-own] [--contents]",
-  inputSchema: z.object({ contents: z.boolean().default(false), holdOwn: z.boolean().default(false) }).strict(),
+  usage: "wb git arc held [--view <thread-id|base>] [--hold-own] [--contents]",
+  inputSchema: z.object({ contents: z.boolean().default(false), holdOwn: z.boolean().default(false), view: viewOption }).strict()
+    .refine(holdOwnWithBaseView, holdOwnWithBaseViewMessage),
   parseCliArgs(args) {
-    const flags = new WorkbenchAgentCommandFlags(args, { boolean: ["--contents", "--hold-own"] });
-    return { contents: flags.has("--contents"), holdOwn: flags.has("--hold-own") };
+    const flags = new WorkbenchAgentCommandFlags(args, { boolean: ["--contents", "--hold-own"], values: ["--view"] });
+    return { contents: flags.has("--contents"), holdOwn: flags.has("--hold-own"), view: flags.optional("--view") ?? undefined };
   },
   buildRequest(input, { callerThreadId, cwd }) {
     // Contents run to megabytes of base64 read by tools, so they stream through as sent instead of being collected and re-indented.
     return postWorkbenchAgentCommand("/api/git-checkpoint", {
-      action: "arcHeld", ...baseBody(callerThreadId, cwd), contents: input.contents, holdOwn: input.holdOwn,
+      action: "arcHeld", ...viewBody(input.view, callerThreadId, cwd), contents: input.contents,
+      ...input.view === BASE_VIEW ? {} : { holdOwn: input.holdOwn },
     }, input.contents ? "native" : "json");
+  },
+});
+
+const views = defineWorkbenchAgentCommand({
+  description: "Print JSON with `views`: each thread whose live claims other views hold, with `threadId`, `title`, `intent` and `heldPaths` (files held). Pass a listed id to `tree` or `held` `--view` to read that thread's view. Needs no caller.",
+  effects: { idempotent: true, readOnly: true },
+  forTools: true,
+  helpGroups: ["git-arc"],
+  mcpDeferred: true,
+  words: ["git", "arc", "views"],
+  usage: "wb git arc views",
+  inputSchema: z.object({}).strict(),
+  parseCliArgs(args) {
+    if (args.length) throw new Error("Git arc views accepts no paths or flags.");
+    return {};
+  },
+  buildRequest(_input, { cwd }) {
+    return postWorkbenchAgentCommand("/api/git-checkpoint", { action: "arcViews", cwd }, "json");
   },
 });
 
@@ -880,6 +914,7 @@ export const WORKBENCH_GIT_ARC_COMMANDS = [
   inspectionCommand("diff"),
   tree,
   held,
+  views,
   check,
   ...WORKBENCH_GIT_ARC_PROPOSAL_COMMANDS,
   rescind,

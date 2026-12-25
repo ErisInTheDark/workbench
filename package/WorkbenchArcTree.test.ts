@@ -1,4 +1,4 @@
-/* No exports. Protect arc tree loading: held paths, and paths claimed after the load, read the daemon's view bytes and shape reads; outside agent threads or on failure the filesystem shows through. */
+/* No exports. Protect arc tree loading: held paths, and paths claimed after the load, read the daemon's view bytes and shape reads; outside agent threads a chosen view still loads, else, or on failure, the filesystem shows through. */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -8,6 +8,7 @@ import WorkbenchTemporaryDirectory from "../shared/WorkbenchTemporaryDirectory";
 import { publishDaemonEndpoint } from "../shared/process/workbench-daemon-endpoint";
 import { ARC_HELD_FRAME_TYPE, encodeArcHeldFrame } from "./arc-held-wire.mjs";
 import { startArcTreeDaemon } from "./arc-tree-daemon-fixture";
+import { ARC_TREE_MANIFEST_ENV, arcTreePathKey, readArcTreeManifest } from "./arc-tree-manifest.mjs";
 import WorkbenchArcTree from "./WorkbenchArcTree.mjs";
 
 const digest = (bytes: Buffer | null) => bytes === null ? null : createHash("sha256").update(bytes).digest("hex");
@@ -98,6 +99,39 @@ test("paths other threads claim after the load read at its baseline, while uncla
   assert.equal(arc.files.get(path.join(root, "late.txt"))?.toString(), "baseline late\n", "builds layering `files` see the claim too");
   assert.equal(listings(), loaded + 1, "one changed stamp relists once");
   assert.deepEqual(daemon.requests.filter(({ action }) => action === "arcTreeFiles").map(({ paths }) => paths?.toSorted()), [["late.txt", "new.txt"]]);
+});
+
+test("outside agent threads a chosen view loads: the base view names no thread, a listed thread's view names it", async t => {
+  const temporary = await WorkbenchTemporaryDirectory.create("arc-tree-chosen-view-");
+  t.after(() => temporary.dispose());
+  const root = path.join(temporary.path, "repo");
+  await fs.mkdir(root);
+  await fs.writeFile(path.join(root, "held.txt"), "held\n");
+  await fs.writeFile(path.join(root, "edited.txt"), "an agent's edit\n");
+  const daemon = await startArcTreeDaemon(t, {
+    root, data: path.join(temporary.path, "data"), held: [{ threadId: "agent", paths: ["held.txt", "edited.txt"] }],
+    baseline: { "held.txt": "held\n", "edited.txt": "committed\n" },
+  });
+  const terminal = { WORKBENCH_DATA_ROOT: daemon.env.WORKBENCH_DATA_ROOT };
+
+  const views = await WorkbenchArcTree.views({ cwd: root, env: terminal });
+  assert.deepEqual(views, [{ threadId: "agent", title: "agent title", intent: null, heldPaths: 2 }]);
+
+  await using base = await WorkbenchArcTree.load({ cwd: root, env: terminal, view: "base" });
+  assert.equal(base.source, "arc");
+  assert.equal(await base.readFile("edited.txt", "utf8"), "committed\n");
+  const childEnv = await base.nodeEnvironment({ env: terminal });
+  const manifest = readArcTreeManifest(childEnv[ARC_TREE_MANIFEST_ENV]!);
+  assert.equal(manifest.watch?.daemon.identity, null, "Node children keep fetching the base view");
+  assert.equal(manifest.verified.get(arcTreePathKey(path.join(root, "held.txt")))?.daemon.identity, null);
+
+  await using agent = await WorkbenchArcTree.load({ cwd: root, env: terminal, view: { threadId: views[0]!.threadId } });
+  assert.equal(agent.source, "arc");
+  const held = daemon.requests.filter(({ action }) => action === "arcHeld");
+  assert.deepEqual(held.map(({ threadId, holdOwn }) => [threadId, holdOwn]), [
+    [undefined, undefined], [undefined, undefined], ["agent", false], ["agent", false],
+  ]);
+  await assert.rejects(WorkbenchArcTree.load({ cwd: root, env: terminal, view: "base", holdOwn: true }), /base view/u);
 });
 
 test("a daemon predating digests answers with whole contents", async t => {

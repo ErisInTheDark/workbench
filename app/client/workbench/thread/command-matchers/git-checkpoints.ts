@@ -23,6 +23,7 @@ import { tokenizeCommand } from "./helpers";
 import { unwrapLeadingPowerShellLiteralHereStringAssignment } from "./shells";
 import type { CommandMatcherDefinition } from "./types";
 import {
+  GIT_ARC_MATCHER_IDS,
   getUnknownGitArcCommandRoute,
   getWorkbenchCommandRendering,
   isGitArcEditStep,
@@ -38,35 +39,6 @@ export type { GitCheckpointCommitCommandIntent } from "./workbench-command-rende
 
 export type GitArcCommandAction = WorkbenchGitArcOperation["action"];
 
-const ARC_MATCHER_IDS = {
-  adopt: "git-arc.adopt",
-  check: "git-arc.check",
-  claims: "git-arc.claims",
-  scope: "git-arc.scope",
-  status: "git-arc.status",
-  compare: "git-arc.compare",
-  continue: "git-arc.continue",
-  diff: "git-arc.diff",
-  edit: "git-arc.edit",
-  held: "git-arc.held",
-  history: "git-arc.history",
-  plan: "git-arc.plan",
-  propose: "git-arc.propose",
-  release: "git-arc.release",
-  restore: "git-arc.restore",
-  start: "git-arc.start",
-  stack: "git-arc.stack",
-  stash: "git-arc.stash",
-  stashDirt: "git-arc.stash-dirt",
-  tree: "git-arc.tree",
-  unstack: "git-arc.unstack",
-  unstash: "git-arc.unstash",
-  unstashDirt: "git-arc.unstash-dirt",
-  planStart: "git-arc.plan-start",
-  rescind: "git-arc.rescind",
-  restack: "git-arc.restack",
-  unknown: "git-arc.unknown",
-} as const satisfies Record<GitArcCommandAction, string>;
 const GIT_ARC_WAIT_MATCHER_ID = "git-arc.wait";
 const GIT_ARC_WAIT_PROPOSAL_MATCHER_ID = "git-arc.wait-proposal";
 const CHECKPOINT_DIFF_ARTIFACT_PATTERN = /^Full diff artifact:\s*([a-f0-9]{64})\s*$/im;
@@ -113,15 +85,16 @@ function createMatcher({
 }
 
 export const GIT_CHECKPOINT_COMMAND_MATCHERS: CommandMatcherDefinition[] = [
-  createMatcher({ commandPattern: /^wb(?:\.cmd)?\s+git\s+plan\s+claims(?:\s|$)/iu, id: ARC_MATCHER_IDS.plan, presentationName: "git_plan_claims" }),
-  createMatcher({ commandPattern: /^wb(?:\.cmd)?\s+git\s+plan\s+start(?:\s|$)/iu, id: ARC_MATCHER_IDS.planStart, presentationName: "git_plan_start" }),
-  createMatcher({ commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+claims(?:\s|$)/iu, id: ARC_MATCHER_IDS.claims, presentationName: "git_arc_claims" }),
-  createMatcher({ commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+scope(?:\s|$)/iu, id: ARC_MATCHER_IDS.scope, presentationName: "git_arc_scope" }),
-  createMatcher({ commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+status(?:\s|$)/iu, id: ARC_MATCHER_IDS.status, presentationName: "git_arc_status" }),
-  createMatcher({ commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+tree(?:\s|$)/iu, id: ARC_MATCHER_IDS.tree, presentationName: "git_arc_tree" }),
-  createMatcher({ commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+held(?:\s|$)/iu, id: ARC_MATCHER_IDS.held, presentationName: "git_arc_held" }),
-  createMatcher({ commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+check(?:\s|$)/iu, id: ARC_MATCHER_IDS.check, presentationName: "git_arc_check" }),
-  createMatcher({ commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+reword(?:\s|$)/iu, id: ARC_MATCHER_IDS.propose, presentationName: "git_arc_reword" }),
+  createMatcher({ commandPattern: /^wb(?:\.cmd)?\s+git\s+plan\s+claims(?:\s|$)/iu, id: GIT_ARC_MATCHER_IDS.plan, presentationName: "git_plan_claims" }),
+  createMatcher({ commandPattern: /^wb(?:\.cmd)?\s+git\s+plan\s+start(?:\s|$)/iu, id: GIT_ARC_MATCHER_IDS.planStart, presentationName: "git_plan_start" }),
+  createMatcher({ commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+claims(?:\s|$)/iu, id: GIT_ARC_MATCHER_IDS.claims, presentationName: "git_arc_claims" }),
+  createMatcher({ commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+scope(?:\s|$)/iu, id: GIT_ARC_MATCHER_IDS.scope, presentationName: "git_arc_scope" }),
+  createMatcher({ commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+status(?:\s|$)/iu, id: GIT_ARC_MATCHER_IDS.status, presentationName: "git_arc_status" }),
+  createMatcher({ commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+tree(?:\s|$)/iu, id: GIT_ARC_MATCHER_IDS.tree, presentationName: "git_arc_tree" }),
+  createMatcher({ commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+held(?:\s|$)/iu, id: GIT_ARC_MATCHER_IDS.held, presentationName: "git_arc_held" }),
+  createMatcher({ commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+views(?:\s|$)/iu, id: GIT_ARC_MATCHER_IDS.views, presentationName: "git_arc_views" }),
+  createMatcher({ commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+check(?:\s|$)/iu, id: GIT_ARC_MATCHER_IDS.check, presentationName: "git_arc_check" }),
+  createMatcher({ commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+reword(?:\s|$)/iu, id: GIT_ARC_MATCHER_IDS.propose, presentationName: "git_arc_reword" }),
   createMatcher({
     commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+rescind(?:\s|$)/iu,
     id: "git-arc.rescind",
@@ -129,7 +102,7 @@ export const GIT_CHECKPOINT_COMMAND_MATCHERS: CommandMatcherDefinition[] = [
   }),
   createMatcher({
     commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+start(?:\s|$)/iu,
-    id: ARC_MATCHER_IDS.start,
+    id: GIT_ARC_MATCHER_IDS.start,
     presentationName: "git_arc_start",
   }),
   CommandMatcher({
@@ -156,11 +129,11 @@ export const GIT_CHECKPOINT_COMMAND_MATCHERS: CommandMatcherDefinition[] = [
   }),
   createMatcher({
     commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+continue(?:\s|$)/iu,
-    id: ARC_MATCHER_IDS.continue,
+    id: GIT_ARC_MATCHER_IDS.continue,
     presentationName: "git_arc_continue",
   }),
   CommandMatcher({
-    id: ARC_MATCHER_IDS.edit,
+    id: GIT_ARC_MATCHER_IDS.edit,
     match: ({ stage }) => {
       const intent = parseGitArcCommand(stage.text.trim());
       if (intent?.action !== "edit" || !intent.editStep) return null;
@@ -168,7 +141,7 @@ export const GIT_CHECKPOINT_COMMAND_MATCHERS: CommandMatcherDefinition[] = [
     },
   }),
   CommandMatcher({
-    id: ARC_MATCHER_IDS.history,
+    id: GIT_ARC_MATCHER_IDS.history,
     match: ({ stage }) => {
       const intent = parseGitArcCommand(stage.text.trim());
       if (intent?.action !== "history" || !intent.historyStep) return null;
@@ -177,47 +150,47 @@ export const GIT_CHECKPOINT_COMMAND_MATCHERS: CommandMatcherDefinition[] = [
   }),
   createMatcher({
     commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+release(?:\s|$)/iu,
-    id: ARC_MATCHER_IDS.release,
+    id: GIT_ARC_MATCHER_IDS.release,
     presentationName: "git_arc_release",
   }),
   createMatcher({
     commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+compare(?:\s|$)/iu,
-    id: ARC_MATCHER_IDS.compare,
+    id: GIT_ARC_MATCHER_IDS.compare,
     presentationName: "git_arc_compare",
   }),
   createMatcher({
     commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+diff(?:\s|$)/iu,
-    id: ARC_MATCHER_IDS.diff,
+    id: GIT_ARC_MATCHER_IDS.diff,
     presentationName: "git_arc_diff",
   }),
   createMatcher({
     commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+propose(?:\s|$)/iu,
-    id: ARC_MATCHER_IDS.propose,
+    id: GIT_ARC_MATCHER_IDS.propose,
     presentationName: "git_arc_propose",
   }),
   createMatcher({
     commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+restore(?:\s|$)/iu,
-    id: ARC_MATCHER_IDS.restore,
+    id: GIT_ARC_MATCHER_IDS.restore,
     presentationName: "git_arc_restore",
   }),
   createMatcher({
     commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+adopt(?:\s|$)/iu,
-    id: ARC_MATCHER_IDS.adopt,
+    id: GIT_ARC_MATCHER_IDS.adopt,
     presentationName: "git_arc_adopt",
   }),
   // `wb git arc stash|unstash` are the arc stash commands' earlier forms.
   createMatcher({
     commandPattern: /^wb(?:\.cmd)?\s+git\s+(?:arc\s+stash|stash\s+arc)(?:\s|$)/iu,
-    id: ARC_MATCHER_IDS.stash,
+    id: GIT_ARC_MATCHER_IDS.stash,
     presentationName: "git_stash_arc",
   }),
   createMatcher({
     commandPattern: /^wb(?:\.cmd)?\s+git\s+(?:arc\s+unstash|unstash\s+arc)(?:\s|$)/iu,
-    id: ARC_MATCHER_IDS.unstash,
+    id: GIT_ARC_MATCHER_IDS.unstash,
     presentationName: "git_unstash_arc",
   }),
   ...(["stashDirt", "unstashDirt"] as const).map(action => CommandMatcher({
-    id: ARC_MATCHER_IDS[action],
+    id: GIT_ARC_MATCHER_IDS[action],
     match: ({ stage }) => {
       const intent = parseGitArcCommand(stage.text.trim());
       if (intent?.action !== action) return null;
@@ -228,21 +201,21 @@ export const GIT_CHECKPOINT_COMMAND_MATCHERS: CommandMatcherDefinition[] = [
   })),
   createMatcher({
     commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+stack(?:\s|$)/iu,
-    id: ARC_MATCHER_IDS.stack,
+    id: GIT_ARC_MATCHER_IDS.stack,
     presentationName: "git_arc_stack",
   }),
   createMatcher({
     commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+unstack(?:\s|$)/iu,
-    id: ARC_MATCHER_IDS.unstack,
+    id: GIT_ARC_MATCHER_IDS.unstack,
     presentationName: "git_arc_unstack",
   }),
   createMatcher({
     commandPattern: /^wb(?:\.cmd)?\s+git\s+arc\s+restack(?:\s|$)/iu,
-    id: ARC_MATCHER_IDS.restack,
+    id: GIT_ARC_MATCHER_IDS.restack,
     presentationName: "git_arc_restack",
   }),
   CommandMatcher({
-    id: ARC_MATCHER_IDS.unknown,
+    id: GIT_ARC_MATCHER_IDS.unknown,
     match: ({ stage }) => /^wb(?:\.cmd)?\s+git\s+(?:arc|plan)(?:\s|$)/iu.test(stage.text.trim())
       ? getUnknownGitArcCommandRoute().rendering.result
       : null,
@@ -254,15 +227,15 @@ function includesMatcher(claimedBy: string | null | undefined, matcherId: string
 }
 
 export function isGitCheckpointCompareMatcherClaim(claimedBy: string | null | undefined) {
-  return includesMatcher(claimedBy, ARC_MATCHER_IDS.start) || includesMatcher(claimedBy, ARC_MATCHER_IDS.compare);
+  return includesMatcher(claimedBy, GIT_ARC_MATCHER_IDS.start) || includesMatcher(claimedBy, GIT_ARC_MATCHER_IDS.compare);
 }
 
 export function isGitCheckpointDiffMatcherClaim(claimedBy: string | null | undefined) {
-  return includesMatcher(claimedBy, ARC_MATCHER_IDS.diff);
+  return includesMatcher(claimedBy, GIT_ARC_MATCHER_IDS.diff);
 }
 
 export function isGitCheckpointCommitMatcherClaim(claimedBy: string | null | undefined) {
-  return includesMatcher(claimedBy, ARC_MATCHER_IDS.propose);
+  return includesMatcher(claimedBy, GIT_ARC_MATCHER_IDS.propose);
 }
 
 export function isGitArcWaitMatcherClaim(claimedBy: string | null | undefined) {
@@ -288,7 +261,7 @@ export function parseGitArcWaitProposalId(command: string) {
 }
 
 export function getGitArcMatcherAction(claimedBy: string | null | undefined): GitArcCommandAction | null {
-  for (const [action, matcherId] of Object.entries(ARC_MATCHER_IDS) as Array<[GitArcCommandAction, string]>) {
+  for (const [action, matcherId] of Object.entries(GIT_ARC_MATCHER_IDS) as Array<[GitArcCommandAction, string]>) {
     if (includesMatcher(claimedBy, matcherId)) return action;
   }
   return null;
@@ -360,7 +333,7 @@ export function parseGitArcCommand(command: string): GitArcCommandIntent | null 
   if (verb === "stash" || verb === "unstash") return parseStashCommand(verb, tokens.slice(cursor + 1));
   if (tokens[cursor] !== "arc") return null;
   const action = tokens[cursor + 1] as GitArcCommandAction | undefined;
-  if (!action || !(action in ARC_MATCHER_IDS) || ["plan", "planStart", "stashDirt", "unstashDirt", "unknown"].includes(action)) return null;
+  if (!action || !(action in GIT_ARC_MATCHER_IDS) || ["plan", "planStart", "stashDirt", "unstashDirt", "unknown"].includes(action)) return null;
   cursor += 2;
 
   if (action === "edit") {

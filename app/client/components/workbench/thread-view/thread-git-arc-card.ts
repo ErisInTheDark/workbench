@@ -140,6 +140,7 @@ const ACTION_LABELS: Record<GitArcCommandAction, StepLabels> = {
   unstack: stepLabels("Unstacking", "Unstacked", "Failed to unstack"),
   unstash: stepLabels("Unstashing", "Unstashed", "Failed to unstash"),
   unstashDirt: stepLabels("Unstashing dirt", "Unstashed dirt", "Failed to unstash dirt"),
+  views: stepLabels("Listing arc views", "Listed arc views", "Failed to list arc views"),
 };
 
 const EDIT_STEP_LABELS: Record<GitArcEditStep, StepLabels> = {
@@ -175,14 +176,14 @@ const CARD_STYLES: Record<GitArcCommandAction, Exclude<GitArcCardStyle, "step">>
   adopt: "card", check: "cardPreview", claims: "card", compare: "card", continue: "card", diff: "card", edit: "cardPreview", held: "card", history: "card", plan: "card",
   planStart: "card", propose: "card", release: "card", rescind: "card", restack: "cardPreview", restore: "cardPreview", scope: "cardPreview",
   stack: "card", start: "card", stash: "card", stashDirt: "cardPreview", status: "card", tree: "card", unknown: "card", unstack: "card", unstash: "card",
-  unstashDirt: "cardPreview",
+  unstashDirt: "cardPreview", views: "card",
 };
 
 const FAILURE_ACTIONS: Record<Exclude<GitArcCommandAction, "edit">, GitArcFailureAction> = {
   adopt: "arcAdoptSource", check: "arcCheck", claims: "arcClaims", compare: "compare", continue: "arcContinue", diff: "diff", held: "arcHeld", history: "arcHistory", plan: "planClaims",
   planStart: "planStart", propose: "proposalCreate", release: "arcRelease", rescind: "proposalRescind", restack: "arcRestack", restore: "restore",
   scope: "arcScope", stack: "arcStack", start: "arcStart", stash: "arcStash", stashDirt: "arcStashDirt", status: "arcStatus", tree: "arcTree", unknown: "unknown",
-  unstack: "arcUnstack", unstash: "arcUnstash", unstashDirt: "arcUnstashDirt",
+  unstack: "arcUnstack", unstash: "arcUnstash", unstashDirt: "arcUnstashDirt", views: "arcViews",
 };
 
 const EDIT_STEP_FAILURE_ACTIONS: Record<GitArcEditStep, GitArcFailureAction> = {
@@ -399,7 +400,7 @@ export function buildGitArcCard(input: {
     style,
     label: historyReport ? historyLabel(historyReport) : stepLabel(stateLabels, state),
     transferTarget: transfer,
-    subject: action === "check" || action === "held" || action === "history" || action === "tree" || action === "rescind" || action === "restack" || action === "status" || action === "scope" || releasedCount !== null ? null : subjectName,
+    subject: action === "check" || action === "held" || action === "history" || action === "tree" || action === "views" || action === "rescind" || action === "restack" || action === "status" || action === "scope" || releasedCount !== null ? null : subjectName,
     releasedCount,
     statusCounts: status ? createThreadGitArcStatusCounts(status) : null,
     iconLabel: transfer ? "release claims to subagent" : adoptFromSubagent ? "adopt claims from subagent" : `${action} git arc`,

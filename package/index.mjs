@@ -2,7 +2,8 @@
  * Exports:
  * - config: load and map dotenv values, resolve store references (optionally waiting out unavailable stores), and enforce an optional missing-variable policy.
  * - WorkbenchConfigError: re-exported rejection for missing required names, carrying store lookup failures and retryability.
- * - arcTree: load the worktree as the calling agent thread builds it, or the plain filesystem without one.
+ * - arcTree: load the worktree as the calling agent thread (or a chosen view) builds it, or the plain filesystem without one.
+ * - arcTreeViews: list the threads whose views `arcTree` can load by `view`.
  */
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -193,4 +194,8 @@ export async function config({
 
 export async function arcTree(options) {
   return await WorkbenchArcTree.load(options);
+}
+
+export async function arcTreeViews(options) {
+  return await WorkbenchArcTree.views(options);
 }

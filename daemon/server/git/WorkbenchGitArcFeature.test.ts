@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - No production exports; feature tests prove repository-wide Git arc transition serialization, thread timestamp injection, card-read coalescing, HTTP caller disconnect cancellation, typed failures including unmanaged repositories, nested worktree owner resolution, held-path write stamps, and machine claim approval.
+ * - No production exports; feature tests prove repository-wide Git arc transition serialization, thread timestamp injection, card-read coalescing, HTTP caller disconnect cancellation, typed failures including unmanaged repositories, nested worktree owner resolution, held-path write stamps, thread-less base view reads, and machine claim approval.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -289,6 +289,35 @@ test("a thread with no Git arc identity for the repository gets a typed rejectio
   const { gitArcFailure } = await response.json() as GitArcFailureEnvelope;
   assert.deepEqual([response.ok, gitArcFailure.action, gitArcFailure.code === "rejection" && gitArcFailure.rejection.reason],
     [false, "arcHeld", "unmanagedRepository"]);
+});
+
+test("requests naming no thread read only the base view and its titled listing", async () => {
+  const feature = waitFeature();
+  const internal = feature as unknown as {
+    controller: {
+      readHeldPaths: (input: { threadId: string | null; holdOwn: boolean }) => Promise<object>;
+      listViews: () => Promise<Array<{ heldPaths: number; intent: string | null; threadId: string }>>;
+    };
+  };
+  const viewers: Array<{ threadId: string | null; holdOwn: boolean }> = [];
+  internal.controller.readHeldPaths = async ({ threadId, holdOwn }) => {
+    viewers.push({ threadId, holdOwn });
+    return { repoRoot: "C:/Git/Project", baseline: "b".repeat(40), head: null, held: [] };
+  };
+  const owner = wbThreadId("codex", "owner");
+  internal.controller.listViews = async () => [{ heldPaths: 2, intent: "work", threadId: owner }];
+
+  const held = await feature.executeRequest({ action: "arcHeld", cwd: "C:/Git/Project" });
+  assert.equal(held.ok, true, await held.clone().text());
+  assert.deepEqual(viewers, [{ threadId: null, holdOwn: false }]);
+
+  const views = await feature.executeRequest({ action: "arcViews", cwd: "C:/Git/Project" });
+  assert.deepEqual(await views.json(), { views: [{ heldPaths: 2, intent: "work", threadId: owner, title: "Waiting thread" }] });
+
+  for (const request of [{ action: "arcStatus", cwd: "C:/Git/Project" }, { action: "arcHeld", cwd: "C:/Git/Project", holdOwn: true }]) {
+    const rejected = await feature.executeRequest(request);
+    assert.equal(rejected.ok, false, `${JSON.stringify(request)} names no thread, so only base view reads answer it`);
+  }
 });
 
 test("a caller in a repository subfolder reaches its arc at the repository root", async () => {

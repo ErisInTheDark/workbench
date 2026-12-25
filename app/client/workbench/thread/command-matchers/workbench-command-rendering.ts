@@ -16,6 +16,7 @@
  * - WorkbenchCommandRendering: shared renderer result.
  * - isWorkbenchCommandPresentationName: recognise supported presentation names.
  * - getUnknownGitArcCommandRoute: keep unrecognised arc requests inside bounded Git presentation.
+ * - GIT_ARC_MATCHER_IDS: the command matcher id for each arc action, shared by CLI and MCP routes.
  * - WorkbenchCommandPresentationName/WORKBENCH_COMMAND_PRESENTATION_NAMES: canonical CLI/MCP tool inventory.
  * - WorkbenchCommandRoute/WorkbenchSpecializedOperation/WorkbenchCommandPresentationContext: specialised and simple command routes.
  * - getWorkbenchCommandRoute/getWorkbenchCommandRendering/getWorkbenchCommandSummaryDisplay/getWorkbenchCommandRouteSummaryDisplay: resolve arguments into shared presentation.
@@ -164,6 +165,7 @@ export const WORKBENCH_COMMAND_PRESENTATION_NAMES = [
   "git_arc_history_end",
   "git_arc_tree",
   "git_arc_held",
+  "git_arc_views",
   "git_arc_check",
   "git_arc_release",
   "git_arc_compare",
@@ -202,7 +204,7 @@ export function isGitArcHistoryStep(value: string | null | undefined): value is 
 }
 
 export type WorkbenchGitArcOperation = {
-  action: "adopt" | "check" | "claims" | "scope" | "status" | "compare" | "continue" | "diff" | "edit" | "held" | "history" | "plan" | "planStart" | "propose" | "release" | "rescind" | "restack" | "restore" | "stack" | "start" | "stash" | "stashDirt" | "tree" | "unstack" | "unstash" | "unstashDirt" | "unknown";
+  action: "adopt" | "check" | "claims" | "scope" | "status" | "compare" | "continue" | "diff" | "edit" | "held" | "history" | "plan" | "planStart" | "propose" | "release" | "rescind" | "restack" | "restore" | "stack" | "start" | "stash" | "stashDirt" | "tree" | "unstack" | "unstash" | "unstashDirt" | "views" | "unknown";
   adoptPaths?: string[];
   removePaths?: string[];
   /** `unstashDirt` drops the stash instead of restoring it. */
@@ -678,6 +680,7 @@ function gitArcAction(name: WorkbenchCommandPresentationName): WorkbenchGitArcOp
     git_arc_held: "held",
     git_arc_check: "check",
     git_arc_tree: "tree",
+    git_arc_views: "views",
     git_arc_propose: "propose",
     git_arc_release: "release",
     git_arc_rescind: "rescind",
@@ -725,7 +728,39 @@ const GIT_ARC_ONGOING: Record<WorkbenchGitArcOperation["action"], string> = {
   unstack: "Unstacking proposals",
   unstash: "Unstashing arc",
   unstashDirt: "Unstashing dirt",
+  views: "Listing arc views",
 };
+
+export const GIT_ARC_MATCHER_IDS = {
+  adopt: "git-arc.adopt",
+  check: "git-arc.check",
+  claims: "git-arc.claims",
+  scope: "git-arc.scope",
+  status: "git-arc.status",
+  compare: "git-arc.compare",
+  continue: "git-arc.continue",
+  diff: "git-arc.diff",
+  edit: "git-arc.edit",
+  held: "git-arc.held",
+  history: "git-arc.history",
+  plan: "git-arc.plan",
+  planStart: "git-arc.plan-start",
+  propose: "git-arc.propose",
+  release: "git-arc.release",
+  rescind: "git-arc.rescind",
+  restack: "git-arc.restack",
+  restore: "git-arc.restore",
+  stack: "git-arc.stack",
+  start: "git-arc.start",
+  stash: "git-arc.stash",
+  stashDirt: "git-arc.stash-dirt",
+  tree: "git-arc.tree",
+  unstack: "git-arc.unstack",
+  unstash: "git-arc.unstash",
+  unstashDirt: "git-arc.unstash-dirt",
+  views: "git-arc.views",
+  unknown: "git-arc.unknown",
+} as const satisfies Record<WorkbenchGitArcOperation["action"], string>;
 
 export function getUnknownGitArcCommandRoute(): WorkbenchCommandRoute {
   return specialized("git-arc.unknown", {
@@ -787,44 +822,15 @@ function renderGitArc(name: WorkbenchCommandPresentationName, args: { [key: stri
       : {}),
     ref: readString(args.ref),
   };
-  const matcherIds: Record<WorkbenchGitArcOperation["action"], string> = {
-    adopt: "git-arc.adopt",
-    check: "git-arc.check",
-    claims: "git-arc.claims",
-    scope: "git-arc.scope",
-    status: "git-arc.status",
-    compare: "git-arc.compare",
-    continue: "git-arc.continue",
-    diff: "git-arc.diff",
-    edit: "git-arc.edit",
-    held: "git-arc.held",
-    history: "git-arc.history",
-    plan: "git-arc.plan",
-    planStart: "git-arc.plan-start",
-    propose: "git-arc.propose",
-    release: "git-arc.release",
-    rescind: "git-arc.rescind",
-    restack: "git-arc.restack",
-    restore: "git-arc.restore",
-    stack: "git-arc.stack",
-    start: "git-arc.start",
-    stash: "git-arc.stash",
-    stashDirt: "git-arc.stash-dirt",
-    tree: "git-arc.tree",
-    unstack: "git-arc.unstack",
-    unstash: "git-arc.unstash",
-    unstashDirt: "git-arc.unstash-dirt",
-    unknown: "git-arc.unknown",
-  };
   const stats = action === "compare" || action === "diff" || action === "start"
     ? { gitCheckpointDiffs: 1 }
     : action === "restore"
       ? { gitCheckpointRestores: 1 }
       : action === "check" || action === "held" || action === "history" || action === "propose" || action === "rescind" || action === "restack" || action === "scope"
-        || action === "stack" || action === "tree" || action === "unstack"
+        || action === "stack" || action === "tree" || action === "unstack" || action === "views"
         ? undefined
         : { gitCheckpointCreates: 1 };
-  return specialized(matcherIds[action], { kind: "gitArc", operation }, GIT_ARC_ONGOING[action], stats);
+  return specialized(GIT_ARC_MATCHER_IDS[action], { kind: "gitArc", operation }, GIT_ARC_ONGOING[action], stats);
 }
 
 function renderSubagentQueue(action: "queue" | "dequeue", args: { [key: string]: JsonValue | undefined }): WorkbenchCommandRoute {
