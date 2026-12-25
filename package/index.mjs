@@ -162,6 +162,17 @@ function checkStoreWait(storeWaitMs) {
   }
 }
 
+/**
+ * @param {{
+ *   path?: string | string[], encoding?: BufferEncoding, override?: boolean,
+ *   processEnv?: NodeJS.ProcessEnv, signal?: AbortSignal,
+ *   warn?: (message: string) => void,
+ *   runner?: Pick<StoreCommandRunner, "run">,
+ *   delay?: (milliseconds: number, signal?: AbortSignal) => Promise<void>,
+ *   storeWaitMs?: number, required?: string[], optional?: string[],
+ *   map?: (values: Record<string, string>) => Record<string, string> | Promise<Record<string, string>>,
+ * }} [options]
+ */
 export async function config({
   path: paths = ".env",
   encoding = "utf8",

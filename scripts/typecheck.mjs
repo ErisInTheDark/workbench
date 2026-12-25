@@ -23,6 +23,7 @@ export const typecheckProjects = {
   cli: ["cli/tsconfig.json"],
   daemon: ["daemon/tsconfig.typecheck.json", "daemon/host/tsconfig.json"],
   host: ["daemon/host/tsconfig.json"],
+  package: ["package/tsconfig.json"],
   shared: ["shared/tsconfig.json"],
   test: ["test/tsconfig.typecheck.json"],
 };

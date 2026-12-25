@@ -352,6 +352,7 @@ test("policy rejects invalid lists before lookups and leaves the target unchange
   const runner = { async run() { calls++; return { ok: true as const, stdout: "value" }; } };
   for (const policy of [{ required: [], optional: [] }, { required: "KEY" }, { optional: [null] }]) {
     const processEnv = {};
+    // @ts-expect-error -- invalid policy lists reject at runtime
     await assert.rejects(config({ path: file, processEnv, runner, ...policy }), TypeError);
     assert.deepEqual(processEnv, {});
   }
