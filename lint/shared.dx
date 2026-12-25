@@ -1,4 +1,4 @@
-# shared: rules turn on once its findings are triaged and fixed.
+# shared: findings fixed; recommended rules on.
 files "shared/**" {
-  # import recommended
+  import recommended
 }

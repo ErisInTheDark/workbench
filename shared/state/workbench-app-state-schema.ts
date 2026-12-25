@@ -23,7 +23,6 @@ import {
   text,
   unique,
   type SelectRow,
-  type ColumnDefinition,
   type TableDefinition,
 } from "../database/schema/schema-definition.ts";
 import {
