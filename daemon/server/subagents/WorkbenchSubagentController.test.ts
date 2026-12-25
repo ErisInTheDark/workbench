@@ -9,10 +9,11 @@ import type { WorkbenchSubagentRelationship } from "workbench-shared/types";
 import { subagentIdentity } from "workbench-shared/workbench/thread/subagent-identity";
 import type { RemoteCall } from "workbench-shared/workbench/network/network-remote-calls";
 import WorkbenchRemoteSubagents from "./WorkbenchRemoteSubagents";
-import WorkbenchSubagentController from "./WorkbenchSubagentController";
+import WorkbenchSubagentController, { type WorkbenchSubagentControllerOptions } from "./WorkbenchSubagentController";
 
 const projectId = identitySchemas.ProjectIdSchema.parse("project");
 const noShellPolicy = { readShellPolicy: async () => [], writeShellPolicy: async () => {} };
+const noInbox: WorkbenchSubagentControllerOptions["inbox"] = { agentTurn: async () => { throw new Error("No agent message is sent."); } };
 
 test("subagent disposal drains admitted requests and rejects new admission", async () => {
   let entered!: () => void;
@@ -21,6 +22,7 @@ test("subagent disposal drains admitted requests and rejects new admission", asy
   const gate = new Promise<void>(resolve => { release = resolve; });
   const controller = new WorkbenchSubagentController({
     provider: () => { throw new Error("Profiles do not call providers."); },
+    inbox: noInbox,
     stopThread: async () => { throw new Error("Profiles do not stop threads."); },
     onRelationshipCommitted: async () => {},
     identities: {
@@ -84,6 +86,7 @@ test("the user promotes only forwarded children not running a slice; promotion e
   };
   const controller = new WorkbenchSubagentController({
     provider: () => { throw new Error("No provider turn is needed."); },
+    inbox: noInbox,
     stopThread: async () => { throw new Error("No thread stop is needed."); },
     onRelationshipCommitted: async () => {},
     identities: {
@@ -161,11 +164,11 @@ test("taking back a promoted child relinks it under its parent and tells the par
   const committed: string[] = [];
   const messages: Array<{ threadId: string; senderThreadId: string }> = [];
   const controller = new WorkbenchSubagentController({
-    provider: () => ({
-      threads: { messageAgent: async ({ threadId, message }: { threadId: string; message: { senderThreadId: string } }) => {
-        messages.push({ threadId, senderThreadId: message.senderThreadId });
-      } },
-    }) as never,
+    provider: () => { throw new Error("Take back reaches its parent through the inbox."); },
+    inbox: { agentTurn: async (threadId, { message }) => {
+      messages.push({ threadId, senderThreadId: message.senderThreadId });
+      return { kind: "started", turnId: "turn" };
+    } },
     stopThread: async () => { throw new Error("No thread stop is needed."); },
     onRelationshipCommitted: async record => { committed.push(record.threadId); },
     identities: {
@@ -256,11 +259,11 @@ function crossTakeBackFixture(options: { childProjectId: string | null; family?:
     writeRoster: async (threadId: string) => { rosters.push(threadId); },
     parentsOfRemoteChild: async () => [],
   };
-  const provider = () => ({
-    threads: { messageAgent: async ({ threadId, message }: { threadId: string; message: { senderThreadId: string; senderHost?: string } }) => {
-      messages.push({ threadId, senderThreadId: message.senderThreadId, ...(message.senderHost ? { senderHost: message.senderHost } : {}) });
-    } },
-  }) as never;
+  const provider = () => { throw new Error("Take back reaches its parent through the inbox."); };
+  const inbox: WorkbenchSubagentControllerOptions["inbox"] = { agentTurn: async (threadId, { message }) => {
+    messages.push({ threadId, senderThreadId: message.senderThreadId, ...(message.senderHost ? { senderHost: message.senderHost } : {}) });
+    return { kind: "started", turnId: "turn" };
+  } };
   const threadState = {
     getEntry: async (_project: string, threadId: string) => entries[threadId] ?? null,
     mutate: async () => ({ accepted: true }),
@@ -281,6 +284,7 @@ function crossTakeBackFixture(options: { childProjectId: string | null; family?:
     },
     store: store as never,
     provider,
+    inbox,
     profiles: async () => ({ profiles: [{ id: "builder", name: "Builder" }] as never }),
     resolveProject: async id => ({ id, rootPath: `C:/${id}`, daemonProject: false }),
     publicThreadId: async threadId => identitySchemas.WorkbenchThreadIdSchema.parse(threadId),
@@ -301,6 +305,7 @@ function crossTakeBackFixture(options: { childProjectId: string | null; family?:
   });
   const controller = new WorkbenchSubagentController({
     provider,
+    inbox,
     stopThread: async () => { throw new Error("No thread stop is needed."); },
     onRelationshipCommitted: async () => { throw new Error("Cross-folder children install on their own side."); },
     identities: {
@@ -388,6 +393,7 @@ test("Git adoption names resolve only an unsettled, unforwarded direct child", a
   let forwarded = false;
   const controller = new WorkbenchSubagentController({
     provider: () => { throw new Error("No provider turn is needed."); },
+    inbox: noInbox,
     stopThread: async () => { throw new Error("No thread stop is needed."); },
     onRelationshipCommitted: async () => {},
     identities: {
@@ -448,6 +454,7 @@ test("the list asks only for unsettled children's live facts, and settle lanes n
   const activityReads: string[] = [];
   const controller = new WorkbenchSubagentController({
     provider: () => { throw new Error("No provider turn is needed."); },
+    inbox: noInbox,
     stopThread: async () => { throw new Error("No thread stop is needed."); },
     onRelationshipCommitted: async () => {},
     identities: {

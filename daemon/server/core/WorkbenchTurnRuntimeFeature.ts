@@ -36,6 +36,7 @@ import WorkbenchTranscriptReconciliationController from "../transcript/Workbench
 import WorkbenchTurnContinuationController from "../turn/WorkbenchTurnContinuationController";
 import WorkbenchTurnSettlementController from "../turn/WorkbenchTurnSettlementController";
 import type WorkbenchThreadInstructionPins from "../thread/WorkbenchThreadInstructionPins";
+import type WorkbenchThreadInbox from "../thread/WorkbenchThreadInbox";
 import type WorkbenchToolReveals from "../agent/WorkbenchToolReveals";
 import type WorkbenchCoreThreadLookup from "./WorkbenchCoreThreadLookup";
 
@@ -89,6 +90,8 @@ export default class WorkbenchTurnRuntimeFeature {
     providers: () => WorkbenchProviderDispatcher;
     /** Built after this feature, read at call time. */
     accountLimits: () => Pick<WorkbenchAccountLimitsController, "current">;
+    /** Hidden turns enter threads through it; built after this feature, read at call time. */
+    inbox: () => Pick<WorkbenchThreadInbox, "workbenchTurn">;
     setSummaryFacts(threadId: string, facts: ThreadSummaryFacts): void;
     /** The thread's shown approval prompt; approvals are live provider facts, never durable thread state. */
     readPendingApproval(threadId: string): ThreadRuntime["pendingApproval"];
@@ -186,13 +189,13 @@ export default class WorkbenchTurnRuntimeFeature {
         await providers().startCompactionTurn(await providerKey(threadId), threadId, input, ticket),
       ),
       continueTurn: async (threadId, input, after) => {
-        const outcome = await providers().admitHiddenTurn(await providerKey(threadId), {
-          threadId, clientMessageId: randomUUID(), input,
+        const outcome = await ports.inbox().workbenchTurn(threadId, {
+          clientMessageId: randomUUID(), input,
           isCurrent: async threads => {
             const latest = await threads.latestTurn(threadId);
             return latest?.id === after && !await threads.isTurnLive(threadId, latest.id);
           },
-        });
+        }, {});
         if (outcome !== "started") {
           log({ source: "THREAD", subject: `${threadId} compaction continuation`, status: "refused", detail: `${outcome} after turn ${after}` });
         }
@@ -272,7 +275,7 @@ export default class WorkbenchTurnRuntimeFeature {
         return entry && entry.entryKind !== "draft" ? { projectId: identity.projectId, lifecycle: entry.lifecycle } : null;
       },
       interrupt: async (harness, threadId) => { await lookup.provider(harness).threads.interrupt(threadId); },
-      admitHiddenTurn: async (harness, turn) => await providers().admitHiddenTurn(installedProvider(harness), turn),
+      inbox: { workbenchTurn: async (threadId, turn, options) => await ports.inbox().workbenchTurn(threadId, turn, options) },
       reportFailed: async (projectId, _harness, threadId) => await lookup.requireThreadState().controller.reportRecoveryFailed(projectId, threadId),
       tellResumedAfterRestart: async (_harness, { threadId, turnId }) => {
         const parts = ports.handoffParts();

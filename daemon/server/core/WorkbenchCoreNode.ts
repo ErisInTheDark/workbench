@@ -40,6 +40,7 @@ import { WorkbenchThreadEventHold } from "workbench-shared/workbench/thread/thre
 import WorkbenchHarnessController from "../providers/WorkbenchHarnessController";
 import WorkbenchDaemonRequestController from "../transport/WorkbenchDaemonRequestController";
 import WorkbenchThreadActionController from "../thread/WorkbenchThreadActionController";
+import WorkbenchThreadInbox from "../thread/WorkbenchThreadInbox";
 import WorkbenchThreadBusyTracker from "../thread/WorkbenchThreadBusyTracker";
 import WorkbenchThreadSummaryIndex from "../thread/WorkbenchThreadSummaryIndex";
 import WorkbenchMcpNode from "../agent/WorkbenchMcpNode";
@@ -180,10 +181,17 @@ function createWorkbenchCoreFeature(
     workbenchOrigin: context.localDaemonOrigin,
     pins: threadInstructionPins,
   });
+  /** Built once its owners exist; earlier owners read it at call time. */
+  let inboxBuilt: WorkbenchThreadInbox | null = null;
+  const readInbox = () => {
+    if (!inboxBuilt) throw new Error("The thread inbox is not ready yet.");
+    return inboxBuilt;
+  };
   const turns = new WorkbenchTurnRuntimeFeature({
     database, transcript, turnRecovery, identities: threadIdentity, lookup, settings, projectCatalog, run, lease,
     providers: () => providers,
     accountLimits: () => accountLimits,
+    inbox: () => readInbox(),
     setSummaryFacts,
     readPendingApproval: threadId => interactions.readPendingApproval(threadId),
     readEventSubscriptions: async threadId => await mcpServers.threadSubscriptions(threadId),
@@ -242,7 +250,7 @@ function createWorkbenchCoreFeature(
       settle: async (threadId, location) => { await threadIdentity.settleRelocation(ThreadReferenceSchema.parse(threadId), location); },
     },
     instructionSelection: facts.instructionSelection,
-    messageAdmission: autoCompact.run.bind(autoCompact),
+    admits: (threadId, ticket) => admission.admits(threadId, ticket),
     trackAgentMessage: async (threadId, message) => {
       const admission = await run("messages", owner => owner.admitting(threadId, message), "agent message admission start");
       // Settles on the current generation's owner, so waits attached after a reload still wake.
@@ -264,15 +272,8 @@ function createWorkbenchCoreFeature(
       const subagent = Boolean(messageContext?.subagentName) || isManagedSubagent(await lookup.entry(threadId));
       return { ...message, message: await threadInstructions.renderAgentText(message.message, { harness, subagent }) };
     },
-    holdAgentMessage: async (threadId, message) => await threadActions.holdAgentMessage(threadId, message),
     withHeldAgentMessages: (threadId, input, admit) => threadActions.withHeldAgentMessages(threadId, input, admit),
-    awaitsResume: async threadId => await threadActions.awaitsResume(threadId),
-    usageLimitedWaiting: async threadId => await threadActions.usageLimited(threadId),
     withHeldUsageLimitSteers: (threadId, input, admit) => threadActions.withHeldUsageLimitSteers(threadId, input, admit),
-    // A queue delivers by starting or steering a turn, which must never drop a held questionnaire.
-    queueAgentMessage: async (threadId, message, { holds }) => (!holds || !await interactions.questionnaireSteers.awaitsAnswer(threadId))
-      && await threadActions.queueAgentMessage(threadId, message, holds),
-    awaitsQuestionnaireAnswer: async threadId => await interactions.questionnaireSteers.awaitsAnswer(threadId),
     onMessageAdmitted: async admitted => {
       const identity = await threadIdentity.resolve({
         harness: admitted.harness,
@@ -388,6 +389,7 @@ function createWorkbenchCoreFeature(
     questionnaires: () => interactions.questionnaires,
     questionnaireResponses: () => interactions.questionnaireResponses,
     threadActions: () => threadActions,
+    inbox: readInbox,
     messageWaitHandoff,
     subagentQueueHandoff,
     taskSlices: () => taskSlicesBuilt,
@@ -406,10 +408,8 @@ function createWorkbenchCoreFeature(
     projectCatalog, threadState: threadStateFeature, agentContext, facts, harnesses, providers, turnLiveness, transcriptReader,
     publishRuntime: (threadId, change) => turns.publish(threadId, change),
     gitArc,
-    autoCompactBounceCause: threadId => autoCompact.bounceCause(threadId),
     compactionSettled: threadId => compaction.settled(threadId),
-    submitAnswer: (threadId, answer) => threadActions.submitAnswer(threadId, answer),
-    queueQuietAnswer: (threadId, clientMessageId, input) => threadActions.queueQuietAnswer(threadId, clientMessageId, input),
+    inbox: readInbox,
     log: logProcess,
   });
   const { approvalReview, approvals, questionnaires, questionnaireSteers, questionnaireResponses, admissions: inputAdmissions } = interactions;
@@ -527,9 +527,23 @@ function createWorkbenchCoreFeature(
     },
     log: logProcess,
   });
+  const inbox = new WorkbenchThreadInbox({
+    identities: threadIdentity, providers, transcript, admissions: inputAdmissions, admission, questionnaireSteers, autoCompact,
+    holds: {
+      usageLimited: threadId => threadActions.usageLimited(threadId),
+      awaitsResume: threadId => threadActions.awaitsResume(threadId),
+      holdAgentMessage: (threadId, message) => threadActions.holdAgentMessage(threadId, message),
+      recordUsageLimitHold: (threadId, message) => threadActions.recordUsageLimitHoldFor(threadId, message),
+      recordReactionHold: (threadId, input, heldItemId) => threadActions.recordReactionHold(threadId, input, heldItemId),
+    },
+    questionnaires: questionnaireResponses,
+    readSkills: threadId => facts.readThreadSkills(threadId),
+    log: logProcess,
+  });
+  inboxBuilt = inbox;
   const threadActions = new WorkbenchThreadActionController({
     questionnaireSteers,
-    admissions: inputAdmissions,
+    inbox,
     admission,
     questionnaireAnswers: questionnaireResponses,
     usageLimits: { limitedProvider: threadId => database.readUsageLimitedProvider(threadId, Date.now()) },
@@ -665,7 +679,7 @@ function createWorkbenchCoreFeature(
     agentContext,
     approvals,
     voiceSettings,
-    browseSessionCleanup, daemonRequests, gitArc, gitPeer, branchPositions, harnesses, mcpServers, messages, modules, network, projectCatalog, projectSnapshot, projectStore, questionnaires, stats, subagents, subagentQueues: queues, threadGit, threadState: threadStateFeature, threadActions, threadSkills: facts.skills, threadTodos: facts.todos, backgroundQuestionnaires: facts.backgroundQuestionnaires, taskSlices, threadWorkflow, threadWorkflowSettings, threadInstructions, transcriptReader, transcriptReconciliation,
+    browseSessionCleanup, daemonRequests, gitArc, gitPeer, branchPositions, harnesses, mcpServers, messages, modules, network, projectCatalog, projectSnapshot, projectStore, questionnaires, stats, subagents, subagentQueues: queues, threadGit, threadState: threadStateFeature, threadActions, threadInbox: inbox, threadSkills: facts.skills, threadTodos: facts.todos, backgroundQuestionnaires: facts.backgroundQuestionnaires, taskSlices, threadWorkflow, threadWorkflowSettings, threadInstructions, transcriptReader, transcriptReconciliation,
     vis,
     threadHandoffs,
     toolGuards,

@@ -39,6 +39,7 @@ import {
   readSubagentProfileUsage, SubagentProfileUsageSchema, type SubagentLimitsRead, type SubagentProfileUsage,
 } from "../lib/workbench/subagent/subagent-profile-usage";
 import type WorkbenchProvider from "../providers/WorkbenchProvider";
+import type WorkbenchThreadInbox from "../thread/WorkbenchThreadInbox";
 import type WorkbenchSubagentStore from "./WorkbenchSubagentStore";
 import type WorkbenchGitArcWaitController from "../git/WorkbenchGitArcWaitController";
 import type WorkbenchMessageWaitController from "../agent/WorkbenchMessageWaitController";
@@ -117,6 +118,8 @@ export default class WorkbenchRemoteSubagents {
     compaction?: WorkbenchSubagentCompaction;
     messageWaits?: Pick<WorkbenchMessageWaitController, "isWaitingFor">;
     provider(harness: WorkbenchHarness): Pick<WorkbenchProvider, "threads" | "interactions">;
+    /** A remote parent's first message reaches its new child as an agent turn. */
+    inbox: Pick<WorkbenchThreadInbox, "agentTurn">;
     profiles: () => Promise<{ profiles: WorkbenchComposerProfile[] }>;
     /** One provider's account limits, for the quota usage a profile listing shows; absent lists profiles without usage. */
     readLimits?: SubagentLimitsRead;
@@ -534,13 +537,13 @@ export default class WorkbenchRemoteSubagents {
     });
     await this.ports.store.writeRoster(threadId, call.siblings);
     await threads.rename(threadId, call.title);
-    await threads.messageAgent({
-      threadId, cwd: project.rootPath, context,
+    await this.ports.inbox.agentTurn(threadId, {
+      cwd: project.rootPath, context,
       message: {
         message: call.message, senderName: PARENT_AGENT_NAME, senderThreadId: caller.threadId, senderHost: caller.hostname,
         userVisibleSimpleVersion: call.userVisibleSimpleVersion,
       },
-    });
+    }, { holdFor: null });
     return { threadId, cwd: project.rootPath };
   }
 

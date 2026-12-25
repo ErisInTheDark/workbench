@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchTurnContinuationTarget: one thread turn a hidden continuation follows.
- * - WorkbenchTurnContinuationOptions: lifecycle reads, interruption, hidden-turn admission, restart notice and failure ports.
+ * - WorkbenchTurnContinuationOptions: lifecycle reads, interruption, the inbox hidden turns enter by, restart notice and failure ports.
  * - WorkbenchTurnAutoResume: what one auto resume sends, and its outcome callbacks.
  * - default WorkbenchTurnContinuationController: start hidden Workbench turns for every provider, waking agents whose turn ended unfinished, refreshing live turns on request (holding the refreshed turn's end until its resume carries the work) and carrying out auto resumes; a stop cancels them. Tells a turn its provider resumed itself after a restart what happened.
  */
@@ -16,6 +16,8 @@ import {
 import { getWorkbenchAutoResumeCause, getWorkbenchLifecycleTurnId, type WorkbenchThreadLifecycle } from "workbench-shared/workbench/thread/thread-state";
 import type WorkbenchTurnRecoveryController from "../WorkbenchTurnRecoveryController";
 import type { WorkbenchProviderHiddenTurn } from "../providers/WorkbenchProviderHandle";
+import type WorkbenchThreadInbox from "../thread/WorkbenchThreadInbox";
+import type { ThreadAutoCompactAction, ThreadAutoCompactCause } from "workbench-shared/workbench/settings/thread-auto-compact";
 import type WorkbenchHeldTurnEnds from "./WorkbenchHeldTurnEnds";
 
 export interface WorkbenchTurnContinuationTarget {
@@ -32,7 +34,7 @@ export interface WorkbenchTurnContinuationOptions {
     projectId: ProjectId; lifecycle: WorkbenchThreadLifecycle;
   } | null>;
   interrupt(harness: WorkbenchHarness, threadId: WorkbenchThreadId): Promise<void>;
-  admitHiddenTurn(harness: WorkbenchHarness, turn: WorkbenchProviderHiddenTurn): Promise<"started" | "superseded" | "held">;
+  inbox: Pick<WorkbenchThreadInbox, "workbenchTurn">;
   reportFailed(projectId: ProjectId, harness: WorkbenchHarness, threadId: WorkbenchThreadId): Promise<unknown>;
   /** Tell a turn its provider resumed itself after a restart what happened, steering the running turn. */
   tellResumedAfterRestart(harness: WorkbenchHarness, target: WorkbenchTurnContinuationTarget): Promise<void>;
@@ -42,7 +44,7 @@ export interface WorkbenchTurnContinuationOptions {
 export interface WorkbenchTurnAutoResume {
   /** Undelivered user steers when there are any; the bare resume otherwise. */
   input?: WorkbenchProviderHiddenTurn["input"];
-  whenCompactionDue: NonNullable<WorkbenchProviderHiddenTurn["whenCompactionDue"]>;
+  whenCompactionDue: (cause: ThreadAutoCompactCause) => ThreadAutoCompactAction;
   onStarted: () => Promise<void>;
   /** A due compaction left the thread for its user: nothing compacted, nothing started. */
   onHeld: () => Promise<void>;
@@ -173,15 +175,14 @@ export default class WorkbenchTurnContinuationController {
             await this.options.interrupt(harness, target.threadId);
           }
           if (signal.aborted) return;
-          const admitted = await this.options.admitHiddenTurn(harness, {
-            threadId: target.threadId, clientMessageId: createWorkbenchThreadRecoveryId(turn.id), input: turn.input,
-            ...(turn.whenCompactionDue ? { whenCompactionDue: turn.whenCompactionDue } : {}),
+          const admitted = await this.options.inbox.workbenchTurn(target.threadId, {
+            clientMessageId: createWorkbenchThreadRecoveryId(turn.id), input: turn.input,
             isCurrent: async threads => {
               const current = !signal.aborted && await isCurrent(signal, threads) && !signal.aborted;
               if (current) task.admitting = settled.promise;
               return current;
             },
-          });
+          }, turn.whenCompactionDue ? { whenDue: turn.whenCompactionDue } : {});
           carried = admitted === "started" || (admitted === "superseded" && interruptFirst?.() === true);
           if (admitted === "started") await turn.onStarted?.();
           if (admitted === "held") await turn.onHeld?.();

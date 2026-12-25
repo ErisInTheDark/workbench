@@ -30,7 +30,7 @@ function fixture(options: {
   lifecycle?: () => WorkbenchThreadLifecycle;
   latest?: () => { id: string; status: string } | null;
   live?: () => boolean;
-  admit?: WorkbenchTurnContinuationOptions["admitHiddenTurn"];
+  admit?: WorkbenchTurnContinuationOptions["inbox"]["workbenchTurn"];
   tell?: WorkbenchTurnContinuationOptions["tellResumedAfterRestart"];
 } = {}) {
   const coordinator = new WorkbenchTurnRecoveryController(() => undefined);
@@ -47,7 +47,7 @@ function fixture(options: {
       events.push("interrupt");
       if (!heldEnds.hold(threadId, turnId, async () => { events.push("end applied"); })) events.push("end not held");
     },
-    admitHiddenTurn: options.admit ?? (async (_harness, turn) => {
+    inbox: { workbenchTurn: options.admit ?? (async (_threadId, turn) => {
       const current = await turn.isCurrent({
         latestTurn: async () => (options.latest ? options.latest() : { id: turnId, status: "completed" }) as never,
         isTurnLive: async () => options.live?.() ?? false,
@@ -56,7 +56,7 @@ function fixture(options: {
       events.push(isWorkbenchUnfinishedTurnInput(turn.input as never) ? "unfinished"
         : isWorkbenchThreadRecoveryInput(turn.input as never) ? "resume" : "other");
       return "started";
-    }),
+    }) },
     reportFailed: async (_projectId, harness, failed) => { failures.push(`${harness}:${failed}`); },
     tellResumedAfterRestart: options.tell ?? (async () => assert.fail("nothing resumed itself")),
     log: entry => { logs.push(formatProcessLog(entry)); },
@@ -203,7 +203,7 @@ test("auto resume hands its compaction choice to admission and reports a hold as
   const armed: WorkbenchThreadLifecycle = { kind: "needsAttention", reason: "interrupted", settled: false, turnId };
   const whenCompactionDue = () => "hold" as const;
   let passed: unknown;
-  const holding = fixture({ lifecycle: () => armed, admit: async (_harness, turn) => { passed = turn.whenCompactionDue; return "held"; } });
+  const holding = fixture({ lifecycle: () => armed, admit: async (_threadId, _turn, { whenDue }) => { passed = whenDue; return "held"; } });
   let heldCalls = 0;
   holding.owner.autoResume("claude", { threadId, turnId }, {
     whenCompactionDue, onStarted: async () => assert.fail("never started"), onHeld: async () => { heldCalls += 1; }, onFailed: () => assert.fail("not a failure"),
@@ -233,7 +233,7 @@ test("cancel stops a pending hidden turn at its check and waits for one the prov
   const providerAdmitting = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const order: string[] = [];
-  const admitting = fixture({ admit: async (_harness, turn) => {
+  const admitting = fixture({ admit: async (_threadId, turn) => {
     assert.equal(await turn.isCurrent({
       latestTurn: async () => ({ id: turnId, status: "completed" }) as never, isTurnLive: async () => false,
     }), true);

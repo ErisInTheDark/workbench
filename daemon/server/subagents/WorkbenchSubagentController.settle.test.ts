@@ -81,6 +81,7 @@ async function createHarness() {
     },
     publicThreadId: async () => { throw new Error("Settle does not publish thread identities."); },
     provider: () => { throw new Error("Settle does not call providers."); },
+    inbox: { agentTurn: async () => { throw new Error("Settle sends no agent messages."); } },
     stopThread: async (threadId) => {
       events.push(`stop:${threadId}`);
       parked.delete(threadId);

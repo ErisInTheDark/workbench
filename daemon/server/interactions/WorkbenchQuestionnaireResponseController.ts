@@ -1,14 +1,14 @@
 /*
  * Exports:
  * - WorkbenchQuestionnaireResponseStatePort: atomic durable questionnaire settlement boundary.
- * - WorkbenchQuestionnaireResponseControllerOptions: approval owner, questionnaire waiter, harness, virtual-steer, admission, durable-state,
- *   background questionnaire, answer, quiet answer steer and todo ports.
- * - default WorkbenchQuestionnaireResponseController: submit a background questionnaire's answer as the user's own steer naming its
- *   questionnaire and where it was asked, removing it once held (the steer is its transcript record); typed words wake the thread,
- *   reaction picks alone queue without starting a turn; set one aside unanswered (dismissed or as a thread todo) with a quiet notice; admit a durable questionnaire's answer as a hold before routing (or bounce a
- *   badge-less one on any compaction cause due on arrival), resend a failed one, and route one answer to its live approval, or once any running compaction settled, to
- *   live delivery or managed continuation (carrying virtual steers), recording skills it activates; a continuation bounced for due
- *   compaction leaves the questionnaire pending.
+ * - WorkbenchQuestionnaireResponseControllerOptions: approval owner, questionnaire waiter, harness, virtual-steer, inbox, durable-state,
+ *   background questionnaire and todo ports.
+ * - default WorkbenchQuestionnaireResponseController: hand a background questionnaire's answer to the inbox as the user's own steer
+ *   naming its questionnaire and where it was asked, removing it once accepted (the steer is its transcript record); typed words are a
+ *   user turn, reaction picks alone only steer a live turn; set one aside unanswered (dismissed or as a thread todo) with a quiet
+ *   notice; hand a durable questionnaire's answer to the inbox as a user turn answering it, resend a failed one, and route one answer
+ *   to its live approval, or once any running compaction settled, to live delivery or managed continuation (carrying virtual steers),
+ *   recording skills it activates.
  */
 import { logProcess } from "workbench-shared/process/process-log";
 import type {
@@ -45,17 +45,15 @@ import type WorkbenchApprovalController from "./WorkbenchApprovalController";
 import type WorkbenchHarnessController from "../providers/WorkbenchHarnessController";
 import type WorkbenchProviderDispatcher from "../providers/WorkbenchProviderDispatcher";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
-import { AutoCompactDueError } from "../turn/WorkbenchThreadAutoCompactController";
-import { heldSteerInput, type QueuedThreadMessage } from "../turn/WorkbenchThreadCompactionController";
+import { heldSteerInput } from "../turn/WorkbenchThreadCompactionController";
 import type WorkbenchThreadBackgroundQuestionnaireController from "../thread/WorkbenchThreadBackgroundQuestionnaireController";
-import type WorkbenchInputAdmissionController from "../thread/WorkbenchInputAdmissionController";
+import type WorkbenchThreadInbox from "../thread/WorkbenchThreadInbox";
+import { userCompactionFromWire } from "../thread/WorkbenchThreadInbox";
 import withSlowPhaseLog from "../lib/slow-phase-log";
-import { randomUUID } from "node:crypto";
 import type { WorkbenchSteerHistoryEntry } from "workbench-shared/types";
-import { WorkbenchUserInputSchema, type WorkbenchUserInput } from "workbench-shared/workbench/provider/provider-input";
-import type { ThreadAutoCompactCause } from "workbench-shared/workbench/settings/thread-auto-compact";
+import { WorkbenchUserInputSchema } from "workbench-shared/workbench/provider/provider-input";
 import {
-  createQuestionnaireAnswerHoldInput, heldSteerEntryKey, readQuestionnaireAnswerHoldInput,
+  createQuestionnaireAnswerHoldInput, readQuestionnaireAnswerHoldInput,
 } from "workbench-shared/workbench/thread/thread-held-steer-owners";
 
 export interface WorkbenchQuestionnaireResponseStatePort {
@@ -100,20 +98,17 @@ export interface WorkbenchQuestionnaireResponseControllerOptions {
   readSkills(threadId: WorkbenchThreadId): Promise<readonly WorkbenchSkillSummary[]>;
   /** Record skills an accepted answer activated; failure never undoes the answer. */
   recordSkillActivations?(threadId: string, paths: readonly string[]): Promise<void>;
-  /** Durable answers become admission holds before any routing. */
-  admissions: Pick<WorkbenchInputAdmissionController, "admit">;
+  /**
+   * Durable answers and typed background answers are user turns; reaction-only ones and set-aside notices only steer live turns. An
+   * answer no waiter takes continues in a turn the inbox admits.
+   */
+  inbox: Pick<WorkbenchThreadInbox, "userTurn" | "liveSteer" | "answerContinuation">;
   readHeldSteers(threadId: WorkbenchThreadId): Promise<readonly WorkbenchSteerHistoryEntry[]>;
   readPendingQuestionnaire(threadId: WorkbenchThreadId): Promise<WorkbenchDurableQuestionnaire | null>;
-  /** The compaction cause due now that bounces a badge-less answer, published so the thread shows it. */
-  autoCompactBounceCause(threadId: WorkbenchThreadId): Promise<ThreadAutoCompactCause | null>;
   /** Resolves once the thread's running compaction, if any, has settled. */
   compactionSettled(threadId: WorkbenchThreadId): Promise<void>;
   /** Questionnaires the agent asked without waiting; a resolved waited-on one leaves the list with its answer. */
   backgroundQuestionnaires: Pick<WorkbenchThreadBackgroundQuestionnaireController, "find" | "remove">;
-  /** Submits an answer as the user's own steer: held at once, then a steer into a live turn, otherwise a new one. */
-  submitAnswer(threadId: WorkbenchThreadId, answer: Pick<QueuedThreadMessage, "clientMessageId" | "input" | "context">): Promise<unknown>;
-  /** Submits a reaction-only answer as the user's own steer that only ever steers: with no running turn it waits for the next input. */
-  queueQuietAnswer(threadId: WorkbenchThreadId, clientMessageId: string, input: WorkbenchUserInput[]): Promise<void>;
   /** The command recalling a thread around one of its items. */
   recallCommand(threadId: WorkbenchThreadId, itemId: string): string;
   /** Adds a thread todo, for a questionnaire the user keeps for later. */
@@ -173,11 +168,14 @@ export default class WorkbenchQuestionnaireResponseController {
     if (!background) throw new Error("That questionnaire is no longer open.");
     if (background.waiting) throw new Error("The agent is waiting on that questionnaire; dismiss it from its page instead.");
     if (request.outcome === "todo") await this.options.addTodo(threadId, request.todo);
-    await this.options.queueQuietAnswer(threadId, request.requestKey, createWorkbenchQuestionnaireResponseInput({ answers: {} }, {
-      questionnaire: background.id, questions: background.request.questions, askedAfterItemId: background.askedAfterItemId,
-      context: background.askedAfterItemId ? this.options.recallCommand(threadId, background.askedAfterItemId) : null,
-      setAside: request.outcome,
-    }));
+    await this.options.inbox.liveSteer(threadId, {
+      clientMessageId: request.requestKey,
+      input: createWorkbenchQuestionnaireResponseInput({ answers: {} }, {
+        questionnaire: background.id, questions: background.request.questions, askedAfterItemId: background.askedAfterItemId,
+        context: background.askedAfterItemId ? this.options.recallCommand(threadId, background.askedAfterItemId) : null,
+        setAside: request.outcome,
+      }),
+    }, { otherwise: "hold" });
     await this.options.backgroundQuestionnaires.remove(threadId, request.requestKey);
     return { ok: true as const };
   }
@@ -195,7 +193,6 @@ export default class WorkbenchQuestionnaireResponseController {
 
   private async admit(request: WorkbenchQuestionnaireRespondRequest, mark: (phase: string) => void): Promise<WorkbenchQuestionnaireRespondResult> {
     const threadId = WorkbenchThreadIdSchema.parse(request.threadId);
-    const projectId = ProjectIdSchema.parse(request.projectId);
     const questionnaire = this.options.approvals.owns(threadId, request.requestKey) ? null
       : await this.options.readPendingQuestionnaire(threadId);
     const background = questionnaire?.requestKey === request.requestKey ? null
@@ -208,30 +205,23 @@ export default class WorkbenchQuestionnaireResponseController {
     }
     if (background) return await this.admitBackground(request, threadId, background, mark);
     if (!questionnaire) throw new Error("That questionnaire is no longer pending.");
-    if (!request.skipAutoCompact && request.expectAutoCompact === false
-      && !await this.canDeliverLive(request) && await this.options.autoCompactBounceCause(threadId)) {
-      return { ok: false, reason: "autoCompactDue" };
-    }
-    const turnId = await this.resolveLiveTurn(projectId, threadId);
-    mark("turn");
-    // Routing never bounces: a compaction found due only now runs, with the answer waiting in the thread meanwhile.
-    const { expectAutoCompact: _expected, ...routed } = request;
-    await this.options.admissions.admit({
-      threadId, turnId, entryKey: heldSteerEntryKey("answer", `${request.requestKey}:${randomUUID()}`), clientId: request.requestKey,
-      input: createQuestionnaireAnswerHoldInput(questionnaire.request, request.response, heldSteerInput(request.supplementalInput ?? [])),
-    }, async () => {
-      const result = await this.route(routed);
-      if (!result.ok) throw new Error("The answer could not be delivered.");
-      if (result.warning) logProcess({ source: "THREAD", subject: `${threadId} questionnaire route`, status: "warning", detail: result.warning });
+    const result = await this.options.inbox.userTurn(threadId, {
+      clientMessageId: request.requestKey, intent: "continue", input: request.supplementalInput ?? [],
+    }, {
+      compaction: userCompactionFromWire(request),
+      answering: {
+        request,
+        holdInput: createQuestionnaireAnswerHoldInput(questionnaire.request, request.response, heldSteerInput(request.supplementalInput ?? [])),
+      },
     });
     mark("admitted");
-    return { ok: true, route: "admitted" };
+    return result.kind === "autoCompactDue" ? { ok: false, reason: "autoCompactDue" } : { ok: true, route: "admitted" };
   }
 
   /**
    * Nothing waits on a background questionnaire, so its answer is the user's own steer whose text carries it, naming its questionnaire
-   * and where it was asked. Typed words make it an ordinary steer that wakes the thread; only reaction picks queue it quietly. The
-   * questionnaire leaves once the steer is held; a failed steer resends as any steer does.
+   * and where it was asked. Typed words make it a user turn; only reaction picks ride a live turn quietly. The questionnaire leaves
+   * once the steer is accepted; a failed steer resends as any steer does.
    */
   private async admitBackground(
     request: WorkbenchQuestionnaireRespondRequest, threadId: WorkbenchThreadId, background: WorkbenchBackgroundQuestionnaire,
@@ -254,24 +244,18 @@ export default class WorkbenchQuestionnaireResponseController {
       }] : [],
     ]);
     if (isWorkbenchQuietAnswerInput(input)) {
-      await this.options.queueQuietAnswer(threadId, request.requestKey, input);
+      await this.options.inbox.liveSteer(threadId, { clientMessageId: request.requestKey, input }, { otherwise: "hold" });
     } else {
-      await this.options.submitAnswer(threadId, {
-        clientMessageId: request.requestKey, input, ...(activatedSkillPaths.length ? { context: { activatedSkillPaths } } : {}),
-      });
+      const sent = await this.options.inbox.userTurn(threadId, {
+        clientMessageId: request.requestKey, intent: "continue", input,
+        ...(activatedSkillPaths.length ? { context: { activatedSkillPaths } } : {}),
+      }, { compaction: userCompactionFromWire(request) });
+      // A bounced answer leaves the questionnaire open for a deliberate resend.
+      if (sent.kind === "autoCompactDue") return { ok: false, reason: "autoCompactDue" };
     }
     mark("admitted");
     await this.options.backgroundQuestionnaires.remove(threadId, request.requestKey);
     return { ok: true, route: "admitted" };
-  }
-
-  private async canDeliverLive(request: WorkbenchQuestionnaireRespondRequest) {
-    const identity = await this.options.harnesses.resolveThreadIdentity({
-      threadId: WorkbenchThreadIdSchema.parse(request.threadId),
-      projectId: ProjectIdSchema.parse(request.projectId),
-    });
-    const harness = identity?.bindings[0]?.harness;
-    return identity && harness ? await this.interactions(harness).canDeliver(identity.threadId, request.requestKey) : false;
   }
 
   private async routeMarked(request: WorkbenchQuestionnaireRespondRequest, mark: (phase: string) => void): Promise<WorkbenchQuestionnaireRespondResult> {
@@ -349,11 +333,7 @@ export default class WorkbenchQuestionnaireResponseController {
       const accepted = await this.admitContinuation(input);
       mark("admitted");
       return settle({ route: "admitted" as const, ...(accepted.warning ? { warning: accepted.warning } : {}) }, accepted.turnId);
-    }, mark).catch((error: unknown) => {
-      if (error instanceof AutoCompactDueError) return "autoCompactDue" as const;
-      throw error;
-    });
-    if (resolved === "autoCompactDue") return { ok: false, reason: "autoCompactDue" };
+    }, mark);
     if (!resolved) {
       if (workbenchMcp) throw new Error("That questionnaire is no longer pending.");
       return await this.respondToProvider(input);
@@ -451,15 +431,11 @@ export default class WorkbenchQuestionnaireResponseController {
       input.activatedSkillPaths?.map(path => path.trim()).filter(Boolean) ?? [],
     ));
     const result = await this.options.questionnaireSteers.deliverWith(input.threadId, steers => (
-      this.provider(input.harness).threads.submit({
-        intent: "continue",
+      this.options.inbox.answerContinuation(input.threadId, {
         clientMessageId: input.requestKey,
-        threadId: input.threadId,
         input: joinUserInputs([createWorkbenchQuestionnaireResponseInput(input.response), input.supplementalInput ?? [], ...steers]),
         ...(activatedSkillPaths.length ? { context: { activatedSkillPaths } } : {}),
-        ...(input.skipAutoCompact ? { skipAutoCompact: true } : {}),
-        ...(input.expectAutoCompact !== undefined ? { expectAutoCompact: input.expectAutoCompact } : {}),
-      })
+      }, { skip: input.skipAutoCompact === true })
     ));
     return {
       turnId: WorkbenchTurnIdSchema.parse(result.kind === "started" ? result.turn.id : result.turnId),

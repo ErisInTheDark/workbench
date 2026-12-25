@@ -36,6 +36,7 @@ export interface DelegationOwners {
   approvals: DaemonRuntimeObjects["approvals"];
   grants: DaemonRuntimeObjects["threadGrants"];
   threadActions: DaemonRuntimeObjects["threadActions"];
+  inbox: Pick<DaemonRuntimeObjects["threadInbox"], "liveSteer">;
   launches: DaemonRuntimeObjects["launches"];
 }
 
@@ -69,7 +70,9 @@ export function createDelegationPorts(owners: DelegationOwners): WorkbenchDelega
     target: DelegationTarget, text: string, delegate: ThreadDelegate, kind: Exclude<DelegatedInputKind, "input">, subject = "",
   ) => {
     try {
-      await owners.threadActions.queueQuietAnswer(threadId(target), randomUUID(), [delegatedText(text, delegate, kind, subject)]);
+      await owners.inbox.liveSteer(threadId(target), {
+        clientMessageId: randomUUID(), input: [delegatedText(text, delegate, kind, subject)],
+      }, { otherwise: "hold" });
       return "";
     } catch (error) {
       return ` Its thread was not told (${error instanceof Error ? error.message : String(error)}).`;

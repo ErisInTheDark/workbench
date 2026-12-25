@@ -24,6 +24,7 @@ import type WorkbenchThreadInstructionBuilder from "../thread/WorkbenchThreadIns
 import type { WorkbenchSubagentCompaction } from "../subagents/WorkbenchSubagentController";
 import WorkbenchSubagentQueueController, { type WorkbenchSubagentQueueHandoff } from "../subagents/WorkbenchSubagentQueueController";
 import type WorkbenchThreadActionController from "../thread/WorkbenchThreadActionController";
+import type WorkbenchThreadInbox from "../thread/WorkbenchThreadInbox";
 import type WorkbenchTaskSliceController from "../thread/WorkbenchTaskSliceController";
 import WorkbenchThreadMessageController from "../thread/WorkbenchThreadMessageController";
 import type WorkbenchThreadStateFeature from "../thread/WorkbenchThreadStateFeature";
@@ -66,6 +67,8 @@ export default class WorkbenchCoreSubagentsFeature {
     /** Built after this feature, read at call time. */
     questionnaireResponses: () => Pick<WorkbenchQuestionnaireResponseController, "route">;
     threadActions: () => Pick<WorkbenchThreadActionController, "stopThread">;
+    /** Agent messages enter threads through it; built after this feature, read at call time. */
+    inbox: () => Pick<WorkbenchThreadInbox, "agentTurn">;
     network: WorkbenchCoreNetworkFeature;
     workbenchOrigin: string;
     messageWaitHandoff?: WorkbenchMessageWaitHandoff;
@@ -76,6 +79,9 @@ export default class WorkbenchCoreSubagentsFeature {
     setSummaryFacts: WorkbenchSubagentFeatureContext["setSummaryFacts"];
   }) {
     const { identities, lookup, projectCatalog, threadState, facts } = ports;
+    const inbox: Pick<WorkbenchThreadInbox, "agentTurn"> = {
+      agentTurn: async (threadId, sent, options) => await ports.inbox().agentTurn(threadId, sent, options),
+    };
     const shells = getProcessWorkbenchAgentMcpRequestRegistry();
     const takeShellPolicyNote = (threadId: WorkbenchThreadId) => renderSubagentShellPolicyStops(shells.takeShellPolicyStops(threadId));
     const subagents = this.subagents = new WorkbenchSubagentFeature({
@@ -112,6 +118,7 @@ export default class WorkbenchCoreSubagentsFeature {
       },
       moveTodos: (fromThreadId, toThreadId) => facts.todos.moveAll(fromThreadId, toThreadId),
       provider: harness => lookup.provider(harness),
+      inbox,
       liveApprovals: () => ports.approvals().list(),
       decisions: {
         pendingFor: async threadId => {
@@ -231,6 +238,7 @@ export default class WorkbenchCoreSubagentsFeature {
       sealedRun: (parentThreadId, threadId) => subagents.sealedRun(parentThreadId, threadId),
       backgroundQuestionnaires: facts.backgroundQuestionnaires,
       provider: harness => lookup.provider(harness),
+      inbox,
       questionnaires: {
         canDeliver: (threadId, requestKey) => ports.questionnaires().canDeliver(threadId, requestKey),
         deliver: input => ports.questionnaires().deliver(input),

@@ -12,7 +12,6 @@ import WorkbenchThreadStateQuestionnaireRepository from "../database/thread-stat
 
 import type { JsonRpcRequest } from "../bridge-types";
 import type WorkbenchProvider from "../providers/WorkbenchProvider";
-import { AutoCompactDueError } from "../turn/WorkbenchThreadAutoCompactController";
 import WorkbenchQuestionnaireResponseController, {
   type WorkbenchQuestionnaireResponseStatePort,
 } from "./WorkbenchQuestionnaireResponseController";
@@ -68,8 +67,6 @@ const questionnaire = {
 
 function createHarness(lifecycle: WorkbenchThreadLifecycle, options: {
   admissionError?: string;
-  /** Admission finds compaction due while the answer expected none. */
-  autoCompactDue?: boolean;
   admissionWarning?: string;
   admissionKind?: "started" | "steered";
   missingTurnIdentity?: boolean;
@@ -153,7 +150,6 @@ function createHarness(lifecycle: WorkbenchThreadLifecycle, options: {
       replaceSession: unused, relocate: unused, interrupt: unused, isTurnLive: unused, materialize: unused,
       submit: async input => {
         observe("submit", input);
-        if (options.autoCompactDue && input.expectAutoCompact === false) throw new AutoCompactDueError();
         if (options.admissionError) throw new Error(options.admissionError);
         if (options.missingTurnIdentity) throw new Error("The accepted turn has no canonical identity.");
         return options.admissionKind === "steered"
@@ -209,17 +205,42 @@ function createHarness(lifecycle: WorkbenchThreadLifecycle, options: {
       },
     },
     state,
-    admissions: {
-      admit: async (hold, route) => {
-        const itemId = WorkbenchItemIdSchema.parse(`item:${hold.entryKey}`);
-        admitted.push({ hold, route: () => route(itemId) });
+    // The inbox as its contract reads: an unconfirmed user turn bounces while a cause is due and no live turn takes it; otherwise
+    // it is held, and an answering one routes back here once its hold's turn comes.
+    inbox: {
+      userTurn: async (_thread, message, { compaction, answering }) => {
+        const bounces = compaction === "unconfirmed" && options.dueCause !== undefined && (!answering || !deliverable);
+        if (!answering) {
+          observe("steer", { ...message, compaction });
+          if (options.routeError) throw new Error(options.routeError);
+          return bounces ? { kind: "autoCompactDue" } : { kind: "queued" };
+        }
+        if (bounces) return { kind: "autoCompactDue" };
+        const turnId = options.latestTurnId === undefined ? latestTurnId : options.latestTurnId;
+        if (!turnId) throw new Error("The questionnaire thread has no history point for its response.");
+        const hold: WorkbenchAdmissionHold = {
+          threadId, turnId, entryKey: `answer:${answering.request.requestKey}:1`, clientId: answering.request.requestKey,
+          input: answering.holdInput,
+        };
+        const { skipAutoCompact: _skip, expectAutoCompact: _expect, ...routed } = answering.request;
+        admitted.push({ hold, route: async () => {
+          const result = await controller.route({ ...routed, ...(compaction === "skip" ? { skipAutoCompact: true } : {}) });
+          if (!result.ok) throw new Error("The answer could not be delivered.");
+        } });
         events.push("admitted");
-        return itemId;
+        return { kind: "queued" };
       },
+      liveSteer: async (_thread, { clientMessageId, input }) => {
+        observe("quiet", { clientMessageId, input });
+        if (options.routeError) throw new Error(options.routeError);
+      },
+      // Its lane admits the continuation straight to the provider; compaction policy has its own owner tests.
+      answerContinuation: async (thread, message, { skip }) => await provider.threads.submit({
+        ...message, intent: "continue", threadId: thread, ...(skip ? { skipAutoCompact: true } : {}),
+      }),
     },
     readHeldSteers: async () => options.heldSteers ?? [],
     readPendingQuestionnaire: async () => pendingRequestKey ? { ...questionnaire, requestKey: pendingRequestKey } : null,
-    autoCompactBounceCause: async () => options.dueCause ?? null,
     compactionSettled: async () => {
       if (!options.compacting) return;
       events.push("compacted");
@@ -232,14 +253,6 @@ function createHarness(lifecycle: WorkbenchThreadLifecycle, options: {
         events.push("removed");
         return options.background;
       },
-    },
-    submitAnswer: async (_thread, answer) => {
-      observe("steer", answer);
-      if (options.routeError) throw new Error(options.routeError);
-    },
-    queueQuietAnswer: async (_thread, clientMessageId, input) => {
-      observe("quiet", { clientMessageId, input });
-      if (options.routeError) throw new Error(options.routeError);
     },
     recallCommand: (_thread, itemId) => `recall ${itemId}`,
     addTodo: async (_thread, text) => {
@@ -299,7 +312,7 @@ test("an answer delivered into a native turn settles under its canonical turn an
           history: { materialize: unused },
           create: unused, list: unused, read: unused, rename: unused,
           replaceSession: unused, relocate: unused, interrupt: unused, isTurnLive: unused, materialize: unused,
-          submit: async () => ({ kind: "steered", turnId: turn.turnId }),
+          submit: unused,
         },
         interactions: {
           interruptRetaining: unused,
@@ -327,14 +340,11 @@ test("an answer delivered into a native turn settles under its canonical turn an
           return { delivery: accepted.delivery, historyEntry };
         },
       },
-      admissions: { admit: unused },
+      inbox: { userTurn: unused, liveSteer: unused, answerContinuation: async () => ({ kind: "steered", turnId: turn.turnId }) },
       readHeldSteers: unused,
       readPendingQuestionnaire: unused,
-      autoCompactBounceCause: unused,
       compactionSettled: async () => {},
       backgroundQuestionnaires: { find: async () => null, remove: async () => null },
-      submitAnswer: unused,
-      queueQuietAnswer: unused,
       recallCommand: () => "",
       addTodo: unused,
     });
@@ -571,21 +581,6 @@ test("failed detached admission leaves durable settlement untouched", async () =
   assert.deepEqual(harness.events, ["submit"]);
 });
 
-test("an answer bounced for due compaction leaves the questionnaire pending for its deliberate resend", async () => {
-  const harness = createHarness({
-    agent: { agentStatus: "blocked", turnId },
-    kind: "needsAttention",
-    reason: "agentBlocked",
-    settled: false,
-  }, { autoCompactDue: true, deliverable: false });
-
-  assert.deepEqual(await harness.controller.route({ ...request(), expectAutoCompact: false }), { ok: false, reason: "autoCompactDue" });
-  assert.equal(harness.settled(), false);
-  const resent = await harness.controller.route({ ...request(), expectAutoCompact: true });
-  assert.equal(resent.ok && resent.route, "admitted");
-  assert.equal(harness.settled(), true);
-});
-
 test("missing accepted turn identity cannot settle history with a native id", async () => {
   const harness = createHarness({
     kind: "stopped", reason: "userMarkedStopped", settled: false,
@@ -704,6 +699,20 @@ test("a background answer is the user's own steer naming its questionnaire and w
   assert.match(text.text, /extra context$/u);
   assert.deepEqual(image, request().supplementalInput[1]);
   assert.equal(harness.requests.some(({ method }) => method === "submit"), false, "nothing waits on it, so no continuation is admitted");
+});
+
+test("a background answer is a user turn carrying the sender's compaction choice, and a bounce keeps the questionnaire open", async () => {
+  const bounced = createHarness(working, { background, requestKey: "workbench-mcp:blocking", dueCause: "noCache" });
+  const answer = { ...request(), requestKey: background.requestKey, activatedSkillPaths: undefined, expectAutoCompact: false };
+  assert.deepEqual(await bounced.controller.respond(answer), { ok: false, reason: "autoCompactDue" });
+  assert.deepEqual(bounced.events, ["steer"], "the questionnaire stays for a deliberate resend");
+  const sent = bounced.requests.find(({ method }) => method === "steer")?.params as { compaction?: string };
+  assert.equal(sent.compaction, "unconfirmed");
+
+  const skipping = createHarness(working, { background, requestKey: "workbench-mcp:blocking", dueCause: "noCache" });
+  assert.deepEqual(await skipping.controller.respond({ ...answer, expectAutoCompact: undefined, skipAutoCompact: true }), { ok: true, route: "admitted" });
+  const skipped = skipping.requests.find(({ method }) => method === "steer")?.params as { compaction?: string };
+  assert.equal(skipped.compaction, "skip");
 });
 
 const reactionAsk: WorkbenchBackgroundQuestionnaire = {

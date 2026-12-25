@@ -275,6 +275,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       approvals: build.get("approvals"),
       grants: build.get("threadGrants"),
       threadActions: build.get("threadActions"),
+      inbox: build.get("threadInbox"),
       launches: build.get("launches"),
     }));
     const resolveSkillRequest = async (request: { cwd: string; name: string; threadId: string }) => {
@@ -1170,7 +1171,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
   description: "Reload shared wb CLI and MCP command execution without replacing core state.",
   lifecycle: "atomic",
   provides: ["agentCommand"],
-  requires: ["approvals", "backgroundQuestionnaires","daemonRequests", "database", "gitArc", "harnesses", "html", "launches", "mcpServers", "messages", "network", "repo", "projectCatalog", "projectStore", "questionnaireResponses", "questionnaires", "reloadDirt", "stats", "subagents", "subagentQueues", "taskSlices", "threadActions", "threadGit", "threadGrants", "threadHandoffs", "threadInstructions", "threadRuntime", "threadSkills", "threadState", "threadSummaries", "threadTodos", "threadWorkflow", "threadWorkflowSettings", "toolGuards", "transcript", "transcriptIdentity", "threadIdentity", "vis", "web", "workspaceSearch"],
+  requires: ["approvals", "backgroundQuestionnaires","daemonRequests", "database", "gitArc", "harnesses", "html", "launches", "mcpServers", "messages", "network", "repo", "projectCatalog", "projectStore", "questionnaireResponses", "questionnaires", "reloadDirt", "stats", "subagents", "subagentQueues", "taskSlices", "threadActions", "threadInbox", "threadGit", "threadGrants", "threadHandoffs", "threadInstructions", "threadRuntime", "threadSkills", "threadState", "threadSummaries", "threadTodos", "threadWorkflow", "threadWorkflowSettings", "toolGuards", "transcript", "transcriptIdentity", "threadIdentity", "vis", "web", "workspaceSearch"],
   safeAll: true,
   scope: "server:commands",
 });

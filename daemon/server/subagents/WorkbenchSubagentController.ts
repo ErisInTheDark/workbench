@@ -33,6 +33,7 @@ import {
 } from "../lib/workbench/subagent/subagent-output";
 import { readSubagentProfileUsage, type SubagentLimitsRead } from "../lib/workbench/subagent/subagent-profile-usage";
 import type WorkbenchProvider from "../providers/WorkbenchProvider";
+import type WorkbenchThreadInbox from "../thread/WorkbenchThreadInbox";
 import { hasRecipientSelectors } from "../lib/workbench/messages/message-template";
 import type { WorkbenchMessageContext } from "workbench-shared/workbench/provider/provider-input";
 import type { WorkbenchThreadSettlementHold, WorkbenchThreadSidebarEntry, WorkbenchThreadStateRequest } from "workbench-shared/workbench/thread/thread-state";
@@ -84,6 +85,8 @@ type WorkbenchSubagentControllerStore = Pick<
 
 export interface WorkbenchSubagentControllerOptions {
   provider: (harness: WorkbenchHarness) => Pick<WorkbenchProvider, "threads" | "interactions">;
+  /** A child's first message and a taken-back child's notice reach their thread as agent turns. */
+  inbox: Pick<WorkbenchThreadInbox, "agentTurn">;
   /**
    * Every request a harness's threads wait on: live Workbench approvals and the provider's own; a child waiting on one needs
    * interaction, not completion. Absent means only the provider's.
@@ -223,6 +226,7 @@ function untilAborted<T>(operation: Promise<T>, signal: AbortSignal) {
 
 export default class WorkbenchSubagentController {
   private readonly provider: WorkbenchSubagentControllerOptions["provider"];
+  private readonly inbox: WorkbenchSubagentControllerOptions["inbox"];
   private readonly pendingInputs: NonNullable<WorkbenchSubagentControllerOptions["pendingInputs"]>;
   private readonly publicThreadId: NonNullable<WorkbenchSubagentControllerOptions["publicThreadId"]>;
   private readonly identities: WorkbenchSubagentControllerOptions["identities"];
@@ -258,6 +262,7 @@ export default class WorkbenchSubagentController {
 
   constructor({
     provider,
+    inbox,
     pendingInputs,
     publicThreadId,
     identities,
@@ -294,6 +299,7 @@ export default class WorkbenchSubagentController {
     this.promoteThread = promoteThread;
     this.decisions = decisions;
     this.provider = provider;
+    this.inbox = inbox;
     this.pendingInputs = pendingInputs ?? (async harness => await provider(harness).interactions?.pending({ background: true }) ?? []);
     this.publicThreadId = publicThreadId;
     this.identities = identities;
@@ -573,8 +579,8 @@ export default class WorkbenchSubagentController {
         await this.subagentStore.replace(caller.callerThreadId, reservationId, record);
         await this.onRelationshipCommitted(record);
         await threads.rename(childId, title);
-        await threads.messageAgent({
-          threadId: childId, cwd: caller.cwd, context: this.buildPromptContext(name, workbenchOrigin),
+        await this.inbox.agentTurn(childId, {
+          cwd: caller.cwd, context: this.buildPromptContext(name, workbenchOrigin),
           message: {
             message: userMessage,
             senderName: PARENT_AGENT_NAME,
@@ -582,7 +588,7 @@ export default class WorkbenchSubagentController {
             userVisibleSimpleVersion,
             ...(template ? { template: true as const } : {}),
           },
-        });
+        }, { holdFor: null });
         result = { threadId: childId, [SUBAGENT_IDENTITIES_KEY]: [subagentIdentity(record)] };
       } catch (error) {
         try {
@@ -663,8 +669,8 @@ export default class WorkbenchSubagentController {
           { threadId: childThreadId, name }, AbortSignal.timeout(REMOTE_TAKE_BACK_TIMEOUT_MS)));
       }
       const publicChildId = child ? await this.publicThreadId(childThreadId, child.projectId) : childThreadId;
-      await this.provider(parentHarness).threads.messageAgent({
-        threadId: parentThreadId, cwd,
+      await this.inbox.agentTurn(parentThreadId, {
+        cwd,
         message: {
           message: `The user made me (${name}, thread ${publicChildId}) your subagent again. I keep my turn and my work; manage and settle me like any child.`,
           senderName: name,
@@ -672,7 +678,7 @@ export default class WorkbenchSubagentController {
           ...(senderHost ? { senderHost } : {}),
           userVisibleSimpleVersion: `${name} is a subagent again.`,
         },
-      });
+      }, { holdFor: null });
     });
     this.createQueue = operation.then(() => undefined, () => undefined);
     await operation;

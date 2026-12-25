@@ -1,7 +1,9 @@
 /*
  * Exports:
  * - WorkbenchThreadActionOwners: shared identity, profile/state, project, virtual-steer and transcript owners.
- * - default WorkbenchThreadActionController: own WB actions, user messages held on receipt then routed (a badge-less one bouncing on any compaction cause due on arrival; background questionnaire answers route the same way, and messages while the selected provider waits out a stated usage-limit reset queue as usage-limit holds that open the next admitted input once it no longer does, a bare resume being refused meanwhile), full thread stop failing the thread's compaction and halting its subagents, user shell stops and queue skips, user wait cuts, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, user compaction that opens before holding its questionnaire, virtual-steer routing, compaction-queue adoption, agent messages queued behind compaction or held for the user (including while a user stop leaves a sidebar thread or forwarded subagent unresumed) and opening the next admitted input, reaction-only answers admitted as user steers that steer a running turn or else become holds opening the next input without starting one, Browse screenshots that steer only their command's live turn, queued messages kept for a questionnaire's answer, and steer redelivery.
+ * - default WorkbenchThreadActionController: own WB actions, wire messages and steer resends handed to the inbox as user turns, the
+ *   usage-limit and reaction holds the inbox records (usage-limit holds open the next admitted input once the selected provider no
+ *   longer waits out its stated reset), full thread stop failing the thread's compaction and halting its subagents, user shell stops and queue skips, user wait cuts, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, user compaction that opens before holding its questionnaire, agent messages held for the user (including while a user stop leaves a sidebar thread or forwarded subagent unresumed) and opening the next admitted input, Browse screenshots that steer only their command's live turn, queued messages kept for a questionnaire's answer, and steer redelivery.
  */
 import { randomUUID } from "node:crypto";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -52,8 +54,9 @@ import {
 import { heldSteerEntryKey, heldSteerOwner, isQuestionnaireAnswerHold } from "workbench-shared/workbench/thread/thread-held-steer-owners";
 import { findPromotedChild } from "workbench-shared/workbench/subagent/subagent-promotion";
 import withSlowPhaseLog from "../lib/slow-phase-log";
-import type WorkbenchInputAdmissionController from "./WorkbenchInputAdmissionController";
 import type WorkbenchThreadAdmissionController from "./WorkbenchThreadAdmissionController";
+import type WorkbenchThreadInbox from "./WorkbenchThreadInbox";
+import { userCompactionFromWire } from "./WorkbenchThreadInbox";
 import type { WorkbenchThreadAdmissionTicket } from "./WorkbenchThreadAdmissionController";
 import type WorkbenchQuestionnaireResponseController from "../interactions/WorkbenchQuestionnaireResponseController";
 import type { SubagentStopCause } from "../subagents/WorkbenchSubagentHalt";
@@ -61,16 +64,16 @@ import type { SubagentStopCause } from "../subagents/WorkbenchSubagentHalt";
 export interface WorkbenchThreadActionOwners {
   components: Pick<import("../skills/WorkbenchComponentsController").default, "extensions" | "images" | "keep" | "kept" | "results">;
   /** Messages a held questionnaire keeps for its answer, released undelivered when stop dismisses it. */
-  questionnaireSteers: Pick<WorkbenchQuestionnaireSteerController, "hold" | "keep" | "release" | "awaitsAnswer">;
-  /** Received messages show as holds before any routing work. */
-  admissions: Pick<WorkbenchInputAdmissionController, "admit">;
+  questionnaireSteers: Pick<WorkbenchQuestionnaireSteerController, "keep" | "release">;
+  /** Where wire messages and steer resends enter, as user turns. */
+  inbox: Pick<WorkbenchThreadInbox, "userTurn" | "adoptCompactionQueue">;
   /** The thread's admission lane: stranded agent messages are redelivered in it, as the input carrying them is admitted. */
   admission: Pick<WorkbenchThreadAdmissionController, "run">;
   /** Resends a failed admitted questionnaire answer. */
   questionnaireAnswers: Pick<WorkbenchQuestionnaireResponseController, "resendAnswer">;
   /** The provider the thread waits out a stated usage-limit reset on, independent of whether auto resume stays armed. */
   usageLimits: { limitedProvider(threadId: string): Promise<WorkbenchHarness | null> };
-  autoCompact: Pick<WorkbenchThreadAutoCompactController, "observe" | "submit" | "adopt" | "queueBehindCompaction" | "bounceCause">;
+  autoCompact: Pick<WorkbenchThreadAutoCompactController, "observe">;
   compaction: Pick<WorkbenchThreadCompactionController, "compact">;
   approvals: Pick<WorkbenchApprovalController, "list">;
   reconciliation: Pick<WorkbenchTranscriptReconciliationController, "reconcile">;
@@ -354,105 +357,28 @@ export default class WorkbenchThreadActionController {
     });
   }
 
+  /** A wire message is a user turn; its skip/expect flags carry the user's compaction choice. */
   private async message(input: WorkbenchThreadMessage): Promise<WorkbenchThreadMessageSubmitResult> {
-    return await withSlowPhaseLog({ source: "THREAD", subject: `${input.threadId} message submit`, log: this.owners.log },
-      mark => this.submitMessage(input, mark));
-  }
-
-  /**
-   * A thread with history holds the message the moment it arrives, answers its sender, and routes it after every earlier
-   * admission; a thread's first message (a launch) has nowhere to hold it, so it routes before answering.
-   */
-  private async submitMessage(input: WorkbenchThreadMessage, mark: (phase: string) => void): Promise<WorkbenchThreadMessageSubmitResult> {
-    const { identity } = await this.target(input.threadId);
-    mark("identity");
-    const threadId = identity.threadId;
-    const message: QueuedThreadMessage = {
-      clientMessageId: input.clientMessageId,
-      input: input.input,
+    return await this.owners.inbox.userTurn(input.threadId, {
+      clientMessageId: input.clientMessageId, input: input.input,
       intent: input.intent === "newTurn" ? "newTurn" : "continue",
       ...(input.context ? { context: input.context } : {}),
-      heldForAnswer: "steer",
-    };
-    const route = (routed: QueuedThreadMessage, expectAutoCompact?: boolean) => this.routeMessage(threadId, routed, {
-      ...(input.skipAutoCompact ? { skipAutoCompact: true } : {}),
-      ...(expectAutoCompact !== undefined ? { expectAutoCompact } : {}),
-      mark,
-    });
-    const turn = (await this.owners.transcript.read({ threadId, turnLimit: 1 }))?.turns.at(-1);
-    mark("turn");
-    if (!turn) return await route(message, input.expectAutoCompact);
-    if (isWorkbenchBareResumeInput(input.input) && await this.selectedProviderUsageLimited(identity)) {
-      throw new Error("This thread's provider is still usage limited. Switch provider to resume now, or wait for its reset.");
-    }
-    // Decided on arrival, since the held message routes without asking; a cause found only later compacts with it waiting.
-    if (!input.skipAutoCompact && input.expectAutoCompact === false
-      && !await this.owners.questionnaireSteers.awaitsAnswer(threadId) && await this.owners.autoCompact.bounceCause(threadId)) {
-      return { kind: "autoCompactDue" };
-    }
-    await this.owners.admissions.admit({
-      threadId, turnId: WorkbenchTurnIdSchema.parse(turn.id), entryKey: heldSteerEntryKey("admission", input.clientMessageId),
-      clientId: input.clientMessageId, input: heldSteerInput(input.input),
-    }, async heldItemId => {
-      const result = await route({ ...message, heldItemId });
-      if ("warning" in result && result.warning) this.owners.log({ source: "THREAD", subject: `${threadId} message route`, status: "warning", detail: result.warning });
-    });
-    mark("admitted");
-    return { kind: "queued" };
+    }, { compaction: userCompactionFromWire(input) });
   }
 
-  /**
-   * Senders that track skills claim them; the claim must match what this daemon would activate. A held questionnaire whose
-   * turn ended keeps the message as a virtual steer for the answer's continuation; otherwise the provider decides whether
-   * it steers, and admission activates and records the skills the input names.
-   */
-  private async routeMessage(
-    threadId: WorkbenchThreadId,
-    message: QueuedThreadMessage,
-    options: { skipAutoCompact?: boolean; expectAutoCompact?: boolean; mark: (phase: string) => void },
-  ): Promise<WorkbenchThreadMessageSubmitResult> {
-    const claimed = message.context?.activatedSkillPaths;
-    if (claimed) {
-      assertWorkbenchSkillActivations(claimed, message.input.flatMap(part => part.type === "text" ? [part.text] : []),
-        await this.owners.readSkills(threadId));
-      options.mark("skills");
-    }
-    if (await this.owners.questionnaireSteers.hold(threadId, message)) return { kind: "queued" };
-    options.mark("questionnaire-hold");
-    const result = await this.owners.autoCompact.submit(threadId, this.runningProvider(threadId), message, this.delivery(threadId), {
-      ...options,
-      beforeAdmission: async () => {
-        const target = await this.target(threadId);
-        if (!await this.selectedProviderUsageLimited(target.identity)) return null;
-        await this.recordUsageLimitHold(target, message);
-        return { kind: "queued" };
-      },
-    });
-    options.mark("delivered");
-    return result;
-  }
-
-  /** A background questionnaire's answer is a user steer whose text carries it: held, routed and delivered exactly as one. */
-  async submitAnswer(threadId: WorkbenchThreadId, answer: Pick<QueuedThreadMessage, "clientMessageId" | "input" | "context">) {
-    return await this.message({ threadId, intent: "continue", ...answer });
-  }
-
-  /** The current generation delivers a compaction queue a retiring generation could not. */
+  /** The current generation's inbox delivers a compaction queue a retiring generation could not. */
   async adoptCompactionQueue(threadId: WorkbenchThreadId, handoff: CompactionQueueHandoff) {
-    const { identity } = await this.target(threadId);
-    await this.owners.autoCompact.adopt(identity.threadId, this.runningProvider(identity.threadId), handoff, this.delivery(identity.threadId));
+    await this.owners.inbox.adoptCompactionQueue(threadId, handoff);
   }
 
-  /**
-   * An agent message to a compacting thread waits in its compaction queue, encoded as held agent messages are; false when nothing
-   * compacts. A holding sender's message stays an agent hold if the compaction ends with a questionnaire awaiting its answer.
-   */
-  async queueAgentMessage(threadId: string, message: WorkbenchAgentMessage, holds: boolean) {
-    const { identity } = await this.target(threadId);
-    return await this.owners.autoCompact.queueBehindCompaction(identity.threadId, {
-      clientMessageId: randomUUID(), intent: "continue", input: [createWorkbenchTextInput(createWorkbenchAgentMessageText(message))],
-      ...(holds ? { heldForAnswer: "agentHold" as const } : {}),
-    }, this.delivery(identity.threadId));
+  /** Usage-limit hold that adopts the admission hold the message was received as, so one bubble stays pending. */
+  async recordUsageLimitHoldFor(threadId: WorkbenchThreadId, message: QueuedThreadMessage) {
+    await this.recordUsageLimitHold(await this.target(threadId), message);
+  }
+
+  /** Reaction hold opening the thread's next input, adopting the admission hold the reaction was received as. */
+  async recordReactionHold(threadId: WorkbenchThreadId, input: WorkbenchUserInput[], heldItemId: WorkbenchItemId) {
+    await this.recordHold(await this.target(threadId), "reactionHold", input, { publicItemId: heldItemId });
   }
 
   /**
@@ -468,33 +394,6 @@ export default class WorkbenchThreadActionController {
       else await this.owners.questionnaireSteers.keep(target.identity.threadId, message);
     }
     return true;
-  }
-
-  /**
-   * The provider running the thread at each call: a compaction inside the admission can move the thread to another provider, and
-   * everything after it must reach the new one.
-   */
-  private runningProvider(threadId: string): { threads: Pick<ActionTarget["provider"]["threads"], "read" | "latestTurn" | "isTurnLive"> } {
-    const threads = async () => (await this.target(threadId)).provider.threads;
-    return {
-      threads: {
-        read: async (...args) => await (await threads()).read(...args),
-        latestTurn: async (...args) => await (await threads()).latestTurn(...args),
-        isTurnLive: async (...args) => await (await threads()).isTurnLive(...args),
-      },
-    };
-  }
-
-  /** Direct sends go through the running provider's own admission; queued deliveries reuse the admission their compaction holds. */
-  private delivery(threadId: string): QueuedMessageDelivery {
-    return async ({ heldItemId: _held, heldForAnswer: _kept, ...message }, options) => {
-      const key = this.providerKey((await this.target(threadId)).harness);
-      return options.admission
-        ? await this.owners.providers.submitWithinAdmission(key, { ...message, threadId }, options.admission)
-        : await this.owners.providers.get(key).threads.submit({
-          ...message, threadId, ...(options.skipAutoCompact ? { skipAutoCompact: true } : {}),
-        });
-    };
   }
 
   private async withAutoCompactStatus<Thread extends ThreadPayload>(thread: Thread): Promise<Thread> {
@@ -682,11 +581,11 @@ export default class WorkbenchThreadActionController {
       await this.recordDismissed(steer);
       return { kind: "queued" };
     }
-    const result = await this.message({
-      threadId: steer.identity.threadId, clientMessageId: randomUUID(), intent: "continue",
-      input: WorkbenchUserInputSchema.array().parse(steer.entry.input),
-    });
-    await this.recordDismissed(steer);
+    // The resend control shows no compaction badge, so a due compaction bounces it and the undelivered copy stays.
+    const result = await this.owners.inbox.userTurn(steer.identity.threadId, {
+      clientMessageId: randomUUID(), intent: "continue", input: WorkbenchUserInputSchema.array().parse(steer.entry.input),
+    }, { compaction: "unconfirmed" });
+    if (result.kind !== "autoCompactDue") await this.recordDismissed(steer);
     return result;
   }
 
@@ -797,33 +696,6 @@ export default class WorkbenchThreadActionController {
    */
   async holdAgentMessage(threadId: string, message: WorkbenchAgentMessage) {
     await this.recordAgentHold(await this.target(threadId), [createWorkbenchTextInput(createWorkbenchAgentMessageText(message))]);
-  }
-
-  /**
-   * A reaction-only answer is a user steer whose text carries it, admitted and held exactly as one, that leaves the agent's waits
-   * alone. It only ever steers: with no running turn its hold becomes a reaction hold opening the thread's next input, never starting
-   * a turn or asking for the user's attention; the composer offers resume meanwhile.
-   */
-  async queueQuietAnswer(threadId: WorkbenchThreadId, clientMessageId: string, input: WorkbenchUserInput[]) {
-    const { identity } = await this.target(threadId);
-    const turn = (await this.owners.transcript.read({ threadId: identity.threadId, turnLimit: 1 }))?.turns.at(-1);
-    if (!turn) throw new Error("The thread has no turn to hold this reaction on.");
-    await this.owners.admissions.admit({
-      threadId: identity.threadId, turnId: WorkbenchTurnIdSchema.parse(turn.id), entryKey: heldSteerEntryKey("admission", clientMessageId),
-      clientId: clientMessageId, input: heldSteerInput(input),
-    }, async heldItemId => {
-      const target = await this.target(identity.threadId);
-      await this.owners.admission.run(identity.threadId, async ticket => {
-        const latest = await target.provider.threads.latestTurn(identity.threadId);
-        if (latest && await target.provider.threads.isTurnLive(identity.threadId, latest.id)) {
-          await this.owners.providers.submitWithinAdmission(this.providerKey(target.harness), {
-            threadId: identity.threadId, clientMessageId, intent: "steer", expectedTurnId: latest.id, input,
-          }, ticket);
-        } else {
-          await this.recordHold(target, "reactionHold", input, { publicItemId: heldItemId });
-        }
-      });
-    });
   }
 
   /**

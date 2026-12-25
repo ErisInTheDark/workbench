@@ -7,7 +7,7 @@ import { test, type TestContext } from "node:test";
 
 import type { ThreadPayload, WorkbenchComposerProfile, WorkbenchSubagentPage, WorkbenchSubagentRelationship, WorkbenchUserInputRequest } from "workbench-shared/types";
 import type WorkbenchProvider from "../providers/WorkbenchProvider";
-import WorkbenchSubagentController from "./WorkbenchSubagentController";
+import WorkbenchSubagentController, { type WorkbenchSubagentControllerOptions } from "./WorkbenchSubagentController";
 import WorkbenchSubagentStore from "./WorkbenchSubagentStore";
 import WorkbenchComposerProfileStore from "../store/WorkbenchComposerProfileStore";
 import WorkbenchDatabaseController from "../database/WorkbenchDatabaseController";
@@ -135,6 +135,10 @@ class FakeProvider {
     replaceSession: this.unused, submit: this.unused, materialize: this.unused, isTurnLive: this.unused,
     history: { materialize: this.unused },
   };
+  /** Agent turns reach this provider directly; the inbox's holds and compaction policy have their own tests. */
+  readonly inbox: WorkbenchSubagentControllerOptions["inbox"] = {
+    agentTurn: async (threadId, sent) => await this.threads.messageAgent({ threadId, ...sent }),
+  };
   readonly interactions: NonNullable<WorkbenchProvider["interactions"]> = {
     pending: async () => [{ harness: "codex", itemId: "item-1", request: questionnaire, requestKey: "request-key", threadId: childThreadId, turnId: `${childThreadId}-turn` }],
     respond: async input => {
@@ -219,7 +223,7 @@ test("older children remain listable and name-addressable before settled history
   }
   const stopped: string[] = [];
   const controller = new WorkbenchSubagentController({
-    identities: fixture.identities, publicThreadId: fixture.publicThreadId, provider: () => provider,
+    identities: fixture.identities, publicThreadId: fixture.publicThreadId, provider: () => provider, inbox: provider.inbox,
     onRelationshipCommitted: async record => { writeState(record, false); },
     resolveProjectFromCwd: createProjectResolver(cwd), subagentStore: store,
     profileStore: {
@@ -290,6 +294,7 @@ test("creates with the selected profile and delivers attributed initial input", 
     identities: fixture.identities,
     publicThreadId: fixture.publicThreadId,
     provider: () => provider,
+    inbox: provider.inbox,
     onRelationshipCommitted: async (record) => {
       assert.equal(provider.calls.some(({ method }) => method === "messageAgent"), false);
       committed.push(record);
@@ -387,6 +392,7 @@ test("refuses a direct create with a special-character name before creating anyt
     identities: fixture.identities,
     publicThreadId: fixture.publicThreadId,
     provider: () => provider,
+    inbox: provider.inbox,
     onRelationshipCommitted: async record => { committed.push(record); },
     resolveProjectFromCwd: createProjectResolver(cwd),
     profileStore,
@@ -421,6 +427,7 @@ test("keeps relationship storage independent from lifecycle through create and s
     identities: fixture.identities,
     publicThreadId: fixture.publicThreadId,
     provider: () => new FakeProvider(cwd),
+    inbox: new FakeProvider(cwd).inbox,
     onRelationshipCommitted: async () => undefined,
     resolveProjectFromCwd: createProjectResolver(cwd),
     profileStore,
@@ -472,6 +479,7 @@ test("keeps a created child durable when its first turn fails to start", async (
     identities: fixture.identities,
     publicThreadId: fixture.publicThreadId,
     provider: () => new FakeProvider(cwd, true),
+    inbox: new FakeProvider(cwd, true).inbox,
     onRelationshipCommitted: async () => undefined,
     resolveProjectFromCwd: createProjectResolver(cwd),
     profileStore,

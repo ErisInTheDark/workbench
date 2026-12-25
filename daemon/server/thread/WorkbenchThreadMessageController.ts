@@ -37,6 +37,7 @@ import { createEmptySubagentQuestionnaireResponse } from "../lib/workbench/subag
 import { hasRecipientSelectors } from "../lib/workbench/messages/message-template";
 import type WorkbenchProvider from "../providers/WorkbenchProvider";
 import type WorkbenchThreadIdentityController from "./WorkbenchThreadIdentityController";
+import type WorkbenchThreadInbox from "./WorkbenchThreadInbox";
 import type WorkbenchQuestionnaireController from "../interactions/WorkbenchQuestionnaireController";
 import type { WorkbenchQuestionnaireResponseStatePort } from "../interactions/WorkbenchQuestionnaireResponseController";
 import type { WorkbenchAgentMessage } from "workbench-shared/workbench/thread/thread-agent-message";
@@ -64,6 +65,8 @@ export interface WorkbenchThreadMessageControllerOptions {
   identities: Pick<WorkbenchThreadIdentityController, "resolve">;
   listSubagents(projectId: ProjectId): Promise<SubagentRelationshipList>;
   provider(harness: WorkbenchHarness): Pick<WorkbenchProvider, "threads" | "interactions">;
+  /** Every message reaches its target thread as an agent turn. */
+  inbox: Pick<WorkbenchThreadInbox, "agentTurn">;
   questionnaires: Pick<WorkbenchQuestionnaireController, "canDeliver" | "deliver">;
   recordQuestionnaire(entry: WorkbenchQuestionnaireHistoryEntryState): Promise<void>;
   resolveProjectFromCwd: AgentEndpointProjectResolver;
@@ -186,17 +189,15 @@ export default class WorkbenchThreadMessageController {
     const operation = (async () => {
       const target = await this.resolveThread(input.threadId, "Workbench notice target");
       const entry = await this.options.threadState.getEntry(target.projectId, target.threadId);
-      await this.options.provider(target.harness).threads.messageAgent({
+      await this.options.inbox.agentTurn(target.threadId, {
         cwd: target.thread.cwd,
-        threadId: target.threadId,
         message: {
           message: input.message,
           senderName: input.senderName,
           senderThreadId: input.senderThreadId,
           userVisibleSimpleVersion: input.userVisibleSimpleVersion,
         },
-        ...(isWorkbenchFamilyRoot(entry) ? { hold: "user" as const } : {}),
-      });
+      }, { holdFor: isWorkbenchFamilyRoot(entry) ? "user" : null });
     })();
     this.requests.add(operation);
     return operation.finally(() => this.requests.delete(operation));
@@ -212,15 +213,13 @@ export default class WorkbenchThreadMessageController {
     const operation = (async () => {
       const target = await this.resolveThread(input.threadId, "MCP event target");
       const entry = await this.options.threadState.getEntry(target.projectId, target.threadId);
-      await this.options.provider(target.harness).threads.messageAgent({
+      await this.options.inbox.agentTurn(target.threadId, {
         cwd: target.thread.cwd,
-        threadId: target.threadId,
         message: {
           message: input.message, senderName: input.server, senderThreadId: `mcp:${input.server}`, senderServer: input.server,
           userVisibleSimpleVersion: input.userVisibleSimpleVersion,
         },
-        ...(isWorkbenchFamilyRoot(entry) ? { hold: "questionnaire" as const } : {}),
-      });
+      }, { holdFor: isWorkbenchFamilyRoot(entry) ? "questionnaire" : null });
     })();
     this.requests.add(operation);
     return operation.finally(() => this.requests.delete(operation));
@@ -430,12 +429,11 @@ export default class WorkbenchThreadMessageController {
         askedAfterItemId: question.itemId,
       })
       : null;
-    const admitted = await provider.threads.messageAgent({
-      ...input,
-      ...kept ? { message: { ...input.message, message: `${input.message.message}\n\n${renderKeptQuestionNote(kept.id)}` } } : {},
+    const admitted = await this.options.inbox.agentTurn(target.threadId, {
+      cwd: input.cwd,
+      message: kept ? { ...input.message, message: `${input.message.message}\n\n${renderKeptQuestionNote(kept.id)}` } : input.message,
       ...(directChild && !active && isManagedSubagent(entry) ? { context: buildSubagentPromptContext(directChild.name, request.workbenchOrigin) } : {}),
-      ...(entry?.entryKind === "thread" ? { hold: "user" as const } : {}),
-    });
+    }, { holdFor: entry?.entryKind === "thread" ? "user" : null });
     if (kept && (admitted.kind === "held" || admitted.kind === "queued")) await this.options.backgroundQuestionnaires!.remove(target.threadId, keptKey);
     if (admitted.kind === "held") return { held: true };
     if (admitted.kind === "queued") return { queued: true };

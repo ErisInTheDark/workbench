@@ -1,13 +1,16 @@
 /*
  * Exports:
  * - WorkbenchProviderDispatcherOptions: shared message admission and agent-message rendering, instruction selection, native relocation and post-admission hooks.
- * - default WorkbenchProviderDispatcher: obtain reload-safe provider handles with one process-wide steer-wait interruption path.
+ * - default WorkbenchProviderDispatcher: obtain reload-safe provider handles with one process-wide steer-wait interruption path, and
+ *   reach their in-admission deliveries by provider key.
  */
 import type WorkbenchProvider from "./WorkbenchProvider";
 import type { WorkbenchProviderOperation } from "./WorkbenchProvider";
 import type { WorkbenchProviderKey } from "workbench-shared/workbench/provider/provider-registrations";
 import type { WorkbenchThreadMessage } from "workbench-shared/workbench/thread/thread-actions";
-import type { WorkbenchUserInput } from "workbench-shared/workbench/provider/provider-input";
+import type { WorkbenchMessageContext, WorkbenchUserInput } from "workbench-shared/workbench/provider/provider-input";
+import type { WorkbenchAgentMessageInput } from "workbench-shared/workbench/provider/provider-thread";
+import type { WorkbenchAgentMessage } from "workbench-shared/workbench/thread/thread-agent-message";
 import type { WorkbenchThreadAdmissionTicket } from "../thread/WorkbenchThreadAdmissionController";
 import { WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
 import WorkbenchProviderHandle from "./WorkbenchProviderHandle";
@@ -37,8 +40,16 @@ export default class WorkbenchProviderDispatcher {
     return this.handle(key);
   }
 
-  admitHiddenTurn(key: WorkbenchProviderKey, turn: WorkbenchProviderHiddenTurn) {
-    return this.handle(key).admitHiddenTurn(turn);
+  renderAgentMessage(key: WorkbenchProviderKey, threadId: string, message: WorkbenchAgentMessage, context: WorkbenchMessageContext | undefined) {
+    return this.handle(key).renderAgentMessage(threadId, message, context);
+  }
+
+  messageAgentWithinAdmission(key: WorkbenchProviderKey, input: WorkbenchAgentMessageInput, admission: WorkbenchThreadAdmissionTicket) {
+    return this.handle(key).messageAgentWithinAdmission(input, admission);
+  }
+
+  hiddenTurnWithinAdmission(key: WorkbenchProviderKey, turn: WorkbenchProviderHiddenTurn, admission: WorkbenchThreadAdmissionTicket) {
+    return this.handle(key).hiddenTurnWithinAdmission(turn, admission);
   }
 
   submitWithinAdmission(key: WorkbenchProviderKey, input: WorkbenchThreadMessage, admission: WorkbenchThreadAdmissionTicket) {

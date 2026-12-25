@@ -223,6 +223,7 @@ export interface DaemonRuntimeObjects {
   daemonRequests: WorkbenchDaemonRequestController;
   installationUpdate: WorkbenchInstallationUpdateController;
   threadActions: WorkbenchThreadActionController;
+  threadInbox: import("./thread/WorkbenchThreadInbox").default;
   threadHandoffs: import("./turn/WorkbenchThreadHandoffController").default;
   toolReveals: import("./agent/WorkbenchToolReveals").default;
   gitArc: WorkbenchGitArcFeature;

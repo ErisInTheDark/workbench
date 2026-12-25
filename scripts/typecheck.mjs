@@ -162,7 +162,8 @@ export async function runProjectTypechecks(configPaths, overlay = null) {
     outputs.push(plain);
     failed ||= !passed;
   }
-  const summary = summarizeTypecheckDiagnostics(outputs);
+  // A terminal scrolls the pretty output away, so it gets a summary; captured output already holds every diagnostic once.
+  const summary = process.stdout.isTTY ? summarizeTypecheckDiagnostics(outputs) : [];
   if (summary.length > 0) process.stderr.write(`\nTypecheck diagnostics:\n${summary.join("\n")}\n`);
   return failed ? 1 : 0;
 }

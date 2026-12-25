@@ -7,7 +7,7 @@ import { test } from "node:test";
 
 import type { ThreadPayload, WorkbenchHarness, WorkbenchSubagentRelationship } from "workbench-shared/types";
 import * as identitySchemas from "workbench-shared/workbench/identity";
-import type { WorkbenchProviderThreads } from "workbench-shared/workbench/provider/provider-thread";
+import type { WorkbenchAgentMessageInput } from "workbench-shared/workbench/provider/provider-thread";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import type { WorkbenchQuestionnaireHistoryEntryState } from "workbench-shared/workbench/thread/thread-state";
 import type WorkbenchProvider from "../providers/WorkbenchProvider";
@@ -21,6 +21,8 @@ import { createThreadStateTestDatabase } from "./workbench-thread-state-test-dat
 
 const projectId = identitySchemas.ProjectIdSchema.parse("40fbf424-a0a0-4f05-b518-28b17d05fdd0");
 const harness = "codex" satisfies WorkbenchHarness;
+/** One message as it entered its target's inbox, with the hold choice its sender made. */
+type AgentTurnCall = WorkbenchAgentMessageInput & { holdFor: "user" | "questionnaire" | null };
 
 test("message waits reject unresolved sender names, unknown IDs, self aliases and a mismatched caller cwd", async () => {
   const { controller } = fixture();
@@ -137,15 +139,7 @@ function fixture({
       reconcile: unused, relocate: unused,
       read: async id => threads.get(id) ?? (() => { throw new Error(`unknown thread ${id}`); })(),
       readLatest: async id => threads.get(id) ?? (() => { throw new Error(`unknown thread ${id}`); })(),
-      latestTurn: unused, admitTurn: unused, history: { materialize: unused }, create: unused,
-      messageAgent: async input => {
-        calls.push({ method: "messageAgent", params: input });
-        await onDelivery?.();
-        await deliveryGate;
-        if (rejectDelivery) throw new Error("delivery rejected");
-        if (compactionDue && input.hold === "user") return { kind: "held" };
-        return { kind: threads.get(input.threadId)?.status === "active" ? "steered" : "started", turnId: `delivered-${input.threadId}` };
-      },
+      latestTurn: unused, admitTurn: unused, history: { materialize: unused }, create: unused, messageAgent: unused,
       rename: unused, list: unused, submit: unused, replaceSession: unused, interrupt: unused, isTurnLive: unused, materialize: unused,
     },
     interactions: {
@@ -194,6 +188,17 @@ function fixture({
         : [],
     }),
     provider: selected => { assert.ok(selected === harness || selected === childHarness); return provider; },
+    inbox: {
+      agentTurn: async (threadId, sent, { holdFor }) => {
+        const params: AgentTurnCall = { threadId, ...sent, holdFor };
+        calls.push({ method: "messageAgent", params });
+        await onDelivery?.();
+        await deliveryGate;
+        if (rejectDelivery) throw new Error("delivery rejected");
+        if (compactionDue && holdFor === "user") return { kind: "held" };
+        return { kind: threads.get(threadId)?.status === "active" ? "steered" : "started", turnId: `delivered-${threadId}` };
+      },
+    },
     questionnaires: questionnaires ?? { canDeliver: () => false, deliver: unused },
     recordQuestionnaire: async (entry: WorkbenchQuestionnaireHistoryEntryState) => {
       calls.push({ method: "recordQuestionnaire", params: entry });
@@ -389,7 +394,7 @@ for (const childHarness of installedProviderKeys) {
       const settled = recordedQuestionnaire(h.calls);
       assert.equal(settled?.turnId, "delivered-child");
       assert.deepEqual(settled?.response, { answers: { choice: { answers: [] } } });
-      const delivery = h.calls.find(call => call.method === "messageAgent")?.params as Parameters<WorkbenchProviderThreads["messageAgent"]>[0];
+      const delivery = h.calls.find(call => call.method === "messageAgent")?.params as AgentTurnCall;
       assert.equal(delivery.context, undefined);
       await h.controller.send(request);
       assert.equal(h.calls.filter(call => call.method === "recordQuestionnaire").length, 1);
@@ -436,7 +441,7 @@ test("a parent's message to a forwarded child moves its question to the backgrou
     assert.notEqual(background.kept[0]!.requestKey, h.question.requestKey, "a fresh key, so ending the blocking question leaves it");
     assert.deepEqual(background.removed, []);
     assert.equal((await h.read())?.pendingQuestionnaire, null, "the blocking question ends so the child reads the message");
-    const delivery = h.calls.find(call => call.method === "messageAgent")?.params as Parameters<WorkbenchProviderThreads["messageAgent"]>[0];
+    const delivery = h.calls.find(call => call.method === "messageAgent")?.params as AgentTurnCall;
     assert.match(delivery.message.message, /^Try the second oracle\.\n\n[^]*background questionnaire 3/u);
   } finally { await h.dispose(); }
 });
@@ -449,7 +454,7 @@ test("a parent's message to an unforwarded child ends its question without keepi
       callerThreadId: "reviewer", cwd: "C:/repo", message: "Continue.", userVisibleSimpleVersion: "Continue.", name: "luna",
     });
     assert.deepEqual(background.kept, []);
-    const delivery = h.calls.find(call => call.method === "messageAgent")?.params as Parameters<WorkbenchProviderThreads["messageAgent"]>[0];
+    const delivery = h.calls.find(call => call.method === "messageAgent")?.params as AgentTurnCall;
     assert.equal(delivery.message.message, "Continue.");
   } finally { await h.dispose(); }
 });
@@ -461,7 +466,7 @@ test("ID-addressed messages are admitted as steers without settling a pending qu
       callerThreadId: "reviewer", cwd: "C:/repo", message: "Peer note.",
       userVisibleSimpleVersion: "Peer note.", threadId: "child",
     });
-    const admitted = h.calls.find(call => call.method === "messageAgent")?.params as Parameters<WorkbenchProviderThreads["messageAgent"]>[0];
+    const admitted = h.calls.find(call => call.method === "messageAgent")?.params as AgentTurnCall;
     assert.equal(admitted.message.senderName, "review cancellation");
     assert.equal((await h.read())?.pendingQuestionnaire?.requestKey, h.question.requestKey);
     assert.equal(h.calls.some(call => call.method === "recordQuestionnaire"), false);
@@ -507,7 +512,7 @@ test("messages an arbitrary thread with caller title attribution", async () => {
   await controller.send({
     callerThreadId: "reviewer", cwd: "C:/repo", userVisibleSimpleVersion: "Summary.", message:"Please fix the cancellation race.", threadId: "target",
   });
-  const delivery = calls[0]?.params as Parameters<WorkbenchProviderThreads["messageAgent"]>[0];
+  const delivery = calls[0]?.params as AgentTurnCall;
   assert.deepEqual(delivery.message, {
     message: "Please fix the cancellation race.", senderName: "review cancellation", senderThreadId: "reviewer",
     userVisibleSimpleVersion: "Summary.",
@@ -522,7 +527,7 @@ test("relationship shortcuts preserve child and parent attribution", async () =>
     callerThreadId: "reviewer", cwd: "C:/repo", userVisibleSimpleVersion: "Summary.", message:"Continue safely.", name: "luna",
     workbenchOrigin: "http://localhost:3000",
   });
-  const childDelivery = child.calls[0]?.params as Parameters<WorkbenchProviderThreads["messageAgent"]>[0];
+  const childDelivery = child.calls[0]?.params as AgentTurnCall;
   assert.equal(childDelivery.threadId, "child");
   assert.equal(childDelivery.message.senderName, "parent agent");
   // Naming no workflow keeps the one the child was created with.
@@ -533,7 +538,7 @@ test("relationship shortcuts preserve child and parent attribution", async () =>
   await parent.controller.send({
     callerThreadId: "child", cwd: "C:/repo", userVisibleSimpleVersion: "Summary.", message:"Review ready.", parent: true,
   });
-  const parentDelivery = parent.calls[0]?.params as Parameters<WorkbenchProviderThreads["messageAgent"]>[0];
+  const parentDelivery = parent.calls[0]?.params as AgentTurnCall;
   assert.equal(parentDelivery.threadId, "reviewer");
   assert.deepEqual(parentDelivery.message, {
     message: "Review ready.", senderName: "luna", senderThreadId: "child", userVisibleSimpleVersion: "Summary.",
@@ -543,7 +548,7 @@ test("relationship shortcuts preserve child and parent attribution", async () =>
 
 test("only a child's message to its parent carries the shell policy stops its parent has not heard about, once", async () => {
   const { controller, calls, policyNotes } = fixture();
-  const delivered = () => (calls.filter(call => call.method === "messageAgent").at(-1)?.params as Parameters<WorkbenchProviderThreads["messageAgent"]>[0]).message.message;
+  const delivered = () => (calls.filter(call => call.method === "messageAgent").at(-1)?.params as AgentTurnCall).message.message;
   policyNotes.set("child", "Shell policy stopped 1 command.");
   policyNotes.set("reviewer", "a parent has no policy stops to report");
   await controller.send({ callerThreadId: "reviewer", cwd: "C:/repo", userVisibleSimpleVersion: "Go.", message: "Continue.", name: "luna" });
@@ -560,14 +565,14 @@ test("messages to a user's sidebar thread hold instead of compacting it, and rep
   assert.deepEqual(await due.controller.send({
     callerThreadId: "child", cwd: "C:/repo", userVisibleSimpleVersion: "Summary.", message: "Review ready.", parent: true,
   }), { held: true });
-  const held = due.calls[0]?.params as Parameters<WorkbenchProviderThreads["messageAgent"]>[0];
-  assert.equal(held.hold, "user");
+  const held = due.calls[0]?.params as AgentTurnCall;
+  assert.equal(held.holdFor, "user");
   assert.deepEqual(await due.controller.send({
     callerThreadId: "reviewer", cwd: "C:/repo", userVisibleSimpleVersion: "Summary.", message: "Continue.", name: "luna",
   }), { subagentIdentities: [{ directSubagentIndex: 0, name: "luna", parentThreadId: "reviewer", threadId: "child" }] },
   "a subagent recipient's identity rides along so the sender's transcript keeps naming it");
-  const child = due.calls[1]?.params as Parameters<WorkbenchProviderThreads["messageAgent"]>[0];
-  assert.equal(child.hold, undefined);
+  const child = due.calls[1]?.params as AgentTurnCall;
+  assert.equal(child.holdFor, null);
   await due.controller.dispose();
 
   const idle = fixture();
@@ -582,9 +587,9 @@ test("queue notices follow the same hold policy: sidebar threads hold, subagents
   const notice = { senderThreadId: identitySchemas.WorkbenchThreadIdSchema.parse("reviewer"), senderName: "queue", message: "Your turn.", userVisibleSimpleVersion: "Your turn." };
   await controller.sendNotice({ ...notice, threadId: identitySchemas.WorkbenchThreadIdSchema.parse("reviewer") });
   await controller.sendNotice({ ...notice, threadId: identitySchemas.WorkbenchThreadIdSchema.parse("child") });
-  const [sidebar, child] = calls.map(call => call.params as Parameters<WorkbenchProviderThreads["messageAgent"]>[0]);
-  assert.equal(sidebar?.hold, "user");
-  assert.equal(child?.hold, undefined);
+  const [sidebar, child] = calls.map(call => call.params as AgentTurnCall);
+  assert.equal(sidebar?.holdFor, "user");
+  assert.equal(child?.holdFor, null);
   await controller.dispose();
 });
 
@@ -593,8 +598,8 @@ test("MCP events reach a due sidebar thread instead of waiting for its user, att
   await controller.sendEvents({
     threadId: identitySchemas.WorkbenchThreadIdSchema.parse("reviewer"), server: "discord", message: "1 event from discord:", userVisibleSimpleVersion: "Ping.",
   });
-  const [sent] = calls.map(call => call.params as Parameters<WorkbenchProviderThreads["messageAgent"]>[0]);
-  assert.equal(sent?.hold, "questionnaire");
+  const [sent] = calls.map(call => call.params as AgentTurnCall);
+  assert.equal(sent?.holdFor, "questionnaire");
   assert.equal(sent?.message.senderServer, "discord");
   await controller.dispose();
 });
@@ -602,7 +607,7 @@ test("MCP events reach a due sidebar thread instead of waiting for its user, att
 test("subagents reach unsettled siblings by name without reaching other parents' children", async () => {
   const sibling = fixture({ withSibling: true });
   await sibling.controller.send({ callerThreadId: "child", cwd: "C:/repo", userVisibleSimpleVersion: "Summary.", message: "Peer note.", name: "NOVA" });
-  const delivery = sibling.calls[0]?.params as Parameters<WorkbenchProviderThreads["messageAgent"]>[0];
+  const delivery = sibling.calls[0]?.params as AgentTurnCall;
   assert.equal(delivery.threadId, "target");
   assert.equal(delivery.message.senderThreadId, "child");
   await sibling.controller.dispose();
@@ -620,7 +625,7 @@ test("messages to arbitrary peers carry the caller's agent name", async () => {
   await controller.send({
     callerThreadId: "child", cwd: "C:/repo", userVisibleSimpleVersion: "Summary.", message:"Peer review ready.", threadId: "target",
   });
-  const delivery = calls[0]?.params as Parameters<WorkbenchProviderThreads["messageAgent"]>[0];
+  const delivery = calls[0]?.params as AgentTurnCall;
   assert.equal(delivery.message.senderName, "luna");
   await controller.dispose();
 });
@@ -630,7 +635,7 @@ test("message admission emits canonical thread identities", async () => {
   await controller.send({
     callerThreadId: "native-reviewer", cwd: "C:/repo", userVisibleSimpleVersion: "Summary.", message:"Canonical feedback.", threadId: "native-target",
   });
-  const delivery = calls[0]?.params as Parameters<WorkbenchProviderThreads["messageAgent"]>[0];
+  const delivery = calls[0]?.params as AgentTurnCall;
   assert.equal(delivery.threadId, "target");
   assert.equal(delivery.message.senderThreadId, "reviewer");
   await controller.dispose();
@@ -642,7 +647,7 @@ test("direct-child messages retain questionnaire ordering, reach forwarded child
     callerThreadId: "reviewer", cwd: "C:/repo", userVisibleSimpleVersion: "Summary.", message:"Continue with the review.", name: "luna",
   });
   assert.deepEqual(active.calls.map(({ method }) => method), ["messageAgent", "respond"]);
-  const delivery = active.calls[0]?.params as Parameters<WorkbenchProviderThreads["messageAgent"]>[0];
+  const delivery = active.calls[0]?.params as AgentTurnCall;
   assert.equal(delivery.message.senderName, "parent agent");
   await active.controller.dispose();
 
@@ -651,7 +656,7 @@ test("direct-child messages retain questionnaire ordering, reach forwarded child
     callerThreadId: "reviewer", cwd: "C:/repo", userVisibleSimpleVersion: "Summary.", message:"Continue.", name: "luna",
   });
   assert.deepEqual(forwarded.calls.map(({ method }) => method), ["messageAgent"]);
-  const forwardedDelivery = forwarded.calls[0]?.params as Parameters<WorkbenchProviderThreads["messageAgent"]>[0];
+  const forwardedDelivery = forwarded.calls[0]?.params as AgentTurnCall;
   assert.equal(forwardedDelivery.context, undefined, "a forwarded child runs as a top-level agent, so it gets no subagent context");
   await forwarded.controller.dispose();
 
@@ -683,7 +688,7 @@ test("thread messages deliver to targets in another project", async () => {
   await controller.send({
     callerThreadId: "reviewer", cwd: "C:/repo", userVisibleSimpleVersion: "Summary.", message:"Cross the wall.", threadId: "target",
   });
-  const delivery = calls[0]?.params as Parameters<WorkbenchProviderThreads["messageAgent"]>[0];
+  const delivery = calls[0]?.params as AgentTurnCall;
   assert.equal(delivery.threadId, "target");
   assert.equal(delivery.cwd, "C:/other");
   await controller.dispose();

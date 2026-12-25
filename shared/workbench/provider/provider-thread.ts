@@ -6,7 +6,7 @@
  * - WorkbenchProviderThreadList: bounded provider discovery request.
  * - WorkbenchAgentMessageAdmission: whether an agent message started a turn or steered the live one.
  * - WorkbenchAgentMessageResult: an agent message's admission, or its hold for the user's next turn.
- * - WorkbenchAgentMessageInput: one attributed agent message and its hold-for-user admission policy.
+ * - WorkbenchAgentMessageInput: one attributed agent message as its provider receives it.
  * - WorkbenchProviderSentPrompt: the system prompt, tools and context messages a provider recorded sending for a thread's current prefix.
  * - WorkbenchProviderThreads: WB-valued thread operations implemented at the provider edge.
  * - WorkbenchProviderTranscriptReconcile: demanded window and pre-fetch capture-gap identities.
@@ -65,12 +65,6 @@ export interface WorkbenchAgentMessageInput {
   cwd: string;
   message: WorkbenchAgentMessage;
   context?: WorkbenchMessageContext;
-  /**
-   * Workbench admission policy, never seen by providers: `user` holds the message for a due compaction or a questionnaire awaiting its
-   * answer; `questionnaire` holds it only for the questionnaire, compacting first when due. A user-stopped sidebar thread and a
-   * usage-limit wait hold it whatever the policy.
-   */
-  hold?: "user" | "questionnaire";
 }
 export interface WorkbenchProviderSentPrompt {
   /** Where the provider recorded it, such as Codex's rollout path. */
@@ -100,7 +94,7 @@ export interface WorkbenchProviderThreads {
   admitTurn(threadId: string, turnReference: string): Promise<void>;
   submit(input: WorkbenchThreadMessage): Promise<WorkbenchThreadMessageResult>;
   /** Deliver an attributed agent message; report whether its Workbench turn started or was steered. */
-  messageAgent(input: WorkbenchAgentMessageInput): Promise<WorkbenchAgentMessageResult>;
+  messageAgent(input: WorkbenchAgentMessageInput): Promise<WorkbenchAgentMessageAdmission>;
   rename(threadId: string, title: string): Promise<void>;
   /**
    * Give the thread a fresh native session, with no history and instructions built at its first launch, as its pending replacement

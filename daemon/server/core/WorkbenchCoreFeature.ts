@@ -32,6 +32,7 @@ export const WORKBENCH_CORE_FEATURE_KEYS = [
   "threadGit",
   "threadState",
   "threadActions",
+  "threadInbox",
   "threadHandoffs",
   "threadSkills",
   "threadTodos",

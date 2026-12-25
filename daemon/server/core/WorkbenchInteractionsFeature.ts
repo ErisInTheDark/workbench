@@ -3,15 +3,14 @@
  * - findApprovalModeThread: the thread whose approval mode governs a thread's asks (managed subagents follow their tree's user-facing thread).
  * - default WorkbenchInteractionsFeature: build questionnaires, approval review, live approvals (daemon-thread patches inside
  *   approved machine claims auto-allow; both gate a sidebar thread's asks on connected apps' user availability), the admission holds user messages and answers wait in, questionnaire-held steers and
- *   questionnaire responses (background answers routed through thread messages, reactions through thread reaction holds), and read a
+ *   questionnaire responses (answers handed to the inbox as user turns, reactions as live steers), and read a
  *   thread's shown approval prompt.
  */
 import path from "node:path";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import { ProjectIdSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema, type WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import { threadRecallAroundCommand } from "../lib/workbench/thread/thread-context-recall-markdown";
-import type { QueuedThreadMessage } from "../turn/WorkbenchThreadCompactionController";
-import type { WorkbenchUserInput } from "workbench-shared/workbench/provider/provider-input";
+import type WorkbenchThreadInbox from "../thread/WorkbenchThreadInbox";
 import type WorkbenchGitArcFeature from "../git/WorkbenchGitArcFeature";
 import { DEFAULT_APPROVAL_MODE, resolveApprovalMode } from "workbench-shared/workbench/approval-review/approval-mode";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
@@ -32,7 +31,6 @@ import WorkbenchQuestionnaireResponseController from "../interactions/WorkbenchQ
 import WorkbenchQuestionnaireSteerController from "../interactions/WorkbenchQuestionnaireSteerController";
 import WorkbenchInputAdmissionController from "../thread/WorkbenchInputAdmissionController";
 import { getProcessNetworkRelay } from "../network/WorkbenchNetworkRelayController";
-import type { ThreadAutoCompactCause } from "workbench-shared/workbench/settings/thread-auto-compact";
 import type WorkbenchThreadStateFeature from "../thread/WorkbenchThreadStateFeature";
 import type WorkbenchThreadTurnLiveness from "../turn/WorkbenchThreadTurnLiveness";
 import type WorkbenchTranscriptReader from "../transcript/WorkbenchTranscriptReader";
@@ -75,16 +73,14 @@ export default class WorkbenchInteractionsFeature {
     threadState: WorkbenchThreadStateFeature;
     agentContext: Pick<WorkbenchAgentContextController, "collect">;
     facts: Pick<WorkbenchThreadFactsFeature, "readThreadSkills" | "recordUserSkillActivations" | "backgroundQuestionnaires" | "todos">;
-    /** Thread actions are built after this feature; read at call time. */
-    submitAnswer(threadId: WorkbenchThreadId, answer: Pick<QueuedThreadMessage, "clientMessageId" | "input" | "context">): Promise<unknown>;
-    queueQuietAnswer(threadId: WorkbenchThreadId, clientMessageId: string, input: WorkbenchUserInput[]): Promise<void>;
+    /** The inbox is built after this feature; read at call time. */
+    inbox(): Pick<WorkbenchThreadInbox, "userTurn" | "liveSteer" | "answerContinuation">;
     harnesses: WorkbenchHarnessController;
     providers: WorkbenchProviderDispatcher;
     turnLiveness: Pick<WorkbenchThreadTurnLiveness, "read">;
     transcriptReader: Pick<WorkbenchTranscriptReader, "heldSteers">;
     publishRuntime(threadId: string, change: Partial<ThreadRuntime>): void;
     gitArc: Pick<WorkbenchGitArcFeature, "checkActiveClaimPaths">;
-    autoCompactBounceCause(threadId: string): Promise<ThreadAutoCompactCause | null>;
     /** Resolves once the thread's running compaction, if any, has settled. */
     compactionSettled(threadId: string): Promise<void>;
     log: ProcessLogPort;
@@ -196,17 +192,18 @@ export default class WorkbenchInteractionsFeature {
         return turnId ? WorkbenchTurnIdSchema.parse(turnId) : null;
       },
       state: threadState.controller,
-      admissions,
       readHeldSteers: threadId => ports.transcriptReader.heldSteers(threadId),
       readPendingQuestionnaire: async threadId => {
         const entry = await lookup.entry(threadId);
         return entry && "pendingQuestionnaire" in entry ? entry.pendingQuestionnaire ?? null : null;
       },
-      autoCompactBounceCause: threadId => ports.autoCompactBounceCause(threadId),
       compactionSettled: threadId => ports.compactionSettled(threadId),
       backgroundQuestionnaires: ports.facts.backgroundQuestionnaires,
-      submitAnswer: (threadId, answer) => ports.submitAnswer(threadId, answer),
-      queueQuietAnswer: (threadId, clientMessageId, input) => ports.queueQuietAnswer(threadId, clientMessageId, input),
+      inbox: {
+        userTurn: (threadId, message, options) => ports.inbox().userTurn(threadId, message, options),
+        liveSteer: (threadId, message, options) => ports.inbox().liveSteer(threadId, message, options),
+        answerContinuation: (threadId, message, options) => ports.inbox().answerContinuation(threadId, message, options),
+      },
       recallCommand: threadRecallAroundCommand,
       addTodo: (threadId, text) => ports.facts.todos.add(threadId, text, false),
     });

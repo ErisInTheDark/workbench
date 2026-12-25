@@ -12,7 +12,9 @@ import type {
 } from "workbench-shared/types";
 import type WorkbenchProvider from "../providers/WorkbenchProvider";
 import type { AgentEndpointProjectResolution } from "../lib/workbench/project/agent-endpoint-project";
-import WorkbenchSubagentController from "./WorkbenchSubagentController";
+import WorkbenchSubagentController, { type WorkbenchSubagentControllerOptions } from "./WorkbenchSubagentController";
+
+const noInbox: WorkbenchSubagentControllerOptions["inbox"] = { agentTurn: async () => { throw new Error("Waits send no agent messages."); } };
 import WorkbenchSubagentStore from "./WorkbenchSubagentStore";
 import { createThreadStateTestDatabase } from "../thread/workbench-thread-state-test-database";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
@@ -40,6 +42,7 @@ function activeWaitFixture(activity?: WorkbenchSubagentActivityFacts) {
     identities: { resolve: async ({ threadId }) => identity(threadId), knownThread: identity, provider: () => "codex" },
     publicThreadId: async threadId => fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId),
     provider: () => { throw new Error("A working child has no terminal report to read."); },
+    inbox: noInbox,
     stopThread: async () => { throw new Error("A wait must not stop children."); },
     onRelationshipCommitted: async () => {},
     resolveProjectFromCwd: async () => ({ cwd, project: { id: projectId }, root: {} }) as AgentEndpointProjectResolution,
@@ -167,6 +170,7 @@ for (const order of ["child-first", "parent-first", "during-read", "cancel", "re
       identities: { resolve: async ({ threadId }) => identity(threadId), knownThread: identity, provider: () => "codex" },
       publicThreadId: async threadId => fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId),
       provider: () => { throw new Error("A waiting child has no completed turn to read."); },
+      inbox: noInbox,
       stopThread: async () => { throw new Error("Do not stop the child."); },
       onRelationshipCommitted: async () => {},
       resolveProjectFromCwd: async () => ({ cwd, project: { id: projectId }, root: {} }) as AgentEndpointProjectResolution,
@@ -282,6 +286,7 @@ test("a child compacting after its turn ended keeps the wait open until the comp
     identities: { resolve: async ({ threadId }) => identity(threadId), knownThread: identity, provider: () => "codex" },
     publicThreadId: async threadId => fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId),
     provider: () => ({ threads: { readLatest: async () => thread(childId, cwd, false) } }) as never,
+    inbox: noInbox,
     stopThread: async () => { throw new Error("A wait must not stop children."); },
     onRelationshipCommitted: async () => {},
     resolveProjectFromCwd: async () => ({ cwd, project: { id: projectId }, root: {} }) as AgentEndpointProjectResolution,
@@ -338,6 +343,7 @@ test("caller abort ends a wait still resolving its children", async context => {
     },
     publicThreadId: async threadId => fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId),
     provider: () => { throw new Error("An aborted wait reads no child."); },
+    inbox: noInbox,
     stopThread: async () => { throw new Error("Do not stop the child."); },
     onRelationshipCommitted: async () => {},
     resolveProjectFromCwd: async () => ({ cwd, project: { id: projectId }, root: {} }) as AgentEndpointProjectResolution,
@@ -484,6 +490,7 @@ test("multiplexed wait immediately prefers questionnaires, then inactive turns",
       return identity.threadId;
     },
     provider: () => client,
+    inbox: noInbox,
     stopThread: async () => { throw new Error("Waits do not stop threads."); },
     onRelationshipCommitted: async () => undefined,
     resolveProjectFromCwd: async () => ({ cwd, project: { id: projectId }, root: {} }) as AgentEndpointProjectResolution,

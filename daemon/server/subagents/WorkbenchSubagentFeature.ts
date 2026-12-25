@@ -43,6 +43,7 @@ const ROSTER_PUSH_TIMEOUT_MS = 60_000;
 export interface WorkbenchSubagentFeatureContext {
   identities: WorkbenchThreadIdentityController;
   provider: WorkbenchSubagentControllerOptions["provider"];
+  inbox: WorkbenchSubagentControllerOptions["inbox"];
   onRelationshipCommitted: (record: WorkbenchSubagentRelationship) => Promise<void>;
   profileStore: WorkbenchComposerProfileStore;
   /** One provider's account limits, for the quota usage profile listings show. */
@@ -128,6 +129,7 @@ export default class WorkbenchSubagentFeature {
       network: context.network,
       store: this.store,
       provider: context.provider,
+      inbox: context.inbox,
       profiles: () => context.profileStore.read(),
       readLimits: context.readLimits,
       resolveProject: context.resolveProject,
@@ -159,6 +161,7 @@ export default class WorkbenchSubagentFeature {
     });
     this.controller = new WorkbenchSubagentController({
       provider: context.provider,
+      inbox: context.inbox,
       pendingInputs,
       identities: context.identities,
       remote: this.remote,

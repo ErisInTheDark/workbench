@@ -4,16 +4,13 @@
  * - WorkbenchAgentMessageTracking: an agent message tracked across provider admission, settled with whether it steered.
  * - WorkbenchProviderHiddenTurn: a Workbench-started hidden turn and its in-lane supersession check.
  * - WorkbenchProviderNativeLocations: pending native session moves after project merges, and their settlement.
- * - WorkbenchProviderHandleOptions: post-admission hooks, agent-message tracking, rendering, holds and their delivery, instruction selection, native relocation and shared message admission policy.
+ * - WorkbenchProviderHandleOptions: post-admission hooks, agent-message tracking and rendering, held-input carry, instruction selection,
+ *   native relocation and the admission ticket check.
  * - default WorkbenchProviderHandle: forward operations through the current definition lease, move a merged thread's native session
- *   before its next turn, supply thread instruction selections, admit compaction-queue deliveries and the hidden compaction turn inside
- *   their compaction's admission, hold agent messages for the user instead of compacting (MCP events compact instead) or dropping their
- *   held questionnaire, open admitted user and hidden-turn input with those held messages, hold agent messages while a user stop
- *   leaves the thread unresumed or during a known usage-limit wait, open admitted user input with queued usage-limit steers, queue
- *   other agent messages that find
- *   compaction due at the head of its queue, wake waits after accepted steers other than reaction-only answers (approval and
- *   answer supplemental input included),
- *   and probe whether the provider's service is reachable.
+ *   before its next turn, supply thread instruction selections, deliver user messages, agent messages, hidden turns and the hidden
+ *   compaction turn inside the admission their thread inbox or compaction holds, open admitted user and hidden-turn input with held
+ *   agent messages and admitted user input with queued usage-limit steers, wake waits after accepted steers other than reaction-only
+ *   answers (approval and answer supplemental input included), and probe whether the provider's service is reachable.
  */
 import { randomUUID } from "node:crypto";
 import { logProcess } from "workbench-shared/process/process-log";
@@ -21,15 +18,12 @@ import type WorkbenchProvider from "./WorkbenchProvider";
 import type { WorkbenchProviderOperation } from "./WorkbenchProvider";
 import providerRegistrations, { type WorkbenchProviderKey } from "workbench-shared/workbench/provider/provider-registrations";
 import type { WorkbenchThreadMessage, WorkbenchThreadMessageResult } from "workbench-shared/workbench/thread/thread-actions";
+import type WorkbenchThreadAdmissionController from "../thread/WorkbenchThreadAdmissionController";
 import type { WorkbenchThreadAdmissionTicket } from "../thread/WorkbenchThreadAdmissionController";
-import type WorkbenchThreadAutoCompactController from "../turn/WorkbenchThreadAutoCompactController";
-import type { AutoCompactRunOptions } from "../turn/WorkbenchThreadAutoCompactController";
 import type WorkbenchThreadInstructionSelectionController from "../thread/WorkbenchThreadInstructionSelectionController";
-import { createWorkbenchAgentMessageText, type WorkbenchAgentMessage } from "workbench-shared/workbench/thread/thread-agent-message";
-import type { WorkbenchAgentMessageResult } from "workbench-shared/workbench/provider/provider-thread";
-import {
-  createWorkbenchTextInput, type WorkbenchMessageContext, type WorkbenchUserInput,
-} from "workbench-shared/workbench/provider/provider-input";
+import type { WorkbenchAgentMessage } from "workbench-shared/workbench/thread/thread-agent-message";
+import type { WorkbenchAgentMessageAdmission, WorkbenchAgentMessageInput } from "workbench-shared/workbench/provider/provider-thread";
+import type { WorkbenchMessageContext, WorkbenchUserInput } from "workbench-shared/workbench/provider/provider-input";
 import { WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
 import { isWorkbenchQuietAnswerInput } from "workbench-shared/workbench/thread/thread-recovery-message";
 
@@ -50,8 +44,6 @@ export interface WorkbenchProviderHiddenTurn {
   threadId: string;
   clientMessageId: string;
   input: WorkbenchUserInput[];
-  /** What a due compaction does to this turn; absent, the turn never compacts. */
-  whenCompactionDue?: AutoCompactRunOptions<never>["whenDue"];
   /** Runs inside the thread's admission lane, after every earlier admission; false skips the turn. */
   isCurrent(threads: Pick<WorkbenchProvider["threads"], "latestTurn" | "isTurnLive">): Promise<boolean>;
 }
@@ -67,38 +59,26 @@ export interface WorkbenchProviderHandleOptions {
   interruptSteerWaits: (threadId: string, sender?: Pick<WorkbenchAgentMessage, "senderThreadId" | "senderServer">) => void;
   nativeLocations?: WorkbenchProviderNativeLocations;
   instructionSelection?: Pick<WorkbenchThreadInstructionSelectionController, "resolve" | "activateSkills" | "record">;
-  messageAdmission?: WorkbenchThreadAutoCompactController["run"];
+  /** Whether a ticket still holds the thread's message admission; absent trusts every ticket. */
+  admits?: WorkbenchThreadAdmissionController["admits"];
   /** Before provider admission: track the message until admission settles, saying whether it steered a live turn. */
   trackAgentMessage?: (threadId: string, message: WorkbenchAgentMessage) => Promise<WorkbenchAgentMessageTracking>;
   /** Before any delivery or hold: the message as its recipient reads it, with tool markup in that harness's own calls. */
   renderAgentMessage?: (
     harness: WorkbenchProviderKey, threadId: string, message: WorkbenchAgentMessage, context: WorkbenchMessageContext | undefined,
   ) => Promise<WorkbenchAgentMessage>;
-  /** Inside the thread's admission: keep a held agent message for its user's next running turn. */
-  holdAgentMessage?: (threadId: string, message: WorkbenchAgentMessage) => Promise<void>;
   /** Inside the thread's admission: open `input` with the thread's held agent messages, retiring them once `admit` delivered it. */
   withHeldAgentMessages?: <T>(
     threadId: string,
     input: WorkbenchUserInput[],
     admit: (input: WorkbenchUserInput[]) => Promise<{ result: T; delivered: boolean }>,
   ) => Promise<T>;
-  /** Whether the thread waits out a known usage-limit window, so wakes hold instead of reaching its provider. */
-  usageLimitedWaiting?: (threadId: string) => Promise<boolean>;
   /** Inside the thread's admission: open `input` with pending usage-limit queue holds once the wait is over, retiring them after delivery. */
   withHeldUsageLimitSteers?: <T>(
     threadId: string,
     input: WorkbenchUserInput[],
     admit: (input: WorkbenchUserInput[]) => Promise<T>,
   ) => Promise<T>;
-  /** Inside the thread's admission: its user stopped it and nothing resumed it yet, so agent messages must not wake it. */
-  awaitsResume?: (threadId: string) => Promise<boolean>;
-  /** Inside the thread's admission: a started turn would drop a questionnaire that only an answer can continue. */
-  awaitsQuestionnaireAnswer?: (threadId: string) => Promise<boolean>;
-  /**
-   * Before admission, which a running compaction holds: queue the message behind it instead; false when nothing compacts, or when
-   * `holds` and the thread awaits a questionnaire answer, so admission holds it there.
-   */
-  queueAgentMessage?: (threadId: string, message: WorkbenchAgentMessage, policy: { holds: boolean }) => Promise<boolean>;
   onMessageAdmitted?: (admission: WorkbenchProviderMessageAdmission) => Promise<void> | void;
 }
 
@@ -124,17 +104,18 @@ export default class WorkbenchProviderHandle implements ForwardedWorkbenchProvid
     return result;
   }
 
-  private admitMessage<T>(
+  /** Every delivery runs inside an admission its thread inbox or compaction already holds; a stale ticket admits nothing. */
+  private async admitMessage<T>(
     threadId: string,
     provider: WorkbenchProvider,
     admit: () => Promise<T>,
-    options?: AutoCompactRunOptions<T>,
+    admission: WorkbenchThreadAdmissionTicket,
   ): Promise<T> {
-    const relocated = async () => {
-      await this.relocatePending(threadId, provider);
-      return await admit();
-    };
-    return this.options.messageAdmission ? this.options.messageAdmission(threadId, provider, relocated, options) : relocated();
+    if (this.options.admits && !this.options.admits(threadId, admission)) {
+      throw new Error("This admission ticket no longer holds the thread's message admission.");
+    }
+    await this.relocatePending(threadId, provider);
+    return await admit();
   }
 
   /** A merge moved this thread's folder: its native session follows before the turn that would run there. */
@@ -280,63 +261,9 @@ export default class WorkbenchProviderHandle implements ForwardedWorkbenchProvid
     latestTurn: threadId => this.run(providerRegistrations[this.key], provider => provider.threads.latestTurn(threadId), `${this.key}: threads.latestTurn`),
     latestStop: (threadId, signal) => this.run(providerRegistrations[this.key], async provider => await provider.threads.latestStop?.(threadId, signal) ?? null, `${this.key}: threads.latestStop`),
     admitTurn: (threadId, turnReference) => this.run(providerRegistrations[this.key], provider => provider.threads.admitTurn(threadId, turnReference), `${this.key}: threads.admitTurn`),
-    submit: input => this.submitUserMessage(input, { skipAutoCompact: input.skipAutoCompact, expectAutoCompact: input.expectAutoCompact }),
-    messageAgent: async ({ hold: policy, ...sent }) => {
-      const message = await this.options.renderAgentMessage?.(this.key, sent.threadId, sent.message, sent.context) ?? sent.message;
-      const input = { ...sent, message };
-      const record = this.options.holdAgentMessage;
-      const held = record
-        ? async (): Promise<WorkbenchAgentMessageResult> => { await record(input.threadId, input.message); return { kind: "held" }; }
-        : undefined;
-      const holdMessage = policy ? held : undefined;
-      // Holds every policy shares, checked inside the lane before compaction is decided.
-      const conditions = [this.options.awaitsResume, this.options.usageLimitedWaiting]
-        .filter((condition): condition is (threadId: string) => Promise<boolean> => condition !== undefined);
-      const beforeAdmission = held && conditions.length
-        ? async (): Promise<WorkbenchAgentMessageResult | null> => {
-            for (const condition of conditions) if (await condition(input.threadId)) return await held();
-            return null;
-          }
-        : undefined;
-      // A compaction queue would deliver it as a turn once compaction ends, so a stopped thread leaves it to admission to hold.
-      const awaitsResume = held && await this.options.awaitsResume?.(input.threadId);
-      if (!awaitsResume && await this.options.queueAgentMessage?.(input.threadId, input.message, { holds: holdMessage !== undefined })) {
-        return { kind: "queued" };
-      }
-      const tracking = await this.options.trackAgentMessage?.(input.threadId, input.message);
-      let steered = false;
-      let result: WorkbenchAgentMessageResult;
-      try {
-        const compactOptions: AutoCompactRunOptions<WorkbenchAgentMessageResult> = holdMessage && policy === "user"
-          ? { hold: holdMessage, ...(beforeAdmission ? { beforeAdmission } : {}) }
-          : {
-              queueWhenDue: {
-                message: {
-                  clientMessageId: randomUUID(), intent: "continue", ...(input.context ? { context: input.context } : {}),
-                  input: [createWorkbenchTextInput(createWorkbenchAgentMessageText(input.message))],
-                },
-                deliver: (merged, options) => this.submitUserMessage({ ...merged, threadId: input.threadId }, options),
-                queued: { kind: "queued" },
-                ...(holdMessage ? { heldInstead: async () => await this.options.awaitsQuestionnaireAnswer?.(input.threadId) ?? false } : {}),
-              },
-              ...(beforeAdmission ? { beforeAdmission } : {}),
-            };
-        result = await this.run(providerRegistrations[this.key], provider => this.admitMessage<WorkbenchAgentMessageResult>(
-          input.threadId, provider,
-          async () => holdMessage && await this.options.awaitsQuestionnaireAnswer?.(input.threadId)
-            ? await holdMessage()
-            : await this.withSelection(input.threadId, input.context, context => provider.threads.messageAgent({ ...input, ...(context ? { context } : {}) })),
-          compactOptions,
-        ), `${this.key}: threads.messageAgent`);
-        steered = result.kind === "steered";
-      } finally {
-        await tracking?.settle(steered);
-      }
-      if (result.kind === "held" || result.kind === "queued") return result;
-      const admitted = this.admitted(input.threadId, result, { message: input.message });
-      await this.publishMessageAdmission(input.threadId, admitted);
-      return admitted;
-    },
+    // Every message enters a thread through its inbox, whose admission delivers it through the in-admission methods below.
+    submit: async () => { throw new Error("User messages enter a thread through its inbox."); },
+    messageAgent: async () => { throw new Error("Agent messages enter a thread through its inbox."); },
     rename: (threadId, title) => this.run(providerRegistrations[this.key], provider => provider.threads.rename(threadId, title), `${this.key}: threads.rename`),
     replaceSession: threadId => this.run(providerRegistrations[this.key], provider => provider.threads.replaceSession(threadId), `${this.key}: threads.replaceSession`),
     relocate: (threadId, location) => this.run(providerRegistrations[this.key], provider => provider.threads.relocate(threadId, location), `${this.key}: threads.relocate`),
@@ -349,12 +276,8 @@ export default class WorkbenchProviderHandle implements ForwardedWorkbenchProvid
     materialize: (threadId, turnIds, signal) => this.run(providerRegistrations[this.key], provider => provider.threads.materialize(threadId, turnIds, signal), `${this.key}: threads.materialize`),
   };
 
-  /** Admit a compaction queue's merged delivery inside the admission its compaction already holds. */
-  submitWithinAdmission(input: WorkbenchThreadMessage, admission: WorkbenchThreadAdmissionTicket) {
-    return this.submitUserMessage(input, { skipAutoCompact: true, admission });
-  }
-
-  private async submitUserMessage(input: WorkbenchThreadMessage, options: Omit<AutoCompactRunOptions<never>, "hold">) {
+  /** Admit a user message, answer continuation or compaction queue's merged delivery inside the admission its inbox or compaction holds. */
+  async submitWithinAdmission(input: WorkbenchThreadMessage, admission: WorkbenchThreadAdmissionTicket) {
     const { skipAutoCompact: _policy, expectAutoCompact: _expected, ...providerInput } = input;
     const result = this.admitted(input.threadId, await this.run(providerRegistrations[this.key], provider => (
       this.admitMessage(input.threadId, provider, () => this.withHeldAgentMessages(input, async carried => ({
@@ -364,7 +287,7 @@ export default class WorkbenchProviderHandle implements ForwardedWorkbenchProvid
           ), providerInput.input)
         )),
         delivered: true,
-      })), options)
+      })), admission)
     ), `${this.key}: threads.submit`), { input: input.input });
     return await this.publishAcceptedUserMessage(input, result);
   }
@@ -378,14 +301,39 @@ export default class WorkbenchProviderHandle implements ForwardedWorkbenchProvid
       this.withSelection(threadId, undefined, context => provider.threads.submit({
         threadId, clientMessageId: randomUUID(), input, intent: "newTurn", ...(context ? { context } : {}),
       }))
-    ), { admission }), `${this.key}: threads.startCompactionTurn`);
+    ), admission), `${this.key}: threads.startCompactionTurn`);
     if (result.kind !== "started") throw new Error("The compaction turn was admitted as a steer.");
     return result.turn.id;
   }
 
-  /** Start a Workbench-owned hidden turn with the thread's selection, unless newer work superseded it in the lane. */
-  async admitHiddenTurn(turn: WorkbenchProviderHiddenTurn): Promise<"started" | "superseded" | "held"> {
-    const result = await this.run(providerRegistrations[this.key], provider => this.admitMessage<WorkbenchThreadMessageResult | null | "held">(turn.threadId, provider, () => (
+  /** The agent message as its recipient reads it, with tool markup in this harness's own calls. */
+  async renderAgentMessage(threadId: string, message: WorkbenchAgentMessage, context: WorkbenchMessageContext | undefined) {
+    return await this.options.renderAgentMessage?.(this.key, threadId, message, context) ?? message;
+  }
+
+  /** Deliver an already-rendered agent message inside the admission its inbox holds, tracking whether it steered a live turn. */
+  async messageAgentWithinAdmission(
+    input: WorkbenchAgentMessageInput, admission: WorkbenchThreadAdmissionTicket,
+  ): Promise<WorkbenchAgentMessageAdmission> {
+    const tracking = await this.options.trackAgentMessage?.(input.threadId, input.message);
+    let steered = false;
+    let result: WorkbenchAgentMessageAdmission;
+    try {
+      result = await this.run(providerRegistrations[this.key], provider => this.admitMessage(input.threadId, provider, () => (
+        this.withSelection(input.threadId, input.context, context => provider.threads.messageAgent({ ...input, ...(context ? { context } : {}) }))
+      ), admission), `${this.key}: threads.messageAgent`);
+      steered = result.kind === "steered";
+    } finally {
+      await tracking?.settle(steered);
+    }
+    const admitted = this.admitted(input.threadId, result, { message: input.message });
+    await this.publishMessageAdmission(input.threadId, admitted);
+    return admitted;
+  }
+
+  /** Start a Workbench-owned hidden turn with the thread's selection inside the admission its inbox holds, unless newer work superseded it. */
+  async hiddenTurnWithinAdmission(turn: WorkbenchProviderHiddenTurn, admission: WorkbenchThreadAdmissionTicket): Promise<"started" | "superseded"> {
+    const result = await this.run(providerRegistrations[this.key], provider => this.admitMessage<WorkbenchThreadMessageResult | null>(turn.threadId, provider, () => (
       this.withHeldAgentMessages({ threadId: turn.threadId, input: turn.input, intent: "newTurn" }, async input => {
         if (!await turn.isCurrent(provider.threads)) return { result: null, delivered: false };
         return {
@@ -396,11 +344,8 @@ export default class WorkbenchProviderHandle implements ForwardedWorkbenchProvid
           delivered: true,
         };
       })
-    ), turn.whenCompactionDue
-      ? { whenDue: turn.whenCompactionDue, hold: async () => "held" }
-      : { skipAutoCompact: true }), `${this.key}: threads.admitHiddenTurn`);
+    ), admission), `${this.key}: threads.hiddenTurn`);
     if (!result) return "superseded";
-    if (result === "held") return "held";
     this.admitted(turn.threadId, result);
     try {
       await this.publishMessageAdmission(turn.threadId, {

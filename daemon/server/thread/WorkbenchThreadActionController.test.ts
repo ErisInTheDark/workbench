@@ -16,6 +16,7 @@ import {
 import { HELD_STEER_ENTRY_PREFIXES } from "workbench-shared/workbench/thread/thread-held-steer-owners";
 import type { WorkbenchAdmissionHold } from "./WorkbenchInputAdmissionController";
 import WorkbenchThreadAdmissionController, { type WorkbenchThreadAdmissionTicket } from "./WorkbenchThreadAdmissionController";
+import WorkbenchThreadInbox, { type WorkbenchThreadInboxOwners } from "./WorkbenchThreadInbox";
 import { WorkbenchSkillActivationMismatchError } from "workbench-shared/workbench/thread/thread-skill-mentions";
 
 const review = { name: "review", description: "", path: "C:/skills/review/SKILL.md", relativePath: "skills/review/SKILL.md" };
@@ -61,34 +62,47 @@ function fixture(providerWarning?: string) {
   /** The thread's latest turn; a thread without one routes its first message before answering. */
   const history = { turnId: null as string | null, dueCause: null as "noCache" | null };
   const admission = new WorkbenchThreadAdmissionController();
+  const steers: WorkbenchThreadInboxOwners["questionnaireSteers"] & WorkbenchThreadActionOwners["questionnaireSteers"] = {
+    hold: async () => false,
+    keep: unused,
+    release: async threadId => { releases.push(`${threadId}:${stopOrder.join(",")}`); },
+    awaitsAnswer: async () => false,
+  };
+  const autoCompact: WorkbenchThreadInboxOwners["autoCompact"] & WorkbenchThreadActionOwners["autoCompact"] = {
+    observe: async () => "noCache",
+    // The lane admits inside its own ticket, as the real one does.
+    submit: async (threadId, _provider, message, deliver, _due, options) => {
+      const preempted = await options?.beforeAdmission?.();
+      if (preempted !== null && preempted !== undefined) return preempted;
+      return await admission.run(threadId, ticket => deliver(message, { admission: ticket }));
+    },
+    run: unused,
+    adopt: unused,
+    queueBehindCompaction: unused,
+    bounceCause: async () => history.dueCause,
+  };
+  const admissions: WorkbenchThreadInboxOwners["admissions"] = {
+    admit: async (hold, route) => {
+      admitted.push({ hold, route: () => route(WorkbenchItemIdSchema.parse(`item:${hold.entryKey}`)) });
+      return WorkbenchItemIdSchema.parse(`item:${hold.entryKey}`);
+    },
+  };
+  let controller: WorkbenchThreadActionController | null = null;
+  const actions = () => {
+    if (!controller) throw new Error("The controller is not built yet.");
+    return controller;
+  };
   const owners: WorkbenchThreadActionOwners = {
     admission,
     components: { extensions: unused, images: unused, keep: unused, kept: unused, results: unused },
-    questionnaireSteers: {
-      hold: async () => false,
-      keep: unused,
-      release: async threadId => { releases.push(`${threadId}:${stopOrder.join(",")}`); },
-      awaitsAnswer: async () => false,
-    },
-    admissions: {
-      admit: async (hold, route) => {
-        admitted.push({ hold, route: () => route(WorkbenchItemIdSchema.parse(`item:${hold.entryKey}`)) });
-        return WorkbenchItemIdSchema.parse(`item:${hold.entryKey}`);
-      },
+    questionnaireSteers: steers,
+    inbox: {
+      userTurn: (...args) => inbox.userTurn(...args),
+      adoptCompactionQueue: (...args) => inbox.adoptCompactionQueue(...args),
     },
     questionnaireAnswers: { resendAnswer: unused },
     usageLimits: { limitedProvider: async () => null },
-    autoCompact: {
-      observe: async () => "noCache",
-      submit: async (_threadId, _provider, message, deliver, options) => {
-        const preempted = await options?.beforeAdmission?.();
-        if (preempted !== null && preempted !== undefined) return preempted;
-        return deliver(message, options ?? {});
-      },
-      adopt: unused,
-      queueBehindCompaction: unused,
-      bounceCause: async () => history.dueCause,
-    },
+    autoCompact,
     compaction: { compact: unused },
     approvals: { list: () => [] },
     reconciliation: { reconcile: unused },
@@ -148,9 +162,32 @@ function fixture(providerWarning?: string) {
     },
     log: entry => warnings.push(formatProcessLog(entry)),
   };
+  const inbox = new WorkbenchThreadInbox({
+    identities: owners.identities, transcript: owners.transcript, admissions, admission,
+    // Read at call time, so a test replacing a provider port reaches the inbox too.
+    providers: {
+      get: key => owners.providers.get(key),
+      submitWithinAdmission: (key, input, ticket) => owners.providers.submitWithinAdmission(key, input, ticket),
+      renderAgentMessage: async (_key, _threadId, message) => message,
+      messageAgentWithinAdmission: unused,
+      hiddenTurnWithinAdmission: unused,
+    },
+    questionnaireSteers: steers, autoCompact,
+    holds: {
+      usageLimited: threadId => actions().usageLimited(threadId),
+      awaitsResume: threadId => actions().awaitsResume(threadId),
+      holdAgentMessage: (threadId, message) => actions().holdAgentMessage(threadId, message),
+      recordUsageLimitHold: (threadId, message) => actions().recordUsageLimitHoldFor(threadId, message),
+      recordReactionHold: (threadId, input, heldItemId) => actions().recordReactionHold(threadId, input, heldItemId),
+    },
+    questionnaires: { route: unused },
+    readSkills: (...args) => owners.readSkills(...args),
+    log: owners.log,
+  });
+  controller = new WorkbenchThreadActionController(owners);
   return {
-    provider, owners,
-    controller: new WorkbenchThreadActionController(owners), messages, connections, warnings, stops, mutations, stopOrder, stoppedTurns, halts, recorded, releases,
+    provider, owners, steers, autoCompact, inbox,
+    controller, messages, connections, warnings, stops, mutations, stopOrder, stoppedTurns, halts, recorded, releases,
     admitted, history, admission,
     failInterrupt: () => { interruptFailure = true; },
     failTitle: () => { titleFailure = true; },
@@ -343,7 +380,7 @@ test("message admission ignores browser steer classification", async () => {
 test("claimed skill activations that disagree with the daemon's catalog reject the message before it is held or sent", async () => {
   const f = fixture();
   let held = 0;
-  f.owners.questionnaireSteers.hold = async () => { held += 1; return false; };
+  f.steers.hold = async () => { held += 1; return false; };
   const submit = (activatedSkillPaths?: string[]) => f.controller.handle("thread/message/submit", {
     threadId: "wb-thread", clientMessageId: "message", intent: "continue",
     input: [{ type: "text", text: "/review please", text_elements: [] }],
@@ -363,7 +400,7 @@ test("claimed skill activations that disagree with the daemon's catalog reject t
 test("a message to a held questionnaire's ended turn is held as a virtual steer, never sent to the provider", async () => {
   const f = fixture();
   const held: object[] = [];
-  f.owners.questionnaireSteers.hold = async (threadId, message) => { held.push({ threadId, message }); return true; };
+  f.steers.hold = async (threadId, message) => { held.push({ threadId, message }); return true; };
   const result = await f.controller.handle("thread/message/submit", {
     threadId: "native-thread", clientMessageId: "message", input: [{ type: "text", text: "later", text_elements: [] }], intent: "continue",
   });
@@ -412,10 +449,10 @@ test("a badge-less send bounces on any cause due when it arrives, published or n
   });
   assert.deepEqual(await send(), { kind: "autoCompactDue" });
   assert.deepEqual(f.admitted, []);
-  f.owners.questionnaireSteers.awaitsAnswer = async () => true;
+  f.steers.awaitsAnswer = async () => true;
   assert.deepEqual(await send(), { kind: "queued" });
   f.history.dueCause = null;
-  f.owners.questionnaireSteers.awaitsAnswer = async () => false;
+  f.steers.awaitsAnswer = async () => false;
   assert.deepEqual(await send(), { kind: "queued" });
   assert.equal(f.admitted.length, 2);
 });
@@ -592,7 +629,7 @@ test("messages a compaction kept for a waiting questionnaire become virtual stee
     { clientMessageId: "user", intent: "continue" as const, input: [{ type: "text" as const, text: "wait", text_elements: [] }], heldForAnswer: "steer" as const },
     { clientMessageId: "agent", intent: "continue" as const, input: agentInput, heldForAnswer: "agentHold" as const },
   ];
-  f.owners.questionnaireSteers.awaitsAnswer = async () => false;
+  f.steers.awaitsAnswer = async () => false;
   f.owners.state.getCanonicalThreadEntry = async () => null;
   assert.equal(await f.controller.holdForAnswer(WorkbenchThreadIdSchema.parse("wb-thread"), messages), false);
   assert.deepEqual([kept, f.recorded], [[], []]);
@@ -764,7 +801,7 @@ function reactionFixture(live: boolean) {
 
 test("a reaction-only answer is admitted as the user's steer under its key, and steers a running turn without asking for attention", async () => {
   const { f, input } = reactionFixture(true);
-  await f.controller.queueQuietAnswer(WorkbenchThreadIdSchema.parse("wb-thread"), "workbench-mcp:ask", input);
+  await f.inbox.liveSteer("wb-thread", { clientMessageId: "workbench-mcp:ask", input }, { otherwise: "hold" });
   const [{ hold, route }] = f.admitted as [typeof f.admitted[number]];
   assert.deepEqual([hold.entryKey, hold.clientId, hold.turnId], ["admission:workbench-mcp:ask", "workbench-mcp:ask", "latest-turn"]);
   assert.equal(isWorkbenchQuietAnswerInput(hold.input as never), true, "the held steer's text is the answer");
@@ -779,7 +816,7 @@ test("a reaction-only answer is admitted as the user's steer under its key, and 
 
 test("a reaction-only answer to a thread with no running turn adopts its admission hold as a reaction hold for the next input, never starting a turn", async () => {
   const { f, input } = reactionFixture(false);
-  await f.controller.queueQuietAnswer(WorkbenchThreadIdSchema.parse("wb-thread"), "workbench-mcp:ask", input);
+  await f.inbox.liveSteer("wb-thread", { clientMessageId: "workbench-mcp:ask", input }, { otherwise: "hold" });
   await f.admitted[0]!.route();
   assert.deepEqual(f.messages, []);
   const [held] = f.recorded as Array<{ publicItemId: string; entry: { entryKey: string; status: string } }>;
@@ -906,21 +943,17 @@ test("an agent message to a compacting thread joins its queue as agent-message i
     within.push({ input: input.input, admission });
     return { kind: "steered", turnId: "fresh-turn" };
   }) as never;
-  let compacting = true;
-  f.owners.autoCompact.queueBehindCompaction = async (threadId, message, deliver) => {
+  f.autoCompact.queueBehindCompaction = async (threadId, message, deliver) => {
     assert.equal(threadId, "wb-thread");
-    if (!compacting) return false;
     assert.equal(message.intent, "continue");
     await deliver(message, { admission: ticket });
     return true;
   };
   const sent = { message: "audit pass ready", senderName: "parent agent", senderThreadId: "parent" };
-  assert.equal(await f.controller.queueAgentMessage("wb-thread", sent, true), true);
+  assert.deepEqual(await f.inbox.agentTurn("wb-thread", { cwd: "C:/project", message: sent }, { holdFor: "user" }), { kind: "queued" });
   assert.equal(within.length, 1);
   assert.equal(within[0]!.admission, ticket);
   assert.equal(readWorkbenchAgentMessageInput(within[0]!.input as never)?.message, "audit pass ready");
-  compacting = false;
-  assert.equal(await f.controller.queueAgentMessage("wb-thread", sent, true), false);
 });
 
 test("overlapping turn starts resend each stranded agent message once", async () => {
@@ -955,7 +988,7 @@ test("messages and background answers queue as usage-limit holds before the rese
   const input = [{ type: "text" as const, text: "queued", text_elements: [] }];
   await f.controller.handle("thread/message/submit", { threadId: "wb-thread", clientMessageId: "message", intent: "continue", input });
   await f.admitted.at(-1)!.route();
-  await f.controller.submitAnswer(WorkbenchThreadIdSchema.parse("wb-thread"), { clientMessageId: "answer", input });
+  await f.inbox.userTurn("wb-thread", { clientMessageId: "answer", intent: "continue", input }, { compaction: "confirmed" });
   await f.admitted.at(-1)!.route();
   assert.deepEqual(f.messages, []);
   const holds = steers().map(({ entry, publicItemId }) => ({
