@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 import type { WorkingTreeFile, WorkingTreeMutation } from "workbench-shared/workbench/git/working-tree-contracts";
 import { ProjectIdSchema } from "workbench-shared/workbench/identity";
 import Disclosure from "../../ui/Disclosure";
+import { HOLD_CONFIRM_MS } from "../../ui/hold-confirm-mode";
 import WorkbenchCheckbox from "../WorkbenchCheckbox";
 import type { WorkbenchContextMenuDefinition, WorkbenchContextMenuItem } from "../WorkbenchContextMenuContext";
 import WorkbenchThreadListItem from "../WorkbenchThreadListItem";
@@ -13,7 +14,6 @@ import WorkbenchGitFileRow, { WorkbenchGitFileTotals } from "./WorkbenchGitFileR
 import { useWorkingTree, useWorkingTreeSnapshot } from "./WorkbenchWorkingTreeProvider";
 
 type ActionScope = Pick<WorkingTreeMutation, "rootId" | "expectedHead" | "selections">;
-const DISCARD_HOLD_MS = 1_000;
 const FILTER_FROM = 12;
 
 export default function WorkbenchGitFileList({ onSelect }: { onSelect: () => void }) {
@@ -87,7 +87,7 @@ export default function WorkbenchGitFileList({ onSelect }: { onSelect: () => voi
         { id: "stash", icon: <GitStashIcon size={16} />, label: `Stash${count}`, disabled: disabled || !repository.head,
           onSelect: () => { void state.submit("stash", scope); } },
         { id: "discard", icon: <Trash2Icon size={16} />, label: `Discard${count}`, disabled, tone: "danger",
-          holdToConfirmMs: DISCARD_HOLD_MS, onSelect: () => { void state.submit("discard", scope); } },
+          holdToConfirmMs: HOLD_CONFIRM_MS.standard, onSelect: () => { void state.submit("discard", scope); } },
       ],
     };
   };

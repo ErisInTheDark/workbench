@@ -26,6 +26,7 @@ import { useWorkbenchAppRpc } from "../../workbench/app/WorkbenchAppRpcContext";
 import IconButton, { iconButtonClassName } from "../ui/IconButton";
 import AlertBubble from "./AlertBubble";
 import FlushInput from "../ui/FlushInput";
+import { HOLD_CONFIRM_MS } from "../ui/hold-confirm-mode";
 import MarkdownRender from "../ui/MarkdownRender";
 import PressDragMenu from "../ui/PressDragMenu";
 import ProjectScopedSettingsSection, { type ProjectScopedSettingsProject } from "./ProjectScopedSettingsSection";
@@ -369,7 +370,7 @@ function AddServerCard({ controller, busy, projectId, onAdded }: {
         <RadioRow<AddMode> ariaLabel="Server type" value={mode} disabled={busy} onChange={setMode}
           options={(Object.keys(addModes) as AddMode[]).map(value => ({ value, label: addModes[value].label }))} />
         <PrimaryButton type="submit" shape="compact" disabled={busy || !next || "error" in next} pendingHalo={adding}
-          {...npm ? { tone: "danger", holdToConfirmMs: 1000, ...tooltip("Runs this npm package on this computer") } : {}}>
+          {...npm ? { tone: "danger", holdToConfirmMs: HOLD_CONFIRM_MS.standard, ...tooltip("Runs this npm package on this computer") } : {}}>
           <IconLabel icon={npm ? <DownloadIcon size={14} /> : <SparklesIcon size={14} />}>{npm ? "Install" : "Add"}</IconLabel>
         </PrimaryButton>
       </div>

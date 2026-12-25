@@ -6,10 +6,10 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
+import { HOLD_CONFIRM_MS } from "../../ui/hold-confirm-mode";
 import IconButton from "../../ui/IconButton";
 import PrimaryButton from "../../ui/PrimaryButton";
 
-const BULK_HOLD_MS = 700;
 
 export default function ThreadRevocableList<Item extends { id: string }>({
   dataAttribute, failure, heading, icon, items, label, onRevoke, render, revokeLabel,
@@ -52,7 +52,7 @@ export default function ThreadRevocableList<Item extends { id: string }>({
       {items.length > 1 ? (
         <PrimaryButton
           disabled={revoking.size > 0}
-          holdToConfirmMs={BULK_HOLD_MS}
+          holdToConfirmMs={HOLD_CONFIRM_MS.quick}
           onClick={() => void revoke(items)}
           shape="compact"
         >

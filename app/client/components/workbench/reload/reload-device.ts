@@ -1,7 +1,5 @@
 /*
  * Exports:
- * - RELOAD_HOLD_MS/UPDATE_HOLD_MS/DANGER_HOLD_MS: hold-to-confirm durations for plain reloads, plain updates and anything
- *   that restarts a process.
  * - ReloadImpact: what a reload would do that the user must know first: restarted processes and store migrations.
  * - ReloadDeviceFacts/ReloadDevicePlan: one device's dirt and update, and what its controls offer.
  * - mergeReloadDirt: this device's app and daemon dirt as one snapshot.
@@ -16,9 +14,7 @@ import { buildReloadDirtTree, type ReloadDirtNode } from "workbench-shared/reloa
 import type { WorkbenchReloadDirtScope, WorkbenchReloadDirtSnapshot } from "workbench-shared/types";
 import type { PredictedInstallationUpdate as InstallationUpdate } from "workbench-shared/workbench/installation-update-prediction";
 
-export const RELOAD_HOLD_MS = 500;
-export const UPDATE_HOLD_MS = 1_000;
-export const DANGER_HOLD_MS = 2_000;
+import { HOLD_CONFIRM_MS } from "../../ui/hold-confirm-mode";
 
 export interface ReloadImpact {
   /** Short names of restarted processes, such as `app` or `codex`. */
@@ -108,7 +104,7 @@ function updatePlan(facts: ReloadDeviceFacts, dirty: readonly WorkbenchReloadDir
   if (!update || update.state !== "available" || !update.behind) return null;
   if (!facts.local && update.lockfileChanged) {
     return {
-      count: update.behind, impact: null, danger: true, holdMs: DANGER_HOLD_MS, scopes: null,
+      count: update.behind, impact: null, danger: true, holdMs: HOLD_CONFIRM_MS.danger, scopes: null,
       blocked: "Dependencies changed, so this update installs on that device. Update it from there.",
     };
   }
@@ -119,7 +115,7 @@ function updatePlan(facts: ReloadDeviceFacts, dirty: readonly WorkbenchReloadDir
   const scopes = predicted && appPredicted ? [...new Set(combined.map(scope => scope.scope))] : null;
   const impact = scopes ? reloadImpact(combined) : null;
   const danger = !impact || impact.restarts.length > 0;
-  return { count: update.behind, impact, danger, holdMs: danger ? DANGER_HOLD_MS : UPDATE_HOLD_MS, scopes, blocked: null };
+  return { count: update.behind, impact, danger, holdMs: danger ? HOLD_CONFIRM_MS.danger : HOLD_CONFIRM_MS.standard, scopes, blocked: null };
 }
 
 export interface ReloadSelectionPlan extends ReloadImpact {
@@ -150,7 +146,7 @@ export function planReloadSelection(tree: readonly ReloadDirtNode[], picked: Rea
   if (!count) return null;
   const impact = reloadImpact(sent);
   const danger = impact.restarts.length > 0;
-  return { ...impact, count, scopes: sent.map(scope => scope.scope), danger, holdMs: danger ? DANGER_HOLD_MS : RELOAD_HOLD_MS };
+  return { ...impact, count, scopes: sent.map(scope => scope.scope), danger, holdMs: danger ? HOLD_CONFIRM_MS.danger : HOLD_CONFIRM_MS.quick };
 }
 
 export function planReloadDevice(facts: ReloadDeviceFacts): ReloadDevicePlan {
@@ -159,7 +155,7 @@ export function planReloadDevice(facts: ReloadDeviceFacts): ReloadDevicePlan {
   const danger = impact.restarts.length > 0;
   return {
     tree: buildReloadDirtTree(dirty),
-    reload: dirty.length ? { ...impact, danger, holdMs: danger ? DANGER_HOLD_MS : RELOAD_HOLD_MS, scopes: dirty.map(scope => scope.scope) } : null,
+    reload: dirty.length ? { ...impact, danger, holdMs: danger ? HOLD_CONFIRM_MS.danger : HOLD_CONFIRM_MS.quick, scopes: dirty.map(scope => scope.scope) } : null,
     update: updatePlan(facts, dirty),
     issue: facts.update?.state !== "available" && facts.update?.state !== "conflict" ? null
       : facts.update.failure ? "failure" : facts.update.state === "conflict" ? "conflict" : null,

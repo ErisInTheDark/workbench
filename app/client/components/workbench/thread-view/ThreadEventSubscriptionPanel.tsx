@@ -14,6 +14,7 @@ import { useState, type PointerEvent, type ReactNode } from "react";
 import type { WorkbenchThreadEventSubscription } from "workbench-shared/workbench/thread/thread-event-subscription";
 import { WorkbenchThreadEventHold } from "workbench-shared/workbench/thread/thread-event-hold";
 import Disclosure from "../../ui/Disclosure";
+import { HOLD_CONFIRM_MS } from "../../ui/hold-confirm-mode";
 import DividerHeading from "../../ui/DividerHeading";
 import IconButton from "../../ui/IconButton";
 import PrimaryButton from "../../ui/PrimaryButton";
@@ -22,8 +23,6 @@ import { PauseIcon, PlayIcon, Trash2Icon } from "../workbench-icons";
 import { EventSubscriptionPlacement, type EventSubscriptionPlaces } from "./event-subscription-placement";
 import McpSubscriptionCard, { McpSubscription } from "./McpSubscriptionCard";
 
-const BULK_HOLD_MS = 700;
-const ROW_HOLD_MS = BULK_HOLD_MS / 2;
 
 type Subscription = WorkbenchThreadEventSubscription;
 
@@ -113,7 +112,7 @@ export default function ThreadEventSubscriptionPanel({ hold = null, onRemove, on
     </PrimaryButton>
   ) : null;
   const removeAll = onRemove && subscriptions.length > 1 ? (
-    <PrimaryButton disabled={busy.size > 0} holdToConfirmMs={BULK_HOLD_MS} onClick={() => remove(subscriptions)} shape="compact" tone="danger">
+    <PrimaryButton disabled={busy.size > 0} holdToConfirmMs={HOLD_CONFIRM_MS.quick} onClick={() => remove(subscriptions)} shape="compact" tone="danger">
       <Trash2Icon className="mr-1.5" size={14} />Remove all
     </PrimaryButton>
   ) : null;
@@ -148,7 +147,7 @@ export default function ThreadEventSubscriptionPanel({ hold = null, onRemove, on
           {onRemove ? <IconButton
             disabled={pending}
             display="hover-border"
-            holdToConfirmMs={ROW_HOLD_MS}
+            holdToConfirmMs={HOLD_CONFIRM_MS.quick}
             label="Remove subscription"
             onClick={() => remove([subscription])}
             pendingHalo={pending}

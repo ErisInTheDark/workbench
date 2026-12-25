@@ -18,6 +18,7 @@ import { useThread } from "../use-thread";
 import { stepLabel, stepLabels } from "./thread-step";
 import ThreadStepRow from "./ThreadStepRow";
 import { isWorkbenchTaskSlicePending, type WorkbenchTaskSlice } from "workbench-shared/workbench/thread/thread-task-slice";
+import { HOLD_CONFIRM_MS } from "../../ui/hold-confirm-mode";
 import ShimmerText from "../../ui/ShimmerText";
 import FlushTextArea from "../../ui/FlushTextArea";
 import MarkdownRender from "../../ui/MarkdownRender";
@@ -33,7 +34,6 @@ import {
 import { SubagentTabLink, type SubagentTab } from "./ThreadAgentTabs";
 import useThreadComposerSettings from "./use-thread-composer-settings";
 
-const DROP_HOLD_MS = 700;
 const PAD = "px-4";
 const NO_DIRECT_EDITS = { model: () => {}, reasoningEffort: () => {}, serviceTier: () => {}, agent: () => {} };
 
@@ -62,7 +62,7 @@ function stopRows({ agentName, onDone, onDrop, outcome, slice }: {
     detail: stop?.explanation ?? (stop?.category ? null : `${provider} gave no reason.`),
     actions: outcome ? <span className="text-fg/muted">{outcome}</span> : <>
       <PrimaryButton onClick={onDone} shape="compact"><CheckIcon className="mr-1.5" size={14} />Done</PrimaryButton>
-      <PrimaryButton holdToConfirmMs={DROP_HOLD_MS} onClick={onDrop} shape="compact" tone="danger"><XIcon className="mr-1.5" size={14} />Drop</PrimaryButton>
+      <PrimaryButton holdToConfirmMs={HOLD_CONFIRM_MS.quick} onClick={onDrop} shape="compact" tone="danger"><XIcon className="mr-1.5" size={14} />Drop</PrimaryButton>
     </>,
   };
 }

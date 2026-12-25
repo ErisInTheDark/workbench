@@ -9,6 +9,11 @@ test("short mode holds a third as long; the others keep the hold", () => {
   assert.equal(holdConfirmDurationMs("modifier", 900), 900);
 });
 
+test("short mode never holds shorter than its floor, so quick holds stay deliberate", () => {
+  assert.equal(holdConfirmDurationMs("short", 500), 300);
+  assert.equal(holdConfirmDurationMs("normal", 200), 200);
+});
+
 test("timed modes hold on every press and key and refuse plain clicks", () => {
   for (const mode of ["normal", "short"] as const) {
     assert.equal(holdConfirmAction(mode, { kind: "press", pointerType: "mouse" }), "hold");

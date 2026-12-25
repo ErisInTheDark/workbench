@@ -9,6 +9,7 @@ import { useContext, useState } from "react";
 
 import { WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
 import { parsePromotedSubagents, type PromotedSubagent } from "workbench-shared/workbench/subagent/subagent-promotion";
+import { HOLD_CONFIRM_MS } from "../../ui/hold-confirm-mode";
 import PrimaryButton from "../../ui/PrimaryButton";
 import { useThread } from "../use-thread";
 import WorkbenchThreadReferenceList from "../WorkbenchThreadReferenceList";
@@ -20,7 +21,6 @@ import { stepLabel, stepLabels, type StepState } from "./thread-step";
 import { tooltip } from "../../ui/tooltip-attributes";
 
 const LABELS = stepLabels("Promoting", "Promoted", "Failed to promote");
-const TAKE_BACK_HOLD_MS = 1_000;
 
 type Promoted = Extract<PromotedSubagent, { failure: null }>;
 
@@ -47,7 +47,7 @@ function TakeBack({ child, itemId, named }: { child: Promoted; itemId: string; n
       {error ? <span className="min-w-0 truncate text-danger" role="alert" {...tooltip(error, { whenClipped: true })}>{error}</span> : null}
       <PrimaryButton
         disabled={busy}
-        holdToConfirmMs={TAKE_BACK_HOLD_MS}
+        holdToConfirmMs={HOLD_CONFIRM_MS.standard}
         onClick={(event) => {
           event.stopPropagation();
           setBusy(true);

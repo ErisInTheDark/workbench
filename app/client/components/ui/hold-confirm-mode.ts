@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - HoldConfirmModeContext: how hold-to-confirm controls confirm; outside the app, the normal timed hold.
- * - holdConfirmDurationMs: a hold's length under a mode.
+ * - HOLD_CONFIRM_MS: the quick, standard and danger hold lengths every hold-to-confirm uses.
+ * - holdConfirmDurationMs: a hold's length under a mode; short holds keep a floor.
  * - hasHoldConfirmModifier/holdConfirmModifierLabel: the modifier that confirms at once, held on an event, and its name.
  * - HoldConfirmInput/HoldConfirmAction/holdConfirmAction: what a press, unconfirmed click or confirm key does under a mode.
  * - useHoldConfirmModifierHeld: whether that modifier is held right now.
@@ -15,10 +16,14 @@ import { isApplePlatform } from "./Keybind";
 
 export const HoldConfirmModeContext = createContext<WorkbenchConfirmHoldMode>("normal");
 
+/** Hold lengths by how much an accidental confirm would cost. */
+export const HOLD_CONFIRM_MS = { quick: 500, standard: 1_000, danger: 2_000 } as const;
+
 const SHORT_HOLD_FRACTION = 1 / 3;
+const SHORT_HOLD_FLOOR_MS = 300;
 
 export function holdConfirmDurationMs(mode: WorkbenchConfirmHoldMode, holdMs: number) {
-  return mode === "short" ? holdMs * SHORT_HOLD_FRACTION : holdMs;
+  return mode === "short" ? Math.max(SHORT_HOLD_FLOOR_MS, holdMs * SHORT_HOLD_FRACTION) : holdMs;
 }
 
 /** Apple's Ctrl+click is a secondary click that opens context menus, so Cmd confirms there. */

@@ -15,6 +15,7 @@ import {
 import { flattenProjectTreeFiles, isWorkbenchOpenableFile } from "workbench-shared/workbench/project/tree-utils";
 import { FileActionContext, resolveFileOpenDestination } from "../../../workbench/file/use-file";
 import { useWorkbenchNavigate } from "../../../workbench/navigation/use-workbench-project-navigation";
+import { HOLD_CONFIRM_MS } from "../../ui/hold-confirm-mode";
 import IconButton from "../../ui/IconButton";
 import FileKindIcon from "../file-kind-icon";
 import SidebarLoadingSkeleton from "../SidebarLoadingSkeleton";
@@ -30,7 +31,6 @@ import { textSwapMotionClassName } from "../../../tailwind/enter-motion-classes"
 import { useWorkbenchExplorer } from "./workbench-explorer-context";
 
 /** What git cannot bring back is only removed by a deliberate hold. */
-const PERMANENT_REMOVAL_HOLD_MS = 2000;
 const NEW_FILE_CONTENT: Record<".md" | ".svg", string> = { ".md": "", ".svg": NEW_SVG_SOURCE };
 
 /** Workspace roots qualify paths as `root:relative`, so a root folder's children follow its colon directly. */
@@ -215,7 +215,7 @@ export default function WorkbenchExplorerSection({ currentPath, onFileDeleted, r
     const label = `File actions for ${node.name}`;
     if (newFileDraftPaths.has(node.path)) {
       return { id, label, items: [{
-        holdToConfirmMs: PERMANENT_REMOVAL_HOLD_MS,
+        holdToConfirmMs: HOLD_CONFIRM_MS.danger,
         icon: <BinIcon size={20} />,
         id: "discard-draft",
         label: "Discard draft",
@@ -231,7 +231,7 @@ export default function WorkbenchExplorerSection({ currentPath, onFileDeleted, r
         onSelect: () => { void reveal(node.path); },
       },
       node.isUntracked ? {
-        holdToConfirmMs: PERMANENT_REMOVAL_HOLD_MS,
+        holdToConfirmMs: HOLD_CONFIRM_MS.danger,
         icon: <BinIcon size={20} />,
         id: "delete",
         label: "Delete permanently",

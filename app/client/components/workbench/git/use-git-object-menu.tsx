@@ -12,14 +12,13 @@ import { useCallback } from "react";
 import type { WorkbenchGitObject } from "workbench-shared/workbench/navigation/git-route-target";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import { readGitObjectDetail } from "../../../workbench/git/git-object-details";
+import { HOLD_CONFIRM_MS } from "../../ui/hold-confirm-mode";
 import type { WorkbenchContextMenuDefinition, WorkbenchContextMenuItem } from "../WorkbenchContextMenuContext";
 import { useWorkbenchDaemonClient } from "../WorkbenchWorkspaceContext";
 import { AppWindowIcon, CopyIcon, EyeIcon, GitStashIcon, TextQuoteIcon, Trash2Icon } from "../workbench-icons";
 
 export type GitObjectOpen = (object: WorkbenchGitObject, tab: "preview" | "durable") => void;
 export type GitMenuObject = { kind: "commit" | "stash"; sha: string; named: boolean };
-
-const DROP_HOLD_MS = 1_000;
 
 /** A stash the user moved away: it leaves the list at once, `done` once the folder answered, `failed` to bring it back. */
 export type StashLeaving = (sha: string, phase: "pending" | "done" | "failed") => void;
@@ -42,7 +41,7 @@ export default function useGitObjectMenu(location: ProjectLocationReference, ope
     };
     const stashItems: WorkbenchContextMenuItem[] = object.kind === "stash" ? [
       { id: "restore", icon: <GitStashIcon size={16} />, label: "Restore", onSelect: () => { void move("restoreStash"); } },
-      { id: "drop", icon: <Trash2Icon size={16} />, label: "Drop", tone: "danger", holdToConfirmMs: DROP_HOLD_MS,
+      { id: "drop", icon: <Trash2Icon size={16} />, label: "Drop", tone: "danger", holdToConfirmMs: HOLD_CONFIRM_MS.standard,
         onSelect: () => { void move("dropStash"); } },
       { id: "stash-separator", kind: "separator" },
     ] : [];

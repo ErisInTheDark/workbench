@@ -7,6 +7,7 @@
 import { useState } from "react";
 import type { GitCheckoutOwner, GitObjectDetail, GitRefMutation } from "workbench-shared/workbench/git/git-object-contracts";
 import { ProjectIdSchema } from "workbench-shared/workbench/identity";
+import { HOLD_CONFIRM_MS } from "../../ui/hold-confirm-mode";
 import PrimaryButton from "../../ui/PrimaryButton";
 import { tooltip } from "../../ui/tooltip-attributes";
 import { useWorkbenchDaemonClient } from "../WorkbenchWorkspaceContext";
@@ -15,7 +16,6 @@ import { CheckIcon, CopyIcon, GitStashIcon, Trash2Icon, Undo2Icon } from "../wor
 import WorkbenchGitThreadChip from "./WorkbenchGitThreadChip";
 import { useWorkingTree } from "./WorkbenchWorkingTreeProvider";
 
-const HOLD_MS = 1_000;
 
 function CopySha({ sha }: { sha: string }) {
   const [copied, setCopied] = useState(false);
@@ -57,7 +57,7 @@ export default function WorkbenchGitObjectHeader({ detail, onLeave }: {
     <div className="flex items-start gap-3">
       <h2 className="m-0 min-w-0 flex-1 text-lg font-semibold leading-snug">{detail.subject || <em className="font-normal text-fg/muted">{object.kind === "stash" ? "unnamed stash" : "no message"}</em>}</h2>
       <div className="flex shrink-0 items-center gap-1.5">
-        {object.kind === "commit" && !detail.undoBlocked ? <PrimaryButton shape="compact" tone="danger" holdToConfirmMs={HOLD_MS}
+        {object.kind === "commit" && !detail.undoBlocked ? <PrimaryButton shape="compact" tone="danger" holdToConfirmMs={HOLD_CONFIRM_MS.standard}
           disabled={busy !== null} pendingHalo={busy === "undoCommit"}
           onClick={() => void run({ ...base, action: "undoCommit", sha: object.sha, disturb: false })}>
           <Undo2Icon size={14} className="mr-1" />Undo
@@ -67,7 +67,7 @@ export default function WorkbenchGitObjectHeader({ detail, onLeave }: {
             onClick={() => void run({ ...base, action: "restoreStash", sha: object.sha })}>
             <GitStashIcon size={14} className="mr-1" />Restore
           </PrimaryButton>
-          <PrimaryButton shape="compact" tone="danger" holdToConfirmMs={HOLD_MS} disabled={busy !== null} pendingHalo={busy === "dropStash"}
+          <PrimaryButton shape="compact" tone="danger" holdToConfirmMs={HOLD_CONFIRM_MS.standard} disabled={busy !== null} pendingHalo={busy === "dropStash"}
             aria-label="Drop stash" {...tooltip("Drop stash")} onClick={() => void run({ ...base, action: "dropStash", sha: object.sha })}>
             <Trash2Icon size={14} />
           </PrimaryButton>
@@ -90,7 +90,7 @@ export default function WorkbenchGitObjectHeader({ detail, onLeave }: {
       <span className="text-amber-700 dark:text-amber-300">Moves HEAD under</span>
       {disturbs.map(owner => <WorkbenchGitThreadChip key={owner.id} owner={owner} />)}
       <span className="flex-1" />
-      <PrimaryButton shape="compact" tone="danger" holdToConfirmMs={HOLD_MS * 2} disabled={busy !== null}
+      <PrimaryButton shape="compact" tone="danger" holdToConfirmMs={HOLD_CONFIRM_MS.danger} disabled={busy !== null}
         onClick={() => void run({ ...base, action: "undoCommit", sha: object.sha, disturb: true })}>
         Undo anyway
       </PrimaryButton>

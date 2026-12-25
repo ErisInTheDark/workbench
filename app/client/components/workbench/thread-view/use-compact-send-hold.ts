@@ -1,8 +1,7 @@
 /*
  * Exports:
- * - COMPACT_SEND_HOLD_MS: how long Enter must be held, at the normal confirm mode, before releasing it sends a
- *   compact-first message.
- * - useCompactSendHoldMs: that hold's length under the confirm mode.
+ * - useCompactSendHoldMs: how long Enter must be held, under the confirm mode, before releasing it sends a compact-first
+ *   message.
  * - default useCompactSendHold: track an Enter hold that confirms a compact-first send or answer, reporting when it holds;
  *   in modifier mode, count refused plain Enters and give its send button the matching modifier confirmation.
  */
@@ -10,12 +9,10 @@
 
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 
-import { HoldConfirmModeContext, holdConfirmDurationMs } from "../../ui/hold-confirm-mode";
-
-export const COMPACT_SEND_HOLD_MS = 1_000;
+import { HOLD_CONFIRM_MS, HoldConfirmModeContext, holdConfirmDurationMs } from "../../ui/hold-confirm-mode";
 
 export function useCompactSendHoldMs() {
-  return holdConfirmDurationMs(useContext(HoldConfirmModeContext), COMPACT_SEND_HOLD_MS);
+  return holdConfirmDurationMs(useContext(HoldConfirmModeContext), HOLD_CONFIRM_MS.standard);
 }
 
 /**

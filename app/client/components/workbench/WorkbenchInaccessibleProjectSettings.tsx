@@ -7,13 +7,13 @@
 
 import { useEffect, useState } from "react";
 import type { InaccessibleProjects } from "workbench-shared/workbench/project/project-merge";
+import { HOLD_CONFIRM_MS } from "../ui/hold-confirm-mode";
 import PressDragMenu from "../ui/PressDragMenu";
 import PrimaryButton from "../ui/PrimaryButton";
 import { useWorkbenchDaemonClient } from "./WorkbenchWorkspaceContext";
 import { FolderOpenIcon } from "./workbench-icons";
 import { tooltip } from "../ui/tooltip-attributes";
 
-const MERGE_HOLD_MS = 1_000;
 
 function threadCountLabel (count: number) {
   return count === 1 ? "1 thread" : `${count} threads`;
@@ -97,7 +97,7 @@ export default function WorkbenchInaccessibleProjectSettings () {
               </PressDragMenu>
               <PrimaryButton
                 shape="compact"
-                holdToConfirmMs={MERGE_HOLD_MS}
+                holdToConfirmMs={HOLD_CONFIRM_MS.standard}
                 disabled={!target || mergingId !== null}
                 pendingHalo={mergingId === project.id}
                 onClick={() => { if (target) void merge(project.id, target.id, project.name); }}

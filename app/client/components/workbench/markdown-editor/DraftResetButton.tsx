@@ -7,12 +7,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { HOLD_CONFIRM_MS } from "../../ui/hold-confirm-mode";
 import IconButton from "../../ui/IconButton";
 import PrimaryButton from "../../ui/PrimaryButton";
 import { BinIcon } from "../workbench-icons";
 import { EDITOR_TOOLTIP } from "./MarkdownEditorToolbar";
 
-const HOLD_MS = 1000;
 const FOLD_DELAY_MS = 1000;
 
 type ResetAction = "discard-new-file" | "delete-draft" | "restore-from-git";
@@ -82,7 +82,7 @@ export default function DraftResetButton({
           autoFocus
           shape="compact"
           tone="danger"
-          holdToConfirmMs={HOLD_MS}
+          holdToConfirmMs={HOLD_CONFIRM_MS.standard}
           disabled={busy}
           className="h-8"
           onClick={() => { void run(); }}

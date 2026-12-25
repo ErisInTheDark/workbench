@@ -11,6 +11,7 @@ import { useContext, useState } from "react";
 
 import { composerReferenceKey } from "workbench-shared/workbench/thread/composer-reference";
 import type { WorkbenchThreadAddressedFeedback } from "workbench-shared/workbench/thread/thread-addressed-feedback";
+import { HOLD_CONFIRM_MS } from "../../ui/hold-confirm-mode";
 import IconButton from "../../ui/IconButton";
 import PrimaryButton from "../../ui/PrimaryButton";
 import { setFeedbackReportsState } from "../stats/workspaces/feedback-report-mutations";
@@ -24,7 +25,6 @@ import { threadTodoRowClassNames as row } from "./ThreadTodoPanel";
 import type { ThreadReferenceSelection } from "./use-thread-reference-selection";
 import { tooltip } from "../../ui/tooltip-attributes";
 
-const BULK_HOLD_MS = 700;
 
 export default function ThreadAddressedFeedback ({ feedback, onDetach, selection }: {
   feedback: readonly WorkbenchThreadAddressedFeedback[];
@@ -67,7 +67,7 @@ export default function ThreadAddressedFeedback ({ feedback, onDetach, selection
           <span className="flex shrink-0 items-center gap-1">
             <PrimaryButton
               disabled={anyBusy}
-              holdToConfirmMs={BULK_HOLD_MS}
+              holdToConfirmMs={HOLD_CONFIRM_MS.quick}
               onClick={() => void run(feedback, false)}
               shape="compact"
             >
@@ -75,7 +75,7 @@ export default function ThreadAddressedFeedback ({ feedback, onDetach, selection
             </PrimaryButton>
             <PrimaryButton
               disabled={anyBusy || !workspace}
-              holdToConfirmMs={BULK_HOLD_MS}
+              holdToConfirmMs={HOLD_CONFIRM_MS.quick}
               onClick={() => void run(feedback, true)}
               shape="compact"
             >

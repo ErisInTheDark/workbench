@@ -10,6 +10,7 @@ import { enterMotionClassName, textSwapMotionClassName } from "../../../tailwind
 import type { GitCheckoutOwner, GitRefMutation } from "workbench-shared/workbench/git/git-object-contracts";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import { useGitBranches } from "../../../workbench/git/use-git-refs";
+import { HOLD_CONFIRM_MS } from "../../ui/hold-confirm-mode";
 import PressDragMenu from "../../ui/PressDragMenu";
 import PrimaryButton from "../../ui/PrimaryButton";
 import IconButton from "../../ui/IconButton";
@@ -17,7 +18,6 @@ import { useWorkbenchDaemonClient } from "../WorkbenchWorkspaceContext";
 import { ArrowUpIcon, ChevronDownIcon, FolderOpenIcon, GitBranchIcon, XIcon } from "../workbench-icons";
 import WorkbenchGitThreadChip from "./WorkbenchGitThreadChip";
 
-const HOLD_MS = 2_000;
 
 export default function WorkbenchGitBranchMenu({ location, current, openFolder, openWorktree }: {
   location: ProjectLocationReference;
@@ -100,7 +100,7 @@ export default function WorkbenchGitBranchMenu({ location, current, openFolder, 
           onClick={() => void run({ ...base, action: "createWorktree", branch: disturbs.branch, create: false })}>
           <FolderOpenIcon size={14} className="mr-1" />Open in worktree
         </PrimaryButton>
-        <PrimaryButton shape="compact" tone="danger" holdToConfirmMs={HOLD_MS} disabled={busy}
+        <PrimaryButton shape="compact" tone="danger" holdToConfirmMs={HOLD_CONFIRM_MS.danger} disabled={busy}
           onClick={() => void run({ ...base, action: "switchBranch", branch: disturbs.branch, disturb: true })}>
           Switch anyway
         </PrimaryButton>

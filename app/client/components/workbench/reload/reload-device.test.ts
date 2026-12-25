@@ -3,10 +3,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { WorkbenchReloadDirtScope } from "workbench-shared/types";
 import type { PredictedInstallationUpdate as InstallationUpdate } from "workbench-shared/workbench/installation-update-prediction";
-import {
-  DANGER_HOLD_MS, RELOAD_HOLD_MS, UPDATE_HOLD_MS, mergeReloadDirt, planReloadDevice, planReloadSelection, reloadImpact,
-  restartSummary,
-} from "./reload-device";
+import { HOLD_CONFIRM_MS } from "../../ui/hold-confirm-mode";
+import { mergeReloadDirt, planReloadDevice, planReloadSelection, reloadImpact, restartSummary } from "./reload-device";
 
 const scope = (name: string, extra: Partial<WorkbenchReloadDirtScope> = {}): WorkbenchReloadDirtScope => ({
   scope: name, description: name, destructive: false, dependantScopes: [], ...extra,
@@ -21,7 +19,7 @@ test("an update that dirties only reloadable scopes does not warn, even with not
   const plan = planReloadDevice({ local: true, dirt: dirt(), appUpdateScopes: [scope("client:http")],
     update: update({ predictedScopes: [scope("server:git")] }) });
   assert.deepEqual(plan.update, { count: 4, impact: { restarts: [], migrates: false }, danger: false,
-    holdMs: UPDATE_HOLD_MS, scopes: ["server:git", "client:http"], blocked: null });
+    holdMs: HOLD_CONFIRM_MS.standard, scopes: ["server:git", "client:http"], blocked: null });
 });
 
 test("an update warns when its own dirt, the app's prediction or existing dirt restarts something", () => {
@@ -33,7 +31,7 @@ test("an update warns when its own dirt, the app's prediction or existing dirt r
   ]) {
     const plan = planReloadDevice({ local: true, ...facts });
     assert.equal(plan.update?.danger, true);
-    assert.equal(plan.update?.holdMs, DANGER_HOLD_MS);
+    assert.equal(plan.update?.holdMs, HOLD_CONFIRM_MS.danger);
   }
   const install = planReloadDevice({ local: true, dirt: dirt(), appUpdateScopes: [], update: update({ lockfileChanged: true }) });
   assert.deepEqual(install.update?.impact?.restarts, ["app"]);
@@ -91,14 +89,14 @@ test("a picked row reloads every dirty scope beneath it by name, so covered topo
   assert.deepEqual(new Set(plan?.scopes), new Set(["server:turns", "server:core", "server:topology"]));
   assert.equal(plan?.count, 1);
   assert.equal(plan?.danger, false);
-  assert.equal(plan?.holdMs, RELOAD_HOLD_MS);
+  assert.equal(plan?.holdMs, HOLD_CONFIRM_MS.quick);
 });
 
 test("a selection warns only for what its own rows restart or migrate", () => {
   const plan = planReloadSelection(selectionTree(), new Set(["harness:codex", "server:database"]));
   assert.deepEqual(plan?.restarts, ["codex"]);
   assert.equal(plan?.migrates, true);
-  assert.equal(plan?.holdMs, DANGER_HOLD_MS);
+  assert.equal(plan?.holdMs, HOLD_CONFIRM_MS.danger);
 });
 
 test("picks that are no longer dirty fall away, leaving no selection", () => {

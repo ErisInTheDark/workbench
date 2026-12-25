@@ -17,6 +17,7 @@ import type {
   WorkbenchGitArcLifecycleState,
   WorkbenchThreadGitCommitHistory,
 } from "workbench-shared/workbench/thread/thread-state";
+import { HOLD_CONFIRM_MS } from "../../ui/hold-confirm-mode";
 import PrimaryButton from "../../ui/PrimaryButton";
 import Disclosure from "../../ui/Disclosure";
 import { useWorkbenchDaemonClient } from "../WorkbenchWorkspaceContext";
@@ -35,7 +36,6 @@ import type { WorkbenchContextMenuDefinition } from "../WorkbenchContextMenuCont
 
 type ClaimAction = "discardStash" | "restore" | "restoreAndUnclaim" | "stash" | "unclaim" | "unstash";
 
-const REVERT_HOLD_MS = 2000;
 
 export type ThreadGitArcWorkClaim = Omit<WorkbenchGitArcLifecycleState, "phase"> & {
   phase?: "active" | "stashed" | "resolved";
@@ -147,9 +147,9 @@ export default function ThreadGitArcWork ({
     id: `git-arc-revert:${threadId}`,
     label: "Revert claimed files",
     items: [
-      { id: "restore", icon: <ResetIcon size={16} />, label: "Revert", tone: "danger", holdToConfirmMs: REVERT_HOLD_MS,
+      { id: "restore", icon: <ResetIcon size={16} />, label: "Revert", tone: "danger", holdToConfirmMs: HOLD_CONFIRM_MS.danger,
         onSelect: () => void runAction("restore") },
-      { id: "restoreAndUnclaim", icon: <ResetIcon size={16} />, label: "Revert & unclaim", tone: "danger", holdToConfirmMs: REVERT_HOLD_MS,
+      { id: "restoreAndUnclaim", icon: <ResetIcon size={16} />, label: "Revert & unclaim", tone: "danger", holdToConfirmMs: HOLD_CONFIRM_MS.danger,
         onSelect: () => void runAction("restoreAndUnclaim") },
     ],
   };
@@ -193,7 +193,7 @@ export default function ThreadGitArcWork ({
                         <PrimaryButton
                           shape="compact"
                           disabled={activeAction !== null}
-                          holdToConfirmMs={2000}
+                          holdToConfirmMs={HOLD_CONFIRM_MS.danger}
                           onClick={() => void runAction("discardStash")}
                           pendingHalo={activeAction === "discardStash"}
                           tone="danger"
@@ -215,7 +215,7 @@ export default function ThreadGitArcWork ({
                         key="restore-and-unclaim"
                         shape="compact"
                         disabled={activeAction !== null}
-                        holdToConfirmMs={REVERT_HOLD_MS}
+                        holdToConfirmMs={HOLD_CONFIRM_MS.danger}
                         onClick={() => void runAction("restoreAndUnclaim")}
                         pendingHalo={activeAction === "restoreAndUnclaim"}
                         tone="danger"
@@ -230,7 +230,7 @@ export default function ThreadGitArcWork ({
                             <PrimaryButton
                               shape="compact"
                               disabled={activeAction !== null}
-                              holdToConfirmMs={REVERT_HOLD_MS}
+                              holdToConfirmMs={HOLD_CONFIRM_MS.danger}
                               onClick={() => void runAction("restore")}
                               pendingHalo={activeAction === "restore"}
                               tone="danger"
