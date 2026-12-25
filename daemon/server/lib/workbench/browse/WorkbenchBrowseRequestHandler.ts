@@ -27,6 +27,7 @@ import type {
   WorkbenchBrowseSessionMode,
 } from "workbench-shared/types";
 import WorkbenchBrowseSessionController from "./WorkbenchBrowseSessionController";
+import BrowseBackgroundTasks, { BrowseRequestCapture } from "./BrowseBackgroundTasks";
 import {
   normalizeWorkbenchBrowseAgentRequest,
   type WorkbenchBrowseAgentCommand,
@@ -82,6 +83,9 @@ const BROWSE_MARKDOWN_VARIABLE_REFERENCE_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*
 export type WorkbenchBrowseSerializedRunner = <TValue>(task: () => Promise<TValue>) => Promise<TValue>;
 
 interface WorkbenchBrowseExecutionContext {
+  background: BrowseBackgroundTasks;
+  /** The request's end-of-request screenshot, shared by every copy of this context. */
+  capture: BrowseRequestCapture;
   /** Screenshots of this request reach the model without a transcript image card. */
   hiddenScreenshots: boolean;
   persistScreenshot: (threadId: string, image: ScreenshotImagePayload) => Promise<string>;
@@ -91,7 +95,6 @@ interface WorkbenchBrowseExecutionContext {
   runtime: WorkbenchBrowseRuntime;
   sessions: WorkbenchBrowseSessionController;
   signal: AbortSignal;
-  trackBackground: (task: Promise<void>) => void;
 }
 const browseCommandResponse = createBrowseCommandResponse;
 const browseAgentSequenceResponse = createBrowseAgentSequenceResponse;
@@ -1192,6 +1195,9 @@ async function runBrowseAgentCommand(
       stdout: "",
     };
   }
+  // A screenshot restores the device metrics it started with when it ends, undoing a viewport set meanwhile.
+  if (command.session) await execution.background.settled(command.session);
+  execution.signal.throwIfAborted();
   const result = await runBrowseRecording(
     command,
     { cwd: executionContext.cwd, signal: execution.signal, workspaceRootPaths: executionContext.workspaceRootPaths },
@@ -1209,14 +1215,18 @@ async function runBrowseAgentCommand(
     }), origin);
   };
   if (result.ok && command.session && shouldAutoCaptureScreenshot(command.action)) {
-    execution.trackBackground(captureBrowseSessionScreenshotAsset(execution, command.commandRequest, executionContext)
-      .then((screenshot) => recordResult(screenshot?.assetUrl ?? null))
-      .catch((error: unknown) => {
-        if (error !== execution.signal.reason) {
-          logProcess({ source: "BROWSE", subject: "screenshot capture", status: "failed", error });
-        }
-        recordResult(null);
-      }));
+    execution.capture.defer({
+      session: command.session,
+      take: () => captureBrowseSessionScreenshotAsset(execution, command.commandRequest, executionContext)
+        .then((screenshot) => recordResult(screenshot?.assetUrl ?? null))
+        .catch((error: unknown) => {
+          if (error !== execution.signal.reason) {
+            logProcess({ source: "BROWSE", subject: "screenshot capture", status: "failed", error });
+          }
+          recordResult(null);
+        }),
+      skip: () => recordResult(null),
+    });
   } else {
     recordResult(null);
   }
@@ -1299,7 +1309,7 @@ async function runBrowseAgentCommandSequence(
 }
 
 export default class WorkbenchBrowseRequestHandler {
-  private readonly backgroundTasks = new Map<Promise<void>, AbortSignal>();
+  private readonly background = new BrowseBackgroundTasks();
   private readonly assetWrites = new Set<Promise<string>>();
   private readonly rawCli: WorkbenchBrowseRawCli;
   private readonly results: WorkbenchBrowseResultSink;
@@ -1322,9 +1332,16 @@ export default class WorkbenchBrowseRequestHandler {
     this.sessions = new WorkbenchBrowseSessionController({ runtime, ...stores });
   }
 
-  async handle(body: Buffer, signal: AbortSignal, runSerialized: WorkbenchBrowseSerializedRunner) {
+  async handle(body: Buffer, signal: AbortSignal, runSerializedCommands: WorkbenchBrowseSerializedRunner) {
     const startedAt = Date.now();
+    const capture = new BrowseRequestCapture();
+    const runSerialized: WorkbenchBrowseSerializedRunner = async (task) => await runSerializedCommands(async () => {
+      try { return await task(); }
+      finally { capture.flush(this.background, signal); }
+    });
     const execution: WorkbenchBrowseExecutionContext = {
+      background: this.background,
+      capture,
       hiddenScreenshots: false,
       persistScreenshot: async (threadId, image) => {
         signal.throwIfAborted();
@@ -1340,7 +1357,6 @@ export default class WorkbenchBrowseRequestHandler {
       runtime: this.runtime,
       sessions: this.sessions,
       signal,
-      trackBackground: (task) => this.trackBackground(task, signal),
     };
     try {
     const requestBody = (() => {
@@ -1483,7 +1499,7 @@ export default class WorkbenchBrowseRequestHandler {
   }
 
   async waitForIdle() {
-    await Promise.allSettled([...this.backgroundTasks].filter(([, signal]) => !signal.aborted).map(([task]) => task));
+    await this.background.idle();
     await Promise.allSettled([...this.assetWrites]);
   }
 
@@ -1495,13 +1511,5 @@ export default class WorkbenchBrowseRequestHandler {
     return request.action === "forget"
       ? await this.sessions.stopSession({ ...request, action: "forget" }, signal)
       : await this.sessions.stopSession(request, signal);
-  }
-
-  private trackBackground(task: Promise<void>, signal: AbortSignal) {
-    this.backgroundTasks.set(task, signal);
-    void task.then(
-      () => this.backgroundTasks.delete(task),
-      () => this.backgroundTasks.delete(task),
-    );
   }
 }
