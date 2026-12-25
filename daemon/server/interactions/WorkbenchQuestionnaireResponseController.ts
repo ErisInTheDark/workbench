@@ -5,8 +5,8 @@
  *   background questionnaire, answer, quiet answer steer and todo ports.
  * - default WorkbenchQuestionnaireResponseController: submit a background questionnaire's answer as the user's own steer naming its
  *   questionnaire and where it was asked, removing it once held (the steer is its transcript record); typed words wake the thread,
- *   reaction picks alone queue without starting a turn; set one aside unanswered (dismissed or as a thread todo) with a quiet notice; admit a durable questionnaire's answer as a hold before routing (or bounce it on a
- *   published compaction cause), resend a failed one, and route one answer to its live approval, or once any running compaction settled, to
+ *   reaction picks alone queue without starting a turn; set one aside unanswered (dismissed or as a thread todo) with a quiet notice; admit a durable questionnaire's answer as a hold before routing (or bounce a
+ *   badge-less one on any compaction cause due on arrival), resend a failed one, and route one answer to its live approval, or once any running compaction settled, to
  *   live delivery or managed continuation (carrying virtual steers), recording skills it activates; a continuation bounced for due
  *   compaction leaves the questionnaire pending.
  */
@@ -104,8 +104,8 @@ export interface WorkbenchQuestionnaireResponseControllerOptions {
   admissions: Pick<WorkbenchInputAdmissionController, "admit">;
   readHeldSteers(threadId: WorkbenchThreadId): Promise<readonly WorkbenchSteerHistoryEntry[]>;
   readPendingQuestionnaire(threadId: WorkbenchThreadId): Promise<WorkbenchDurableQuestionnaire | null>;
-  /** The compaction cause the sender saw published, so a bounce needs no decision of its own. */
-  knownAutoCompactCause(threadId: WorkbenchThreadId): ThreadAutoCompactCause | null;
+  /** The compaction cause due now that bounces a badge-less answer, published so the thread shows it. */
+  autoCompactBounceCause(threadId: WorkbenchThreadId): Promise<ThreadAutoCompactCause | null>;
   /** Resolves once the thread's running compaction, if any, has settled. */
   compactionSettled(threadId: WorkbenchThreadId): Promise<void>;
   /** Questionnaires the agent asked without waiting; a resolved waited-on one leaves the list with its answer. */
@@ -208,8 +208,8 @@ export default class WorkbenchQuestionnaireResponseController {
     }
     if (background) return await this.admitBackground(request, threadId, background, mark);
     if (!questionnaire) throw new Error("That questionnaire is no longer pending.");
-    if (!request.skipAutoCompact && request.expectAutoCompact === false && this.options.knownAutoCompactCause(threadId)
-      && !await this.canDeliverLive(request)) {
+    if (!request.skipAutoCompact && request.expectAutoCompact === false
+      && !await this.canDeliverLive(request) && await this.options.autoCompactBounceCause(threadId)) {
       return { ok: false, reason: "autoCompactDue" };
     }
     const turnId = await this.resolveLiveTurn(projectId, threadId);

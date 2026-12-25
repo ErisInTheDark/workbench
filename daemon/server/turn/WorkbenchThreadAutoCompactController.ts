@@ -11,8 +11,8 @@
  *   stale-prefix or provider-switch due; skipped sends still switch) and
  *   compact-before-message policy, including held questionnaire answers, user and agent messages that head or join a compaction's queue,
  *   queues handed over by a retiring generation, bouncing sends that expected no compaction, and holding messages whose sender holds
- *   rather than compacts; also answers the cause it last published, and whether a thread's provider cache is cold, for compaction's
- *   route and auto resume.
+ *   rather than compacts; also decides, exactly and publishing it, the cause a badge-less send bounces on, and whether a thread's
+ *   provider cache is cold, for compaction's route and auto resume.
  */
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import {
@@ -316,9 +316,20 @@ export default class WorkbenchThreadAutoCompactController {
     }
   }
 
-  /** The cause this daemon last published for an observed thread, which is what its senders saw; null when unobserved. */
-  knownCause(threadId: string) {
-    return this.observed.get(threadId)?.cause ?? null;
+  /**
+   * The cause a send that showed no compaction bounces on: decided exactly now, as its admission would, and published so the
+   * thread shows it; null when none is due.
+   */
+  async bounceCause(threadId: string) {
+    this.lifetime.signal.throwIfAborted();
+    const { cause } = await this.decide(threadId, undefined, undefined, "unlessDue");
+    const observed = this.observed.get(threadId);
+    if (cause && observed && observed.cause !== cause) {
+      await this.trackRefresh(observed).catch(error => {
+        if (!this.lifetime.signal.aborted) this.warn(threadId, error);
+      });
+    }
+    return cause;
   }
 
   /**
@@ -370,19 +381,20 @@ export default class WorkbenchThreadAutoCompactController {
     signal.throwIfAborted();
     const evidence = facts ? facts.evidence : await this.ports.readEvidence(threadId);
     signal.throwIfAborted();
-    const { cause, changesAt } = !evidence ? { cause: null, changesAt: null }
-      : evidence.nextHarness && evidence.nextHarness !== evidence.harness ? { cause: "providerSwitch" as const, changesAt: null }
-        : skipping ? { cause: null, changesAt: null }
-          : await this.assess(threadId, facts?.settings ?? await this.ports.readSettings(), evidence, exactPrefix);
+    if (!evidence) return { changesAt: null, cause: null };
+    const { cause, changesAt } = evidence.nextHarness && evidence.nextHarness !== evidence.harness ? { cause: "providerSwitch" as const, changesAt: null }
+      : skipping ? { cause: null, changesAt: null }
+        : await this.assess(threadId, facts?.settings ?? await this.ports.readSettings(), evidence, exactPrefix);
     if (!cause) return { changesAt, cause: null };
-    const target = this.observed.get(threadId)?.target;
+    // A thread not yet observed reads its runtime on the provider its evidence names.
+    const target = this.observed.get(threadId)?.target ?? { harness: evidence.harness, threadId };
     const runtime = facts ? facts.runtime : provider
       ? await this.readProviderRuntime(threadId, provider)
-      : target ? await this.ports.readRuntime(target) : null;
+      : await this.ports.readRuntime(target);
     signal.throwIfAborted();
     // A held questionnaire keeps the thread waiting on input after its turn ended; only a live turn blocks compaction.
-    const settled = runtime && (!isThreadStatusActive(runtime.status) || hasThreadActiveFlag(runtime.status, "waitingOnUserInput"));
-    return { changesAt, cause: runtime?.latestTurn && settled && !runtime.turnLive ? cause : null };
+    const settled = !isThreadStatusActive(runtime.status) || hasThreadActiveFlag(runtime.status, "waitingOnUserInput");
+    return { changesAt, cause: runtime.latestTurn && settled && !runtime.turnLive ? cause : null };
   }
 
   /** The provider's rules decide; a prefix that changed since the last build misses the cache just like an expired one. */

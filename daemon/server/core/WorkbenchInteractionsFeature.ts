@@ -84,7 +84,7 @@ export default class WorkbenchInteractionsFeature {
     transcriptReader: Pick<WorkbenchTranscriptReader, "heldSteers">;
     publishRuntime(threadId: string, change: Partial<ThreadRuntime>): void;
     gitArc: Pick<WorkbenchGitArcFeature, "checkActiveClaimPaths">;
-    knownAutoCompactCause(threadId: string): ThreadAutoCompactCause | null;
+    autoCompactBounceCause(threadId: string): Promise<ThreadAutoCompactCause | null>;
     /** Resolves once the thread's running compaction, if any, has settled. */
     compactionSettled(threadId: string): Promise<void>;
     log: ProcessLogPort;
@@ -202,7 +202,7 @@ export default class WorkbenchInteractionsFeature {
         const entry = await lookup.entry(threadId);
         return entry && "pendingQuestionnaire" in entry ? entry.pendingQuestionnaire ?? null : null;
       },
-      knownAutoCompactCause: threadId => ports.knownAutoCompactCause(threadId),
+      autoCompactBounceCause: threadId => ports.autoCompactBounceCause(threadId),
       compactionSettled: threadId => ports.compactionSettled(threadId),
       backgroundQuestionnaires: ports.facts.backgroundQuestionnaires,
       submitAnswer: (threadId, answer) => ports.submitAnswer(threadId, answer),

@@ -406,7 +406,7 @@ function createWorkbenchCoreFeature(
     projectCatalog, threadState: threadStateFeature, agentContext, facts, harnesses, providers, turnLiveness, transcriptReader,
     publishRuntime: (threadId, change) => turns.publish(threadId, change),
     gitArc,
-    knownAutoCompactCause: threadId => autoCompact.knownCause(threadId),
+    autoCompactBounceCause: threadId => autoCompact.bounceCause(threadId),
     compactionSettled: threadId => compaction.settled(threadId),
     submitAnswer: (threadId, answer) => threadActions.submitAnswer(threadId, answer),
     queueQuietAnswer: (threadId, clientMessageId, input) => threadActions.queueQuietAnswer(threadId, clientMessageId, input),

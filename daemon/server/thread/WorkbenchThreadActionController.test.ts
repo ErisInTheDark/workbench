@@ -59,7 +59,7 @@ function fixture(providerWarning?: string) {
   /** Holds admitted with their routes, which run only when a test runs them. */
   const admitted: Array<{ hold: WorkbenchAdmissionHold; route: () => Promise<void> }> = [];
   /** The thread's latest turn; a thread without one routes its first message before answering. */
-  const history = { turnId: null as string | null, knownCause: null as "noCache" | null };
+  const history = { turnId: null as string | null, dueCause: null as "noCache" | null };
   const admission = new WorkbenchThreadAdmissionController();
   const owners: WorkbenchThreadActionOwners = {
     admission,
@@ -87,7 +87,7 @@ function fixture(providerWarning?: string) {
       },
       adopt: unused,
       queueBehindCompaction: unused,
-      knownCause: () => history.knownCause,
+      bounceCause: async () => history.dueCause,
     },
     compaction: { compact: unused },
     approvals: { list: () => [] },
@@ -403,10 +403,10 @@ test("a held message that fails routing fails its hold, never its already-answer
   await assert.rejects(f.admitted[0]!.route(), WorkbenchSkillActivationMismatchError);
 });
 
-test("a badge-less send bounces only on the published cause, and never while a questionnaire takes it as a virtual steer", async () => {
+test("a badge-less send bounces on any cause due when it arrives, published or not, and never while a questionnaire takes it as a virtual steer", async () => {
   const f = fixture();
   f.history.turnId = "wb-turn";
-  f.history.knownCause = "noCache";
+  f.history.dueCause = "noCache";
   const send = () => f.controller.handle("thread/message/submit", {
     threadId: "wb-thread", clientMessageId: "message", intent: "continue", input: [], expectAutoCompact: false,
   });
@@ -414,7 +414,7 @@ test("a badge-less send bounces only on the published cause, and never while a q
   assert.deepEqual(f.admitted, []);
   f.owners.questionnaireSteers.awaitsAnswer = async () => true;
   assert.deepEqual(await send(), { kind: "queued" });
-  f.history.knownCause = null;
+  f.history.dueCause = null;
   f.owners.questionnaireSteers.awaitsAnswer = async () => false;
   assert.deepEqual(await send(), { kind: "queued" });
   assert.equal(f.admitted.length, 2);

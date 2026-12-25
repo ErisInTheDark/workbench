@@ -638,12 +638,22 @@ test("beforeAdmission answers inside the lane before compaction, delivery and re
   await f.owner.dispose();
 });
 
-test("the cause a sender saw is known without deciding again", async () => {
+test("a badge-less send's bounce check finds a stale prefix observation never published, and publishes it", async () => {
   const f = fixture();
-  assert.equal(f.owner.knownCause("thread"), null, "unobserved threads report nothing");
-  assert.equal(await f.owner.observe({ harness: "opencode", threadId: "thread" }), "noCache");
-  const reads = f.settingsReads();
-  assert.equal(f.owner.knownCause("thread"), "noCache");
-  assert.equal(f.settingsReads(), reads);
+  f.evidence({ activityAt: 29 * 60_000, contextTokens: 200_000 });
+  assert.equal(await f.owner.observe({ harness: "claude", threadId: "thread" }), null);
+  assert.equal(await f.owner.bounceCause("thread"), null, "a fresh prefix bounces nothing");
+  assert.deepEqual(f.publications, []);
+  f.prefix.stale = true;
+  assert.equal(await f.owner.observe({ harness: "claude", threadId: "thread" }), null, "observation alone never finds it");
+  assert.equal(await f.owner.bounceCause("thread"), "noCache");
+  assert.deepEqual(f.publications, ["noCache"], "the composer learns compaction is due");
+  assert.deepEqual(f.calls, [], "nothing compacted");
   await f.owner.dispose();
+
+  const unobserved = fixture();
+  unobserved.evidence({ activityAt: 29 * 60_000, contextTokens: 200_000 });
+  unobserved.prefix.stale = true;
+  assert.equal(await unobserved.owner.bounceCause("thread"), "noCache", "a thread not yet observed is still checked");
+  await unobserved.owner.dispose();
 });

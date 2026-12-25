@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchThreadActionOwners: shared identity, profile/state, project, virtual-steer and transcript owners.
- * - default WorkbenchThreadActionController: own WB actions, user messages held on receipt then routed (bouncing only on a published compaction cause; background questionnaire answers route the same way, and messages while the selected provider waits out a stated usage-limit reset queue as usage-limit holds that open the next admitted input once it no longer does, a bare resume being refused meanwhile), full thread stop failing the thread's compaction and halting its subagents, user shell stops and queue skips, user wait cuts, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, user compaction that opens before holding its questionnaire, virtual-steer routing, compaction-queue adoption, agent messages queued behind compaction or held for the user (including while a user stop leaves a sidebar thread or forwarded subagent unresumed) and opening the next admitted input, reaction-only answers admitted as user steers that steer a running turn or else become holds opening the next input without starting one, Browse screenshots that steer only their command's live turn, queued messages kept for a questionnaire's answer, and steer redelivery.
+ * - default WorkbenchThreadActionController: own WB actions, user messages held on receipt then routed (a badge-less one bouncing on any compaction cause due on arrival; background questionnaire answers route the same way, and messages while the selected provider waits out a stated usage-limit reset queue as usage-limit holds that open the next admitted input once it no longer does, a bare resume being refused meanwhile), full thread stop failing the thread's compaction and halting its subagents, user shell stops and queue skips, user wait cuts, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, user compaction that opens before holding its questionnaire, virtual-steer routing, compaction-queue adoption, agent messages queued behind compaction or held for the user (including while a user stop leaves a sidebar thread or forwarded subagent unresumed) and opening the next admitted input, reaction-only answers admitted as user steers that steer a running turn or else become holds opening the next input without starting one, Browse screenshots that steer only their command's live turn, queued messages kept for a questionnaire's answer, and steer redelivery.
  */
 import { randomUUID } from "node:crypto";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -70,7 +70,7 @@ export interface WorkbenchThreadActionOwners {
   questionnaireAnswers: Pick<WorkbenchQuestionnaireResponseController, "resendAnswer">;
   /** The provider the thread waits out a stated usage-limit reset on, independent of whether auto resume stays armed. */
   usageLimits: { limitedProvider(threadId: string): Promise<WorkbenchHarness | null> };
-  autoCompact: Pick<WorkbenchThreadAutoCompactController, "observe" | "submit" | "adopt" | "queueBehindCompaction" | "knownCause">;
+  autoCompact: Pick<WorkbenchThreadAutoCompactController, "observe" | "submit" | "adopt" | "queueBehindCompaction" | "bounceCause">;
   compaction: Pick<WorkbenchThreadCompactionController, "compact">;
   approvals: Pick<WorkbenchApprovalController, "list">;
   reconciliation: Pick<WorkbenchTranscriptReconciliationController, "reconcile">;
@@ -385,9 +385,9 @@ export default class WorkbenchThreadActionController {
     if (isWorkbenchBareResumeInput(input.input) && await this.selectedProviderUsageLimited(identity)) {
       throw new Error("This thread's provider is still usage limited. Switch provider to resume now, or wait for its reset.");
     }
-    // Only the cause the sender could have seen bounces; one found later compacts with the message waiting in the thread.
-    if (!input.skipAutoCompact && input.expectAutoCompact === false && this.owners.autoCompact.knownCause(threadId)
-      && !await this.owners.questionnaireSteers.awaitsAnswer(threadId)) {
+    // Decided on arrival, since the held message routes without asking; a cause found only later compacts with it waiting.
+    if (!input.skipAutoCompact && input.expectAutoCompact === false
+      && !await this.owners.questionnaireSteers.awaitsAnswer(threadId) && await this.owners.autoCompact.bounceCause(threadId)) {
       return { kind: "autoCompactDue" };
     }
     await this.owners.admissions.admit({

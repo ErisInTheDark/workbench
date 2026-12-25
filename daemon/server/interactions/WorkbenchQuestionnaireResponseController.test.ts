@@ -82,8 +82,8 @@ function createHarness(lifecycle: WorkbenchThreadLifecycle, options: {
   virtualSteers?: WorkbenchUserInput[][];
   optionLabel?: string;
   providerPendingKey?: string;
-  /** The cause the daemon last published for the thread. */
-  knownCause?: "noCache";
+  /** The compaction cause due when the answer arrives. */
+  dueCause?: "noCache";
   heldSteers?: WorkbenchSteerHistoryEntry[];
   /** The thread compacts when the answer routes; its hold releases the live waiter before it settles. */
   compacting?: true;
@@ -219,7 +219,7 @@ function createHarness(lifecycle: WorkbenchThreadLifecycle, options: {
     },
     readHeldSteers: async () => options.heldSteers ?? [],
     readPendingQuestionnaire: async () => pendingRequestKey ? { ...questionnaire, requestKey: pendingRequestKey } : null,
-    knownAutoCompactCause: () => options.knownCause ?? null,
+    autoCompactBounceCause: async () => options.dueCause ?? null,
     compactionSettled: async () => {
       if (!options.compacting) return;
       events.push("compacted");
@@ -330,7 +330,7 @@ test("an answer delivered into a native turn settles under its canonical turn an
       admissions: { admit: unused },
       readHeldSteers: unused,
       readPendingQuestionnaire: unused,
-      knownAutoCompactCause: () => null,
+      autoCompactBounceCause: unused,
       compactionSettled: async () => {},
       backgroundQuestionnaires: { find: async () => null, remove: async () => null },
       submitAnswer: unused,
@@ -670,13 +670,13 @@ test("an answer already on its way cannot be sent twice", async () => {
   assert.deepEqual(harness.admitted, []);
 });
 
-test("a badge-less answer that would start a turn bounces on the published cause before admission; a live waiter never bounces", async () => {
-  const bounced = createHarness(held, { knownCause: "noCache", deliverable: false });
+test("a badge-less answer that would start a turn bounces on any cause due when it arrives, before admission; a live waiter never bounces", async () => {
+  const bounced = createHarness(held, { dueCause: "noCache", deliverable: false });
   assert.deepEqual(await bounced.controller.respond({ ...request(), expectAutoCompact: false }), { ok: false, reason: "autoCompactDue" });
   assert.deepEqual(bounced.admitted, []);
 
   const live = createHarness({ kind: "needsAttention", reason: "pendingInput", requestKey: questionnaire.requestKey, settled: false, turnId },
-    { knownCause: "noCache" });
+    { dueCause: "noCache" });
   assert.deepEqual(await live.controller.respond({ ...request(), expectAutoCompact: false }), { ok: true, route: "admitted" });
 });
 
