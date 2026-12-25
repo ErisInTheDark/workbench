@@ -178,6 +178,7 @@ function normalizeGlobalWorkbenchSettings(value: unknown): WorkbenchGlobalSettin
   return {
     agentNames: candidate.agentNames === "tooltips" ? "tooltips" : "prominent",
     composerSpellCheck: typeof candidate.composerSpellCheck === "boolean" ? candidate.composerSpellCheck : false,
+    confirmHolds: candidate.confirmHolds === "short" || candidate.confirmHolds === "modifier" ? candidate.confirmHolds : "normal",
     editorFontFamily: normalizeEditorFontFamily(candidate.editorFontFamily),
     editorFontSize: clampEditorFontSize(candidate.editorFontSize),
     editorSpellCheck: typeof candidate.editorSpellCheck === "boolean" ? candidate.editorSpellCheck : false,
@@ -242,6 +243,7 @@ export function createDefaultGlobalWorkbenchSettings(): WorkbenchGlobalSettings 
   return {
     agentNames: "prominent",
     composerSpellCheck: false,
+    confirmHolds: "normal",
     editorFontFamily: "sans",
     editorFontSize: DEFAULT_EDITOR_FONT_SIZE,
     editorSpellCheck: false,
@@ -556,6 +558,7 @@ export function resolveWorkbenchSettings(
 ): WorkbenchResolvedSettings {
   return {
     agentNames: globalSettings.agentNames,
+    confirmHolds: globalSettings.confirmHolds,
     composerSpellCheck: projectSettings.composerSpellCheck.enabled ? projectSettings.composerSpellCheck.value : globalSettings.composerSpellCheck,
     editorFontFamily: projectSettings.editorFontFamily.enabled ? projectSettings.editorFontFamily.value : globalSettings.editorFontFamily,
     editorFontSize: projectSettings.editorFontSize.enabled ? projectSettings.editorFontSize.value : globalSettings.editorFontSize,

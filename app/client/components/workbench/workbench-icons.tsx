@@ -70,7 +70,7 @@
  * - MessageCircleDashedIcon/MessageCircleQuestionMarkIcon/MessageCircleCheckIcon/MessageCircleGitCommitIcon/MessageCircleMoreIcon/MessageCircleXIcon: message glyphs.
  * - SquarePenIcon/CheckCheckIcon/AlarmClockIcon/ZzzIcon: editing and status glyphs.
  * - Trash2Icon/TriangleAlertIcon: miscellaneous base glyphs.
- * - TriangleIcon/DiamondIcon: trend direction and steady glyphs.
+ * - TriangleIcon/DiamondIcon: trend direction and steady glyphs; the diamond also marks modifier-click confirmations.
  * - CompactIcon/ListIcon/QuestionnaireListIcon/EllipsisIcon/FeatherIcon: thread action glyphs.
  * - SlashIcon: compact skill overflow glyph.
  * - Redo2Icon/Grid3x3Icon/WandSparklesIcon: editor redo, grid and format glyphs.
@@ -113,7 +113,7 @@
 import { useId } from "react";
 import type { WorkbenchHarness } from "workbench-shared/types";
 import type { GitArcCommandAction } from "../../workbench/thread/command-matchers/git-checkpoints";
-import SvgIcon, { type IconProps } from "./SvgIcon";
+import SvgIcon, { type IconProps, type SvgIconMode } from "./SvgIcon";
 
 export function CertificateIcon(props: IconProps) {
   return <SvgIcon {...props}><path d="M12 10H6" /><path d="m20.69 15.479 1.29 4.88a.5.5 0 0 1-.698.591l-1.843-.849a1 1 0 0 0-.879.001l-1.846.85a.5.5 0 0 1-.692-.593l1.29-4.88" /><path d="M22 6.675V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8" /><path d="M6 14h4" /><circle cx="19" cy="13" r="3" /></SvgIcon>;
@@ -693,7 +693,7 @@ export function TriangleIcon(props: IconProps) {
   return <SvgIcon {...props}><path d="M13.73 4a2 2 0 0 0-3.46 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" /></SvgIcon>;
 }
 
-export function DiamondIcon(props: IconProps) {
+export function DiamondIcon(props: IconProps & { mode?: SvgIconMode }) {
   return <SvgIcon {...props}><path d="M2.7 10.3a2.41 2.41 0 0 0 0 3.41l7.59 7.59a2.41 2.41 0 0 0 3.41 0l7.59-7.59a2.41 2.41 0 0 0 0-3.41l-7.59-7.59a2.41 2.41 0 0 0-3.41 0Z" /></SvgIcon>;
 }
 

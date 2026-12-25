@@ -48,6 +48,7 @@ import {
 import { isWorkbenchFamilyRoot, isWorkbenchThreadSettlementAvailable, isWorkbenchThreadSnoozeAvailable, type WorkbenchThreadRouteTarget as WorkbenchThreadTarget } from "workbench-shared/workbench/thread/thread-state";
 import PrimaryButton from "../../ui/PrimaryButton";
 import IconButton from "../../ui/IconButton";
+import { hasHoldConfirmModifier } from "../../ui/hold-confirm-mode";
 import {
   ListEndIcon, MessageSquareIcon, PaperclipIcon, PlayIcon, QuestionnaireListIcon, SendHorizontalIcon, SettleThreadIcon, SnoozedThreadIcon, SquareIcon,
 } from "../workbench-icons";
@@ -580,15 +581,20 @@ export default function ThreadComposer ({
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Escape") compactSendHold.cancel();
     const action = getThreadComposerEnterAction({
-      key: event.key, shiftKey: event.shiftKey, ctrlKey: event.ctrlKey,
+      key: event.key, shiftKey: event.shiftKey, ctrlKey: event.ctrlKey, modifier: hasHoldConfirmModifier(event),
       isComposing: isComposing || event.nativeEvent.isComposing,
       isMobile: isCoarseTouchEnvironment(),
       holdsToCompact: willAutoCompactOnSend,
+      modifierConfirms: compactSendHold.modifierConfirms,
     });
     if (!action) return;
     event.preventDefault();
     if (action === "compactHold") {
       if (!event.repeat) compactSendHold.begin(event.timeStamp);
+      return;
+    }
+    if (action === "nudge") {
+      if (!event.repeat) compactSendHold.nudge();
       return;
     }
     void submit(action === "alt");
@@ -1012,6 +1018,7 @@ export default function ThreadComposer ({
                         shape="circle"
                         aria-label={sendButtonLabel}
                         {...tooltip(sendButtonLabel)}
+                        {...compactSendHold.sendButton}
                         pendingHalo={isSending && !isLaunchingDraft || isAttaching}
                       >
                         <SendHorizontalIcon size={20} />

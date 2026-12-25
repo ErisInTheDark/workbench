@@ -10,6 +10,7 @@
 - Support both light and dark color schemes in every visual change
 - Make desktop and mobile behavior deliberate, layouts and sticky controls
 - On coarse touch, in-app route links render without `href` (`useRouteLink`); a hold opens the element's context menu, never the browser's link menu.
+- Every hold-to-confirm, button or held key, takes its length and modifier behaviour from the confirm mode (`hold-confirm-mode.ts`); controls confirm through `useHoldToConfirm`, never their own timers or gates.
 - Every modifier-click alternate (Shift, Ctrl/Cmd) is also an item in its control's context menu. Touch reaches it by holding, or by tapping when the primary action holds to confirm or must not fire on a tap (`ContextMenuCapability` `tapOpens`).
 - On touch, holding then moving lifts a draggable into a drag; a drag dwelling over a spring-loaded target (row, tab, closed folder, pane edge) activates it as a tap would.
 - Browser use is activated for UI validation; prefer it unless user instructions override

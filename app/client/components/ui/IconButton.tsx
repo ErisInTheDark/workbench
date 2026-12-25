@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - default IconButton: circular or multi-glyph pill action or link (an in-app route renders without `href` on touch) with
- *   shared border, focus, pressed and invalid styling, and an optional hold-to-confirm ring.
+ *   shared border, focus, pressed and invalid styling, and an optional hold-to-confirm ring (a corner diamond when it
+ *   confirms on a modifier click).
  * - iconButtonClassName: the same look for controls that render their own trigger element.
  */
 "use client";
@@ -9,6 +10,7 @@
 import type { ComponentPropsWithRef, ReactNode } from "react";
 import WorkbenchSpinningBorder from "../workbench/WorkbenchSpinningBorder";
 import HoldConfirmationRing from "./HoldConfirmationRing";
+import HoldConfirmModifierMarker from "./HoldConfirmModifierMarker";
 import { tooltip as tooltipFor, type TooltipOptions } from "./tooltip-attributes";
 import useHoldToConfirm from "./use-hold-to-confirm";
 import useRouteLink from "../../workbench/navigation/use-route-link";
@@ -79,10 +81,13 @@ export default function IconButton({
       hold-filled:(duration-200 ease-hold [&>svg]:![color:var(--app-bg-solid)])
     `
     : "";
-  const classes = `${iconButtonClassName({ shape, size, tone, display, pendingHalo })} ${dangerClasses} ${holdClasses} ${className}`;
+  const classes = `${iconButtonClassName({ shape, size, tone, display, pendingHalo })} ${dangerClasses} ${holdClasses} ${hold.marker ? "group/hold" : ""} ${className}`;
   const content = <>
     {pendingHalo ? <WorkbenchSpinningBorder radius="50cqb" /> : null}
     {hold.enabled ? <HoldConfirmationRing holding={hold.holding !== null} progress={hold.ringProps} /> : null}
+    {hold.marker ? <span className="pointer-events-none absolute left-0 top-0 z-10 !h-auto !min-w-0 inline-flex">
+      <HoldConfirmModifierMarker nudges={hold.nudges} pointed />
+    </span> : null}
     {children}
   </>;
   if (props.as === "a") {

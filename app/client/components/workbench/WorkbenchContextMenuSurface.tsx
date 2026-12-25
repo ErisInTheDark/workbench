@@ -11,6 +11,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 
 import { getWorkbenchThreadStatusControlClassName } from "./workbench-thread-status-colors";
 import HoldConfirmationRail from "../ui/HoldConfirmationRail";
+import HoldConfirmModifierMarker from "../ui/HoldConfirmModifierMarker";
 import LiftedElement from "../ui/LiftedElement";
 import { TOUCH_PRESS_SCROLLABLE_ATTRIBUTE, type TouchPressLift } from "../ui/touch-press";
 import useHoldToConfirm from "../ui/use-hold-to-confirm";
@@ -58,7 +59,7 @@ export function selectWorkbenchContextMenuControl(
   control.onSelect();
 }
 
-/** Hold-to-confirm actions fill a rail along their bottom edge while held, and select only once it fills. */
+/** Hold-to-confirm actions fill a rail along their bottom edge while held, and select only once it fills; in modifier mode a hovered row shows the diamond at its end. */
 function ContextMenuActionRow({ action, onClose }: { action: WorkbenchContextMenuAction; onClose: () => void }) {
   const hold = useHoldToConfirm(action.holdToConfirmMs, Boolean(action.disabled));
   const danger = action.tone === "danger";
@@ -74,7 +75,7 @@ function ContextMenuActionRow({ action, onClose }: { action: WorkbenchContextMen
       disabled={action.disabled}
       data-tone={action.tone ?? "default"}
       className={hold.enabled ? `
-        relative isolate touch-none select-none overflow-hidden touch-callout-none
+        group/hold relative isolate touch-none select-none overflow-hidden touch-callout-none
         hold-filled:![color:var(--app-bg-solid)] hold-filled:duration-200 hold-filled:ease-hold
         ${danger
           ? "[--hold-rail-fill:var(--danger)] [--hold-rail-track:color-mix(in_srgb,var(--danger)_18%,transparent)]"
@@ -83,6 +84,7 @@ function ContextMenuActionRow({ action, onClose }: { action: WorkbenchContextMen
     >
       {action.icon ? <span className="inline-flex size-4 shrink-0 items-center justify-center">{action.icon}</span> : null}
       <span className="min-w-0 truncate">{action.label}</span>
+      {hold.marker ? <span className="ml-auto inline-flex pl-3"><HoldConfirmModifierMarker nudges={hold.nudges} pointed /></span> : null}
       {hold.enabled ? <HoldConfirmationRail holding={hold.holding !== null} progress={hold.progressProps} /> : null}
     </WorkbenchMenuAction>
   );

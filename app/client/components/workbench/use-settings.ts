@@ -31,6 +31,7 @@ import { useProjects } from "./use-projects";
 /** Settings whose app-state rows arrived after logical-project preferences; older databases cannot store them. */
 const KEY_RELEASES: Partial<Record<WorkbenchSettingKey, number>> = {
   agentNames: appStateReleases.agentNames.version,
+  confirmHolds: appStateReleases.confirmHolds.version,
   sidebarFolderHeader: appStateReleases.sidebarFolders.version,
   gitPeerSyncMode: appStateReleases.gitPeerSyncMode.version,
   markTags: appStateReleases.markTags.version,

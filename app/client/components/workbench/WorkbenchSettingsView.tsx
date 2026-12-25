@@ -37,6 +37,7 @@ import WorkbenchSettingsPreferences from "./WorkbenchSettingsPreferences";
 import WorkbenchProjectPreferenceSettings from "./WorkbenchProjectPreferenceSettings";
 import WorkbenchThemeSetting from "./WorkbenchThemeSetting";
 import WorkbenchThreadAnimationSetting from "./WorkbenchThreadAnimationSetting";
+import WorkbenchConfirmHoldSetting from "./WorkbenchConfirmHoldSetting";
 import WorkbenchThreadDetailsSetting from "./WorkbenchThreadDetailsSetting";
 import WorkbenchWindowsSandboxSettings from "./WorkbenchWindowsSandboxSettings";
 import WorkbenchWebSearchSettings from "./WorkbenchWebSearchSettings";
@@ -54,6 +55,7 @@ type Section = { id: string; label: string };
 const appPages: { id: AppPage; label: string; sections: Section[] }[] = [
   { id: "general", label: "General", sections: [
     { id: "settings-appearance", label: "Appearance" },
+    { id: "settings-controls", label: "Controls" },
     { id: "settings-editing", label: "Editing & files" },
     { id: "settings-git", label: "Git" },
     { id: "settings-voice", label: "Voice" },
@@ -287,6 +289,9 @@ export default function WorkbenchSettingsView({
           <WorkbenchThreadAnimationSetting onError={onError} />
           <WorkbenchThreadDetailsSetting onError={onError} />
           {preferences(["agentNames"])}
+        </FormSection>
+        <FormSection id="settings-controls" title="Controls">
+          <WorkbenchConfirmHoldSetting onError={onError} />
         </FormSection>
         <WorkbenchProjectPreferenceSettings id="settings-editing" projects={projects} onError={onError} />
         <FormSection id="settings-git" title="Git">

@@ -116,6 +116,7 @@ import WorkbenchAmbientCanvas, { getAmbientCanvasVariant } from "./workbench/Wor
 import WorkbenchClientProvider from "./workbench/WorkbenchClientProvider";
 import WorkbenchComposerProfileProvider from "./workbench/WorkbenchComposerProfileProvider";
 import WorkbenchContextMenuProvider from "./workbench/WorkbenchContextMenuProvider";
+import { HoldConfirmModeContext } from "./ui/hold-confirm-mode";
 import IconButton from "./ui/IconButton";
 import WorkbenchHomeDraftProjectControl from "./workbench/WorkbenchHomeDraftProjectControl";
 import useDraftPlacement from "./workbench/use-draft-placement";
@@ -805,6 +806,7 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
   });
 
   return (
+    <HoldConfirmModeContext.Provider value={globalSettings.get("confirmHolds")}>
     <ThreadViewKeysContext.Provider value={threadViewKeys}>
     <ThreadSubagentTabMemoryContext.Provider value={subagentTabMemory}>
     <WorkbenchShellErrorContext.Provider value={setSelectionError}>
@@ -1126,5 +1128,6 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
     </WorkbenchShellErrorContext.Provider>
     </ThreadSubagentTabMemoryContext.Provider>
     </ThreadViewKeysContext.Provider>
+    </HoldConfirmModeContext.Provider>
   );
 }

@@ -195,17 +195,8 @@ export default function Disclosure ({
 
   function handleSummaryClick (event: MouseEvent<HTMLElement>) {
     if (isSummaryActionTarget(event.target)) {
-      if (
-        shouldPreventSummaryActionDefault(event.target)
-        &&
-        event.button === 0
-        && !event.metaKey
-        && !event.ctrlKey
-        && !event.shiftKey
-        && !event.altKey
-      ) {
-        event.preventDefault();
-      }
+      // Modified clicks too: a Shift alternate or a modifier confirmation on a summary button must not toggle the details.
+      if (shouldPreventSummaryActionDefault(event.target) && event.button === 0) event.preventDefault();
       return;
     }
 

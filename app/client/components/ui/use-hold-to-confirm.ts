@@ -4,15 +4,17 @@
  * - holdProgressStyle: the eased `transform` style that fills a hold's progress over `holdMs` while holding and empties at once.
  * - holdRingStyle: the same fill as a `stroke-dashoffset`, for a progress ring.
  * - default useHoldToConfirm: turn a button's click into a press-and-hold (pointer, Enter or Space) that confirms when its
- *   progress transition finishes; letting go early, leaving focus or Escape cancels.
+ *   progress transition finishes, under the confirm mode in context (shorter holds, or a modifier click instead);
+ *   letting go early, leaving focus or Escape cancels.
  */
 "use client";
 
 import {
-  useCallback, useEffect, useRef, useState,
+  useCallback, useContext, useEffect, useRef, useState,
   type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type TransitionEvent,
 } from "react";
 
+import { HoldConfirmModeContext, hasHoldConfirmModifier, holdConfirmAction, holdConfirmDurationMs } from "./hold-confirm-mode";
 import { claimTouchPress } from "./touch-press";
 
 type HoldSource = "keyboard" | "pointer";
@@ -50,15 +52,20 @@ function isConfirmationKey(key: string) {
 /**
  * `holdMs` null or non-positive leaves clicks untouched. Otherwise `onClick` runs only once a hold completes: keyboard holds
  * confirm as the progress fills, pointer holds when released after it filled, so dragging off the button still cancels.
+ * In modifier mode a modifier click or modifier+Enter confirms at once, and `nudges` counts refused plain attempts.
  */
 export default function useHoldToConfirm(holdMs: number | null | undefined, disabled: boolean) {
+  const mode = useContext(HoldConfirmModeContext);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const confirmedClickRef = useRef(false);
   const holdSourceRef = useRef<HoldSource | null>(null);
   const pointerHoldCompletedRef = useRef(false);
   const [holding, setHolding] = useState<HoldSource | null>(null);
-  const confirmationMs = typeof holdMs === "number" && Number.isFinite(holdMs) && holdMs > 0 ? holdMs : null;
+  const [nudges, setNudges] = useState(0);
+  const confirmationMs = typeof holdMs === "number" && Number.isFinite(holdMs) && holdMs > 0
+    ? holdConfirmDurationMs(mode, holdMs) : null;
   const enabled = confirmationMs !== null;
+  const nudge = () => setNudges(count => count + 1);
 
   const cancelHold = useCallback((source?: HoldSource, preservePointerCompletion = false) => {
     if (source && holdSourceRef.current !== source) return;
@@ -114,7 +121,9 @@ export default function useHoldToConfirm(holdMs: number | null | undefined, disa
       },
       onClick: (event: MouseEvent<HTMLButtonElement>) => {
         const pointerConfirmed = pointerHoldCompletedRef.current && event.detail > 0;
-        if (!enabled || confirmedClickRef.current || pointerConfirmed) {
+        const action = enabled && !disabled && event.detail > 0
+          ? holdConfirmAction(mode, { kind: "click", modifier: hasHoldConfirmModifier(event) }) : "refuse";
+        if (!enabled || confirmedClickRef.current || pointerConfirmed || action === "confirm") {
           confirmedClickRef.current = false;
           pointerHoldCompletedRef.current = false;
           handlers.onClick?.(event);
@@ -122,6 +131,7 @@ export default function useHoldToConfirm(holdMs: number | null | undefined, disa
         }
         event.preventDefault();
         event.stopPropagation();
+        if (action === "nudge") nudge();
       },
       onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => {
         handlers.onKeyDown?.(event);
@@ -130,9 +140,13 @@ export default function useHoldToConfirm(holdMs: number | null | undefined, disa
           cancelHold("keyboard");
           return;
         }
-        if (!isConfirmationKey(event.key)) return;
+        if (event.key !== "Enter" && event.key !== " ") return;
         event.preventDefault();
-        if (!event.repeat) beginHold("keyboard");
+        if (event.repeat || disabled) return;
+        const action = holdConfirmAction(mode, { kind: "key", key: event.key, modifier: hasHoldConfirmModifier(event) });
+        if (action === "hold") beginHold("keyboard");
+        else if (action === "confirm") dispatchConfirmedClick();
+        else if (action === "nudge") nudge();
       },
       onKeyUp: (event: KeyboardEvent<HTMLButtonElement>) => {
         handlers.onKeyUp?.(event);
@@ -149,7 +163,7 @@ export default function useHoldToConfirm(holdMs: number | null | undefined, disa
         if (event.defaultPrevented || event.button !== 0 || !event.isPrimary) return;
         // Holding here confirms, so no menu or drag around the button may take the same press.
         if (enabled) claimTouchPress(event.nativeEvent);
-        beginHold("pointer");
+        if (holdConfirmAction(mode, { kind: "press", pointerType: event.pointerType }) === "hold") beginHold("pointer");
       },
       onPointerUp: (event: ReactPointerEvent<HTMLButtonElement>) => {
         handlers.onPointerUp?.(event);
@@ -178,5 +192,8 @@ export default function useHoldToConfirm(holdMs: number | null | undefined, disa
   /** The same, for a ring's stroke (see `holdRingStyle`). */
   const ringProps = { onTransitionEnd: progressProps.onTransitionEnd, style: holdRingStyle(holding !== null, confirmationMs) };
 
-  return { buttonProps, confirmationMs, enabled, holding, progressProps, ringProps };
+  /** Draw the modifier marker: this control confirms on a modifier click. */
+  const marker = enabled && mode === "modifier";
+
+  return { buttonProps, confirmationMs, enabled, holding, marker, nudges, progressProps, ringProps };
 }

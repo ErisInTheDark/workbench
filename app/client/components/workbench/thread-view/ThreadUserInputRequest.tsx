@@ -55,7 +55,8 @@ import { useNonTextInputShiftKey } from "../use-non-text-input-shift-key";
 import { ThreadAutoCompactCauses, type ThreadAutoCompactCause } from "workbench-shared/workbench/settings/thread-auto-compact";
 import AutoCompactSendBadge, { autoCompactSendLabel, autoCompactSendMenu } from "./AutoCompactSendBadge";
 import { getQuestionnaireEnterAction } from "./thread-composer-controls";
-import useCompactSendHold, { COMPACT_SEND_HOLD_MS } from "./use-compact-send-hold";
+import useCompactSendHold from "./use-compact-send-hold";
+import { hasHoldConfirmModifier } from "../../ui/hold-confirm-mode";
 import { questionnaireDraftResponse } from "./questionnaire-draft-response";
 import { tooltip } from "../../ui/tooltip-attributes";
 function joinClasses (...values: Array<string | false | null | undefined>) {
@@ -453,17 +454,24 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
   const handleLastQuestionKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Escape") compactSubmitHold.cancel();
     if (!interactiveProps || isSubmitting || isAttaching) return;
+    const modifier = hasHoldConfirmModifier(event);
     const action = getQuestionnaireEnterAction({
       key: event.key,
-      modified: event.shiftKey || event.altKey || event.ctrlKey || event.metaKey,
+      modified: event.shiftKey || event.altKey || (event.ctrlKey || event.metaKey) && !modifier,
+      modifier,
       isComposing: event.nativeEvent.isComposing,
       isMobile: isCoarseTouchEnvironment(),
       holdsToCompact: willAutoCompactOnSubmit,
+      modifierConfirms: compactSubmitHold.modifierConfirms,
     });
     if (!action) return;
     event.preventDefault();
     if (action === "compactHold") {
       if (!event.repeat) compactSubmitHold.begin(event.timeStamp);
+      return;
+    }
+    if (action === "nudge") {
+      if (!event.repeat) compactSubmitHold.nudge();
       return;
     }
     void handleSubmit();
@@ -497,8 +505,10 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
       shape="circle"
       aria-label={submitLabel}
       {...tooltip(submitLabel)}
-      pendingHalo={isSubmitting || isAttaching}      externalHold={interactiveProps?.onCompactSendHoldChange
-        ? undefined : { holding: compactSubmitHold.holding, durationMs: COMPACT_SEND_HOLD_MS }}
+      pendingHalo={isSubmitting || isAttaching}
+      externalHold={interactiveProps?.onCompactSendHoldChange
+        ? undefined : { holding: compactSubmitHold.holding, durationMs: compactSubmitHold.durationMs }}
+      {...compactSubmitHold.sendButton}
     >
       <SendHorizontalIcon size={20} />
       {submitCompactCause && !isSubmitting && !isAttaching ? <AutoCompactSendBadge cause={submitCompactCause} /> : null}

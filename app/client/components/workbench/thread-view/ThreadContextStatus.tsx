@@ -9,7 +9,7 @@ import { useState } from "react";
 
 import HoldConfirmationRail from "../../ui/HoldConfirmationRail";
 import { holdProgressStyle } from "../../ui/use-hold-to-confirm";
-import { COMPACT_SEND_HOLD_MS } from "./use-compact-send-hold";
+import { useCompactSendHoldMs } from "./use-compact-send-hold";
 
 import type { WorkbenchThreadLifecycle } from "workbench-shared/workbench/thread/thread-state";
 import type { ThreadHead } from "../../../workbench/thread/ThreadStore";
@@ -62,6 +62,7 @@ export default function ThreadContextStatus ({
   sendHolding?: boolean;
   thread: ThreadHead;
 }) {
+  const sendHoldMs = useCompactSendHoldMs();
   const [isRequestingCompaction, setIsRequestingCompaction] = useState(false);
   const [error, setError] = useState("");
   // Automatic and other clients' compactions reach this view only as the live summary fact.
@@ -132,7 +133,7 @@ export default function ThreadContextStatus ({
             {isCompacting ? <WorkbenchSpinningBorder radius="1rem" /> : null}
             <CompactIcon size={16} />
             <span>{isCompacting ? "Compacting" : "Compact"}</span>
-            <HoldConfirmationRail holding={sendHolding} progress={{ style: holdProgressStyle(sendHolding, COMPACT_SEND_HOLD_MS) }} />
+            <HoldConfirmationRail holding={sendHolding} progress={{ style: holdProgressStyle(sendHolding, sendHoldMs) }} />
           </button>
         ) : null}
       </div>

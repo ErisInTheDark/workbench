@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default PrimaryButton: high-emphasis actions with optional pending halos, hold confirmation (its own press, or a hold
- *   held elsewhere) and joined segments.
+ *   held elsewhere; a corner diamond when it confirms on a modifier click) and joined segments.
  * - PrimaryButton.className/PrimaryButton.Face: the same look for a button another control owns, such as a menu trigger.
  */
 "use client";
@@ -10,6 +10,7 @@ import type { ComponentPropsWithRef, ReactNode } from "react";
 
 import WorkbenchSpinningBorder from "../workbench/WorkbenchSpinningBorder";
 import HoldConfirmationRail from "./HoldConfirmationRail";
+import HoldConfirmModifierMarker from "./HoldConfirmModifierMarker";
 import useHoldToConfirm, { holdProgressStyle } from "./use-hold-to-confirm";
 
 type PrimaryButtonShape = "pill" | "circle" | "compact";
@@ -21,6 +22,11 @@ type PrimaryButtonProps = ComponentPropsWithRef<"button"> & {
   children: ReactNode;
   /** A hold confirming this action from elsewhere, such as a held Enter key; its fill shows on this button. */
   externalHold?: { holding: boolean; durationMs: number };
+  /**
+   * The held action also confirms from elsewhere, such as modifier+Enter in a composer: its marker shows without hover,
+   * and wiggles on `nudges` refused there.
+   */
+  remoteConfirm?: { nudges: number } | null;
   holdToConfirmMs?: number;
   pendingHalo?: boolean;
   /** Joins buttons into one pill: joined edges go square and flush, with a hairline before each middle or end segment. */
@@ -97,9 +103,11 @@ function primaryButtonClassName (shape: PrimaryButtonShape = "pill", tone: Prima
   );
 }
 
-function PrimaryButtonFace ({ children, disabled = false, pendingHalo = false, rail }: {
+function PrimaryButtonFace ({ children, disabled = false, marker, pendingHalo = false, rail }: {
   children: ReactNode;
   disabled?: boolean;
+  /** The modifier-click marker in the top-left corner; `nudges` counts refused plain attempts, `pointed` shows it only on hover or focus. */
+  marker?: { nudges: number; pointed: boolean } | null;
   pendingHalo?: boolean;
   rail?: ReactNode;
 }) {
@@ -118,6 +126,10 @@ function PrimaryButtonFace ({ children, disabled = false, pendingHalo = false, r
       {rail}
     </span>
     <span className="relative z-20 inline-flex items-center justify-center">{children}</span>
+    {/* Last, so segment classes keep finding the fill as the first span. */}
+    {marker ? <span className="pointer-events-none absolute left-0 top-0 z-30 inline-flex">
+      <HoldConfirmModifierMarker nudges={marker.nudges} pointed={marker.pointed} />
+    </span> : null}
   </>;
 }
 
@@ -125,6 +137,7 @@ function PrimaryButton ({
   children,
   className,
   disabled,
+  remoteConfirm = null,
   externalHold,
   holdToConfirmMs,
   onBlur,
@@ -171,12 +184,14 @@ function PrimaryButton ({
       className={joinClasses(
         primaryButtonClassName(shape, tone, pendingHalo),
         hold.enabled && "touch-none select-none touch-callout-none",
+        hold.marker && "group/hold",
         rail && "hold-filled:![color:var(--app-bg-solid)] hold-filled:duration-200 hold-filled:ease-hold",
         className,
         segment && segmentClassNames[segment],
       )}
     >
-      <PrimaryButtonFace disabled={isDisabled} pendingHalo={pendingHalo} rail={rail}>{children}</PrimaryButtonFace>
+      <PrimaryButtonFace disabled={isDisabled} pendingHalo={pendingHalo} rail={rail}
+        marker={hold.marker ? { nudges: hold.nudges + (remoteConfirm?.nudges ?? 0), pointed: !remoteConfirm } : null}>{children}</PrimaryButtonFace>
     </button>
   );
 }

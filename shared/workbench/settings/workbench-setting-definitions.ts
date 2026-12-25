@@ -4,6 +4,7 @@
  * - WorkbenchThreadAnimationStyle: how streamed thread text, items and blocks animate in.
  * - WorkbenchAgentNamesPlacement: how prominently agents' names show.
  * - WorkbenchSidebarFolderHeader: how a closed sidebar folder's header draws.
+ * - WorkbenchConfirmHoldMode: how hold-to-confirm controls confirm.
  * - WorkbenchEditorFontFamily: editor font choices.
  * - WorkbenchViewableFileOpenDestination: where a file kind with a Workbench view opens.
  * - WorkbenchOtherFileOpenDestination: where files without a Workbench view open.
@@ -26,6 +27,8 @@ export type WorkbenchTheme = "default" | "magical-girl" | "winter";
 export type WorkbenchThreadAnimationStyle = "soft" | "calm" | "ink" | "pop" | "glide" | "glow" | "typewriter";
 export type WorkbenchAgentNamesPlacement = "prominent" | "tooltips";
 export type WorkbenchSidebarFolderHeader = "row" | "heading";
+/** How hold-to-confirm controls confirm: the timed hold, a third of it, or a click with the platform modifier held. */
+export type WorkbenchConfirmHoldMode = "normal" | "short" | "modifier";
 export type WorkbenchEditorFontFamily = "sans" | "serif" | "mono";
 export type WorkbenchViewableFileOpenDestination = "workbench" | "vscode";
 export type WorkbenchOtherFileOpenDestination = "vscode" | "none";
@@ -35,11 +38,11 @@ export type WorkbenchSettingKey =
   | "editorFontSize" | WorkbenchFileOpenSettingKey | "gitPeerSyncMode"
   | "showUnopenableFiles" | "threadAnimationStyle" | "threadAnimationPerParagraph" | "threadCodeBlockWrap" | "threadCodeDetails"
   | "threadModeDenials" | "threadUnknownToolCalls" | "userName" | "markTags" | "threadDetailsHidden" | "agentNames"
-  | "sidebarFolderHeader";
+  | "sidebarFolderHeader" | "confirmHolds";
 
 const GLOBAL_ONLY_SETTING_KEYS = [
   "threadAnimationStyle", "threadAnimationPerParagraph", "threadModeDenials", "threadUnknownToolCalls", "threadDetailsHidden",
-  "agentNames", "sidebarFolderHeader",
+  "agentNames", "sidebarFolderHeader", "confirmHolds",
 ] as const;
 /** Personal preferences that projects never override. */
 export type WorkbenchGlobalOnlySettingKey = typeof GLOBAL_ONLY_SETTING_KEYS[number];
@@ -59,6 +62,7 @@ export interface WorkbenchGlobalSettings {
   /** Where agents' names show: leading titles in rows, tabs and thread links, or only in hover cards. */
   agentNames: WorkbenchAgentNamesPlacement;
   composerSpellCheck: boolean;
+  confirmHolds: WorkbenchConfirmHoldMode;
   editorFontFamily: WorkbenchEditorFontFamily;
   editorFontSize: number;
   editorSpellCheck: boolean;
@@ -128,6 +132,14 @@ export const WORKBENCH_SETTING_DEFINITIONS: { [K in WorkbenchSettingKey]: Workbe
     ],
   },
   composerSpellCheck: { description: "Controls spellcheck in thread composers and questionnaire text answers.", key: "composerSpellCheck", label: "Composer spellcheck", type: "boolean" },
+  confirmHolds: {
+    description: "How buttons that guard risky actions confirm.", key: "confirmHolds", label: "Confirm buttons", type: "select",
+    options: [
+      { description: "Press and hold until the button fills.", label: "Normal", value: "normal" },
+      { description: "Hold a third as long.", label: "Short", value: "short" },
+      { description: "Buttons marked with a diamond confirm on a modifier click or modifier+Enter; touch still holds.", label: "Hold Ctrl", value: "modifier" },
+    ],
+  },
   editorFontFamily: {
     description: "Controls the body font used by the rich markdown editor.", key: "editorFontFamily", label: "Markdown editor font", type: "select",
     options: [
