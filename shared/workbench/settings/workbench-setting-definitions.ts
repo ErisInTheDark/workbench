@@ -97,12 +97,12 @@ export type WorkbenchFileOpenPolicy = Pick<WorkbenchGlobalSettings, WorkbenchFil
 
 export type WorkbenchSettingDefinition<K extends WorkbenchSettingKey = WorkbenchSettingKey> = {
   columns?: "one" | "two";
-  description: string;
+  description?: string;
   key: K;
   label: string;
   /** Longest value a text control accepts. */
   maxLength?: number;
-  options?: Array<{ description: string; label: string; value: WorkbenchGlobalSettings[K] }>;
+  options?: Array<{ description?: string; label: string; value: WorkbenchGlobalSettings[K] }>;
   /** Shown by an empty text control. */
   placeholder?: string;
   type: "boolean" | "markTags" | "number" | "select" | "text" | "threadDetails";
@@ -110,14 +110,14 @@ export type WorkbenchSettingDefinition<K extends WorkbenchSettingKey = Workbench
 
 export const WORKBENCH_SETTING_DEFINITIONS: { [K in WorkbenchSettingKey]: WorkbenchSettingDefinition<K> } = {
   agentNames: {
-    description: "", key: "agentNames", label: "Agent names", type: "select",
+    key:"agentNames", label: "Agent names", type: "select",
     options: [
       { description: "Names lead titles in thread rows, tabs and thread links.", label: "Before titles", value: "prominent" },
       { description: "Rows, tabs and thread links show titles; hover cards still name the agent.", label: "In hover cards only", value: "tooltips" },
     ],
   },
   sidebarFolderHeader: {
-    description: "", key: "sidebarFolderHeader", label: "Folder header", type: "select",
+    key:"sidebarFolderHeader", label: "Folder header", type: "select",
     options: [
       { description: "Two lines with the folder's status and details.", label: "Like a thread", value: "row" },
       { description: "One quiet line with its top status and thread count.", label: "Heading", value: "heading" },
@@ -133,11 +133,11 @@ export const WORKBENCH_SETTING_DEFINITIONS: { [K in WorkbenchSettingKey]: Workbe
   },
   composerSpellCheck: { description: "Controls spellcheck in thread composers and questionnaire text answers.", key: "composerSpellCheck", label: "Composer spellcheck", type: "boolean" },
   confirmHolds: {
-    description: "How buttons that guard risky actions confirm.", key: "confirmHolds", label: "Confirm buttons", type: "select",
+    key: "confirmHolds", label: "Confirm buttons", type: "select",
     options: [
-      { description: "Press and hold until the button fills.", label: "Normal", value: "normal" },
-      { description: "Hold a third as long.", label: "Short", value: "short" },
-      { description: "Buttons marked with a diamond confirm on a modifier click or modifier+Enter; touch still holds.", label: "Hold Ctrl", value: "modifier" },
+      { label: "Normal", value: "normal" },
+      { label: "Short", value: "short" },
+      { label: "Hold Ctrl", value: "modifier" },
     ],
   },
   editorFontFamily: {
@@ -176,14 +176,14 @@ export const WORKBENCH_SETTING_DEFINITIONS: { [K in WorkbenchSettingKey]: Workbe
   },
   showUnopenableFiles: { description: "Controls whether the project sidebar shows files Workbench cannot open directly.", key: "showUnopenableFiles", label: "Show unsupported files", type: "boolean" },
   threadAnimationPerParagraph: {
-    description: "", key: "threadAnimationPerParagraph", label: "Stream in as", type: "select",
+    key:"threadAnimationPerParagraph", label: "Stream in as", type: "select",
     options: [
       { description: "Hold each block until it is complete.", label: "Blocks", value: true },
       { description: "Reveal text word by word as it arrives.", label: "Tokens", value: false },
     ],
   },
   threadAnimationStyle: {
-    description: "", key: "threadAnimationStyle", label: "Thread animation", type: "select",
+    key:"threadAnimationStyle", label: "Thread animation", type: "select",
     options: [
       { description: "Words lift and unblur; blocks open their space first.", label: "Soft rise", value: "soft" },
       { description: "Plain fades with minimal motion.", label: "Calm", value: "calm" },
@@ -195,17 +195,17 @@ export const WORKBENCH_SETTING_DEFINITIONS: { [K in WorkbenchSettingKey]: Workbe
     ],
   },
   threadCodeBlockWrap: { description: "Controls whether thread markdown code blocks wrap long lines instead of using horizontal scrolling.", key: "threadCodeBlockWrap", label: "Wrap thread code blocks", type: "boolean" },
-  threadCodeDetails: { description: "", key: "threadCodeDetails", label: "Code details", type: "boolean" },
+  threadCodeDetails: { key:"threadCodeDetails", label: "Code details", type: "boolean" },
   threadDetailsHidden: {
     description: "Choose what thread rows and subagent tabs show beside each status.",
     key: "threadDetailsHidden", label: "Thread details", type: "threadDetails",
   },
-  threadModeDenials: { description: "", key: "threadModeDenials", label: "Mode denials", type: "boolean" },
-  threadUnknownToolCalls: { description: "", key: "threadUnknownToolCalls", label: "Unknown tool calls", type: "boolean" },
+  threadModeDenials: { key:"threadModeDenials", label: "Mode denials", type: "boolean" },
+  threadUnknownToolCalls: { key:"threadUnknownToolCalls", label: "Unknown tool calls", type: "boolean" },
   editorSpellCheck: { description: "Controls browser spellcheck in the rich markdown editor.", key: "editorSpellCheck", label: "Editor spellcheck", type: "boolean" },
-  userName: { description: "", key: "userName", label: "Name", maxLength: USER_NAME_MAX_LENGTH, placeholder: "User", type: "text" },
+  userName: { key:"userName", label: "Name", maxLength: USER_NAME_MAX_LENGTH, placeholder: "User", type: "text" },
   theme: {
-    description: "", key: "theme", label: "Theme", type: "select",
+    key:"theme", label: "Theme", type: "select",
     options: [
       { description: "Warm paper tones, calm and quiet.", label: "Default", value: "default" },
       { description: "Pink sparkles with soft, playful lettering.", label: "Magical girl mode", value: "magical-girl" },

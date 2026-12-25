@@ -22,6 +22,7 @@
 - Icons are lucide's (`workbench-icons.tsx`). Copy each from the lucide repo's `icons/<name>.svg` via `wb git repo https://github.com/lucide-icons/lucide.git`; never write icon paths from memory.
 - Never use HTML `title` attributes. Hover content spreads `tooltip(content)` onto its element; markup React does not render sets `data-tooltip`.
 - Tooltips add what the anchor does not show: truncated text passes `whenClipped`, icon-only states use `StateTooltip`, usage hints only for hidden gestures.
+- Settings show their label and option labels; add descriptions, tooltips or notes only for what labels and use cannot show.
 - Put a tooltip explaining a marker (dot, pip, badge) on the whole row or control it marks, and show the marker inside the tooltip.
 - Inline label + value text (`Needs attention: 2`) shows the label muted and the value in normal text.
 - Size with `rem`, never `em`; transcript sizes multiply by `--transcript-scale`, which the document root sets to 1 and a thread view sets from its Text size.

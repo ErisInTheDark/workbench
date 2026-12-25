@@ -74,13 +74,14 @@ export default class WorkbenchSearchDocumentRepository {
         insert.run(`action:${action.id}`, "action", action.title, action.shortcut, action.id, `${action.title} ${action.shortcut}`);
       }
       for (const definition of Object.values(WORKBENCH_SETTING_DEFINITIONS)) {
+        const detail = definition.description ?? "";
         insert.run(
           `setting:${definition.key}`,
           "projectSetting",
           definition.label,
-          definition.description,
+          detail,
           definition.key,
-          `${definition.label} ${definition.description}`,
+          `${definition.label} ${detail}`.trimEnd(),
         );
       }
     });
