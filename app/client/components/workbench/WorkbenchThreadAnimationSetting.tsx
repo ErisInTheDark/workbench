@@ -41,15 +41,12 @@ export default function WorkbenchThreadAnimationSetting({ onError }: { onError: 
   const value = settings.get("threadAnimationStyle");
   const perParagraph = settings.get("threadAnimationPerParagraph");
   const current = definition.options?.find(option => option.value === value);
-  const unavailable = settings.unavailable("threadAnimationStyle");
-  const perParagraphUnavailable = settings.unavailable("threadAnimationPerParagraph");
   return <section className="flex min-w-0 flex-col items-start gap-2 py-3">
     <h3 className="m-0 text-sm font-semibold text-text">{definition.label}</h3>
     <div className="flex items-center gap-2 text-detail text-fg/muted">
       <span>{streamDefinition.label}</span>
       <RadioRow<StreamUnit>
         ariaLabel={streamDefinition.label}
-        disabled={perParagraphUnavailable}
         size="comfortable"
         value={perParagraph ? "blocks" : "tokens"}
         options={STREAM_UNITS.map(unit => ({ label: unit.label, tooltip: unit.description, value: unit.value ? "blocks" : "tokens" }))}
@@ -60,7 +57,6 @@ export default function WorkbenchThreadAnimationSetting({ onError }: { onError: 
       label={`Thread animation: ${current?.label ?? value}`}
       tooltip={null}
       align="start"
-      disabled={unavailable}
       flushItems
       maxHeight={MENU_MAX_HEIGHT}
       triggerAppearance="plain"
@@ -80,7 +76,5 @@ export default function WorkbenchThreadAnimationSetting({ onError }: { onError: 
         <ChevronDownIcon size={16} className="shrink-0 text-fg/muted" />
       </span>
     </PressDragMenu>
-    {unavailable || perParagraphUnavailable
-      ? <p className="m-0 w-full text-xs text-fg/muted">Available after the app database is reloaded.</p> : null}
   </section>;
 }

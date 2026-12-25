@@ -74,7 +74,7 @@ export interface ThreadListRowContext {
   isShiftPressed: boolean;
   logicalProjects?: readonly WorkbenchLogicalProject[];
   /** Lands dragged references and dropped files on rows; absent where rows take no drops. */
-  references?: Pick<ReturnType<typeof useReferenceLanding>, "canLandOn" | "onFiles" | "onThread">;
+  references?: Pick<ReturnType<typeof useReferenceLanding>, "onFiles" | "onThread">;
   projectHref: (route: WorkbenchRoute) => string | undefined;
   projectsById: ReadonlyMap<string, WorkbenchProjectOption | WorkbenchLogicalProject>;
   readRowForPayload: (payload: WorkbenchThreadRowDragPayload) => WorkbenchLogicalThreadRow | undefined;
@@ -246,7 +246,6 @@ export default function WorkbenchThreadListRow({
   const referenceDropTarget = readOnly || !landing || (target.kind !== "draft" && target.kind !== "provider") ? null : (
     <WorkbenchThreadComposerDropTarget
       activePayload={activeDragPayload}
-      canLand={landing.canLandOn}
       onDrop={(reference) => {
         void landing.onThread(ProjectIdSchema.parse(entryProjectId), target, reference).catch(error => {
           const message = error instanceof Error ? error.message.slice(0, 500) : "Unable to drop onto the thread.";

@@ -7,7 +7,6 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
-import appStateReleases from "workbench-shared/state/workbench-app-state-releases";
 import {
   getWorkbenchLiveCommittedGitCommitKeys,
   workbenchThreadGitCommitKey,
@@ -178,7 +177,7 @@ export default function ThreadGitArcProposalList({
   standalone?: boolean;
 }) {
   const daemon = useWorkbenchDaemonClient();
-  const [open, persistOpen] = useWorkbenchGlobalPreference("threadGitArcProposalsOpen", true, appStateReleases.threadGitArcProposalsOpen.version);
+  const [open, persistOpen] = useWorkbenchGlobalPreference("threadGitArcProposalsOpen", true);
   const [committingAll, setCommittingAll] = useState(false);
   const [showAllLayers, setShowAllLayers] = useState(false);
   const pendingIdsOf = (values: typeof proposals) => values

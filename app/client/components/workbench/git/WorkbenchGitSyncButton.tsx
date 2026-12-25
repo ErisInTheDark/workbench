@@ -2,7 +2,6 @@
 "use client";
 
 import type { ReactNode } from "react";
-import appStateReleases from "workbench-shared/state/workbench-app-state-releases";
 import type { GitPeerPullMode, GitPeerSyncMode } from "workbench-shared/workbench/git/git-peer-contracts";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import PrimaryButton from "../../ui/PrimaryButton";
@@ -11,7 +10,6 @@ import ContextMenuCapability from "../ContextMenuCapability";
 import type { WorkbenchContextMenuDefinition } from "../WorkbenchContextMenuContext";
 import { useNonTextInputShiftKey } from "../use-non-text-input-shift-key";
 import { useSettings } from "../use-settings";
-import { useWorkbenchClientState } from "../workbench-client-state-context";
 import { GitFastForwardIcon, GitMergeIcon, GitRebaseIcon } from "../workbench-icons";
 
 type SyncMode = GitPeerPullMode;
@@ -34,7 +32,6 @@ export default function WorkbenchGitSyncButton({
 }) {
   // The folder's project may override the sync mode; until the project is known the setting is unavailable.
   const settings = useSettings.forLocation(location);
-  const schemaReady = useWorkbenchClientState(state => state.schemaVersion >= appStateReleases.gitPeerSyncMode.version);
   const shift = useNonTextInputShiftKey({ allowWhileTextInputFocused: true });
   const defaultMode = settings.get("gitPeerSyncMode");
   const alternate: GitPeerSyncMode = defaultMode === "merge" ? "rebase" : "merge";
@@ -51,7 +48,7 @@ export default function WorkbenchGitSyncButton({
       onSelect: () => transfer(mode),
     })),
   };
-  const unavailable = available ? null : !schemaReady ? "App database reload needed" : "Loading project";
+  const unavailable = available ? null : "Loading project";
   return <span className="inline-flex shrink-0" {...tooltipFor(tooltip(selected, unavailable), { interactive: true, placement: "top" })}>
     <ContextMenuCapability menu={menu}>
       <PrimaryButton shape="compact" className={className} disabled={blocked} pendingHalo={busyMode !== null}

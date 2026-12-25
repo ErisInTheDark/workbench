@@ -8,7 +8,6 @@ import type WorkbenchDaemonClient from "workbench-shared/workbench/daemon/Workbe
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import { createVoiceConfiguration, readVoiceModelSelection, type VoiceModelSelection } from "workbench-shared/workbench/voice/voice-session-contract";
 import type WorkbenchClientStateController from "../state/WorkbenchClientStateController";
-import appStateReleases from "workbench-shared/state/workbench-app-state-releases";
 import { WorkbenchRpcRequestInterruptedError } from "workbench-shared/workbench/WorkbenchRpcSocketClient";
 
 export interface VoiceSettingsSnapshot {
@@ -19,7 +18,6 @@ export interface VoiceSettingsSnapshot {
   catalogues: Partial<Record<WorkbenchHarness, readonly WorkbenchModelOption[]>>;
   cataloguesLoading: boolean;
   inputEnabled: boolean;
-  canToggle: boolean;
   recordAudio: boolean;
 }
 
@@ -27,7 +25,7 @@ export default class VoiceSettingsController {
   private snapshot: VoiceSettingsSnapshot = {
     selection: null, status: "loading", error: "",
     catalogues: {}, cataloguesLoading: false,
-    inputEnabled: true, canToggle: false, recordAudio: false,
+    inputEnabled: true, recordAudio: false,
   };
   private readonly listeners = new Set<() => void>();
   private disposed = false;
@@ -101,8 +99,8 @@ export default class VoiceSettingsController {
     }
   }
   async setEnabled(enabled: boolean) {
-    if (!this.preferences || !this.snapshot.canToggle) {
-      this.failConfiguration(this.configurationRevision, new Error("Reload the app database to enable browser voice preferences."));
+    if (!this.preferences) {
+      this.failConfiguration(this.configurationRevision, new Error("Voice preferences are unavailable."));
       return;
     }
     try {
@@ -168,10 +166,7 @@ export default class VoiceSettingsController {
 
   private acceptPreference() {
     const record = this.preferences?.records("globalPreference").find(record => record.preference.key === "voiceInputEnabled");
-    this.publish({
-      inputEnabled: record?.preference.value !== false,
-      canToggle: (this.preferences?.getSnapshot().schemaVersion ?? 0) >= appStateReleases.voiceInputEnabled.version,
-    });
+    this.publish({ inputEnabled: record?.preference.value !== false });
   }
 
   private current(revision: number) { return !this.disposed && revision === this.configurationRevision; }

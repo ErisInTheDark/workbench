@@ -2,7 +2,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import appStateReleases from "workbench-shared/state/workbench-app-state-releases";
 import type { WorkbenchLogicalProject } from "workbench-shared/types";
 import { DaemonIdSchema, DraftIdSchema, LogicalProjectIdSchema, ProjectIdSchema, ThreadReferenceSchema } from "workbench-shared/workbench/identity";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
@@ -18,9 +17,6 @@ import { useSettings } from "./use-settings";
 
 function fixture() {
   const state = new WorkbenchClientStateController({ mode: "memory" });
-  const readSnapshot = state.getSnapshot;
-  state.getSnapshot = () => ({ ...readSnapshot(),
-    schemaVersion: Math.max(...Object.values(appStateReleases).map(release => release.version)) });
   const daemonId = DaemonIdSchema.parse("00000000-0000-4000-8000-000000000001");
   const locations = ["alpha", "beta"].map(name => ({ daemonId, projectId: ProjectIdSchema.parse(name) }));
   const projects: WorkbenchLogicalProject[] = locations.map((location, index) => ({

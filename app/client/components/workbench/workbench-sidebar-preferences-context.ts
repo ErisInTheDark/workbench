@@ -57,15 +57,14 @@ useWorkbenchSidebarPreferences.global = function useWorkbenchGlobalSidebarPrefer
   const controller = useWorkbenchClientStateController();
   const preferences = useWorkbenchClientState(state =>
     readWorkbenchGlobalSidebarPreferences(state.daemonRegistrationId, state.records));
-  const schemaVersion = useWorkbenchClientState(state => state.schemaVersion);
   const set = useCallback(<Key extends keyof WorkbenchGlobalSidebarPreferences>(
     key: Key,
     value: WorkbenchGlobalSidebarPreferences[Key],
   ) => {
     if (preferences[key] === value) return;
-    void writeWorkbenchGlobalSidebarPreference(controller, schemaVersion, key, value).catch((error) => {
+    void writeWorkbenchGlobalSidebarPreference(controller, key, value).catch((error) => {
       console.error("Workbench global sidebar preference persistence failed.", error);
     });
-  }, [schemaVersion, controller, preferences]);
+  }, [controller, preferences]);
   return useMemo(() => ({ preferences, set }), [preferences, set]);
 };

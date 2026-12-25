@@ -45,7 +45,6 @@ export default function WorkbenchSidebarPreferencesProvider({
     readWorkbenchProjectSidebarPreferences(state.daemonRegistrationId, projectId, state.records));
   const openFolders = useWorkbenchClientState(state =>
     readWorkbenchSidebarOpenFolders(state.daemonRegistrationId, state.records));
-  const schemaVersion = useWorkbenchClientState(state => state.schemaVersion);
   const globalPreferences = useWorkbenchSidebarPreferences.global();
   const [displayState, setDisplayState] = useState<WorkbenchSidebarDisplayState>({
     panel: "threads",
@@ -99,7 +98,7 @@ export default function WorkbenchSidebarPreferencesProvider({
           });
         };
         const write = key === "projectsOpen"
-          ? writeWorkbenchGlobalSidebarPreference(controller, schemaVersion, key, open)
+          ? writeWorkbenchGlobalSidebarPreference(controller, key, open)
           : writeWorkbenchProjectSidebarPreference(controller, projectId, key, open);
         void write.then(clear, error => {
           clear();
@@ -107,7 +106,7 @@ export default function WorkbenchSidebarPreferencesProvider({
         });
       }
     },
-    [schemaVersion, controller, preferences, projectId],
+    [controller, preferences, projectId],
   );
   const openFolderKeys = useMemo(() => new Set(openFolders.map(folder => folder.key)), [openFolders]);
   const setFolderOpen = useCallback<WorkbenchSidebarPreferencesValue["setFolderOpen"]>((folderProjectId, folderId, open) => {

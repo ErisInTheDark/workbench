@@ -43,7 +43,6 @@ export function conformWorkbenchClientStateResponse(
     "rows",
     "registrations",
     "projectAliases",
-    "schemaVersion",
   ]);
   for (const key of Object.keys(value)) {
     if (!knownRootKeys.has(key)) repairedPaths.push([key]);
@@ -56,7 +55,6 @@ export function conformWorkbenchClientStateResponse(
   }
   const revision = value.revision;
   const oldestAvailableRevision = value.oldestAvailableRevision;
-  const schemaVersion = value.schemaVersion ?? 0;
   if (!Number.isSafeInteger(revision) || (revision as number) < 0) {
     issues.push(invalidValue(["revision"]));
   }
@@ -66,11 +64,6 @@ export function conformWorkbenchClientStateResponse(
     || (Number.isSafeInteger(revision) && (oldestAvailableRevision as number) > (revision as number))
   ) {
     issues.push(invalidValue(["oldestAvailableRevision"]));
-  }
-  if (!Number.isSafeInteger(schemaVersion) || (schemaVersion as number) < 0) {
-    issues.push(invalidValue(["schemaVersion"]));
-  } else if (!Object.hasOwn(value, "schemaVersion")) {
-    repairedPaths.push(["schemaVersion"]);
   }
   const registrations = value.registrations === undefined
     ? null : z.array(WorkbenchDaemonRegistrationSchema).safeParse(value.registrations);
@@ -117,7 +110,6 @@ export function conformWorkbenchClientStateResponse(
       rows: rows as WorkbenchClientStateRows,
       ...(registrations?.success ? { registrations: registrations.data } : {}),
       ...(aliases.success ? { projectAliases: aliases.data } : {}),
-      schemaVersion: schemaVersion as number,
     },
     repairedPaths,
     success: true,

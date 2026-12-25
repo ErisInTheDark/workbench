@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchClientStateControllerOptions: workspace facts, browser identity and attachment transport.
- * - WorkbenchClientStateSnapshot: immutable browser projection, app-state schema capability, and visible failure.
+ * - WorkbenchClientStateSnapshot: immutable browser projection, whether it has loaded, and visible failure.
  * - default WorkbenchClientStateController: own app-state facts, optimistic edits, browser identity, draft attachment
  *   uploads, and resolving saved attachments into sendable input.
  */
@@ -39,18 +39,17 @@ export interface WorkbenchClientStateSnapshot {
   attachmentsAsUrls: boolean;
   daemonRegistrationId: string;
   error: string;
+  /** Whether the app's state has arrived; memory state is loaded from the start. */
+  loaded: boolean;
   records: readonly WorkbenchClientStateRecord[];
   registrations: readonly WorkbenchDaemonRegistration[];
   revision: number;
-  schemaVersion: number;
 }
 
 export interface WorkbenchClientStateControllerOptions {
   browserStateId?: string;
   fetcher?: typeof fetch;
   mode?: "workspace" | "memory";
-  /** Memory mode only: the app-state schema its records may use; without it every schema-gated feature stays off. */
-  schemaVersion?: number;
   workspace?: WorkbenchWorkspaceClient;
 }
 
@@ -93,26 +92,24 @@ export default class WorkbenchClientStateController {
   #revision = 0;
   #snapshotRevision = 0;
   #registrations: WorkbenchClientStateSnapshot["registrations"] = [];
-  #schemaVersion = 0;
+  #loaded: boolean;
   #attachmentsAsUrls = false;
-  #snapshot: WorkbenchClientStateSnapshot = {
-    attachmentsAsUrls: false,
-    daemonRegistrationId: "memory",
-    error: "",
-    records: [],
-    registrations: [],
-    revision: 0,
-    schemaVersion: 0,
-  };
+  #snapshot: WorkbenchClientStateSnapshot;
 
   constructor(options: WorkbenchClientStateControllerOptions = {}) {
     this.#browserStateId = options.browserStateId;
     this.#workspace = options.workspace ?? null;
     this.#mode = options.mode ?? (options.workspace ? "workspace" : "memory");
-    if (this.#mode === "memory" && options.schemaVersion !== undefined) {
-      this.#schemaVersion = options.schemaVersion;
-      this.#snapshot = { ...this.#snapshot, schemaVersion: options.schemaVersion };
-    }
+    this.#loaded = this.#mode === "memory";
+    this.#snapshot = {
+      attachmentsAsUrls: false,
+      daemonRegistrationId: "memory",
+      error: "",
+      loaded: this.#loaded,
+      records: [],
+      registrations: [],
+      revision: 0,
+    };
     const fetcher = options.fetcher ?? globalThis.fetch;
     this.#fetcher = (input, init) => fetcher.call(globalThis, input, init);
   }
@@ -414,7 +411,7 @@ export default class WorkbenchClientStateController {
         this.#threadAliases.set(source.daemonRegistrationId, source.threads);
         this.#projectAliases.set(source.daemonRegistrationId, source.projects);
       }
-      this.#schemaVersion = response.schemaVersion ?? 0;
+      this.#loaded = true;
       this.#attachmentsAsUrls = response.attachmentsAsUrls === true;
     }
     if (response.kind === "snapshot") {
@@ -454,10 +451,10 @@ export default class WorkbenchClientStateController {
       attachmentsAsUrls: this.#attachmentsAsUrls,
       daemonRegistrationId: this.#daemonRegistrationId,
       error: this.#error,
+      loaded: this.#loaded,
       records: [...projectedRecords.values()].map((record) => this.#projectIdentity(record)),
       registrations: this.#registrations,
       revision: this.#revision,
-      schemaVersion: this.#schemaVersion,
     };
     if (areDeeplyEqual(this.#snapshot, next)) return;
     this.#snapshot = next;

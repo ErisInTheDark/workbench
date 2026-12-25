@@ -44,14 +44,6 @@ test("feedback and update issues attach to the target draft and seed new threads
   assert.deepEqual(ReferenceLanding.newThread(feedback), { references: [feedback] });
 });
 
-test("only drops stored as draft references need app state that keeps them", () => {
-  assert.equal(ReferenceLanding.canLandOn(feedback, thread, false), false);
-  assert.equal(ReferenceLanding.canLandOn(issue, draft, false), false);
-  assert.equal(ReferenceLanding.canLandOn(todo, thread, false), true);
-  assert.equal(ReferenceLanding.canLandOn(todo, draft, false), true);
-  assert.equal(ReferenceLanding.canLandOn(feedback, thread, true), true);
-});
-
 test("prompt blocks chain as separate bubbles, after typed text too", () => {
   const once = appendPromptBlock("", "first");
   assert.equal(once, "first\n\n=====\n\n");

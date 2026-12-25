@@ -27,7 +27,6 @@ export default function WorkbenchSettingsRadioTable({
 }) {
   const settings = useSettings(logicalProjectId);
   const report = (error: Error) => onError(error.message);
-  const unavailable = keys.some(key => settings.unavailable(key));
   return (
     <section className="space-y-2 py-3">
       {title ? <div>
@@ -43,14 +42,13 @@ export default function WorkbenchSettingsRadioTable({
               <tr key={key} className="border-t border-fg/6 first:border-t-0">
                 <th scope="row" className="py-2 pr-4 text-left align-middle font-medium text-text">
                   {definition.label}
-                  <span className="block text-detail font-normal text-fg/muted">{definition.description}</span>
+                  {definition.description ? <span className="block text-detail font-normal text-fg/muted">{definition.description}</span> : null}
                 </th>
                 <td className="w-0 whitespace-nowrap py-2 text-right align-middle">
                   <span className="inline-flex items-center gap-1">
                     <RadioRow<string>
                       ariaLabel={title ? `${title}: ${definition.label}` : definition.label}
                       size="comfortable"
-                      disabled={unavailable}
                       onChange={next => { void settings.set(key, next as never).catch(report); }}
                       options={(definition.options ?? []).map(option => ({
                         label: option.label, tooltip: option.description, value: String(option.value),
@@ -58,7 +56,7 @@ export default function WorkbenchSettingsRadioTable({
                       value={String(value)}
                     />
                     {settings.overridden(key) ? (
-                      <IconButton type="button" display="hover-border" size="small" disabled={unavailable}
+                      <IconButton type="button" display="hover-border" size="small"
                         label={`Reset ${definition.label} to global`} onClick={() => { void settings.reset(key).catch(report); }}>
                         <ResetIcon size={16} />
                       </IconButton>
@@ -70,7 +68,6 @@ export default function WorkbenchSettingsRadioTable({
           })}
         </tbody>
       </table>
-      {unavailable ? <p className="m-0 text-xs text-fg/muted">Available after the app database is reloaded.</p> : null}
     </section>
   );
 }

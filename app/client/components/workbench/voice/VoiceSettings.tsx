@@ -39,9 +39,8 @@ function VoiceInputToggle({ controller }: { controller: VoiceSettingsController 
   const state = useSnapshot(controller);
   return <div className="py-1">
     <OptionCard label="Voice input" description="Dictate into editors and composers."
-      isChecked={state.inputEnabled} isSingleChoice={false} disabled={!state.canToggle}
+      isChecked={state.inputEnabled} isSingleChoice={false}
       onClick={() => { void controller.setEnabled(!state.inputEnabled); }} />
-    {!state.canToggle ? <p className="m-0 px-3 pt-1 text-xs text-fg/muted">Reload the app database to save voice preferences.</p> : null}
   </div>;
 }
 

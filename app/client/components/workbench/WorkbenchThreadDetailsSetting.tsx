@@ -145,17 +145,16 @@ function StatusTabs({ onPick, picked }: { onPick: (status: ThreadDetailStatus) =
 }
 
 /** How a closed folder's header draws: like a thread with its details, or one quiet heading line without them. */
-function FolderHeaderPicker({ disabled, onError }: { disabled: boolean; onError: (message: string) => void }) {
+function FolderHeaderPicker({ onError }: { onError: (message: string) => void }) {
   const settings = useSettings(null);
   const folderHeader = settings.get("sidebarFolderHeader");
   const setFolderHeader = (value: WorkbenchSidebarFolderHeader) => {
     void settings.set("sidebarFolderHeader", value).catch((error: Error) => onError(error.message));
   };
-  disabled ||= settings.unavailable("sidebarFolderHeader");
   return (
     <div aria-label="Folder header" className="flex flex-wrap gap-1.5" role="radiogroup">
       {FOLDER_HEADERS.map(([id, name]) => (
-        <ChoicePill aria-checked={folderHeader === id} disabled={disabled} key={id} look={{ kind: "option", size: "comfortable", idle: "outline" }}
+        <ChoicePill aria-checked={folderHeader === id} key={id} look={{ kind: "option", size: "comfortable", idle: "outline" }}
           onClick={() => setFolderHeader(id)} role="radio" selected={folderHeader === id}>
           <span>{name}</span>
         </ChoicePill>
@@ -164,8 +163,7 @@ function FolderHeaderPicker({ disabled, onError }: { disabled: boolean; onError:
   );
 }
 
-function SurfaceEditor({ disabled, hidden, label, onChange, onError, surface }: {
-  disabled: boolean;
+function SurfaceEditor({ hidden, label, onChange, onError, surface }: {
   hidden: readonly ThreadDetailHidden[];
   /** Null when a surrounding tab row already names the display. */
   label: string | null;
@@ -181,7 +179,7 @@ function SurfaceEditor({ disabled, hidden, label, onChange, onError, surface }: 
   return (
     <div className="flex w-full flex-col gap-2">
       {label ? <h4 className="m-0 text-sm font-medium text-text">{label}</h4> : null}
-      {surface === "folders" ? <FolderHeaderPicker disabled={disabled} onError={onError} /> : null}
+      {surface === "folders" ? <FolderHeaderPicker onError={onError} /> : null}
       {heading ? (
         <div className="min-w-0 rounded-[0.8rem] border border-fg-alpha/16 bg-fg/3 p-3">
           <Sample heading hidden={new Set()} status={picked} surface={surface} />
@@ -201,7 +199,6 @@ function SurfaceEditor({ disabled, hidden, label, onChange, onError, surface }: 
                     return (
                       <ChoicePill
                         aria-pressed={shown}
-                        disabled={disabled}
                         key={id}
                         look={{ kind: "option", size: "comfortable", idle: "outline" }}
                         onClick={() => onChange(ThreadDetails.toggle(hidden, { detail: id, status, surface }))}
@@ -224,10 +221,8 @@ function SurfaceEditor({ disabled, hidden, label, onChange, onError, surface }: 
   );
 }
 
-/** Sidebar rows and folders as one editor, a tab each; folders stay read-only until the app database can store them. */
-function SidebarSurfaces({ disabled, foldersDisabled, hidden, onChange, onError }: {
-  disabled: boolean;
-  foldersDisabled: boolean;
+/** Sidebar rows and folders as one editor, a tab each. */
+function SidebarSurfaces({ hidden, onChange, onError }: {
   hidden: readonly ThreadDetailHidden[];
   onChange: (hidden: ThreadDetailHidden[]) => void;
   onError: (message: string) => void;
@@ -244,7 +239,7 @@ function SidebarSurfaces({ disabled, foldersDisabled, hidden, onChange, onError 
           </Tab>
         ))}
       </div>
-      <SurfaceEditor disabled={surface === "folders" ? foldersDisabled : disabled} hidden={hidden} key={surface} label={null}
+      <SurfaceEditor hidden={hidden} key={surface} label={null}
         onChange={onChange} onError={onError} surface={surface} />
     </div>
   );
@@ -253,18 +248,15 @@ function SidebarSurfaces({ disabled, foldersDisabled, hidden, onChange, onError 
 export default function WorkbenchThreadDetailsSetting({ onError }: { onError: (message: string) => void }) {
   const settings = useSettings(null);
   const hidden = settings.get("threadDetailsHidden");
-  const unavailable = settings.unavailable("threadDetailsHidden");
-  const foldersUnavailable = unavailable || settings.unavailable("sidebarFolderHeader");
   const save = (next: ThreadDetailHidden[]) => { void settings.set("threadDetailsHidden", next).catch((error: Error) => onError(error.message)); };
   return (
     <section className="@container/thread-details flex min-w-0 flex-col items-start gap-4 py-3">
       <div className="flex flex-col gap-0.5">
         <h3 className="m-0 text-sm font-semibold text-text">{definition.label}</h3>
-        <p className="m-0 text-detail text-fg/muted">{definition.description}</p>
+        {definition.description ? <p className="m-0 text-detail text-fg/muted">{definition.description}</p> : null}
       </div>
-      <SidebarSurfaces disabled={unavailable} foldersDisabled={foldersUnavailable} hidden={hidden} onChange={save} onError={onError} />
-      <SurfaceEditor disabled={unavailable} hidden={hidden} label={SURFACE_LABELS.subagentTabs} onChange={save} onError={onError} surface="subagentTabs" />
-      {foldersUnavailable ?<p className="m-0 w-full text-xs text-fg/muted">Available after the app database is reloaded.</p> : null}
+      <SidebarSurfaces hidden={hidden} onChange={save} onError={onError} />
+      <SurfaceEditor hidden={hidden} label={SURFACE_LABELS.subagentTabs} onChange={save} onError={onError} surface="subagentTabs" />
     </section>
   );
 }

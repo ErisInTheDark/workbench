@@ -36,8 +36,6 @@ function harness(configured = true) {
     },
   } as unknown as WorkbenchDaemonClient;
   const preferences = new WorkbenchClientStateController();
-  const snapshot = preferences.getSnapshot;
-  preferences.getSnapshot = () => ({ ...snapshot(), schemaVersion: 13 });
   const client = new WorkbenchVoiceClient(daemon, "/voice.js", preferences, options => {
     captures.push(options);
     return ({

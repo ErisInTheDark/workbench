@@ -23,7 +23,6 @@ import {
 import ThreadStore, { EMPTY_THREAD_STORE_STATE, type ThreadStoreActions } from "../../workbench/thread/ThreadStore";
 import WorkbenchClientStateProvider from "./WorkbenchClientStateProvider";
 import { WorkbenchClientStateContext } from "./workbench-client-state-context";
-import appStateReleases from "workbench-shared/state/workbench-app-state-releases";
 import WorkbenchComposerDraftPresenceProvider from "./WorkbenchComposerDraftPresenceProvider";
 import WorkbenchClientProvider from "./WorkbenchClientProvider";
 import WorkbenchSidebarPreferencesProvider from "./WorkbenchSidebarPreferencesProvider";
@@ -152,15 +151,9 @@ function renderThreads(
   options: {
     attachedDaemonId?: string;
     logicalThreads?: readonly WorkbenchLogicalThreadRow[];
-    /** App state at a schema version that stores composer references. */
-    referencesSupported?: boolean;
   } = {},
 ) {
   const clientState = showingEveryDetail(new WorkbenchClientStateController({ mode: "memory" }));
-  if (options.referencesSupported) {
-    const snapshot = { ...clientState.getSnapshot(), schemaVersion: appStateReleases.composerDraftReferences.version };
-    Object.assign(clientState, { getSnapshot: () => snapshot });
-  }
   const projectId = fixtureIdentitySchemas.ProjectIdSchema.parse("project");
   const threadSidebar = new ThreadSidebarClient({ onChange: () => {}, remove: async () => {} });
   threadSidebar.acceptListing({
@@ -225,23 +218,16 @@ test("dragged references target writable threads other than their source", () =>
     observedOnly,
     rootPath: "C:/repo",
   });
-  const render = (observedOnly: boolean) => renderThreads([entry], payload, {}, {
+  const render = (drag: WorkbenchDragPayload, observedOnly = false) => renderThreads([entry], drag, {}, {
     attachedDaemonId: daemonId,
     logicalThreads: [row(observedOnly)],
-    referencesSupported: true,
   });
 
   const target = /data-thread-reference-drop-target="true"/u;
-  assert.match(render(false), target);
-  assert.doesNotMatch(render(true), target);
-  // App state too old to store composer references cannot take feedback into a draft...
-  const oldAppState = (drag: WorkbenchDragPayload) => renderThreads([entry], drag, {}, {
-    attachedDaemonId: daemonId, logicalThreads: [row(false)],
-  });
-  assert.doesNotMatch(oldAppState(payload), target);
-  // ...but a todo becomes the thread's own todo, which needs no draft storage; it is never offered back to its own thread.
-  assert.match(oldAppState(todo("elsewhere")), target);
-  assert.doesNotMatch(oldAppState(todo("feedback-target")), target);
+  assert.match(render(payload), target);
+  assert.doesNotMatch(render(payload, true), target);
+  assert.match(render(todo("elsewhere")), target);
+  assert.doesNotMatch(render(todo("feedback-target")), target);
 });
 
 function renderHomeThreads({

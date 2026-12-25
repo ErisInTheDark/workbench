@@ -21,7 +21,7 @@ import { useWorkbenchClientController } from "./workbench-client-context";
 export default function useReferenceLanding() {
   const drafts = useComposer.references();
   const client = useWorkbenchClientController();
-  const { appendText, attach, attachFiles, canAttach } = drafts;
+  const { appendText, attach, attachFiles } = drafts;
   const portsFor = useCallback((ownerProjectId: string): ReferenceLandingPorts => ({
     addTodo: async (threadId, text, required) => {
       const workspace = client.mounted?.workspace;
@@ -43,13 +43,11 @@ export default function useReferenceLanding() {
     if (refused.length) throw new Error(refused.join(" "));
   }, [attachFiles, client]);
   return useMemo(() => ({
-    canLandOn: (reference: WorkbenchDraggedReference, target: ReferenceLandingTarget) =>
-      ReferenceLanding.canLandOn(reference, target, canAttach),
     onThread: (ownerProjectId: string, target: ReferenceLandingTarget, reference: WorkbenchDraggedReference) =>
       ReferenceLanding.onThread(reference, target, portsFor(ownerProjectId)),
     onFiles,
     /** Leaves the reference for the project's new-thread composer; the caller then opens it. */
     seedNewThread: (projectId: string, reference: WorkbenchDraggedReference) =>
       seedNewThread(projectId, ReferenceLanding.newThread(reference)),
-  }), [canAttach, onFiles, portsFor]);
+  }), [onFiles, portsFor]);
 }

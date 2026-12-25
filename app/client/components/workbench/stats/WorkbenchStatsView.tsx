@@ -6,7 +6,6 @@
  */
 import { useContext, useEffect, useLayoutEffect, useState, type ComponentType } from "react";
 
-import appStateReleases from "workbench-shared/state/workbench-app-state-releases";
 import type { WorkbenchProjectOption } from "workbench-shared/types";
 import type { WorkbenchStatsTab } from "workbench-shared/workbench/navigation/workbench-route";
 import { useWorkbenchGlobalPreference } from "../workbench-client-state-context";
@@ -41,9 +40,8 @@ export default function WorkbenchStatsView({ onAddressFeedback, projects, scope,
   const workspace = useContext(WorkbenchWorkspaceContext);
   const store = useStats.store();
   const [actionError, setActionError] = useState("");
-  const since = appStateReleases.statsPreferences.version;
-  const [range, saveRange] = useWorkbenchGlobalPreference("statsRange", DEFAULT_STATS_PREFERENCES.range, since);
-  const [pricing, savePricing] = useWorkbenchGlobalPreference("statsPricing", DEFAULT_STATS_PREFERENCES.pricing, since);
+  const [range, saveRange] = useWorkbenchGlobalPreference("statsRange", DEFAULT_STATS_PREFERENCES.range);
+  const [pricing, savePricing] = useWorkbenchGlobalPreference("statsPricing", DEFAULT_STATS_PREFERENCES.pricing);
 
   // Panels lease sections during render-time subscription, so app facts must land before they paint.
   useLayoutEffect(() => {

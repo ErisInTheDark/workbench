@@ -5,7 +5,6 @@
 "use client";
 
 import { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
-import appStateReleases from "workbench-shared/state/workbench-app-state-releases";
 import type { LogicalProjectId } from "workbench-shared/workbench/identity";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
@@ -28,32 +27,12 @@ import { useWorkbenchClientStateController } from "./workbench-client-state-cont
 import { useWorkbenchClientController, type WorkbenchClientController } from "./workbench-client-context";
 import { useProjects } from "./use-projects";
 
-/** Settings whose app-state rows arrived after logical-project preferences; older databases cannot store them. */
-const KEY_RELEASES: Partial<Record<WorkbenchSettingKey, number>> = {
-  agentNames: appStateReleases.agentNames.version,
-  confirmHolds: appStateReleases.confirmHolds.version,
-  sidebarFolderHeader: appStateReleases.sidebarFolders.version,
-  gitPeerSyncMode: appStateReleases.gitPeerSyncMode.version,
-  markTags: appStateReleases.markTags.version,
-  openMarkdownFilesWith: appStateReleases.fileOpenDestinations.version,
-  openOtherFilesWith: appStateReleases.fileOpenDestinations.version,
-  openSvgFilesWith: appStateReleases.fileOpenDestinations.version,
-  threadAnimationStyle: appStateReleases.threadAnimationStyle.version,
-  threadAnimationPerParagraph: appStateReleases.threadAnimationPerParagraph.version,
-  threadCodeDetails: appStateReleases.threadCodeDetails.version,
-  threadDetailsHidden: appStateReleases.threadDetailsHidden.version,
-  threadModeDenials: appStateReleases.threadHiddenDetails.version,
-  threadUnknownToolCalls: appStateReleases.threadHiddenDetails.version,
-  userName: appStateReleases.userName.version,
-};
-
 function useBoundSettings(logicalProjectId: LogicalProjectId | null, unresolved = false) {
   const controller = useWorkbenchClientStateController();
   const select = useCallback(() => {
     const state = controller.getSnapshot();
     const project = readLogicalProjectWorkbenchSettings(logicalProjectId, state.records);
-    return { project, values: resolveWorkbenchSettings(readGlobalWorkbenchSettings(state.records), project),
-      schemaVersion: state.schemaVersion };
+    return { project, values: resolveWorkbenchSettings(readGlobalWorkbenchSettings(state.records), project) };
   }, [controller, logicalProjectId]);
   const retained = useRef<ReturnType<typeof select> | null>(null);
   const read = useCallback(() => {
@@ -63,16 +42,15 @@ function useBoundSettings(logicalProjectId: LogicalProjectId | null, unresolved 
   }, [select]);
   const snapshot = useSyncExternalStore(controller.subscribe, read, read);
   // Global-only settings ignore the bound project: they always read and write the global value.
-  const unavailable = useCallback((key: WorkbenchSettingKey) => snapshot.schemaVersion < (KEY_RELEASES[key] ?? 0) || (!isWorkbenchGlobalOnlySettingKey(key)
-    && (unresolved || snapshot.schemaVersion < (logicalProjectId ? appStateReleases.logicalProjectPreferences.version : 0))),
-  [logicalProjectId, snapshot.schemaVersion, unresolved]);
+  const unavailable = useCallback((key: WorkbenchSettingKey) => unresolved && !isWorkbenchGlobalOnlySettingKey(key),
+    [unresolved]);
   return useMemo(() => ({
     projectId: logicalProjectId,
     get<K extends WorkbenchSettingKey>(key: K): WorkbenchGlobalSettings[K] { return snapshot.values[key]; },
     overridden: (key: WorkbenchSettingKey) => !isWorkbenchGlobalOnlySettingKey(key) && Boolean(logicalProjectId && snapshot.project[key].enabled),
     unavailable,
     async set<K extends WorkbenchSettingKey>(key: K, value: WorkbenchGlobalSettings[K]) {
-      if (unavailable(key)) throw new Error("The settings owner or schema is unavailable.");
+      if (unavailable(key)) throw new Error("The settings owner is unavailable.");
       // The guard narrows the key but not the value read through it; a project key's value is a project value.
       await (logicalProjectId && !isWorkbenchGlobalOnlySettingKey(key)
         ? writeLogicalProjectWorkbenchSetting(controller, logicalProjectId, key, {
@@ -81,7 +59,7 @@ function useBoundSettings(logicalProjectId: LogicalProjectId | null, unresolved 
         : writeGlobalWorkbenchSetting(controller, key, value));
     },
     async reset(key: WorkbenchSettingKey) {
-      if (unavailable(key)) throw new Error("The settings owner or schema is unavailable.");
+      if (unavailable(key)) throw new Error("The settings owner is unavailable.");
       if (!logicalProjectId || isWorkbenchGlobalOnlySettingKey(key)) return;
       const project = readLogicalProjectWorkbenchSettings(logicalProjectId, controller.getSnapshot().records);
       await writeLogicalProjectWorkbenchSetting(controller, logicalProjectId, key, { ...project[key], enabled: false });

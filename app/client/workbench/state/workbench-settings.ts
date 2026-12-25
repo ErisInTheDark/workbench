@@ -313,7 +313,6 @@ function normalizeProjectTimeGroupCount(value: unknown) {
 }
 
 const WORKBENCH_GLOBAL_SIDEBAR_PROJECT_ID = "";
-const WORKBENCH_GLOBAL_SIDEBAR_SCHEMA_VERSION = 4;
 
 function applyWorkbenchGlobalSidebarPreference(
   preferences: WorkbenchGlobalSidebarPreferences,
@@ -354,22 +353,12 @@ export async function writeWorkbenchGlobalSidebarPreference<
   Key extends keyof WorkbenchGlobalSidebarPreferences,
 >(
   controller: WorkbenchClientStateController,
-  schemaVersion: number,
   key: Key,
   value: WorkbenchGlobalSidebarPreferences[Key],
 ) {
   const normalizedValue = key === "projectTimeGroupCount"
     ? normalizeProjectTimeGroupCount(value)
     : value;
-  if (schemaVersion < WORKBENCH_GLOBAL_SIDEBAR_SCHEMA_VERSION) {
-    await controller.put({
-      daemonRegistrationId: controller.daemonRegistrationId,
-      kind: "sidebarPreference",
-      preference: { key, value: normalizedValue } as WorkbenchSidebarPreference,
-      projectId: WORKBENCH_GLOBAL_SIDEBAR_PROJECT_ID,
-    });
-    return;
-  }
   await controller.put({
     kind: "globalPreference",
     preference: { key, value: normalizedValue },

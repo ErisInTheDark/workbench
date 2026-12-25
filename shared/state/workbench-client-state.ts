@@ -26,7 +26,6 @@
  * - WorkbenchClientStateRows: schema-derived wire rows.
  * - createEmptyWorkbenchClientStateRows: one empty row list per admitted app-state table.
  * - WorkbenchClientStateResponse: versioned snapshots and deltas.
- * - WORKBENCH_LAST_PROJECT_SELECTION_SCHEMA_VERSION: minimum server schema supporting ordered launch selection.
  * - WORKBENCH_BROWSER_STATE_HEADER: browser namespace header.
  * - isWorkbenchBrowserStateId: validate browser namespace.
  * - workbenchClientStateMutationPath: route for a record kind.
@@ -39,7 +38,6 @@
  * - hiddenLimitAllowance records: model allowances, by provider and lower-cased model name, this browser hides from usage surfaces.
  */
 import { appStateClientTables } from "./workbench-app-state-schema.ts";
-import appStateReleases from "./workbench-app-state-releases.ts";
 import type { SelectRow } from "../database/schema/schema-definition.ts";
 import type { WorkbenchThreadComposerAttachmentDraft } from "../types.ts";
 import { z } from "workbench-shared/schema";
@@ -260,9 +258,6 @@ export type WorkbenchClientStateIdentity =
   | { kind: "lastProjectSelection" }
   | { kind: "lastLaunchTarget" };
 
-export const WORKBENCH_LAST_PROJECT_SELECTION_SCHEMA_VERSION =
-  appStateReleases.lastProjectSelection.version;
-
 export function readWorkbenchLaunchSelection(
   records: readonly WorkbenchClientStateRecord[],
 ): readonly LogicalProjectId[] | string | null | undefined {
@@ -286,7 +281,6 @@ interface WorkbenchClientStateVersion {
   projectAliases?: z.infer<typeof WorkbenchClientStateProjectAliasesSchema>;
   oldestAvailableRevision: number;
   revision: number;
-  schemaVersion?: number;
 }
 
 export type WorkbenchClientStateResponse =

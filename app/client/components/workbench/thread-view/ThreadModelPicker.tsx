@@ -6,7 +6,6 @@
 "use client";
 
 import { Fragment, useRef, useState, type ReactNode } from "react";
-import appStateReleases from "workbench-shared/state/workbench-app-state-releases";
 import type { WorkbenchHarness, WorkbenchModelOption } from "workbench-shared/types";
 import { matchesWorkbenchModelOption } from "workbench-shared/workbench/provider/provider-model";
 import { prefersReducedMotion } from "../../../tailwind/motion-timing";
@@ -99,7 +98,6 @@ export default function ThreadModelPicker ({
 	onToggleFavourite,
 	selectedModelId,
 	selectedHarness,
-	favouritesDisabled = false,
 }: {
 	favouriteKeys: ReadonlySet<string>;
 	groups: readonly WorkbenchModelGroup[];
@@ -109,11 +107,9 @@ export default function ThreadModelPicker ({
 	onToggleFavourite: (entry: WorkbenchGroupedModel) => void;
 	selectedModelId: string | null;
 	selectedHarness: WorkbenchHarness;
-	favouritesDisabled?: boolean;
 }) {
 	const scroll = useRef<HTMLDivElement>(null);
 	const clientStateController = useWorkbenchClientStateController();
-	const canPersistDisclosures = useWorkbenchClientState(state => state.schemaVersion >= appStateReleases.modelGroupDisclosures.version);
 	const [disclosureError, setDisclosureError] = useState("");
 	const disclosureOpen = new Map(useWorkbenchClientState(selectModelGroupDisclosures));
 	const toggleDisclosure = (groupId: string, open: boolean) => {
@@ -151,7 +147,6 @@ export default function ThreadModelPicker ({
 			actions={<IconButton
 				size="compact"
 				display="bare"
-				disabled={favouritesDisabled}
 				label={`${favourite ? "Unfavourite" : "Favourite"} ${model.displayName}`}
 				aria-pressed={favourite}
 				onClick={() => onToggleFavourite(entry)}
@@ -182,11 +177,11 @@ export default function ThreadModelPicker ({
 						className="pb-1"
 						summaryClassName="pl-2 pr-1"
 						defaultOpen={true}
-						open={canPersistDisclosures ? disclosureOpen.get(group.id) ?? true : undefined}
-						onToggle={canPersistDisclosures ? event => {
+						open={disclosureOpen.get(group.id) ?? true}
+						onToggle={event => {
 							const open = event.currentTarget.open;
 							if (open !== (disclosureOpen.get(group.id) ?? true)) toggleDisclosure(group.id, open);
-						} : undefined}
+						}}
 						summary={<DividerHeading className="py-1">{group.label}</DividerHeading>}
 					>
 						{group.models.length ? <div className="grid grid-cols-1 gap-px">

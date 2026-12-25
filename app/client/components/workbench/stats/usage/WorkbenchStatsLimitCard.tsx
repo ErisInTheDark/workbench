@@ -212,7 +212,7 @@ function Windows({ harness, history, mode, now, windows }: {
   const allowances = useHiddenLimitAllowances();
   const hidden = (card: LimitCardWindow) => allowances.hides(harness, card.window);
   // Toggling drops any open or fold choice, so the window lands where its new default puts it.
-  const controlOf = (card: LimitCardWindow): AllowanceControl | null => card.window.models && (allowances.canToggle || hidden(card))
+  const controlOf = (card: LimitCardWindow): AllowanceControl | null => card.window.models
     ? {
       hidden: hidden(card),
       toggle: () => {

@@ -108,7 +108,7 @@ test("each focused setting intent writes one app-state identity", async () => {
   assert.equal(controller.getSnapshot().records.length, 2);
   await writeWorkbenchProjectSidebarPreference(controller, "alpha", "threadsOpen", false);
   assert.equal(controller.getSnapshot().records.length, 3);
-  await writeWorkbenchGlobalSidebarPreference(controller, 4, "projectsOpen", true);
+  await writeWorkbenchGlobalSidebarPreference(controller,"projectsOpen", true);
   assert.equal(controller.getSnapshot().records.length, 4);
 });
 
@@ -149,9 +149,9 @@ test("global sidebar preferences prefer canonical rows and ignore project copies
     preference: { key: "projectsOpen", value: false },
     projectId: "",
   });
-  await writeWorkbenchGlobalSidebarPreference(controller, 4, "projectsOpen", true);
-  await writeWorkbenchGlobalSidebarPreference(controller, 4, "reloadNecessaryOpen", false);
-  await writeWorkbenchGlobalSidebarPreference(controller, 4, "projectTimeGroupCount", 999);
+  await writeWorkbenchGlobalSidebarPreference(controller,"projectsOpen", true);
+  await writeWorkbenchGlobalSidebarPreference(controller,"reloadNecessaryOpen", false);
+  await writeWorkbenchGlobalSidebarPreference(controller,"projectTimeGroupCount", 999);
 
   assert.deepEqual(readWorkbenchGlobalSidebarPreferences(
     controller.daemonRegistrationId,
@@ -165,22 +165,6 @@ test("global sidebar preferences prefer canonical rows and ignore project copies
   assert.deepEqual(
     readWorkbenchProjectSidebarPreferences("memory", "alpha", controller.getSnapshot().records),
     createDefaultWorkbenchProjectSidebarPreferences(),
-  );
-});
-
-test("global sidebar preferences use compatible fallback rows for old app-state schemas", async () => {
-  const controller = new WorkbenchClientStateController({ mode: "memory" });
-  await writeWorkbenchGlobalSidebarPreference(controller, 0, "projectsOpen", true);
-
-  assert.deepEqual(controller.getSnapshot().records, [{
-    daemonRegistrationId: "memory",
-    kind: "sidebarPreference",
-    preference: { key: "projectsOpen", value: true },
-    projectId: "",
-  }]);
-  assert.equal(
-    readWorkbenchGlobalSidebarPreferences("memory", controller.getSnapshot().records).projectsOpen,
-    true,
   );
 });
 

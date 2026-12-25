@@ -18,16 +18,13 @@ import { useWorkbenchClientState, useWorkbenchClientStateController } from "../.
 import WorkbenchProjectNavigation from "./workbench-project-navigation";
 import type WorkbenchClientStateController from "../state/WorkbenchClientStateController";
 import { useWorkbenchNavigate, useWorkbenchProjectNavigation, type WorkbenchNavigateOptions } from "./use-workbench-project-navigation";
-import {
-  readWorkbenchLaunchSelection,
-  WORKBENCH_LAST_PROJECT_SELECTION_SCHEMA_VERSION,
-} from "workbench-shared/state/workbench-client-state";
+import { readWorkbenchLaunchSelection } from "workbench-shared/state/workbench-client-state";
 import { LogicalProjectIdSchema, type LogicalProjectId } from "workbench-shared/workbench/identity";
 
 const emptySubscribe = (_listener: () => void) => () => {};
 
-export function canCanonicalizeWorkbenchRoute(pathname: string, stateSchemaVersion: number) {
-  return pathname !== "/launch" || stateSchemaVersion > 0;
+export function canCanonicalizeWorkbenchRoute(pathname: string, stateLoaded: boolean) {
+  return pathname !== "/launch" || stateLoaded;
 }
 
 /** The route the url names; outside render it reads the browser location now, as the route hook would on its next render. */
@@ -43,7 +40,7 @@ export function readWorkbenchRoute(
 
 export function useWorkbenchRoute(client: WorkbenchClientController) {
   const state = useWorkbenchClientStateController();
-  const schemaVersion = useWorkbenchClientState(snapshot => snapshot.schemaVersion);
+  const stateLoaded = useWorkbenchClientState(snapshot => snapshot.loaded);
   const launchSelection = useWorkbenchClientState(snapshot => readWorkbenchLaunchSelection(snapshot.records));
   const href = useWorkbenchProjectNavigation(client);
   const navigateToRoute = useWorkbenchNavigate(client);
@@ -79,7 +76,7 @@ export function useWorkbenchRoute(client: WorkbenchClientController) {
     // Prefer the catalogue once available, including when an old junction URL
     // was opened directly. Never replace newer user navigation.
     if (!client.controls || `${window.location.pathname}${window.location.search}` !== locationSnapshot) return;
-    if (!canCanonicalizeWorkbenchRoute(pathname, schemaVersion)) return;
+    if (!canCanonicalizeWorkbenchRoute(pathname, stateLoaded)) return;
     if (pathname === "/launch") {
       navigateToRoute(route, { replace: true });
       return;
@@ -103,13 +100,12 @@ export function useWorkbenchRoute(client: WorkbenchClientController) {
     if (pathname !== "/" && pathname !== "/@/" && (canonicalPath !== pathname || hadLegacyTabs)) {
       window.history.replaceState({ workbench: true }, "", `${canonicalPath}${params.size ? `?${params}` : ""}${window.location.hash}`);
     }
-  }, [pathname, locationSnapshot, client.controls, client.mounted, href, navigateToRoute, route, state, schemaVersion]);
+  }, [pathname, locationSnapshot, client.controls, client.mounted, href, navigateToRoute, route, state, stateLoaded]);
 
   const selectedProjectIdsKey = route.selectedProjectIds === null
     ? "unfiltered"
     : ["explicit", ...route.selectedProjectIds].join("\0");
-  const canSaveSelection = schemaVersion >= WORKBENCH_LAST_PROJECT_SELECTION_SCHEMA_VERSION
-    && route.view !== "invalid" && (!route.selectedProjectIds?.length || Boolean(route.logical));
+  const canSaveSelection = route.view !== "invalid" && (!route.selectedProjectIds?.length || Boolean(route.logical));
   useEffect(() => {
     if (!canSaveSelection) return;
     // Another tab's saved launch preference is not a navigation intent in this tab.

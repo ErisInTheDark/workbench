@@ -16,20 +16,18 @@ import DropTarget from "./drag/DropTarget";
 
 export default function WorkbenchThreadComposerDropTarget({
   activePayload,
-  canLand,
   onDrop,
   target,
   title,
 }: {
   activePayload: WorkbenchDragPayload | null;
-  canLand: (reference: WorkbenchDraggedReference, target: ReferenceLandingTarget) => boolean;
   onDrop: (reference: WorkbenchDraggedReference) => void;
   target: ReferenceLandingTarget;
   title: string;
 }) {
   if (!isWorkbenchReferenceDragPayload(activePayload)) return null;
   const targetId = target.kind === "draft" ? target.draftId : target.threadId;
-  if (activePayload.sourceThreadId === targetId || !canLand(activePayload.reference, target)) return null;
+  if (activePayload.sourceThreadId === targetId) return null;
   return (
     <DropTarget
       className="pointer-events-none absolute inset-0 z-30 rounded-[0.8rem]"

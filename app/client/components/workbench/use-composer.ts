@@ -34,7 +34,6 @@ import { ThreadMessageNotSentError } from "../../workbench/thread/thread-message
 import { ThreadViewKeysContext } from "../../workbench/thread/ThreadViewKeys";
 import type WorkbenchComposerProfileController from "../../workbench/state/WorkbenchComposerProfileController";
 import type { PresentationDraftReference } from "workbench-shared/state/workbench-presentation-state";
-import appStateReleases from "workbench-shared/state/workbench-app-state-releases";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import { DraftIdSchema, ProjectIdSchema, ThreadReferenceSchema } from "workbench-shared/workbench/identity";
 import type { WorkbenchThreadRouteTarget as WorkbenchThreadTarget } from "workbench-shared/workbench/thread/thread-state";
@@ -51,7 +50,7 @@ import { buildPendingUserInputRequestSubmissionOptions } from "./thread-view/thr
 import { useThread } from "./use-thread";
 import { useTranscript } from "./use-transcript";
 import { useWorkbenchClientController, type WorkbenchClientController } from "./workbench-client-context";
-import { useWorkbenchClientState, useWorkbenchClientStateController } from "./workbench-client-state-context";
+import { useWorkbenchClientStateController } from "./workbench-client-state-context";
 import { useWorkbenchComposerProfiles } from "./WorkbenchComposerProfileContext";
 import { useWorkbenchShellError } from "./workbench-shell-error-context";
 
@@ -419,8 +418,6 @@ useComposer.settings = function useComposerSettings() {
 /** Edit any thread's composer draft without opening it: attach dropped references, or append dropped prompt text. */
 useComposer.references = function useComposerReferences() {
   const state = useWorkbenchClientStateController();
-  const canAttach = useWorkbenchClientState(snapshot =>
-    snapshot.schemaVersion >= appStateReleases.composerDraftReferences.version);
   const resolveTarget = useComposerDraftTargets();
   const reported = useReportedWrite();
   const edit = useCallback((ownerProjectId: string, target: WorkbenchThreadTarget,
@@ -429,16 +426,12 @@ useComposer.references = function useComposerReferences() {
     const threadId = target.kind === "draft" ? target.draftId : target.threadId;
     await saveComposerDraft(state, resolveTarget(ownerProjectId, threadId, target), change, { reason: "autosave", detached: true });
   }, "Unable to save composer draft."), [reported, resolveTarget, state]);
-  const attach = useCallback((ownerProjectId: string, target: WorkbenchThreadTarget, reference: PresentationDraftReference) => {
-    if (state.getSnapshot().schemaVersion < appStateReleases.composerDraftReferences.version) {
-      return Promise.reject(new Error("Restart Workbench to attach references to an existing thread."));
-    }
-    return edit(ownerProjectId, target, draft => attachComposerDraftReference(draft, reference));
-  }, [edit, state]);
+  const attach = useCallback((ownerProjectId: string, target: WorkbenchThreadTarget, reference: PresentationDraftReference) =>
+    edit(ownerProjectId, target, draft => attachComposerDraftReference(draft, reference)), [edit]);
   const appendText = useCallback((ownerProjectId: string, target: WorkbenchThreadTarget, append: (text: string) => string) =>
     edit(ownerProjectId, target, draft => ({ ...draft, text: append(draft.text) })), [edit]);
   const attachFiles = useCallback((ownerProjectId: string, target: WorkbenchThreadTarget,
     attachments: readonly WorkbenchThreadComposerAttachmentDraft[]) =>
     edit(ownerProjectId, target, draft => ({ ...draft, attachments: [...draft.attachments, ...attachments] })), [edit]);
-  return useMemo(() => ({ canAttach, attach, appendText, attachFiles }), [appendText, attach, attachFiles, canAttach]);
+  return useMemo(() => ({ attach, appendText, attachFiles }), [appendText, attach, attachFiles]);
 };

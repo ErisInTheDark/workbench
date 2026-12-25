@@ -23,7 +23,7 @@ const noSubscription = () => () => {};
 
 function mount(world: VisWorld) {
   const fixture = createWorkspaceClientFixture({ linger: expire => { const timer = setTimeout(expire, 5_000); return () => clearTimeout(timer); } });
-  const state = new WorkbenchClientStateController({ mode: "memory", schemaVersion: world.appState(1).schemaVersion });
+  const state = new WorkbenchClientStateController({ mode: "memory" });
   const client = WorkbenchClient({ workspace: fixture.workspace, clientStateController: state });
   let server: VisAppServer | null = null;
   const ready = fixture.open().then((socket: WorkspaceTestSocket) => { server = new VisAppServer(socket, world); });

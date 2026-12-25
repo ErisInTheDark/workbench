@@ -12,7 +12,6 @@ import type {
 } from "workbench-shared/state/workbench-client-state";
 import { LogicalProjectIdSchema, ProjectIdSchema } from "workbench-shared/workbench/identity";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
-import { appStateSchema } from "workbench-shared/state/workbench-app-state-schema";
 
 import WorkbenchAppStateController, { type DraftAttachmentContent } from "./WorkbenchAppStateController.ts";
 import WorkbenchAppStateRepository from "./WorkbenchAppStateRepository.ts";
@@ -662,7 +661,6 @@ test("numeric app port preferences survive through the global state owner", asyn
 
 test("global sidebar preferences persist boolean and numeric scalar families", async (context) => {
   const fixture = await controllerFixture(context);
-  assert.equal(fixture.controller.read().schemaVersion, appStateSchema.currentVersion);
   await fixture.controller.mutate({
     action: "put",
     record: {

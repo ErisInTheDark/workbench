@@ -41,14 +41,12 @@ export default function WorkbenchThemeSetting({ logicalProjectId, onError }: {
   const report = (error: Error) => onError(error.message);
   const value = settings.get("theme");
   const current = definition.options?.find(option => option.value === value);
-  const unavailable = settings.unavailable("theme");
   return <section className="relative flex min-w-0 flex-col items-start gap-2 py-3">
     <h3 className="m-0 text-sm font-semibold text-text">{definition.label}</h3>
     <PressDragMenu
       label={`Theme: ${current?.label ?? value}`}
       tooltip={null}
       align="start"
-      disabled={unavailable}
       flushItems
       triggerAppearance="plain"
       triggerClassName="max-w-full rounded-xl"
@@ -69,9 +67,8 @@ export default function WorkbenchThemeSetting({ logicalProjectId, onError }: {
     </PressDragMenu>
     {settings.overridden("theme") ? <IconButton
       type="button" display="hover-border" label="Reset Theme to global"
-      className="absolute right-2 top-3 lg:-right-12" disabled={unavailable}
+      className="absolute right-2 top-3 lg:-right-12"
       onClick={() => { void settings.reset("theme").catch(report); }}
     ><ResetIcon size={18} /></IconButton> : null}
-    {unavailable ? <p className="m-0 w-full text-xs text-fg/muted">Available after the app database is reloaded.</p> : null}
   </section>;
 }

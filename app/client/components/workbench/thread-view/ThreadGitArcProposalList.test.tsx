@@ -7,7 +7,6 @@ import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import appStateReleases from "workbench-shared/state/workbench-app-state-releases";
 import type { WorkbenchClientStateRecord } from "workbench-shared/state/workbench-client-state";
 import {
   getWorkbenchThreadGitCommitHistory, type WorkbenchGitArcProposalState, type WorkbenchThreadGitCommit,
@@ -38,10 +37,10 @@ function clientState(open: boolean) {
     attachmentsAsUrls: false,
     daemonRegistrationId: "memory",
     error: "",
+    loaded: true,
     records,
     registrations: [],
     revision: 1,
-    schemaVersion: appStateReleases.threadGitArcProposalsOpen.version,
   };
   return {
     getSnapshot: () => snapshot,

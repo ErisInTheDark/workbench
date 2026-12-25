@@ -12,7 +12,7 @@ import WorkbenchClientStateController from "./WorkbenchClientStateController";
 function response(revision: number, rows: Partial<WorkbenchClientStateRows> = {},
   kind: "snapshot" | "delta" = "delta"): WorkbenchClientStateResponse {
   return {
-    daemonRegistrationId: "registration", kind, oldestAvailableRevision: 0, revision, schemaVersion: 0,
+    daemonRegistrationId: "registration", kind, oldestAvailableRevision: 0, revision,
     rows: { ...createEmptyWorkbenchClientStateRows(), ...rows },
   };
 }

@@ -11,7 +11,6 @@
 
 import type { ReactNode } from "react";
 
-import appStateReleases from "workbench-shared/state/workbench-app-state-releases";
 import {
   WorkbenchRateLimitWindow, type WorkbenchRateLimitSnapshot as RateLimitSnapshot,
 } from "workbench-shared/workbench/provider/provider-account";
@@ -136,7 +135,7 @@ export default function ThreadRateLimits ({
   trailingContent?: ReactNode;
 }) {
   const now = useMinuteClock();
-  const [detailed, setDetailed] = useWorkbenchGlobalPreference("composerLimitsDetailed", false, appStateReleases.composerLimitsDetailed.version);
+  const [detailed, setDetailed] = useWorkbenchGlobalPreference("composerLimitsDetailed", false);
   const allowances = useHiddenLimitAllowances();
   // A hidden allowance is gone from the strip: no bar, no readout and no mark on the wider window's bar.
   const windows = (rateLimits?.windows ?? []).filter(window => !allowances.hides(harness, window));

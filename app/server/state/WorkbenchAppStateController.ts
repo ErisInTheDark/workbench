@@ -35,7 +35,7 @@ import {
 
 import WorkbenchAppStateRepository from "./WorkbenchAppStateRepository.ts";
 import {
-  APP_STATE_STORED_ATTACHMENT_URL as STORED, appStateClientTables, appStateSchema, appStateTables,
+  APP_STATE_STORED_ATTACHMENT_URL as STORED, appStateClientTables, appStateTables,
 } from "workbench-shared/state/workbench-app-state-schema";
 
 /** List-valued preferences (`markTags`, `threadDetailsHidden`) store no scalar; their rows own child tables instead. */
@@ -151,7 +151,6 @@ export default class WorkbenchAppStateController {
       } : {}),
       kind: canUseDelta ? "delta" : "snapshot",
       rows: this.#readRows(canUseDelta ? sinceRevision : -1, projection),
-      schemaVersion: appStateSchema.currentVersion,
       ...version,
     };
   }

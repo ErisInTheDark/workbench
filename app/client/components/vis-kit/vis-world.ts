@@ -23,7 +23,7 @@ import { HomeFolders } from "workbench-shared/workbench/thread/home-folders";
 import type { WorkspaceThreadPlacement } from "workbench-shared/workbench/workspace/workspace-observation";
 import { resolveSidebarIntent, type SidebarThreadAction } from "../../workbench/thread/sidebar-intents";
 import { SidebarPlacement } from "../../workbench/thread/sidebar-placement-edits";
-import { createEmptyWorkbenchClientStateRows } from "workbench-shared/state/workbench-client-state";import appStateReleases from "workbench-shared/state/workbench-app-state-releases";
+import { createEmptyWorkbenchClientStateRows } from "workbench-shared/state/workbench-client-state";
 import type { PresentationSnapshot } from "workbench-shared/state/workbench-presentation-state";
 import type { GitPeerStatus } from "workbench-shared/workbench/git/git-peer-contracts";
 import type { GitRuntimeStatus } from "workbench-shared/workbench/git/git-runtime";
@@ -913,7 +913,6 @@ export default class VisWorld {
     const rows = createEmptyWorkbenchClientStateRows();
     return {
       kind: revision === 1 ? "snapshot" as const : "delta" as const, daemonRegistrationId: "vis", oldestAvailableRevision: 0, revision,
-      schemaVersion: Math.max(...Object.values(appStateReleases).map(release => release.version)),
       rows,
     };
   }

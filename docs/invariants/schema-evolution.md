@@ -9,3 +9,4 @@
 - Do not add a general migration framework for one conversion.
 - Remove obsolete schema paths when no live or import owner uses them; defer only at the user's explicit request.
 - Do not keep dead compatibility code as a speculative fallback.
+- The client never gates on app-state schema version: updates migrate before any tab loads new code. Responses pass schema conformance, which drops unknown rows and fields.

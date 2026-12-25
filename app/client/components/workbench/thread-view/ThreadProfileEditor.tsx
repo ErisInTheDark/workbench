@@ -48,7 +48,6 @@ export default function ThreadProfileEditor ({
   const profiles = useWorkbenchComposerProfiles();
   const clientStateController = useWorkbenchClientStateController();
   const favourites = useWorkbenchClientState(selectFavouriteModels);
-  const canSaveFavourites = useWorkbenchClientState(state => state.schemaVersion >= 7);
   const [favouriteError, setFavouriteError] = useState("");
   const sectionId = useId();
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
@@ -62,7 +61,6 @@ export default function ThreadProfileEditor ({
     now: Date.now(),
   });
   const toggleFavourite = async ({ harness, model }: WorkbenchGroupedModel) => {
-    if (!canSaveFavourites) return;
     setFavouriteError("");
     try {
       const savedIds = [model.id, ...(model.aliases ?? [])]
@@ -166,11 +164,9 @@ export default function ThreadProfileEditor ({
           agents={state.agents} currentSettings={settings} modelsByHarness={state.modelsByHarness} slot={slot}
         />)}
         {block("model", "Model", modelValue, <div className="flex h-full min-h-0 flex-col gap-2">
-          {!canSaveFavourites ? <p className="m-0 px-2 text-xs text-fg/muted">Reload the app database to enable saving model favourites.</p> : null}
           {favouriteError ? <p role="alert" className="m-0 px-2 text-sm text-danger">{favouriteError}</p> : null}
           <div className="min-h-0 flex-1"><ThreadModelPicker
             favouriteKeys={favouriteKeys}
-            favouritesDisabled={!canSaveFavourites}
             groups={groups} loadingByHarness={state.modelsLoadingByHarness} errorByHarness={state.modelsErrorByHarness}
             selectedHarness={settings.harness} selectedModelId={settings.model}
             onToggleFavourite={(entry) => { void toggleFavourite(entry); }}

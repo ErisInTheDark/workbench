@@ -23,8 +23,6 @@ export interface ReferenceLandingPorts {
 interface Landing<Reference extends WorkbenchDraggedReference> {
   action: WorkbenchThreadDragAction;
   label: (reference: Reference) => string;
-  /** Landing on this target stores the reference in the target's composer draft, which needs app state that keeps references. */
-  storesDraftReference: (target: ReferenceLandingTarget) => boolean;
   verb: (target: ReferenceLandingTarget) => string;
   onThread: (reference: Reference, target: ReferenceLandingTarget, ports: ReferenceLandingPorts) => Promise<void>;
   newThread: (reference: Reference) => Partial<NewThreadSeed>;
@@ -44,7 +42,6 @@ function draftAttachment<Reference extends Exclude<WorkbenchDraggedReference, { 
   return {
     action,
     label,
-    storesDraftReference: () => true,
     verb: () => "attach to",
     onThread: (reference, target, ports) => ports.attachDraftReference(target, reference),
     newThread: reference => ({ references: [reference] }),
@@ -60,7 +57,6 @@ const LANDINGS: Landings = {
   todo: {
     action: "todo",
     label: reference => `#${reference.id} ${workbenchThreadTodoTitle(reference.text) ?? reference.text.split("\n")[0]!}`,
-    storesDraftReference: () => false,
     verb: target => target.kind === "provider" ? "add todo to" : "add to",
     onThread: (reference, target, ports) => target.kind === "provider"
       ? ports.addTodo(target.threadId, reference.text, reference.required)
@@ -83,8 +79,6 @@ export function draggedReference(reference: ComposerReference, feedbackDaemonId:
 export const ReferenceLanding = {
   action: (reference: WorkbenchDraggedReference) => landingFor(reference).action,
   label: (reference: WorkbenchDraggedReference) => landingFor(reference).label(reference),
-  canLandOn: (reference: WorkbenchDraggedReference, target: ReferenceLandingTarget, draftReferencesSupported: boolean) =>
-    draftReferencesSupported || !landingFor(reference).storesDraftReference(target),
   preview: (reference: WorkbenchDraggedReference, target: ReferenceLandingTarget, title: string) => ({
     action: landingFor(reference).action, label: `${landingFor(reference).verb(target)} ${title}`,
   }),

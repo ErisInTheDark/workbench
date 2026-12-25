@@ -22,8 +22,6 @@ const model: WorkbenchModelOption = {
 };
 function fixture() {
   const preferences = new WorkbenchClientStateController();
-  const snapshot = preferences.getSnapshot;
-  preferences.getSnapshot = () => ({ ...snapshot(), schemaVersion: 13 });
   let saved = createVoiceConfiguration(null);
   const port: ConstructorParameters<typeof VoiceSettingsController>[0] = {
     voice: {
@@ -110,19 +108,6 @@ test("a failed audio retention save reverts and stays visible", async context =>
   await controller.setRecordAudio(true);
   assert.equal(controller.getSnapshot().recordAudio, false);
   assert.match(controller.getSnapshot().error, /disk full/);
-});
-
-test("old app schemas keep voice usable but reject unsupported preference writes", async context => {
-  context.mock.method(console, "warn", () => {});
-  const h = fixture();
-  h.preferences.getSnapshot = () => ({ attachmentsAsUrls: false, daemonRegistrationId: "memory", error: "", records: [], registrations: [], revision: 0, schemaVersion: 12 });
-  const controller = new VoiceSettingsController(h.port, h.preferences);
-  context.after(() => controller.dispose());
-  await controller.ready;
-  assert.equal(controller.getSnapshot().canToggle, false);
-  await controller.setEnabled(false);
-  assert.equal(controller.getSnapshot().inputEnabled, true);
-  assert.match(controller.getSnapshot().error, /Reload/);
 });
 
 test("a late initial read cannot undo a newer disable", async context => {
