@@ -2,7 +2,7 @@
  * Exports:
  * - ThreadGitArcWorkClaim: the observed Git arc work a thread shows: its proposals and claimed or stashed files.
  * - ThreadGitArcWorkProps: that work plus the commit wiring and Git request scope it needs.
- * - default ThreadGitArcWork: a thread's Git arc work: proposals, then claimed and stashed files whose revert, unclaim, stash and stash recovery wait for the turn to stop.
+ * - default ThreadGitArcWork: a thread's Git arc work: proposals, then claimed and stashed files whose revert, unclaim, stash and stash recovery wait while the turn works, not while it waits on the user.
  */
 "use client";
 
@@ -47,7 +47,7 @@ export interface ThreadGitArcWorkProps {
   commitActions: ThreadCheckpointCommitActions;
   cwd: string;
   history?: WorkbenchThreadGitCommitHistory;
-  /** A running turn still owns its claims: they list, but their actions wait for the turn to stop. */
+  /** A turn working, not paused on the user's questionnaire or approval, still owns its claims: they list, but their actions wait. */
   running: boolean;
   threadId: string;
 }

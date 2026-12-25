@@ -8,7 +8,8 @@
 import { useContext, useMemo } from "react";
 
 import type { WorkbenchSkillSummary } from "workbench-shared/types";
-import { ThreadReferenceSchema } from "workbench-shared/workbench/identity";import type { WorkbenchThreadRouteTarget } from "workbench-shared/workbench/thread/thread-state";
+import { ThreadReferenceSchema } from "workbench-shared/workbench/identity";
+import type { WorkbenchThreadRouteTarget } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkspaceFileLinkRoot } from "../../../workbench/markdown/markdown-links";
 import useWorkspaceObservation from "../../../workbench/app/use-workspace-observation";
 import { useProject } from "../use-projects";
@@ -106,7 +107,7 @@ export default function ThreadViewStatus ({
           claim: gitArcWork,
           commitActions: checkpointCommitActions,
           cwd: activeThread.cwd,
-          running: liveTurn !== null,
+          running: liveTurn !== null && pendingUserInputRequest === null,
         } : null}
         gitCommitHistory={gitCommitHistory}
         key={activeThread.id}
