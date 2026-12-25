@@ -24,10 +24,13 @@ daemon/voice/bin/
 app/tray/gen/
 .next
 *.tsbuildinfo
+.dxcache*
 shared/codex/generated/
 daemon/.debug/
 .workbench/
 .codex/
+AGENTS.local.md
+.agents.local/
 audits/
 package/inthedark-wb-*.tgz
 /package/README.md

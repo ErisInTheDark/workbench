@@ -1,0 +1,6 @@
+# workbench lints itself with this file.
+import .ts
+
+files "app/**" "cli/**" "daemon/**" "package/**" "scripts/**" "shared/**" "test/**" {
+  import rules:recommended
+}

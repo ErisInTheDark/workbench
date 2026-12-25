@@ -220,6 +220,9 @@ importers:
 
   .:
     devDependencies:
+      '@inthedark/dxlint':
+        specifier: 0.1.25
+        version: 0.1.25
       '@types/better-sqlite3':
         specifier: 9.6.0
         version: 9.6.0
@@ -1098,6 +1101,13 @@ packages:
 
   '@iarna/toml@2.2.5':
     resolution: {integrity: sha512-trnsAYxU3xnS1gPHPyU961coFyLkh4gAD/0zQ5mymY4yOZ+CYvsPqUbOFSw0aDM4y0tV7tiFxL/1XfXPNC6IPg==}
+
+  '@inthedark/dxlint@0.1.25':
+    resolution: {integrity: sha512-RxOUnjxXKI+lgVKCERI95I1E+LKsRkGFbwtlRAsKU7tJsO13Fz8aCay4t8bqvq/ynyBl6oZqeQNwU8UsBNYoBQ==}
+    engines: {node: '>=18'}
+    cpu: [x64, arm64]
+    os: [win32, linux, darwin]
+    hasBin: true
 
   '@isaacs/cliui@8.0.2':
     resolution: {integrity: sha512-O8jcjabXaleOG9DQ0+ARXWZBTfnP4WNAqzuiJK7ll44AmxGKv/J2M4TPjxjY3znBCfvBXFzucm1twdyFybFqEA==}
@@ -5806,6 +5816,8 @@ snapshots:
   '@humanwhocodes/retry@0.4.3': {}
 
   '@iarna/toml@2.2.5': {}
+
+  '@inthedark/dxlint@0.1.25': {}
 
   '@isaacs/cliui@8.0.2':
     dependencies:

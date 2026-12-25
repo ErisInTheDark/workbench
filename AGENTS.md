@@ -56,6 +56,7 @@ do not apply timeouts for validation command runs! they own their own timeouts
 **READ VALIDATION OUTPUT RAW.** never pipe, grep, `Select-String`, `Select-Object`, head/tail, truncate or redirect any validation command's output. noisy, oversized, slow or timing-out output is a defect in your current task: fix its source before continuing; no brief or approval needed. feedback and todos are not fixes. DO NOT FILTER OUTPUT; FIX OUTPUT
 
 1. `pnpm typecheck [--app] [--cli] [--daemon] [--host] [--shared] [--test]`; no flags checks all
+`pnpm lint [<path>...]` lints with dxlint (exit 1 = errors); `pnpm lint --fix` applies fixes, claiming what it writes
 
 2. tests:
 `pnpm test` tests full suite scoped to claims (run this first!)
