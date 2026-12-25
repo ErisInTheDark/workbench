@@ -17,7 +17,7 @@ function fixture(autoInitialize: boolean | NodeJS.Platform = true, relayBroker?:
     const spawned = Object.assign(new ChildProcess(), {
       pid: 123 + children.size, exitCode: null, signalCode: null,
       stdout: new PassThrough(), stderr: new PassThrough(),
-      stdin: new Writable({ write(chunk, _encoding, callback) {
+      stdin: new Writable({ write(chunk: Buffer, _encoding, callback) {
         const call = JSON.parse(chunk.toString());
         calls.push(call);
         if (call.method === "initialize" && autoInitialize) reply(call.id, { sessionId: "test" });

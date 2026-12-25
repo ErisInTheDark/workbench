@@ -1664,7 +1664,7 @@ test("provider catalog identities and the materialized page record as one SQL fa
         page: { previousCursor: string | null; turn: Thread["turns"][number] };
         source: "provider";
         thread: Thread;
-      }): void;
+      }): void | Promise<void>;
     };
   };
   try {
@@ -2617,7 +2617,7 @@ test("SQL context pages settle provider bodies and then read without legacy stor
       assert.equal(reply?.type === "agentMessage" && reply.text, item.text);
       const context = await reader.history(result.thread.id);
       assert.deepEqual(context.questionnaireEntries, []);
-      assert.equal(await repository.readProviderPreviousCursor(result.thread.id, result.thread.turns[0]!.id), null);
+      assert.equal(repository.readProviderPreviousCursor(result.thread.id, result.thread.turns[0]!.id), null);
     }
     assert.equal(requests.filter(request => (request.params as { itemsView?: string }).itemsView === "full").length, 1);
     const oldTurn = { ...fullTurn, id: "older", startedAt: 2,

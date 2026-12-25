@@ -8,6 +8,7 @@ import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
+import daemonPackage from "../package.json";
 import stageCodexRuntime, { locateCodexRuntime } from "./codex-executable";
 
 const TRIPLE = "x86_64-unknown-linux-musl";
@@ -87,7 +88,7 @@ test("staging again after an install adopts the new version and sweeps the old c
 test("the staged Codex binary is the pinned dependency's version", async context => {
   const temporary = await WorkbenchTemporaryDirectory.create("codex-runtime-real-");
   context.after(() => temporary.dispose());
-  const pinned = (require("../package.json") as { dependencies: Record<string, string> }).dependencies["@openai/codex"];
+  const pinned = (daemonPackage as { dependencies: Record<string, string> }).dependencies["@openai/codex"];
   const resolve = await stageCodexRuntime({ dataRoot: temporary.path, log: entry => assert.fail(entry.subject) });
   const { stdout } = await promisify(execFile)(resolve(), ["--version"], { windowsHide: true });
   assert.equal(stdout.trim(), `codex-cli ${pinned}`);

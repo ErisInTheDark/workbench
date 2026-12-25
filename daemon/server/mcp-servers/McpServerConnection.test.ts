@@ -353,6 +353,7 @@ async function startModernEventsServer() {
   const streamParams: Record<string, unknown>[] = [];
   const passthrough = z.object({}).passthrough();
   const handler = createMcpHandler(() => {
+    // dxlint-ignore es-no-deprecated -- low-level API registers custom events/list
     const server = new ModernServer({ name: "modern-events", version: "1.0.0" }, {
       capabilities: { extensions: { [MCP_EVENTS_EXTENSION]: {} } },
     });

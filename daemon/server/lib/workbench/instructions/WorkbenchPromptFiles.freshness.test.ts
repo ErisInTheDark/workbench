@@ -22,6 +22,7 @@ test("public instruction use refreshes mirrored generated files and preserves ac
     await fs.cp(sourceInstructionRoot, temporaryInstructionRoot, { recursive: true });
     process.env.WORKBENCH_LIBRARY_ROOT = temporaryLibraryRoot;
     process.chdir(temporaryDaemonRoot);
+    // dxlint-ignore es-no-require-imports -- loads after env and cwd setup
     const promptFiles = require("./WorkbenchPromptFiles") as typeof import("./WorkbenchPromptFiles");
     const context = {
       cwd: temporaryProjectRoot,
@@ -229,6 +230,7 @@ user-owned agent prompt
     assert.match(nextTurnInstructions.developerInstructions ?? "", /project override revision two/u);
     assert.doesNotMatch(nextTurnInstructions.developerInstructions ?? "", /project override revision one|project base revision one/u);
 
+    // dxlint-ignore es-no-require-imports -- fresh module copy after library writes
     const workbenchLibrary = require("../../workbench-library") as typeof import("../../workbench-library");
     const skillManifest = await workbenchLibrary.buildWorkbenchSkillManifestInstructions();
     assert.match(skillManifest ?? "", /skill policy revision two/u);
@@ -246,6 +248,7 @@ user-owned agent prompt
     await fs.writeFile(userAgentSkillPath, "---\nname: browse\n---\nuser agent browse skill\n", "utf8");
     await fs.writeFile(userLibrarySkillPath, "---\nname: browse\n---\nuser library browse skill\n", "utf8");
     assert.equal((await workbenchLibrary.listActiveWorkbenchSkillDefinitions(
+      // dxlint-ignore es-no-require-imports -- fresh module copy after project writes
       await (require("../project/project-agents-folder") as typeof import("../project/project-agents-folder")).listProjectSkillsFromRoot(temporaryProjectRoot),
       temporaryRoot,
     )).find(skill => skill.name === "browse")?.path, projectSkillPath.replaceAll("\\", "/"));

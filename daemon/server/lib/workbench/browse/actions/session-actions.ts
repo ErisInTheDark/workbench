@@ -131,6 +131,7 @@ export function buildBrowserAction(
   }
   const session = normalizeActionSession(request.session);
   if (!session) return { error: "Typed Browse browser actions require a named session." };
+  // dxlint-ignore es-no-unnecessary-type-assertion -- tsc needs it, dxlint #779
   const mode = "mode" in request ? normalizeActionMode(request.mode as WorkbenchBrowseSessionMode | null | undefined) : null;
   const persistent = "persistent" in request && request.persistent === true;
   const outputPath = options.outputPath === undefined || options.outputPath === null

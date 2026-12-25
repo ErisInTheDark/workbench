@@ -22,11 +22,13 @@ const graph = (() => {
     const graph = defineReloadableNodeGraph<DaemonProcessContext, DaemonRuntimeObjects, DaemonProviderNotification>([
       WorkbenchDaemonFaultNode,
       WorkbenchAgentCliNode,
+      // dxlint-ignore-start es-no-require-imports -- nodes load after generation starts
       require("./turn/WorkbenchTurnLifecycleNode").default,
       require("./runtime/WorkbenchTransitionLeaseNode").default,
       require("./database/WorkbenchDatabaseNode").default,
       require("./providers/codex/CodexLifecycleNode").default,
       require("./providers/codex/CodexRuntimeNode").default,
+      // dxlint-ignore-end
       OpenCodeServiceNode,
       ClaudeSessionNode,
     ]);

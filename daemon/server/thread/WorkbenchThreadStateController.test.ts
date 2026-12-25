@@ -2070,22 +2070,27 @@ test("legacy presentation export pages drafts and reads inline attachments witho
   };
   persistence.projects.set(projectId, { version: 4, records: [],
     drafts: [firstId, secondId].map(draftId => ({ ...draft, draftId })) });
+  // dxlint-ignore es-no-deprecated -- legacy presentation export still ships
   const first = await controller.exportPresentationPage({ projectId, limit: 1 });
   assert.equal(first.drafts.length, 1);
   assert.equal(first.drafts[0]?.attachments[0]?.kind, "inline");
+  // dxlint-ignore es-no-deprecated -- legacy presentation export still ships
   const chunk = await controller.readPresentationAttachmentChunk({
     projectId, draftId: firstId, attachmentId: "image-1", offset: 0,
   });
   assert.deepEqual(Buffer.from(chunk.bytes, "base64"), image);
   assert.equal(chunk.nextOffset, null);
+  // dxlint-ignore es-no-deprecated -- legacy presentation export still ships
   const second = await controller.exportPresentationPage({ projectId, cursor: first.nextCursor, limit: 1 });
   assert.equal(second.drafts[0]?.draftId, secondId);
   assert.equal(second.nextCursor, null);
+  // dxlint-ignore es-no-deprecated -- legacy presentation export still ships
   const selected = await controller.exportPresentationPage({ projectId, draftIds: [secondId] });
   assert.deepEqual(selected.drafts.map(item => item.draftId), [secondId],
     "missing-source transfer must not reread an already receipted draft");
   await controller.ensureProviderEntry(projectId, pinnedRecord("thread", "export-revision"));
   await controller.setTitle(projectId, fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("thread"), "changed revision");
+  // dxlint-ignore es-no-deprecated -- legacy presentation export still ships
   await assert.rejects(controller.exportPresentationPage({ projectId, cursor: first.nextCursor, limit: 1 }),
     /source changed/u);
 });
@@ -2108,6 +2113,7 @@ test("presentation manifest identifies missing sources without exporting every e
     threadStateStore: persistence,
   });
   context.after(() => controller.dispose());
+  // dxlint-ignore es-no-deprecated -- legacy presentation export still ships
   const manifest = await controller.exportPresentationManifestPage({ limit: 100 });
   assert.deepEqual(manifest.sources, [
     { kind: "draft", projectId, sourceId: draftId },

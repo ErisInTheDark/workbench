@@ -73,6 +73,7 @@ export default class VoiceRecognizerProcess {
       }
       await Promise.all([fs.access(descriptor.executable), fs.access(descriptor.modelDirectory)]);
     } catch (cause) {
+      // dxlint-ignore es-preserve-caught-error -- dxlint #775 shorthand
       throw new Error("Build voice support with node scripts/build-voice.mjs --build on the daemon machine.", { cause });
     }
     if (this.closed) throw new Error("Voice recogniser disposed.");

@@ -122,7 +122,7 @@ export default class GitIndexLock {
   }
 
   /** The default wait between write attempts; tests holding a lock on purpose replace it. */
-  static async pause(milliseconds: number) {
+  static readonly pause = async (milliseconds: number) => {
     await delay(milliseconds);
-  }
+  };
 }

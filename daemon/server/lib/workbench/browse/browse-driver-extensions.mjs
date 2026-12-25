@@ -216,6 +216,7 @@ async function dispatchTouchScroll(page, params) {
       throw new AggregateError(
         [error, cancelError],
         "Touch scroll failed and the active gesture could not be cancelled.",
+        // dxlint-ignore es-preserve-caught-error -- cause is the primary failure
         { cause: error },
       );
     }

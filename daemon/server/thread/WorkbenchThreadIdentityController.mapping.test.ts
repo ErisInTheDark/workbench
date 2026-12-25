@@ -928,6 +928,7 @@ test("thread metadata maps known parents without admitting unsupported fork ance
       startedAt: 1, completedAt: 2, durationMs: 1, status: "completed",
     }];
     const withHistory = mapProviderNotification(owners, native, {
+      // dxlint-ignore es-no-unnecessary-type-assertion -- tsc needs it, dxlint #779
       method: "thread/started", params: { thread: { ...thread, workbenchTurnHistory: history } as Thread },
     });
     if (withHistory.method !== "thread/started") throw new Error("Expected thread metadata");

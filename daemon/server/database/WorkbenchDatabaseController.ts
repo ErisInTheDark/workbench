@@ -95,8 +95,10 @@ interface DatabaseSuspension {
 }
 
 // Registered requests become methods of the same name; the constructor installs them.
+// dxlint-ignore es-no-empty-interface es-no-empty-object-type es-no-unsafe-declaration-merging -- constructor installs request methods
 interface WorkbenchDatabaseController extends WorkbenchDatabaseRequestMethods {}
 
+// dxlint-ignore es-no-unsafe-declaration-merging -- constructor installs request methods
 class WorkbenchDatabaseController implements WorkbenchProjectPersistence {
   readonly #beforeMigration: WorkbenchDatabaseControllerOptions["beforeMigration"];
   readonly #onDiagnostic: WorkbenchDatabaseControllerOptions["onDiagnostic"];

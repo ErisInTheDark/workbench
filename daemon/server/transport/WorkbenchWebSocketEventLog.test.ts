@@ -31,7 +31,7 @@ function fixture({ quietBelowBytes = 0 }: { quietBelowBytes?: number } = {}) {
   });
   return {
     logger, lines, timers,
-    advance(duration: number) {
+    advance: (duration: number) => {
       const target = now + duration;
       while (true) {
         const next = [...timers.entries()].filter(([, timer]) => timer.due <= target)
