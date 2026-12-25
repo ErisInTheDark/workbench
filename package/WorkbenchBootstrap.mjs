@@ -15,6 +15,16 @@ import WorkbenchPackageRegistration from "./WorkbenchPackageRegistration.mjs";
 import resolveWorkbenchDataRoot from "./workbench-data-root.mjs";
 
 export default class WorkbenchBootstrap {
+  /**
+   * @param {{
+   *   home?: string, packageRoot?: string, environment?: NodeJS.ProcessEnv, platform?: NodeJS.Platform,
+   *   prompt?: Pick<WorkbenchInstallPrompt, "choose" | "location" | "withHeader">,
+   *   commands?: Pick<WorkbenchBootstrapCommand, "environment" | "findExecutable" | "run" | "variable">,
+   *   toolchain?: Pick<WorkbenchToolchain, "ensure">,
+   *   registration?: Pick<WorkbenchPackageRegistration, "prepare" | "register">,
+   *   write?: (text: string) => unknown,
+   * }} [options]
+   */
   constructor({
     home = os.homedir(),
     packageRoot = path.dirname(fileURLToPath(import.meta.url)),

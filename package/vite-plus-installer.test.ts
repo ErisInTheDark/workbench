@@ -6,7 +6,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import WorkbenchTemporaryDirectory from "../shared/WorkbenchTemporaryDirectory";
-import WorkbenchBootstrapCommand from "./WorkbenchBootstrapCommand.mjs";
+import WorkbenchBootstrapCommand, { type WorkbenchBootstrapRunOptions } from "./WorkbenchBootstrapCommand.mjs";
 import installVitePlus from "./vite-plus-installer.mjs";
 
 test("installer choices stay in its child and inherited preview configuration cannot redirect setup", async context => {
@@ -15,14 +15,16 @@ test("installer choices stay in its child and inherited preview configuration ca
   const environment = { VP_HOME: "/user-owned", VP_PR_VERSION: "unexpected-preview", CI: "false" };
   const commands = new WorkbenchBootstrapCommand({ environment });
   let calls = 0;
-  commands.run = async (_command, args, options) => {
+  commands.run = async (_command: string, args: readonly string[], options: WorkbenchBootstrapRunOptions = {}) => {
     calls++;
     const child = commands.environmentFor(options.environment);
     assert.equal(child.VP_HOME, path.join(temporary.path, "toolchain"));
     assert.equal(child.VP_PR_VERSION, undefined);
     assert.equal(child.VP_SELF_SETUP_NO_MODIFY_PATH, "1");
     assert.equal(child.CI, "true");
-    assert.equal(await fs.readFile(args.at(-1), "utf8"), "official script fixture");
+    const script = args.at(-1);
+    assert.ok(script);
+    assert.equal(await fs.readFile(script, "utf8"), "official script fixture");
   };
   await installVitePlus({
     home: path.join(temporary.path, "toolchain"), directory: temporary.path, commands,

@@ -6,7 +6,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import WorkbenchTemporaryDirectory from "../shared/WorkbenchTemporaryDirectory";
-import WorkbenchBootstrapCommand from "./WorkbenchBootstrapCommand.mjs";
+import WorkbenchBootstrapCommand, { type WorkbenchBootstrapRunOptions } from "./WorkbenchBootstrapCommand.mjs";
 import WorkbenchToolchain from "./WorkbenchToolchain.mjs";
 
 async function fixture(context: test.TestContext) {
@@ -20,13 +20,13 @@ async function fixture(context: test.TestContext) {
   }));
   const environment = { PATH: "", VP_NODE_VERSION: "99.0.0", VP_PACKAGE_MANAGER: "npm@99" };
   const commands = new WorkbenchBootstrapCommand({ environment });
-  const calls = [];
-  commands.run = async (command, args, options = {}) => {
+  const calls: { command: string; args: string[]; environment: NodeJS.ProcessEnv; cwd: string | undefined }[] = [];
+  commands.run = async (command: string, args: string[], options: WorkbenchBootstrapRunOptions = {}) => {
     calls.push({ command, args, environment: commands.environmentFor(options.environment), cwd: options.cwd });
     await fs.access(command);
   };
   let installs = 0;
-  const install = async ({ home }) => {
+  const install = async ({ home }: { home: string }) => {
     installs++;
     await fs.mkdir(path.join(home, "bin"), { recursive: true });
     await fs.writeFile(path.join(home, "bin", process.platform === "win32" ? "vp.exe" : "vp"), "fixture");
@@ -45,16 +45,19 @@ test("managed selection survives PATH and inherited overrides without moving the
   await next.ensure();
   await next.run(["install"], { cwd: f.root });
   const call = f.calls.at(-1);
+  assert.ok(call);
   assert.equal(call.command, first.executable);
   assert.equal(call.environment.VP_HOME, first.environment.VP_HOME);
   assert.equal(call.environment.VP_NODE_VERSION, "24.4.0");
   assert.equal(call.environment.VP_PACKAGE_MANAGER, "pnpm@10.8.1");
   assert.equal(f.installs(), 1);
   await next.runNode(f.root, "entry.mjs", ["has spaces"], { cwd: f.temporary.path });
-  assert.equal(f.calls.at(-1).cwd, f.temporary.path, "runtime selection must not change caller cwd");
-  assert.ok(f.calls.at(-1).args.includes("24.4.0"));
-  assert.ok(f.calls.at(-1).args.includes("pnpm@10.8.1"));
-  assert.equal(f.calls.at(-1).args.at(-1), "has spaces");
+  const nodeCall = f.calls.at(-1);
+  assert.ok(nodeCall);
+  assert.equal(nodeCall.cwd, f.temporary.path, "runtime selection must not change caller cwd");
+  assert.ok(nodeCall.args.includes("24.4.0"));
+  assert.ok(nodeCall.args.includes("pnpm@10.8.1"));
+  assert.equal(nodeCall.args.at(-1), "has spaces");
 });
 
 test("external custom homes are retained and missing external executables are never replaced", async context => {

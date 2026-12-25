@@ -99,7 +99,7 @@ test("async mapping sees merged inputs and finishes before lookups or environmen
     };
     const { parsed } = await config({
       path: [first, second], processEnv, override, required: ["TOKEN"], runner,
-      map: async env => {
+      map: async (env: Record<string, string>) => {
         mappings++;
         assert.deepEqual(env, { KEEP: override ? "second" : "first", DROP: "unused", OTHER: "value" });
         await Promise.resolve();
@@ -141,7 +141,7 @@ test("mapping failures and cancellation leave the environment untouched", async 
     const controller = new AbortController();
     await assert.rejects(config({
       path: file, processEnv, override: true, signal: controller.signal,
-      map: env => {
+      map: (env: Record<string, string>) => {
         if (mode === "throw") throw failure;
         return Promise.resolve().then(() => {
           if (mode === "reject") throw failure;

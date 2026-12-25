@@ -57,14 +57,16 @@ test("Git Bash is found in its standard install location when git is not on PATH
 
 test("only WSL's bash explains that Workbench needs Git Bash", windowsOnly, async context => {
   const m = await machine(context, ["Windows/System32/bash.exe"], ["Windows/System32"]);
-  await assert.rejects(m.command.resolve("bash"), error =>
-    error.code === undefined && /Git Bash/u.test(error.message) && /WSL/u.test(error.message));
+  await assert.rejects(m.command.resolve("bash"), error => {
+    assert.ok(error instanceof Error);
+    return (error as NodeJS.ErrnoException).code === undefined && /Git Bash/u.test(error.message) && /WSL/u.test(error.message);
+  });
 });
 
 test("setup forwards literal arguments without shell interpretation", async () => {
   const output = new PassThrough();
   let text = "";
-  output.on("data", chunk => { text += chunk.toString(); });
+  output.on("data", (chunk: Buffer) => { text += chunk.toString(); });
   const command = new WorkbenchBootstrapCommand({ output, errorOutput: output });
   await command.run(process.execPath, [
     "-e", "process.stdout.write(JSON.stringify(process.argv.slice(1)))",
@@ -81,8 +83,10 @@ test("setup preserves process failures and does not run cancelled commands", asy
   await assert.rejects(command.run(process.execPath, ["-e", "process.exit(0)"], {
     signal: controller.signal,
   }), { name: "AbortError" });
-  await assert.rejects(command.run("workbench-nonexistent-command-for-test", []), error =>
-    error.code === "ENOENT" && /workbench-nonexistent-command-for-test.*PATH/i.test(error.message));
+  await assert.rejects(command.run("workbench-nonexistent-command-for-test", []), error => {
+    assert.ok(error instanceof Error);
+    return (error as NodeJS.ErrnoException).code === "ENOENT" && /workbench-nonexistent-command-for-test.*PATH/i.test(error.message);
+  });
 });
 
 // Windows tree cancellation uses taskkill, which the Workbench agent sandbox denies.
@@ -107,7 +111,7 @@ test("child overrides remove inherited variables without changing the runner env
   const environment = { ...process.env, WORKBENCH_TEST_REMOVE: "parent", WORKBENCH_TEST_OVERRIDE: "parent" };
   const output = new PassThrough();
   let text = "";
-  output.on("data", bytes => { text += bytes.toString(); });
+  output.on("data", (bytes: Buffer) => { text += bytes.toString(); });
   const command = new WorkbenchBootstrapCommand({ environment, output });
   await command.run(process.execPath, [
     "-e", "process.stdout.write((process.env.WORKBENCH_TEST_REMOVE ?? 'absent') + '/' + process.env.WORKBENCH_TEST_OVERRIDE)",
@@ -123,7 +127,9 @@ test("interactive handoff releases signal forwarding after child exit and startu
   const before = signals.map(signal => process.listenerCount(signal));
   await command.run(process.execPath, ["-e", "process.exit(0)"], { interactive: true });
   assert.deepEqual(signals.map(signal => process.listenerCount(signal)), before);
-  await assert.rejects(command.run("workbench-nonexistent-interactive-test", [], { interactive: true }), error =>
-    error.code === "ENOENT" && /workbench-nonexistent-interactive-test.*PATH/i.test(error.message));
+  await assert.rejects(command.run("workbench-nonexistent-interactive-test", [], { interactive: true }), error => {
+    assert.ok(error instanceof Error);
+    return (error as NodeJS.ErrnoException).code === "ENOENT" && /workbench-nonexistent-interactive-test.*PATH/i.test(error.message);
+  });
   assert.deepEqual(signals.map(signal => process.listenerCount(signal)), before);
 });

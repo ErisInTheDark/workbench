@@ -8,24 +8,26 @@ import WorkbenchTemporaryDirectory from "../shared/WorkbenchTemporaryDirectory";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { pathToFileURL } from "node:url";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import WorkbenchBootstrap from "./WorkbenchBootstrap.mjs";
+import type { WorkbenchInstallationPhase } from "./WorkbenchInstallationRecord.mjs";
+import type { WorkbenchBootstrapRunOptions } from "./WorkbenchBootstrapCommand.mjs";
 import resolveWorkbenchDataRoot from "./workbench-data-root.mjs";
 
-async function fixture(context, options = {}) {
+async function fixture(context: TestContext, options: { prompt?: Record<string, unknown>; environment?: Record<string, string> } = {}) {
   const temporary = await WorkbenchTemporaryDirectory.create("wb-bootstrap-");
   const home = temporary.path;
   context.after(() => temporary.dispose());
   const checkout = path.join(home, "programs", "wb");
-  const calls = [];
-  const prompts = [];
-  const locationDefaults = [];
-  const output = [];
+  const calls: { command: string; args: string[]; config: WorkbenchBootstrapRunOptions; pinned: boolean }[] = [];
+  const prompts: string[] = [];
+  const locationDefaults: string[] = [];
+  const output: string[] = [];
   const header = { pinned: false };
   const prompt = {
-    choose: async question => { prompts.push(question); return "Let's go!"; },
-    location: async (_label, fallback) => { prompts.push("location"); locationDefaults.push(fallback); return checkout; },
-    withHeader: async task => {
+    choose: async (question: string) => { prompts.push(question); return "Let's go!"; },
+    location: async (_label: string, fallback: string) => { prompts.push("location"); locationDefaults.push(fallback); return checkout; },
+    withHeader: async (task: () => Promise<unknown>) => {
       header.pinned = true;
       try { return await task(); }
       finally { header.pinned = false; }
@@ -33,7 +35,10 @@ async function fixture(context, options = {}) {
     ...options.prompt,
   };
   const commands = {
-    async run(command, args, config) {
+    environment: {},
+    findExecutable: async () => null,
+    variable: () => undefined,
+    async run(command: string, args: string[], config: WorkbenchBootstrapRunOptions) {
       calls.push({ command, args, config, pinned: header.pinned });
       if (command === "git" && args[0] === "clone") {
         await fs.mkdir(path.join(checkout, "scripts"), { recursive: true });
@@ -47,9 +52,9 @@ async function fixture(context, options = {}) {
       if (command === "git" && args[0] === "status") {
         try {
           await fs.access(path.join(checkout, "user-edit"));
-          config.output.write("?? user-edit\n");
+          config.output?.write("?? user-edit\n");
         } catch (error) {
-          if (error.code !== "ENOENT") throw error;
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
         }
       }
     },
@@ -64,7 +69,6 @@ async function fixture(context, options = {}) {
     commands,
     toolchain: {
       ensure: async () => {},
-      runNode: async (_root, entry, args = [], config = {}) => commands.run(process.execPath, [entry, ...args], config),
     },
     registration: { prepare: async () => {}, register: async () => {} },
   });
@@ -73,9 +77,10 @@ async function fixture(context, options = {}) {
   return { bootstrap, home, dataRoot, registry, checkout, calls, prompts, locationDefaults, output };
 }
 
-const clones = f => f.calls.filter(call => call.command === "git" && call.args[0] === "clone").length;
-const record = async f => JSON.parse(await fs.readFile(f.registry, "utf8"));
-async function writeRecord(f, phase) {
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+const clones = (f: Fixture) => f.calls.filter(call => call.command === "git" && call.args[0] === "clone").length;
+const record = async (f: Fixture) => JSON.parse(await fs.readFile(f.registry, "utf8"));
+async function writeRecord(f: Fixture, phase: WorkbenchInstallationPhase) {
   await fs.mkdir(path.dirname(f.registry), { recursive: true });
   await fs.writeFile(f.registry,
     JSON.stringify({ version: 1, root: f.checkout, phase }));
@@ -108,7 +113,6 @@ test("missing vp is provisioned after consent instead of rejected as a prerequis
       assert.ok(f.prompts.length > 0, "toolchain provisioning requires consent");
       provisioned = true;
     },
-    runNode: async (_root, entry, args = [], config = {}) => original(process.execPath, [entry, ...args], config),
   };
   await f.bootstrap.run([]);
   assert.equal(provisioned, true);
@@ -117,7 +121,7 @@ test("missing vp is provisioned after consent instead of rejected as a prerequis
 
 test("registration retains the original environment and follows checkout preparation", async context => {
   const f = await fixture(context);
-  const events = [];
+  const events: string[] = [];
   const original = f.bootstrap.commands.run;
   f.bootstrap.commands.run = async (command, args, config) => {
     if (args.includes("--prepare")) events.push("build");
@@ -152,15 +156,17 @@ test("installation records the selected checkout and never clones it again", asy
   assert.equal((await record(f)).phase, "ready");
   await assert.rejects(fs.access(path.join(f.home, ".workbench")), { code: "ENOENT" });
   assert.equal(f.calls.filter(call => call.command === "git" && call.args[0] === "clone").length, 1);
-  assert.equal(f.calls.find(call => call.command === "git" && call.args[0] === "clone").args.at(-1), f.checkout);
+  const cloneCall = f.calls.find(call => call.command === "git" && call.args[0] === "clone");
+  assert.ok(cloneCall);
+  assert.equal(cloneCall.args.at(-1), f.checkout);
   assert.ok(f.output.some(line => line.includes(f.checkout)));
-  const setup = f.calls.findIndex(call => call.command === process.execPath && call.args.includes("--prepare"));
-  assert.ok(setup >= 0);
+  const setup = f.calls.find(call => call.command === process.execPath && call.args.includes("--prepare"));
+  assert.ok(setup);
   assert.equal(f.calls.some(call => call.command === "vp" && call.args[0] === "env"), false);
   // Setup prompts need the caller's terminal; piped stdio makes them refuse.
   assert.equal(f.calls.find(call => call.args.includes("--connect"))?.config?.interactive, true);
   // The header owns the terminal during the build, then must release it before setup prompts.
-  assert.ok(f.calls[setup].pinned && f.calls.find(call => call.args[0] === "clone")?.pinned);
+  assert.ok(setup.pinned && f.calls.find(call => call.args[0] === "clone")?.pinned);
   assert.equal(f.calls.find(call => call.args.includes("--connect"))?.pinned, false);
   f.calls.length = 0;
   await f.bootstrap.run([]);
@@ -192,7 +198,11 @@ test("an overridden data root owns installation state across bootstrap invocatio
     environment,
     packageRoot: path.join(f.home, "npm-cache", "package"),
     commands: f.bootstrap.commands,
-    prompt: { choose: async () => { assert.fail("an installed checkout must not prompt"); } },
+    prompt: {
+      choose: async () => { assert.fail("an installed checkout must not prompt"); },
+      location: async () => { assert.fail("an installed checkout must not prompt"); },
+      withHeader: async task => task(),
+    },
   });
   f.calls.length = 0;
   await next.run(["view"]);
@@ -354,7 +364,7 @@ test("an abruptly exited installer cannot leave a permanent installation lock", 
     stdio: ["ignore", "ignore", "pipe", "ipc"],
   });
   let errorOutput = "";
-  child.stderr.on("data", bytes => { errorOutput += bytes.toString(); });
+  child.stderr?.on("data", (bytes: Buffer) => { errorOutput += bytes.toString(); });
   const exited = once(child, "exit");
   const entered = once(child, "message");
   const first = await Promise.race([

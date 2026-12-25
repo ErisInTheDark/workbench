@@ -19,6 +19,16 @@ function scheduleFrames(tick) {
 }
 
 export default class WorkbenchInstallPrompt {
+  /**
+   * @param {{
+   *   input?: NodeJS.ReadableStream & { isTTY?: boolean, isRaw?: boolean, readableFlowing?: boolean | null, setRawMode(value: boolean): unknown },
+   *   output?: { write(text: string): unknown, columns?: number, rows?: number, isTTY?: boolean },
+   *   platform?: NodeJS.Platform, cwd?: string, home?: string,
+   *   schedule?: (tick: () => void) => () => void,
+   *   now?: () => number,
+   *   signals?: Pick<NodeJS.EventEmitter, "once" | "removeListener">,
+   * }} [options]
+   */
   constructor({
     input = process.stdin,
     output = process.stdout,

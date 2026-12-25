@@ -6,7 +6,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import WorkbenchTemporaryDirectory from "../shared/WorkbenchTemporaryDirectory";
-import WorkbenchBootstrapCommand from "./WorkbenchBootstrapCommand.mjs";
+import WorkbenchBootstrapCommand, { type WorkbenchBootstrapRunOptions } from "./WorkbenchBootstrapCommand.mjs";
 import WorkbenchPackageRegistration from "./WorkbenchPackageRegistration.mjs";
 
 async function fixture(context: test.TestContext, manager = "npm") {
@@ -23,12 +23,12 @@ async function fixture(context: test.TestContext, manager = "npm") {
   await fs.writeFile(managerEntry, "manager fixture");
   const environment = { PATH: bin, npm_execpath: managerEntry, npm_config_user_agent: `${manager}/11.0.0` };
   const commands = new WorkbenchBootstrapCommand({ environment });
-  const calls = [];
-  commands.run = async (command, args, options = {}) => {
+  const calls: { command: string; args: string[]; options: WorkbenchBootstrapRunOptions }[] = [];
+  commands.run = async (command: string, args: string[], options: WorkbenchBootstrapRunOptions = {}) => {
     calls.push({ command, args, options });
-    if (args.includes("prefix") || args.includes("bin")) options.output.write(prefix);
-    else if (args.includes("root")) options.output.write(path.join(prefix, "node_modules"));
-    else if (args.includes("list")) options.output.write(`${prefix}\n${installed}`);
+    if (args.includes("prefix") || args.includes("bin")) options.output?.write(prefix);
+    else if (args.includes("root")) options.output?.write(path.join(prefix, "node_modules"));
+    else if (args.includes("list")) options.output?.write(`${prefix}\n${installed}`);
     else if (args.includes("install") || args.includes("add")) {
       await fs.writeFile(path.join(bin, process.platform === "win32" ? "wb.cmd" : "wb"), "registered");
       await fs.mkdir(installed, { recursive: true });
@@ -48,6 +48,7 @@ for (const manager of ["npm", "pnpm"]) {
     await f.registration.prepare();
     await f.registration.register(path.join(f.temporary.path, "checkout"));
     const install = f.calls.find(call => call.args.includes("install") || call.args.includes("add"));
+    assert.ok(install);
     assert.equal(install.command, process.execPath);
     assert.equal(install.args[0], f.managerEntry);
     assert.equal(install.options.cwd, f.temporary.path);
@@ -87,6 +88,6 @@ test("an unrelated wb already in the selected global bin is rejected before the 
 test("changed global destination is detected before any global install", async context => {
   const f = await fixture(context);
   await f.registration.prepare();
-  f.commands.run = async (_command, _args, options) => { options.output.write(path.join(f.temporary.path, "changed")); };
+  f.commands.run = async (_command: string, _args: string[], options: WorkbenchBootstrapRunOptions = {}) => { options.output?.write(path.join(f.temporary.path, "changed")); };
   await assert.rejects(f.registration.register(f.temporary.path), /destination changed/u);
 });

@@ -80,7 +80,11 @@ function shade(toObject, origin, px, py) {
   return face.glyph && glyphCovers(face.glyph, u, v) ? 0.95 : 0;
 }
 
-/** One frame: exactly `rows` strings of exactly installerCubeWidth(rows) printable ASCII characters. */
+/**
+ * One frame: exactly `rows` strings of exactly installerCubeWidth(rows) printable ASCII characters.
+ * @param {number} seconds
+ * @param {number} [rows]
+ */
 export function renderInstallerCube(seconds, rows = INSTALLER_CUBE_ROWS.max) {
   const width = installerCubeWidth(rows);
   const spin = START + seconds * SPIN;

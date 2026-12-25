@@ -22,6 +22,7 @@ export interface WorkbenchBootstrapRunOptions {
 
 export default class WorkbenchBootstrapCommand {
   constructor(options?: { output?: Writable; errorOutput?: Writable; environment?: NodeJS.ProcessEnv });
+  environment: NodeJS.ProcessEnv;
   variable(name: string): string | undefined;
   environmentFor(overrides?: Record<string, string | null | undefined>): NodeJS.ProcessEnv;
   findExecutable(command: string): Promise<string | null>;

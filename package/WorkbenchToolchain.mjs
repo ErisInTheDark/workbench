@@ -17,6 +17,13 @@ const versionVariables = ["VP_NODE_VERSION", "VP_PACKAGE_MANAGER", "VP_NPM_VERSI
   "VP_PNPM_VERSION", "VP_YARN_VERSION", "VP_BUN_VERSION", "VP_BYPASS"];
 
 export default class WorkbenchToolchain {
+  /**
+   * @param {{
+   *   environment?: NodeJS.ProcessEnv, home?: string, dataRoot?: string,
+   *   commands?: Pick<WorkbenchBootstrapCommand, "environment" | "findExecutable" | "run" | "variable">,
+   *   install?: typeof installVitePlus,
+   * }} [options]
+   */
   constructor({
     environment = process.env, home = os.homedir(),
     dataRoot = resolveWorkbenchDataRoot({ environment, homeDirectory: home }),
@@ -175,6 +182,12 @@ export default class WorkbenchToolchain {
     });
   }
 
+  /**
+   * @param {string} root
+   * @param {string} entry
+   * @param {string[]} [args]
+   * @param {import("./WorkbenchBootstrapCommand.mjs").WorkbenchBootstrapRunOptions & { nodeOptions?: string[] }} [options]
+   */
   async runNode(root, entry, args = [], { nodeOptions = [], ...options } = {}) {
     const [record, pins] = await Promise.all([this.resolve(), this.pins(root)]);
     return this.commands.run(record.executable, [

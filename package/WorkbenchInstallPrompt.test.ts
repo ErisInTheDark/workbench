@@ -33,7 +33,7 @@ function terminal(rows?: number) {
   output.columns = 100;
   if (rows !== undefined) output.rows = rows;
   const frames: string[] = [];
-  output.on("data", (chunk) => frames.push(chunk.toString()));
+  output.on("data", (chunk: Buffer) => frames.push(chunk.toString()));
   // Animation ticks are driven by hand; `stopped` records whether the prompt released its schedule.
   const animation = { ticks: [] as Array<() => void>, stopped: 0 };
   const schedule = (tick: () => void) => {
@@ -232,7 +232,7 @@ test("a prompt rendering failure restores the terminal", async () => {
 
 test("noninteractive prompts refuse implicit consent", async () => {
   const prompt = new WorkbenchInstallPrompt({
-    input: new PassThrough(),
+    input: Object.assign(new PassThrough(), { setRawMode: () => {} }),
     output: new PassThrough(),
   });
   await assert.rejects(prompt.choose("Install?", ["Let's go!", "Cancel"]), /interactive terminal/i);

@@ -8,6 +8,16 @@ import { randomUUID } from "node:crypto";
 
 const VITE_PLUS_VERSION = "1.1.0";
 
+/**
+ * @param {{
+ *   home: string, directory: string,
+ *   commands: Pick<import("./WorkbenchBootstrapCommand.mjs").default, "environment" | "run">,
+ *   onOutput?: (text: string) => void,
+ *   fetchInstaller?: typeof fetch,
+ *   files?: Pick<typeof fs, "mkdir" | "writeFile" | "unlink">,
+ *   platform?: NodeJS.Platform,
+ * }} options
+ */
 export default async function installVitePlus({
   home, directory, commands, onOutput, fetchInstaller = fetch, platform = process.platform, files = fs,
 }) {
@@ -45,6 +55,7 @@ export default async function installVitePlus({
   }
   try { await files.unlink(filename); }
   catch (error) {
+    // dxlint-ignore es-preserve-caught-error -- cause is the primary failure
     if (failure) throw new AggregateError([failure, error], `Vite+ setup failed and its downloaded script could not be removed: ${filename}`, { cause: failure });
     throw error;
   }
