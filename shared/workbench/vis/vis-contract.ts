@@ -23,6 +23,7 @@
  * - formatVisControls: the `wb vis read` text for one file's control state, locked questions listed apart.
  * - formatVisScreenshotResult/formatVisSheetResult/parseVisScreenshotImages: one-image check text, `wb vis screenshot` sheet
  *   text, and the stored images either names.
+ * - visCheckFrameFiles: the scratch folder and file names one sheet's frames are saved under.
  * - visBrowseSessionName/isVisBrowseSession: the Browse session a vis session checks itself in, which its vis owns.
  */
 import { z } from "workbench-shared/schema";
@@ -207,12 +208,35 @@ export function formatVisScreenshotResult(path: string, imageUrl: string | null)
   return `Screenshot of ${path} attached.\n${imageUrl ? `Image: ${imageUrl}\n` : ""}`;
 }
 
-/** `wb vis screenshot` output: each sheet's story, scheme and frame labels in order, then its image line. */
-export function formatVisSheetResult(path: string, sheets: ReadonlyArray<{ title: string; colorScheme: VisColorScheme; frames: readonly string[]; imageUrl: string | null }>) {
+/** `wb vis screenshot` output: each sheet's story, scheme and frame labels in order, its image line, then its frame files. */
+export function formatVisSheetResult(path: string, sheets: ReadonlyArray<{
+  title: string; colorScheme: VisColorScheme; frames: readonly string[]; imageUrl: string | null; folder: string; files: readonly string[];
+}>) {
   return [
-    `Screenshots of ${path} attached: one sheet per story and colour scheme, frames left to right, top to bottom.`,
-    ...sheets.map(sheet => `Sheet ${JSON.stringify(sheet.title)} · ${sheet.colorScheme}: ${sheet.frames.join(" | ")}${sheet.imageUrl ? `\nImage: ${sheet.imageUrl}` : ""}`),
+    `Screenshots of ${path} attached: one sheet per story and colour scheme, frames left to right, top to bottom; each frame is also saved alone.`,
+    ...sheets.map(sheet => [
+      `Sheet ${JSON.stringify(sheet.title)} · ${sheet.colorScheme}: ${sheet.frames.join(" | ")}`,
+      ...sheet.imageUrl ? [`Image: ${sheet.imageUrl}`] : [],
+      `Frames in ${sheet.folder}: ${sheet.files.join(", ")}`,
+    ].join("\n")),
   ].join("\n") + "\n";
+}
+
+/** A file-name part: lowercase words joined by dashes, short enough for any file system. */
+function fileSlug(text: string) {
+  return text.toLowerCase().replace(/[^a-z0-9]+/gu, "-").replace(/^-+|-+$/gu, "").slice(0, 60) || "untitled";
+}
+
+/**
+ * Where a check saves one sheet's frames, under the thread's scratch folder: `vis-checks/<vis file>/<story>/<scheme>`,
+ * each frame `<nn>-<label>.png` in sheet order, so names stay unique and sort as the sheet reads.
+ */
+export function visCheckFrameFiles(visPath: string, story: string, colorScheme: VisColorScheme, labels: readonly string[]) {
+  const file = visPath.split(/[\\/]/u).at(-1)?.replace(/\.[^.]+$/u, "") ?? visPath;
+  return {
+    folder: ["vis-checks", fileSlug(file), fileSlug(story), colorScheme],
+    files: labels.map((label, index) => `${String(index + 1).padStart(2, "0")}-${fileSlug(label)}.png`),
+  };
 }
 
 /** Only Workbench transcript asset paths render; anything else in the output is ignored. */

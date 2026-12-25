@@ -10,6 +10,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSP
 import { createPortal } from "react-dom";
 import ChevronIcon from "../workbench/ChevronIcon";
 import DividerHeading from "./DividerHeading";
+import { useOwnerDocument, viewportBounds } from "./owner-document";
 import { getPressDragMenuPick, getPressDragTouchIntent, transitionPressDragMenu, type PressDragMenuEvent, type PressDragMenuState, type PressDragTouchIntent } from "./press-drag-menu-state";
 import { tooltip } from "./tooltip-attributes";
 import { useShiftWheelStep } from "./use-shift-wheel-step";
@@ -41,13 +42,6 @@ export function getPressDragGroupItems (group: PressDragMenuGroup): readonly Pre
 const menuMaxWidth = 440;
 const flushItemClassName = "p-0! overflow-hidden";
 
-function viewportBounds () {
-  const viewport = window.visualViewport;
-  return {
-    width: viewport?.width ?? window.innerWidth, height: viewport?.height ?? window.innerHeight,
-    left: viewport?.offsetLeft ?? 0, top: viewport?.offsetTop ?? 0,
-  };
-}
 
 type MenuPlacement = { style: CSSProperties; below: boolean };
 
@@ -78,6 +72,7 @@ export default function PressDragMenu ({
   /** Data and pressed-state attributes for a trigger that also serves as a tab or toggle. */
   triggerAttributes?: { [attribute: `data-${string}`]: string } & { "aria-pressed"?: boolean };
 }) {
+  const owner = useOwnerDocument();
   const trigger = useRef<HTMLButtonElement>(null);
   const popup = useRef<HTMLDivElement>(null);
   const hoveredGroup = useRef<string | null>(null);
@@ -104,7 +99,7 @@ export default function PressDragMenu ({
 
   function place (trigger: HTMLButtonElement, natural: { width: number; height: number }): MenuPlacement {
     const anchor = trigger.getBoundingClientRect();
-    const viewport = viewportBounds();
+    const viewport = viewportBounds(owner.window());
     const bounds = positionWorkbenchPopover(anchor, viewport, { ...natural, align, side: "auto" });
     return {
       style: {
@@ -139,7 +134,7 @@ export default function PressDragMenu ({
     if (event.kind === "press") trigger.current.blur();
     const items = groups?.flatMap(getPressDragGroupItems) ?? suppliedItems ?? getItems?.() ?? [];
     // Render unplaced and hidden first; the layout effect measures natural size, then places it.
-    setPlacement({ style: { left: 0, top: 0, width: "max-content", maxWidth: Math.min(menuMaxWidth, viewportBounds().width - 24), maxHeight, visibility: "hidden" }, below: false });
+    setPlacement({ style: { left: 0, top: 0, width: "max-content", maxWidth: Math.min(menuMaxWidth, viewportBounds(owner.window()).width - 24), maxHeight, visibility: "hidden" }, below: false });
     setMenu({ interaction: transitionPressDragMenu(menu.interaction, event).state, items });
     hoveredGroup.current = null;
     if (event.kind === "open") trigger.current.focus({ preventScroll: true });
@@ -147,7 +142,7 @@ export default function PressDragMenu ({
   }
 
   function hit (x: number, y: number) {
-    const target = document.elementFromPoint(x, y);
+    const target = owner.document().elementFromPoint(x, y);
     const row = target?.closest<HTMLElement>("[data-menu-row]");
     return row && popup.current?.contains(row) ? row.dataset.menuRow ?? null : null;
   }
@@ -160,7 +155,7 @@ export default function PressDragMenu ({
   }
 
   function hoverGroup (x: number, y: number) {
-    const target = document.elementFromPoint(x, y);
+    const target = owner.document().elementFromPoint(x, y);
     const button = target?.closest<HTMLElement>("[data-menu-group]");
     const id = button && popup.current?.contains(button) ? button.dataset.menuGroup ?? null : null;
     if (id && id !== hoveredGroup.current) scrollToGroup(id);
@@ -228,23 +223,25 @@ export default function PressDragMenu ({
         trigger.current?.focus({ preventScroll: true });
       }
     };
-    document.addEventListener("pointerdown", outside);
-    document.addEventListener("keydown", key, true);
-    window.addEventListener("blur", cancel);
-    window.addEventListener("resize", cancel);
-    window.addEventListener("scroll", scroll, true);
-    window.visualViewport?.addEventListener("resize", cancel);
-    window.visualViewport?.addEventListener("scroll", cancel);
+    const page = owner.document();
+    const view = owner.window();
+    page.addEventListener("pointerdown", outside);
+    page.addEventListener("keydown", key, true);
+    view.addEventListener("blur", cancel);
+    view.addEventListener("resize", cancel);
+    view.addEventListener("scroll", scroll, true);
+    view.visualViewport?.addEventListener("resize", cancel);
+    view.visualViewport?.addEventListener("scroll", cancel);
     return () => {
-      document.removeEventListener("pointerdown", outside);
-      document.removeEventListener("keydown", key, true);
-      window.removeEventListener("blur", cancel);
-      window.removeEventListener("resize", cancel);
-      window.removeEventListener("scroll", scroll, true);
-      window.visualViewport?.removeEventListener("resize", cancel);
-      window.visualViewport?.removeEventListener("scroll", cancel);
+      page.removeEventListener("pointerdown", outside);
+      page.removeEventListener("keydown", key, true);
+      view.removeEventListener("blur", cancel);
+      view.removeEventListener("resize", cancel);
+      view.removeEventListener("scroll", scroll, true);
+      view.visualViewport?.removeEventListener("resize", cancel);
+      view.visualViewport?.removeEventListener("scroll", cancel);
     };
-  }, [open, menu.interaction]);
+  }, [open, menu.interaction, owner]);
 
   return <>
     <button
@@ -414,6 +411,6 @@ export default function PressDragMenu ({
         onPointerMove={event => { if (event.pointerType !== "touch" && menu.interaction.kind === "open") dispatch({ kind: "highlight", id: item.id }); }}
         onClick={() => dispatch({ kind: "select", id: item.id })}
       ><span className="block w-full min-w-0">{item.content}</span></WorkbenchMenuAction>)}</>}
-    </WorkbenchMenuSurface>, document.body) : null}
+    </WorkbenchMenuSurface>, owner.document().body) : null}
   </>;
 }

@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default DelegatedTooltips: mount once per React root; shows the Workbench Tooltip for whatever `tooltip()` or
+ * - default DelegatedTooltips: mount once per React root and once per frame owning a document; shows the Workbench Tooltip for whatever `tooltip()` or
  *   `data-tooltip` anchors the pointer is over, including markup React does not own. Anchors nested inside each other
  *   stack their contents in one panel; anchors inside a tooltip open one layer up. Rich content renders with the
  *   contexts of the tree its anchor sits in, and follows content changes while shown.
@@ -10,6 +10,7 @@
 import { useEffect, useReducer, useState, type ReactNode } from "react";
 
 import FiberContextBridge, { readFiberContexts } from "./fiber-contexts";
+import { useOwnerDocument } from "./owner-document";
 import Tooltip from "./Tooltip";
 import {
   readDelegatedTooltip,
@@ -70,6 +71,7 @@ export default function DelegatedTooltips() {
   /** Index is the tooltip layer: the hovered anchor chain on it, outermost first. */
   const [chains, setChains] = useState<readonly (readonly Element[] | undefined)[]>([]);
   const [, refresh] = useReducer((count: number) => count + 1, 0);
+  const owner = useOwnerDocument();
 
   useEffect(() => {
     const bind = (event: PointerEvent) => {
@@ -85,9 +87,10 @@ export default function DelegatedTooltips() {
         return next;
       });
     };
-    document.addEventListener("pointerover", bind, { passive: true });
-    return () => document.removeEventListener("pointerover", bind);
-  }, []);
+    const page = owner.document();
+    page.addEventListener("pointerover", bind, { passive: true });
+    return () => page.removeEventListener("pointerover", bind);
+  }, [owner]);
 
   useEffect(() => {
     const bound = new Set(chains.flatMap(chain => chain ?? []));

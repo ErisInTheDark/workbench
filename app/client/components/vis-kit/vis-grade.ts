@@ -89,11 +89,14 @@ function nextFrame() {
   });
 }
 
+/** The page and every same-origin frame in it, frames inside frames included (a phone inside a preview). */
 function documents() {
   const all = [document];
-  for (const frame of document.querySelectorAll("iframe")) {
-    try { if (frame.contentDocument) all.push(frame.contentDocument); }
-    catch { /* A cross-origin frame cannot be watched or measured; it reads as whatever box it draws. */ }
+  for (let index = 0; index < all.length; index++) {
+    for (const frame of all[index]!.querySelectorAll("iframe")) {
+      try { if (frame.contentDocument) all.push(frame.contentDocument); }
+      catch { /* A cross-origin frame cannot be watched or measured; it reads as whatever box it draws. */ }
+    }
   }
   return all;
 }

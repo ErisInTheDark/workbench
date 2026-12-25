@@ -13,6 +13,7 @@ import { getWorkbenchThreadStatusControlClassName } from "./workbench-thread-sta
 import HoldConfirmationRail from "../ui/HoldConfirmationRail";
 import HoldConfirmModifierMarker from "../ui/HoldConfirmModifierMarker";
 import LiftedElement from "../ui/LiftedElement";
+import { useOwnerDocument } from "../ui/owner-document";
 import { TOUCH_PRESS_SCROLLABLE_ATTRIBUTE, type TouchPressLift } from "../ui/touch-press";
 import useHoldToConfirm from "../ui/use-hold-to-confirm";
 import type {
@@ -98,6 +99,7 @@ export default function WorkbenchContextMenuSurface({
   x,
   y,
 }: WorkbenchContextMenuSurfaceProps) {
+  const owner = useOwnerDocument();
   const backdropRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState({ left: x, top: y });
@@ -110,13 +112,15 @@ export default function WorkbenchContextMenuSurface({
     }
 
     const rect = element.getBoundingClientRect();
+    const view = owner.window();
     setPosition({
-      left: clampMenuPosition(x, rect.width, window.innerWidth),
-      top: clampMenuPosition(y, rect.height, window.innerHeight),
+      left: clampMenuPosition(x, rect.width, view.innerWidth),
+      top: clampMenuPosition(y, rect.height, view.innerHeight),
     });
-  }, [generation, x, y]);
+  }, [generation, owner, x, y]);
 
   useEffect(() => {
+    const view = owner.window();
     // The finger that held the menu open is still down and wobbles; only a touch begun after opening means scrolling away.
     const freshTouches = new Set<number>();
 
@@ -144,25 +148,25 @@ export default function WorkbenchContextMenuSurface({
       onClose();
     }
 
-    window.addEventListener("pointerdown", handlePointerDown, true);
-    window.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("resize", onClose);
-    window.addEventListener("touchstart", handleTouchStart, { capture: true, passive: true });
-    window.addEventListener("touchend", handleTouchEnd, { capture: true, passive: true });
-    window.addEventListener("touchcancel", handleTouchEnd, { capture: true, passive: true });
-    window.addEventListener("touchmove", handleScrollIntent, { capture: true, passive: true });
-    window.addEventListener("wheel", handleScrollIntent, { capture: true, passive: true });
+    view.addEventListener("pointerdown", handlePointerDown, true);
+    view.addEventListener("keydown", handleKeyDown);
+    view.addEventListener("resize", onClose);
+    view.addEventListener("touchstart", handleTouchStart, { capture: true, passive: true });
+    view.addEventListener("touchend", handleTouchEnd, { capture: true, passive: true });
+    view.addEventListener("touchcancel", handleTouchEnd, { capture: true, passive: true });
+    view.addEventListener("touchmove", handleScrollIntent, { capture: true, passive: true });
+    view.addEventListener("wheel", handleScrollIntent, { capture: true, passive: true });
     return () => {
-      window.removeEventListener("pointerdown", handlePointerDown, true);
-      window.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("resize", onClose);
-      window.removeEventListener("touchstart", handleTouchStart, true);
-      window.removeEventListener("touchend", handleTouchEnd, true);
-      window.removeEventListener("touchcancel", handleTouchEnd, true);
-      window.removeEventListener("touchmove", handleScrollIntent, true);
-      window.removeEventListener("wheel", handleScrollIntent, true);
+      view.removeEventListener("pointerdown", handlePointerDown, true);
+      view.removeEventListener("keydown", handleKeyDown);
+      view.removeEventListener("resize", onClose);
+      view.removeEventListener("touchstart", handleTouchStart, true);
+      view.removeEventListener("touchend", handleTouchEnd, true);
+      view.removeEventListener("touchcancel", handleTouchEnd, true);
+      view.removeEventListener("touchmove", handleScrollIntent, true);
+      view.removeEventListener("wheel", handleScrollIntent, true);
     };
-  }, [onClose]);
+  }, [onClose, owner]);
 
   const liftedDetails = useMemo(() => lift
     ? tooltipAnchorChain(lift.target)
@@ -208,7 +212,7 @@ export default function WorkbenchContextMenuSurface({
         <div className="flex flex-col gap-2 px-2 pb-2 pt-1">
           <LiftedElement
             element={lift.element}
-            maxHeightPx={window.innerHeight * 0.3}
+            maxHeightPx={owner.window().innerHeight * 0.3}
             className="mx-auto rounded-[0.8rem] bg-(--app-bg-solid) shadow-float"
           />
           {liftedDetails.map((content, index) => (

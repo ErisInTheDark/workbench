@@ -9,6 +9,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { ROUTE_HREF_ATTRIBUTE } from "../../workbench/navigation/browser-navigation";
+import { useOwnerDocument } from "../ui/owner-document";
 import { readDelegatedTooltip, tooltipAnchorChain } from "../ui/tooltip-attributes";
 import { contributeTouchPress, installTouchPressScrollLock, isTouchPressTaken } from "../ui/touch-press";
 import WorkbenchClientContext from "./workbench-client-context";
@@ -36,6 +37,7 @@ function richTooltipAnchorOnControl(target: EventTarget | null) {
 }
 
 export default function WorkbenchContextMenuProvider ({ children }: { children: ReactNode }) {
+  const owner = useOwnerDocument();
   const generationRef = useRef(0);
   const [activeContextMenu, setActiveContextMenu] = useState<ActiveWorkbenchContextMenu | null>(null);
   const sidebar = useContext(WorkbenchClientContext)?.mounted?.threadSidebar ?? null;
@@ -80,9 +82,10 @@ export default function WorkbenchContextMenuProvider ({ children }: { children: 
         },
       });
     };
-    window.addEventListener("pointerdown", offerHoverCard);
-    return () => window.removeEventListener("pointerdown", offerHoverCard);
-  }, [openContextMenu]);
+    const view = owner.window();
+    view.addEventListener("pointerdown", offerHoverCard);
+    return () => view.removeEventListener("pointerdown", offerHoverCard);
+  }, [openContextMenu, owner]);
 
   const controller = useMemo<WorkbenchContextMenuController>(() => ({
     closeContextMenu,

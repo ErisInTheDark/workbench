@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default Tooltip: the delayed, surface-styleable portal tooltip DelegatedTooltips binds to one hovered anchor element,
- *   opening right of, above or below it. A context menu on the anchor closes it; empty content never opens. An anchor
+ *   opening right of, above or below it within its owner document's viewport. A context menu on the anchor closes it; empty content never opens. An anchor
  *   inside another tooltip's surface opens one layer higher and keeps that tooltip open while the pointer is on it. Inside
  *   a warm section that just showed a tooltip, it opens without the delay. It fades in and out, and glides from a warm neighbour's spot when taking over from it (tooltip-motion).
  *   Open state, exclusivity and pointer safety live in tooltip-layers. Hover content comes from `tooltip()`. The surface
@@ -21,6 +21,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
+import { useOwnerDocument, type OwnerDocument } from "./owner-document";
 import { TOOLTIP_SURFACE_ATTRIBUTE, TOOLTIP_WARM_SECTION_ATTRIBUTE, tooltipAnchorLayer } from "./tooltip-attributes";
 import {
   getTooltipPosition,
@@ -46,26 +47,29 @@ interface TooltipPosition {
 }
 
 const SURFACE_MARKER = { [TOOLTIP_SURFACE_ATTRIBUTE]: "" };
-const layerHosts = new Map<number, HTMLElement>();
+const layerHosts = new WeakMap<Document, Map<number, HTMLElement>>();
 /** Which open tooltip each surface belongs to, so anchors inside it know their owner. */
 const surfaceOwners = new WeakMap<Element, symbol>();
 
-/** Each layer is one fixed, pointer-transparent host stacked above the layer below it. */
-function getLayerHost(layer: number) {
-  const existing = layerHosts.get(layer);
+/** Each layer is one fixed, pointer-transparent host per document, stacked above the layer below it. */
+function getLayerHost(owner: Document, layer: number) {
+  const hosts = layerHosts.get(owner) ?? new Map<number, HTMLElement>();
+  layerHosts.set(owner, hosts);
+  const existing = hosts.get(layer);
   if (existing?.isConnected) return existing;
-  const host = document.createElement("div");
+  const host = owner.createElement("div");
   host.dataset.tooltipLayer = String(layer);
   host.style.cssText = `position:fixed;inset:0;pointer-events:none;z-index:${BASE_LAYER_Z_INDEX + layer}`;
-  document.body.append(host);
-  layerHosts.set(layer, host);
+  owner.body.append(host);
+  hosts.set(layer, host);
   return host;
 }
 
-function viewport() {
+function viewport(owner: OwnerDocument) {
+  const view = owner.window();
   return {
-    viewportHeight: window.visualViewport?.height ?? document.documentElement.clientHeight ?? window.innerHeight,
-    viewportWidth: window.visualViewport?.width ?? document.documentElement.clientWidth ?? window.innerWidth,
+    viewportHeight: view.visualViewport?.height ?? owner.document().documentElement.clientHeight ?? view.innerHeight,
+    viewportWidth: view.visualViewport?.width ?? owner.document().documentElement.clientWidth ?? view.innerWidth,
   };
 }
 
@@ -94,6 +98,7 @@ export default function Tooltip({
   surfaceClassName?: string;
 }) {
   const enabled = content !== null && content !== undefined && content !== false && content !== "";
+  const owner = useOwnerDocument();
   const ownerRef = useRef(Symbol("workbench-tooltip"));
   const id = ownerRef.current;
   const surfaceRef = useRef<HTMLDivElement>(null);
@@ -152,12 +157,12 @@ export default function Tooltip({
     if (tooltipLayers.isOpen(id)) return;
     tooltipLayers.open({ id, layer: tooltipAnchorLayer(anchor), owner: anchorOwner(anchor), section: warmSection(anchor) }, { close: reset, isPointerLocallySafe });
     setPosition({
-      ...getTooltipPosition({ placement, tooltipHeight: 0, triggerRect: anchor.getBoundingClientRect(), ...viewport() }),
+      ...getTooltipPosition({ placement, tooltipHeight: 0, triggerRect: anchor.getBoundingClientRect(), ...viewport(owner) }),
       ready: false,
     });
     setTrackingPointer(true);
     setVisible(true);
-  }, [anchor, clearShowTimer, enabled, id, isPointerLocallySafe, placement, reset]);
+  }, [anchor, clearShowTimer, enabled, id, isPointerLocallySafe, owner, placement, reset]);
 
   const beginShowing = useCallback(() => {
     if (!enabled) return;
@@ -186,22 +191,25 @@ export default function Tooltip({
   useEffect(() => {
     if (!trackingPointer) return;
     const handleMouseMove = (event: globalThis.MouseEvent) => reconcilePointer(event.clientX, event.clientY);
-    document.addEventListener("mousemove", handleMouseMove, { passive: true });
-    window.addEventListener("blur", hide);
+    const view = owner.window();
+    const page = owner.document();
+    page.addEventListener("mousemove", handleMouseMove, { passive: true });
+    view.addEventListener("blur", hide);
     return () => {
-      document.removeEventListener("mousemove", handleMouseMove);
-      window.removeEventListener("blur", hide);
+      page.removeEventListener("mousemove", handleMouseMove);
+      view.removeEventListener("blur", hide);
     };
-  }, [hide, reconcilePointer, trackingPointer]);
+  }, [hide, owner, reconcilePointer, trackingPointer]);
 
   useEffect(() => {
     if (!visible || !interactive) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") hide();
     };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [hide, interactive, visible]);
+    const page = owner.document();
+    page.addEventListener("keydown", handleKeyDown);
+    return () => page.removeEventListener("keydown", handleKeyDown);
+  }, [hide, interactive, owner, visible]);
 
   useLayoutEffect(() => {
     const panel = surfaceRef.current;
@@ -216,27 +224,28 @@ export default function Tooltip({
           tooltipHeight: panel.scrollHeight + measured.height - panel.clientHeight,
           tooltipWidth: measured.width,
           triggerRect: anchor.getBoundingClientRect(),
-          ...viewport(),
+          ...viewport(owner),
         }),
         ready: true,
       });
     };
 
     updatePosition();
+    const view = owner.window();
     const resizeObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(updatePosition);
     resizeObserver?.observe(panel);
-    window.addEventListener("resize", updatePosition);
-    window.addEventListener("scroll", updatePosition, true);
-    window.visualViewport?.addEventListener("resize", updatePosition);
-    window.visualViewport?.addEventListener("scroll", updatePosition);
+    view.addEventListener("resize", updatePosition);
+    view.addEventListener("scroll", updatePosition, true);
+    view.visualViewport?.addEventListener("resize", updatePosition);
+    view.visualViewport?.addEventListener("scroll", updatePosition);
     return () => {
       resizeObserver?.disconnect();
-      window.removeEventListener("resize", updatePosition);
-      window.removeEventListener("scroll", updatePosition, true);
-      window.visualViewport?.removeEventListener("resize", updatePosition);
-      window.visualViewport?.removeEventListener("scroll", updatePosition);
+      view.removeEventListener("resize", updatePosition);
+      view.removeEventListener("scroll", updatePosition, true);
+      view.visualViewport?.removeEventListener("resize", updatePosition);
+      view.visualViewport?.removeEventListener("scroll", updatePosition);
     };
-  }, [anchor, id, placement, visible]);
+  }, [anchor, id, owner, placement, visible]);
 
   const ready = Boolean(visible && position?.ready);
   useLayoutEffect(() => {
@@ -318,6 +327,6 @@ export default function Tooltip({
     >
       {content}
     </div>,
-    getLayerHost(tooltipAnchorLayer(anchor)),
+    getLayerHost(owner.document(), tooltipAnchorLayer(anchor)),
   );
 }

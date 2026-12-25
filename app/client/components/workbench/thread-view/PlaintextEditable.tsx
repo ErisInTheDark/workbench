@@ -23,6 +23,7 @@ import {
   getInlineMentionSuggestionsPortalStyle,
   type InlineMentionSuggestionsPortalStyle,
 } from "./plaintext-editable-suggestion-geometry";
+import { useOwnerDocument } from "../../ui/owner-document";
 import VoiceInputControl, { useVoiceInput } from "../voice/VoiceInputControl";
 import { capturePlaintextSelection, restorePlaintextSelection } from "./plaintext-selection";
 import type { VoiceSelection } from "workbench-shared/workbench/voice/voice-document";
@@ -64,7 +65,7 @@ function normalizePlaintextEditableValue (value: string) {
 }
 
 function getEditableCaretOffset (element: HTMLElement) {
-  const selection = window.getSelection?.();
+  const selection = element.ownerDocument.getSelection();
   if (!selection || selection.rangeCount === 0 || !selection.isCollapsed) {
     return null;
   }
@@ -81,7 +82,7 @@ function getEditableCaretOffset (element: HTMLElement) {
 }
 
 function getEditableSelectionRange (element: HTMLElement) {
-  const selection = window.getSelection?.();
+  const selection = element.ownerDocument.getSelection();
   if (!selection || selection.rangeCount === 0) return null;
   const range = selection.getRangeAt(0);
   if (!element.contains(range.startContainer) || !element.contains(range.endContainer)) return null;
@@ -97,14 +98,14 @@ function restoreEditableCaretOffset (element: HTMLElement, offset: number | null
     return;
   }
 
-  const selection = window.getSelection?.();
+  const selection = element.ownerDocument.getSelection();
   if (!selection) {
     return;
   }
 
   const textNode = element.firstChild ?? element;
   const textLength = textNode.textContent?.length ?? 0;
-  const range = document.createRange();
+  const range = element.ownerDocument.createRange();
   range.setStart(textNode, Math.min(offset, textLength));
   range.collapse(true);
   selection.removeAllRanges();
@@ -143,7 +144,7 @@ function renderHighlightContent (value: string, highlights: readonly PlaintextHi
 }
 
 function getEditableCaretRect (element: HTMLElement) {
-  const selection = window.getSelection?.();
+  const selection = element.ownerDocument.getSelection();
   if (!selection || selection.rangeCount === 0 || !selection.isCollapsed) {
     return null;
   }
@@ -379,7 +380,7 @@ export default function PlaintextEditable ({
     if (!element || !canEdit()) return;
     const range = getCaretRangeFromPoint(point.x, point.y);
     if (range && element.contains(range.startContainer)) {
-      const selection = window.getSelection();
+      const selection = element.ownerDocument.getSelection();
       selection?.removeAllRanges();
       selection?.addRange(range);
     }
@@ -397,6 +398,7 @@ export default function PlaintextEditable ({
       selectPlaintextRange(element, value, Math.max(0, Math.min(value.length, offset ?? value.length)));
     },
   }), [disabled, readOnly, value, voice.locked, onChange, onEditError]);
+  const owner = useOwnerDocument();
   const containerRef = useRef<HTMLDivElement>(null);
   const isComposingRef = useRef(false);
   const syncVoiceFontSize = () => {
@@ -412,9 +414,10 @@ export default function PlaintextEditable ({
     if (!voice.visible || !elementRef.current) return;
     const observer = new ResizeObserver(syncVoiceFontSize);
     observer.observe(elementRef.current);
-    window.addEventListener("resize", syncVoiceFontSize);
-    return () => { observer.disconnect(); window.removeEventListener("resize", syncVoiceFontSize); };
-  }, [voice.visible]);
+    const view = owner.window();
+    view.addEventListener("resize", syncVoiceFontSize);
+    return () => { observer.disconnect(); view.removeEventListener("resize", syncVoiceFontSize); };
+  }, [owner, voice.visible]);
   const [caretOffset, setCaretOffset] = useState<number | null>(null);
   const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(0);
   const [suggestionsPortalHost, setSuggestionsPortalHost] = useState<HTMLElement | null>(null);
@@ -439,8 +442,8 @@ export default function PlaintextEditable ({
   }, [voice.locked]);
 
   useEffect(() => {
-    setSuggestionsPortalHost(document.body);
-  }, []);
+    setSuggestionsPortalHost(owner.document().body);
+  }, [owner]);
 
   useLayoutEffect(() => {
     setActiveSuggestionIndex(0);
@@ -454,29 +457,30 @@ export default function PlaintextEditable ({
       return;
     }
 
+    const view = owner.window();
     const updateSuggestionsPortalStyle = () => {
       const fieldRect = container.getBoundingClientRect();
       setSuggestionsPortalStyle(getInlineMentionSuggestionsPortalStyle(
         fieldRect,
         getEditableCaretRect(element) ?? fieldRect,
         mentionSuggestionsPlacement,
-        window.visualViewport?.width ?? document.documentElement.clientWidth ?? window.innerWidth,
+        view.visualViewport?.width ?? owner.document().documentElement.clientWidth ?? view.innerWidth,
       ));
     };
 
     updateSuggestionsPortalStyle();
-    window.addEventListener("resize", updateSuggestionsPortalStyle);
-    window.addEventListener("scroll", updateSuggestionsPortalStyle, true);
-    window.visualViewport?.addEventListener("resize", updateSuggestionsPortalStyle);
-    window.visualViewport?.addEventListener("scroll", updateSuggestionsPortalStyle);
+    view.addEventListener("resize", updateSuggestionsPortalStyle);
+    view.addEventListener("scroll", updateSuggestionsPortalStyle, true);
+    view.visualViewport?.addEventListener("resize", updateSuggestionsPortalStyle);
+    view.visualViewport?.addEventListener("scroll", updateSuggestionsPortalStyle);
 
     return () => {
-      window.removeEventListener("resize", updateSuggestionsPortalStyle);
-      window.removeEventListener("scroll", updateSuggestionsPortalStyle, true);
-      window.visualViewport?.removeEventListener("resize", updateSuggestionsPortalStyle);
-      window.visualViewport?.removeEventListener("scroll", updateSuggestionsPortalStyle);
+      view.removeEventListener("resize", updateSuggestionsPortalStyle);
+      view.removeEventListener("scroll", updateSuggestionsPortalStyle, true);
+      view.visualViewport?.removeEventListener("resize", updateSuggestionsPortalStyle);
+      view.visualViewport?.removeEventListener("scroll", updateSuggestionsPortalStyle);
     };
-  }, [caretOffset, mentionSuggestionsPlacement, suggestions.length, suggestions[0]?.replacementText, value]);
+  }, [caretOffset, mentionSuggestionsPlacement, owner, suggestions.length, suggestions[0]?.replacementText, value]);
 
   useLayoutEffect(() => {
     const element = elementRef.current;
@@ -490,7 +494,7 @@ export default function PlaintextEditable ({
     }
 
     if (element.textContent !== value) {
-      const caretOffset = document.activeElement === element ? getEditableCaretOffset(element) : null;
+      const caretOffset = element.ownerDocument.activeElement === element ? getEditableCaretOffset(element) : null;
       element.textContent = value;
       restoreEditableCaretOffset(element, caretOffset);
     }
@@ -503,7 +507,7 @@ export default function PlaintextEditable ({
     pendingVoiceSelection.current = null;
     if (pending.text !== value) return;
     savedVoiceSelection.current = pending;
-    if (document.activeElement === element || containerRef.current?.contains(document.activeElement)) {
+    if (element.ownerDocument.activeElement === element || containerRef.current?.contains(element.ownerDocument.activeElement)) {
       element.focus();
       restorePlaintextSelection(element, value, pending.selection);
     }

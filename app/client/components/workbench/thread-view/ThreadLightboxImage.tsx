@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import IconButton from "../../ui/IconButton";
+import { useOwnerDocument } from "../../ui/owner-document";
 import { MinusIcon, PlusIcon, XIcon } from "../workbench-icons";
 import { LightboxView, type LightboxBounds } from "./lightbox-view";
 
@@ -34,6 +35,7 @@ function midpoint(a: Point, b: Point): Point {
 }
 
 function ThreadLightbox({ alt, onClose, src }: { alt: string; onClose: () => void; src: string }) {
+  const owner = useOwnerDocument();
   const stageRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
   const pointers = useRef(new Map<number, Point>());
@@ -77,13 +79,14 @@ function ThreadLightbox({ alt, onClose, src }: { alt: string; onClose: () => voi
     function handleResize() {
       setView(current => LightboxView.clamp(current, readBounds()));
     }
-    window.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("resize", handleResize);
+    const frame = owner.window();
+    frame.addEventListener("keydown", handleKeyDown);
+    frame.addEventListener("resize", handleResize);
     return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("resize", handleResize);
+      frame.removeEventListener("keydown", handleKeyDown);
+      frame.removeEventListener("resize", handleResize);
     };
-  }, [onClose]);
+  }, [onClose, owner]);
 
   // React's wheel listener is passive, and only a non-passive one may stop the page behind from scrolling.
   useEffect(() => {
@@ -92,7 +95,7 @@ function ThreadLightbox({ alt, onClose, src }: { alt: string; onClose: () => voi
     function handleWheel(event: WheelEvent) {
       event.preventDefault();
       const pixels = event.deltaY * (event.deltaMode === WheelEvent.DOM_DELTA_LINE ? WHEEL_LINE_PX
-        : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? window.innerHeight : 1);
+        : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? owner.window().innerHeight : 1);
       const factor = Math.exp(-pixels * (event.ctrlKey ? PINCH_WHEEL_ZOOM_PER_PX : WHEEL_ZOOM_PER_PX));
       const point = stagePoint(event.clientX, event.clientY);
       setAnimated(false);
@@ -100,7 +103,7 @@ function ThreadLightbox({ alt, onClose, src }: { alt: string; onClose: () => voi
     }
     stage.addEventListener("wheel", handleWheel, { passive: false });
     return () => stage.removeEventListener("wheel", handleWheel);
-  }, []);
+  }, [owner]);
 
   function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -231,8 +234,9 @@ function ThreadLightbox({ alt, onClose, src }: { alt: string; onClose: () => voi
 }
 
 export function ThreadImageLightbox({ alt, onClose, src }: { alt: string; onClose: () => void; src: string }) {
+  const owner = useOwnerDocument();
   const lightbox = <ThreadLightbox alt={alt} src={src} onClose={onClose} />;
-  return typeof document === "undefined" ? lightbox : createPortal(lightbox, document.body);
+  return typeof document === "undefined" ? lightbox : createPortal(lightbox, owner.document().body);
 }
 
 export default function ThreadLightboxImage({

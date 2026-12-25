@@ -1,15 +1,16 @@
 /*
  * Exports:
  * - holdsStories: whether a node lays out Stories itself, so a wrapper must not frame it as one mockup.
- * - MockupStage: the dashed frame around a story's or an Options preview's product surface, set apart from the vis; agent
- *   checks grade what each option visibly changes inside it.
- * - StoryState: one moment of a story's mockup that only interaction reaches, shown as its own tab beside the demo.
+ * - MockupStage: the dashed box around an Options preview's product surface, set apart from the vis; agent checks grade
+ *   what each option visibly changes inside it, as they do inside a story's framed preview.
+ * - StoryState: one moment of a story's mockup that only interaction reaches, shown inert as its own tab beside the demo.
  * - default Story: one user story of a mockup, one per page: a heading (whose title the user drags into notes as a
- *   reference) between previous and next buttons and a story picker, its collapsible design questions and tuning sliders,
- *   then its mockup stage, under Demo · state tabs when it has states. Agent checks see every story at once; a sheet frame
- *   sees only its focused one. Each story's section carries what agent sheets vary: its questions' options and its states.
+ *   reference) between previous and next buttons and a story picker, its collapsible design questions, tuning sliders and
+ *   Demo · state tabs, then its edge-to-edge preview; `side` puts all of those in a column right of the preview. Agent
+ *   checks see every story at once; a sheet frame sees only its focused one's preview. Each story's section carries what
+ *   agent sheets vary: its questions' options and its states.
  */
-import { Children, Fragment, isValidElement, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { Children, Fragment, isValidElement, useLayoutEffect, type ReactNode } from "react";
 import Disclosure from "../ui/Disclosure";
 import PressDragMenu from "../ui/PressDragMenu";
 import PrimaryButton from "../ui/PrimaryButton";
@@ -20,6 +21,7 @@ import { isAgentCheck, useVisState, visFocus, visReferenceDragProps } from "./vi
 import { useVisGradeStage } from "./vis-grade";
 import { VIS_STORY_CONTROL_ID, visStoryViewId } from "workbench-shared/workbench/vis/vis-contract";
 import { currentVisStory, registerVisStory, stepVisStory, useVisStories } from "./vis-stories";
+import VisViewportFrame from "./VisViewportFrame";
 
 /** Whether a node lays out Stories itself (through fragments), so it brings its own stages. */
 export function holdsStories(node: ReactNode): boolean {
@@ -27,14 +29,28 @@ export function holdsStories(node: ReactNode): boolean {
     && (child.type === Story || (child.type === Fragment && holdsStories(child.props.children))));
 }
 
-/** `name` is what an agent's grade calls this stage. */
+/** `name` is what an agent's grade calls this stage. Static too, so skill chat components render it as markup. */
 export function MockupStage({ children, name }: { children: ReactNode; name: string }) {
   return <div className="min-w-0 rounded-2xl border-2 border-dashed border-fg/15 p-4" ref={useVisGradeStage(name)}>{children}</div>;
 }
 
+/** A story's preview in its own viewport frame, so menus and tooltips stay inside it; `className` draws its edges. */
+function FramedStage({ act, children, className, inert = false, name }: {
+  act?: StoryState["act"]; children: ReactNode; className: string; inert?: boolean; name: string;
+}) {
+  return (
+    <div className={`min-w-0 ${className}`}>
+      <VisViewportFrame act={act} frameRef={useVisGradeStage(name)} inert={inert} title={name}>
+        <div className="p-4">{children}</div>
+      </VisViewportFrame>
+    </div>
+  );
+}
+
 /**
- * A moment such as an open menu, a hover card or a drag in progress. `render` replaces the demo mockup for it; `act`
- * instead runs on a fresh demo mockup's stage once it mounts, putting it into that moment.
+ * A moment such as an open menu, a hover card or a drag in progress, drawn inert so nothing the user does changes it.
+ * `render` replaces the demo mockup for it; `act` instead runs once on a fresh demo mockup's frame body after its content
+ * settles, putting it into that moment (clicks and dispatched events work there; focus does not).
  */
 export interface StoryState {
   name: string;
@@ -106,41 +122,37 @@ function StoryPager({ current, children }: { current: string; children: ReactNod
   );
 }
 
-/**
- * A fresh demo mockup put into a state's moment: `act` runs on its stage once, after the mockup has painted and the
- * frame has grown to it, since menus close when their window resizes. Vis files pass inline acts, so following each new
- * one would act again on every render, undoing a toggle such as an open menu.
- */
-function ActedStage({ act, children }: { act: (stage: HTMLElement) => void; children: ReactNode }) {
-  const stage = useRef<HTMLDivElement>(null);
-  const latest = useRef(act);
-  latest.current = act;
-  useEffect(() => {
-    let live = true;
-    const run = () => { if (live && stage.current) latest.current(stage.current); };
-    const frame = requestAnimationFrame(() => { if (window.wb) window.wb.whenSized(run); else run(); });
-    return () => { live = false; cancelAnimationFrame(frame); };
-  }, []);
-  return <div className="contents" ref={stage}>{children}</div>;
+/** The state the synced view tab names, or null for the demo; a stored name no state has any more shows the demo. */
+function useStoryState(id: string, states: readonly StoryState[]) {
+  const [view, setView] = useVisState<string | null>(visStoryViewId(id), null);
+  return { state: states.find(candidate => candidate.name === view) ?? null, setView };
 }
 
-/** The demo, or the state the synced tab names; a stored name no state has any more shows the demo. */
-function StoryViews({ children, id, states }: { children: ReactNode; id: string; states: readonly StoryState[] }) {
-  const [view, setView] = useVisState<string | null>(visStoryViewId(id), null);
-  const state = states.find(candidate => candidate.name === view) ?? null;
+function StoryViewTabs({ id, states }: { id: string; states: readonly StoryState[] }) {
+  const { state, setView } = useStoryState(id, states);
   return (
-    <>
-      <Tabs className="flex flex-wrap gap-1" label="Story views">
-        <Tab as="button" onClick={() => setView(null)} selected={!state} variant="inline">Demo</Tab>
-        {states.map(candidate => (
-          <Tab as="button" key={candidate.name} onClick={() => setView(candidate.name)} selected={state === candidate} variant="inline">{candidate.name}</Tab>
-        ))}
-      </Tabs>
-      {!state ? children
-        : state.render !== undefined ? state.render
-        : state.act ? <ActedStage act={state.act} key={state.name}>{children}</ActedStage>
-        : children}
-    </>
+    <Tabs className="flex flex-wrap gap-1" label="Story views">
+      <Tab as="button" onClick={() => setView(null)} selected={!state} variant="inline">Demo</Tab>
+      {states.map(candidate => (
+        <Tab as="button" key={candidate.name} onClick={() => setView(candidate.name)} selected={state === candidate} variant="inline">{candidate.name}</Tab>
+      ))}
+    </Tabs>
+  );
+}
+
+/**
+ * The demo, playable, or the picked state, inert; a state's frame mounts fresh (keyed by name) so its `act` runs on an
+ * untouched mockup. Vis files pass inline acts, which the frame runs once, never again on later renders.
+ */
+function StoryStage({ children, className, id, states, title }: {
+  children: ReactNode; className: string; id: string; states: readonly StoryState[]; title: string;
+}) {
+  const { state } = useStoryState(id, states);
+  if (!state) return <FramedStage className={className} name={title}>{children}</FramedStage>;
+  return (
+    <FramedStage act={state.render === undefined ? state.act : undefined} className={className} inert key={state.name} name={title}>
+      {state.render === undefined ? children : state.render}
+    </FramedStage>
   );
 }
 
@@ -169,26 +181,13 @@ export default function Story({ children, description, id, layout = "stack", que
   const current = focus ?? currentVisStory(stories, stored);
   // An agent's whole-page check stacks every story, so its grade and its sheet layout see all of them.
   if (current !== storyId && !(isAgentCheck() && focus === null)) return null;
+  const views = states ?? [];
+  // A sheet frame judges one moment of the preview, so it draws nothing else.
+  if (focus === storyId) return <StoryStage className="" id={storyId} states={views} title={title}>{children}</StoryStage>;
 
-  const panel = questions || tuning ? (
-    <div className="flex min-w-0 flex-col gap-2">
-      {questions ? <StoryQuestions id={storyId} kind="questions" layout={layout === "row" ? "row" : "stack"} questions={questions} /> : null}
-      {tuning ? <StoryQuestions id={storyId} kind="tuning" layout="row" questions={tuning} /> : null}
-    </div>
-  ) : null;
-  const mockup = <MockupStage name={title}>{children}</MockupStage>;
-  const stage = states?.length
-    ? <div className="flex min-w-0 flex-col gap-2"><StoryViews id={storyId} states={states}>{mockup}</StoryViews></div>
-    : mockup;
-  return (
-    <section
-      aria-label={title}
-      className="flex flex-col gap-3 p-4"
-      data-vis-questions={JSON.stringify(questionOptions(questions))}
-      data-vis-states={JSON.stringify(states?.map(state => state.name) ?? [])}
-      data-vis-story={storyId}
-      data-vis-title={title}
-    >
+  const side = layout === "side";
+  const controls = (
+    <div className="flex min-w-0 flex-col gap-3 p-4">
       <StoryPager current={storyId}>
         <header>
           <h2
@@ -200,19 +199,26 @@ export default function Story({ children, description, id, layout = "stack", que
           {description ? <p className="mt-0.5 text-sm text-fg/muted">{description}</p> : null}
         </header>
       </StoryPager>
-      {layout === "side" && panel ? (
-        <div className="@container/story">
-          <div className="flex flex-col gap-4 @2xl/story:grid @2xl/story:grid-cols-[1fr_minmax(13rem,17rem)] @2xl/story:items-start">
-            <div className="min-w-0 @2xl/story:order-last">{panel}</div>
-            {stage}
-          </div>
-        </div>
-      ) : (
-        <>
-          {panel}
-          {stage}
-        </>
-      )}
+      {questions ? <StoryQuestions id={storyId} kind="questions" layout={layout === "row" ? "row" : "stack"} questions={questions} /> : null}
+      {tuning ? <StoryQuestions id={storyId} kind="tuning" layout="row" questions={tuning} /> : null}
+      {views.length ? <StoryViewTabs id={storyId} states={views} /> : null}
+    </div>
+  );
+  // Stacked, the preview runs edge to edge under one dashed rule; side by side, one dashed rule splits it from the column.
+  const edge = side ? "border-t-2 border-dashed border-fg/15 @2xl/story:border-t-0 @2xl/story:border-r-2" : "border-t-2 border-dashed border-fg/15";
+  return (
+    <section
+      aria-label={title}
+      className={side ? "@container/story" : ""}
+      data-vis-questions={JSON.stringify(questionOptions(questions))}
+      data-vis-states={JSON.stringify(views.map(state => state.name))}
+      data-vis-story={storyId}
+      data-vis-title={title}
+    >
+      <div className={side ? "flex flex-col @2xl/story:grid @2xl/story:grid-cols-[1fr_minmax(13rem,17rem)]" : "flex flex-col"}>
+        <div className={side ? "min-w-0 @2xl/story:order-last" : "min-w-0"}>{controls}</div>
+        <StoryStage className={edge} id={storyId} states={views} title={title}>{children}</StoryStage>
+      </div>
     </section>
   );
 }

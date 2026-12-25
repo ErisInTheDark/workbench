@@ -1,14 +1,15 @@
-/* No production exports. Protect the vis browser's page (the served render framed in the card's sandbox; previews standalone with no network), waiting for the page to settle before a check, whole-height screenshots of pages without Stories, per-story sheets in each scheme with focused frames under their own picks, story narrowing, per-check control overrides and colour scheme, snapshot text, screenshot image references, page grades on plain screenshots only, surfaced Browse failures, and cleanup on end. */
+/* No production exports. Protect the vis browser's page (the served render framed in the card's sandbox; previews standalone with no network), waiting for the page to settle before a check, whole-height screenshots of pages without Stories, per-story sheets in each scheme with focused frames under their own picks, loaded with every frame in view and saved frame by frame (stale frames replaced), story narrowing, per-check control overrides and colour scheme, snapshot text, screenshot image references, page grades on plain screenshots only, surfaced Browse failures, and cleanup on end. */
 import assert from "node:assert/strict";
 import { plainProcessLog } from "workbench-shared/process/process-log";
-import { access, readFile } from "node:fs/promises";
+import { access, readdir, readFile } from "node:fs/promises";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { type TestContext } from "node:test";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import type { WorkbenchBrowseAgentScriptInlineRequest } from "workbench-shared/types";
 import { parseVisScreenshotImages } from "workbench-shared/workbench/vis/vis-contract";
 import {
-  VIS_FRAME_MAX_HEIGHT, VIS_FRAME_SANDBOX, VIS_HOST_GRADE_GLOBAL, VIS_HOST_LAYOUT_GLOBAL, type VisFrameSettle,
+  VIS_FRAME_MAX_HEIGHT, VIS_FRAME_SANDBOX, VIS_HOST_GRADE_GLOBAL, VIS_HOST_LAYOUT_GLOBAL, visSheetViewport, type VisFrameSettle,
 } from "workbench-shared/workbench/vis/vis-frame";
 import { readVisFrameQuery } from "workbench-shared/workbench/vis/vis-url";
 import WorkbenchVisBrowse from "./WorkbenchVisBrowse";
@@ -21,6 +22,7 @@ async function fixture(context: TestContext, reply: (request: WorkbenchBrowseAge
   const requests: WorkbenchBrowseAgentScriptInlineRequest[] = [];
   const stops: string[] = [];
   const logs: string[] = [];
+  const scratch = path.join(temporary.path, "scratch");
   const browse = new WorkbenchVisBrowse({
     directory: temporary.path,
     port: {
@@ -28,10 +30,11 @@ async function fixture(context: TestContext, reply: (request: WorkbenchBrowseAge
       stop: async request => { stops.push(request.session); },
     },
     visOrigin: () => visOrigin,
+    files: { scratchFolder: async () => scratch, readImage: async (_threadId, assetUrl) => new TextEncoder().encode(assetUrl) },
     log: entry => logs.push(plainProcessLog(entry)),
   });
   const target = { sessionId: SESSION, threadId: "thread", cwd: temporary.path, path: "mock.tsx", revision: 7 };
-  return { browse, requests, stops, logs, target };
+  return { browse, requests, stops, logs, target, scratch };
 }
 
 /** Script requests answer with one command response whose stdout joins every line's pretty-printed JSON. */
@@ -58,8 +61,9 @@ const steps = (check: object, settle: VisFrameSettle = "quiet", height = 1_200, 
   if (step === "layout") return reply(json({ result: layout }));
   if (step === "sheet") return reply(json({ result: { settled: settle, width: 1788, height, tallest: height } }));
   if (step === "settle") return reply(json({ result: { settled: settle, height } }));
-  // A sized capture's script reports its viewport line before the capture.
-  return reply(`${request.script.includes("\nscreenshot") ? `${json({ colorScheme: "clear" })}${json({ viewport: true })}` : ""}${json(check)}`);
+  // A sized capture's script reports its viewport line before its captures, each answering the same way.
+  const captures = Math.max(1, request.script.split("\n").filter(line => line.startsWith("screenshot")).length);
+  return reply(`${request.script.includes("\nscreenshot") ? `${json({ colorScheme: "clear" })}${json({ viewport: true })}` : ""}${json(check).repeat(captures)}`);
 };
 
 async function openedPage(request: WorkbenchBrowseAgentScriptInlineRequest) {
@@ -142,9 +146,29 @@ test("a page with Stories screenshots one sheet per story and scheme, each frame
   assert.ok(sheet.includes(JSON.stringify([
     { theme: "\"dark\"" }, { theme: "\"dark\"", counts: "\"label\"" }, { theme: "\"dark\"", "story-view:code": "\"menu open\"" },
   ])), "the check's overrides apply under each frame's own");
-  assert.equal(f.requests.filter(request => stepOf(request) === "check")[0]?.script, "emulate color-scheme light\nviewport 1788 900\nscreenshot");
+  const viewport = visSheetViewport(3, { columns: 2, width: 870 });
+  assert.equal(opens[1]!.script.split("\n")[2], `viewport ${viewport.width} ${viewport.height}`,
+    "the sheet loads with every frame in view, since Chromium never paints cross-origin frames outside it");
+  assert.match(f.requests.filter(request => stepOf(request) === "check")[0]!.script, /^emulate color-scheme light\nviewport 1788 900\nscreenshot\n/u);
   assert.deepEqual(parseVisScreenshotImages(output), [assetUrl, assetUrl]);
   assert.match(output, /Sheet "you open a code file" · dark: as picked \| counts: label \| state: menu open/u);
+  for (const scheme of ["light", "dark"]) {
+    const folder = path.join(f.scratch, "vis-checks", "mock", "code", scheme);
+    const files = (await readdir(folder)).sort();
+    assert.equal(files.length, 3, "every frame is saved alone");
+    assert.match(output, new RegExp(`Frames in ${folder.replaceAll("\\", "\\\\")}: ${files.join(", ")}`, "u"));
+  }
+});
+
+test("a rerun replaces a sheet's saved frames, so a dropped option's image never lingers", async context => {
+  const layout: object[] = [CODE_STORY];
+  const f = await fixture(context, steps({ screenshot: "captured", assetUrl: "/api/transcript-assets/thread/shot.png" }, "quiet", 900, null, layout));
+  const folder = path.join(f.scratch, "vis-checks", "mock", "code", "dark");
+  await f.browse.inspect(f.target, "screenshot", { colorScheme: "dark" });
+  assert.equal((await readdir(folder)).length, 3);
+  layout.splice(0, 1, { ...CODE_STORY, states: [], questions: [] });
+  await f.browse.inspect(f.target, "screenshot", { colorScheme: "dark" });
+  assert.deepEqual(await readdir(folder), ["01-as-picked.png"]);
 });
 
 test("stories narrow the sheets, and a name matching no story fails with the ones there are", async context => {
@@ -239,6 +263,7 @@ test("strict cleanup reports a failed browser stop", async context => {
       stop: async () => { throw new Error("browser stop failed"); },
     },
     visOrigin: () => null,
+    files: { scratchFolder: async () => temporary.path, readImage: async () => null },
     log: () => {},
   });
   await assert.rejects(browse.end({ sessionId: "test", threadId: "thread", cwd: temporary.path }, { strict: true }), /cleanup/i);

@@ -13,8 +13,9 @@
  *   once the frame goes quiet or VIS_FRAME_SETTLE_LIMIT_MS passes, and its VIS_HOST_GRADE_GLOBAL function asks the frame
  *   to grade itself, resolving to the frame's report or null after VIS_FRAME_GRADE_LIMIT_MS.
  *   Its VIS_HOST_LAYOUT_GLOBAL function asks the frame for its stories (VisLayout rows), or null after VIS_FRAME_LAYOUT_LIMIT_MS.
- * - hostVisSheet: a page holding one story's sheet: captioned frames in a grid, each under its own control overrides,
- *   whose VIS_HOST_SETTLED_GLOBAL resolves once all of them settle.
+ * - hostVisSheet: a page holding one story's sheet: captioned frames in a grid, each under its own control overrides and
+ *   marked by VIS_SHEET_FRAME_ATTRIBUTE, whose VIS_HOST_SETTLED_GLOBAL resolves once all of them settle.
+ * - visSheetViewport: the viewport a sheet loads in, holding every frame so all of them paint.
  * - VIS_FRAME_GRADE_REQUEST_KIND/VIS_FRAME_GRADE_REPORT_KIND: the check page's grade request and the frame's answer.
  * - VIS_FRAME_LAYOUT_REQUEST_KIND/VIS_FRAME_LAYOUT_REPORT_KIND: the check page's layout request and the frame's answer.
  * - VIS_FRAME_QUIET_MS: how long an agent's check frame must stay unchanged after load to count as settled.
@@ -167,6 +168,9 @@ const BRIDGE_SCRIPT = (initial: string, theme: WorkbenchTheme | null, audience: 
   + `try{next[id]=JSON.parse(json);changed=true;}catch(error){}});if(changed){values=next;notify();}});`
   + `if(parent===window)return;${check ? SETTLE_SCRIPT : ""}`
   + `if(!follows)return;`
+  // The frame grows to the page, so a scrollbar only flashes while it catches up, and its coming and going would resize
+  // nested frames (vis previews), closing whatever menu their state opened.
+  + `if(root&&root.style)root.style.overflow="hidden";`
   + `function report(){var h=Math.ceil(document.documentElement.getBoundingClientRect().height);if(h!==last){last=h;post({kind:"${HEIGHT_KIND}",height:h});}release();}`
   + `var observer=new ResizeObserver(report);observer.observe(document.documentElement);`
   + `document.addEventListener("DOMContentLoaded",function(){if(document.body)observer.observe(document.body);report();});})();</script>`;
@@ -247,6 +251,25 @@ export function hostVisFrame(url: string, controls: VisControls = {}) {
 
 /** Space around and between a sheet's frames, in CSS pixels. */
 const SHEET_GAP_PX = 16;
+/** Room each caption takes above its frame, generously, in CSS pixels. */
+const SHEET_CAPTION_PX = 40;
+/** Chromium's largest viewport side worth asking for; taller sheets load in parts below it. */
+const SHEET_VIEWPORT_LIMIT_PX = 16_384;
+
+/** Marks each sheet frame with its index, so a check can capture one frame alone. */
+export const VIS_SHEET_FRAME_ATTRIBUTE = "data-sheet-frame";
+
+/**
+ * The viewport a sheet loads in: wide enough for its grid and tall enough for every frame at the frame limit, since
+ * Chromium leaves cross-origin frames outside the viewport unpainted until they scroll in.
+ */
+export function visSheetViewport(count: number, { columns, width }: { columns: number; width: number }) {
+  const rows = Math.max(1, Math.ceil(count / columns));
+  return {
+    width: columns * width + (columns + 1) * SHEET_GAP_PX,
+    height: Math.min(SHEET_VIEWPORT_LIMIT_PX, rows * (VIS_FRAME_MAX_HEIGHT + SHEET_CAPTION_PX) + (rows + 1) * SHEET_GAP_PX),
+  };
+}
 
 /**
  * One story's frames in a grid, `width` px each, every frame captioned and drawn under its own control overrides, like
@@ -254,8 +277,8 @@ const SHEET_GAP_PX = 16;
  * "busy" once the slowest reached the settle limit. Page colours follow the emulated colour scheme, as the frames' do.
  */
 export function hostVisSheet(frames: ReadonlyArray<{ label: string; url: string; controls: VisControls }>, { columns, width }: { columns: number; width: number }) {
-  const cells = frames.map(frame => `<figure><figcaption>${attribute(frame.label)}</figcaption>`
-    + `<iframe sandbox="${VIS_FRAME_SANDBOX}" src="${attribute(frame.url)}" title="${attribute(frame.label)}"></iframe></figure>`).join("");
+  const cells = frames.map((frame, index) => `<figure><figcaption>${attribute(frame.label)}</figcaption>`
+    + `<iframe ${VIS_SHEET_FRAME_ATTRIBUTE}="${index}" sandbox="${VIS_FRAME_SANDBOX}" src="${attribute(frame.url)}" title="${attribute(frame.label)}"></iframe></figure>`).join("");
   return `<!doctype html><html><head><meta charset="utf-8"><style>:root{color-scheme:light dark}html,body{margin:0;background:Canvas;color:CanvasText}`
     + `body{width:max-content;display:grid;grid-template-columns:repeat(${columns},${width}px);gap:${SHEET_GAP_PX}px;padding:${SHEET_GAP_PX}px;align-items:start;font:600 13px/1.4 system-ui,sans-serif}`
     + `figure{margin:0}figcaption{padding-bottom:6px;opacity:.75}iframe{display:block;width:100%;height:${VIS_FRAME_MIN_HEIGHT}px;border:0;outline:1px dashed color-mix(in srgb,CanvasText 25%,transparent)}</style></head>`

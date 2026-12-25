@@ -1,12 +1,14 @@
 /*
  * Exports:
  * - VisBrowsePort: run a Browse script or stop a session as a vis session's thread.
+ * - VisCheckFilesPort: the scratch folder and stored images a check saves each sheet frame from.
  * - VisBrowseTarget: a live vis session, its thread and the render revision to show.
  * - VisDocumentTarget: a throwaway document, such as a skill component preview, with no session behind it.
  * - VisGradeOutcome: what a live vis graded about itself after a screenshot.
  * - default WorkbenchVisBrowse: own each vis session's headless Browse session: keep its page framing the session's
  *   served render in the card's sandbox, open it, return a snapshot of it once it settles, or screenshots: one sheet per
- *   story and colour scheme showing every option and state it asks (a whole-page image for pages without Stories),
+ *   story and colour scheme showing its preview under every option and state it asks, each frame also saved alone in the
+ *   thread's scratch folder (a whole-page image for pages without Stories),
  *   optionally under a VisCheckView, with the page's own grade for checks of the user's picks; and stop it with the vis.
  *   Throwaway documents get a standalone page instead.
  */
@@ -17,11 +19,11 @@ import { z } from "workbench-shared/schema";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchBrowseAgentScriptInlineRequest, WorkbenchBrowseCommandResponse } from "workbench-shared/types";
 import {
-  formatVisScreenshotResult, formatVisSheetResult, visBrowseSessionName, type VisCheckView, type VisColorScheme,
+  formatVisScreenshotResult, formatVisSheetResult, visBrowseSessionName, visCheckFrameFiles, type VisCheckView, type VisColorScheme,
 } from "workbench-shared/workbench/vis/vis-contract";
 import {
   frameVisDocument, hostVisFrame, hostVisSheet, VIS_FRAME_LAYOUT_LIMIT_MS, VIS_FRAME_MAX_HEIGHT, VIS_FRAME_SETTLE_LIMIT_MS, VIS_HOST_GRADE_GLOBAL,
-  VIS_HOST_LAYOUT_GLOBAL, VIS_HOST_SETTLED_GLOBAL, type VisFrameSettle,
+  VIS_HOST_LAYOUT_GLOBAL, VIS_HOST_SETTLED_GLOBAL, VIS_SHEET_FRAME_ATTRIBUTE, visSheetViewport, type VisFrameSettle,
 } from "workbench-shared/workbench/vis/vis-frame";
 import { VisGradeReportSchema, type VisGradeReport } from "workbench-shared/workbench/vis/vis-grade";
 import { VisLayoutSchema, visSheets, type VisLayout, type VisSheet } from "workbench-shared/workbench/vis/vis-sheet";
@@ -31,6 +33,12 @@ import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-confor
 export interface VisBrowsePort {
   execute(request: WorkbenchBrowseAgentScriptInlineRequest, signal?: AbortSignal): Promise<Response>;
   stop(request: { session: string; threadId: string; cwd: string }): Promise<void>;
+}
+
+/** Where a check saves each sheet frame alone: the checking thread's scratch folder, and the stored image's bytes. */
+export interface VisCheckFilesPort {
+  scratchFolder(threadId: string): Promise<string>;
+  readImage(threadId: string, assetUrl: string): Promise<Uint8Array | null>;
 }
 
 interface BrowseOwner {
@@ -76,13 +84,15 @@ export default class WorkbenchVisBrowse {
   readonly #port: VisBrowsePort;
   readonly #visOrigin: () => string | null;
   readonly #log: ProcessLogPort;
+  readonly #files: VisCheckFilesPort;
   /** Each session's page writes and removal, in order, so an older render never lands over a newer one or after the end. */
   readonly #pageWrites = new Map<string, Promise<void>>();
 
-  constructor(options: { directory: string; port: VisBrowsePort; visOrigin: () => string | null; log: ProcessLogPort }) {
+  constructor(options: { directory: string; port: VisBrowsePort; visOrigin: () => string | null; files: VisCheckFilesPort; log: ProcessLogPort }) {
     this.#directory = options.directory;
     this.#port = options.port;
     this.#visOrigin = options.visOrigin;
+    this.#files = options.files;
     this.#log = options.log;
   }
 
@@ -180,27 +190,48 @@ export default class WorkbenchVisBrowse {
   }
 
   /**
-   * Each sheet loads as its own page, once per colour scheme (frames follow the page's), and is captured at its full size
-   * once every frame has settled; the check's own overrides apply under each frame's.
+   * Each sheet loads as its own page, once per colour scheme (frames follow the page's), in a viewport already holding
+   * every frame, and is captured at its full size once every frame has settled, then frame by frame into the thread's
+   * scratch folder; the check's own overrides apply under each frame's.
    */
   async #sheets(target: VisBrowseTarget, sheets: readonly VisSheet[], view: VisCheckView) {
     const schemes: readonly VisColorScheme[] = view.colorScheme ? [view.colorScheme] : ["light", "dark"];
     const captured: Parameters<typeof formatVisSheetResult>[1][number][] = [];
     const notes = new Set<string>();
+    const scratch = await this.#files.scratchFolder(target.threadId);
     for (const sheet of sheets) {
+      const grid = { columns: sheet.frames.length > 1 ? 2 : 1, width: FRAME_WIDTH };
       const html = hostVisSheet(sheet.frames.map(frame => ({
         label: frame.label, url: this.#frameUrl(target, view, sheet.id), controls: { ...view.controls, ...frame.controls },
-      })), { columns: sheet.frames.length > 1 ? 2 : 1, width: FRAME_WIDTH });
+      })), grid);
+      const labels = sheet.frames.map(frame => frame.label);
       for (const colorScheme of schemes) {
         const summary = `Screenshotting story ${sheet.title} of vis ${target.path} in ${colorScheme}`;
-        await this.#load(target, html, summary, colorScheme);
+        await this.#load(target, html, summary, colorScheme, visSheetViewport(labels.length, grid));
         const size = await this.#settleSheet(target);
         if (size.settled === "busy") notes.add(`Some frames of ${JSON.stringify(sheet.title)} were still changing after ${VIS_FRAME_SETTLE_LIMIT_MS / 1_000}s; they may be mid-update.\n`);
         if (size.tallest >= VIS_FRAME_MAX_HEIGHT) notes.add(`${JSON.stringify(sheet.title)} is taller than the ${VIS_FRAME_MAX_HEIGHT}px frame; only its top shows, for you and the user.\n`);
-        captured.push({ title: sheet.title, colorScheme, frames: sheet.frames.map(frame => frame.label), imageUrl: await this.#sizedScreenshot(target, size, colorScheme, summary) });
+        const frames = labels.map((_label, index) => `screenshot '[${VIS_SHEET_FRAME_ATTRIBUTE}="${index}"]'`).join("\n");
+        const [imageUrl = null, ...frameUrls] = await this.#screenshots(target, `${sized(size.width, size.height, colorScheme)}\nscreenshot\n${frames}`, summary);
+        const { folder, files } = visCheckFrameFiles(target.path, sheet.id, colorScheme, labels);
+        const directory = path.join(scratch, ...folder);
+        await this.#saveFrames(target.threadId, directory, files, frameUrls);
+        captured.push({ title: sheet.title, colorScheme, frames: labels, imageUrl, folder: directory, files });
       }
     }
     return `${formatVisSheetResult(target.path, captured)}${[...notes].join("")}`;
+  }
+
+  /** Replaces a sheet's saved frames, so a removed option's old image never lingers beside the new ones. */
+  async #saveFrames(threadId: string, directory: string, files: readonly string[], assetUrls: readonly string[]) {
+    if (assetUrls.length !== files.length) throw new Error(`Browse returned ${assetUrls.length} frame images for ${files.length} frames.`);
+    await rm(directory, { recursive: true, force: true });
+    await mkdir(directory, { recursive: true });
+    await Promise.all(files.map(async (file, index) => {
+      const image = await this.#files.readImage(threadId, assetUrls[index]!);
+      if (!image) throw new Error(`The frame image for ${file} was not stored.`);
+      await writeFile(path.join(directory, file), image);
+    }));
   }
 
   /** The sheet page's own report of every frame settling, then its full size and its tallest frame. */
@@ -263,15 +294,22 @@ export default class WorkbenchVisBrowse {
     return await this.#screenshot(target, `${sized(size.width, size.height, colorScheme)}\nscreenshot`, summary);
   }
 
-  /** The stored image of a script ending in a screenshot; a script's output joins each line's pretty JSON, so the last one is the capture's. */
+  /** The stored image of a script ending in a screenshot. */
   async #screenshot(target: BrowseOwner, script: string, summary: string) {
+    const image = (await this.#screenshots(target, script, summary)).at(-1);
+    if (!image) throw new Error("Browse screenshot did not return an image.");
+    return image;
+  }
+
+  /** Every stored image a script's screenshots returned, in order; a script's output joins each line's pretty JSON. */
+  async #screenshots(target: BrowseOwner, script: string, summary: string) {
     const stdout = await this.#script(target, script, summary);
-    const last = stdout.trim().split(/\n(?=\{)/u).at(-1) ?? "";
-    let parsed: unknown = null;
-    try { parsed = JSON.parse(last); } catch { /* reported below */ }
-    const result = conformToZodSchema(z.object({ assetUrl: z.string().min(1) }), parsed);
-    if (!result.success || result.discardedPaths.length || result.repairedPaths.length) throw new Error("Browse screenshot did not return an image.");
-    return result.data.assetUrl;
+    return stdout.trim().split(/\n(?=\{)/u).flatMap(chunk => {
+      let parsed: unknown = null;
+      try { parsed = JSON.parse(chunk); } catch { return []; }
+      const result = conformToZodSchema(z.object({ assetUrl: z.string().min(1) }), parsed);
+      return result.success && !result.discardedPaths.length && !result.repairedPaths.length ? [result.data.assetUrl] : [];
+    });
   }
 
   /**
@@ -325,9 +363,9 @@ export default class WorkbenchVisBrowse {
    * Writes the page and opens it at the card's width, in the asked colour scheme; the session keeps emulation between
    * scripts, so every load sets it, clearing an earlier check's.
    */
-  async #load(target: BrowseOwner, html: string, summary: string, colorScheme?: VisColorScheme) {
+  async #load(target: BrowseOwner, html: string, summary: string, colorScheme?: VisColorScheme, size = { width: FRAME_WIDTH, height: FRAME_WIDTH }) {
     await this.#writePage(target.sessionId, html);
-    const script = `open ${pathToFileURL(this.#page(target.sessionId)).href} --headless\n${sized(FRAME_WIDTH, FRAME_WIDTH, colorScheme)}`;
+    const script = `open ${pathToFileURL(this.#page(target.sessionId)).href} --headless\n${sized(size.width, size.height, colorScheme)}`;
     await this.#script(target, script, summary);
   }
 

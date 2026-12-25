@@ -9,6 +9,7 @@ import { createPortal } from "react-dom";
 import PressDragSliderController, { type PressDragSliderRange } from "./PressDragSliderController";
 import { positionWorkbenchPopover } from "../workbench/workbench-popover-geometry";
 import IconButton from "./IconButton";
+import { useOwnerDocument, viewportBounds } from "./owner-document";
 import WorkbenchRangeInput from "../workbench/WorkbenchRangeInput";
 
 function SliderTrigger ({ icon, label, children, ...props }: ComponentPropsWithRef<"button"> & { icon?: ReactNode; label: string }) {
@@ -34,6 +35,7 @@ export default function PressDragSlider ({
   side?: "above" | "below";
   subgrid?: boolean;
 }) {
+  const owner = useOwnerDocument();
   const [controller] = useState(() => new PressDragSliderController());
   const control = useRef<HTMLButtonElement | HTMLInputElement>(null);
   useImperativeHandle(ref, () => control.current as HTMLButtonElement);
@@ -98,21 +100,23 @@ export default function PressDragSlider ({
       }
       cancel();
     };
-    document.addEventListener("keydown", onKey, true);
-    window.addEventListener("blur", cancel);
-    window.addEventListener("resize", cancel);
-    window.addEventListener("scroll", onScroll, true);
-    window.visualViewport?.addEventListener("resize", cancel);
-    window.visualViewport?.addEventListener("scroll", onScroll);
+    const page = owner.document();
+    const view = owner.window();
+    page.addEventListener("keydown", onKey, true);
+    view.addEventListener("blur", cancel);
+    view.addEventListener("resize", cancel);
+    view.addEventListener("scroll", onScroll, true);
+    view.visualViewport?.addEventListener("resize", cancel);
+    view.visualViewport?.addEventListener("scroll", onScroll);
     return () => {
-      document.removeEventListener("keydown", onKey, true);
-      window.removeEventListener("blur", cancel);
-      window.removeEventListener("resize", cancel);
-      window.removeEventListener("scroll", onScroll, true);
-      window.visualViewport?.removeEventListener("resize", cancel);
-      window.visualViewport?.removeEventListener("scroll", onScroll);
+      page.removeEventListener("keydown", onKey, true);
+      view.removeEventListener("blur", cancel);
+      view.removeEventListener("resize", cancel);
+      view.removeEventListener("scroll", onScroll, true);
+      view.visualViewport?.removeEventListener("resize", cancel);
+      view.visualViewport?.removeEventListener("scroll", onScroll);
     };
-  }, [controller, onPreview, position, presentation, side]);
+  }, [controller, onPreview, owner, position, presentation, side]);
 
   useEffect(() => {
     if (presentation !== "popover") return;
@@ -127,8 +131,7 @@ export default function PressDragSlider ({
   }, [controller, presentation]);
 
   function getPopoverPosition(element: HTMLElement) {
-    const viewport = window.visualViewport;
-    return positionWorkbenchPopover(element.getBoundingClientRect(), { width: viewport?.width ?? window.innerWidth, height: viewport?.height ?? window.innerHeight, left: viewport?.offsetLeft ?? 0, top: viewport?.offsetTop ?? 0 }, { width: 72, height: 216, side });
+    return positionWorkbenchPopover(element.getBoundingClientRect(), viewportBounds(owner.window()), { width: 72, height: 216, side });
   }
 
   function beginPopover (element: HTMLElement, y: number) {
@@ -258,7 +261,7 @@ export default function PressDragSlider ({
             <span className="absolute left-0.5 size-4 rounded-full bg-white shadow" style={{ bottom: `calc(${fraction * 100}% - ${fraction}rem)` }} />
           </div>
         </div>
-      </div>, document.body,
+      </div>, owner.document().body,
     ) : null}
   </>;
 }

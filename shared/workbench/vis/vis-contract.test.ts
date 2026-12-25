@@ -1,7 +1,18 @@
-/* No production exports. Protect that `wb vis read` tells the agent which questions the user locked, apart from open ones. */
+/*
+ * No production exports. Protect that `wb vis read` tells the agent which questions the user locked, apart from open
+ * ones, and that saved check frames never overwrite each other.
+ */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatVisControls, visLockId, visReferenceText } from "./vis-contract";
+import { formatVisControls, visCheckFrameFiles, visLockId, visReferenceText } from "./vis-contract";
+
+test("each frame of a sheet gets its own file, even when labels read alike", () => {
+  const dark = visCheckFrameFiles(".workbench/vis/thread-stage.tsx", "agent redraws an icon", "dark", ["as picked", "as: picked", "!!!"]);
+  const light = visCheckFrameFiles(".workbench/vis/thread-stage.tsx", "agent redraws an icon", "light", ["as picked"]);
+  assert.equal(new Set(dark.files).size, dark.files.length);
+  assert.notDeepEqual(dark.folder, light.folder, "each scheme's sheet keeps its own frames");
+  for (const part of [...dark.folder, ...dark.files]) assert.match(part, /^[a-z0-9.-]+$/u, "names stay safe on every file system");
+});
 
 test("a dragged reference stays one token whatever its id holds", () => {
   assert.equal(visReferenceText({ kind: "question", id: "delegate-look" }), "#[vis:question/delegate-look]");

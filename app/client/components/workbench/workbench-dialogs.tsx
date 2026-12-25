@@ -1,13 +1,14 @@
 /*
  * Exports:
  * - WorkbenchDialogProps: the shared workbench dialog shell's props.
- * - WorkbenchDialog: the shared modal shell, portaled to the document body so transformed ancestors (the mobile pane
+ * - WorkbenchDialog: the shared modal shell, portaled to its owner document's body so transformed ancestors (the mobile pane
  *   track) cannot move it off screen.
  */
 "use client";
 
 import type { ReactNode, Ref } from "react";
 import { createPortal } from "react-dom";
+import { useOwnerDocument } from "../ui/owner-document";
 
 export interface WorkbenchDialogProps {
   actions: ReactNode;
@@ -34,6 +35,7 @@ export function WorkbenchDialog ({
   title,
   titleId,
 }: WorkbenchDialogProps) {
+  const owner = useOwnerDocument();
   return createPortal(
     <div
       ref={dialogRef}
@@ -62,6 +64,6 @@ export function WorkbenchDialog ({
         </div>
       </div>
     </div>,
-    document.body,
+    owner.document().body,
   );
 }

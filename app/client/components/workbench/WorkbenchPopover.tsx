@@ -6,6 +6,7 @@
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { useOwnerDocument, viewportBounds } from "../ui/owner-document";
 import { positionWorkbenchPopover } from "./workbench-popover-geometry";
 
 export default function WorkbenchPopover({
@@ -19,30 +20,32 @@ export default function WorkbenchPopover({
   width?: number;
   height?: number;
 }) {
+  const owner = useOwnerDocument();
   const element = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<ReturnType<typeof positionWorkbenchPopover> | null>(null);
   useLayoutEffect(() => {
-    const viewport = window.visualViewport;
+    const view = owner.window();
+    const viewport = view.visualViewport;
     let bounds = anchor.getBoundingClientRect();
     const update = () => {
       if (anchor.isConnected) bounds = anchor.getBoundingClientRect();
-      setPosition(positionWorkbenchPopover(bounds, { width: viewport?.width ?? window.innerWidth, height: viewport?.height ?? window.innerHeight, left: viewport?.offsetLeft ?? 0, top: viewport?.offsetTop ?? 0 }, { width, height, align: "end" }));
+      setPosition(positionWorkbenchPopover(bounds, viewportBounds(view), { width, height, align: "end" }));
     };
     update();
     const observer = new ResizeObserver(update);
     observer.observe(anchor);
-    window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
+    view.addEventListener("resize", update);
+    view.addEventListener("scroll", update, true);
     viewport?.addEventListener("resize", update);
     viewport?.addEventListener("scroll", update);
     return () => {
       observer.disconnect();
-      window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update, true);
+      view.removeEventListener("resize", update);
+      view.removeEventListener("scroll", update, true);
       viewport?.removeEventListener("resize", update);
       viewport?.removeEventListener("scroll", update);
     };
-  }, [anchor, width, height]);
+  }, [anchor, owner, width, height]);
 
   useLayoutEffect(() => {
     const popup = element.current;
@@ -55,17 +58,18 @@ export default function WorkbenchPopover({
       event.preventDefault();
       onClose();
     };
-    document.addEventListener("pointerdown", outside);
-    document.addEventListener("keydown", keyboard);
+    const page = owner.document();
+    page.addEventListener("pointerdown", outside);
+    page.addEventListener("keydown", keyboard);
     return () => {
-      document.removeEventListener("pointerdown", outside);
-      document.removeEventListener("keydown", keyboard);
-      if (document.activeElement === document.body || popup?.contains(document.activeElement)) {
+      page.removeEventListener("pointerdown", outside);
+      page.removeEventListener("keydown", keyboard);
+      if (page.activeElement === page.body || popup?.contains(page.activeElement)) {
         const target = trigger.isConnected ? trigger : anchor.querySelector<HTMLElement>("button:not(:disabled)");
         if (target?.isConnected) target.focus({ preventScroll: true });
       }
     };
-  }, [anchor, trigger, onClose]);
+  }, [anchor, owner, trigger, onClose]);
 
   return createPortal(
     <div
@@ -89,6 +93,6 @@ export default function WorkbenchPopover({
     >
       {children}
     </div>,
-    document.body,
+    owner.document().body,
   );
 }

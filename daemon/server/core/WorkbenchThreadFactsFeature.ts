@@ -18,6 +18,7 @@ import type { ThreadSummaryFacts } from "workbench-shared/workbench/thread/threa
 import { ThreadNetworkAccess, type NetworkHistoryEntry, type NetworkTarget } from "workbench-shared/workbench/network/network-access";
 import { ThreadGrant, type ThreadGrantSubject } from "workbench-shared/workbench/thread/thread-grants";
 import { readThreadComponentTree, ThreadCompiledComponentSchema, ThreadCompiledStyleSchema } from "workbench-shared/workbench/thread/thread-component-tree";
+import { parseTranscriptAssetAddress } from "workbench-shared/workbench/transcript/transcript-asset-address";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import type { DaemonProcessContext } from "../daemon-process-context";
 import type { DaemonDatabaseRegistration, DaemonRuntimeObjects } from "../daemon-runtime-objects";
@@ -356,6 +357,14 @@ export default class WorkbenchThreadFactsFeature {
           },
         },
         visOrigin: () => this.#visListener.origin(),
+        files: {
+          scratchFolder: threadId => run("threadScratch", scratch => scratch.ensure(threadId), "Scratch folder"),
+          readImage: async (threadId, assetUrl) => {
+            const address = parseTranscriptAssetAddress(assetUrl);
+            if (!address || address.surface !== "api") return null;
+            return (await database.readTranscriptAsset({ threadId: address.threadId, assetName: address.assetName, ownerThreadId: threadId }))?.bytes ?? null;
+          },
+        },
         log: logProcess,
       }),
       log: logProcess,
