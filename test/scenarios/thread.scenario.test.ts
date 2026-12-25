@@ -23,6 +23,7 @@ import WorkbenchBootstrapCommand from "../../package/WorkbenchBootstrapCommand.m
 import FakeThreadModelServer, { type FakeThreadWire } from "./FakeThreadModelServer";
 import ProviderThreadJourney, { SharedRuntimeCheckpoints } from "./ProviderThreadJourney";
 import { runProviderRelocation } from "./provider-relocation-journey";
+import { withCleanup } from "../../shared/process/with-cleanup";
 import { runProviderSwitch } from "./provider-switch-journey";
 import { parseThreadTestArguments, type ThreadTestMode } from "../thread-test-arguments";
 import {
@@ -594,7 +595,6 @@ test("selected providers complete the shared thread boundary journey in one clon
   let nativeThreadId: string | null = null;
   let nativeSessionDeleted = false;
   let durableProjection: ReturnType<typeof projectWorkbenchTranscript> | null = null;
-  let primaryFailure: Error | null = null;
   const activeProof = `active-${randomUUID()}`;
   const stopProof = `stop-${randomUUID()}`;
   const completionProof = `completion-${randomUUID()}`;
@@ -735,423 +735,424 @@ test("selected providers complete the shared thread boundary journey in one clon
       },
     },
   };
-  try {
-    if (provider === "codex" && fakeModel) {
-      assert.ok(codexGate);
-      fakeModel.enqueue([
-        fakeCodexTool("shell", { command: "node .workbench/transcript-gate.mjs" }, prefixProof),
-        { tool: { nameSuffix: "thread_state", arguments: SCENARIO_READ } },
-        { tool: { nameSuffix: "thread_state", arguments: SCENARIO_COMPLETION } },
-        { text: `${title} ${prefixProof}` },
-      ]);
-    }
-    assert.ok(journeyGate);
-    const { agentPath, harness, model, reasoningEffort, serviceTier, contextWindowTokens } = profile;
-    const selection: WorkbenchComposerProfileTargetSelection = {
-      kind: "profile", profileId: profile.id,
-      settings: { agentPath, harness, model, reasoningEffort, serviceTier, contextWindowTokens },
-    };
-    await runtime.projectThreads(project.id);
-    if (provider === "codex" && mode === "fake") {
-      const available = (await runtime.daemon.models.list("codex")).data.map(entry => entry.id);
-      assert.ok(available.includes(profile.model), `Fake Codex model ${profile.model} is not in the clone catalog: ${available.join(", ")}`);
-    }
-    const shellProofFile = `${PROVIDER_SHELL_PROOF_FILE}-${provider}`;
-    const journey = createProviderBoundaryJourney(provider, providerRegistry[provider].tools, journeyGate.command, shellProofFile);
-    if (provider !== "codex" && fakeModel) {
-      fakeModel.enqueue(journey.fake.active(prefixProof, activeProof, steerProof, liveProof));
-    }
-    threadId = await runtime.launchDraft(project.id, selection,
-      providerRegistry[provider].initialPrompt ?? journey.active(prefixProof, activeProof));
-    const { thread } = await runtime.daemon.threads.page({ threadId, cursor: null });
-    console.log(`[${provider} live] WB thread and native session created at ${new Date().toISOString()}`);
-    assert.equal(thread.harness, provider);
-    assert.match(threadId, /^[0-9a-f-]{36}$/iu);
-    assert.equal(path.resolve(thread.cwd), runtime.project);
-    const firstTurn = thread.turns.at(-1);
-    assert.ok(firstTurn, "App draft launch must admit the first provider turn");
-    const owner = new ProviderThreadJourney(runtime, provider, project.id, threadId, scenarioSignal);
-    // Live journey markers, so a step that stalls until the runner budget is identifiable from the output.
-    const step = (label: string) => runtime.markPhase(`${provider}: ${label}`);
-    const subscribe = () => owner.subscribe();
-    const waitForFact = <T>(read: () => Promise<T>, ready: (value: T) => boolean) =>
-      owner.waitForFact(read, ready);
-    const durable = () => owner.durable();
-    const waitHeldTool = (id: string, proof: string) => owner.waitHeldTool(id, proof);
-    const steerText = journey.steer(steerProof) + (attachmentInput.length ? "\ncompare #[attach:2] with #[attach:1]" : "");
-    const steerIntoActiveTurn = async (id: string) => {
-      await waitHeldTool(id, activeProof);
-      if (attachmentInput.length) fakeModel!.expectNextClaudeImages(steerProof, attachmentData);
-      const clientMessageId = randomUUID();
-      const result = await runtime.daemon.threads.message({
-        threadId: threadId!, clientMessageId, intent: "steer", expectedTurnId: id,
-        input: [{ type: "text", text: steerText, text_elements: [] }, ...attachmentInput],
-      });
-      assert.deepEqual(result, { kind: "queued" }, "a steer is held the moment it arrives, before any routing");
-      // Routing hands that one hold to the provider's steer: never a second copy, never left admission-owned.
-      await waitForFact(async () => (await runtime.daemon.threads.history.steers({ threadId: threadId! })).data
-        .filter(entry => entry.clientUserMessageId === clientMessageId),
-      entries => entries.length === 1 && !entries[0]!.entryKey.startsWith("admission:") && entries[0]!.turnId === id);
+  await withCleanup(async () => {
+    try {
+      if (provider === "codex" && fakeModel) {
+        assert.ok(codexGate);
+        fakeModel.enqueue([
+          fakeCodexTool("shell", { command: "node .workbench/transcript-gate.mjs" }, prefixProof),
+          { tool: { nameSuffix: "thread_state", arguments: SCENARIO_READ } },
+          { tool: { nameSuffix: "thread_state", arguments: SCENARIO_COMPLETION } },
+          { text: `${title} ${prefixProof}` },
+        ]);
+      }
       assert.ok(journeyGate);
-      const releasedAt = Date.now();
-      await journeyGate.release(activeProof);
-      await providerRegistry[provider].verifySteerDelivery?.(threadId!, steerProof, releasedAt);
-      return id;
-    };
-    if (provider !== "codex") await subscribe();
-    let activeTurn = provider !== "codex" ? await steerIntoActiveTurn(firstTurn.id) : null;
-    await runtime.daemon.threads.title({ threadId, title });
+      const { agentPath, harness, model, reasoningEffort, serviceTier, contextWindowTokens } = profile;
+      const selection: WorkbenchComposerProfileTargetSelection = {
+        kind: "profile", profileId: profile.id,
+        settings: { agentPath, harness, model, reasoningEffort, serviceTier, contextWindowTokens },
+      };
+      await runtime.projectThreads(project.id);
+      if (provider === "codex" && mode === "fake") {
+        const available = (await runtime.daemon.models.list("codex")).data.map(entry => entry.id);
+        assert.ok(available.includes(profile.model), `Fake Codex model ${profile.model} is not in the clone catalog: ${available.join(", ")}`);
+      }
+      const shellProofFile = `${PROVIDER_SHELL_PROOF_FILE}-${provider}`;
+      const journey = createProviderBoundaryJourney(provider, providerRegistry[provider].tools, journeyGate.command, shellProofFile);
+      if (provider !== "codex" && fakeModel) {
+        fakeModel.enqueue(journey.fake.active(prefixProof, activeProof, steerProof, liveProof));
+      }
+      threadId = await runtime.launchDraft(project.id, selection,
+        providerRegistry[provider].initialPrompt ?? journey.active(prefixProof, activeProof));
+      const { thread } = await runtime.daemon.threads.page({ threadId, cursor: null });
+      console.log(`[${provider} live] WB thread and native session created at ${new Date().toISOString()}`);
+      assert.equal(thread.harness, provider);
+      assert.match(threadId, /^[0-9a-f-]{36}$/iu);
+      assert.equal(path.resolve(thread.cwd), runtime.project);
+      const firstTurn = thread.turns.at(-1);
+      assert.ok(firstTurn, "App draft launch must admit the first provider turn");
+      const owner = new ProviderThreadJourney(runtime, provider, project.id, threadId, scenarioSignal);
+      // Live journey markers, so a step that stalls until the runner budget is identifiable from the output.
+      const step = (label: string) => runtime.markPhase(`${provider}: ${label}`);
+      const subscribe = () => owner.subscribe();
+      const waitForFact = <T>(read: () => Promise<T>, ready: (value: T) => boolean) =>
+        owner.waitForFact(read, ready);
+      const durable = () => owner.durable();
+      const waitHeldTool = (id: string, proof: string) => owner.waitHeldTool(id, proof);
+      const steerText = journey.steer(steerProof) + (attachmentInput.length ? "\ncompare #[attach:2] with #[attach:1]" : "");
+      const steerIntoActiveTurn = async (id: string) => {
+        await waitHeldTool(id, activeProof);
+        if (attachmentInput.length) fakeModel!.expectNextClaudeImages(steerProof, attachmentData);
+        const clientMessageId = randomUUID();
+        const result = await runtime.daemon.threads.message({
+          threadId: threadId!, clientMessageId, intent: "steer", expectedTurnId: id,
+          input: [{ type: "text", text: steerText, text_elements: [] }, ...attachmentInput],
+        });
+        assert.deepEqual(result, { kind: "queued" }, "a steer is held the moment it arrives, before any routing");
+        // Routing hands that one hold to the provider's steer: never a second copy, never left admission-owned.
+        await waitForFact(async () => (await runtime.daemon.threads.history.steers({ threadId: threadId! })).data
+          .filter(entry => entry.clientUserMessageId === clientMessageId),
+        entries => entries.length === 1 && !entries[0]!.entryKey.startsWith("admission:") && entries[0]!.turnId === id);
+        assert.ok(journeyGate);
+        const releasedAt = Date.now();
+        await journeyGate.release(activeProof);
+        await providerRegistry[provider].verifySteerDelivery?.(threadId!, steerProof, releasedAt);
+        return id;
+      };
+      if (provider !== "codex") await subscribe();
+      let activeTurn = provider !== "codex" ? await steerIntoActiveTurn(firstTurn.id) : null;
+      await runtime.daemon.threads.title({ threadId, title });
 
-    const database = new Database(path.join(runtime.dataRootPath, "daemon", "workbench.sqlite3"), {
-      readonly: true,
-    });
-    try {
-      providerRegistry[provider].verifyBinding?.(database, project.id, threadId);
-      const binding = database.prepare(`
-        SELECT native_thread_id FROM thread_turns WHERE thread_id = ? AND harness_id = ?
-        UNION SELECT native_thread_id FROM workbench_pending_import_threads WHERE thread_id = ? AND harness_id = ?
-      `).get(threadId, provider, threadId, provider) as { native_thread_id: string } | undefined;
-      assert.ok(binding, "The WB thread must own its private provider session immediately");
-      nativeThreadId = binding.native_thread_id;
-      assert.notEqual(nativeThreadId, threadId);
-    } finally {
-      database.close();
-    }
-
-    const [bash] = await new WorkbenchBootstrapCommand().resolve("bash");
-    const cliTaskGet = IsolatedWorkbench.command(bash, [
-      path.join(runtime.project, "wb"), "thread", "state", ...SCENARIO_READ.names.flatMap(name => ["--name", name]),
-    ], runtime.project, {
-      ...process.env,
-      WORKBENCH_DATA_ROOT: runtime.dataRootPath,
-      WORKBENCH_HARNESS: provider,
-      WORKBENCH_ORIGIN: runtime.origin,
-      WORKBENCH_THREAD_ID: threadId,
-      ...(provider === "codex" ? { CODEX_THREAD_ID: nativeThreadId } : {}),
-    }, t.signal);
-    if (provider === "claude") {
-      await assert.rejects(cliTaskGet, /Managed claude agents use the wb MCP server/u,
-        "Managed Claude threads must be redirected from the CLI to the wb MCP server");
-    } else {
-      assert.ok((await cliTaskGet).includes(title), "CLI must resolve the managed WB thread identity");
-    }
-    const verifyFirstTurnReopened = await providerRegistry[provider].verifyFirstTurn?.(thread, threadId, title);
-    await providerRegistry[provider].verifyCapabilities?.();
-
-    await fs.writeFile(path.join(runtime.project, PROVIDER_SEARCH_PROOF_FILE), PROVIDER_SEARCH_PROOF);
-    if (provider === "codex") await subscribe();
-    const submit = (text: string, intent: "newTurn" | "continue" = "continue") => owner.submit(text, intent);
-    const waitTurn = (id: string, status: "completed" | "interrupted" = "completed") => owner.waitTurn(id, status);
-    const readRetainedQuestions = () => owner.readRetainedQuestions();
-    const pending = (id: string) => owner.pending(id);
-    const answer = (
-      question: Awaited<ReturnType<typeof pending>>, id: string, proof: string, supplementalInput?: string,
-    ) => owner.answer(question, id, proof, supplementalInput);
-
-    if (provider === "codex") {
-      if (fakeModel) fakeModel.enqueue(journey.fake.active(prefixProof, activeProof, steerProof, liveProof));
-      activeTurn = await steerIntoActiveTurn(await submit(journey.active(prefixProof, activeProof)));
-    }
-    assert.ok(activeTurn);
-    const liveQuestion = await pending("live-answer");
-    assert.equal(liveQuestion.turnId, activeTurn);
-    const activeProjection = await durable();
-    assert.ok(JSON.stringify(activeProjection).includes(prefixProof), "Managed instructions must reach the provider");
-    assert.ok(JSON.stringify(activeProjection).includes(steerProof), "The provider must receive the active steer");
-    const activeItems = activeProjection.turns.find(turn => turn.id === activeTurn)?.items ?? [];
-    const gateIndex = activeItems.findIndex(item =>
-      ["commandExecution", "mcpToolCall", "dynamicToolCall"].includes(item.type)
-      && JSON.stringify(item).includes(activeProof));
-    const steerIndex = activeItems.findIndex(item => item.type === "userMessage"
-      && item.content.some(content => content.type === "text" && content.text.includes(steerProof)));
-    assert.ok(gateIndex >= 0 && steerIndex > gateIndex, "Delivered steer must follow the held tool");
-    if (attachmentInput.length) {
-      const delivered = activeItems[steerIndex];
-      assert.ok(delivered?.type === "userMessage");
-      assert.deepEqual(delivered.content.filter(part => part.type === "text").map(part => part.text), [steerText],
-        "Provider attachment labels must not become canonical user text");
-      assert.equal(delivered.content.filter(part => part.type === "image").length, attachmentInput.length);
-    }
-    // Admitted at once, then delivered to the live waiter: its history entry stays on the active turn.
-    assert.equal((await answer(liveQuestion, "live-answer", liveProof)).route, "admitted");
-    const heldQuestion = await pending("held-answer");
-    assert.equal(heldQuestion.turnId, activeTurn);
-    assert.ok(JSON.stringify(await durable()).includes(liveProof));
-    const liveHistory = await runtime.daemon.threads.history.questionnaires({ threadId });
-    assert.ok(liveHistory.data.some(entry => entry.requestKey === liveQuestion.requestKey
-      && entry.turnId === activeTurn && entry.response.answers["live-answer"]?.answers.includes(liveProof)));
-    await runtime.daemon.threads.interrupt({ threadId, requestKey: heldQuestion.requestKey });
-    await waitTurn(activeTurn, "interrupted");
-    fakeModel?.forgetInterruptedTool();
-    assert.ok((await readRetainedQuestions()).some(question => question.requestKey === heldQuestion.requestKey));
-
-    step("waiting for first cold reopen");
-    await coordinator.reopen(0);
-    step("verifying reopened first turn");
-    await verifyFirstTurnReopened?.();
-    await runtime.projectThreads(project.id);
-    await subscribe();
-    step("waiting for the retained held question");
-    const retainedQuestions = await waitForFact(
-      readRetainedQuestions,
-      value => value.some(question => question.request.questions.some(entry => entry.id === "held-answer")),
-    );
-    const retainedQuestion = retainedQuestions.find(question =>
-      question.request.questions.some(entry => entry.id === "held-answer"))!;
-    const heldProof = passphrase();
-    if (fakeModel) fakeModel.enqueue(journey.fake.held(prefixProof, heldProof));
-    if (fakeModel && provider !== "codex") {
-      fakeModel.expectNextConversationText(WORKBENCH_THREAD_WORKING_STATUS_MESSAGE, "<wb:questionnaire-response>");
-    }
-    // From the continuation through the stopped turn, hidden context, new skills and activated skill bodies must never change the cached prefix.
-    fakeModel?.holdSystemPrompt();
-    step("answering the retained held question");
-    assert.equal((await answer(
-      retainedQuestion,
-      "held-answer",
-      heldProof,
-      journey.heldContinuation(prefixProof),
-    )).route, "admitted");
-    const heldHistory = await runtime.daemon.threads.history.questionnaires({ threadId });
-    const heldEntry = heldHistory.data.find(entry => entry.requestKey === heldQuestion.requestKey);
-    assert.ok(heldEntry && heldEntry.turnId !== activeTurn
-      && heldEntry.response.answers["held-answer"]?.answers.includes(heldProof));
-    step("waiting for the continued turn's dismiss question");
-    const dismissQuestion = await pending("dismiss-preserved");
-    const continuedProjection = await durable();
-    assert.ok(JSON.stringify(continuedProjection).includes(heldProof));
-    const continuedTurnId = dismissQuestion.turnId;
-    assert.ok(continuedTurnId, "The retained question must identify its owning turn");
-    assert.equal(continuedTurnId, heldEntry.turnId);
-    step("snoozing the dismiss question");
-    await runtime.daemon.threads.interrupt({ threadId, requestKey: dismissQuestion.requestKey });
-    const beforeDismiss = await waitTurn(continuedTurnId, "interrupted");
-    step("dismissing the preserved question");
-    fakeModel?.forgetInterruptedTool();
-    await runtime.daemon.threads.stop({ threadId, intent: "stop", requestKey: dismissQuestion.requestKey });
-    await waitForFact(durable, value => value.turns.every(turn => turn.status !== "inProgress"));
-    await waitForFact(readRetainedQuestions, questions =>
-      !questions.some(question => question.requestKey === dismissQuestion.requestKey));
-    assert.deepEqual((await durable()).turns.map(turn => ({ id: turn.id, status: turn.status })),
-      beforeDismiss.turns.map(turn => ({ id: turn.id, status: turn.status })),
-      "Dismissing a preserved question must not create or interrupt a turn");
-    // A retained question keeps the thread waiting on user input, so the provider can only report idle once it's dismissed.
-    step("waiting for the provider to settle the snoozed turn");
-    await owner.waitProviderIdle();
-
-    step("running the stopped turn with new project skills, one activated");
-    const writeSkill = async (name: string, body: string) => {
-      const file = path.join(runtime.project, ".agents.local", "skills", name, "SKILL.md");
-      await fs.mkdir(path.dirname(file), { recursive: true });
-      await fs.writeFile(file, `---\nname: ${name}\ndescription: Scenario proof skill.\n---\n\n${body}\n`);
-      return file;
-    };
-    const skillName = `scenario-proof-${provider}`;
-    const skillProof = `skill-body-${randomUUID()}`;
-    const skillPath = await writeSkill(skillName, skillProof);
-    const listedSkillName = `scenario-listed-${provider}`;
-    await writeSkill(listedSkillName, "Listed only.");
-    if (fakeModel) fakeModel.enqueue(journey.fake.stop(stopProof));
-    const stopText = journey.stop(stopProof);
-    fakeModel?.expectNextConversationText(skillProof, "<wb:skills-changed>", listedSkillName);
-    if (attachmentInput.length) fakeModel!.expectNextClaudeImages(stopProof, attachmentData);
-    const stopMessageId = randomUUID();
-    const admitted = await runtime.daemon.threads.message({
-      threadId, clientMessageId: stopMessageId, intent: "continue",
-      input: [
-        { type: "text", text: stopText, text_elements: [] },
-        { type: "skill", name: skillName, path: skillPath },
-        ...attachmentInput,
-      ],
-      context: { workflowIds: [] },
-    });
-    assert.equal(admitted.kind, "queued");
-    const stoppedTurn = await owner.turnCarrying(stopMessageId);
-    await waitHeldTool(stoppedTurn, stopProof);
-    if (attachmentInput.length) {
-      const userMessage = (await durable()).turns.find(turn => turn.id === stoppedTurn)?.items.find(item => item.type === "userMessage");
-      assert.ok(userMessage?.type === "userMessage");
-      assert.deepEqual(userMessage.content.filter(part => part.type === "text").map(part => part.text), [stopText]);
-      assert.equal(userMessage.content.filter(part => part.type === "image").length, attachmentInput.length);
-    }
-    await runtime.daemon.threads.stop({ threadId, intent: "stop", turnId: stoppedTurn });
-    await journeyGate.release(stopProof);
-    await waitTurn(stoppedTurn, "interrupted");
-    fakeModel?.forgetInterruptedTool();
-    fakeModel?.releaseSystemPrompt();
-    step("waiting for second cold reopen");
-    await coordinator.reopen(1);
-    step("compacting between turns");
-    await runtime.projectThreads(project.id);
-    await subscribe();
-    const beforeCompact = await durable();
-    const knownCompactions = new Set(beforeCompact.turns.flatMap(turn => turn.items)
-      .filter(item => item.type === "contextCompaction").map(item => item.id));
-    const visibleUserMessages = (value: typeof beforeCompact) => value.turns.flatMap(turn => turn.items)
-      .filter(item => item.type === "userMessage" && !isWorkbenchThreadRecoveryInput(item.content));
-    /** The next compaction the thread records, once it completes with its handoff. */
-    const waitCompaction = async () => {
-      let found: Extract<ProjectedItems[number], { type: "contextCompaction" }> | undefined;
-      await waitForFact(durable, value => {
-        found = value.turns.flatMap(turn => turn.items).find((item): item is NonNullable<typeof found> =>
-          item.type === "contextCompaction" && !knownCompactions.has(item.id));
-        assert.notEqual(found?.status, "failed", "Compaction must not fail");
-        return found?.status === "completed" && value.turns.every(turn => turn.status !== "inProgress");
+      const database = new Database(path.join(runtime.dataRootPath, "daemon", "workbench.sqlite3"), {
+        readonly: true,
       });
-      assert.ok(found?.handoff, "A completed compaction must carry the handoff its fresh session receives");
-      knownCompactions.add(found.id);
-      // Completion is recorded first; messages wait in the compaction queue until the thread is on its fresh session.
-      await runtime.waitForFact(async () => (await runtime.threadSummary(threadId!, scenarioSignal))?.summary.facts.compacting ?? false,
-        compacting => !compacting, scenarioSignal);
-      return found;
-    };
-    const manualNote = `manual-handoff-${randomUUID()}`;
-    if (fakeModel) {
+      try {
+        providerRegistry[provider].verifyBinding?.(database, project.id, threadId);
+        const binding = database.prepare(`
+          SELECT native_thread_id FROM thread_turns WHERE thread_id = ? AND harness_id = ?
+          UNION SELECT native_thread_id FROM workbench_pending_import_threads WHERE thread_id = ? AND harness_id = ?
+        `).get(threadId, provider, threadId, provider) as { native_thread_id: string } | undefined;
+        assert.ok(binding, "The WB thread must own its private provider session immediately");
+        nativeThreadId = binding.native_thread_id;
+        assert.notEqual(nativeThreadId, threadId);
+      } finally {
+        database.close();
+      }
+
+      const [bash] = await new WorkbenchBootstrapCommand().resolve("bash");
+      const cliTaskGet = IsolatedWorkbench.command(bash, [
+        path.join(runtime.project, "wb"), "thread", "state", ...SCENARIO_READ.names.flatMap(name => ["--name", name]),
+      ], runtime.project, {
+        ...process.env,
+        WORKBENCH_DATA_ROOT: runtime.dataRootPath,
+        WORKBENCH_HARNESS: provider,
+        WORKBENCH_ORIGIN: runtime.origin,
+        WORKBENCH_THREAD_ID: threadId,
+        ...(provider === "codex" ? { CODEX_THREAD_ID: nativeThreadId } : {}),
+      }, t.signal);
+      if (provider === "claude") {
+        await assert.rejects(cliTaskGet, /Managed claude agents use the wb MCP server/u,
+          "Managed Claude threads must be redirected from the CLI to the wb MCP server");
+      } else {
+        assert.ok((await cliTaskGet).includes(title), "CLI must resolve the managed WB thread identity");
+      }
+      const verifyFirstTurnReopened = await providerRegistry[provider].verifyFirstTurn?.(thread, threadId, title);
+      await providerRegistry[provider].verifyCapabilities?.();
+
+      await fs.writeFile(path.join(runtime.project, PROVIDER_SEARCH_PROOF_FILE), PROVIDER_SEARCH_PROOF);
+      if (provider === "codex") await subscribe();
+      const submit = (text: string, intent: "newTurn" | "continue" = "continue") => owner.submit(text, intent);
+      const waitTurn = (id: string, status: "completed" | "interrupted" = "completed") => owner.waitTurn(id, status);
+      const readRetainedQuestions = () => owner.readRetainedQuestions();
+      const pending = (id: string) => owner.pending(id);
+      const answer = (
+        question: Awaited<ReturnType<typeof pending>>, id: string, proof: string, supplementalInput?: string,
+      ) => owner.answer(question, id, proof, supplementalInput);
+
+      if (provider === "codex") {
+        if (fakeModel) fakeModel.enqueue(journey.fake.active(prefixProof, activeProof, steerProof, liveProof));
+        activeTurn = await steerIntoActiveTurn(await submit(journey.active(prefixProof, activeProof)));
+      }
+      assert.ok(activeTurn);
+      const liveQuestion = await pending("live-answer");
+      assert.equal(liveQuestion.turnId, activeTurn);
+      const activeProjection = await durable();
+      assert.ok(JSON.stringify(activeProjection).includes(prefixProof), "Managed instructions must reach the provider");
+      assert.ok(JSON.stringify(activeProjection).includes(steerProof), "The provider must receive the active steer");
+      const activeItems = activeProjection.turns.find(turn => turn.id === activeTurn)?.items ?? [];
+      const gateIndex = activeItems.findIndex(item =>
+        ["commandExecution", "mcpToolCall", "dynamicToolCall"].includes(item.type)
+        && JSON.stringify(item).includes(activeProof));
+      const steerIndex = activeItems.findIndex(item => item.type === "userMessage"
+        && item.content.some(content => content.type === "text" && content.text.includes(steerProof)));
+      assert.ok(gateIndex >= 0 && steerIndex > gateIndex, "Delivered steer must follow the held tool");
+      if (attachmentInput.length) {
+        const delivered = activeItems[steerIndex];
+        assert.ok(delivered?.type === "userMessage");
+        assert.deepEqual(delivered.content.filter(part => part.type === "text").map(part => part.text), [steerText],
+          "Provider attachment labels must not become canonical user text");
+        assert.equal(delivered.content.filter(part => part.type === "image").length, attachmentInput.length);
+      }
+      // Admitted at once, then delivered to the live waiter: its history entry stays on the active turn.
+      assert.equal((await answer(liveQuestion, "live-answer", liveProof)).route, "admitted");
+      const heldQuestion = await pending("held-answer");
+      assert.equal(heldQuestion.turnId, activeTurn);
+      assert.ok(JSON.stringify(await durable()).includes(liveProof));
+      const liveHistory = await runtime.daemon.threads.history.questionnaires({ threadId });
+      assert.ok(liveHistory.data.some(entry => entry.requestKey === liveQuestion.requestKey
+        && entry.turnId === activeTurn && entry.response.answers["live-answer"]?.answers.includes(liveProof)));
+      await runtime.daemon.threads.interrupt({ threadId, requestKey: heldQuestion.requestKey });
+      await waitTurn(activeTurn, "interrupted");
+      fakeModel?.forgetInterruptedTool();
+      assert.ok((await readRetainedQuestions()).some(question => question.requestKey === heldQuestion.requestKey));
+
+      step("waiting for first cold reopen");
+      await coordinator.reopen(0);
+      step("verifying reopened first turn");
+      await verifyFirstTurnReopened?.();
+      await runtime.projectThreads(project.id);
+      await subscribe();
+      step("waiting for the retained held question");
+      const retainedQuestions = await waitForFact(
+        readRetainedQuestions,
+        value => value.some(question => question.request.questions.some(entry => entry.id === "held-answer")),
+      );
+      const retainedQuestion = retainedQuestions.find(question =>
+        question.request.questions.some(entry => entry.id === "held-answer"))!;
+      const heldProof = passphrase();
+      if (fakeModel) fakeModel.enqueue(journey.fake.held(prefixProof, heldProof));
+      if (fakeModel && provider !== "codex") {
+        fakeModel.expectNextConversationText(WORKBENCH_THREAD_WORKING_STATUS_MESSAGE, "<wb:questionnaire-response>");
+      }
+      // From the continuation through the stopped turn, hidden context, new skills and activated skill bodies must never change the cached prefix.
+      fakeModel?.holdSystemPrompt();
+      step("answering the retained held question");
+      assert.equal((await answer(
+        retainedQuestion,
+        "held-answer",
+        heldProof,
+        journey.heldContinuation(prefixProof),
+      )).route, "admitted");
+      const heldHistory = await runtime.daemon.threads.history.questionnaires({ threadId });
+      const heldEntry = heldHistory.data.find(entry => entry.requestKey === heldQuestion.requestKey);
+      assert.ok(heldEntry && heldEntry.turnId !== activeTurn
+        && heldEntry.response.answers["held-answer"]?.answers.includes(heldProof));
+      step("waiting for the continued turn's dismiss question");
+      const dismissQuestion = await pending("dismiss-preserved");
+      const continuedProjection = await durable();
+      assert.ok(JSON.stringify(continuedProjection).includes(heldProof));
+      const continuedTurnId = dismissQuestion.turnId;
+      assert.ok(continuedTurnId, "The retained question must identify its owning turn");
+      assert.equal(continuedTurnId, heldEntry.turnId);
+      step("snoozing the dismiss question");
+      await runtime.daemon.threads.interrupt({ threadId, requestKey: dismissQuestion.requestKey });
+      const beforeDismiss = await waitTurn(continuedTurnId, "interrupted");
+      step("dismissing the preserved question");
+      fakeModel?.forgetInterruptedTool();
+      await runtime.daemon.threads.stop({ threadId, intent: "stop", requestKey: dismissQuestion.requestKey });
+      await waitForFact(durable, value => value.turns.every(turn => turn.status !== "inProgress"));
+      await waitForFact(readRetainedQuestions, questions =>
+        !questions.some(question => question.requestKey === dismissQuestion.requestKey));
+      assert.deepEqual((await durable()).turns.map(turn => ({ id: turn.id, status: turn.status })),
+        beforeDismiss.turns.map(turn => ({ id: turn.id, status: turn.status })),
+        "Dismissing a preserved question must not create or interrupt a turn");
+      // A retained question keeps the thread waiting on user input, so the provider can only report idle once it's dismissed.
+      step("waiting for the provider to settle the snoozed turn");
+      await owner.waitProviderIdle();
+
+      step("running the stopped turn with new project skills, one activated");
+      const writeSkill = async (name: string, body: string) => {
+        const file = path.join(runtime.project, ".agents.local", "skills", name, "SKILL.md");
+        await fs.mkdir(path.dirname(file), { recursive: true });
+        await fs.writeFile(file, `---\nname: ${name}\ndescription: Scenario proof skill.\n---\n\n${body}\n`);
+        return file;
+      };
+      const skillName = `scenario-proof-${provider}`;
+      const skillProof = `skill-body-${randomUUID()}`;
+      const skillPath = await writeSkill(skillName, skillProof);
+      const listedSkillName = `scenario-listed-${provider}`;
+      await writeSkill(listedSkillName, "Listed only.");
+      if (fakeModel) fakeModel.enqueue(journey.fake.stop(stopProof));
+      const stopText = journey.stop(stopProof);
+      fakeModel?.expectNextConversationText(skillProof, "<wb:skills-changed>", listedSkillName);
+      if (attachmentInput.length) fakeModel!.expectNextClaudeImages(stopProof, attachmentData);
+      const stopMessageId = randomUUID();
+      const admitted = await runtime.daemon.threads.message({
+        threadId, clientMessageId: stopMessageId, intent: "continue",
+        input: [
+          { type: "text", text: stopText, text_elements: [] },
+          { type: "skill", name: skillName, path: skillPath },
+          ...attachmentInput,
+        ],
+        context: { workflowIds: [] },
+      });
+      assert.equal(admitted.kind, "queued");
+      const stoppedTurn = await owner.turnCarrying(stopMessageId);
+      await waitHeldTool(stoppedTurn, stopProof);
+      if (attachmentInput.length) {
+        const userMessage = (await durable()).turns.find(turn => turn.id === stoppedTurn)?.items.find(item => item.type === "userMessage");
+        assert.ok(userMessage?.type === "userMessage");
+        assert.deepEqual(userMessage.content.filter(part => part.type === "text").map(part => part.text), [stopText]);
+        assert.equal(userMessage.content.filter(part => part.type === "image").length, attachmentInput.length);
+      }
+      await runtime.daemon.threads.stop({ threadId, intent: "stop", turnId: stoppedTurn });
+      await journeyGate.release(stopProof);
+      await waitTurn(stoppedTurn, "interrupted");
+      fakeModel?.forgetInterruptedTool();
+      fakeModel?.releaseSystemPrompt();
+      step("waiting for second cold reopen");
+      await coordinator.reopen(1);
+      step("compacting between turns");
+      await runtime.projectThreads(project.id);
+      await subscribe();
+      const beforeCompact = await durable();
+      const knownCompactions = new Set(beforeCompact.turns.flatMap(turn => turn.items)
+        .filter(item => item.type === "contextCompaction").map(item => item.id));
+      const visibleUserMessages = (value: typeof beforeCompact) => value.turns.flatMap(turn => turn.items)
+        .filter(item => item.type === "userMessage" && !isWorkbenchThreadRecoveryInput(item.content));
+      /** The next compaction the thread records, once it completes with its handoff. */
+      const waitCompaction = async () => {
+        let found: Extract<ProjectedItems[number], { type: "contextCompaction" }> | undefined;
+        await waitForFact(durable, value => {
+          found = value.turns.flatMap(turn => turn.items).find((item): item is NonNullable<typeof found> =>
+            item.type === "contextCompaction" && !knownCompactions.has(item.id));
+          assert.notEqual(found?.status, "failed", "Compaction must not fail");
+          return found?.status === "completed" && value.turns.every(turn => turn.status !== "inProgress");
+        });
+        assert.ok(found?.handoff, "A completed compaction must carry the handoff its fresh session receives");
+        knownCompactions.add(found.id);
+        // Completion is recorded first; messages wait in the compaction queue until the thread is on its fresh session.
+        await runtime.waitForFact(async () => (await runtime.threadSummary(threadId!, scenarioSignal))?.summary.facts.compacting ?? false,
+          compacting => !compacting, scenarioSignal);
+        return found;
+      };
+      const manualNote = `manual-handoff-${randomUUID()}`;
+      if (fakeModel) {
+        if (coldCompaction) {
+          // The changed prefix made the cache cold: the hidden turn opens the fresh session with the Workbench-built handoff.
+          fakeModel.expectNextConversationText("<wb:compaction-recovery>");
+          fakeModel.enqueue(journey.fake.recovery());
+        } else fakeModel.enqueue(journey.fake.compaction(manualNote));
+      }
+      console.log(`[${provider} live] requesting ${coldCompaction ? "cold" : "warm"} compaction`);
+      await runtime.daemon.threads.compact({ threadId });
+      const manual = await waitCompaction();
       if (coldCompaction) {
-        // The changed prefix made the cache cold: the hidden turn opens the fresh session with the Workbench-built handoff.
-        fakeModel.expectNextConversationText("<wb:compaction-recovery>");
-        fakeModel.enqueue(journey.fake.recovery());
-      } else fakeModel.enqueue(journey.fake.compaction(manualNote));
-    }
-    console.log(`[${provider} live] requesting ${coldCompaction ? "cold" : "warm"} compaction`);
-    await runtime.daemon.threads.compact({ threadId });
-    const manual = await waitCompaction();
-    if (coldCompaction) {
-      assert.ok(isRecoveredCompactionHandoff(manual.handoff!.text), "A cold cache must recover instead of writing a handoff");
-      const recoveryTurn = (await durable()).turns.find(turn => turn.items.some(item => item.id === manual.id));
-      assert.match(JSON.stringify(recoveryTurn?.items ?? []), /transcript_(?:read|search|show)/u, "Recovery must read the transcript");
-    } else if (fakeModel) assert.ok(manual.handoff?.text.includes(manualNote), "The agent's note must reach the handoff");
-    assert.deepEqual(visibleUserMessages(await durable()), visibleUserMessages(beforeCompact),
-      "Compaction must not show a user message");
-    console.log(`[${provider} live] compaction recorded at ${new Date().toISOString()}`);
-    // A leftover scripted response would answer the next turn's first request instead of its own script.
-    assert.equal(fakeModel?.queuedActions ?? 0, 0, "Compaction must consume exactly its scripted work");
+        assert.ok(isRecoveredCompactionHandoff(manual.handoff!.text), "A cold cache must recover instead of writing a handoff");
+        const recoveryTurn = (await durable()).turns.find(turn => turn.items.some(item => item.id === manual.id));
+        assert.match(JSON.stringify(recoveryTurn?.items ?? []), /transcript_(?:read|search|show)/u, "Recovery must read the transcript");
+      } else if (fakeModel) assert.ok(manual.handoff?.text.includes(manualNote), "The agent's note must reach the handoff");
+      assert.deepEqual(visibleUserMessages(await durable()), visibleUserMessages(beforeCompact),
+        "Compaction must not show a user message");
+      console.log(`[${provider} live] compaction recorded at ${new Date().toISOString()}`);
+      // A leftover scripted response would answer the next turn's first request instead of its own script.
+      assert.equal(fakeModel?.queuedActions ?? 0, 0, "Compaction must consume exactly its scripted work");
 
-    step("compacting inside a live turn");
-    // The compaction turn ends in the transcript before its provider lets go of it.
-    await owner.waitProviderIdle();
-    const liveNote = `live-handoff-${randomUUID()}`;
-    if (fakeModel) {
-      // The fresh session's first input carries the handoff.
-      fakeModel.expectNextConversationText(coldCompaction ? "<wb:compaction-recovery>" : manualNote);
-      fakeModel.enqueue(journey.fake.liveCompaction(liveNote));
-    }
-    const liveCompactionTurn = await submit(journey.liveCompaction(liveNote));
-    const live = await waitCompaction();
-    if (fakeModel) assert.ok(live.handoff?.text.includes(liveNote), "The live compaction's note must reach its handoff");
-    // compaction_finish ends the agent's turn; Workbench must carry the work on in a hidden turn on the fresh session.
-    await waitForFact(durable, value => {
-      const after = value.turns.slice(value.turns.findIndex(turn => turn.id === liveCompactionTurn) + 1);
-      return after.some(turn => turn.status === "completed") && after.every(turn => turn.status !== "inProgress");
-    });
-    assert.equal(fakeModel?.queuedActions ?? 0, 0, "The live compaction and its continuation must consume exactly their scripted work");
-    await owner.waitProviderIdle();
-
-    const finalProof = passphrase();
-    fakeModel?.expectNextConversationText(liveNote);
-    if (fakeModel) fakeModel.enqueue(journey.fake.final(prefixProof, finalProof, title, completionProof));
-    const finalTurn = await submit(journey.final(prefixProof, finalProof, completionProof));
-    console.log(`[${provider} live] final turn admitted at ${new Date().toISOString()}`);
-    if (provider !== "codex") {
-      const approval = await pending("decision");
-      assert.equal(approval.turnId, finalTurn);
-      assert.ok(approval.request.approval?.command?.command.includes(`${shellProofFile}-approved`),
-        "The approval must carry the exact command for the rich command display");
-      assert.ok(approval.itemId, "The approval must name the tool item it gates");
-      assert.equal((await answer(approval, "decision", "Allow once")).route, "live");
-      console.log(`[${provider} live] outside-sandbox approval answered at ${new Date().toISOString()}`);
-    }
-    await waitHeldTool(finalTurn, completionProof);
-    const pendingCompletion = await runtime.threadSummary(threadId, scenarioSignal);
-    assert.equal(pendingCompletion?.summary.row.lifecycle.kind, "working",
-      "Agent completion must not end the app's active lifecycle before its turn ends");
-    assert.ok(pendingCompletion?.summary.row.lifecycle.kind === "working");
-    assert.equal(pendingCompletion.summary.row.lifecycle.agent.agentStatus, "completed");
-    await journeyGate.release(completionProof);
-    durableProjection = { success: true, data: await waitTurn(finalTurn) };
-    console.log(`[${provider} live] final turn completed`);
-    assert.equal(fakeModel?.queuedActions ?? 0, 0, "The final turn must consume its whole script, including hinted continuations");
-    const finalItems = durableProjection.data.turns.find(turn => turn.id === finalTurn)?.items ?? [];
-    if (provider !== "codex") {
-      const approvedShell = finalItems.find(item => item.type === "mcpToolCall"
-        && JSON.stringify(item).includes(`${shellProofFile}-approved`));
-      assert.ok(approvedShell?.type === "mcpToolCall", "Approved shell call must appear in the canonical transcript");
-      assert.equal(approvedShell.status, "completed", JSON.stringify(approvedShell).slice(0, 1500));
-      const outcomes = (await runtime.daemon.threads.history.approvals({ threadId })).data;
-      assert.deepEqual(outcomes.filter(entry => entry.itemId === approvedShell.id).map(entry => entry.outcome), ["approved"],
-        "The approval outcome must be recorded on the shell call it gated");
-    }
-    assert.ok(JSON.stringify(finalItems).includes(finalProof));
-    assert.ok(JSON.stringify(finalItems).includes(prefixProof));
-    assert.ok(JSON.stringify(finalItems).includes(title));
-    providerRegistry[provider].verifySearch(finalItems);
-    providerRegistry[provider].verifyTaskIdentity?.(finalItems, title);
-    const finalPage = await runtime.daemon.threads.page({ threadId, cursor: null });
-    assert.equal(finalPage.thread.model, profile.model);
-    assert.equal(finalPage.thread.reasoningEffort, profile.reasoningEffort);
-    assert.equal(await fs.readFile(path.join(runtime.project, shellProofFile), "utf8"), finalProof);
-    if (provider !== "codex") {
-      assert.equal(await fs.readFile(path.join(runtime.project, `${shellProofFile}-approved`), "utf8"), finalProof);
-    }
-    // The transcript settles the turn before the provider's completion observation reaches thread state.
-    const settledThreadId = threadId;
-    assert.ok(settledThreadId);
-    await waitForFact(() => runtime.threadSummary(settledThreadId, scenarioSignal),
-      summary => summary?.summary.row.lifecycle.kind !== "working");
-    const lifecycle = new Database(path.join(runtime.dataRootPath, "daemon", "workbench.sqlite3"), {
-      readonly: true,
-    });
-    try {
-      assert.deepEqual(lifecycle.prepare(`
-        SELECT lifecycle_kind, reason, agent_status
-        FROM workbench_thread_lifecycle
-        WHERE thread_id = ?
-      `).get(threadId), {
-        lifecycle_kind: "completed",
-        reason: "agentCompleted",
-        agent_status: "completed",
+      step("compacting inside a live turn");
+      // The compaction turn ends in the transcript before its provider lets go of it.
+      await owner.waitProviderIdle();
+      const liveNote = `live-handoff-${randomUUID()}`;
+      if (fakeModel) {
+        // The fresh session's first input carries the handoff.
+        fakeModel.expectNextConversationText(coldCompaction ? "<wb:compaction-recovery>" : manualNote);
+        fakeModel.enqueue(journey.fake.liveCompaction(liveNote));
+      }
+      const liveCompactionTurn = await submit(journey.liveCompaction(liveNote));
+      const live = await waitCompaction();
+      if (fakeModel) assert.ok(live.handoff?.text.includes(liveNote), "The live compaction's note must reach its handoff");
+      // compaction_finish ends the agent's turn; Workbench must carry the work on in a hidden turn on the fresh session.
+      await waitForFact(durable, value => {
+        const after = value.turns.slice(value.turns.findIndex(turn => turn.id === liveCompactionTurn) + 1);
+        return after.some(turn => turn.status === "completed") && after.every(turn => turn.status !== "inProgress");
       });
-    } finally {
-      lifecycle.close();
-    }
-    assert.ok([...owner.liveText.values()].some(update => update.text.includes(prefixProof)),
-      "The provider text stream must reach the shared live projection");
-    await owner.unsubscribe();
+      assert.equal(fakeModel?.queuedActions ?? 0, 0, "The live compaction and its continuation must consume exactly their scripted work");
+      await owner.waitProviderIdle();
 
-    step("waiting for third cold reopen");
-    await coordinator.reopen(2);
-    step("verifying the final reopened state");
-    const reopened = await runtime.transcripts.read({ threadId, turnLimit: 20 });
-    assert.ok(reopened, "The transcript must survive a cold WB reopen");
-    const reopenedProjection = projectWorkbenchTranscript(reopened);
-    assert.ok(reopenedProjection.success && durableProjection.success);
-    assert.deepEqual(reopenedProjection.data.turns, durableProjection.data.turns);
+      const finalProof = passphrase();
+      fakeModel?.expectNextConversationText(liveNote);
+      if (fakeModel) fakeModel.enqueue(journey.fake.final(prefixProof, finalProof, title, completionProof));
+      const finalTurn = await submit(journey.final(prefixProof, finalProof, completionProof));
+      console.log(`[${provider} live] final turn admitted at ${new Date().toISOString()}`);
+      if (provider !== "codex") {
+        const approval = await pending("decision");
+        assert.equal(approval.turnId, finalTurn);
+        assert.ok(approval.request.approval?.command?.command.includes(`${shellProofFile}-approved`),
+          "The approval must carry the exact command for the rich command display");
+        assert.ok(approval.itemId, "The approval must name the tool item it gates");
+        assert.equal((await answer(approval, "decision", "Allow once")).route, "live");
+        console.log(`[${provider} live] outside-sandbox approval answered at ${new Date().toISOString()}`);
+      }
+      await waitHeldTool(finalTurn, completionProof);
+      const pendingCompletion = await runtime.threadSummary(threadId, scenarioSignal);
+      assert.equal(pendingCompletion?.summary.row.lifecycle.kind, "working",
+        "Agent completion must not end the app's active lifecycle before its turn ends");
+      assert.ok(pendingCompletion?.summary.row.lifecycle.kind === "working");
+      assert.equal(pendingCompletion.summary.row.lifecycle.agent.agentStatus, "completed");
+      await journeyGate.release(completionProof);
+      durableProjection = { success: true, data: await waitTurn(finalTurn) };
+      console.log(`[${provider} live] final turn completed`);
+      assert.equal(fakeModel?.queuedActions ?? 0, 0, "The final turn must consume its whole script, including hinted continuations");
+      const finalItems = durableProjection.data.turns.find(turn => turn.id === finalTurn)?.items ?? [];
+      if (provider !== "codex") {
+        const approvedShell = finalItems.find(item => item.type === "mcpToolCall"
+          && JSON.stringify(item).includes(`${shellProofFile}-approved`));
+        assert.ok(approvedShell?.type === "mcpToolCall", "Approved shell call must appear in the canonical transcript");
+        assert.equal(approvedShell.status, "completed", JSON.stringify(approvedShell).slice(0, 1500));
+        const outcomes = (await runtime.daemon.threads.history.approvals({ threadId })).data;
+        assert.deepEqual(outcomes.filter(entry => entry.itemId === approvedShell.id).map(entry => entry.outcome), ["approved"],
+          "The approval outcome must be recorded on the shell call it gated");
+      }
+      assert.ok(JSON.stringify(finalItems).includes(finalProof));
+      assert.ok(JSON.stringify(finalItems).includes(prefixProof));
+      assert.ok(JSON.stringify(finalItems).includes(title));
+      providerRegistry[provider].verifySearch(finalItems);
+      providerRegistry[provider].verifyTaskIdentity?.(finalItems, title);
+      const finalPage = await runtime.daemon.threads.page({ threadId, cursor: null });
+      assert.equal(finalPage.thread.model, profile.model);
+      assert.equal(finalPage.thread.reasoningEffort, profile.reasoningEffort);
+      assert.equal(await fs.readFile(path.join(runtime.project, shellProofFile), "utf8"), finalProof);
+      if (provider !== "codex") {
+        assert.equal(await fs.readFile(path.join(runtime.project, `${shellProofFile}-approved`), "utf8"), finalProof);
+      }
+      // The transcript settles the turn before the provider's completion observation reaches thread state.
+      const settledThreadId = threadId;
+      assert.ok(settledThreadId);
+      await waitForFact(() => runtime.threadSummary(settledThreadId, scenarioSignal),
+        summary => summary?.summary.row.lifecycle.kind !== "working");
+      const lifecycle = new Database(path.join(runtime.dataRootPath, "daemon", "workbench.sqlite3"), {
+        readonly: true,
+      });
+      try {
+        assert.deepEqual(lifecycle.prepare(`
+          SELECT lifecycle_kind, reason, agent_status
+          FROM workbench_thread_lifecycle
+          WHERE thread_id = ?
+        `).get(threadId), {
+          lifecycle_kind: "completed",
+          reason: "agentCompleted",
+          agent_status: "completed",
+        });
+      } finally {
+        lifecycle.close();
+      }
+      assert.ok([...owner.liveText.values()].some(update => update.text.includes(prefixProof)),
+        "The provider text stream must reach the shared live projection");
+      await owner.unsubscribe();
 
-    await runtime.daemon.threads.deleteProvider({ threadId });
-    nativeSessionDeleted = true;
-    const currentNativeThreadId = reopened.turns.at(-1)?.native_thread_id;
-    assert.ok(currentNativeThreadId);
-    await providerRegistry[provider].verifyNativeDeletion?.(currentNativeThreadId);
-    const retained = await runtime.transcripts.read({ threadId, turnLimit: 20 });
-    assert.ok(retained, "Deleting provider state must retain isolated WB transcript history");
-    await providerRegistry[provider].verifyLegacyFiles?.();
-    if (provider === "codex" && fakeModel) {
-      step("editing a machine file through a daemon-project arc");
-      await verifyCodexMachineArcs({ runtime, profile, fakeModel, signal: scenarioSignal });
+      step("waiting for third cold reopen");
+      await coordinator.reopen(2);
+      step("verifying the final reopened state");
+      const reopened = await runtime.transcripts.read({ threadId, turnLimit: 20 });
+      assert.ok(reopened, "The transcript must survive a cold WB reopen");
+      const reopenedProjection = projectWorkbenchTranscript(reopened);
+      assert.ok(reopenedProjection.success && durableProjection.success);
+      assert.deepEqual(reopenedProjection.data.turns, durableProjection.data.turns);
+
+      await runtime.daemon.threads.deleteProvider({ threadId });
+      nativeSessionDeleted = true;
+      const currentNativeThreadId = reopened.turns.at(-1)?.native_thread_id;
+      assert.ok(currentNativeThreadId);
+      await providerRegistry[provider].verifyNativeDeletion?.(currentNativeThreadId);
+      const retained = await runtime.transcripts.read({ threadId, turnLimit: 20 });
+      assert.ok(retained, "Deleting provider state must retain isolated WB transcript history");
+      await providerRegistry[provider].verifyLegacyFiles?.();
+      if (provider === "codex" && fakeModel) {
+        step("editing a machine file through a daemon-project arc");
+        await verifyCodexMachineArcs({ runtime, profile, fakeModel, signal: scenarioSignal });
+      }
+      if (provider === "opencode") {
+        await verifyOpenCodeSteerCuts({ runtime, projectId: project.id, profile, fakeModel, signal: scenarioSignal });
+      }
+    } catch (error) {
+      const failure = error instanceof Error ? error : new Error("Provider journey failed.");
+      coordinator.fail(failure);
+      groupAbort.abort(failure);
+      console.error(`${provider} thread scenario failed`, error, "\nfake model failure\n", fakeModel?.lastFailure,
+        "\napp tail\n", runtime.appOutput.slice(-1500),
+        "\ndaemon tail\n", runtime.output.slice(-1500));
+      throw error;
     }
-    if (provider === "opencode") {
-      await verifyOpenCodeSteerCuts({ runtime, projectId: project.id, profile, fakeModel, signal: scenarioSignal });
-    }
-  } catch (error) {
-    const failure = error instanceof Error ? error : new Error("Provider journey failed.");
-    primaryFailure = failure;
-    coordinator.fail(failure);
-    groupAbort.abort(failure);
-    console.error(`${provider} thread scenario failed`, error, "\nfake model failure\n", fakeModel?.lastFailure,
-      "\napp tail\n", runtime.appOutput.slice(-1500),
-      "\ndaemon tail\n", runtime.output.slice(-1500));
-    throw error;
-  } finally {
+  }, async () => {
     const removeNativeSession = async () => {
       if (!threadId || nativeSessionDeleted) return;
       const cleanup = AbortSignal.timeout(45_000);
@@ -1182,15 +1183,10 @@ test("selected providers complete the shared thread boundary journey in one clon
         assert.deepEqual(preserved.items, turn.items);
       }
     };
-    try {
-      if (provider === "codex" && codexGate) await fs.writeFile(codexGate.release, "");
-      if (journeyGate) await Promise.all([journeyGate.release(activeProof), journeyGate.release(stopProof), journeyGate.release(completionProof)]);
-      await removeNativeSession();
-    } catch (cleanupError) {
-      if (primaryFailure) throw new AggregateError([primaryFailure, cleanupError], "Provider journey and native cleanup failed.", { cause: cleanupError });
-      throw cleanupError;
-    }
-  }
+    if (provider === "codex" && codexGate) await fs.writeFile(codexGate.release, "");
+    if (journeyGate) await Promise.all([journeyGate.release(activeProof), journeyGate.release(stopProof), journeyGate.release(completionProof)]);
+    await removeNativeSession();
+  }, "Provider journey and native cleanup failed.");
   };
 
   const runs: Promise<void>[] = [];

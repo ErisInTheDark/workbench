@@ -1,4 +1,4 @@
-# test: rules turn on once its findings are triaged and fixed.
+# test: findings fixed; recommended rules on.
 files "test/**" {
-  # import recommended
+  import recommended
 }
