@@ -91,10 +91,10 @@ export default function IconButton({
     {children}
   </>;
   if (props.as === "a") {
-    const { as, ref, href, ...linkProps } = props;
+    const { as: _as, ref, href: _href, ...linkProps } = props;
     return <a {...linkProps} {...routeLink} {...tooltipFor(tooltip, { ...tooltipOptions, ref })} aria-label={label} className={classes}>{content}</a>;
   }
-  const { as, ref, type = "button", onBlur, onClick, onKeyDown, onKeyUp, onPointerCancel, onPointerDown, onPointerUp, ...buttonProps } = props;
+  const { as: _as, ref, type = "button", onBlur, onClick, onKeyDown, onKeyUp, onPointerCancel, onPointerDown, onPointerUp, ...buttonProps } = props;
   const { ref: holdRef, ...holdHandlers } = hold.buttonProps({ onBlur, onClick, onKeyDown, onKeyUp, onPointerCancel, onPointerDown, onPointerUp });
   const bothRefs = (element: HTMLButtonElement | null) => {
     holdRef.current = element;

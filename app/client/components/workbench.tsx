@@ -10,7 +10,6 @@ import type {
     ThreadPayload,
     WorkbenchAppRuntimeStore,
     WorkbenchComposerInputDraft,
-    WorkbenchHarness,
     WorkbenchLogicalThreadRow,
 } from "workbench-shared/types";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
@@ -141,10 +140,6 @@ function formatWorkbenchPageTitle (projectName: string | null | undefined) {
   return normalizedProjectName ? `${normalizedProjectName} / Workbench` : "Workbench";
 }
 
-
-function getProjectTabLabel (projectName: string | null | undefined) {
-  return projectName?.trim() || "Project";
-}
 
 export default function Workbench ({ appRuntime = null }: { appRuntime?: WorkbenchAppRuntimeStore | null }) {
   const appRpc = useWorkbenchAppRpc();
@@ -347,7 +342,6 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
   }, [fontSizeScopeKey]);
   const displayedFontSizePreview = editorFontSizePreview?.scope === fontSizeScopeKey
     ? editorFontSizePreview?.value : undefined;
-  const projectTabLabel = getProjectTabLabel(viewedProjectDisplayName);
 
   useEffect(() => {
     document.title = pageTitle;

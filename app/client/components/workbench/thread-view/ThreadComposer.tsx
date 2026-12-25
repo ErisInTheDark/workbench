@@ -24,7 +24,6 @@ import type {
   WorkbenchComposerInputDraft,
   WorkbenchSendThreadMessageOptions,
 } from "workbench-shared/types";
-import { useWorkbenchDaemonClient } from "../WorkbenchWorkspaceContext";
 import { readTransferFiles } from "../../../workbench/dom/clipboard";
 import {
   createComposerAttachments, needsSaveBeforeSend, projectFileLocator,
@@ -220,7 +219,6 @@ export default function ThreadComposer ({
   /** Background and kept questionnaires, paged after the pending one; the composer reports the page it shows. */
   waitingQuestionnaires?: Omit<ThreadWaitingQuestionnaires, "leadItemId"> | null;
 }) {
-  const daemon = useWorkbenchDaemonClient();
   const questionnaireTarget = useMemo<WorkbenchThreadTarget>(() => thread.isDraft
     ? { kind: "draft", draftId: DraftIdSchema.parse(thread.id) }
     : threadTarget?.kind === "subagent" && threadTarget.threadId === thread.id ? threadTarget

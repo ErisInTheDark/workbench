@@ -1,4 +1,4 @@
-# app: rules turn on once its findings are triaged and fixed.
+# app: findings fixed; recommended rules on.
 files "app/**" {
-  # import recommended
+  import recommended
 }
