@@ -1,10 +1,11 @@
 /*
  * Exports:
- * - createTestEventEnvironment: a Workbench event environment driven by hand: a clock with timers, threads, feedback and scripts.
+ * - createTestEventEnvironment: a Workbench event environment driven by hand: a clock with timers, threads, untriaged and filed
+ *   feedback, and scripts.
  * - settleEvents: let queued promise work run.
  * - recordEventStream: start one source stream with a listener that records what it reports.
  */
-import type { WorkbenchUntriagedFeedback } from "../../database/stats/WorkbenchFeedbackRepository";
+import type { WorkbenchFiledFeedbackReport, WorkbenchUntriagedFeedback } from "../../database/stats/WorkbenchFeedbackRepository";
 import type { McpEventOccurrence } from "../mcp-events-protocol";
 import type {
   WorkbenchEventEnvironment, WorkbenchEventScriptResult, WorkbenchEventSource, WorkbenchEventThread,
@@ -17,6 +18,7 @@ export function createTestEventEnvironment() {
   const threadListeners = new Set<(thread: WorkbenchEventThread) => void>();
   const feedbackListeners = new Set<() => void>();
   let feedback: WorkbenchUntriagedFeedback = { total: 0, count: 0, reports: [] };
+  const filed: WorkbenchFiledFeedbackReport[] = [];
   const scripts: Array<(signal: AbortSignal) => Promise<WorkbenchEventScriptResult>> = [];
   const scriptRuns: { threadId: string; command: string }[] = [];
   const environment: WorkbenchEventEnvironment = {
@@ -30,6 +32,12 @@ export function createTestEventEnvironment() {
     threadChanges: listener => { threadListeners.add(listener); return () => { threadListeners.delete(listener); }; },
     projectThreads: async projectId => [...threads.values()].filter(thread => thread.projectId === projectId),
     untriagedFeedback: async () => feedback,
+    filedFeedback: async (_projectId, _channel, afterId) => {
+      const latestId = filed.at(-1)?.id ?? null;
+      return afterId === null
+        ? { latestId, reports: [] }
+        : { latestId: Math.max(latestId ?? afterId, afterId), reports: filed.filter(report => report.id > afterId) };
+    },
     feedbackChanges: listener => { feedbackListeners.add(listener); return () => { feedbackListeners.delete(listener); }; },
     runScript: async (threadId, command, signal) => {
       scriptRuns.push({ threadId, command });
@@ -54,6 +62,11 @@ export function createTestEventEnvironment() {
     setFeedback: (next: WorkbenchUntriagedFeedback) => {
       feedback = next;
       for (const listener of [...feedbackListeners]) listener();
+    },
+    /** File a report (ids must ascend, as the repository's do) without announcing it, or announcing it as a feedback write. */
+    fileFeedback: (report: WorkbenchFiledFeedbackReport, announce = true) => {
+      filed.push(report);
+      if (announce) for (const listener of [...feedbackListeners]) listener();
     },
     /** Queue the next run's outcome; it gets the run's signal, which a timeout or stop aborts. */
     queueScript: (outcome: (signal: AbortSignal) => Promise<WorkbenchEventScriptResult>) => { scripts.push(outcome); },

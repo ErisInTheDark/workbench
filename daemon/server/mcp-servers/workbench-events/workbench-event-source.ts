@@ -5,8 +5,9 @@
  * - WorkbenchEventEnvironment: clock, thread, feedback and sandbox ports Workbench's own event sources watch.
  * - WorkbenchEventStream: what one source stream gets: its folder, cursor, listener and lifetime.
  * - WorkbenchEventPresentation: what a subscription's arguments mean to the person approving it.
- * - WorkbenchEventSource: one Workbench event type: its listing, whether undelivered events coalesce, subscribe-time validation and
- *   normalisation, presentation and stream.
+ * - WorkbenchEventFormerName: a pre-rename name stored subscriptions may still use, until its expiry date.
+ * - WorkbenchEventSource: one Workbench event type: its listing, former names, whether undelivered events coalesce, subscribe-time
+ *   validation and normalisation, presentation and stream.
  * - defineWorkbenchEventSource: declare a source from zod argument and payload schemas, which it lists and validates with.
  * - WorkbenchEventDurationSchema: a duration such as 90s, 15m, 2h or 1d.
  * - parseWorkbenchEventDuration: "90s"/"15m"/"2h"/"1d" as milliseconds.
@@ -19,7 +20,7 @@ import { z } from "workbench-shared/schema";
 import type { WorkbenchFeedbackChannel } from "workbench-shared/workbench/stats/workbench-stats-feedback-contract";
 import type { WorkbenchPermissionSubject } from "workbench-shared/workbench/thread/thread-permission-subject";
 import type { WorkbenchGitArcProposalState, WorkbenchThreadLifecycle } from "workbench-shared/workbench/thread/thread-state";
-import type { WorkbenchUntriagedFeedback } from "../../database/stats/WorkbenchFeedbackRepository";
+import type { WorkbenchFiledFeedback, WorkbenchUntriagedFeedback } from "../../database/stats/WorkbenchFeedbackRepository";
 import type { McpEventStreamListener } from "../McpServerConnection";
 import type { McpEventType } from "../mcp-events-protocol";
 
@@ -47,6 +48,8 @@ export interface WorkbenchEventEnvironment {
   threadChanges(listener: (thread: WorkbenchEventThread) => void): () => void;
   projectThreads(projectId: string): Promise<WorkbenchEventThread[]>;
   untriagedFeedback(projectId: string, channel: WorkbenchFeedbackChannel | null): Promise<WorkbenchUntriagedFeedback>;
+  /** Null `afterId` reads only the baseline. */
+  filedFeedback(projectId: string, channel: WorkbenchFeedbackChannel | null, afterId: number | null): Promise<WorkbenchFiledFeedback>;
   /** After every feedback write; returns the listener's removal. */
   feedbackChanges(listener: () => void): () => void;
   /**
@@ -67,8 +70,15 @@ export interface WorkbenchEventStream {
 /** What a subscription's stored arguments mean to the person approving it. */
 export type WorkbenchEventPresentation = NonNullable<Extract<WorkbenchPermissionSubject, { kind: "mcpSubscription" }>["presentation"]>;
 
+/** A name the event had before a rename; stored subscriptions under it keep streaming until `until` (ISO date), then it is unknown. */
+export interface WorkbenchEventFormerName {
+  name: string;
+  until: string;
+}
+
 export interface WorkbenchEventSource {
   type: McpEventType;
+  formerNames: readonly WorkbenchEventFormerName[];
   /** Its events carry nothing but their time, so a thread's undelivered ones collapse into the newest and a count. */
   coalesces: boolean;
   /** Validate subscribe arguments and return them as stored; throws a message for the agent when they are invalid. */
@@ -90,6 +100,7 @@ export function defineWorkbenchEventSource<Schema extends z.ZodType<Record<strin
   description: string;
   arguments: Schema;
   payload: z.ZodType;
+  formerNames?: readonly WorkbenchEventFormerName[];
   coalesce?: true;
   /** Rewrites accepted arguments as stored, such as a relative time made absolute or the subscriber's own id added. */
   normalize?(args: z.infer<Schema>, caller: { threadId: string }, now: number): z.infer<Schema>;
@@ -102,6 +113,7 @@ export function defineWorkbenchEventSource<Schema extends z.ZodType<Record<strin
       inputSchema: z.toJSONSchema(source.arguments, { io: "input" }) as Record<string, unknown>,
       payloadSchema: z.toJSONSchema(source.payload) as Record<string, unknown>,
     },
+    formerNames: source.formerNames ?? [],
     coalesces: source.coalesce ?? false,
     accept: (args, caller, now) => {
       const parsed = parse(source.arguments, source.name, args);

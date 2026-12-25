@@ -465,6 +465,7 @@ function createWorkbenchCoreFeature(
     subscribe: listener => threadStateController.subscribe(listener),
     projectEntries: async projectId => (await threadStateController.getSnapshot(ProjectIdSchema.parse(projectId))).entries,
     readUntriagedFeedback: request => stats.readUntriagedFeedback(request),
+    readFiledFeedback: request => stats.readFiledFeedback(request),
     onFeedbackChanged: listener => stats.onFeedbackChanged(listener),
     daemonId: () => network.relay.self()?.daemonId ?? null,
     runScript: async (threadId, command, signal) => {

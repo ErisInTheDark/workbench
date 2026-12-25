@@ -1,6 +1,6 @@
 /*
  * No exports. Tests protect feedback scope, cross-project authorship, windows, filters, ordering, paging, single-report reads, resolution,
- * archiving and their shared retention, and thread-independent retention.
+ * archiving and their shared retention, thread-independent retention, and reads of reports filed after an id.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -277,6 +277,36 @@ test("untriaged feedback sums one project's open reports that no thread here add
     const any = repository.untriaged({ projectId: testProjectIds.project, channel: null, daemonId: null });
     assert.deepEqual(any.reports.map(entry => entry.id).sort(), [open, light, wb].sort(),
       "without a network identity every attachment is this daemon's");
+  } finally {
+    database.close();
+  }
+});
+
+test("filed feedback reads one project's open reports after an id, oldest first, with the newest id as baseline", () => {
+  const { database, repository } = setup();
+  try {
+    assert.deepEqual(repository.filedAfter({ projectId: testProjectIds.project, channel: null, afterId: null }), { latestId: null, reports: [] });
+    const before = repository.record(report({ channel: "project" }), now).id;
+    const baseline = repository.filedAfter({ projectId: testProjectIds.project, channel: null, afterId: null });
+    assert.deepEqual(baseline, { latestId: before, reports: [] }, "a baseline read lists nothing");
+
+    const first = repository.record(report({ channel: "project", category: "bug", title: "Crash" }), now).id;
+    const closed = repository.record(report({ channel: "project" }), now).id;
+    repository.setState([closed], "resolved", now);
+    const elsewhere = repository.record(report({ channel: "project", projectId: testProjectIds.other }), now).id;
+    const wb = repository.record(report({ channel: "wb" }), now).id;
+    const second = repository.record(report({ channel: "project", title: "Later" }), now).id;
+
+    const project = repository.filedAfter({ projectId: testProjectIds.project, channel: "project", afterId: before });
+    assert.deepEqual(project.reports.map(entry => entry.id), [first, second]);
+    assert.equal(project.latestId, second);
+    assert.deepEqual(project.reports[0], {
+      id: first, title: "Crash", category: "bug", channel: "project", importance: project.reports[0]!.importance, threadId,
+    });
+
+    const any = repository.filedAfter({ projectId: testProjectIds.project, channel: null, afterId: first });
+    assert.deepEqual(any.reports.map(entry => entry.id), [wb, second]);
+    assert.ok(![closed, elsewhere].some(id => any.reports.some(entry => entry.id === id)));
   } finally {
     database.close();
   }

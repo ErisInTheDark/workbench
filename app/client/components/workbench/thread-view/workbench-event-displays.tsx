@@ -49,6 +49,29 @@ function display<Payload>(
 const MINUTE_MS = 60_000;
 const line = "m-0 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-sm text-text";
 
+const FeedbackReportSchema = z.object({ id: z.number(), title: z.string(), category: z.string() });
+
+function FeedbackReportLine({ report }: { report: z.infer<typeof FeedbackReportSchema> }) {
+  return <><Chip>{report.category}</Chip><span className="min-w-0 [overflow-wrap:anywhere]">{report.title}</span></>;
+}
+
+const FEEDBACK = display(MegaphoneIcon, "Wake when feedback is filed here, or once unaddressed feedback piles up.",
+  z.union([
+    z.object({ report: FeedbackReportSchema }),
+    z.object({ threshold: z.number(), total: z.number(), count: z.number(), reports: z.array(FeedbackReportSchema) }),
+  ]),
+  data => "report" in data
+    ? <p className={line}><FeedbackReportLine report={data.report} /></p>
+    : <div className="flex min-w-0 flex-col gap-1.5">
+      <p className={line}>
+        {data.count} unaddressed {data.count === 1 ? "report" : "reports"}
+        <Chip>importance {data.total} of {data.threshold}</Chip>
+      </p>
+      <ul className="m-0 flex list-none flex-col gap-1 p-0">
+        {data.reports.map(report => <li className={line} key={report.id}><FeedbackReportLine report={report} /></li>)}
+      </ul>
+    </div>);
+
 /** Workbench's own events, which present their arguments and need no server name or delivery limit. */
 const WORKBENCH_EVENTS: Record<string, WorkbenchEventDisplay> = {
   timer: display(AlarmClockIcon, "Wake at the time shown, or on the schedule shown.",
@@ -76,22 +99,9 @@ const WORKBENCH_EVENTS: Record<string, WorkbenchEventDisplay> = {
         <Chip {...thread.state === "working" ? {} : { icon: CheckIcon }}>{thread.state}</Chip>
       </li>)}
     </ul>),
-  "feedback.accumulated": display(MegaphoneIcon, "Wake when unaddressed feedback piles up.",
-    z.object({
-      threshold: z.number(), total: z.number(), count: z.number(),
-      reports: z.array(z.object({ id: z.number(), title: z.string(), category: z.string(), importance: z.number() })),
-    }),
-    data => <div className="flex min-w-0 flex-col gap-1.5">
-      <p className={line}>
-        {data.count} unaddressed {data.count === 1 ? "report" : "reports"}
-        <Chip>importance {data.total} of {data.threshold}</Chip>
-      </p>
-      <ul className="m-0 flex list-none flex-col gap-1 p-0">
-        {data.reports.map(report => <li className={line} key={report.id}>
-          <Chip>{report.category}</Chip><span className="min-w-0 [overflow-wrap:anywhere]">{report.title}</span>
-        </li>)}
-      </ul>
-    </div>),
+  feedback: FEEDBACK,
+  // Former name: subscriptions and delivered cards stored before the rename.
+  "feedback.accumulated": FEEDBACK,
   proposals: display(GitCommitIcon, "Wake when proposals are made or accepted.",
     z.object({
       threadId: z.string(), threadTitle: z.string(), proposalId: z.string(), status: z.string(),

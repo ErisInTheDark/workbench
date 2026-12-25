@@ -9,7 +9,9 @@ import type {
 } from "workbench-shared/workbench/stats/workbench-stats-feedback-contract";
 import type { WorkbenchGitClaimRename, WorkbenchGitClaimSnapshot } from "../../stats/git-claim-observation.ts";
 import WorkbenchClaimStatsRepository from "../stats/WorkbenchClaimStatsRepository.ts";
-import WorkbenchFeedbackRepository, { type WorkbenchUntriagedFeedbackRequest } from "../stats/WorkbenchFeedbackRepository.ts";
+import WorkbenchFeedbackRepository, {
+  type WorkbenchFiledFeedbackRequest, type WorkbenchUntriagedFeedbackRequest,
+} from "../stats/WorkbenchFeedbackRepository.ts";
 import type { WorkbenchRateLimitObservation, WorkbenchStoredStatsSection } from "../stats/WorkbenchStatsRepository.ts";
 import WorkbenchTurnWorkRepository from "../stats/WorkbenchTurnWorkRepository.ts";
 import { defineDatabaseRequest } from "./define-database-request.ts";
@@ -56,6 +58,10 @@ export const statsRequests = {
   readUntriagedFeedback: defineDatabaseRequest({
     read: "stats",
     run: ({ database }, request: WorkbenchUntriagedFeedbackRequest) => new WorkbenchFeedbackRepository(database).untriaged(request),
+  }),
+  readFiledFeedback: defineDatabaseRequest({
+    read: "stats",
+    run: ({ database }, request: WorkbenchFiledFeedbackRequest) => new WorkbenchFeedbackRepository(database).filedAfter(request),
   }),
   repairStatsAttributions: defineDatabaseRequest({
     run: ({ statsAttribution }, now: number) => ({ changes: statsAttribution.repair(now) }),

@@ -6,7 +6,9 @@
  */
 import type { WorkbenchFeedbackChannel } from "workbench-shared/workbench/stats/workbench-stats-feedback-contract";
 import type { WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-state";
-import type { WorkbenchUntriagedFeedback, WorkbenchUntriagedFeedbackRequest } from "../../database/stats/WorkbenchFeedbackRepository";
+import type {
+  WorkbenchFiledFeedback, WorkbenchFiledFeedbackRequest, WorkbenchUntriagedFeedback, WorkbenchUntriagedFeedbackRequest,
+} from "../../database/stats/WorkbenchFeedbackRepository";
 import { readWorkbenchShellPartialOutput } from "../../exec/workbench-shell-partial-output";
 import { waitAbortably } from "../McpEventFeed";
 import type { WorkbenchEventEnvironment, WorkbenchEventScriptResult, WorkbenchEventThread } from "./workbench-event-source";
@@ -19,6 +21,7 @@ export interface WorkbenchEventEnvironmentPorts {
   subscribe(listener: (projectId: string, entry: WorkbenchThreadSidebarEntry) => void): () => void;
   projectEntries(projectId: string): Promise<readonly WorkbenchThreadSidebarEntry[]>;
   readUntriagedFeedback(request: WorkbenchUntriagedFeedbackRequest): Promise<WorkbenchUntriagedFeedback>;
+  readFiledFeedback(request: WorkbenchFiledFeedbackRequest): Promise<WorkbenchFiledFeedback>;
   onFeedbackChanged(listener: () => void): () => void;
   /** This daemon's network identity, naming its own addressed feedback; null without one. */
   daemonId(): string | null;
@@ -46,6 +49,7 @@ export default function createWorkbenchEventEnvironment(ports: WorkbenchEventEnv
       .flatMap(entry => entry.entryKind === "draft" ? [] : [eventThread(projectId, entry)]),
     untriagedFeedback: async (projectId: string, channel: WorkbenchFeedbackChannel | null) =>
       await ports.readUntriagedFeedback({ projectId, channel, daemonId: ports.daemonId() }),
+    filedFeedback: async (projectId, channel, afterId) => await ports.readFiledFeedback({ projectId, channel, afterId }),
     feedbackChanges: listener => ports.onFeedbackChanged(listener),
     runScript: async (threadId, command, signal) => {
       try {

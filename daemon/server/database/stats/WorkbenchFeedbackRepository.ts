@@ -1,9 +1,10 @@
 /*
  * Exports:
  * - WorkbenchUntriagedFeedbackRequest/WorkbenchUntriagedFeedback: one project's open, unaddressed reports and their summed importance.
+ * - WorkbenchFiledFeedbackRequest/WorkbenchFiledFeedbackReport/WorkbenchFiledFeedback: one project's open reports filed after an id.
  * - default WorkbenchFeedbackRepository: record agent feedback, set it open, resolved or archived, expire closed reports, and read
  *   importance-weighted stats summaries (open plus recently resolved and archived), paged open agent reports, one project's untriaged
- *   reports, and one report by id as a stats section.
+ *   reports, one project's reports filed after an id, and one report by id as a stats section.
  */
 import type Database from "better-sqlite3";
 import type { WorkbenchHarness } from "workbench-shared/types";
@@ -64,6 +65,29 @@ export interface WorkbenchUntriagedFeedback {
   total: number;
   count: number;
   reports: Array<{ id: number; title: string; category: WorkbenchFeedbackCategory; importance: number }>;
+}
+
+export interface WorkbenchFiledFeedbackRequest {
+  projectId: string;
+  channel: WorkbenchFeedbackChannel | null;
+  /** Null reads only the baseline. */
+  afterId: number | null;
+}
+
+export interface WorkbenchFiledFeedbackReport {
+  id: number;
+  title: string;
+  category: WorkbenchFeedbackCategory;
+  channel: WorkbenchFeedbackChannel;
+  importance: number;
+  threadId: string | null;
+}
+
+export interface WorkbenchFiledFeedback {
+  /** The newest report id anywhere, or `afterId` when none is newer; null while no report exists. */
+  latestId: number | null;
+  /** Open reports filed after `afterId` in the project and channel, oldest first. */
+  reports: WorkbenchFiledFeedbackReport[];
 }
 
 const OPEN = { kind: "open" } as const;
@@ -189,6 +213,30 @@ export default class WorkbenchFeedbackRepository {
       total: open.reduce((sum, row) => sum + row.importance, 0),
       count: open.length,
       reports: heaviest.map(row => ({ id: row.id, title: details.get(row.id)!.title, category: row.category, importance: row.importance })),
+    };
+  }
+
+  /** Ids are AUTOINCREMENT, so a report filed later always has a larger id and an id cursor never skips one. */
+  filedAfter(request: WorkbenchFiledFeedbackRequest): WorkbenchFiledFeedback {
+    const newest = (this.database.prepare("SELECT MAX(id) AS id FROM workbench_agent_feedback").get() as { id: number | null }).id;
+    if (request.afterId === null) return { latestId: newest, reports: [] };
+    const rows = (this.database.prepare(`
+      SELECT ${SCORE_COLUMNS} FROM workbench_agent_feedback
+      WHERE id > @afterId AND project_id = @projectId AND resolved_at IS NULL AND archived_at IS NULL
+        AND (@channel IS NULL OR channel = @channel)
+      ORDER BY id
+    `).all({
+      afterId: request.afterId,
+      channel: request.channel,
+      projectId: new WorkbenchProjectRepository(this.database).resolveStoredReference(request.projectId),
+    }) as StoredScoreRow[]).map(scoreRow);
+    const details = this.#details(rows);
+    return {
+      latestId: Math.max(newest ?? request.afterId, request.afterId),
+      reports: rows.map(row => ({
+        id: row.id, title: details.get(row.id)!.title, category: row.category, channel: row.channel, importance: row.importance,
+        threadId: details.get(row.id)!.threadId,
+      })),
     };
   }
 

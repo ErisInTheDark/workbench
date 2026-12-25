@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchStatsControllerOptions: database, harness, rename, tool catalogue, and warning ports.
- * - default WorkbenchStatsController: own capture, turn-work recording, agent feedback with change listeners and untriaged reads, streamed per-section stats observations (rename-aware claims, tool prompt cost, capture failures), one-shot tool and run reads for the CLI, limit history under each source's own account, refresh, failures, and disposal.
+ * - default WorkbenchStatsController: own capture, turn-work recording, agent feedback with change listeners and untriaged and filed-after reads, streamed per-section stats observations (rename-aware claims, tool prompt cost, capture failures), one-shot tool and run reads for the CLI, limit history under each source's own account, refresh, failures, and disposal.
  */
 import {
   WorkbenchAccountLimits, type WorkbenchAccountIdentity, type WorkbenchRateLimitSnapshot,
@@ -18,7 +18,9 @@ import type { WorkbenchRateLimitObservation, WorkbenchStoredStatsSection } from 
 import type WorkbenchToolCatalogueTokens from "./WorkbenchToolCatalogueTokens.ts";
 import type { WorkbenchToolPromptCost } from "./WorkbenchToolCatalogueTokens.ts";
 import type { WorkbenchClaimedRoot } from "../database/stats/WorkbenchClaimStatsRepository.ts";
-import type { WorkbenchUntriagedFeedback, WorkbenchUntriagedFeedbackRequest } from "../database/stats/WorkbenchFeedbackRepository.ts";
+import type {
+  WorkbenchFiledFeedback, WorkbenchFiledFeedbackRequest, WorkbenchUntriagedFeedback, WorkbenchUntriagedFeedbackRequest,
+} from "../database/stats/WorkbenchFeedbackRepository.ts";
 import type { WorkbenchGitClaimRename, WorkbenchGitClaimSnapshot } from "./git-claim-observation.ts";
 import WorkbenchTurnWorkRecorder, { type WorkbenchTurnWorkRecorderOptions } from "./WorkbenchTurnWorkRecorder.ts";
 import type WorkbenchClaimRenameController from "./WorkbenchClaimRenameController.ts";
@@ -41,6 +43,7 @@ export interface WorkbenchStatsControllerOptions {
     readClaimStats(request: WorkbenchClaimStatsRequest, now?: number, renames?: readonly WorkbenchGitClaimRename[]): Promise<WorkbenchClaimStatsResponse>;
     readFeedback(request: WorkbenchFeedbackReadRequest): Promise<WorkbenchFeedbackReadResponse>;
     readUntriagedFeedback(request: WorkbenchUntriagedFeedbackRequest): Promise<WorkbenchUntriagedFeedback>;
+    readFiledFeedback(request: WorkbenchFiledFeedbackRequest): Promise<WorkbenchFiledFeedback>;
     setFeedbackState(ids: readonly number[], state: WorkbenchFeedbackState): Promise<number>;
     recordFeedback(entry: WorkbenchFeedbackRecord): Promise<number>;
     recordStatsClaimSnapshot(snapshot: WorkbenchGitClaimSnapshot): Promise<void>;
@@ -294,6 +297,11 @@ export default class WorkbenchStatsController {
   async readUntriagedFeedback(request: WorkbenchUntriagedFeedbackRequest) {
     if (!this.active) throw new Error("Stats controller is disposed.");
     return await this.options.database.readUntriagedFeedback(request);
+  }
+
+  async readFiledFeedback(request: WorkbenchFiledFeedbackRequest) {
+    if (!this.active) throw new Error("Stats controller is disposed.");
+    return await this.options.database.readFiledFeedback(request);
   }
 
   private feedbackChanged() {
