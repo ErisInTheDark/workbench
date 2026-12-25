@@ -4,7 +4,7 @@
  *   shows their projects, renames from its context menu, offers dissolving at two members, and owns its tooltip, drag,
  *   drop and spring-loaded opening.
  * - WorkbenchHomeFolderFacts: where a home folder sits, its projects, menu and dissolve.
- * - Local helpers: rank folder lifecycle tone.
+ * - Local helpers: rank members and show the most pressing one's status.
  */
 "use client";
 
@@ -23,17 +23,12 @@ import Disclosure from "../ui/Disclosure";
 import { swapMotionClassName, textSwapMotionClassName } from "../../tailwind/enter-motion-classes";
 import WorkbenchRelativeTime from "./WorkbenchRelativeTime";
 import { workbenchThreadListLabelClassName } from "./workbench-class-names";
-import {
-  getNeedsAttentionThreadStatusTone,
-  getWorkbenchThreadStatusClassName,
-  type WorkbenchThreadStatusTone,
-} from "./workbench-thread-status-colors";
 import LoaderIcon from "./LoaderIcon";
-import { CompletedThreadIcon, DraftThreadIcon, FolderClosedIcon, FolderOpenIcon, NeedsAttentionThreadIcon, ProposedCommitThreadIcon, StoppedThreadIcon, WorkingThreadIcon, XIcon, type IconProps } from "./workbench-icons";
+import { DraftThreadIcon, FolderClosedIcon, FolderOpenIcon, XIcon, type IconProps } from "./workbench-icons";
 import WorkbenchThreadPriorityIcon from "./WorkbenchThreadPriorityIcon";
 import { tooltip as tooltipFor } from "../ui/tooltip-attributes";
 import { ThreadDetails, type ThreadDetailStatus } from "workbench-shared/workbench/settings/thread-details";
-import { threadRowCounts, type ThreadRowCounts } from "workbench-shared/workbench/thread/thread-status";
+import { describeThreadStatus, threadRowCounts, type ThreadRowCounts } from "workbench-shared/workbench/thread/thread-status";
 import type { SidebarTreeFolder } from "../../workbench/thread/sidebar-tree";
 import ContextMenuCapability from "./ContextMenuCapability";
 import type { WorkbenchContextMenuDefinition } from "./WorkbenchContextMenuContext";
@@ -46,7 +41,7 @@ import WorkbenchStatusFrame from "./WorkbenchStatusFrame";
 import WorkbenchThreadDragTargets from "./WorkbenchThreadDragTargets";
 import WorkbenchThreadEntryBadge from "./WorkbenchThreadEntryBadge";
 import WorkbenchThreadListFullRowContent from "./WorkbenchThreadListFullRowContent";
-import { describeThreadWait } from "./thread-entry-presentation";
+import { describeThreadEntry } from "./thread-entry-presentation";
 import TickText from "../ui/TickText";
 import ThreadTitleInput from "./ThreadTitleInput";
 
@@ -55,31 +50,24 @@ type FolderStatusIcon = ComponentType<IconProps>;
 
 function folderStatusRank(entry: FolderEntry) {
   if (entry.entryKind === "draft") return 5;
-  if (describeThreadWait(entry).waiting) return 0;
+  if (describeThreadStatus(entry).waiting) return 0;
   if (entry.lifecycle.kind === "needsAttention") return 1;
   if (entry.lifecycle.kind === "working") return 2;
   if (entry.lifecycle.kind === "stopped") return 3;
   return 4;
 }
 
+/** The folder shows its most pressing member as that member's own row would. */
 function getFolderStatus(entries: readonly FolderEntry[], attentionLabelsByThreadId: Record<string, string | undefined>) {
   const entry = [...entries].sort((left, right) => folderStatusRank(left) - folderStatusRank(right))[0];
   if (!entry) return { dashed: false, Icon: LoaderIcon as FolderStatusIcon, label: "Loading", statusClassName: "text-fg/muted", strokeOpacity: 1 };
   if (entry.entryKind === "draft") return { dashed: true, Icon: DraftThreadIcon as FolderStatusIcon, label: "Draft", statusClassName: "text-fg/muted", strokeOpacity: 0.24 };
-  const wait = describeThreadWait(entry);
-  const waiting = wait.waiting;
-  const proposed = !waiting && entry.lifecycle.kind === "completed" && Boolean(entry.gitArc?.proposals.some(({ status }) => status === "proposed"));
-  const tone: WorkbenchThreadStatusTone = waiting
-    ? "waiting"
-    : entry.lifecycle.kind === "needsAttention"
-    ? getNeedsAttentionThreadStatusTone(!entry.metadata.snoozed)
-    : entry.lifecycle.kind;
-  const Icon = waiting ? WorkingThreadIcon : proposed ? ProposedCommitThreadIcon : entry.lifecycle.kind === "needsAttention" ? NeedsAttentionThreadIcon : entry.lifecycle.kind === "working" ? WorkingThreadIcon : entry.lifecycle.kind === "stopped" ? StoppedThreadIcon : CompletedThreadIcon;
+  const shown = describeThreadEntry(entry, { attentionLabel: attentionLabelsByThreadId[entry.threadId] ?? "" });
   return {
-    dashed: !waiting && (entry.lifecycle.kind === "needsAttention" || entry.lifecycle.kind === "stopped"),
-    Icon: Icon as FolderStatusIcon,
-    label: waiting ? wait.label : proposed ? "Proposed commit" : entry.lifecycle.kind === "needsAttention" ? attentionLabelsByThreadId[entry.threadId]?.trim() || "Needs attention" : entry.lifecycle.kind === "working" ? "Working" : entry.lifecycle.kind === "stopped" ? "Stopped" : "Done",
-    statusClassName: getWorkbenchThreadStatusClassName(tone),
+    dashed: !shown.waiting && (entry.lifecycle.kind === "needsAttention" || entry.lifecycle.kind === "stopped"),
+    Icon: shown.Icon,
+    label: shown.status,
+    statusClassName: shown.statusClassName,
     strokeOpacity: 1,
   };
 }

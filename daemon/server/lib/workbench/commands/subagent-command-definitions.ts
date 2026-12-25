@@ -153,6 +153,7 @@ const wait = defineWorkbenchAgentCommand({
   mcpCodeModeEligible: true,
   mcpRuntimeDrainPolicy: "preserve-across-reload",
   mcpSteerInterruptible: true,
+  mcpWaitsFor: () => "subagents",
   mcpWaitTimeout: false,
   words: ["subagent", "wait"],
   usage: "wb subagent wait (--id <id> | --name <name> | --slice <slice-id>) [...] --yield-ms <milliseconds>",

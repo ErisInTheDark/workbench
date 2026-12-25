@@ -21,13 +21,14 @@ test("node replay maps a live pre-reload native wait to its Workbench thread", a
     owner,
     steerInterruptible: true,
     toolName: "git_arc_wait",
+    waitsFor: "claims",
   });
   // Model a live registration created by the pre-patch module generation.
   const state = Reflect.get(registry, "state") as {
     requestsByClient: Map<string, Map<number, { threadId?: string }>>;
   };
   state.requestsByClient.get(clientScope)!.get(1)!.threadId = nativeThreadId;
-  const waitStates: Array<{ threadId: string; toolNames: readonly string[] }> = [];
+  const waitStates: Array<{ threadId: string; waitingFor: string | null }> = [];
   const registrations = {
     agentCommand: { executeStructuredRequest: async () => new Response("unused") },
     toolRevision: { bump() {} },
@@ -41,8 +42,8 @@ test("node replay maps a live pre-reload native wait to its Workbench thread", a
     },
     threadState: {
       controller: {
-        setThreadWaitState: (threadId: string, toolNames: readonly string[]) => {
-          waitStates.push({ threadId, toolNames });
+        setThreadWaitState: (threadId: string, waitingFor: string | null) => {
+          waitStates.push({ threadId, waitingFor });
         },
       },
     },
@@ -61,9 +62,9 @@ test("node replay maps a live pre-reload native wait to its Workbench thread", a
   });
   try {
     instance.afterCommit?.();
-    assert.deepEqual(waitStates, [{ threadId: workbenchThreadId, toolNames: ["git_arc_wait"] }]);
+    assert.deepEqual(waitStates, [{ threadId: workbenchThreadId, waitingFor: "claims" }]);
     wait.unregister();
-    assert.deepEqual(waitStates.slice(-1), [{ threadId: workbenchThreadId, toolNames: [] }]);
+    assert.deepEqual(waitStates.slice(-1), [{ threadId: workbenchThreadId, waitingFor: null }]);
   } finally {
     wait.unregister();
     await instance.dispose();

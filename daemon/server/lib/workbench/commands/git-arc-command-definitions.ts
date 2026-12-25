@@ -142,6 +142,7 @@ const wait = defineWorkbenchAgentCommand({
   mcpCodeModeEligible: true,
   mcpRuntimeDrainPolicy: "preserve-across-reload",
   mcpSteerInterruptible: true,
+  mcpWaitsFor: input => input.proposalId ? "other" : "claims",
 });
 
 const continueArc = defineWorkbenchAgentCommand({
@@ -224,9 +225,11 @@ const editView = defineWorkbenchAgentCommand({
 function editStep(step: "apply" | "revert" | "end", description: string, effects: { destructive?: boolean } = {}) {
   const action = step === "apply" ? "arcEditApply" : step === "revert" ? "arcEditRevert" : "arcEditEnd";
   return defineWorkbenchAgentCommand({
-    // Apply waits for sibling claims exactly like git_arc_wait.
-    // Apply waits only while other threads hold its files; its own write never yields to a steer.
-    ...(step === "apply" ? { mcpCodeModeEligible: true, mcpRuntimeDrainPolicy: "preserve-across-reload" as const, mcpSteerInterruptible: "while-waiting" as const } : {}),
+    // Apply waits for sibling claims like git_arc_wait, but only while other threads hold its files; its own write never yields to a steer.
+    ...(step === "apply" ? {
+      mcpCodeModeEligible: true, mcpRuntimeDrainPolicy: "preserve-across-reload" as const,
+      mcpSteerInterruptible: "while-waiting" as const, mcpWaitsFor: () => "claims" as const,
+    } : {}),
     description,
     effects: { idempotent: false, ...effects },
     helpGroups: ["git-arc-edit"],

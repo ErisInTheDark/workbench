@@ -227,22 +227,22 @@ test("steers interrupt a shell only while it waits in the expensive queue", () =
   const registry = new WorkbenchAgentMcpRequestRegistry();
   const owner = {};
   const threadId = WorkbenchThreadIdSchema.parse("thread");
-  const waits: string[][] = [];
-  const stop = registry.subscribeThreadWaits(state => waits.push(state.toolNames));
+  const waits: Array<string | null> = [];
+  const stop = registry.subscribeThreadWaits(state => waits.push(state.waitingFor));
   const queued = registry.register("client-1", 1, { owner, toolName: "shell", shellItem: { threadId, references: ["queued"] } });
   const running = registry.register("client-1", 2, { owner, toolName: "shell", shellItem: { threadId, references: ["running"] } });
   running.shellQueue!.queued(0);
   running.shellQueue!.admitted(5);
   assert.equal(registry.interruptThreadWaits(threadId), 0, "an unqueued or admitted shell is real work, never a wait");
   queued.shellQueue!.queued(10);
-  assert.deepEqual(waits.at(-1), ["shell"], "a queued shell shows as a thread wait");
+  assert.equal(waits.at(-1), "other", "a queued shell shows as a thread wait");
   assert.equal(registry.interruptThreadWaits(threadId), 0, "the agent reads a steer only after its running shell, so the queue is held");
   assert.equal(queued.signal.aborted, false);
   running.unregister();
   assert.equal(isWorkbenchAgentMcpSteerInterruption(queued.signal.reason), true, "the held steer lands once nothing else runs");
   assert.equal(running.signal.aborted, false);
   queued.unregister();
-  assert.deepEqual(waits.at(-1), []);
+  assert.equal(waits.at(-1), null);
 
   const alone = registry.register("client-1", 4, { owner, toolName: "shell", shellItem: { threadId, references: ["alone"] } });
   alone.shellQueue!.queued(12);
@@ -274,12 +274,12 @@ test("only a shell queued for an expensive slot shows its thread waiting; runnin
   const owner = {};
   const threadId = WorkbenchThreadIdSchema.parse("thread");
   const signal = new AbortController().signal;
-  const notified: string[][] = [];
-  const stop = registry.subscribeThreadWaits(state => { if (state.threadId === threadId) notified.push(state.toolNames); });
+  const notified: Array<string | null> = [];
+  const stop = registry.subscribeThreadWaits(state => { if (state.threadId === threadId) notified.push(state.waitingFor); });
   const current = () => {
-    const replayed: string[][] = [];
-    registry.subscribeThreadWaits(state => { if (state.threadId === threadId) replayed.push(state.toolNames); })();
-    return replayed.at(-1) ?? [];
+    const replayed: Array<string | null> = [];
+    registry.subscribeThreadWaits(state => { if (state.threadId === threadId) replayed.push(state.waitingFor); })();
+    return replayed.at(-1) ?? null;
   };
   try {
     registry.declareToolBatch(threadId, "message-1", ["plain", "after-plain", "edit"], ["edit"]);
@@ -289,7 +289,7 @@ test("only a shell queued for an expensive slot shows its thread waiting; runnin
     const behindShell = track(registry.awaitBatchTurn("after-plain", signal, "shell"));
     const behindEdit = track(registry.awaitBatchTurn("edit", signal, "Edit", 0));
     await settle();
-    assert.deepEqual(current(), [], "calls held behind a running shell, native edits included, are no thread wait");
+    assert.equal(current(), null, "calls held behind a running shell, native edits included, are no thread wait");
     registry.settleToolUse("plain", false);
     registry.endToolBatch(threadId);
     await settle();
@@ -301,18 +301,18 @@ test("only a shell queued for an expensive slot shows its thread waiting; runnin
       owner, toolName: "shell", yields: true, shellItem: { threadId, references: ["queued"] },
     });
     queued.shellQueue!.queued(10);
-    assert.deepEqual(current(), ["shell"], "a shell waiting for an expensive slot is the thread's wait");
+    assert.equal(current(), "other", "a shell waiting for an expensive slot is the thread's wait");
     queued.shellQueue!.admitted(15);
-    assert.deepEqual(current(), [], "once admitted it is work");
+    assert.equal(current(), null, "once admitted it is work");
     queued.unregister();
 
     const shellWait = registry.register("client-1", 3, { owner, toolName: "shell_wait", steerInterruptible: true, ownWork: true });
     shellWait.setWorkbenchThreadId(threadId);
-    assert.deepEqual(current(), [], "waiting on the thread's own shell is no thread wait");
+    assert.equal(current(), null, "waiting on the thread's own shell is no thread wait");
     assert.equal(registry.interruptThreadWaits(threadId), 1, "but a steer still ends it");
     assert.equal(isWorkbenchAgentMcpSteerInterruption(shellWait.signal.reason), true);
     shellWait.unregister();
-    assert.ok(notified.every(names => names.every(name => name === "shell")), "nothing but the queued shell ever notified a wait");
+    assert.deepEqual(notified.filter(kind => kind !== null), ["other"], "nothing but the queued shell ever notified a wait");
   } finally {
     registry.endToolBatch(threadId);
     stop();
@@ -576,8 +576,8 @@ test("a batch's end, its replacement, a steer or the caller release a waiting ca
   const threadId = WorkbenchThreadIdSchema.parse("thread");
   const otherThreadId = WorkbenchThreadIdSchema.parse("other-thread");
   const signal = new AbortController().signal;
-  const waits: string[][] = [];
-  const stop = registry.subscribeThreadWaits(state => { if (state.threadId === threadId) waits.push(state.toolNames); });
+  const waits: Array<string | null> = [];
+  const stop = registry.subscribeThreadWaits(state => { if (state.threadId === threadId) waits.push(state.waitingFor); });
   registry.declareToolBatch(otherThreadId, "other", ["other-build", "other-test"]);
   registry.declareToolBatch(threadId, "message-1", ["a", "b"]);
   const ended = track(registry.awaitBatchTurn("b", signal));
@@ -653,18 +653,18 @@ test("thread steers interrupt only declared waits for the matching thread across
   ordinaryCall.unregister();
 });
 
-test("thread wait observation derives every active interruptible tool from live registrations", () => {
+test("thread wait observation names what every live interruptible wait waits on, or other when they differ", () => {
   const registry = new WorkbenchAgentMcpRequestRegistry();
   const threadId = WorkbenchThreadIdSchema.parse("parent-thread");
-  const states: Array<{ identityKind: "workbench"; threadId: typeof threadId; toolNames: string[] }> = [];
-  const stop = registry.subscribeThreadWaits((state) => states.push(state));
+  const states: Array<string | null> = [];
+  const stop = registry.subscribeThreadWaits((state) => states.push(state.waitingFor));
   const owner = {};
   const subagent = registry.register("client-1", 1, {
-    owner, steerInterruptible: true, toolName: "subagent_wait",
+    owner, steerInterruptible: true, toolName: "subagent_wait", waitsFor: "subagents",
   });
   subagent.setWorkbenchThreadId(threadId);
   const arc = registry.register("client-2", 1, {
-    owner, steerInterruptible: true, toolName: "git_arc_wait",
+    owner, steerInterruptible: true, toolName: "git_arc_wait", waitsFor: "claims",
   });
   arc.setWorkbenchThreadId(threadId);
   const ordinary = registry.register("client-1", 2, {
@@ -672,23 +672,17 @@ test("thread wait observation derives every active interruptible tool from live 
   });
   ordinary.setWorkbenchThreadId(threadId);
   const replayed: typeof states = [];
-  const stopReplay = registry.subscribeThreadWaits((state) => replayed.push(state));
-  assert.deepEqual(replayed, [{
-    identityKind: "workbench",
-    threadId,
-    toolNames: ["git_arc_wait", "subagent_wait"],
-  }]);
+  const stopReplay = registry.subscribeThreadWaits((state) => replayed.push(state.waitingFor));
+  assert.deepEqual(replayed, ["other"], "mixed waits read as other");
   stopReplay();
-  arc.unregister();
   subagent.unregister();
+  const undescribed = registry.register("client-1", 3, { owner, steerInterruptible: true, toolName: "message_wait" });
+  undescribed.setWorkbenchThreadId(threadId);
+  undescribed.unregister();
+  arc.unregister();
   ordinary.unregister();
   stop();
-  assert.deepEqual(states, [
-    { identityKind: "workbench", threadId, toolNames: ["subagent_wait"] },
-    { identityKind: "workbench", threadId, toolNames: ["git_arc_wait", "subagent_wait"] },
-    { identityKind: "workbench", threadId, toolNames: ["subagent_wait"] },
-    { identityKind: "workbench", threadId, toolNames: [] },
-  ]);
+  assert.deepEqual(states, ["subagents", "other", "claims", "other", "claims", null]);
 });
 
 test("agent-message interruption excludes message waits but user steers still interrupt them", () => {
@@ -965,10 +959,10 @@ test("a call that waits only part-time runs through undelivered mail and steers,
   const owner = {};
   const threadId = WorkbenchThreadIdSchema.parse("caller");
   registry.activateUndeliveredMessages(owner, async () => [{ senderThreadId: WorkbenchThreadIdSchema.parse("parent") }]);
-  const waits: string[][] = [];
-  const unsubscribe = registry.subscribeThreadWaits(state => { if (state.threadId === threadId) waits.push(state.toolNames); });
+  const waits: Array<string | null> = [];
+  const unsubscribe = registry.subscribeThreadWaits(state => { if (state.threadId === threadId) waits.push(state.waitingFor); });
   const apply = () => {
-    const call = registry.register("client", `apply-${waits.length}`, { owner, toolName: "git_arc_edit_apply" });
+    const call = registry.register("client", `apply-${waits.length}`, { owner, toolName: "git_arc_edit_apply", waitsFor: "claims" });
     call.setWorkbenchThreadId(threadId);
     return call;
   };
@@ -984,7 +978,7 @@ test("a call that waits only part-time runs through undelivered mail and steers,
     blocked.waitPhase(true);
     await settle();
     assert.equal(isWorkbenchAgentMcpSteerInterruption(blocked.signal.reason), true, "waiting on claims is a long wait, so pending mail ends it");
-    assert.ok(waits.some(names => names.includes("git_arc_edit_apply")), "the thread shows as waiting while blocked");
+    assert.ok(waits.includes("claims"), "the thread shows as waiting for claims while blocked");
     blocked.unregister();
 
     const resumed = apply();

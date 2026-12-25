@@ -10,7 +10,7 @@
  * - defineWorkbenchAgentCommand: preserve schema inference at the registry boundary, render `messageFile` templates into their text field,
  *   refuse machine-scope input from callers neither at the Workbench root nor on the daemon project, invalid tool markup in agent-facing input and calls the caller's guards on the tool
  *   that runs refuse, carry the rendered input (and a template's filled fields) on each request for its transcript row, keep
- *   capability-gated commands deferred and CLI-open commands read-only and idempotent.
+ *   capability-gated commands deferred, CLI-open commands read-only and idempotent, and wait-describing commands workdir-free.
  * - getWorkbenchAgentCommandToolName: canonical MCP command name.
  * - isWorkbenchAgentCommandOnMcp: whether the wb MCP server offers a command at all.
  * - getWorkbenchAgentCommand/postWorkbenchAgentCommand/queryWorkbenchAgentCommandPath: request construction.
@@ -20,6 +20,7 @@
 import { z } from "workbench-shared/schema";
 import type { ProviderKey } from "workbench-shared/workbench/provider/provider-key";
 import type { WorkbenchLocalCapabilitySettings } from "workbench-shared/types";
+import type { WorkbenchThreadWaitingFor } from "workbench-shared/workbench/thread/thread-state";
 import { findWorkbenchToolReferenceProblems } from "../instructions/tool-reference-markup";
 import { MessageTemplateInputSchema, renderWorkbenchMessageTemplate } from "../messages/message-template";
 
@@ -176,6 +177,8 @@ export interface WorkbenchAgentCommandDefinition {
    * shell running it is already capped.
    */
   mcpShellPolicyCommand?: (input: object) => string;
+  /** What its long wait waits on, shown on the waiting thread's row; unset reads as `other`. */
+  mcpWaitsFor?: (input: object) => WorkbenchThreadWaitingFor;
   /** Its behaviour follows one cwd, so MCP callers, who cannot `cd`, may name it as `workdir`. */
   mcpWorkdir?: true;
   /** Tool ids its MCP result reveals in full, once per agent context, because calling it means the agent needs them next. */
@@ -207,6 +210,7 @@ interface TypedWorkbenchAgentCommandDefinition<TSchema extends z.ZodType<object>
   mcpSteerInterruptible?: boolean | "while-waiting";
   mcpWaitTimeout?: false;
   mcpShellPolicyCommand?: (input: z.output<TSchema>) => string;
+  mcpWaitsFor?: (input: z.output<TSchema>) => WorkbenchThreadWaitingFor;
   mcpWorkdir?: true;
   mcpRevealsTools?: readonly string[];
   parseCliArgs(args: string[]): z.input<TSchema>;
@@ -241,6 +245,9 @@ export function defineWorkbenchAgentCommand<TSchema extends z.ZodType<object>>(
   if (definition.cliOpen && !(definition.effects?.readOnly && definition.effects.idempotent)) {
     throw new Error(`CLI-open command ${definition.words.join(" ")} must be read-only and idempotent.`);
   }
+  if (definition.mcpWaitsFor && definition.mcpWorkdir) {
+    throw new Error(`Command ${definition.words.join(" ")} reads its wait from input that still holds \`workdir\`, so it cannot take one.`);
+  }
   const buildValidatedRequest = async (input: unknown, context: WorkbenchAgentCommandContext) => {
     const { input: parsed, rendered } = await withRenderedTemplate(definition.inputSchema.parse(input), definition.templateInput, context.cwd);
     const crossProject = context.workbenchRoot || context.machineScope
@@ -267,6 +274,7 @@ export function defineWorkbenchAgentCommand<TSchema extends z.ZodType<object>>(
     return request;
   };
   const shellPolicyCommand = definition.mcpShellPolicyCommand;
+  const waitsFor = definition.mcpWaitsFor;
   return {
     aliases: definition.aliases,
     audience: definition.audience,
@@ -297,6 +305,7 @@ export function defineWorkbenchAgentCommand<TSchema extends z.ZodType<object>>(
     ...(shellPolicyCommand
       ? { mcpShellPolicyCommand: (input: object) => shellPolicyCommand(definition.inputSchema.parse(input)) }
       : {}),
+    ...(waitsFor ? { mcpWaitsFor: (input: object) => waitsFor(definition.inputSchema.parse(input)) } : {}),
     mcpWorkdir: definition.mcpWorkdir,
     mcpRevealsTools: definition.mcpRevealsTools,
     usage: definition.usage,

@@ -83,6 +83,7 @@ import {
   type WorkbenchThreadStateRequest,
   type WorkbenchThreadObservationSnapshot,
   type WorkbenchThreadTarget,
+  type WorkbenchThreadWaitingFor,
   getManagedSubagentName,
   getWorkbenchLifecycleRole,
   isWorkbenchFamilyRoot,
@@ -348,7 +349,7 @@ export default class WorkbenchThreadStateController {
   private readonly reconciliationPromises = new Set<Promise<void>>();
   private readonly subscribers = new Set<(projectId: ProjectId, entry: WorkbenchThreadSidebarEntry) => void>();
   private readonly projectSubscribers = new Set<(projectId: ProjectId) => void>();
-  private readonly waitingByThreadKey = new Map<string, "subagents" | "other">();
+  private readonly waitingByThreadKey = new Map<string, WorkbenchThreadWaitingFor>();
   /** Threads holding MCP event subscriptions, by display key; projected as `listening`, and as waiting for events while idle. */
   private readonly listeningThreadKeys = new Set<string>();
   /** Bumped with every `waitingByThreadKey` write; natural orders embed waiting flags. */
@@ -528,11 +529,8 @@ export default class WorkbenchThreadStateController {
     }
   }
 
-  setThreadWaitState(threadId: WorkbenchThreadId, toolNames: readonly string[]) {
+  setThreadWaitState(threadId: WorkbenchThreadId, waitingFor: WorkbenchThreadWaitingFor | null) {
     const key = getThreadDisplayThreadKey(threadId);
-    const waitingFor = toolNames.length
-      ? toolNames.every((toolName) => toolName === "subagent_wait") ? "subagents" : "other"
-      : null;
     if (this.waitingByThreadKey.get(key) === waitingFor || (!waitingFor && !this.waitingByThreadKey.has(key))) return;
     if (waitingFor) this.waitingByThreadKey.set(key, waitingFor);
     else this.waitingByThreadKey.delete(key);

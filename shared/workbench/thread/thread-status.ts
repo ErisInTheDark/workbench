@@ -20,6 +20,7 @@ export type ThreadStatusEntry = Exclude<WorkbenchThreadSidebarRow | WorkbenchPin
 
 export const THREAD_STATUS_LABELS = {
   compacting: "Compacting",
+  waitingForClaims: "Waiting for claims",
   waitingForEvents: "Waiting for events",
   waiting: "Waiting",
   resumes: "Resumes",
@@ -42,7 +43,7 @@ export interface ThreadStatus {
   resumeAt?: number;
   /** Any wait, resume or reconnect: the thread is busy without working. */
   waiting: boolean;
-  /** A finished thread with a proposal still to review. */
+  /** A finished thread with a proposal still to review; only listening for events leaves it showing. */
   showProposedCommit: boolean;
 }
 
@@ -56,19 +57,21 @@ export function describeThreadStatus(entry: ThreadStatusEntry, facts: ThreadSumm
   const reconnecting = failed?.resumeWhenReachable === true;
   const waited = Boolean(waitingFor) || compacting;
   const waiting = waited || resumeAt !== undefined || reconnecting;
-  const showProposedCommit = !waiting && lifecycle.kind === "completed"
+  const listening = waitingFor === "events" && !compacting;
+  const showProposedCommit = (!waiting || listening) && lifecycle.kind === "completed"
     && Boolean(entry.gitArc?.proposals.some(({ status }) => status === "proposed"));
   const kind: ThreadStatusKind = resumeAt !== undefined && !waited ? "resumes"
     : reconnecting && !waited ? "reconnecting"
       : compacting ? "compacting"
-        : waitingFor === "events" ? "waitingForEvents"
-          : waited ? "waiting"
-            : showProposedCommit ? "proposedCommit"
-              : lifecycle.kind === "needsAttention" ? "needsAttention"
-                : lifecycle.kind === "working" ? "working"
-                  : lifecycle.kind === "stopped" ? "stopped"
-                    : entry.entryKind === "thread" ? entry.hasAcceptedCommits ? "committed" : "done"
-                      : "completed";
+        : showProposedCommit ? "proposedCommit"
+          : listening ? "waitingForEvents"
+            : waitingFor === "claims" ? "waitingForClaims"
+              : waited ? "waiting"
+                : lifecycle.kind === "needsAttention" ? "needsAttention"
+                  : lifecycle.kind === "working" ? "working"
+                    : lifecycle.kind === "stopped" ? "stopped"
+                      : entry.entryKind === "thread" ? entry.hasAcceptedCommits ? "committed" : "done"
+                        : "completed";
   return {
     kind, attention: kind === "needsAttention" ? attention.trim() : "", waiting, showProposedCommit,
     ...resumeAt !== undefined ? { resumeAt } : {},

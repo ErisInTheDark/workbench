@@ -1,4 +1,4 @@
-/* No exports. Protect ordinary waiting, explicit compaction, background questionnaire and completed commit status presentation. */
+/* No exports. Protect ordinary, listening and claim waits, explicit compaction, background questionnaire and completed commit status presentation. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { WorkbenchThreadSidebarRowSchema } from "workbench-shared/workbench/thread/thread-sidebar-row";
@@ -41,6 +41,24 @@ test("ordinary waits retain their existing label regardless of lifecycle shape",
     },
   });
   assert.equal(describeThreadEntry(active).status, "Waiting");
+});
+
+test("listening keeps the lifecycle's colour, claim waits turn pink, and other waits stay muted", () => {
+  const completed = { kind: "completed", reason: "providerInactive", settled: false } as const;
+  const listening = describeThreadEntry(WorkbenchThreadSidebarRowSchema.parse({ ...base, waitingFor: "events", lifecycle: completed }));
+  assert.deepEqual([listening.status, listening.statusTone], ["Waiting for events", "completed"]);
+  const attention = describeThreadEntry(WorkbenchThreadSidebarRowSchema.parse({
+    ...base, waitingFor: "events", lifecycle: { kind: "needsAttention", reason: "noActiveTurn", settled: false },
+  }));
+  assert.equal(attention.statusTone, "needs-attention-active");
+  const claims = describeThreadEntry(WorkbenchThreadSidebarRowSchema.parse({ ...base, waitingFor: "claims", lifecycle: completed }));
+  assert.deepEqual([claims.status, claims.statusTone, claims.waiting], ["Waiting for claims", "claims", true]);
+  assert.equal(describeThreadEntry(WorkbenchThreadSidebarRowSchema.parse({ ...base, waitingFor: "subagents", lifecycle: completed })).statusTone, "waiting");
+  const proposed = describeThreadEntry(WorkbenchThreadSidebarRowSchema.parse({
+    ...base, waitingFor: "events", lifecycle: completed,
+    gitArc: { checkpointCommit: "a".repeat(40), claimedPaths: [], phase: "resolved", proposals: [{ proposalId: "next", status: "proposed" }] },
+  }));
+  assert.deepEqual([proposed.status, proposed.statusTone], ["Proposed commit", "completed"]);
 });
 
 test("background questionnaires tint working, waiting and finished threads without changing their status, and count only background questions", () => {

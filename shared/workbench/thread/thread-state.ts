@@ -18,6 +18,7 @@
  * - WorkbenchThreadSidebarEntryVariants: unrefined entry variant schemas for derived row contracts, plus the subagent refinement they reapply.
  * - settleWorkbenchQuestionnaireWait/withWorkbenchThreadLifecycle: repair entries so a questionnaire exists only with its pendingInput wait, and move lifecycles under that rule.
  * - WorkbenchThreadWaitTargetSchema/WorkbenchThreadWaitTarget: project-qualified dependent-wait references.
+ * - WorkbenchThreadWaitingFor: what a thread's live long wait waits on (subagents, events, sibling claims, anything else).
  * - WorkbenchThreadSidebarSnapshot/WorkbenchProjectThreadSidebars: project and aggregate sidebar types.
  * - WorkbenchReloadDirtSnapshotSchema: reload ownership and pending-scope diagnostics.
  * - WorkbenchProjectThreadSummaryCounts/WorkbenchProjectThreadSummaryEntry/WorkbenchPinnedThreadSummaryEntry/WorkbenchProjectThreadSummary: summary projection types.
@@ -743,7 +744,8 @@ const TopLevelMetadataSchema = z.union([VisibleMetadataSchema, ArchivedMetadataS
 
 const SidebarCommonSchema = z.object({ activityAt: z.number().int().nonnegative(), title: z.string() }).strict();
 /** Live projection of what an idle-looking thread waits on: subagents, MCP events, or another long wait. */
-const WorkbenchThreadWaitingForSchema = z.enum(["subagents", "events", "other"]);
+const WorkbenchThreadWaitingForSchema = z.enum(["subagents", "events", "claims", "other"]);
+export type WorkbenchThreadWaitingFor = z.infer<typeof WorkbenchThreadWaitingForSchema>;
 const DraftEntrySchema = SidebarCommonSchema.extend({
   draft: WorkbenchThreadDraftSchema,
   entryKind: z.literal("draft"),

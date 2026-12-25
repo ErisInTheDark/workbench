@@ -685,7 +685,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     const toolName = getWorkbenchAgentCommandToolName(definition);
     let registered: WorkbenchAgentMcpRegisteredCommand;
     try {
-      registered = this.registerCommand(definition, clientScope, call.requestId, call.signal, timeoutMs);
+      registered = this.registerCommand(definition, input, clientScope, call.requestId, call.signal, timeoutMs);
     } catch (error) {
       return { kind: "result", result: this.commandFailure(definition, error, call.signal) };
     }
@@ -728,6 +728,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
 
   private registerCommand(
     definition: WorkbenchAgentCommandDefinition,
+    input: object,
     clientScope: string,
     requestId: WorkbenchAgentMcpRequestId,
     signal: AbortSignal,
@@ -737,6 +738,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
       owner: this.runtimeOwner,
       policy: definition.mcpRuntimeDrainPolicy,
       steerInterruptible: definition.mcpSteerInterruptible === true,
+      waitsFor: definition.mcpWaitsFor?.(input),
       toolName: getWorkbenchAgentCommandToolName(definition),
     });
     // The ingress keeps this signal across reloads, so the deadline runs from the original call.
@@ -1205,7 +1207,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     try {
       const toolName = getWorkbenchAgentCommandToolName(definition);
       const { registration, signal: registeredSignal } = registered
-        ?? this.registerCommand(definition, clientScope, requestId, signal);
+        ?? this.registerCommand(definition, input, clientScope, requestId, signal);
       unregister = registration.unregister;
       signal = registeredSignal;
       const caller = await tools.caller(ProviderToolMetadataSchema.parse(meta ?? {}), signal, { clientScope });

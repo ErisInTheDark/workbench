@@ -16,11 +16,14 @@ const row = (fields: object) => WorkbenchThreadSidebarRowSchema.parse({ ...base,
   ReturnType<typeof WorkbenchThreadSidebarRowSchema.parse>, { entryKind: "draft" }
 >;
 
-test("a wait outranks a proposed commit, and a provider resume outranks an ordinary needs-attention", () => {
+test("a proposed commit outranks only listening for events, and a provider resume outranks an ordinary needs-attention", () => {
   assert.equal(describeThreadStatus(row({ lifecycle: completed, gitArc: proposedArc })).kind, "proposedCommit");
-  const waiting = describeThreadStatus(row({ lifecycle: completed, gitArc: proposedArc, waitingFor: "events" }));
-  assert.equal(waiting.kind, "waitingForEvents");
-  assert.equal(waiting.showProposedCommit, false);
+  const listening = describeThreadStatus(row({ lifecycle: completed, gitArc: proposedArc, waitingFor: "events" }));
+  assert.deepEqual([listening.kind, listening.waiting, listening.showProposedCommit], ["proposedCommit", true, true]);
+  assert.equal(describeThreadStatus(row({ lifecycle: completed, waitingFor: "events" })).kind, "waitingForEvents");
+  const claims = describeThreadStatus(row({ lifecycle: completed, gitArc: proposedArc, waitingFor: "claims" }));
+  assert.deepEqual([claims.kind, claims.showProposedCommit], ["waitingForClaims", false]);
+  assert.equal(describeThreadStatus(row({ lifecycle: completed, gitArc: proposedArc, waitingFor: "other" })).kind, "waiting");
   const failed = row({ lifecycle: { kind: "needsAttention", reason: "providerFailed", settled: false, resumeAt: 5, error: "limit", turnId: "turn" } });
   assert.deepEqual([describeThreadStatus(failed).kind, describeThreadStatus(failed).resumeAt], ["resumes", 5]);
 });

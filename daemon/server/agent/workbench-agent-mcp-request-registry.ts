@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchAgentMcpPendingRequest: describe one active request for runtime-drain diagnostics.
- * - WorkbenchAgentMcpThreadWaitState: describe active waits owned by one Workbench thread.
+ * - WorkbenchAgentMcpThreadWaitState: what one Workbench thread's active waits wait on, if anything.
  * - WorkbenchAgentMcpShellQueueEntry: one live shell's expensive-queue timing and the transcript references naming it.
  * - WorkbenchAgentMcpShellOutputEntry: one live shell's newest output and the transcript references naming it.
  * - WorkbenchAgentMcpYieldedShell: one transcript reference naming a still-running yielded shell, with its command.
@@ -26,6 +26,7 @@ import {
   type NativeThreadId,
   type WorkbenchThreadId,
 } from "workbench-shared/workbench/identity";
+import type { WorkbenchThreadWaitingFor } from "workbench-shared/workbench/thread/thread-state";
 import {
   createWorkbenchAgentMcpRuntimeReloadInterruption,
   isWorkbenchAgentMcpRuntimeReloadInterruption,
@@ -75,6 +76,8 @@ interface WorkbenchAgentMcpRequestEntry {
   steerInterruptible?: boolean;
   /** It waits on its thread's own work (`shell_wait`), so steers end it but its thread never shows as waiting. */
   ownWork?: boolean;
+  /** What its long wait waits on; absent reads as `other`. */
+  waitsFor?: WorkbenchThreadWaitingFor;
   /** Set once its call yielded: the shell runs on, keyed by `shellId`, until it ends or its turn does. */
   background?: { shellId: string; discard: boolean };
   /** The parent's shell policy rule capping how long this subagent's command may run. */
@@ -204,6 +207,7 @@ interface WorkbenchAgentMcpRequestRegistrationOptions {
   shellItem?: { threadId?: WorkbenchThreadId; references: readonly string[]; command?: string; limit?: WorkbenchAgentMcpShellLimit };
   steerInterruptible?: boolean;
   ownWork?: boolean;
+  waitsFor?: WorkbenchThreadWaitingFor;
   toolName: string;
   /** The provider's call id ordering this call in its tool batch. */
   toolUseKey?: string;
@@ -220,7 +224,8 @@ export interface WorkbenchAgentMcpPendingRequest {
 export interface WorkbenchAgentMcpThreadWaitState {
   identityKind: "workbench";
   threadId: WorkbenchThreadId;
-  toolNames: string[];
+  /** The one thing every active wait waits on, `other` when they differ, or null without any. */
+  waitingFor: WorkbenchThreadWaitingFor | null;
 }
 
 export interface WorkbenchAgentMcpShellQueueEntry {
@@ -419,6 +424,7 @@ export class WorkbenchAgentMcpRequestRegistry {
       startedAt: this.now(),
       steerInterruptible: options.steerInterruptible,
       ...(options.ownWork ? { ownWork: true } : {}),
+      ...(options.waitsFor ? { waitsFor: options.waitsFor } : {}),
       toolName: options.toolName,
       ...(options.shellItem?.references.length
         ? { shellItemReferences: [...options.shellItem.references], stopReferences: [...options.shellItem.references] } : {}),
@@ -987,17 +993,14 @@ export class WorkbenchAgentMcpRequestRegistry {
   }
 
   private threadWaitState(threadId: WorkbenchThreadId): WorkbenchAgentMcpThreadWaitState {
-    const toolNames = new Set<string>();
+    const kinds = new Set<WorkbenchThreadWaitingFor>();
     for (const requests of this.state.requestsByClient.values()) {
       for (const entry of requests.values()) {
-        if (entry.workbenchThreadId === threadId && marksThreadWait(entry)) toolNames.add(entry.toolName);
+        if (entry.workbenchThreadId === threadId && marksThreadWait(entry)) kinds.add(entry.waitsFor ?? "other");
       }
     }
-    return {
-      identityKind: "workbench",
-      threadId,
-      toolNames: [...toolNames].sort((left, right) => left.localeCompare(right)),
-    };
+    const [only] = kinds;
+    return { identityKind: "workbench", threadId, waitingFor: kinds.size > 1 ? "other" : only ?? null };
   }
 
   private associateLegacyThreadWaits(

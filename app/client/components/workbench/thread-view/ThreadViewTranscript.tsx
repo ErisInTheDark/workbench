@@ -97,7 +97,7 @@ export default function ThreadViewTranscript ({
   const entry = active.entry;
   // Listening threads idle "waiting for events" with nothing a steer could end.
   const agentWaits = Boolean(entry && entry.lifecycle.kind === "working"
-    && (entry.waitingFor === "subagents" || entry.waitingFor === "other"));
+    && entry.waitingFor && entry.waitingFor !== "events");
   const itemActions = useMemo<ThreadItemActions>(() => ({
     resendSteer: itemId => active.actions.resendSteer(itemId),
     dismissSteer: itemId => active.actions.dismissSteer(itemId),

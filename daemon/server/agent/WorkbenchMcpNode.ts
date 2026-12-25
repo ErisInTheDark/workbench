@@ -153,7 +153,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         activateCommandExecutor();
         mcp.activateToolGeneration();
         stopWaitObservation ??= requestRegistry.subscribeThreadWaits(
-          ({ threadId, toolNames }) => threadState.controller.setThreadWaitState(threadIdentity.knownThread(threadId).threadId, toolNames),
+          ({ threadId, waitingFor }) => threadState.controller.setThreadWaitState(threadIdentity.knownThread(threadId).threadId, waitingFor),
           nativeThreadId => {
             const binding = installedProviderKeys
               .map(key => threadIdentity.findNativeBinding(key, nativeThreadId))

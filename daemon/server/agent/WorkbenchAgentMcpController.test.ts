@@ -2173,9 +2173,9 @@ test("thread steer interruption ends declared waits but preserves questionnaires
   const allStarted = deferred<void>();
   const requestRegistry = new WorkbenchAgentMcpRequestRegistry();
   const workbenchThreadId = WorkbenchThreadIdSchema.parse("97d84a45-0d43-4d20-a996-e6b8bd8ad149");
-  const waitStates: Array<{ threadId: string; toolNames: string[] }> = [];
-  const stopWaitObservation = requestRegistry.subscribeThreadWaits(({ threadId, toolNames }) => {
-    waitStates.push({ threadId, toolNames });
+  const waitStates: Array<{ threadId: string; waitingFor: string | null }> = [];
+  const stopWaitObservation = requestRegistry.subscribeThreadWaits(({ threadId, waitingFor }) => {
+    waitStates.push({ threadId, waitingFor });
   });
   const controller = codexController({
     resolveThreadId: async (nativeId, cwd) => {
@@ -2220,7 +2220,7 @@ test("thread steer interruption ends declared waits but preserves questionnaires
     });
     await allStarted.promise;
 
-    assert.deepEqual(waitStates, [{ threadId: workbenchThreadId, toolNames: ["subagent_wait"] }]);
+    assert.deepEqual(waitStates, [{ threadId: workbenchThreadId, waitingFor: "subagents" }], "the command says what its wait is for");
     assert.equal(requestRegistry.interruptThreadWaits(workbenchThreadId), 1);
     const subagentResult = await subagentCall;
     // An incoming message is expected, not a failure: the agent gets plain text naming what interrupted it.
