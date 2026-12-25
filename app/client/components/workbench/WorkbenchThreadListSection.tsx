@@ -1,8 +1,8 @@
 /*
  * Exports:
- * - default WorkbenchThreadListSection: one Working, Snoozed or Settled sidebar section whose header counts its threads.
- *   While the header is past its slot at an edge of the scroll area, a copy of it shows there, stacked with the other
- *   sections', and the header itself hides; clicking the copy goes to the section, opening it. Opening one low in the
+ * - default WorkbenchThreadListSection: one Working, Snoozed or Settled sidebar section whose header counts its threads,
+ *   Working in the working colour, and glows while open in the list. While the header is past its slot at an edge of
+ *   the scroll area, a copy of it shows there, stacked with the other sections', and the header itself hides; clicking the copy goes to the section, opening it. Opening one low in the
  *   list scrolls its rows into view; Working and Snoozed headers preview their rows while those are out of sight.
  * - StuckSectionHeaders: lays out the copies for the sections inside `list` and tracks, as it scrolls, which copies stand
  *   in for their headers, so they take clicks and the scroll area's fade reaches over them.
@@ -17,9 +17,10 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { stuckSectionHeaders, type SectionHeaderPlacement } from "../../workbench/thread/stuck-section-headers";
+import { getWorkbenchThreadStatusClassName } from "./workbench-thread-status-colors";
 import type { IconProps } from "./SvgIcon";
+import { capsLabelClassName } from "../ui/caps-label";
 import Disclosure, { DISCLOSURE_EASING_ATTRIBUTE } from "../ui/Disclosure";
-import DividerHeading from "../ui/DividerHeading";
 import TickText from "../ui/TickText";
 import { tooltip } from "../ui/tooltip-attributes";
 import { useWorkbenchDrag } from "./drag/workbench-drag-context";
@@ -46,8 +47,32 @@ const SECTIONS: Record<ThreadListSectionKind, { Icon: ComponentType<IconProps>; 
 /** Longest an opening section waits for its rows' ease to end before giving up on its second scroll. */
 const OPEN_SCROLL_WAIT_MS = 2_000;
 
-/** Small caps name and rule, with the count after the rule ending where thread rows' times end. */
-const headerClassName = "h-7 pl-2 pr-2";
+/** Sized alike in the list and the stacks, so copies sit exactly over their headers. */
+const headerClassName = "h-7 px-2";
+
+/**
+ * An open section's in-list header glows like a mode switch in a thread: a hairline and a glow in its colour, fading
+ * down behind its rows and out at both edges, reaching past the summary's padding. Copies sit outside the disclosure,
+ * so they never glow.
+ */
+const openGlowClassName = `
+  relative before:pointer-events-none before:absolute before:-inset-x-2 before:top-0 before:-z-10 before:h-16
+  before:border-t before:opacity-0 before:[border-color:color-mix(in_srgb,currentColor_60%,transparent)]
+  before:[background-image:linear-gradient(to_bottom,color-mix(in_srgb,currentColor_18%,transparent),color-mix(in_srgb,currentColor_7%,transparent)_55%,transparent)]
+  before:[mask-image:linear-gradient(to_right,transparent,#000_2rem,#000_calc(100%-2rem),transparent)]
+  before:transition-opacity before:duration-surface before:ease-surface
+  [details[open]>summary_&]:before:opacity-100 [details[open]>summary_&]:before:duration-surface-exit
+  motion-reduce:before:transition-none
+`;
+
+const WORKING_TEXT = getWorkbenchThreadStatusClassName("working");
+
+/** Its header's colour in the list, and its copies' in the stacks. */
+const SECTION_TONE: Record<ThreadListSectionKind, { copy: string; header: string }> = {
+  working: { copy: `${WORKING_TEXT} hover:brightness-125`, header: WORKING_TEXT },
+  snoozed: { copy: "text-fg/muted hover:text-text", header: "text-fg/muted" },
+  settled: { copy: "text-fg/muted hover:text-text", header: "text-fg/muted" },
+};
 
 const STACK_ID_ATTRIBUTE = "data-section-stack-id";
 const STACK_FOLDER_ATTRIBUTE = "data-section-stack-folder";
@@ -142,26 +167,32 @@ export default function WorkbenchThreadListSection ({
   const layout = useContext(StackLayoutsContext).get(id);
   const stacks = useSidebarEdgeStacks();
   const { Icon, label } = SECTIONS[kind];
+  const tone = SECTION_TONE[kind];
   const header = (previewShown: boolean) => (
     <span
-      className="flex w-full min-w-0 items-baseline gap-2"
+      className="flex w-full min-w-0 items-center gap-2"
       {...tooltip(previewShown && preview ? preview() : null, { interactive: true, placement: "right" })}
     >
-      <DividerHeading className="min-w-0 flex-1 self-center" leading={<Icon className="shrink-0 self-center" size={12} />}>
+      <Icon className="shrink-0" size={14} />
+      <span className={`whitespace-nowrap ${capsLabelClassName}`}>
         {label}
-      </DividerHeading>
-      <TickText className="self-center font-numeric text-[0.68rem] text-fg/muted" text={String(count)} />
+        <TickText className="ml-1.5 font-numeric font-normal tracking-normal" text={String(count)} />
+      </span>
     </span>
+  );
+  // Fills the summary so its glow spans the whole header, and hides with it while a copy stands in.
+  const glowing = (
+    <span className={`flex h-full w-full min-w-0 items-center ${tone.header} ${openGlowClassName}`}>{header(!dragging && !open)}</span>
   );
   // While a copy shows, its header hides on the same scroll frame, so the two never both show or both miss. Keyed by
   // timeline, like the copies, so a changed timeline starts fresh animations instead of freezing the old ones.
   const realHeader = layout && SCROLL_DRIVEN ? (
-    <span className="flex w-full min-w-0" key={layout.timeline} style={flip("edge-stack-show", layout.timeline, layout.bottom.range)}>
-      <span className="flex w-full min-w-0" style={flip("edge-stack-hide", layout.timeline, layout.top.range)}>
-        {header(!dragging && !open)}
+    <span className="flex h-full w-full min-w-0" key={layout.timeline} style={flip("edge-stack-show", layout.timeline, layout.bottom.range)}>
+      <span className="flex h-full w-full min-w-0" style={flip("edge-stack-hide", layout.timeline, layout.top.range)}>
+        {glowing}
       </span>
     </span>
-  ) : header(!dragging && !open);
+  ) : glowing;
   const copy = (edge: "bottom" | "top") => {
     if (!layout || !stacks) return null;
     const slot = layout[edge];
@@ -169,7 +200,7 @@ export default function WorkbenchThreadListSection ({
       <button
         aria-hidden="true"
         className={`
-          pointer-events-none absolute flex min-w-0 cursor-pointer items-center text-fg/muted transition-colors hover:text-text
+          pointer-events-none absolute flex min-w-0 cursor-pointer items-center transition-[color,filter] ${tone.copy}
           ${headerClassName} ${SCROLL_DRIVEN ? "" : "opacity-0"}
         `}
         key={layout.timeline}
@@ -248,6 +279,7 @@ export default function WorkbenchThreadListSection ({
         open={open}
         summary={realHeader}
         summaryClassName={`mt-1 ${headerClassName}`}
+        summaryContentClassName="flex self-stretch"
       >
         {children}
       </Disclosure>
