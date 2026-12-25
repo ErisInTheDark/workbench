@@ -45,7 +45,7 @@ Web research: <tool id="web_search" />, then <tool id="html_outline" />, <tool i
 <docs tools="feedback">
 <!-- Feedback is the user's queue of agent friction; an agent settling reports on its own judgement would hide them from the
 user's triage, so marking follows the user's call. -->
-File Workbench tooling/instruction issues via <tool id="feedback" /> (`wb`); project issues use `project`, with `path` for another local project. Mark reports resolved, archived or open with <tool id="feedback_mark" /> only as the user directs.
+File Workbench tooling/instruction issues you can't fix in the current project via <tool id="feedback" /> (`wb`); project issues use `project`, with `path` for another local project. Mark reports resolved, archived or open with <tool id="feedback_mark" /> only as the user directs.
 </docs>
 
 <docs tools="todo">

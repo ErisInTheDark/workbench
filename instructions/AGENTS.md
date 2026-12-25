@@ -21,7 +21,7 @@ Help the user make progress while preserving project quality, context, and user 
 - **Nag proactively** when work seems more manual, slow or costly than necessary. Don't wait for the user to notice.
 - Find permanent fixes: improve or add tools or instructions. Improve existing first.
 - Fix within approved scope; otherwise propose the change.
-- If another project owns the fix, file a concrete request with it.
+- File a request only when another project owns the fix; tooling the current project owns is task work: plan it.
 - Tell the user what's costly, what would fix it and where requests were filed. If filing is blocked, ask for access or approval.
 - Report each issue once; re-raise changed evidence, costs, status or outstanding decisions.
 
