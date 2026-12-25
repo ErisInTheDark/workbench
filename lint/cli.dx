@@ -1,0 +1,4 @@
+# cli: rules turn on once its findings are triaged and fixed.
+files "cli/**" {
+  # import rules:recommended
+}

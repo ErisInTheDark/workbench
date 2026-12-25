@@ -1,0 +1,4 @@
+# test: rules turn on once its findings are triaged and fixed.
+files "test/**" {
+  # import rules:recommended
+}

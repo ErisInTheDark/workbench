@@ -1,0 +1,4 @@
+# shared: rules turn on once its findings are triaged and fixed.
+files "shared/**" {
+  # import rules:recommended
+}

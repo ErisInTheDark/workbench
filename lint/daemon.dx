@@ -1,0 +1,4 @@
+# daemon: rules turn on once its findings are triaged and fixed.
+files "daemon/**" {
+  # import rules:recommended
+}

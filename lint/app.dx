@@ -1,0 +1,4 @@
+# app: rules turn on once its findings are triaged and fixed.
+files "app/**" {
+  # import rules:recommended
+}

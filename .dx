@@ -1,6 +1,9 @@
 # workbench lints itself with this file.
 import .ts
-
-files "app/**" "cli/**" "daemon/**" "package/**" "scripts/**" "shared/**" "test/**" {
-  import rules:recommended
-}
+import lint/app
+import lint/cli
+import lint/daemon
+import lint/package
+import lint/scripts
+import lint/shared
+import lint/test

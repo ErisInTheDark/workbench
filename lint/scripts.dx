@@ -1,0 +1,4 @@
+# scripts: rules turn on once its findings are triaged and fixed.
+files "scripts/**" {
+  # import rules:recommended
+}

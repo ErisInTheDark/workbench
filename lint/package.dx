@@ -1,0 +1,4 @@
+# package: rules turn on once its findings are triaged and fixed.
+files "package/**" {
+  # import rules:recommended
+}
