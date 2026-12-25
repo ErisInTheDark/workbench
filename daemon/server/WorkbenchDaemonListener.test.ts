@@ -1,6 +1,5 @@
 /* No production exports. Protect bound-address publication, singleton ownership and listener disposal. */
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
 import test from "node:test";

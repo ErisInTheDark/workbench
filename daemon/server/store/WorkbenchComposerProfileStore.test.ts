@@ -71,7 +71,6 @@ test("turn usage survives stale edits and reopening without resurrecting deleted
 
 test("retired profile reads reject results from their old owner", async (context) => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-profile-retired-");
-  const root = temporary.path;
   context.after(() => temporary.dispose());
   let enter!: () => void;
   let release!: () => void;

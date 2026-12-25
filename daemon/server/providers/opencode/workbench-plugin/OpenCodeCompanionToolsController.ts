@@ -86,7 +86,7 @@ export async function connectLifecycleOwnedCompanionTools(transport: CompanionTo
   } catch (error) {
     fail(new Error("Workbench companion initialisation failed."));
     try { await transport.close(); }
-    catch (cleanup) { throw new AggregateError([error, cleanup], "Companion initialisation and cleanup failed."); }
+    catch (cleanup) { throw new AggregateError([error, cleanup], "Companion initialisation and cleanup failed.", { cause: cleanup }); }
     throw error;
   }
   return {
@@ -176,7 +176,7 @@ export default class OpenCodeCompanionToolsController {
     } catch (error) {
       try { await this.close(connection); }
       catch (cleanup) {
-        throw new AggregateError([error, cleanup], "Workbench companion request and cleanup failed.");
+        throw new AggregateError([error, cleanup], "Workbench companion request and cleanup failed.", { cause: cleanup });
       }
       throw error;
     }

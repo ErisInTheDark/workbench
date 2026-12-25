@@ -2,7 +2,7 @@
  * Regression wards for token-minimal transcript-shadow formatting, pre-output filtering, grouping, and malformed-line retention.
  */
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import { join } from "node:path";
 import { test } from "node:test";

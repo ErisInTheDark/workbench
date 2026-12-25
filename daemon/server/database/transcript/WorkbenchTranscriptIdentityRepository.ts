@@ -58,8 +58,7 @@ export default class WorkbenchTranscriptIdentityRepository {
     if (this.prepare("SELECT id FROM thread_items WHERE public_id = ?").get(source.id)) {
       throw new Error("Transfer the transcript body before reconciling its item identity.");
     }
-    const evidence = this.read(source);
-    const turns = new Set([input.turnId, ...evidence.sources.map(({ turnId }) => turnId)]);
+    this.read(source);
     this.prepare(`
       DELETE FROM workbench_transcript_item_source_aliases AS source
       WHERE source.item_identity_id = @sourceId AND EXISTS (

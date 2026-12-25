@@ -149,7 +149,7 @@ async function writeWorktreeFiles(
     try {
       await rollback();
     } catch (rollbackError) {
-      throw new AggregateError([error, rollbackError], "Edit write failed and its rollback was incomplete.");
+      throw new AggregateError([error, rollbackError], "Edit write failed and its rollback was incomplete.", { cause: rollbackError });
     }
     throw error;
   }

@@ -34,7 +34,7 @@ const NO_RENAMES: WorkbenchClaimRenameRead = { renames: [], failures: [] };
 
 function failureMessage(error: unknown) {
   return (error instanceof Error ? error.message : "Statistics could not be read.")
-    .replace(/[\u0000-\u001f\u007f-\u009f]/gu, " ").slice(0, 500);
+    .replace(/\p{Cc}/gu, " ").slice(0, 500);
 }
 
 /**

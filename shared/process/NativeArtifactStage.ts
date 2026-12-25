@@ -102,7 +102,7 @@ export default class NativeArtifactStage implements NativeArtifactStager {
         try { await fs.rename(previous, path.join(directory, path.basename(previous).replace(TRANSIENT_FILE, ""))); }
         catch (rollbackError) { failures.push(rollbackError); }
       }
-      if (failures.length > 1) throw new AggregateError(failures, "Native staging failed and recovery was incomplete.");
+      if (failures.length > 1) throw new AggregateError(failures, "Native staging failed and recovery was incomplete.", { cause: error });
       throw error;
     }
     await this.removeRetired(directory);

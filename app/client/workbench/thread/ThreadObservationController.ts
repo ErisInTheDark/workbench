@@ -182,7 +182,7 @@ export default class ThreadObservationController {
     if (next.target.kind === "provider" && next.entries.length) observation.target = next.target;
     // The observation owns its failure: report each new one once, whoever is (still) looking.
     if (next.error && next.error !== observation.state.error) {
-      console.warn(`Thread observation failed: ${next.error.replace(/[\u0000-\u001f\u007f-\u009f]/gu, "?").slice(0, 500)}`);
+      console.warn(`Thread observation failed: ${next.error.replace(/\p{Cc}/gu, "?").slice(0, 500)}`);
     }
     observation.state = {
       status: next.freshness === "loading" ? "loading" : next.error ? "failed" : next.entries.length ? "ready" : "absent",
@@ -195,7 +195,7 @@ export default class ThreadObservationController {
   private fail(observation: Observation, message: string) {
     const subscriptionId = observation.subscriptionId;
     observation.subscriptionId = null;
-    const error = message.replace(/[\u0000-\u001f\u007f-\u009f]/gu, "?").slice(0, 500);
+    const error = message.replace(/\p{Cc}/gu, "?").slice(0, 500);
     console.warn(`Thread observation unavailable: ${error}`);
     observation.state = { ...observation.state, status: "failed", error };
     if (subscriptionId) this.releaseRemote(subscriptionId);

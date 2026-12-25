@@ -21,7 +21,6 @@ import { WorkbenchAgentCommandFlags } from "./workbench-agent-command-arguments"
 import {
   defineWorkbenchAgentCommand,
   getWorkbenchAgentCommand,
-  managedWorkbenchAgentCommandBody,
   postWorkbenchAgentCommand,
   queryWorkbenchAgentCommandPath,
 } from "./workbench-agent-command-definition";

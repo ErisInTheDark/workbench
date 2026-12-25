@@ -1,7 +1,6 @@
 /* Exports: none. Protect profiles, durable relationships, ownership, parent stop and questionnaire delivery. */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
@@ -283,7 +282,7 @@ test("older children remain listable and name-addressable before settled history
 
 test("creates with the selected profile and delivers attributed initial input", async (context) => {
   const fixture = subagentFixture();
-  const { storageRoot, profileStore } = await profileFixture(context);
+  const { profileStore } =await profileFixture(context);
   const cwd = process.cwd();
   const provider = new FakeProvider(cwd);
   const committed: WorkbenchSubagentRelationship[] = [];
@@ -416,7 +415,7 @@ test("refuses a direct create with a special-character name before creating anyt
 
 test("keeps relationship storage independent from lifecycle through create and stop", async (context) => {
   const fixture = subagentFixture();
-  const { storageRoot, profileStore } = await profileFixture(context);
+  const { profileStore } =await profileFixture(context);
   const cwd = process.cwd();
   const controller = new WorkbenchSubagentController({
     identities: fixture.identities,
@@ -467,7 +466,7 @@ test("keeps relationship storage independent from lifecycle through create and s
 
 test("keeps a created child durable when its first turn fails to start", async (context) => {
   const fixture = subagentFixture();
-  const { storageRoot, profileStore } = await profileFixture(context);
+  const { profileStore } =await profileFixture(context);
   const cwd = process.cwd();
   const controller = new WorkbenchSubagentController({
     identities: fixture.identities,

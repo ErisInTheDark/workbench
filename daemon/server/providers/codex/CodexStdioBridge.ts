@@ -13,7 +13,7 @@ import type { WorkbenchApprovalDecision, WorkbenchApprovalSubject } from "workbe
 import { buildWorkbenchQuestionnaireRequest } from "workbench-shared/workbench/thread/thread-questionnaire-request";
 import {
   NativeThreadIdSchema, NativeTurnIdSchema, ProjectIdSchema, ThreadReferenceSchema,
-  WorkbenchItemIdSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema,
+  WorkbenchThreadIdSchema,
   type NativeThreadId, type NativeTurnId,
 } from "workbench-shared/workbench/identity";
 import { WorkbenchThreadLaunchReadSchema } from "workbench-shared/workbench/thread/thread-launch";
@@ -112,8 +112,6 @@ import {
   WorkbenchThreadCreationNotDispatchedError, type WorkbenchProviderTranscriptReconcile,
 } from "workbench-shared/workbench/provider/provider-thread";
 import type CodexStoredTranscriptAdapter from "./CodexStoredTranscriptAdapter";
-import { createInitializeCapabilities, createInitializeRequest } from "workbench-shared/codex/protocol";
-import type { WorkbenchThreadPageReadParams } from "workbench-shared/workbench/thread/workbench-thread-page";
 import { logProcess } from "workbench-shared/process/process-log";
 import { WORKBENCH_PROMPT_CONTEXT_FIELD } from "../workbench-prompt-context";
 import { admitProviderNotifications, admitProviderThreads, mapProviderNotification, mapProviderThread } from "./CodexProviderIdentity";
@@ -287,8 +285,6 @@ type CodexTranscriptThreadContext = CodexTranscriptProviderContext & {
   usageContext?: ReturnType<typeof readCodexUsageContext>;
 };
 
-type CodexSqliteTranscriptObservation = NativeTranscriptObservation;
-
 function nativeTranscriptEntry<Entry extends { threadId: string; turnId: string }>(entry: Entry): Omit<Entry, "threadId" | "turnId"> & { threadId: NativeThreadId; turnId: NativeTurnId } {
   return { ...entry, threadId: NativeThreadIdSchema.parse(entry.threadId), turnId: NativeTurnIdSchema.parse(entry.turnId) };
 }
@@ -403,10 +399,6 @@ function sanitizeTranscriptErrorMessage(error: unknown) {
     .replace(/\b(Bearer\s+)[^\s,;]+/giu, "$1[redacted]")
     .replace(/\b(api[_-]?key|authorization|secret|token)(\s*[:=]\s*)[^\s,;]+/giu, "$1$2[redacted]");
   return truncateText(message, 1000) || "turn/steer transport failed.";
-}
-
-function readNotificationStringParam(notification: JsonRpcNotification, key: string) {
-  return asString(asRecord(notification.params)?.[key]);
 }
 
 function readNotificationNumberParam(notification: JsonRpcNotification, key: string) {
@@ -1631,7 +1623,7 @@ export default class CodexStdioBridge {
   }
 
   traceThreadCreation(requestId: JsonRpcRequest["id"], phase: string, upstreamId?: JsonRpcRequest["id"]) {
-    const safeId = (value: JsonRpcRequest["id"]) => String(value).replace(/[\u0000-\u001f\u007f-\u009f]/gu, "").slice(0, 120);
+    const safeId = (value: JsonRpcRequest["id"]) => String(value).replace(/\p{Cc}/gu, "").slice(0, 120);
     const fields = [
       ...(requestId === undefined || requestId === null ? [] : [`request: ${safeId(requestId)}`]),
       `phase: ${phase}`,
@@ -2212,7 +2204,7 @@ export default class CodexStdioBridge {
           await this.persistTranscript(() => admitProviderNotifications(this.identities!, native, [syntheticFileChangeNotification!]), signal);
         }
       }
-      if (this.identities && ["thread/started", "turn/started", "turn/completed", "item/started", "item/completed"].includes(message.method!)) {
+      if (this.identities && ["thread/started", "turn/started", "turn/completed", "item/started", "item/completed"].includes(message.method)) {
         const observations = await this.createSqliteProviderNotificationObservations(message);
         await this.persistTranscript(() => admitNativeTranscriptObservations(this.identities!, observations), signal);
       }
@@ -2223,7 +2215,7 @@ export default class CodexStdioBridge {
       signal.throwIfAborted();
       this.publishNativeNotification(message);
       if (syntheticFileChangeNotification) this.publishNativeNotification(syntheticFileChangeNotification);
-      const textField = TRANSCRIPT_TEXT_NOTIFICATIONS[message.method!];
+      const textField = TRANSCRIPT_TEXT_NOTIFICATIONS[message.method];
       if ((textField || message.method === "item/fileChange/patchUpdated") && this.onTranscriptLiveUpdate) {
         const nativeThreadId = asString(asRecord(message.params)?.threadId);
         const mapped = this.identities && nativeThreadId

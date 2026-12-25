@@ -7,7 +7,7 @@
  */
 import type {
   ExplorerSnapshot, WorkbenchBindings, WorkbenchControls, WorkbenchLogicalThreadRow,
-  WorkbenchProjectOption, WorkbenchRouteLoadResult, ThreadPayload, WorkbenchHarness,
+  WorkbenchRouteLoadResult, WorkbenchHarness,
   WorkbenchThreadSidebarStore, WorkbenchThreadRuntimeStore,
 } from "workbench-shared/types";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";

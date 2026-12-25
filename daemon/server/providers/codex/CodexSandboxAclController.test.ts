@@ -55,14 +55,14 @@ function fakeWindows(objects: Record<string, FakeObject>) {
   const reads: string[] = [];
   const runner: CodexSandboxAclRunner = {
     icacls: async ([target]) => {
-      reads.push(target!);
-      if (target!.endsWith("\\*")) {
-        const parent = target!.slice(0, -2).toLowerCase();
+      reads.push(target);
+      if (target.endsWith("\\*")) {
+        const parent = target.slice(0, -2).toLowerCase();
         const children = [...state].filter(([candidate]) => path.win32.dirname(candidate) === parent);
         return { code: 0, stdout: children.map(([candidate, object]) => listing(candidate, object.lines)).join("\n") };
       }
-      const object = state.get(target!.toLowerCase());
-      return object ? { code: 0, stdout: listing(target!, object.lines) } : { code: 2, stdout: "" };
+      const object = state.get(target.toLowerCase());
+      return object ? { code: 0, stdout: listing(target, object.lines) } : { code: 2, stdout: "" };
     },
     daemon: pass("daemon"),
   };

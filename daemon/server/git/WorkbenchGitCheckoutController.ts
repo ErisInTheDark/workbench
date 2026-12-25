@@ -163,12 +163,12 @@ export default class WorkbenchGitCheckoutController {
         const owners = await this.owners(git, null);
         if (owners.length && !request.disturb) return { status: "disturbs", owners };
         try { await git.run(["switch", "--quiet", "--no-guess", request.branch]); }
-        catch (error) { throw new Error(refusal(error, `Could not switch to ${request.branch}.`)); }
+        catch (error) { throw new Error(refusal(error, `Could not switch to ${request.branch}.`), { cause: error }); }
         return complete();
       }
       case "createBranch": {
         try { await git.run(["switch", "--quiet", "--create", request.branch]); }
-        catch (error) { throw new Error(refusal(error, `Could not create ${request.branch}.`)); }
+        catch (error) { throw new Error(refusal(error, `Could not create ${request.branch}.`), { cause: error }); }
         return complete();
       }
       case "createWorktree": return await this.createWorktree(git, request.branch, request.create);
@@ -199,7 +199,7 @@ export default class WorkbenchGitCheckoutController {
       await git.run(["stash", "apply", "--quiet", name]);
     } catch (error) {
       const conflicts = (await git.run(["diff", "--name-only", "--diff-filter=U", "-z"])).split("\0").filter(Boolean);
-      if (!conflicts.length) throw new Error(refusal(error, "Could not restore this stash."));
+      if (!conflicts.length) throw new Error(refusal(error, "Could not restore this stash."), { cause: error });
       await git.run(["reset", "--quiet", "--", ...conflicts.map(file => git.literalPathspec(file))]);
       return { status: "complete", warnings: [], conflicts, worktree: null };
     }
@@ -225,7 +225,7 @@ export default class WorkbenchGitCheckoutController {
     try {
       await git.run(["worktree", "add", "--quiet", ...create ? ["-b", branch, target] : [target, branch]]);
     } catch (error) {
-      throw new Error(refusal(error, `Could not open ${branch} in a new worktree.`));
+      throw new Error(refusal(error, `Could not open ${branch} in a new worktree.`), { cause: error });
     }
     const projectId = await this.options.discoverProject(target).catch(() => null);
     return { status: "complete", warnings: projectId ? [] : ["The new worktree is not in the folder list yet."], conflicts: [], worktree: { path: target, projectId } };

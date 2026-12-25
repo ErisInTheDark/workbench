@@ -79,7 +79,7 @@ export function createOpenCodeWorkbenchPlugin(
       });
       await tools.load().catch(async error => {
         try { await tools.dispose(); }
-        catch (cleanup) { throw new AggregateError([error, cleanup], "Workbench catalogue loading and cleanup failed."); }
+        catch (cleanup) { throw new AggregateError([error, cleanup], "Workbench catalogue loading and cleanup failed.", { cause: cleanup }); }
         throw error;
       });
       const commandCode = new CommandCodeQuotaController({

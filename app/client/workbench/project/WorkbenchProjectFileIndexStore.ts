@@ -82,7 +82,7 @@ export default class WorkbenchProjectFileIndexStore {
       } catch (error) {
         if (this.disposed) return entry.snapshot;
         const message = (error instanceof Error ? error.message : "Project files could not be read.")
-          .replace(/[\u0000-\u001f\u007f-\u009f]/gu, "?").slice(0, 512);
+          .replace(/\p{Cc}/gu, "?").slice(0, 512);
         console.error("Project file suggestions unavailable:", message);
         publish({ ...entry.snapshot, status: "error", error: message });
       }

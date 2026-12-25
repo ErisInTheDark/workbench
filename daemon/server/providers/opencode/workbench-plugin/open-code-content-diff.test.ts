@@ -1,7 +1,6 @@
 /* No production exports. Tests exercise Git content comparison and owned scratch cleanup. */
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
-import path from "node:path";
 import test from "node:test";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import { parseUnifiedDiff } from "workbench-shared/workbench/thread/unified-diff";

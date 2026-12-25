@@ -132,7 +132,7 @@ export default class WorkbenchService {
     try { return await starting; }
     catch (error) {
       try { await this.close(); }
-      catch (cleanup) { throw new AggregateError([error, cleanup], "Host startup and cleanup failed."); }
+      catch (cleanup) { throw new AggregateError([error, cleanup], "Host startup and cleanup failed.", { cause: cleanup }); }
       throw error;
     } finally { this.starting = null; }
   }

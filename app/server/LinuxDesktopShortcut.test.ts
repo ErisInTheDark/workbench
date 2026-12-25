@@ -1,6 +1,6 @@
 /* No production exports. Protect shortcut ownership without running desktop integration. */
 import assert from "node:assert/strict";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import WorkbenchTemporaryDirectory from "../../shared/WorkbenchTemporaryDirectory";
 import test from "node:test";

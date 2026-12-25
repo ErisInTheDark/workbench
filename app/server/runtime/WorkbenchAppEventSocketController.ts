@@ -32,7 +32,6 @@ import type WorkbenchGitPeerSync from "../workspace/WorkbenchGitPeerSync";
 import type { VoiceSessionEvent } from "workbench-shared/workbench/voice/voice-session-contract";
 import type { WorkbenchAppNetworkEvent } from "workbench-shared/http/workbench-app-events";
 import { z } from "workbench-shared/schema";
-import { WorkbenchRpcRequestInterruptedError } from "workbench-shared/workbench/WorkbenchRpcSocketClient";
 import { WorkbenchRpcCancelSchema, WorkbenchRpcInflight } from "workbench-shared/workbench/rpc-cancellation";
 import { workbenchNetworkActionKeepsAppConnection } from "workbench-shared/http/workbench-network";
 import type WorkbenchNetworkController from "../network/WorkbenchNetworkController.ts";
@@ -60,7 +59,7 @@ type Frame =
   | { kind: "runtime" };
 
 function boundedSocketError(error: Error) {
-  return error.message.replace(/[\u0000-\u001f\u007f-\u009f]/gu, "").slice(0, 300);
+  return error.message.replace(/\p{Cc}/gu, "").slice(0, 300);
 }
 
 const shortThread = (value: unknown) => typeof value === "string" && value

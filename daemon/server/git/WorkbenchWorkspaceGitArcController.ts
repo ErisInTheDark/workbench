@@ -31,7 +31,6 @@ import type {
   GitArcDirtStashResult,
   GitArcHeldPathsResult,
   GitArcProposalCommitEntry,
-  GitArcRootPaths,
   GitArcStackResult,
   GitCheckpointFileChange,
   GitCheckpointProposal,
@@ -1331,7 +1330,7 @@ export default class WorkbenchWorkspaceGitArcController {
         for (const done of applied.reverse()) {
           try { await done.rollback(); } catch (rollbackError) { failures.push(rollbackError); }
         }
-        if (failures.length) throw new AggregateError([error, ...failures], "Git arc operation failed and its compensation also failed.");
+        if (failures.length) throw new AggregateError([error, ...failures], "Git arc operation failed and its compensation also failed.", { cause: error });
         throw error;
       }
     }

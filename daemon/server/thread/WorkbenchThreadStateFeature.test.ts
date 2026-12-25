@@ -1416,7 +1416,6 @@ test("deep provider pages serialize across projects while both newest pages star
 
 test("managed title commands use the workbench-recorded title as the mutation precondition", async () => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-thread-managed-title-");
-  const storageRoot = temporary.path;
   const requests: Array<{ harness: string; method: string; params: unknown }> = [];
   let providerName: string | null = "Current task";
   let providerPreview: string | null = "Initial request";
@@ -1586,7 +1585,6 @@ test("managed title commands use the workbench-recorded title as the mutation pr
 
 test("Git snapshot reconciliation failures reach the bounded feature log", async () => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-thread-git-failure-");
-  const storageRoot = temporary.path;
   const logs: string[] = [];
   const feature = createFeature({
     database: createThreadStateDatabase(),

@@ -770,18 +770,4 @@ function readReloadState(text: string) {
   }
 }
 
-function parseRecord(text: string) {
-  try {
-    const parsed = JSON.parse(text) as unknown;
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? parsed as Record<string, unknown>
-      : null;
-  } catch {
-    return null;
-  }
-}
 
-function readRecordString(record: Record<string, unknown> | null, key: string) {
-  const value = record?.[key];
-  return typeof value === "string" ? value : "";
-}

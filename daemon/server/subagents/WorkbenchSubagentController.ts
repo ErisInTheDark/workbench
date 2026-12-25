@@ -589,9 +589,9 @@ export default class WorkbenchSubagentController {
           // Removal by reservation ID leaves an activated child's membership intact.
           await this.subagentStore.remove(caller.callerThreadId, reservationId);
         } catch (cleanupError) {
-          throw new AggregateError([error, cleanupError], "Subagent creation failed and its reservation could not be released.");
+          throw new AggregateError([error, cleanupError], "Subagent creation failed and its reservation could not be released.", { cause: cleanupError });
         }
-        throw new Error(`${error instanceof Error ? error.message : String(error)}${childId ? ` (subagent thread ${await this.publicThreadId(childId, caller.project.id)})` : ""}`);
+        throw new Error(`${error instanceof Error ? error.message : String(error)}${childId ? ` (subagent thread ${await this.publicThreadId(childId, caller.project.id)})` : ""}`, { cause: error });
       }
     });
     this.createQueue = operation.then(() => undefined, () => undefined);

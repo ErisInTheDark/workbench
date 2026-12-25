@@ -48,7 +48,7 @@ export default class WorkbenchInstallationRecord {
     } catch (error) {
       lock.close();
       if (error.errcode === 5 || error.errcode === 6) {
-        throw new Error("Another Workbench installation is running. Let it finish before trying again.");
+        throw new Error("Another Workbench installation is running. Let it finish before trying again.", { cause: error });
       }
       throw error;
     }

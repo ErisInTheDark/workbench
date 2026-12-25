@@ -92,7 +92,7 @@ function parse<Schema extends z.ZodType>(
   if (conformed.repairedPaths.length) {
     const paths = conformed.repairedPaths
       .slice(0, 10)
-      .map(path => path.map(part => String(part).replace(/[\u0000-\u001f\u007f-\u009f]/gu, "")).join(".") || "<root>")
+      .map(path => path.map(part => String(part).replace(/\p{Cc}/gu, "")).join(".") || "<root>")
       .join(", ")
       .slice(0, 500);
     log({ source: "GIT", subject: `peer ${context} request`, status: "repaired", detail: `paths ${paths}` });

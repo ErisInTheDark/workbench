@@ -54,7 +54,7 @@ export async function registerWindowsScheduledTask(task: WindowsScheduledTask, r
     "</Task>",
   ].join("\r\n");
   await fs.mkdir(path.dirname(task.definitionPath), { recursive: true });
-  await fs.writeFile(task.definitionPath, `﻿${contents}`, "utf16le");
+  await fs.writeFile(task.definitionPath, `\u{FEFF}${contents}`, "utf16le");
   // Scheduler ownership keeps the started process out of its requester's kill-on-close job.
   // A task without triggers is still available for explicit on-demand starts.
   await run("schtasks.exe", ["/Create", "/TN", task.name, "/XML", task.definitionPath, "/F"]);

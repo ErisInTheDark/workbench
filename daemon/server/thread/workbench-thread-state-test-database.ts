@@ -21,8 +21,7 @@ import type { WorkbenchSubagentPersistence, WorkbenchThreadStateCommit } from ".
 import type { WorkbenchThreadStateRecord } from "./workbench-thread-state-record";
 import { getWorkbenchLifecycleTurnId, type WorkbenchHarnessId } from "workbench-shared/workbench/thread/thread-state";
 import { parseProjectDocument } from "../database/thread-state/workbench-thread-state-document-source";
-import { normalizeThreadDisplayLayout } from "workbench-shared/workbench/thread/thread-display-layout";
-import { ProjectIdSchema, WorkbenchItemIdSchema } from "workbench-shared/workbench/identity";
+import { WorkbenchItemIdSchema } from "workbench-shared/workbench/identity";
 
 export function createThreadStateTestDatabase(sqlite = new Database(":memory:")) {
   sqlite.pragma("foreign_keys = ON");

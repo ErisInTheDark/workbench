@@ -90,7 +90,7 @@ export default class NativeArtifactPublisher {
       }
       try { await fs.unlink(candidate); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") failures.push(error); }
-      if (failures.length > 1) throw new AggregateError(failures, "Native publication failed and recovery was incomplete.");
+      if (failures.length > 1) throw new AggregateError(failures, "Native publication failed and recovery was incomplete.", { cause: publicationError });
       throw publicationError;
     }
     // Existing running Windows images can remain locked until their owner exits.

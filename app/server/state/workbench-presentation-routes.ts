@@ -4,7 +4,6 @@
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { logProcess } from "workbench-shared/process/process-log";
-import { z } from "workbench-shared/schema";
 import {
   DRAFT_ATTACHMENT_CHUNK_BYTES, DraftAttachmentCompletionSchema,
 } from "workbench-shared/workbench/thread/draft-attachment-upload";

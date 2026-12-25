@@ -230,7 +230,7 @@ export default class WorkbenchThreadStateFeature {
           // A vanished project's Git history went with its worktree.
           const project = await this.resolveReconcilableProject(projectId);
           if (!project) return [];
-          const result = await context.gitArcs.pruneThreadHistories!(project.id, identities);
+          const result = await context.gitArcs.pruneThreadHistories(project.id, identities);
           const deferred = new Set(result.deferredIdentities.map(({ threadId }) => threadId));
           return identities.filter(({ threadId }) => deferred.has(threadId));
         }),

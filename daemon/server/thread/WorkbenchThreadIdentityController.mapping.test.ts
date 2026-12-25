@@ -37,7 +37,7 @@ import type { ServerNotification } from "workbench-shared/codex/generated/app-se
 import WorkbenchThreadGitFeature from "./WorkbenchThreadGitFeature";
 import WorkbenchGitArcFeature from "../git/WorkbenchGitArcFeature";
 import type WorkbenchWorkspaceGitArcController from "../git/WorkbenchWorkspaceGitArcController";
-import { NativeThreadIdSchema, NativeTurnIdSchema, ProjectIdSchema } from "workbench-shared/workbench/identity";
+import { NativeThreadIdSchema, NativeTurnIdSchema } from "workbench-shared/workbench/identity";
 import { WorkbenchThreadSidebarEntrySchema } from "workbench-shared/workbench/thread/thread-state";
 import type WorkbenchThreadStateController from "./WorkbenchThreadStateController";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
@@ -445,7 +445,7 @@ for (const route of ["catalogue", "event", "recorder"] as const) {
         content: [{ type: "text", text: "preserve my input", text_elements: [] }],
       };
       const clientSource = { turnId: turn.turnId, kind: "client" as const, reference: "submitted" };
-      const [structural] = await owners.items.admit([
+      await owners.items.admit([
         { threadId: parent.threadId, sources: [
           { turnId: turn.turnId, kind: "stable", reference: "native-message" },
           ...(evidence === "structural-client" ? [clientSource] : []),

@@ -155,7 +155,7 @@ export default class WorkbenchThreadActionController {
   private async target(reference: string) {
     const identity = await this.owners.identities.resolve({ threadId: ThreadReferenceSchema.parse(reference) });
     if (!identity) {
-      const threadId = reference.replace(/[\u0000-\u001f\u007f-\u009f]/gu, "?").slice(0, 160);
+      const threadId = reference.replace(/\p{Cc}/gu, "?").slice(0, 160);
       throw new Error(`The requested thread has no durable Workbench identity. threadId=${threadId}`);
     }
     const binding = identity.bindings[0];

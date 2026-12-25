@@ -4,7 +4,7 @@
  * - default OpenCodeEventController: translate OpenCode events (commentary-tool input as exact commentary; synthetic hint deliveries as no user intent; step boundaries as live model response timing) into direct live facts and one terminal canonical settlement with usage-limit or transient failure causes; apply per-session activity baselines; mark turns OpenCode resumed itself after a restart, never adopting one in a session its thread left.
  */
 import { logProcess } from "workbench-shared/process/process-log";
-import type { OpenCodeEvent, SessionInfo, SessionStructuredError, SessionToolFailed, SessionToolSuccess } from "@opencode/client";
+import type { OpenCodeEvent, SessionInfo, SessionStructuredError } from "@opencode/client";
 import type { WorkbenchProviderObservation, WorkbenchTranscriptNotification } from "workbench-shared/workbench/provider/provider-observation";
 import type { JsonValue, ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import type { ThreadStatus, Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
@@ -15,7 +15,6 @@ import { openCodeToolContentItems } from "./OpenCodeTranscriptAdapter";
 import type OpenCodeTranscriptAdapter from "./OpenCodeTranscriptAdapter";
 import { openCodeContentSource, openCodeItemSource } from "./open-code-source-id";
 import type { OpenCodePatchObservation } from "./opencode-workbench-rpc";
-import { describeErrorCauseChain } from "workbench-shared/process/error-cause-chain";
 import { openCodeToolKind } from "./open-code-tool-kind";
 import type OpenCodeThreadOperations from "./OpenCodeThreadOperations";
 import type { OpenCodeNativeActivity } from "./OpenCodeThreadOperations";

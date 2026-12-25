@@ -2,7 +2,7 @@
  * No production exports. Tests protect client-log admission, SPA and launch serving, and API ownership.
  */
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import WorkbenchTemporaryDirectory from "../../../shared/WorkbenchTemporaryDirectory";
 import path from "node:path";
 import test from "node:test";

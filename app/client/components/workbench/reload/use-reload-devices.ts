@@ -293,7 +293,7 @@ export function useRemoteReloadDevices({ appRuntime, sources }: {
   sources: ReloadSources;
 }): ReloadDeviceState[] {
   const workspace = useWorkbenchClientController().mounted?.workspace ?? null;
-  return useRemoteFacts(workspace, sources.remotes).map(({ source, runtime, dirt, update }) => {
+  return useRemoteFacts(workspace, sources.remotes).map(({ source, dirt, update }) => {
     const daemonId = source.daemonId;
     const mine = operationFor(sources, daemonId);
     return {

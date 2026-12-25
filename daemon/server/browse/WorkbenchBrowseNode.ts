@@ -54,7 +54,7 @@ class BrowseExecution implements DaemonBrowseExecution {
   }
 
   async listSessions(request: object) {
-    return await this.getController().listSessions(request as import("workbench-shared/types").WorkbenchBrowseSessionListRequest);
+    return await this.getController().listSessions(request);
   }
 
   async controlSession(request: object) {

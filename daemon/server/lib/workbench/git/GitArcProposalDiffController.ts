@@ -63,7 +63,7 @@ function cacheIdentity(input: GitArcProposalDiffCacheInput): GitArcProposalDiffC
 
 function boundedWarning(action: string, error: unknown) {
   const cause = (error instanceof Error ? error.message : String(error))
-    .replace(/[\u0000-\u001f\u007f-\u009f]/gu, "?")
+    .replace(/\p{Cc}/gu, "?")
     .slice(0, 500);
   return `SQLite ${action} failed: ${cause}`;
 }

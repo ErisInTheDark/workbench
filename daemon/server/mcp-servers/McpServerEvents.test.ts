@@ -475,8 +475,8 @@ test("on start, pending events are delivered and feeds resume, while deliveries 
   const receipt = fixture.database.prepare(`
     INSERT INTO mcp_event_receipts (subscription_id, event_id, state, occurred_at, data, received_at) VALUES (?, ?, ?, 't', '{}', 1)
   `);
-  receipt.run(subscription!.id, "interrupted", "dispatching");
-  receipt.run(subscription!.id, "waiting", "pending");
+  receipt.run(subscription.id, "interrupted", "dispatching");
+  receipt.run(subscription.id, "waiting", "pending");
   const second = fixture.create();
   try {
     await second.start();

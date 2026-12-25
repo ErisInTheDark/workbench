@@ -2,7 +2,7 @@
  * No production exports. Node tests protect real Workbench browser-graph compilation without Next runtime or browser refresh machinery.
  */
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { EventEmitter } from "node:events";
 import type { ChildProcess } from "node:child_process";
 import { createRequire } from "node:module";
@@ -12,7 +12,6 @@ import type parcelWatcher from "@parcel/watcher";
 import WorkbenchTemporaryDirectory from "../../shared/WorkbenchTemporaryDirectory";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 
 import WorkbenchProcessLogger from "workbench-shared/process/WorkbenchProcessLogger";
 import WorkbenchFrontendCompiler, { WORKBENCH_FRONTEND_ENTRY_POINTS } from "./WorkbenchFrontendCompiler.ts";

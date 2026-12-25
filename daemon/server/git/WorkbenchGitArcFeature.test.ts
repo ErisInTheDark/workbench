@@ -28,7 +28,6 @@ import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rej
 import { WorkspaceGitArcMemberError } from "./WorkbenchWorkspaceGitArcController";
 import WorkbenchThreadTransitionCoordinator from "../turn/WorkbenchThreadTransitionCoordinator";
 import { createWorktreeGitTransitions } from "./worktree-git-transitions";
-import type { WorkbenchGitClaimSnapshot } from "../stats/git-claim-observation";
 import { GitArcStartDiagnosticError } from "../lib/workbench/git/git-arc-start-diagnostics";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 import WorkbenchThreadIdentityController from "../thread/WorkbenchThreadIdentityController";

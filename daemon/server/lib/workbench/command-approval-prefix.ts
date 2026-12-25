@@ -13,7 +13,7 @@ export const COMMAND_APPROVAL_CONFIRMATION = "I confirm this command contains no
 export function parseApprovalCommand(command: string, wrapperDepth = 0): string[] | null {
   // This is an admission grammar, not a shell parser. Even quoted shell syntax
   // is refused so a provider's unspecified shell cannot reinterpret it.
-  if (wrapperDepth > 4 || /[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u2028\u2029;&|<>(){}$`%!*?#\[\]^,@~“”‘’]/u.test(command)) return null;
+  if (wrapperDepth > 4 || /[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u2028\u2029;&|<>(){}$`%!*?#[\]^,@~“”‘’]/u.test(command)) return null;
   const tokens: string[] = [];
   let token = "";
   let quote = "";

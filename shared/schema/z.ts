@@ -8,7 +8,7 @@
  */
 import type { core, z as zod } from "zod";
 
-import SchemaNode, { isSchemaNode, schemaBuilders } from "./SchemaNode.ts";
+import { isSchemaNode, schemaBuilders } from "./SchemaNode.ts";
 import { realZod } from "./schema-zod.ts";
 
 export type * from "zod";
@@ -55,5 +55,5 @@ export const toJSONSchema = builders.toJSONSchema;
 
 export type ZodObject<Shape extends core.$ZodShape = core.$ZodLooseShape, Config extends core.$ZodObjectConfig = core.$strip> = zod.ZodObject<Shape, Config>;
 export const ZodObject = {
-  [Symbol.hasInstance]: (value: unknown) => isSchemaNode(value) ? (value as SchemaNode).kind === "object" : value instanceof realZod.ZodObject,
+  [Symbol.hasInstance]: (value: unknown) => isSchemaNode(value) ? value.kind === "object" : value instanceof realZod.ZodObject,
 } as unknown as typeof zod.ZodObject;

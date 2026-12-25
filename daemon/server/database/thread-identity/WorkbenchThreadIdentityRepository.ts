@@ -30,7 +30,6 @@ import {
 } from "../workbench-database-schema.ts";
 import type {
   WorkbenchNativeThreadIdentity,
-  WorkbenchThreadIdentityBinding,
   WorkbenchThreadIdentityLookup,
   WorkbenchThreadIdentityMetadata,
   WorkbenchThreadIdentityRecord,

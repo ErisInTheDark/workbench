@@ -33,7 +33,6 @@ import GitArcClaimOwnershipController from "./GitArcClaimOwnershipController";
 import GitArcRegistry, {
   getGitArcLiveClaimPaths,
   listGitArcUnclaimedPaths,
-  GitArcCollisionError,
   type GitArcCollision,
   type GitArcRegistryEntry,
 } from "./GitArcRegistry";
@@ -43,8 +42,6 @@ import { createGitArcDiffPage, type GitArcDiffPage } from "workbench-shared/work
 import GitArcEditSessionController, { type GitArcClaimPathStates, type GitArcEditArcPort } from "./GitArcEditSessionController";
 import { expandGitArcClaimPaths } from "./git-arc-claim-expansion";
 import GitArcPlanController, {
-  createGitArcNoopResult,
-  GitCheckpointDirtyPathsError,
   partitionIgnoredGitArcPaths,
   rejectIgnoredGitArcPaths,
   type GitArcNoopResult,
@@ -82,15 +79,11 @@ import WorkbenchGitRepository, { type GitWorktreeSnapshot } from "./WorkbenchGit
 import { parseGitRawDate } from "./GitObjectWriter";
 import {
   type ArcOutcome,
-  CHECKPOINT_METADATA_MARKER,
   checkpointMessage,
-  checkpointNamespace,
   type CheckpointKind,
   type CheckpointMetadata,
   type GitArcProposalStatus,
-  normalizeCommit,
   normalizeThreadId,
-  parseMarkedMetadata,
   parseProcessDocumentRevision,
 } from "workbench-shared/workbench/git/git-arc-storage";
 

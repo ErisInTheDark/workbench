@@ -51,7 +51,6 @@ import WorkbenchFileRemovalController from "../project/WorkbenchFileRemovalContr
 import WorkbenchTranscriptCommandController from "../transcript/WorkbenchTranscriptCommandController";
 import WorkbenchShellAuditController from "../transcript/WorkbenchShellAuditController";
 import { getWorkbenchLifecycleTurnId, isManagedSubagent, WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
-import type { WorkbenchHarness } from "workbench-shared/types";
 import { ThreadReferenceSchema, TurnReferenceSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
 import WorkbenchProviderDispatcher from "../providers/WorkbenchProviderDispatcher";
 import WorkbenchSkillController from "./WorkbenchSkillController";
@@ -211,7 +210,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         throw new Error("no provider holds it");
       } catch (localFailure) {
         const reason = (error: unknown) => error instanceof Error ? error.message : String(error ?? "not found");
-        throw new Error(`Thread ${threadId} is not here (${reason(localFailure)}) nor on another daemon (${reason(remoteFailure)}).`);
+        throw new Error(`Thread ${threadId} is not here (${reason(localFailure)}) nor on another daemon (${reason(remoteFailure)}).`, { cause: localFailure });
       }
     };
     /** Reads a thread another daemon holds, through that daemon's grant; its answer reaches the agent marked untrusted. */

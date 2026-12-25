@@ -27,7 +27,6 @@ import {
   getWorkbenchThreadDisplayKey,
   getWorkbenchThreadDisplaySection,
   sortThreadSidebarEntries,
-  type WorkbenchThreadDisplayOrder,
   type WorkbenchThreadDisplaySection,
 } from "./thread-display-order.ts";
 import {

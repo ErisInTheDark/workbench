@@ -17,7 +17,7 @@ import { WorkbenchDaemonRequestError } from "workbench-shared/workbench/daemon/W
 
 function boundedListenerError(error: unknown) {
   return (error instanceof Error ? error.message : "Unknown listener failure.")
-    .replace(/[\u0000-\u001f\u007f-\u009f]/gu, "").slice(0, 512);
+    .replace(/\p{Cc}/gu, "").slice(0, 512);
 }
 
 const address = z.object({ subscriptionId: z.uuid(), generation: z.number().int().nonnegative() });

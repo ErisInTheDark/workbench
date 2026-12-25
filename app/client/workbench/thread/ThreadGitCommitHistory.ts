@@ -118,7 +118,7 @@ export default class ThreadGitCommitHistory {
   }
 
   private failureMessage(error: unknown, fallback: string) {
-    return (error instanceof Error ? error.message : fallback).replace(/[\u0000-\u001f\u007f-\u009f]/gu, "?").slice(0, 300);
+    return (error instanceof Error ? error.message : fallback).replace(/\p{Cc}/gu, "?").slice(0, 300);
   }
 
   private key(threadId: string, commit: CommitKey) {

@@ -121,7 +121,7 @@ export default class DraftSessionController<Draft extends DraftSessionContent> {
           this.reportError(error, "Unable to save the draft.");
         } else {
           console.warn("An earlier draft autosave failed after answer acceptance.",
-            error instanceof Error ? error.message.replace(/[\u0000-\u001f\u007f-\u009f]/gu, "?").slice(0, 500)
+            error instanceof Error ? error.message.replace(/\p{Cc}/gu, "?").slice(0, 500)
               : "Unknown draft save failure.");
         }
         return false;
@@ -247,7 +247,7 @@ export default class DraftSessionController<Draft extends DraftSessionContent> {
 
   reportError(error: unknown, fallback: string) {
     const message = (error instanceof Error ? error.message : fallback)
-      .replace(/[\u0000-\u001f\u007f-\u009f]/gu, "?").slice(0, 500);
+      .replace(/\p{Cc}/gu, "?").slice(0, 500);
     console.error(fallback, message);
     this.#publish({ error: message });
   }

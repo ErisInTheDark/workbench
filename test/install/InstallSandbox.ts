@@ -95,7 +95,7 @@ export default class InstallSandbox {
     } catch (error) {
       try { await sandbox.dispose(); }
       catch (cleanupError) {
-        throw new AggregateError([error, cleanupError], `Install sandbox setup and cleanup failed; retained: ${sandbox.root}`);
+        throw new AggregateError([error, cleanupError], `Install sandbox setup and cleanup failed; retained: ${sandbox.root}`, { cause: cleanupError });
       }
       throw error;
     }

@@ -28,7 +28,7 @@ export async function publishDaemonEndpoint(file: string, endpoint: WorkbenchDae
   } catch (error) {
     try { await fs.unlink(temporary); }
     catch (cleanupError) {
-      if (!missing(cleanupError)) throw new AggregateError([error, cleanupError], "Daemon publication and cleanup failed.");
+      if (!missing(cleanupError)) throw new AggregateError([error, cleanupError], "Daemon publication and cleanup failed.", { cause: cleanupError });
     }
     throw error;
   }

@@ -402,7 +402,7 @@ function parseThreadPlaintextUrl(markdown: string, index: number) {
   }
 
   const previous = markdown[index - 1];
-  if (previous && /[A-Za-z0-9@._~:/?#\[\]@!$&'()*+,;=%-]/.test(previous)) {
+  if (previous && /[A-Za-z0-9@._~:/?#[\]@!$&'()*+,;=%-]/.test(previous)) {
     return null;
   }
 

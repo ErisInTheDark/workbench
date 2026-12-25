@@ -14,7 +14,7 @@ import WorkbenchNetworkSync, { type WorkbenchNetworkSyncState } from "./Workbenc
 import Disclosure from "../ui/Disclosure";
 import FormSection from "../ui/FormSection";
 import PrimaryButton from "../ui/PrimaryButton";
-import SettingsCard, { SettingsCardRow } from "../ui/SettingsCard";
+import SettingsCard from "../ui/SettingsCard";
 import WorkbenchCertificateInstall from "./WorkbenchCertificateInstall";
 import WorkbenchCopyButton from "./WorkbenchCopyButton";
 import IconButton from "../ui/IconButton";

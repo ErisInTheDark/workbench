@@ -18,7 +18,6 @@ import { useProject } from "../use-projects";
 import { isProjectDirectoryPath } from "../../../workbench/project/project-file-path";
 
 import ProjectFilePath from "../ProjectFilePath";
-import WorkbenchThreadButton from "../WorkbenchThreadButton";
 import { BotCreateIcon, BotIcon, EllipsisIcon, SquareArrowRightEnterIcon, SquareArrowRightExitIcon } from "../workbench-icons";
 import ThreadAgentReference from "./ThreadAgentReference";
 import ThreadStepRow from "./ThreadStepRow";

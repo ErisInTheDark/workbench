@@ -296,7 +296,7 @@ export default class WorkbenchRemoteSubagents {
       });
     } catch (error) {
       await this.ports.store.remove(caller.threadId, reservationId);
-      throw new Error(`${error instanceof Error ? error.message : String(error)}${childId ? ` (subagent thread ${childId} on ${target.hostname})` : ""}`);
+      throw new Error(`${error instanceof Error ? error.message : String(error)}${childId ? ` (subagent thread ${childId} on ${target.hostname})` : ""}`, { cause: error });
     }
     await this.pushRosters(caller, signal);
     await this.pushShellPolicy(caller, signal, childId);

@@ -147,7 +147,7 @@ const SIGN_IN_EXPIRED = "This sign-in has expired or was already used. Start sig
 const THREAD_SERVER_MAX_RESPONSE_BYTES = 16 * 1_048_576;
 
 function sanitize(error: unknown) {
-  return (error instanceof Error ? error.message : String(error)).replace(/[\u0000-\u001f\u007f-\u009f]/gu, " ").slice(0, 300);
+  return (error instanceof Error ? error.message : String(error)).replace(/\p{Cc}/gu, " ").slice(0, 300);
 }
 
 const CALL_ARGUMENTS_PREVIEW_LIMIT = 4000;

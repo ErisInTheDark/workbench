@@ -65,7 +65,7 @@ export default class HtmlDocument {
   }
 
   static #base(url: string | null, base: Element | undefined) {
-    let resolved: URL | null = null;
+    let resolved: URL | null;
     try {
       resolved = url ? new URL(url) : null;
     } catch {

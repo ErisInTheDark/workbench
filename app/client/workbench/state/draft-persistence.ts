@@ -14,7 +14,7 @@
  * - clearQuestionnaireDraft: remove only the captured questionnaire record.
  */
 import type {
-  ThreadPayload, WorkbenchComposerInputDraft, WorkbenchComposerProfileTargetSelection, WorkbenchLogicalThreadRow,
+  ThreadPayload, WorkbenchComposerInputDraft, WorkbenchComposerProfileTargetSelection,
   WorkbenchQuestionnaireDraft, WorkbenchThreadComposerAttachmentDraft,
 } from "workbench-shared/types";
 import type { WorkbenchClientStateAttachmentIdentity } from "workbench-shared/state/workbench-client-state";

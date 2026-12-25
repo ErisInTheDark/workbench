@@ -194,7 +194,7 @@ async function publishRuntime(profile, files, modelDirectory) {
       try { await fs.rename(path.join(retired, file), path.join(destination, file)); }
       catch (recoveryError) { failures.push(recoveryError); }
     }
-    throw new AggregateError(failures, "Voice publication failed; candidate and retirement evidence retained.");
+    throw new AggregateError(failures, "Voice publication failed; candidate and retirement evidence retained.", { cause: error });
   }
   for (const file of replaced) {
     try { await fs.unlink(path.join(retired, file)); }

@@ -38,7 +38,6 @@ import { HISTORY_ARC_READY_FIXTURE, HISTORY_CONFLICT_READY_FIXTURE, HISTORY_LINE
 import { CONTROLLER_BASE_FIXTURE, CONTROLLER_OPERATIONS_FIXTURE, CONTROLLER_PARTIAL_READY_FIXTURE, STACK_EDITOR_FIXTURE, STACK_OPERATIONS_FIXTURE } from "./GitArcControllerTestFixtures";
 import GitTestFixtureCache, {
   GIT_TEST_FIXTURE_MANIFEST_ENV,
-  gitTestFixtureKey,
   type GitTestFixturePrepareContext,
   type GitTestFixtureSpec,
 } from "./GitTestFixtureCache";
@@ -344,7 +343,7 @@ export interface WorkbenchPreparedTestFixtures {
 }
 
 function demand<State extends object>(spec: GitTestFixtureSpec<State>, copies: number): GitFixtureDemand {
-  return { copies, spec: spec as GitTestFixtureSpec<object> };
+  return { copies, spec };
 }
 
 const specsByGitTestFile = new Map<string, GitTestFileSpec>([

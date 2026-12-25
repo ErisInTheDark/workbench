@@ -12,11 +12,6 @@
 import type { WorkbenchHarness } from "workbench-shared/types";
 import { ProviderKeySchema } from "workbench-shared/workbench/provider/provider-key";
 import {
-  ProjectIdSchema,
-  ThreadReferenceSchema,
-  TurnReferenceSchema,
-} from "workbench-shared/workbench/identity";
-import {
   WORKBENCH_RELOAD_DIRT_READ_METHOD,
   WORKBENCH_RELOAD_DIRT_UPDATED_METHOD,
 } from "workbench-shared/workbench/daemon-reload";
@@ -225,7 +220,7 @@ function asRecord(value: unknown) {
 function readResponseId(message: unknown): RequestId | undefined {
   const record = asRecord(message);
   const id = record?.id;
-  if (id === null || typeof id === "number" || typeof id === "string") return id as RequestId;
+  if (id === null || typeof id === "number" || typeof id === "string") return id;
   return undefined;
 }
 
@@ -459,7 +454,7 @@ export default class WorkbenchWebSocketRequestController {
       || method === WORKBENCH_RELOAD_DIRT_READ_METHOD
       || transcriptRequest !== null;
     const harness = workbenchRequest ? "workbench" : "unknown";
-    if (isRequest) this.beginRequest(client, requestId, data.length, methodLabel(harness, method), method);
+    if (isRequest) this.beginRequest(client, requestId, data.length, methodLabel(harness, method));
     else this.eventLog.record("in", harness, method, data.length, describeWebSocketEvent(message.params));
 
     if (hardReloadPending) {
@@ -490,7 +485,7 @@ export default class WorkbenchWebSocketRequestController {
           const invalid = error instanceof z.ZodError;
           const message = invalid ? "Workspace observation request is invalid."
             : (error instanceof Error ? error.message : "Workspace observation failed.")
-              .replace(/[\u0000-\u001f\u007f-\u009f]/gu, "").slice(0, 512);
+              .replace(/\p{Cc}/gu, "").slice(0, 512);
           if (!invalid) this.log({ source: "WS", subject: "workspace observation", status: "failed", error });
           await this.sendJsonToClient(client, { id: requestId, error: { code: invalid ? -32602 : -32000, message } });
         }
@@ -727,7 +722,6 @@ export default class WorkbenchWebSocketRequestController {
     eventDetail?: string; eventSubject?: WebSocketEventSubject | null; warnAboveBytes?: number;
   } = {}) {
     this.assertActive();
-    const signal = this.generation.signal;
     const envelope = asRecord(message);
     if (!this.wantsProviderEvent(envelope)) return;
     const eventMethod = typeof envelope?.method === "string" ? envelope.method : null;
@@ -1042,7 +1036,7 @@ export default class WorkbenchWebSocketRequestController {
     }
   }
 
-  private beginRequest(client: BridgeClient, id: RequestId, inBytes: number, label: string, method: string) {
+  private beginRequest(client: BridgeClient, id: RequestId, inBytes: number, label: string) {
     let requests = this.pending.get(client);
     if (!requests) {
       requests = new Map();

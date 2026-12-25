@@ -6,7 +6,6 @@
  * - ThreadGitArcStatusCounts: those counts as one inline run, for a status card's line.
  * - createThreadGitArcCompareSummaryRows/createThreadGitArcDiffSummaryRows/createThreadGitArcEditSummaryRows: normalise parsed operation changes for file-row presentation.
  */
-import type { ReactNode } from "react";
 import type { GitArcEditFile } from "workbench-shared/workbench/git/git-arc-edit-contracts";
 import type { GitArcStatusPresentation } from "workbench-shared/workbench/git/git-arc-status";
 import { ArchiveIcon, CheckCheckIcon, GitArcProposalIcon, GitArcStackIcon } from "../workbench-icons";

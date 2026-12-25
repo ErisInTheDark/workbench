@@ -13,7 +13,7 @@ const context: StatsMergeContext = {
 };
 const source = <Data>(daemonId: string, data: Data, attached = false): StatsMergeSource<Data> => ({ attached, daemonId, data, hostname: daemonId });
 const merge = <Name extends keyof typeof EMPTY>(sources: StatsMergeSource<WorkbenchStatsSectionData<Name>>[]) =>
-  mergeStatsSections(sources as StatsMergeSource[], context) as WorkbenchStatsSectionData<Name>;
+  mergeStatsSections(sources, context) as WorkbenchStatsSectionData<Name>;
 
 const tokens = (all: number) => ({ all, cachedInput: 0, cacheWriteInput: 0, input: all, output: 0, uncachedInput: all });
 const share = (tokens: number) => ({ costUsd: tokens / 1000, threadCount: 1, tokens, unpricedTokens: 0 });

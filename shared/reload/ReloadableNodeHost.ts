@@ -1223,7 +1223,7 @@ export default class ReloadableNodeHost<TContext, TFeatures extends object, TNot
     try {
       await this.disposeNodes(nodes);
     } catch (disposeError) {
-      throw new AggregateError([failure, disposeError], message);
+      throw new AggregateError([failure, disposeError], message, { cause: disposeError });
     }
     throw failure;
   }

@@ -9,7 +9,7 @@
 import { randomUUID } from "node:crypto";
 import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rejections";
 
-import type { GitArcProposalCommitEntry, GitCheckpointProposal, GitCheckpointRequest } from "workbench-shared/workbench/git/checkpoint-contracts";
+import type { GitArcProposalCommitEntry, GitCheckpointProposal } from "workbench-shared/workbench/git/checkpoint-contracts";
 import { GitArcMissingClaimSetError, GitArcProposalAlreadyCommittedError } from "workbench-shared/workbench/git/git-arc-failures";
 import GitObjectReadSession from "./GitObjectReadSession";
 import type { GitArcSavedStash } from "workbench-shared/workbench/git/git-arc-storage";
@@ -22,7 +22,7 @@ import {
 } from "./git-arc-thread-identity";
 import GitArcPublishState from "./GitArcPublishState";
 import GitArcClaimOwnershipController from "./GitArcClaimOwnershipController";
-import GitArcRegistry, { REGISTRY_REF, getGitArcLiveClaimPaths, listGitArcUnclaimedPaths, type GitArcRegistryEntry } from "./GitArcRegistry";
+import GitArcRegistry, { REGISTRY_REF, listGitArcUnclaimedPaths, type GitArcRegistryEntry } from "./GitArcRegistry";
 import GitArcStackController, { type GitArcStackStatusResolver } from "./GitArcStackController";
 import GitArcStackEditor from "./GitArcStackEditor";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
@@ -382,7 +382,7 @@ function parseCommitMessage(message: string) {
 
 function acceptanceFailure(error: unknown) {
   const cause = (error instanceof Error ? error.message : String(error))
-    .replace(/[\u0000-\u001f\u007f-\u009f]/gu, "?")
+    .replace(/\p{Cc}/gu, "?")
     .slice(0, 500);
   return new Error(
     `Commit was not published. The proposal remains pending and workspace files are unchanged. Resolve the reported cause, then retry the same Commit action. No arc repair command is required. Cause: ${cause}`,
@@ -1472,7 +1472,7 @@ export default class GitArcProposalController {
         },
       });
     } catch (error) {
-      const cause = (error instanceof Error ? error.message : String(error)).replace(/[\u0000-\u001f\u007f-\u009f]/gu, "?").slice(0, 500);
+      const cause = (error instanceof Error ? error.message : String(error)).replace(/\p{Cc}/gu, "?").slice(0, 500);
       throw new Error(`Commit message was not amended. ${proposal.metadata.status === "proposed" ? "The amendment proposal remains pending. " : "The committed proposal is unchanged. "}Cause: ${cause}`, { cause });
     }
     if (!committedMetadata || !amendedCommit) throw new Error("Commit message amendment metadata was not committed.");

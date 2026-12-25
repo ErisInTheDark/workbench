@@ -26,7 +26,7 @@ const STALL_REPEAT_MS = 30_000;
 
 function describeUpstreamMessage(message: unknown) {
   const record = message && typeof message === "object" && !Array.isArray(message) ? message as Record<string, unknown> : null;
-  const bounded = (value: unknown) => String(value).replace(/[\u0000-\u001f\u007f-\u009f]/gu, "").slice(0, 80);
+  const bounded = (value: unknown) => String(value).replace(/\p{Cc}/gu, "").slice(0, 80);
   if (typeof record?.method === "string") {
     return record.id === undefined ? `notification ${bounded(record.method)}` : `request ${bounded(record.method)} id=${bounded(record.id)}`;
   }

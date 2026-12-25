@@ -66,7 +66,7 @@ export default function useThreadHistoryPaging({
     } catch (error) {
       if (generation !== generationRef.current) return;
       fail(`Previous thread turn load failed: ${(error instanceof Error ? error.message : "Unexpected history read failure")
-        .replace(/[\u0000-\u001f\u007f-\u009f]/gu, " ").slice(0, 500)}`);
+        .replace(/\p{Cc}/gu, " ").slice(0, 500)}`);
     }
   }, [boundaryKey, loadOlder, status, thread]);
 

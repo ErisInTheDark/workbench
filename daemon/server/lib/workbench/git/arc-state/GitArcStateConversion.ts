@@ -8,7 +8,7 @@
  *   legacy refs in one transaction. A mismatch stops before anything is deleted and fails closed.
  */
 import {
-  GIT_ARC_THREAD_REFS, PROPOSAL_METADATA_MARKER, parseGitArcThreadRef, parseMarkedMetadata, type ArcOutcome, type ProposalMetadata,
+  GIT_ARC_THREAD_REFS, PROPOSAL_METADATA_MARKER, parseGitArcThreadRef, parseMarkedMetadata, type ProposalMetadata,
 } from "workbench-shared/workbench/git/git-arc-storage";
 import path from "node:path";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";

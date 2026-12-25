@@ -15,10 +15,10 @@ import { setActiveReloadInstructionObserver } from "../lib/workbench/reload-sour
 const DAEMON_RELOAD_SNAPSHOT_REF = "refs/worktree/workbench/reload-snapshot";
 
 export type WorkbenchReloadDirtControllerState = ReloadDirtControllerState;
-export interface WorkbenchReloadDirtControllerOptions extends Omit<
+export type WorkbenchReloadDirtControllerOptions = Omit<
   ReloadDirtControllerOptions,
   "connectSourceObserver" | "snapshotRef"
-> {}
+>;
 
 function toWorkspacePath(repoRoot: string, absolutePath: string) {
   const relative = path.relative(repoRoot, absolutePath).replace(/\\/gu, "/");

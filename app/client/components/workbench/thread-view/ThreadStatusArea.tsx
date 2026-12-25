@@ -13,11 +13,9 @@ import type { VisLiveSession } from "workbench-shared/workbench/vis/vis-contract
 import type { WorkbenchThreadSkill } from "workbench-shared/workbench/thread/thread-skill-state";
 import {
   isWorkbenchThreadStatusProviderOwned,
-  type WorkbenchHarnessId,
   type WorkbenchThreadGitCommitHistory,
   type WorkbenchThreadLifecycle,
 } from "workbench-shared/workbench/thread/thread-state";
-import type { WorkspaceFileLinkRoot } from "../../../workbench/markdown/markdown-links";
 import LoaderIcon from "../LoaderIcon";
 import { tooltip } from "../../ui/tooltip-attributes";
 import WorkbenchRelativeTime from "../WorkbenchRelativeTime";

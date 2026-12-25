@@ -47,7 +47,7 @@ import {
 } from "../project/project-location";
 import {
   WorkbenchProjectThreadSummarySchema, WorkbenchThreadSidebarEntrySchema,
-  WorkbenchThreadSidebarSnapshotSchema, WorkbenchThreadObservationSnapshotSchema,
+  WorkbenchThreadObservationSnapshotSchema,
   WorkbenchProjectThreadSummaryCountsSchema, WorkbenchPinnedThreadSummaryEntrySchema,
   WorkbenchProjectThreadSummaryEntrySchema, ThreadRuntimeRecordSchema, ThreadRuntimeSchema,
 } from "../thread/thread-state";

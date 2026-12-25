@@ -1956,7 +1956,7 @@ function formatJsonBodyForDisplay(value: string) {
   try {
     return JSON.stringify(JSON.parse(normalizedValue));
   } catch {
-    if (/^[\[{]/.test(normalizedValue)) {
+    if (/^[[{]/.test(normalizedValue)) {
       return normalizedValue.replace(/\s+/g, " ");
     }
   }

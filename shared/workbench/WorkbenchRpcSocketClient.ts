@@ -32,7 +32,7 @@ export class WorkbenchRpcRequestInterruptedError extends Error {
 
 function boundedFailure(error: unknown) {
   return (error instanceof Error ? error.message : "Connection failed.")
-    .replace(/[\u0000-\u001f\u007f-\u009f]/gu, "").slice(0, 512);
+    .replace(/\p{Cc}/gu, "").slice(0, 512);
 }
 
 export default class WorkbenchRpcSocketClient {

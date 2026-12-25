@@ -375,7 +375,7 @@ export default class WorkbenchGitRefs {
       // No --prune: a remote-tracking ref is what marks its commits published, so a background fetch must not drop one.
       await this.repository.run(["fetch", "--quiet", "--no-auto-maintenance", target.remote], interactive ? GIT_ENV : FETCH_ENV, signal);
     } catch (error) {
-      throw new Error(`Could not fetch from ${target.remote}: ${gitFailureReason(error)}`);
+      throw new Error(`Could not fetch from ${target.remote}: ${gitFailureReason(error)}`, { cause: error });
     } finally {
       WorkbenchGitRepository.forgetRefFacts(this.repository.root);
     }
@@ -419,10 +419,10 @@ export default class WorkbenchGitRefs {
         await this.repository.run(["push", "--porcelain", remote, `${approved?.head ?? `refs/heads/${branch}`}:${merge}`], GIT_ENV, signal);
       } catch (error) {
         const text = error instanceof GitProcessError ? `${error.message}\n${error.stdout}` : gitFailureReason(error);
-        if (!/\[rejected\]|non-fast-forward|fetch first/u.test(text)) throw new Error(`Could not push to ${name}: ${gitFailureReason(error)}`);
+        if (!/\[rejected\]|non-fast-forward|fetch first/u.test(text)) throw new Error(`Could not push to ${name}: ${gitFailureReason(error)}`, { cause: error });
         throw new Error(tip
           ? `${name} has commits this branch lacks; pull them first.`
-          : `${name} already exists with commits this branch lacks; fetch it first.`);
+          : `${name} already exists with commits this branch lacks; fetch it first.`, { cause: error });
       }
       // `push -u` sets no upstream for the approved commit id it sends, so the branch config is written directly.
       if (approved?.track) {

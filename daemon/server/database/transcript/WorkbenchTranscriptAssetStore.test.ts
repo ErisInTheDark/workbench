@@ -1,6 +1,5 @@
 /* No production exports. Protect worker BLOB round-trip, immutable digests and thread-scoped reads. */
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import { test } from "node:test";

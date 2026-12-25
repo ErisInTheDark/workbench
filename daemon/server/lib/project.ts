@@ -69,7 +69,7 @@ function createUniqueWorkspaceRootId(rawId: string, usedIds: Set<string>) {
 }
 
 async function createProjectGitignoreMatcher(rootDir: string) {
-  let contents = "";
+  let contents: string;
   try {
     contents = await fs.readFile(path.join(rootDir, ".gitignore"), "utf8");
   } catch {

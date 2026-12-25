@@ -130,7 +130,7 @@ export default class WorkbenchHtmlController {
     try {
       matcher = new RegExp(request.regex ? request.pattern : escapeRegExp(request.pattern), "giu");
     } catch (error) {
-      throw new Error(`Invalid regex: ${error instanceof Error ? error.message : String(error)}`);
+      throw new Error(`Invalid regex: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
     }
     const { output, sections } = document.render("text");
     const limit = request.limit ?? DEFAULT_MATCH_LIMIT;

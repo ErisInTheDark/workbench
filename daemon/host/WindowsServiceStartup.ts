@@ -27,7 +27,7 @@ export default class WindowsServiceStartup implements ServiceStartupAdapter {
     try { await fs.access(committed); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      throw new Error(`Workbench host binary is missing. Run pnpm build:host from ${root}, then retry.`);
+      throw new Error(`Workbench host binary is missing. Run pnpm build:host from ${root}, then retry.`, { cause: error });
     }
     const launcher = await (this.options.stage ?? new NativeArtifactStage({ runtimeRoot: dataRoot }))
       .stage({ label: "host", executable: committed });

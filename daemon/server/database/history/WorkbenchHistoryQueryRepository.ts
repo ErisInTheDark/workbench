@@ -357,8 +357,8 @@ export default class WorkbenchHistoryQueryRepository {
       return { rows, more };
     };
     let rows: ItemRow[];
-    let older = false;
-    let newer = false;
+    let older: boolean;
+    let newer: boolean;
     if (query.around) {
       const before = take("older", query.context);
       const after = take("newer", query.context);
@@ -525,9 +525,9 @@ export default class WorkbenchHistoryQueryRepository {
     const split = anchor && anchor.offset !== null ? own.findIndex(record => record.ref === (anchor.part ? `${anchor.itemId}:${anchor.part}` : anchor.itemId)) : -1;
     const inclusive = split < 0 ? [] : query.after ? own.slice(split) : own.slice(0, split + 1);
     let records: HistoryRecord[];
-    let older = false;
-    let newer = false;
-    let turns: number[] = [];
+    let older: boolean;
+    let newer: boolean;
+    let turns: number[];
     if (query.around) {
       const before = this.gatherNarrative(query, "older", position, kinds, records => records.length >= query.context);
       const after = this.gatherNarrative(query, "newer", position, kinds, records => records.length >= query.context);

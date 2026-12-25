@@ -36,7 +36,7 @@ export default class OpenCodeWebSearchBackend implements WebSearchBackend {
       return await this.service.acquire(signal);
     } catch (error) {
       if (error instanceof Error && error.name === RUNTIME_MISSING) {
-        throw new Error("Web search needs the OpenCode runtime. The user can install it in Settings › Agents › Capabilities.");
+        throw new Error("Web search needs the OpenCode runtime. The user can install it in Settings › Agents › Capabilities.", { cause: error });
       }
       throw error;
     }

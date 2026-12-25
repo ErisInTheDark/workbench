@@ -7,7 +7,6 @@
  * - parseWorkbenchAgentCliCommand: adapt CLI arguments into the typed command registry, explaining audience refusals, sending MCP-only
  *   agents to their tools and appending managed agents' MCP routes to help.
  */
-import path from "node:path";
 import { createGitArcFailureFromError, formatGitArcFailureReceipt } from "workbench-shared/workbench/git/git-arc-failures";
 import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rejections";
 import { isSamePath } from "workbench-shared/same-path";

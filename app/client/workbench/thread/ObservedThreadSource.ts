@@ -176,7 +176,7 @@ function normalizeInput(input: readonly UserInput[]): UserInput[] {
 }
 
 function sanitize(message: string) {
-  return message.replace(/[\u0000-\u001f\u007f-\u009f]/gu, "?").slice(0, 500);
+  return message.replace(/\p{Cc}/gu, "?").slice(0, 500);
 }
 
 export default function createObservedThreadSource(
@@ -433,15 +433,15 @@ export default function createObservedThreadSource(
       async dismissSteer(itemId) { await ports.daemon.threads.steer.dismiss({ threadId, itemId }); },
       async stopCall(itemId) {
         try { await ports.daemon.threads.call.stop({ threadId, itemId }); }
-        catch (error) { throw new Error(`It could not be stopped:${sanitize(error instanceof Error ? error.message : String(error)).slice(0, 300)}`); }
+        catch (error) { throw new Error(`It could not be stopped:${sanitize(error instanceof Error ? error.message : String(error)).slice(0, 300)}`, { cause: error }); }
       },
       async startShellNow(itemId) {
         try { await ports.daemon.threads.shell.start({ threadId, itemId }); }
-        catch (error) { throw new Error(`The command could not be started: ${sanitize(error instanceof Error ? error.message : String(error)).slice(0, 300)}`); }
+        catch (error) { throw new Error(`The command could not be started: ${sanitize(error instanceof Error ? error.message : String(error)).slice(0, 300)}`, { cause: error }); }
       },
       async interruptWaits() {
         try { await ports.daemon.threads.waits.interrupt({ threadId }); }
-        catch (error) { throw new Error(`The wait could not be ended: ${sanitize(error instanceof Error ? error.message : String(error)).slice(0, 300)}`); }
+        catch (error) { throw new Error(`The wait could not be ended: ${sanitize(error instanceof Error ? error.message : String(error)).slice(0, 300)}`, { cause: error }); }
       },
       showSettledSubagentsSince(since) {
         ports.observations.setView(observationKey, { settledSince: since });
@@ -450,7 +450,7 @@ export default function createObservedThreadSource(
         const turnId = projection()?.turns.find(turn => turn.items.some(item => item.id === itemId))?.id;
         if (!turnId) throw new Error("This promotion is no longer loaded; reopen the thread and try again.");
         try { await ports.daemon.threads.subagent.takeBack({ threadId, turnId, itemId, childThreadId }); }
-        catch (error) { throw new Error(sanitize(error instanceof Error ? error.message : String(error)).slice(0, 300)); }
+        catch (error) { throw new Error(sanitize(error instanceof Error ? error.message : String(error)).slice(0, 300), { cause: error }); }
       },
       async submitQuestionnaire(response, options = {}) {
         const pending = readPending();

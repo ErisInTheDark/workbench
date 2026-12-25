@@ -1,6 +1,5 @@
 /* No production exports. Protect optional-mode isolation, durable intent, pairing approval and disposal. */
 import assert from "node:assert/strict";
-import { plainProcessLog } from "workbench-shared/process/process-log";
 import test from "node:test";
 import type { WorkbenchNetworkCommand, WorkbenchNetworkConfiguration, WorkbenchNetworkResult, WorkbenchNetworkRuntime } from "workbench-shared/http/workbench-network";
 import WorkbenchNetworkController from "./WorkbenchNetworkController.ts";

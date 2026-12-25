@@ -69,7 +69,7 @@ async function removeFailedClone(filePath: string, cause: unknown) {
     await fs.unlink(filePath);
   } catch (cleanupError) {
     if ((cleanupError as NodeJS.ErrnoException).code === "ENOENT") throw cause;
-    throw new AggregateError([cause, cleanupError], "Browser state clone and cleanup both failed.");
+    throw new AggregateError([cause, cleanupError], "Browser state clone and cleanup both failed.", { cause: cleanupError });
   }
   throw cause;
 }
@@ -436,7 +436,7 @@ export default class WorkbenchBrowserStateRegistry {
             await fs.unlink(temporaryPath);
           } catch (cleanupError) {
             if ((cleanupError as NodeJS.ErrnoException).code !== "ENOENT") {
-              throw new AggregateError([cloneError, cleanupError], "Concurrent browser state clone cleanup failed.");
+              throw new AggregateError([cloneError, cleanupError], "Concurrent browser state clone cleanup failed.", { cause: cleanupError });
             }
           }
         } catch (targetError) {

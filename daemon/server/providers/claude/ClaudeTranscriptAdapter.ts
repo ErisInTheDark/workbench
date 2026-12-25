@@ -6,7 +6,6 @@
  *   (placed where the model wrote it, its request recording over that place), native tool (with effective Edit/Write diffs and claim denials), steer, screenshot steer, context and billing usage, live response timing to canonical history, recover a settled turn with logged tool timing, and expose which turns this daemon still owns.
  */
 import path from "node:path";
-import { logProcess } from "workbench-shared/process/process-log";
 import type {
   SDKAssistantMessage, SDKPartialAssistantMessage, SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
@@ -345,7 +344,7 @@ export default class ClaudeTranscriptAdapter {
       }
       const block = stream.open.get(event.index);
       if (!block) return;
-      let text = "";
+      let text: string;
       if (block.kind === "commentary") {
         if (event.delta.type !== "input_json_delta") return;
         block.partialJson = (block.partialJson ?? "") + event.delta.partial_json;

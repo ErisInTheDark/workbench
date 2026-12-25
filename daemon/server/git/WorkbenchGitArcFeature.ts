@@ -167,7 +167,7 @@ function acceptanceKey(owner: { threadId: string }) {
 }
 
 function sanitizeError(error: unknown) {
-  return (error instanceof Error ? error.message : String(error)).replace(/[\u0000-\u001f\u007f-\u009f]/gu, "?").slice(0, 500);
+  return (error instanceof Error ? error.message : String(error)).replace(/\p{Cc}/gu, "?").slice(0, 500);
 }
 
 /** A Git arc mutation succeeded, but the passive context telling an affected thread about it did not land. */

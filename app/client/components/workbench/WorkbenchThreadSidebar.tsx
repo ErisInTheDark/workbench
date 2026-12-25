@@ -13,7 +13,7 @@ import type { ProjectLocationReference } from "workbench-shared/workbench/projec
 import { useWorkbenchProjectNavigation } from "../../workbench/navigation/use-workbench-project-navigation";
 import type { WorkbenchThreadRouteTarget as WorkbenchThreadTarget } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkbenchThreadSidebarRow as WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-sidebar-row";
-import { ProjectIdSchema, type FolderId, type ProjectId } from "workbench-shared/workbench/identity";
+import { type FolderId, type ProjectId } from "workbench-shared/workbench/identity";
 import { textSwapMotionClassName } from "../../tailwind/enter-motion-classes";
 import TooltipWarmSection from "../ui/TooltipWarmSection";
 import SidebarLoadingSkeleton from "./SidebarLoadingSkeleton";

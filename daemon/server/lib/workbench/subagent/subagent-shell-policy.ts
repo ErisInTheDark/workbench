@@ -24,7 +24,7 @@ export function compileShellPattern(pattern: string) {
   try {
     return new RegExp(pattern, "i");
   } catch (error) {
-    throw new Error(`Invalid pattern ${JSON.stringify(pattern)}: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`Invalid pattern ${JSON.stringify(pattern)}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }
 }
 

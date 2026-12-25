@@ -1,7 +1,5 @@
 /* No production exports. Protect mode intent, stable identity and atomic private membership storage. */
 import assert from "node:assert/strict";
-import { rm } from "node:fs/promises";
-import path from "node:path";
 import test from "node:test";
 import WorkbenchAppStateRepository from "../../../app/server/state/WorkbenchAppStateRepository.ts";
 import WorkbenchNetworkRepository from "./WorkbenchNetworkRepository.ts";

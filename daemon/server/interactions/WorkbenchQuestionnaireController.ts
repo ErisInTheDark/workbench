@@ -42,13 +42,13 @@ export interface WorkbenchAnsweredQuestionnaire extends WorkbenchQuestionnaire {
 }
 
 type PendingQuestionnaire = {
-  cancelReason: unknown | null;
+  cancelReason: unknown;
   completion: Promise<void>;
   projectId: ProjectId;
   projected: boolean;
   questionnaire: WorkbenchQuestionnaire;
   reject: (error: unknown) => void;
-  releaseReason: unknown | null;
+  releaseReason: unknown;
   resolve: (response: WorkbenchUserInputResponse) => void;
   signal: AbortSignal;
   status: "waiting" | "responding" | "cancelling";

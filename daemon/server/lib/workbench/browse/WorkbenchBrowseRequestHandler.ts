@@ -385,11 +385,11 @@ async function expandBrowseMarkdownIncludes(
     if (stack.includes(includeKey)) {
       throw new Error(`BrowseMD include cycle detected at ${includeKey}.`);
     }
-    let includeScript = "";
+    let includeScript: string;
     try {
       includeScript = await fs.readFile(includePath, "utf8");
     } catch (error) {
-      throw new Error(`Unable to read BrowseMD include on line ${index + 1}: ${error instanceof Error ? error.message : String(error)}`);
+      throw new Error(`Unable to read BrowseMD include on line ${index + 1}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
     }
     outputLines.push(await expandBrowseMarkdownIncludes(projectExecution, includeScript, path.dirname(includePath), [...stack, includeKey]));
   }
@@ -647,7 +647,7 @@ async function runBrowseMarkdownPipeline(
         finalResult = await runBrowseMarkdownBrowseCommand(context, serializeBrowseMarkdownTokens(executableTokens), actionIndex, lineNumber);
       } catch (error) {
         if (segmentIndex > 0 && error instanceof WorkbenchBrowseMarkdownParseError && /Unsupported BrowseMD command/u.test(error.message)) {
-          throw new Error(`${error.message} BrowseMD pipes split on unquoted |; quote arguments containing |.`);
+          throw new Error(`${error.message} BrowseMD pipes split on unquoted |; quote arguments containing |.`, { cause: error });
         }
         throw error;
       }
@@ -734,7 +734,7 @@ async function runBrowseMarkdownRequest(execution: WorkbenchBrowseExecutionConte
   let stderr = "";
   for (const [index, statement] of statements.entries()) {
     const label = getBrowseMarkdownStatementLabel(statement);
-    let assignment: ReturnType<typeof parseBrowseMarkdownAssignment> = null;
+    let assignment: ReturnType<typeof parseBrowseMarkdownAssignment>;
     let result: BrowseMarkdownCommandResult;
     try {
       const assignmentShapeError = statement.kind === "command" ? getBrowseMarkdownAssignmentShapeError(statement.text) : null;

@@ -143,7 +143,7 @@ export default class WorkbenchClientStateController {
         this.#setError(fact.failure ?? "");
       } catch (error) {
         const message = (error instanceof Error ? error.message : "App state could not be applied.")
-          .replace(/[\u0000-\u001f\u007f-\u009f]/gu, "").slice(0, 500);
+          .replace(/\p{Cc}/gu, "").slice(0, 500);
         console.warn("Workbench app state could not be applied.", message);
         this.#setError(message);
       }

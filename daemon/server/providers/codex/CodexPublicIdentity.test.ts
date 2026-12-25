@@ -11,7 +11,7 @@ import WorkbenchThreadIdentityController from "../../thread/WorkbenchThreadIdent
 import WorkbenchTranscriptIdentityController from "../../transcript/WorkbenchTranscriptIdentityController";
 import { admitProviderThreadItems } from "./CodexProviderIdentity";
 import { mapNativeProviderResponse, mapWorkbenchProviderRequest } from "./CodexPublicIdentity";
-import { NativeThreadIdSchema, NativeTurnIdSchema, ProjectIdSchema } from "workbench-shared/workbench/identity";
+import { NativeThreadIdSchema, NativeTurnIdSchema } from "workbench-shared/workbench/identity";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
 

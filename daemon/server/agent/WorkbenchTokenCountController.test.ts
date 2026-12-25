@@ -1,6 +1,6 @@
 /* Exports: none. Tests protect GPT-5 counting, source sections, project resolution, admission, cancellation, and bounded failures. */
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import path from "node:path";
 import { test } from "node:test";

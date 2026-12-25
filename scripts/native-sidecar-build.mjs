@@ -152,7 +152,7 @@ async function publishSidecarTarget(sidecar, platform, executable) {
     }
     try { await fs.unlink(manifestCandidate); }
     catch (error) { if (error.code !== "ENOENT") failures.push(error); }
-    if (failures.length > 1) throw new AggregateError(failures, `${label} publication failed and recovery was incomplete.`);
+    if (failures.length > 1) throw new AggregateError(failures, `${label} publication failed and recovery was incomplete.`, { cause: publicationError });
     throw publicationError;
   }
   if (retiredPrevious) {

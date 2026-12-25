@@ -203,7 +203,7 @@ export default class GitArcStashController {
             await repository.updateRefs(updates, deletes);
           } catch (error) {
             try { await restoreFiles(); } catch (rollbackError) {
-              throw new AggregateError([error, rollbackError], "Arc stash failed and worktree compensation also failed.");
+              throw new AggregateError([error, rollbackError], "Arc stash failed and worktree compensation also failed.", { cause: rollbackError });
             }
             throw error;
           }
@@ -213,7 +213,7 @@ export default class GitArcStashController {
             try { await repository.replaceWorktreePaths(targetTree, paths); }
             catch (error) {
               try { await rollback(); } catch (rollbackError) {
-                throw new AggregateError([error, rollbackError], "Arc restore failed and compensation also failed.");
+                throw new AggregateError([error, rollbackError], "Arc restore failed and compensation also failed.", { cause: rollbackError });
               }
               throw error;
             }

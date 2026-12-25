@@ -9,7 +9,6 @@
 import type WorkbenchWorkspaceClient from "./app/WorkbenchWorkspaceClient";
 import type { UserInput as ThreadUserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
-import { defaultProviderKey } from "workbench-shared/workbench/provider/provider-registrations";
 import { ProviderKeySchema } from "workbench-shared/workbench/provider/provider-key";
 import { matchesWorkbenchModelOption } from "workbench-shared/workbench/provider/provider-model";
 import type { WorkbenchThreadRouteTarget } from "workbench-shared/workbench/thread/thread-state";
@@ -17,7 +16,7 @@ import type { WorkbenchThreadSidebarRowSnapshot } from "workbench-shared/workben
 import type { WorkbenchThreadIdentityResolution, WorkbenchThreadIdentityResolveRequest } from "workbench-shared/workbench/thread/workbench-thread-identity";
 import { DraftIdSchema, ProjectIdSchema, ThreadReferenceSchema, type DraftId } from "workbench-shared/workbench/identity";
 import type {
-  ThreadPayload, ThreadSummary, WorkbenchComposerSettings, WorkbenchControls, WorkbenchHarness, WorkbenchListModelsOptions,
+  ThreadPayload, ThreadSummary, WorkbenchComposerSettings, WorkbenchHarness, WorkbenchListModelsOptions,
   WorkbenchModelOption, WorkbenchProjectOption, WorkbenchSubagentSummary, WorkbenchThreadRuntimeSnapshot,
 } from "workbench-shared/types";
 import { normalizeWorkbenchAgentPath } from "workbench-shared/workbench/agent-paths";

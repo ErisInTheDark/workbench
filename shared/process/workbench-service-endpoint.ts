@@ -46,7 +46,7 @@ export async function publishServiceEndpoint(file: string, endpoint: WorkbenchSe
     try { await fs.unlink(temporary); }
     catch (cleanup) {
       if ((cleanup as NodeJS.ErrnoException).code !== "ENOENT") {
-        throw new AggregateError([error, cleanup], "Service publication and cleanup failed.");
+        throw new AggregateError([error, cleanup], "Service publication and cleanup failed.", { cause: cleanup });
       }
     }
     throw error;

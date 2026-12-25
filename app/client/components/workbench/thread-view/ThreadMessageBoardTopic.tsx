@@ -128,7 +128,7 @@ function ThreadMessageBoardHistory({
       setLoadState("failed");
       console.error("Message board history page failed to load.", {
         threadId: subagent.threadId.slice(0, 160),
-        reason: (error instanceof Error ? error.message : "Unexpected history read failure").replace(/[\u0000-\u001f\u007f-\u009f]/gu, " ").slice(0, 500),
+        reason: (error instanceof Error ? error.message : "Unexpected history read failure").replace(/\p{Cc}/gu, " ").slice(0, 500),
       });
     }
   };

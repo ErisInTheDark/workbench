@@ -112,7 +112,7 @@ export default class WorkbenchPowerShell {
     try {
       try { lock.exec("PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE"); }
       catch (error) {
-        if (error.errcode === 5 || error.errcode === 6) throw new Error("Another Workbench PowerShell setup is running. Retry after it finishes.");
+        if (error.errcode === 5 || error.errcode === 6) throw new Error("Another Workbench PowerShell setup is running. Retry after it finishes.", { cause: error });
         throw error;
       }
       const current = await this.read();

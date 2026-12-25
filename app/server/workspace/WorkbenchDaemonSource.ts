@@ -119,7 +119,7 @@ const MAX_EARLY_DELTAS = 32;
 const observationAddress = z.object({ subscriptionId: z.uuid(), generation: z.number().int().nonnegative() });
 function bounded(error: unknown) {
   return (error instanceof Error ? error.message : "Daemon request failed.")
-    .replace(/[\u0000-\u001f\u007f-\u009f]/gu, "").slice(0, 512);
+    .replace(/\p{Cc}/gu, "").slice(0, 512);
 }
 
 export default class WorkbenchDaemonSource {

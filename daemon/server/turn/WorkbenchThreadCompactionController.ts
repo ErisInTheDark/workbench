@@ -357,7 +357,7 @@ export default class WorkbenchThreadCompactionController {
     options: QueueRun<T>,
   ): Promise<T | undefined> {
     const { signal } = options;
-    let outcome: CompactionOutcome = "failed";
+    let outcome: CompactionOutcome;
     let failure: unknown = null;
     try {
       signal?.throwIfAborted();

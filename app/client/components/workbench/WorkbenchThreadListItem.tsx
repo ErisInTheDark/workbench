@@ -241,8 +241,8 @@ export default function WorkbenchThreadListItem({
   const target = targetForEntry(entry);
   const facts = useThread.summary(entry.entryKind === "draft" ? null : entry.threadId)?.summary.facts;
   const {
-    activityAt, claimCount, group, Icon, lifecycle, showProposedCommit,
-    stashCount, stashed, status, statusClassName, statusTone, tooltipStatus, waiting,
+    activityAt, claimCount, group, Icon, lifecycle,
+    stashed, status, statusClassName, statusTone, tooltipStatus, waiting,
   } = describeThreadEntry(entry, { attentionLabel, facts, hasTooltipDetails: Boolean(tooltipDetails) });
   const hiddenDetails = ThreadDetails.hiddenFor(useSettings().get("threadDetailsHidden"), detailsSurface, ThreadDetails.statusOf(lifecycle?.kind ?? null));
   // Row text is pointer-transparent under the link overlay; the row tooltip's own time carries the full form.

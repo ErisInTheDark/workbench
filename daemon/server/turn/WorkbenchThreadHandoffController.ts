@@ -360,7 +360,7 @@ export default class WorkbenchThreadHandoffController {
     this.#endedWhileOpening.set(threadId, []);
     this.#unbound.add(threadId);
     if (warm) this.#warm.add(threadId);
-    let ended: WorkbenchTranscriptTurnSettlement[] = [];
+    let ended: WorkbenchTranscriptTurnSettlement[];
     try {
       const turnId = await this.ports.startCompactionTurn(threadId, input, admission);
       this.#unbound.delete(threadId);

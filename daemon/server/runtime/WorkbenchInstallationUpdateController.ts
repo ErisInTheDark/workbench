@@ -380,7 +380,7 @@ export default class WorkbenchInstallationUpdateController {
       ...(failure?.repairedPaths.map(path => ["failure", ...path]) ?? [])];
     if (repairedPaths.length) {
       const paths = repairedPaths.slice(0, 5).map(path => path.map(String).join(".") || "<root>").join(", ")
-        .replace(/[\u0000-\u001f\u007f-\u009f]/gu, " ").slice(0, 512);
+        .replace(/\p{Cc}/gu, " ").slice(0, 512);
       this.options.log({ source: "UPDATE", subject: "repair journal", status: "repaired", detail: `paths ${paths}` });
     }
     return {

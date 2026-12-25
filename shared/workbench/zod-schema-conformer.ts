@@ -39,7 +39,7 @@ const WRAPPER_NODES: ReadonlySet<SchemaNode["kind"]> = new Set(["optional", "nul
 function nodeView(node: SchemaNode): SchemaView {
   switch (node.kind) {
     case "zod": return zodView(node.schema!);
-    case "object": return { kind: "object", shape: node.shape! as unknown as Record<string, ZodSchema> };
+    case "object": return { kind: "object", shape: node.shape as unknown as Record<string, ZodSchema> };
     case "array": return { kind: "array", element: asSchema(node.element) };
     case "record": return { kind: "record", keyType: asSchema(node.keyType), valueType: asSchema(node.valueType) };
     case "union": return { kind: "union", options: node.options!.map(asSchema), discriminator: null };

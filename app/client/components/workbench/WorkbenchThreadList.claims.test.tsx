@@ -11,7 +11,6 @@ import type {
   WorkbenchLogicalProject, WorkbenchLogicalThreadRow, WorkbenchProjectOption,
 } from "workbench-shared/types";
 import type { PresentationSnapshot } from "workbench-shared/state/workbench-presentation-state";
-import { getWorkbenchHomeThreadKey } from "workbench-shared/workbench/thread/home-thread-display-order";
 import { projectWorkbenchThreadMembership } from "workbench-shared/workbench/project/workbench-project-projection";
 import WorkbenchClientStateController from "../../workbench/state/WorkbenchClientStateController";
 import { writeGlobalWorkbenchSetting } from "../../workbench/state/workbench-settings";
@@ -19,7 +18,6 @@ import ThreadSidebarClient from "../../workbench/thread/ThreadSidebarClient";
 import {
   WorkbenchThreadSidebarEntrySchema,
   type WorkbenchProjectThreadSidebars,
-  type WorkbenchProjectThreadSummaries,
   type WorkbenchThreadSidebarEntry,
 } from "workbench-shared/workbench/thread/thread-state";
 import ThreadStore, { EMPTY_THREAD_STORE_STATE, type ThreadStoreActions } from "../../workbench/thread/ThreadStore";

@@ -396,7 +396,7 @@ export default class WorkbenchGitRepository {
     } catch (error) {
       if (!(error instanceof GitProcessError) || typeof error.code !== "number") throw error;
       if (acceptedExitCodes.includes(error.code)) return { exitCode: error.code, stdout: error.stdout };
-      throw new Error(error.stderr.trim() || `git ${args[0] ?? "command"} failed with exit code ${error.code}.`);
+      throw new Error(error.stderr.trim() || `git ${args[0] ?? "command"} failed with exit code ${error.code}.`, { cause: error });
     }
   }
 
@@ -430,7 +430,7 @@ export default class WorkbenchGitRepository {
       })).stdout;
     } catch (error) {
       if (!(error instanceof GitProcessError) || typeof error.code !== "number") throw error;
-      throw new Error(error.stderr.trim() || `git ${args[0] ?? "command"} failed with exit code ${error.code}.`);
+      throw new Error(error.stderr.trim() || `git ${args[0] ?? "command"} failed with exit code ${error.code}.`, { cause: error });
     }
   }
 
@@ -1779,7 +1779,7 @@ export default class WorkbenchGitRepository {
       } catch (rollbackError) {
         throw new AggregateError(
           [publicationError, rollbackError],
-          "Git ref publication failed and the selected index paths could not be restored.",
+          "Git ref publication failed and the selected index paths could not be restored.", { cause: rollbackError },
         );
       }
       throw publicationError;

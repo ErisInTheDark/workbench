@@ -144,7 +144,7 @@ export default class StandaloneThreadController {
     } catch (error) {
       if (this.#disposed || generation !== this.#generation) return;
       const message = (error instanceof Error ? error.message : "Unable to load the transcript page.")
-        .replace(/[\u0000-\u001f\u007f-\u009f]/gu, "?").slice(0, 500);
+        .replace(/\p{Cc}/gu, "?").slice(0, 500);
       console.error("Standalone transcript page recovery failed.", message);
       this.#publish({ loading: false, error: message });
     }

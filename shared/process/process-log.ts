@@ -101,7 +101,7 @@ export function formatLogDuration(durationMs: number) {
 }
 
 export function boundLogText(value: string, limit = SUBJECT_LIMIT) {
-  return value.replace(/[\u0000-\u001f\u007f-\u009f]+/gu, " ").trim().slice(0, limit);
+  return value.replace(/\p{Cc}+/gu, " ").trim().slice(0, limit);
 }
 
 /** What every line from `source` starts with, for readers that pick one subsystem's lines out of the log. */

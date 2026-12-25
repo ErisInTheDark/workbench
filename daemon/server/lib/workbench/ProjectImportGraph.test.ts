@@ -1,6 +1,6 @@
 /* No exports. Tests protect forward/reverse import closure, shortest runtime import chains, boundary crossings, and fresh on-disk resolution. */
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import path from "node:path";
 import test from "node:test";

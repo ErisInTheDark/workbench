@@ -6,7 +6,7 @@
  * - default WorkbenchThreadAdmissionController: own FIFO message admission, lane tickets and rollover holds.
  */
 interface AdmissionHold {
-  failed: unknown | null;
+  failed: unknown;
   gate: Promise<void>;
   releaseGate(): void;
 }
@@ -76,7 +76,7 @@ export default class WorkbenchThreadAdmissionController {
     });
     this.lanes.set(threadId, tail);
     let settled = false;
-    const settle = (error: unknown | null) => {
+    const settle = (error: unknown) => {
       if (settled) return;
       settled = true;
       hold.failed = error;

@@ -24,10 +24,10 @@ function foldTracks(duration: number, times: (index: number) => number[]): Track
     const folded = { opacity: 0, transform: shift(x! * .8, y! * .8) };
     return { target, frames: [
       { ...rest, offset: 0 },
-      { ...rest, offset: start! / duration, easing: ease },
-      { ...folded, offset: hidden! / duration },
-      { ...folded, offset: restore! / duration, easing: ease },
-      { ...rest, offset: visible! / duration },
+      { ...rest, offset: start / duration, easing: ease },
+      { ...folded, offset: hidden / duration },
+      { ...folded, offset: restore / duration, easing: ease },
+      { ...rest, offset: visible / duration },
       { ...rest, offset: 1 },
     ] };
   });

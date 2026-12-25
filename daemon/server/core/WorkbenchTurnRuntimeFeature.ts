@@ -8,7 +8,7 @@
  */
 import { randomUUID } from "node:crypto";
 import {
-  ProjectIdSchema, ThreadReferenceSchema, TurnReferenceSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema, type WorkbenchThreadId,
+  ProjectIdSchema, ThreadReferenceSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema, type WorkbenchThreadId,
 } from "workbench-shared/workbench/identity";
 import { matchesWorkbenchModelOption } from "workbench-shared/workbench/provider/provider-model";
 import { wrapWorkbenchProviderRestartNotice } from "workbench-shared/workbench/thread/thread-recovery-message";

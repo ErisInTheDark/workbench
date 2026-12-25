@@ -109,7 +109,7 @@ async function stopHost(endpoint, alive, log, signal) {
       socket.removeEventListener("close", closed);
       socket.removeEventListener("open", opened);
       socket.close();
-      error ? reject(error) : resolve();
+      if (error) reject(error); else resolve();
     };
     const aborted = () => finish(signal.reason);
     const failed = () => finish(new Error("Workbench host control connection failed."));

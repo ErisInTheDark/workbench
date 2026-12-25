@@ -43,7 +43,7 @@ function boundedMessage(error: unknown) {
   return (error instanceof Error ? error.message : String(error))
     .replace(/\b(Bearer\s+)[^\s,;]+/giu, "$1[redacted]")
     .replace(/\b(api[_-]?key|authorization|secret|token)(\s*[:=]\s*)[^\s,;]+/giu, "$1$2[redacted]")
-    .replace(/[\u0000-\u001f\u007f-\u009f]/gu, "?").slice(0, 500);
+    .replace(/\p{Cc}/gu, "?").slice(0, 500);
 }
 
 function sameWindow(left: Target, right: Target) {

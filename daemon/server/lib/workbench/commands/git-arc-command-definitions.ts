@@ -174,7 +174,7 @@ const editStart = defineWorkbenchAgentCommand({
       try {
         operations = JSON.parse(inline);
       } catch (error) {
-        throw new Error(`--operations must be JSON: ${error instanceof Error ? error.message : String(error)}`);
+        throw new Error(`--operations must be JSON: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
       }
     }
     return { operations, operationsFile: flags.optional("--operations-json") ?? undefined, rootId: flags.optional("--root") ?? undefined };

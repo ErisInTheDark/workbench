@@ -10,7 +10,6 @@ import { pathToFileURL } from "node:url";
 import { z } from "workbench-shared/schema";
 import { logProcess } from "workbench-shared/process/process-log";
 import { randomUUID } from "node:crypto";
-import { describeErrorCauseChain } from "workbench-shared/process/error-cause-chain";
 import type { SessionInboxInfo, SessionInfo, SessionMessageInfo, SessionMessageUser } from "@opencode/client";
 import {
   NativeThreadIdSchema, NativeTurnIdSchema, ThreadReferenceSchema, WorkbenchItemIdSchema, WorkbenchThreadIdSchema,

@@ -10,7 +10,6 @@ import {
   WorkbenchStatsResponseSchema,
   WorkbenchStatsSectionSchema,
   WorkbenchStatsSectionSchemas,
-  type WorkbenchStatsResponse,
   type WorkbenchStatsSection,
   type WorkbenchStatsSectionData,
 } from "./workbench-stats-contract.ts";
@@ -54,7 +53,7 @@ export const EMPTY_WORKBENCH_STATS_SECTIONS: { [Section in WorkbenchStatsSection
 // Every streamed revision repeats the same drift, so each distinct mismatch is reported once per process.
 const reported = new Set<string>();
 
-function repair(value: unknown): WorkbenchStatsResponse | unknown {
+function repair(value: unknown): unknown {
   const parsed = WorkbenchStatsResponseSchema.safeParse(value);
   if (parsed.success) return parsed.data;
   // Without a known section there is nothing to repair towards; the union rejects it.

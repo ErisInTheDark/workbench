@@ -2,8 +2,6 @@
 import assert from "node:assert/strict";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
 import { test } from "node:test";
-import fs from "node:fs/promises";
-import path from "node:path";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import CodexThreadOperations from "./CodexThreadOperations";
 import { WorkbenchThreadCreationNotDispatchedError } from "workbench-shared/workbench/provider/provider-thread";
@@ -14,7 +12,7 @@ import type { Thread } from "workbench-shared/codex/generated/app-server/v2/Thre
 import type { NativeTranscriptIdentityOwners } from "../../transcript/thread-identity-transcript-mapping";
 import { createThreadStateTestDatabase } from "../../thread/workbench-thread-state-test-database";
 import {
-  NativeThreadIdSchema, NativeTurnIdSchema, ThreadReferenceSchema, WorkbenchItemIdSchema,
+  NativeThreadIdSchema, NativeTurnIdSchema, ThreadReferenceSchema,
 } from "workbench-shared/workbench/identity";
 import { readWorkbenchAgentMessageText } from "workbench-shared/workbench/thread/thread-agent-message";
 import type { WorkbenchThreadReconcile } from "workbench-shared/workbench/thread/thread-actions";
@@ -352,7 +350,6 @@ test("message intents preserve native identity, content and bounded resume throu
 for (const rejected of [false, true]) {
   test(`cold provider operations ${rejected ? "retain initialisation failure without dispatching work" : "share the bridge initialisation gate"}`, async () => {
     const temporary = await WorkbenchTemporaryDirectory.create("wb-provider-cold-");
-    const root = temporary.path;
     const methods: string[] = [];
     let finishInitialize!: () => void;
     let entered!: () => void;

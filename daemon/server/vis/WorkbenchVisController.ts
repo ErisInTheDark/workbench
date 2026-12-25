@@ -237,7 +237,7 @@ export default class WorkbenchVisController {
     try { await browse.end(target, { strict: true }); }
     catch (error) {
       const cleanup = error instanceof Error ? error : new Error(String(error));
-      if (failure) throw new AggregateError([failure, cleanup], `Screenshot failed: ${failure.message}; cleanup failed: ${cleanup.message}`);
+      if (failure) throw new AggregateError([failure, cleanup], `Screenshot failed: ${failure.message}; cleanup failed: ${cleanup.message}`, { cause: error });
       throw cleanup;
     }
     if (failure) throw failure;

@@ -54,7 +54,7 @@ export async function captureThreadStateMigrationSource(sourceDatabasePath: stri
     } catch (error) {
       try { await fs.unlink(databasePath); }
       catch (cleanupError) {
-        throw new AggregateError([error, cleanupError], "Database capture and partial-file cleanup failed");
+        throw new AggregateError([error, cleanupError], "Database capture and partial-file cleanup failed", { cause: cleanupError });
       }
       throw error;
     }

@@ -109,7 +109,7 @@ for (const scenario of [
     const fixture = path.join(directory, "fixture.test.mjs");
     await writeFile(fixture, `import test from 'node:test';\ntest('fixture', () => { ${scenario.body} });\n`);
     let succeeded = true;
-    let output = "";
+    let output: string;
     try {
       const result = await execute(process.execPath, ["--test", `--test-reporter=${reporter}`, fixture], {
         env: { ...process.env, NODE_TEST_CONTEXT: undefined },

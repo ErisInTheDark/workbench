@@ -17,7 +17,7 @@ import WorkbenchRepoProcess from "../lib/workbench/repo/WorkbenchRepoProcess";
 export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects, DaemonProviderNotification>()({
   access: "agent",
   children: [WorkbenchAgentCommandNode, WorkbenchMcpNode, WorkbenchWebSocketNode],
-  create: (context, build) => {
+  create: (context) => {
     const root = path.resolve(context.daemonPackageRoot, "..");
     const cacheDirectory = path.join(context.dataRootPath, ".cache", "repos");
     const stage = new NativeArtifactStage({ runtimeRoot: context.dataRootPath, log: logProcess });

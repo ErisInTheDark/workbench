@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import type http from "node:http";
 
 import { getParseErrorMessage, normalizeObjectSchema, safeParseAsync, type AnySchema } from "@modelcontextprotocol/sdk/server/zod-compat.js";
-import { EMPTY_OBJECT_JSON_SCHEMA, listedJsonSchema, toolJsonSchema, workbenchCommandToolSpec } from "./workbench-tool-spec";
+import { listedJsonSchema, toolJsonSchema, workbenchCommandToolSpec } from "./workbench-tool-spec";
 import { createGitArcFailureFromError, formatGitArcFailureReceipt } from "workbench-shared/workbench/git/git-arc-failures";
 import {
   ProviderToolMetadataSchema, ProviderToolResultSchema,

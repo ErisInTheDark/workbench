@@ -77,7 +77,7 @@ const projectListKinds = new Set<string>(["summaries", "projectPlacement", "proj
 
 function failure(error: unknown) {
   return (error instanceof Error ? error.message : "Workspace observation failed.")
-    .replace(/[\u0000-\u001f\u007f-\u009f]/gu, "").slice(0, 512);
+    .replace(/\p{Cc}/gu, "").slice(0, 512);
 }
 
 /** Newest archived top-level threads first; subagents stay with their parent's thread observation. */

@@ -11,10 +11,10 @@ import SharedReloadableNodeHost, {
 
 export type { ReloadableNodeModuleLoader };
 
-export interface ReloadableNodeHostOptions extends Omit<
+export type ReloadableNodeHostOptions = Omit<
   SharedReloadableNodeHostOptions,
   "processScopes" | "topologyScope"
-> {}
+>;
 
 export default class ReloadableNodeHost<TContext, TFeatures extends object, TNotification>
   extends SharedReloadableNodeHost<TContext, TFeatures, TNotification> {

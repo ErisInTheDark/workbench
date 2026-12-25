@@ -191,7 +191,7 @@ function visibleContent(stage: HTMLElement) {
     const clips = style.overflowX !== "visible" || style.overflowY !== "visible" || style.contain.includes("paint");
     const inner = clips ? intersect(clip, box) : clip;
     if (element.localName === "iframe") {
-      let doc: Document | null = null;
+      let doc: Document | null;
       try { doc = (element as HTMLIFrameElement).contentDocument; }
       catch { doc = null; }
       if (doc?.documentElement) visit(doc.documentElement, intersect(clip, box), box.left, box.top);

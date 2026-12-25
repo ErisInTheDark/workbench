@@ -78,7 +78,7 @@ export const observationShape = {
   /** `shape` decomposes each record value (e.g. keyed lists inside it); values are still validated whole. */
   record: (value: z.ZodType, shape?: ObservationShape): ObservationShapeNode => ({ kind: "record", value, shape }),
   keyed: <Item>(itemKey: (item: Item) => string, item: z.ZodType, shape?: ObservationShape): ObservationShapeNode => ({
-    kind: "keyed", key: itemKey as (item: never) => string, item, shape,
+    kind: "keyed", key: itemKey, item, shape,
   }),
 };
 

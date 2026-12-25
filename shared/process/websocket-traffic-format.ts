@@ -14,7 +14,7 @@ const ANSI_DIM = "\u001b[2m";
 const ANSI_RESET = "\u001b[0m";
 
 export function boundWebSocketLogText(value: string, limit = 160) {
-  return value.replace(/[\u0000-\u001f\u007f-\u009f]/gu, "").slice(0, limit);
+  return value.replace(/\p{Cc}/gu, "").slice(0, limit);
 }
 
 export function dimWebSocketDetail(value: string) {

@@ -154,7 +154,7 @@ export default class WorkbenchGitPeerState {
     run: (daemon: ReturnType<WorkbenchWorkspaceClient["daemon"]>) => Promise<Omit<WorkbenchGitUpstreamOutcome, "action" | "mode"> | null>) {
     if (this.snapshot.upstreamBusy) return;
     this.publish({ ...this.snapshot, upstreamBusy: { action, mode }, upstreamOutcome: null });
-    let outcome: WorkbenchGitUpstreamOutcome | null = null;
+    let outcome: WorkbenchGitUpstreamOutcome | null;
     try {
       const reported = await run(this.workspace.daemon({ kind: "folder", location: this.location }));
       outcome = reported && { action, mode, ...reported };

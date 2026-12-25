@@ -292,7 +292,7 @@ async function callTool(options: WorkbenchMcpIngressOptions, call: WorkbenchMcpT
   }
   if (step.kind === "result") return step.result;
   const detached = step.call;
-  let outcome: WorkbenchMcpCallOutcome | null = null;
+  let outcome: WorkbenchMcpCallOutcome | null;
   let yielded: { running: Promise<WorkbenchMcpCallOutcome>; shellId: string } | null = null;
   try {
     if (detached.shell) {

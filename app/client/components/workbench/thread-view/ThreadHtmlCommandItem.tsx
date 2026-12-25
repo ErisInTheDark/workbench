@@ -123,7 +123,7 @@ export default function ThreadHtmlCommandItem({ durationMs, operation, output, s
   const result = readResult(operation, structured);
   const page = pageName(operation.target, result);
   let subject = page;
-  let meta: string[] = [];
+  let meta: string[];
   let details: ReactNode = null;
   if (operation.action === "outline") {
     const outline = readHtmlToolResult("outline", structured);

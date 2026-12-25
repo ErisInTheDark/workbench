@@ -15,7 +15,6 @@ import {
 } from "workbench-shared/workbench/git/git-arc-failures";
 import type {
   WorkbenchGitArcLifecycleState,
-  WorkbenchHarnessId,
   WorkbenchThreadGitCommitHistory,
 } from "workbench-shared/workbench/thread/thread-state";
 import PrimaryButton from "../../ui/PrimaryButton";

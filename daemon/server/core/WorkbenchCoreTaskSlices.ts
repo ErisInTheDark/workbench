@@ -3,7 +3,6 @@
  * - default createWorkbenchCoreTaskSlices: build the task slice owner on the core generation's database, subagents, Git arc ingress
  *   and thread state.
  */
-import { logProcess } from "workbench-shared/process/process-log";
 import { WorkbenchThreadIdSchema, WorkbenchTurnIdSchema, type ProjectId, type WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import { isManagedSubagent, type ThreadRuntime } from "workbench-shared/workbench/thread/thread-state";
 import type { ThreadSummaryFacts } from "workbench-shared/workbench/thread/thread-summary";

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { plainProcessLog } from "../../shared/process/process-log.ts";
 import { execFile, spawn } from "node:child_process";
-import { rm, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";

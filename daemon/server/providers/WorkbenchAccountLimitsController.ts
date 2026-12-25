@@ -160,7 +160,7 @@ export default class WorkbenchAccountLimitsController {
     }, (error: unknown) => {
       if (this.disposed) return;
       const failure = (error instanceof Error ? error.message : "Account limits read failed.")
-        .replace(/[\u0000-\u001f\u007f-\u009f]/gu, "").slice(0, 500);
+        .replace(/\p{Cc}/gu, "").slice(0, 500);
       if (!(error instanceof WorkbenchAccountDisconnectedError)) {
         this.options.log({ source: "PROVIDER", subject: `${harness} account limits read`, status: "failed", error });
       }

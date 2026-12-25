@@ -80,5 +80,5 @@ export function applyDaemonWorkspaceObservationDelta(held: HeldDaemonWorkspaceOb
 export function describeObservationRepairs(paths: readonly PropertyKey[][]) {
   return paths.slice(0, 5).map(path => path.map(String).join(".") || "<root>").join(", ")
     .concat(paths.length > 5 ? ` (+${paths.length - 5} more)` : "")
-    .replace(/[\u0000-\u001f\u007f-\u009f]/gu, " ").slice(0, 1_000);
+    .replace(/\p{Cc}/gu, " ").slice(0, 1_000);
 }

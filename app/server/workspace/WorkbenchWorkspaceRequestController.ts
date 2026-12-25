@@ -11,13 +11,13 @@ import {
 import type { PresentationSnapshot } from "workbench-shared/state/workbench-presentation-state";
 import { diffObservationValue } from "workbench-shared/workbench/workspace/observation-patch";
 import {
-  projectSidebarRow, projectSidebarRowSnapshot, type WorkbenchThreadSidebarRowSnapshot,
+  projectSidebarRowSnapshot, type WorkbenchThreadSidebarRowSnapshot,
 } from "workbench-shared/workbench/thread/thread-sidebar-row";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import type { DaemonId, ProjectId } from "workbench-shared/workbench/identity";
 import { ThreadReferenceSchema } from "workbench-shared/workbench/identity";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
-import type { WorkbenchProjectThreadSidebars, WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-state";
+import type { WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-state";
 import type { LocatedThreadSummary } from "workbench-shared/workbench/thread/thread-summary";
 import type { WorkbenchDraftLaunchStage } from "workbench-shared/workbench/thread/thread-launch";
 import { ThreadNetworkAccess } from "workbench-shared/workbench/network/network-access";
@@ -60,8 +60,8 @@ import {
   type WorkspaceTranscriptDemandResult, type WorkspaceTranscriptDemandTarget,
 } from "workbench-shared/workbench/workspace/workspace-commands";
 import {
-  workbenchTranscriptOperations, conformWorkbenchTranscriptUpdated, conformWorkbenchTranscriptStreamed,
-  type WorkbenchTranscriptItemSpan, type WorkbenchTranscriptUpdatedParams, type WorkbenchTranscriptStreamedParams,
+  workbenchTranscriptOperations,
+  type WorkbenchTranscriptItemSpan,
 } from "workbench-shared/workbench/database/transcript/workbench-transcript-contract";
 
 /** One island read: as much as one reservoir refill, so a place fills in a single step. */
@@ -1558,7 +1558,7 @@ export default class WorkbenchWorkspaceRequestController {
 
   private failure(error: unknown) {
     return (error instanceof Error ? error.message : "Workspace query failed.")
-      .replace(/[\u0000-\u001f\u007f-\u009f]/gu, "").slice(0, 512);
+      .replace(/\p{Cc}/gu, "").slice(0, 512);
   }
 
   private releaseVoice(sessionId: string) {

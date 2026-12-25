@@ -180,7 +180,7 @@ export class GitArcProposalAlreadyCommittedError extends Error {
 }
 
 function boundedMessage(value: string) {
-  const sanitise = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f]/gu, " ").replace(/\s+/gu, " ").trim();
+  const sanitise = (text: string) => text.replace(/\p{Cc}/gu, " ").replace(/\s+/gu, " ").trim();
   const normalized = sanitise(value);
   if (!normalized) return "The Git arc operation was rejected.";
   if (normalized.length <= 4_000) return normalized;
@@ -554,7 +554,7 @@ export function parseGitArcFailureReceipt(output: string) {
 }
 
 export function parseGitArcFailureEnvelope(
-  value: string | unknown,
+  value: unknown,
   onRejectedFailure?: (error: z.ZodError) => void,
 ) {
   try {

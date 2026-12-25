@@ -30,7 +30,7 @@ import { createHomeThreadRoute, createLogicalThreadRoute, isWorkbenchThreadTarge
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import { isDaemonProject } from "workbench-shared/workbench/project/workbench-project-projection";
 import type {
-  WorkspaceThreadPlacement, WorkspaceThreadPlacementItem,
+  WorkspaceThreadPlacement,
 } from "workbench-shared/workbench/workspace/workspace-observation";
 import {
   getWorkbenchHomeFolderKey,
@@ -452,7 +452,7 @@ export default function WorkbenchThreadList ({
     isWorkbenchThreadTargetSelected(targetForRowEntry(homeEntry), currentTarget));
   const focusRow = (event: ReactKeyboardEvent<HTMLAnchorElement>, threadKey: string) => {
     const index = navigableEntries.findIndex(entry => entry.threadKey === threadKey);
-    let next = index;
+    let next: number;
     if (event.key === "ArrowDown") next = Math.min(navigableEntries.length - 1, index + 1);
     else if (event.key === "ArrowUp") next = Math.max(0, index - 1);
     else if (event.key === "Home") next = 0;

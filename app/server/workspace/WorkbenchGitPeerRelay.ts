@@ -30,7 +30,7 @@ export class GitPeerUnsupportedError extends Error {
 }
 
 function bounded(text: string) {
-  return text.replace(/[\u0000-\u001f\u007f-\u009f]/gu, " ").slice(0, 512);
+  return text.replace(/\p{Cc}/gu, " ").slice(0, 512);
 }
 
 export default class WorkbenchGitPeerRelay {

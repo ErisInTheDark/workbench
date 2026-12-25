@@ -3,8 +3,6 @@
  */
 
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
-import path from "node:path";
 import test from "node:test";
 
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
@@ -111,8 +109,7 @@ async function createThreadReadHarness(
 }
 
 test("stable Codex bridge delegates subagent requests through the current feature owner", async () => {
-  const temporary = await WorkbenchTemporaryDirectory.create("workbench-codex-project-catalog-");
-  const storageRoot = temporary.path;
+  await WorkbenchTemporaryDirectory.create("workbench-codex-project-catalog-");
   const delegatedTo: string[] = [];
   let currentOwner = "alpha";
   const bridge = new CodexStdioBridge({

@@ -28,7 +28,7 @@ export interface ReloadableNodeRuntimeDrainPending {
 export interface ReloadableNodeHandoff {
   waitForIdle(): Promise<void>;
   expire(): void;
-  detach(): Promise<unknown> | unknown;
+  detach(): unknown;
   /** After failed resume, quiesce remaining resources for fresh replacement without restoring service health. */
   retryDetach?(): ReturnType<ReloadableNodeHandoff["detach"]>;
   resume(): Promise<void> | void;
@@ -44,7 +44,7 @@ export interface ReloadableNodeInstance<TObjects extends object, TNotification> 
   beginHandoff?(replacement: { isReplacing(scope: string): boolean }): ReloadableNodeHandoff;
   beginRuntimeDrain?(): void;
   captureReloadState?(): unknown;
-  detachForReload?(replacement: { isReplacing(scope: string): boolean }): Promise<unknown> | unknown;
+  detachForReload?(replacement: { isReplacing(scope: string): boolean }): unknown;
   dispose(reportPhase?: (phase: string) => void): Promise<void> | void;
   expireRuntimeDrain?(): void;
   listRuntimeDrainPending?(): readonly ReloadableNodeRuntimeDrainPending[];

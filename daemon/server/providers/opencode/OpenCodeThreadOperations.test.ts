@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  NativeThreadIdSchema, NativeTurnIdSchema, ProjectIdSchema, WorkbenchItemIdSchema,
+  NativeThreadIdSchema, NativeTurnIdSchema, ProjectIdSchema,
   WorkbenchThreadIdSchema, WorkbenchTurnIdSchema,
 } from "workbench-shared/workbench/identity";
 import OpenCodeThreadOperations, { type OpenCodeThreadOperationsOptions } from "./OpenCodeThreadOperations";
@@ -801,7 +801,7 @@ test("browse screenshot delivers the marked image as a steer into the live turn"
   const owner = operations({
     session: {
       prompt: async (input: never) => {
-        prompts.push(input as never);
+        prompts.push(input);
         return { id: "inbox", sessionID: nativeThreadId, time: { created: 3 }, type: "user" };
       },
     },

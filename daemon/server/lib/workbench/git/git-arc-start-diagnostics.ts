@@ -60,7 +60,7 @@ export class GitArcStartDiagnosticError extends Error {
 }
 
 function boundedText(value: string, length = 160) {
-  return value.replace(/[\u0000-\u001f\u007f-\u009f]/gu, "?").trim().slice(0, length);
+  return value.replace(/\p{Cc}/gu, "?").trim().slice(0, length);
 }
 
 function code(value: string, length = 160) {

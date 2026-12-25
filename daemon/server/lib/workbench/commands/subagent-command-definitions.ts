@@ -30,16 +30,10 @@ function refineTargets({ names = [], threadIds = [] }: { names?: string[]; threa
     context.addIssue({ code: "custom", message: "Name targets must be unique ignoring case." });
   }
 }
-const targetsSchema = z.object(targetFields).strict().superRefine(refineTargets);
 
 function requireCallerThreadId(callerThreadId: string | null) {
   if (!callerThreadId) throw new Error("A managed Workbench thread identity is required.");
   return callerThreadId;
-}
-
-function parseTargets(args: string[]) {
-  const flags = new WorkbenchAgentCommandFlags(args, { repeatable: ["--id", "--name"] });
-  return { names: flags.repeated("--name"), threadIds: flags.repeated("--id") };
 }
 
 function targetsBody(input: { names?: string[]; threadIds?: string[] }) {

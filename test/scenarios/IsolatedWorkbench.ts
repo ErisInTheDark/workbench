@@ -37,7 +37,7 @@ import WorkbenchWorkspaceClient from "../../app/client/workbench/app/WorkbenchWo
 import WorkbenchPresentationClient from "../../app/client/workbench/state/WorkbenchPresentationClient";
 import { DaemonIdSchema, DraftIdSchema, ProjectIdSchema, ThreadReferenceSchema, type DaemonId } from "../../shared/workbench/identity";
 import { workspaceCommandRoutes, type WorkspaceCommandMethod } from "../../shared/workbench/workspace/workspace-commands";
-import WorkbenchDaemonClient, { WorkbenchDaemonRequestError } from "../../shared/workbench/daemon/WorkbenchDaemonClient";
+import WorkbenchDaemonClient from "../../shared/workbench/daemon/WorkbenchDaemonClient";
 import WorkbenchTranscriptClient from "../../app/client/workbench/database/transcript/WorkbenchTranscriptClient";
 import { workbenchTranscriptNotifications } from "../../shared/workbench/database/transcript/workbench-transcript-contract";
 import type { WorkbenchComposerProfile, WorkbenchComposerProfileTargetSelection } from "../../shared/types";
@@ -316,7 +316,7 @@ export default class IsolatedWorkbench {
       try {
         await removeIsolatedWorkbenchWorkspace(fixtures, root, codexIdentity);
       } catch (cleanupError) {
-        throw new AggregateError([error, cleanupError], `Scenario setup and cleanup failed; retained workspace: ${root}`);
+        throw new AggregateError([error, cleanupError], `Scenario setup and cleanup failed; retained workspace: ${root}`, { cause: cleanupError });
       }
       throw error;
     }
@@ -865,7 +865,7 @@ stream_max_retries = 0
       const finish = (error?: unknown) => {
         this.observers.delete(check);
         signal.removeEventListener("abort", abort);
-        error ? reject(error) : resolve();
+        if (error) reject(error); else resolve();
       };
       const check = () => { try { if (predicate()) finish(); } catch (error) { finish(error); } };
       const abort = () => finish(signal.reason);

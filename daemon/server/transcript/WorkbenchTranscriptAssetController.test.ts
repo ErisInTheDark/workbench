@@ -3,9 +3,7 @@
  * - No production exports; tests protect transcript asset validation, immutable delivery, and missing-file behavior.
  */
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
-import path from "node:path";
 import { test } from "node:test";
 import Database from "better-sqlite3";
 
@@ -57,7 +55,6 @@ async function request(controller: WorkbenchTranscriptAssetController, url: stri
 
 test("transcript assets enforce the allowlist and serve immutable typed bytes", async () => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-transcript-asset-");
-  const root = temporary.path;
   const threadId = "dGhyZWFk";
   const asset = `${"a".repeat(64)}.png`;
   const controller = new WorkbenchTranscriptAssetController({

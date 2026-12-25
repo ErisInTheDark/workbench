@@ -25,7 +25,6 @@ import {
   WorkspaceNetworkApproveResultSchema, WorkspaceNetworkRevokeResultSchema,
   type WorkspaceCommandMethod, type WorkspaceNetworkRevoke,
 } from "workbench-shared/workbench/workspace/workspace-commands";
-import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import type { DaemonId } from "workbench-shared/workbench/identity";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import { z } from "workbench-shared/schema";
@@ -649,7 +648,7 @@ export default class WorkbenchWorkspaceClient {
 
   private warn(message: string, error: unknown) {
     console.warn(message, (error instanceof Error ? error.message : "Unexpected failure.")
-      .replace(/[\u0000-\u001f\u007f-\u009f]/gu, "").slice(0, 512));
+      .replace(/\p{Cc}/gu, "").slice(0, 512));
   }
 
   private notify(notification: Notification) {

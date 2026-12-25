@@ -222,7 +222,7 @@ export async function killProcessTreeAsync(pid: number | undefined, options: Pro
     try {
       await runWindowsTreeKillCommand("powershell.exe", windowsPowerShellTreeKillArgs(pid), spawnProcess);
     } catch (fallbackError) {
-      throw new AggregateError([taskkillError, fallbackError], `Owned process tree ${pid} could not be retired.`);
+      throw new AggregateError([taskkillError, fallbackError], `Owned process tree ${pid} could not be retired.`, { cause: fallbackError });
     }
   }
 }

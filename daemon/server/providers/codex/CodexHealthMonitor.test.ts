@@ -3,8 +3,6 @@
  */
 
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
-import path from "node:path";
 import test from "node:test";
 
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
@@ -77,8 +75,7 @@ test("a retired probe cannot affect resumed monitoring", async (context) => {
 
 test("health requests use their deadline without waiting behind another internal response", async (context) => {
   context.mock.timers.enable({ apis: ["setTimeout"] });
-  const temporary = await WorkbenchTemporaryDirectory.create("workbench-codex-health-deadline-");
-  const storageRoot = temporary.path;
+  await WorkbenchTemporaryDirectory.create("workbench-codex-health-deadline-");
   const sentRequests: JsonRpcRequest[] = [];
   const bridge = new CodexStdioBridge({
     appServer: { send: (message: unknown) => sentRequests.push(message as JsonRpcRequest) } as unknown as CodexAppServer,

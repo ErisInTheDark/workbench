@@ -145,7 +145,7 @@ test("a plan written within a day of the previous one trims nothing", { skip: !g
   };
   const old = await checkpoint("old", "arc", hours(300), null);
   const recentPlan = await checkpoint("recent-plan", "plan", hours(20), old);
-  const written = await checkpoint("written", "plan", 0, recentPlan);
+  await checkpoint("written", "plan", 0, recentPlan);
 
   assert.equal(await new GitArcRetentionController(resolve).trimFinishedArcs({ now, repository, threadId }), 0);
 });

@@ -329,7 +329,7 @@ export default class WorkbenchAppStateRepository {
   }
 
   #execute(statements: readonly WorkbenchDatabaseMutation[]) {
-    const database = this.#requireDatabase();
+    this.#requireDatabase();
     return statements.reduce((changes, statement) => {
       const compiled = compileWorkbenchDatabaseStatement(appStateTableInventory, statement);
       return changes + this.#prepare(compiled.sql).run(...compiled.parameters).changes;

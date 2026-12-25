@@ -10,7 +10,6 @@
 import { Fragment, useMemo, useRef, type ReactNode, type Ref } from "react";
 
 import type {
-  ThreadPayload,
   WorkbenchBrowseResultEntry,
   WorkbenchSubagentSummary,
 } from "workbench-shared/types";

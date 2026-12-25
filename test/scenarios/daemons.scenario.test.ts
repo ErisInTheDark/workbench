@@ -53,7 +53,7 @@ function turn({ incoming = [], steps = [], subagent = false, text }: {
 }): FakeThreadAction[] {
   const completion = subagent ? SCENARIO_SUBAGENT_COMPLETION : { ...SCENARIO_COMPLETION, ...TOP_LEVEL };
   const [first, ...rest] = [...steps, { tool: { nameSuffix: "thread_state", arguments: completion } }, { text }] as FakeThreadAction[];
-  return [incoming.length ? { ...first!, requiredPromptText: incoming } : first!, ...rest];
+  return [incoming.length ? { ...first, requiredPromptText: incoming } : first, ...rest];
 }
 
 /** What each answered call of `tool` returned, oldest first, read from the thread's durable transcript. */

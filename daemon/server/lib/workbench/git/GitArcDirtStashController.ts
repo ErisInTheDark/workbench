@@ -248,7 +248,7 @@ export default class GitArcDirtStashController {
           await repository.updateRefs(updates, deletes);
         } catch (error) {
           try { await restoreFiles(); } catch (compensation) {
-            throw new AggregateError([error, compensation], "Dirt stash failed and worktree compensation also failed.");
+            throw new AggregateError([error, compensation], "Dirt stash failed and worktree compensation also failed.", { cause: compensation });
           }
           throw error;
         }

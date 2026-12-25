@@ -92,7 +92,7 @@ export async function readWorkbenchBusyLeases(dataRoot, { alive = isAlive } = {}
     let text;
     try { text = await fs.promises.readFile(path.join(busyDirectory(dataRoot), name), "utf8"); }
     catch (error) { if (error.code === "ENOENT") continue; throw error; }
-    let value = null;
+    let value;
     try { value = JSON.parse(text); } catch { value = null; }
     const valid = value && value.holder === holder && value.pid === pid && Array.isArray(value.reasons)
       && value.reasons.every(reason => typeof reason === "string") && Number.isSafeInteger(value.updatedAt);

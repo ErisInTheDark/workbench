@@ -2,7 +2,7 @@
  * No production exports. Tests protect mandatory node readiness, transcript registration, recovery, and worker closure.
  */
 import assert from "node:assert/strict";
-import { access, mkdtemp, rm } from "node:fs/promises";
+import { access } from "node:fs/promises";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import { join } from "node:path";
 import { after, before, test } from "node:test";

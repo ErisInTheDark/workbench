@@ -3,7 +3,6 @@
  * demands, trailing changes, failures and retirement.
  */
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
 import WorkbenchTemporaryDirectory from "../../shared/WorkbenchTemporaryDirectory";
 import path from "node:path";
 import test from "node:test";

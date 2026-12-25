@@ -77,7 +77,7 @@ export default class WorkbenchAgentContextController {
     }
     if (!held.length) this.#held.delete(target.threadId);
     for (const source of this.options.sources) {
-      const label = source.id.replace(/[\u0000-\u001f\u007f-\u009f]/gu, "?").slice(0, 80);
+      const label = source.id.replace(/\p{Cc}/gu, "?").slice(0, 80);
       let contributions: readonly WorkbenchAgentContextContribution[];
       try {
         contributions = await source.collect(target, trigger, signal);

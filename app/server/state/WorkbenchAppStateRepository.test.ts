@@ -414,7 +414,7 @@ for (const rejectCheckpoint of [false, true]) {
   });
 }
 
-test("repositories sharing one data root reopen the same app state", async context => {
+test("repositories sharing one data root reopen the same app state", async () => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-installation-state-");
   const directory = temporary.path;
   const dataRootPath = path.join(directory, "data");

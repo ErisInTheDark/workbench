@@ -94,10 +94,10 @@ export async function resolveNativeReference(owners: NativeThreadStateIdentityOw
     return thread;
   } catch (cause) {
     const context = Object.fromEntries(Object.entries(input).map(([key, value]) => [
-      key, value.replace(/[\u0000-\u001f\u007f-\u009f]/gu, "").slice(0, 160),
+      key, value.replace(/\p{Cc}/gu, "").slice(0, 160),
     ]));
     const detail = (cause instanceof Error ? cause.message : "Identity lookup failed")
-      .replace(/[\u0000-\u001f\u007f-\u009f]/gu, "").slice(0, 500);
+      .replace(/\p{Cc}/gu, "").slice(0, 500);
     throw new Error(`Thread identity projection ${JSON.stringify(context)}: ${detail}`, { cause });
   }
 }

@@ -195,7 +195,7 @@ export default class WorkbenchGitIntegration {
         await repository.checkoutTreeTransition(plan.newHead, plan.oldHead);
       } catch (rollbackError) {
         throw new AggregateError([publicationError, rollbackError],
-          "Integration ref publication failed and the worktree could not be restored.");
+          "Integration ref publication failed and the worktree could not be restored.", { cause: rollbackError });
       }
       throw publicationError;
     }

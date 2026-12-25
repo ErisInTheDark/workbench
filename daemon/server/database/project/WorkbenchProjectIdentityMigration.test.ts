@@ -1,7 +1,6 @@
 /* No exports. Protect backed-up identity conversion, split-owner recovery and conflict preservation. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtemp, rm } from "node:fs/promises";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import path from "node:path";
 import { captureTestOutput } from "../../../../test/capture-test-output.mts";

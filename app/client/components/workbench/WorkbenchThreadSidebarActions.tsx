@@ -5,9 +5,9 @@
  */
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 
-import type { WorkbenchHarness, WorkbenchLogicalThreadRow } from "workbench-shared/types";
+import type { WorkbenchLogicalThreadRow } from "workbench-shared/types";
 import type { WorkbenchThreadRowDragPayload } from "../../workbench/layout/workbench-drag";
 import { copyIdMenuItem } from "./copy-id-menu-item";
 import type { WorkbenchThreadDisplaySection } from "workbench-shared/workbench/thread/thread-display-order";
@@ -18,13 +18,9 @@ import {
   getThreadSidebarGroup,
   isWorkbenchThreadSettlementAvailable,
   isWorkbenchThreadSnoozeAvailable,
-  type WorkbenchPinnedThreadSummaryEntry,
   type WorkbenchThreadPriority,
   type WorkbenchThreadTarget,
 } from "workbench-shared/workbench/thread/thread-state";
-import type {
-  WorkbenchThreadSidebarRow as WorkbenchThreadSidebarEntry,
-} from "workbench-shared/workbench/thread/thread-sidebar-row";
 import { getThreadStopIntent, type ThreadRowAction } from "./thread-row-actions";
 import { isLaunchingDraftEntry, isPinnedDraftSummaryEntry, type ThreadListEntry } from "./thread-entry-presentation";
 import {

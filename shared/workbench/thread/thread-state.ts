@@ -128,7 +128,7 @@ export const WorkbenchComposerProfileSlotInputSchema = z.preprocess(withoutLegac
 ]));
 
 type JsonPrimitive = null | boolean | number | string;
-interface JsonArray extends Array<JsonValue> {}
+type JsonArray = Array<JsonValue>;
 interface JsonObject { [key: string]: JsonValue }
 type JsonValue = JsonPrimitive | JsonArray | JsonObject;
 const JsonValueSchema: z.ZodType<JsonValue> = z.lazy(() => z.union([

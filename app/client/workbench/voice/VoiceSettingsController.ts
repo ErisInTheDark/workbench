@@ -119,7 +119,7 @@ export default class VoiceSettingsController {
         const result = await this.daemon.models.list(harness);
         if (this.disposed || revision !== this.catalogueRevision) return;
         this.publish({ catalogues: { ...this.snapshot.catalogues, [harness]: result.data.filter(model => !model.hidden) } });
-      } catch (error) {
+      } catch {
         if (this.disposed || revision !== this.catalogueRevision) return;
         console.warn(`[voice] ${harness} model catalogue could not load`);
       }

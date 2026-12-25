@@ -1,6 +1,5 @@
 /* No production exports. Tests protect revisioned preferences, app-state mutation and structured draft hydration. */
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
 import WorkbenchTemporaryDirectory from "../../../shared/WorkbenchTemporaryDirectory";
 import path from "node:path";
 import { test, type TestContext } from "node:test";

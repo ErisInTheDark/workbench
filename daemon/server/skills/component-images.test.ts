@@ -35,10 +35,10 @@ test("public images in img src and style url() become data URLs, and failed or n
   assert.equal(json.includes("https://"), false, "no remote URL survives");
   assert.equal(fetched.filter(url => url.endsWith("avatar.png")).length, 1, "a repeated image is fetched once");
   const [avatar, page, missing, background] = (inlined.props.children as { props: Record<string, unknown> }[]);
-  assert.equal(avatar!.props.src, `data:image/png;base64,${PNG.toString("base64")}`);
-  assert.equal(page!.props.src, undefined, "bytes decide the type, not the name");
-  assert.equal(missing!.props.alt, "missing");
-  assert.match(JSON.stringify(background!.props.style), /data:image\/png;base64/u);
+  assert.equal(avatar.props.src,`data:image/png;base64,${PNG.toString("base64")}`);
+  assert.equal(page.props.src,undefined, "bytes decide the type, not the name");
+  assert.equal(missing.props.alt,"missing");
+  assert.match(JSON.stringify(background.props.style), /data:image\/png;base64/u);
   assert.deepEqual(readThreadComponentTree(inlined), inlined, "the inlined tree passes the strict check");
 });
 

@@ -11,7 +11,6 @@
  */
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { resolveQuestionnaireHistoryItemId } from "workbench-shared/workbench/thread/thread-questionnaire-identity";
-import { resolveSteerTranscriptSourceId } from "workbench-shared/workbench/thread/thread-steer-history";
 import { WorkbenchPermissionSubject } from "workbench-shared/workbench/thread/thread-permission-subject";
 export { resolveSteerTranscriptSourceId } from "workbench-shared/workbench/thread/thread-steer-history";
 import type {
@@ -31,8 +30,7 @@ import type {
   WorkbenchTranscriptItemTransformContext,
 } from "./workbench-transcript-transform-registry.ts";
 
-export interface WorkbenchInteractionTransform extends WorkbenchTranscriptItemTransform {
-}
+export type WorkbenchInteractionTransform = WorkbenchTranscriptItemTransform;
 
 export function resolveQuestionnaireTranscriptSourceId(entry: WorkbenchQuestionnaireHistoryEntry) {
   return resolveQuestionnaireHistoryItemId(entry);

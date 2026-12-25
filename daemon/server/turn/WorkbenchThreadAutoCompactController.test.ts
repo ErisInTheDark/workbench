@@ -4,7 +4,6 @@ import { test } from "node:test";
 import { THREAD_AUTO_COMPACT_DEFAULTS, type ThreadAutoCompactCause, type ThreadAutoCompactRules } from "workbench-shared/workbench/settings/thread-auto-compact";
 import type { ThreadPayload } from "workbench-shared/types";
 import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
-import type WorkbenchProvider from "../providers/WorkbenchProvider";
 import WorkbenchThreadAdmissionController from "../thread/WorkbenchThreadAdmissionController";
 import WorkbenchThreadAutoCompactController, {
   type QueuedMessageDelivery, type ThreadAutoCompactEvidence,

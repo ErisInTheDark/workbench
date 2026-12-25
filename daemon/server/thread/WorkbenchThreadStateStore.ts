@@ -27,7 +27,7 @@ export interface WorkbenchThreadStatePersistence {
   writeChanges(projectId: ProjectId, changes: Omit<WorkbenchThreadStateCommit, "projectId">): Promise<void>;
   readNextArchiveEligibility(): Promise<number | null>;
   readArchiveEligible(activeBefore: number): Promise<Array<{ projectId: ProjectId; record: WorkbenchThreadStateRecord }>>;
-  readProject(projectId: ProjectId): Promise<unknown | null>;
+  readProject(projectId: ProjectId): Promise<unknown>;
   readTitleHistories(projectId: ProjectId): Promise<WorkbenchStoredThreadTitleHistory[]>;
   /** Permanent accepted commits of just these threads; project reads never carry them. */
   readGitCommits(threadIds: readonly WorkbenchThreadId[]): Promise<Array<{ commits: WorkbenchThreadGitCommit[]; threadId: WorkbenchThreadId }>>;

@@ -69,7 +69,7 @@ interface ThreadAutoCompactDecision {
 interface ObservedThread {
   revision: number;
   target: ThreadAutoCompactTarget;
-  timer: unknown | null;
+  timer: unknown;
   /** Undefined until first decided. */
   cause: ThreadAutoCompactCause | null | undefined;
 }

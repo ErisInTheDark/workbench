@@ -92,7 +92,7 @@ interface Source {
 }
 
 function bounded(error: unknown) {
-  return (error instanceof Error ? error.message : String(error)).replace(/[\u0000-\u001f\u007f-\u009f]/gu, " ").slice(0, 1024);
+  return (error instanceof Error ? error.message : String(error)).replace(/\p{Cc}/gu, " ").slice(0, 1024);
 }
 
 function where(peer: Pick<GitArcMirrorPeer, "hostname" | "rootPath">) {

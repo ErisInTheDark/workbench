@@ -10,11 +10,11 @@ import { formatProcessLog } from "../process/process-log.ts";
 export const WorkbenchDatabaseDiagnosticEventSchema = z.object({
   source: z.literal("database"),
   operation: z.string().min(1).transform(value =>
-    value.replace(/[\u0000-\u001f\u007f-\u009f]/gu, "").slice(0, 64)),
+    value.replace(/\p{Cc}/gu, "").slice(0, 64)),
   phase: z.enum(["pending", "progress", "completed", "warning"]),
   level: z.enum(["info", "warn"]),
   detail: z.string().transform(value =>
-    value.replace(/[\u0000-\u001f\u007f-\u009f]/gu, "").slice(0, 500)),
+    value.replace(/\p{Cc}/gu, "").slice(0, 500)),
   elapsedMs: z.number().finite().nonnegative().nullable(),
   progress: z.object({
     completed: z.number().finite().nonnegative(),

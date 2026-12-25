@@ -113,7 +113,7 @@ function fieldLines(field: HistoryField, preview: boolean, cwd?: string) {
     return [`|${suffix}`, ...value.replace(/\r\n?/gu, "\n").split("\n").map(line => `  ${line}`)];
   }
   // Quote only ambiguous scalars, retaining the distinction from null, booleans and numbers.
-  const scalar = !value || value.trim() !== value || /^(?:null|true|false|[-+]?\d|[{}\[\]"'|])/u.test(value)
+  const scalar = !value || value.trim() !== value || /^(?:null|true|false|[-+]?\d|[{}[\]"'|])/u.test(value)
     ? JSON.stringify(value) : value;
   return [`${scalar}${suffix}`];
 }

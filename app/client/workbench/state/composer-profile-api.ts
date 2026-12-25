@@ -5,7 +5,7 @@
  * - createComposerProfilePersistence: create the daemon-backed composer-profile persistence adapter.
  * - createComposerProfileTargetPersistence: read daemon targets, app drafts, and same-daemon folder-default fallbacks.
  */
-import type { WorkbenchComposerProfile, WorkbenchComposerProfileMutation, WorkbenchComposerProfileStorePayload, WorkbenchComposerProfileTargetSelection } from "workbench-shared/types";
+import type { WorkbenchComposerProfileMutation, WorkbenchComposerProfileStorePayload, WorkbenchComposerProfileTargetSelection } from "workbench-shared/types";
 import type { WorkbenchComposerProfileSlot } from "workbench-shared/types";
 import type WorkbenchDaemonClient from "workbench-shared/workbench/daemon/WorkbenchDaemonClient";
 import type { DaemonId } from "workbench-shared/workbench/identity";

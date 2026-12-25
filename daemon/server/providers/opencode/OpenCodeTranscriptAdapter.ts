@@ -214,7 +214,7 @@ function userContent(user: SessionMessageUser, metadata: WorkbenchMessageMetadat
 
 function messageItems(message: SessionMessageInfo): OpenCodeTranslatedItem[] {
   if (message.type === "user") {
-    const user = message as SessionMessageUser;
+    const user = message;
     const metadata = workbenchMetadata(user);
     if (metadata?.delivery === "steer") {
       return [{
@@ -243,7 +243,7 @@ function messageItems(message: SessionMessageInfo): OpenCodeTranslatedItem[] {
     }];
   }
   if (message.type !== "assistant") return [];
-  const assistant = message as SessionMessageAssistant;
+  const assistant = message;
   let reasoningOrdinal = 0;
   let textOrdinal = 0;
   return assistant.content.flatMap((part): OpenCodeMessageItem[] => {

@@ -59,7 +59,7 @@ interface Entry {
 const peerKey = (peer: GitPeerAddress) => `${peer.daemonId}/${peer.projectId}`;
 
 function bounded(error: unknown) {
-  return (error instanceof Error ? error.message : "Peer sync failed.").replace(/[\u0000-\u001f\u007f-\u009f]/gu, " ").slice(0, 512);
+  return (error instanceof Error ? error.message : "Peer sync failed.").replace(/\p{Cc}/gu, " ").slice(0, 512);
 }
 
 export default class WorkbenchGitPeerSync {

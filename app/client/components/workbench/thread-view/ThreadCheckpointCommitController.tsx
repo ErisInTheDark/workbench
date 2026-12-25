@@ -5,10 +5,8 @@
  */
 "use client";
 
-import { defaultProviderKey } from "workbench-shared/workbench/provider/provider-registrations";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 
-import type { WorkbenchHarness } from "workbench-shared/types";
 import type { GitArcProposalCommitEntry, GitCheckpointProposal } from "workbench-shared/workbench/git/checkpoint-contracts";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import {

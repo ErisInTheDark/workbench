@@ -8,7 +8,6 @@
 import { randomUUID } from "node:crypto";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchHarness, WorkbenchSendThreadMessageOptions } from "workbench-shared/types";
-import type { UserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { areWorkbenchAgentPathsEqual } from "workbench-shared/workbench/agent-paths";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import { createComposerReferenceMessage } from "workbench-shared/workbench/thread/composer-reference";

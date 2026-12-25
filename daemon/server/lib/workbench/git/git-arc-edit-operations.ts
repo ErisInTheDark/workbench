@@ -74,7 +74,7 @@ function compile(pattern: string, flags: string, label: string) {
   try {
     return new RegExp(pattern, flags);
   } catch (error) {
-    throw new Error(`Invalid ${label} regex ${JSON.stringify(pattern)}: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`Invalid ${label} regex ${JSON.stringify(pattern)}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }
 }
 

@@ -154,7 +154,7 @@ test("saving roots validates the whole list and replaces watchers without partia
     },
     persistence: {
       readRetainedProjectCatalog: async () => reconciledProjects([]),
-      reconcileProjectCatalog: async discovery => reconciledProjects([]),
+      reconcileProjectCatalog: async () => reconciledProjects([]),
       readProjectAliases: async () => [],
       resolveProjectIdentity: async value => fixtureIdentitySchemas.ProjectIdSchema.parse(value),
       settleProjectIcon: async () => true,

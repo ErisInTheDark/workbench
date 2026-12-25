@@ -1,6 +1,6 @@
 /* No exports. Tests protect claim/explicit-input boundaries, the identity-less full suite, previews and failure propagation. */
 import assert from "node:assert/strict";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import WorkbenchTemporaryDirectory from "../shared/WorkbenchTemporaryDirectory";
 import { fileURLToPath } from "node:url";

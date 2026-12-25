@@ -72,7 +72,7 @@ export default class WorkbenchNavigationController {
     this.operation?.abort(new Error("Navigation superseded."));
     const operation = new AbortController();
     this.operation = operation;
-    let result: WorkbenchRouteLoadResult = { ok: false };
+    let result: WorkbenchRouteLoadResult;
     const generation = this.snapshot.generation + 1;
     this.publish({
       ...this.snapshot, error: null, generation, phase: "loading", route,

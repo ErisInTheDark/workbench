@@ -147,7 +147,7 @@ export default class WorkbenchAppReloadOrchestrator {
           if (this.state.operation.phase !== "restarting") this.publish({ ...IDLE_DEVICE_RELOAD_OPERATION });
         } catch (error) {
           const message = (error instanceof Error ? error.message : "Reload or update failed.")
-            .replace(/[\u0000-\u001f\u007f-\u009f]/gu, "").slice(0, 500);
+            .replace(/\p{Cc}/gu, "").slice(0, 500);
           this.publish({ ...this.state.operation, phase: "failed", error: message });
           this.ports.log({ source: "RELOAD", subject: "reload or update", status: "failed", error });
         } finally {

@@ -124,7 +124,7 @@ export function denyCodexApplyPatch(reason: string, systemMessage?: string): Cod
     hookSpecificOutput: {
       hookEventName: "PreToolUse",
       permissionDecision: "deny",
-      permissionDecisionReason: reason.replace(/[\u0000-\u001f\u007f-\u009f]/gu, " ").replace(/\s+/gu, " ").trim().slice(0, 500),
+      permissionDecisionReason: reason.replace(/\p{Cc}/gu, " ").replace(/\s+/gu, " ").trim().slice(0, 500),
     },
   };
 }

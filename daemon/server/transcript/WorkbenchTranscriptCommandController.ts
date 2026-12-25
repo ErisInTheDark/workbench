@@ -148,7 +148,7 @@ export default class WorkbenchTranscriptCommandController {
         .replace(/(["'`])[\s\S]*?\1/gu, "[value]")
         .replace(/\b[A-Za-z]:[\\/][^\r\n]*/gu, "[path]")
         .replace(/(^|\s)\/[^\r\n]*/gu, "$1[path]")
-        .replace(/[\u0000-\u001f\u007f-\u009f]/gu, " ").slice(0, 500);
+        .replace(/\p{Cc}/gu, " ").slice(0, 500);
       logProcess({ source: "TRANSCRIPT", subject: `stored ${query.action} query`, status: "failed", error: detail });
       return new Response("Stored transcript query failed. The owning database/command logs contain the failure boundary.\n", { status: 500 });
     }

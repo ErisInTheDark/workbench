@@ -1,7 +1,6 @@
 /* No production exports. Exercise browser state against real SQLite and binary attachment admission. */
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import fs from "node:fs/promises";
 import WorkbenchTemporaryDirectory from "../../../../shared/WorkbenchTemporaryDirectory";
 import path from "node:path";
 import { createServer } from "node:http";

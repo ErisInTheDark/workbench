@@ -119,7 +119,7 @@ function normalizeBrowseResultEntry(value: JsonValue): WorkbenchBrowseResultEntr
   }
 
   return {
-    action: action as WorkbenchBrowseResultEntry["action"],
+    action,
     actionIndex,
     assetUrl: assetUrl ?? null,
     commandItemId: readString(value, "commandItemId"),

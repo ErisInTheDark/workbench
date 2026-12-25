@@ -66,7 +66,7 @@ test("admitted non-Codex calls use their own WB identity and only admitted permi
 async function exitCodeOf(command: readonly string[]) {
   const [executable, ...args] = command;
   return await new Promise<number | null>((resolve, reject) => {
-    spawn(executable!, args, { stdio: "ignore", windowsHide: true }).once("error", reject).once("exit", resolve);
+    spawn(executable, args, { stdio: "ignore", windowsHide: true }).once("error", reject).once("exit", resolve);
   });
 }
 

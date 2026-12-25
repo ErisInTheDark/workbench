@@ -206,7 +206,7 @@ export async function runBrowseRecording(command: WorkbenchBrowseAgentCommand, c
   const summarize = driverCommand ? SUMMARIES[driverCommand] : undefined;
   if ((!isSnapshot && !summarize) || isStart(command)) return await run(command);
   const startedAt = Date.now();
-  let target: string | null = null;
+  let target: string | null;
   try {
     target = command.outputPath ? resolveBrowseMarkdownWorkspacePath(context, command.outputPath) : null;
   } catch (error) {

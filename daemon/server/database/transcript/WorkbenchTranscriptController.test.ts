@@ -2,7 +2,6 @@
  * No production exports. Tests protect transcript readiness, durable recording, per-thread gaps, recovery, subscriptions, live compaction and agent-message delivery publication, and disposal.
  */
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";

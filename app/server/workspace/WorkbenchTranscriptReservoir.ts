@@ -92,7 +92,7 @@ export interface WorkbenchTranscriptReservoirLease {
 
 function boundedError(error: unknown) {
   const message = error instanceof Error ? error.message : "Transcript refill failed.";
-  return new Error(message.replace(/[\u0000-\u001f\u007f-\u009f]/gu, "").slice(0, 512));
+  return new Error(message.replace(/\p{Cc}/gu, "").slice(0, 512));
 }
 
 function sourceChangedError() {

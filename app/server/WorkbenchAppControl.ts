@@ -156,7 +156,7 @@ export default class WorkbenchAppControl {
         send({ admitted: true }, 202);
       })().catch(error => {
         const message = (error instanceof Error ? error.message : "App control failed.")
-          .replace(/[\u0000-\u001f\u007f-\u009f]/gu, "").slice(0, 500);
+          .replace(/\p{Cc}/gu, "").slice(0, 500);
         this.options.log({ source: "APP", subject: "control", status: "failed", error });
         if (!response.headersSent && !response.destroyed) send({ error: message }, 409);
       });

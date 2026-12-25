@@ -24,7 +24,7 @@ import {
   type WorkbenchFileChangeItem,
 } from "workbench-shared/workbench/thread/workbench-file-change";
 
-import type { BridgeClient, JsonRpcNotification, JsonRpcRequest, JsonRpcResponse } from "../../bridge-types";
+import type { JsonRpcNotification, JsonRpcRequest, JsonRpcResponse } from "../../bridge-types";
 import { WORKBENCH_TOOL_CONTEXT_METHOD, readWorkbenchToolOutput } from "workbench-shared/workbench/thread/thread-tool-output";
 import { installWorkbenchDatabaseSchema } from "../../database/workbench-database-schema";
 import WorkbenchTranscriptRepository from "../../database/transcript/WorkbenchTranscriptRepository";
@@ -45,7 +45,7 @@ import WorkbenchTranscriptIdentityController from "../../transcript/WorkbenchTra
 import { mapProviderNotification } from "./CodexProviderIdentity";
 import { projectWorkbenchTranscript } from "workbench-shared/workbench/transcript/workbench-transcript-projection";
 import type { ServerNotification } from "workbench-shared/codex/generated/app-server/ServerNotification";
-import { NativeThreadIdSchema, NativeTurnIdSchema, ProjectIdSchema, type NativeThreadId, type NativeTurnId } from "workbench-shared/workbench/identity";
+import { NativeThreadIdSchema, NativeTurnIdSchema, type NativeThreadId, type NativeTurnId } from "workbench-shared/workbench/identity";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
 import { resolveQuestionnaireHistoryItemId } from "workbench-shared/workbench/thread/thread-questionnaire-identity";
@@ -473,7 +473,6 @@ function databaseFixture() {
 
 test("bridge admits public identity before structural publication and records the same identity without blocking deltas on bodies", async () => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-identity-");
-  const root = temporary.path;
   const database = databaseFixture();
   const repository = new WorkbenchThreadIdentityRepository(database);
   const itemRepository = new WorkbenchTranscriptIdentityRepository(database);
@@ -595,7 +594,6 @@ test("bridge admits public identity before structural publication and records th
 
 test("database replacement preserves ordered live events and usage without replaying provider starts", async () => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-cold-live-identity-");
-  const root = temporary.path;
   const database = databaseFixture();
   const repository = new WorkbenchThreadIdentityRepository(database);
   const itemRepository = new WorkbenchTranscriptIdentityRepository(database);
@@ -811,7 +809,6 @@ for (const origin of ["active", "idle", "changed", "failed"] as const) {
     context.after(() => assert.equal(diagnostics.length, origin === "active" ? 0 : 1));
     const sql = await recordingFixture();
     const temporary = await WorkbenchTemporaryDirectory.create("workbench-passive-context-");
-  const root = temporary.path;
     const requests: JsonRpcRequest[] = [];
     const facts: WorkbenchTranscriptObservation[] = [];
     const visible: unknown[] = [];
@@ -892,7 +889,6 @@ test("stopping before passive-context preparation dispatches no provider work", 
   const diagnostics = captureTestOutput(context, process.stderr, toolContextFailure("Codex bridge stopped before the upstream response arrived."));
   context.after(() => assert.equal(diagnostics.length, 1));
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-stop-context-");
-  const root = temporary.path;
   const requests: JsonRpcRequest[] = [];
   const bridge = new CodexStdioBridge({
     appServer: { send(message: JsonRpcRequest) {
@@ -1041,7 +1037,6 @@ test("failed-patch analysis does not hold the codex command queue", async () => 
 
 test("bridge-only reload preserves the initialized app-server generation", async () => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-capability-");
-  const root = temporary.path;
   const bridge = new CodexStdioBridge({
     appServer: { send() {} } as unknown as CodexAppServer,
     handleWorkbenchRequest: rejectWorkbenchRequest,
@@ -1075,7 +1070,6 @@ test("bridge-only reload preserves the initialized app-server generation", async
 
 test("app-server restart detachment drops process-bound state", async () => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-app-server-restart-");
-  const root = temporary.path;
   const bridge = new CodexStdioBridge({
     appServer: { send() {} } as unknown as CodexAppServer,
     handleWorkbenchRequest: rejectWorkbenchRequest,
@@ -1100,7 +1094,6 @@ test("app-server restart detachment drops process-bound state", async () => {
 
 test("server request resolution detaches ordinary questionnaires but closes approvals with their owner", async () => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-request-resolution-");
-  const root = temporary.path;
   const notifications: JsonRpcNotification[] = [];
   const closed: string[] = [];
   const bridge = new CodexStdioBridge({
@@ -1162,7 +1155,6 @@ test("server request resolution detaches ordinary questionnaires but closes appr
 
 test("replacement bridge sanitizes legacy handoff state and initializes the new generation", async () => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-app-server-upgrade-");
-  const root = temporary.path;
   const legacyState = {
     pendingResponses: new Map(),
     pendingUserInputRequests: new Map(),
@@ -1319,7 +1311,6 @@ test("provider refresh durably repairs a newer turn omitted by an inactive provi
   const sql = await recordingFixture();
   context.mock.method(console, "warn", () => undefined);
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-foreground-turn-repair-");
-  const root = temporary.path;
   const recordingStarted = deferred<void>();
   const releaseRecording = deferred<void>();
   const upstreamRequests: JsonRpcRequest[] = [];
@@ -1484,7 +1475,6 @@ test("provider refresh durably repairs a newer turn omitted by an inactive provi
 test("background thread pages await SQL repair without losing later live facts", async () => {
   const sql = await recordingFixture();
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-thread-recovery-");
-  const root = temporary.path;
   const recordingStarted = deferred<void>();
   const releaseRecording = deferred<void>();
   const laterProviderFactRecorded = deferred<void>();
@@ -1627,7 +1617,6 @@ test("provider catalog identities and the materialized page record as one SQL fa
   const sql = await recordingFixture();
   const fixtureIdentities = sql.ports.identities;
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-provider-window-");
-  const root = temporary.path;
   const sqliteBatches: WorkbenchTranscriptObservation[][] = [];
   const pageItem: ThreadItem = {
     id: "assistant",
@@ -1717,7 +1706,6 @@ test("provider catalog identities and the materialized page record as one SQL fa
 test("non-empty terminal provider turns record as complete replacement scopes", async () => {
   const fixtureIdentities = await recordingIdentities();
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-provider-turn-scope-");
-  const root = temporary.path;
   const batches: WorkbenchTranscriptObservation[][] = [];
   const item: ThreadItem = {
     id: "answer",
@@ -1868,7 +1856,6 @@ test("usage context follows resolved defaults, reloads, overrides and queued mod
 test("live provider observations and active baselines stay ordered across a bridge reload", async () => {
   const fixtureIdentities = await recordingIdentities();
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-sqlite-transcript-");
-  const root = temporary.path;
   const batches: object[][] = [];
   let activeRecords = 0;
   let bridge!: InstanceType<typeof CodexStdioBridge>;
@@ -1992,7 +1979,6 @@ test("live provider observations and active baselines stay ordered across a brid
 test("blocked SQLite recording holds bridge detach", async () => {
   const fixtureIdentities = await recordingIdentities();
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-blocked-shadow-");
-  const root = temporary.path;
   const sqliteStarted = deferred<void>();
   const releaseSqlite = deferred<void>();
   const bridge = new CodexStdioBridge({
@@ -2033,7 +2019,6 @@ test("blocked SQLite recording holds bridge detach", async () => {
 test("provider-live transcript bursts bypass durable recording until item settlement", async () => {
   const sql = await recordingFixture();
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-live-only-transcript-");
-  const root = temporary.path;
   const notifications: string[] = [];
   const sqliteBatches: WorkbenchTranscriptObservation[][] = [];
   const bridge = new CodexStdioBridge({
@@ -2146,7 +2131,6 @@ test("provider-live transcript bursts bypass durable recording until item settle
 
 test("failed process replacement resumes the retained initialized bridge", async () => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-rollback-");
-  const root = temporary.path;
   let sent = false;
   const bridge = new CodexStdioBridge({
     appServer: { send() { sent = true; } } as unknown as CodexAppServer,
@@ -2524,7 +2508,6 @@ for (const cold of [false, true]) {
   test(`stored-turn recovery preserves an interleaved questionnaire with ${cold ? "cold" : "warm"} identities`, async (context) => {
     const sql = await recordingFixture("C:/repo", true);
     const temporary = await WorkbenchTemporaryDirectory.create("workbench-stored-recovery-");
-  const storageRoot = temporary.path;
     captureTestOutput(context, process.stderr, text => /^ CODEX capture \S+ failed\n/u.test(plain(text)));
     const native = { harness: "codex", nativeLocation: "C:/repo", nativeThreadId: NativeThreadIdSchema.parse("thread") };
     const threadId = sql.ports.identities.threads.workbenchIdForNative(native);
@@ -2584,7 +2567,6 @@ test("SQL context pages settle provider bodies and then read without legacy stor
   const identities = await recordingIdentities({ database });
   const repository = new WorkbenchTranscriptRepository(database);
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-sql-context-");
-  const root = temporary.path;
   const requests: JsonRpcRequest[] = [];
   const reader = new CodexStoredTranscriptAdapter(new WorkbenchTranscriptReader({
     readSnapshot: async request => repository.read(request),
@@ -2710,7 +2692,6 @@ test("ordinary page reads restore context without activity and isolate context r
   context.after(() => assert.equal(diagnostics.length, 1));
   const sql = await recordingFixture();
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-context-page-");
-  const root = temporary.path;
   const usage = {
     last: { inputTokens: 10, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 2, reasoningOutputTokens: 0, totalTokens: 12 },
     total: { inputTokens: 100, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 20, reasoningOutputTokens: 0, totalTokens: 120 },
@@ -2761,7 +2742,6 @@ test("ordinary page reads restore context without activity and isolate context r
 test("Workbench questionnaires share native listing, response, and transcript history routes", async () => {
   const fixtureIdentities = await recordingIdentities({ existingTurn: true });
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-owned-questionnaire-");
-  const root = temporary.path;
   const sqliteBatches: WorkbenchTranscriptObservation[][] = [];
   const upstreamMessages: unknown[] = [];
   const request = {
@@ -2900,12 +2880,8 @@ test("SQLite transcript failure does not block steer or questionnaire side effec
   context.after(() => assert.equal(diagnostics.length, 1));
   const fixtureIdentities = await recordingIdentities({ existingTurn: true });
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-transcript-failed-");
-  const root = temporary.path;
   const upstreamMessages: unknown[] = [];
   const contextOrder: string[] = [];
-  const client: BridgeClient = {
-    OPEN: 1, close() {}, on() {}, once() {}, readyState: 1, send() {},
-  };
   const bridge = new CodexStdioBridge({
     identities: fixtureIdentities,
     appServer: { send(message: JsonRpcRequest) {
@@ -3082,7 +3058,6 @@ test("detached questionnaire history records directly without answering a provid
   const threadId = fixtureIdentities.threads.workbenchIdForNative(native);
   const turnId = fixtureIdentities.threads.workbenchTurnIdForNative({ ...native, nativeTurnId: fixtureIdentityValues.NativeTurnId.turn });
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-detached-questionnaire-");
-  const root = temporary.path;
   const sqliteBatches: WorkbenchTranscriptObservation[][] = [];
   const upstreamMessages: unknown[] = [];
   const bridge = new CodexStdioBridge({
@@ -3170,7 +3145,6 @@ test("detached questionnaire history records directly without answering a provid
 test("repeated provider misses report one SQLite capture failure with a bounded sanitised root cause", async (t) => {
   const fixtureIdentities = await recordingIdentities({ existingTurn: true });
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-transcript-report-");
-  const root = temporary.path;
   const records = captureTestOutput(t, process.stderr, text => /^ CODEX capture \S+ failed\n/u.test(plain(text)));
   const bridge = new CodexStdioBridge({
     identities: fixtureIdentities,
@@ -3217,7 +3191,6 @@ test("repeated provider misses report one SQLite capture failure with a bounded 
 
 test("live transcript recording and reload use only SQL and preserve image assets", async () => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-live-transcript-");
-  const root = temporary.path;
   const database = databaseFixture();
   const fixtureIdentities = await recordingIdentities({ database });
   const repository = new WorkbenchTranscriptRepository(database);
@@ -3510,7 +3483,6 @@ test("live transcript recording and reload use only SQL and preserve image asset
 test("ordered claim-hook denials synthesize live failures and thread reads across bridge reload", async () => {
   const sql = await recordingFixture();
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-file-change-test-");
-  const root = temporary.path;
   const anchorlessItemId = "exec-11111111-1111-4111-8111-111111111111";
   const anchoredItemId = "exec-22222222-2222-4222-8222-222222222222";
   const ordinaryItemId = "exec-33333333-3333-4333-8333-333333333333";
@@ -3687,15 +3659,6 @@ test("ordered claim-hook denials synthesize live failures and thread reads acros
 test("native send failure clears pending response and records exact steer failure", async () => {
   const sql = await recordingFixture("C:/repo", true);
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-test-");
-  const root = temporary.path;
-  const client: BridgeClient = {
-    OPEN: 1,
-    close() {},
-    on() {},
-    once() {},
-    readyState: 1,
-    send() {},
-  };
   const appServer = {
     send() {
       throw new Error("upstream socket failed Bearer secret-token at C:\\Users\\private\\thread.json");
@@ -4204,7 +4167,6 @@ test("profile preparation failure prevents native effects for ordinary, detached
 
 test("managed admission steers a provider-confirmed active turn without changing its prefix", async () => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-managed-steer-");
-  const root = temporary.path;
   const upstreamRequests: JsonRpcRequest[] = [];
   let prepared = false;
   let bridge!: InstanceType<typeof CodexStdioBridge>;
@@ -4370,7 +4332,6 @@ test("agent output for an active subagent turn carries the profile model in its 
 
 test("managed continuation starts the unchanged input when its active turn ends before steer", async () => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-managed-steer-race-");
-  const root = temporary.path;
   const upstreamRequests: JsonRpcRequest[] = [];
   const activeTurn = { ...bridgeThread().turns[0]!, items: [], itemsView: "notLoaded" as const };
   const activeThread = { ...bridgeThread(), turns: [] };
@@ -4477,7 +4438,6 @@ test("managed continuation starts the unchanged input when its active turn ends 
 
 test("managed admission rejects active metadata without a newest in-progress turn", async () => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-active-turn-missing-");
-  const root = temporary.path;
   const upstreamRequests: JsonRpcRequest[] = [];
   let bridge!: InstanceType<typeof CodexStdioBridge>;
   const appServer = {
@@ -4541,7 +4501,6 @@ test("managed admission rejects active metadata without a newest in-progress tur
 
 test("managed admission attempts a prepared turn start from provider system errors", async () => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-system-error-start-");
-  const root = temporary.path;
   const upstreamRequests: JsonRpcRequest[] = [];
   let prepared = false;
   let bridge!: InstanceType<typeof CodexStdioBridge>;
@@ -4633,7 +4592,6 @@ test("managed admission attempts a prepared turn start from provider system erro
 
 test("managed inactive admissions serialize complete resume and start lifecycles", async () => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-serialized-starts-");
-  const root = temporary.path;
   const upstreamRequests: JsonRpcRequest[] = [];
   let heldRead: JsonRpcRequest | null = null;
   let bridge!: InstanceType<typeof CodexStdioBridge>;
@@ -4727,7 +4685,6 @@ test("managed inactive admissions serialize complete resume and start lifecycles
 test("context reads bypass the operation queue and negotiate scoped entries without forwarding the capability", async () => {
   const sql = await recordingFixture();
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-context-test-");
-  const root = temporary.path;
   const upstreamRequests: JsonRpcRequest[] = [];
   let bridge!: InstanceType<typeof CodexStdioBridge>;
   const appServer = {
@@ -5456,7 +5413,6 @@ test("observational internal thread lists skip transcripts without forwarding th
 
 test("caller cancellation clears a pending internal app-server response", async () => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-internal-cancel-test-");
-  const root = temporary.path;
   const requestSent = deferred<void>();
   const bridge = new CodexStdioBridge({
     appServer: {
@@ -5668,7 +5624,6 @@ test("codex restarts lose the live response counter instead of carrying it into 
 
 test("fatal bridge stop rejects a pending internal app-server response", async () => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-internal-fatal-test-");
-  const root = temporary.path;
   const requestSent = deferred<void>();
   const bridge = new CodexStdioBridge({
     appServer: {

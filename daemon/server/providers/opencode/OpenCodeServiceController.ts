@@ -305,7 +305,7 @@ export default class OpenCodeServiceController {
       try {
         await this.stopOwnedService();
       } catch (stopError) {
-        throw new AggregateError([error, stopError], "OpenCode service acquisition and cleanup both failed.");
+        throw new AggregateError([error, stopError], "OpenCode service acquisition and cleanup both failed.", { cause: stopError });
       }
       throw error;
     }

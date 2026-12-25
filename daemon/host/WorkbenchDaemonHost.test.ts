@@ -3,7 +3,7 @@
  */
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { access, mkdir, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";

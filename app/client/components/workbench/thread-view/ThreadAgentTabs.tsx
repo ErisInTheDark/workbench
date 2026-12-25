@@ -111,7 +111,6 @@ function ThreadLifecycleStatusIcon({ accentChromaPercent, lifecycle, subagent }:
 
 /** One subagent tab with its sidebar-equivalent claim badge and hover tooltip. */
 export function SubagentTabLink({
-  fallbackHarness,
   href,
   onFiles,
   onSelect,
@@ -137,7 +136,6 @@ export function SubagentTabLink({
   const parsedProjectId = ProjectIdSchema.safeParse(projectId).data ?? null;
   const threadId = WorkbenchThreadIdSchema.parse(tab.id);
   const summary = useThread.summary(threadId)?.summary ?? null;
-  const harness = summary?.row.provider ?? fallbackHarness;
   // Live claims and thread-owned holds keep a child from settling, so the option is absent, matching thread rows.
   const settleable = (tab.subagent?.lifecycle?.kind === "completed" || tab.subagent?.lifecycle?.kind === "stopped")
     && !gitArcPreventsThreadSettlement(summary?.row.gitArc) && !getWorkbenchThreadSettlementHold(summary?.facts);

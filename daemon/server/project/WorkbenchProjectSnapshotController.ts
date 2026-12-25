@@ -363,7 +363,7 @@ export default class WorkbenchProjectSnapshotController {
       // A failed walk proved nothing about the tree.
       if (walk) state.treeChanged = true;
       const failure = (error instanceof Error ? error.message : "Project snapshot refresh failed.")
-        .replace(/[\u0000-\u001f\u007f-\u009f]/gu, "").slice(0, 512);
+        .replace(/\p{Cc}/gu, "").slice(0, 512);
       if (state.failure !== failure) {
         state.failure = failure;
         this.log({ source: "PROJECT", subject: `snapshot ${key} refresh`, status: "failed", error: failure });

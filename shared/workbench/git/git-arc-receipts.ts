@@ -153,7 +153,7 @@ export function projectGitArcReceipt(input: GitArcReceipt): GitArcReceipt {
 }
 
 export function escapeGitArcValue(value: string) {
-  return /[\u0000-\u001f\u007f-\u009f]/u.test(value) || value.startsWith('"')
+  return /\p{Cc}/u.test(value) || value.startsWith('"')
     ? JSON.stringify(value) : value;
 }
 

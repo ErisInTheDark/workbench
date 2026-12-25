@@ -13,7 +13,6 @@ import {
   workbenchThreadGitCommitKey,
   type WorkbenchGitArcLifecycleState,
   type WorkbenchGitArcProposalState,
-  type WorkbenchHarnessId,
   type WorkbenchThreadGitCommitHistory,
   type WorkbenchThreadGitCommitRef,
 } from "workbench-shared/workbench/thread/thread-state";

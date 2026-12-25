@@ -84,7 +84,7 @@ export default class IsolatedWorkbenchProcess {
         try {
           await this.forceRetire();
         } catch (retirementError) {
-          throw new AggregateError([error, retirementError], `Could not retire ${this.evidence}`);
+          throw new AggregateError([error, retirementError], `Could not retire ${this.evidence}`, { cause: retirementError });
         }
         throw new Error(`Graceful shutdown failed; force-retired ${this.evidence}`, { cause: error });
       }

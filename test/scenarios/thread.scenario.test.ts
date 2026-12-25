@@ -12,7 +12,6 @@ import test from "node:test";
 import Database from "better-sqlite3";
 import ThreadTranscriptProjectionController, { type ThreadTranscriptProjectionState } from "../../app/client/workbench/transcript/ThreadTranscriptProjectionController";
 import type { ThreadPayload, WorkbenchSteerHistoryEntry } from "../../shared/types";
-import type { Turn } from "../../shared/workbench/thread/workbench-thread-turn";
 import type { WorkbenchComposerProfile, WorkbenchComposerProfileTargetSelection } from "../../shared/types";
 import { isWorkbenchThreadRecoveryInput, WORKBENCH_THREAD_WORKING_STATUS_MESSAGE } from "../../shared/workbench/thread/thread-recovery-message";
 import { isRecoveredCompactionHandoff } from "../../shared/workbench/thread/thread-compaction-handoff";
@@ -1188,7 +1187,7 @@ test("selected providers complete the shared thread boundary journey in one clon
       if (journeyGate) await Promise.all([journeyGate.release(activeProof), journeyGate.release(stopProof), journeyGate.release(completionProof)]);
       await removeNativeSession();
     } catch (cleanupError) {
-      if (primaryFailure) throw new AggregateError([primaryFailure, cleanupError], "Provider journey and native cleanup failed.");
+      if (primaryFailure) throw new AggregateError([primaryFailure, cleanupError], "Provider journey and native cleanup failed.", { cause: cleanupError });
       throw cleanupError;
     }
   }

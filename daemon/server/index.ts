@@ -383,7 +383,7 @@ function handleHardDaemonReload(response: http.ServerResponse) {
 }
 
 async function handleReloadHttpRequest(request: http.IncomingMessage, response: http.ServerResponse) {
-  let requestedScopes: DaemonReloadScope[] = [];
+  let requestedScopes: DaemonReloadScope[];
   try {
     const rawBody = await readRequestBody(request);
     const parsedBody = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};

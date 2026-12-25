@@ -38,15 +38,14 @@ import { readWorkbenchToolOutput } from "workbench-shared/workbench/thread/threa
 import { isUnstartedToolCall } from "workbench-shared/workbench/thread/tool-batch-turn-results";
 import type { WorkspaceFileLinkRoot } from "../../../workbench/markdown/markdown-links";
 import {
-  getThreadCommandDisplay, getThreadCommandExecutionOutcome, getThreadSubagentWaitMcpOutcome, getGitArcMatcherAction,
+  getThreadCommandDisplay, getThreadCommandExecutionOutcome, getGitArcMatcherAction,
   getNativeToolDisplay,
   getWorkbenchCommandRouteSummaryDisplay, getWorkbenchMcpCommandRoute, getWorkbenchMcpShellCommandItem,
   isNativeFileOperation, getNativeFileChanges,
-  isGitArcWaitMatcherClaim, isThreadContextMatcherClaim,
+  isThreadContextMatcherClaim,
   isWorkbenchTaskStatusMatcherClaim, isWorkbenchTaskTitleSetMatcherClaim,
   parseWorkbenchMessageCommand, parseWorkbenchSubagentCommand, parseWorkbenchTaskStatusCommand, parseWorkbenchTaskTitleCommand, parseWorkbenchThreadRecallCommand,
   type CommandShell,
-  type ThreadCommandExecutionOutcome,
   type ThreadCommandSummaryDisplay,
   type WorkbenchSpecializedOperation,
   type WorkbenchThreadRecallOperation,
@@ -60,7 +59,6 @@ import {
   getWorkbenchMcpShellWaitCommandItem, readWorkbenchShellWaitShellId, readWorkbenchShellWaitTarget, type WorkbenchShellWaitLink,
 } from "../../../workbench/thread/command-matchers/workbench-mcp";
 import { NO_YIELDED_SHELLS, type ThreadYieldedShells } from "../../../workbench/thread/thread-item-shell-queue";
-import type { WorkbenchSubagentCommandTarget } from "../../../workbench/thread/command-matchers/workbench-cli";
 import { countKnownCommandSummaryStats } from "../../../workbench/thread/command-matchers/helpers";
 import { getWorkbenchSubagentCommandTargetKey } from "../../../workbench/thread/thread-subagents";
 import { omitThreadReasoningStep, type ThreadReasoningStepReference } from "./thread-reasoning-display";

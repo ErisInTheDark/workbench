@@ -2,7 +2,6 @@
  * No exports. Protect recorder-independent, repeat-safe image admission.
  */
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 import externalizeCodexTranscriptInlineImages from "./codex-transcript-image-assets";

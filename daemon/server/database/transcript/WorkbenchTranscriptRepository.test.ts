@@ -3697,7 +3697,7 @@ test("the owner that routes a message adopts its admission hold, so one hold sho
     repository.settle([{ kind: "steer", entry: held(heldSteerEntryKey("admission", "m1"), "m1"), observedAt: 110 }]);
     const [admitted] = rows();
     repository.settle([{ kind: "steer", entry: held("turn-steer-client:m1", "m1"), observedAt: 120 }]);
-    assert.deepEqual(rows(), [{ ...admitted!, entry_key: "turn-steer-client:m1" }], "a provider's hold adopts it by client id");
+    assert.deepEqual(rows(), [{ ...admitted, entry_key: "turn-steer-client:m1" }], "a provider's hold adopts it by client id");
     repository.settle([{ kind: "steer", entry: { ...held("turn-steer-client:m1", "m1"), status: "sent", canonicalItemId: "delivered", resolvedAt: 130 }, observedAt: 130 }]);
     assert.deepEqual(rows(), [], "delivery retires the adopted hold");
 
@@ -3705,9 +3705,9 @@ test("the owner that routes a message adopts its admission hold, so one hold sho
     const [queued] = rows();
     repository.settle([{
       kind: "steer", entry: held(heldSteerEntryKey("compaction", "m2"), "queue"),
-      publicItemId: fixtureIdentitySchemas.WorkbenchItemIdSchema.parse(queued!.public_id), observedAt: 150,
+      publicItemId: fixtureIdentitySchemas.WorkbenchItemIdSchema.parse(queued.public_id), observedAt: 150,
     }]);
-    assert.deepEqual(rows(), [{ ...queued!, entry_key: heldSteerEntryKey("compaction", "m2"), client_id: "queue" }],
+    assert.deepEqual(rows(), [{ ...queued, entry_key: heldSteerEntryKey("compaction", "m2"), client_id: "queue" }],
       "a Workbench owner adopts it by item id under its own key and delivery identity");
 
     repository.settle([{ kind: "steer", entry: held("other-steer", "m2"), observedAt: 160 }]);

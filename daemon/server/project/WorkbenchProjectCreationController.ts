@@ -91,7 +91,7 @@ export default class WorkbenchProjectCreationController {
     try {
       entries = await fs.readdir(resolved, { withFileTypes: true });
     } catch (error) {
-      throw new Error(`That folder cannot be read (${String(errorCode(error) ?? "unavailable").slice(0, 40)}).`);
+      throw new Error(`That folder cannot be read (${String(errorCode(error) ?? "unavailable").slice(0, 40)}).`, { cause: error });
     }
     const candidates = entries
       .filter(entry => entry.isDirectory() || entry.isSymbolicLink())
@@ -166,7 +166,7 @@ export default class WorkbenchProjectCreationController {
       try {
         await fs.rm(projectPath, { recursive: true, force: true });
       } catch (cleanupError) {
-        throw new AggregateError([error, cleanupError], "Project creation failed and its folder could not be removed.");
+        throw new AggregateError([error, cleanupError], "Project creation failed and its folder could not be removed.", { cause: cleanupError });
       }
       throw error;
     }

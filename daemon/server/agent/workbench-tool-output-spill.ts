@@ -28,7 +28,7 @@ async function oversized(text: string, signal: AbortSignal | undefined) {
   if (text.length > TOOL_OUTPUT_SPILL_TOKENS * MAX_CHARS_PER_TOKEN) return true;
   try {
     return (await measureGpt5Tokens([text], { signal }))[0]!.tokens > TOOL_OUTPUT_SPILL_TOKENS;
-  } catch (error) {
+  } catch {
     signal?.throwIfAborted();
     return true;
   }
@@ -44,7 +44,7 @@ async function previewChars(sample: string, signal: AbortSignal | undefined) {
   try {
     const { tokens } = (await measureGpt5Tokens([sample], { signal }))[0]!;
     return tokens <= TOOL_OUTPUT_PREVIEW_TOKENS ? sample.length : Math.floor(sample.length * TOOL_OUTPUT_PREVIEW_TOKENS / tokens);
-  } catch (error) {
+  } catch {
     signal?.throwIfAborted();
     return Math.min(sample.length, TOOL_OUTPUT_PREVIEW_TOKENS * FALLBACK_CHARS_PER_TOKEN);
   }

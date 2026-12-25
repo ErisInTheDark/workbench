@@ -8,7 +8,6 @@ import { applyComposerProfileMutation, normalizeComposerProfileMutation } from "
 import type { WorkbenchComposerProfile, WorkbenchModelOption } from "workbench-shared/types";
 import { installWorkbenchDatabaseSchema } from "../database/workbench-database-schema.ts";
 import WorkbenchThreadIdentityRepository from "../database/thread-identity/WorkbenchThreadIdentityRepository.ts";
-import type { WorkbenchStatsResponse } from "workbench-shared/workbench/stats/workbench-stats-contract";
 import type { WorkbenchAccountLimits } from "workbench-shared/workbench/provider/provider-account";
 import { NativeThreadIdSchema, ProjectIdSchema } from "workbench-shared/workbench/identity";
 import WorkbenchThreadStateController from "../thread/WorkbenchThreadStateController.ts";

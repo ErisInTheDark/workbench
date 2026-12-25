@@ -168,7 +168,7 @@ export default class WorkbenchWorkspaceSearch {
       }).catch(error => {
         if (!this.active(interest, key, current, cancellation)) return;
         current.failure = (error instanceof Error ? error.message : "Source search failed.")
-          .replace(/[\u0000-\u001f\u007f-\u009f]/gu, "").slice(0, 512);
+          .replace(/\p{Cc}/gu, "").slice(0, 512);
         this.options.log({ source: "WS", subject: "workspace search", status: "failed", error: current.failure });
       }).finally(() => {
         if (!this.active(interest, key, current, cancellation)) return;

@@ -174,10 +174,9 @@
  * - ResolveExternalFileLinkRootsResponse: external-link root response.
  */
 
-import type { WorkbenchRateLimitSnapshot as RateLimitSnapshot } from "./workbench/provider/provider-account.ts";
 import type { WorkbenchModelOption } from "./workbench/provider/provider-model.ts";
 import type { ThreadAutoCompactCause } from "./workbench/settings/thread-auto-compact.ts";
-import type { DaemonId, DraftId, FolderId, LogicalProjectId, ProjectId, ThreadDisplayKey, WorkbenchThreadId } from "./workbench/identity.ts";
+import type { DaemonId, DraftId, LogicalProjectId, ProjectId, ThreadDisplayKey, WorkbenchThreadId } from "./workbench/identity.ts";
 import type { ProjectLocationReference } from "./workbench/project/project-location.ts";
 import type {
   WorkbenchPinnedThreadSummaryEntry, WorkbenchProjectThreadSummaryCounts,
@@ -189,11 +188,10 @@ import type { Turn } from "./workbench/thread/workbench-thread-turn.ts";
 import type { UserInput } from "./workbench/thread/workbench-thread-items.ts";
 import type { WorkbenchRoute } from "./workbench/navigation/workbench-route.ts";
 import type WorkbenchDaemonClient from "./workbench/daemon/WorkbenchDaemonClient.ts";
-import type { DaemonReloadResponse, DaemonReloadScope } from "./workbench/daemon-reload.ts";
-import type { WorkbenchReloadResponse, WorkbenchReloadScope } from "./reload/workbench-reload.ts";
+import type { WorkbenchReloadScope } from "./reload/workbench-reload.ts";
 import type { ProjectTreeFileCandidate } from "./workbench/project/ProjectTreeFileIndex.ts";
 import type { WorkbenchThreadItemTimelineEntry } from "./workbench/thread/thread-item-timeline.ts";
-import type { WorkbenchHomeThreadDisplayOrderSnapshot, WorkbenchProjectThreadSidebars, WorkbenchProjectThreadSummaries, WorkbenchThreadSidebarEntry, WorkbenchThreadSidebarSnapshot, WorkbenchThreadStateRequest } from "./workbench/thread/thread-state.ts";
+import type { WorkbenchHomeThreadDisplayOrderSnapshot, WorkbenchProjectThreadSummaries, WorkbenchThreadStateRequest } from "./workbench/thread/thread-state.ts";
 import type {
   WorkbenchProjectThreadRowSidebars, WorkbenchThreadSidebarRow, WorkbenchThreadSidebarRowSnapshot,
 } from "./workbench/thread/thread-sidebar-row.ts";
@@ -1552,7 +1550,7 @@ export interface WorkbenchFileOpenTarget {
   projectId?: string | null;
 }
 
-export interface OpenFileInEditorRequest extends WorkbenchFileOpenTarget {}
+export type OpenFileInEditorRequest = WorkbenchFileOpenTarget;
 
 export interface OpenFileInEditorResponse {
   ok: true;

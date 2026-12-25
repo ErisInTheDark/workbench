@@ -34,7 +34,7 @@ export function toSerializableJson(value: unknown): SerializableJson {
     || typeof value === "boolean"
     || (typeof value === "number" && Number.isFinite(value))
   ) {
-    return value as SerializableJson;
+    return value;
   }
 
   if (Array.isArray(value)) {

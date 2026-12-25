@@ -84,7 +84,7 @@ export default class WorkbenchThreadAutoResumeController {
   private readonly lastResumeAt = new Map<WorkbenchHarness, number>();
   private readonly schedule: (callback: () => void, delayMs: number) => unknown;
   private readonly cancel: (timer: unknown) => void;
-  private timer: unknown | null = null;
+  private timer: unknown = null;
   private passing = false;
   private passAgain = false;
   private retired = false;

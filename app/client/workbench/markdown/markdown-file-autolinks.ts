@@ -38,7 +38,7 @@ function getFileCandidatePaths(inlineMentionSources: InlineMentionHighlightSourc
 }
 
 function isAutolinkBoundary(value: string | undefined) {
-  return !value || /\s|[(\[{<>"'`]/.test(value);
+  return !value || /\s|[([{<>"'`]/.test(value);
 }
 
 function getPlaintextFilePathCandidate(markdown: string, index: number) {

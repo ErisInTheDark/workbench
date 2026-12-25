@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { getSessionInfo, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import {
-  NativeThreadIdSchema, NativeTurnIdSchema, ProjectIdSchema, TurnReferenceSchema, WorkbenchItemIdSchema,
+  NativeThreadIdSchema, NativeTurnIdSchema, ProjectIdSchema, TurnReferenceSchema,
   WorkbenchThreadIdSchema, WorkbenchTurnIdSchema,
 } from "workbench-shared/workbench/identity";
 import type { WorkbenchTranscriptNotification } from "workbench-shared/workbench/provider/provider-observation";
@@ -14,7 +14,7 @@ import { WORKBENCH_THREAD_WORKING_STATUS_MESSAGE } from "workbench-shared/workbe
 import WorkbenchThreadIdentityController from "../../thread/WorkbenchThreadIdentityController";
 import { ProviderRuntimeMissingError } from "../provider-runtimes";
 import ClaudeSessionHost, { ENDED_CLAUDE_SESSION } from "./ClaudeSessionHost";
-import ClaudeThreadOperations, { type ClaudeInstructionInput, type ClaudeThreadOperationsOptions } from "./ClaudeThreadOperations";
+import ClaudeThreadOperations, { type ClaudeInstructionInput } from "./ClaudeThreadOperations";
 
 const threadId = WorkbenchThreadIdSchema.parse("00000000-0000-4000-8000-000000000001");
 const turnId = WorkbenchTurnIdSchema.parse("00000000-0000-4000-8000-000000000002");

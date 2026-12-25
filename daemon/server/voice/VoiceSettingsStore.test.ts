@@ -1,7 +1,6 @@
 /* Exports: none. Protect durable independent model selection, audio retention and write ordering. */
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { rm } from "node:fs/promises";
 import path from "node:path";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import WorkbenchDatabaseController from "../database/WorkbenchDatabaseController";

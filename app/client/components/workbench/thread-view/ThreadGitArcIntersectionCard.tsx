@@ -6,10 +6,7 @@
 "use client";
 
 import type { LogicalProjectId, ProjectId } from "workbench-shared/workbench/identity";
-import {
-  type WorkbenchHarnessId,
-  type WorkbenchThreadClaimIntersections,
-} from "workbench-shared/workbench/thread/thread-state";
+import type { WorkbenchThreadClaimIntersections } from "workbench-shared/workbench/thread/thread-state";
 import Disclosure from "../../ui/Disclosure";
 import { GitArcUnclaimIcon } from "./GitArcIcon";
 import WorkbenchThreadReferenceList from "../WorkbenchThreadReferenceList";

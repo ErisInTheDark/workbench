@@ -185,7 +185,7 @@ export default class ThreadGitArcProposalObserver {
     }).catch((error) => {
       if (!this.isCurrent(token, observationKey)) return;
       const message = (error instanceof Error ? error.message : "Unable to observe Git arc proposal.")
-        .replace(/[\u0000-\u001f\u007f-\u009f]/gu, "?")
+        .replace(/\p{Cc}/gu, "?")
         .slice(0, 500);
       this.proposals = {
         ...this.proposals,

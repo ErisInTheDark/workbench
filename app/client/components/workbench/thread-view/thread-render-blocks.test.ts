@@ -18,7 +18,7 @@ import {
   createWorkbenchUnfinishedTurnInput,
 } from "workbench-shared/workbench/thread/thread-recovery-message";
 import {
-  buildCommandSequenceRenderSegments, buildRenderableBlocks, getRenderableBlockItems, getRenderableBlockKey, groupIncomingAgentMessageRuns,
+  buildCommandSequenceRenderSegments, buildRenderableBlocks, getRenderableBlockItems, groupIncomingAgentMessageRuns,
   reuseRenderableBlocks, hasSameBlockTimeline, isHiddenCommandExecution, type CommandItem,
 } from "./thread-render-blocks";
 import { foldCardBlocks } from "./thread-card-folds";

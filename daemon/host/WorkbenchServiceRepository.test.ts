@@ -2,7 +2,6 @@
  * No production exports. Tests durable service identity and session-scoped restart intent.
  */
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
 import path from "node:path";
 
 import WorkbenchTemporaryDirectory from "../../shared/WorkbenchTemporaryDirectory.ts";

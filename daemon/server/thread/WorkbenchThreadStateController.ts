@@ -23,7 +23,7 @@ function threadStateLockKey(key: string) {
 import type { WorkbenchComposerProfileSlot, WorkbenchComposerProfileStorePayload, WorkbenchComposerProfileTargetSelection, WorkbenchProjectsPayload, WorkbenchUserInputResponse } from "workbench-shared/types";
 import { areDeeplyEqual, firstDeepDifference } from "workbench-shared/workbench/deep-equality";
 import { resolveLinkedProfileSelection } from "workbench-shared/workbench/thread/thread-profile";
-import { DraftIdSchema, ProjectIdSchema, WorkbenchThreadIdSchema, type DaemonId, type DraftId, type ProjectId, type WorkbenchThreadId, type WorkbenchTurnId } from "workbench-shared/workbench/identity";
+import { DraftIdSchema, WorkbenchThreadIdSchema, type DaemonId, type DraftId, type ProjectId, type WorkbenchThreadId, type WorkbenchTurnId } from "workbench-shared/workbench/identity";
 import {
   WorkbenchPresentationAttachmentChunkRequestSchema,
   WorkbenchPresentationAttachmentChunkSchema,
@@ -40,7 +40,6 @@ import {
   getThreadDisplayThreadKey,
 } from "workbench-shared/workbench/thread/thread-display-layout";
 import {
-  getWorkbenchThreadDisplayKey,
   normalizeWorkbenchThreadDisplayOrder,
   reconcileWorkbenchThreadDisplayOrder,
   resolveWorkbenchThreadDisplayOrder,
@@ -307,7 +306,7 @@ function entryKey(entry: WorkbenchThreadStateEntry | WorkbenchThreadSidebarEntry
 }
 
 function sanitizeError(error: unknown) {
-  return (error instanceof Error ? error.message : String(error)).replace(/[\u0000-\u001f\u007f-\u009f]/gu, "?").slice(0, 500);
+  return (error instanceof Error ? error.message : String(error)).replace(/\p{Cc}/gu, "?").slice(0, 500);
 }
 
 function sanitizeLogValue(value: unknown) {
@@ -2299,7 +2298,6 @@ export default class WorkbenchThreadStateController {
       await this.options.adoptChildren(request.projectId, candidate.threadId);
     }
     const mutate = async () => await this.enqueue(`${request.projectId}:thread:${key}`, async () => {
-      const beforePublication = new Map(state.entries);
       const entry = state.entries.get(key);
       if (!entry || entry.entryKind === "draft") return { accepted: false, revision: state.revision };
       if (interruptedQuestionnaire && (

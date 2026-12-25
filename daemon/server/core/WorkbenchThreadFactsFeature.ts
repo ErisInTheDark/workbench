@@ -11,7 +11,7 @@ import { logProcess } from "workbench-shared/process/process-log";
 import { randomUUID } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { z } from "workbench-shared/schema";
-import { WorkbenchThreadIdSchema, type WorkbenchThreadId } from "workbench-shared/workbench/identity";
+import { type WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import type { ThreadRuntime, WorkbenchThreadSettlementHold, WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-state";
 import type { ThreadSummaryFacts } from "workbench-shared/workbench/thread/thread-summary";
@@ -125,7 +125,7 @@ export default class WorkbenchThreadFactsFeature {
     const projectSkills = new WatchedProjectSkills();
     this.#stops.push(() => projectSkills.dispose());
     const listProjectSkills = (root: string) => projectSkills.read(root);
-    const skillCatalog = this.skillCatalog = new WorkbenchAgentSkillCatalogController(
+    this.skillCatalog = new WorkbenchAgentSkillCatalogController(
       (projectId) => projectCatalog.resolveProjectById(projectId),
       (provider, sections) => providers().get(ports.harnesses().resolveHarness(provider)).configuration.guidance.contains(sections),
       { listProjectSkills },

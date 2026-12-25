@@ -474,7 +474,7 @@ export default class WorkbenchTranscriptController {
     let catalog: WorkbenchTranscriptSnapshot | null = null;
     const walked = [];
     let retainedBytes = 0;
-    let more = false;
+    let more: boolean;
     while (true) {
       const range = await read({
         ...bounds, ...(bound ? newer ? { after: bound } : { before: bound } : {}), ...(newer ? { walk: "newer" as const } : {}),

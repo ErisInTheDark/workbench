@@ -97,7 +97,7 @@ export interface WorkbenchApprovalHandoff {
 const key = (harness: WorkbenchHarness, requestKey: string) => `${harness}\0${requestKey}`;
 
 function sanitize(error: unknown) {
-  return (error instanceof Error ? error.message : String(error)).replace(/[\u0000-\u001f\u007f-\u009f]/gu, "?").slice(0, 300);
+  return (error instanceof Error ? error.message : String(error)).replace(/\p{Cc}/gu, "?").slice(0, 300);
 }
 
 function displayPrefix(prefix: readonly string[]) {

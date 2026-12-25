@@ -15,7 +15,7 @@ import type { WorkbenchHarness, WorkbenchModelOption, WorkbenchThreadSidebarStor
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import { WorkbenchThreadIdSchema, type DaemonId, type ProjectId, type WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import {
-  EMPTY_WORKBENCH_THREAD_CLAIM_INTERSECTIONS, getThreadEntryRouteTarget, type WorkbenchHarnessId, type WorkbenchObservedClaimIntersections,
+  EMPTY_WORKBENCH_THREAD_CLAIM_INTERSECTIONS, getThreadEntryRouteTarget, type WorkbenchObservedClaimIntersections,
   type WorkbenchThreadClaimIntersections, type WorkbenchThreadRouteTarget,
 } from "workbench-shared/workbench/thread/thread-state";
 import type {
