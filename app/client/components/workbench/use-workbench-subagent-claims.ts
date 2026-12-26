@@ -1,12 +1,12 @@
 /*
  * Exports:
  * - WorkbenchSubagentClaims: one direct child's active claim count with its name, colour identity, and title.
- * - useWorkbenchSubagentClaims: subscribe to a parent's direct-child claims from its listing member's row; the result keeps its
- *   identity until the claims change.
+ * - useWorkbenchSubagentClaims: subscribe to a parent's direct-child claims from its listing member's row; it re-renders,
+ *   and its result changes identity, only when those claims change.
  */
 "use client";
 
-import { useCallback, useContext, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useContext, useRef, useSyncExternalStore } from "react";
 
 import type { WorkbenchThreadListing } from "workbench-shared/types";
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
@@ -27,14 +27,15 @@ const NO_MEMBERS: WorkbenchThreadListing["members"] = {};
 /** Provider-optional: thread rows also render standalone, where there are no listed children to roll up. */
 export function useWorkbenchSubagentClaims(parentThreadId: string | null) {
   const store = useContext(WorkbenchClientContext)?.mounted?.threadSidebar ?? null;
-  const getMembers = useCallback(() => store?.getListing?.().members ?? NO_MEMBERS, [store]);
-  const members = useSyncExternalStore(store?.subscribeListing ?? EMPTY_SUBSCRIBE, getMembers, getMembers);
   const kept = useRef<readonly WorkbenchSubagentClaims[]>(NO_CLAIMS);
-  return useMemo(() => {
-    const next = selectClaims(members, parentThreadId);
+  // Any thread's update changes the listing, and every row reads it: selecting in the snapshot leaves rows whose
+  // children's claims stayed the same unrendered.
+  const read = useCallback(() => {
+    const next = selectClaims(store?.getListing?.().members ?? NO_MEMBERS, parentThreadId);
     if (!areDeeplyEqual(kept.current, next)) kept.current = next;
     return kept.current;
-  }, [members, parentThreadId]);
+  }, [parentThreadId, store]);
+  return useSyncExternalStore(store?.subscribeListing ?? EMPTY_SUBSCRIBE, read, read);
 }
 
 /** Subagents are never listed themselves; each parent member's row carries its direct children's claims. */
