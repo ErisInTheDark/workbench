@@ -1,14 +1,14 @@
 /*
  * Exports:
  * - default WorkbenchWebSearchSettings: the selected daemon's agent web search: install the OpenCode runtime it runs through, then
- *   pick which search provider agents use, or Random to rotate between them.
+ *   turn each search provider on or off; searches use one that's on.
  */
 "use client";
 
 import { useCallback } from "react";
 import type WorkbenchDaemonClient from "workbench-shared/workbench/daemon/WorkbenchDaemonClient";
 import type { WebSearchSettings } from "workbench-shared/workbench/web/web-search-settings";
-import RadioRow from "../ui/RadioRow";
+import ChoicePill from "../ui/ChoicePill";
 import ProviderRuntimeStatusRow from "./ProviderRuntimeStatusRow";
 import SettingsRecheckButton from "./SettingsRecheckButton";
 import useDaemonCheck from "./use-daemon-check";
@@ -16,14 +16,10 @@ import useProviderRuntimes from "./use-provider-runtimes";
 import WorkbenchSettingsStatusRow from "./WorkbenchSettingsStatusRow";
 
 const LABEL = "Web search";
-const RANDOM = "random";
 
 function WebSearchProviderRow({ daemon }: { daemon: WorkbenchDaemonClient }) {
   const read = useCallback(async () => (await daemon.webSearch.read()).settings, [daemon]);
   const { value: settings, busy, checking, error, check, act } = useDaemonCheck<WebSearchSettings>(read, "Web search check failed.");
-  const choose = (provider: string) => {
-    act(async () => (await daemon.webSearch.update(provider === RANDOM ? null : provider)).settings);
-  };
   const recheck = <SettingsRecheckButton subject="web search" checking={checking} onClick={check} />;
   if (settings?.state !== "ready") {
     const failed = settings?.state === "unavailable" || (!settings && Boolean(error));
@@ -32,14 +28,22 @@ function WebSearchProviderRow({ daemon }: { daemon: WorkbenchDaemonClient }) {
       {recheck}
     </WorkbenchSettingsStatusRow>;
   }
+  const excluded = new Set(settings.excluded);
+  const onCount = settings.providers.filter(provider => !excluded.has(provider.id)).length;
+  const toggle = (id: string) => {
+    const next = excluded.has(id) ? settings.excluded.filter(other => other !== id) : [...settings.excluded, id];
+    act(async () => (await daemon.webSearch.update(next)).settings);
+  };
   return <WorkbenchSettingsStatusRow label={LABEL} tone="ready" status="Ready · via OpenCode"
-    detail="Agents search with wb web search. Random rotates between providers and steps around rate limits." error={error}
-    body={<div className="mt-2 max-w-full overflow-x-auto">
-      <RadioRow ariaLabel="Search provider" size="comfortable" disabled={busy !== null} value={settings.selection ?? RANDOM}
-        onChange={choose} options={[
-          { value: RANDOM, label: "Random", tooltip: "Each search picks a provider" },
-          ...settings.providers.map(provider => ({ value: provider.id, label: provider.name })),
-        ]} />
+    detail="Agents search with wb web search, sticking with one provider that's on until it fails or finds nothing." error={error}
+    body={<div aria-label="Search providers" className="mt-2 flex flex-wrap gap-1.5" role="group">
+      {settings.providers.map(provider => {
+        const on = !excluded.has(provider.id);
+        return <ChoicePill aria-pressed={on} key={provider.id} look={{ kind: "option", size: "comfortable", idle: "outline" }}
+          disabled={busy !== null || (on && onCount === 1)} onClick={() => toggle(provider.id)} selected={on}>
+          <span>{provider.name}</span>
+        </ChoicePill>;
+      })}
     </div>}>
     {recheck}
   </WorkbenchSettingsStatusRow>;

@@ -175,6 +175,7 @@ const databaseReleases = Object.freeze({
   cachedStackLayers: release(165, "002ad7535064780004cd5272d7d9bbe7b65105cabcaf68200639a0c72a6ade4b"),
   browseSessionsWithoutInactivity: release(166, "8fa4ad03331e73ee8ab96e0f5bfb8edf2211031a315dc72cb10e736b9966e9b3"),
   openCodeListingMarks: release(167, "32c8cf84b83a7d75db81283fbb3e83208c3b1b4b8c2ae72651c7e69cc9ce3f3b"),
+  webSearchExcludedProviders: release(168, "31a49759664f08a40d783742faf19d8271cd9c7e8e6c2c7f987246f31853ba56"),
 });
 
 export default databaseReleases;

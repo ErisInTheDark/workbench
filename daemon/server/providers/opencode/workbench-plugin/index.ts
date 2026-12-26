@@ -163,7 +163,7 @@ export function createOpenCodeWorkbenchPlugin(
         }),
         context.session.hook("experimental.ws.send", input => patches.websocketSend(input)),
         context.session.hook("experimental.ws.receive", input => patches.websocketReceive(input)),
-        // Workbench's web search names no provider unless the user picked one, so this service's default rotates between them.
+        // Workbench's web search always names a provider; searches naming none, like the user's own sessions', rotate between them.
         context.websearch.transform(editor => {
           if (editor.default.get() === undefined) editor.default.set("random");
         }),

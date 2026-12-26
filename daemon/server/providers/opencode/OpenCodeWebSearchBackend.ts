@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default OpenCodeWebSearchBackend: run agents' web searches through the OpenCode service's websearch providers, reusing the
- *   user's OpenCode search integrations; with no provider named, the companion plugin's default makes OpenCode pick one at random.
+ *   user's OpenCode search integrations.
  */
 import type { WebSearchBackend } from "../../lib/workbench/web/web-search-backend";
 import type OpenCodeServiceController from "./OpenCodeServiceController";
@@ -17,7 +17,7 @@ export default class OpenCodeWebSearchBackend implements WebSearchBackend {
     return (await client.websearch.providers(undefined, { signal })).data.map(provider => ({ id: provider.id, name: provider.name }));
   }
 
-  async query(input: { query: string; providerID?: string }, signal: AbortSignal) {
+  async query(input: { query: string; providerID: string }, signal: AbortSignal) {
     const client = await this.#client(signal);
     const { data } = await client.websearch.query(input, { signal });
     return {

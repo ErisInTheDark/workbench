@@ -2,12 +2,12 @@
  * Exports:
  * - DEFAULT_WORKBENCH_LOCAL_CAPABILITY_SETTINGS: safe defaults for local server capabilities.
  * - normalizeWorkbenchLocalCapabilitySettings: conform capability inputs at the owner boundary.
- * - default WorkbenchServerSettings: own serialised daemon capabilities, web search provider, auto-compaction, auto resume and
- *   discovery settings.
+ * - default WorkbenchServerSettings: own serialised daemon capabilities, web search providers turned off, auto-compaction, auto
+ *   resume and discovery settings.
  */
 import type WorkbenchDatabaseController from "../../../database/WorkbenchDatabaseController";
 import { deleteRows, insertRow, selectRows, upsertRow } from "workbench-shared/database/workbench-database-statements";
-import { localCapabilities } from "../database/schema/local-capability-schema";
+import { localCapabilities, webSearchExcludedProviders } from "../database/schema/local-capability-schema";
 import { projectDiscoveryRoots } from "../database/schema/project-discovery-settings-schema";
 import type { WorkbenchLocalCapabilitySettings } from "workbench-shared/types";
 import { installedProviderKeys, type WorkbenchProviderKey } from "workbench-shared/workbench/provider/provider-registrations";
@@ -113,18 +113,18 @@ export default class WorkbenchServerSettings {
     });
   }
 
-  /** The web search provider the user picked; null lets each search pick one at random. */
-  async readWebSearchProvider(): Promise<string | null> {
-    const [row] = await this.database.query(selectRows(localCapabilities, { where: { id: "global" } }));
-    return row?.web_search_provider ?? null;
+  async readWebSearchExcluded(): Promise<string[]> {
+    const rows = await this.database.query(selectRows(webSearchExcludedProviders, { orderBy: [{ column: "provider_id" }] }));
+    return rows.map(row => row.provider_id);
   }
 
-  async writeWebSearchProvider(provider: string | null) {
+  async replaceWebSearchExcluded(providerIds: readonly string[]): Promise<void> {
     await this.enqueueWrite(async () => {
-      const { browseRawCommandsEnabled } = await this.readLocalCapabilities();
-      await this.database.executeTransaction([upsertRow(localCapabilities, {
-        id: "global", browse_raw_commands_enabled: browseRawCommandsEnabled ? 1 : 0, web_search_provider: provider,
-      }, { conflictColumns: ["id"], updateColumns: ["web_search_provider"] })]);
+      const previous = await this.database.query(selectRows(webSearchExcludedProviders));
+      await this.database.executeTransaction([
+        ...previous.map(row => deleteRows(webSearchExcludedProviders, { provider_id: row.provider_id })),
+        ...[...new Set(providerIds)].map(provider_id => insertRow(webSearchExcludedProviders, { provider_id })),
+      ]);
     });
   }
 

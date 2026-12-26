@@ -8,7 +8,7 @@ import WorkbenchDatabaseController from "../../../database/WorkbenchDatabaseCont
 import { THREAD_AUTO_COMPACT_DEFAULTS } from "workbench-shared/workbench/settings/thread-auto-compact";
 
 // One database and one worker reopen cover every setting: each fresh database worker costs more than the checks.
-test("compaction rules, capabilities and discovery folders default safely, merge serialised updates and persist across worker reopen", async () => {
+test("compaction rules, capabilities, discovery folders and web search exclusions default safely, merge serialised updates and persist across worker reopen", async () => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-server-settings-");
   const options = { databasePath: path.join(temporary.path, "workbench.sqlite3") };
   let database = new WorkbenchDatabaseController(options);
@@ -30,6 +30,9 @@ test("compaction rules, capabilities and discovery folders default safely, merge
     await settings.writeLocalCapabilities({ browseRawCommandsEnabled: true });
     await settings.replaceProjectDiscoveryRoots(["C:/first", "D:/second"]);
     assert.deepEqual(await settings.readProjectDiscoveryRoots(), ["C:/first", "D:/second"]);
+    assert.deepEqual(await settings.readWebSearchExcluded(), []);
+    await settings.replaceWebSearchExcluded(["firecrawl", "exa"]);
+    await settings.replaceWebSearchExcluded(["firecrawl", "tavily", "firecrawl"]);
     await database.close();
 
     database = new WorkbenchDatabaseController(options);
@@ -41,6 +44,7 @@ test("compaction rules, capabilities and discovery folders default safely, merge
     });
     assert.deepEqual(await reopened.readLocalCapabilities(), { browseRawCommandsEnabled: true });
     assert.deepEqual(await reopened.readProjectDiscoveryRoots(), ["C:/first", "D:/second"]);
+    assert.deepEqual(await reopened.readWebSearchExcluded(), ["firecrawl", "tavily"]);
     await reopened.replaceProjectDiscoveryRoots([]);
     assert.deepEqual(await reopened.readProjectDiscoveryRoots(), []);
   } finally {

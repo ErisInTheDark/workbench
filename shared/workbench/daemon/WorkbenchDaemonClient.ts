@@ -80,7 +80,7 @@ class WorkbenchDaemonClient {
 
   readonly webSearch = {
     read: () => this.request("web-search/read", {}),
-    update: (provider: string | null) => this.request("web-search/update", { provider }),
+    update: (excluded: string[]) => this.request("web-search/update", { excluded }),
   };
 
   readonly providerAccounts = {
