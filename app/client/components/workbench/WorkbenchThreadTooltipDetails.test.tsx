@@ -535,11 +535,10 @@ test("tooltip proposals are the status panel's list, with stack layers and commi
     },
   });
   assert.match(html, /data-thread-git-arc-commit-all="true"/u);
-  assert.match(html, /data-thread-git-arc-stack-layer="layer"/u);
-  assert.match(html, /data-thread-git-arc-proposal="lower"[\s\S]*data-thread-git-arc-proposal="upper"/u);
+  assert.match(html, /data-thread-git-arc-stack-layer="layer"[\s\S]*data-thread-git-arc-proposal="upper"/u);
 });
 
-test("tall stacks fold layers above the committable one but keep them mounted for commit all", async () => {
+test("tall stacks fold layers above the committable one", async () => {
   const ids = ["l0", "l1", "l2", "l3", "l4", "l5"];
   const html = await renderDetails(false, "C:/workspace", true, {
     pendingRequest: null,
@@ -552,7 +551,7 @@ test("tall stacks fold layers above the committable one but keep them mounted fo
   assert.deepEqual([...html.matchAll(/data-thread-git-arc-commit-layer="([^"]+)"/gu)].map(([, layer]) => layer), ["layer-0"]);
   assert.match(html, /data-thread-git-arc-more-layers="true"[^>]*>[\s\S]*?3 more layers</u);
   const folded = html.slice(html.indexOf('data-thread-git-arc-folded-layers="true"'));
-  assert.match(folded, /data-thread-git-arc-stack-layer="layer-3"[\s\S]*data-thread-git-arc-proposal="l5"/u);
+  assert.match(folded, /data-thread-git-arc-stack-layer="layer-3"[\s\S]*data-thread-git-arc-stack-layer="layer-5"/u);
   assert.doesNotMatch(folded, /data-thread-git-arc-stack-layer="layer-2"/u);
 });
 

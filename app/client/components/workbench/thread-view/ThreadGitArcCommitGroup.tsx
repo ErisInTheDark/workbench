@@ -2,7 +2,7 @@
  * Exports:
  * - plural: count label for a group summary.
  * - threadGitArcCommitRowClassName: separator and inset for one commit row inside a group or list.
- * - default ThreadGitArcCommitGroup: a collapsed group of commit rows (accepted commits, pending proposals, stack layers) with one unwrapping summary line (truncated title, count, action) and recessed well.
+ * - default ThreadGitArcCommitGroup: a collapsed group of commit rows (accepted commits, pending proposals, stack layers) with one unwrapping summary line (truncated title, count, action) and recessed well; rows mount on first open, then stay.
  */
 "use client";
 
@@ -25,7 +25,6 @@ export default function ThreadGitArcCommitGroup({
   icon,
   iconLabel,
   inline = false,
-  keepMounted,
   title,
   ...rest
 }: {
@@ -36,8 +35,6 @@ export default function ThreadGitArcCommitGroup({
   iconLabel: string;
   /** Sits among a card's own detail rows: their inset and type, no separator line. */
   inline?: boolean;
-  /** Rows stay mounted while closed, so their cards keep state. */
-  keepMounted?: boolean;
   title: string;
 } & { [attribute: `data-${string}`]: string }) {
   return (
@@ -48,7 +45,6 @@ export default function ThreadGitArcCommitGroup({
         mb-2 overflow-hidden rounded-[0.65rem] bg-fg/4 [&>*:first-child]:border-t-0
         ${inline ? "" : "mx-2"}
       `}
-      keepMounted={keepMounted}
       leading={icon}
       leadingLabel={iconLabel}
       summary={(

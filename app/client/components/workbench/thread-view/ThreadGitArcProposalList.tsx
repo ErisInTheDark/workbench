@@ -356,8 +356,6 @@ export default function ThreadGitArcProposalList({
         data-thread-git-arc-stack-layer={layer.layerId}
         icon={<GitArcStackIcon size={14} />}
         iconLabel="stack layer"
-        // Shown cards stay mounted while their layer is closed, so their edits survive for commit-all.
-        keepMounted
         key={layer.layerId}
         title={layer.title}
       >
@@ -419,7 +417,7 @@ export default function ThreadGitArcProposalList({
           {`${foldedLayers.length} more layers`}
         </button>
       ),
-      // Folded layers stay mounted for the same reason closed layers do.
+      // Folded layers stay rendered, hidden, so cards an opened layer already showed keep their edits.
       <div className={showAllLayers ? "contents" : "hidden"} data-thread-git-arc-folded-layers="true" key="folded-layers">
         {foldedLayers}
       </div>,
@@ -450,8 +448,6 @@ export default function ThreadGitArcProposalList({
       ) : <Disclosure
         // The same recessed card a group gives its own rows: hairlines between rows, none on top.
         contentClassName="mx-3 mb-2 overflow-hidden rounded-[0.65rem] bg-fg/4 [&>*:first-child]:border-t-0"
-        // Shown cards stay mounted while closed so they keep their edits.
-        keepMounted
         onToggle={(event) => setOpen(event.currentTarget.open)}
         open={open}
         summary={summary}
