@@ -1,20 +1,21 @@
 /*
  * Exports:
- * - ThreadDockItem: one thing the dock can show: a live vis page (which may have ended), a file the agent reads or edits
- *   (each revision a cumulative patch, the latest shown), a set of changes to review, a file the user opened, a git view
- *   or another thread.
- * - ThreadDockView: one thread's dock: open, its tab strip (item ids, under the shell strip's open, keep and close rules),
+ * - DockItem: one thing the dock can show: a live vis page (which may have ended), a file the agent reads or edits
+ *   (each revision a cumulative patch, the latest shown), a set of changes to review, a file the user opened, a git view,
+ *   another thread, or any other view (settings, statistics…).
+ * - DockView: one view's dock: open, its tab strip (item ids, under the shell strip's open, keep and close rules),
  *   the focused tab, picked lines, and its edge with a size per edge.
- * - ThreadDockFileView: how a file view opens in the dock (always showing its changes, picking lines).
- * - CHAT_TAB: the focus id of the thread column, the first tab on phones.
+ * - DockFileView: how a file view opens in the dock (always showing its changes, picking lines).
+ * - CHAT_TAB: the focus id of the view's own column, the first tab on phones.
  * - getPickedFileLines: the lines picked in each reviewed file, as line ranges.
- * - default ThreadDock: a thread view split between the thread column (transcript, composer) and a dock at its right or
- *   bottom edge, its own tab row under the shell strip's rules. The agent opens what it works on as the strip's preview tab, which
- *   follows it until pressing or typing in it keeps it; the agent's tab carries its glyph and its name sweeps one shimmer
- *   per change. Every tab stays mounted, so switching keeps its state, and an ended vis runs until its tab closes. A
- *   hide/show button sits at the shell header's end like the sidebar's; project files and thread rows dragged onto the
- *   thread open as tabs, and a middle click closes one. On desktop the shell header tops the thread column and the dock sits beside or below the shell; on phones the
- *   dock fills the shell under its header, its tabs led by a chat tab.
+ * - default WorkbenchDock: a view (a thread's transcript and composer, a file, git, settings…) split between its own
+ *   column and a dock at its right or bottom edge, its own tab row under the shell strip's rules. A thread's agent opens
+ *   what it works on as the strip's preview tab, which follows it until pressing or typing in it keeps it; the agent's tab
+ *   carries its glyph and its name sweeps one shimmer per change. Every tab stays mounted, so switching keeps its state,
+ *   and an ended vis keeps showing its last page until its tab closes. A hide/show button sits at the shell header's end like the sidebar's.
+ *   Anything dockable dragged to the view's right side (its bottom when docked there, the dock itself while it shows)
+ *   opens as a tab, and a middle click closes one. On desktop the shell header tops the column and the dock sits beside
+ *   or below the shell; on phones the dock fills the shell under its header, its tabs led by the view's own.
  */
 "use client";
 
@@ -27,7 +28,7 @@ import useMobileShellHeader from "../use-mobile-shell-header";
 import { describeWorkingTreeDiff } from "workbench-shared/workbench/git/working-tree-selection";
 import { WorkbenchTabStrip } from "workbench-shared/workbench/navigation/workbench-tabs";
 import { FileLineRanges } from "../../../workbench/file/file-line-ranges";
-import { WORKBENCH_DOCK_DROP_TARGET_ID } from "../../../workbench/layout/workbench-drag";
+import { WORKBENCH_DOCK_DROP_TARGET_ID, workbenchViewDragLabel, type WorkbenchDragPayload } from "../../../workbench/layout/workbench-drag";
 import { WORKBENCH_STICKY_CHROME_ATTRIBUTE } from "../../../workbench/workbench-dom";
 import IconButton from "../../ui/IconButton";
 import ShimmerText from "../../ui/ShimmerText";
@@ -56,19 +57,20 @@ import {
 } from "../workbench-icons";
 import { getWorkbenchThreadStatusClassName, type WorkbenchThreadStatusTone } from "../workbench-thread-status-colors";
 
-export type ThreadDockItem =
-  | { kind: "vis"; id: string; path: string; ended?: boolean }
+export type DockItem =
+  | { kind: "vis"; id: string; sessionId: string; path: string; ended?: boolean }
   | { kind: "file"; id: string; path: string; revisions: readonly string[] }
   | { kind: "changes"; id: string; title: string; files: readonly { path: string; patch: string }[] }
   | { kind: "view"; id: string; path: string }
   | { kind: "git"; id: string; route: WorkbenchRoute; location: ProjectLocationReference | null }
-  | { kind: "thread"; id: string; threadId: RouteThreadId | null; route: WorkbenchRoute };
+  | { kind: "thread"; id: string; threadId: RouteThreadId | null; route: WorkbenchRoute }
+  | { kind: "route"; id: string; route: WorkbenchRoute; icon: ReactNode; label: string };
 
 type RouteThreadId = Extract<WorkbenchThreadRouteTarget, { kind: "provider" }>["threadId"];
 
 export const CHAT_TAB = "chat";
 
-export interface ThreadDockView {
+export interface DockView {
   open: boolean;
   strip: WorkbenchTabStrip;
   /** An item id, `CHAT_TAB`, or null for the strip's first tab (the chat tab on phones). */
@@ -84,8 +86,14 @@ export interface ThreadDockView {
 }
 
 
+/** The view's own column's phone tab. */
+interface DockColumnTab {
+  icon: ReactNode;
+  label: string;
+}
+
 /** How a file view in the dock opens; every one opens showing its changes. */
-export interface ThreadDockFileView {
+export interface DockFileView {
   /** Lines picked in the file's diff, by the line ids of its whole-file diff, which the composer's chips read. */
   picking: WorkbenchLineEditorPicking;
 }
@@ -102,18 +110,20 @@ function dockPicking(picked: readonly string[], onPick: (ids: readonly string[])
 const NARROW_PX = 640;
 const ICON_SIZE = 14;
 
-type Update = (next: Partial<ThreadDockView>) => void;
-type FileView = (path: string, options: ThreadDockFileView) => ReactNode;
-type ThreadView = (item: Extract<ThreadDockItem, { kind: "thread" }>) => ReactNode;
-type VisView = (item: Extract<ThreadDockItem, { kind: "vis" }>, reload: number) => ReactNode;
+type Update = (next: Partial<DockView>) => void;
+type FileView = (path: string, options: DockFileView) => ReactNode;
+type ThreadView = (item: Extract<DockItem, { kind: "thread" }>) => ReactNode;
+type RouteView = (item: Extract<DockItem, { kind: "route" }>) => ReactNode;
+type VisView = (item: Extract<DockItem, { kind: "vis" }>, reload: number) => ReactNode;
 type Action = () => void;
 
 function basename(path: string) {
   return path.split("/").at(-1) ?? path;
 }
 
-function itemLabel(item: ThreadDockItem) {
-  return item.kind === "changes" ? item.title : item.kind === "git" ? "Changes" : item.kind === "thread" ? "Thread" : basename(item.path);
+function itemLabel(item: DockItem) {
+  return item.kind === "changes" ? item.title : item.kind === "git" ? "Changes" : item.kind === "thread" ? "Thread"
+    : item.kind === "route" ? item.label : basename(item.path);
 }
 
 /** A thread tab's status icon and title, as its sidebar row shows them. */
@@ -127,7 +137,7 @@ function ThreadLabel({ part, threadId }: { part: "icon" | "label"; threadId: Rou
 }
 
 /** A git view's icon and name, as its shell tab draws them. */
-function GitLabel({ item, part }: { item: Extract<ThreadDockItem, { kind: "git" }>; part: "icon" | "label" }) {
+function GitLabel({ item, part }: { item: Extract<DockItem, { kind: "git" }>; part: "icon" | "label" }) {
   const target = item.route.gitTarget;
   return (
     <WorkbenchGitTabLabel
@@ -139,11 +149,12 @@ function GitLabel({ item, part }: { item: Extract<ThreadDockItem, { kind: "git" 
   );
 }
 
-function ItemIcon({ item }: { item: ThreadDockItem }) {
+function ItemIcon({ item }: { item: DockItem }) {
   if (item.kind === "git") return <GitLabel item={item} part="icon" />;
   if (item.kind === "thread") return <ThreadLabel part="icon" threadId={item.threadId} />;
   if (item.kind === "vis") return <WallpaperIcon size={ICON_SIZE} />;
   if (item.kind === "changes") return <GitArcProposalIcon size={ICON_SIZE} />;
+  if (item.kind === "route") return <>{item.icon}</>;
   return <FileKindIcon path={item.path} size={ICON_SIZE} />;
 }
 
@@ -154,7 +165,7 @@ function ItemIcon({ item }: { item: ThreadDockItem }) {
 function PreviewLabel({ arrived, item, selected }: {
   /** The preview tab opened after the dock was already showing, so its first file is a move too. */
   arrived: boolean;
-  item: ThreadDockItem;
+  item: DockItem;
   selected: boolean;
 }) {
   const [sweeping, setSweeping] = useState(false);
@@ -223,7 +234,7 @@ function PillClose({ label, onClose, selected }: { label: string; onClose: Actio
 
 /** One dock item's tab: the agent's glyph where it works, then its kind's icon and name, `ended` on an ended vis, a close x. */
 function ItemTab({ agentHere, arrived, item, onClose, onSelect, preview, selected }: {
-  agentHere: boolean; arrived: boolean; item: ThreadDockItem; onClose: Action; onSelect: Action; preview: boolean; selected: boolean;
+  agentHere: boolean; arrived: boolean; item: DockItem; onClose: Action; onSelect: Action; preview: boolean; selected: boolean;
 }) {
   const ended = item.kind === "vis" && item.ended;
   return (
@@ -244,26 +255,31 @@ function ItemTab({ agentHere, arrived, item, onClose, onSelect, preview, selecte
   );
 }
 
-/** The thread column's tab on phones, its glyph the thread's status as the sidebar colours it. */
-function ChatTab({ onSelect, selected, status }: { onSelect: Action; selected: boolean; status: WorkbenchThreadStatusTone }) {
+/** A thread column's phone tab: Chat, its glyph the thread's status as the sidebar colours it. */
+function chatTab(status: WorkbenchThreadStatusTone): DockColumnTab {
   const Icon = status === "working" ? WorkingThreadIcon : status === "stopped" ? StoppedThreadIcon
     : status === "completed" ? CompletedThreadIcon : status === "waiting" ? MessageCircleIcon : NeedsAttentionThreadIcon;
+  return { icon: <span className={`flex shrink-0 ${getWorkbenchThreadStatusClassName(status)}`}><Icon size={14} /></span>, label: "Chat" };
+}
+
+/** The view's own column as the first tab on phones. */
+function ColumnTab({ onSelect, selected, tab }: { onSelect: Action; selected: boolean; tab: DockColumnTab }) {
   return (
     <span className={`${pillClassName(selected)} pr-2`}>
       <Tab as="button" className={TAB_CLASS_NAME} onClick={onSelect} selected={selected} variant="inline">
-        <span className={`flex shrink-0 ${getWorkbenchThreadStatusClassName(status)}`}><Icon size={14} /></span>
-        <span className="text-[0.8rem]">Chat</span>
+        {tab.icon}
+        <span className="text-[0.8rem]">{tab.label}</span>
       </Tab>
     </span>
   );
 }
 
-function diffFiles(item: ThreadDockItem) {
+function diffFiles(item: DockItem) {
   if (item.kind === "file") return [{ path: item.path, patch: item.revisions.at(-1) ?? "" }];
   return item.kind === "changes" ? item.files : [];
 }
 
-export function getPickedFileLines(items: readonly ThreadDockItem[], picked: ThreadDockView["picked"]): FileLineRanges[] {
+export function getPickedFileLines(items: readonly DockItem[], picked: DockView["picked"]): FileLineRanges[] {
   const patches = new Map(items.flatMap(diffFiles).map(file => [file.path, file.patch]));
   return Object.entries(picked).flatMap(([path, ids]) => {
     const patch = patches.get(path);
@@ -296,7 +312,7 @@ function DockToggle({ edge, open, onToggle }: { edge: "right" | "bottom"; open: 
   const Icon = edge === "right"
     ? open ? PanelRightCloseIcon : PanelRightOpenIcon
     : open ? PanelBottomCloseIcon : PanelBottomOpenIcon;
-  const place = edge === "right" ? open ? "-left-11 top-3" : "right-3 top-3" : "-top-11 right-3";
+  const place = edge === "right" ? open ? "-left-11 top-2" : "right-3 top-2" : "-top-11 right-3";
   return (
     <IconButton className={`absolute z-20 ${place}`} display="hover-border" label={open ? "Hide dock" : "Show dock"} onClick={onToggle}>
       <Icon size={20} />
@@ -326,11 +342,13 @@ function FileDiff({ heading, path, patch, picked, onPick }: {
   );
 }
 
-function ItemBody({ fileView, item, onView, reload, threadView, view, visView }: {
-  fileView?: FileView; item: ThreadDockItem; onView: Update; reload: number; threadView?: ThreadView; view: ThreadDockView; visView: VisView;
+function ItemBody({ fileView, item, onView, reload, routeView, threadView, view, visView }: {
+  fileView?: FileView; item: DockItem; onView: Update; reload: number; routeView?: RouteView; threadView?: ThreadView; view: DockView;
+  visView: VisView;
 }) {
   if (item.kind === "git") return <WorkbenchGitView route={item.route} />;
   if (item.kind === "thread") return <>{threadView?.(item)}</>;
+  if (item.kind === "route") return <>{routeView?.(item)}</>;
   // A file's own editor shows its changes, with the shared diff controls in its toolbar.
   if ((item.kind === "view" || item.kind === "file") && fileView) {
     // Every file's diff picks lines, the agent's and the user's own alike.
@@ -338,7 +356,7 @@ function ItemBody({ fileView, item, onView, reload, threadView, view, visView }:
     return <>{fileView(item.path, { picking })}</>;
   }
   if (item.kind === "vis") {
-    return item.ended ? <p className="m-0 py-1.5 text-[0.76rem] text-fg/muted">The agent ended this vis.</p> : <>{visView(item, reload)}</>;
+    return <>{visView(item, reload)}</>;
   }
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -364,7 +382,7 @@ function ItemBody({ fileView, item, onView, reload, threadView, view, visView }:
 function DockTabRow({ actions, actionCount, children }: { actions: ReactNode; actionCount: number; children: ReactNode }) {
   const clear = `${actionCount * 2}rem`;
   return (
-    <div className="relative min-w-0 px-[var(--dock-pad-x)] pt-[var(--dock-pad-y)]">
+    <div className="relative min-w-0 px-[var(--dock-pad-x)] pt-2">
       <div className="scrollbar-hover-reveal scroll-edge-fade-x-gutter min-w-0" style={{ "--scroll-fade-end-inset": clear } as CSSProperties}>
         <div className="flex w-max items-stretch gap-1" role="tablist" aria-label="Dock">
           {children}
@@ -372,29 +390,31 @@ function DockTabRow({ actions, actionCount, children }: { actions: ReactNode; ac
         </div>
       </div>
       {actions ? (
-        <span className="absolute right-[var(--dock-pad-x)] top-[var(--dock-pad-y)] flex h-9 items-center gap-0.5">{actions}</span>
+        <span className="absolute right-[var(--dock-pad-x)] top-2 flex h-9 items-center gap-0.5">{actions}</span>
       ) : null}
     </div>
   );
 }
 
-export default function ThreadDock({
-  agentFocus, composer, fileView, header, height, items, onCloseItem, onOpenExternal, onOpenFile, onOpenThread, onView, status = "working",
-  textSize, thread, threadView, threadViewportRef: threadViewport, view, visView,
+export default function WorkbenchDock({
+  agentFocus = null, column, columnTab, columnViewportRef: columnViewport, composer, fileView, header, height, items, onCloseItem,
+  onOpenExternal, onOpenRoute, onOpenThread, onView, routeView, shownTab = null, textSize, threadView, view, visView,
 }: {
   /** A tab closed; a vis tab's vis ends with it. */
-  onCloseItem?: (item: ThreadDockItem) => void;
-  /** A thread row dropped on the dock; it should join the items so its tab can show. */
+  onCloseItem?: (item: DockItem) => void;
+  /** A thread row dropped on the dock; it should join the items so its tab can show, or return null to refuse it. */
   onOpenThread?: (target: WorkbenchThreadRouteTarget, ownerProjectId: string) => string | null;
   /** Another thread shown as a dock tab. */
   threadView?: ThreadView;
-  /** A live vis tab's page; `reload` bumps when its refresh button is pressed. */
+  /** Any other view (settings, statistics…) shown as a dock tab. */
+  routeView?: RouteView;
+  /** A vis tab's page, live or as it ended; `reload` bumps when its refresh button is pressed. */
   visView: VisView;
   /**
-   * The thread view in its own scroller, `header` sticking over its transcript and `footer` laid out under it as its
-   * sticky composer.
+   * The view itself in its own scroller, `header` sticking over its content and `footer` (a thread's composer) laid out
+   * under it.
    */
-  thread: (chrome: {
+  column: (chrome: {
     header: ReactNode;
     footer: ReactNode;
     viewport: {
@@ -406,13 +426,15 @@ export default function ThreadDock({
   onOpenExternal?: (path: string) => void;
   /** The main pane's own file view for a project file, which the dock shows as that file's tab. */
   fileView?: FileView;
-  /** The thread's status, which the phone chat tab's glyph shows. */
-  status?: WorkbenchThreadStatusTone;
+  /** The view's own phone tab: a thread's status as its Chat tab's glyph, or the view's icon and name. */
+  columnTab: { status: WorkbenchThreadStatusTone } | DockColumnTab;
   /** The shell's text size control, in the shell header. */
   textSize?: ReactNode;
-  /** The item the agent is reading, editing or rendering right now; each new one opens as the strip's preview tab. */
-  agentFocus: string | null;
-  /** The thread's composer, its view's footer. */
+  /** The item a thread's agent is reading, editing or rendering right now; each new one opens as the strip's preview tab. */
+  agentFocus?: string | null;
+  /** The dock tab the view itself is, which a drop never opens beside it. */
+  shownTab?: string | null;
+  /** A thread's composer, its view's footer. */
   composer?: ReactNode;
   /**
    * The shell header: over the dock's own tab row on phones, where the dock fills the shell; over the thread column on
@@ -424,15 +446,15 @@ export default function ThreadDock({
     below: ReactNode;
     visibility: MobileShellHeaderVisibilityController;
   }) => ReactNode;
-  /** The thread view's height in pixels; without one the dock fills its parent. */
+  /** The view's height in pixels; without one the dock fills its parent. */
   height?: number;
-  /** The thread column's scroller, which `thread` attaches; the dock reads it for the shell header's auto-hide. */
-  threadViewportRef: RefObject<HTMLDivElement | null>;
-  items: readonly ThreadDockItem[];
-  /** A project file dropped on the thread; it should join the items so its tab can show. */
-  onOpenFile?: (path: string) => string | null;
+  /** The column's scroller, which `column` attaches; the dock reads it for the shell header's auto-hide. */
+  columnViewportRef: RefObject<HTMLDivElement | null>;
+  items: readonly DockItem[];
+  /** A dragged destination dropped on the view; it should join the items so its tab can show, or return null to refuse it. */
+  onOpenRoute?: (route: WorkbenchRoute) => string | null;
   onView: Update;
-  view: ThreadDockView;
+  view: DockView;
 }) {
   const [ref, size] = useSize();
   const phone = size.width > 0 && size.width < NARROW_PX;
@@ -495,7 +517,7 @@ export default function ThreadDock({
   const focusedBody = useRef<HTMLDivElement>(null);
   const shellHeaderMotion = useMobileShellHeader({
     isMobile: phone, shouldShowShellHeader: true, showThreadView: !phone || focus === CHAT_TAB,
-    mainPaneRef: focusedBody, threadViewportRef: threadViewport, mainPaneScrollKey: "", surfaceKey: String(focus),
+    mainPaneRef: focusedBody, threadViewportRef: columnViewport, mainPaneScrollKey: "", surfaceKey: String(focus),
   });
 
   const mode = view.mode ?? "dock";
@@ -504,9 +526,9 @@ export default function ThreadDock({
     label: "Dock display",
     items: [
       { id: "size", kind: "control-group", label: "Show as", presentation: "connected", closeOnSelect: false, controls: [
-        { id: "dock", icon: edge === "right" ? <PanelRightIcon size={16} /> : <PanelBottomIcon size={16} />, label: "Docked beside the thread",
+        { id: "dock", icon: edge === "right" ? <PanelRightIcon size={16} /> : <PanelBottomIcon size={16} />, label: "Docked beside the view",
           checked: mode === "dock", onSelect: () => onView({ mode: "dock" }) },
-        { id: "theatre", icon: <AppWindowIcon size={16} />, label: "Theatre: over the thread, beside the sidebar",
+        { id: "theatre", icon: <AppWindowIcon size={16} />, label: "Theatre: over the view, beside the sidebar",
           checked: mode === "theatre", onSelect: () => onView({ mode: "theatre" }) },
         { id: "full", icon: <MaximizeIcon size={16} />, label: "Full screen", checked: mode === "full", onSelect: () => onView({ mode: "full" }) },
       ] },
@@ -531,7 +553,8 @@ export default function ThreadDock({
   ) : null;
   const row = phone ? (
     <DockTabRow actionCount={0} actions={null}>
-      <ChatTab onSelect={() => onView({ focus: CHAT_TAB })} selected={focus === CHAT_TAB} status={status} />
+      <ColumnTab onSelect={() => onView({ focus: CHAT_TAB })} selected={focus === CHAT_TAB}
+        tab={"status" in columnTab ? chatTab(columnTab.status) : columnTab} />
       {tabs}
     </DockTabRow>
   ) : (
@@ -570,17 +593,18 @@ export default function ThreadDock({
       >
         {id === focus ? chrome : null}
         <div className={`px-[var(--dock-pad-x)] pb-[var(--dock-pad-y)] ${fills ? "flex min-h-0 flex-1 flex-col" : ""}`}>
-          <ItemBody fileView={fileView} item={byId(id)!} onView={onView} reload={reloads[id] ?? 0} threadView={threadView} view={view} visView={visView} />
+          <ItemBody fileView={fileView} item={byId(id)!} onView={onView} reload={reloads[id] ?? 0} routeView={routeView} threadView={threadView}
+            view={view} visView={visView} />
         </div>
       </div>
     );
   });
-  /** The thread column: one scroller, the shell header sticking over the transcript and the composer under it. */
-  const column = (corner?: ReactNode) => (
+  /** The view's own column: one scroller, the shell header sticking over its content and a thread's composer under it. */
+  const own = (corner?: ReactNode) => (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       {corner}
       <div className="min-h-0 flex-1">
-        {thread({
+        {column({
           header: phone && focus !== CHAT_TAB ? null : shellHeader,
           footer: composer,
           viewport: {
@@ -591,42 +615,43 @@ export default function ThreadDock({
       </div>
     </div>
   );
-  /** A dragged project file or thread row opens as a kept tab and is shown. */
+  /** A dragged destination or thread row opens as a kept tab and is shown. */
   const openDropped = (id: string | null | undefined) => {
-    if (!id) return;
+    if (!id || id === shownTab) return;
     onView({ open: true, focus: id, strip: WorkbenchTabStrip.open(strip, id, { durable: true, focused: focus }) });
   };
+  const threadRow = (payload: WorkbenchDragPayload) => payload.type === "thread-row" || payload.type === "home-thread-row";
+  // The zone a drop lands in: the dock itself while it shows (all of it in theatre and full screen), else the view's right
+  // side, or its bottom when docked there. Specific targets inside it, such as the composer, take a drag first.
+  const zone = shown && mode !== "dock" ? "inset-0"
+    : phone || edge === "right" ? `inset-y-0 right-0 ${shown ? "w-[var(--dock-width)]" : "w-[40%]"}`
+      : `inset-x-0 bottom-0 ${shown ? "h-[var(--dock-height)]" : "h-[35%]"}`;
   const frame = (body: ReactNode, className: string) => (
-    <DropTarget
-      className={`relative h-full min-h-0 min-w-0 ${className}`}
-      dropTargetId={WORKBENCH_DOCK_DROP_TARGET_ID}
-      enabled={payload => payload.type === "file-view" ? Boolean(onOpenFile)
-        : payload.type === "thread-row" || payload.type === "home-thread-row" ? Boolean(onOpenThread) : false}
-      onDrop={payload => {
-        if (payload.type === "file-view") openDropped(onOpenFile?.(payload.path));
-        else if (payload.type === "thread-row" || payload.type === "home-thread-row") openDropped(onOpenThread?.(payload.target, payload.ownerProjectId));
-      }}
-      preview={payload => payload.type === "file-view" ? { action: "attach", label: `open ${basename(payload.path)} in the dock` }
-        : payload.type === "thread-row" || payload.type === "home-thread-row" ? { action: "attach", label: "open the thread in the dock" } : null}
-      style={style}
-    >
-      {({ selected }) => <>
-        {body}
-        {selected ? (
-          <div aria-hidden="true" className="pointer-events-none absolute inset-0">
-            <div className={`absolute rounded-xl border-2 border-dashed border-accent bg-accent/10 ${
-              phone || edge === "right" ? "inset-y-2 right-2 w-[40%]" : "bottom-2 left-2 h-[35%] w-[56%]"
-            }`} />
-          </div>
+    <div className={`relative h-full min-h-0 min-w-0 ${className}`} style={style}>
+      {body}
+      <DropTarget
+        className={`pointer-events-none absolute z-30 ${zone}`}
+        dropTargetId={WORKBENCH_DOCK_DROP_TARGET_ID}
+        enabled={payload => payload.type === "view" ? Boolean(onOpenRoute) : threadRow(payload) && Boolean(onOpenThread)}
+        onDrop={payload => {
+          if (payload.type === "view") openDropped(onOpenRoute?.(payload.route));
+          else if (payload.type === "thread-row" || payload.type === "home-thread-row") openDropped(onOpenThread?.(payload.target, payload.ownerProjectId));
+        }}
+        preview={payload => payload.type === "view" ? { action: "attach", label: `dock ${workbenchViewDragLabel(payload.route)} here` }
+          : threadRow(payload) ? { action: "attach", label: "dock the thread here" } : null}
+        selectionPriority={-1}
+      >
+        {({ selected }) => selected ? (
+          <div aria-hidden="true" className="absolute inset-2 rounded-xl border-2 border-dashed border-accent bg-accent/10" />
         ) : null}
-      </>}
-    </DropTarget>
+      </DropTarget>
+    </div>
   );
 
   if (phone) {
     return (
       <div ref={ref} className="h-full min-h-0">{frame(<div className="relative flex h-full min-h-0 flex-col">
-        <div className={`min-h-0 flex-1 flex-col ${focus === CHAT_TAB ? "flex" : "hidden"}`}>{column()}</div>
+        <div className={`min-h-0 flex-1 flex-col ${focus === CHAT_TAB ? "flex" : "hidden"}`}>{own()}</div>
         {bodies}
       </div>, "flex flex-col")}</div>
     );
@@ -667,7 +692,7 @@ export default function ThreadDock({
   if (edge === "bottom") {
     return (
       <div ref={ref} className="h-full min-h-0">{frame(<div className="flex h-full min-h-0 flex-col">
-        {column()}
+        {own()}
         {shown ? handle("y") : null}
         {shown ? (
           <div className="relative flex h-[var(--dock-height)] min-h-0 shrink-0 flex-col border-t border-fg/10">
@@ -680,7 +705,7 @@ export default function ThreadDock({
   }
   return (
     <div ref={ref} className="h-full min-h-0">{frame(<div className="flex h-full min-w-0 flex-1">
-      {column(shown ? null : toggle(false))}
+      {own(shown ? null : toggle(false))}
       {shown ? handle("x") : null}
       {shown ? (
         <div className="relative flex min-h-0 w-[var(--dock-width)] shrink-0 flex-col border-l border-fg/10">

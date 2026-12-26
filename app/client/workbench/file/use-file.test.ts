@@ -26,7 +26,7 @@ test("file pills derive repo identity from the absolute target without rewriting
     file.open();
     return null;
   }
-  renderToStaticMarkup(createElement(FileActionContext.Provider, { value: { href: () => undefined, open: action } }, createElement(Harness)));
+  renderToStaticMarkup(createElement(FileActionContext.Provider, { value: { href: () => undefined, open: action, route: () => null } }, createElement(Harness)));
   assert.equal(displayPrefix, "repo:codex:");
   assert.equal(targets[0]?.absolutePath, absolutePath);
   assert.equal(targets[0]?.path, absolutePath);

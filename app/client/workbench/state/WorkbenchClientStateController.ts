@@ -69,7 +69,7 @@ function identityKey(identity: WorkbenchClientStateIdentity) {
     case "questionnaireDraft": return JSON.stringify([identity.kind, identity.daemonRegistrationId, identity.projectId, identity.threadId, identity.requestKey]);
     case "lastProjectSelection": return "project-selection";
     case "lastLaunchTarget": return "launch";
-    case "threadDock": return JSON.stringify([identity.kind, identity.threadId]);
+    case "viewDock": return JSON.stringify([identity.kind, identity.view]);
   }
 }
 

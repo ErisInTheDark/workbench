@@ -1,19 +1,21 @@
 /*
  * Exports:
  * - WORKBENCH_*_DROP_TARGET_ID: shared accepted-target identifiers for thread ordering, priority, row actions, thread reference drops,
- *   new-thread seeding, composer text insertion, files dropped in from outside the app, and views opening in a thread's dock.
+ *   new-thread seeding, composer text insertion, files dropped in from outside the app, and views opening in a view's dock.
  * - WORKBENCH_REFERENCE_DROP_TARGET_IDS: every target a dragged reference may land on.
  * - WorkbenchThreadDragAction/WorkbenchThreadDragPreview: icon-led action context for the cursor ghost.
  * - WorkbenchDraggedReference: a composer reference that can leave its thread: feedback with its daemon, update issues, and todos.
  * - WorkbenchThreadDragSection/WorkbenchThreadRowDragPayload/WorkbenchReferenceDragPayload/WorkbenchFilesDragPayload/WorkbenchDragPayload:
- *   drag payloads for threads, folders, references, bare thread identities, vis story and question titles, project files, picked file lines, and OS files.
+ *   drag payloads for threads, folders, references, bare thread identities, vis story and question titles, any destination (view), picked file lines, and OS files.
  * - isWorkbenchThreadRowDragPayload/isWorkbenchReferenceDragPayload/isWorkbenchFilesDragPayload/canMoveWorkbenchThreadRowToSection:
  *   classify drags and offer only placements the dragged row may take.
+ * - workbenchViewDragLabel: a dragged destination's fallback ghost label.
  * - workbenchDragThreadId: the existing thread a payload names, if any.
  * - workbenchDragText: the text a payload inserts where it is dropped into text.
  */
 
 import type { PresentationDraftReference } from "workbench-shared/state/workbench-presentation-state";
+import type { WorkbenchRoute } from "workbench-shared/workbench/navigation/workbench-route";
 import type { ComposerReference } from "workbench-shared/workbench/thread/composer-reference";
 import type { WorkbenchThreadDisplaySection } from "workbench-shared/workbench/thread/thread-display-order";
 import type { ThreadDisplayKey } from "workbench-shared/workbench/identity";
@@ -78,10 +80,9 @@ export type WorkbenchDragPayload =
     readonly type: "vis-reference";
   }
   | {
-    /** A project file dragged from its pill or link, opened as a tab where it lands, such as a thread's dock. */
-    readonly path: string;
-    readonly projectId: string | null;
-    readonly type: "file-view";
+    /** Any destination dragged from a link, row or tab (a file, commit, git view, settings…), opened as a tab where it lands, such as a dock. */
+    readonly route: WorkbenchRoute;
+    readonly type: "view";
   }
   | {
     /** Lines picked in a diff, dropped into text as file links. */
@@ -98,6 +99,16 @@ export type WorkbenchDragPayload =
 export type WorkbenchThreadRowDragPayload = Extract<WorkbenchDragPayload, { readonly type: "home-thread-row" | "thread-row" }>;
 export type WorkbenchReferenceDragPayload = Extract<WorkbenchDragPayload, { readonly type: "reference" }>;
 export type WorkbenchFilesDragPayload = Extract<WorkbenchDragPayload, { readonly type: "files" }>;
+
+/** A dragged destination's ghost label when its source has no name of its own to give. */
+const VIEW_DRAG_LABELS: Partial<Record<WorkbenchRoute["view"], string>> = {
+  git: "Changes", settings: "Settings", stats: "Statistics", thread: "Thread",
+};
+
+export function workbenchViewDragLabel(route: WorkbenchRoute) {
+  if (route.view === "file") return route.filePath.slice(route.filePath.lastIndexOf("/") + 1) || route.filePath;
+  return VIEW_DRAG_LABELS[route.view] ?? route.view;
+}
 
 export function isWorkbenchFilesDragPayload(payload: WorkbenchDragPayload | null): payload is WorkbenchFilesDragPayload {
   return payload?.type === "files";

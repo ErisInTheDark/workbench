@@ -54,6 +54,8 @@ const appStateReleases = Object.freeze({
   sidebarFolderDetails: release(44, "947b451421d8d7c07ad277b423eb6b4c2452befe63be1e78e6a1b0e5df4f7c45"),
   confirmHolds: release(45, "e22203125c4126ab7fcf706e339f315021a507da0362d90014643e380f6c6751"),
   threadDocks: release(46, "dd383d6678afc11ee801341b06288ecf229f732c955a5cff6739b169c8c1c234"),
+  viewDocks: release(47, "20661a889981e8655518f9585608c40d83ac60ea6a0a1183bd1dbd442fa811d3"),
+  retiredThreadDocks: release(48, "862d92bf90ee55be4c009e50470b318eca9c789acbf75223e68e9d7ee1d28834"),
 });
 
 export default appStateReleases;

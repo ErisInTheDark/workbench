@@ -203,10 +203,13 @@ export default memo(function ThreadViewContent ({
     sourceThreadId: activeThread?.id ?? null,
     feedbackDaemonId: id => headFeedback?.find(report => report.id === id)?.daemonId ?? null,
   }), [activeThread?.id, headFeedback]);
-  const { removeTodo, setTodoRequired, setTodoText } = active.actions;
   const todoControls = useMemo<ThreadTodoControls>(() => ({
-    todos: headTodos ?? [], selection: referenceSelection, remove: removeTodo, setRequired: setTodoRequired, setText: setTodoText,
-  }), [headTodos, referenceSelection, removeTodo, setTodoRequired, setTodoText]);
+    todos: headTodos ?? [],
+    selection: referenceSelection,
+    remove: (...args) => active.actions.removeTodo(...args),
+    setRequired: (...args) => active.actions.setTodoRequired(...args),
+    setText: (...args) => active.actions.setTodoText(...args),
+  }), [headTodos, referenceSelection, active.actions]);
   // The composer's live draft session, so feedback addressed here joins its next message as an ordinary edit.
   const composerSessionRef = useRef<DraftSessionController<WorkbenchComposerInputDraft> | null>(null);
   const trackDraftSession = useCallback((session: DraftSessionController<WorkbenchComposerInputDraft> | null) => {
@@ -308,7 +311,8 @@ export default memo(function ThreadViewContent ({
           data-thread-codeblock-wrap={threadCodeBlockWrap ? "true" : "false"}
           data-thread-project-file-link-boundary="true"
           className={joinClasses(
-            "relative mx-auto min-h-full w-full min-w-0 max-w-content overflow-x-clip md:overflow-x-visible",
+            // The right lane holds the moments rail, as wide as the sidebar's right padding.
+            "relative mx-auto min-h-full w-full min-w-0 max-w-content overflow-x-clip md:overflow-x-visible md:pr-8",
             showDraftComposer
               ? "flex flex-col"
               : "grid grid-cols-1 grid-rows-[1fr auto]",

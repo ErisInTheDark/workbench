@@ -249,6 +249,25 @@ test("stored draft images move into attachment chunks, keep inline ones, and the
   } finally { await repository.close(); }
 });
 
+test("thread docks become view docks keyed by their thread, and the old table retires", async context => {
+  const databasePath = await temporaryDatabase(context);
+  const old = new Database(databasePath);
+  applyWorkbenchDatabaseSchema(old, appStateSchema, { targetVersion: 46 });
+  old.prepare("INSERT INTO thread_docks(thread_id,tabs,open,edge,mode,width,height,deleted,revision) VALUES ('t1','>*/git',1,'bottom','theatre',500,300,0,7)").run();
+  old.close();
+  const repository = new WorkbenchAppStateRepository({ databasePath });
+  try {
+    await repository.start();
+    assert.deepEqual(repository.query(selectRows(appStateTables.viewDocks)).map(row => ({ ...row })), [
+      { view: "thread:t1", tabs: ">*/git", open: 1, edge: "bottom", mode: "theatre", width: 500, height: 300, deleted: 0, revision: 7 },
+    ]);
+    const database = new Database(databasePath, { readonly: true });
+    try {
+      assert.equal(database.prepare("SELECT name FROM sqlite_master WHERE name = 'thread_docks'").all().length, 0);
+    } finally { database.close(); }
+  } finally { await repository.close(); }
+});
+
 test("v21 composer drafts survive the reference table upgrade", async context => {
   const databasePath = await temporaryDatabase(context);
   const old = new Database(databasePath);

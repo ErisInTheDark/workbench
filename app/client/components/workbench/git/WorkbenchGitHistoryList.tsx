@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default WorkbenchGitHistoryList: a folder's HEAD history, newest first, growing as it scrolls; each row opens its commit
- *   in a git tab, hovers a commit card and right-clicks or holds a commit menu. An accent bar and arrow mark commits not on
+ *   in a git tab (or drags it into a dock), hovers a commit card and right-clicks or holds a commit menu. An accent bar and arrow mark commits not on
  *   the upstream, and a send glyph marks commits not pushed to a peer folder. New, moved and dropped commits animate, and
  *   commit times tick.
  */
@@ -11,7 +11,10 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 import { GIT_HISTORY_MAX_LIMIT, type GitHistory, type GitHistoryCommit } from "workbench-shared/workbench/git/git-history-contracts";
 import type { GitPeerAddress } from "workbench-shared/workbench/git/git-peer-contracts";
+import type { WorkbenchRoute } from "workbench-shared/workbench/navigation/workbench-route";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
+import { WORKBENCH_DOCK_DROP_TARGET_ID } from "../../../workbench/layout/workbench-drag";
+import Draggable from "../drag/Draggable";
 import { formatThreadRelativeTimestamp } from "../thread-view/thread-view-formatters";
 import RouteLink from "../../ui/RouteLink";
 import { tooltip } from "../../ui/tooltip-attributes";
@@ -57,17 +60,21 @@ function useGitHistory(location: ProjectLocationReference, peers: readonly GitPe
 }
 
 /** Rows re-render only when their own commit, link or highlight changes, so switching tabs stays cheap in long histories. */
-const HistoryRow = memo(function HistoryRow({ location, commit, active, href, menuFor }: {
+const HistoryRow = memo(function HistoryRow({ location, commit, active, href, menuFor, route }: {
   location: ProjectLocationReference;
   commit: GitHistoryCommit;
   active: boolean;
   href: string | undefined;
   menuFor: (object: GitMenuObject) => WorkbenchContextMenuDefinition;
+  route: (sha: string) => WorkbenchRoute;
 }) {
   const object = useMemo<GitMenuObject>(() => ({ kind: "commit", sha: commit.commit, named: Boolean(commit.subject) }),
     [commit.commit, commit.subject]);
   return <li {...motionKey(`commit:${commit.commit}`)}><ContextMenuCapability menu={() => menuFor(object)}>
+    <Draggable dropTargetIds={[WORKBENCH_DOCK_DROP_TARGET_ID]} label={commit.subject || commit.commit.slice(0, 7)}
+      payload={() => ({ route: route(commit.commit), type: "view" })}>{source => (
       <RouteLink
+        {...source}
         {...tooltip(<WorkbenchGitObjectTooltip location={location} object={object} subject={commit.subject}
           author={commit.author} at={commit.authoredAt} unpushed={commit.unpushed} unsent={commit.unsent} />, { placement: "right" })}
         aria-current={active ? "page" : undefined}
@@ -86,14 +93,17 @@ const HistoryRow = memo(function HistoryRow({ location, commit, active, href, me
           {commit.unsent ? <span className={`inline-flex items-center text-accent ${swapMotionClassName}`} key="unsent"><SendHorizontalIcon size={12} /></span> : null}
         </span>
       </RouteLink>
+    )}</Draggable>
   </ContextMenuCapability></li>;
 });
 
-export default function WorkbenchGitHistoryList({ location, peers, href, activeSha, menuFor }: {
+export default function WorkbenchGitHistoryList({ location, peers, href, route, activeSha, menuFor }: {
   location: ProjectLocationReference;
   peers: readonly GitPeerAddress[];
   /** Where a commit row leads. */
   href: (sha: string) => string | undefined;
+  /** The commit's git tab, which a dragged row carries into a dock. */
+  route: (sha: string) => WorkbenchRoute;
   /** The commit the focused git tab shows. */
   activeSha: string | null;
   menuFor: (object: GitMenuObject) => WorkbenchContextMenuDefinition;
@@ -124,7 +134,7 @@ export default function WorkbenchGitHistoryList({ location, peers, href, activeS
     <ol ref={motion.container} aria-label="Commit history" className="relative m-0 list-none p-0">
       <li ref={motion.overlay} aria-hidden="true" className="pointer-events-none absolute inset-0 z-20" />
       {data.commits.map(commit => <HistoryRow key={commit.commit} location={location} commit={commit}
-        active={activeSha === commit.commit} href={href(commit.commit)} menuFor={menuFor} />)}
+        active={activeSha === commit.commit} href={href(commit.commit)} menuFor={menuFor} route={route} />)}
       {more ? (
         <li {...motion.motionKey("history:more")}>
           <div ref={sentinel} aria-label="Loading older commits" className="space-y-2 px-3 py-2">

@@ -4,7 +4,7 @@
  * - WORKBENCH_FOLDER_MARKER: marker segment for the sidebar folder selection slot.
  * - LEGACY_TAB_SEARCH_PARAMS: query names of the old tab strip, read once and then dropped.
  * - WorkbenchRouteView/WorkbenchRoute/WorkbenchRouteParseResult: normalized route contracts.
- * - WorkbenchRouteDock/formatWorkbenchRouteDock/parseWorkbenchRouteDock/formatVisDockTab/parseVisDockTab: a thread's
+ * - WorkbenchRouteDock/formatWorkbenchRouteDock/parseWorkbenchRouteDock/formatVisDockTab/parseVisDockTab: a view's
  *   dock tabs as its url writes them (`>`-flagged groups after the shell tabs), and the dock tab of a live vis.
  * - WorkbenchFileTab/withFileTabs/getWorkbenchFileTabs: a file route's own folder address (old urls could list several file tabs).
  * - withFileDestination: the same file tab showing another entry of its folder, or that folder's index.
@@ -64,17 +64,17 @@ export interface WorkbenchRouteDock {
 
 const VIS_DOCK_TAB = "vis";
 
-/** A live vis page's dock tab, by the path of the file it renders. */
-export function formatVisDockTab(path: string) {
-  return [VIS_DOCK_TAB, ...path.split("/").map(encodeRouteSegment)].join("/");
+/** A vis session's dock tab, by its session and the path of the file it renders; it outlives the session. */
+export function formatVisDockTab({ sessionId, path }: { sessionId: string; path: string }) {
+  return [VIS_DOCK_TAB, sessionId, ...path.split("/").map(encodeRouteSegment)].join("/");
 }
 
-/** The vis file a dock tab names, or null when it names a shell destination. */
-export function parseVisDockTab(tab: string): string | null {
-  const [mode, ...rest] = tab.split("/");
-  if (mode !== VIS_DOCK_TAB || !rest.length) return null;
+/** The vis session a dock tab names, or null when it names a shell destination. */
+export function parseVisDockTab(tab: string): { sessionId: string; path: string } | null {
+  const [mode, sessionId, ...rest] = tab.split("/");
+  if (mode !== VIS_DOCK_TAB || !z.uuid().safeParse(sessionId).success || !rest.length) return null;
   const decoded = decodeRouteSegments(rest);
-  return decoded.ok ? decoded.value.join("/") : null;
+  return decoded.ok ? { sessionId, path: decoded.value.join("/") } : null;
 }
 
 export interface WorkbenchRoute {
@@ -98,7 +98,7 @@ export interface WorkbenchRoute {
   statsTab?: WorkbenchStatsTab;
   /** Open tabs as written after the route marker; this route's own tab is the active one. Absent means just this tab. */
   tabStrip?: WorkbenchTabStrip;
-  /** A thread view's dock as the url writes it, after the shell tabs; absent means the url names none. */
+  /** This view's dock as the url writes it, after the shell tabs; absent means the url names none. */
   dock?: WorkbenchRouteDock;
   threadId: string;
   threadOwnerProjectId: ProjectId | "";
@@ -528,6 +528,16 @@ function isTabFlags(segment: string | undefined) {
   return Boolean(segment) && /^[*~]{1,2}$/u.test(segment!) && new Set(segment).size === segment!.length;
 }
 
+/** Groups split at `+`, each group's leading `>` read back from the `%3E` browsers percent-encode it to in paths. */
+function splitTabGroups(segments: readonly string[]) {
+  const groups: string[][] = [[]];
+  for (const segment of segments) {
+    if (segment === "+") groups.push([]);
+    else groups.at(-1)!.push(!groups.at(-1)!.length && /^%3e/iu.test(segment) ? `>${segment.slice(3)}` : segment);
+  }
+  return groups;
+}
+
 /** A dock tab's flags segment: `>`, then optionally `*` focused and `~` replaceable, like a shell tab's. */
 function isDockFlags(segment: string | undefined) {
   return Boolean(segment) && /^>[*~]{0,2}$/u.test(segment!) && new Set(segment).size === segment!.length;
@@ -650,11 +660,7 @@ export function salvageWorkbenchPath(pathname: string, isValid: (path: string) =
 
 /** The flagged tab list after the route marker, or null for an older route shape. */
 function parseTabList(afterMarker: string[], projectId: string): WorkbenchRoute | null {
-  const all: string[][] = [[]];
-  for (const segment of afterMarker) {
-    if (segment === "+") all.push([]);
-    else all.at(-1)!.push(segment);
-  }
+  const all = splitTabGroups(afterMarker);
   const groups = all.filter(group => !isDockFlags(group[0]));
   if (!groups.some(group => isTabFlags(group[0]))) return null;
   const dock = parseDockGroups(all.filter(group => isDockFlags(group[0])));
@@ -676,7 +682,6 @@ function parseTabList(afterMarker: string[], projectId: string): WorkbenchRoute 
   if (active < 0) return createInvalidWorkbenchRoute("One tab must be active.", projectId);
   const route = parseTabSegments(groups[active]!.slice(isTabFlags(groups[active]![0]) ? 1 : 0));
   if (route.view === "invalid") return route;
-  if (dock && route.view !== "thread") return createInvalidWorkbenchRoute("Only thread tabs have a dock.", projectId);
   const docked = dock ? { ...route, dock } : route;
   const selected = projectId ? withProjectSelection(docked, [projectId]) : docked;
   // A lone durable tab is what every route already means, so it carries no strip.
@@ -913,7 +918,7 @@ export function createWorkbenchHref(route: WorkbenchRoute): string {
     const flags = `${tab === active ? "*" : ""}${index === strip.preview ? "~" : ""}`;
     return flags ? `${flags}/${tab}` : tab;
   });
-  const dock = route.view === "thread" && route.dock?.strip.tabs.length ? formatWorkbenchRouteDock(route.dock) : "";
+  const dock = route.dock?.strip.tabs.length ? formatWorkbenchRouteDock(route.dock) : "";
   return `${markedPath}/${tabs.join("/+/")}${dock ? `/+/${dock}` : ""}`;
 }
 
@@ -925,11 +930,7 @@ export function formatWorkbenchRouteDock(dock: WorkbenchRouteDock) {
 
 /** A saved dock's url groups back as a dock; null when they are empty or malformed. */
 export function parseWorkbenchRouteDock(text: string): WorkbenchRouteDock | null {
-  const groups: string[][] = [[]];
-  for (const segment of text.split("/").filter(Boolean)) {
-    if (segment === "+") groups.push([]);
-    else groups.at(-1)!.push(segment);
-  }
+  const groups = splitTabGroups(text.split("/").filter(Boolean));
   if (!groups.every(group => isDockFlags(group[0]))) return null;
   const dock = parseDockGroups(groups);
   return typeof dock === "string" ? null : dock;

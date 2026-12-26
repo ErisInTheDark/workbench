@@ -81,6 +81,10 @@ export default function WorkbenchGitSidebar({ location, route, onAskAgent }: {
     const { route: current, navigator: owner } = latest.current;
     if (owner) navigate(owner.gitRoute(current, location, target), { tab });
   }, [location, navigate]);
+  const commitRoute = useCallback((sha: string) => {
+    const { route: current, navigator: owner } = latest.current;
+    return owner!.gitRoute(current, location, { kind: "commit", sha });
+  }, [location]);
   if (!state.projectId || !navigator || !daemon) return null;
   const shown = route.view === "git" ? navigator.gitLocationFor(route) : null;
   const here = shown?.daemonId === location.daemonId && shown.projectId === location.projectId;
@@ -92,18 +96,20 @@ export default function WorkbenchGitSidebar({ location, route, onAskAgent }: {
         <WorkbenchGitSyncCard location={location} onAskAgent={onAskAgent} openGit={openGit}
           onCopy={device => navigate(navigator.copyRoute(location, device), { tab: "durable" })} />
         <UnclaimedRow active={object?.kind === "changes"} href={templates?.changes} />
-        <ObjectRows location={location} object={object} open={openObject} commitHref={commitHref} stashHref={stashHref} peers={peers} />
+        <ObjectRows location={location} object={object} open={openObject} commitHref={commitHref} commitRoute={commitRoute}
+          stashHref={stashHref} peers={peers} />
       </section>
     </WorkbenchOperationsContext.Provider>
   );
 }
 
 /** Stash and history rows, inside the folder's daemon so their menus and hover cards reach it. */
-function ObjectRows({ location, object, open, commitHref, stashHref, peers }: {
+function ObjectRows({ location, object, open, commitHref, commitRoute, stashHref, peers }: {
   location: ProjectLocationReference;
   object: WorkbenchGitObject | null;
   open: GitObjectOpen;
   commitHref: (sha: string) => string | undefined;
+  commitRoute: (sha: string) => WorkbenchRoute;
   stashHref: (sha: string) => string | undefined;
   peers: readonly GitPeerAddress[];
 }) {
@@ -125,6 +131,7 @@ function ObjectRows({ location, object, open, commitHref, stashHref, peers }: {
     <WorkbenchGitHistoryList
       activeSha={object?.kind === "commit" ? object.sha : null}
       href={commitHref}
+      route={commitRoute}
       key={`${location.daemonId}/${location.projectId}`}
       location={location}
       menuFor={menuFor}

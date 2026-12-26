@@ -1,12 +1,12 @@
 /*
  * Exports:
  * - default ProjectFilePath: render a project-relative file path pill, file link (files opening inside Workbench) or
- *   file-open button, disambiguated and opened through the contextual project unless given its own paths or project; an
- *   existing file drags into a thread's dock.
+ *   file-open button, disambiguated and opened through the contextual project unless given its own paths or project. A click
+ *   opens a Workbench file in the shown view's dock, a middle click as a main tab; an existing file drags into a dock.
  */
 "use client";
 
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { useFile } from "../../workbench/file/use-file";
 import { WORKBENCH_DOCK_DROP_TARGET_ID } from "../../workbench/layout/workbench-drag";
 import Draggable, { type DraggableSourceProps } from "./drag/Draggable";
@@ -63,7 +63,7 @@ export default function ProjectFilePath ({
   const projectId = givenProjectId === undefined ? project?.id ?? null : givenProjectId;
   // Given paths are their own list; otherwise the contextual project's indexed file list disambiguates.
   const inherits = disambiguationIndex === undefined && disambiguationPaths === undefined;
-  const { display, href, isFileControl, open } = useFile({
+  const { display, href, isFileControl, open, route } = useFile({
     absolutePath,
     columnNumber,
     displayOptions: {
@@ -102,16 +102,17 @@ export default function ProjectFilePath ({
     className,
   );
 
-  // An existing file drags into a thread's dock, opening there as a tab.
-  const draggable = (render: (source: DraggableSourceProps | Record<string, never>) => ReactNode) => exists && targetType === "file" ? (
-    <Draggable
-      dropTargetIds={[WORKBENCH_DOCK_DROP_TARGET_ID]}
-      label={display.label}
-      payload={{ path: openPath ?? path, projectId, type: "file-view" }}
-    >
+  // An existing file drags into a view's dock, opening there as a tab.
+  const draggable = (render: (source: DraggableSourceProps | Record<string, never>) => ReactNode) => exists && route ? (
+    <Draggable dropTargetIds={[WORKBENCH_DOCK_DROP_TARGET_ID]} label={display.label} payload={{ route, type: "view" }}>
       {render}
     </Draggable>
   ) : render({});
+  // A middle click opens the file as the main pane's own tab instead of in the dock.
+  const mainOnMiddleClick = {
+    onAuxClick: (event: MouseEvent) => { if (event.button === 1) { event.preventDefault(); event.stopPropagation(); open("main"); } },
+    onMouseDown: (event: MouseEvent) => { if (event.button === 1) event.preventDefault(); },
+  };
 
   if (exists && isFileControl) {
     const fileData = {
@@ -122,7 +123,7 @@ export default function ProjectFilePath ({
       "data-project-file-relative-path": openPath ?? path,
       "data-thread-summary-action": "true",
     };
-    // A file opening inside Workbench is a link, so a middle-click opens it in a new tab; a plain click still opens it here.
+    // A file opening inside Workbench is a link, so modified clicks still open it in a new browser tab.
     if (href) {
       return draggable(source => (
         <RouteLink
@@ -131,6 +132,7 @@ export default function ProjectFilePath ({
           href={href}
           {...fileData}
           {...source}
+          {...mainOnMiddleClick}
           onClick={(event) => {
             event.stopPropagation();
             if (!isPlainLinkClick(event)) return;
@@ -149,6 +151,7 @@ export default function ProjectFilePath ({
         className={joinClasses(controlClassName, "border-0 text-left")}
         {...fileData}
         {...source}
+        {...mainOnMiddleClick}
         onClick={(event) => {
           event.preventDefault();
           event.stopPropagation();

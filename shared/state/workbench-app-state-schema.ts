@@ -2348,24 +2348,42 @@ const knownDaemonsHistory = defineTableHistory({
   })],
 });
 
-/** Each thread's dock, so leaving a thread and coming back puts its dock back into the url. */
-const threadDocks = defineTable("thread_docks", {
-  thread_id: text().primaryKey(),
-  /** The dock's tabs and focus exactly as the url writes them after the shell tabs. */
-  tabs: text().notNull(),
-  open: booleanInteger().notNull(),
-  edge: enumText("right", "bottom").notNull(),
-  mode: enumText("dock", "theatre", "full").notNull(),
-  width: integer().notNull().nonNegative(),
-  height: integer().notNull().nonNegative(),
-  ...revisionColumns(),
+function dockColumns() {
+  return {
+    /** The dock's tabs and focus exactly as the url writes them after the shell tabs. */
+    tabs: text().notNull(),
+    open: booleanInteger().notNull(),
+    edge: enumText("right", "bottom").notNull(),
+    mode: enumText("dock", "theatre", "full").notNull(),
+    width: integer().notNull().nonNegative(),
+    height: integer().notNull().nonNegative(),
+    ...revisionColumns(),
+  };
+}
+
+/** Each view's dock, so leaving a view and coming back puts its dock back into the url. */
+const viewDocks = defineTable("view_docks", {
+  /** The dock's owner: `thread:<id>` for a thread, else the shell tab the view is. */
+  view: text().primaryKey(),
+  ...dockColumns(),
 });
-const threadDocksHistory = defineTableHistory({
+const viewDocksHistory = defineTableHistory({
+  current: viewDocks,
+  versions: [tableVersion({ migration: createTable(viewDocks), schemaVersion: appStateReleases.viewDocks.version, table: viewDocks })],
+});
+const threadDocks = defineTable("thread_docks", { thread_id: text().primaryKey(), ...dockColumns() });
+const threadDocksHistory = retireTableHistory(defineTableHistory({
   current: threadDocks,
-  versions: [tableVersion({
-    migration: createTable(threadDocks), schemaVersion: appStateReleases.threadDocks.version, table: threadDocks,
-  })],
-});
+  versions: [
+    tableVersion({ migration: createTable(threadDocks), schemaVersion: appStateReleases.threadDocks.version, table: threadDocks }),
+    tableVersion({
+      migration: sqlData([`INSERT INTO view_docks (view, tabs, open, edge, mode, width, height, deleted, revision)
+        SELECT 'thread:' || thread_id, tabs, open, edge, mode, width, height, deleted, revision FROM thread_docks`]),
+      schemaVersion: appStateReleases.viewDocks.version,
+      table: threadDocks,
+    }),
+  ],
+}), appStateReleases.retiredThreadDocks.version);
 
 const histories = [
   ...workbenchNetworkHistory(appStateReleases.privateNetworking.version, appStateReleases.networkModes.version, appStateReleases.networkGroups.version),
@@ -2407,6 +2425,8 @@ const histories = [
   questionnaireDraftSourcesHistory,
   questionnaireDraftQuestionsHistory,
   questionnaireDraftQuestionOptionsHistory,
+  viewDocksHistory,
+  // Copies its rows into the view docks above in the same release, then retires.
   threadDocksHistory,
 ] as const;
 
@@ -2439,7 +2459,7 @@ export const appStateClientTables = Object.freeze({
   questionnaireDraftSelections: questionnaireDraftSelectionsHistory.current,
   questionnaireDraftSources: questionnaireDraftSourcesHistory.current,
   questionnaireDrafts: questionnaireDraftsHistory.current,
-  threadDocks: threadDocksHistory.current,
+  viewDocks: viewDocksHistory.current,
 });
 
 export const appStateTables = Object.freeze({

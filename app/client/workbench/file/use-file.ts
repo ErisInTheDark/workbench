@@ -1,12 +1,13 @@
 /*
  * Exports:
  * - FileScope: concrete project and daemon context for a rendered file.
+ * - FileOpenPlacement: where a Workbench destination opens: the shown view's dock or the main pane.
  * - FileOpenAction: shared file-opening action signature.
- * - FileActions: open a file, or the href it opens at inside Workbench for a real link.
+ * - FileActions: open a file, or the href or route it opens at inside Workbench for a real link or a drag.
  * - FileActionContext: share one set of file actions without DOM delegation.
  * - FileScopeContext: identify the project and daemon owning rendered file controls.
  * - useFileActions: open project files in Workbench (`navigateToRoute` decides where: a thread's dock or the main pane) and files outside every project in VS Code, or give a link's href; stable actions.
- * - useFile: derive file-pill display, its owner-scoped open action and its link href.
+ * - useFile: derive file-pill display, its owner-scoped open action, its link href and the route a drag carries.
  * - resolveFileOpenDestination: choose the destination for a file target.
  * - resolveWorkbenchFileRoute: route a file through its concrete project owner.
  */
@@ -35,12 +36,17 @@ export interface FileScope {
   projectId?: string | null;
 }
 
-export type FileOpenAction = (target: WorkbenchFileOpenTarget, scope?: FileScope | null) => Promise<boolean>;
+/** Where a Workbench destination opens: beside the shown view in its dock, or as the main pane's own tab. */
+export type FileOpenPlacement = "dock" | "main";
+
+export type FileOpenAction = (target: WorkbenchFileOpenTarget, scope?: FileScope | null, placement?: FileOpenPlacement) => Promise<boolean>;
 
 export interface FileActions {
   open: FileOpenAction;
   /** Where the file opens inside Workbench, for a real link; undefined when it opens in VS Code. */
   href: (target: WorkbenchFileOpenTarget, scope?: FileScope | null) => string | undefined;
+  /** The file's Workbench destination, which a drag carries into a dock; null when it opens in VS Code. */
+  route: (target: WorkbenchFileOpenTarget, scope?: FileScope | null) => WorkbenchRoute | null;
 }
 
 export const FileActionContext = createContext<FileActions | null>(null);
@@ -103,7 +109,7 @@ export function useFileActions({
   defaultDaemon: WorkbenchDaemonClient | null;
   hrefFor: (route: WorkbenchRoute) => string | undefined;
   logicalProjects: readonly WorkbenchLogicalProject[] | null | undefined;
-  navigateToRoute: (route: WorkbenchRoute) => void;
+  navigateToRoute: (route: WorkbenchRoute, placement: FileOpenPlacement) => void;
   onInvalidLocation: () => void;
   route: WorkbenchRoute;
   selectedDaemon: WorkbenchDaemonClient | null;
@@ -131,7 +137,11 @@ export function useFileActions({
     const destination = destinationOf(target, scope);
     return destination.kind === "workbench" || destination.kind === "shown" ? hrefFor(destination.route) : undefined;
   });
-  const open = useStableAction<Parameters<FileOpenAction>, ReturnType<FileOpenAction>>(async (target, scope) => {
+  const fileRoute = useStableAction((target: WorkbenchFileOpenTarget, scope?: FileScope | null) => {
+    const destination = destinationOf(target, scope);
+    return destination.kind === "workbench" || destination.kind === "shown" ? destination.route : null;
+  });
+  const open = useStableAction<Parameters<FileOpenAction>, ReturnType<FileOpenAction>>(async (target, scope, placement = "dock") => {
     const destination = destinationOf(target, scope);
     if (destination.kind === "invalid") {
       onInvalidLocation();
@@ -139,7 +149,7 @@ export function useFileActions({
     }
     if (destination.kind === "shown") return true;
     if (destination.kind === "workbench") {
-      navigateToRoute(destination.route);
+      navigateToRoute(destination.route, placement);
       return true;
     }
     const { projectId } = destination;
@@ -162,7 +172,7 @@ export function useFileActions({
       return false;
     }
   });
-  return useMemo(() => ({ href, open }), [href, open]);
+  return useMemo(() => ({ href, open, route: fileRoute }), [fileRoute, href, open]);
 }
 
 export function useFile({
@@ -190,9 +200,10 @@ export function useFile({
   const isFileControl = targetType === "file" && Boolean(projectId?.trim() || absolutePath?.trim());
   const target = { absolutePath, columnNumber, lineNumber, path: openPath ?? path, projectId };
   const href = actions && isFileControl ? actions.href(target, scope) : undefined;
-  const open = useCallback(() => {
+  const route = actions && isFileControl ? actions.route(target, scope) : null;
+  const open = useCallback((placement?: FileOpenPlacement) => {
     if (!actions || !isFileControl) return;
-    void actions.open({ absolutePath, columnNumber, lineNumber, path: openPath ?? path, projectId }, scope);
+    void actions.open({ absolutePath, columnNumber, lineNumber, path: openPath ?? path, projectId }, scope, placement);
   }, [absolutePath, actions, columnNumber, isFileControl, lineNumber, openPath, path, projectId, scope]);
-  return { display, href, isFileControl, open };
+  return { display, href, isFileControl, open, route };
 }

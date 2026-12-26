@@ -1,6 +1,6 @@
 /*
  * Exports: none.
- * Tests: the flagged tab list, a thread's dock groups and every tab shape round-trip (new-task tabs with their own folder), old shapes rewrite to it; stats tabs survive href round trips and selection changes; draft folder changes survive new-to-saved promotion without accepting another route intent; the new project view survives href round trips.
+ * Tests: the flagged tab list, a view's dock groups (percent-encoded flags too) and every tab shape round-trip (new-task tabs with their own folder), old shapes rewrite to it; stats tabs survive href round trips and selection changes; draft folder changes survive new-to-saved promotion without accepting another route intent; the new project view survives href round trips.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -87,27 +87,41 @@ test("after the route marker the path is the flagged tab list, and it round-trip
   assert.equal(parseWorkbenchRouteFromPath("/@/*/settings/+/*/git").view, "invalid", "one tab is active");
 });
 
-test("a thread's dock rides after the shell tabs as flagged groups, round-trips, and only thread tabs may carry one", () => {
-  const vis = formatVisDockTab(".workbench/vis/thread stage.tsx");
+test("dock groups survive the browser percent-encoding their flag, and any view may carry a dock", () => {
+  const encoded = parseWorkbenchRouteFromPath("/workbench/@/settings/+/*/thread/workbench/8995/+/%3E/file/docs/plan.md/+/%3e*/git");
+  assert.deepEqual(encoded.tabStrip, { tabs: ["settings", "thread/workbench/8995"], preview: null }, "dock tabs never join the shell strip");
+  assert.deepEqual(encoded.dock, { strip: { tabs: ["file/docs/plan.md", "git"], preview: null }, focus: "git" });
+
+  const file = parseWorkbenchRouteFromPath("/workbench/@/*/file/workbench/*/docs/plan.md/+/>*/settings");
+  assert.equal(file.view, "file");
+  assert.deepEqual(file.dock, { strip: { tabs: ["settings"], preview: null }, focus: "settings" });
+  assert.equal(createWorkbenchHref(file), "/workbench/@/*/file/workbench/*/docs/plan.md/+/>*/settings");
+});
+
+test("a thread's dock rides after the shell tabs as flagged groups and round-trips", () => {
+  const session = { sessionId: "0d9c2b7e-4f3a-4c1d-9e8b-1a2b3c4d5e6f", path: ".workbench/vis/thread stage.tsx" };
+  const vis = formatVisDockTab(session);
   const route = {
     ...withProjectSelection(createHomeThreadRoute("workbench", "8995"), ["workbench"]),
     tabStrip: { tabs: ["settings", "thread/workbench/8995"], preview: null },
     dock: { strip: { tabs: ["file/docs/plan.md", vis, "git"], preview: 1 }, focus: vis },
   };
   const href = createWorkbenchHref(route);
-  assert.equal(href, "/workbench/@/settings/+/*/thread/workbench/8995/+/>/file/docs/plan.md/+/>*~/vis/.workbench/vis/thread%20stage.tsx/+/>/git");
+  assert.equal(href, "/workbench/@/settings/+/*/thread/workbench/8995/+/>/file/docs/plan.md/+/>*~/vis/0d9c2b7e-4f3a-4c1d-9e8b-1a2b3c4d5e6f/.workbench/vis/thread%20stage.tsx/+/>/git");
   const parsed = parseWorkbenchRouteFromPath(href);
   assert.equal(parsed.view, "thread");
   assert.deepEqual(parsed.tabStrip, route.tabStrip, "dock tabs never join the shell strip");
   assert.deepEqual(parsed.dock, route.dock);
-  assert.equal(parseVisDockTab(parsed.dock!.focus!), ".workbench/vis/thread stage.tsx");
+  assert.deepEqual(parseVisDockTab(parsed.dock!.focus!), session);
   assert.equal(parseVisDockTab("file/docs/plan.md"), null);
+  assert.equal(parseVisDockTab("vis/.workbench/vis/thread%20stage.tsx"), null, "a vis tab names its session");
+  const encoded = parseWorkbenchRouteFromPath(`/*/workbench/@/*~/thread/workbench/8995/+/%3E*/${vis}`);
+  assert.deepEqual(encoded.dock, { strip: { tabs: [vis], preview: null }, focus: vis }, "as the browser writes it");
   assert.equal(createWorkbenchHref(parsed), href);
   assert.deepEqual(parseWorkbenchRouteDock(formatWorkbenchRouteDock(route.dock)), route.dock, "a saved dock reads back as the url wrote it");
   assert.equal(parseWorkbenchRouteDock("*/git"), null);
 
   assert.equal(parseWorkbenchRouteFromPath("/@/*/thread/workbench/8995").dock, undefined, "a url without dock groups names no dock");
-  assert.equal(parseWorkbenchRouteFromPath("/@/*/settings/+/>/git").view, "invalid", "only threads dock");
   assert.equal(parseWorkbenchRouteFromPath("/@/*/thread/workbench/8995/+/>*/git/+/>*/settings").view, "invalid", "one focused dock tab");
   assert.equal(parseWorkbenchRouteFromPath("/@/*/thread/workbench/8995/+/>/git/+/>/git").view, "invalid", "no repeated dock tab");
 });

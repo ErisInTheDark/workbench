@@ -53,7 +53,7 @@ import {
 import useMediaQuery from "../workbench/dom/layout/use-media-query";
 import { createProjectFileLinkRoots } from "../workbench/markdown/project-file-link-roots";
 import { useWorkbenchProjectNavigation } from "../workbench/navigation/use-workbench-project-navigation";
-import useOpenInThreadDock from "../workbench/navigation/use-open-in-thread-dock";
+import useOpenInDock from "../workbench/dock/use-open-in-dock";
 import { useWorkbenchTabs } from "../workbench/navigation/use-workbench-tabs";
 import { useWorkbenchRoute, useWorkbenchRouteIntent } from "../workbench/navigation/use-workbench-route";
 import { useWorkbenchRouteContext } from "../workbench/navigation/use-workbench-route-context";
@@ -101,7 +101,7 @@ import type { PresentationDraftReference } from "workbench-shared/state/workbenc
 import ThreadHeaderActionsContext from "./workbench/thread-view/ThreadHeaderActionsContext";
 import ThreadScrollViewport from "./workbench/thread-view/ThreadScrollViewport";
 import ThreadView from "./workbench/thread-view/ThreadView";
-import ThreadViewDock from "./workbench/thread-view/ThreadViewDock";
+import WorkbenchViewDock from "./workbench/dock/WorkbenchViewDock";
 import type { ThreadMachineSettings } from "./workbench/thread-view/ThreadViewComposer";
 import { useWorkbenchClientMount } from "./workbench/use-workbench-client";
 import { useProjects } from "./workbench/use-projects";
@@ -223,7 +223,7 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
   // A composer shortcut asks settings to open on one section; ordinary settings visits start fresh.
   const [settingsTarget, setSettingsTarget] = useState<{ section: string; daemonId: DaemonId } | null>(null);
   const globalSettings = useSettings();
-  const mainPaneRef = useRef<HTMLElement>(null);
+  const mainPaneRef = useRef<HTMLDivElement>(null);
   const directThreadScrollViewportRef = useRef<HTMLDivElement>(null);
   const retainedThreadRef = useRef<ThreadPayload | null>(null);
   const [threadViewKeys] = useState(() => new ThreadViewKeys());
@@ -360,7 +360,6 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
     void settings.set("editorFontSize", fontSize).catch((error: Error) => setSelectionError(error.message));
   }, [activeSettings, globalSettings]);
 
-  const statsTab = route.view === "stats" ? route.statsTab ?? "usage" : "usage";
   // Threads on another machine open through their owner and folder, which stats knows even for threads the client never listed.
   const statsThreadRoute = useCallback((thread: { daemonId?: string | null; projectId: string; threadId: string },
     logicalProjectId: string | null) => {
@@ -387,15 +386,15 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
     daemonId: browseLocation?.daemonId,
     projectId: browseProjectId,
   }), [browseDaemon, browseLocation?.daemonId, browseProjectId]);
-  const openInThreadDock = useOpenInThreadDock();
+  const openInDock = useOpenInDock(workbenchClient);
   const fileActions = useFileActions({
     browseLocation,
     currentProjectId: explorer.currentProjectId,
     defaultDaemon: controls?.daemon ?? null,
     hrefFor: projectHref,
     logicalProjects: logicalProjects,
-    // With a thread showing, a file opens in its dock; otherwise it takes the main pane.
-    navigateToRoute: fileRoute => { if (!openInThreadDock(fileRoute)) navigateToRoute(fileRoute); },
+    // A file opens in the shown view's dock unless asked for the main pane, or nothing shows to dock beside.
+    navigateToRoute: (fileRoute, placement) => { if (placement === "main" || !openInDock(fileRoute)) navigateToRoute(fileRoute); },
     onInvalidLocation: onInvalidFileLocation,
     route,
     selectedDaemon: selectedDaemon ?? null,
@@ -827,34 +826,113 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
       visibility={shell?.visibility ?? mobileShellHeader.visibility}
     />
   );
-  type PaneViewport = Parameters<ComponentProps<typeof ThreadViewDock>["thread"]>[0]["viewport"];
-  /**
-   * The main pane's scroller. A thread view sits in its dock's thread column, inside the thread's own daemon and folder,
-   * so the dock's files and git views belong to the thread too.
-   */
-  const renderMainPane = (pane: (header: ReactNode, viewport: PaneViewport | null) => ReactNode) => showThreadView ? (
-    <WorkbenchDaemonClientContext.Provider value={selectedDaemon ?? null}>
-    <WorkbenchDaemonAssetOriginContext.Provider value={selectedAssetSource}>
-    <FileScopeContext.Provider value={threadFileScope}>
-    <WorkbenchWorkingTreeProvider
-      projectId={threadProjectId}
-      sourceDaemon={selectedDaemon}
-      sourceDaemonId={routeThreadContext?.daemonId ?? routeDraftContext?.daemonId ?? null}
-    >
-      <ThreadViewDock
-        header={shellHeader}
-        projectId={threadProjectId}
-        projectRootPath={threadProjectRootPath}
-        target={route.threadTarget?.kind === "subagent"
-          ? { kind: "provider", threadId: route.threadTarget.parentThreadId } : route.threadTarget}
-        thread={chrome => pane(chrome.header, chrome.viewport)}
-        threadViewportRef={directThreadScrollViewportRef}
+  type PaneViewport = Parameters<ComponentProps<typeof WorkbenchViewDock>["column"]>[0]["viewport"];
+  /** A view with no dock body of its own (settings, statistics, git, the route views), as the main pane draws it. */
+  const routeBody = (shown: WorkbenchRoute): ReactNode => {
+    if (shown.view === "settings") return (
+      <WorkbenchSettingsView
+        attachedDaemonId={DaemonIdSchema.safeParse(
+          workbenchClient.mounted?.networkClient?.snapshot().snapshot?.daemon?.daemonId,
+        ).data ?? null}
+        daemons={presentationState?.data?.daemons ?? []}
+        folders={projectFolderOptions(settingsReachableProjects)}
+        projects={settingsReachableProjects.map(project => ({
+          id: project.id, label: project.displayName ?? project.label, iconProject: project,
+        }))}
+        getDaemon={daemonId => workbenchClient.mounted?.workspace.daemon({ kind: "installation", daemonId }) ?? null}
+        getFolderDaemon={location => workbenchClient.mounted?.workspace.daemon({ kind: "folder", location }) ?? null}
+        logicalProject={selectedSettingsProject ? {
+          id: selectedSettingsProject.id,
+          label: selectedSettingsProject.displayName ?? selectedSettingsProject.label,
+          iconProject: selectedSettingsProject,
+        } : null}
+        onError={setSelectionError}
+        onGitRootsSaved={async daemonId => {
+          await workbenchClient.mounted?.refreshInstallationProjects(daemonId);
+        }}
+        initialSection={settingsTarget?.section}
+        initialDaemonId={settingsTarget?.daemonId}
+        selectionPending={dynamicSelectionPending
+          || (selectionProjectIds.length === 1 && !selectedSettingsProject
+            && presentationState?.phase !== "failed")}
+        selectionError={selectionProjectIds.length === 1 && !selectedSettingsProject
+          && presentationState?.phase === "failed"
+          ? presentationState.error ?? "Project identity is unavailable." : null}
       />
-    </WorkbenchWorkingTreeProvider>
-    </FileScopeContext.Provider>
-    </WorkbenchDaemonAssetOriginContext.Provider>
-    </WorkbenchDaemonClientContext.Provider>
-  ) : pane(shellHeader(), null);
+    );
+    if (shown.view === "git") return selectionError && shown === route
+      ? <p role="alert" className="mx-auto max-w-content px-5 py-8 text-danger">{selectionError}</p>
+      : <WorkbenchGitView route={shown} />;
+    if (shown.view === "stats") return (
+      <WorkbenchStatsView
+        onAddressFeedback={askAgentWithReferences}
+        threadRoute={statsThreadRoute}
+        projects={explorer.projects}
+        scope={statsScope}
+        tab={shown.statsTab ?? "usage"}
+      />
+    );
+    const View = workbenchRouteViews[shown.view];
+    return View ? <View.Component key={shown.view} route={shown} /> : null;
+  };
+  /**
+   * The main pane: every view that is a tab sits in its dock's column. A thread view sits inside the thread's own daemon
+   * and folder, so the dock's files and git views belong to the thread too.
+   */
+  const renderMainPane = (pane: (header: ReactNode, viewport: PaneViewport | null) => ReactNode) => {
+    if (showEmptyState) return pane(shellHeader(), null);
+    const dock = (
+      <WorkbenchViewDock
+        column={chrome => pane(chrome.header, chrome.viewport)}
+        columnViewportRef={showThreadView ? directThreadScrollViewportRef : mainPaneRef}
+        header={shellHeader}
+        projectId={showThreadView ? threadProjectId : browseProjectId}
+        projectRootPath={showThreadView ? threadProjectRootPath : ""}
+        routeView={routeBody}
+        target={!showThreadView ? null : route.threadTarget?.kind === "subagent"
+          ? { kind: "provider", threadId: route.threadTarget.parentThreadId } : route.threadTarget}
+      />
+    );
+    return showThreadView ? (
+      <WorkbenchDaemonClientContext.Provider value={selectedDaemon ?? null}>
+      <WorkbenchDaemonAssetOriginContext.Provider value={selectedAssetSource}>
+      <FileScopeContext.Provider value={threadFileScope}>
+      <WorkbenchWorkingTreeProvider
+        projectId={threadProjectId}
+        sourceDaemon={selectedDaemon}
+        sourceDaemonId={routeThreadContext?.daemonId ?? routeDraftContext?.daemonId ?? null}
+      >
+        {dock}
+      </WorkbenchWorkingTreeProvider>
+      </FileScopeContext.Provider>
+      </WorkbenchDaemonAssetOriginContext.Provider>
+      </WorkbenchDaemonClientContext.Provider>
+    ) : dock;
+  };
+  /** The view's own scroller: a thread's viewport, or a padded pane scrolling the way its view needs. */
+  const paneScroller = (viewport: PaneViewport | null, content: ReactNode) => showThreadView ? (
+    <ThreadScrollViewport
+      // A stable ref: a new one each render re-attaches the scroller, which pins it to the bottom.
+      ref={directThreadScrollViewportRef}
+      className="h-full"
+      contentClassName="flex flex-col"
+      onScrollIntent={viewport?.onScrollIntent ?? mobileShellHeader.onScrollIntent}
+      onTouchActivityChange={viewport?.onTouchActivityChange ?? mobileShellHeader.onTouchActivity}
+      resetKey={`${threadSurfaceKey}:${getThreadViewInstanceKey(selectedThreadIdForView || activeThreadId)}`}
+    >
+      {content}
+    </ThreadScrollViewport>
+  ) : (
+    <div
+      ref={mainPaneRef}
+      className={`
+        scrollbar-hover-reveal flex h-full min-h-0 flex-col overflow-x-hidden px-(--main-pad-x)
+        ${showGitView ? "overflow-hidden" : showSvgFileView ? "overflow-y-auto md:overflow-hidden" : "overflow-y-auto [scrollbar-gutter:stable]"}
+      `}
+    >
+      {content}
+    </div>
+  );
 
   return (
     <HoldConfirmModeContext.Provider value={globalSettings.get("confirmHolds")}>
@@ -919,36 +997,15 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
             />
 
             <main
-              ref={mainPaneRef}
-              // `--main-pad-x` is the view's side padding; the shell header cancels it so it sits in the same place in every view.
+              // `--main-pad-x` is the view's side padding, applied by its own scroller inside the dock's column; the shell
+              // header cancels it so it sits in the same place in every view.
               className={`
-                scrollbar-hover-reveal flex h-dvh w-screen min-w-0 shrink-0 flex-col overflow-x-hidden md:w-auto
-                px-(--main-pad-x)
-                ${showThreadView ? "" : "[scrollbar-gutter:stable]"}
-                ${showGitView
-                  ? "min-h-0 overflow-hidden pb-0 md:h-screen [--main-pad-x:calc(var(--spacing)*5)] md:[--main-pad-x:calc(var(--spacing)*6)]"
-                  : showSvgFileView
-                  ? "overflow-y-auto md:h-screen md:min-h-0 md:overflow-hidden [--main-pad-x:calc(var(--spacing)*5)] md:[--main-pad-x:calc(var(--spacing)*6)]"
-                  : showSettingsView || showStatsView || routeView || showFileView
-                  ? "overflow-y-auto md:h-screen md:min-h-0 md:overflow-y-auto [--main-pad-x:calc(var(--spacing)*5)] md:[--main-pad-x:calc(var(--spacing)*6)]"
-                  : showThreadView
-                  ? "overflow-hidden pb-0 md:h-screen md:min-h-0 md:overflow-hidden [--main-pad-x:0px]"
-                    : "overflow-y-auto md:h-auto md:min-h-screen md:overflow-visible [--main-pad-x:calc(var(--spacing)*5)] md:[--main-pad-x:calc(var(--spacing)*6)]"
-                }
+                flex h-dvh w-screen min-w-0 shrink-0 flex-col overflow-hidden md:h-screen md:w-auto
+                ${showThreadView ? "[--main-pad-x:0px]" : "[--main-pad-x:calc(var(--spacing)*5)] md:[--main-pad-x:calc(var(--spacing)*6)]"}
               `}
             >
               <ThreadHeaderActionsContext.Provider value={threadHeaderActions}>
-              {renderMainPane((header, viewport) => (
-              <ThreadScrollViewport
-                // A stable ref: a new one each render re-attaches the scroller, which pins it to the bottom.
-                ref={directThreadScrollViewportRef}
-                className="h-full"
-                contentClassName="flex flex-col"
-                enabled={showThreadView}
-                onScrollIntent={viewport?.onScrollIntent ?? mobileShellHeader.onScrollIntent}
-                onTouchActivityChange={viewport?.onTouchActivityChange ?? mobileShellHeader.onTouchActivity}
-                resetKey={`${threadSurfaceKey}:${getThreadViewInstanceKey(selectedThreadIdForView || activeThreadId)}`}
-              >
+              {renderMainPane((header, viewport) => paneScroller(viewport, <>
               {header}
 
               <section
@@ -1016,53 +1073,7 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
                     />
                     </div>
                 ) : null}
-                {showSettingsView ? (
-                  <WorkbenchSettingsView
-                    attachedDaemonId={DaemonIdSchema.safeParse(
-                      workbenchClient.mounted?.networkClient?.snapshot().snapshot?.daemon?.daemonId,
-                    ).data ?? null}
-                    daemons={presentationState?.data?.daemons ?? []}
-                    folders={projectFolderOptions(settingsReachableProjects)}
-                    projects={settingsReachableProjects.map(project => ({
-                      id: project.id, label: project.displayName ?? project.label, iconProject: project,
-                    }))}
-                    getDaemon={daemonId => workbenchClient.mounted?.workspace.daemon({ kind: "installation", daemonId }) ?? null}
-                    getFolderDaemon={location => workbenchClient.mounted?.workspace.daemon({ kind: "folder", location }) ?? null}
-                    logicalProject={selectedSettingsProject ? {
-                      id: selectedSettingsProject.id,
-                      label: selectedSettingsProject.displayName ?? selectedSettingsProject.label,
-                      iconProject: selectedSettingsProject,
-                    } : null}
-                    onError={setSelectionError}
-                    onGitRootsSaved={async daemonId => {
-                      await workbenchClient.mounted?.refreshInstallationProjects(daemonId);
-                    }}
-                    initialSection={settingsTarget?.section}
-                    initialDaemonId={settingsTarget?.daemonId}
-                    selectionPending={dynamicSelectionPending
-                      || (selectionProjectIds.length === 1 && !selectedSettingsProject
-                        && presentationState?.phase !== "failed")}
-                    selectionError={selectionProjectIds.length === 1 && !selectedSettingsProject
-                      && presentationState?.phase === "failed"
-                      ? presentationState.error ?? "Project identity is unavailable." : null}
-                  />
-                ) : null}
-                {showGitView && selectionError ? (
-                  <p role="alert" className="mx-auto max-w-content px-5 py-8 text-danger">{selectionError}</p>
-                ) : null}
-                {showGitView && !selectionError ? <WorkbenchGitView route={route} /> : null}
-                {routeView ? (
-                  <routeView.Component key={route.view} route={route} />
-                ) : null}
-                {showStatsView ? (
-                  <WorkbenchStatsView
-                    onAddressFeedback={askAgentWithReferences}
-                    threadRoute={statsThreadRoute}
-                    projects={explorer.projects}
-                    scope={statsScope}
-                    tab={statsTab}
-                  />
-                ) : null}
+                {showSettingsView || showGitView || showStatsView || routeView ? routeBody(route) : null}
                 {showRouteError ? (
                   <div className="mx-auto flex min-h-[calc(100vh-8rem)] w-full max-w-content items-center justify-center py-8">
                     <div className="shadow-float flex min-w-[16rem] max-w-full flex-col gap-2 rounded-[1.4rem] border border-danger/30 bg-[color: color-mix(in srgb, var(--bg) 94%, transparent)] [--fg-bg: color-mix(in srgb, var(--bg) 94%, var(--app-bg-solid))] px-5 py-4 text-left">
@@ -1103,8 +1114,7 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
                   />
                 ) : null}
               </section>
-              </ThreadScrollViewport>
-              ))}
+              </>))}
               </ThreadHeaderActionsContext.Provider>
             </main>
           </MobilePaneTrack>

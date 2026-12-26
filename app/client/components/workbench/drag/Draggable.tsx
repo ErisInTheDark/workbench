@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default Draggable: declare a payload, ghost label, and accepted drop-target ids around arbitrary children, or hand its
+ * - default Draggable: declare a payload (or how to build it at drag start), ghost label, and accepted drop-target ids around arbitrary children, or hand its
  *   handlers to a source element (which may itself be a button or link) through a render function. Touch drags by holding, then moving.
  * - DraggableSourceProps: the handlers a render function spreads onto its source element.
  */
@@ -18,16 +18,18 @@ export interface DraggableSourceProps {
   onPointerDown: PointerEventHandler<HTMLElement>;
 }
 
-export default function Draggable({ children, disabled = false, dropTargetIds, label, payload }: {
+export default function Draggable({ children, disabled = false, dropTargetIds, label, payload: given }: {
   children: ReactNode | ((props: DraggableSourceProps) => ReactNode);
   disabled?: boolean;
   dropTargetIds: readonly string[];
   label: string;
-  payload: WorkbenchDragPayload;
+  /** Or built when a drag starts, for sources in long lists that should not build one per row. */
+  payload: WorkbenchDragPayload | (() => WorkbenchDragPayload);
 }) {
   const controller = useWorkbenchDrag.optional();
   const onPointerDown = (event: PointerEvent<HTMLElement>) => {
     if (disabled || event.button !== 0) return;
+    const payload = typeof given === "function" ? given() : given;
     // A control nested inside the source keeps its own press; the source itself may be a button or link.
     const control = event.target instanceof HTMLElement
       ? event.target.closest("button,input,textarea,select,[contenteditable='true']") : null;

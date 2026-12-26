@@ -1,12 +1,16 @@
 /*
  * Exports:
  * - default WorkbenchGitFileRow: one changed file (name, folder, change kind and line counts) as a focusable row, with an
- *   optional leading control and right-click or hold menu; arrow keys, Home and End walk the rows of its list.
+ *   optional leading control and right-click or hold menu; arrow keys, Home and End walk the rows of its list. A file
+ *   still on disk drags into a dock as its file view.
  * - WorkbenchGitFileTotals: summed added and removed lines for a set of files.
  */
 "use client";
-import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
+import { useContext, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { FileActionContext, FileScopeContext } from "../../../workbench/file/use-file";
 import type { GitChangesetFile } from "../../../workbench/git/git-changeset";
+import { WORKBENCH_DOCK_DROP_TARGET_ID } from "../../../workbench/layout/workbench-drag";
+import Draggable, { type DraggableSourceProps } from "../drag/Draggable";
 import ContextMenuCapability, { type ContextMenuCapabilityMenuFactory } from "../ContextMenuCapability";
 import StateTooltip from "../../ui/StateTooltip";
 import { tooltip } from "../../ui/tooltip-attributes";
@@ -55,12 +59,12 @@ export default function WorkbenchGitFileRow({ file, active, highlighted = false,
 }) {
   const { Icon, label } = STATUS[file.status];
   const slash = file.path.lastIndexOf("/");
-  return <ContextMenuCapability menu={menu}><div className={`
-    flex min-w-0 items-center gap-1 rounded-lg px-1
-    ${active || highlighted ? "bg-accent-soft" : "hover:bg-accent-soft/40"}
-  `}>
-    {leading}
-    <button type="button" data-git-file={file.path} aria-current={active ? "true" : undefined}
+  const actions = useContext(FileActionContext);
+  const scope = useContext(FileScopeContext);
+  // A file still on disk drags into a dock as its own file view, showing its changes.
+  const route = file.status === "D" ? null : actions?.route({ path: file.path, projectId: scope?.projectId ?? null }, scope) ?? null;
+  const button = (source: DraggableSourceProps | Record<string, never>) => (
+    <button type="button" data-git-file={file.path} aria-current={active ? "true" : undefined} {...source}
       className="flex min-w-0 flex-1 items-start gap-2 rounded-lg py-1.5 text-left focus-visible:outline-2 focus-visible:outline-accent"
       onClick={onSelect} onKeyDown={walk}>
       <span className="min-w-0 flex-1">
@@ -80,5 +84,16 @@ export default function WorkbenchGitFileRow({ file, active, highlighted = false,
         }]} />)}><Icon size={12} /></span>
       </span>
     </button>
+  );
+  return <ContextMenuCapability menu={menu}><div className={`
+    flex min-w-0 items-center gap-1 rounded-lg px-1
+    ${active || highlighted ? "bg-accent-soft" : "hover:bg-accent-soft/40"}
+  `}>
+    {leading}
+    {route ? (
+      <Draggable dropTargetIds={[WORKBENCH_DOCK_DROP_TARGET_ID]} label={file.path.slice(slash + 1)} payload={{ route, type: "view" }}>
+        {button}
+      </Draggable>
+    ) : button({})}
   </div></ContextMenuCapability>;
 }

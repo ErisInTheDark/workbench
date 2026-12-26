@@ -35,7 +35,7 @@ export default function WorkbenchShellHeader({
   return (
     <WorkbenchMobileShellHeader
       className={`
-        sticky top-0 z-10 transform-gpu py-3 transition-[translate,opacity] duration-200 ease-out will-change-translate motion-reduce:transition-none -mx-(--main-pad-x) pl-5 pr-5 ${dockToggle ? "md:pr-16" : "md:pr-6"} ${sidebarCollapsed ? "md:pl-20" : "md:pl-11"}
+        sticky top-0 z-10 transform-gpu pt-2 pb-3 transition-[translate,opacity] duration-200 ease-out will-change-translate motion-reduce:transition-none -mx-(--main-pad-x) pl-5 pr-5 ${dockToggle ? "md:pr-16" : "md:pr-6"} ${sidebarCollapsed ? "md:pl-20" : "md:pl-11"}
         md:translate-y-0 md:opacity-100
       `}
       hidden={hidden}

@@ -274,7 +274,8 @@ export default function WorkbenchExplorerSection({ currentPath, onFileDeleted, r
               nodes={visibleTree}
               onCreateIn={(event, node) => openFolderMenu(event, node.path, node.name)}
               fileHref={(path) => fileActions?.href({ path, projectId }, null)}
-              onOpenFile={(path) => { void fileActions?.open({ path, projectId }, null); }}
+              fileRoute={(path) => fileActions?.route({ path, projectId }, null) ?? null}
+              onOpenFile={(path, placement) => { void fileActions?.open({ path, projectId }, null, placement); }}
             />
           </nav>
         )}

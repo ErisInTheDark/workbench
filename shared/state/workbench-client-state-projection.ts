@@ -76,7 +76,7 @@ export function workbenchClientStateRecordIdentity(
     case "questionnaireDraft": return { daemonRegistrationId: record.daemonRegistrationId, kind: record.kind, projectId: record.projectId, requestKey: record.requestKey, threadId: record.threadId };
     case "lastProjectSelection": return { kind: record.kind };
     case "lastLaunchTarget": return { kind: record.kind };
-    case "threadDock": return { kind: record.kind, threadId: record.threadId };
+    case "viewDock": return { kind: record.kind, view: record.view };
   }
 }
 
@@ -111,9 +111,9 @@ export function projectWorkbenchClientStateRows(
   for (const row of rows.hiddenLimitAllowances) {
     add(row.revision, row.deleted, { kind: "hiddenLimitAllowance", harness: row.harness, models: row.models });
   }
-  for (const row of rows.threadDocks) {
+  for (const row of rows.viewDocks) {
     add(row.revision, row.deleted, {
-      kind: "threadDock", threadId: row.thread_id,
+      kind: "viewDock", view: row.view,
       value: { tabs: row.tabs, open: row.open === 1, edge: row.edge, mode: row.mode, width: row.width, height: row.height },
     });
   }

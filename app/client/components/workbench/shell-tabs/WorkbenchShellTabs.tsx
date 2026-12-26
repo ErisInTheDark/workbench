@@ -1,13 +1,16 @@
 /*
  * Exports:
- * - default WorkbenchShellTabs: the shell header's horizontally scrolling tab strip, one tab per open destination.
+ * - default WorkbenchShellTabs: the shell header's horizontally scrolling tab strip, one tab per open destination; each
+ *   tab drags into a view's dock.
  */
 "use client";
 
 import { useEffect, useRef } from "react";
 
 import type { WorkbenchRoute } from "workbench-shared/workbench/navigation/workbench-route";
+import { WORKBENCH_DOCK_DROP_TARGET_ID, workbenchViewDragLabel } from "../../../workbench/layout/workbench-drag";
 import { useWorkbenchTabs } from "../../../workbench/navigation/use-workbench-tabs";
+import Draggable from "../drag/Draggable";
 import { workbenchTabKinds } from "./workbench-tab-labels";
 
 export default function WorkbenchShellTabs({ className = "", fallback }: {
@@ -52,19 +55,26 @@ export default function WorkbenchShellTabs({ className = "", fallback }: {
         const route = tabs.routeFor(tab);
         const Kind = workbenchTabKinds[route.view];
         if (!Kind) return null;
+        // Any tab drags into a view's dock.
         return (
-          <Kind
+          <Draggable
             key={tab}
-            frame={{
-              tab,
-              href: tabs.hrefFor(tab),
-              selected: tab === current,
-              preview: position === strip.preview,
-              onClose: () => tabs.close(tab),
-              onKeepOpen: () => tabs.keepOpen(tab),
-            }}
-            route={route}
-          />
+            dropTargetIds={[WORKBENCH_DOCK_DROP_TARGET_ID]}
+            label={workbenchViewDragLabel(route)}
+            payload={{ route, type: "view" }}
+          >
+            <Kind
+              frame={{
+                tab,
+                href: tabs.hrefFor(tab),
+                selected: tab === current,
+                preview: position === strip.preview,
+                onClose: () => tabs.close(tab),
+                onKeepOpen: () => tabs.keepOpen(tab),
+              }}
+              route={route}
+            />
+          </Draggable>
         );
       })}
     </div>

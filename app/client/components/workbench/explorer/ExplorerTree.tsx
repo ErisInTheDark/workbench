@@ -1,14 +1,19 @@
 /*
  * Exports:
  * - default ExplorerTree: the selected folder's recursive file tree with current, modified (named on the row's hover), change-count
- *   and new-draft state; folders and files carry their context menus, and files opening inside Workbench are links. Folders
+ *   and new-draft state; folders and files carry their context menus, and files opening inside Workbench are links that open
+ *   in the shown view's dock (a middle click: as a main tab) and drag into a dock. Folders
  *   opening and closing, and entries arriving, leaving or moving, animate.
  */
 "use client";
 
-import { useMemo, type MouseEvent } from "react";
+import { useMemo, type MouseEvent, type ReactNode } from "react";
 
 import type { ChangeSummary, TreeNode } from "workbench-shared/types";
+import type { WorkbenchRoute } from "workbench-shared/workbench/navigation/workbench-route";
+import type { FileOpenPlacement } from "../../../workbench/file/use-file";
+import { WORKBENCH_DOCK_DROP_TARGET_ID } from "../../../workbench/layout/workbench-drag";
+import Draggable, { type DraggableSourceProps } from "../drag/Draggable";
 import { isPlainLinkClick } from "../../../workbench/navigation/browser-navigation";
 import IconButton from "../../ui/IconButton";
 import RouteLink from "../../ui/RouteLink";
@@ -99,6 +104,13 @@ function ExplorerRowStates({ folder, modified, newDraft }: { folder: boolean; mo
   return <StateTooltip states={states} />;
 }
 
+/** A file row with a Workbench destination drags into a dock; one without renders as it is. */
+function draggable(route: WorkbenchRoute | null, label: string, render: (source: DraggableSourceProps | Record<string, never>) => ReactNode) {
+  return route ? (
+    <Draggable dropTargetIds={[WORKBENCH_DOCK_DROP_TARGET_ID]} label={label} payload={{ route, type: "view" }}>{render}</Draggable>
+  ) : render({});
+}
+
 function ExplorerChangeSummary({ summary }: { summary: ChangeSummary | null }) {
   if (!summary || (!summary.additions && !summary.deletions)) return null;
   return (
@@ -112,6 +124,7 @@ function ExplorerChangeSummary({ summary }: { summary: ChangeSummary | null }) {
 export default function ExplorerTree({
   currentPath,
   fileHref,
+  fileRoute,
   getNodeContextMenu,
   newFileDraftPaths,
   nodes,
@@ -121,13 +134,15 @@ export default function ExplorerTree({
   currentPath: string;
   /** Where a file opens inside Workbench, if it does. */
   fileHref: (path: string) => string | undefined;
+  /** The Workbench destination a dragged file carries into a dock, if it opens inside Workbench. */
+  fileRoute: (path: string) => WorkbenchRoute | null;
   getNodeContextMenu: (node: TreeNode) => WorkbenchContextMenuDefinition | null;
   /** Unsaved new files, shown in their folders until they are saved under a name or discarded. */
   newFileDraftPaths: ReadonlySet<string>;
   nodes: readonly TreeNode[];
   /** A folder's create button was pressed; the event's button anchors the menu. */
   onCreateIn: (event: MouseEvent<HTMLElement>, node: TreeNode & { type: "directory" }) => void;
-  onOpenFile: (path: string) => void;
+  onOpenFile: (path: string, placement: FileOpenPlacement) => void;
 }) {
   const explorer = useWorkbenchExplorer();
   const controls = useWorkbenchClientController().controls;
@@ -190,8 +205,9 @@ export default function ExplorerTree({
 
           const isNewDraft = newFileDraftPaths.has(node.path);
           const isCurrent = node.path === currentPath;
-          // Files are links, so a middle-click opens them in a new browser tab.
+          // Files are links, so modified clicks still open them in a new browser tab.
           const href = isNewDraft ? undefined : fileHref(node.path);
+          const route = isNewDraft ? null : fileRoute(node.path);
           const rowProps = {
             "data-role": "tree-button",
             ...tooltip(isNewDraft || isModified
@@ -216,24 +232,32 @@ export default function ExplorerTree({
             <li key={`${node.type}:${node.path}`} className="m-0 list-none" {...item}>
               <ContextMenuCapability menu={getNodeContextMenu(node)}>
                 <div className="flex min-w-0 items-center gap-2">
-                  {href ? (
+                  {href ? draggable(route, node.name, source => (
                     <RouteLink
                       {...rowProps}
                       draggable={false}
+                      {...source}
                       href={href}
+                      // A click opens the file in the shown view's dock, a middle click as the main pane's own tab.
+                      onAuxClick={(event) => {
+                        if (event.button !== 1) return;
+                        event.preventDefault();
+                        onOpenFile(node.path, "main");
+                      }}
                       onClick={(event) => {
                         if (!isPlainLinkClick(event)) return;
                         event.preventDefault();
-                        onOpenFile(node.path);
+                        onOpenFile(node.path, "dock");
                       }}
+                      onMouseDown={(event) => { if (event.button === 1) event.preventDefault(); }}
                     >
                       {rowContent}
                     </RouteLink>
-                  ) : (
+                  )) : (
                     <button
                       {...rowProps}
                       type="button"
-                      onClick={() => onOpenFile(node.path)}
+                      onClick={() => onOpenFile(node.path, "dock")}
                     >
                       {rowContent}
                     </button>

@@ -28,6 +28,7 @@ import type { WorkspaceThreadHomeFolder } from "workbench-shared/workbench/works
 import {
   isWorkbenchThreadRowDragPayload,
   WORKBENCH_COMPOSER_TEXT_DROP_TARGET_ID,
+  WORKBENCH_DOCK_DROP_TARGET_ID,
   WORKBENCH_THREAD_ORDER_DROP_TARGET_ID,
   WORKBENCH_THREAD_PRIORITY_DROP_TARGET_ID,
   WORKBENCH_THREAD_ROW_ACTION_DROP_TARGET_ID,
@@ -344,6 +345,7 @@ export default function WorkbenchThreadListRow({
         WORKBENCH_THREAD_PRIORITY_DROP_TARGET_ID,
         WORKBENCH_THREAD_ROW_ACTION_DROP_TARGET_ID,
         WORKBENCH_COMPOSER_TEXT_DROP_TARGET_ID,
+        WORKBENCH_DOCK_DROP_TARGET_ID,
       ]}
       label={entry.title}
       payload={{

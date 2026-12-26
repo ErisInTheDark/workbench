@@ -4,14 +4,14 @@
  * - readWorkbenchRoute: the route a url (by default the current browser location) names under the saved launch selection.
  * - useWorkbenchRoute: derive routes from browser history, persist local launch selection, and expose guarded canonical
  *   navigation; a url that cannot open is replaced by its nearest salvageable one.
- * - useWorkbenchRouteIntent: apply one URL-derived route intent and its canonical replacement.
+ * - useWorkbenchRouteIntent: apply one URL-derived route intent and its canonical replacement, which keeps the url's dock.
  */
 
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import { usePathname, useSearchParams } from "./browser-navigation";
 import {
-  LEGACY_TAB_SEARCH_PARAMS, salvageWorkbenchPath, type WorkbenchRoute,
+  LEGACY_TAB_SEARCH_PARAMS, parseWorkbenchRouteFromLocation, salvageWorkbenchPath, type WorkbenchRoute,
 } from "workbench-shared/workbench/navigation/workbench-route";
 import type { WorkbenchClientController } from "../../components/workbench/workbench-client-context";
 import { useWorkbenchClientState, useWorkbenchClientStateController } from "../../components/workbench/workbench-client-state-context";
@@ -146,7 +146,11 @@ export function useWorkbenchRouteIntent(
   useEffect(() => {
     const routes = client.mounted?.routeIntents;
     if (!routes) return;
-    const unsubscribe = routes.subscribeCanonical(route => navigate.current(route, { replace: true }));
+    // A canonical route respells the same destination, so the url's dock stays with it.
+    const unsubscribe = routes.subscribeCanonical(route => {
+      const dock = route.dock ?? parseWorkbenchRouteFromLocation(`${window.location.pathname}${window.location.search}`).dock;
+      navigate.current(dock ? { ...route, dock } : route, { replace: true });
+    });
     routes.request(intent);
     return unsubscribe;
   }, [client.mounted, intent]);

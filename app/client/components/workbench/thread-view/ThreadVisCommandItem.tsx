@@ -3,7 +3,9 @@
  * - default ThreadVisCommandItem: a vis call as one step line: a start or end opens into the document snapshotted at that
  *   moment, a state read or browser snapshot into what the agent read, a screenshot into every image the agent saw (its
  *   delivery is transcript-hidden, so this is its only place), and an MCP matcher test into its report and component image.
- * - ThreadVisSnapshotRow: the completed start or end step over its snapshot, shared with the user's card-end item.
+ * - ThreadVisSnapshotRow: the completed start or end step, a link opening the vis in the dock (in another thread's
+ *   transcript, over its snapshot), shared with the user's card-end item.
+ * - ThreadVisSnapshot: a session's stored start or end document, loaded when mounted; an ended vis's dock tab shows it too.
  */
 "use client";
 
@@ -12,6 +14,11 @@ import { ThreadReferenceSchema } from "workbench-shared/workbench/identity";
 import { parseVisScreenshotImages, parseVisSessionResult } from "workbench-shared/workbench/vis/vis-contract";
 import type { WorkbenchVisOperation } from "../../../workbench/thread/thread-command-matchers";
 import useWorkspaceObservation from "../../../workbench/app/use-workspace-observation";
+import useOpenInDock from "../../../workbench/dock/use-open-in-dock";
+import { useWorkbenchNavigationState } from "../../../workbench/navigation/use-workbench-project-navigation";
+import {
+  projectFilePathInteractiveClassName, projectFilePathLabelClassName, projectFilePathPillClassName,
+} from "../../../workbench/project/project-file-path";
 import WorkbenchWorkspaceContext from "../WorkbenchWorkspaceContext";
 import { WallpaperIcon } from "../workbench-icons";
 import ThreadStepRow from "./ThreadStepRow";
@@ -19,8 +26,8 @@ import { isFailedStep, stepLabel, stepLabels, type StepLabels, type StepState } 
 import ThreadTranscriptImage from "./ThreadTranscriptImage";
 import ThreadVisPage from "./ThreadVisPage";
 
-/** Mounts only once the disclosure opens, so the stored document loads on demand. */
-function VisSnapshotContent({ sessionId, snapshotKind, threadId }: { sessionId: string; snapshotKind: "start" | "end"; threadId: string }) {
+/** Loads when mounted, so a step's disclosure fetches its document only once opened. */
+export function ThreadVisSnapshot({ sessionId, snapshotKind, threadId }: { sessionId: string; snapshotKind: "start" | "end"; threadId: string }) {
   const workspace = useContext(WorkbenchWorkspaceContext);
   const query = useMemo(() => ({
     kind: "visSnapshot" as const, threadId: ThreadReferenceSchema.parse(threadId), sessionId, snapshotKind,
@@ -83,7 +90,10 @@ function VisStep({ action, children, durationMs, path, renderContent, state }: {
   );
 }
 
-/** A completed vis start or end, opening into the document snapshotted at that moment. */
+/**
+ * A completed vis start or end. In the shown thread its file is a link opening the vis as a dock tab (live, or as it
+ * ended); elsewhere (another thread's transcript in a dock tab) the step opens into the document snapshotted then.
+ */
 export function ThreadVisSnapshotRow({ durationMs, path, sessionId, snapshotKind, threadId }: {
   durationMs: number | null;
   path: string;
@@ -91,12 +101,35 @@ export function ThreadVisSnapshotRow({ durationMs, path, sessionId, snapshotKind
   snapshotKind: "start" | "end";
   threadId: string;
 }) {
+  const { current } = useWorkbenchNavigationState();
+  const openInDock = useOpenInDock();
+  if (current.view === "thread" && current.threadTarget?.kind === "provider" && current.threadTarget.threadId === threadId) {
+    return (
+      <ThreadStepRow
+        icon={<WallpaperIcon size={16} />}
+        label={stepLabel(LABELS[snapshotKind], "completed")}
+        progress={{ durationMs, state: "completed" }}
+        subject={(
+          <button
+            type="button"
+            className={`${projectFilePathPillClassName} ${projectFilePathInteractiveClassName} min-w-0 border-0 text-left`}
+            onClick={(event) => {
+              event.stopPropagation();
+              openInDock({ sessionId, path });
+            }}
+          >
+            <span className={projectFilePathLabelClassName}>{path}</span>
+          </button>
+        )}
+      />
+    );
+  }
   return (
     <VisStep
       action={snapshotKind}
       durationMs={durationMs}
       path={path}
-      renderContent={() => <VisSnapshotContent sessionId={sessionId} snapshotKind={snapshotKind} threadId={threadId} />}
+      renderContent={() => <ThreadVisSnapshot sessionId={sessionId} snapshotKind={snapshotKind} threadId={threadId} />}
       state="completed"
     />
   );
