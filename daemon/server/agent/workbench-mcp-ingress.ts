@@ -3,8 +3,8 @@
  * - WorkbenchMcpScope: plain per-request client, provider and catalogue selection.
  * - WorkbenchMcpToolCall/WorkbenchMcpDetachedCall/WorkbenchMcpToolStep/WorkbenchMcpCallOutcome: step contracts between ingress and generation, for detached commands, shells and serial batch turns.
  * - WorkbenchMcpIngressCapabilities: what this ingress supports, passed to each generation's describe.
- * - WorkbenchMcpToolGeneration: the current MCP generation's short describe, call, finish and yielded-shell answer steps.
- * - linkWorkbenchMcpCallSignal: follow a call's cancellation until a yielded shell detaches from it.
+ * - WorkbenchMcpToolGeneration: the current MCP generation's short describe, call, finish and yielded-call answer steps.
+ * - linkWorkbenchMcpCallSignal: follow a call's cancellation until a yielded shell or command detaches from it.
  * - WorkbenchMcpProgressScheduler: the keepalive timer seam; every tool call pulses request-owned progress until it answers.
  * - sanitizeWorkbenchMcpError: bounded error text without paths or secrets.
  * - sendWorkbenchMcpJsonRpcError: write a JSON-RPC error when the response is still open.
@@ -68,7 +68,7 @@ export type WorkbenchMcpDetachedCall = {
   executeShell?: (run: WorkbenchShellRun, signal: AbortSignal, ticket?: WorkbenchCommandQueueTicket) => Promise<WorkbenchShellRunResult>;
   /** The registry's record of this shell's expensive-queue wait. */
   shellQueue?: WorkbenchCommandQueueTicket;
-  /** Shells only: fires when the call should answer while the command runs on, which then stops following the call. */
+  /** Fires when the call should answer while its shell or command runs on, which then stops following the call. */
   yieldSignal?: AbortSignal;
   unlinkCaller?: () => void;
   signal: AbortSignal;
@@ -82,8 +82,11 @@ export type WorkbenchMcpDetachedCall = {
 } & (
   | { request: WorkbenchAgentCommandRequest; shell?: undefined; collect?: undefined }
   | { request?: undefined; shell: WorkbenchPreparedShell; collect?: undefined }
-  /** `shell_wait`: hand over a yielded shell's result; `command` names that shell on the wait's row. */
-  | { request?: undefined; shell?: undefined; collect: { shellId: string; threadId: WorkbenchThreadId; command?: string | null } }
+  /** `shell_wait`: hand over a yielded call's result; `name` names that call on the wait's row. */
+  | {
+    request?: undefined; shell?: undefined;
+    collect: { shellId: string; threadId: WorkbenchThreadId; name?: { command: string } | { call: string } | null };
+  }
 );
 
 export type WorkbenchMcpToolStep =
@@ -107,15 +110,15 @@ export interface WorkbenchMcpToolGeneration {
     scope: WorkbenchMcpScope, signal: AbortSignal, ingress?: WorkbenchMcpIngressCapabilities,
   ): Promise<{ tools: Tool[] }>;
   call(scope: WorkbenchMcpScope, call: WorkbenchMcpToolCall): Promise<WorkbenchMcpToolStep>;
-  /** A shell that yielded as `yieldedShellId` records that id on its row, never in what its call or wait returns. */
+  /** A call that yielded as `yieldedShellId` records that id on its row, never in what its call or wait returns. */
   finish(
     scope: WorkbenchMcpScope, call: WorkbenchMcpDetachedCall, outcome: WorkbenchMcpCallOutcome, yieldedShellId?: string,
   ): Promise<CallToolResult>;
-  /** The answer of a shell call whose command runs on as `shellId`. */
+  /** The answer of a call whose shell or command runs on as `shellId`. */
   yielded(scope: WorkbenchMcpScope, call: WorkbenchMcpDetachedCall, shellId: string, outputTail: string): Promise<CallToolResult>;
 }
 
-/** A signal following `caller` until unlinked, so a yielded shell outlives the call that started it. */
+/** A signal following `caller` until unlinked, so a yielded shell or command outlives the call that started it. */
 export function linkWorkbenchMcpCallSignal(caller: AbortSignal) {
   const link = new AbortController();
   const follow = () => link.abort(caller.reason);
@@ -295,27 +298,18 @@ async function callTool(options: WorkbenchMcpIngressOptions, call: WorkbenchMcpT
   let outcome: WorkbenchMcpCallOutcome | null;
   let yielded: { running: Promise<WorkbenchMcpCallOutcome>; shellId: string } | null = null;
   try {
-    if (detached.shell) {
-      const { run } = detached.shell;
-      const running = settleShell(detached.executeShell
-        ? detached.executeShell(run, detached.signal, detached.shellQueue)
-        : registry.executeShell(run, detached.signal, detached.shellQueue), detached.signal);
+    if (detached.collect) {
+      const { shellId, threadId } = detached.collect;
+      outcome = { collected: await registry.awaitBackgroundCall(shellId, threadId, detached.signal) };
+    } else {
+      const running = detached.shell ? runShell(registry, detached, detached.shell.run) : runCommand(registry, detached, detached.request);
       outcome = await untilYield(running, detached.yieldSignal);
-      // A command stopped as it yielded has nothing to run on; its own outcome answers the call.
+      // Work stopped as it yielded has nothing to run on; its own outcome answers the call.
       if (!outcome && detached.signal.aborted) outcome = await running;
       if (!outcome) {
         detached.unlinkCaller?.();
-        yielded = { running, shellId: registry.backgroundShell(scope.clientScope, call.requestId) };
+        yielded = { running, shellId: registry.backgroundCall(scope.clientScope, call.requestId) };
       }
-    } else if (detached.collect) {
-      const { shellId, threadId } = detached.collect;
-      outcome = { collected: await registry.awaitBackgroundShell(shellId, threadId, detached.signal) };
-    } else {
-      const response = detached.execute
-        ? await detached.execute(detached.request, detached.signal)
-        : await registry.executeCommand(detached.request, detached.signal);
-      // An ok answer means the command finished its work, even if the call's deadline, a steer or a stop fired meanwhile.
-      outcome = detached.signal.aborted && !response.ok ? { error: detached.signal.reason } : { response };
     }
   } catch (error) {
     outcome = { error };
@@ -324,17 +318,37 @@ async function callTool(options: WorkbenchMcpIngressOptions, call: WorkbenchMcpT
   }
   if (yielded) {
     const { running, shellId } = yielded;
-    void finishYieldedShell(registry, scope, detached, running, shellId, log);
-    return await (await registry.awaitToolGeneration()).yielded(scope, detached, shellId, registry.readBackgroundShellTail(shellId));
+    void finishYieldedCall(registry, scope, detached, running, shellId, log);
+    return await (await registry.awaitToolGeneration()).yielded(scope, detached, shellId, registry.readBackgroundCallTail(shellId));
   }
   // The generation that prepared this call may be long gone; whichever is current records and formats the outcome.
   return await (await registry.awaitToolGeneration()).finish(scope, detached, outcome!);
 }
 
-async function settleShell(running: Promise<WorkbenchShellRunResult>, signal: AbortSignal): Promise<WorkbenchMcpCallOutcome> {
+/** Never rejects, so a yielded shell's end is always recorded. */
+async function runShell(
+  registry: WorkbenchAgentMcpRequestRegistry, detached: WorkbenchMcpDetachedCall, run: WorkbenchShellRun,
+): Promise<WorkbenchMcpCallOutcome> {
   try {
-    const shellResult = await running;
-    return signal.aborted ? { error: signal.reason } : { shellResult };
+    const shellResult = await (detached.executeShell
+      ? detached.executeShell(run, detached.signal, detached.shellQueue)
+      : registry.executeShell(run, detached.signal, detached.shellQueue));
+    return detached.signal.aborted ? { error: detached.signal.reason } : { shellResult };
+  } catch (error) {
+    return { error };
+  }
+}
+
+/** Never rejects, so a yielded command's end is always recorded. */
+async function runCommand(
+  registry: WorkbenchAgentMcpRequestRegistry, detached: WorkbenchMcpDetachedCall, request: WorkbenchAgentCommandRequest,
+): Promise<WorkbenchMcpCallOutcome> {
+  try {
+    const response = detached.execute
+      ? await detached.execute(request, detached.signal)
+      : await registry.executeCommand(request, detached.signal);
+    // An ok answer means the command finished its work, even if the call's deadline, a steer or a stop fired meanwhile.
+    return detached.signal.aborted && !response.ok ? { error: detached.signal.reason } : { response };
   } catch (error) {
     return { error };
   }
@@ -357,16 +371,16 @@ async function untilYield(running: Promise<WorkbenchMcpCallOutcome>, yieldSignal
   }
 }
 
-/** The yielded command's row gets its real result, and `shell_wait` can collect it. */
-async function finishYieldedShell(
+/** The yielded call's row gets its real result, and `shell_wait` can collect it. */
+async function finishYieldedCall(
   registry: WorkbenchAgentMcpRequestRegistry, scope: WorkbenchMcpScope, detached: WorkbenchMcpDetachedCall,
   running: Promise<WorkbenchMcpCallOutcome>, shellId: string, log: ProcessLogPort,
 ) {
   const outcome = await running;
   try {
-    registry.finishBackgroundShell(shellId, await (await registry.awaitToolGeneration()).finish(scope, detached, outcome, shellId));
+    registry.finishBackgroundCall(shellId, await (await registry.awaitToolGeneration()).finish(scope, detached, outcome, shellId));
   } catch (error) {
-    log({ source: "MCP", subject: `yielded shell ${shellId} result`, status: "lost", error: sanitizeWorkbenchMcpError(error) || "unknown failure" });
-    registry.finishBackgroundShell(shellId, { content: [{ type: "text", text: "Yielded shell result was not recorded." }], isError: true });
+    log({ source: "MCP", subject: `yielded call ${shellId} result`, status: "lost", error: sanitizeWorkbenchMcpError(error) || "unknown failure" });
+    registry.finishBackgroundCall(shellId, { content: [{ type: "text", text: "Yielded call result was not recorded." }], isError: true });
   }
 }

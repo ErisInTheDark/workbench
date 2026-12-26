@@ -675,10 +675,10 @@ function createWorkbenchCoreFeature(
     const observation = await threadStateFeature.observeProviderNotification(harness, observed);
     if (!lease.isCurrent()) return null;
     const lifecycle = observation?.lifecycle ?? null;
-    // Yielded shells and connected thread MCP servers belong to their turn, and to the turn continuing its work.
+    // Yielded calls and connected thread MCP servers belong to their turn, and to the turn continuing its work.
     if (observed.lifecycle?.event?.kind === "turnCompleted") {
       const threadId = observed.lifecycle.threadId;
-      getProcessWorkbenchAgentMcpRequestRegistry().stopBackgroundShells(threadId);
+      getProcessWorkbenchAgentMcpRequestRegistry().stopBackgroundCalls(threadId);
       void mcpServers.endTurn(threadId).catch((error: unknown) =>
         logProcess({ source: "MCP", subject: "finished turn thread servers release", status: "failed", error }));
     }

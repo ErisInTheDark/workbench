@@ -2,7 +2,8 @@
  * Exports:
  * - WorkbenchAgentMcpControllerOptions: inject trusted identity resolution, the caller's thread entry (its managed-subagent role is the audience), cancellation, wait deadlines, hosted-shell approval, mirrored-shell routing, subagent shell policy caps, compaction state, and command execution ports.
  * - default WorkbenchAgentMcpController: one MCP generation's short steps (list, call, finish) for typed wb tools, served through the thin ingress, including any Workbench tool found and run at its current schema on server `wb` of `mcp_tools`/`mcp_call`, with its result kept on request, per-caller audience gates, the thread's mode and guards on calls served here (shells and
- *   server `wb` search), wait timeouts with non-error timed-out results, short time caps on a compacting thread's tools and shells, the transcript-free user-message acknowledgement for providers that host it, text-only results for providers whose model reads structured content, oversized results spilled, and the spill noted on the recorded call, except where a code-mode script reads them whole (its shell results naming their structured streams instead of repeating them), plus each audience's served tool specs for prompt-cost accounting and their content fingerprint for prefix staleness.
+ *   server `wb` search), wait timeouts with non-error timed-out results, where calls yield the short default deadlines of shells, `shell_wait`
+ *   and user-server `mcp_call` given no time, and their yield windows (from the start with `yield_ms`, otherwise once running a while), short time caps on a compacting thread's tools and shells, the transcript-free user-message acknowledgement for providers that host it, text-only results for providers whose model reads structured content, oversized results spilled, and the spill noted on the recorded call, except where a code-mode script reads them whole (its shell results naming their structured streams instead of repeating them), plus each audience's served tool specs for prompt-cost accounting and their content fingerprint for prefix staleness.
  */
 import { createHash } from "node:crypto";
 import type http from "node:http";
@@ -63,6 +64,8 @@ import {
   WORKBENCH_SHELL_MCP_TOOL_NAME,
   WORKBENCH_SHELL_STOP_MCP_TOOL_NAME,
   WORKBENCH_SHELL_WAIT_MCP_TOOL_NAME,
+  WORKBENCH_TOOL_DEFAULT_TIMEOUT_MS,
+  WORKBENCH_TOOL_WAKE_AFTER_MS,
   WorkbenchShellCallResultSchema,
   WorkbenchShellResultSchema,
   WorkbenchYieldedShellInputSchema,
@@ -105,6 +108,7 @@ import {
   readWorkbenchMcpInputShape,
   resolveWorkbenchMcpWorkdir,
   splitWorkbenchMcpWaitTimeout,
+  splitWorkbenchMcpYield,
   type WorkbenchMcpInputShape,
 } from "./workbench-mcp-tool-inputs";
 import {
@@ -121,6 +125,13 @@ type WorkbenchAgentMcpRegisteredCommand = {
   registration: ReturnType<WorkbenchAgentMcpRequestRegistry["register"]>;
   signal: AbortSignal;
 };
+/** A user-server call that may yield: its own `yield_ms`, if any, and the `server/tool` its waits name it by. */
+type YieldingCall = { yieldMs: number | null; callLabel: string };
+
+/** A `yield_ms` window opens at once; without one, a call gains its window once it has run a while. */
+function yieldWindow(yieldMs: number | null) {
+  return { opensAfterMs: yieldMs === null ? WORKBENCH_TOOL_WAKE_AFTER_MS : 0 };
+}
 
 /** The provider's name for this call within its tool batch, when calls can wait their batch turn. */
 function readToolUseKey(description: { toolUseIdMeta?: string }, shape: WorkbenchMcpInputShape, call: WorkbenchMcpToolCall) {
@@ -223,6 +234,8 @@ const McpRoutingFieldsSchema = z.object({
   query: z.string().optional(),
   server: z.string().optional(),
   tool: z.string().optional(),
+  timeout_ms: z.number().optional(),
+  yield_ms: z.number().optional(),
   ...ConfirmBlockUntilUserAvailabilityField,
 });
 const CONFIRM_FIELD = "confirm_block_until_user_availability" satisfies keyof typeof ConfirmBlockUntilUserAvailabilityField;
@@ -567,7 +580,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
           const turn = await this.batchTurn(scope, call, tools, toolUseKey, call.name, input);
           if (turn) return turn;
         }
-        return await this.callShell(scope, call, input, tools, toolUseKey);
+        return await this.callShell(scope, call, input, tools, toolUseKey, shape.shellYields);
       }
       if (call.name === WORKBENCH_SHELL_WAIT_MCP_TOOL_NAME && shape.shellYields) return await this.collectShell(scope, call, tools, false);
       if (call.name === WORKBENCH_SHELL_STOP_MCP_TOOL_NAME && shape.shellYields) return await this.collectShell(scope, call, tools, true);
@@ -599,16 +612,26 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
         : { definition, input };
       const keep = definition === MCP_CALL_COMMAND && workbenchServer && routing.keep ? { keep: routing.keep, keepOnly: routing.keepOnly } : null;
       if (definition === MCP_CALL_COMMAND && workbenchServer && routing.keepOnly && !keep) throw new McpError(ErrorCode.InvalidParams, "keepOnly needs keep.");
+      if (definition === MCP_CALL_COMMAND && workbenchServer && (routing.yield_ms !== undefined || routing.timeout_ms !== undefined)) {
+        throw new McpError(ErrorCode.InvalidParams,
+          "yield_ms and timeout_ms are for user-added servers' tools; give a Workbench tool its own fields in arguments.");
+      }
       // The provider's call id orders this call in its tool batch; the provider reports each call's result there.
       const toolUseKey = call.batchTurns && !target.definition.effects.readOnly ? readToolUseKey(description, shape, call) : null;
       if (toolUseKey) {
         const turn = await this.batchTurn(scope, call, tools, toolUseKey, getWorkbenchAgentCommandToolName(target.definition), input);
         if (turn) return turn;
       }
-      const { input: commandInput, timeoutMs } = splitWorkbenchMcpWaitTimeout(target.definition, shape, target.input);
+      const { input: waitInput, timeoutMs } = splitWorkbenchMcpWaitTimeout(target.definition, shape, target.input);
+      const { input: commandInput, yieldMs } = splitWorkbenchMcpYield(target.definition, shape, waitInput);
       if (target.definition.mcpRuntimeDrainPolicy === "preserve-across-reload") {
         if (keep) throw new McpError(ErrorCode.InvalidParams, `${getWorkbenchAgentCommandToolName(target.definition)} is a long wait, so its result cannot be kept.`);
-        return await this.detachTool(target.definition, commandInput, timeoutMs, call, scope.clientScope, tools, transcript);
+        // Where calls yield, a user-server call given neither yield_ms nor timeout_ms is held to a short deadline.
+        const yielding: YieldingCall | null = target.definition.mcpYields && shape.shellYields
+          ? { yieldMs, callLabel: `${routing.server ?? ""}/${routing.tool ?? ""}` } : null;
+        const bounded = yielding && yieldMs === null && routing.timeout_ms === undefined
+          ? { ...commandInput, timeout_ms: WORKBENCH_TOOL_DEFAULT_TIMEOUT_MS } : commandInput;
+        return await this.detachTool(target.definition, bounded, timeoutMs, call, scope.clientScope, tools, transcript, yielding);
       }
       const reveals = target.definition.mcpRevealsTools ?? [];
       const decorate = reveals.length || keep ? async (result: CallToolResult) => {
@@ -689,12 +712,14 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
    */
   private async detachTool(
     definition: WorkbenchAgentCommandDefinition, input: object, timeoutMs: number | null, call: WorkbenchMcpToolCall,
-    clientScope: string, tools: WorkbenchProviderTools, transcript: ToolTranscriptIdentity,
+    clientScope: string, tools: WorkbenchProviderTools, transcript: ToolTranscriptIdentity, yielding: YieldingCall | null = null,
   ): Promise<WorkbenchMcpToolStep> {
     const toolName = getWorkbenchAgentCommandToolName(definition);
+    // A yielding call's command must outlive the call once it answers early.
+    const caller = yielding ? linkWorkbenchMcpCallSignal(call.signal) : null;
     let registered: WorkbenchAgentMcpRegisteredCommand;
     try {
-      registered = this.registerCommand(definition, input, clientScope, call.requestId, call.signal, timeoutMs);
+      registered = this.registerCommand(definition, input, clientScope, call.requestId, caller?.signal ?? call.signal, timeoutMs, yielding);
     } catch (error) {
       return { kind: "result", result: await this.commandFailure(definition, error, call.signal) };
     }
@@ -734,8 +759,16 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
         transcript: started.reference,
         ...(call.meta ? { meta: call.meta } : {}),
         unregister: prepared.unregister,
+        ...(caller && yielding
+          ? { yieldSignal: this.yieldSignal(yielding.yieldMs, registered.registration.earlyYield), unlinkCaller: caller.unlink }
+          : {}),
       },
     };
+  }
+
+  /** Answers at the call's own `yield_ms`, if any, or once a steer ends its window. */
+  private yieldSignal(yieldMs: number | null, earlyYield: AbortSignal | undefined) {
+    return AbortSignal.any([...yieldMs === null ? [] : [this.createWaitDeadline(yieldMs)], ...earlyYield ? [earlyYield] : []]);
   }
 
   private registerCommand(
@@ -745,6 +778,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     requestId: WorkbenchAgentMcpRequestId,
     signal: AbortSignal,
     timeoutMs: number | null = null,
+    yielding: YieldingCall | null = null,
   ): WorkbenchAgentMcpRegisteredCommand {
     const registration = this.requestRegistry.register(clientScope, requestId, {
       owner: this.runtimeOwner,
@@ -752,6 +786,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
       steerInterruptible: definition.mcpSteerInterruptible === true,
       waitsFor: definition.mcpWaitsFor?.(input),
       toolName: getWorkbenchAgentCommandToolName(definition),
+      ...yielding ? { yields: yieldWindow(yielding.yieldMs), callLabel: yielding.callLabel } : {},
     });
     // The ingress keeps this signal across reloads, so the deadline runs from the original call.
     const deadline = timeoutMs === null ? [] : [this.createWaitDeadline(timeoutMs)];
@@ -782,20 +817,29 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
           definition, "error" in outcome ? outcome.error : new Error("The command finished without a response."), call.signal, threadId,
         );
     }
-    // Only rows learn these: a shell row that it yielded, which the transcript cannot record itself, and a wait row
-    // which command it waits on, since the shell's own row may be out of view.
+    // Only rows learn these: a row that it yielded, which the transcript cannot record itself, and a wait row
+    // which shell command or call it waits on, since that call's own row may be out of view.
     const recorded = withToolRowFacts(result, {
       ...(yieldedShellId ? { shellId: yieldedShellId } : {}),
-      ...(call.collect?.command ? { command: call.collect.command } : {}),
+      ...call.collect?.name ?? {},
     });
     const reference = call.transcript as WorkbenchToolTranscriptReference | null;
     const finished = await this.finishTranscript(tools, reference, recorded);
     return await this.wireResult(scope, call.calledName, call.toolName, finished, { threadId, transcript: reference }, call.signal);
   }
 
-  /** The row stays running; only the call answers, with the output so far and the id `shell_wait` collects. */
+  /** The row stays running; only the call answers, with any output so far and the id `shell_wait` collects. */
   async yielded(_scope: WorkbenchMcpScope, call: WorkbenchMcpDetachedCall, shellId: string, outputTail: string): Promise<CallToolResult> {
-    if (!call.shell) throw new Error("Only a shell call can yield.");
+    if (!call.shell) {
+      return {
+        content: [{
+          type: "text",
+          text: `Still running as call ${shellId}. Call ${WORKBENCH_SHELL_WAIT_MCP_TOOL_NAME} with this shellId to collect the result, `
+            + `or ${WORKBENCH_SHELL_STOP_MCP_TOOL_NAME} to stop it. It stops when your turn ends.`,
+        }],
+        isError: false,
+      };
+    }
     const result: CallToolResult = {
       content: [{
         type: "text",
@@ -814,9 +858,9 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
   }
 
   /**
-   * `shell_wait` and `shell_stop` are long waits: user steers and MCP events interrupt them, `shell_wait`'s `timeoutMs` ends it, and they
-   * outlive reloads. Only the caller's own thread can stop or collect a shell, so the caller resolves before the wait
-   * detaches; `shell_stop` stops the shell first, then collects its stopped (or already finished) result.
+   * `shell_wait` and `shell_stop` are long waits: user steers interrupt them, `shell_wait`'s `timeoutMs` (short by default) ends it,
+   * and they outlive reloads. Only the caller's own thread can stop or collect a yielded shell or call, so the caller resolves before
+   * the wait detaches; `shell_stop` stops it first, then collects its stopped (or already finished) result.
    */
   private async collectShell(
     scope: WorkbenchMcpScope, call: WorkbenchMcpToolCall, tools: WorkbenchProviderTools, stop: boolean,
@@ -833,7 +877,8 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     } catch (error) {
       return await this.finishedStep(tools, started.reference, await this.shellWaitFailure(call.name, error, call.signal));
     }
-    const deadline = input.timeoutMs === undefined ? [] : [this.createWaitDeadline(input.timeoutMs)];
+    const timeoutMs = input.timeoutMs ?? (stop ? null : WORKBENCH_TOOL_DEFAULT_TIMEOUT_MS);
+    const deadline = timeoutMs === null ? [] : [this.createWaitDeadline(timeoutMs)];
     const signal = AbortSignal.any([call.signal, registration.signal, ...deadline]);
     let threadId: WorkbenchThreadId;
     try {
@@ -848,12 +893,12 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
       registration.unregister();
       return await this.finishedStep(tools, started.reference, { isError: true, content: [{ type: "text", text: denial }] });
     }
-    if (stop) this.requestRegistry.stopYieldedShell(threadId, input.shellId);
+    if (stop) this.requestRegistry.stopYieldedCall(threadId, input.shellId);
     registration.markDrainIndependent();
     return {
       kind: "detached",
       call: {
-        collect: { shellId: input.shellId, threadId, command: this.requestRegistry.readBackgroundShellCommand(input.shellId) },
+        collect: { shellId: input.shellId, threadId, name: this.requestRegistry.readBackgroundCallName(input.shellId) },
         signal, calledName: call.name, toolName: call.name, transcript: started.reference,
         unregister: registration.unregister,
       },
@@ -931,12 +976,15 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
    */
   private async callShell(
     scope: WorkbenchMcpScope, call: WorkbenchMcpToolCall, requested: WorkbenchShellInput & { yield_ms?: number },
-    tools: WorkbenchProviderTools, toolUseKey: string | null,
+    tools: WorkbenchProviderTools, toolUseKey: string | null, shellYields: boolean,
   ): Promise<WorkbenchMcpToolStep> {
     const started = await this.startTranscript("shell", requested, call.meta, scope.clientScope, call.signal, tools);
     if (started.kind === "failed") return { kind: "result", result: started.result };
+    // Where shells yield, a command given neither yield_ms nor timeout_ms is held to a short deadline.
+    const bounded = shellYields && requested.yield_ms === undefined && requested.timeout_ms === undefined
+      ? { ...requested, timeout_ms: WORKBENCH_TOOL_DEFAULT_TIMEOUT_MS } : requested;
     const input = started.reference && this.isCompacting(started.reference.threadId)
-      ? { ...requested, timeout_ms: compactionShellTimeoutMs(requested.timeout_ms) } : requested;
+      ? { ...bounded, timeout_ms: compactionShellTimeoutMs(bounded.timeout_ms) } : bounded;
     const finishFailure = async (error: unknown, signal: AbortSignal) =>
       await this.finishedStep(tools, started.reference, this.shellFailure(error, signal));
     // The recorded call already names its Workbench thread; unrecorded shells have no thread to restrict.
@@ -951,10 +999,11 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     let registration: ReturnType<WorkbenchAgentMcpRequestRegistry["register"]>;
     const shellItemReferences = this.itemReferences(started.reference, call.meta);
     // Only an ingress that backgrounds shells may let the command stop following its call.
-    const yields = call.shellYields === true && call.detachableShell === true && input.yield_ms !== undefined;
+    const yields = shellYields && call.detachableShell === true;
     try {
       registration = this.requestRegistry.register(scope.clientScope, call.requestId, {
-        owner: this.runtimeOwner, steerInterruptible: false, toolName: "shell", yields,
+        owner: this.runtimeOwner, steerInterruptible: false, toolName: "shell",
+        ...yields ? { yields: yieldWindow(input.yield_ms ?? null) } : {},
         ...(toolUseKey ? { toolUseKey } : {}),
         shellItem: {
           references: shellItemReferences, command: input.command,
@@ -995,12 +1044,7 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
       unregister: registration.unregister,
       ...(registration.shellQueue ? { shellQueue: registration.shellQueue } : {}),
       // The yield clock starts once the command is admitted, so an approval wait never counts against it; a steer yields at once.
-      ...(caller && input.yield_ms !== undefined
-        ? {
-          yieldSignal: AbortSignal.any([this.createWaitDeadline(input.yield_ms), ...(registration.earlyYield ? [registration.earlyYield] : [])]),
-          unlinkCaller: caller.unlink,
-        }
-        : {}),
+      ...(caller ? { yieldSignal: this.yieldSignal(input.yield_ms ?? null, registration.earlyYield), unlinkCaller: caller.unlink } : {}),
     };
     if (call.detachableShell) return { kind: "detached", call: detached };
     let outcome: WorkbenchMcpCallOutcome;

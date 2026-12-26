@@ -299,7 +299,7 @@ test("only a shell queued for an expensive slot shows its thread waiting; runnin
     plain.unregister();
 
     const queued = registry.register("client-1", 2, {
-      owner, toolName: "shell", yields: true, shellItem: { threadId, references: ["queued"] },
+      owner, toolName: "shell", yields: { opensAfterMs: 0 }, shellItem: { threadId, references: ["queued"] },
     });
     queued.shellQueue!.queued(10);
     assert.equal(current(), "other", "a shell waiting for an expensive slot is the thread's wait");
@@ -339,14 +339,14 @@ test("a yielded shell frees its call, never delays a steer, and stays stoppable 
   const changed: string[] = [];
   const stopListening = registry.subscribeShellOutput(thread => { changed.push(thread); });
   assert.deepEqual(registry.readYieldedShells(threadId), [], "a shell whose call still waits has not yielded");
-  assert.throws(() => registry.backgroundShell("client-1", 99), /running shell call/u);
-  const shellId = registry.backgroundShell("client-1", 1);
+  assert.throws(() => registry.backgroundCall("client-1", 99), /running call/u);
+  const shellId = registry.backgroundCall("client-1", 1);
   stopListening();
   assert.equal(shellId, "item-1", "a yielded shell is named after its transcript row, so its waits can find it");
   assert.deepEqual(registry.readYieldedShells(threadId), [{ reference: "item-1", command: "pnpm build" }]);
-  assert.equal(registry.readBackgroundShellCommand(shellId), "pnpm build", "its waits can name it without its row");
+  assert.deepEqual(registry.readBackgroundCallName(shellId), { command: "pnpm build" }, "its waits can name it without its row");
   assert.ok(changed.includes(threadId), "rows learn of the yield as it happens");
-  assert.equal(registry.readBackgroundShellTail(shellId), "building...");
+  assert.equal(registry.readBackgroundCallTail(shellId), "building...");
   const reused = registry.register("client-1", 1, registrationOptions(owner));
   reused.unregister();
   yielded.unregister();
@@ -359,7 +359,7 @@ test("a yielded shell frees its call, never delays a steer, and stays stoppable 
 
   assert.equal(registry.stopCall(threadId, ["item-1"]), true);
   assert.ok(isWorkbenchAgentMcpCallStop(yielded.signal.reason));
-  registry.finishBackgroundShell(shellId, { content: [] });
+  registry.finishBackgroundCall(shellId, { content: [] });
   assert.deepEqual(registry.readYieldedShells(threadId), [], "a finished shell's row carries the yield from here");
 });
 
@@ -367,11 +367,65 @@ test("a yielded shell that already finished still names its command until it is 
   const registry = new WorkbenchAgentMcpRequestRegistry();
   const threadId = WorkbenchThreadIdSchema.parse("thread");
   registry.register("client-1", 1, { owner: {}, toolName: "shell", shellItem: { threadId, references: ["item-1"], command: "pnpm build" } });
-  const shellId = registry.backgroundShell("client-1", 1);
-  registry.finishBackgroundShell(shellId, { content: [] });
-  assert.equal(registry.readBackgroundShellCommand(shellId), "pnpm build");
-  await registry.awaitBackgroundShell(shellId, threadId, new AbortController().signal);
-  assert.equal(registry.readBackgroundShellCommand(shellId), null);
+  const shellId = registry.backgroundCall("client-1", 1);
+  registry.finishBackgroundCall(shellId, { content: [] });
+  assert.deepEqual(registry.readBackgroundCallName(shellId), { command: "pnpm build" });
+  await registry.awaitBackgroundCall(shellId, threadId, new AbortController().signal);
+  assert.equal(registry.readBackgroundCallName(shellId), null);
+});
+
+test("a yield window opening later takes no steer before it opens, then one held meanwhile yields it at once", async () => {
+  const timers: Array<{ fire: () => void; delayMs: number; cancelled: boolean }> = [];
+  const registry = new WorkbenchAgentMcpRequestRegistry(undefined, Date.now, (fire, delayMs) => {
+    const timer = { fire, delayMs, cancelled: false };
+    timers.push(timer);
+    return () => { timer.cancelled = true; };
+  });
+  const owner = {};
+  const threadId = WorkbenchThreadIdSchema.parse("thread");
+  let undelivered: WorkbenchAgentMcpUndeliveredMessage[] = [];
+  registry.activateUndeliveredMessages(owner, async () => undelivered);
+  const shell = (requestId: number) => registry.register("client-1", requestId, {
+    owner, toolName: "shell", yields: { opensAfterMs: 15_000 }, shellItem: { threadId, references: [`item-${requestId}`] },
+  });
+  const opening = (index: number) => timers.filter(timer => timer.delayMs === 15_000)[index]!;
+
+  const running = shell(1);
+  assert.equal(registry.interruptForSteer(threadId), 0, "a steer before the window opens waits for it");
+  assert.equal(running.earlyYield?.aborted, false);
+  undelivered = [{}];
+  opening(0).fire();
+  await settle();
+  assert.equal(running.earlyYield?.aborted, true, "the held steer yields it as the window opens");
+  assert.equal(running.signal.aborted, false, "the command runs on");
+  running.unregister();
+
+  const finished = shell(2);
+  finished.unregister();
+  assert.equal(opening(1).cancelled, true, "a call ending first never opens its window");
+});
+
+test("a yielding call is woken only by user steers, then backgrounds under its row and is collected like a shell", async () => {
+  const registry = new WorkbenchAgentMcpRequestRegistry();
+  const owner = {};
+  const threadId = WorkbenchThreadIdSchema.parse("thread");
+  const call = registry.register("client-1", 1, { owner, toolName: "mcp_call", yields: { opensAfterMs: 0 }, callLabel: "browser/navigate" });
+  call.setWorkbenchThreadId(threadId);
+  call.setStopReferences(["item-1"]);
+
+  assert.equal(registry.interruptForSteer(threadId, { senderThreadId: "sender" }), 0);
+  assert.equal(registry.interruptForSteer(threadId, { senderThreadId: "mcp:wb", senderServer: "wb" }), 0);
+  assert.equal(call.earlyYield?.aborted, false, "agent messages and events leave its window alone");
+  registry.interruptForSteer(threadId);
+  assert.equal(call.earlyYield?.aborted, true, "a user steer yields it");
+
+  const callId = registry.backgroundCall("client-1", 1);
+  assert.equal(callId, "item-1", "a yielded call is named after its row");
+  assert.deepEqual(registry.readBackgroundCallName(callId), { call: "browser/navigate" });
+  assert.deepEqual(registry.readYieldedShells(threadId), [], "only shells list as running shells");
+  const result = { content: [{ type: "text" as const, text: "navigated" }] };
+  registry.finishBackgroundCall(callId, result);
+  assert.deepEqual(await registry.awaitBackgroundCall(callId, threadId, new AbortController().signal), result);
 });
 
 test("a steer ends a yielding shell's window without stopping its command, unless it still waits in the queue", () => {
@@ -379,14 +433,14 @@ test("a steer ends a yielding shell's window without stopping its command, unles
   const owner = {};
   const threadId = WorkbenchThreadIdSchema.parse("thread");
   const shell = (requestId: number) => registry.register("client-1", requestId, {
-    owner, toolName: "shell", yields: true, shellItem: { threadId, references: [`item-${requestId}`] },
+    owner, toolName: "shell", yields: { opensAfterMs: 0 }, shellItem: { threadId, references: [`item-${requestId}`] },
   });
 
   const running = shell(1);
   assert.equal(registry.interruptThreadWaits(threadId), 1);
   assert.equal(running.earlyYield?.aborted, true, "the call may answer now");
   assert.equal(running.signal.aborted, false, "the command runs on");
-  registry.backgroundShell("client-1", 1);
+  registry.backgroundCall("client-1", 1);
 
   const queued = shell(2);
   queued.shellQueue!.queued(0);
@@ -400,7 +454,7 @@ test("a steer ends a yielding shell's window without stopping its command, unles
   assert.equal(running.signal.aborted, false);
   assert.equal(plain.signal.aborted, false);
   plain.unregister();
-  registry.stopBackgroundShells(threadId);
+  registry.stopBackgroundCalls(threadId);
 });
 
 test("agent messages leave every shell wait alone; user steers still end them", () => {
@@ -408,7 +462,7 @@ test("agent messages leave every shell wait alone; user steers still end them", 
   const owner = {};
   const threadId = WorkbenchThreadIdSchema.parse("thread");
   const yielding = registry.register("client-1", 1, {
-    owner, toolName: "shell", yields: true, shellItem: { threadId, references: ["yielding"] },
+    owner, toolName: "shell", yields: { opensAfterMs: 0 }, shellItem: { threadId, references: ["yielding"] },
   });
   const queued = registry.register("client-1", 2, { owner, toolName: "shell", shellItem: { threadId, references: ["queued"] } });
   queued.shellQueue!.queued(0);
@@ -437,7 +491,7 @@ test("MCP events leave shells and message waits alone, ending coordination waits
   const owner = {};
   const threadId = WorkbenchThreadIdSchema.parse("thread");
   const yielding = registry.register("client-1", 1, {
-    owner, toolName: "shell", yields: true, shellItem: { threadId, references: ["yielding"] },
+    owner, toolName: "shell", yields: { opensAfterMs: 0 }, shellItem: { threadId, references: ["yielding"] },
   });
   const shellWait = registry.register("client-1", 2, { owner, toolName: "shell_wait", steerInterruptible: true });
   shellWait.setWorkbenchThreadId(threadId);
@@ -463,7 +517,7 @@ test("a yielding shell starting while only agent messages and MCP events are und
   const owner = {};
   const threadId = WorkbenchThreadIdSchema.parse("thread");
   registry.activateUndeliveredMessages(owner, async () => [{ senderThreadId: "sender" }, { senderThreadId: "mcp:wb", senderServer: "wb" }]);
-  const shell = registry.register("client-1", 1, { owner, toolName: "shell", yields: true, shellItem: { threadId, references: ["item-1"] } });
+  const shell = registry.register("client-1", 1, { owner, toolName: "shell", yields: { opensAfterMs: 0 }, shellItem: { threadId, references: ["item-1"] } });
   await settle();
   assert.equal(shell.earlyYield?.aborted, false);
   shell.unregister();
@@ -474,7 +528,7 @@ test("a yielding shell starting while a steer is undelivered yields at once", as
   const owner = {};
   const threadId = WorkbenchThreadIdSchema.parse("thread");
   registry.activateUndeliveredMessages(owner, async () => [{}]);
-  const shell = registry.register("client-1", 1, { owner, toolName: "shell", yields: true, shellItem: { threadId, references: ["item-1"] } });
+  const shell = registry.register("client-1", 1, { owner, toolName: "shell", yields: { opensAfterMs: 0 }, shellItem: { threadId, references: ["item-1"] } });
   await new Promise<void>(resolve => { setImmediate(resolve); });
   assert.equal(shell.earlyYield?.aborted, true);
   assert.equal(shell.signal.aborted, false);
@@ -489,29 +543,29 @@ test("a yielded shell's result goes once to its own thread, and its turn ending 
   const result = { content: [{ type: "text" as const, text: "Exit code: 0" }] };
   const start = (requestId: number) => {
     const registration = registry.register("client-1", requestId, { owner, toolName: "shell", shellItem: { threadId, references: [`item-${requestId}`] } });
-    return { registration, shellId: registry.backgroundShell("client-1", requestId) };
+    return { registration, shellId: registry.backgroundCall("client-1", requestId) };
   };
   const signal = new AbortController().signal;
 
   const finished = start(1);
-  const waiting = track(registry.awaitBackgroundShell(finished.shellId, threadId, signal));
+  const waiting = track(registry.awaitBackgroundCall(finished.shellId, threadId, signal));
   await settle();
   assert.equal(waiting.value, undefined, "a running shell is waited for");
-  await assert.rejects(registry.awaitBackgroundShell(finished.shellId, otherThreadId, signal), /No yielded shell/u);
-  registry.finishBackgroundShell(finished.shellId, result);
+  await assert.rejects(registry.awaitBackgroundCall(finished.shellId, otherThreadId, signal), /No yielded call/u);
+  registry.finishBackgroundCall(finished.shellId, result);
   await settle();
   assert.deepEqual(waiting.value, result);
-  await assert.rejects(registry.awaitBackgroundShell(finished.shellId, threadId, signal), /already collected/u);
+  await assert.rejects(registry.awaitBackgroundCall(finished.shellId, threadId, signal), /already collected/u);
 
   const running = start(2);
   const uncollected = start(3);
-  registry.finishBackgroundShell(uncollected.shellId, result);
-  assert.equal(registry.stopBackgroundShells(threadId), 1);
+  registry.finishBackgroundCall(uncollected.shellId, result);
+  assert.equal(registry.stopBackgroundCalls(threadId), 1);
   assert.ok(isWorkbenchAgentMcpCallStop(running.registration.signal.reason));
   assert.match((running.registration.signal.reason as Error).message, /turn ended/u);
-  registry.finishBackgroundShell(running.shellId, result);
-  await assert.rejects(registry.awaitBackgroundShell(running.shellId, threadId, signal), /No yielded shell/u);
-  await assert.rejects(registry.awaitBackgroundShell(uncollected.shellId, threadId, signal), /No yielded shell/u);
+  registry.finishBackgroundCall(running.shellId, result);
+  await assert.rejects(registry.awaitBackgroundCall(running.shellId, threadId, signal), /No yielded call/u);
+  await assert.rejects(registry.awaitBackgroundCall(uncollected.shellId, threadId, signal), /No yielded call/u);
 });
 
 test("a serial call waits for every earlier call of its batch to report, then runs or is skipped after a failure", async () => {

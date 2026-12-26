@@ -963,12 +963,15 @@ export function getWorkbenchCommandRoute(
         [CommandMatcher.Text("Waited for a message from "), ...target],
       );
     }
-    // Shown only when the yielded shell is not in view; otherwise the wait draws as that shell's command.
+    // Shown only when the yielded call is not in view; otherwise the wait draws as that shell's command, or not at all beside another call.
     case "shell_wait": {
+      const call = readString(args.call);
       const shellId = readString(args.shellId);
-      const target = (action: string) => shellId
-        ? [CommandMatcher.Text(`${action} shell `), CommandMatcher.Code(shellId)]
-        : actionTarget(`${action} `, "a shell");
+      const target = (action: string) => call
+        ? [CommandMatcher.Text(`${action} `), CommandMatcher.Code(call)]
+        : shellId
+          ? [CommandMatcher.Text(`${action} yielded call `), CommandMatcher.Code(shellId)]
+          : actionTarget(`${action} `, "a yielded call");
       return simple("workbench-cli.shell-wait", target("Waiting for"), target("Waited for"));
     }
     // The stopped shell's own row shows the stop.

@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchMcpServerOptions: database, device identity, connection factory, project folder lookup, download, npm package install,
- *   event delivery and Workbench event source ports.
+ *   event delivery, Workbench event source and call deadline ports.
  * - McpPermissionAsk: asks the user about one permission subject and returns their decision.
  * - McpServerCaller: the managed thread an agent operation comes from: its id, working directory and daemon project.
  * - McpServerCallOutcome: agent-facing text of one forwarded call and whether it failed.
@@ -11,7 +11,8 @@
  *   environment variables, OAuth sign-ins, cli servers agents added and per-turn thread servers agents connected, each with the user's
  *   approval; owns their live (meta-tool unwrapped) connections, recent raw traffic and connection lifetimes (project release, turn end,
  *   reload, held open by event subscriptions); answers settings reads/updates, stdio environment reads/updates, sign-in steps and agent
- *   tool listing and attempted tool calls (asking the user to approve one call, always allow the tool, or deny it), connect/register
+ *   tool listing and attempted tool calls (asking the user to approve one call, always allow the tool, or deny it; a call's timeout runs
+ *   only once it is forwarded), connect/register
  *   requests, event listing and subscribe/unsubscribe/edit requests (Workbench's own events included,
  *   as server `wb`), user subscription removals (noticed at the thread's next input), releasing events held while a thread could not take them,
  *   each thread's subscriptions for its views, whether
@@ -42,6 +43,7 @@ import {
 import { deriveProjectStoreKey, openProjectStoreValue, sealProjectStoreValue } from "../store/project-store-crypto";
 import WebSocketTrafficBuffer, { type WebSocketTrafficQuery } from "workbench-shared/process/WebSocketTrafficBuffer";
 import { logProcess } from "workbench-shared/process/process-log";
+import { formatDuration } from "workbench-shared/workbench/format-duration";
 import McpServerConnection, {
   type McpServerConnectionPort, type McpServerEndpoint, type McpServerLaunch, type McpServerTool, type McpServerTrafficFrame,
 } from "./McpServerConnection";
@@ -88,6 +90,8 @@ export interface WorkbenchMcpServerOptions {
   user?: () => string;
   homeDirectory?: () => string;
   now?: () => number;
+  /** A call's `timeoutMs` deadline; defaults to a platform timer, tests inject their own. */
+  deadline?: (timeoutMs: number) => AbortSignal;
 }
 
 /** Ask the user about one permission subject; `always` enables an MCP tool in its server settings or grants the asking thread a subscription. */
@@ -735,7 +739,10 @@ export default class WorkbenchMcpServerController {
    * this call only, always adds it to the server's allowed tools and runs it, and deny returns an error outcome without calling.
    */
   async call(
-    input: { server: string; tool: string; arguments: Record<string, unknown>; keep?: string | undefined; keepOnly?: boolean | undefined },
+    input: {
+      server: string; tool: string; arguments: Record<string, unknown>; keep?: string | undefined; keepOnly?: boolean | undefined;
+      timeoutMs?: number | undefined;
+    },
     caller: McpServerCaller | null, ask: McpPermissionAsk | null, signal: AbortSignal,
   ): Promise<McpServerCallOutcome> {
     if (input.keepOnly && !input.keep) throw new Error("keepOnly needs keep.");
@@ -768,7 +775,18 @@ export default class WorkbenchMcpServerController {
     if (!await this.#offered(server, input.tool, signal)) throw new Error(`${input.server} does not offer a tool named ${input.tool}.`);
     const meta = server.scope.kind === "project" && caller
       ? { [MCP_CALLER_META_KEY]: { threadId: caller.threadId, cwd: caller.cwd } } : undefined;
-    const result = await this.#connection(server).callTool(input.tool, input.arguments, signal, meta);
+    // The clock starts only now, so the user deciding whether to enable the tool never counts against it.
+    const deadline = input.timeoutMs === undefined ? null : (this.options.deadline ?? AbortSignal.timeout)(input.timeoutMs);
+    let result: CallToolResult;
+    try {
+      result = await this.#connection(server).callTool(input.tool, input.arguments, deadline ? AbortSignal.any([signal, deadline]) : signal, meta);
+    } catch (error) {
+      if (!deadline?.aborted || signal.aborted) throw error;
+      return {
+        text: `${server.name}/${input.tool} timed out after ${formatDuration(input.timeoutMs!)}. Set timeout_ms or yield_ms for longer calls.\n`,
+        isError: true,
+      };
+    }
     const links = mcpResultLinks(result);
     if (links.length) this.#sentLinks.set(server.id, [...links, ...this.#sentLinks.get(server.id) ?? []].slice(0, SENT_LINK_LIMIT));
     const linkHint = links.length ? LINK_HINT : "";

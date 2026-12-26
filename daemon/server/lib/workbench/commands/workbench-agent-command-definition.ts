@@ -172,6 +172,8 @@ export interface WorkbenchAgentCommandDefinition {
   mcpSteerInterruptible?: boolean | "while-waiting";
   /** The command owns its bounded wait; do not add an MCP-only deadline. */
   mcpWaitTimeout?: false;
+  /** Where shells yield, its detached call takes `yield_ms` and yields like a shell, collected by `shell_wait`. */
+  mcpYields?: true;
   /**
    * Its MCP calls run under a subagent's shell policy, matched as this command text; its CLI form needs none, since the
    * shell running it is already capped.
@@ -209,6 +211,7 @@ interface TypedWorkbenchAgentCommandDefinition<TSchema extends z.ZodType<object>
   mcpRuntimeDrainPolicy?: WorkbenchAgentMcpRuntimeDrainPolicy;
   mcpSteerInterruptible?: boolean | "while-waiting";
   mcpWaitTimeout?: false;
+  mcpYields?: true;
   mcpShellPolicyCommand?: (input: z.output<TSchema>) => string;
   mcpWaitsFor?: (input: z.output<TSchema>) => WorkbenchThreadWaitingFor;
   mcpWorkdir?: true;
@@ -302,6 +305,7 @@ export function defineWorkbenchAgentCommand<TSchema extends z.ZodType<object>>(
     mcpRuntimeDrainPolicy: definition.mcpRuntimeDrainPolicy,
     mcpSteerInterruptible: definition.mcpSteerInterruptible,
     mcpWaitTimeout: definition.mcpWaitTimeout,
+    mcpYields: definition.mcpYields,
     ...(shellPolicyCommand
       ? { mcpShellPolicyCommand: (input: object) => shellPolicyCommand(definition.inputSchema.parse(input)) }
       : {}),

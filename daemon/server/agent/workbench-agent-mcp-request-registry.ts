@@ -5,12 +5,14 @@
  * - WorkbenchAgentMcpShellQueueEntry: one live shell's expensive-queue timing and the transcript references naming it.
  * - WorkbenchAgentMcpShellOutputEntry: one live shell's newest output and the transcript references naming it.
  * - WorkbenchAgentMcpYieldedShell: one transcript reference naming a still-running yielded shell, with its command.
+ * - WorkbenchAgentMcpYieldedCallName: what a yielded call's waits name it by: a shell's command or another call's `server/tool`.
  * - WorkbenchAgentMcpShellLimit/WorkbenchAgentMcpShellPolicyStop: a parent's policy cap on one subagent shell, and a command it stopped.
  * - WorkbenchAgentBatchTurn: how a serial call's turn in its provider tool batch ended.
  * - WorkbenchAgentMcpUndeliveredMessage: one message admitted for a thread that its agent has not received; a sender marks an agent message,
  *   a server MCP events.
- * - WorkbenchAgentMcpRequestRegistry: own MCP request cancellation, steer interruption of waits and shell yield windows (including those
- *   attaching while a message is undelivered), user stops of shells and stoppable calls, shell queue skips, agent stops of yielded shells, yielded shells running on until collected or their turn ends, provider tool batches
+ * - WorkbenchAgentMcpRequestRegistry: own MCP request cancellation, steer interruption of waits and of shell and call yield windows (including
+ *   those attaching while a message is undelivered, and windows opening late), user stops of shells and stoppable calls, shell queue skips,
+ *   agent stops of yielded calls, yielded calls running on until collected or their turn ends, provider tool batches
  *   and serial call turns, wait, shell-queue and windowed live shell output and yield observation, reload-safe command re-entry, the current MCP
  *   tool generation, the exec node's shell runner, shell policy caps on shells and on calls that run none, with the stops a subagent's
  *   parent has yet to hear about, and the time cap on calls a compacting thread makes.
@@ -74,6 +76,8 @@ interface WorkbenchAgentMcpRequestEntry {
   stopReferences?: readonly string[];
   /** The command that shell item runs, so its waits can name it without the row; or a policy-capped call's command text. */
   shellCommand?: string;
+  /** A yielding call's `server/tool`, so its waits can name it without the row. */
+  callLabel?: string;
   /** Set once the shell waits for an expensive slot; kept after admission so the run timer starts there. */
   shellQueue?: { admittedAt: number | null; queuedAt: number; skip: AbortController };
   /** The newest output of the running shell, decoded across chunk boundaries; set once it prints. */
@@ -93,8 +97,13 @@ interface WorkbenchAgentMcpRequestEntry {
   cancelShellLimit?: () => void;
   /** Cancels the timer stopping a call its compacting thread made. */
   cancelCompactionCap?: () => void;
-  /** A `yield_ms` shell's call before it yields; a steer aborts it so the call answers now while the command runs on. */
+  /** A yielding call before it yields; a steer aborts it so the call answers now while its work runs on. */
   yieldWindow?: AbortController;
+  /**
+   * Set while the window waits to open; absent reads as open, so entries an older generation stored keep their windows.
+   * Its timer's cancel goes with it.
+   */
+  yieldWindowOpensLater?: { cancel: () => void };
   /** The provider's call id ordering this call in its tool batch. */
   toolUseKey?: string;
   /** Pre-patch process state retained only until its live request unregisters. */
@@ -149,8 +158,8 @@ interface WorkbenchAgentMcpRequestRegistryState {
   heldSteers: Map<WorkbenchThreadId, WorkbenchAgentHeldSteer>;
   ownerStates: WeakMap<WorkbenchAgentMcpRuntimeOwner, WorkbenchAgentMcpRuntimeOwnerState>;
   requestsByClient: Map<WorkbenchAgentMcpClientScope, Map<WorkbenchAgentMcpRequestId, WorkbenchAgentMcpRequestEntry>>;
-  /** Finished yielded shells awaiting `shell_wait`, by shell id; their running entries live under the background scope. */
-  backgroundResults: Map<string, { threadId: WorkbenchThreadId | null; result: CallToolResult; command?: string }>;
+  /** Finished yielded calls awaiting `shell_wait`, by call id; their running entries live under the background scope. */
+  backgroundResults: Map<string, { threadId: WorkbenchThreadId | null; result: CallToolResult; command?: string; callLabel?: string }>;
   backgroundWaiters: Set<() => void>;
   /** Commands each subagent's shell policy stopped that its parent has not been told about yet. */
   shellPolicyStops: Map<WorkbenchThreadId, WorkbenchAgentMcpShellPolicyStop[]>;
@@ -186,7 +195,8 @@ function isQueuedShell(entry: WorkbenchAgentMcpRequestEntry) {
 
 /** A queued shell never started, so a steer cancels it instead of yielding it. */
 function hasOpenYieldWindow(entry: WorkbenchAgentMcpRequestEntry) {
-  return entry.yieldWindow !== undefined && !entry.yieldWindow.signal.aborted && !entry.controller.signal.aborted && !isQueuedShell(entry);
+  return entry.yieldWindow !== undefined && !entry.yieldWindowOpensLater && !entry.yieldWindow.signal.aborted
+    && !entry.controller.signal.aborted && !isQueuedShell(entry);
 }
 
 /** Batch calls held behind earlier calls and waits on the thread's own work never count; only a real long wait does. */
@@ -218,8 +228,10 @@ interface WorkbenchAgentMcpRequestRegistrationOptions {
   toolName: string;
   /** The provider's call id ordering this call in its tool batch. */
   toolUseKey?: string;
-  /** The shell call may yield, so a steer ends its wait early instead of being held behind it. */
-  yields?: boolean;
+  /** The call may yield once its window opens, so a steer then ends its wait early instead of being held behind it. */
+  yields?: { opensAfterMs: number };
+  /** A yielding call's `server/tool`, which its waits name it by. */
+  callLabel?: string;
 }
 
 export interface WorkbenchAgentMcpPendingRequest {
@@ -251,6 +263,8 @@ export interface WorkbenchAgentMcpYieldedShell {
   /** Null for shells that yielded before their command was kept. */
   command: string | null;
 }
+
+export type WorkbenchAgentMcpYieldedCallName = { command: string } | { call: string };
 
 export interface WorkbenchAgentMcpShellLimit {
   limitMs: number;
@@ -284,8 +298,8 @@ const STEER_INTERRUPTION_KEY = Symbol.for("workbench.agentMcpSteerInterruption.v
 const STEER_SOURCE_KEY = Symbol.for("workbench.agentMcpSteerSource.v1");
 /** Yielded shells keep running under this client scope once their call has answered. */
 const BACKGROUND_CLIENT_SCOPE = "background-shells";
-/** Message waits answer agent messages and events themselves; shell time is command work, never a wait on either. */
-const AGENT_MESSAGE_IGNORED_TOOLS = ["message_wait", "shell", "shell_wait", "shell_stop"] as const;
+/** Message waits answer agent messages and events themselves; shell and call time is work, never a wait on either. */
+const AGENT_MESSAGE_IGNORED_TOOLS = ["message_wait", "shell", "shell_wait", "shell_stop", "mcp_call"] as const;
 
 function createWorkbenchAgentMcpSteerInterruption(source: WorkbenchAgentMcpSteerSource) {
   const error = new Error("Wait interrupted.");
@@ -441,7 +455,8 @@ export class WorkbenchAgentMcpRequestRegistry {
       ...(options.shellItem?.command ? { shellCommand: options.shellItem.command } : {}),
       ...(options.shellItem?.limit ? { shellLimit: options.shellItem.limit } : {}),
       ...(options.shellItem?.threadId ? { workbenchThreadId: WorkbenchThreadIdSchema.parse(options.shellItem.threadId) } : {}),
-      ...(options.yields && options.shellItem ? { yieldWindow: new AbortController() } : {}),
+      ...(options.yields ? { yieldWindow: new AbortController() } : {}),
+      ...(options.callLabel ? { callLabel: options.callLabel } : {}),
       ...(options.toolUseKey ? { toolUseKey: options.toolUseKey } : {}),
     };
     requests.set(requestId, entry);
@@ -449,7 +464,17 @@ export class WorkbenchAgentMcpRequestRegistry {
     if (ownerState.phase !== "active" && phaseCancels(entry.policy, ownerState.phase)) {
       entry.controller.abort(new Error("Workbench MCP tool call was cancelled for runtime reload."));
     }
-    if (entry.yieldWindow) this.replayUndeliveredMessages(entry);
+    if (options.yields && options.yields.opensAfterMs > 0) {
+      entry.yieldWindowOpensLater = {
+        cancel: this.schedule(() => {
+          entry.yieldWindowOpensLater = undefined;
+          // Steers that arrived meanwhile were held for the agent; the window takes them now.
+          this.replayUndeliveredMessages(entry);
+        }, options.yields.opensAfterMs),
+      };
+    } else if (entry.yieldWindow) {
+      this.replayUndeliveredMessages(entry);
+    }
     return {
       /**
        * Caps a call that runs no shell by its thread's shell policy, stopping it as its runner stops a capped shell. A
@@ -514,6 +539,8 @@ export class WorkbenchAgentMcpRequestRegistry {
     entry.cancelShellLimit = undefined;
     entry.cancelCompactionCap?.();
     entry.cancelCompactionCap = undefined;
+    entry.yieldWindowOpensLater?.cancel();
+    entry.yieldWindowOpensLater = undefined;
     const requests = this.state.requestsByClient.get(clientScope);
     if (!requests || requests.get(key) !== entry) return;
     requests.delete(key);
@@ -526,23 +553,23 @@ export class WorkbenchAgentMcpRequestRegistry {
   }
 
   /**
-   * The shell call `requestId` answered before its command ended: the command runs on, keeping its row's stop and live
-   * output, freeing the request id, and no longer counting as a running call or a wait. Its shell id is its row's item
-   * id, so the transcript can show the `shell_wait` that collects it as that row's command.
+   * The call `requestId` answered before its work ended: a shell's command or another call runs on, keeping its row's stop
+   * and live output, freeing the request id, and no longer counting as a running call or a wait. Its id is its row's item
+   * id, so the transcript can show the `shell_wait` that collects it on that row.
    */
-  backgroundShell(clientScope: WorkbenchAgentMcpClientScope, requestId: WorkbenchAgentMcpRequestId) {
+  backgroundCall(clientScope: WorkbenchAgentMcpClientScope, requestId: WorkbenchAgentMcpRequestId) {
     const requests = this.state.requestsByClient.get(clientScope);
     const entry = requests?.get(requestId);
-    if (!requests || !entry?.shellItemReferences || entry.controller.signal.aborted) {
-      throw new Error("Only a running shell call can yield.");
-    }
-    const shellId = entry.shellItemReferences[0] ?? randomUUID();
+    if (!requests || !entry || entry.controller.signal.aborted) throw new Error("Only a running call can yield.");
+    const shellId = (entry.shellItemReferences ?? entry.stopReferences)?.[0] ?? randomUUID();
     requests.delete(requestId);
     if (requests.size === 0) this.state.requestsByClient.delete(clientScope);
     const wasWaiting = entry.steerInterruptible === true;
     entry.background = { shellId, discard: false };
     entry.steerInterruptible = false;
     entry.yieldWindow = undefined;
+    entry.yieldWindowOpensLater?.cancel();
+    entry.yieldWindowOpensLater = undefined;
     const background = this.state.requestsByClient.get(BACKGROUND_CLIENT_SCOPE) ?? new Map();
     background.set(shellId, entry);
     this.state.requestsByClient.set(BACKGROUND_CLIENT_SCOPE, background);
@@ -562,32 +589,37 @@ export class WorkbenchAgentMcpRequestRegistry {
         : []);
   }
 
-  /** The command of a yielded shell that is running or finished but not yet collected. */
-  readBackgroundShellCommand(shellId: string) {
-    return this.state.requestsByClient.get(BACKGROUND_CLIENT_SCOPE)?.get(shellId)?.shellCommand
-      ?? this.state.backgroundResults.get(shellId)?.command
-      ?? null;
+  /** What the waits of a yielded call that is running or finished but not yet collected name it by. */
+  readBackgroundCallName(shellId: string): WorkbenchAgentMcpYieldedCallName | null {
+    const running = this.state.requestsByClient.get(BACKGROUND_CLIENT_SCOPE)?.get(shellId);
+    const finished = running ? undefined : this.state.backgroundResults.get(shellId);
+    const command = running ? running.shellCommand : finished?.command;
+    if (command) return { command };
+    const call = running ? running.callLabel : finished?.callLabel;
+    return call ? { call } : null;
   }
 
-  /** The newest output of a yielded shell, for the answer its call gives. */
-  readBackgroundShellTail(shellId: string) {
+  /** The newest output of a yielded shell, for the answer its call gives; other calls print none. */
+  readBackgroundCallTail(shellId: string) {
     return this.state.requestsByClient.get(BACKGROUND_CLIENT_SCOPE)?.get(shellId)?.shellOutput?.tail ?? "";
   }
 
-  /** A yielded shell ended: keep its row's result for `shell_wait`, unless its turn already ended. */
-  finishBackgroundShell(shellId: string, result: CallToolResult) {
+  /** A yielded call ended: keep its row's result for `shell_wait`, unless its turn already ended. */
+  finishBackgroundCall(shellId: string, result: CallToolResult) {
     const entry = this.state.requestsByClient.get(BACKGROUND_CLIENT_SCOPE)?.get(shellId);
     if (!entry) return;
     this.removeEntry(BACKGROUND_CLIENT_SCOPE, shellId, entry);
     if (entry.background?.discard) return;
     this.state.backgroundResults.set(shellId, {
-      threadId: entry.workbenchThreadId ?? null, result, ...(entry.shellCommand ? { command: entry.shellCommand } : {}),
+      threadId: entry.workbenchThreadId ?? null, result,
+      ...(entry.shellCommand ? { command: entry.shellCommand } : {}),
+      ...(entry.callLabel ? { callLabel: entry.callLabel } : {}),
     });
     for (const wake of [...this.state.backgroundWaiters]) wake();
   }
 
-  /** Hand a yielded shell's result to its own thread once, waiting while it still runs. */
-  async awaitBackgroundShell(shellId: string, threadId: WorkbenchThreadId, signal: AbortSignal): Promise<CallToolResult> {
+  /** Hand a yielded call's result to its own thread once, waiting while it still runs. */
+  async awaitBackgroundCall(shellId: string, threadId: WorkbenchThreadId, signal: AbortSignal): Promise<CallToolResult> {
     for (;;) {
       signal.throwIfAborted();
       if (this.state.disposed) throw new Error("Workbench MCP request registry is disposed.");
@@ -598,7 +630,7 @@ export class WorkbenchAgentMcpRequestRegistry {
       }
       const running = this.state.requestsByClient.get(BACKGROUND_CLIENT_SCOPE)?.get(shellId);
       if (!running || running.workbenchThreadId !== threadId) {
-        throw new Error(`No yielded shell ${shellId} is waiting for this thread: it was already collected, or its turn ended.`);
+        throw new Error(`No yielded call ${shellId} is waiting for this thread: it was already collected, or its turn ended.`);
       }
       await new Promise<void>(resolve => {
         const wake = () => {
@@ -612,8 +644,8 @@ export class WorkbenchAgentMcpRequestRegistry {
     }
   }
 
-  /** A turn ended: its yielded shells stop, and nobody can collect them any more. */
-  stopBackgroundShells(threadId: WorkbenchThreadId) {
+  /** A turn ended: its yielded calls stop, and nobody can collect them any more. */
+  stopBackgroundCalls(threadId: WorkbenchThreadId) {
     let stopped = 0;
     for (const entry of this.state.requestsByClient.get(BACKGROUND_CLIENT_SCOPE)?.values() ?? []) {
       if (entry.workbenchThreadId !== threadId || !entry.background) continue;
@@ -629,11 +661,12 @@ export class WorkbenchAgentMcpRequestRegistry {
     return stopped;
   }
 
-  /** The agent stops one of its own yielded shells; its row then records the stop as a user's stop would. */
-  stopYieldedShell(threadId: WorkbenchThreadId, shellId: string) {
+  /** The agent stops one of its own yielded calls; its row then records the stop as a user's stop would. */
+  stopYieldedCall(threadId: WorkbenchThreadId, shellId: string) {
     const entry = this.state.requestsByClient.get(BACKGROUND_CLIENT_SCOPE)?.get(shellId);
     if (!entry || entry.workbenchThreadId !== threadId || entry.controller.signal.aborted) return false;
-    entry.controller.abort(createCallStop(`The agent stopped this command after ${formatDuration(this.now() - entry.startedAt)}.`));
+    const noun = entry.shellItemReferences ? "command" : "call";
+    entry.controller.abort(createCallStop(`The agent stopped this ${noun} after ${formatDuration(this.now() - entry.startedAt)}.`));
     return true;
   }
 

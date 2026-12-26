@@ -2616,18 +2616,28 @@ async function yieldingShellServer(
   yieldsLongWaits = false, printed?: string,
   checkToolGuards?: WorkbenchAgentMcpControllerOptions["checkToolGuards"],
 ) {
-  const requestRegistry = new WorkbenchAgentMcpRequestRegistry();
+  const timers: Array<{ fire: () => void; delayMs: number }> = [];
+  const requestRegistry = new WorkbenchAgentMcpRequestRegistry(undefined, Date.now, (fire, delayMs) => {
+    timers.push({ fire, delayMs });
+    return () => {};
+  });
   const threadId = WorkbenchThreadIdSchema.parse("thread");
   const finished: Array<{ tool: string; result: ProviderToolResult }> = [];
   const deadlines: AbortController[] = [];
+  const deadlineMs: number[] = [];
   const deadlineCreated = { next: deferred<void>() };
   const runs: Array<(result: { exitCode: number; stdout: string; stderr: string }) => void> = [];
   const runStarted = deferred<void>();
+  const runTimeouts: Array<number | undefined> = [];
+  const commands: Array<{ request: WorkbenchAgentCommandRequest; respond: (response: Response) => void }> = [];
   const tools: WorkbenchProviderTools = {
     caller: async () => ({ harness: "claude", threadId, cwd: process.cwd() }),
     describe: async () => ({ shellDescription: "test", ...(yieldsLongWaits ? { yieldsLongWaits } : {}) }),
     patchClaims: async () => "",
-    prepareExecution: async () => preparedShell(process.cwd()).run,
+    prepareExecution: async input => {
+      runTimeouts.push(input.timeoutMs);
+      return preparedShell(process.cwd()).run;
+    },
     transcript: {
       start: async input => ({
         threadId, turnId: "turn", itemId: `${input.tool}-${finished.length}`, sourceId: "source", parentId: "source",
@@ -2647,9 +2657,14 @@ async function yieldingShellServer(
         ? withWorkbenchShellPartialOutput(signal.reason, { stdout: printed, stderr: "" })
         : signal.reason), { once: true });
     }),
-    createWaitDeadline: () => {
+    executeCommand: async (request, signal) => await new Promise((resolve, reject) => {
+      commands.push({ request, respond: resolve });
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    }),
+    createWaitDeadline: timeoutMs => {
       const deadline = new AbortController();
       deadlines.push(deadline);
+      deadlineMs.push(timeoutMs);
       deadlineCreated.next.resolve();
       return deadline.signal;
     },
@@ -2662,7 +2677,7 @@ async function yieldingShellServer(
     deadlines.at(-1)!.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
   };
   return {
-    client, finished, fireNextDeadline, firstRun: runStarted.promise, requestRegistry, runs, threadId,
+    client, commands, deadlineMs, finished, fireNextDeadline, firstRun: runStarted.promise, requestRegistry, runs, runTimeouts, threadId, timers,
     close: async () => { requestRegistry.dispose(); await client.close(); await server.close(); },
   };
 }
@@ -2717,7 +2732,7 @@ test("a yielded shell stops and finishes its row when its turn ends", async () =
     const call = client.callTool({ name: "shell", arguments: { command: "serve", yield_ms: 1_000 } });
     await fireNextDeadline();
     const { shellId } = (await call).structuredContent as { shellId: string };
-    assert.equal(requestRegistry.stopBackgroundShells(threadId), 1);
+    assert.equal(requestRegistry.stopBackgroundCalls(threadId), 1);
     for (let pass = 0; pass < 5 && !finished.length; pass++) await new Promise<void>(resolve => { setImmediate(resolve); });
     assert.match(responseText(finished[0]?.result), /Stopped when its turn ended/u);
     assert.deepEqual(storedStructured(finished[0]?.result), { shellId }, "a stopped row still records that it yielded");
@@ -2817,6 +2832,96 @@ test("providers that yield long waits see no yield_ms, shell_wait or shell_stop"
       const rejected = await client.callTool({ name, arguments: { shellId: "any" } });
       assert.equal(rejected.isError, true, name);
     }
+  } finally {
+    await close();
+  }
+});
+
+test("where shells yield, a shell given neither yield_ms nor timeout_ms stops after 5 s and shell_wait waits 5 s unless told", async () => {
+  const { client, close, deadlineMs, fireNextDeadline, runs, runTimeouts } = await yieldingShellServer();
+  try {
+    const bare = client.callTool({ name: "shell", arguments: { command: "sleep 60" } });
+    const timed = client.callTool({ name: "shell", arguments: { command: "pnpm test", timeout_ms: 600_000 } });
+    const yielding = client.callTool({ name: "shell", arguments: { command: "serve", yield_ms: 1_000 } });
+    await fireNextDeadline();
+    const { shellId } = (await yielding).structuredContent as { shellId: string };
+    assert.deepEqual([...runTimeouts].sort(), [5_000, 600_000, undefined].sort(), "only the bare shell gets the short deadline");
+
+    const wait = client.callTool({ name: "shell_wait", arguments: { shellId } });
+    await fireNextDeadline();
+    assert.match(responseText(await wait), /timed out/u);
+    assert.equal(deadlineMs.at(-1), 5_000);
+    for (const finish of runs) finish({ exitCode: 0, stdout: "", stderr: "" });
+    await Promise.all([bare, timed]);
+  } finally {
+    await close();
+  }
+});
+
+test("providers that yield long waits keep shells without a default deadline", async () => {
+  const { client, close, runs, runTimeouts } = await yieldingShellServer(true);
+  try {
+    const call = client.callTool({ name: "shell", arguments: { command: "sleep 60" } });
+    while (!runs.length) await new Promise<void>(resolve => { setImmediate(resolve); });
+    runs[0]!({ exitCode: 0, stdout: "", stderr: "" });
+    await call;
+    assert.deepEqual(runTimeouts, [undefined]);
+  } finally {
+    await close();
+  }
+});
+
+test("a shell without yield_ms takes no steer until it has run 15 s, then a steer yields it for shell_wait", async () => {
+  const { client, close, firstRun, requestRegistry, runs, threadId, timers } = await yieldingShellServer();
+  try {
+    const call = client.callTool({ name: "shell", arguments: { command: "pnpm test", timeout_ms: 600_000 } });
+    await firstRun;
+    assert.equal(requestRegistry.interruptThreadWaits(threadId), 0, "a young command takes no steer");
+    timers.find(timer => timer.delayMs === 15_000)!.fire();
+    assert.equal(requestRegistry.interruptThreadWaits(threadId), 1);
+    const { exitCode, shellId } = (await call).structuredContent as { exitCode: number | null; shellId: string };
+    assert.equal(exitCode, null, "the command runs on");
+    const wait = client.callTool({ name: "shell_wait", arguments: { shellId, timeoutMs: 600_000 } });
+    runs[0]!({ exitCode: 0, stdout: "passed", stderr: "" });
+    assert.match(responseText(await wait), /passed/u);
+  } finally {
+    await close();
+  }
+});
+
+test("a user-server mcp_call yields like a shell, shell_wait collects its result, and it stops after 5 s unless told otherwise", async () => {
+  const { client, close, commands, fireNextDeadline, finished } = await yieldingShellServer();
+  try {
+    const listed = (await client.listTools()).tools.find(tool => tool.name === "mcp_call");
+    assert.ok(["yield_ms", "timeout_ms"].every(field => Object.keys(listed?.inputSchema.properties ?? {}).includes(field)));
+
+    const call = client.callTool({
+      name: "mcp_call", arguments: { server: "browser", tool: "navigate", arguments: { url: "https://example.com" }, yield_ms: 1_000 },
+    });
+    await fireNextDeadline();
+    const yielded = await call;
+    assert.equal(yielded.isError, false);
+    const callId = /Still running as call (\S+)\./u.exec(responseText(yielded))?.[1];
+    assert.ok(callId);
+    assert.equal(commands[0]?.request.body?.timeoutMs, undefined, "yield_ms alone sets no deadline");
+    assert.equal(finished.some(entry => entry.tool === "mcp_call"), false, "the call's row stays running");
+
+    const wait = client.callTool({ name: "shell_wait", arguments: { shellId: callId, timeoutMs: 600_000 } });
+    commands[0]!.respond(new Response("navigated\n"));
+    assert.match(responseText(await wait), /navigated/u);
+    assert.deepEqual(storedStructured(finished.find(entry => entry.tool === "mcp_call")?.result), { shellId: callId });
+    assert.equal((storedStructured(finished.find(entry => entry.tool === "shell_wait")?.result) as { call?: string }).call, "browser/navigate",
+      "the wait's row names the call it collected");
+
+    const bare = client.callTool({ name: "mcp_call", arguments: { server: "browser", tool: "navigate" } });
+    while (commands.length < 2) await new Promise<void>(resolve => { setImmediate(resolve); });
+    assert.equal(commands[1]!.request.body?.timeoutMs, 5_000);
+    commands[1]!.respond(new Response("navigated\n"));
+    assert.match(responseText(await bare), /navigated/u);
+
+    const workbench = await client.callTool({ name: "mcp_call", arguments: { server: "wb", tool: "rg", arguments: { args: ["x"] }, yield_ms: 1_000 } });
+    assert.equal(workbench.isError, true);
+    assert.match(responseText(workbench), /user-added servers/u);
   } finally {
     await close();
   }

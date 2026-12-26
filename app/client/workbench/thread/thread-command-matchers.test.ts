@@ -828,8 +828,18 @@ test("an expired wb shell still reads as its command, and a wait still collects 
   assert.equal(unnamed.resultExpiredAt, 2_000);
   const summary = getWorkbenchShellWaitSummaryDisplay(unnamed.shellWait);
   assert.ok(summary);
-  assert.equal(summary.summaryText, "Waited for shell shell-one");
-  assert.equal(summary.ongoingSummaryText, "Waiting for shell shell-one");
+  assert.equal(summary.summaryText, "Waited for yielded call shell-one");
+  assert.equal(summary.ongoingSummaryText, "Waiting for yielded call shell-one");
+});
+
+test("a wait on a yielded call that is no shell reads as that call, never as a shell command", () => {
+  const wait = shellMcpItem({
+    arguments: { shellId: "call-one" }, id: "wait-one", status: "completed", tool: "shell_wait",
+    result: { _meta: null, content: [{ type: "text", text: "navigated" }], structuredContent: { call: "browser/navigate" } },
+  });
+  assert.equal(readWorkbenchShellWaitTarget(wait, { fallbackCwd: PROJECT_ROOT, liveCommand: null, shellRow: undefined }), null);
+  const summary = getWorkbenchMcpCommandDisplay({ argumentsValue: wait.arguments, item: wait, server: wait.server, tool: wait.tool });
+  assert.equal(summary?.summaryText, "Waited for browser/navigate");
 });
 
 test("wb shell evidence keeps the expensive mark and the queue time its result recorded", () => {

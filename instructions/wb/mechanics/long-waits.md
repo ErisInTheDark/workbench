@@ -1,6 +1,6 @@
 <docs tools="request_user_input request_user_input_wait message_wait subagent_wait subagent_queue git_arc_wait">
 <!-- Prevent agents from restarting a lifecycle wait, polling it, or treating a Code cell yield as completion. Agents waiting on sibling claims slept in a shell (without a yield, so steers couldn't wake it) instead of calling git_arc_wait, hence "never sleep". -->
-<!-- Subagent waits own a required yield window across CLI and providers; the call ends, not the children. Other steer-interruptible waits offer Claude/OpenCode MCP-layer `timeoutMs`; Codex cells yield instead. Re-calling an answered wait is safe: waits re-read state, undelivered messages persist, queue places survive. Polling with short windows burns turns, so it stays forbidden. Shell `yield_ms` answers while the command runs on, early on a user steer or MCP event so neither is held behind the window (events are what a listening thread waits for; agent messages wait, so sibling chatter cannot fragment a long command into many yields); its turn ending stops it, so agents must collect it with `shell_wait` within the turn. -->
+<!-- Subagent waits own a required yield window across CLI and providers, capped at 30 min so a stuck child cannot hold its parent asleep all night; the call ends, not the children. Other steer-interruptible waits offer Claude/OpenCode MCP-layer `timeoutMs`; Codex cells yield instead. Re-calling an answered wait is safe: waits re-read state, undelivered messages persist, queue places survive. Polling with short windows burns turns, so it stays forbidden. Shell and user-server `mcp_call` `yield_ms` answers while the work runs on, early on a user steer so it is not held behind the window (agent messages and MCP events wait, so sibling chatter cannot fragment a long command into many yields); its turn ending stops it, so agents must collect it with `shell_wait` within the turn. Where calls yield, every shell and user-server call must be bounded: neither `yield_ms` nor a timeout stops it after 5 s, and one without `yield_ms` still gains a steer-only yield window at 15 s, so a forgotten field never sleeps through the user. -->
 ## Workbench Long Waits
 
 <harness:codex>
@@ -37,12 +37,12 @@ If a steer interrupts the wait, apply it before more work.
 <harness:opencode>
 Use one blocking Workbench wait in one `execute` call. Await the owning `tools.wb.*` tool directly and return its result. The same program may run independent finite WB calls concurrently. Do not restart, sleep, poll, add a script timeout, or start another wait. The call remains owned until the tool returns.
 
-`subagent_wait` uses `yield_ms`; other steer-interruptible waits use `timeoutMs`. Yielding/timing out isn't failure: inspect progress, then wait again if needed. Long shell commands take `yield_ms`: the command runs on until your turn ends; collect it with `shell_wait`.
+`subagent_wait` uses `yield_ms`; other steer-interruptible waits use `timeoutMs`. Yielding/timing out isn't failure: inspect progress, then wait again if needed. Long shell commands and slow MCP calls take `yield_ms`: they run on until your turn ends; collect them with `shell_wait`.
 
 If a steer interrupts the wait, apply it before more work.
 </harness:opencode>
 <harness:claude>
-A wait blocks until it returns. `subagent_wait` uses `yield_ms`; other steer-interruptible waits use `timeoutMs`. Yielding/timing out isn't failure: inspect progress, then wait again if needed. Long shell commands take `yield_ms`: the command runs on until your turn ends; collect it with `shell_wait`. Never sleep in a shell to wait for Workbench state, poll with short windows or start a parallel wait; use the owning Workbench wait.
+A wait blocks until it returns. `subagent_wait` uses `yield_ms`; other steer-interruptible waits use `timeoutMs`. Yielding/timing out isn't failure: inspect progress, then wait again if needed. Long shell commands and slow MCP calls take `yield_ms`: they run on until your turn ends; collect them with `shell_wait`. Never sleep in a shell to wait for Workbench state, poll with short windows or start a parallel wait; use the owning Workbench wait.
 
 If a steer interrupts the wait, apply it before more work.
 </harness:claude>

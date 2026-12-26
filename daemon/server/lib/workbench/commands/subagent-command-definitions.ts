@@ -19,6 +19,8 @@ import { WorkbenchAgentCommandFlags, WorkbenchCommandArgumentError } from "./wor
 import { defineWorkbenchAgentCommand, postWorkbenchAgentCommand } from "./workbench-agent-command-definition";
 
 const requiredText = z.string().trim().min(1);
+/** A stuck child must not hold its parent asleep for hours: the parent rechecks at least this often. */
+const SUBAGENT_WAIT_MAX_YIELD_MS = 30 * 60_000;
 const targetFields = {
   names: z.array(requiredText).optional(),
   threadIds: z.array(requiredText).optional(),
@@ -160,7 +162,7 @@ const wait = defineWorkbenchAgentCommand({
   inputSchema: z.object({
     ...targetFields,
     sliceIds: z.array(z.uuid()).optional().describe("Task slices this thread handed to the user, as `task slice` printed them."),
-    yield_ms: z.number().int().positive().max(2 ** 31 - 1).describe("Return after this many milliseconds if no child is ready; children keep working. Inspect progress or call again."),
+    yield_ms: z.number().int().positive().max(SUBAGENT_WAIT_MAX_YIELD_MS).describe("Return after this many milliseconds if no child is ready; children keep working. Inspect progress or call again."),
   }).strict().superRefine(({ sliceIds = [], ...targets }, context) => {
     if (new Set(sliceIds).size !== sliceIds.length) context.addIssue({ code: "custom", message: "Slice targets must be unique." });
     if (!sliceIds.length || targets.names?.length || targets.threadIds?.length) refineTargets(targets, context);

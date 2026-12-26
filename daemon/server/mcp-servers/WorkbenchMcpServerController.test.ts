@@ -60,6 +60,8 @@ class FakeServer {
   readonly metas: (Record<string, unknown> | undefined)[] = [];
   result: CallToolResult | null = null;
   respond: ((name: string, args: Record<string, unknown>) => CallToolResult) | null = null;
+  /** Calls run until their signal aborts. */
+  hangs = false;
   closed = 0;
   /** The events extension, when this server speaks it. */
   events: McpServerEventsPort | undefined;
@@ -78,9 +80,15 @@ class FakeServer {
         if (this.failure) throw this.failure;
         return this.reportedName;
       },
-      callTool: async (name, args, _signal, meta): Promise<CallToolResult> => {
+      callTool: async (name, args, signal, meta): Promise<CallToolResult> => {
         this.calls.push(name);
         this.metas.push(meta);
+        if (this.hangs) {
+          return await new Promise((_resolve, reject) => {
+            if (signal.aborted) reject(signal.reason);
+            signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+          });
+        }
         return this.respond?.(name, args) ?? this.result ?? { content: [{ type: "text", text: `ran ${name}` }] };
       },
       close: async () => { this.closed += 1; },
@@ -526,6 +534,42 @@ test("a disabled tool attempt asks the user: approve runs once, always enables, 
     assert.deepEqual(asked[0], {
       server: "docs", tool: "DELETE_FILE", description: "Delete a file", callArguments: JSON.stringify({ path: "a.txt" }, null, 2),
     });
+  } finally { close(); }
+});
+
+test("a call's timeout runs only once it is forwarded, past the user's decision, and answers as a failed call", async () => {
+  const docs = new FakeServer("docs");
+  docs.tools = [tool("SEARCH_FILES", "Find files"), tool("DELETE_FILE", "Delete a file")];
+  docs.hangs = true;
+  const { create, close } = setup({ docs });
+  try {
+    const deadlines: Array<{ timeoutMs: number; controller: AbortController }> = [];
+    const owner = create({
+      deadline: timeoutMs => {
+        const controller = new AbortController();
+        deadlines.push({ timeoutMs, controller });
+        return controller.signal;
+      },
+    });
+    const { servers: [server] } = await owner.update({ action: "add", url: "https://docs.example/mcp" });
+    await owner.update({ action: "setTools", id: server!.id, tools: ["SEARCH_FILES"] });
+    const caller = { threadId: "thread-1", cwd: "C:/project", projectId: null };
+    const ask: McpPermissionAsk = async () => {
+      assert.equal(deadlines.length, 0, "the user deciding never runs the clock");
+      return "approve";
+    };
+    const timedOut = owner.call({ server: "docs", tool: "DELETE_FILE", arguments: {}, timeoutMs: 5_000 }, caller, ask, signal());
+    while (!docs.calls.length) await new Promise<void>(resolve => { setImmediate(resolve); });
+    assert.equal(deadlines[0]?.timeoutMs, 5_000);
+    deadlines[0]!.controller.abort(new DOMException("deadline", "TimeoutError"));
+    const outcome = await timedOut;
+    assert.equal(outcome.isError, true);
+    assert.match(outcome.text, /DELETE_FILE timed out after 5s/u);
+
+    const stopped = new AbortController();
+    const cancelled = owner.call({ server: "docs", tool: "SEARCH_FILES", arguments: {}, timeoutMs: 5_000 }, caller, ask, stopped.signal);
+    stopped.abort(new Error("caller stopped"));
+    await assert.rejects(cancelled, /caller stopped/u, "only the deadline answers as a timeout");
   } finally { close(); }
 });
 

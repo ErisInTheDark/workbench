@@ -191,6 +191,13 @@ export function readWorkbenchShellWaitShellId(item: ThreadItem) {
   return typeof shellId === "string" && shellId ? shellId : null;
 }
 
+/** The `server/tool` a `shell_wait` row says it collected, as display input; null for waits on shells. */
+function readWaitedCall(item: McpToolCallItem | undefined) {
+  if (!item || item.tool !== WORKBENCH_SHELL_WAIT_MCP_TOOL_NAME) return null;
+  const call = readStructuredField(item, "call");
+  return call ? { call } : null;
+}
+
 function readShellWaitEnd(item: McpToolCallItem): WorkbenchShellWaitLink["ended"] {
   if (item.status === "inProgress") return null;
   const kind = readStructuredField(item, "kind");
@@ -218,7 +225,7 @@ export function readWorkbenchShellWaitTarget(
   { fallbackCwd, liveCommand, shellRow }: { fallbackCwd: string; liveCommand: string | null | undefined; shellRow: McpToolCallItem | undefined },
 ): WorkbenchShellWaitTarget | null {
   const shellId = readWorkbenchShellWaitShellId(wait);
-  if (!shellId) return null;
+  if (!shellId || readStructuredField(wait, "call")) return null;
   const loaded = shellRow ? getWorkbenchMcpShellCommandItem(shellRow, fallbackCwd) : null;
   if (loaded) return loaded;
   const command = readStructuredField(wait, "command") ?? (liveCommand || null);
@@ -338,7 +345,7 @@ export function getWorkbenchMcpCommandRoute(input: WorkbenchMcpCommandInput): Wo
   const skill = getSkillMcpCommandRoute(input);
   if (skill) return skill;
   if (!isWorkbenchMcpServer(server)) return null;
-  const rendered = readRenderedInput(item?.result?.structuredContent);
+  const rendered = readWaitedCall(item) ?? readRenderedInput(item?.result?.structuredContent);
   // `mcp_call` on server `wb` presents as the tool it ran.
   const deferred = readWorkbenchDeferredCall(tool, argumentsValue);
   if (deferred) {

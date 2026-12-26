@@ -15,6 +15,7 @@ import {
 } from "workbench-shared/workbench/mcp/mcp-server-settings";
 import { WorkbenchEventSubscriptionIdSchema } from "workbench-shared/workbench/thread/thread-event-subscription";
 import { WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX } from "workbench-shared/workbench/thread/thread-questionnaire-identity";
+import { WORKBENCH_TOOL_DEFAULT_TIMEOUT_MS } from "workbench-shared/workbench/commands/workbench-shell-command";
 import {
   CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG, ConfirmBlockUntilUserAvailabilityBodyField, ConfirmBlockUntilUserAvailabilityField, UserAvailability,
 } from "workbench-shared/workbench/thread/user-availability";
@@ -37,6 +38,7 @@ const link = z.string().trim().min(1).max(8000);
 const fileName = z.string().trim().min(1).max(200);
 const commandLine = z.string().trim().min(1).max(8192);
 const keepName = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/u, "Use 1-64 letters, digits, - or _.");
+const callTimeoutMs = z.number().int().positive().max(2 ** 31 - 1);
 const caller = { cwd: z.string().trim().min(1), threadId: z.string().trim().min(1) };
 /** Unmanaged callers have no thread, so they see global servers only. */
 const optionalCaller = { cwd: caller.cwd.optional(), threadId: caller.threadId.optional() };
@@ -110,7 +112,7 @@ export const WorkbenchMcpRequestSchema = z.discriminatedUnion("action", [
   }).strict(),
   z.object({
     action: z.literal("call"), server: McpServerNameSchema, tool: McpServerToolNameSchema, arguments: toolArguments,
-    keep: keepName.optional(), keepOnly: z.boolean().optional(), ...optionalCaller,
+    keep: keepName.optional(), keepOnly: z.boolean().optional(), timeoutMs: callTimeoutMs.optional(), ...optionalCaller,
     requestKey: requestKey.optional(), ...ConfirmBlockUntilUserAvailabilityBodyField,
   }).strict(),
   z.object({ action: z.literal("connect"), server: McpServerNameSchema, url: McpServerUrlSchema, justification, ...asksUser }).strict(),
@@ -163,7 +165,7 @@ const mcpTools = defineWorkbenchAgentCommand({
 
 const mcpCall = defineWorkbenchAgentCommand({
   words: ["mcp", "call"],
-  usage: `wb mcp call --server <name> --tool <name> [--arguments-json <json>] [--keep <name> [--keep-only]] ${confirmUsage}`,
+  usage: `wb mcp call --server <name> --tool <name> [--arguments-json <json>] [--keep <name> [--keep-only]] [--timeout-ms <milliseconds>] ${confirmUsage}`,
   description: "Run one tool on a user-added MCP server, or any Workbench tool at its current schema on server wb, and wait for the user if the tool is not yet enabled: they approve this call once, always allow the tool, or deny it. Find tools and their input schemas with mcp_tools first. keep saves the result as a JSON file and as `@result:<name>` for chat component props; keepOnly returns only its path and shape.",
   effects: { readOnly: false, openWorld: true },
   // Server wb calls reach their Workbench tool before this definition, so only user-added servers' tools run here.
@@ -171,29 +173,34 @@ const mcpCall = defineWorkbenchAgentCommand({
   helpGroups: ["mcp"],
   mcpCodeModeEligible: true,
   mcpRuntimeDrainPolicy: "preserve-across-reload",
+  mcpYields: true,
   inputSchema: z.object({
     server: McpServerNameSchema.describe("MCP server name, as listed by mcp_tools."),
     tool: McpServerToolNameSchema.describe("Tool name on that server."),
     arguments: toolArguments.default({}).describe("Tool input matching its input schema."),
     keep: keepName.optional().describe("Save the result under this name for this thread."),
     keepOnly: z.boolean().optional().describe("With keep, return only the saved file's path and shape, not the result."),
+    timeout_ms: callTimeoutMs.optional().describe(`User-added servers only: stop the tool after this many milliseconds, not counting any wait for the user to enable it. Where yield_ms is offered, calls with neither stop after ${WORKBENCH_TOOL_DEFAULT_TIMEOUT_MS / 1_000} s.`),
     ...ConfirmBlockUntilUserAvailabilityField,
   }).strict(),
   parseCliArgs(args) {
     const flags = new WorkbenchAgentCommandFlags(args, {
-      values: ["--server", "--tool", "--arguments-json", "--keep"], boolean: ["--keep-only", CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG],
+      values: ["--server", "--tool", "--arguments-json", "--keep", "--timeout-ms"], boolean: ["--keep-only", CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG],
       leadingDashValues: ["--arguments-json"],
     });
     const keep = flags.optional("--keep");
+    const timeoutMs = flags.optionalNonNegativeInteger("--timeout-ms");
     return {
       server: flags.required("--server"), tool: flags.required("--tool"), arguments: argumentsFlag(flags) ?? {},
-      ...keep !== null ? { keep } : {}, ...flags.has("--keep-only") ? { keepOnly: true } : {}, ...UserAvailability.cliInput(flags),
+      ...keep !== null ? { keep } : {}, ...flags.has("--keep-only") ? { keepOnly: true } : {},
+      ...timeoutMs !== null ? { timeout_ms: timeoutMs } : {}, ...UserAvailability.cliInput(flags),
     };
   },
   buildRequest(input, context) {
     return postWorkbenchAgentCommand("/internal/mcp", {
       action: "call", server: input.server, tool: input.tool, arguments: jsonArguments(input.arguments),
-      ...input.keep ? { keep: input.keep } : {}, ...input.keepOnly ? { keepOnly: true } : {}, ...UserAvailability.body(input),
+      ...input.keep ? { keep: input.keep } : {}, ...input.keepOnly ? { keepOnly: true } : {},
+      ...input.timeout_ms !== undefined ? { timeoutMs: input.timeout_ms } : {}, ...UserAvailability.body(input),
       ...optionalManagedBody(context),
       // A stable key lets a reload restore the same pending permission request instead of asking twice.
       requestKey: `${WORKBENCH_MCP_QUESTIONNAIRE_REQUEST_KEY_PREFIX}${randomUUID()}`,

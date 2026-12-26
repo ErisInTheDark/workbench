@@ -372,6 +372,8 @@ export function buildRenderableBlocks(
   // A `shell_wait` names the yielded shell it collects by that shell's item id; live yielded shells name commands out of view.
   const shellCalls = new Map(items.flatMap(item =>
     item.type === "mcpToolCall" && item.tool === "shell" ? [[item.id, item] as const] : []));
+  // A wait on a yielded call that is no shell adds nothing: the call's own row shows it running, then its result.
+  const otherCalls = new Set(items.flatMap(item => item.type === "mcpToolCall" && item.tool !== "shell" ? [item.id] : []));
   let pending: Extract<ThreadRenderableBlock, { kind: "commandSequence" | "fileChangeSequence" | "reasoningSequence" | "webSearchSequence" }> | null = null;
   const flush = () => { if (pending) blocks.push(pending); pending = null; };
   const commands = (item: CommandSequenceItem) => {
@@ -493,6 +495,7 @@ export function buildRenderableBlocks(
       const shell = getWorkbenchMcpShellCommandItem(item, fallbackCwd);
       if (shell) { if (!isHiddenCommandExecution(shell.command)) commands(shell); continue; }
       const shellId = readWorkbenchShellWaitShellId(item) ?? "";
+      if (otherCalls.has(shellId)) continue;
       const waitedCommand = readWorkbenchShellWaitTarget(item, {
         fallbackCwd, liveCommand: yieldedShells.get(shellId), shellRow: shellCalls.get(shellId),
       });

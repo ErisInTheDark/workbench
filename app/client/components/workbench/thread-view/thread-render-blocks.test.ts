@@ -403,6 +403,13 @@ test("a shell wait renders as a copy of the yielded shell it collects, with the 
   ], "a wait with no evidence of its command still draws as a wait, unnamed");
 });
 
+test("a wait on a yielded call that is no shell draws nothing beside that call's own row", () => {
+  const call = { ...mcp("call-1", "mcp_call", { server: "browser", tool: "navigate", yield_ms: 1_000 }), status: "inProgress" as const };
+  const wait = { ...mcp("wait-1", "shell_wait", { shellId: "call-1" }), status: "inProgress" as const };
+  const ids = buildRenderableBlocks([call, wait]).flatMap(getRenderableBlockItems).map(item => item.id);
+  assert.deepEqual(ids, ["call-1"]);
+});
+
 test("consecutive non-final agent messages share one commentary block until another row intervenes", () => {
   const reply = (id: string, phase: Extract<ThreadItem, { type: "agentMessage" }>["phase"]): ThreadItem => ({
     type: "agentMessage", id, text: id, phase, memoryCitation: null, delivery: null, questions: null,
