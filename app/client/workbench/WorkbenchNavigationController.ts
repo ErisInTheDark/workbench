@@ -27,6 +27,8 @@ export default class WorkbenchNavigationController {
   private readonly listeners = new Set<() => void>();
   private snapshot: WorkbenchNavigationSnapshot;
   private operation: AbortController | null = null;
+  /** Every load, including the quiet retries that leave the snapshot's own generation alone. */
+  private attempt = 0;
   private disposed = false;
 
   constructor(initialRoute: WorkbenchRoute, private readonly ports: WorkbenchNavigationPorts) {
@@ -47,9 +49,9 @@ export default class WorkbenchNavigationController {
     };
   };
 
-  isCurrent(route: WorkbenchRoute, generation: number) {
+  private isCurrent(route: WorkbenchRoute, attempt: number) {
     const active = this.snapshot;
-    return !this.disposed && active.generation === generation
+    return !this.disposed && this.attempt === attempt
       && active.route.view === route.view
       && active.route.projectId === route.projectId
       && active.route.filePath === route.filePath
@@ -60,6 +62,7 @@ export default class WorkbenchNavigationController {
 
   rejectRoute(route: WorkbenchRoute, error: string): WorkbenchRouteLoadResult {
     this.operation?.abort(new Error("Navigation rejected."));
+    this.attempt += 1;
     this.publish({
       ...this.snapshot, error, generation: this.snapshot.generation + 1,
       phase: "failed", route,
@@ -73,20 +76,26 @@ export default class WorkbenchNavigationController {
     const operation = new AbortController();
     this.operation = operation;
     let result: WorkbenchRouteLoadResult;
-    const generation = this.snapshot.generation + 1;
-    this.publish({
-      ...this.snapshot, error: null, generation, phase: "loading", route,
-    });
+    const attempt = ++this.attempt;
+    // Route intents retry an unopened route whenever sources change; the view it shows stands until the outcome changes,
+    // or every sidebar update would flip the whole app through loading and back.
+    const retry = (this.snapshot.phase === "failed" || this.snapshot.phase === "loading")
+      && isSameWorkbenchRoute(this.snapshot.route, route);
+    if (!retry) {
+      this.publish({
+        ...this.snapshot, error: null, generation: this.snapshot.generation + 1, phase: "loading", route,
+      });
+    }
     try {
       result = await this.ports.load(route, {
-        isCurrent: () => this.isCurrent(route, generation) && !operation.signal.aborted,
+        isCurrent: () => this.isCurrent(route, attempt) && !operation.signal.aborted,
         signal: operation.signal,
       });
     } catch (error) {
       result = { ok: false, error: error instanceof Error ? error.message.slice(0, 512)
         : "The view could not open." };
     }
-    if (this.snapshot.generation === generation) {
+    if (this.attempt === attempt) {
       this.publish({
         ...this.snapshot, phase: result.pending ? "loading" : result.ok ? "ready" : "failed",
         error: result.pending || result.ok ? null : result.error ?? "The view could not open.",

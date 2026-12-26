@@ -1,4 +1,4 @@
-/* No production exports. Protect route supersession and partial reads. */
+/* No production exports. Protect route supersession, partial reads and quiet retries. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -19,6 +19,25 @@ test("pending facts render progress, then the same route can become ready withou
   assert.equal(navigation.getSnapshot().error, null);
   available = true;
   await navigation.applyRoute(route);
+  assert.equal(navigation.getSnapshot().phase, "ready");
+  navigation.dispose();
+});
+
+test("retrying a failed route as sources change publishes nothing until its outcome changes", async () => {
+  let result: { ok: boolean; error?: string } = { ok: false, error: "The thread does not belong to the linked project." };
+  const route = createLogicalProjectRoute(projectId);
+  const navigation = new WorkbenchNavigationController(route, { load: async () => result });
+  await navigation.applyRoute(route);
+  const failed = navigation.getSnapshot();
+  let published = 0;
+  navigation.subscribe(() => { published += 1; });
+  await navigation.applyRoute(route);
+  await navigation.applyRoute(route);
+  assert.equal(published, 0);
+  assert.equal(navigation.getSnapshot(), failed);
+  result = { ok: true };
+  await navigation.applyRoute(route);
+  assert.equal(published, 1);
   assert.equal(navigation.getSnapshot().phase, "ready");
   navigation.dispose();
 });
