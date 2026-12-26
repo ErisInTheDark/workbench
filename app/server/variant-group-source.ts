@@ -111,6 +111,18 @@ function normalizeBracketBody(body: string) {
   return result;
 }
 
+/**
+ * Whether the bracket group opening at `opening` and closing at `closing` is Tailwind class syntax: a bracketed value or
+ * variant value after `-`, `:` or `!` (`bg-[…]`, `data-[…]`, `hover:[…]`), an arbitrary property (`[mask-type:alpha]`)
+ * or an arbitrary variant (`[&_svg]:`). Anything else, such as an attribute selector, is ordinary text and kept as written.
+ */
+function isClassBracket(token: string, opening: number, closing: number) {
+  const before = token[opening - 1];
+  if (before === "-" || before === ":" || before === "!") return true;
+  if (opening !== 0) return false;
+  return token[closing + 1] === ":" || /^\s*[\w-]+\s*:/u.test(token.slice(opening + 1, closing));
+}
+
 function normalizeBracketWhitespace(token: string) {
   let brackets = 0;
   let opening = -1;
@@ -137,7 +149,7 @@ function normalizeBracketWhitespace(token: string) {
       continue;
     }
     if (char === "[" && brackets++ === 0) opening = index;
-    else if (char === "]" && brackets > 0 && --brackets === 0) {
+    else if (char === "]" && brackets > 0 && --brackets === 0 && isClassBracket(token, opening, index)) {
       result += token.slice(cursor, opening + 1) + normalizeBracketBody(token.slice(opening + 1, index)) + "]";
       cursor = index + 1;
     }
@@ -151,7 +163,8 @@ function expandToken(token: string, prefix = ""): string {
   if (!token.endsWith(")") || opening === 0) {
     throw new Error(`Invalid Tailwind variant group: ${token}`);
   }
-  const nestedPrefix = `${prefix}${normalizeBracketWhitespace(token.slice(0, opening))}:`;
+  // The group's `:` stays on its variant, so a bracket closing just before it reads as an arbitrary variant.
+  const nestedPrefix = `${prefix}${normalizeBracketWhitespace(token.slice(0, opening + 1))}`;
   const inner = token.slice(opening + 2, -1);
   const children = classTokens(inner);
   if (!children.length) throw new Error(`Empty Tailwind variant group: ${token}`);

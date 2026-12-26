@@ -59,6 +59,21 @@ test("keeps commas tight so multiline layered values still infer as images", () 
   assert.match(code, /before:content-\['a,_b'\]/u);
 });
 
+test("leaves brackets that are not class syntax as written, such as attribute selectors", () => {
+  const source = [
+    'const item = document.querySelector("[aria-label=\\"Markdown source\\"]");',
+    "const row = root.querySelector(`li[data-name='two words'] > button`);",
+    "const list = [first, second];",
+  ].join("\n");
+  assert.equal(expandVariantGroupsInSource(source, "Menu.tsx").code, source);
+});
+
+test("still rewrites arbitrary variants and bracketed variant values", () => {
+  const source = "const classes = `[&_svg :hover]:text-text data-[state = open]:bg-fg/5`;";
+  const { code } = expandVariantGroupsInSource(source, "Button.tsx");
+  assert.match(code, /\[&_svg_:hover\]:text-text data-\[state_=_open\]:bg-fg\/5/u);
+});
+
 test("rejects an incomplete group instead of building an unstyled class", () => {
   assert.throws(() => expandVariantGroupsInSource('const classes = "hover:(bg-accent";', "Button.tsx"));
 });
