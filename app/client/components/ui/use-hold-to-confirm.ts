@@ -3,6 +3,7 @@
  * - HoldToConfirmHandlers: the button events a hold-to-confirm control composes with its own handlers.
  * - holdProgressStyle: the eased `transform` style that fills a hold's progress over `holdMs` while holding and empties at once.
  * - holdRingStyle: the same fill as a `stroke-dashoffset`, for a progress ring.
+ * - HoldFill/useHoldFill: whether a hold's progress has filled, which its host marks itself with and its rail or ring shows.
  * - default useHoldToConfirm: turn a button's click into a press-and-hold (pointer, Enter or Space) that confirms when its
  *   progress transition finishes, under the confirm mode in context (shorter holds, or a modifier click instead);
  *   letting go early, leaving focus or Escape cancels.
@@ -40,6 +41,23 @@ export function holdProgressStyle(holding: boolean, holdMs: number | null) {
 /** The same fill for an SVG stroke drawn with `pathLength={1}`: it draws round as the hold fills. */
 export function holdRingStyle(holding: boolean, holdMs: number | null) {
   return { strokeDashoffset: holding ? 0 : 1, ...holdTiming(holding, holdMs) };
+}
+
+export interface HoldFill {
+  filled: boolean;
+  /** The progress finished filling while held. */
+  onFilled: () => void;
+}
+
+/**
+ * Whether a hold's progress has filled, until the hold ends. The host marks itself `data-hold-filled` with it for the
+ * `hold-filled` variant, and its rail or ring floods the control.
+ */
+export function useHoldFill(holding: boolean): HoldFill {
+  const [filled, setFilled] = useState(false);
+  if (filled && !holding) setFilled(false);
+  const onFilled = useCallback(() => setFilled(true), []);
+  return { filled, onFilled };
 }
 
 /** Properties whose transition ending means a hold filled. */

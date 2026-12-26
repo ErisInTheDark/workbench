@@ -12,7 +12,7 @@ import WorkbenchSpinningBorder from "../workbench/WorkbenchSpinningBorder";
 import HoldConfirmationRing from "./HoldConfirmationRing";
 import HoldConfirmModifierMarker from "./HoldConfirmModifierMarker";
 import { tooltip as tooltipFor, type TooltipOptions } from "./tooltip-attributes";
-import useHoldToConfirm from "./use-hold-to-confirm";
+import useHoldToConfirm, { useHoldFill } from "./use-hold-to-confirm";
 import useRouteLink from "../../workbench/navigation/use-route-link";
 
 type IconButtonProps = {
@@ -68,6 +68,7 @@ export default function IconButton({
   holdToConfirmMs, className = "", children, ...props
 }: IconButtonProps) {
   const hold = useHoldToConfirm(props.as === "a" ? null : holdToConfirmMs, Boolean(props.as !== "a" && props.disabled));
+  const fill = useHoldFill(hold.holding !== null);
   const routeLink = useRouteLink(props.as === "a" ? props.href : undefined, { role: props.role, tabIndex: props.tabIndex });
   // ChoicePill's negative choice: the bordered danger look; bare buttons keep only the red icon.
   const dangerClasses = tone === "danger" && display !== "bare" ? `
@@ -84,7 +85,7 @@ export default function IconButton({
   const classes = `${iconButtonClassName({ shape, size, tone, display, pendingHalo })} ${dangerClasses} ${holdClasses} ${hold.marker ? "group/hold" : ""} ${className}`;
   const content = <>
     {pendingHalo ? <WorkbenchSpinningBorder radius="50cqb" /> : null}
-    {hold.enabled ? <HoldConfirmationRing holding={hold.holding !== null} progress={hold.ringProps} /> : null}
+    {hold.enabled ? <HoldConfirmationRing fill={fill} holding={hold.holding !== null} progress={hold.ringProps} /> : null}
     {hold.marker ? <span className="pointer-events-none absolute left-0 top-0 z-10 !h-auto !min-w-0 inline-flex">
       <HoldConfirmModifierMarker nudges={hold.nudges} pointed />
     </span> : null}
@@ -106,6 +107,7 @@ export default function IconButton({
     {...holdHandlers}
     {...tooltipFor(tooltip, { ...tooltipOptions, ref: bothRefs })}
     data-holding={hold.holding ? "true" : undefined}
+    data-hold-filled={hold.enabled && fill.filled ? "true" : undefined}
     type={type}
     aria-label={label}
     className={classes}

@@ -19,7 +19,8 @@
 }
 @custom-variant code-wrap (&:where([data-thread-codeblock-wrap=true] *));
 @custom-variant thread-rows (& > li[data-thread-status-tone]);
-@custom-variant hold-filled (&:has([data-hold-filled]));
+/* Hosts mark themselves: a `:has()` here made every DOM insertion near a hold control (streaming rows) restyle ~3ms. */
+@custom-variant hold-filled (&[data-hold-filled]);
 @custom-variant stuck {
   &:where([data-sticky-stuck="true"] *) {
     @slot;

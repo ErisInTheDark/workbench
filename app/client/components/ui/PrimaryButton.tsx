@@ -11,7 +11,7 @@ import type { ComponentPropsWithRef, ReactNode } from "react";
 import WorkbenchSpinningBorder from "../workbench/WorkbenchSpinningBorder";
 import HoldConfirmationRail from "./HoldConfirmationRail";
 import HoldConfirmModifierMarker from "./HoldConfirmModifierMarker";
-import useHoldToConfirm, { holdProgressStyle } from "./use-hold-to-confirm";
+import useHoldToConfirm, { holdProgressStyle, useHoldFill } from "./use-hold-to-confirm";
 
 type PrimaryButtonShape = "pill" | "circle" | "compact";
 type PrimaryButtonTone = "attention" | "danger" | "default";
@@ -165,10 +165,12 @@ function PrimaryButton ({
     holdRef.current = element;
     return typeof ref === "function" ? ref(element) : (ref && (ref.current = element), undefined);
   };
+  const holding = hold.enabled ? hold.holding !== null : externalHold?.holding ?? false;
+  const fill = useHoldFill(holding);
   const rail = hold.enabled
-    ? <HoldConfirmationRail holding={hold.holding !== null} progress={hold.progressProps} />
+    ? <HoldConfirmationRail fill={fill} holding={holding} progress={hold.progressProps} />
     : externalHold
-      ? <HoldConfirmationRail holding={externalHold.holding} progress={{ style: holdProgressStyle(externalHold.holding, externalHold.durationMs) }} />
+      ? <HoldConfirmationRail fill={fill} holding={holding} progress={{ style: holdProgressStyle(holding, externalHold.durationMs) }} />
       : null;
 
   return (
@@ -178,6 +180,7 @@ function PrimaryButton ({
       ref={bothRefs}
       type={type}
       data-confirming={hold.holding === "keyboard" ? "true" : undefined}
+      data-hold-filled={rail && fill.filled ? "true" : undefined}
       data-hold-to-confirm-ms={hold.confirmationMs ?? undefined}
       data-tone={tone}
       disabled={disabled}

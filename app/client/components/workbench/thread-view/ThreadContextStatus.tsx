@@ -8,7 +8,7 @@
 import { useState } from "react";
 
 import HoldConfirmationRail from "../../ui/HoldConfirmationRail";
-import { holdProgressStyle } from "../../ui/use-hold-to-confirm";
+import { holdProgressStyle, useHoldFill } from "../../ui/use-hold-to-confirm";
 import { useCompactSendHoldMs } from "./use-compact-send-hold";
 
 import type { WorkbenchThreadLifecycle } from "workbench-shared/workbench/thread/thread-state";
@@ -65,6 +65,7 @@ export default function ThreadContextStatus ({
   const sendHoldMs = useCompactSendHoldMs();
   const [isRequestingCompaction, setIsRequestingCompaction] = useState(false);
   const [error, setError] = useState("");
+  const sendFill = useHoldFill(sendHolding);
   // Automatic and other clients' compactions reach this view only as the live summary fact.
   const summary = useThread.summary(thread.isDraft ? null : thread.id);
   const isCompacting = isRequestingCompaction || Boolean(summary?.summary.facts.compacting);
@@ -112,6 +113,7 @@ export default function ThreadContextStatus ({
             type="button"
             className="relative isolate inline-flex h-8 items-center gap-2 rounded-full px-2.5 font-medium text-fg/muted transition hover:bg-[color-mix(in_srgb,var(--text)_5%,transparent)] hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent disabled:hover:text-fg/muted hold-filled:![color:var(--app-bg-solid)] hold-filled:duration-200 hold-filled:ease-hold"
             disabled={compactDisabled}
+            data-hold-filled={sendFill.filled ? "true" : undefined}
             {...tooltip(active ? compactTitle : null)}
             aria-label={compactTitle}
             onClick={() => {
@@ -133,7 +135,7 @@ export default function ThreadContextStatus ({
             {isCompacting ? <WorkbenchSpinningBorder radius="1rem" /> : null}
             <CompactIcon size={16} />
             <span>{isCompacting ? "Compacting" : "Compact"}</span>
-            <HoldConfirmationRail holding={sendHolding} progress={{ style: holdProgressStyle(sendHolding, sendHoldMs) }} />
+            <HoldConfirmationRail fill={sendFill} holding={sendHolding} progress={{ style: holdProgressStyle(sendHolding, sendHoldMs) }} />
           </button>
         ) : null}
       </div>

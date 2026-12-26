@@ -15,7 +15,7 @@ import HoldConfirmModifierMarker from "../ui/HoldConfirmModifierMarker";
 import LiftedElement from "../ui/LiftedElement";
 import { useOwnerDocument } from "../ui/owner-document";
 import { TOUCH_PRESS_SCROLLABLE_ATTRIBUTE, type TouchPressLift } from "../ui/touch-press";
-import useHoldToConfirm from "../ui/use-hold-to-confirm";
+import useHoldToConfirm, { useHoldFill } from "../ui/use-hold-to-confirm";
 import type {
   WorkbenchContextMenuAction, WorkbenchContextMenuControl, WorkbenchContextMenuControlGroup, WorkbenchContextMenuDefinition,
 } from "./WorkbenchContextMenuContext";
@@ -63,6 +63,7 @@ export function selectWorkbenchContextMenuControl(
 /** Hold-to-confirm actions fill a rail along their bottom edge while held, and select only once it fills; in modifier mode a hovered row shows the diamond at its end. */
 function ContextMenuActionRow({ action, onClose }: { action: WorkbenchContextMenuAction; onClose: () => void }) {
   const hold = useHoldToConfirm(action.holdToConfirmMs, Boolean(action.disabled));
+  const fill = useHoldFill(hold.holding !== null);
   const danger = action.tone === "danger";
   return (
     <WorkbenchMenuAction
@@ -74,6 +75,7 @@ function ContextMenuActionRow({ action, onClose }: { action: WorkbenchContextMen
         },
       })}
       disabled={action.disabled}
+      data-hold-filled={hold.enabled && fill.filled ? "true" : undefined}
       data-tone={action.tone ?? "default"}
       className={hold.enabled ? `
         group/hold relative isolate touch-none select-none overflow-hidden touch-callout-none
@@ -86,7 +88,7 @@ function ContextMenuActionRow({ action, onClose }: { action: WorkbenchContextMen
       {action.icon ? <span className="inline-flex size-4 shrink-0 items-center justify-center">{action.icon}</span> : null}
       <span className="min-w-0 truncate">{action.label}</span>
       {hold.marker ? <span className="ml-auto inline-flex pl-3"><HoldConfirmModifierMarker nudges={hold.nudges} pointed /></span> : null}
-      {hold.enabled ? <HoldConfirmationRail holding={hold.holding !== null} progress={hold.progressProps} /> : null}
+      {hold.enabled ? <HoldConfirmationRail fill={fill} holding={hold.holding !== null} progress={hold.progressProps} /> : null}
     </WorkbenchMenuAction>
   );
 }
