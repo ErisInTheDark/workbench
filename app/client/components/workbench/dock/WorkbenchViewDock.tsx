@@ -104,7 +104,7 @@ export default function WorkbenchViewDock({ column, columnViewportRef, header, p
   const restoredFor = useRef<string | null>(null);
   const focused = useRef<string | null>(null);
   useEffect(() => {
-    if (!owner) return;
+    if (!owner || !saved.loaded) return;
     if (restoredFor.current !== owner) {
       restoredFor.current = owner;
       focused.current = urlDock?.focus ?? null;
@@ -118,7 +118,7 @@ export default function WorkbenchViewDock({ column, columnViewportRef, header, p
     const reveal = focus !== null && focus !== focused.current && !saved.layout.open;
     focused.current = focus;
     saved.save({ dock: urlDock, ...reveal ? { layout: { open: true } } : {} });
-  }, [owner, urlDockText]);
+  }, [owner, saved.loaded, urlDockText]);
 
   // A resize drags through many sizes; the dock follows each, and only where it comes to rest is saved.
   const [resizing, setResizing] = useState<Partial<ViewDockLayout>>({});
