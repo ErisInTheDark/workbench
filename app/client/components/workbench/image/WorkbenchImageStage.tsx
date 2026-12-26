@@ -41,7 +41,7 @@ function midpoint(a: Point, b: Point): Point {
   return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
 }
 
-const swatch = (backdrop: Backdrop) => <span aria-hidden="true" className={`size-3 rounded-full ring-1 ring-fg/20 ${BACKDROPS[backdrop]}`} />;
+const swatch = (backdrop: Backdrop) => <span aria-hidden="true" className={`block size-3 rounded-full ring-1 ring-fg/20 ${BACKDROPS[backdrop]}`} />;
 
 export default function WorkbenchImageStage({ images, onDismiss, variant }: {
   images: readonly ImageStageImage[];
