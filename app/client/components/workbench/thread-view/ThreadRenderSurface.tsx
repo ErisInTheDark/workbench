@@ -1,11 +1,12 @@
 /*
  * Exports:
  * - default ThreadRenderSurface: render standalone transcripts and their live verb inside the shared scroll owner,
- *   optionally with every activity run (and every step and card) open and a footer laid out like a thread view's composer.
+ *   optionally with every activity run (and every step and card) open, and a header and footer laid out like a thread
+ *   view's shell header and composer.
  */
 "use client";
 
-import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useMemo, useState, type CSSProperties, type ReactNode, type Ref } from "react";
 
 import type { ThreadPayload, WorkbenchProjectRoot } from "workbench-shared/types";
 import type { SkillMcpMatchers } from "workbench-shared/workbench/skills/SkillMcpMatcherRuntime";
@@ -60,10 +61,20 @@ export default function ThreadRenderSurface({
   skillMcpMatchers,
   expanded = false,
   footer,
+  header,
+  viewport,
 }: {
+  /** The scroll owner's element and gestures, as a thread view hands them to the shell header's auto-hide. */
+  viewport?: {
+    ref?: Ref<HTMLDivElement>;
+    onScrollIntent?(direction: "up" | "down", travelPx: number): void;
+    onTouchActivityChange?(active: boolean): void;
+  };
   className?: string;
   /** Laid out under the transcript as a thread view lays out its sticky composer. */
   footer?: ReactNode;
+  /** Sticky chrome at the scroller's top, as the shell header sits over a thread view. */
+  header?: ReactNode;
   /** Every activity run, step and card starts open, for previews nobody can click; `runs` opens only the activity runs. */
   expanded?: boolean | "runs";
   /** Skill matchers presenting the transcript's MCP calls. */
@@ -131,10 +142,19 @@ export default function ThreadRenderSurface({
       skills={knownSkills}
       workspaceRoots={workspaceRoots}
     >
-    <ThreadScrollViewport resetKey={threadId} className={`h-full ${className}`}>
+    <ThreadScrollViewport
+      ref={viewport?.ref}
+      className={`h-full ${className}`}
+      contentClassName={header ? "flex flex-col" : undefined}
+      onScrollIntent={viewport?.onScrollIntent}
+      onTouchActivityChange={viewport?.onTouchActivityChange}
+      resetKey={threadId}
+    >
+    {header}
     <div
       // With a footer the content lays out like a thread view: the transcript above, the sticky footer below it.
-      className={`mx-auto w-full min-w-0 max-w-content px-5 py-4 text-text md:px-6 ${footer ? "grid min-h-full grid-cols-1 grid-rows-[1fr auto]" : ""}`}
+      className={`mx-auto w-full min-w-0 max-w-content px-5 py-4 text-text md:px-6 ${
+        footer ? `grid grid-cols-1 grid-rows-[1fr auto] ${header ? "flex-1" : "min-h-full"}` : ""}`}
       data-standalone-thread-render-surface="true"
       style={style}
     >

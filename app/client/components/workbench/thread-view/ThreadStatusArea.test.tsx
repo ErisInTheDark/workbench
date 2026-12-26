@@ -30,7 +30,6 @@ function render(lifecycle: WorkbenchThreadLifecycle) {
         author: "agent", thread: "thread", createdAt: 1, report: "The row action repeats its label on hover.",
       }],
     },
-    vis: null,
   })));
 }
 
@@ -155,7 +154,6 @@ function renderPlanStatus(active: boolean, liveVerb: string | null = null) {
     threadId: "thread",
     threadLifecycle: planOwner.lifecycle,
     todos: null,
-    vis: null,
   })));
 }
 

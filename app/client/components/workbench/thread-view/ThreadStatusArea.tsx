@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - getThreadStatusAttention: the panel a thread opens by itself: pending proposals (kept open while its turn waits on acceptance), then required todos or addressed feedback, then dirty claims.
- * - default ThreadStatusArea: compose a thread's status row from its live verb, skills, live vis (and its theatre width),
+ * - default ThreadStatusArea: compose a thread's status row from its live verb, skills,
  *   Git arc work (claim intersections, proposals, claims, stash, accepted commits), network access, standing grants, event
  *   subscriptions (and whether they are paused) and goal/todos with addressed feedback.
  */
@@ -9,16 +9,13 @@
 
 import { useState, type ReactNode } from "react";
 import { WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
-import type { VisLiveSession } from "workbench-shared/workbench/vis/vis-contract";
 import type { WorkbenchThreadSkill } from "workbench-shared/workbench/thread/thread-skill-state";
 import {
   isWorkbenchThreadStatusProviderOwned,
   type WorkbenchThreadGitCommitHistory,
   type WorkbenchThreadLifecycle,
 } from "workbench-shared/workbench/thread/thread-state";
-import LoaderIcon from "../LoaderIcon";
 import { tooltip } from "../../ui/tooltip-attributes";
-import WorkbenchRelativeTime from "../WorkbenchRelativeTime";
 import ThreadNetworkPanel from "./ThreadNetworkPill";
 import type { NetworkHistoryEntry } from "workbench-shared/workbench/network/network-access";
 import type { WorkbenchThreadEventSubscription } from "workbench-shared/workbench/thread/thread-event-subscription";
@@ -35,7 +32,7 @@ import { useThread } from "../use-thread";
 import ThreadEventSubscriptionPanel from "./ThreadEventSubscriptionPanel";
 import {
   CalendarClockIcon, CheckCheckIcon, ClipboardListIcon, FlagFilledIcon, FlagIcon, GitArcIcon, GitArcProposalIcon, KeyRoundIcon, MegaphoneIcon,
-  NetworkIcon, SlashIcon, WallpaperIcon,
+  NetworkIcon, SlashIcon,
 } from "../workbench-icons";
 import type { ThreadGrant } from "workbench-shared/workbench/thread/thread-grants";
 import ThreadGrantsPanel from "./ThreadGrantsPanel";
@@ -45,7 +42,6 @@ import ThreadSkillPills, { skillPillToneClassName } from "./ThreadSkillPills";
 import ThreadStatusRow, {
   threadStatusSegmentClassName, type ThreadStatusAttention, type ThreadStatusPanel, type ThreadStatusSegment,
 } from "./ThreadStatusRow";
-import ThreadVisSessionCard, { getVisSessionsUpdatedAt } from "./ThreadVisSessionCard";
 import ThreadGitArcWork, { type ThreadGitArcWorkProps } from "./ThreadGitArcWork";
 import { countThreadAcceptedGitCommits } from "./ThreadGitArcProposalList";
 import { useThreadGitArcClaimChanges } from "./ThreadGitArcObservationContext";
@@ -139,7 +135,6 @@ export default function ThreadStatusArea({
   threadId,
   threadLifecycle,
   todos,
-  vis,
   waitingForProposalAcceptance = false,
 }: {
   /** Remote targets the user let this thread reach; absent for drafts. */
@@ -168,7 +163,6 @@ export default function ThreadStatusArea({
     /** Edits the todos in place from the pill's hover; absent shows them read-only. */
     controls?: ThreadTodoControls;
   } | null;
-  vis: { onControl: (sessionId: string, controlId: string, value: string) => Promise<void>; onEnd: (sessionId: string) => void; sessions: readonly VisLiveSession[] } | null;
   /** The live turn is blocked on this thread's proposal acceptance, so the arc panel opens for it. */
   waitingForProposalAcceptance?: boolean;
 }) {
@@ -243,10 +237,6 @@ export default function ThreadStatusArea({
     ) : null}
   </div> : null;
 
-  const [visTheatre, setVisTheatre] = useState(false);
-  const visUpdatedAt = vis ? getVisSessionsUpdatedAt(vis.sessions) : 0;
-  const visRendering = vis?.sessions.some(({ rendering }) => rendering) ?? false;
-
   const subscriptions = events?.subscriptions ?? [];
   const eventHold = WorkbenchThreadEventHold.of(threadLifecycle);
   const listeningSummary = WorkbenchThreadEventHold.summary(subscriptions, eventHold);
@@ -271,18 +261,6 @@ export default function ThreadStatusArea({
       segments: [{ key: "skills", icon: <SlashIcon size={14} />, value: count(skills.skills.length), label: counted(skills.skills.length, "active skill") }],
       // The wide row's overflow pill already shows hidden skills this way.
       hover: { content: <ThreadSkillPills layout="list" onDeactivate={skills.onDeactivate} skills={skills.skills} /> },
-    }] : []),
-    ...(vis?.sessions.length ? [{
-      id: "vis",
-      title: "Live vis",
-      wide: visTheatre,
-      render: () => <ThreadVisSessionCard {...vis} onTheatreChange={setVisTheatre} theatre={visTheatre} threadId={threadId} />,
-      segments: [{
-        key: "vis",
-        icon: visRendering ? <LoaderIcon size={14} /> : <WallpaperIcon size={14} />,
-        value: visUpdatedAt ? <WorkbenchRelativeTime format="short" timestampMs={visUpdatedAt} tooltip={false} /> : null,
-        label: visRendering ? "Rendering" : counted(vis.sessions.length, "live session"),
-      }],
     }] : []),
     {
       id: "arc",

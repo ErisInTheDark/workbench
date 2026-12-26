@@ -4,6 +4,8 @@
  * - WORKBENCH_FOLDER_MARKER: marker segment for the sidebar folder selection slot.
  * - LEGACY_TAB_SEARCH_PARAMS: query names of the old tab strip, read once and then dropped.
  * - WorkbenchRouteView/WorkbenchRoute/WorkbenchRouteParseResult: normalized route contracts.
+ * - WorkbenchRouteDock/formatWorkbenchRouteDock/parseWorkbenchRouteDock/formatVisDockTab/parseVisDockTab: a thread's
+ *   dock tabs as its url writes them (`>`-flagged groups after the shell tabs), and the dock tab of a live vis.
  * - WorkbenchFileTab/withFileTabs/getWorkbenchFileTabs: a file route's own folder address (old urls could list several file tabs).
  * - withFileDestination: the same file tab showing another entry of its folder, or that folder's index.
  * - formatWorkbenchTab: one destination as its tab after the route marker (thread, new task or file with its folder, settings, ...).
@@ -54,6 +56,27 @@ export interface WorkbenchFileTab {
   folderAddress: readonly string[] | null;
 }
 
+/** Dock tabs are shell tabs (file, git, thread) or a vis tab; `focus` is one of them, or null for the dock's first. */
+export interface WorkbenchRouteDock {
+  strip: WorkbenchTabStrip;
+  focus: string | null;
+}
+
+const VIS_DOCK_TAB = "vis";
+
+/** A live vis page's dock tab, by the path of the file it renders. */
+export function formatVisDockTab(path: string) {
+  return [VIS_DOCK_TAB, ...path.split("/").map(encodeRouteSegment)].join("/");
+}
+
+/** The vis file a dock tab names, or null when it names a shell destination. */
+export function parseVisDockTab(tab: string): string | null {
+  const [mode, ...rest] = tab.split("/");
+  if (mode !== VIS_DOCK_TAB || !rest.length) return null;
+  const decoded = decodeRouteSegments(rest);
+  return decoded.ok ? decoded.value.join("/") : null;
+}
+
 export interface WorkbenchRoute {
   error: string;
   /** Focused file; with `fileTabs` it is always `fileTabs[fileTabIndex].filePath`. */
@@ -75,6 +98,8 @@ export interface WorkbenchRoute {
   statsTab?: WorkbenchStatsTab;
   /** Open tabs as written after the route marker; this route's own tab is the active one. Absent means just this tab. */
   tabStrip?: WorkbenchTabStrip;
+  /** A thread view's dock as the url writes it, after the shell tabs; absent means the url names none. */
+  dock?: WorkbenchRouteDock;
   threadId: string;
   threadOwnerProjectId: ProjectId | "";
   threadTarget: WorkbenchThreadRouteTarget | null;
@@ -503,6 +528,32 @@ function isTabFlags(segment: string | undefined) {
   return Boolean(segment) && /^[*~]{1,2}$/u.test(segment!) && new Set(segment).size === segment!.length;
 }
 
+/** A dock tab's flags segment: `>`, then optionally `*` focused and `~` replaceable, like a shell tab's. */
+function isDockFlags(segment: string | undefined) {
+  return Boolean(segment) && /^>[*~]{0,2}$/u.test(segment!) && new Set(segment).size === segment!.length;
+}
+
+/** The dock groups after the shell tabs; null when there are none, an error message when they are malformed. */
+function parseDockGroups(groups: readonly string[][]): WorkbenchRouteDock | string | null {
+  if (!groups.length) return null;
+  const tabs: string[] = [];
+  let focus: string | null = null;
+  let preview: number | null = null;
+  for (const group of groups) {
+    const flags = group[0]!;
+    const tab = group.slice(1).join("/");
+    if (!tab) return "A dock tab is empty.";
+    if (tabs.includes(tab)) return "A dock tab is listed twice.";
+    if (flags.includes("*")) {
+      if (focus !== null) return "Only one dock tab can be focused.";
+      focus = tab;
+    }
+    if (flags.includes("~")) preview = tabs.length;
+    tabs.push(tab);
+  }
+  return { strip: { tabs, preview }, focus };
+}
+
 /** One tab's destination with no project selection; the caller applies the url's selection prefix. */
 function parseTabSegments(rawSegments: string[]): WorkbenchRoute {
   const decoded = decodeRouteSegments(rawSegments);
@@ -599,12 +650,15 @@ export function salvageWorkbenchPath(pathname: string, isValid: (path: string) =
 
 /** The flagged tab list after the route marker, or null for an older route shape. */
 function parseTabList(afterMarker: string[], projectId: string): WorkbenchRoute | null {
-  const groups: string[][] = [[]];
+  const all: string[][] = [[]];
   for (const segment of afterMarker) {
-    if (segment === "+") groups.push([]);
-    else groups.at(-1)!.push(segment);
+    if (segment === "+") all.push([]);
+    else all.at(-1)!.push(segment);
   }
+  const groups = all.filter(group => !isDockFlags(group[0]));
   if (!groups.some(group => isTabFlags(group[0]))) return null;
+  const dock = parseDockGroups(all.filter(group => isDockFlags(group[0])));
+  if (typeof dock === "string") return createInvalidWorkbenchRoute(dock, projectId);
   const tabs: string[] = [];
   let active = -1;
   let preview: number | null = null;
@@ -622,7 +676,9 @@ function parseTabList(afterMarker: string[], projectId: string): WorkbenchRoute 
   if (active < 0) return createInvalidWorkbenchRoute("One tab must be active.", projectId);
   const route = parseTabSegments(groups[active]!.slice(isTabFlags(groups[active]![0]) ? 1 : 0));
   if (route.view === "invalid") return route;
-  const selected = projectId ? withProjectSelection(route, [projectId]) : route;
+  if (dock && route.view !== "thread") return createInvalidWorkbenchRoute("Only thread tabs have a dock.", projectId);
+  const docked = dock ? { ...route, dock } : route;
+  const selected = projectId ? withProjectSelection(docked, [projectId]) : docked;
   // A lone durable tab is what every route already means, so it carries no strip.
   return tabs.length === 1 && preview === null ? selected : { ...selected, tabStrip: { tabs, preview } };
 }
@@ -857,7 +913,26 @@ export function createWorkbenchHref(route: WorkbenchRoute): string {
     const flags = `${tab === active ? "*" : ""}${index === strip.preview ? "~" : ""}`;
     return flags ? `${flags}/${tab}` : tab;
   });
-  return `${markedPath}/${tabs.join("/+/")}`;
+  const dock = route.view === "thread" && route.dock?.strip.tabs.length ? formatWorkbenchRouteDock(route.dock) : "";
+  return `${markedPath}/${tabs.join("/+/")}${dock ? `/+/${dock}` : ""}`;
+}
+
+/** A dock as its url groups (`>`-flagged, `+`-separated), which is also how a thread's saved dock stores it. */
+export function formatWorkbenchRouteDock(dock: WorkbenchRouteDock) {
+  return dock.strip.tabs.map((tab, index) =>
+    `>${tab === dock.focus ? "*" : ""}${index === dock.strip.preview ? "~" : ""}/${tab}`).join("/+/");
+}
+
+/** A saved dock's url groups back as a dock; null when they are empty or malformed. */
+export function parseWorkbenchRouteDock(text: string): WorkbenchRouteDock | null {
+  const groups: string[][] = [[]];
+  for (const segment of text.split("/").filter(Boolean)) {
+    if (segment === "+") groups.push([]);
+    else groups.at(-1)!.push(segment);
+  }
+  if (!groups.every(group => isDockFlags(group[0]))) return null;
+  const dock = parseDockGroups(groups);
+  return typeof dock === "string" ? null : dock;
 }
 
 export function formatWorkbenchTab(route: WorkbenchRoute): string | undefined {

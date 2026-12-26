@@ -76,6 +76,7 @@ export function workbenchClientStateRecordIdentity(
     case "questionnaireDraft": return { daemonRegistrationId: record.daemonRegistrationId, kind: record.kind, projectId: record.projectId, requestKey: record.requestKey, threadId: record.threadId };
     case "lastProjectSelection": return { kind: record.kind };
     case "lastLaunchTarget": return { kind: record.kind };
+    case "threadDock": return { kind: record.kind, threadId: record.threadId };
   }
 }
 
@@ -109,6 +110,12 @@ export function projectWorkbenchClientStateRows(
   }
   for (const row of rows.hiddenLimitAllowances) {
     add(row.revision, row.deleted, { kind: "hiddenLimitAllowance", harness: row.harness, models: row.models });
+  }
+  for (const row of rows.threadDocks) {
+    add(row.revision, row.deleted, {
+      kind: "threadDock", threadId: row.thread_id,
+      value: { tabs: row.tabs, open: row.open === 1, edge: row.edge, mode: row.mode, width: row.width, height: row.height },
+    });
   }
   const byPosition = <Row extends { position: number }>(left: Row, right: Row) => left.position - right.position;
   const globalMarkTags = [...rows.globalMarkTags].sort(byPosition).map(({ color, name }) => ({ color, name }));

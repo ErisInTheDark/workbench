@@ -1,8 +1,9 @@
 /*
  * Exports:
  * - default VisAppServer: answer one fake app socket's requests from a VisWorld like the app server would, after the
- *   world's latency for sidebar changes, run requested reloads and pulls for a moment, republish observed queries whenever the world changes, and record every request
- *   the world does not model so a mockup can show its gaps.
+ *   world's latency for sidebar changes, run requested reloads and pulls for a moment, keep transcript subscriptions
+ *   quiet, republish observed queries whenever the world changes, and record every request the world does not model so
+ *   a mockup can show its gaps.
  */
 import type { WorkbenchAppRpcRequest } from "workbench-shared/http/workbench-app-rpc";
 import { applyThreadSummariesPatch } from "workbench-shared/workbench/workspace/workspace-observation";
@@ -16,6 +17,10 @@ const APP_PORT = {
   stableOrigin: null, loopbackReachable: false, visOrigin: null,
 };
 const APP_SETTINGS = { appliedReactDevelopmentMode: false, requestedReactDevelopmentMode: false };
+type TranscriptKind = Extract<WorkbenchAppRpcRequest, { method: "workspace/transcript" }>["params"]["kind"];
+const TRANSCRIPT_ANSWERS: Partial<Record<TranscriptKind, object>> = {
+  read: { snapshot: null }, subscribe: { subscribed: true }, unsubscribe: { unsubscribed: true }, report: { reported: true },
+};
 /** How long a fake reload runs at least, so its running state shows. */
 const RELOAD_RUN_MS = 2_000;
 
@@ -110,6 +115,11 @@ export default class VisAppServer {
         if (!finish) return this.miss(request, request.method);
         this.socket.reply(request, { admitted: true });
         return void setTimeout(finish, Math.max(this.world.latencyMs, RELOAD_RUN_MS));
+      }
+      // World threads keep no stored transcript: mockups draw theirs through ThreadPreview, so a subscription stays quiet.
+      case "workspace/transcript": {
+        const answer = TRANSCRIPT_ANSWERS[request.params.kind];
+        return answer ? this.socket.reply(request, answer) : this.miss(request, `workspace/transcript ${request.params.kind}`);
       }
       default: return this.miss(request, request.method);
     }

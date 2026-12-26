@@ -2,7 +2,7 @@
  * Exports:
  * - VisWorldInput/VisWorldDaemon/VisWorldThread: a declarative fake workspace for vis mockups: devices (the first is this
  *   tab's, each with its Git, checkout version and capability rows), projects with folders per device,
- *   git facts, sidebar threads (any status, settled, archived, snoozed, event-listening, with claims, todos, plan overlaps with other
+ *   git facts, file contents with their committed versions (the working tree's changes and diffs), sidebar threads (any status, settled, archived, snoozed, event-listening, with claims, todos, plan overlaps with other
  *   threads, a questionnaire the agent waits on and live runtime facts), unsent drafts, saved section and cross-project home
  *   sidebar folders, and stats sections; threads may carry their agent's name, and subagents (forwarded ones listed under
  *   their parent's row) read through thread summaries.
@@ -23,6 +23,7 @@ import { HomeFolders } from "workbench-shared/workbench/thread/home-folders";
 import type { WorkspaceThreadPlacement } from "workbench-shared/workbench/workspace/workspace-observation";
 import { resolveSidebarIntent, type SidebarThreadAction } from "../../workbench/thread/sidebar-intents";
 import { SidebarPlacement } from "../../workbench/thread/sidebar-placement-edits";
+import { lineDiff, wholeFilePatch } from "../../workbench/file/line-diff";
 import { createEmptyWorkbenchClientStateRows } from "workbench-shared/state/workbench-client-state";
 import type { PresentationSnapshot } from "workbench-shared/state/workbench-presentation-state";
 import type { GitPeerStatus } from "workbench-shared/workbench/git/git-peer-contracts";
@@ -65,6 +66,12 @@ export interface VisWorldInput {
       commits?: Array<{ subject: string; author?: string; hoursAgo?: number; unpushed?: boolean; unsent?: boolean }>;
       stashes?: string[];
       unclaimed?: number;
+      /**
+       * File contents by project-relative path; `head` is the committed version the git view diffs against, null when new,
+       * and the same content when omitted; `sealed` is the version as the thread's last sealed stack layer left it, which
+       * file views show their changes since (HEAD when omitted). Changed files are the working tree's unclaimed changes.
+       */
+      files?: Record<string, { content: string; head?: string | null; sealed?: string | null }>;
     }>;
   }>;
   /** Commits each folder has that another same-project folder lacks, by `daemon:path` keys. */
@@ -192,6 +199,17 @@ function sha(seed: string) {
     out += hash.toString(16).padStart(8, "0");
   }
   return out.slice(0, 40);
+}
+
+/** What a file view shows its changes since: the thread's last sealed version, else HEAD, else (unchanged) the file itself. */
+function comparisonBase(file: { content: string; head?: string | null; sealed?: string | null }) {
+  if (file.sealed !== undefined) return file.sealed;
+  return file.head === undefined ? file.content : file.head;
+}
+
+function lineCounts(before: string | null, after: string) {
+  const { rows } = lineDiff(before ?? "", after);
+  return { additions: rows.filter(([mark]) => mark === "+").length, deletions: rows.filter(([mark]) => mark === "-").length };
 }
 
 const slug = (value: string) => value.replace(/[^a-z0-9]+/giu, "-").replace(/^-|-$/gu, "").toLowerCase() || "folder";
@@ -756,10 +774,20 @@ export default class VisWorld {
         return data ? { ...current, kind: "stats", refinement: "current", data } : null;
       }
       case "projectTree": return { ...current, kind: "projectTree", sourceGeneration: 0, data: null };
+      case "projectFile": {
+        const folder = this.at(query.location);
+        const file = folder?.input.files?.[query.path];
+        if (!folder || !file) return null;
+        return { ...current, kind: "projectFile", data: {
+          content: file.content, headContent: comparisonBase(file), mtimeMs: NOW, path: query.path, projectId: folder.projectId,
+          updatedAt: new Date(NOW).toISOString(), changeSummary: null,
+        } };
+      }
       case "workingTreeSummary": {
         const folder = this.at(query.location);
+        const unclaimed = folder ? folder.input.unclaimed ?? this.changedFiles(folder).length : 0;
         return folder ? { ...current, kind: "workingTreeSummary", data: {
-          repositories: [{ rootId: "root", label: folder.option.name, dirty: Boolean(folder.input.unclaimed), unclaimed: folder.input.unclaimed ?? 0 }],
+          repositories: [{ rootId: "root", label: folder.option.name, dirty: Boolean(unclaimed), unclaimed }],
           errors: [],
         } } : null;
       }
@@ -901,11 +929,56 @@ export default class VisWorld {
         const folder = location ? this.at(location) : null;
         return folder ? { errors: [], repositories: [{
           rootId: "root", label: folder.option.name, cwd: folder.input.path, head: this.head(folder), tree: sha(`${folder.key}/tree`),
-          branch: this.branch(folder), message: "", amendReason: null, blockedReason: null, files: [], owners: [],
+          branch: this.branch(folder), message: "", amendReason: null, blockedReason: null, files: this.changedFiles(folder), owners: [],
         }] } : null;
+      }
+      case "git/working-tree/diff": {
+        const folder = location ? this.at(location) : null;
+        const file = folder && typeof params.path === "string" ? folder.input.files?.[params.path] : undefined;
+        if (!folder || !file || typeof params.path !== "string") return null;
+        return { identity: String(params.identity ?? ""), patch: wholeFilePatch(params.path, file.head ?? null, file.content), unavailable: null };
+      }
+      case "project/file/read": {
+        const folder = location ? this.at(location) : null;
+        const file = folder && typeof params.path === "string" ? folder.input.files?.[params.path] : undefined;
+        if (!folder || !file) return null;
+        return {
+          content: file.content, headContent: comparisonBase(file), mtimeMs: NOW, path: params.path,
+          projectId: folder.projectId, updatedAt: new Date(NOW).toISOString(),
+        };
+      }
+      case "project/file/save": {
+        const folder = location ? this.at(location) : null;
+        const file = folder && typeof params.path === "string" ? folder.input.files?.[params.path] : undefined;
+        if (!folder || !file || typeof params.path !== "string" || typeof params.content !== "string") return null;
+        this.updateFolder(folder.key, { files: { ...folder.input.files, [params.path]: { ...file, content: params.content } } });
+        return { projectId: folder.projectId, path: params.path, mtimeMs: NOW, updatedAt: new Date(NOW).toISOString(), changes: {} };
+      }
+      case "git/working-tree/preview": {
+        const folder = location ? this.at(location) : null;
+        const file = folder && typeof params.path === "string" ? folder.input.files?.[params.path] : undefined;
+        if (!file) return null;
+        return {
+          identity: String(params.identity ?? ""), before: file.head === undefined ? file.content : file.head, after: file.content,
+          encoding: "text", mime: "text/plain", unavailable: null,
+        };
       }
       default: return null;
     }
+  }
+
+  /** The folder's files whose content differs from their committed version, as a working-tree scan lists them. */
+  private changedFiles(folder: Folder) {
+    return Object.entries(folder.input.files ?? {}).flatMap(([path, file]) => {
+      if (file.head === undefined || file.head === file.content) return [];
+      const counts = lineCounts(file.head, file.content);
+      return [{
+        path, oldPath: null, status: file.head === null ? "A" as const : "M" as const,
+        baseBlob: file.head === null ? null : sha(`${path}#head`), blob: sha(`${path}#${file.content}`),
+        baseMode: "100644", mode: "100644", identity: sha(`${path}#${file.content}`).slice(0, 16),
+        additions: counts.additions, deletions: counts.deletions, binary: false, partial: false, ownerIds: [],
+      }];
+    });
   }
 
   /** The app state the page starts with, and every acknowledgement after; writes are not kept. */

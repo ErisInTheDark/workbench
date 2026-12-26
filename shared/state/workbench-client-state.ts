@@ -36,6 +36,7 @@
  * - WorkbenchClientStateProjectAliasesSchema: app-owned source-qualified canonical project addresses.
  * - modelGroupDisclosure records: browser-scoped model section visibility.
  * - hiddenLimitAllowance records: model allowances, by provider and lower-cased model name, this browser hides from usage surfaces.
+ * - WorkbenchThreadDockValue / threadDock records: each thread's dock, restored into the url when the thread shows again.
  */
 import { appStateClientTables } from "./workbench-app-state-schema.ts";
 import type { SelectRow } from "../database/schema/schema-definition.ts";
@@ -226,6 +227,16 @@ export interface WorkbenchQuestionnaireDraftValue {
   updatedAt: number;
 }
 
+/** One thread's dock: its tabs as its url writes them, and how it shows. */
+export interface WorkbenchThreadDockValue {
+  tabs: string;
+  open: boolean;
+  edge: "right" | "bottom";
+  mode: "dock" | "theatre" | "full";
+  width: number;
+  height: number;
+}
+
 export type WorkbenchClientStateRecord =
   | { kind: "modelPreference"; harness: WorkbenchHarnessValue; modelId: string; favourite: boolean }
   | { kind: "modelGroupDisclosure"; groupId: string; open: boolean }
@@ -240,7 +251,8 @@ export type WorkbenchClientStateRecord =
   | (ProjectScoped & { kind: "composerDraft"; threadId: string; value: WorkbenchComposerDraftValue })
   | (ProjectScoped & { kind: "questionnaireDraft"; requestKey: string; threadId: string; value: WorkbenchQuestionnaireDraftValue })
   | { kind: "lastProjectSelection"; selectedProjectIds: LogicalProjectId[] | null }
-  | (DaemonScoped & { kind: "lastLaunchTarget"; projectId: string });
+  | (DaemonScoped & { kind: "lastLaunchTarget"; projectId: string })
+  | { kind: "threadDock"; threadId: string; value: WorkbenchThreadDockValue };
 
 export type WorkbenchClientStateIdentity =
   | { kind: "modelPreference"; harness: WorkbenchHarnessValue; modelId: string }
@@ -256,7 +268,8 @@ export type WorkbenchClientStateIdentity =
   | (ProjectScoped & { kind: "composerDraft"; threadId: string })
   | (ProjectScoped & { kind: "questionnaireDraft"; requestKey: string; threadId: string })
   | { kind: "lastProjectSelection" }
-  | { kind: "lastLaunchTarget" };
+  | { kind: "lastLaunchTarget" }
+  | { kind: "threadDock"; threadId: string };
 
 export function readWorkbenchLaunchSelection(
   records: readonly WorkbenchClientStateRecord[],
@@ -433,6 +446,10 @@ export const WorkbenchClientStateRecordSchema = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("lastLaunchTarget"), daemonRegistrationId: address,
     projectId: address }),
+  z.object({ kind: z.literal("threadDock"), threadId: address, value: z.object({
+    tabs: z.string().max(20_000), open: z.boolean(), edge: z.enum(["right", "bottom"]), mode: z.enum(["dock", "theatre", "full"]),
+    width: z.number().int().nonnegative(), height: z.number().int().nonnegative(),
+  }) }),
 ]);
 
 export const WorkbenchClientStateIdentitySchema = z.discriminatedUnion("kind", [
@@ -466,6 +483,7 @@ export const WorkbenchClientStateIdentitySchema = z.discriminatedUnion("kind", [
     requestKey: address }),
   z.object({ kind: z.literal("lastProjectSelection") }),
   z.object({ kind: z.literal("lastLaunchTarget") }),
+  z.object({ kind: z.literal("threadDock"), threadId: address }),
 ]);
 
 export const WorkbenchClientStateMutationSchema = z.discriminatedUnion("action", [
@@ -542,6 +560,7 @@ const mutationPathByKind = {
   questionnaireDraft: "/api/workbench-client-state/questionnaire-draft",
   sidebarFolder: "/api/workbench-client-state/sidebar-folder",
   sidebarPreference: "/api/workbench-client-state/sidebar-preference",
+  threadDock: "/api/workbench-client-state/thread-dock",
 } as const satisfies Record<WorkbenchClientStateRecord["kind"], string>;
 
 const mutationKindsByPath = new Map<string, WorkbenchClientStateRecord["kind"][]>();

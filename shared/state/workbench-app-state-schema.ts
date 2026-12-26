@@ -2348,6 +2348,25 @@ const knownDaemonsHistory = defineTableHistory({
   })],
 });
 
+/** Each thread's dock, so leaving a thread and coming back puts its dock back into the url. */
+const threadDocks = defineTable("thread_docks", {
+  thread_id: text().primaryKey(),
+  /** The dock's tabs and focus exactly as the url writes them after the shell tabs. */
+  tabs: text().notNull(),
+  open: booleanInteger().notNull(),
+  edge: enumText("right", "bottom").notNull(),
+  mode: enumText("dock", "theatre", "full").notNull(),
+  width: integer().notNull().nonNegative(),
+  height: integer().notNull().nonNegative(),
+  ...revisionColumns(),
+});
+const threadDocksHistory = defineTableHistory({
+  current: threadDocks,
+  versions: [tableVersion({
+    migration: createTable(threadDocks), schemaVersion: appStateReleases.threadDocks.version, table: threadDocks,
+  })],
+});
+
 const histories = [
   ...workbenchNetworkHistory(appStateReleases.privateNetworking.version, appStateReleases.networkModes.version, appStateReleases.networkGroups.version),
   workbenchHarnessesHistory,
@@ -2388,6 +2407,7 @@ const histories = [
   questionnaireDraftSourcesHistory,
   questionnaireDraftQuestionsHistory,
   questionnaireDraftQuestionOptionsHistory,
+  threadDocksHistory,
 ] as const;
 
 export const appStateClientTables = Object.freeze({
@@ -2419,6 +2439,7 @@ export const appStateClientTables = Object.freeze({
   questionnaireDraftSelections: questionnaireDraftSelectionsHistory.current,
   questionnaireDraftSources: questionnaireDraftSourcesHistory.current,
   questionnaireDrafts: questionnaireDraftsHistory.current,
+  threadDocks: threadDocksHistory.current,
 });
 
 export const appStateTables = Object.freeze({

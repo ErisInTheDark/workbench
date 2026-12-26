@@ -1,13 +1,13 @@
 /*
  * Exports: none.
- * Tests: the flagged tab list and every tab shape round-trip (new-task tabs with their own folder), old shapes rewrite to it; stats tabs survive href round trips and selection changes; draft folder changes survive new-to-saved promotion without accepting another route intent; the new project view survives href round trips.
+ * Tests: the flagged tab list, a thread's dock groups and every tab shape round-trip (new-task tabs with their own folder), old shapes rewrite to it; stats tabs survive href round trips and selection changes; draft folder changes survive new-to-saved promotion without accepting another route intent; the new project view survives href round trips.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DraftIdSchema, LogicalProjectIdSchema, ProjectIdSchema, DaemonIdSchema } from "../identity";
 import {
   createFileRoute, createHomeRoute, createHomeThreadRoute, createLogicalThreadRoute, createNewProjectRoute, createProjectSelectionRoute, createSettingsRoute,
-  createStatsRoute, createThreadRoute, createToggledProjectSelectionRoute, createWorkbenchHref, isSameDraftRouteIntent,
+  createStatsRoute, createThreadRoute, createToggledProjectSelectionRoute, createWorkbenchHref, formatVisDockTab, formatWorkbenchRouteDock, isSameDraftRouteIntent, parseVisDockTab, parseWorkbenchRouteDock,
   isSameWorkbenchRoute, parseWorkbenchRouteFromPath, salvageWorkbenchPath, withFileDestination, withFileTabs, withProjectSelection,
 } from "./workbench-route";
 
@@ -85,6 +85,31 @@ test("after the route marker the path is the flagged tab list, and it round-trip
   assert.equal(settings.view, "settings");
   assert.deepEqual(settings.tabStrip, { tabs: ["thread/zoomie-lint/c6c7", "settings"], preview: 1 });
   assert.equal(parseWorkbenchRouteFromPath("/@/*/settings/+/*/git").view, "invalid", "one tab is active");
+});
+
+test("a thread's dock rides after the shell tabs as flagged groups, round-trips, and only thread tabs may carry one", () => {
+  const vis = formatVisDockTab(".workbench/vis/thread stage.tsx");
+  const route = {
+    ...withProjectSelection(createHomeThreadRoute("workbench", "8995"), ["workbench"]),
+    tabStrip: { tabs: ["settings", "thread/workbench/8995"], preview: null },
+    dock: { strip: { tabs: ["file/docs/plan.md", vis, "git"], preview: 1 }, focus: vis },
+  };
+  const href = createWorkbenchHref(route);
+  assert.equal(href, "/workbench/@/settings/+/*/thread/workbench/8995/+/>/file/docs/plan.md/+/>*~/vis/.workbench/vis/thread%20stage.tsx/+/>/git");
+  const parsed = parseWorkbenchRouteFromPath(href);
+  assert.equal(parsed.view, "thread");
+  assert.deepEqual(parsed.tabStrip, route.tabStrip, "dock tabs never join the shell strip");
+  assert.deepEqual(parsed.dock, route.dock);
+  assert.equal(parseVisDockTab(parsed.dock!.focus!), ".workbench/vis/thread stage.tsx");
+  assert.equal(parseVisDockTab("file/docs/plan.md"), null);
+  assert.equal(createWorkbenchHref(parsed), href);
+  assert.deepEqual(parseWorkbenchRouteDock(formatWorkbenchRouteDock(route.dock)), route.dock, "a saved dock reads back as the url wrote it");
+  assert.equal(parseWorkbenchRouteDock("*/git"), null);
+
+  assert.equal(parseWorkbenchRouteFromPath("/@/*/thread/workbench/8995").dock, undefined, "a url without dock groups names no dock");
+  assert.equal(parseWorkbenchRouteFromPath("/@/*/settings/+/>/git").view, "invalid", "only threads dock");
+  assert.equal(parseWorkbenchRouteFromPath("/@/*/thread/workbench/8995/+/>*/git/+/>*/settings").view, "invalid", "one focused dock tab");
+  assert.equal(parseWorkbenchRouteFromPath("/@/*/thread/workbench/8995/+/>/git/+/>/git").view, "invalid", "no repeated dock tab");
 });
 
 test("every tab names its whole destination without a nested route marker, and a lone tab is still marked active", () => {

@@ -3,11 +3,14 @@
  * - default ThreadPreview: a real Workbench transcript inside a vis page, from render-lab shorthand items; MCP calls are
  *   presented by the given skill matcher functions and draw the given skill components, as the app would, with optional
  *   transcript context (subagents, related threads), live or finished, optionally timed; items added later enter as they would live. The agent's
- *   headless checks see every run, step and card open. A footer, such as the real composer, sits under it as in a thread view.
+ *   headless checks see every run, step and card open. A header, such as the real shell header, sticks over it and a footer,
+ *   such as the real composer, sits under it, in one scroller as in a thread view.
  */
 "use client";
 
-import { createElement, useEffect, useMemo, useState, useSyncExternalStore, type ElementType, type ReactNode } from "react";
+import {
+  createElement, useEffect, useMemo, useState, useSyncExternalStore, type ComponentProps, type ElementType, type ReactNode,
+} from "react";
 import type { JsonValue } from "workbench-shared/workbench/thread/workbench-thread-items";
 import ThreadTextPresentationController from "../../workbench/thread/ThreadTextPresentationController";
 import ThreadTextPresentationContext from "../workbench/ThreadTextPresentationContext";
@@ -36,8 +39,13 @@ function revisionOf(text: string) {
 }
 
 export default function ThreadPreview({
-  agentExpanded = true, className, components = {}, context, footer, items, live = false, matchers = [], open = false, times,
+  agentExpanded = true, className, components = {}, context, footer, header, items, live = false, matchers = [], open = false, times,
+  viewport,
 }: {
+  /** The transcript scroller's element and gestures, for the real shell header's auto-hide. */
+  viewport?: ComponentProps<typeof ThreadRenderSurface>["viewport"];
+  /** Real shell chrome sticking over the transcript, such as `WorkbenchShellHeader`. */
+  header?: ReactNode;
   /** When the turn started and ended, in epoch seconds, so its message and turn-end timestamps draw. */
   times?: ThreadRenderFixtureTimes;
   /** Sizes the scroll viewport, such as a fixed height so a footer composer can stick. */
@@ -93,6 +101,8 @@ export default function ThreadPreview({
               className={className}
               context={context}
               footer={footer}
+              header={header}
+              viewport={viewport}
               // The agent's headless checks cannot click rows open, so they see every body; the user's card stays as the app.
               expanded={open ? "runs" : agentExpanded && isAgentCheck()}
               presentationSource={PRESENTATION_SOURCE}

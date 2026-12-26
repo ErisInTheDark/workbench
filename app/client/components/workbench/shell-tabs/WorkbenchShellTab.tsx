@@ -64,8 +64,8 @@ export default function WorkbenchShellTab({
       className={`
         group/shell-tab relative flex min-h-[2.875rem] max-w-[11rem] shrink-0 md:max-w-[15rem] items-center rounded-lg py-1 pl-2.5 pr-1
         text-[0.88rem]
-        transition-colors
-        ${selected ? "bg-fg/8 text-text" : "text-fg/muted hover:bg-fg/5 hover:text-text"}
+        transition-[color,background-color] duration-surface ease-surface motion-reduce:transition-none
+        ${selected ? "bg-fg/8 text-text duration-surface-exit" : "text-fg/muted hover:(bg-fg/5 text-text duration-surface-exit)"}
       `}
       data-selected={selected}
       data-workbench-shell-tab={tab}
@@ -105,7 +105,8 @@ export default function WorkbenchShellTab({
         aria-label={dirty ? "Close, unsaved changes are kept as a draft" : "Close tab"}
         className={`
           group/close relative z-10 ml-1 grid size-5 shrink-0 place-items-center rounded-md text-fg/muted
-          hover:bg-fg/10 hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft
+          transition-[color,background-color] duration-surface ease-surface motion-reduce:transition-none
+          hover:(bg-fg/10 text-text duration-surface-exit) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft
         `}
         onClick={event => { event.preventDefault(); onClose(); }}
         type="button"
@@ -116,7 +117,10 @@ export default function WorkbenchShellTab({
         </> : (
           <XIcon
             size={12}
-            className={selected ? "" : "opacity-0 coarse-touch:opacity-100 group-hover/shell-tab:opacity-100 group-focus-within/shell-tab:opacity-100"}
+            className={`transition-opacity duration-surface ease-surface motion-reduce:transition-none ${selected ? "duration-surface-exit" : `
+              opacity-0 coarse-touch:opacity-100 group-hover/shell-tab:(opacity-100 duration-surface-exit)
+              group-focus-within/shell-tab:(opacity-100 duration-surface-exit)
+            `}`}
           />
         )}
       </button>

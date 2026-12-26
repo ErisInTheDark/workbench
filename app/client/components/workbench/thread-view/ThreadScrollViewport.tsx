@@ -261,13 +261,22 @@ function ActiveThreadScrollViewport ({
     if (viewport && endTargetRef.current && settle.settled) syncScrollProximity(viewport);
   }, [anchor, isFollowing, placeViewportAtEnd, settle, syncScrollProximity]);
 
+  // The caller's ref is handed the scroller apart from attaching it: a new ref each render must never re-attach the
+  // scroller, which re-places it at the end.
+  const forwarded = useRef(forwardedRef);
   const setViewportRef = useCallback((viewport: HTMLDivElement | null) => {
     viewportRef.current = viewport;
     previousScrollTopRef.current = viewport?.scrollTop ?? 0;
-    assignRef(forwardedRef, viewport);
+    assignRef(forwarded.current, viewport);
     if (viewport) syncScrollProximity(viewport);
     placeViewportAtEnd();
-  }, [forwardedRef, placeViewportAtEnd, syncScrollProximity]);
+  }, [placeViewportAtEnd, syncScrollProximity]);
+  useLayoutEffect(() => {
+    if (forwarded.current === forwardedRef) return;
+    assignRef(forwarded.current, null);
+    forwarded.current = forwardedRef;
+    assignRef(forwardedRef, viewportRef.current);
+  }, [forwardedRef]);
 
   const contextValue = useMemo<ThreadScrollViewportContextValue>(() => ({
     entryMotion: null,

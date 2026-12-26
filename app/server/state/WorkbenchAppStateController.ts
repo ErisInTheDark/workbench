@@ -608,6 +608,7 @@ export default class WorkbenchAppStateController {
         () => this.#repository.query(selectRows(appStateClientTables.questionnaireDraftQuestionOptions)),
         draft => this.#repository.query(selectRows(appStateClientTables.questionnaireDraftQuestionOptions, { where: questionnaireOwner(draft) }))),
       questionnaireDrafts,
+      threadDocks: this.#repository.query(selectRows(appStateClientTables.threadDocks, revised)),
     };
   }
 
@@ -629,6 +630,11 @@ export default class WorkbenchAppStateController {
         return [upsertRow(appStateTables.modelGroupDisclosures, {
           group_id: record.groupId, open: Number(record.open) as 0 | 1, deleted: 0, revision,
         }, { conflictColumns: ["group_id"], updateColumns: ["open", "deleted", "revision"] })];
+      case "threadDock":
+        return [upsertRow(appStateTables.threadDocks, {
+          thread_id: record.threadId, tabs: record.value.tabs, open: Number(record.value.open) as 0 | 1,
+          edge: record.value.edge, mode: record.value.mode, width: record.value.width, height: record.value.height, deleted: 0, revision,
+        }, { conflictColumns: ["thread_id"], updateColumns: ["tabs", "open", "edge", "mode", "width", "height", "deleted", "revision"] })];
       case "hiddenLimitAllowance":
         return [
           upsertRow(appStateTables.workbenchHarnesses, { id: record.harness }, { conflictColumns: ["id"], updateColumns: ["id"] }),
@@ -784,6 +790,8 @@ export default class WorkbenchAppStateController {
         return [updateRows(appStateTables.modelGroupDisclosures, { deleted: 1, revision }, {
           group_id: identity.groupId,
         })];
+      case "threadDock":
+        return [updateRows(appStateTables.threadDocks, { deleted: 1, revision }, { thread_id: identity.threadId })];
       case "hiddenLimitAllowance":
         return [updateRows(appStateTables.hiddenLimitAllowances, { deleted: 1, revision }, {
           harness: identity.harness, models: identity.models,

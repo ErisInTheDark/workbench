@@ -5,7 +5,7 @@
  *   subagents, the subagent identities its loaded results recorded and its loaded answers' attachments.
  * - TranscriptTurnScope/TranscriptTurnContext: the turn a transcript renderer is inside.
  * - useTranscript: the nearest rendered transcript's scope. Members: `turn` its current turn;
- *   `turns/approvals` read a leased store's transcript slices; `moments` its whole moment list; `presentedText` subscribes to one exact streaming text field;
+ *   `turns/approvals` read a leased store's transcript slices; `turnsFact` one primitive derived from its turns; `moments` its whole moment list; `presentedText` subscribes to one exact streaming text field;
  *   `item` hydrates one deferred item's body (tool output, full reasoning).
  */
 "use client";
@@ -76,6 +76,15 @@ useTranscript.turn = function useTranscriptTurn(): TranscriptTurnScope {
 };
 
 useTranscript.turns = function useTranscriptTurns(store: ThreadStore | null) { return useSlice(store, "turns"); };
+/** One primitive fact of a leased store's turns; re-renders only when that fact changes, not on every transcript event. */
+useTranscript.turnsFact = function useTranscriptTurnsFact<Fact extends string | number | boolean | null>(
+  store: ThreadStore | null,
+  derive: (turns: ThreadStoreState["turns"]) => Fact,
+): Fact {
+  const subscribe = useCallback((listener: () => void) => store?.subscribe("turns", listener) ?? (() => {}), [store]);
+  const read = () => derive(store?.getSlice("turns") ?? EMPTY_THREAD_STORE_STATE.turns);
+  return useSyncExternalStore(subscribe, read, read);
+};
 useTranscript.moments = function useTranscriptMoments(store: ThreadStore | null) { return useSlice(store, "moments").moments; };
 useTranscript.approvals = function useTranscriptApprovals(store: ThreadStore | null) { return useSlice(store, "approvals"); };
 

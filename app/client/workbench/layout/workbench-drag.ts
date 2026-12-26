@@ -1,12 +1,12 @@
 /*
  * Exports:
  * - WORKBENCH_*_DROP_TARGET_ID: shared accepted-target identifiers for thread ordering, priority, row actions, thread reference drops,
- *   new-thread seeding, composer text insertion, and files dropped in from outside the app.
+ *   new-thread seeding, composer text insertion, files dropped in from outside the app, and views opening in a thread's dock.
  * - WORKBENCH_REFERENCE_DROP_TARGET_IDS: every target a dragged reference may land on.
  * - WorkbenchThreadDragAction/WorkbenchThreadDragPreview: icon-led action context for the cursor ghost.
  * - WorkbenchDraggedReference: a composer reference that can leave its thread: feedback with its daemon, update issues, and todos.
  * - WorkbenchThreadDragSection/WorkbenchThreadRowDragPayload/WorkbenchReferenceDragPayload/WorkbenchFilesDragPayload/WorkbenchDragPayload:
- *   drag payloads for threads, folders, references, bare thread identities, vis story and question titles, and OS files.
+ *   drag payloads for threads, folders, references, bare thread identities, vis story and question titles, project files, picked file lines, and OS files.
  * - isWorkbenchThreadRowDragPayload/isWorkbenchReferenceDragPayload/isWorkbenchFilesDragPayload/canMoveWorkbenchThreadRowToSection:
  *   classify drags and offer only placements the dragged row may take.
  * - workbenchDragThreadId: the existing thread a payload names, if any.
@@ -19,6 +19,7 @@ import type { WorkbenchThreadDisplaySection } from "workbench-shared/workbench/t
 import type { ThreadDisplayKey } from "workbench-shared/workbench/identity";
 import type { WorkbenchThreadPriority, WorkbenchThreadTarget } from "workbench-shared/workbench/thread/thread-state";
 import { visReferenceText, type VisReference } from "workbench-shared/workbench/vis/vis-contract";
+import { FileLineRanges } from "../file/file-line-ranges";
 
 export const WORKBENCH_THREAD_ORDER_DROP_TARGET_ID = "workbench/thread-order";
 export const WORKBENCH_THREAD_PRIORITY_DROP_TARGET_ID = "workbench/thread-priority";
@@ -27,6 +28,7 @@ export const WORKBENCH_THREAD_REFERENCE_DROP_TARGET_ID = "workbench/thread-refer
 export const WORKBENCH_NEW_THREAD_DROP_TARGET_ID = "workbench/new-thread";
 export const WORKBENCH_COMPOSER_TEXT_DROP_TARGET_ID = "workbench/composer-text";
 export const WORKBENCH_FILE_DROP_TARGET_ID = "workbench/files";
+export const WORKBENCH_DOCK_DROP_TARGET_ID = "workbench/dock";
 export const WORKBENCH_REFERENCE_DROP_TARGET_IDS = [WORKBENCH_THREAD_REFERENCE_DROP_TARGET_ID, WORKBENCH_NEW_THREAD_DROP_TARGET_ID] as const;
 export type WorkbenchThreadDragAction =
   | "attach" | "feedback" | "folder" | "issue" | "main" | "mention" | "newThread" | "pinned" | "snoozed" | "todo" | "wait";
@@ -76,6 +78,17 @@ export type WorkbenchDragPayload =
     readonly type: "vis-reference";
   }
   | {
+    /** A project file dragged from its pill or link, opened as a tab where it lands, such as a thread's dock. */
+    readonly path: string;
+    readonly projectId: string | null;
+    readonly type: "file-view";
+  }
+  | {
+    /** Lines picked in a diff, dropped into text as file links. */
+    readonly lines: FileLineRanges;
+    readonly type: "file-lines";
+  }
+  | {
     /** Files dragged in from outside the app. The browser hides them until drop, so hover payloads carry an empty list. */
     readonly count: number;
     readonly files: readonly File[];
@@ -103,9 +116,10 @@ export function workbenchDragThreadId(payload: WorkbenchDragPayload | null): str
   return isWorkbenchThreadRowDragPayload(payload) && payload.target.kind === "provider" ? payload.target.threadId : null;
 }
 
-/** What dropping the payload into text inserts: a thread's id, or a vis reference; null for payloads text cannot take. */
+/** What dropping the payload into text inserts: a thread's id, a vis reference or picked file lines; null for payloads text cannot take. */
 export function workbenchDragText(payload: WorkbenchDragPayload | null): string | null {
   if (payload?.type === "vis-reference") return visReferenceText(payload.reference);
+  if (payload?.type === "file-lines") return FileLineRanges.text(payload.lines);
   return workbenchDragThreadId(payload);
 }
 

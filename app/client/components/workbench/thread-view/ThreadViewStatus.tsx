@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default ThreadViewStatus: the shown thread's status row (live verb, git arc work, vis, skills, network access, todos and feedback, with
+ * - default ThreadViewStatus: the shown thread's status row (live verb, git arc work, skills, network access, todos and feedback, with
  *   its Git arc panel opened while the live turn waits for proposal acceptance) and its error card.
  */
 "use client";
@@ -8,10 +8,8 @@
 import { useContext, useMemo } from "react";
 
 import type { WorkbenchSkillSummary } from "workbench-shared/types";
-import { ThreadReferenceSchema } from "workbench-shared/workbench/identity";
 import type { WorkbenchThreadRouteTarget } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkspaceFileLinkRoot } from "../../../workbench/markdown/markdown-links";
-import useWorkspaceObservation from "../../../workbench/app/use-workspace-observation";
 import { useProject } from "../use-projects";
 import { useThread } from "../use-thread";
 import { useTranscript } from "../use-transcript";
@@ -59,16 +57,6 @@ export default function ThreadViewStatus ({
   const activeThread = active.head;
   const turns = useTranscript.turns(active.store);
   const { pending: pendingUserInputRequest } = useThread.questionnaire(active.store);
-  const visQuery = useMemo(() => ({ kind: "threadVis" as const, threadId: ThreadReferenceSchema.parse(threadId) }), [threadId]);
-  const vis = useWorkspaceObservation(workspace, visQuery).value?.data ?? null;
-  const visActions = useMemo(() => ({
-    onEnd: (sessionId: string) => { void daemon?.threads.vis.end({ threadId, sessionId }).catch((error: unknown) => console.error("Ending the vis session failed.", error)); },
-    // The card reports a change that was not saved, so a failure reaches the user there.
-    onControl: async (sessionId: string, controlId: string, value: string) => {
-      if (!daemon) throw new Error("Workbench is not connected.");
-      await daemon.threads.vis.control({ threadId, sessionId, controlId, value });
-    },
-  }), [threadId, daemon]);
 
   const usesSqlTranscript = Boolean(activeThread && !activeThread.isDraft);
   const isDraftThreadView = Boolean(activeThread?.isDraft);
@@ -138,7 +126,6 @@ export default function ThreadViewStatus ({
             await daemon.mcpServers.update({ action: "pauseSubscription", subscription: subscription.id, paused });
           },
         } : null}
-        vis={!isDraftThreadView && vis?.sessions.length ? { sessions: vis.sessions, ...visActions } : null}
         todos={entry && !isDraftThreadView ? {
           goal: active.head?.goal?.objective ?? null,
           todos: headTodos ?? [],

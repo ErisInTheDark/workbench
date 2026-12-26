@@ -4,7 +4,7 @@
  */
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 
 import type {
     ThreadPayload,
@@ -53,6 +53,7 @@ import {
 import useMediaQuery from "../workbench/dom/layout/use-media-query";
 import { createProjectFileLinkRoots } from "../workbench/markdown/project-file-link-roots";
 import { useWorkbenchProjectNavigation } from "../workbench/navigation/use-workbench-project-navigation";
+import useOpenInThreadDock from "../workbench/navigation/use-open-in-thread-dock";
 import { useWorkbenchTabs } from "../workbench/navigation/use-workbench-tabs";
 import { useWorkbenchRoute, useWorkbenchRouteIntent } from "../workbench/navigation/use-workbench-route";
 import { useWorkbenchRouteContext } from "../workbench/navigation/use-workbench-route-context";
@@ -84,7 +85,8 @@ import WorkbenchSvgFileView from "./workbench/svg/WorkbenchSvgFileView";
 import WorkbenchShellTabs from "./workbench/shell-tabs/WorkbenchShellTabs";
 import MobilePaneTrack from "./workbench/MobilePaneTrack";
 import useMobileShellHeader from "./workbench/use-mobile-shell-header";
-import WorkbenchMobileShellHeader from "./workbench/WorkbenchMobileShellHeader";
+import type MobileShellHeaderVisibilityController from "./workbench/MobileShellHeaderVisibilityController";
+import WorkbenchShellHeader from "./workbench/WorkbenchShellHeader";
 import WorkbenchStatsView from "./workbench/stats/WorkbenchStatsView";
 import { resolveStatsProjectScope } from "./workbench/stats/stats-project-scope";
 import type DraftSessionController from "./workbench/thread-view/DraftSessionController";
@@ -99,6 +101,7 @@ import type { PresentationDraftReference } from "workbench-shared/state/workbenc
 import ThreadHeaderActionsContext from "./workbench/thread-view/ThreadHeaderActionsContext";
 import ThreadScrollViewport from "./workbench/thread-view/ThreadScrollViewport";
 import ThreadView from "./workbench/thread-view/ThreadView";
+import ThreadViewDock from "./workbench/thread-view/ThreadViewDock";
 import type { ThreadMachineSettings } from "./workbench/thread-view/ThreadViewComposer";
 import { useWorkbenchClientMount } from "./workbench/use-workbench-client";
 import { useProjects } from "./workbench/use-projects";
@@ -107,7 +110,6 @@ import { parseProjectQualifiedThreadDisplayKey } from "workbench-shared/workbenc
 import { useWorkbenchClientStateController } from "./workbench/workbench-client-state-context";
 import { WorkbenchExplorerContext } from "./workbench/explorer/workbench-explorer-context";
 import {
-    BackArrowIcon,
     SidebarCollapseIcon,
     SidebarExpandIcon,
 } from "./workbench/workbench-icons";
@@ -385,15 +387,15 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
     daemonId: browseLocation?.daemonId,
     projectId: browseProjectId,
   }), [browseDaemon, browseLocation?.daemonId, browseProjectId]);
-  const fileOpenPolicyFor = useSettings.fileOpenPolicy(workbenchClient);
+  const openInThreadDock = useOpenInThreadDock();
   const fileActions = useFileActions({
-    policyFor: fileOpenPolicyFor,
     browseLocation,
     currentProjectId: explorer.currentProjectId,
     defaultDaemon: controls?.daemon ?? null,
     hrefFor: projectHref,
     logicalProjects: logicalProjects,
-    navigateToRoute,
+    // With a thread showing, a file opens in its dock; otherwise it takes the main pane.
+    navigateToRoute: fileRoute => { if (!openInThreadDock(fileRoute)) navigateToRoute(fileRoute); },
     onInvalidLocation: onInvalidFileLocation,
     route,
     selectedDaemon: selectedDaemon ?? null,
@@ -799,6 +801,61 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
     surfaceKey: `${threadSurfaceKey}\0${selectedThreadIdForView}\0${activeFilePath}`,
   });
 
+  /** The shell header over every view; a thread's dock adds its phone tab row and moves its scroll motion to the dock. */
+  const shellHeader = (shell?: { below?: ReactNode; dockToggle?: boolean; visibility?: MobileShellHeaderVisibilityController }) => (
+    <WorkbenchShellHeader
+      actionsRef={setThreadHeaderActions}
+      below={shell?.below}
+      dockToggle={shell?.dockToggle}
+      hidden={!shouldShowShellHeader}
+      onBack={isMobile && mobilePane === "editor" ? () => {
+        if (mobilePaneSlideRef.current) mobilePaneSlideRef.current("sidebar");
+        else window.history.pushState({ workbench: true }, "", mobileSidebarHref(window.location));
+      } : null}
+      sidebarCollapsed={isEffectiveDesktopSidebarCollapsed}
+      tabs={<WorkbenchShellTabs className="flex-1" fallback={newThreadRoute} />}
+      textSize={<WorkbenchZoomButton
+        key={fontSizeScopeKey}
+        label="Editor text size"
+        disabled={!shouldShowShellHeader || activeSettings.unavailable("editorFontSize")}
+        min={MIN_EDITOR_FONT_SIZE}
+        max={MAX_EDITOR_FONT_SIZE}
+        value={activeSettings.get("editorFontSize")}
+        onPreview={previewEditorFontSize}
+        onChange={updateEditorFontSize}
+      />}
+      visibility={shell?.visibility ?? mobileShellHeader.visibility}
+    />
+  );
+  type PaneViewport = Parameters<ComponentProps<typeof ThreadViewDock>["thread"]>[0]["viewport"];
+  /**
+   * The main pane's scroller. A thread view sits in its dock's thread column, inside the thread's own daemon and folder,
+   * so the dock's files and git views belong to the thread too.
+   */
+  const renderMainPane = (pane: (header: ReactNode, viewport: PaneViewport | null) => ReactNode) => showThreadView ? (
+    <WorkbenchDaemonClientContext.Provider value={selectedDaemon ?? null}>
+    <WorkbenchDaemonAssetOriginContext.Provider value={selectedAssetSource}>
+    <FileScopeContext.Provider value={threadFileScope}>
+    <WorkbenchWorkingTreeProvider
+      projectId={threadProjectId}
+      sourceDaemon={selectedDaemon}
+      sourceDaemonId={routeThreadContext?.daemonId ?? routeDraftContext?.daemonId ?? null}
+    >
+      <ThreadViewDock
+        header={shellHeader}
+        projectId={threadProjectId}
+        projectRootPath={threadProjectRootPath}
+        target={route.threadTarget?.kind === "subagent"
+          ? { kind: "provider", threadId: route.threadTarget.parentThreadId } : route.threadTarget}
+        thread={chrome => pane(chrome.header, chrome.viewport)}
+        threadViewportRef={directThreadScrollViewportRef}
+      />
+    </WorkbenchWorkingTreeProvider>
+    </FileScopeContext.Provider>
+    </WorkbenchDaemonAssetOriginContext.Provider>
+    </WorkbenchDaemonClientContext.Provider>
+  ) : pane(shellHeader(), null);
+
   return (
     <HoldConfirmModeContext.Provider value={globalSettings.get("confirmHolds")}>
     <ThreadViewKeysContext.Provider value={threadViewKeys}>
@@ -881,61 +938,18 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
               `}
             >
               <ThreadHeaderActionsContext.Provider value={threadHeaderActions}>
+              {renderMainPane((header, viewport) => (
               <ThreadScrollViewport
+                // A stable ref: a new one each render re-attaches the scroller, which pins it to the bottom.
                 ref={directThreadScrollViewportRef}
                 className="h-full"
                 contentClassName="flex flex-col"
                 enabled={showThreadView}
-                onScrollIntent={mobileShellHeader.onScrollIntent}
-                onTouchActivityChange={mobileShellHeader.onTouchActivity}
+                onScrollIntent={viewport?.onScrollIntent ?? mobileShellHeader.onScrollIntent}
+                onTouchActivityChange={viewport?.onTouchActivityChange ?? mobileShellHeader.onTouchActivity}
                 resetKey={`${threadSurfaceKey}:${getThreadViewInstanceKey(selectedThreadIdForView || activeThreadId)}`}
               >
-              <WorkbenchMobileShellHeader
-                className={`
-              sticky top-0 z-10 transform-gpu py-3 transition-[translate,opacity] duration-200 ease-out will-change-translate motion-reduce:transition-none -mx-(--main-pad-x) pl-5 pr-5 md:pr-6 ${isEffectiveDesktopSidebarCollapsed ? "md:pl-20" : "md:pl-11"}
-              md:translate-y-0 md:opacity-100
-            `}
-                hidden={!shouldShowShellHeader}
-                visibility={mobileShellHeader.visibility}
-              >
-                {/* On desktop the fade stops short of the left edge so the page's top-left glow shows through. */}
-                <div
-                  aria-hidden="true"
-                  className={`
-                    pointer-events-none absolute inset-0 -z-10 md:backdrop-blur-none
-                    bg-[linear-gradient(to bottom, var(--app-bg-solid) calc(100% - var(--spacing) * 6), transparent)]
-                    md:[mask-image:linear-gradient(to right, transparent, black calc(var(--spacing) * 20))]
-                  `}
-                />
-                <div className="flex items-center gap-2">
-                  <IconButton
-                    type="button"
-                    label="Back to file explorer"
-                    display="hover-border"
-                    hidden={!isMobile || mobilePane !== "editor"}
-                    className="shrink-0 md:hidden"
-                    onClick={() => {
-                      if (mobilePaneSlideRef.current) mobilePaneSlideRef.current("sidebar");
-                      else window.history.pushState({ workbench: true }, "", mobileSidebarHref(window.location));
-                    }}
-                  >
-                    <BackArrowIcon size={20} />
-                    <span className="sr-only">Back to file explorer</span>
-                  </IconButton>
-                  <WorkbenchShellTabs className="flex-1" fallback={newThreadRoute} />
-                  <WorkbenchZoomButton
-                    key={fontSizeScopeKey}
-                    label="Editor text size"
-                    disabled={!shouldShowShellHeader || activeSettings.unavailable("editorFontSize")}
-                    min={MIN_EDITOR_FONT_SIZE}
-                    max={MAX_EDITOR_FONT_SIZE}
-                    value={activeSettings.get("editorFontSize")}
-                    onPreview={previewEditorFontSize}
-                    onChange={updateEditorFontSize}
-                  />
-                  <span ref={setThreadHeaderActions} className="contents" />
-                </div>
-              </WorkbenchMobileShellHeader>
+              {header}
 
               <section
                 className={`
@@ -945,14 +959,6 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
                 aria-busy={isSelectionPending}
               >
                 {showThreadView ? (
-                  <WorkbenchDaemonClientContext.Provider value={selectedDaemon ?? null}>
-                  <WorkbenchDaemonAssetOriginContext.Provider value={selectedAssetSource}>
-                    <FileScopeContext.Provider value={threadFileScope}>
-                    <WorkbenchWorkingTreeProvider
-                      projectId={threadProjectId}
-                      sourceDaemon={selectedDaemon}
-                      sourceDaemonId={routeThreadContext?.daemonId ?? routeDraftContext?.daemonId ?? null}
-                    >
                     <div className="relative h-full"
                       data-thread-daemon-id={routeOwnerMetadata?.daemonId ?? routeLaunchLocation?.daemonId}
                       data-thread-project-id={routeOwnerMetadata?.projectId ?? routeLaunchLocation?.projectId}>
@@ -1009,10 +1015,6 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
                       viewInstanceKey={threadViewInstanceKey}
                     />
                     </div>
-                    </WorkbenchWorkingTreeProvider>
-                    </FileScopeContext.Provider>
-                  </WorkbenchDaemonAssetOriginContext.Provider>
-                  </WorkbenchDaemonClientContext.Provider>
                 ) : null}
                 {showSettingsView ? (
                   <WorkbenchSettingsView
@@ -1088,7 +1090,6 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
                 ) : null}
                 {showSvgFileView ? (
                   <WorkbenchSvgFileView
-                    controls={controls}
                     location={svgFileLocation}
                     path={route.filePath}
                     route={route}
@@ -1103,6 +1104,7 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
                 ) : null}
               </section>
               </ThreadScrollViewport>
+              ))}
               </ThreadHeaderActionsContext.Provider>
             </main>
           </MobilePaneTrack>
