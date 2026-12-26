@@ -1,13 +1,14 @@
 /*
  * Default export:
- * - WorkbenchBrowserApp: own the app-wide stats store and delegated tooltips, and select the ordinary Workbench SPA (inside its drag, search and composer profile owners) or chrome-free
- *   thread rendering surface from browser location.
+ * - WorkbenchBrowserApp: own the app-wide stats store and delegated tooltips, and select the ordinary Workbench SPA (inside its drag, search and composer profile owners), a chrome-free
+ *   thread rendering surface or a thread replay from browser location.
  */
 import { useEffect, useLayoutEffect, useState } from "react";
 
 import DelegatedTooltips from "./components/ui/DelegatedTooltips.tsx";
 import AgentThreadViewer from "./components/workbench/thread-view/AgentThreadViewer.tsx";
 import ThreadRenderLab from "./components/workbench/thread-view/ThreadRenderLab.tsx";
+import ThreadReplayPage from "./components/workbench/thread-replay/ThreadReplayPage.tsx";
 import Workbench from "./components/workbench.tsx";
 import WorkbenchClientStateProvider from "./components/workbench/WorkbenchClientStateProvider.tsx";
 import WorkbenchDragProvider from "./components/workbench/drag/WorkbenchDragProvider.tsx";
@@ -81,8 +82,8 @@ function useWorkbenchSafeAreaBottom() {
   }, []);
 }
 
-function threadIdFromPath(pathname: string) {
-  const match = /^\/agent\/thread\/([^/]+)\/?$/u.exec(pathname);
+function threadIdFromPath(pathname: string, prefix: "thread" | "thread-replay" = "thread") {
+  const match = new RegExp(`^/agent/${prefix}/([^/]+)/?$`, "u").exec(pathname);
   if (!match) return undefined;
   try {
     return decodeURIComponent(match[1]);
@@ -108,8 +109,11 @@ export default function WorkbenchBrowserApp({
   const [stats] = useState(() => new WorkbenchStatsStore(workspace));
   useEffect(() => () => stats.dispose(), [stats]);
   let content;
+  const replayThreadId = threadIdFromPath(pathname, "thread-replay");
   if (pathname === "/agent/thread-lab") {
     content = <ThreadRenderLab />;
+  } else if (replayThreadId) {
+    content = <ThreadReplayPage threadId={replayThreadId} />;
   } else if (pathname === "/agent/thread" || pathname.startsWith("/agent/thread/")) {
     content = <AgentThreadViewer initialThreadId={threadIdFromPath(pathname)} />;
   } else {
