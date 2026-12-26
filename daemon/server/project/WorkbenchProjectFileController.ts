@@ -3,8 +3,8 @@
  * - ProjectFileFact: observed disk contents, freshness and scoped failure.
  * - ProjectFileObservationOptions: injectable reads and watches for deterministic observation lifecycles.
  * - PROJECT_IMAGE_ROUTE: the daemon path serving a project image's disk or HEAD bytes.
- * - default WorkbenchProjectFileController: own text file reads (refusing files that are not text), writes, conflicts,
- *   demand-scoped disk observations and project image bytes.
+ * - default WorkbenchProjectFileController: own text file reads (refusing files that are not text, served as LF), writes
+ *   (keeping the file's line ending), conflicts, demand-scoped disk observations and project image bytes.
  */
 import fs from "node:fs/promises";
 import { watch } from "node:fs";
@@ -13,7 +13,7 @@ import path from "node:path";
 
 import { getHeadFileBytes, getHeadFileContent, getGitChanges } from "../lib/git";
 import { resolveProjectFilePath } from "../lib/project";
-import { decodeTextBytes } from "../lib/text-bytes";
+import { decodeTextBytes, lineEndingOf, toLf, withLineEnding } from "../lib/text-bytes";
 import { MAX_LOCAL_IMAGE_BYTES } from "../transcript/WorkbenchLocalImageController";
 import { imageMimeTypeForPath } from "workbench-shared/http/image-paths";
 import type { ChangeSummary, SaveConflictPayload } from "workbench-shared/types";
@@ -194,8 +194,8 @@ export default class WorkbenchProjectFileController {
     const content = decodeTextBytes(bytes);
     if (content === null) throw new Error(NOT_TEXT);
     return {
-      content,
-      headContent,
+      content: toLf(content),
+      headContent: headContent === null ? null : toLf(headContent),
       mtimeMs: Math.trunc(stats.mtimeMs),
       path: file.displayPath,
       projectId: project.id,
@@ -245,8 +245,9 @@ export default class WorkbenchProjectFileController {
       throw error;
     });
     if (before && !before.isFile()) throw new Error("The requested path is not a file.");
+    const current = before ? decodeTextBytes(await fs.readFile(file.absolutePath)) : "";
     // A tab holding stale text must never overwrite a file that is not text.
-    if (before && decodeTextBytes(await fs.readFile(file.absolutePath)) === null) throw new Error(NOT_TEXT);
+    if (current === null) throw new Error(NOT_TEXT);
     const actualMtimeMs = before ? Math.trunc(before.mtimeMs) : 0;
     if (before && !request.force && actualMtimeMs !== Math.trunc(request.expectedMtimeMs)) {
       return {
@@ -264,7 +265,8 @@ export default class WorkbenchProjectFileController {
     if (content === null) throw new Error("This file does not have a HEAD version to reset to.");
     if (typeof content !== "string") throw new Error("UTF-8 file content is required.");
     if (!before) await fs.mkdir(path.dirname(file.absolutePath), { recursive: true });
-    await fs.writeFile(file.absolutePath, content, "utf8");
+    // The app works in LF; the file keeps the line ending it has on disk (CRLF under autocrlf, say), as git would.
+    await fs.writeFile(file.absolutePath, withLineEnding(toLf(content), lineEndingOf(current)), "utf8");
     const [snapshot, after] = await Promise.all([
       this.snapshots.refreshAfterFileMutation(project.id),
       fs.stat(file.absolutePath),

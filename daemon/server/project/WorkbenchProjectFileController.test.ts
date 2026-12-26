@@ -215,6 +215,31 @@ test("reads open any text file and refuse files that are not text", async contex
   await assert.rejects(controller.read({ path: "latin1.txt", projectId }), /isn't a text file/u);
 });
 
+test("files read as LF and save in the line ending they already have", async context => {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-project-eol-");
+  context.after(() => temporary.dispose());
+  const root = temporary.path;
+  const projectId = fixtureIdentitySchemas.ProjectIdSchema.parse("project");
+  const project = { id: projectId, kind: "git" as const, root, rootPath: root, roots: [{ id: "project", name: "project", root, rootPath: root }] };
+  const controller = new WorkbenchProjectFileController(
+    { resolveProjectById: async () => project },
+    { refreshAfterFileMutation: async () => ({ changes: {} }) },
+  );
+  const save = async (relative: string, content: string) => {
+    const before = await fs.stat(path.join(root, relative)).catch(() => null);
+    await controller.write({
+      content, expectedMtimeMs: before ? before.mtimeMs : 0, force: !before, path: relative, projectId, resetToHead: false,
+    });
+    return fs.readFile(path.join(root, relative), "utf8");
+  };
+  await fs.writeFile(path.join(root, "windows.ts"), "one\r\ntwo\r\n");
+  await fs.writeFile(path.join(root, "unix.ts"), "one\ntwo\n");
+  assert.equal((await controller.read({ path: "windows.ts", projectId })).content, "one\ntwo\n");
+  assert.equal(await save("windows.ts", "one\ntwo\nthree\n"), "one\r\ntwo\r\nthree\r\n");
+  assert.equal(await save("unix.ts", "one\r\nthree\n"), "one\nthree\n");
+  assert.equal(await save("new.ts", "a\r\nb\n"), "a\nb\n");
+});
+
 test("project images serve their disk bytes, and a file with no HEAD version is not found", async context => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-project-image-");
   context.after(() => temporary.dispose());
