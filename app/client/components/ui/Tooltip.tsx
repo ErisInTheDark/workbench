@@ -269,8 +269,10 @@ export default function Tooltip({
     anchor.addEventListener("pointerenter", enter);
     anchor.addEventListener("pointerleave", leave);
     anchor.addEventListener("contextmenu", contextMenu);
-    // DelegatedTooltips mounts this on the hover that found the anchor, after its pointerenter already fired.
-    if (anchor.matches(":hover")) handlers.current.beginShowing();
+    // DelegatedTooltips mounts this on the hover that found the anchor, after its pointerenter already fired. `:hover`
+    // cannot confirm it: Chromium never sets it inside nested frames (vis previews); a pointer already gone is caught by
+    // the next mouse move.
+    handlers.current.beginShowing();
     return () => {
       anchor.removeEventListener("pointerenter", enter);
       anchor.removeEventListener("pointerleave", leave);

@@ -43,7 +43,7 @@ function FramedStage({ act, children, className, inert = false, name }: {
   return (
     <div className={`min-w-0 ${className}`}>
       <VisViewportFrame act={act} frameRef={useVisGradeStage(name)} inert={inert} title={name}>
-        <div className="p-4">{children}</div>
+        {children}
       </VisViewportFrame>
     </div>
   );

@@ -2,8 +2,8 @@
  * Exports:
  * - default VisViewportFrame: render real components inside an iframe that is their viewport: the page's styles, theme
  *   and React contexts carry in, while menus, tooltips, popovers and dialogs draw, clamp and dismiss inside it (it owns
- *   their document, a menu owner and tooltips), width media queries answer for its width, and the page's DOM checks
- *   accept its nodes and events. Its height follows its content unless given a size; `inert` makes it ignore every
+ *   their document, a menu owner and tooltips), width media queries answer for its width, and the page's code works on
+ *   its document as its own (frame-realms). Its height follows its content unless given a size; `inert` makes it ignore every
  *   input, and `act` puts it into one moment once its content stops growing. JS media checks still see the page.
  */
 "use client";
@@ -13,6 +13,7 @@ import { createPortal } from "react-dom";
 import DelegatedTooltips from "../ui/DelegatedTooltips";
 import { frameOwnerDocument, OwnerDocumentContext } from "../ui/owner-document";
 import WorkbenchContextMenuProvider from "../workbench/WorkbenchContextMenuProvider";
+import { registerFrameRealm } from "./frame-realms";
 
 /** Copies the page's styles and theme attributes into the frame, again whenever they change. */
 function mirrorPage(target: Document, fill: boolean) {
@@ -28,32 +29,6 @@ function mirrorPage(target: Document, fill: boolean) {
   observer.observe(document.head, { childList: true, subtree: true, characterData: true });
   observer.observe(document.documentElement, { attributes: true });
   return () => observer.disconnect();
-}
-
-const ordinaryHasInstance = Function.prototype[Symbol.hasInstance];
-let crossRealmInstanceof = false;
-
-/**
- * The page's code runs against the frame's nodes and events, whose classes come from the frame's window, so `instanceof Element`
- * would fail and real handlers would ignore them. Once a frame exists, the page's DOM classes also recognise their frame twins.
- */
-function recogniseFrameNodes() {
-  if (crossRealmInstanceof) return;
-  crossRealmInstanceof = true;
-  const page = window as unknown as Record<string, unknown>;
-  for (const name of Object.getOwnPropertyNames(window)) {
-    if (!/^(Node|Element|Document|Text|HTML\w*Element|SVG\w*Element|\w*Event)$/u.test(name) || typeof page[name] !== "function") continue;
-    Object.defineProperty(page[name], Symbol.hasInstance, {
-      configurable: true,
-      value(this: unknown, value: unknown) {
-        if (ordinaryHasInstance.call(this, value)) return true;
-        const frame = (value as { ownerDocument?: Document | null; view?: Window | null; target?: { ownerDocument?: Document } } | null);
-        const realm = (frame?.ownerDocument ?? frame?.target?.ownerDocument)?.defaultView as unknown as Record<string, unknown> | null | undefined;
-        const twin = realm && realm !== page ? realm[name] : null;
-        return typeof twin === "function" && ordinaryHasInstance.call(twin, value);
-      },
-    });
-  }
 }
 
 /** Animation frames the content height must hold still before `act` runs, so async mounts land first. */
@@ -116,13 +91,14 @@ export default function VisViewportFrame({ act, children, className = "", frameR
   const sized = Boolean(size);
   useEffect(() => {
     const target = frame.current?.contentDocument;
-    if (!target) return;
-    recogniseFrameNodes();
+    const view = target?.defaultView;
+    if (!target || !view) return;
+    const unregister = registerFrameRealm(view);
     const stop = mirrorPage(target, sized);
     if (touch) target.body.dataset.visCoarseTouch = "true";
     target.body.className = sized ? "m-0 h-full bg-canvas text-text" : "m-0 text-text";
     setOwner(target);
-    return stop;
+    return () => { stop(); unregister(); };
   }, [sized, touch]);
   // Chromium keeps focus working inside an inert frame's document, and a focused frame blurs on the page's next press,
   // closing whatever menu a state opened; an inert body inside freezes it for real.
