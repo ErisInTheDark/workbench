@@ -195,7 +195,7 @@ test("older children remain listable and name-addressable before settled history
     reservationId: randomUUID(), parentThreadId: callerThreadId, projectId: testProjectIds.workbench,
     cwd, name: "Mimi", title: "Previous work", profileId: profile().id,
     profileName: profile().name, createdAt: 1, updatedAt: 1,
-  });
+  }, { kind: "given" });
   const historical = { ...reserved, threadId: historicalId };
   await store.replace(callerThreadId, reservationId, historical);
   const writeState = (record: WorkbenchSubagentRelationship, settled: boolean) => {
@@ -215,7 +215,7 @@ test("older children remain listable and name-addressable before settled history
     fixture.database.admitThread(testProjectIds.workbench, threadId);
     const { reservationId: id, ...metadata } = await store.reserve({
       ...reserved, reservationId: randomUUID(), name: `settled-${index}`, createdAt: index + 2,
-    });
+    }, { kind: "given" });
     const record = { ...metadata, threadId };
     await store.replace(callerThreadId, id, record);
     writeState(record, true);
@@ -248,7 +248,7 @@ test("older children remain listable and name-addressable before settled history
     id: 2, method: "workbench/subagent/list", params: { callerThreadId, cwd },
   });
   assert.deepEqual((listed.result as WorkbenchSubagentPage).subagents.map(record => record.threadId), [historicalId]);
-  assert.match((await create()).error?.message ?? "", /unsettled direct child/i);
+  assert.match((await create()).error?.message ?? "", /too close to/i);
   const stopByName = () => controller.handleRequest({
     id: 3, method: "workbench/subagent/stop", params: { callerThreadId, cwd, names: ["MIMI"] },
   });
@@ -262,7 +262,7 @@ test("older children remain listable and name-addressable before settled history
     threadId: childThreadId,
     subagentIdentities: [{ directSubagentIndex: identity.directSubagentIndex, name: "mimi", parentThreadId: callerThreadId, threadId: childThreadId }],
   } });
-  assert.match((await create()).error?.message ?? "", /unsettled direct child/i);
+  assert.match((await create()).error?.message ?? "", /too close to/i);
   const stoppedChild = await stopByName();
   assert.deepEqual(stoppedChild.result, { subagentIdentities: [{ ...identity, name: "mimi", parentThreadId: callerThreadId, threadId: childThreadId }] });
   assert.deepEqual(stopped, [historicalId, childThreadId]);

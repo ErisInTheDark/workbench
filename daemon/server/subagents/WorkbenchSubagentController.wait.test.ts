@@ -476,7 +476,7 @@ test("multiplexed wait immediately prefers questionnaires, then inactive turns",
   for (const record of [inactive, waiting]) {
     const { threadId: _threadId, directSubagentIndex: _index, ...metadata } = record;
     const reservationId = randomUUID();
-    const reservation = await subagentStore.reserve({ ...metadata, reservationId });
+    const reservation = await subagentStore.reserve({ ...metadata, reservationId }, { kind: "given" });
     await subagentStore.replace(callerThreadId, reservationId, { ...record, directSubagentIndex: reservation.directSubagentIndex });
   }
   const client = new FakeProvider(cwd);

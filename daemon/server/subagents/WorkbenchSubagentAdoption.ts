@@ -192,7 +192,7 @@ export default class WorkbenchSubagentAdoption {
     const reserved = await this.ports.store.reserve({
       createdAt: child.createdAt, cwd: child.cwd, name: chosen, parentThreadId, profileId: child.profileId,
       profileName: child.profileName, projectId: parent.projectId, reservationId, title: child.title, updatedAt: this.now(),
-    });
+    }, { kind: "given" });
     return { reservationId, name: chosen, directSubagentIndex: reserved.directSubagentIndex, local };
   }
 

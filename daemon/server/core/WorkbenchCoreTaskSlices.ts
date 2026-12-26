@@ -66,7 +66,10 @@ export default function createWorkbenchCoreTaskSlices(ports: {
       create: async ({ parentThreadId, cwd, profileId, name, title, message }) => {
         const response = await ports.subagents.handleRequest({
           jsonrpc: "2.0", id: null, method: "workbench/subagent/create",
-          params: { callerThreadId: parentThreadId, cwd, profileId, name, title, message, userVisibleSimpleVersion: `The user started ${name} on a task slice.` },
+          params: {
+            callerThreadId: parentThreadId, cwd, profileId, name, title, message, taskSliceRun: true,
+            userVisibleSimpleVersion: "The user started a subagent on a task slice.",
+          },
         });
         if (response.error) throw new Error(response.error.message);
         const result = response.result as { threadId?: unknown } | undefined;

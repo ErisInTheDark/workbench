@@ -522,9 +522,9 @@ export default class WorkbenchSubagentController {
     return { text: renderSubagentProfilesOutput(profiles, usage, { all }) };
   }
 
-  private buildPromptContext(name: string, workbenchOrigin: string | undefined): WorkbenchMessageContext {
+  private buildPromptContext(name: string | null, workbenchOrigin: string | undefined): WorkbenchMessageContext {
     return {
-      subagentName: name,
+      ...(name === null ? {} : { subagentName: name }),
       workbenchOrigin: workbenchOrigin ?? null,
       workflowIds: ["subagent"],
     };
@@ -536,7 +536,9 @@ export default class WorkbenchSubagentController {
       throw new Error("Workbench subagents cannot create their own subagents.");
     }
     const template = params.template === true;
-    const name = requireAgentName(requiredString(params, "name"));
+    // A task slice's run carries Workbench's provisional name until it names itself, so that name never reaches its prompt.
+    const taskSliceRun = params.taskSliceRun === true;
+    const name = taskSliceRun ? requiredString(params, "name") : requireAgentName(requiredString(params, "name"));
     if (typeof params.folder === "string") {
       if (template && hasRecipientSelectors(requiredString(params, "message"))) {
         throw new Error("Template selectors resolve only for subagents in this folder; render them out of briefs sent with folder.");
@@ -552,9 +554,9 @@ export default class WorkbenchSubagentController {
     const userMessage = requiredString(params, "message");
     const userVisibleSimpleVersion = requiredString(params, "userVisibleSimpleVersion");
     const workbenchOrigin = typeof params.workbenchOrigin === "string" ? params.workbenchOrigin : undefined;
+    const promptName = taskSliceRun ? null : name;
     let result: { threadId: WorkbenchThreadId; [SUBAGENT_IDENTITIES_KEY]: WorkbenchSubagentIdentity[] } | null = null;
     const operation = this.createQueue.catch(() => undefined).then(async () => {
-      await this.assertChildNameFree(caller.callerThreadId, caller.project.id, name);
       const profile = (await this.profileStore.read()).profiles.find((candidate) => candidate.id === profileId);
       if (!profile) throw new Error("That profile does not exist.");
       const reservationId = randomUUID();
@@ -563,14 +565,14 @@ export default class WorkbenchSubagentController {
         createdAt: now, cwd: caller.cwd,
         name, parentThreadId: caller.callerThreadId, profileId: profile.id, profileName: profile.name,
         projectId: caller.project.id, reservationId, title, updatedAt: now,
-      });
+      }, taskSliceRun ? { kind: "given" } : { kind: "chosen", at: now });
       let childId: WorkbenchThreadId | null = null;
       try {
         const threads = this.provider(profile.harness).threads;
         const start = await threads.create({
           cwd: caller.cwd,
           profile: { kind: "profile", profileId: profile.id, settings: copyComposerSettings(profile) },
-          context: this.buildPromptContext(name, workbenchOrigin),
+          context: this.buildPromptContext(promptName, workbenchOrigin),
         });
         childId = await this.publicThreadId(ThreadReferenceSchema.parse(start.id), caller.project.id);
         const startedAt = Date.now();
@@ -580,7 +582,7 @@ export default class WorkbenchSubagentController {
         await this.onRelationshipCommitted(record);
         await threads.rename(childId, title);
         await this.inbox.agentTurn(childId, {
-          cwd: caller.cwd, context: this.buildPromptContext(name, workbenchOrigin),
+          cwd: caller.cwd, context: this.buildPromptContext(promptName, workbenchOrigin),
           message: {
             message: userMessage,
             senderName: PARENT_AGENT_NAME,
@@ -617,14 +619,6 @@ export default class WorkbenchSubagentController {
     return (await this.subagentStore.list({ projectId })).subagents.some(record => record.threadId === threadId);
   }
 
-  private async assertChildNameFree(parentThreadId: WorkbenchThreadId, projectId: ProjectId, name: string) {
-    const relationships = await this.subagentStore.list({ parentThreadId, projectId });
-    const sameName = relationships.subagents.filter((relationship) => relationship.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase());
-    for (const relationship of sameName) {
-      if (await this.holdsName(relationship)) throw new Error(`An unsettled direct child already owns the name ${relationship.name}.`);
-    }
-  }
-
   /** Remote children's settlement is recorded on their relationship; local ones read lifecycle here. */
   private async holdsName(record: WorkbenchSubagentRelationship) {
     if (record.location) return record.location.settledAt === null;
@@ -649,7 +643,6 @@ export default class WorkbenchSubagentController {
       if (await this.isManagedCaller(projectId, parentThreadId)) {
         throw new Error("This thread is a subagent, and subagents can't have their own.");
       }
-      await this.assertChildNameFree(parentThreadId, projectId, name);
       let senderHost: string | null = null;
       if (child?.bindings.length && child.projectId === projectId) {
         const { title, profileId, profileName } = await adoptablePromotedThread(
@@ -658,7 +651,7 @@ export default class WorkbenchSubagentController {
         const reservationId = randomUUID();
         const { reservationId: _reservationId, ...metadata } = await this.subagentStore.reserve({
           createdAt: now, cwd, name, parentThreadId, profileId, profileName, projectId, reservationId, title, updatedAt: now,
-        });
+        }, { kind: "given" });
         const record = { ...metadata, threadId: childThreadId };
         await this.subagentStore.replace(parentThreadId, reservationId, record);
         await this.onRelationshipCommitted(record);

@@ -15,8 +15,6 @@ import {
 } from "workbench-shared/workbench/thread/thread-task-slice";
 import type { TaskSliceCommand } from "../database/task-slice/WorkbenchTaskSliceStore";
 
-const RUN_NAMES = ["Wren", "Moss", "Juniper", "Pip", "Fern", "Sorrel", "Briar", "Hazel", "Linden", "Rowan"];
-
 function letterSequence(index: number) {
   let suffix = "";
   for (let value = index; ; value = Math.floor(value / 26) - 1) {
@@ -25,11 +23,10 @@ function letterSequence(index: number) {
   }
 }
 
-function runName(taken: ReadonlySet<string>) {
-  const preferred = RUN_NAMES.find(candidate => !taken.has(candidate.toLocaleLowerCase()));
-  if (preferred) return preferred;
+/** A run's provisional name until it names itself; the space keeps it from ever being one an agent could choose. */
+function provisionalRunName(taken: ReadonlySet<string>) {
   for (let index = 0; ; index++) {
-    const candidate = `Run${letterSequence(index)}`;
+    const candidate = `Run ${letterSequence(index)}`;
     if (!taken.has(candidate.toLocaleLowerCase())) return candidate;
   }
 }
@@ -144,7 +141,7 @@ export default class WorkbenchTaskSliceController {
       await this.#write(owner.threadId, { kind: "setRun", threadId: owner.threadId, sliceId, runThreadId: null });
     }
     const taken = await this.ports.runs.unsettledNames(owner.threadId, owner.projectId);
-    const name = runName(taken);
+    const name = provisionalRunName(taken);
     const runThreadId = await this.ports.runs.create({
       parentThreadId: owner.threadId, cwd: owner.cwd, profileId: input.profileId, name, title: slice.title,
       message: renderRunBrief(input.brief, slice.claims),

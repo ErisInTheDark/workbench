@@ -42,7 +42,7 @@ import WorkbenchClaimStatsController from "./WorkbenchClaimStatsController";
 import WorkbenchRunStatsCommandController from "./WorkbenchRunStatsCommandController";
 import WorkbenchToolStatsCommandController from "./WorkbenchToolStatsCommandController";
 import WorkbenchFeedbackCommandController from "./WorkbenchFeedbackCommandController";
-import WorkbenchThreadStateCommandController from "./WorkbenchThreadStateCommandController";
+import WorkbenchThreadStateCommandController, { readThreadAgentName } from "./WorkbenchThreadStateCommandController";
 import WorkbenchThreadFinderController from "./WorkbenchThreadFinderController";
 import WorkbenchDelegationController from "./WorkbenchDelegationController";
 import { createDelegationPorts } from "./delegation-ports";
@@ -349,8 +349,8 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       readAgentName: async (threadId) => {
         const identity = await heldThread(threadId);
         const entry = identity ? await threadState.controller.getCanonicalThreadEntry(identity.projectId, identity.threadId) : null;
-        if (entry?.entryKind === "subagent") return { kind: "subagent", name: entry.name };
-        return { kind: "topLevel", name: entry?.entryKind === "thread" ? entry.name ?? null : null };
+        const run = entry?.entryKind === "subagent" && await subagents.sealedRun(entry.parentThreadId, entry.threadId);
+        return readThreadAgentName(entry, run);
       },
       claimAgentName: async (threadId, candidates, currentName) => {
         const identity = await heldThread(threadId);

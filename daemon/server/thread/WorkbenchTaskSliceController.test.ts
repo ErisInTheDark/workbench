@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
 import { ProjectIdSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
+import { isChoosableAgentName } from "workbench-shared/workbench/thread/agent-name";
 import type { WorkbenchTaskSlice } from "workbench-shared/workbench/thread/thread-task-slice";
 import type { TaskSliceCommand } from "../database/task-slice/WorkbenchTaskSliceStore";
 import WorkbenchTaskSliceController from "./WorkbenchTaskSliceController";
@@ -74,15 +75,15 @@ test("the agent's own edits to held files are fenced until a run takes them, and
   assert.deepEqual(await controller.heldPaths(parent, [parser]), []);
 });
 
-test("run names stay letters-only after the preferred names are taken", async () => {
+test("runs start with distinct provisional names no agent could choose, so each still names itself", async () => {
   const { controller, events } = harness();
-  for (let index = 0; index < 11; index++) {
+  for (let index = 0; index < 28; index++) {
     const sliceId = await controller.create(parent, { title: `Slice ${index}`, brief: "Goal", claims: [] });
     await controller.start(parent, sliceId, { profileId: "gpt", brief: "Goal" });
   }
   const names = events.filter(event => event.startsWith("create ")).map(event => event.slice("create ".length));
-  assert.equal(names.length, 11);
-  for (const name of names) assert.match(name, /^\p{L}+$/u);
+  assert.equal(new Set(names).size, 28);
+  for (const name of names) assert.equal(isChoosableAgentName(name), false, name);
 });
 
 test("a run stays sealed with its claims after the user stops it; the next run starts only after it settles them back", async () => {
@@ -98,9 +99,9 @@ test("a run stays sealed with its claims after the user stops it; the next run s
   await controller.start(parent, sliceId, { profileId: "gpt", brief: "Goal" });
   assert.equal(await controller.sealedRun(parent, wren), false);
   assert.deepEqual(events, [
-    "create Wren", "transfer Wren src/parser.ts,src/transforms.ts", "forward Wren",
-    "stop Wren", "settle Wren",
-    "create Moss", "transfer Moss src/parser.ts,src/transforms.ts", "forward Moss",
+    "create Run A", "transfer Run A src/parser.ts,src/transforms.ts", "forward Run A",
+    "stop Run A", "settle Run A",
+    "create Run B", "transfer Run B src/parser.ts,src/transforms.ts", "forward Run B",
   ]);
 });
 
@@ -120,10 +121,10 @@ test("a run finishing resolves nothing; only the user's Done settles it and reso
   await controller.resolve(parent, sliceId, "doneByUser");
   const result = await wait;
   assert.equal(result.slice.state, "completed");
-  assert.equal(result.runName, "Wren");
+  assert.equal(result.runName, "Run A");
   assert.equal(events.at(-1), "attention ended");
-  assert.ok(events.includes("settle Wren"));
-  assert.ok(!events.includes("stop Wren"), "a finished run is not stopped again");
+  assert.ok(events.includes("settle Run A"));
+  assert.ok(!events.includes("stop Run A"), "a finished run is not stopped again");
   assert.equal(await controller.sealedRun(parent, wren), false);
 });
 
@@ -142,7 +143,7 @@ test("Done on a stopped run records the user's own completion; Drop stops a work
   await controller.resolve(parent, sliceId, "dropped");
   assert.equal((await wait).slice.state, "dropped");
   assert.equal(slices()[0]!.state, "dropped");
-  assert.deepEqual(events.slice(-2), ["stop Wren", "settle Wren"]);
+  assert.deepEqual(events.slice(-2), ["stop Run A", "settle Run A"]);
   assert.ok(!events.some(event => event.startsWith("attention")));
   await assert.rejects(controller.resolve(parent, sliceId, "doneByUser"), /already resolved/);
 });

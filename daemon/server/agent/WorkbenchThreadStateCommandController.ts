@@ -2,9 +2,11 @@
  * Exports:
  * - WorkbenchThreadStateCommandPorts: caller, workflow, stored settings, process document, turn transcript, title, status, agent
  *   name, identity guidance, open background questionnaire and scratch folder ports.
- * - WorkbenchThreadAgentName: the caller's kind and agent name, null until a top-level thread names itself.
+ * - WorkbenchThreadAgentName: who names the caller (itself: top-level threads and task slice runs; else its parent) and its
+ *   agent name, null until a self-naming thread names itself.
+ * - readThreadAgentName: a thread entry's naming role and name.
  * - default WorkbenchThreadStateCommandController: answer one thread_state call: file its proofs, refuse it while an unnamed
- *   top-level thread passes no names, a named one passes other names without its exact currentName, any new name breaks the
+ *   self-naming thread passes no names, a named one passes other names without its exact currentName, any new name breaks the
  *   chosen-name rule, or a titleless one passes
  *   no title, refuse its mode or status
  *   (also while background questionnaires are open, except re-entering the current mode) without applying anything else, or
@@ -21,7 +23,7 @@ import {
   describeCompactionRecovery, effectiveWorkflowMode, evaluateThreadStateTransition, gatedProofWindows, MODE_AFTER, readFiledProofs,
   type ThreadState, type WorkflowLedgerEntry, type WorkflowMode,
 } from "workbench-shared/workbench/thread/workflow-modes";
-import { AGENT_NAME_ERROR, isChoosableAgentName } from "workbench-shared/workbench/thread/agent-name";
+import { AGENT_NAME_CLASH_RULE, AGENT_NAME_ERROR, isChoosableAgentName } from "workbench-shared/workbench/thread/agent-name";
 import type { WorkbenchBackgroundQuestionnaire } from "workbench-shared/workbench/thread/thread-state";
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { WorkbenchThreadStateRequestSchema } from "../lib/workbench/commands/thread-state-command-definition";
@@ -30,20 +32,32 @@ import type { WorkbenchThreadAgentNameClaim } from "../database/thread-state/Wor
 
 interface WorkbenchThreadStateCaller { cwd: string; threadId: string }
 
-export interface WorkbenchThreadAgentName { kind: "topLevel" | "subagent"; name: string | null }
+export interface WorkbenchThreadAgentName { namedBy: "self" | "parent"; name: string | null }
+
+/** A thread's naming role from its entry; a task slice's run names itself, its Workbench-given provisional name being no name yet. */
+type AgentNamedEntry = { entryKind: "thread"; name?: string | undefined } | { entryKind: "subagent"; name: string } | { entryKind: "draft" };
+
+export function readThreadAgentName(entry: AgentNamedEntry | null, runsTaskSlice: boolean): WorkbenchThreadAgentName {
+  if (entry?.entryKind === "subagent") {
+    return runsTaskSlice
+      ? { namedBy: "self", name: isChoosableAgentName(entry.name) ? entry.name : null }
+      : { namedBy: "parent", name: entry.name };
+  }
+  return { namedBy: "self", name: entry?.entryKind === "thread" ? entry.name ?? null : null };
+}
 
 const sameName = (left: string, right: string) => left.toLocaleLowerCase() === right.toLocaleLowerCase();
 
 /** Why the call's naming cannot apply; empty when it can. */
 function namingRefusals(agent: WorkbenchThreadAgentName, { names, currentName }: Pick<ThreadState, "names" | "currentName">) {
-  if (agent.kind === "subagent") return names || currentName ? ["Subagents are named by their parent; leave out names and currentName."] : [];
+  if (agent.namedBy === "parent") return names || currentName ? ["Subagents are named by their parent; leave out names and currentName."] : [];
   // Names Workbench gives (an adopted "Little Joe") may hold spaces; names an agent picks may not.
   const unchoosable = names?.filter(name => !isChoosableAgentName(name) && !(agent.name && sameName(name, agent.name))) ?? [];
   if (unchoosable.length) return [`${AGENT_NAME_ERROR} Not allowed: ${unchoosable.map(name => JSON.stringify(name)).join(", ")}.`];
   if (agent.name === null) {
     if (currentName) return ["You have no name to rename yet; leave out currentName."];
     return names ? [] : [
-      "Name yourself first: pass names, at least 10 candidates; the first no other unsettled top-level thread on this daemon holds becomes your name.",
+      `Name yourself first: pass names, at least 10 candidates; the first not ${AGENT_NAME_CLASH_RULE} becomes your name.`,
     ];
   }
   if (currentName) {
@@ -56,14 +70,14 @@ function namingRefusals(agent: WorkbenchThreadAgentName, { names, currentName }:
 
 /** Why a titleless top-level thread cannot apply a call without supplying one; empty otherwise. */
 function titleRefusal(agent: WorkbenchThreadAgentName, currentTitle: string, suppliedTitle: string | undefined) {
-  return agent.kind === "topLevel" && !currentTitle && !suppliedTitle
+  return agent.namedBy === "self" && !currentTitle && !suppliedTitle
     ? ["Set your task title first: pass title while none is set."] : [];
 }
 
 function claimFailure(claim: WorkbenchThreadAgentNameClaim) {
   switch (claim.kind) {
     case "named": case "kept": return null;
-    case "taken": return "Names: other unsettled top-level threads on this daemon hold every candidate; pass at least 10 others.";
+    case "taken": return `Names: every candidate is ${AGENT_NAME_CLASH_RULE}; pass at least 10 others.`;
     case "locked": return `Names: your name is ${claim.name}; pass it as currentName to rename.`;
     case "subagent": return "Names: subagents are named by their parent.";
     case "missing": return "Names: this thread has no stored state yet; retry.";
@@ -183,7 +197,7 @@ export default class WorkbenchThreadStateCommandController {
     let failure: string | null = null;
     let assignedName: string | null = null;
     // Naming applies first, so a call whose candidates are all taken applies nothing else.
-    if (!refusals.length && state.names && agent.kind === "topLevel" && (agent.name === null || state.currentName)) {
+    if (!refusals.length && state.names && agent.namedBy === "self" && (agent.name === null || state.currentName)) {
       const claim = await this.ports.claimAgentName(threadId, state.names, state.currentName ?? null);
       failure = claimFailure(claim);
       if (claim.kind === "named") assignedName = claim.name;

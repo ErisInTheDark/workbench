@@ -40,7 +40,7 @@ async function fixture() {
     const { reservationId, ...reserved } = await store.reserve({
       parentThreadId: parent, reservationId: randomUUID(), projectId, cwd: "C:/project", name, title: `Task ${name}`,
       profileId: "profile", profileName: "reviewer", createdAt: 1, updatedAt: 1,
-    });
+    }, { kind: "given" });
     await store.replace(parent, reservationId, { ...reserved, threadId });
   };
   await add(lily, kiko, "Kiko");

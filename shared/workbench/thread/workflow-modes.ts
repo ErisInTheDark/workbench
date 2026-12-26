@@ -33,7 +33,7 @@
  * - gatedProofWindows: per gated checklist family, the proofs its modes count.
  */
 import { z } from "workbench-shared/schema";
-import { AGENT_NAME_RULE, WorkbenchAgentNameSchema } from "./agent-name.ts";
+import { AGENT_NAME_CLASH_RULE, AGENT_NAME_RULE, WorkbenchAgentNameSchema } from "./agent-name.ts";
 import { readWorkbenchDeferredCall } from "../mcp/mcp-server-settings.ts";
 import { conformToZodSchema } from "../zod-schema-conformer.ts";
 import {
@@ -71,7 +71,7 @@ export const ThreadStateSchema = z.object({
   names: z.array(WorkbenchAgentNameSchema).min(10)
     .refine(names => new Set(names.map(name => name.toLocaleLowerCase())).size === names.length, "Names must differ ignoring case.")
     .optional()
-    .describe(`Required on a top-level thread's first call, at least 10 candidates: the first no other unsettled top-level thread holds becomes your name; later it renames only with currentName. Subagents never pass it. Names are ${AGENT_NAME_RULE}.`),
+    .describe(`Required on a top-level thread's or task slice run's first call, at least 10 candidates: the first not ${AGENT_NAME_CLASH_RULE} becomes your name; later it renames only with currentName. Other subagents never pass it. Names are ${AGENT_NAME_RULE}.`),
   currentName: z.string().trim().min(1).optional()
     .describe("Your exact current name, to rename to the first free names candidate; rename only when the user asks."),
   processDocuments: z.array(z.string().trim().min(1)).optional()

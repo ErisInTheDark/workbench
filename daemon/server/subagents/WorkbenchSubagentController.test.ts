@@ -154,11 +154,7 @@ test("the user promotes only forwarded children not running a slice; promotion e
 test("taking back a promoted child relinks it under its parent and tells the parent", async () => {
   const parentThreadId = identitySchemas.WorkbenchThreadIdSchema.parse("parent");
   const childThreadId = identitySchemas.WorkbenchThreadIdSchema.parse("mira");
-  const sibling = (name: string, threadId: string): WorkbenchSubagentRelationship => ({
-    createdAt: 1, updatedAt: 1, cwd: "C:/repo", directSubagentIndex: 0, name, parentThreadId, projectId,
-    threadId: identitySchemas.WorkbenchThreadIdSchema.parse(threadId), profileId: "profile", profileName: "profile", title: name,
-  });
-  let relationships: WorkbenchSubagentRelationship[] = [];
+  const relationships: WorkbenchSubagentRelationship[] = [];
   let entries: Record<string, object> = {};
   const replaced: WorkbenchSubagentRelationship[] = [];
   const committed: string[] = [];
@@ -197,17 +193,6 @@ test("taking back a promoted child relinks it under its parent and tells the par
   const takeBack = () => controller.takeBack({ cwd: "C:/repo", name: "Mira", parentThreadId, childThreadId, projectId });
   try {
     entries = { parent: { ...topLevel, title: "Parent" }, mira: topLevel };
-    relationships = [sibling("Mira", "other-mira")];
-    entries["other-mira"] = { entryKind: "subagent", lifecycle: { settled: false } };
-    await assert.rejects(takeBack(), /already owns the name Mira/u);
-
-    const remoteMira = (settledAt: number | null) => ({
-      ...sibling("Mira", "remote-mira"), location: { daemonId: identitySchemas.DaemonIdSchema.parse("22222222-2222-4222-8222-222222222222"), hostname: "far", projectId, settledAt },
-    });
-    relationships = [remoteMira(null)];
-    await assert.rejects(takeBack(), /already owns the name Mira/u);
-    relationships = [sibling("Mira", "other-mira"), remoteMira(5)];
-    entries["other-mira"] = { entryKind: "subagent", lifecycle: { settled: true } };
     await takeBack();
     assert.deepEqual(replaced.map(({ threadId, name, parentThreadId: parent, directSubagentIndex }) => ({ threadId, name, parent, directSubagentIndex })),
       [{ threadId: childThreadId, name: "Mira", parent: parentThreadId, directSubagentIndex: 3 }]);
@@ -219,7 +204,6 @@ test("taking back a promoted child relinks it under its parent and tells the par
     entries.mira = { ...topLevel, lifecycle: { settled: true } };
     await assert.rejects(takeBack(), /settled/u);
     entries.mira = topLevel;
-    relationships = [];
     // The parent's role, not its relationship row, decides: a managed subagent holds no children, a forwarded one may.
     entries.parent = { entryKind: "subagent", forwarded: false, title: "Parent", lifecycle: { settled: false } };
     await assert.rejects(takeBack(), /subagents can't have their own/u);

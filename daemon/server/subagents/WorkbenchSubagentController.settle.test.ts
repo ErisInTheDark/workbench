@@ -53,7 +53,7 @@ async function createHarness() {
     };
     const { threadId: _threadId, directSubagentIndex: _directSubagentIndex, ...metadata } = relationship;
     const reservationId = randomUUID();
-    const reservation = await subagentStore.reserve({ ...metadata, reservationId });
+    const reservation = await subagentStore.reserve({ ...metadata, reservationId }, { kind: "given" });
     await subagentStore.replace(callerThreadId, reservationId, { ...relationship, directSubagentIndex: reservation.directSubagentIndex });
     children.set(threadId, { gitArc: null, hold: null, lifecycle: { kind: "working" }, refuseMutation: false });
   }

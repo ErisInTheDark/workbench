@@ -12,6 +12,7 @@ import WorkbenchSubagentRelationshipRepository from "./WorkbenchSubagentRelation
 import WorkbenchThreadStateRelationalRepository from "./WorkbenchThreadStateRelationalRepository";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
+import { SETTLED_AGENT_NAME_HOLD_MS } from "workbench-shared/workbench/thread/agent-name";
 
 const fixtureIdentityValues = {
   ProjectId: {
@@ -19,6 +20,9 @@ const fixtureIdentityValues = {
     "project": testProjectIds.project,
   },
 };
+
+const given = { kind: "given" } as const;
+const WEEK = SETTLED_AGENT_NAME_HOLD_MS;
 
 function fixture() {
   const database = new Database(":memory:");
@@ -47,7 +51,7 @@ function fixture() {
 test("cross-harness activation retains parent allocation and removing membership preserves thread history", () => {
   const { database, repository, reservation, parentThreadId, childThreadId, otherParentThreadId } = fixture();
   try {
-    const { reservationId, ...reserved } = repository.reserve(reservation);
+    const { reservationId, ...reserved } = repository.reserve(reservation, given);
     const active = { ...reserved, threadId: childThreadId, updatedAt: 2 };
     repository.activate(parentThreadId, reservationId, active);
     assert.deepEqual(repository.getOwned(parentThreadId, fixtureIdentityValues.ProjectId["project"], childThreadId), active);
@@ -60,7 +64,7 @@ test("cross-harness activation retains parent allocation and removing membership
       parentThreadId, nextDirectSubagentIndex: 1, relationships: [],
     });
     assert.ok(database.prepare("SELECT id FROM workbench_threads WHERE id = ?").get(childThreadId));
-    const next = repository.reserve({ ...reservation, reservationId: randomUUID() });
+    const next = repository.reserve({ ...reservation, reservationId: randomUUID() }, given);
     assert.equal(next.directSubagentIndex, 1);
     assert.deepEqual(database.pragma("foreign_key_check"), []);
   } finally {
@@ -71,10 +75,10 @@ test("cross-harness activation retains parent allocation and removing membership
 test("settled names can be reserved again without losing history or accepting live duplicates", () => {
   const { database, repository, reservation, parentThreadId, childThreadId } = fixture();
   try {
-    const { reservationId, ...reserved } = repository.reserve(reservation);
+    const { reservationId, ...reserved } = repository.reserve(reservation, given);
     const active = { ...reserved, threadId: childThreadId };
     repository.activate(parentThreadId, reservationId, active);
-    const reserveAgain = () => repository.reserve({ ...reservation, reservationId: randomUUID(), name: "LENA" });
+    const reserveAgain = () => repository.reserve({ ...reservation, reservationId: randomUUID(), name: "LENA" }, given);
     assert.throws(reserveAgain, /already in use/);
     const states = new WorkbenchThreadStateRelationalRepository(database);
     const writeState = (settled: boolean) => states.writeRecords([{
@@ -97,11 +101,51 @@ test("settled names can be reserved again without losing history or accepting li
   }
 });
 
+test("a chosen name refuses near names its parent's children hold live or settled within a week, here or elsewhere", () => {
+  const { database, repository, reservation, parentThreadId, childThreadId } = fixture();
+  try {
+    const at = 10 * WEEK;
+    const chosen = (name: string) => () => repository.reserve({ ...reservation, reservationId: randomUUID(), name }, { kind: "chosen", at });
+    const { reservationId, ...reserved } = repository.reserve(reservation, given);
+    assert.throws(chosen("Lina"), /too close to lena/, "a live reservation holds its name");
+    const active = { ...reserved, threadId: childThreadId };
+    repository.activate(parentThreadId, reservationId, active);
+    assert.throws(chosen("Lenara"), /too close to lena/);
+    const states = new WorkbenchThreadStateRelationalRepository(database);
+    const settle = (settledAt: number) => states.writeRecords([{
+      ...active, entryKind: "subagent", provider: "codex", threadId: childThreadId,
+      activityAt: 1, forwarded: false, lifecycle: { kind: "completed", reason: "agentCompleted", settled: true, agent: { agentStatus: "completed" } },
+      profile: null, providerObserved: true, settledAt, gitHistoryCleanedAt: null, mcpGeneration: null,
+    }]);
+    settle(at - WEEK + 1);
+    assert.throws(chosen("Lena"), /too close to lena/, "a name settled within the week still holds");
+    settle(at - WEEK);
+    assert.equal(chosen("Lenka")().name, "Lenka", "a week after settling the name is free");
+
+    const remote = repository.reserve({ ...reservation, reservationId: randomUUID(), name: "Pudding" }, given);
+    const { reservationId: remoteReservation, ...remoteReserved } = remote;
+    const remoteThreadId = fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(randomUUID());
+    repository.activate(parentThreadId, remoteReservation, {
+      ...remoteReserved, threadId: remoteThreadId, location: {
+        daemonId: fixtureIdentitySchemas.DaemonIdSchema.parse(randomUUID()), hostname: "far",
+        projectId: fixtureIdentityValues.ProjectId["other-project"], settledAt: null,
+      },
+    });
+    assert.throws(chosen("Puddin"), /too close to Pudding/);
+    repository.setRemoteSettled(parentThreadId, remoteThreadId, at - 1);
+    assert.throws(chosen("Puddin"), /too close to Pudding/, "a remote child settled within the week still holds");
+    repository.setRemoteSettled(parentThreadId, remoteThreadId, at - WEEK);
+    assert.equal(chosen("Puddin")().name, "Puddin");
+  } finally {
+    database.close();
+  }
+});
+
 test("failed reservation and activation roll back allocation and leave the reservation usable", () => {
   const { database, repository, reservation, parentThreadId, childThreadId } = fixture();
   try {
-    const { reservationId, ...reserved } = repository.reserve(reservation);
-    assert.throws(() => repository.reserve({ ...reservation, reservationId: randomUUID(), name: "LENA" }), /already in use/);
+    const { reservationId, ...reserved } = repository.reserve(reservation, given);
+    assert.throws(() => repository.reserve({ ...reservation, reservationId: randomUUID(), name: "LENA" }, given), /already in use/);
     assert.equal(repository.readParent(parentThreadId)?.nextDirectSubagentIndex, 1);
     assert.throws(() => repository.activate(parentThreadId, reservationId, {
       ...reserved, threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(randomUUID()), updatedAt: 2,
@@ -121,7 +165,7 @@ test("a child's commands are capped by its own parent's policy for its profile, 
   const { database, repository, reservation, parentThreadId, childThreadId, otherParentThreadId } = fixture();
   try {
     repository.writeShellPolicy(otherParentThreadId, [{ profileId: null, pattern: null, limitMs: 5 }]);
-    const { reservationId, ...reserved } = repository.reserve(reservation);
+    const { reservationId, ...reserved } = repository.reserve(reservation, given);
     repository.activate(parentThreadId, reservationId, { ...reserved, threadId: childThreadId });
     assert.deepEqual(repository.readShellLimitRules(childThreadId), []);
     const rules = [
@@ -168,7 +212,7 @@ test("each parent lists its children elsewhere until they are known settled, apa
       projectId: fixtureIdentityValues.ProjectId["other-project"], settledAt: null,
     };
     const adopt = (parent: typeof parentThreadId, name: string, remote: boolean) => {
-      const { reservationId, ...reserved } = repository.reserve({ ...reservation, parentThreadId: parent, reservationId: randomUUID(), name });
+      const { reservationId, ...reserved } = repository.reserve({ ...reservation, parentThreadId: parent, reservationId: randomUUID(), name }, given);
       const threadId = remote ? fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(randomUUID()) : childThreadId;
       repository.activate(parent, reservationId, { ...reserved, threadId, ...remote ? { location } : {} });
       return threadId;
@@ -191,7 +235,7 @@ test("import preserves empty parent counters and rolls back inconsistent relatio
   const { database, repository, reservation, parentThreadId, otherParentThreadId } = fixture();
   try {
     repository.importParent({ parentThreadId, nextDirectSubagentIndex: 7, relationships: [] });
-    assert.equal(repository.reserve(reservation).directSubagentIndex, 7);
+    assert.equal(repository.reserve(reservation, given).directSubagentIndex, 7);
     const first = {
       ...reservation, parentThreadId: otherParentThreadId, kind: "reserved" as const,
       reservationId: randomUUID(), directSubagentIndex: 2,

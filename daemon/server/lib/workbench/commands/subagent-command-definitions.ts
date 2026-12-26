@@ -6,7 +6,7 @@ import { z } from "workbench-shared/schema";
 import {
   CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG, ConfirmBlockUntilUserAvailabilityField, UserAvailability,
 } from "workbench-shared/workbench/thread/user-availability";
-import { AGENT_NAME_RULE, ChoosableAgentNameSchema } from "workbench-shared/workbench/thread/agent-name";
+import { AGENT_NAME_CLASH_RULE, AGENT_NAME_RULE, ChoosableAgentNameSchema } from "workbench-shared/workbench/thread/agent-name";
 
 import {
   WorkbenchSubagentDequeueInputSchema,
@@ -114,7 +114,7 @@ const create = defineWorkbenchAgentCommand({
     folder: folder.optional(),
     message: requiredText.describe(WORKBENCH_TOOL_REFERENCE_INPUT_DESCRIPTION).optional(),
     ...MessageTemplateFields,
-    name: ChoosableAgentNameSchema.describe(`A unique person-like name: ${AGENT_NAME_RULE}.`),
+    name: ChoosableAgentNameSchema.describe(`A person-like name, not ${AGENT_NAME_CLASH_RULE} among your subagents: ${AGENT_NAME_RULE}.`),
     profileId: requiredText,
     title: requiredText,
     userVisibleSimpleVersion: requiredText.describe("One or two plain sentences summarising the task for the user, without technical detail."),

@@ -135,8 +135,8 @@ export function createThreadStateTestDatabase(sqlite = new Database(":memory:"))
     },
     readSubagents: async query => relationships.read(query),
     readOwnedSubagents: async (parent, project, ids) => relationships.getOwnedMany(parent, project, ids),
-    reserveSubagent: async record => {
-      return relationships.reserve(record);
+    reserveSubagent: async (record, origin) => {
+      return relationships.reserve(record, origin);
     },
     activateSubagent: async (parent, reservation, record) => {
       relationships.activate(parent, reservation, record);

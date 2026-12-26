@@ -1,12 +1,14 @@
 /*
  * Exports:
  * - default WorkbenchSubagentRelationshipRepository: transactionally own parent allocation and child membership, including reserved
- *   names until they become the child thread's agent name (and an adopted child's new name), each parent's forwarded children, children on other daemons (and which are unsettled), remote-parented children's sibling rosters, and parents' shell policies with the rules each child is capped by.
+ *   names until they become the child thread's agent name (and an adopted child's new name), the names a parent's children
+ *   hold or recently held, which a new child's name must not clash with, each parent's forwarded children, children on other daemons (and which are unsettled), remote-parented children's sibling rosters, and parents' shell policies with the rules each child is capped by.
  */
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import { z } from "workbench-shared/schema";
 import type { WorkbenchSubagentRelationship } from "workbench-shared/types";
+import { clashingAgentName, type AgentNameHolder, type AgentNameOrigin } from "workbench-shared/workbench/thread/agent-name";
 import type { DaemonId, ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import type { SiblingRosterEntry } from "workbench-shared/workbench/network/network-remote-calls";
 import type { WorkbenchStoredSubagent, WorkbenchSubagentReservation } from "../../subagents/workbench-subagent-record";
@@ -107,21 +109,37 @@ export default class WorkbenchSubagentRelationshipRepository {
     })();
   }
 
-  reserve(record: Omit<WorkbenchSubagentReservation, "directSubagentIndex">): WorkbenchSubagentReservation {
+  /**
+   * Every name the parent's children hold, with when each settled: reservations and unsettled children are live; a local
+   * child settled at an unrecorded time reads as long settled; a remote child's settlement is known once its daemon reports it.
+   */
+  nameHolders(parentThreadId: WorkbenchThreadId, exceptThreadId: WorkbenchThreadId | null = null): AgentNameHolder[] {
+    return (this.database.prepare(`
+      SELECT COALESCE(reserved.name, agent.name, remote.name) AS name,
+        CASE WHEN relationship.relationship_kind = 'reserved' THEN NULL
+          WHEN remote.relationship_id IS NOT NULL THEN remote.settled_at
+          WHEN COALESCE(lifecycle.settled, 0) = 0 THEN NULL
+          ELSE COALESCE(retention.settled_at, 0) END AS settled_at
+      FROM workbench_subagent_relationships relationship
+      LEFT JOIN workbench_reserved_subagent_relationships reserved ON reserved.relationship_id = relationship.id
+      LEFT JOIN workbench_active_subagent_relationships active ON active.relationship_id = relationship.id
+      LEFT JOIN workbench_thread_agent_names agent ON agent.thread_id = active.thread_id
+      LEFT JOIN workbench_thread_lifecycle lifecycle ON lifecycle.thread_id = active.thread_id
+      LEFT JOIN workbench_thread_retention retention ON retention.thread_id = active.thread_id
+      LEFT JOIN workbench_remote_subagent_relationships remote ON remote.relationship_id = relationship.id
+      WHERE relationship.parent_thread_id = ? ${exceptThreadId ? "AND COALESCE(active.thread_id, remote.thread_id) IS NOT ?" : ""}
+    `).all(parentThreadId, ...exceptThreadId ? [exceptThreadId] : []) as Array<{ name: string | null; settled_at: number | null }>)
+      .flatMap(row => row.name === null ? [] : [{ name: row.name, settledAt: row.settled_at }]);
+  }
+
+  reserve(record: Omit<WorkbenchSubagentReservation, "directSubagentIndex">, origin: AgentNameOrigin): WorkbenchSubagentReservation {
     z.uuid().parse(record.reservationId);
     return this.database.transaction(() => {
-      // A remote child's settlement is known only once its daemon reports it.
-      if (this.database.prepare(`
-        SELECT 1 FROM workbench_subagent_relationships relationship
-        LEFT JOIN workbench_active_subagent_relationships active ON active.relationship_id = relationship.id
-        LEFT JOIN workbench_thread_lifecycle lifecycle ON lifecycle.thread_id = active.thread_id
-        LEFT JOIN workbench_remote_subagent_relationships remote ON remote.relationship_id = relationship.id
-        WHERE relationship.parent_thread_id = ? AND relationship.name_key = ?
-          AND (relationship.relationship_kind = 'reserved'
-            OR COALESCE(lifecycle.settled, CASE WHEN remote.settled_at IS NULL THEN 0 ELSE 1 END, 0) = 0)
-      `)
-        .get(record.parentThreadId, record.name.toLocaleLowerCase())) {
-        throw new Error(`Subagent name is already in use by this parent: ${record.name}`);
+      const clash = clashingAgentName(record.name, this.nameHolders(record.parentThreadId), origin);
+      if (clash !== undefined) {
+        throw new Error(origin.kind === "chosen"
+          ? `Subagent name ${record.name} is too close to ${clash}, which one of your subagents holds or settled within a week.`
+          : `Subagent name is already in use by this parent: ${record.name}`);
       }
       this.database.prepare(`
         INSERT INTO workbench_subagent_parents(parent_thread_id, next_direct_subagent_index)
@@ -284,12 +302,16 @@ export default class WorkbenchSubagentRelationshipRepository {
       .map(row => ({ pattern: row.pattern, limitMs: row.limit_ms, label: row.label }));
   }
 
-  /** An adopted child takes the name its new parent gave it; this is the one rename an agent name gets after it is set. */
+  /** An adopted child takes the name its new parent gave it, and a task slice's run the name it chose. */
   renameChild(threadId: WorkbenchThreadId, name: string, at: number) {
     this.database.prepare(`
       INSERT INTO workbench_thread_agent_names(thread_id, name, named_at) VALUES (?, ?, ?)
       ON CONFLICT(thread_id) DO UPDATE SET name = excluded.name, named_at = excluded.named_at
     `).run(threadId, name, at);
+    this.database.prepare(`
+      UPDATE workbench_subagent_relationships SET name_key = ?
+      WHERE id IN (SELECT relationship_id FROM workbench_active_subagent_relationships WHERE thread_id = ?)
+    `).run(name.toLocaleLowerCase(), threadId);
   }
 
   remove(parentThreadId: WorkbenchThreadId, identifier: string) {

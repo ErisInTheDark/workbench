@@ -21,6 +21,8 @@ const fixtureIdentityValues = {
   },
 };
 
+const given = { kind: "given" } as const;
+
 function fixture() {
   const database = new Database(":memory:");
   database.pragma("foreign_keys = ON");
@@ -35,7 +37,7 @@ function fixture() {
   const persistence: WorkbenchSubagentPersistence = {
     readSubagents: async (query) => repository.read(query),
     readOwnedSubagents: async (parent, project, threads) => repository.getOwnedMany(parent, project, threads),
-    reserveSubagent: async (record) => repository.reserve(record),
+    reserveSubagent: async (record, origin) => repository.reserve(record, origin),
     activateSubagent: async (parent, reservation, record) => repository.activate(parent, reservation, record),
     removeSubagent: async (parent, identifier) => { repository.remove(parent, identifier); },
     renameSubagent: async (threadId, name, at) => { repository.renameChild(threadId, name, at); },
@@ -56,7 +58,7 @@ function fixture() {
     createdAt, updatedAt: createdAt,
   });
   const add = async (store: WorkbenchSubagentStore, parent: fixtureIdentitySchemas.WorkbenchThreadId, name: string, createdAt = 1) => {
-    const { reservationId, ...reserved } = await store.reserve(metadata(parent, name, createdAt));
+    const { reservationId, ...reserved } = await store.reserve(metadata(parent, name, createdAt), given);
     const record = { ...reserved, threadId: observe(name) };
     await store.replace(fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(parent), reservationId, record);
     return record;
@@ -93,7 +95,7 @@ test("a child on another daemon keeps its parent's name and listing until its da
   await add(store, parent, "local");
   assert.deepEqual(announced, [], "a child in the parent's own folder changes nothing elsewhere");
   const daemonId = fixtureIdentitySchemas.DaemonIdSchema.parse("22222222-2222-4222-8222-222222222222");
-  const { reservationId, ...reserved } = await store.reserve(metadata(parent, "remote"));
+  const { reservationId, ...reserved } = await store.reserve(metadata(parent, "remote"), given);
   const childId = fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("remote-child-thread");
   const location = { daemonId, hostname: "tower", projectId: fixtureIdentityValues.ProjectId.another, settledAt: null };
   await store.replace(parent, reservationId, { ...reserved, threadId: childId, location });
@@ -104,12 +106,12 @@ test("a child on another daemon keeps its parent's name and listing until its da
     .find(item => item.threadId === childId);
   assert.deepEqual(record?.location, location);
   assert.deepEqual(await store.parentsOfRemoteChild(daemonId, childId), [parent]);
-  await assert.rejects(store.reserve(metadata(parent, "REMOTE")));
+  await assert.rejects(store.reserve(metadata(parent, "REMOTE"), given));
 
   await store.setRemoteSettled(parent, childId, 5);
   assert.deepEqual(announced, [parent, parent]);
   assert.deepEqual(await store.readRemoteChildIds(parent), []);
-  assert.equal((await store.reserve(metadata(parent, "remote"))).name, "remote");
+  assert.equal((await store.reserve(metadata(parent, "remote"), given)).name, "remote");
 });
 
 test("fresh store wrappers share durable reservations and never reuse allocated indexes", async (context) => {
@@ -118,9 +120,9 @@ test("fresh store wrappers share durable reservations and never reuse allocated 
   const parent = observe("parent");
   const first = new WorkbenchSubagentStore(persistence);
   const second = new WorkbenchSubagentStore(persistence);
-  const reserved = await first.reserve(metadata(parent, "held"));
+  const reserved = await first.reserve(metadata(parent, "held"), given);
   assert.deepEqual((await second.list({ projectId: fixtureIdentityValues.ProjectId["project"] })).subagents, []);
-  await assert.rejects(second.reserve(metadata(parent, "HELD")));
+  await assert.rejects(second.reserve(metadata(parent, "HELD"), given));
   await second.remove(parent, reserved.reservationId);
   const children = await Promise.all([add(first, parent, "one"), add(second, parent, "two")]);
   assert.deepEqual(children.map(record => record.directSubagentIndex), [1, 2]);

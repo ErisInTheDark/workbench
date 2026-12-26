@@ -1480,7 +1480,7 @@ export default class WorkbenchThreadStateController {
     return await this.enqueue(`${projectId}:thread:${key}`, async () => {
       const claim = await claimAgentName(threadId, candidates, this.now(), currentName);
       const entry = state.entries.get(key);
-      if ((claim.kind === "named" || claim.kind === "kept") && entry?.entryKind === "thread" && entry.name !== claim.name) {
+      if ((claim.kind === "named" || claim.kind === "kept") && entry && entry.entryKind !== "draft" && entry.name !== claim.name) {
         state.entries.set(key, parseWorkbenchThreadStateEntry({ ...entry, name: claim.name }));
         await this.persist(projectId, state, [key]);
         this.publish(projectId, state, state.entries.get(key));

@@ -279,7 +279,7 @@ export default class WorkbenchRemoteSubagents {
     const reservation = await this.ports.store.reserve({
       createdAt: now, cwd: target.rootPath, name: input.name, parentThreadId: caller.threadId,
       profileId: profile.id, profileName: profile.name, projectId: caller.projectId, reservationId, title: input.title, updatedAt: now,
-    });
+    }, { kind: "chosen", at: now });
     let childId: WorkbenchThreadId | null = null;
     try {
       const created = await this.ports.network.call(caller, {
@@ -436,7 +436,7 @@ export default class WorkbenchRemoteSubagents {
     const reservation = await this.ports.store.reserve({
       createdAt: now, cwd: caller.cwd, name: input.name, parentThreadId: caller.threadId,
       profileId: "", profileName: "", projectId: caller.projectId, reservationId, title: "", updatedAt: now,
-    });
+    }, { kind: "given" });
     try {
       const call = {
         kind: "childTakeBack" as const, threadId: input.threadId, name: input.name,

@@ -6,6 +6,7 @@
 import { z } from "workbench-shared/schema";
 import type { DaemonId, ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import type { SiblingRosterEntry } from "workbench-shared/workbench/network/network-remote-calls";
+import type { AgentNameOrigin } from "workbench-shared/workbench/thread/agent-name";
 
 import type {
   WorkbenchSubagentRelationship,
@@ -44,9 +45,9 @@ export default class WorkbenchSubagentStore {
     };
   }
 
-  reserve(record: Omit<WorkbenchSubagentReservation, "directSubagentIndex">) {
+  reserve(record: Omit<WorkbenchSubagentReservation, "directSubagentIndex">, origin: AgentNameOrigin) {
     z.uuid().parse(record.reservationId);
-    return this.persistence.reserveSubagent(record);
+    return this.persistence.reserveSubagent(record, origin);
   }
 
   async replace(parentThreadId: WorkbenchThreadId, reservationId: string, record: WorkbenchSubagentRelationship) {

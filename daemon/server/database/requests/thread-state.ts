@@ -6,6 +6,7 @@
 import type { WorkbenchHarness, WorkbenchSubagentRelationship } from "workbench-shared/types";
 import { WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
 import type { SiblingRosterEntry } from "workbench-shared/workbench/network/network-remote-calls";
+import type { AgentNameOrigin } from "workbench-shared/workbench/thread/agent-name";
 import type { DaemonId, ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import type { WorkbenchSubagentReservation } from "../../subagents/workbench-subagent-record.ts";
 import type { SubagentShellLimitRule, SubagentShellRule } from "../../lib/workbench/subagent/subagent-shell-policy.ts";
@@ -125,7 +126,9 @@ export const threadStateRequests = {
     ),
   }),
   reserveSubagent: defineDatabaseRequest({
-    run: (context, record: Omit<WorkbenchSubagentReservation, "directSubagentIndex">) => subagents(context, repository => repository.reserve(record)),
+    run: (context, record: Omit<WorkbenchSubagentReservation, "directSubagentIndex">, origin: AgentNameOrigin) => (
+      subagents(context, repository => repository.reserve(record, origin))
+    ),
   }),
   activateSubagent: defineDatabaseRequest({
     run: (context, parentThreadId: WorkbenchThreadId, reservationId: string, record: WorkbenchSubagentRelationship) => {

@@ -19,6 +19,7 @@ import type { WorkbenchSubagentReservation } from "../../subagents/workbench-sub
 import type { ProjectDocument } from "./workbench-thread-state-document-source";
 import type { DaemonId, DraftId, ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
 import type { SiblingRosterEntry } from "workbench-shared/workbench/network/network-remote-calls";
+import type { AgentNameOrigin } from "workbench-shared/workbench/thread/agent-name";
 import type { SubagentShellLimitRule, SubagentShellRule } from "../../lib/workbench/subagent/subagent-shell-policy";
 
 export type WorkbenchThreadStateProjectDocument = ProjectDocument & { version: 4 };
@@ -38,7 +39,7 @@ export interface WorkbenchUnsettledRemoteChild {
 export interface WorkbenchSubagentPersistence {
   readSubagents(query: WorkbenchSubagentRelationshipRead): Promise<WorkbenchSubagentRelationship[]>;
   readOwnedSubagents(parentThreadId: WorkbenchThreadId, projectId: ProjectId, threadIds: readonly WorkbenchThreadId[]): Promise<WorkbenchSubagentRelationship[] | null>;
-  reserveSubagent(record: Omit<WorkbenchSubagentReservation, "directSubagentIndex">): Promise<WorkbenchSubagentReservation>;
+  reserveSubagent(record: Omit<WorkbenchSubagentReservation, "directSubagentIndex">, origin: AgentNameOrigin): Promise<WorkbenchSubagentReservation>;
   activateSubagent(parentThreadId: WorkbenchThreadId, reservationId: string, record: WorkbenchSubagentRelationship): Promise<void>;
   removeSubagent(parentThreadId: WorkbenchThreadId, identifier: string): Promise<void>;
   /** An adopted child's new agent name. */

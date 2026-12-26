@@ -12,7 +12,7 @@ import type { ProofOfWorkChecklist } from "workbench-shared/workbench/thread/pro
 import type { WorkbenchBackgroundQuestionnaire } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkflowLedgerEntry, WorkflowMode } from "workbench-shared/workbench/thread/workflow-modes";
 import type { WorkbenchThreadAgentNameClaim } from "../database/thread-state/WorkbenchThreadAgentNameStore";
-import WorkbenchThreadStateCommandController, { type WorkbenchThreadAgentName } from "./WorkbenchThreadStateCommandController";
+import WorkbenchThreadStateCommandController, { readThreadAgentName, type WorkbenchThreadAgentName } from "./WorkbenchThreadStateCommandController";
 
 const review: ProofOfWorkChecklist = { id: "review", hidden: false, items: [{ id: "review.coverage", label: "Coverage" }] };
 const compaction: ProofOfWorkChecklist = { id: "compaction", hidden: false, items: [{ id: "compaction.narrative", label: "Narrative" }] };
@@ -33,7 +33,7 @@ function ask(id: number, title: string): WorkbenchBackgroundQuestionnaire {
 function fixture(ledger: WorkflowLedgerEntry[] = [], {
   titleFails = false, title = "Title", listed = [] as readonly string[], admitFails = false, backupFails = false, backedUp = true,
   openQuestionnaires = [] as readonly WorkbenchBackgroundQuestionnaire[],
-  agent = { kind: "topLevel", name: "lumi" } as WorkbenchThreadAgentName,
+  agent = { namedBy: "self", name: "lumi" } as WorkbenchThreadAgentName,
   claim = (candidates: readonly string[], _currentName: string | null): WorkbenchThreadAgentNameClaim => ({ kind: "named", name: candidates[0]! }),
 } = {}) {
   const applied: string[] = [];
@@ -212,7 +212,7 @@ test("an unchanged backup stays quiet and a failed one is reported without holdi
 });
 
 const NAMES = ["stella", "piper", "nova", "mimi", "suki", "bree", "dot", "fern", "wren", "lumi"];
-const unnamed: WorkbenchThreadAgentName = { kind: "topLevel", name: null };
+const unnamed: WorkbenchThreadAgentName = { namedBy: "self", name: null };
 
 test("an unnamed top-level thread is refused until it names itself, and naming applies before the rest of the call", async () => {
   const bare = fixture(announced, { agent: unnamed });
@@ -268,8 +268,15 @@ test("a named top-level thread with no title is refused until it passes title", 
   assert.deepEqual(titled.applied, ["title:New"]);
 });
 
+test("a task slice's run names itself like a top-level thread, its provisional name counting as none", () => {
+  assert.deepEqual(readThreadAgentName({ entryKind: "subagent", name: "Run A" }, true), unnamed);
+  assert.deepEqual(readThreadAgentName({ entryKind: "subagent", name: "Mira" }, true), { namedBy: "self", name: "Mira" });
+  assert.deepEqual(readThreadAgentName({ entryKind: "subagent", name: "Run A" }, false), { namedBy: "parent", name: "Run A" });
+  assert.deepEqual(readThreadAgentName({ entryKind: "thread" }, false), unnamed);
+});
+
 test("subagents are never asked to set a task title", async () => {
-  const child = fixture(announced, { agent: { kind: "subagent", name: "mira" }, title: "" });
+  const child = fixture(announced, { agent: { namedBy: "parent", name: "mira" }, title: "" });
   const result = await child.call({});
   assert.equal(result.status, 200);
   assert.deepEqual(child.applied, []);
@@ -279,7 +286,7 @@ test("candidates all taken apply nothing else, and a refused mode never locks a 
   const taken = fixture(announced, { agent: unnamed, claim: () => ({ kind: "taken" }) });
   const result = await taken.call({ names: NAMES, title: "New" });
   assert.equal(result.status, 400);
-  assert.match(result.body, /hold every candidate/u);
+  assert.match(result.body, /every candidate is too close/u);
   assert.deepEqual(taken.applied, []);
   const gated = fixture(announced, { agent: unnamed });
   assert.equal((await gated.call({ names: NAMES, mode: "Fixing" })).status, 400);
@@ -297,7 +304,7 @@ test("a name stays unless currentName names it: listing it again is accepted, ot
   assert.equal(refused.status, 400);
   assert.match(refused.body, /currentName "lumi"/u);
   assert.deepEqual(other.applied, []);
-  const child = fixture(announced, { agent: { kind: "subagent", name: "mira" } });
+  const child = fixture(announced, { agent: { namedBy: "parent", name: "mira" } });
   assert.doesNotMatch((await child.call({})).body, /Agent identity/u);
   assert.equal((await child.call({ names: NAMES })).status, 400);
   assert.equal((await child.call({ names: NAMES, currentName: "mira" })).status, 400);
@@ -311,7 +318,7 @@ test("chosen names take letters only, while a Workbench-given name may still be 
     assert.match(refused.body, /Agent names are letters only/u);
     assert.deepEqual(naming.applied, []);
   }
-  const adopted = fixture(announced, { agent: { kind: "topLevel", name: "Little Joe" } });
+  const adopted = fixture(announced, { agent: { namedBy: "self", name: "Little Joe" } });
   assert.equal((await adopted.call({ names: [...NAMES.slice(1), "Little Joe"] })).status, 200);
 });
 
