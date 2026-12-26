@@ -37,8 +37,18 @@ export interface WorkspaceFileLinkRoot {
   rootPath: string;
 }
 
-const uniqueCandidatePathsCache = new WeakMap<readonly string[], string[]>();
-const candidateDirectoryPathsCache = new WeakMap<readonly string[], string[]>();
+/** One kind of candidate (files or directories), keyed for each way a mention can match it. */
+interface CandidatePathSet {
+  /** Each path by its comparable form; equal comparable paths keep the last one. */
+  byComparable: Map<string, string>;
+  /** Workspace-root-relative paths (`root:dir/file`) by their comparable part after the root. */
+  byRootRelative: Map<string, string[]>;
+  /** Each path's comparable form by its comparable last segment, for suffix matches. */
+  byName: Map<string, { comparable: string; path: string }[]>;
+}
+
+/** Built once per candidate list: mentions resolve on every streamed render, and scanning thousands of paths each time froze it. */
+const candidateIndexes = new WeakMap<readonly string[], { files: CandidatePathSet; directories: CandidatePathSet }>();
 const preparedWorkspaceRootsCache = new WeakMap<readonly WorkspaceFileLinkRoot[], {
   root: WorkspaceFileLinkRoot;
   comparablePath: string;
@@ -221,34 +231,56 @@ function getProjectPathPrefixes(path: string) {
   return prefixes;
 }
 
-function getCandidateDirectoryPaths(candidatePaths: readonly string[]) {
-  const cachedPaths = candidateDirectoryPathsCache.get(candidatePaths);
-  if (cachedPaths) {
-    return cachedPaths;
+function indexCandidatePaths(byComparable: Map<string, string>): CandidatePathSet {
+  const byRootRelative = new Map<string, string[]>();
+  const byName = new Map<string, { comparable: string; path: string }[]>();
+  for (const [comparable, path] of byComparable) {
+    const rootRelative = parseWorkspaceRootRelativePath(path);
+    if (rootRelative) {
+      const key = normalizeComparableProjectPath(rootRelative.relativePath);
+      byRootRelative.set(key, [...byRootRelative.get(key) ?? [], path]);
+    }
+    const name = comparable.slice(comparable.lastIndexOf("/") + 1);
+    byName.set(name, [...byName.get(name) ?? [], { comparable, path }]);
   }
+  return { byComparable, byName, byRootRelative };
+}
 
-  const directoryPathsByComparablePath = new Map<string, string>();
+function getCandidateIndex(candidatePaths: readonly string[]) {
+  let index = candidateIndexes.get(candidatePaths);
+  if (index) return index;
+  const files = new Map<string, string>();
+  const directories = new Map<string, string>();
   for (const candidatePath of candidatePaths) {
+    const normalizedPath = normalizeWorkbenchPath(candidatePath);
+    if (normalizedPath) files.set(normalizeComparableProjectPath(normalizedPath), normalizedPath);
     for (const directoryPath of getProjectPathPrefixes(candidatePath)) {
-      directoryPathsByComparablePath.set(normalizeComparableProjectPath(directoryPath), directoryPath);
+      directories.set(normalizeComparableProjectPath(directoryPath), directoryPath);
     }
   }
+  index = { files: indexCandidatePaths(files), directories: indexCandidatePaths(directories) };
+  candidateIndexes.set(candidatePaths, index);
+  return index;
+}
 
-  const directoryPaths = Array.from(directoryPathsByComparablePath.values());
-  candidateDirectoryPathsCache.set(candidatePaths, directoryPaths);
-  return directoryPaths;
+const exactCandidates = (set: CandidatePathSet, comparablePath: string) => {
+  const path = set.byComparable.get(comparablePath);
+  return path === undefined ? [] : [path];
+};
+
+const rootRelativeCandidates = (set: CandidatePathSet, comparablePath: string) => set.byRootRelative.get(comparablePath) ?? [];
+
+/** Candidates whose path ends with `/<comparablePath>`: they share its last segment. */
+function suffixCandidates(set: CandidatePathSet, comparablePath: string) {
+  const name = comparablePath.slice(comparablePath.lastIndexOf("/") + 1);
+  return (set.byName.get(name) ?? []).filter(({ comparable }) => comparable.endsWith(`/${comparablePath}`)).map(({ path }) => path);
 }
 
 function getCandidatePathType(path: string, candidatePaths: readonly string[]): ProjectFileLinkTargetType | null {
   const comparablePath = normalizeComparableProjectPath(path);
-  if (getUniqueCandidatePaths(candidatePaths).some((filePath) => normalizeComparableProjectPath(filePath) === comparablePath)) {
-    return "file";
-  }
-
-  if (getCandidateDirectoryPaths(candidatePaths).some((directoryPath) => normalizeComparableProjectPath(directoryPath) === comparablePath)) {
-    return "directory";
-  }
-
+  const { directories, files } = getCandidateIndex(candidatePaths);
+  if (files.byComparable.has(comparablePath)) return "file";
+  if (directories.byComparable.has(comparablePath)) return "directory";
   return null;
 }
 
@@ -347,27 +379,6 @@ function resolvePreferredWorkspaceRootFileLinkTarget(
     : null;
 }
 
-function getUniqueCandidatePaths(candidatePaths: readonly string[]) {
-  const cachedPaths = uniqueCandidatePathsCache.get(candidatePaths);
-  if (cachedPaths) {
-    return cachedPaths;
-  }
-
-  const pathsByComparablePath = new Map<string, string>();
-  for (const candidatePath of candidatePaths) {
-    const normalizedPath = normalizeWorkbenchPath(candidatePath);
-    if (!normalizedPath) {
-      continue;
-    }
-
-    pathsByComparablePath.set(normalizeComparableProjectPath(normalizedPath), normalizedPath);
-  }
-
-  const uniquePaths = Array.from(pathsByComparablePath.values());
-  uniqueCandidatePathsCache.set(candidatePaths, uniquePaths);
-  return uniquePaths;
-}
-
 function resolveRelativeProjectFileLinkTarget(
   value: string,
   candidatePaths: readonly string[],
@@ -384,10 +395,8 @@ function resolveRelativeProjectFileLinkTarget(
   }
 
   const comparablePath = normalizeComparableProjectPath(normalizedPath);
-  const candidates = getUniqueCandidatePaths(candidatePaths);
-  const exactMatches = candidates.filter((candidatePath) => (
-    normalizeComparableProjectPath(candidatePath) === comparablePath
-  ));
+  const { directories, files } = getCandidateIndex(candidatePaths);
+  const exactMatches = exactCandidates(files, comparablePath);
   if (exactMatches.length === 1) {
     return {
       absolutePath: null,
@@ -401,12 +410,7 @@ function resolveRelativeProjectFileLinkTarget(
     };
   }
 
-  const workspaceRootRelativeMatches = candidates.filter((candidatePath) => {
-    const parsedCandidatePath = parseWorkspaceRootRelativePath(candidatePath);
-    return parsedCandidatePath
-      ? normalizeComparableProjectPath(parsedCandidatePath.relativePath) === comparablePath
-      : false;
-  });
+  const workspaceRootRelativeMatches = rootRelativeCandidates(files, comparablePath);
   if (workspaceRootRelativeMatches.length === 1) {
     return {
       absolutePath: null,
@@ -421,9 +425,7 @@ function resolveRelativeProjectFileLinkTarget(
   }
 
   if (parsedValue.lineNumber === null && parsedValue.columnNumber === null) {
-    const directoryExactMatches = getCandidateDirectoryPaths(candidatePaths).filter((candidatePath) => (
-      normalizeComparableProjectPath(candidatePath) === comparablePath
-    ));
+    const directoryExactMatches = exactCandidates(directories, comparablePath);
     if (directoryExactMatches.length === 1) {
       return {
         absolutePath: null,
@@ -437,12 +439,7 @@ function resolveRelativeProjectFileLinkTarget(
       };
     }
 
-    const workspaceRootRelativeDirectoryMatches = getCandidateDirectoryPaths(candidatePaths).filter((candidatePath) => {
-      const parsedCandidatePath = parseWorkspaceRootRelativePath(candidatePath);
-      return parsedCandidatePath
-        ? normalizeComparableProjectPath(parsedCandidatePath.relativePath) === comparablePath
-        : false;
-    });
+    const workspaceRootRelativeDirectoryMatches = rootRelativeCandidates(directories, comparablePath);
     if (workspaceRootRelativeDirectoryMatches.length === 1) {
       return {
         absolutePath: null,
@@ -461,9 +458,7 @@ function resolveRelativeProjectFileLinkTarget(
     return null;
   }
 
-  const suffixMatches = candidates.filter((candidatePath) => (
-    normalizeComparableProjectPath(candidatePath).endsWith(`/${comparablePath}`)
-  ));
+  const suffixMatches = suffixCandidates(files, comparablePath);
   return suffixMatches.length === 1
     ? {
       absolutePath: null,
@@ -484,10 +479,7 @@ function resolveRelativeProjectDirectorySuffixLinkTarget(
   normalizedPath: string,
   candidatePaths: readonly string[],
 ): ProjectFileLinkTarget | null {
-  const comparablePath = normalizeComparableProjectPath(normalizedPath);
-  const suffixMatches = getCandidateDirectoryPaths(candidatePaths).filter((candidatePath) => (
-    normalizeComparableProjectPath(candidatePath).endsWith(`/${comparablePath}`)
-  ));
+  const suffixMatches = suffixCandidates(getCandidateIndex(candidatePaths).directories, normalizeComparableProjectPath(normalizedPath));
   return suffixMatches.length === 1
     ? {
       absolutePath: null,

@@ -16,6 +16,7 @@ import type {
 import type {
   TranscriptHistoryGap, WorkbenchTranscriptProjection,
 } from "workbench-shared/workbench/transcript/workbench-transcript-projection";
+import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import type { WorkspaceTranscriptDemandTarget } from "workbench-shared/workbench/workspace/workspace-commands";
 import type { RelatedThread } from "../../../workbench/thread/ThreadStore";
 import type { ThreadTextPresentationSource } from "../../../workbench/thread/ThreadTextPresentationController";
@@ -36,6 +37,16 @@ import ThreadTurnItems from "./transcript/ThreadTurnItems";
 
 const EMPTY_BROWSE_RESULT_ENTRIES: readonly WorkbenchBrowseResultEntry[] = [];
 const NO_GAPS: readonly TranscriptHistoryGap[] = [];
+
+/**
+ * The scope's facts are rebuilt from every transcript update; nearly every item reads the scope, so a rebuilt but equal
+ * fact keeps its last instance instead of re-rendering the whole transcript.
+ */
+function useEqualKept<Value>(value: Value, toComparable: (value: Value) => unknown = kept => kept): Value {
+  const kept = useRef(value);
+  if (kept.current !== value && !areDeeplyEqual(toComparable(kept.current), toComparable(value))) kept.current = value;
+  return kept.current;
+}
 
 function mergeAdjacentTurnSegments(
   segments: WorkbenchTranscriptProjection["display"]["segments"],
@@ -129,14 +140,14 @@ export default function ThreadTranscriptProjection({
     return previousMatchers.current = new SkillMcpMemoryMatchers(baseMatchers, calls, previousMatchers.current);
   }, [baseMatchers, projection.display.segments]);
   const threadId = projection.thread.id;
-  const subagentIdentities = useMemo(
+  const subagentIdentities = useEqualKept(useMemo(
     () => collectWorkbenchSubagentIdentities(projection.display.segments.flatMap(segment => segment.items)),
     [projection.display.segments],
-  );
-  const answerAttachments = useMemo(
+  ));
+  const answerAttachments = useEqualKept(useMemo(
     () => collectAnswerAttachments(projection.display.segments.flatMap(segment => segment.items)),
     [projection.display.segments],
-  );
+  ), attachments => [...attachments]);
   const scope = useMemo<TranscriptScope>(
     () => ({ agentName, answerAttachments, parentThreadId, relatedThreadsById, subagentIdentities, subagents, threadId }),
     [agentName, answerAttachments, parentThreadId, relatedThreadsById, subagentIdentities, subagents, threadId],

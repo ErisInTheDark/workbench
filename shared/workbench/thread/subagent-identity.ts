@@ -30,6 +30,9 @@ export function subagentIdentity(
 }
 
 export function readSubagentIdentities(structuredContent: unknown): WorkbenchSubagentIdentity[] {
+  // Most results carry no identities; a failed parse builds a whole error report, so only candidates are parsed.
+  if (typeof structuredContent !== "object" || structuredContent === null
+    || !Array.isArray((structuredContent as Record<string, unknown>)[SUBAGENT_IDENTITIES_KEY])) return [];
   const parsed = IdentitiesResultSchema.safeParse(structuredContent);
   return parsed.success ? parsed.data[SUBAGENT_IDENTITIES_KEY] : [];
 }
