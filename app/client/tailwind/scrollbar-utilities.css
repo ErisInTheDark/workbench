@@ -195,6 +195,22 @@
  * (2rem unless an ancestor sets them). A second, fully opaque layer covers the scrollbar gutter on the right, so the
  * thumb stays crisp while content beside it fades.
  */
+/*
+ * Set on the scroller itself. Registered as non-inheriting so changing one restyles only the scroller, not every
+ * element inside it (stuck sidebar stacks move them as headers come and go).
+ */
+@property --scroll-fade-top {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --scroll-fade-bottom {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 @utility scroll-fade-y {
   --scroll-fade-gutter: 0.7rem;
   mask-image:

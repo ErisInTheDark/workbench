@@ -2,7 +2,7 @@
  * Exports:
  * - default SidebarEdgeStacks: a sidebar scroller (its first child) with stacks drawn over its top and bottom padding
  *   edges, outside the scroller and so outside its fade. `reach` makes the scroller's fade start past a stack
- *   (`--edge-fade-top`, `--edge-fade-bottom`), easing in as at its own edges, `scope` names the scroll timelines
+ *   (its own `--scroll-fade-top`, `--scroll-fade-bottom`), easing in as at its own edges, `scope` names the scroll timelines
  *   what draws in the stacks follows, and `padding` reads the scroller's padding as last measured on resize.
  * - useSidebarEdgeStacks: the stacks to draw into, or null outside one.
  * - SidebarEdgeStackElements: the stacks, the scroller they sit over, and their controls.
@@ -48,11 +48,13 @@ export default function SidebarEdgeStacks ({ children, className = "" }: { child
       measured = { bottom: Number.parseFloat(style.paddingBottom) || 0, top: Number.parseFloat(style.paddingTop) || 0 };
     };
     const padding = () => measured;
+    // On the scroller, where scroll-fade-y registers them non-inheriting: on the wrapper they'd restyle every row.
     const reach = (edge: "bottom" | "top", px: number | null) => {
+      const property = `--scroll-fade-${edge}`;
       const fade = px === null ? "" : `${measured[edge] + px}px`;
-      if (wrapper.style.getPropertyValue(`--edge-fade-${edge}`) === fade) return;
-      if (fade) wrapper.style.setProperty(`--edge-fade-${edge}`, fade);
-      else wrapper.style.removeProperty(`--edge-fade-${edge}`);
+      if (scroller.style.getPropertyValue(property) === fade) return;
+      if (fade) scroller.style.setProperty(property, fade);
+      else scroller.style.removeProperty(property);
     };
     const scope = (names: readonly string[]) => {
       wrapper.style.setProperty("timeline-scope", names.length ? names.join(", ") : "none");

@@ -73,6 +73,28 @@ function viewport(owner: OwnerDocument) {
   };
 }
 
+function samePosition(a: TooltipPosition, b: TooltipPosition) {
+  return a.left === b.left && a.top === b.top && a.maxHeight === b.maxHeight && a.maxWidth === b.maxWidth && a.ready === b.ready;
+}
+
+/** Runs `run` at most once per frame. Scroll and pointer events dispatch before that frame's callbacks, so nothing lags a paint. */
+function frameCoalesced(view: Window, run: () => void) {
+  let frame: number | null = null;
+  return {
+    schedule: () => {
+      if (frame !== null) return;
+      frame = view.requestAnimationFrame(() => {
+        frame = null;
+        run();
+      });
+    },
+    cancel: () => {
+      if (frame !== null) view.cancelAnimationFrame(frame);
+      frame = null;
+    },
+  };
+}
+
 function warmSection(anchor: Element) {
   return anchor.closest(`[${TOOLTIP_WARM_SECTION_ATTRIBUTE}]`);
 }
@@ -105,6 +127,7 @@ export default function Tooltip({
   const showTimerRef = useRef<number | null>(null);
   const [mounted, setMounted] = useState(false);
   const [position, setPosition] = useState<TooltipPosition | null>(null);
+  const [transcriptScale, setTranscriptScale] = useState<string | undefined>(undefined);
   const [trackingPointer, setTrackingPointer] = useState(false);
   const [visible, setVisible] = useState(false);
   const tooltipId = useId();
@@ -160,6 +183,7 @@ export default function Tooltip({
       ...getTooltipPosition({ placement, tooltipHeight: 0, triggerRect: anchor.getBoundingClientRect(), ...viewport(owner) }),
       ready: false,
     });
+    setTranscriptScale(getComputedStyle(anchor).getPropertyValue(TRANSCRIPT_SCALE) || undefined);
     setTrackingPointer(true);
     setVisible(true);
   }, [anchor, clearShowTimer, enabled, id, isPointerLocallySafe, owner, placement, reset]);
@@ -176,6 +200,9 @@ export default function Tooltip({
     if (tooltipLayers.isOpen(id) ? !tooltipLayers.isPointerSafe(id, x, y) : !isPointerLocallySafe(x, y)) hide();
   }, [hide, id, isPointerLocallySafe]);
 
+  const handlers = useRef({ beginShowing, hide, reconcilePointer });
+  handlers.current = { beginShowing, hide, reconcilePointer };
+
   useEffect(() => {
     setMounted(true);
     return () => {
@@ -190,16 +217,22 @@ export default function Tooltip({
 
   useEffect(() => {
     if (!trackingPointer) return;
-    const handleMouseMove = (event: globalThis.MouseEvent) => reconcilePointer(event.clientX, event.clientY);
     const view = owner.window();
     const page = owner.document();
+    let pointer = { x: 0, y: 0 };
+    const reconcile = frameCoalesced(view, () => handlers.current.reconcilePointer(pointer.x, pointer.y));
+    const handleMouseMove = (event: globalThis.MouseEvent) => {
+      pointer = { x: event.clientX, y: event.clientY };
+      reconcile.schedule();
+    };
     page.addEventListener("mousemove", handleMouseMove, { passive: true });
     view.addEventListener("blur", hide);
     return () => {
+      reconcile.cancel();
       page.removeEventListener("mousemove", handleMouseMove);
       view.removeEventListener("blur", hide);
     };
-  }, [hide, owner, reconcilePointer, trackingPointer]);
+  }, [hide, owner, trackingPointer]);
 
   useEffect(() => {
     if (!visible || !interactive) return;
@@ -218,7 +251,7 @@ export default function Tooltip({
 
     const updatePosition = () => {
       const measured = panel.getBoundingClientRect();
-      setPosition({
+      const next = {
         ...getTooltipPosition({
           placement,
           tooltipHeight: panel.scrollHeight + measured.height - panel.clientHeight,
@@ -227,23 +260,28 @@ export default function Tooltip({
           ...viewport(owner),
         }),
         ready: true,
-      });
+      };
+      setPosition(previous => previous && samePosition(previous, next) ? previous : next);
     };
 
     updatePosition();
     const view = owner.window();
+    const update = frameCoalesced(view, updatePosition);
+    const schedule = update.schedule;
+    // Resize observations arrive after this frame's callbacks, so a deferred measure would paint one frame late.
     const resizeObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(updatePosition);
     resizeObserver?.observe(panel);
-    view.addEventListener("resize", updatePosition);
-    view.addEventListener("scroll", updatePosition, true);
-    view.visualViewport?.addEventListener("resize", updatePosition);
-    view.visualViewport?.addEventListener("scroll", updatePosition);
+    view.addEventListener("resize", schedule);
+    view.addEventListener("scroll", schedule, true);
+    view.visualViewport?.addEventListener("resize", schedule);
+    view.visualViewport?.addEventListener("scroll", schedule);
     return () => {
+      update.cancel();
       resizeObserver?.disconnect();
-      view.removeEventListener("resize", updatePosition);
-      view.removeEventListener("scroll", updatePosition, true);
-      view.visualViewport?.removeEventListener("resize", updatePosition);
-      view.visualViewport?.removeEventListener("scroll", updatePosition);
+      view.removeEventListener("resize", schedule);
+      view.removeEventListener("scroll", schedule, true);
+      view.visualViewport?.removeEventListener("resize", schedule);
+      view.visualViewport?.removeEventListener("scroll", schedule);
     };
   }, [anchor, id, owner, placement, visible]);
 
@@ -255,8 +293,6 @@ export default function Tooltip({
     animateTooltipEnter(panel, warmSection(anchor));
   }, [anchor, ready]);
 
-  const handlers = useRef({ beginShowing, hide, reconcilePointer });
-  handlers.current = { beginShowing, hide, reconcilePointer };
   useLayoutEffect(() => {
     const enter = (event: Event) => {
       if (event instanceof PointerEvent && isTooltipPointerSupported(event.pointerType)) handlers.current.beginShowing();
@@ -295,7 +331,7 @@ export default function Tooltip({
   }, [anchor, enabled, interactive, tooltipId, visible]);
 
   const tooltipStyle: CSSProperties | undefined = position ? {
-    [TRANSCRIPT_SCALE]: getComputedStyle(anchor).getPropertyValue(TRANSCRIPT_SCALE) || undefined,
+    [TRANSCRIPT_SCALE]: transcriptScale,
     left: position.left,
     maxHeight: position.maxHeight,
     maxWidth: position.maxWidth,
