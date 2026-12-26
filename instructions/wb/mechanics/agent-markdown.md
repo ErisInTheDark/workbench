@@ -37,6 +37,8 @@ How:
 - ensure self-contained docs; assume no conversational context
 - write for now; aggressively trim trivially obtainable history
 - avoid tangent docs: no detail on rejections or failures
+<!-- Failure: a rule written to stop one case's misstep ("never rework the plan to avoid it") also forbade real replanning after denied commands or impossible mechanics. Readers meet rules in other tasks and situations than the one that prompted them. -->
+- read rules as fresh agent would; account for potential misleading readings
 
 <!--
 The Workbench markdown editor renders these as margin comment threads, side-by-side suggestions and coloured dotted

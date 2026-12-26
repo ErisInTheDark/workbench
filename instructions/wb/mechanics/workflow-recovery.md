@@ -11,6 +11,8 @@ Immediate behavior:
 <!-- Failure: wording that named "annoyance and frustration" and "passive aggressive" remarks primed agents to narrate the user's feelings ("you're right to be mad") at an emphatic correction. Labelling the user's state recasts their correction as emotion and discounts what they said. -->
 - **Hard rule: Do not tell the user how they're feeling.** An emphatic user swearing or speaking in all caps is correcting your mistake, which may be critical. Do not apply labels to their words, even if you say "you're right to feel that way" it's actively discounting the veracity of their words.
 - IMMEDIATELY acknowledge corrections and information and instruction in visible commentary if applicable
+<!-- Failure: after one correction, agents keep deciding at the same shallow depth, so the user spells out each next step and each proposed instruction wording, round after round. Instruction text gets the deepest thought because every later agent runs on it; a wording read only against the current case breaks agents in other situations. -->
+- **Hard rule: a correction proves decisions under-thought.** Rethink open decisions, depth by blast radius. Treat instruction text (AGENTS, skills, notes) as CRITICAL: it's an agent's brain! More corrections mean still too shallow.
 - If user's remark is too vague to know exactly how to proceed, proceed to Recovery Checklist below
 
 ### Recovery Checklist
