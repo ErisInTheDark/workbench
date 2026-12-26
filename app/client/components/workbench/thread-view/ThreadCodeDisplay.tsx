@@ -10,7 +10,9 @@ import { useId, useMemo, useState, type CSSProperties, type ReactNode } from "re
 import { describeUnifiedDiff } from "workbench-shared/workbench/git/working-tree-selection";
 import { compactCommandOutput } from "workbench-shared/workbench/thread/thread-command-output";
 import type { ParsedUnifiedDiff } from "workbench-shared/workbench/thread/unified-diff";
-import WorkbenchDiffLines from "../diff/WorkbenchDiffLines";
+import { codeTokens } from "../../../workbench/code/code-tokens";
+import useDiffPreference from "../../../workbench/git/diff-preference";
+import WorkbenchLineEditor from "../code/WorkbenchLineEditor";
 import ThreadAnsiOutput from "./ThreadAnsiOutput";
 import ThreadPreviewFrame from "./ThreadPreviewFrame";
 
@@ -79,7 +81,10 @@ export function ThreadCommandHeader ({
   );
 }
 
-/** Thread diffs share the git review renderer, so both read the same rows, highlighting and change marks. */
+/**
+ * Thread diffs are the one line editor's read-only diffs, like the git review's. In the transcript they inset to its
+ * text column while their tints still reach its edge.
+ */
 function ThreadUnifiedDiff ({
   diff,
   surface = "default",
@@ -89,7 +94,13 @@ function ThreadUnifiedDiff ({
 }) {
   const identity = useId();
   const model = useMemo(() => describeUnifiedDiff(diff), [diff]);
-  return <WorkbenchDiffLines model={model} identity={identity} surface={surface === "framed" ? "framed" : "thread"} />;
+  const [{ wrap }] = useDiffPreference();
+  return (
+    <div className={surface === "framed" ? "" : "pl-4 [--line-editor-bleed-left:1rem] md:pl-12 md:[--line-editor-bleed-left:3rem]"}>
+      <WorkbenchLineEditor ariaLabel="Changes" diff={model} highlight={codeTokens} identity={identity} layout="unified"
+        path="" typography="font-mono text-xs leading-5" whitespace wrap={wrap} />
+    </div>
+  );
 }
 
 function ThreadPlainOutput ({

@@ -8,6 +8,7 @@
 
 import { useLayoutEffect, useState, type RefObject } from "react";
 import type { SuggestionLayout } from "../../../workbench/editor/WorkbenchSuggestionController";
+import useDiffPreference from "../../../workbench/git/diff-preference";
 
 export type CommentMarginLayout =
   | { mode: "margin"; left: number; width: number }
@@ -31,30 +32,36 @@ const SUGGESTION_PEEK_PX = 28;
 const INITIAL_LAYOUT: EditorMarginLayout = {
   comments: { mode: "inline" },
   shellOffset: null,
-  suggestion: { newLeft: 0, oldLeft: 0, viewportLeft: 0, viewportWidth: 0, width: 0 },
+  suggestion: {
+    newLeft: 0, oldLeft: 0, viewportLeft: 0, viewportWidth: 0, width: 0, stacked: false, headSplit: false,
+  },
 };
 
 /**
  * A suggestion row is wider than the text column: two columns centred on it, as wide as the text each where the pane
  * allows, kept inside the pane. A pane too narrow for two readable columns shows one at a time and scrolls the row.
  */
-function measureSuggestionRow(paneWidth: number, shellLeft: number, editor: HTMLElement): SuggestionLayout {
+function measureSuggestionRow(paneWidth: number, shellLeft: number, editor: HTMLElement): Omit<SuggestionLayout, "headSplit"> {
   const viewportWidth = paneWidth - MARGIN_GAP_PX * 2;
   const viewportLeft = MARGIN_GAP_PX - shellLeft;
   const rowWidth = Math.min(viewportWidth, editor.offsetWidth * 2 + SUGGESTION_COLUMN_GAP_PX);
   const sharedWidth = Math.floor((rowWidth - SUGGESTION_COLUMN_GAP_PX) / 2);
   if (sharedWidth < SUGGESTION_COLUMN_MIN_WIDTH_PX) {
     const width = Math.max(0, viewportWidth - SUGGESTION_COLUMN_GAP_PX - SUGGESTION_PEEK_PX);
-    return { newLeft: viewportLeft + width + SUGGESTION_COLUMN_GAP_PX, oldLeft: viewportLeft, viewportLeft, viewportWidth, width };
+    return {
+      newLeft: viewportLeft + width + SUGGESTION_COLUMN_GAP_PX, oldLeft: viewportLeft, viewportLeft, viewportWidth, width, stacked: false,
+    };
   }
 
   const editorCentre = shellLeft + editor.offsetLeft + editor.offsetWidth / 2;
   const rowLeft = Math.min(Math.max(MARGIN_GAP_PX, editorCentre - rowWidth / 2), paneWidth - MARGIN_GAP_PX - rowWidth);
   const oldLeft = Math.round(rowLeft - shellLeft);
-  return { newLeft: oldLeft + sharedWidth + SUGGESTION_COLUMN_GAP_PX, oldLeft, viewportLeft, viewportWidth, width: sharedWidth };
+  return {
+    newLeft: oldLeft + sharedWidth + SUGGESTION_COLUMN_GAP_PX, oldLeft, viewportLeft, viewportWidth, width: sharedWidth, stacked: false,
+  };
 }
 
-function measure(shell: HTMLElement, editor: HTMLElement, hasThreads: boolean): EditorMarginLayout {
+function measure(shell: HTMLElement, editor: HTMLElement, hasThreads: boolean, headSplit: boolean): EditorMarginLayout {
   const pane = shell.parentElement;
   if (!pane) return INITIAL_LAYOUT;
 
@@ -82,7 +89,7 @@ function measure(shell: HTMLElement, editor: HTMLElement, hasThreads: boolean): 
   return {
     comments,
     shellOffset,
-    suggestion: measureSuggestionRow(paneWidth, shellLeft, editor),
+    suggestion: { ...measureSuggestionRow(paneWidth, shellLeft, editor), headSplit },
   };
 }
 
@@ -96,6 +103,7 @@ export default function useEditorMarginLayout(
   hasThreads: boolean,
 ) {
   const [layout, setLayout] = useState(INITIAL_LAYOUT);
+  const headSplit = useDiffPreference()[0].layout === "split";
 
   useLayoutEffect(() => {
     const shell = shellRef.current;
@@ -104,7 +112,7 @@ export default function useEditorMarginLayout(
     if (!shell || !editor || !pane) return;
 
     const update = () => {
-      const next = measure(shell, editor, hasThreads);
+      const next = measure(shell, editor, hasThreads, headSplit);
       setLayout((current) => sameLayout(current, next) ? current : next);
     };
     update();
@@ -112,7 +120,7 @@ export default function useEditorMarginLayout(
     observer?.observe(pane);
     observer?.observe(shell);
     return () => observer?.disconnect();
-  }, [editorRef, hasThreads, shellRef]);
+  }, [editorRef, hasThreads, headSplit, shellRef]);
 
   return layout;
 }

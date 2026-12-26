@@ -106,7 +106,10 @@ export interface WorkbenchFilePanelClient {
   setMarkTags: (tags: readonly MarkTag[]) => void;
   setReviewMode: (mode: ReviewMode) => void;
   setShowGitMarkers: (show: boolean) => void;
+  setShowHeadChanges: (show: boolean) => void;
   setSuggestionLayout: (layout: SuggestionLayout) => void;
+  /** Source mode's line editor, whose gutter and display settings the panel draws. */
+  sourceLines: WorkbenchEditorClient["sourceLines"];
   subscribe: (listener: WorkbenchFilePanelListener) => () => void;
   subscribeToolbarState: (listener: () => void) => () => void;
 }
@@ -579,7 +582,9 @@ function WorkbenchFilePanelClient(
     setMarkTags: editorClient.setMarkTags,
     setReviewMode: editorClient.setReviewMode,
     setShowGitMarkers: editorClient.setShowGitMarkers,
+    setShowHeadChanges: editorClient.setShowHeadChanges,
     setSuggestionLayout: editorClient.setSuggestionLayout,
+    sourceLines: editorClient.sourceLines,
     subscribe,
     subscribeToolbarState: editorClient.subscribeToolbarState,
   };

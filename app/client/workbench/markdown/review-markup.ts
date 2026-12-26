@@ -10,6 +10,7 @@
  * - nextSuggestionId: a fresh id grouping the blocks of one suggestion.
  * - getSuggestionId / getSuggestionOld: read a block's suggestion membership.
  * - inheritSuggestionMembership: keep a rebuilt block in its source block's suggestion.
+ * - isHeadSuggestionMember / stripHeadSuggestions: whether a block shows a change since HEAD; read such changes as plain blocks.
  */
 
 import type { MarkdownComment } from "./comment-markdown";
@@ -24,6 +25,8 @@ export const REVIEW_ATTRIBUTES = {
   suggestion: "data-suggestion",
   suggestionEmpty: "data-suggestion-empty",
   suggestionOld: "data-suggestion-old",
+  /** On a suggestion's members when it shows a change since HEAD rather than markup saved in the file. */
+  suggestionHead: "data-suggestion-head",
 } as const;
 
 export type CommentThreadKind = "inline" | "block";
@@ -102,4 +105,27 @@ export function inheritSuggestionMembership(from: Element | null, to: Element) {
 
   to.setAttribute(REVIEW_ATTRIBUTES.suggestion, id);
   to.setAttribute(REVIEW_ATTRIBUTES.suggestionOld, from.getAttribute(REVIEW_ATTRIBUTES.suggestionOld) ?? "");
+  to.toggleAttribute(REVIEW_ATTRIBUTES.suggestionHead, from.hasAttribute(REVIEW_ATTRIBUTES.suggestionHead));
+}
+
+export function isHeadSuggestionMember(node: Node | null | undefined) {
+  return node instanceof HTMLElement && node.hasAttribute(REVIEW_ATTRIBUTES.suggestionHead) && getSuggestionId(node) !== null;
+}
+
+/**
+ * Read changes since HEAD as the plain document they show: members lose their suggestion tags, and the empty paragraph
+ * standing for a deletion's missing new side goes. Saving and the save guard read markup through this, so HEAD changes
+ * never reach the file as review markup.
+ */
+export function stripHeadSuggestions(root: ParentNode) {
+  for (const member of Array.from(root.children)) {
+    if (!isHeadSuggestionMember(member)) continue;
+    if (member instanceof HTMLParagraphElement && !(member.textContent ?? "").trim() && !member.querySelector(`[${REVIEW_ATTRIBUTES.commentThread}]`)) {
+      member.remove();
+      continue;
+    }
+    for (const name of [REVIEW_ATTRIBUTES.suggestion, REVIEW_ATTRIBUTES.suggestionOld, REVIEW_ATTRIBUTES.suggestionEmpty, REVIEW_ATTRIBUTES.suggestionHead]) {
+      member.removeAttribute(name);
+    }
+  }
 }

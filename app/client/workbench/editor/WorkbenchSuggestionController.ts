@@ -9,12 +9,21 @@
  *   one side.
  */
 
-import { getSuggestionId, getSuggestionOld, nextSuggestionId, REVIEW_ATTRIBUTES } from "../markdown/review-markup";
+import { getSuggestionId, getSuggestionOld, isHeadSuggestionMember, nextSuggestionId, REVIEW_ATTRIBUTES } from "../markdown/review-markup";
 import { MOBILE_MEDIA_QUERY } from "../state/mobile-pane-url-state";
 import type { EditorHighlightScope } from "./editor-highlights";
 import { diffWords, type TextSpan } from "./text-diff";
 
 export type ReviewMode = "edit" | "suggest";
+
+/** The nearest ancestor that scrolls vertically: the pane the user sees the editor through. */
+function scrollingPane(element: Element) {
+  for (let node = element.parentElement; node; node = node.parentElement) {
+    const { overflowY } = getComputedStyle(node);
+    if (overflowY === "auto" || overflowY === "scroll") return node;
+  }
+  return null;
+}
 
 /**
  * Where a suggestion row's two columns sit, in px from the editor shell's left edge. The row shows through a viewport
@@ -26,7 +35,17 @@ export interface SuggestionLayout {
   viewportLeft: number;
   viewportWidth: number;
   width: number;
+  /** Too narrow for two columns: the original sits above the suggested side, both in the text column. */
+  stacked: boolean;
+  /** The diff layout is Split: changes since sealed lay out side by side like suggestions, else stacked in the text column. */
+  headSplit: boolean;
 }
+
+/**
+ * A HEAD row shows no labels: its old side tints like a diff's deletion, its new side like its addition. These names
+ * stay for screen readers and the revert button.
+ */
+const HEAD_WORDS = { old: "Sealed", new: "Now", removed: "Removed", revert: "Revert to sealed" } as const;
 
 /** Vertical extent of a suggestion row in editor-shell px, which comment cards must stay clear of. */
 export interface SuggestionRowBounds {
@@ -48,6 +67,8 @@ export interface WorkbenchSuggestionControllerOptions {
   runStructuralMutation: (mutate: () => void, hooks?: { afterDomMutation?: () => void }) => void;
   scheduleFrame: (callback: () => void) => void;
   serializeBlocks: (blocks: readonly Element[]) => string;
+  /** Changes since sealed show, so a block edited directly becomes one of them. */
+  showsHeadChanges: () => boolean;
 }
 
 interface WorkbenchSuggestionController {
@@ -75,18 +96,44 @@ const ROW_ATTRIBUTE = "data-suggestion-row";
 /** Room above a row's first block for the row's header of labels and actions. */
 const ROW_HEAD_PX = 44;
 const ROW_PAD_PX = 12;
+/** A tinted row's buttons sit this far up and right of its side's text corner. */
+const TINTED_ACTION_INSET_PX = 4;
+/** How far a tinted row's band reaches past its text, above and below. */
+const TINT_BLEED_PX = 4;
+/** Room between a tinted row's stacked sides; their band colours meet at its middle. */
+const TINT_GAP_PX = 16;
+/** Room between a Split HEAD row's halves when the pane is too narrow for the suggestions' columns. */
+const HEAD_SPLIT_GAP_PX = 16;
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 
-function createCheckIcon() {
+const ICON_PATHS = {
+  check: ["M20 6 9 17l-5-5"],
+  revert: ["M9 14 4 9l5-5", "M4 9h10.5a5.5 5.5 0 0 1 0 11H11"],
+} as const;
+type ActionIcon = keyof typeof ICON_PATHS;
+
+function createIcon(icon: ActionIcon) {
   const svg = document.createElementNS(SVG_NAMESPACE, "svg");
   for (const [name, value] of Object.entries({
     "aria-hidden": "true", fill: "none", height: "16", stroke: "currentColor", "stroke-linecap": "round",
     "stroke-linejoin": "round", "stroke-width": "2", viewBox: "0 0 24 24", width: "16",
   })) svg.setAttribute(name, value);
-  const path = document.createElementNS(SVG_NAMESPACE, "path");
-  path.setAttribute("d", "M20 6 9 17l-5-5");
-  svg.append(path);
+  for (const d of ICON_PATHS[icon]) {
+    const path = document.createElementNS(SVG_NAMESPACE, "path");
+    path.setAttribute("d", d);
+    svg.append(path);
+  }
   return svg;
+}
+
+/** A row action's label and icon, redrawn only when they change. */
+function setAction(button: HTMLElement, label: string, icon: ActionIcon, shown: boolean) {
+  button.hidden = !shown;
+  if (button.getAttribute("aria-label") === label && button.dataset.icon === icon) return;
+  button.setAttribute("data-tooltip", label);
+  button.setAttribute("aria-label", label);
+  button.dataset.icon = icon;
+  button.replaceChildren(createIcon(icon));
 }
 
 function isBreakNode(node: Node) {
@@ -138,7 +185,9 @@ function spansToRanges(map: TextMap, spans: readonly TextSpan[]) {
 
 function WorkbenchSuggestionController(options: WorkbenchSuggestionControllerOptions): WorkbenchSuggestionController {
   const { editor, layer } = options;
-  let layout: SuggestionLayout = { newLeft: 0, oldLeft: 0, viewportLeft: 0, viewportWidth: 0, width: 0 };
+  let layout: SuggestionLayout = {
+    newLeft: 0, oldLeft: 0, viewportLeft: 0, viewportWidth: 0, width: 0, stacked: false, headSplit: false,
+  };
   let editedGroupId: string | null = null;
   /** How far each scrollable row is scrolled sideways; rows start showing their suggested side. */
   const rowScroll = new Map<string, number>();
@@ -179,11 +228,12 @@ function WorkbenchSuggestionController(options: WorkbenchSuggestionControllerOpt
     return topLevelChildren().filter((child) => child.contains(range.startContainer) || range.intersectsNode(child));
   }
 
-  function tag(nodes: readonly ChildNode[], id: string, old: string) {
+  function tag(nodes: readonly ChildNode[], id: string, old: string, head = false) {
     for (const node of nodes) {
       if (node instanceof HTMLElement && !(node instanceof HTMLBRElement)) {
         node.setAttribute(REVIEW_ATTRIBUTES.suggestion, id);
         node.setAttribute(REVIEW_ATTRIBUTES.suggestionOld, old);
+        node.toggleAttribute(REVIEW_ATTRIBUTES.suggestionHead, head);
       }
     }
   }
@@ -194,6 +244,7 @@ function WorkbenchSuggestionController(options: WorkbenchSuggestionControllerOpt
         node.removeAttribute(REVIEW_ATTRIBUTES.suggestion);
         node.removeAttribute(REVIEW_ATTRIBUTES.suggestionOld);
         node.removeAttribute(REVIEW_ATTRIBUTES.suggestionEmpty);
+        node.removeAttribute(REVIEW_ATTRIBUTES.suggestionHead);
       }
     }
   }
@@ -215,14 +266,25 @@ function WorkbenchSuggestionController(options: WorkbenchSuggestionControllerOpt
     return options.serializeBlocks(originals);
   }
 
+  /**
+   * Tag the blocks an edit is about to change: in suggest mode as one suggestion (joining any it touches); editing
+   * directly while changes since sealed show, untouched blocks as a new change since sealed, so they tint like the rest.
+   * A group edited back to its original untags on refresh.
+   */
   function prepareForEdit() {
-    if (options.getReviewMode() !== "suggest" || !options.isRichMode()) {
+    const suggest = options.getReviewMode() === "suggest";
+    if (!options.isRichMode() || (!suggest && !options.showsHeadChanges())) {
       return;
     }
 
     const range = getSelectionRange();
     const touched = range ? touchedChildren(range).filter((node) => !isBreakNode(node)) : [];
     if (!touched.length) {
+      return;
+    }
+
+    if (!suggest) {
+      if (touched.every((node) => getSuggestionId(node) === null)) tag(touched, nextSuggestionId(), readOriginal(touched), true);
       return;
     }
 
@@ -275,13 +337,10 @@ function WorkbenchSuggestionController(options: WorkbenchSuggestionControllerOpt
     return element;
   }
 
-  function createAction(id: string, action: "accept" | "reject", label: string) {
+  function createAction(id: string, action: "accept" | "reject") {
     const button = createElement(`${ROW_ATTRIBUTE}-action`, "button") as HTMLButtonElement;
     button.type = "button";
-    button.setAttribute("data-tooltip", label);
-    button.setAttribute("aria-label", label);
     button.dataset.suggestionAction = action;
-    button.append(createCheckIcon());
     // A press keeps focus and selection in the editor; resolving places the caret itself.
     button.addEventListener("mousedown", (event) => event.preventDefault());
     button.addEventListener("click", () => resolve(id, action));
@@ -307,18 +366,58 @@ function WorkbenchSuggestionController(options: WorkbenchSuggestionControllerOpt
     }, { passive: true });
     const oldHead = createElement(`${ROW_ATTRIBUTE}-head`);
     oldHead.dataset.side = "old";
-    oldHead.append(createElement(`${ROW_ATTRIBUTE}-label`, "span", "Original"), createAction(id, "reject", "Keep original"));
+    oldHead.append(createElement(`${ROW_ATTRIBUTE}-label`, "span"), createAction(id, "reject"));
     const newHead = createElement(`${ROW_ATTRIBUTE}-head`);
     newHead.dataset.side = "new";
-    newHead.append(createElement(`${ROW_ATTRIBUTE}-label`, "span", "Suggested"), createAction(id, "accept", "Keep suggestion"));
+    newHead.append(createElement(`${ROW_ATTRIBUTE}-label`, "span"), createAction(id, "accept"));
     const oldBody = createElement(`${ROW_ATTRIBUTE}-old`) as HTMLDivElement;
     oldBody.contentEditable = "true";
-    oldBody.setAttribute("aria-label", "Original");
     oldBody.addEventListener("input", () => commitOriginal(id, oldBody));
     oldBody.addEventListener("keydown", (event) => options.onOriginalKeyDown(event));
     row.append(createElement(`${ROW_ATTRIBUTE}-band`), scroller, oldBody, oldHead, newHead);
     layer.append(row);
     return row;
+  }
+
+  /**
+   * Where a row showing a change since sealed sits. Unified stacks it in the text column; Split uses the suggestions' two
+   * columns where they fit side by side, else halves the pane, since a diff's sides must both show.
+   */
+  function headColumns(): Pick<SuggestionLayout, "newLeft" | "oldLeft" | "stacked" | "width"> {
+    if (!layout.headSplit) return { newLeft: editor.offsetLeft, oldLeft: editor.offsetLeft, stacked: true, width: editor.offsetWidth };
+    const fits = !layout.stacked && layout.newLeft + layout.width <= layout.viewportLeft + layout.viewportWidth;
+    if (fits) return layout;
+    const width = Math.floor((layout.viewportWidth - HEAD_SPLIT_GAP_PX) / 2);
+    return { oldLeft: layout.viewportLeft, newLeft: layout.viewportLeft + width + HEAD_SPLIT_GAP_PX, stacked: false, width };
+  }
+
+  function setStyle(element: HTMLElement, name: string, value: string) {
+    if (element.style.getPropertyValue(name) === value) return;
+    if (value) element.style.setProperty(name, value);
+    else element.style.removeProperty(name);
+  }
+
+  /** A suggestion row offers keeping either side; a HEAD row says what each side is and offers putting HEAD back. */
+  function labelRow(row: HTMLElement, oldBody: HTMLElement, oldHead: HTMLElement, newHead: HTMLElement, head: boolean) {
+    const words = head ? HEAD_WORDS : { old: "Original", new: "Suggested", removed: "" };
+    row.toggleAttribute(`${ROW_ATTRIBUTE}-head-change`, head);
+    oldBody.setAttribute("aria-label", words.old);
+    // HEAD is committed text: only reverting changes it.
+    oldBody.contentEditable = head ? "false" : "true";
+    for (const [element, text] of [[oldHead, words.old], [newHead, words.new]] as const) {
+      const label = element.querySelector<HTMLElement>(`[${ROW_ATTRIBUTE}-label]`)!;
+      if (label.textContent !== text) label.textContent = text;
+    }
+    const reject = oldHead.querySelector<HTMLElement>(`[${ROW_ATTRIBUTE}-action]`)!;
+    const accept = newHead.querySelector<HTMLElement>(`[${ROW_ATTRIBUTE}-action]`)!;
+    if (head) {
+      setAction(reject, HEAD_WORDS.revert, "revert", true);
+      // The change is already in the file, so there is nothing to keep: a HEAD row only offers putting HEAD back.
+      accept.hidden = true;
+    } else {
+      setAction(reject, "Keep original", "check", true);
+      setAction(accept, "Keep suggestion", "check", true);
+    }
   }
 
   function part(row: HTMLElement, name: "band" | "old" | "head" | "scroller" | "scroll-width", side?: "new" | "old") {
@@ -382,10 +481,15 @@ function WorkbenchSuggestionController(options: WorkbenchSuggestionControllerOpt
     element.style.width = `${width}px`;
   }
 
-  function clearMemberStyles() {
+  /** Members that stay in a row keep their styles until laid out again, so a refresh never collapses the document. */
+  function clearMemberStyles(keep: ReadonlySet<HTMLElement>) {
     for (const element of styledMembers) {
+      if (keep.has(element)) continue;
       element.style.removeProperty("margin-top");
       element.style.removeProperty("padding-bottom");
+      element.style.removeProperty("margin-left");
+      element.style.removeProperty("width");
+      element.style.removeProperty("max-width");
       element.style.removeProperty("transform");
       element.style.removeProperty("clip-path");
     }
@@ -411,29 +515,59 @@ function WorkbenchSuggestionController(options: WorkbenchSuggestionControllerOpt
       member.toggleAttribute(REVIEW_ATTRIBUTES.suggestionEmpty, isEmptyMember(member));
       styledMembers.add(member);
     }
-    first.style.marginTop = `${ROW_HEAD_PX + ROW_PAD_PX}px`;
-
     const row = getRow(group.id);
     const oldBody = part(row, "old");
     renderOld(oldBody, group.old);
-    const top = first.offsetTop;
-    const newBottom = last.offsetTop + last.offsetHeight;
-    const { newLeft, oldLeft, viewportLeft, viewportWidth, width } = layout;
+    // A change since sealed is already in the file, so it reads as a before and after: Unified stacks it in the text
+    // column, the old side above; Split lays it out beside its old side like a suggestion.
+    const head = isHeadSuggestionMember(first);
+    const { viewportLeft, viewportWidth } = layout;
+    const { newLeft, oldLeft, stacked, width } = head ? headColumns() : layout;
+    // Split HEAD rows place their own new side, which in a narrow pane differs from the suggestions' scrolling columns.
+    for (const member of members) {
+      setStyle(member, "margin-left", head && !stacked ? `${newLeft - editor.offsetLeft}px` : "");
+      setStyle(member, "width", head && !stacked ? `${width}px` : "");
+      setStyle(member, "max-width", head && !stacked ? "none" : "");
+    }
     const oldHead = part(row, "head", "old");
     const newHead = part(row, "head", "new");
-    place(oldBody, oldLeft, top, width);
-    place(newHead, newLeft, top - ROW_HEAD_PX, width);
-    place(oldHead, oldLeft, top - ROW_HEAD_PX, width);
-
-    const contentBottom = Math.max(newBottom, top + oldBody.offsetHeight);
-    if (contentBottom > newBottom) {
-      last.style.paddingBottom = `${contentBottom - newBottom}px`;
+    labelRow(row, oldBody, oldHead, newHead, head);
+    // A HEAD row says which side is which by colour alone: no header rows, its buttons beside the column.
+    const tinted = head;
+    const headPx = tinted ? 0 : ROW_HEAD_PX;
+    // Stacked rows put the original and its header above the suggested side's header.
+    place(oldBody, oldLeft, 0, width);
+    // Tinted sides bleed past their text, so they keep a gap twice that bleed between them.
+    const above = stacked ? headPx + oldBody.offsetHeight + (tinted ? TINT_GAP_PX : 0) : 0;
+    const marginTop = `${headPx + ROW_PAD_PX + above}px`;
+    if (first.style.marginTop !== marginTop) first.style.marginTop = marginTop;
+    const top = first.offsetTop;
+    const padded = parseFloat(last.style.paddingBottom) || 0;
+    const newBottom = last.offsetTop + last.offsetHeight - padded;
+    const oldTop = top - above;
+    place(oldBody, oldLeft, oldTop, width);
+    if (tinted) {
+      // Inside each side's right end, which the tinted sides keep clear (pr-10), so they never fall outside the pane.
+      const actionLeft = width - ROW_HEAD_PX + TINTED_ACTION_INSET_PX;
+      place(newHead, newLeft + actionLeft, top - TINTED_ACTION_INSET_PX * 2, ROW_HEAD_PX);
+      place(oldHead, oldLeft + actionLeft, oldTop - TINTED_ACTION_INSET_PX * 2, ROW_HEAD_PX);
+    } else {
+      place(newHead, newLeft, top - ROW_HEAD_PX, width);
+      place(oldHead, oldLeft, oldTop - ROW_HEAD_PX, width);
     }
 
-    const bounds = { top: top - ROW_HEAD_PX - ROW_PAD_PX / 2, bottom: contentBottom + ROW_PAD_PX };
-    // The band spans the editor's pane, fading at its ends; on mobile it runs solid across the whole screen instead.
+    const contentBottom = stacked ? newBottom : Math.max(newBottom, top + oldBody.offsetHeight);
+    const padding = Math.max(0, contentBottom - newBottom);
+    if (padding !== padded) {
+      if (padding) last.style.paddingBottom = `${padding}px`;
+      else last.style.removeProperty("padding-bottom");
+    }
+
+    const bounds = { top: oldTop - headPx - ROW_PAD_PX / 2, bottom: contentBottom + ROW_PAD_PX };
+    // The band spans the editor's pane, fading at its ends; on mobile it runs solid across the whole visible pane (the
+    // element scrolling the editor) instead.
     const fillsScreen = typeof window.matchMedia === "function" && window.matchMedia(MOBILE_MEDIA_QUERY).matches;
-    const paneEdges = ((fillsScreen ? layer.closest("main") : null) ?? layer.parentElement?.parentElement)?.getBoundingClientRect();
+    const paneEdges = ((fillsScreen ? scrollingPane(layer) : null) ?? layer.parentElement?.parentElement)?.getBoundingClientRect();
     const layerLeft = layer.getBoundingClientRect().left;
     const band = part(row, "band");
     place(
@@ -442,11 +576,23 @@ function WorkbenchSuggestionController(options: WorkbenchSuggestionControllerOpt
       bounds.top,
       paneEdges ? paneEdges.width : viewportWidth,
     );
-    band.style.height = `${bounds.bottom - bounds.top}px`;
+    // Tinted rows colour the band itself, old side red running straight into new side green, so the tint keeps the
+    // band's faded shape. They hug their text, a few px out, so separate changes keep a gap between their bands.
+    const bandTop = tinted ? oldTop - TINT_BLEED_PX : bounds.top;
+    const bandBottom = tinted ? contentBottom + TINT_BLEED_PX : bounds.bottom;
+    band.style.top = `${bandTop}px`;
+    band.style.height = `${bandBottom - bandTop}px`;
+    const split = tinted ? stacked ? oldTop + oldBody.offsetHeight + TINT_GAP_PX / 2 - bandTop
+      : (oldLeft < newLeft ? oldLeft + width + newLeft : newLeft + width + oldLeft) / 2 - (paneEdges ? paneEdges.left - layerLeft : viewportLeft)
+      : null;
+    setStyle(band, "--tint-direction", split === null ? "" : stacked ? "to bottom" : oldLeft < newLeft ? "to right" : "to left");
+    setStyle(band, "--tint-split", split === null ? "" : `${stacked || oldLeft < newLeft ? split
+      : (paneEdges ? paneEdges.width : viewportWidth) - split}px`);
 
     const rowLeft = Math.min(newLeft, oldLeft);
     const rowSpan = Math.max(newLeft, oldLeft) + width - rowLeft;
-    const max = Math.max(0, Math.round(rowSpan - viewportWidth));
+    // Stacked rows sit in the text column, which always fits; only side by side columns can outgrow the viewport.
+    const max = stacked ? 0 : Math.max(0, Math.round(rowSpan - viewportWidth));
     const scroller = part(row, "scroller");
     scroller.hidden = max === 0;
     place(scroller, viewportLeft, top - ROW_HEAD_PX, viewportWidth);
@@ -474,6 +620,7 @@ function WorkbenchSuggestionController(options: WorkbenchSuggestionControllerOpt
     editor.toggleAttribute("data-suggest-split", layout.width > 0);
     editor.style.setProperty("--suggest-new-offset", `${layout.newLeft - editor.offsetLeft}px`);
     editor.style.setProperty("--suggest-col-width", `${layout.width}px`);
+    editor.style.setProperty("--suggest-head-removed", JSON.stringify(HEAD_WORDS.removed));
   }
 
   /** Rows move their members, so anything measured before this pass (gutter markers) is stale whenever rows exist. */
@@ -507,7 +654,7 @@ function WorkbenchSuggestionController(options: WorkbenchSuggestionControllerOpt
     }
     if (editingId && !live.some((group) => group.id === editingId)) editedGroupId = null;
 
-    clearMemberStyles();
+    clearMemberStyles(new Set(live.flatMap(memberElements)));
     applyLayoutVariables();
     const liveIds = new Set(live.map((group) => group.id));
     for (const row of Array.from(layer.children)) {

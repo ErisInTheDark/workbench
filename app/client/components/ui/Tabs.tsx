@@ -20,20 +20,23 @@ export interface TabUnderline {
 const VARIANTS: Record<TabVariant, { base: string; selected: string; idle: string }> = {
   header: {
     base: `
-      relative shrink-0 rounded-lg px-2.5 py-1 text-base font-semibold leading-tight transition-colors
+      relative shrink-0 rounded-lg px-2.5 py-1 text-base font-semibold leading-tight
+      transition-[color,background-color] duration-surface ease-surface motion-reduce:transition-none
       focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft
-      after:(absolute inset-x-2.5 -bottom-1 h-0.5 rounded-full bg-current transition-opacity content-[''])
+      after:(absolute inset-x-2.5 -bottom-1 h-0.5 rounded-full bg-current content-[''])
+      after:(transition-opacity duration-surface ease-surface motion-reduce:transition-none)
     `,
-    selected: "text-text after:opacity-100",
-    idle: "text-fg/muted after:opacity-0 hover:bg-fg/6 hover:text-text",
+    selected: "text-text duration-surface-exit after:(opacity-100 duration-surface-exit)",
+    idle: "text-fg/muted after:opacity-0 hover:(bg-fg/6 text-text duration-surface-exit)",
   },
   inline: {
     base: `
       relative inline-flex min-h-9 items-center gap-1.5 rounded-lg px-1.5 py-1.5 text-[0.95rem] font-medium leading-none
-      transition-[color,opacity] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft
+      transition-[color,opacity] duration-surface ease-surface motion-reduce:transition-none
+      focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft
     `,
-    selected: "text-text",
-    idle: "text-fg/muted opacity-60 hover:opacity-80 hover:text-text",
+    selected: "text-text duration-surface-exit",
+    idle: "text-fg/muted opacity-60 hover:(opacity-80 text-text duration-surface-exit)",
   },
 };
 

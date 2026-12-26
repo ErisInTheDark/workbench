@@ -1,7 +1,9 @@
 /*
  * Exports:
  * - default ComposerReferencePills: render composer references (todos, feedback, update issues) as toned pills whose tooltip shows the
- *   reference itself, each draggable onto other threads.
+ *   reference itself, each draggable onto other threads; with `lines`, diff lines being picked (dashed, pressed to keep)
+ *   and kept line picks, which drag into text as file links.
+ * - ComposerLineChips: the picked and kept diff lines a composer offers, with their actions.
  */
 "use client";
 
@@ -9,7 +11,10 @@ import { composerReferenceKey, type ComposerReference } from "workbench-shared/w
 import { WorkbenchFeedbackReportDisplay } from "../stats/workspaces/WorkbenchStatsFeedbackReport";
 import WorkbenchPill from "../WorkbenchPill";
 import MarkdownRender from "../../ui/MarkdownRender";
-import { BugIcon, MegaphoneIcon } from "../workbench-icons";
+import { BugIcon, MegaphoneIcon, SquareCodeIcon } from "../workbench-icons";
+import Draggable from "../drag/Draggable";
+import { WORKBENCH_COMPOSER_TEXT_DROP_TARGET_ID } from "../../../workbench/layout/workbench-drag";
+import { FileLineRanges } from "../../../workbench/file/file-line-ranges";
 import ThreadReferenceDraggable from "./ThreadReferenceDraggable";
 import ThreadTodoPill from "./ThreadTodoPill";
 import { FEEDBACK_REFERENCE_TONE_CLASS_NAME } from "../feedback-presentation";
@@ -67,13 +72,61 @@ function ReferencePill({ onRemove, reference }: { onRemove?: () => void; referen
   }
 }
 
-export default function ComposerReferencePills({ className = "", onRemove, references }: {
+export interface ComposerLineChips {
+  /** Lines being picked right now, one per file, drawn dashed; pressing one keeps it so more can be picked. */
+  pending: readonly FileLineRanges[];
+  saved: readonly FileLineRanges[];
+  onSave(lines: FileLineRanges): void;
+  onClearPending(lines: FileLineRanges): void;
+  onRemove(lines: FileLineRanges): void;
+}
+
+function LineChips({ lines }: { lines: ComposerLineChips }) {
+  return <>
+    {lines.saved.map(saved => (
+      <li className="flex max-w-full" key={FileLineRanges.key(saved)}>
+        <Draggable
+          dropTargetIds={[WORKBENCH_COMPOSER_TEXT_DROP_TARGET_ID]}
+          label={FileLineRanges.text(saved)}
+          payload={{ lines: saved, type: "file-lines" }}
+        >
+          <WorkbenchPill
+            className="cursor-grab bg-fg/8 text-text active:cursor-grabbing"
+            icon={<SquareCodeIcon size={12} />}
+            onRemove={() => lines.onRemove(saved)}
+            removeLabel={`Remove ${FileLineRanges.label(saved)}`}
+          >
+            {FileLineRanges.label(saved)}
+          </WorkbenchPill>
+        </Draggable>
+      </li>
+    ))}
+    {lines.pending.map(pending => (
+      <li className="flex max-w-full" key={`pending:${pending.path}`}>
+        <WorkbenchPill
+          className="border border-dashed border-fg/30 text-text hover:bg-fg/6"
+          icon={<SquareCodeIcon size={12} />}
+          label={`Keep ${FileLineRanges.label(pending)} and pick more`}
+          onClick={() => lines.onSave(pending)}
+          onRemove={() => lines.onClearPending(pending)}
+          removeLabel="Clear picked lines"
+        >
+          {FileLineRanges.label(pending)}
+        </WorkbenchPill>
+      </li>
+    ))}
+  </>;
+}
+
+export default function ComposerReferencePills({ className = "", lines, onRemove, references }: {
   className?: string;
+  /** Lines picked in diffs, offered beside the references. */
+  lines?: ComposerLineChips;
   /** Present in the composer; the transcript shows references read-only. */
   onRemove?: (reference: ComposerReference) => void;
   references: readonly ComposerReference[];
 }) {
-  if (!references.length) return null;
+  if (!references.length && !lines?.pending.length && !lines?.saved.length) return null;
   return (
     <ul aria-label="Attached references" className={`m-0 flex list-none flex-wrap items-center gap-1 p-0 ${className}`}>
       {references.map((reference) => (
@@ -83,6 +136,7 @@ export default function ComposerReferencePills({ className = "", onRemove, refer
           </ThreadReferenceDraggable>
         </li>
       ))}
+      {lines ? <LineChips lines={lines} /> : null}
     </ul>
   );
 }

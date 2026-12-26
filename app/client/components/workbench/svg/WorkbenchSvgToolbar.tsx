@@ -2,31 +2,42 @@
  * Exports:
  * - SvgViewOptions: canvas display choices owned by the editor view.
  * - SvgSnapChoice: snap step choices.
- * - default WorkbenchSvgToolbar: one row of drawing tools and shape transforms, then canvas size, overlay toggles, snapping and
- *   the caller's file actions.
+ * - SvgPreviousChoice: how the canvas shows the previous drawing while the diff is on.
+ * - default WorkbenchSvgToolbar: the canvas's controls in one wrapping row: drawing tools and shape transforms, then canvas
+ *   size and the canvas's View menu (overlays to show, snapping and, while the diff is on, the previous drawing over or beside).
  */
 "use client";
 
 import { useState, type ReactNode } from "react";
 import IconButton from "../../ui/IconButton";
-import PressDragMenu from "../../ui/PressDragMenu";
 import RadioRow from "../../ui/RadioRow";
 import TooltipWarmSection from "../../ui/TooltipWarmSection";
+import { tooltip } from "../../ui/tooltip-attributes";
+import type { WorkbenchContextMenuControl, WorkbenchContextMenuDefinition } from "../WorkbenchContextMenuContext";
+import WorkbenchViewMenu from "../display/WorkbenchViewMenu";
 import {
-  CircleDotIcon, CircleIcon, FlipHorizontalIcon, FlipVerticalIcon, Grid3x3Icon, MagnetIcon, MagnetOffIcon, MousePointerIcon,
-  PaletteIcon, PenToolIcon, RulerIcon, SlashIcon, SquareIcon,
+  CircleDotIcon, CircleIcon, Columns2Icon, FlipHorizontalIcon, FlipVerticalIcon, Grid3x3Icon, Layers2Icon, MagnetOffIcon,
+  MousePointerIcon, PaletteIcon, PenToolIcon, RulerIcon, SlashIcon, SquareIcon,
 } from "../workbench-icons";
 import type { SvgCanvasTool } from "./WorkbenchSvgCanvas";
-import { tooltip } from "../../ui/tooltip-attributes";
 
 export type SvgSnapChoice = "off" | "1" | "0.5" | "0.25";
+
+/** How the canvas shows the drawing as last sealed while the file's diff is on. */
+export type SvgPreviousChoice = "over" | "beside";
 
 export interface SvgViewOptions {
   colors: boolean;
   grid: boolean;
   guides: boolean;
+  previous: SvgPreviousChoice;
   snap: SvgSnapChoice;
 }
+
+const PREVIOUS_CHOICES: Array<{ value: SvgPreviousChoice; label: string; icon: ReactNode }> = [
+  { value: "over", label: "Previous drawing over the canvas", icon: <Layers2Icon size={16} /> },
+  { value: "beside", label: "Previous drawing beside the canvas", icon: <Columns2Icon size={16} /> },
+];
 
 const TOOLS: Array<{ tool: SvgCanvasTool; label: string; icon: ReactNode }> = [
   { tool: "select", label: "Select (V)", icon: <MousePointerIcon size={16} /> },
@@ -39,13 +50,41 @@ const TOOLS: Array<{ tool: SvgCanvasTool; label: string; icon: ReactNode }> = [
 const SNAP_LABELS: Record<SvgSnapChoice, string> = { off: "Off", "1": "1", "0.5": "1/2", "0.25": "1/4" };
 const SNAP_ORDER: SvgSnapChoice[] = ["1", "0.5", "0.25", "off"];
 
-function SnapLabel({ snap }: { snap: SvgSnapChoice }) {
-  return (
-    <span className="inline-flex items-center gap-1 text-[0.78rem] font-medium">
-      {snap === "off" ? <MagnetOffIcon size={16} /> : <MagnetIcon size={16} />}
-      {snap === "off" ? null : <span className="font-mono">{SNAP_LABELS[snap]}</span>}
-    </span>
-  );
+/** The canvas's View menu: overlays to show, and snapping; on while an overlay is hidden, away from the editing defaults. */
+function CanvasViewMenu({ options, onChange, previous }: {
+  options: SvgViewOptions;
+  onChange: (options: SvgViewOptions) => void;
+  /** The diff is on and the canvas picks how to show the previous drawing in this menu. */
+  previous: boolean;
+}) {
+  const set = (next: Partial<SvgViewOptions>) => onChange({ ...options, ...next });
+  const toggle = (key: "colors" | "grid" | "guides", label: string, icon: ReactNode): WorkbenchContextMenuControl => ({
+    id: key, icon, label, checked: options[key], onSelect: () => set({ [key]: !options[key] }),
+  });
+  const menu: WorkbenchContextMenuDefinition = {
+    id: "svg-canvas-view",
+    label: "View",
+    items: [
+      ...previous ? [{ id: "previous", kind: "control-group" as const, label: "Previous drawing", presentation: "connected" as const,
+        closeOnSelect: false, controls: PREVIOUS_CHOICES.map(choice => ({
+          id: choice.value, icon: choice.icon, label: choice.value === "over" ? "Over" : "Beside",
+          tooltip: choice.label, checked: options.previous === choice.value, onSelect: () => set({ previous: choice.value }),
+        })) }] : [],
+      { id: "show", kind: "control-group", label: "Show", presentation: "independent", closeOnSelect: false, controls: [
+        toggle("colors", "Segment colours", <PaletteIcon size={16} />),
+        toggle("guides", "Guides and violations", <RulerIcon size={16} />),
+        toggle("grid", "Grid", <Grid3x3Icon size={16} />),
+      ] },
+      { id: "snap", kind: "control-group", label: "Snap points to", presentation: "connected", closeOnSelect: false,
+        controls: SNAP_ORDER.map(id => ({
+          id, label: id === "off" ? "No snapping" : `${SNAP_LABELS[id]} unit`, checked: id === options.snap, onSelect: () => set({ snap: id }),
+          // A unit's icon is its size, already readable under the group's label.
+          tooltip: id === "off" ? undefined : false,
+          icon: id === "off" ? <MagnetOffIcon size={16} /> : <span className="font-mono text-[0.7rem] font-semibold">{SNAP_LABELS[id]}</span>,
+        })) },
+    ],
+  };
+  return <WorkbenchViewMenu menu={menu} pressed={!options.colors || !options.guides || !options.grid} tooltip="View: overlays and snapping" />;
 }
 
 function CanvasSizeControl({ size, onResize }: {
@@ -89,7 +128,7 @@ function CanvasSizeControl({ size, onResize }: {
 export default function WorkbenchSvgToolbar({
   canCirclify,
   canvasSize,
-  fileActions,
+  diffShown,
   onCirclify,
   onFlip,
   onOptionsChange,
@@ -100,7 +139,8 @@ export default function WorkbenchSvgToolbar({
 }: {
   canCirclify: boolean;
   canvasSize: { width: number; height: number } | null;
-  fileActions: ReactNode;
+  /** The file's diff is on and there is a previous drawing to show. */
+  diffShown: boolean;
   onCirclify: () => void;
   onFlip: (axis: "horizontal" | "vertical") => void;
   onOptionsChange: (options: SvgViewOptions) => void;
@@ -109,11 +149,6 @@ export default function WorkbenchSvgToolbar({
   options: SvgViewOptions;
   tool: SvgCanvasTool;
 }) {
-  const toggle = (key: "colors" | "grid" | "guides", label: string, icon: ReactNode) => (
-    <IconButton label={options[key] ? `Hide ${label}` : `Show ${label}`} size="small" display="hover-border" aria-pressed={options[key]}
-      onClick={() => onOptionsChange({ ...options, [key]: !options[key] })}>{icon}</IconButton>
-  );
-  const snapLabel = options.snap === "off" ? "Snapping off" : `Snap to ${SNAP_LABELS[options.snap]} unit`;
   return (
     <TooltipWarmSection className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1.5 py-2">
       <RadioRow<SvgCanvasTool> ariaLabel="Canvas tool" value={tool} onChange={onToolChange}
@@ -127,27 +162,7 @@ export default function WorkbenchSvgToolbar({
         disabled={!canCirclify} onClick={onCirclify}><CircleDotIcon size={16} /></IconButton>
       <div className="ml-auto flex items-center gap-1">
         {canvasSize ? <CanvasSizeControl size={canvasSize} onResize={onResize} /> : null}
-        {toggle("colors", "segment colours", <PaletteIcon size={16} />)}
-        {toggle("guides", "guides and violations", <RulerIcon size={16} />)}
-        {toggle("grid", "grid", <Grid3x3Icon size={16} />)}
-        <PressDragMenu
-          label={snapLabel}
-          tooltip={snapLabel}
-          heading="Snap points to"
-          triggerAppearance="plain"
-          triggerClassName="inline-flex h-8 items-center rounded-full px-2 text-fg/muted hover:bg-fg/5 hover:text-text"
-          align="end"
-          items={SNAP_ORDER.map(id => ({ id, checked: id === options.snap,
-            content: <span className="inline-flex items-center gap-2"><SnapLabel snap={id} />{id === "off" ? "No snapping" : `${SNAP_LABELS[id]} unit`}</span> }))}
-          onSelect={id => {
-            const snap = SNAP_ORDER.find(candidate => candidate === id);
-            if (snap) onOptionsChange({ ...options, snap });
-          }}
-        >
-          <SnapLabel snap={options.snap} />
-        </PressDragMenu>
-        <span aria-hidden="true" className="mx-1 h-5 w-px bg-fg/10" />
-        {fileActions}
+        <CanvasViewMenu options={options} onChange={onOptionsChange} previous={diffShown} />
       </div>
     </TooltipWarmSection>
   );

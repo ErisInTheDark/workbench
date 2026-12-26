@@ -1,10 +1,11 @@
+/* `data-scrollbar-shown` reveals it too, for a scrollbar whose content sits elsewhere (a split diff column's shared track). */
 @utility scrollbar-hover-reveal {
   @apply fg-alpha/16;
   scrollbar-color: transparent transparent;
   scrollbar-width: thin;
   scrollbar-gutter: stable;
 
-  &:hover {
+  &:hover, &[data-scrollbar-shown] {
     scrollbar-color: var(--fg) transparent;
   }
 
@@ -24,7 +25,7 @@
     border-radius: 999px;
   }
 
-  &:hover::-webkit-scrollbar-thumb {
+  &:hover::-webkit-scrollbar-thumb, &[data-scrollbar-shown]::-webkit-scrollbar-thumb {
     background-color: var(--fg);
   }
 }
@@ -131,6 +132,41 @@
   &::-webkit-scrollbar {
     display: none;
   }
+
+  @supports (animation-timeline: scroll()) {
+    animation: scroll-edge-grow-start linear both, scroll-edge-shrink-end linear both;
+    animation-timeline: scroll(self inline), scroll(self inline);
+    animation-range: 0px 1.5rem, calc(100% - 1.5rem) 100%;
+  }
+}
+
+/*
+ * scroll-edge-fade-x for a row that keeps its scrollbar: the gutter is always reserved, so the bar appearing moves
+ * nothing, and stays crisp under the fading content. `--scroll-fade-end-inset` clears that much of the right edge,
+ * fading to fully transparent just before it, for controls floating over the row's end.
+ */
+@utility scroll-edge-fade-x-gutter {
+  --scroll-fade-gutter: 0.7rem;
+  overflow-x: scroll;
+  /*
+   * Draws only scrollbar-hover-reveal's webkit thumb in the reserved gutter: the standard properties would take over and
+   * draw a thin bar with arrows and an empty track whenever there is nothing to scroll.
+   */
+  &, &:hover, &[data-scrollbar-shown] {
+    scrollbar-color: auto !important;
+    scrollbar-width: auto !important;
+  }
+  mask-image:
+    linear-gradient(to right,
+      transparent,
+      black var(--scroll-edge-start),
+      black calc(100% - var(--scroll-fade-end-inset, 0px) - var(--scroll-edge-end)),
+      transparent calc(100% - var(--scroll-fade-end-inset, 0px))),
+    linear-gradient(black, black);
+  mask-position: left top, left bottom;
+  mask-repeat: no-repeat;
+  /* The fade reaches 0.2rem into the gutter, over the thumb's transparent border, so nothing sitting on the row's bottom edge escapes it. */
+  mask-size: 100% calc(100% - var(--scroll-fade-gutter) + 0.2rem), 100% calc(var(--scroll-fade-gutter) - 0.2rem);
 
   @supports (animation-timeline: scroll()) {
     animation: scroll-edge-grow-start linear both, scroll-edge-shrink-end linear both;

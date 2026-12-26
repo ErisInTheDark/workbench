@@ -1,11 +1,8 @@
 /*
  * Exports:
- * - default MarkdownEditorToolbar: the markdown editor's persistent toolbar: edit/suggest mode, formatting, links, code blocks,
- *   tables, comments, suggest-mode mark tags, the markdown source toggle and history, acting on the editor selection
- *   without taking it.
- * - EDITOR_TOOLTIP: the delay and placement editor chrome tooltips share.
- * - commandTooltip: tooltip content naming an editor command with this platform's keybind chip, for buttons outside the
- *   toolbar too.
+ * - default MarkdownEditorToolbar: the markdown editor's persistent toolbar: the shared Display menu (editing mode,
+ *   source, change markers and the diff against sealed), formatting, links, code blocks, tables, comments, suggest-mode
+ *   mark tags and the shared file actions, acting on the editor selection without taking it.
  */
 "use client";
 
@@ -20,9 +17,12 @@ import IconButton from "../../ui/IconButton";
 import Keybind, { isApplePlatform } from "../../ui/Keybind";
 import TooltipWarmSection from "../../ui/TooltipWarmSection";
 import PressDragMenu from "../../ui/PressDragMenu";
-import RotatorButton, { type RotatorOption } from "../../ui/RotatorButton";
+import WorkbenchDisplayMenu from "../display/WorkbenchDisplayMenu";
+import WorkbenchFileActions from "../file-actions/WorkbenchFileActions";
+import { commandTooltip, EDITOR_TOOLTIP } from "./editor-tooltips";
 import {
   BoldIcon,
+  ChevronDownIcon,
   CodeIcon,
   DiffIcon,
   FileCodeCornerIcon,
@@ -38,11 +38,9 @@ import {
   SparklesIcon,
   SquareCodeIcon,
   TagIcon,
-  Redo2Icon,
   RemoveFormattingIcon,
   TableIcon,
   TextQuoteIcon,
-  Undo2Icon,
 } from "../workbench-icons";
 
 const DISABLED_STATE: EditorToolbarState = {
@@ -54,6 +52,10 @@ const DISABLED_STATE: EditorToolbarState = {
   markTag: null,
   reviewMode: "edit",
   showGitMarkers: false,
+  showHeadChanges: false,
+  headChanges: 0,
+  headAdded: 0,
+  headRemoved: 0,
   source: false,
 };
 
@@ -89,25 +91,54 @@ const GROUPS: ReadonlyArray<readonly ToolbarItem[]> = [
   ],
 ];
 
-const MODE_OPTIONS: readonly RotatorOption<ReviewMode>[] = [
-  { icon: <FeatherIcon size={16} />, label: "Edit", value: "edit" },
-  { icon: <SparklesIcon size={16} />, label: "Suggest", value: "suggest" },
-];
+/** The block group, by position in GROUPS, folded into one menu whose button shows the current block. */
+const BLOCK_GROUP = 1;
 
-/** Editor chrome tooltips open a little sooner than the default, below their toolbar. */
-export const EDITOR_TOOLTIP = { delayMs: 350, placement: "bottom" } as const;
-
-/** A command's label with the keybind chip this platform shows for it. */
-export function commandTooltip(command: EditorCommand) {
-  const { label } = EDITOR_COMMANDS[command];
-  const keybind = shownKeybind(command, isApplePlatform());
+/** One menu for a group of commands: its button shows the active one (or the first), each row its icon, label and keybind. */
+function CommandMenu({ client, disabled, items, label, state }: {
+  client: WorkbenchFilePanelClient | null; disabled: boolean; items: readonly ToolbarItem[]; label: string; state: EditorToolbarState;
+}) {
+  const apple = isApplePlatform();
+  const active = items.find(item => item.isActive?.(state));
   return (
-    <span className="flex items-center gap-2.5 whitespace-nowrap">
-      <span>{label}</span>
-      {keybind ? <Keybind keys={describeKeybind(keybind, isApplePlatform())} /> : null}
+    <span data-editor-command="block-menu" className="flex shrink-0">
+      <PressDragMenu
+        label={active ? `${label}: ${EDITOR_COMMANDS[active.command].label}` : label}
+        tooltip={label}
+        heading={label}
+        disabled={disabled}
+        triggerAppearance="plain"
+        triggerClassName={`
+          h-8 gap-0.5 justify-center rounded-lg px-1.5 text-fg/muted enabled:hover:(bg-fg/6 text-text)
+          ${active ? "bg-fg/8 text-text" : ""}
+        `}
+        items={items.map(item => {
+          const keybind = shownKeybind(item.command, apple);
+          return {
+            id: item.command,
+            checked: Boolean(item.isActive?.(state)),
+            content: (
+              <span className="flex min-w-48 items-center gap-2.5">
+                <span aria-hidden="true" className="flex shrink-0">{item.icon}</span>
+                <span className="min-w-0 flex-1 truncate">{EDITOR_COMMANDS[item.command].label}</span>
+                {keybind ? <span className="flex coarse-touch:hidden"><Keybind keys={describeKeybind(keybind, apple)} /></span> : null}
+              </span>
+            ),
+          };
+        })}
+        onSelect={command => client?.runCommand(command as EditorCommand)}
+      >
+        {(active ?? items[0]!).icon}
+        <ChevronDownIcon size={12} />
+      </PressDragMenu>
     </span>
   );
 }
+
+const MODE_OPTIONS: ReadonlyArray<{ value: ReviewMode; label: string; icon: ReactNode }> = [
+  { icon: <FeatherIcon size={16} />, label: "Edit directly", value: "edit" },
+  { icon: <SparklesIcon size={16} />, label: "Suggest changes", value: "suggest" },
+];
 
 function ToolbarDivider() {
   return <span aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-fg/10" />;
@@ -166,16 +197,16 @@ function MarkTagMenu({ active, client, disabled, tags }: {
 export default function MarkdownEditorToolbar({
   className = "",
   client,
+  fileActions,
   markTags = [],
-  trailing,
 }: {
   /** Start and end padding live inside the scroller, so a toolbar spanning the screen never cuts controls off at its edges. */
   className?: string;
   client: WorkbenchFilePanelClient | null;
+  /** The file's extras, save and reset, after the toolbar's own undo and redo. */
+  fileActions?: Omit<Parameters<typeof WorkbenchFileActions>[0], "history"> | null;
   /** Tags suggest mode offers, in keybind order. */
   markTags?: readonly MarkTag[];
-  /** File actions shown at the toolbar's end. */
-  trailing?: ReactNode;
 }) {
   const state = useSyncExternalStore(
     client?.subscribeToolbarState ?? noSubscription,
@@ -183,7 +214,7 @@ export default function MarkdownEditorToolbar({
     disabledState,
   );
 
-  const commandButton = ({ command, disabled = false, icon, isActive }: ToolbarItem & { disabled?: boolean }) => (
+  const commandButton = ({ command, icon, isActive }: ToolbarItem) => (
     <IconButton
       key={command}
       label={EDITOR_COMMANDS[command].label}
@@ -191,7 +222,7 @@ export default function MarkdownEditorToolbar({
       tooltipOptions={EDITOR_TOOLTIP}
       size="small"
       display="hover-border"
-      disabled={!state.editable || disabled}
+      disabled={!state.editable}
       aria-pressed={isActive ? isActive(state) : undefined}
       className="aria-pressed:bg-fg/8"
       data-editor-command={command}
@@ -205,7 +236,7 @@ export default function MarkdownEditorToolbar({
     <TooltipWarmSection><div
       role="toolbar"
       aria-label="Markdown formatting"
-      className={`flex min-w-0 items-center gap-0.5 overflow-x-auto py-1.5 [scrollbar-width:none] ${className}`}
+      className={`flex min-w-0 items-center gap-0.5 py-1.5 overflow-x-auto [scrollbar-width:none] ${className}`}
       // Mouse presses keep focus and selection in the editor; touch presses record the selection to restore.
       onPointerDown={(event) => {
         if ((event.target as Element).closest("[data-editor-command]")) client?.beginToolbarInteraction(event.nativeEvent);
@@ -214,41 +245,45 @@ export default function MarkdownEditorToolbar({
         if ((event.target as Element).closest("[data-editor-command]")) client?.beginToolbarInteraction(event.nativeEvent);
       }}
     >
-      <RotatorButton
-        ariaLabel="Editing mode"
+      <WorkbenchDisplayMenu
+        id="markdown-display"
+        word={state.reviewMode === "suggest" ? "Suggest" : "Display"}
+        accent={state.reviewMode === "suggest"}
         disabled={!state.editable}
-        className={`h-8 py-0 text-[0.8rem] ${state.reviewMode === "suggest" ? "text-accent" : ""}`}
-        options={MODE_OPTIONS}
-        value={state.reviewMode}
-        onChange={(next) => client?.setReviewMode(next)}
+        changes={state.headChanges ? {
+          shown: state.showHeadChanges, onShow: shown => client?.setShowHeadChanges(shown), added: state.headAdded, removed: state.headRemoved,
+        } : null}
+        pressed={state.source || state.showGitMarkers}
+        lead={[{ id: "editing", kind: "control-group", label: "Editing", presentation: "connected", closeOnSelect: false,
+          controls: MODE_OPTIONS.map(option => ({ id: option.value, icon: option.icon, label: option.label,
+            checked: state.reviewMode === option.value, onSelect: () => client?.setReviewMode(option.value) })) }]}
+        show={[
+          { id: "source", icon: <FileCodeCornerIcon size={16} />, label: "Markdown source", checked: state.source,
+            disabled: !state.canEditSource, onSelect: () => client?.runCommand("source") },
+          // Source mode marks its own changed lines in the code editor's gutter, so these do nothing there.
+          { id: "markers", icon: <DiffIcon size={16} />, label: "Change markers beside lines", checked: state.showGitMarkers,
+            disabled: state.source, onSelect: () => client?.setShowGitMarkers(!state.showGitMarkers) },
+        ]}
       />
       {GROUPS.map((group, index) => (
         <span className="flex shrink-0 items-center gap-0.5" key={index}>
           <ToolbarDivider />
-          {group.map(commandButton)}
+          {index === BLOCK_GROUP
+            ? <CommandMenu client={client} disabled={!state.editable} items={group} label="Block style" state={state} />
+            : group.map(commandButton)}
           {index === GROUPS.length - 1 && state.reviewMode === "suggest" && !state.source ? (
             <MarkTagMenu active={state.markTag} client={client} disabled={!state.editable} tags={markTags} />
           ) : null}
         </span>
       ))}
       <span className="ml-auto flex shrink-0 items-center gap-0.5 pl-2">
-        {commandButton({ command: "source", disabled: !state.canEditSource, icon: <FileCodeCornerIcon size={16} />, isActive: (current) => current.source })}
-        <IconButton
-          label="Git change markers"
-          tooltip={state.showGitMarkers ? "Hide git change markers" : "Show git change markers"}
-          tooltipOptions={EDITOR_TOOLTIP}
-          size="small"
-          display="hover-border"
-          aria-pressed={state.showGitMarkers}
-          className="aria-pressed:bg-fg/8"
-          onClick={() => client?.setShowGitMarkers(!state.showGitMarkers)}
-        >
-          <DiffIcon size={16} />
-        </IconButton>
-        <ToolbarDivider />
-        {commandButton({ command: "undo", icon: <Undo2Icon size={16} /> })}
-        {commandButton({ command: "redo", icon: <Redo2Icon size={16} /> })}
-        {trailing ? <><ToolbarDivider />{trailing}</> : null}
+        <WorkbenchFileActions
+          {...fileActions}
+          history={{
+            canUndo: state.editable, canRedo: state.editable, commandAttributes: true,
+            onUndo: () => client?.runCommand("undo"), onRedo: () => client?.runCommand("redo"),
+          }}
+        />
       </span>
     </div></TooltipWarmSection>
   );

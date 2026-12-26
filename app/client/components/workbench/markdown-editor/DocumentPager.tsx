@@ -14,7 +14,7 @@ import useFolderEntries from "../../../workbench/file/use-folder-entries";
 import { useWorkbenchSwapTab } from "../../../workbench/navigation/use-workbench-project-navigation";
 import IconButton from "../../ui/IconButton";
 import { BookBookmarkIcon, ChevronLeftIcon, ChevronRightIcon } from "../workbench-icons";
-import { EDITOR_TOOLTIP } from "./MarkdownEditorToolbar";
+import { EDITOR_TOOLTIP } from "./editor-tooltips";
 
 /** The pager sits below the document, so its tooltips open upward. */
 const PAGER_TOOLTIP = { ...EDITOR_TOOLTIP, placement: "top" } as const;

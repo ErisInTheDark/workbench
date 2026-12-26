@@ -11,7 +11,7 @@ import { HOLD_CONFIRM_MS } from "../../ui/hold-confirm-mode";
 import IconButton from "../../ui/IconButton";
 import PrimaryButton from "../../ui/PrimaryButton";
 import { BinIcon } from "../workbench-icons";
-import { EDITOR_TOOLTIP } from "./MarkdownEditorToolbar";
+import { EDITOR_TOOLTIP } from "./editor-tooltips";
 
 const FOLD_DELAY_MS = 1000;
 

@@ -1,7 +1,8 @@
 /*
  * No exports. Review wards for the mounted rich editor: unedited markdown survives edits elsewhere byte for byte, suggest
- * mode turns changes into resolvable suggestions without moving the caret, mark tags annotate words one tag at a time and
- * round-trip as `u` elements, and comment threads round-trip as html comments.
+ * mode turns changes into resolvable suggestions without moving the caret, changes since HEAD review as suggestions that
+ * never reach the file, mark tags annotate words one tag at a time and round-trip as `u` elements, and comment threads
+ * round-trip as html comments.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -101,7 +102,64 @@ test("editing a suggestion's original column rewrites its original side", () => 
   assert.equal(await panel.save(), "older words\n");
 }));
 
-const MARK_TAGS = [{ color: "red", name: "bad" }, { color: "purple", name: "rethink" }] as const;
+async function withHeadChanges(markdown: string, head: string, body: (panel: MountedFilePanel) => Promise<void>) {
+  const panel = await MountedFilePanel.open(markdown, "notes.md", head);
+  try {
+    panel.panel.setShowHeadChanges(true);
+    await body(panel);
+  } finally {
+    panel.dispose();
+  }
+}
+
+const HEAD = "# plan\n\nkeep this\n\nold words\n\ngone block\n\ntail\n";
+const CHANGED = "# plan\n\nkeep this\n\nnew words\n\ntail\n\nadded block\n";
+
+test("changes since HEAD show as suggestions that saving never writes", () => withHeadChanges(CHANGED, HEAD, async panel => {
+  assert.equal(panel.editor.querySelectorAll("[data-suggestion-head]").length, 3, panel.html);
+  assert.equal(await panel.save(), CHANGED);
+}));
+
+test("keeping a HEAD change's original writes HEAD's block back", () => withHeadChanges(CHANGED, HEAD, async panel => {
+  await panel.caret("new| words");
+  await panel.resolveSuggestion("reject");
+  assert.equal(await panel.save(), "# plan\n\nkeep this\n\nold words\n\ntail\n\nadded block\n");
+}));
+
+test("keeping a HEAD change's new side leaves the file as it is", () => withHeadChanges(CHANGED, HEAD, async panel => {
+  await panel.caret("added| block");
+  await panel.resolveSuggestion("accept");
+  assert.equal(panel.editor.querySelectorAll("[data-suggestion-head]").length, 2);
+  assert.equal(await panel.save(), CHANGED);
+}));
+
+test("editing inside a HEAD change saves the edit as plain text", () => withHeadChanges(CHANGED, HEAD, async panel => {
+  await panel.caret("new words|");
+  await panel.type("!");
+  assert.equal(await panel.save(), CHANGED.replace("new words", "new words!"));
+}));
+
+test("turning HEAD changes off folds them back into plain blocks", () => withHeadChanges(CHANGED, HEAD, async panel => {
+  panel.panel.setShowHeadChanges(false);
+  assert.equal(panel.editor.querySelector("[data-suggestion]"), null);
+  assert.equal(await panel.save(), CHANGED);
+}));
+
+test("a changed run of blocks reviews block by block, each against the HEAD block it replaced", () => withHeadChanges(
+  "- a2\n\n## new\n\n- b2\n", "- a\n\n## old\n\n- b\n", async panel => {
+    assert.equal(new Set([...panel.editor.querySelectorAll("[data-suggestion-head]")].map(node => node.getAttribute("data-suggestion"))).size, 3, panel.html);
+    await panel.resolveSuggestion("reject");
+    assert.equal(await panel.save(), "- a\n\n## new\n\n- b2\n");
+  },
+));
+
+test("a commit while HEAD changes show re-renders against the new HEAD", () => withHeadChanges(CHANGED, HEAD, async panel => {
+  await panel.commit();
+  assert.equal(panel.editor.querySelector("[data-suggestion-head]"), null, panel.html);
+  assert.equal(await panel.save(), CHANGED);
+}));
+
+const MARK_TAGS =[{ color: "red", name: "bad" }, { color: "purple", name: "rethink" }] as const;
 
 function suggesting(panel: MountedFilePanel) {
   panel.panel.setReviewMode("suggest");

@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - default WorkbenchGitSplitPane: a resizable file column beside a scrolling detail column; on phones it shows one at a
- *   time, the detail once `showDetail` is set, with a back control.
+ * - default WorkbenchGitSplitPane: a resizable file column beside a scrolling detail column; narrower than 48rem (a
+ *   phone, a dock) it shows one at a time, the detail once `showDetail` is set, with a back control.
  */
 "use client";
 import { useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
@@ -28,14 +28,16 @@ export default function WorkbenchGitSplitPane({ files, children, showDetail, onS
     rememberedWidth = clamped;
     setWidth(clamped);
   };
-  return <div ref={split} className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[var(--git-file-width)_0.5rem_minmax(0,1fr)]"
+  // Columns follow the pane's own width, so a narrow dock shows one at a time like a phone does.
+  return <div className="@container/git-split flex min-h-0 min-w-0 flex-1 flex-col">
+  <div ref={split} className="grid min-h-0 flex-1 grid-cols-1 @3xl/git-split:grid-cols-[var(--git-file-width)_0.5rem_minmax(0,1fr)]"
     style={{ "--git-file-width": `${width}px` } as CSSProperties}>
     <aside aria-label="Files" className={`
-      min-h-0 min-w-0 flex-col pb-3 md:flex
+      min-h-0 min-w-0 flex-col pb-3 @3xl/git-split:flex
       ${showDetail ? "hidden" : "flex"}
     `}>{files}</aside>
     <div role="separator" aria-label="Resize files" aria-orientation="vertical" aria-valuenow={width} aria-valuemin={MIN} aria-valuemax={MAX}
-      tabIndex={0} className="group hidden cursor-col-resize touch-none justify-center outline-none md:flex"
+      tabIndex={0} className="group hidden cursor-col-resize touch-none justify-center outline-none @3xl/git-split:flex"
       onKeyDown={event => {
         if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
         event.preventDefault();
@@ -54,13 +56,14 @@ export default function WorkbenchGitSplitPane({ files, children, showDetail, onS
       <span className="my-2 w-0.5 rounded-full transition-colors group-hover:bg-accent-soft group-focus-visible:bg-accent" />
     </div>
     <div ref={viewport} className={`
-      scrollbar-hover-reveal min-h-0 min-w-0 overflow-y-auto px-2 pb-3 md:block
+      scrollbar-hover-reveal min-h-0 min-w-0 overflow-y-auto px-2 pb-3 @3xl/git-split:block
       ${showDetail ? "block" : "hidden"}
     `}>
-      <div className="pb-1 md:hidden">
+      <div className="pb-1 @3xl/git-split:hidden">
         <IconButton display="hover-border" size="small" label="Files" onClick={onShowFiles}><BackArrowIcon size={16} /></IconButton>
       </div>
       {children}
     </div>
+  </div>
   </div>;
 }

@@ -1,14 +1,13 @@
 /*
  * Exports:
- * - default WorkbenchSaveButton: the one save button both file editors end their toolbar with; it saves, or saves as
- *   while Shift is held (or on a Shift-click), and always saves as for an unsaved new file. Its right-click or hold menu
- *   offers both.
+ * - default WorkbenchSaveButton: the one save button every file editor's actions hold; it saves, or saves as while Shift
+ *   is held (or on a Shift-click), and always saves as for an unsaved new file. Its right-click or hold menu offers both.
  */
 "use client";
 
 import IconButton from "../../ui/IconButton";
 import ContextMenuCapability from "../ContextMenuCapability";
-import { commandTooltip, EDITOR_TOOLTIP } from "../markdown-editor/MarkdownEditorToolbar";
+import { commandTooltip, EDITOR_TOOLTIP } from "../markdown-editor/editor-tooltips";
 import { useNonTextInputShiftKey } from "../use-non-text-input-shift-key";
 import type { WorkbenchContextMenuDefinition } from "../WorkbenchContextMenuContext";
 import { SaveAsIcon, SaveIcon } from "../workbench-icons";

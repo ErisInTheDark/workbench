@@ -1,25 +1,21 @@
-/* Exports: default WorkbenchGitDiffView: the focused file's sticky path and layout controls over its text, markdown or image diff. */
+/* Exports: default WorkbenchGitDiffView: the focused file's sticky path and diff controls over its text, markdown or image diff. */
 "use client";
-import { useEffect, useState } from "react";
-import RadioRow from "../../ui/RadioRow";
+import { useEffect } from "react";
+import useDiffPreference from "../../../workbench/git/diff-preference";
 import IconButton from "../../ui/IconButton";
-import { PilcrowIcon, RefreshCwIcon } from "../workbench-icons";
+import WorkbenchDiffControls from "../diff/WorkbenchDiffControls";
+import { RefreshCwIcon } from "../workbench-icons";
 import { useGitChangeset } from "./WorkbenchGitChangesetProvider";
 import WorkbenchGitImageDiff from "./WorkbenchGitImageDiff";
 import WorkbenchGitMarkdownDiff from "./WorkbenchGitMarkdownDiff";
 import WorkbenchGitTextDiff from "./WorkbenchGitTextDiff";
 
-type Layout = "unified" | "split" | "markdown";
 const IMAGE = /\.(?:png|jpe?g|gif|webp|avif|bmp|ico|svg)$/iu;
 const MARKDOWN = /\.(?:md|markdown|mdown|mkd|mkdn|mdx)$/iu;
 
-/** One layout and whitespace choice for every diff in this browser tab, kept across files and git tabs. */
-const preference = { layout: "unified" as Layout, whitespace: false };
-
 export default function WorkbenchGitDiffView() {
   const { changeset, snapshot } = useGitChangeset();
-  const [layout, setLayout] = useState<Layout>(preference.layout);
-  const [whitespace, setWhitespace] = useState(preference.whitespace);
+  const [{ layout, whitespace }, setPreference] = useDiffPreference();
   const file = changeset.file;
   const image = IMAGE.test(file?.path ?? "");
   const markdown = MARKDOWN.test(file?.path ?? "");
@@ -40,18 +36,7 @@ export default function WorkbenchGitDiffView() {
         <span className="text-fg/muted">{slash >= 0 ? file.path.slice(0, slash + 1) : ""}</span>
         <span className="text-text">{file.path.slice(slash + 1)}</span>
       </span>
-      {!image ? <>
-        <RadioRow ariaLabel="Diff layout" value={mode} onChange={value => { preference.layout = value; setLayout(value); }} options={[
-          { value: "unified", label: "Unified", icon: null },
-          { value: "split", label: "Split", icon: null },
-          ...markdown ? [{ value: "markdown" as const, label: "Rendered", icon: null }] : [],
-        ]} />
-        {mode !== "markdown" ? <IconButton display="hover-border" size="small" aria-pressed={whitespace} className="aria-pressed:bg-fg/8"
-          label="Whitespace changes" tooltip={whitespace ? "Hide whitespace changes" : "Show whitespace changes"}
-          onClick={() => { preference.whitespace = !whitespace; setWhitespace(!whitespace); }}>
-          <PilcrowIcon size={16} />
-        </IconButton> : null}
-      </> : null}
+      {!image ? <WorkbenchDiffControls markdown={markdown} /> : null}
     </div>
     {snapshot.contentError ? <div role="alert" className="flex items-center gap-2 py-3 text-sm text-danger">
       <span className="min-w-0 flex-1">{snapshot.contentError}</span>
@@ -67,7 +52,7 @@ export default function WorkbenchGitDiffView() {
         : mode === "markdown" ? <WorkbenchGitMarkdownDiff />
           : snapshot.diff?.unavailable ? <p className="py-4 text-sm text-fg/muted">{snapshot.diff.unavailable}</p>
             : snapshot.diff ? <WorkbenchGitTextDiff key={`${snapshot.rootId}:${file.identity}:${mode}:${whitespace}`}
-              mode={mode} whitespace={whitespace} onShowWhitespace={() => { preference.whitespace = true; setWhitespace(true); }} />
+              mode={mode} whitespace={whitespace} onShowWhitespace={() => setPreference({ whitespace: true })} />
               : null}
   </section>;
 }

@@ -56,6 +56,8 @@ import WorkbenchBlockStructureController from "./editor/WorkbenchBlockStructureC
 import WorkbenchCodeBlockController, { type WorkbenchCodeBlockController as CodeBlockController } from "./editor/WorkbenchCodeBlockController";
 import WorkbenchCodeFormatController from "./editor/WorkbenchCodeFormatController";
 import WorkbenchSourceEditorController from "./editor/WorkbenchSourceEditorController";
+import type { LineEditorControllerHandle } from "./code/LineEditorController";
+import { changeSummary } from "./file/line-diff";
 import WorkbenchTableController, { type WorkbenchTableController as TableController } from "./editor/WorkbenchTableController";
 import { captureRichCaretAnchor, findRichAnchorPoint, type CaretAnchor } from "./dom/selection/mode-caret-anchor";
 import { isMarkdownFile } from "workbench-shared/workbench/project/tree-utils";
@@ -76,13 +78,14 @@ import WorkbenchListStructureController, { type WorkbenchListStructureController
 import WorkbenchRichInputController, { type WorkbenchRichInputResult } from "./editor/WorkbenchRichInputController";
 import {
     markdownToHtml as renderMarkdownToHtml,
+    markdownToHtmlAgainstHead,
 } from "./markdown/markdown-html-render";
 import {
     parseBlocks as parseMarkdownBlocks,
     type ParsedBlock,
 } from "./markdown/markdown-parse";
 import { serializeBlocksToMarkdown } from "./markdown/markdown-serialization";
-import { getCommentThreadKind, getSuggestionId, isCommentThreadElement } from "./markdown/review-markup";
+import { getCommentThreadKind, getSuggestionId, isCommentThreadElement, stripHeadSuggestions } from "./markdown/review-markup";
 import { DEFAULT_MARKDOWN_STYLE, detectMarkdownStyle, type MarkdownStyle } from "./markdown/markdown-style";
 import {
     inspectDraftContent,
@@ -177,6 +180,13 @@ export interface EditorToolbarState {
   markTag: string | null;
   reviewMode: ReviewMode;
   showGitMarkers: boolean;
+  /** Changes since HEAD show as suggestions to keep or undo, never saved as markup. */
+  showHeadChanges: boolean;
+  /** Runs of lines changed since sealed, which the review button counts. */
+  headChanges: number;
+  /** Lines added and removed since sealed, for a +/- count. */
+  headAdded: number;
+  headRemoved: number;
   /** The markdown source is being edited as text. */
   source: boolean;
 }
@@ -278,6 +288,9 @@ interface WorkbenchEditorClient {
   setMarkTags: (tags: readonly MarkTag[]) => void;
   setReviewMode: (mode: ReviewMode) => void;
   setShowGitMarkers: (show: boolean) => void;
+  setShowHeadChanges: (show: boolean) => void;
+  /** Source mode's line editor, whose gutter and display settings the panel draws. */
+  sourceLines: LineEditorControllerHandle;
   setSuggestionLayout: (layout: SuggestionLayout) => void;
   startCommentDraft: () => boolean;
   /** Open the link draft for the selection the toolbar press or shortcut acts on. */
@@ -764,6 +777,7 @@ function WorkbenchEditorClient(
   let toolbarInteractionActive = false;
   let markdownStyle: MarkdownStyle = DEFAULT_MARKDOWN_STYLE;
   let reviewMode: ReviewMode = "edit";
+  let showHeadChanges = false;
   /** Tags Alt+digit applies while suggesting, in keybind order. */
   let markTags: readonly MarkTag[] = [];
   const toolbarListeners = new Set<() => void>();
@@ -923,7 +937,7 @@ function WorkbenchEditorClient(
 
   function syncEditorModePresentation() {
     editor.hidden = isSourceMode();
-    source.hidden = !isSourceMode();
+    sourceController.setVisible(isSourceMode());
   }
 
   function setStatusMessage(message: string) {
@@ -1091,10 +1105,24 @@ function WorkbenchEditorClient(
     return tag === "h1" || tag === "h2" || tag === "h3" || tag === "blockquote" || tag === "ul" || tag === "ol" || tag === "table" ? tag : "paragraph";
   }
 
+  /** The changes since sealed, summed once per text pair: the toolbar refreshes on every selection change. */
+  const NO_CHANGES = { runs: 0, added: 0, removed: 0 };
+  let headChangeCount = { head: null as string | null, current: null as string | null, summary: NO_CHANGES };
+  function countHeadChanges() {
+    const head = options.fileSessionState.headContent;
+    const current = options.fileSessionState.currentContent;
+    if (head === null || current === null) return NO_CHANGES;
+    if (headChangeCount.head !== head || headChangeCount.current !== current) {
+      headChangeCount = { head, current, summary: changeSummary(head, current) };
+    }
+    return headChangeCount.summary;
+  }
+
   function refreshToolbarState() {
     const path = options.sessionState.currentPath;
     const canEditSource = Boolean(path) && isMarkdownFile(path);
     const sourceFormats = isSourceMode() && canEditSource && sourceController.isFocused() ? sourceController.getFormats() : null;
+    const changes = countHeadChanges();
     const next: EditorToolbarState = {
       block: options.fileSessionState.mode === "rich" ? getBlockFormat() : sourceFormats?.block ?? null,
       canEditSource,
@@ -1103,7 +1131,11 @@ function WorkbenchEditorClient(
       link: linkController.isActive(),
       markTag: options.fileSessionState.mode === "rich" ? markTagController.getActive() : null,
       reviewMode,
+      headChanges: changes.runs,
+      headAdded: changes.added,
+      headRemoved: changes.removed,
       showGitMarkers: !diffGutter.hidden,
+      showHeadChanges,
       source: isSourceMode(),
     };
     const key = JSON.stringify(next);
@@ -1247,11 +1279,15 @@ function WorkbenchEditorClient(
     (root as Node).normalize();
   }
 
+  // Saving reads HEAD changes as the plain blocks they show, so the file and the save guard never see them as markup.
   const saveGuard = new SaveGuardInspector({
     canonicalizeMarkup: (root) => syncStructuredBlockStyles(root),
     editorRoot: editor,
     isInlineRunContainer: (element) => isInlineRunContainer(editor, element),
-    normalizeMarkup: (root) => normalizeEditorMarkup(root),
+    normalizeMarkup: (root) => {
+      stripHeadSuggestions(root);
+      normalizeEditorMarkup(root);
+    },
   });
 
   function inspectRichDocument() {
@@ -1328,6 +1364,7 @@ function WorkbenchEditorClient(
   const suggestionController = WorkbenchSuggestionController({
     editor,
     getReviewMode: () => reviewMode,
+    showsHeadChanges: () => showHeadChanges,
     highlights,
     isRichMode,
     layer: reviewLayer,
@@ -1432,6 +1469,29 @@ function WorkbenchEditorClient(
     refreshToolbarState();
   }
 
+  /** The rich rendering of `content`, its changes since HEAD as HEAD suggestions while those show. */
+  function renderRichHtml(content: string) {
+    const head = options.fileSessionState.headContent;
+    return showHeadChanges && head !== null && head !== content
+      ? markdownToHtmlAgainstHead(content, head)
+      : renderMarkdownToHtml(content);
+  }
+
+  /** Re-render the document as it reads now, HEAD changes shown or folded back into plain blocks. */
+  function setShowHeadChanges(show: boolean) {
+    if (show === showHeadChanges) return;
+    const content = isRichMode() ? inspectDraft().content : null;
+    showHeadChanges = show;
+    if (content !== null) rerenderRich(content);
+    refreshToolbarState();
+  }
+
+  function rerenderRich(content: string) {
+    const scrollTop = editor.scrollTop;
+    documentAdapter.renderDocument(content, "rich");
+    editor.scrollTop = scrollTop;
+  }
+
   function setReviewMode(mode: ReviewMode) {
     reviewMode = mode;
     editor.dataset.reviewMode = mode;
@@ -1471,7 +1531,7 @@ function WorkbenchEditorClient(
       tableController.reset();
       markdownStyle = detectMarkdownStyle(content);
       if (mode === "rich") {
-        editor.innerHTML = renderOptions.renderedState ?? renderMarkdownToHtml(content);
+        editor.innerHTML = renderOptions.renderedState ?? renderRichHtml(content);
         sourceController.render("");
       } else {
         editor.replaceChildren();
@@ -1896,7 +1956,7 @@ function WorkbenchEditorClient(
   const NON_EDITING_SHORTCUTS = new Set(["a", "c", "f", "k", "s", "y", "z"]);
 
   /**
-   * Suggest mode tags the blocks a keystroke is about to change, before its default action runs. A key that ends up
+   * The suggestion controller tags the blocks a keystroke is about to change, before its default action runs. A key that ends up
    * changing nothing leaves an unchanged group, which the next review refresh untags.
    */
   function prepareForEditKey(event: KeyboardEvent) {
@@ -2220,6 +2280,10 @@ function WorkbenchEditorClient(
       scheduleDiffGutterRefresh();
     }
 
+    if (showHeadChanges && previousSnapshot.headContent !== snapshot.headContent && isRichMode()) {
+      rerenderRich(inspectDraft().content);
+    }
+
     if (
       previousSnapshot.dirty !== snapshot.dirty
       || previousSnapshot.mode !== snapshot.mode
@@ -2278,6 +2342,8 @@ function WorkbenchEditorClient(
     },
     setReviewMode,
     setShowGitMarkers,
+    setShowHeadChanges,
+    sourceLines: sourceController.lines,
     setSuggestionLayout: suggestionController.setLayout,
     startCommentDraft,
     startLinkDraft,

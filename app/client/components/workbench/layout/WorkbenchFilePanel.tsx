@@ -8,12 +8,15 @@
  */
 "use client";
 
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import createFilePanelClient, { type WorkbenchFilePanelClient, type WorkbenchFilePanelSnapshot } from "../../../workbench/WorkbenchFilePanelClient";
 import useFileDocument from "../../../workbench/file/use-file-document";
 import { WORKBENCH_STICKY_CHROME_ATTRIBUTE, type WorkbenchEditorDomSurfaces } from "../../../workbench/workbench-dom";
+import useStickyTopBelowChrome from "./use-sticky-top-below-chrome";
+import useDiffPreference from "../../../workbench/git/diff-preference";
+import WorkbenchLineEditor, { type WorkbenchLineEditorPicking } from "../code/WorkbenchLineEditor";
 import { MIN_EDITOR_FONT_SIZE, MAX_EDITOR_FONT_SIZE, type WorkbenchEditorFontFamily } from "../../../workbench/state/workbench-settings";
 import { MARK_TAG_SCOPE_ATTRIBUTE, markTagStyleSheet } from "../../../workbench/editor/mark-tag-styles";
 import { useSettings } from "../use-settings";
@@ -21,16 +24,15 @@ import type MobileShellHeaderVisibilityController from "../MobileShellHeaderVisi
 import IconButton from "../../ui/IconButton";
 import { useWorkbenchSwapTab } from "../../../workbench/navigation/use-workbench-project-navigation";
 import { withFileDestination, type WorkbenchRoute } from "workbench-shared/workbench/navigation/workbench-route";
-import DocumentPager from "../markdown-editor/DocumentPager";
-import WorkbenchLoadingSpinner from "../WorkbenchLoadingSpinner";
+import DocumentPager from "../markdown-editor/DocumentPager";import WorkbenchLoadingSpinner from "../WorkbenchLoadingSpinner";
 import DraftResetButton from "../markdown-editor/DraftResetButton";
 import MarkdownCodeBlockChrome from "../markdown-editor/MarkdownCodeBlockChrome";
 import MarkdownCommentMargin from "../markdown-editor/MarkdownCommentMargin";
 import MarkdownLinkChrome from "../markdown-editor/MarkdownLinkChrome";
 import MarkdownTableChrome from "../markdown-editor/MarkdownTableChrome";
-import MarkdownEditorToolbar, { EDITOR_TOOLTIP } from "../markdown-editor/MarkdownEditorToolbar";
+import MarkdownEditorToolbar from "../markdown-editor/MarkdownEditorToolbar";
+import { EDITOR_TOOLTIP } from "../markdown-editor/editor-tooltips";
 import WorkbenchSaveAsRow from "../file-actions/WorkbenchSaveAsRow";
-import WorkbenchSaveButton from "../file-actions/WorkbenchSaveButton";
 import useEditorMarginLayout from "../markdown-editor/use-editor-margin-layout";
 import {
   workbenchDiffGutterClassName,
@@ -103,6 +105,10 @@ interface WorkbenchFilePanelProps {
   fontSizePreview?: number | null;
   location: ProjectLocationReference | null;
   path: string;
+  /** Line picking in source mode's diff. */
+  picking?: WorkbenchLineEditorPicking;
+  /** Show a markdown file's changes since HEAD as suggestions; the toolbar still toggles them until this changes. */
+  reviewHeadChanges?: boolean;
   /** The file tab; the panel offers its folder index and steps between the folder's documents. */
   route: WorkbenchRoute;
   /** The main pane's shell header slides away on mobile scroll; the toolbar below it slides with it. */
@@ -113,42 +119,13 @@ interface WorkbenchFilePanelProps {
 const noSubscription = () => () => {};
 const noThreads = () => 0;
 const alwaysVisible = () => true;
-/** The toolbar tucks under the chrome's bottom padding, which is only its fade. */
-const CHROME_FADE_OVERLAP_PX = 12;
-
-/** Sticky chrome that sits above an element in its scroll container, such as the main pane's tab strip. */
-function findStickyChromeAbove(element: HTMLElement) {
-  for (let node: HTMLElement | null = element; node; node = node.parentElement) {
-    for (let sibling = node.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
-      if (sibling instanceof HTMLElement && sibling.hasAttribute(WORKBENCH_STICKY_CHROME_ATTRIBUTE)) return sibling;
-    }
-  }
-  return null;
-}
-
-/** The main pane's toolbar sticks just below the shell's sticky tab strip. */
-function useStickyTopBelowChrome(enabled: boolean) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [top, setTop] = useState(0);
-
-  useLayoutEffect(() => {
-    const element = ref.current;
-    const chrome = enabled && element ? findStickyChromeAbove(element) : null;
-    if (!chrome) return;
-    const update = () => setTop(Math.max(0, chrome.offsetHeight - CHROME_FADE_OVERLAP_PX));
-    update();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
-    observer?.observe(chrome);
-    return () => observer?.disconnect();
-  }, [enabled]);
-
-  return { ref, top };
-}
 
 export default function WorkbenchFilePanel ({
   fontSizePreview,
   location,
   path,
+  picking,
+  reviewHeadChanges = false,
   route,
   shellHeaderVisibility,
   showManualFileActions = true,
@@ -159,13 +136,12 @@ export default function WorkbenchFilePanel ({
     alwaysVisible,
   );
   const settings = useSettings.forLocation(location);
-  const editorFontClassName = EDITOR_FONT_CLASS_NAMES[settings.get("editorFontFamily")];
-  const spellCheck = settings.get("editorSpellCheck");
+  const editorFontClassName = EDITOR_FONT_CLASS_NAMES[settings.get("editorFontFamily")];  const spellCheck = settings.get("editorSpellCheck");
   const fontSizeRem = Math.min(MAX_EDITOR_FONT_SIZE, Math.max(MIN_EDITOR_FONT_SIZE,
     Number((fontSizePreview ?? settings.get("editorFontSize")).toFixed(2))));
   const editorShellRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);
-  const sourceRef = useRef<HTMLTextAreaElement>(null);
+  const sourceRef = useRef<HTMLDivElement>(null);
   const customCaretRef = useRef<HTMLDivElement>(null);
   const diffGutterRef = useRef<HTMLDivElement>(null);
   const reviewLayerRef = useRef<HTMLDivElement>(null);
@@ -270,6 +246,10 @@ export default function WorkbenchFilePanel ({
   }, [client, file.snapshot]);
 
   useEffect(() => {
+    client?.setShowHeadChanges(reviewHeadChanges);
+  }, [client, reviewHeadChanges]);
+
+  useEffect(() => {
     client?.setFontSize(fontSizeRem, { persist: false });
   }, [client, fontSizeRem]);
 
@@ -291,6 +271,12 @@ export default function WorkbenchFilePanel ({
     noThreads,
   );
   const marginLayout = useEditorMarginLayout(editorShellRef, editorRef, threadCount > 0);
+  const toolbarState = useSyncExternalStore(
+    client?.subscribeToolbarState ?? noSubscription,
+    () => client?.getToolbarState() ?? null,
+    () => null,
+  ) ?? { showHeadChanges: false };
+  const [diffPreference] = useDiffPreference();
 
   useEffect(() => {
     client?.setSuggestionLayout(marginLayout.suggestion);
@@ -317,9 +303,9 @@ export default function WorkbenchFilePanel ({
       readContent={client.readContent}
     />
   ) : null;
-  /** The folder index, save and reset sit at the toolbar's end, beside undo and redo. */
-  const fileActions = client && snapshot ? (
-    <>
+  /** The folder index, save and reset join the toolbar's own undo and redo in the shared file actions. */
+  const fileActions = client && snapshot ? {
+    extras: (
       <IconButton
         type="button"
         tooltipOptions={EDITOR_TOOLTIP}
@@ -330,14 +316,16 @@ export default function WorkbenchFilePanel ({
       >
         <BookBookmarkIcon size={16} />
       </IconButton>
-      <WorkbenchSaveButton
-        invalid={snapshot.hasSaveIssue}
-        onSave={() => { void client.save(); }}
-        onSaveAs={() => setSaveAsOpen(true)}
-        saveAsDisabled={!snapshot.currentPath}
-        saveAsOnly={snapshot.isNewFile}
-        saveDisabled={!snapshot.currentPath}
-      />
+    ),
+    save: {
+      invalid: snapshot.hasSaveIssue,
+      onSave: () => { void client.save(); },
+      onSaveAs: () => setSaveAsOpen(true),
+      saveAsDisabled: !snapshot.currentPath,
+      saveAsOnly: snapshot.isNewFile,
+      saveDisabled: !snapshot.currentPath,
+    },
+    reset: (
       <DraftResetButton
         hasDraft={snapshot.dirty}
         isNewFile={snapshot.isNewFile}
@@ -345,8 +333,8 @@ export default function WorkbenchFilePanel ({
         onDeleteDraft={snapshot.isNewFile ? discardNewFile : client.deleteDraft}
         onRestoreFromGit={client.restoreFromGit}
       />
-    </>
-  ) : null;
+    ),
+  } : null;
 
   return (
     <div className="flex min-h-full min-w-0 flex-col">
@@ -371,7 +359,7 @@ export default function WorkbenchFilePanel ({
         />
         {/* Spans the pane edge to edge; the toolbar's own padding lines its controls up with the text column. */}
         <div
-          className="mx-auto md:max-w-[calc(var(--container-content)+5.5rem)]"
+          className="mx-auto"
           style={marginLayout.shellOffset === null ? undefined : { marginLeft: marginLayout.shellOffset, marginRight: 0 }}
         >
           {saveAsRow ? <div className="px-5 md:pr-6 md:pl-[3.5rem]">{saveAsRow}</div> : null}
@@ -379,7 +367,7 @@ export default function WorkbenchFilePanel ({
             client={client}
             className="px-5 md:pr-6 md:pl-[3.5rem]"
             markTags={markTags}
-            trailing={showManualFileActions ? fileActions : null}
+            fileActions={showManualFileActions ? fileActions : null}
           />
         </div>
       </div>}
@@ -394,7 +382,7 @@ export default function WorkbenchFilePanel ({
         <div
           ref={editorShellRef}
           {...{ [MARK_TAG_SCOPE_ATTRIBUTE]: markTagScope }}
-          className="editor-shell relative mx-auto grid [--code-block-head:2.05rem] w-[calc(100%+1.25rem)] md:w-full grid-cols-[0.72rem minmax(0, 1fr)] gap-[0.53rem] md:max-w-[calc(var(--container-content)+2.5rem)] md:grid-cols-[1.25rem minmax(0, var(--container-content))] md:gap-3 -ml-5 md:ml-auto"
+          className="editor-shell relative mx-auto grid [--code-block-head:2.05rem] w-[calc(100%+1.25rem)] md:w-full grid-cols-[0.72rem minmax(0, 1fr)] gap-[0.53rem] md:grid-cols-[1.25rem minmax(0, 1fr)] md:gap-3 -ml-5 md:ml-auto"
           style={marginLayout.shellOffset === null ? undefined : { marginLeft: marginLayout.shellOffset, marginRight: 0 }}
         >
           <div
@@ -419,29 +407,44 @@ export default function WorkbenchFilePanel ({
                 bg-attention/75
               )
               [& > [data-suggestion]]:(relative)
-              [&[data-suggest-split] > [data-suggestion]]:(
+              [&[data-suggest-split] > [data-suggestion]:not([data-suggestion-head])]:(
                 ml-[var(--suggest-new-offset)] w-[var(--suggest-col-width)] max-w-none
-              )
-              [& > [data-suggestion-empty]]:after:(
+              )              [& > [data-suggestion-empty]]:after:(
                 content-['Suggested_deletion'] absolute left-0 top-0 pointer-events-none
                 font-sans text-[0.82em] italic text-fg/45
               )
+              [& > [data-suggestion-empty][data-suggestion-head]]:after:content-(--suggest-head-removed)
+              [& > [data-suggestion-head]]:pr-10
             `}
             contentEditable
             suppressContentEditableWarning
             spellCheck={spellCheck}
             data-placeholder="Select a markdown file to start editing."
           />
-          {/* Source mode shows the file's markdown text here instead of the editor; the client switches which shows. */}
-          <textarea
-            ref={sourceRef}
-            aria-label="Markdown source"
+          {/* Source mode shows the file's markdown text here instead of the editor; the client switches which shows, and this
+              area hides with its editor so it never covers the rich one. Its diff
+              tints reach the pane's edge past the shell's offset, its gutter column and gap (none on narrow panes, where the
+              shell's -ml-5 cancels them). */}
+          <div
             className={`
-              editor-source col-start-2 row-start-1 block w-full resize-none overflow-hidden bg-transparent p-0 pb-16
-              min-h-[calc(100vh-6rem)] font-mono leading-[1.65] text-text whitespace-pre-wrap wrap-anywhere outline-none
+              editor-source col-start-2 row-start-1 min-h-[calc(100vh-6rem)] min-w-0 pb-16 text-text has-[>[hidden]]:hidden
+              [--line-editor-bleed-left:calc(var(--dock-pad-x,0px)+var(--shell-offset))]
+              md:[--line-editor-bleed-left:calc(var(--dock-pad-x,0px)+var(--shell-offset)+2rem)]
             `}
-            spellCheck={spellCheck}
-          />
+            style={{ "--shell-offset": `${marginLayout.shellOffset ?? 0}px` } as CSSProperties}
+          >
+            <WorkbenchLineEditor
+              ariaLabel="Markdown source"
+              base={file.snapshot.data?.headContent ?? null}
+              external={{ controller: client?.sourceLines ?? null, rootRef: sourceRef }}
+              identity={`markdown-source:${path}`}
+              layout={toolbarState.showHeadChanges ? diffPreference.layout === "split" ? "split" : "unified" : "markers"}
+              path={path}
+              picking={picking}
+              whitespace={diffPreference.whitespace}
+              wrap
+            />
+          </div>
           <MarkdownCodeBlockChrome client={client} />
           <MarkdownTableChrome client={client} />
           <MarkdownLinkChrome client={client} route={route} />
@@ -465,6 +468,7 @@ export default function WorkbenchFilePanel ({
               [& [data-suggestion-row-old][data-suggestion-row-empty]]:before:(
                 content-['Nothing_here_before'] absolute left-0 top-0 pointer-events-none font-sans italic text-[0.85em] text-fg/50
               )
+              [& [data-suggestion-row-old] > :first-child]:mt-0
               [& [data-suggestion-row-old] > :last-child]:mb-0
               [& pre]:before:(
                 content-[attr(data-language)] absolute left-[0.95rem] top-0 flex h-(--code-block-head) items-center
@@ -481,6 +485,13 @@ export default function WorkbenchFilePanel ({
                 transition hover:(bg-fg/6 text-text border-[color-mix(in srgb, var(--text) 18%, transparent)])
               )
               [& [data-suggestion-row-head][data-side=new] [data-suggestion-row-action]]:(text-accent hover:(bg-accent-soft text-accent))
+              [& [data-suggestion-row-head-change] [data-suggestion-row-label]]:hidden
+              [& [data-suggestion-row-head-change] [data-suggestion-row-old]]:(pr-10 opacity-100)
+              [& [data-suggestion-row-head-change] [data-suggestion-row-band]]:(
+                bg-transparent
+                bg-[linear-gradient(var(--tint-direction),color-mix(in_srgb,var(--danger)_10%,transparent)_var(--tint-split),color-mix(in_srgb,var(--success)_10%,transparent)_var(--tint-split))]
+                md:[mask-image:linear-gradient(to_right,transparent,black_calc(var(--spacing)*8),black_calc(100%-var(--spacing)*8),transparent)]
+              )
             `}
           />
           <MarkdownCommentMargin client={client} defaultAuthor={settings.get("userName")} layout={marginLayout.comments} />

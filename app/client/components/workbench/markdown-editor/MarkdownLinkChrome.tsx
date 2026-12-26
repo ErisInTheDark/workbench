@@ -17,7 +17,7 @@ import { useWorkbenchSwapTab } from "../../../workbench/navigation/use-workbench
 import type { WorkbenchFilePanelClient } from "../../../workbench/WorkbenchFilePanelClient";
 import IconButton from "../../ui/IconButton";
 import { tooltip } from "../../ui/tooltip-attributes";
-import { commandTooltip, EDITOR_TOOLTIP } from "./MarkdownEditorToolbar";
+import { commandTooltip, EDITOR_TOOLTIP } from "./editor-tooltips";
 import { ArrowRightIcon, CheckIcon, CopyIcon, ExternalLinkIcon, FileTextIcon, LinkIcon, SquarePenIcon, UnlinkIcon } from "../workbench-icons";
 
 const EMPTY_SNAPSHOT: LinkChromeSnapshot = { card: null, draft: null, width: 0 };

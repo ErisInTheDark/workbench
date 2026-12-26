@@ -11,6 +11,7 @@ import type { SaveConflictPayload, SaveFilePayload } from "workbench-shared/type
 import { DaemonIdSchema, ProjectIdSchema } from "workbench-shared/workbench/identity";
 import type { FileDocumentSnapshot, WorkbenchFileDocument } from "../file/WorkbenchFileStore";
 import type { EditorCommand } from "../editor/editor-commands";
+import { LINE_EDITOR_FRAME_ATTRIBUTE } from "../code/LineEditorController";
 import { REVIEW_ATTRIBUTES } from "../markdown/review-markup";
 import FileDraftStore from "../state/FileDraftStore";
 import WorkbenchFilePanelClient from "../WorkbenchFilePanelClient";
@@ -43,7 +44,13 @@ class FakeDisk implements WorkbenchFileDocument {
   private mtimeMs = 1;
   private readonly listeners = new Set<() => void>();
 
-  constructor(readonly path: string, private content: string) {
+  constructor(readonly path: string, private content: string, private head: string | null = null) {
+    this.snapshot = this.current();
+  }
+
+  /** Commit the file as it reads now, moving HEAD to it. */
+  commit() {
+    this.head = this.content;
     this.snapshot = this.current();
   }
 
@@ -69,7 +76,7 @@ class FakeDisk implements WorkbenchFileDocument {
   }
 
   private payload() {
-    return { content: this.content, headContent: null, mtimeMs: this.mtimeMs, path: this.path, projectId: PROJECT_ID,
+    return { content: this.content, headContent: this.head, mtimeMs: this.mtimeMs, path: this.path, projectId: PROJECT_ID,
       updatedAt: new Date(this.mtimeMs).toISOString() };
   }
 
@@ -94,7 +101,7 @@ function createSurfaces(host: HTMLElement): WorkbenchEditorDomSurfaces {
     },
     editor: {
       customCaret: element("div", host), diffGutter: element("div", host), editor: element("div", host),
-      reviewLayer: element("div", host), source: element("textarea", host),
+      reviewLayer: element("div", host), source: element("div", host),
     },
     statusDisplay: { filePathLabel: text(), statusLine: text() },
     toolbars: { revisionAccept: button(), revisionHover: element("div", host), revisionReject: button() },
@@ -182,10 +189,18 @@ export default class MountedFilePanel {
     this.client.acceptObservation(disk.getSnapshot());
   }
 
-  static async open(markdown: string, path = "notes.md") {
-    const panel = new MountedFilePanel(new FakeDisk(path, markdown));
+  /** `head` is the file's committed version, which the editor's git markers and HEAD review compare against. */
+  static async open(markdown: string, path = "notes.md", head: string | null = null) {
+    const panel = new MountedFilePanel(new FakeDisk(path, markdown, head));
     await settle();
     return panel;
+  }
+
+  /** Commit the file on disk and let the panel observe the moved HEAD. */
+  async commit() {
+    this.disk.commit();
+    this.client.acceptObservation(this.disk.getSnapshot());
+    await settle();
   }
 
   dispose() {
@@ -338,14 +353,19 @@ export default class MountedFilePanel {
     return Array.from(this.editor.querySelectorAll("[data-cell-selected]"), (cell) => cell.textContent ?? "");
   }
 
-  /** The source-mode textarea, holding the file's markdown text while source mode is on. */
+  /** Source mode's line editor, holding the file's markdown text while source mode is on. */
   get source() {
-    return this.surfaces.editor.source;
+    const lines = this.client.sourceLines;
+    const element = this.surfaces.editor.source;
+    // In the app the hidden frame wraps the text column; mounted bare, the column is its own frame.
+    const frame = element.closest<HTMLElement>(`[${LINE_EDITOR_FRAME_ATTRIBUTE}]`) ?? element;
+    return { element, get hidden() { return frame.hidden; }, get value() { return lines.read(); } };
   }
 
   /** The source text with `|` at a collapsed caret, or `[...]` around a selection. */
   get sourceCaretText() {
-    const { selectionEnd: end, selectionStart: start, value } = this.source;
+    const value = this.source.value;
+    const { end, start } = this.client.sourceLines.selection() ?? { end: value.length, start: value.length };
     return start === end
       ? `${value.slice(0, start)}|${value.slice(start)}`
       : `${value.slice(0, start)}[${value.slice(start, end)}]${value.slice(end)}`;
@@ -361,57 +381,40 @@ export default class MountedFilePanel {
     }
     const caret = needle.indexOf("|");
     const [start, end] = caret >= 0 ? [base + caret, base + caret] : [base + needle.indexOf("["), base + needle.indexOf("]") - 1];
-    this.source.focus();
-    this.source.setSelectionRange(start, end);
-    this.source.dispatchEvent(new Event("selectionchange", { bubbles: true }));
+    this.client.sourceLines.select(start, end);
+    document.dispatchEvent(new Event("selectionchange"));
     await settle({ frames: true });
   }
 
-  /** Type into the source textarea one character at a time through beforeinput, default insertion and input. */
+  /** Type into the source one character at a time through beforeinput, which the line editor applies itself. */
   async typeSource(text: string) {
     for (const character of text) {
-      const inputType = character === "\n" ? "insertLineBreak" : "insertText";
-      await this.sourceInput(inputType, character === "\n" ? null : character, () => this.replaceSourceSelection(character));
+      await this.sourceInput(character === "\n" ? "insertLineBreak" : "insertText", character === "\n" ? null : character);
     }
   }
 
-  /** Press a key in the source textarea; unhandled Enter and Backspace edit the text as a browser would. */
+  /** Press a key in the source; unhandled Enter and Backspace go on as the input a browser would send. */
   async pressSource(key: string, modifiers: KeyModifiers = {}) {
-    this.source.focus();
+    const element = this.surfaces.editor.source;
+    element.focus();
     const keydown = new KeyboardEvent("keydown", {
       bubbles: true, cancelable: true, key, code: /^[a-z]$/iu.test(key) ? `Key${key.toUpperCase()}` : key,
       ctrlKey: modifiers.ctrl ?? false, shiftKey: modifiers.shift ?? false, altKey: modifiers.alt ?? false,
     });
-    this.source.dispatchEvent(keydown);
+    element.dispatchEvent(keydown);
     if (keydown.defaultPrevented || modifiers.ctrl || modifiers.alt) {
       await settle({ frames: true });
       return;
     }
-    if (key === "Enter") {
-      await this.sourceInput("insertLineBreak", null, () => this.replaceSourceSelection("\n"));
-    } else if (key === "Backspace") {
-      await this.sourceInput("deleteContentBackward", null, () => {
-        const { selectionEnd: end, selectionStart: start } = this.source;
-        const from = start === end ? Math.max(0, start - 1) : start;
-        this.source.setRangeText("", from, end, "end");
-      });
-    } else {
-      await settle({ frames: true });
-    }
+    if (key === "Enter") await this.sourceInput("insertLineBreak", null);
+    else if (key === "Backspace") await this.sourceInput("deleteContentBackward", null);
+    else await settle({ frames: true });
   }
 
-  private replaceSourceSelection(text: string) {
-    this.source.setRangeText(text, this.source.selectionStart, this.source.selectionEnd, "end");
-  }
-
-  private async sourceInput(inputType: string, data: string | null, applyDefault: () => void) {
-    this.source.focus();
-    const beforeInput = new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType, data });
-    this.source.dispatchEvent(beforeInput);
-    if (!beforeInput.defaultPrevented) {
-      applyDefault();
-      this.source.dispatchEvent(new InputEvent("input", { bubbles: true, inputType, data }));
-    }
+  private async sourceInput(inputType: string, data: string | null) {
+    const element = this.surfaces.editor.source;
+    element.focus();
+    element.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType, data }));
     await settle({ frames: true });
   }
 

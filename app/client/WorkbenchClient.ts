@@ -49,7 +49,6 @@ import type WorkbenchClientStateController from "./workbench/state/WorkbenchClie
 import type { ClientDraftIdentity } from "./workbench/state/draft-persistence";
 import type { PresentationSnapshot } from "workbench-shared/state/workbench-presentation-state";
 import WorkbenchFileStore from "./workbench/file/WorkbenchFileStore";
-import type { TextFileDocumentPort } from "./workbench/file/TextFileDocumentController";
 import LifecycleScope from "./workbench/state/LifecycleScope";
 import { DEFAULT_EDITOR_FONT_SIZE } from "./workbench/state/workbench-settings";
 import WorkbenchProjectClient from "./workbench/WorkbenchProjectClient";
@@ -80,7 +79,6 @@ type ViewContext = {
 /** Where a thread or draft runs: its daemon folder with the host and path labels views show for it. */
 export type WorkbenchLocationOwner = ProjectLocationReference & { hostname: string; rootPath: string; displayPath: string };
 type MountedControls = WorkbenchControls & {
-  createTextFileDocumentPort(path: string, location?: ProjectLocationReference | null): TextFileDocumentPort;
   /** Create a new file holding `content`; rejects when the path already exists. */
   createTextFile(path: string, content: string, location?: ProjectLocationReference | null): Promise<void>;
   /** Start an unsaved new file at `path` in the browsed folder; nothing is written until it is saved under a name. */
@@ -1031,35 +1029,6 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
       { kind: "projectLayout", logicalProjectId, intent }, () => presentation.updateProjectLayout(logicalProjectId, intent)),
     updatePresentationHomeLayout: intent => sidebar.optimistic({ kind: "homeLayout", intent }, () => presentation.updateHomeLayout(intent)),
     updatePresentationHomeFolders: intent => sidebar.optimistic({ kind: "homeFolders", intent }, () => presentation.updateHomeFolders(intent)),
-    createTextFileDocumentPort: (path, explicitLocation) => {
-      const location = explicitLocation ?? browseLocation;
-      if (!location) throw new Error("Choose a folder before opening an editor.");
-      const operations = workspace.daemon({ kind: "folder", location });
-      const drafts = files.draftsFor(location);
-      const { projectId } = location;
-      return {
-        read: async () => {
-          const file = await operations.projects.files.read({ projectId, path });
-          return { content: file.content, mtimeMs: file.mtimeMs };
-        },
-        save: async (content, expectedMtimeMs, force) => {
-          const result = await operations.projects.files.save({ projectId, path, content, expectedMtimeMs, force });
-          return "actualMtimeMs" in result ? { kind: "conflict", message: result.error } : { kind: "saved", mtimeMs: result.mtimeMs };
-        },
-        drafts: {
-          read: () => {
-            const buffer = drafts.getBuffer(path);
-            return buffer?.dirty ? { content: buffer.content, mtimeMs: buffer.expectedMtimeMs, history: buffer.history } : null;
-          },
-          write: ({ baseline, content, history, mtimeMs }) => drafts.setBuffer(path, {
-            baselineContent: baseline, content, dirty: true, editorState: content, expectedMtimeMs: mtimeMs, headContent: null,
-            history, mode: "plain", pendingWriteConflict: null, saveIssue: null,
-          }),
-          clear: () => drafts.clearBuffer(path),
-          subscribe: listener => drafts.subscribe(() => listener()),
-        },
-      };
-    },
     createTextFile: async (path, content, explicitLocation) => {
       const location = explicitLocation ?? browseLocation;
       if (!location) throw new Error("Choose a folder before creating a file.");

@@ -1,7 +1,8 @@
 - Follow existing flush/zen visual language: 
   - minimal borders/backgrounds (use with intentionality) 
   - avoid drop shadows
-  - avoid hard corners
+  - avoid hard corners on cards and buttons
+  - never round single-sided borders
   - no generic browser ui
   - no all-caps text (`uppercase`, small tracked caps headings) unless the user approved that specific use; show hierarchy with weight, size or muted color, in sentence case; `uppercase` also applies the theme caps font
   - always use custom scrollbars

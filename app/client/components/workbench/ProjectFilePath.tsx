@@ -1,11 +1,15 @@
 /*
  * Exports:
  * - default ProjectFilePath: render a project-relative file path pill, file link (files opening inside Workbench) or
- *   file-open button, disambiguated and opened through the contextual project unless given its own paths or project.
+ *   file-open button, disambiguated and opened through the contextual project unless given its own paths or project; an
+ *   existing file drags into a thread's dock.
  */
 "use client";
 
+import type { ReactNode } from "react";
 import { useFile } from "../../workbench/file/use-file";
+import { WORKBENCH_DOCK_DROP_TARGET_ID } from "../../workbench/layout/workbench-drag";
+import Draggable, { type DraggableSourceProps } from "./drag/Draggable";
 import { isPlainLinkClick } from "../../workbench/navigation/browser-navigation";
 import RouteLink from "../ui/RouteLink";
 import { tooltip } from "../ui/tooltip-attributes";
@@ -98,6 +102,17 @@ export default function ProjectFilePath ({
     className,
   );
 
+  // An existing file drags into a thread's dock, opening there as a tab.
+  const draggable = (render: (source: DraggableSourceProps | Record<string, never>) => ReactNode) => exists && targetType === "file" ? (
+    <Draggable
+      dropTargetIds={[WORKBENCH_DOCK_DROP_TARGET_ID]}
+      label={display.label}
+      payload={{ path: openPath ?? path, projectId, type: "file-view" }}
+    >
+      {render}
+    </Draggable>
+  ) : render({});
+
   if (exists && isFileControl) {
     const fileData = {
       "data-project-file-column-number": columnNumber ?? undefined,
@@ -109,12 +124,13 @@ export default function ProjectFilePath ({
     };
     // A file opening inside Workbench is a link, so a middle-click opens it in a new tab; a plain click still opens it here.
     if (href) {
-      return (
+      return draggable(source => (
         <RouteLink
           className={controlClassName}
           draggable={false}
           href={href}
           {...fileData}
+          {...source}
           onClick={(event) => {
             event.stopPropagation();
             if (!isPlainLinkClick(event)) return;
@@ -125,13 +141,14 @@ export default function ProjectFilePath ({
         >
           {content}
         </RouteLink>
-      );
+      ));
     }
-    return (
+    return draggable(source => (
       <button
         type="button"
         className={joinClasses(controlClassName, "border-0 text-left")}
         {...fileData}
+        {...source}
         onClick={(event) => {
           event.preventDefault();
           event.stopPropagation();
@@ -141,11 +158,12 @@ export default function ProjectFilePath ({
       >
         {content}
       </button>
-    );
+    ));
   }
 
-  return (
+  return draggable(source => (
     <span
+      {...source}
       className={joinClasses(
         projectFilePathPillClassName,
         !exists && projectFilePathMissingClassName,
@@ -159,5 +177,5 @@ export default function ProjectFilePath ({
     >
       {content}
     </span>
-  );
+  ));
 }

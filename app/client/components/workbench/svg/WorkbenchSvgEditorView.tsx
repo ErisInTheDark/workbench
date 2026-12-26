@@ -1,20 +1,23 @@
 /*
  * Exports:
  * - default WorkbenchSvgEditorView: one SVG file as a live canvas beside its highlighted source, sharing selection, history, drafts,
- *   saves and Save as (always Save as for an unsaved new file). Mount with `key={path}` so selection and the last valid
- *   preview belong to one file.
+ *   saves and Save as (always Save as for an unsaved new file). The shared Display button, a Diff toggle here, turns the diff
+ *   against sealed on for both panes; each pane's View menu picks how it shows it: the canvas the previous drawing over or
+ *   beside it, the source Unified or Split.
+ *   Mount with `key={path}` so selection and the last valid preview belong to one file.
  */
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 
-import type { WorkbenchControls } from "workbench-shared/types";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
-import TextFileDocumentController, {
-  type TextFileDocumentPort,
-  type TextFileDocumentState,
-  type TextFileEditOptions,
-} from "../../../workbench/file/TextFileDocumentController";
+import type { TextFileEditOptions } from "../../../workbench/file/TextFileDocumentController";
+import textFileDocumentPort from "../../../workbench/file/text-file-document-port";
+import useFileDocument from "../../../workbench/file/use-file-document";
+import useTextFileDocument from "../../../workbench/file/use-text-file-document";
+import useDiffPreference from "../../../workbench/git/diff-preference";
+import { changeSummary } from "../../../workbench/file/line-diff";
+import WorkbenchDisplayMenu from "../display/WorkbenchDisplayMenu";
 import {
   buildSvgHighlights, SVG_SEGMENT_PALETTE, SVG_SELECTED_EMPHASIS_CLASS, SVG_SELECTED_SOURCE_CLASS, SVG_SELECTED_TINT_CLASS,
   type SvgSourceEmphasis,
@@ -24,38 +27,22 @@ import { getSvgSegments, groupSvgSelection, svgElementSelectionKeys, SVG_SEGMENT
 import { formatSvgSource } from "../../../workbench/svg/svg-source-edits";
 import { findSvgElementAt, getSvgAttribute, parseSvgSource, type SvgSourceElement } from "../../../workbench/svg/svg-source";
 import IconButton from "../../ui/IconButton";
-import PlaintextEditable from "../thread-view/PlaintextEditable";
+import TooltipWarmSection from "../../ui/TooltipWarmSection";
+import WorkbenchLineEditor, { type WorkbenchLineEditorPicking } from "../code/WorkbenchLineEditor";
+import WorkbenchFileActions from "../file-actions/WorkbenchFileActions";
 import WorkbenchSaveAsRow from "../file-actions/WorkbenchSaveAsRow";
-import WorkbenchSaveButton from "../file-actions/WorkbenchSaveButton";
 import DraftResetButton from "../markdown-editor/DraftResetButton";
-import { Redo2Icon, ResetIcon, Undo2Icon, WandSparklesIcon } from "../workbench-icons";
+import { PilcrowIcon, ResetIcon, SquareAxisVerticalIcon, SquareTextIcon, WandSparklesIcon, WrapTextIcon } from "../workbench-icons";
 import WorkbenchSvgCanvas, { type SvgCanvasAction, type SvgCanvasTool } from "./WorkbenchSvgCanvas";
 import WorkbenchSvgToolbar, { type SvgViewOptions } from "./WorkbenchSvgToolbar";
+import WorkbenchViewMenu from "../display/WorkbenchViewMenu";
+import type { WorkbenchContextMenuDefinition } from "../WorkbenchContextMenuContext";
 import { tooltip } from "../../ui/tooltip-attributes";
-
-type TextFileDocumentControls = WorkbenchControls & {
-  createTextFileDocumentPort(path: string, location?: ProjectLocationReference | null): TextFileDocumentPort;
-};
 
 const TYPING_COALESCE = { key: "typing", windowMs: 1000 };
 const REAL_SIZES = [16, 24, 32, 48];
-const LOADING_STATE: TextFileDocumentState = {
-  status: "loading", content: "", baseline: "", dirty: false, saving: false, conflict: null, error: "", canUndo: false,
-  canRedo: false, isNew: false,
-};
-const DEFAULT_VIEW: SvgViewOptions = { colors: true, grid: true, guides: true, snap: "0.5" };
+const DEFAULT_VIEW: SvgViewOptions = { colors: true, grid: true, guides: true, previous: "over", snap: "0.5" };
 type DistributiveOmit<Value, Key extends PropertyKey> = Value extends unknown ? Omit<Value, Key> : never;
-const noSubscription = () => () => undefined;
-const loadingSnapshot = () => LOADING_STATE;
-
-const sourceEditorClassName = `
-  block min-h-full whitespace-pre-wrap wrap-anywhere px-4 py-3 font-mono text-[0.82rem] leading-5 outline-none
-  data-[empty=true]:before:(content-[attr(data-placeholder)] pointer-events-none text-fg/muted)
-`;
-
-function hasTextFileDocumentPort(controls: WorkbenchControls): controls is TextFileDocumentControls {
-  return "createTextFileDocumentPort" in controls;
-}
 
 function describeSelection(elements: readonly SvgSourceElement[], selection: ReadonlySet<string>) {
   const grouped = groupSvgSelection(selection);
@@ -68,28 +55,6 @@ function describeSelection(elements: readonly SvgSourceElement[], selection: Rea
   const name = id ? `<${element.name}#${id}>` : `<${element.name}>`;
   const total = getSvgSegments(element).length;
   return segments && total > 1 && segments.size < total ? `${segments.size} of ${total} segments of ${name}` : name;
-}
-
-function useTextFileDocument(port: TextFileDocumentPort | null) {
-  const [controller, setController] = useState<TextFileDocumentController | null>(null);
-  useEffect(() => {
-    if (!port) return;
-    const next = new TextFileDocumentController(port);
-    setController(next);
-    void next.load();
-    const refresh = () => { if (window.document.visibilityState === "visible") void next.refreshIfClean(); };
-    window.addEventListener("focus", refresh);
-    window.document.addEventListener("visibilitychange", refresh);
-    return () => {
-      window.removeEventListener("focus", refresh);
-      window.document.removeEventListener("visibilitychange", refresh);
-      next.dispose();
-      setController(current => current === next ? null : current);
-    };
-  }, [port]);
-  const state = useSyncExternalStore(controller?.subscribe ?? noSubscription, controller?.getSnapshot ?? loadingSnapshot,
-    controller?.getSnapshot ?? loadingSnapshot);
-  return { controller, state };
 }
 
 /** One isolated copy per size so ids and styles cannot collide; it inherits the app text colour as currentColor. */
@@ -108,6 +73,22 @@ function RealSizePreview({ root, size }: { root: SvgSourceElement; size: number 
   return <span {...tooltip(`${size}px`, { ref: hostRef })} role="img" aria-label={`${size}px`} className="block text-text" style={{ width: size, height: size }} />;
 }
 
+/** HEAD's drawing, isolated like the real-size previews, filling its box at the canvas's fit. */
+function HeadDrawing({ root, className = "" }: { root: SvgSourceElement; className?: string }) {
+  const hostRef = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    const shadow = host.shadowRoot ?? host.attachShadow({ mode: "open" });
+    const preview = buildSvgPreview(window.document, root);
+    preview.setAttribute("width", "100%");
+    preview.setAttribute("height", "100%");
+    preview.style.display = "block";
+    shadow.replaceChildren(preview);
+  }, [root]);
+  return <span ref={hostRef} role="img" aria-label="As sealed" className={`block text-text ${className}`} />;
+}
+
 function RealSizePreviews({ root }: { root: SvgSourceElement }) {
   return (
     <div aria-label="Real-size previews" className="flex items-end justify-center gap-5 py-1" role="group">
@@ -117,33 +98,38 @@ function RealSizePreviews({ root }: { root: SvgSourceElement }) {
 }
 
 export default function WorkbenchSvgEditorView({
-  controls,
-  location = null,
+  location,
   onDiscarded,
   onOpenCopy,
   path,
+  picking,
+  showChanges = false,
 }: {
-  controls: WorkbenchControls | null;
-  location?: ProjectLocationReference | null;
+  location: ProjectLocationReference | null;
+  /** The picked lines of the source's diff, by the line ids of its whole-file diff, which the composer's chips read. */
+  picking?: WorkbenchLineEditorPicking;
+  /** Open comparing the drawing with how it was last sealed. */
+  showChanges?: boolean;
   /** An unsaved new file was discarded; leave this view. Without it, new files cannot be discarded here. */
   onDiscarded?: () => void;
   /** Show the copy Save as wrote in place of this file. Without it, Save as is not offered. */
   onOpenCopy?: (path: string) => void;
   path: string;
 }) {
-  const daemonId = location?.daemonId ?? null;
-  const projectId = location?.projectId ?? null;
-  const stableLocation = useMemo(() => location, [daemonId, projectId]);
-  const opened = useMemo((): { port: TextFileDocumentPort | null; error: string } => {
-    if (!controls || !hasTextFileDocumentPort(controls)) return { port: null, error: "" };
-    try {
-      return { port: controls.createTextFileDocumentPort(path, stableLocation), error: "" };
-    } catch (error) {
-      return { port: null, error: error instanceof Error ? error.message : "This file cannot be opened." };
-    }
-  }, [controls, path, stableLocation]);
-  const portError = opened.error;
-  const { controller, state } = useTextFileDocument(opened.port);
+  const file = useFileDocument(location, path);
+  const port = useMemo(() => file.document ? textFileDocumentPort(file.document) : null, [file.document]);
+  const portError = location ? "" : "Choose a folder before opening an editor.";
+  const { controller, state } = useTextFileDocument(port);
+  const head = file.snapshot.data?.headContent ?? null;
+  const headParsed = useMemo(() => head === null || head === state.content ? null : parseSvgSource(head), [head, state.content]);
+  const headRoot = headParsed?.ok ? headParsed.root : null;
+  const [preference, setPreference] = useDiffPreference();
+  // One Diff for the file; each pane picks its own way to show it: the source Unified or Split, the canvas the previous
+  // drawing over or beside itself.
+  const [diffShown, setDiffShown] = useState(showChanges);
+  const summary = useMemo(() => head === null || head === state.content ? null : changeSummary(head, state.content), [head, state.content]);
+  const [view, setView] = useState<SvgViewOptions>(DEFAULT_VIEW);
+  const sealedShown = headRoot === null || !diffShown ? "off" : view.previous;
   const parsed = useMemo(() => parseSvgSource(state.content), [state.content]);
   const lastValid = useRef<Extract<typeof parsed, { ok: true }> | null>(null);
   if (parsed.ok) lastValid.current = parsed;
@@ -151,7 +137,6 @@ export default function WorkbenchSvgEditorView({
   const [selection, setSelection] = useState<ReadonlySet<string>>(new Set());
   const selectionOrigin = useRef<"canvas" | "source">("canvas");
   const [tool, setTool] = useState<SvgCanvasTool>("select");
-  const [view, setView] = useState<SvgViewOptions>(DEFAULT_VIEW);
   const [action, setAction] = useState<SvgCanvasAction | null>(null);
   const sourceRef = useRef<HTMLDivElement>(null);
   const [saveAsOpen, setSaveAsOpen] = useState(false);
@@ -185,6 +170,8 @@ export default function WorkbenchSvgEditorView({
     }
     return buildSvgHighlights(state.content, parsed.tokens, emphases);
   }, [parsed, segmentRanges, selection, state.content, view.colors]);
+  // The editor draws a just-typed edit before this view re-renders with it; that one draw goes plain.
+  const highlight = useCallback((text: string) => text === state.content ? highlights : [], [highlights, state.content]);
 
   useEffect(() => {
     if (selectionOrigin.current !== "canvas" || !selection.size) return;
@@ -242,8 +229,82 @@ export default function WorkbenchSvgEditorView({
     segments && parsed.elements[index] && getSvgSegments(parsed.elements[index]!).some(segment =>
       segments.has(segment.index) && segment.kind === "arc" && segment.circle));
 
+  const sourceDiff = diffShown && summary !== null;
+  const sourceLayout = preference.layout === "split" ? "split" : "unified";
+  const displayMenu = <WorkbenchDisplayMenu id="svg-display" layouts={false} asToggle changes={summary ? { shown: diffShown, onShow: setDiffShown, ...summary } : null} />;
+  const formatButton = (
+    <IconButton label="Format source" size="small" display="hover-border" disabled={!parsed.ok || state.status !== "ready"}
+      onClick={format}><WandSparklesIcon size={16} /></IconButton>
+  );
+  const fileActions = (
+    <WorkbenchFileActions
+      history={{ canUndo: state.canUndo, canRedo: state.canRedo, onUndo: () => controller?.undo(), onRedo: () => controller?.redo() }}
+      save={{
+        onSave: () => { void controller?.save(); },
+        onSaveAs: openSaveAs,
+        saveAsDisabled: state.status !== "ready",
+        saveAsOnly: state.isNew,
+        saveDisabled: !state.dirty || state.saving,
+        saving: state.saving,
+      }}
+      reset={state.isNew ? (onDiscarded ? (
+        <DraftResetButton
+          hasDraft
+          isNewFile
+          onDeleteDraft={async () => {
+            await controller?.discard();
+            onDiscarded();
+          }}
+          savedDiffersFromHead={false}
+        />
+      ) : null) : (
+        <IconButton label="Revert to saved" tooltip="Revert to saved (undoable)" size="small" display="hover-border" tone="danger"
+          disabled={!state.dirty} onClick={() => controller?.revert()}><ResetIcon size={16} /></IconButton>
+      )}
+    />
+  );
+  const canvasToolbar = (
+    <WorkbenchSvgToolbar
+      canCirclify={canCirclify}
+      canvasSize={shown ? readSvgViewBox(shown.root) : null}
+      diffShown={sealedShown !== "off"}
+      onCirclify={() => runAction("circlify")}
+      onFlip={axis => runAction(axis === "horizontal" ? "flip-horizontal" : "flip-vertical")}
+      onResize={(width, height, scaleContent) => runAction({ kind: "resize-canvas", width, height, scaleContent })}
+      onOptionsChange={setView}
+      onToolChange={setTool}
+      options={view}
+      tool={tool}
+    />
+  );
+  const sourceMenu: WorkbenchContextMenuDefinition = {
+    id: "svg-source-view",
+    label: "View",
+    items: [
+      ...sourceDiff ? [{ id: "diff", kind: "control-group" as const, label: "Diff", presentation: "connected" as const, closeOnSelect: false,
+        controls: [
+          { id: "unified", icon: <SquareTextIcon size={16} />, label: "Unified", checked: sourceLayout === "unified", onSelect: () => setPreference({ layout: "unified" }) },
+          { id: "split", icon: <SquareAxisVerticalIcon size={16} />, label: "Split", checked: sourceLayout === "split", onSelect: () => setPreference({ layout: "split" }) },
+        ] }] : [],
+      { id: "text", kind: "control-group", label: "Text", presentation: "independent", closeOnSelect: false, controls: [
+        { id: "wrap", icon: <WrapTextIcon size={16} />, label: "Wrap long lines", checked: preference.wrap, onSelect: () => setPreference({ wrap: !preference.wrap }) },
+        ...sourceDiff ? [{ id: "whitespace", icon: <PilcrowIcon size={16} />, label: "Whitespace changes", checked: preference.whitespace,
+          onSelect: () => setPreference({ whitespace: !preference.whitespace }) }] : [],
+      ] },
+    ],
+  };
+  const sourceToolbar = (
+    <TooltipWarmSection className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1.5 py-2">
+      {formatButton}
+      <span className="ml-auto flex"><WorkbenchViewMenu menu={sourceMenu} pressed={!preference.wrap} tooltip="View: layout and text" /></span>
+    </TooltipWarmSection>
+  );
+  // Plain layout boxes: each pane's controls over its editor, the panes wrapping onto rows when the pane is narrow.
+  const box = "flex min-h-0 min-w-[min(100%,18rem)] flex-col gap-2";
+
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-svg-editor-path={path} onKeyDown={handleKeyDown}>
+    // Isolated, so the canvas's own stacking (overlays, the sealed drawing) never rises over a sticky header around it.
+    <div className="@container/svg-editor isolate flex min-h-0 min-w-0 flex-1 flex-col" data-svg-editor-path={path} onKeyDown={handleKeyDown}>
       {saveAsOpen && controller && onOpenCopy ? (
         <WorkbenchSaveAsRow
           initialPath={path}
@@ -257,47 +318,8 @@ export default function WorkbenchSvgEditorView({
           readContent={() => controller.getSnapshot().content}
         />
       ) : null}
-      <WorkbenchSvgToolbar
-        canCirclify={canCirclify}
-        canvasSize={shown ? readSvgViewBox(shown.root) : null}
-        fileActions={<>
-          <IconButton label="Undo" tooltip="Undo (Ctrl/Cmd+Z)" size="small" display="hover-border" disabled={!state.canUndo}
-            onClick={() => controller?.undo()}><Undo2Icon size={16} /></IconButton>
-          <IconButton label="Redo" tooltip="Redo (Ctrl/Cmd+Shift+Z)" size="small" display="hover-border" disabled={!state.canRedo}
-            onClick={() => controller?.redo()}><Redo2Icon size={16} /></IconButton>
-          <IconButton label="Format source" size="small" display="hover-border" disabled={!parsed.ok || state.status !== "ready"}
-            onClick={format}><WandSparklesIcon size={16} /></IconButton>
-          <WorkbenchSaveButton
-            onSave={() => { void controller?.save(); }}
-            onSaveAs={openSaveAs}
-            saveAsDisabled={state.status !== "ready"}
-            saveAsOnly={state.isNew}
-            saveDisabled={!state.dirty || state.saving}
-            saving={state.saving}
-          />
-          {state.isNew ? (onDiscarded ? (
-            <DraftResetButton
-              hasDraft
-              isNewFile
-              onDeleteDraft={async () => {
-                await controller?.discard();
-                onDiscarded();
-              }}
-              savedDiffersFromHead={false}
-            />
-          ) : null) : (
-            <IconButton label="Revert to saved" tooltip="Revert to saved (undoable)" size="small" display="hover-border" tone="danger"
-              disabled={!state.dirty} onClick={() => controller?.revert()}><ResetIcon size={16} /></IconButton>
-          )}
-        </>}
-        onCirclify={() => runAction("circlify")}
-        onFlip={axis => runAction(axis === "horizontal" ? "flip-horizontal" : "flip-vertical")}
-        onOptionsChange={setView}
-        onResize={(width, height, scaleContent) => runAction({ kind: "resize-canvas", width, height, scaleContent })}
-        onToolChange={setTool}
-        options={view}
-        tool={tool}
-      />
+      {/* What lays out both panes and acts on the whole file sits above them. */}
+      <TooltipWarmSection className="flex items-center justify-between gap-2 py-2">{displayMenu}{fileActions}</TooltipWarmSection>
 
       {state.conflict ? (
         <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 rounded-[0.9rem] bg-danger/10 px-3 py-2 text-[0.84rem] text-danger">
@@ -313,9 +335,23 @@ export default function WorkbenchSvgEditorView({
       ) : state.status === "loading" ? (
         <p role="status" className="py-8 text-fg/muted">Loading {path}...</p>
       ) : (
-        <div className="grid min-h-0 flex-1 gap-4 pb-5 md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
-          <section aria-label="Canvas" className="flex min-h-0 min-w-0 flex-col gap-2">
-            <div className="relative aspect-square min-h-0 w-full md:aspect-auto md:flex-1">
+        <div className="flex min-h-0 flex-1 flex-wrap items-start gap-x-6 gap-y-3 pb-5">
+          <section aria-label="Canvas" className={`${box} flex-[1.15_1_20rem]`}>
+            {canvasToolbar}
+            <div className={`min-h-0 w-full ${sealedShown === "beside" ? "grid grid-cols-2 gap-2" : ""}`}>
+            {sealedShown === "beside" && headRoot ? (
+              <div className="relative aspect-square min-h-0 rounded-[1rem] bg-fg/5">
+                <HeadDrawing className="absolute inset-6" root={headRoot} />
+                <span className="absolute left-3 top-2 font-sans text-[0.72rem] font-semibold uppercase tracking-[0.06em] text-fg/55">Previous</span>
+              </div>
+            ) : null}
+            <div className="relative aspect-square min-h-0 w-full">
+              {sealedShown === "over" && headRoot ? (
+                <HeadDrawing
+                  className="pointer-events-none absolute inset-6 z-10 opacity-35"
+                  root={headRoot}
+                />
+              ) : null}
               {shown ? (
                 <WorkbenchSvgCanvas
                   action={action}
@@ -338,6 +374,7 @@ export default function WorkbenchSvgEditorView({
                 </div>
               )}
             </div>
+            </div>
             <p className="m-0 min-h-[2lh] text-[0.78rem] text-fg/muted">
               {!parsed.ok && shown ? "Showing the last valid preview; editing on the canvas resumes once the source parses. "
                 : selectionLabel ? `${selectionLabel} selected. Drag to move (Alt: free), arrows nudge, Del removes, Ctrl/Cmd+D duplicates, Ctrl/Cmd+C/V copies between tabs.`
@@ -346,23 +383,25 @@ export default function WorkbenchSvgEditorView({
             {shown ? <RealSizePreviews root={shown.root} /> : null}
           </section>
 
-          <section aria-label="Source" className="flex min-h-0 min-w-0 flex-col gap-2">
-            <div ref={sourceRef} className="scrollbar-hover-reveal min-h-[16rem] flex-1 overflow-auto rounded-[1rem] bg-text/[0.03] focus-within:bg-text/[0.05]">
-              <PlaintextEditable
+          <section aria-label="Source" className={`${box} flex-[1_1_20rem]`}>
+            {sourceToolbar}
+            <div ref={sourceRef} className="scrollbar-hover-reveal min-h-[16rem] flex-1 overflow-auto">
+              <WorkbenchLineEditor
                 ariaLabel={`${path} source`}
-                className={sourceEditorClassName}
-                highlightText
-                highlights={highlights}
-                onSelectionChange={selectFromSource}
+                base={head}
+                highlight={highlight}
+                identity={`svg:${path}`}
+                layout={sourceDiff ? sourceLayout : "markers"}
                 onChange={value => edit(value, { coalesce: TYPING_COALESCE })}
-                onKeyDown={event => {
-                  if (event.key === "Tab" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
-                    event.preventDefault();
-                    window.document.execCommand("insertText", false, "  ");
-                  }
-                }}
+                onRedo={() => controller?.redo()}
+                onSelectionChange={selectFromSource}
+                onUndo={() => controller?.undo()}
+                path={path}
+                picking={picking}
                 placeholder={'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"></svg>'}
                 value={state.content}
+                whitespace={preference.whitespace}
+                wrap={preference.wrap}
               />
             </div>
             <div className="flex min-h-[2lh] items-start text-[0.78rem]">

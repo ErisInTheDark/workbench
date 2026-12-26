@@ -55,6 +55,9 @@
  * - ListEndIcon: create another thread without following the launched thread.
  * - SquareIcon: outlined square.
  * - PanelLeftCloseIcon/PanelLeftOpenIcon: panel visibility glyphs.
+ * - PanelRightIcon/PanelBottomIcon: a panel docked to the right or bottom edge.
+ * - PanelRightCloseIcon/PanelRightOpenIcon/PanelBottomCloseIcon/PanelBottomOpenIcon/PanelTopCloseIcon/PanelTopOpenIcon: hide or
+ *   show a right, bottom or top panel.
  * - XIcon: geometric close glyph.
  * - SettingsIcon/ChartNoAxesCombinedIcon: settings and chart glyphs.
  * - EyeIcon/EyeOffIcon/SearchIcon: visibility and search glyphs.
@@ -580,6 +583,127 @@ export function PanelLeftOpenIcon(props: IconProps) {
       <rect width="18" height="18" x="3" y="3" rx="2" />
       <path d="M9 3v18" />
       <path d="m14 9 3 3-3 3" />
+    </SvgIcon>
+  );
+}
+
+export function PanelRightIcon(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <rect width="18" height="18" x="3" y="3" rx="2" />
+      <path d="M15 3v18" />
+    </SvgIcon>
+  );
+}
+
+/** Lucide square-text: a diff's unified layout, one column of lines. */
+export function SquareTextIcon(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <rect width="18" height="18" x="3" y="3" rx="2" />
+      <path d="M7 8h8" />
+      <path d="M7 12h10" />
+      <path d="M7 16h6" />
+    </SvgIcon>
+  );
+}
+
+/** Lucide square-axis-vertical: a diff's split layout, two sides meeting in the middle. */
+export function SquareAxisVerticalIcon(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path d="M12 2v20" />
+      <path d="M16 3h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-3" />
+      <path d="M8 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3" />
+    </SvgIcon>
+  );
+}
+
+/** Lucide layers-2: one drawing laid over another. */
+export function Layers2Icon(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path d="M13 13.74a2 2 0 0 1-2 0L2.5 8.87a1 1 0 0 1 0-1.74L11 2.26a2 2 0 0 1 2 0l8.5 4.87a1 1 0 0 1 0 1.74z" />
+      <path d="m20 14.285 1.5.845a1 1 0 0 1 0 1.74L13 21.74a2 2 0 0 1-2 0l-8.5-4.87a1 1 0 0 1 0-1.74l1.5-.845" />
+    </SvgIcon>
+  );
+}
+
+/** Lucide columns-2: two things side by side. */
+export function Columns2Icon(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <rect width="18" height="18" x="3" y="3" rx="2" />
+      <path d="M12 3v18" />
+    </SvgIcon>
+  );
+}
+
+export function PanelBottomIcon(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <rect width="18" height="18" x="3" y="3" rx="2" />
+      <path d="M3 15h18" />
+    </SvgIcon>
+  );
+}
+
+export function PanelRightCloseIcon(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <rect width="18" height="18" x="3" y="3" rx="2" />
+      <path d="M15 3v18" />
+      <path d="m8 9 3 3-3 3" />
+    </SvgIcon>
+  );
+}
+
+export function PanelRightOpenIcon(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <rect width="18" height="18" x="3" y="3" rx="2" />
+      <path d="M15 3v18" />
+      <path d="m10 15-3-3 3-3" />
+    </SvgIcon>
+  );
+}
+
+export function PanelBottomCloseIcon(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <rect width="18" height="18" x="3" y="3" rx="2" />
+      <path d="M3 15h18" />
+      <path d="m15 8-3 3-3-3" />
+    </SvgIcon>
+  );
+}
+
+export function PanelTopCloseIcon(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <rect width="18" height="18" x="3" y="3" rx="2" />
+      <path d="M3 9h18" />
+      <path d="m9 16 3-3 3 3" />
+    </SvgIcon>
+  );
+}
+
+export function PanelTopOpenIcon(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <rect width="18" height="18" x="3" y="3" rx="2" />
+      <path d="M3 9h18" />
+      <path d="m15 14-3 3-3-3" />
+    </SvgIcon>
+  );
+}
+
+export function PanelBottomOpenIcon(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <rect width="18" height="18" x="3" y="3" rx="2" />
+      <path d="M3 15h18" />
+      <path d="m9 10 3-3 3 3" />
     </SvgIcon>
   );
 }
@@ -1195,6 +1319,13 @@ export function SparklesIcon(props: IconProps) {
 
 export function DiffIcon(props: IconProps) {
   return <SvgIcon {...props}><path d="M12 4 L12 14" /><path d="M7 20 L17 20" /><path d="M7 9 L17 9" /></SvgIcon>;
+}
+
+export function GitCompareIcon(props: IconProps) {
+  return <SvgIcon {...props}>
+    <circle cx="18" cy="18" r="3" /><circle cx="6" cy="6" r="3" />
+    <path d="M13 6h3a2 2 0 0 1 2 2v7" /><path d="M11 18H8a2 2 0 0 1-2-2V9" />
+  </SvgIcon>;
 }
 
 export function FileCodeCornerIcon(props: IconProps) {

@@ -48,8 +48,8 @@ export interface EditorDomSurface {
   customCaret: HTMLDivElement;
   diffGutter: HTMLDivElement;
   reviewLayer: HTMLDivElement;
-  /** Source mode edits the markdown text here, in the editor's place. */
-  source: HTMLTextAreaElement;
+  /** Source mode edits the markdown text in this line editor text column, in the editor's place. */
+  source: HTMLDivElement;
 }
 
 export interface StatusDisplaySurface {

@@ -4,6 +4,7 @@
  *   blocks carry their source lines, comment threads become atoms, suggestions become tagged block groups, table
  *   cells carry their column's alignment and code ends in its line sentinel.
  * - renderEditorMarkdownUnits: the editor rendering split into its top-level units, for per-block save-guard caching.
+ * - markdownToHtmlAgainstHead: the editor rendering with each block changed since HEAD, paired with the HEAD block it replaced, as a HEAD suggestion group.
  */
 
 import {
@@ -362,6 +363,117 @@ function renderSuggestion(block: Extract<ParsedBlock, { type: "suggestion" }>, o
   const groupAttributes = ` ${REVIEW_ATTRIBUTES.suggestion}="${nextSuggestionId()}" ${REVIEW_ATTRIBUTES.suggestionOld}="${escapeHtml(block.old)}"`;
   const newSide = block.new ? renderEditorBlocks(parseSourcedBlocks(block.new, options), options, groupAttributes) : "";
   return newSide || `<p${groupAttributes}><br></p>`;
+}
+
+const isBreakEntry = (entry: SourcedBlock) => entry.block.type === "break" || entry.block.type === "list-break";
+const entryKey = (entry: SourcedBlock) => entry.source ?? JSON.stringify(entry.block);
+/** What kind of block an entry is, so a changed run pairs a reworded heading with a heading and a list with a list. */
+const entryShape = ({ block }: SourcedBlock) => block.type === "heading" ? `heading-${block.level}` : block.type;
+
+/** A changed run's block with the breaks that came before it. */
+interface AddedBlock {
+  breaks: readonly SourcedBlock[];
+  entry: SourcedBlock;
+}
+
+/** Longest common subsequence of two key lists, as index pairs in order. */
+function matchKeys(head: readonly string[], current: readonly string[]) {
+  const table = Array.from({ length: head.length + 1 }, () => new Uint32Array(current.length + 1));
+  for (let i = head.length - 1; i >= 0; i -= 1) {
+    for (let j = current.length - 1; j >= 0; j -= 1) {
+      table[i]![j] = head[i] === current[j] ? table[i + 1]![j + 1]! + 1 : Math.max(table[i + 1]![j]!, table[i]![j + 1]!);
+    }
+  }
+  const pairs: Array<[number, number]> = [];
+  for (let i = 0, j = 0; i < head.length && j < current.length;) {
+    if (head[i] === current[j]) { pairs.push([i, j]); i += 1; j += 1; }
+    else if (table[i + 1]![j]! >= table[i]![j + 1]!) i += 1;
+    else j += 1;
+  }
+  return pairs;
+}
+
+/**
+ * The editor rendering of `markdown` with its changes since `head` shown as suggestions: each changed top-level block
+ * becomes a group whose original is the HEAD block of its shape it replaced (unpaired blocks group with their run), tagged as a HEAD change so saving writes only its new
+ * side. Suggestions saved in the file stay as they are and never join a HEAD change.
+ */
+export function markdownToHtmlAgainstHead(markdown: string, head: string, options: MarkdownParseOptions = {}) {
+  const current = parseSourcedBlocks(markdown, options);
+  const base = parseSourcedBlocks(head, options).filter(entry => !isBreakEntry(entry));
+  // Breaks only space blocks apart; matching runs on content blocks alone.
+  const contentIndexes = current.flatMap((entry, index) => isBreakEntry(entry) ? [] : [index]);
+  const pairs = matchKeys(base.map(entryKey), contentIndexes.map(index => entryKey(current[index]!)));
+  const units: string[] = [];
+  let baseAt = 0;
+  let currentAt = 0;
+  const renderGroup = (removed: readonly SourcedBlock[], added: readonly SourcedBlock[]) => {
+    if (!removed.length && !added.length) return;
+    const old = removed.map(entry => entry.source ?? "").join("\n\n");
+    const attributes = ` ${REVIEW_ATTRIBUTES.suggestion}="${nextSuggestionId()}" ${REVIEW_ATTRIBUTES.suggestionOld}="${escapeHtml(old)}"`
+      + ` ${REVIEW_ATTRIBUTES.suggestionHead}`;
+    const html = added.length ? renderEditorBlocks(added, options, attributes) : "";
+    units.push(html || `<p${attributes}><br></p>`);
+  };
+  /**
+   * One changed run, split block by block: blocks of the same shape pair up in order as their own groups, and what lies
+   * between pairs groups together. Breaks before a later group stay outside it, between the groups.
+   */
+  const renderRun = (removed: readonly SourcedBlock[], added: readonly AddedBlock[]) => {
+    const pairs = matchKeys(removed.map(entryShape), added.map(item => entryShape(item.entry)));
+    let removedAt = 0;
+    let addedAt = 0;
+    const emit = (removedUntil: number, addedUntil: number) => {
+      const items = added.slice(addedAt, addedUntil);
+      const [first] = items;
+      if (first?.breaks.length) units.push(renderEditorBlocks(first.breaks, options));
+      renderGroup(removed.slice(removedAt, removedUntil), items.flatMap((item, index) => index ? [...item.breaks, item.entry] : [item.entry]));
+      removedAt = removedUntil;
+      addedAt = addedUntil;
+    };
+    for (const [removedIndex, addedIndex] of pairs) {
+      emit(removedIndex, addedIndex);
+      emit(removedIndex + 1, addedIndex + 1);
+    }
+    emit(removed.length, added.length);
+  };
+  /** Content blocks before `until`, with the breaks between them, as HEAD changes; saved suggestions break a run. */
+  const flush = (baseUntil: number, currentUntil: number) => {
+    const removed = base.slice(baseAt, baseUntil);
+    let added: AddedBlock[] = [];
+    let trailingBreaks: SourcedBlock[] = [];
+    for (let index = currentAt; index < currentUntil; index += 1) {
+      const entry = current[index]!;
+      if (isBreakEntry(entry)) {
+        // Breaks before a run's first block stay outside it; breaks inside it go with the block after them.
+        if (added.length) trailingBreaks.push(entry);
+        else units.push(renderEditorBlocks([entry], options));
+        continue;
+      }
+      if (entry.block.type === "suggestion") {
+        renderRun(removed.splice(0), added);
+        units.push(renderEditorBlocks([...trailingBreaks, entry], options));
+        added = [];
+        trailingBreaks = [];
+        continue;
+      }
+      added.push({ breaks: trailingBreaks, entry });
+      trailingBreaks = [];
+    }
+    renderRun(removed, added);
+    if (trailingBreaks.length) units.push(renderEditorBlocks(trailingBreaks, options));
+    baseAt = baseUntil;
+    currentAt = currentUntil;
+  };
+  for (const [baseIndex, contentIndex] of pairs) {
+    const index = contentIndexes[contentIndex]!;
+    flush(baseIndex, index);
+    units.push(renderEditorBlocks([current[index]!], options));
+    baseAt = baseIndex + 1;
+    currentAt = index + 1;
+  }
+  flush(base.length, current.length);
+  return units.join("") || "<p><br></p>";
 }
 
 export function markdownToHtml(markdown: string, options: MarkdownParseOptions = {}) {

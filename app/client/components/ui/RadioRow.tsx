@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - default RadioRow: render a compact or comfortable ChoicePill row of mutually exclusive Workbench modes, truncating or
- *   wrapping long rows; shift+scroll steps the pick.
+ *   wrapping long rows; an option that is only an icon (an element label with an aria label) is a circle. Shift+scroll
+ *   steps the pick.
  */
 "use client";
 
@@ -84,7 +85,7 @@ export default function RadioRow<T extends string>({
               aria-checked={selected}
               aria-label={option.ariaLabel}
               disabled={disabled || option.disabled}
-              look={{ kind: "option", size, idle: wrap ? "fill" : "plain" }}
+              look={{ kind: "option", size, idle: wrap ? "fill" : "plain", iconOnly: Boolean(option.ariaLabel) && !option.icon && typeof option.label !== "string" }}
               onClick={() => onChange(option.value)}
               onKeyDown={(event) => selectFromKeyboard(event, index)}
               ref={(node) => { optionRefs.current[index] = node; }}

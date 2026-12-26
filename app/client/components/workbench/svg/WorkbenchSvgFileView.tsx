@@ -6,7 +6,6 @@
  */
 "use client";
 
-import type { WorkbenchControls } from "workbench-shared/types";
 import { withFileDestination, type WorkbenchRoute } from "workbench-shared/workbench/navigation/workbench-route";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import { useWorkbenchSwapTab } from "../../../workbench/navigation/use-workbench-project-navigation";
@@ -16,8 +15,7 @@ export const NEW_SVG_SOURCE = `<svg xmlns="http://www.w3.org/2000/svg" width="24
 </svg>
 `;
 
-export default function WorkbenchSvgFileView({ controls, location, path, route }: {
-  controls: WorkbenchControls | null;
+export default function WorkbenchSvgFileView({ location, path, route }: {
   location: ProjectLocationReference | null;
   path: string;
   /** The main pane's file tab showing `path`. */
@@ -28,7 +26,6 @@ export default function WorkbenchSvgFileView({ controls, location, path, route }
     <div className="flex min-h-0 min-w-0 flex-1 flex-col md:h-full">
       <WorkbenchSvgEditorView
         key={path}
-        controls={controls}
         location={location}
         onDiscarded={() => swapTab(withFileDestination(route, path, true))}
         onOpenCopy={copy => swapTab(withFileDestination(route, copy))}

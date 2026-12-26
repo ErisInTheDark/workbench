@@ -74,7 +74,7 @@ import { appendPromptBlock } from "../../../workbench/thread/reference-landings"
 import {
   composerReferenceKey, type ComposerReference,
 } from "workbench-shared/workbench/thread/composer-reference";
-import ComposerReferencePills from "./ComposerReferencePills";
+import ComposerReferencePills, { type ComposerLineChips } from "./ComposerReferencePills";
 import ComposerAttachments, { ComposerAttachmentPreview } from "./ComposerAttachments";
 import { applyAttachmentTextEdits, renumberAttachmentReferences } from "workbench-shared/workbench/thread/attachment-references";
 import ThreadQuestionnaireJumpButton from "./ThreadQuestionnaireJumpButton";
@@ -164,6 +164,7 @@ export default function ThreadComposer ({
   selectedReferences,
   onReferenceDeselect,
   onReferencesSent,
+  lineChips,
   waitingQuestionnaires = null,
 }: {
   /** Names the subagents a forwarded request is for or a subscription watches. */
@@ -216,6 +217,8 @@ export default function ThreadComposer ({
   onReferenceDeselect?: (reference: ComposerReference) => void;
   /** The message carrying these picked references was accepted. */
   onReferencesSent?: (references: readonly ComposerReference[]) => void;
+  /** Diff lines the user is picking or kept, offered above the text box. */
+  lineChips?: ComposerLineChips;
   /** Background and kept questionnaires, paged after the pending one; the composer reports the page it shows. */
   waitingQuestionnaires?: Omit<ThreadWaitingQuestionnaires, "leadItemId"> | null;
 }) {
@@ -909,6 +912,7 @@ export default function ThreadComposer ({
                 <span className="sr-only">{isCommentMode ? "Write comment" : "Message thread"}</span>
                 <ComposerReferencePills
                   className="mb-2 px-1"
+                  lines={lineChips}
                   onRemove={(reference) => {
                     const key = composerReferenceKey(reference);
                     if (pickedKeys.has(key)) onReferenceDeselect?.(reference);

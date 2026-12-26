@@ -16,6 +16,8 @@ export type ChoicePillLook =
     size?: "compact" | "comfortable";
     /** How an unpicked pill sits: bare inside a shared track, filled on its own, or a dashed outline for a hidden item. */
     idle?: "plain" | "fill" | "outline";
+    /** Holds only an icon, so it is a circle with the toolbar icon button's room around the glyph. */
+    iconOnly?: boolean;
   }
   | {
     kind: "reaction";
@@ -45,7 +47,7 @@ function className(look: ChoicePillLook, selected: boolean) {
   return `
     inline-flex min-w-0 items-center gap-1 rounded-full border font-medium leading-none transition
     focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-soft disabled:cursor-not-allowed disabled:opacity-45
-    ${look.size === "comfortable" ? "px-2.5 py-1.5 text-detail" : "px-2 py-1 text-[0.78em]"}
+    ${look.iconOnly ? "size-8 shrink-0 justify-center" : look.size === "comfortable" ? "px-2.5 py-1.5 text-detail" : "px-2 py-1 text-[0.78em]"}
     ${selected
       ? "border-[color-mix(in_srgb,var(--text)_22%,transparent)] bg-[color-mix(in_srgb,var(--bg)_82%,transparent)] text-text"
       : "hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)] hover:text-text"}

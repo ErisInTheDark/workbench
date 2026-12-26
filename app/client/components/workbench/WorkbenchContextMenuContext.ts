@@ -2,7 +2,7 @@
  * Exports:
  * - WorkbenchContextMenuAction: context-menu command row.
  * - WorkbenchContextMenuControl: grouped icon control.
- * - WorkbenchContextMenuControlGroup: grouped commands, checkboxes, or radio controls.
+ * - WorkbenchContextMenuControlGroup: grouped commands, checkboxes, or radio controls as icon buttons under a label.
  * - WorkbenchContextMenuSeparator: menu section divider.
  * - WorkbenchContextMenuChecklistTree/WorkbenchContextMenuChecklistItem: scrollable grouped checkbox tree.
  * - WorkbenchContextMenuItem: supported menu rows.
@@ -38,6 +38,8 @@ export interface WorkbenchContextMenuControl {
   label: string;
   onSelect: () => void;
   tone?: WorkbenchThreadStatusControlTone | "default" | "danger";
+  /** What choosing it does, shown on hover; defaults to `label`; false when the icon already reads as the label. */
+  tooltip?: string | false;
 }
 
 export interface WorkbenchContextMenuControlGroup {
@@ -46,6 +48,8 @@ export interface WorkbenchContextMenuControlGroup {
   id: string;
   kind: "control-group";
   label: string;
+  /** Drawn after the label in its line, such as counts for what the group shows. */
+  labelEnd?: ReactNode;
   presentation: "connected" | "independent" | "actions";
 }
 

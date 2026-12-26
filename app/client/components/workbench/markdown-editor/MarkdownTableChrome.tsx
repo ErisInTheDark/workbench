@@ -14,7 +14,7 @@ import type { WorkbenchFilePanelClient } from "../../../workbench/WorkbenchFileP
 import IconButton from "../../ui/IconButton";
 import WorkbenchContextMenuContext, { type WorkbenchContextMenuItem } from "../WorkbenchContextMenuContext";
 import { EllipsisIcon, PlusIcon } from "../workbench-icons";
-import { EDITOR_TOOLTIP } from "./MarkdownEditorToolbar";
+import { EDITOR_TOOLTIP } from "./editor-tooltips";
 
 const EMPTY_SNAPSHOT: TableChromeSnapshot = { activeId: null, tables: [] };
 const BUTTON_PX = 24;

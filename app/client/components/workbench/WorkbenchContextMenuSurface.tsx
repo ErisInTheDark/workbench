@@ -3,7 +3,7 @@
  * - WorkbenchContextMenuSurfaceProps: active menu placement and dismissal inputs.
  * - selectWorkbenchContextMenuControl: dispatch an enabled grouped control with its dismissal policy.
  * - default WorkbenchContextMenuSurface: render action rows (optionally hold-to-confirm), separators, accessible grouped icon
- *   controls and checklist trees, under a touch hold's lifted element and its hover content.
+ *   controls or radio and checkbox rows, and checklist trees, under a touch hold's lifted element and its hover content.
  */
 "use client";
 
@@ -278,7 +278,10 @@ export default function WorkbenchContextMenuSurface({
           const role = item.presentation === "actions" ? "menuitem" : item.presentation === "connected" ? "menuitemradio" : "menuitemcheckbox";
           return (
             <div key={item.id} className="px-2 py-1.5" role="group" aria-label={item.label}>
-              <div className="mb-1 px-1 text-[0.65rem] font-semibold uppercase tracking-[0.16em] text-fg/muted">{item.label}</div>
+              <div className="mb-1 flex items-baseline gap-1.5 px-1">
+                <span className="text-[0.65rem] font-semibold uppercase tracking-[0.16em] text-fg/muted">{item.label}</span>
+                {item.labelEnd}
+              </div>
               <div className="flex w-full items-center gap-1">
                 {item.controls.map((control) => (
                   <button
@@ -287,7 +290,7 @@ export default function WorkbenchContextMenuSurface({
                     role={role}
                     aria-checked={item.presentation === "actions" ? undefined : control.checked}
                     aria-label={control.label}
-                    {...tooltip(control.label)}
+                    {...control.tooltip === false ? {} : tooltip(control.tooltip ? <span className="flex flex-col"><span className="font-medium">{control.label}</span><span className="text-fg/muted">{control.tooltip}</span></span> : control.label)}
                     disabled={control.disabled}
                     data-checked={control.checked}
                     data-tone={control.tone ?? "default"}
