@@ -13,13 +13,13 @@
  * - GitArcCollision: overlapping sibling claims.
  * - GitArcCollisionError: conflicting ownership rejection.
  * - findGitArcCollisions: detect overlapping live sibling claims.
- * - getGitArcLiveClaimPaths: derive live claims from arc lifecycle and unparked dirt stashes.
+ * - getGitArcLiveClaimPaths: the live claims a row's lifecycle phase holds.
  * - listGitArcUnclaimedPaths: changed paths no live claim covers; none on machine repositories.
  */
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import { logProcess } from "workbench-shared/process/process-log";
 import {
-  GitArcDirtStashSchema, GitArcSavedStashSchema, guardedGitArcDirtStashPaths, normalizeThreadId, type GitArcDirtStash, type GitArcSavedStash,
+  GitArcDirtStashSchema, GitArcSavedStashSchema, normalizeThreadId, type GitArcDirtStash, type GitArcSavedStash,
 } from "workbench-shared/workbench/git/git-arc-storage";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import type { DaemonReloadScope } from "workbench-shared/types";
@@ -90,23 +90,17 @@ export interface GitArcRegistryEntry extends GitArcIdentity {
     reloadScopes?: DaemonReloadScope[];
   } | null;
   savedStash?: GitArcSavedStash | null;
-  /** Named dirt stashes; unparked ones guard their paths whatever the lifecycle phase. Absent when there are none. */
+  /** Named dirt stashes, content only: they hold no claims. Absent when there are none. */
   dirtStashes?: GitArcDirtStash[];
   /** Top stack tip this thread's work builds on; tip metadata owns layer facts. */
   stackTip?: string | null;
   updatedAt: string;
 }
 
-function lifecycleClaimPaths(entry: Pick<GitArcRegistryEntry, "claimedPaths" | "phase" | "retainedArc">) {
+export function getGitArcLiveClaimPaths(entry: Pick<GitArcRegistryEntry, "claimedPaths" | "phase" | "retainedArc">) {
   if (entry.phase === "resolved" || entry.phase === "stashed") return [];
   if (entry.phase === "plan") return entry.retainedArc?.claimedPaths ?? entry.claimedPaths;
   return entry.claimedPaths;
-}
-
-export function getGitArcLiveClaimPaths(entry: Pick<GitArcRegistryEntry, "claimedPaths" | "dirtStashes" | "phase" | "retainedArc">) {
-  const lifecycle = lifecycleClaimPaths(entry);
-  const dirt = guardedGitArcDirtStashPaths(entry.dirtStashes);
-  return dirt.length ? [...new Set([...lifecycle, ...dirt])] : lifecycle;
 }
 
 /** Writers that omit dirt stashes keep the stored ones, like saved stash and stack tip. */

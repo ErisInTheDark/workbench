@@ -7,12 +7,10 @@
  *   only rows that changed and, within them, only paths that changed.
  * - comparableGitArcRegistryRow: a row's facts in storage-independent form, for verifying one storage against another.
  * The bridge that lets GitArcRegistry keep its row-shaped API over the state tree. A row's path lists land by meaning:
- * live claims (the holder index sees them) go to the `claims` trie, as do unparked dirt stashes' paths as guards in every
- * phase; a row's own list while it is not live (a stash's, or an inactive plan's while its retained arc holds the live
- * claims) is parked.
+ * live claims (the holder index sees them) go to the `claims` trie; a row's own list while it is not live (a stash's,
+ * or an inactive plan's while its retained arc holds the live claims) is parked. Dirt stashes hold no claims.
  */
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
-import { guardedGitArcDirtStashPaths } from "workbench-shared/workbench/git/git-arc-storage";
 import type { GitArcRegistryEntry } from "../GitArcRegistry";
 import GitObjectReadSession from "../GitObjectReadSession";
 import type GitArcStateTransaction from "./GitArcStateTransaction";
@@ -33,7 +31,8 @@ function lists(byPath: ReadonlyMap<string, GitArcClaimKind>) {
 
 interface Placement { live: Kinds; parked: Kinds; parkedRetained: Kinds }
 
-function lifecyclePlacement(row: GitArcRegistryEntry): Placement {
+/** Where a row's path lists live in the state tree. */
+function placement(row: GitArcRegistryEntry): Placement {
   const own = kinds(row.activeClaimedPaths, row.claimedPaths);
   const retained = row.retainedArc ? kinds(row.retainedArc.activeClaimedPaths, row.retainedArc.claimedPaths) : new Map();
   switch (row.phase ?? "active") {
@@ -44,16 +43,6 @@ function lifecyclePlacement(row: GitArcRegistryEntry): Placement {
       : { live: own, parked: new Map(), parkedRetained: new Map() };
     default: return { live: own, parked: new Map(), parkedRetained: retained };
   }
-}
-
-/** Where a row's path lists live in the state tree; unparked dirt stashes guard their paths in every phase. */
-function placement(row: GitArcRegistryEntry): Placement {
-  const lifecycle = lifecyclePlacement(row);
-  const dirt = guardedGitArcDirtStashPaths(row.dirtStashes);
-  if (!dirt.length) return lifecycle;
-  const live: Kinds = new Map(dirt.map(dirtPath => [dirtPath, "guard"]));
-  for (const [claimed, kind] of lifecycle.live) live.set(claimed, kind);
-  return { ...lifecycle, live };
 }
 
 const NOTHING: Placement = { live: new Map(), parked: new Map(), parkedRetained: new Map() };
@@ -112,10 +101,7 @@ async function rebuildRow(view: GitArcStateTree, threadId: string): Promise<GitA
     view.claims(threadId), view.claims(threadId, "parked"), view.claims(threadId, "parked-retained"), view.lifecycles(threadId),
   ]);
   const liveRetained = entry.phase === "plan" && Boolean(entry.retainedArc);
-  // Dirt stash guards come back from the entry's own list, so the lifecycle's claims hold only its own.
-  const dirt = new Set(guardedGitArcDirtStashPaths(entry.dirtStashes));
-  const lifecycleLive: Kinds = dirt.size ? new Map([...live].filter(([claimed, kind]) => kind === "active" || !dirt.has(claimed))) : live;
-  const own = entry.phase === "stashed" || liveRetained ? lists(parked) : entry.phase === "resolved" ? lists(new Map()) : lists(lifecycleLive);
+  const own = entry.phase === "stashed" || liveRetained ? lists(parked) : entry.phase === "resolved" ? lists(new Map()) : lists(live);
   return {
     ...entry.acceptedVisibility ? { acceptedVisibility: entry.acceptedVisibility } : {},
     ...own,
@@ -127,7 +113,7 @@ async function rebuildRow(view: GitArcStateTree, threadId: string): Promise<GitA
     proposalIds: lifecycles.proposalIds,
     retainedArc: entry.retainedArc ? {
       ...entry.retainedArc,
-      ...lists(liveRetained ? lifecycleLive : parkedRetained),
+      ...lists(liveRetained ? live : parkedRetained),
       proposalIds: lifecycles.retainedProposalIds,
     } : null,
     savedStash: entry.savedStash,

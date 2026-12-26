@@ -21,7 +21,7 @@ import {
   type GitArcThreadIdentityResolver,
 } from "./git-arc-thread-identity";
 import GitArcPublishState from "./GitArcPublishState";
-import GitArcClaimOwnershipController from "./GitArcClaimOwnershipController";
+import GitArcClaimOwnershipController, { assertGitArcCheckpointClaims } from "./GitArcClaimOwnershipController";
 import GitArcRegistry, { REGISTRY_REF, listGitArcUnclaimedPaths, type GitArcRegistryEntry } from "./GitArcRegistry";
 import GitArcStackController, { type GitArcStackStatusResolver } from "./GitArcStackController";
 import GitArcStackEditor from "./GitArcStackEditor";
@@ -106,7 +106,7 @@ export interface GitArcLifecycleState {
   /** Own sealed layers, bottom first; absent means none. */
   stackLayers?: Array<{ layerId: string; proposalIds: string[]; sealedAt: string; title: string }>;
   stashedPaths?: string[];
-  /** Names of the thread's dirt stashes, parked or not; absent means none. */
+  /** Names of the thread's dirt stashes; absent means none. */
   dirtStashes?: string[];
   threadId: string;
   updatedAt: string;
@@ -1979,13 +1979,12 @@ export default class GitArcProposalController {
     }
     const checkpoint = await this.store(repository).readCheckpoint(input.threadId, arc.checkpointCommit);
     const metadata = requireArcMetadata(checkpoint.metadata);
-    const scope = new Set(metadata.scopePaths);
-    const claimsMatch = active.phase === "plan"
-      ? arc.claimedPaths.every((claimedPath) => scope.has(claimedPath))
-      // As sets: stored order is the writer's, and the state tree keeps claims as a trie.
-      : metadata.scopePaths.length === new Set(arc.claimedPaths).size && arc.claimedPaths.every(claimedPath => scope.has(claimedPath));
-    if (!claimsMatch) {
-      throw new Error("The Git arc registry does not match its checkpoint claim set.");
+    if (active.phase !== "plan") assertGitArcCheckpointClaims(arc.claimedPaths, metadata.scopePaths);
+    else {
+      const scope = new Set(metadata.scopePaths);
+      if (!arc.claimedPaths.every(claimedPath => scope.has(claimedPath))) {
+        throw new Error("The Git arc registry does not match its checkpoint claim set.");
+      }
     }
     return {
       active,

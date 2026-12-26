@@ -29,7 +29,7 @@ import { GitArcMissingClaimSetError } from "workbench-shared/workbench/git/git-a
 import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rejections";
 import { assertSelectedLiveClaims, type GitArcClaimChanges, type GitArcPlanningDrift } from "workbench-shared/workbench/git/git-arc-state";
 import GitArcLifecycleController from "./GitArcLifecycleController";
-import GitArcClaimOwnershipController from "./GitArcClaimOwnershipController";
+import GitArcClaimOwnershipController, { assertGitArcCheckpointClaims } from "./GitArcClaimOwnershipController";
 import GitArcRegistry, {
   getGitArcLiveClaimPaths,
   listGitArcUnclaimedPaths,
@@ -421,11 +421,7 @@ export default class WorkbenchGitCheckpointController {
     if (!active || active.phase !== "active") throw new Error("This thread does not own an active Git arc.");
     const checkpoint = await readCheckpoint(repository.root, threadId, active.checkpointCommit);
     const metadata = requireArcMetadata(checkpoint);
-    // Claim sets compare as sets: stored order is the writer's, and the state tree keeps claims as a trie.
-    const claimed = new Set(active.claimedPaths);
-    if (metadata.scopePaths.length !== claimed.size || metadata.scopePaths.some(scopePath => !claimed.has(scopePath))) {
-      throw new Error("The active Git arc registry does not match its checkpoint claim set.");
-    }
+    assertGitArcCheckpointClaims(active.claimedPaths, metadata.scopePaths);
     return { active, checkpoint, metadata, registry, repository };
   }
 
@@ -485,8 +481,9 @@ export default class WorkbenchGitCheckpointController {
     return await GitObjectReadSession.run(() => this.dirtStashes.prepare(input, operation));
   }
 
-  async prepareDirtStashSettlement(input: ControllerInput) {
-    return await GitObjectReadSession.run(() => this.dirtStashes.prepareSettlement(input));
+  /** Prepare, then apply, before preparing the unstash itself, which needs every stash file claimed. */
+  async prepareDirtStashClaims(input: ControllerInput, name: string) {
+    return await GitObjectReadSession.run(() => this.dirtStashes.prepareClaims(input, name));
   }
 
   async prepareDirtStashEviction(input: ControllerInput) {
@@ -499,6 +496,7 @@ export default class WorkbenchGitCheckpointController {
   }
 
   async unstashDirt(input: ControllerInput & { discard?: boolean; name: string }) {
+    if (!input.discard) await (await this.prepareDirtStashClaims(input, input.name))?.apply();
     return await GitObjectReadSession.run(async () => await (await this.dirtStashes.prepare(input, { kind: input.discard ? "discard" : "unstash", name: input.name })).apply());
   }
 
@@ -1039,7 +1037,7 @@ export default class WorkbenchGitCheckpointController {
         baselineClaims: ownership.baselineClaims,
         stashedClaims: savedPaths,
         ...(current?.dirtStashes?.length ? {
-          dirtStashes: current.dirtStashes.map(({ name, parked, paths }) => ({ fileCount: paths.length, name, parked })),
+          dirtStashes: current.dirtStashes.map(({ name, paths }) => ({ fileCount: paths.length, name })),
         } : {}),
         unclaimedDirt: await this.inspectionUnclaimed(inspection, dirt),
         recovery: [], unavailableRecovery: [],

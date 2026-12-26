@@ -504,7 +504,7 @@ const unstashArc = stashArcCommand("arcUnstash", "unstash");
 const dirtStashName = GitArcDirtStashNameSchema.describe("Name unique among the caller's dirt stashes.");
 
 const stashDirt = defineWorkbenchAgentCommand({
-  description: "Save selected claimed files' changes as a named dirt stash and reset those files to the arc baseline; claims stay and the files stay guarded until unstashed.",
+  description: "Save selected claimed files' changes as a named dirt stash and reset those files to the arc baseline; claims stay, and the stash itself holds none.",
   effects: { destructive: true },
   helpGroups: ["git-arc"],
   words: ["git", "stash", "dirt"],
@@ -524,7 +524,7 @@ const stashDirt = defineWorkbenchAgentCommand({
 });
 
 const unstashDirt = defineWorkbenchAgentCommand({
-  description: "Three-way merge a named dirt stash back onto the files' current content, leaving text conflicts as markers, or with discard drop it without touching files.",
+  description: "Three-way merge a named dirt stash back onto the files' current content, claiming its files no other thread holds and leaving text conflicts as markers, or with discard drop it without touching files.",
   effects: { destructive: true },
   helpGroups: ["git-arc"],
   words: ["git", "unstash", "dirt"],

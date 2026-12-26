@@ -180,8 +180,6 @@ export const GitCheckpointRequestSchema = z.discriminatedUnion("action", [
     transferStash: z.boolean().optional(),
     /** Delete the source's saved stash in the same transition instead of moving or leaving it. */
     discardStash: z.literal(true).optional(),
-    /** Settlement handover: park the source's dirt stashes, leaving them with it, instead of rejecting the whole move. */
-    parkSourceDirtStashes: z.literal(true).optional(),
     /** Hand the selected claims to this owned subagent instead of the caller. */
     releaseToSubagent: z.object({ kind: z.literal("subagent"), name: nonEmptyString }).strict().optional(),
     ...checkpointBaseRequest,

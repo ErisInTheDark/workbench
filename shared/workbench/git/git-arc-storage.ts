@@ -18,7 +18,6 @@
  * - remapCheckpointMetadata/remapProposalMetadata/remapArcOutcome: rewrite stored commit identities.
  * - GitArcSavedStashSchema/GitArcSavedStash: caller-owned adopted-stash registry metadata.
  * - GitArcDirtStashNameSchema/GitArcDirtStashSchema/GitArcDirtStash: one named dirt stash's registry metadata.
- * - guardedGitArcDirtStashPaths: the paths a thread's unparked dirt stashes keep guarded.
  * - GitArcDirtStashBundleSchema/GitArcDirtStashBundle: the thread's dirt-stash node commit naming each stash's snapshot.
  */
 import { z } from "workbench-shared/schema";
@@ -119,17 +118,13 @@ export const GitArcSavedStashSchema = z.object({
 export type GitArcSavedStash = z.infer<typeof GitArcSavedStashSchema>;
 
 export const GitArcDirtStashNameSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u, "Dirt stash names use letters, digits, dots, dashes and underscores.");
-/** `parked` once settlement dropped its guards; its paths then unstash only onto claimed files. */
+/** Content only: a stash holds no claims. Not strict, so the retired `parked` flag older stashes carry drops on read. */
 export const GitArcDirtStashSchema = z.object({
   name: GitArcDirtStashNameSchema,
-  parked: z.boolean().default(false),
   paths: z.array(z.string().min(1)).min(1),
-}).strict();
+});
 export type GitArcDirtStash = z.infer<typeof GitArcDirtStashSchema>;
 
-export function guardedGitArcDirtStashPaths(stashes: readonly GitArcDirtStash[] | null | undefined) {
-  return [...new Set((stashes ?? []).filter(({ parked }) => !parked).flatMap(({ paths }) => paths))].sort();
-}
 /** The `dirt-stash` node's bundle commit message; its parents are the listed snapshots, each parented on its base. */
 export const GitArcDirtStashBundleSchema = z.object({
   stashes: z.array(z.object({ name: GitArcDirtStashNameSchema, snapshot: z.string().regex(/^[a-f0-9]{40,64}$/u) }).strict()),

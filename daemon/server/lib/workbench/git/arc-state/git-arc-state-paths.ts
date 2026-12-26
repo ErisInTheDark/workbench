@@ -37,7 +37,7 @@ import { normalizeThreadId } from "workbench-shared/workbench/git/git-arc-storag
 
 export const GIT_ARC_STATE_REF = "refs/worktree/workbench/state";
 /** Bumped whenever what arc code writes into the state changes shape, so cached test fixtures rebuild under it. */
-export const GIT_ARC_STATE_LAYOUT_VERSION = 4;
+export const GIT_ARC_STATE_LAYOUT_VERSION = 5;
 export const GIT_ARC_LEGACY_ARCHIVE_REF = "refs/worktree/workbench/legacy-archive";
 /** Commits whose trees hold gitlinks Workbench keeps alive; Git's own reachability never follows gitlinks. */
 export const GIT_ARC_GITLINK_ROOT_REFS: readonly string[] = [GIT_ARC_STATE_REF, GIT_ARC_LEGACY_ARCHIVE_REF];

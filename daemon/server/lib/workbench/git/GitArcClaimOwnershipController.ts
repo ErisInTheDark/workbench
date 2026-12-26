@@ -3,6 +3,8 @@
  * - default GitArcClaimOwnershipController: project and validate active ownership, baseline guards and their durable union.
  * - GitArcClaimOwnership: one owner's active, baseline and guard path sets.
  * - projectGitArcClaimOwnership: enforce and project the active/baseline/guard ownership algebra.
+ * - gitArcCheckpointClaimDrift/assertGitArcCheckpointClaims: how an arc's registered claims differ from its checkpoint
+ *   scope, which they must equal; the assertion names both sides and the repair.
  */
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import GitArcRegistry, { getGitArcLiveClaimPaths, type GitArcRegistryEntry } from "./GitArcRegistry";
@@ -42,6 +44,33 @@ export function projectGitArcClaimOwnership(input: {
     throw new Error(`Git arc ownership is inconsistent; guards do not cover: ${sorted(uncovered).join(", ")}`);
   }
   return { activeClaims, baselineClaims, guardClaims };
+}
+
+function difference(left: readonly string[], right: readonly string[]) {
+  const rightPaths = new Set(right);
+  return [...new Set(left.filter(path => !rightPaths.has(path)))].sort();
+}
+
+/** As sets: stored order is the writer's, and the state tree keeps claims as a trie. Null when they match. */
+export function gitArcCheckpointClaimDrift(claimedPaths: readonly string[], scopePaths: readonly string[]) {
+  const registryOnly = difference(claimedPaths, scopePaths);
+  const checkpointOnly = difference(scopePaths, claimedPaths);
+  return registryOnly.length || checkpointOnly.length ? { checkpointOnly, registryOnly } : null;
+}
+
+function formatPaths(paths: readonly string[]) {
+  const shown = paths.slice(0, 10);
+  return `${shown.join(", ") || "(none)"}${paths.length > shown.length ? ` (+${paths.length - shown.length} more)` : ""}`;
+}
+
+export function assertGitArcCheckpointClaims(claimedPaths: readonly string[], scopePaths: readonly string[]) {
+  const drift = gitArcCheckpointClaimDrift(claimedPaths, scopePaths);
+  if (!drift) return;
+  throw new Error(
+    "The active Git arc registry does not match its checkpoint claim set. "
+    + `registry-only: ${formatPaths(drift.registryOnly)}; checkpoint-only: ${formatPaths(drift.checkpointOnly)}. `
+    + "git_arc_continue repairs this.",
+  );
 }
 
 function lifecycle(entry: GitArcRegistryEntry) {

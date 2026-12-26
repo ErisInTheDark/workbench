@@ -323,7 +323,7 @@ export function renderSubagentProfilesOutput(
 
 export interface SubagentSettleHandover {
   claimCount: number;
-  /** Dirt stashes that stay parked with the settled child until their eviction. */
+  /** Dirt stashes that stay with the settled child until their eviction. */
   leftDirtStashes?: string[];
   stashedPathCount: number;
   todoIds: number[];

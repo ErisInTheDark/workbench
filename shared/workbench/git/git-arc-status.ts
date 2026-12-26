@@ -37,8 +37,8 @@ const recovery = z.object({
 }).strict();
 const proposalSummary = z.object({ proposalId: text, title: z.string() }).strict();
 const stackLayers = z.array(z.object({ title: text, pending: z.array(proposalSummary).min(1) }).strict());
-const dirtStash = z.object({ name: GitArcDirtStashNameSchema, fileCount: z.number().int().positive(), parked: z.boolean() }).strict();
-const DIRT_STASH_PATTERN = /^(\S+) \((\d+) files?\)( parked)?$/u;
+const dirtStash = z.object({ name: GitArcDirtStashNameSchema, fileCount: z.number().int().positive() }).strict();
+const DIRT_STASH_PATTERN = /^(\S+) \((\d+) files?\)$/u;
 export const GitArcStatusSchema = z.object({
   /** Pending proposals outside any sealed stack layer. */
   pending: z.array(proposalSummary),
@@ -55,7 +55,7 @@ export const GitArcStatusSchema = z.object({
   /** Pending sealed-proposal guards, emitted only when explicitly requested. */
   baselineClaims: filePaths.optional(),
   stashedClaims: filePaths,
-  /** Named dirt stashes; parked ones (left by settlement) guard nothing. Absent means none. */
+  /** Named dirt stashes, content only; absent means none. */
   dirtStashes: z.array(dirtStash).optional(),
   unclaimedDirt: filePaths,
   recovery: z.array(recovery),
@@ -161,8 +161,8 @@ export function formatGitArcStatus(input: GitArcStatus, full: readonly GitArcSta
     lines.push("Arc stashed: only continue working or unstash when you and the user are on the same page about resuming this work.");
   }
   if (status.dirtStashes?.length) {
-    lines.push(`Dirt stashes: ${status.dirtStashes.map(({ fileCount, name, parked }) =>
-      `${name} (${fileCount} ${fileCount === 1 ? "file" : "files"})${parked ? " parked" : ""}`).join(", ")}`);
+    lines.push(`Dirt stashes: ${status.dirtStashes.map(({ fileCount, name }) =>
+      `${name} (${fileCount} ${fileCount === 1 ? "file" : "files"})`).join(", ")}`);
   }
   for (const evidence of status.recovery) {
     const restored = evidence.kind === "restored";
@@ -255,7 +255,7 @@ export function parseGitArcStatus(output: string) {
           result.dirtStashes = splitList(value).map(entry => {
             const match = DIRT_STASH_PATTERN.exec(entry);
             if (!match) throw new Error("Invalid dirt stash summary.");
-            return { name: match[1]!, fileCount: Number(match[2]), parked: Boolean(match[3]) };
+            return { name: match[1]!, fileCount: Number(match[2]) };
           });
           break;
         case "Unclaimed dirt": result.unclaimedDirt = parseSummary(value); break;

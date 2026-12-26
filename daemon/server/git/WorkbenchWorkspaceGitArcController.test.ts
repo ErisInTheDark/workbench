@@ -395,8 +395,6 @@ class FakeLocalGitArcController {
     return Boolean(state && state.threadId === input.threadId && state.phase === "stashed");
   }
 
-  async prepareDirtStashSettlement() { return null; }
-
   async prepareDirtStashEviction() { return null; }
 
   async assertArcStashable(input: { cwd: string }) {

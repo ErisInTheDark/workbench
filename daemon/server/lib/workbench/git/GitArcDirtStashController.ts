@@ -1,7 +1,8 @@
 /*
  * Exports:
- * - default GitArcDirtStashController: save, restore, discard, park and evict a thread's named dirt stashes, each a
- *   snapshot of selected claimed files over the selected-restore baseline they were reset to.
+ * - default GitArcDirtStashController: save, restore, discard and evict a thread's named dirt stashes, each a snapshot of
+ *   selected claimed files over the selected-restore baseline they were reset to; stashes hold content, never claims, so
+ *   restoring first claims files the arc lost while no sibling holds them.
  * - GitArcDirtStashOperation: one named stash, unstash or discard request.
  */
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
@@ -11,8 +12,11 @@ import {
   GitArcDirtStashBundleSchema, threadStorageRef, type GitArcDirtStash, type GitArcDirtStashBundle,
 } from "workbench-shared/workbench/git/git-arc-storage";
 import GitArcClaimOwnershipController from "./GitArcClaimOwnershipController";
+import GitArcLifecycleController from "./GitArcLifecycleController";
 import GitArcProposalController from "./GitArcProposalController";
-import GitArcRegistry, { getGitArcLiveClaimPaths, type GitArcPreparedOperation, type GitArcRegistryEntry } from "./GitArcRegistry";
+import GitArcRegistry, {
+  getGitArcLiveClaimPaths, GitArcCollisionError, type GitArcPreparedOperation, type GitArcRegistryEntry,
+} from "./GitArcRegistry";
 import GitArcStackController from "./GitArcStackController";
 import GitCheckpointStore from "./GitCheckpointStore";
 import GitArcStateTransaction from "./arc-state/GitArcStateTransaction";
@@ -99,25 +103,22 @@ export default class GitArcDirtStashController {
   }
 
   /**
-   * Settlement parks every guarding dirt stash, dropping its guards: null when none guards anything, "blocked" while
-   * any other live claim remains, so a refused settlement leaves every stash guarded.
+   * Unstash's claim step: the stash's files the arc does not claim, checked free of sibling claims now and claimed by
+   * `apply` as an ordinary claim addition; null when the arc claims them all or there is no such stash.
    */
-  async prepareSettlement(input: Identity): Promise<GitArcPreparedOperation<{ parked: string[] }> | "blocked" | null> {
+  async prepareClaims(input: Identity, name: string): Promise<{ apply: () => Promise<void>; paths: string[] } | null> {
     const repository = await WorkbenchGitRepository.open(input.cwd);
     const registry = new GitArcRegistry(repository, this.resolveThreadIdentity);
     const entry = await registry.find({ threadId: input.threadId });
-    const guarding = entry?.dirtStashes?.filter(({ parked }) => !parked) ?? [];
-    if (!entry || !guarding.length) return null;
-    const { activeClaims, baselineClaims } = await new GitArcClaimOwnershipController(repository, this.resolveThreadIdentity).project(entry);
-    if (activeClaims.length || baselineClaims.length) return "blocked";
-    const dirtOnly = new GitArcPathSet(guarding.flatMap(({ paths }) => paths));
-    const next = {
-      ...entry,
-      claimedPaths: entry.claimedPaths.filter(claimed => !dirtOnly.has(claimed)),
-      dirtStashes: (entry.dirtStashes ?? []).map(stash => ({ ...stash, parked: true })),
-    };
-    const mutation = await registry.prepareSet(next, entry.checkpointCommit);
-    return await this.operation(repository, mutation.updates, [], { parked: guarding.map(({ name }) => name) });
+    const stash = entry?.dirtStashes?.find(candidate => candidate.name === name);
+    if (!entry || !stash) return null;
+    const claimed = new GitArcPathSet(getGitArcLiveClaimPaths(entry));
+    const paths = stash.paths.filter(value => !claimed.covers(value));
+    if (!paths.length) return null;
+    const collisions = await registry.collisions({ threadId: input.threadId }, paths);
+    if (collisions.length) throw new GitArcCollisionError(collisions);
+    const lifecycle = new GitArcLifecycleController(this.resolveThreadIdentity);
+    return { apply: async () => { await lifecycle.claims({ ...input, addPaths: paths, inherit: true }); }, paths };
   }
 
   /** Drops every dirt stash outright, files untouched; null when the thread holds none. */
@@ -170,7 +171,7 @@ export default class GitArcDirtStashController {
     const current = await repository.writeScopedWorktreeTree(changed, baseTree);
     const snapshot = await repository.createCommitFromTree(current, base, `workbench dirt stash ${name}`);
     const stored = await bundle.prepare([...bundle.stashes, { name, snapshot }]);
-    const next = { ...entry, dirtStashes: [...entry.dirtStashes ?? [], { name, parked: false, paths: changed }] };
+    const next = { ...entry, dirtStashes: [...entry.dirtStashes ?? [], { name, paths: changed }] };
     const mutation = await registry.prepareSet(next, entry.checkpointCommit);
     return await this.operation(repository, [...stored.updates, ...mutation.updates], stored.deletes,
       receipt(next, { conflictedPaths: [], name, operation: "stash", paths: changed }),
@@ -185,13 +186,10 @@ export default class GitArcDirtStashController {
     stash: GitArcDirtStash,
   ) {
     if (entry.phase !== "active") throw new GitArcRejectionError({ reason: "missingActiveArc" });
+    const claimed = new GitArcPathSet(getGitArcLiveClaimPaths(entry));
+    const unclaimed = stash.paths.filter(value => !claimed.covers(value));
+    if (unclaimed.length) throw new GitArcRejectionError({ reason: "pathsOutsideClaims", paths: unclaimed });
     const ownership = await new GitArcClaimOwnershipController(repository, this.resolveThreadIdentity).project(entry);
-    if (stash.parked) {
-      // Parked stashes guard nothing, so their files must be claimed again before their changes come back.
-      const claimed = new GitArcPathSet(ownership.activeClaims);
-      const unclaimed = stash.paths.filter(value => !claimed.covers(value));
-      if (unclaimed.length) throw new GitArcRejectionError({ reason: "pathsOutsideClaims", paths: unclaimed });
-    }
     const snapshot = bundle.snapshot(stash.name);
     const base = (await repository.readCommit(snapshot)).parents[0] ?? null;
     const current = await repository.writeScopedWorktreeTree(stash.paths, base);
@@ -202,7 +200,7 @@ export default class GitArcDirtStashController {
     // Restored files are edits again, so they return to active ownership like any changed claim.
     const active = sorted([...ownership.activeClaims, ...stash.paths]);
     const remaining = (entry.dirtStashes ?? []).filter(({ name }) => name !== stash.name);
-    const next = { ...entry, activeClaimedPaths: active, claimedPaths: sorted([...entry.claimedPaths, ...stash.paths]), dirtStashes: remaining };
+    const next = { ...entry, activeClaimedPaths: active, dirtStashes: remaining };
     const stored = await bundle.prepare(bundle.stashes.filter(({ name }) => name !== stash.name));
     const mutation = await registry.prepareSet(next, entry.checkpointCommit);
     return await this.operation(repository, [...stored.updates, ...mutation.updates], stored.deletes,
@@ -210,7 +208,7 @@ export default class GitArcDirtStashController {
       { before: current, paths: stash.paths, target: merged.tree });
   }
 
-  /** Drops `removed` stashes without touching files; paths only they guarded leave the claim set. */
+  /** Drops `removed` stashes, leaving files and claims as they are. */
   private async prepareRemoval<Result>(
     repository: WorkbenchGitRepository,
     registry: GitArcRegistry,
@@ -220,11 +218,7 @@ export default class GitArcDirtStashController {
     result: (next: GitArcRegistryEntry) => Result,
   ) {
     const names = new Set(removed.map(({ name }) => name));
-    const remaining = (entry.dirtStashes ?? []).filter(({ name }) => !names.has(name));
-    const ownership = await new GitArcClaimOwnershipController(repository, this.resolveThreadIdentity).project(entry);
-    const kept = new GitArcPathSet([...ownership.activeClaims, ...ownership.baselineClaims, ...remaining.flatMap(({ paths }) => paths)]);
-    const dropped = new GitArcPathSet(removed.flatMap(({ paths }) => paths).filter(value => !kept.has(value)));
-    const next = { ...entry, claimedPaths: entry.claimedPaths.filter(claimed => !dropped.has(claimed)), dirtStashes: remaining };
+    const next = { ...entry, dirtStashes: (entry.dirtStashes ?? []).filter(({ name }) => !names.has(name)) };
     const stored = await bundle.prepare(bundle.stashes.filter(({ name }) => !names.has(name)));
     const mutation = await registry.prepareSet(next, entry.checkpointCommit);
     return await this.operation(repository, [...stored.updates, ...mutation.updates], stored.deletes, result(next));

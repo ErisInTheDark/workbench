@@ -749,7 +749,7 @@ export default class WorkbenchWorkspaceGitArcController {
           for (const stash of status.dirtStashes ?? []) {
             const stashes = result.dirtStashes ??= [];
             const existing = stashes.find(({ name }) => name === stash.name);
-            if (existing) Object.assign(existing, { fileCount: existing.fileCount + stash.fileCount, parked: existing.parked && stash.parked });
+            if (existing) existing.fileCount += stash.fileCount;
             else stashes.push({ ...stash });
           }
           result.unclaimedDirt.push(...qualify(status.unclaimedDirt));
@@ -1306,23 +1306,13 @@ export default class WorkbenchWorkspaceGitArcController {
     return this.aggregateResults(project, values);
   }
 
-  /**
-   * Settlement's Git gate: false while any repository holds live claims of the thread's own; otherwise parks its dirt
-   * stashes in every repository at once and returns true. Saved work never holds settlement.
-   */
+  /** Settlement's Git gate: false while any repository holds live claims of the thread's own. Saved work never holds settlement. */
   async settleThread(project: AgentEndpointProjectResolution, threadId: string) {
     const members = await this.resolveRepoMembers(project);
     return await this.transitions.runMany(members.map(({ repoRoot }) => repoRoot), async () => {
-      const parking: Array<GitArcPreparedOperation<{ parked: string[] }>> = [];
       for (const member of members) {
-        const identity = { cwd: member.repoRoot, threadId };
-        const operation = await this.local.prepareDirtStashSettlement(identity);
-        if (operation === "blocked") return false;
-        if (operation) parking.push(operation);
-        else if (await this.local.hasLiveClaimsAtRepoRoot(identity)) return false;
+        if (await this.local.hasLiveClaimsAtRepoRoot({ cwd: member.repoRoot, threadId })) return false;
       }
-      await this.applyAll(parking);
-      if (parking.length) await this.observeMemberClaims(members, { project, threadId });
       return true;
     });
   }
@@ -1394,7 +1384,15 @@ export default class WorkbenchWorkspaceGitArcController {
         const lifecycle = await this.findLifecycleStateInMembers(project, members, request.threadId);
         const holding = new Set(lifecycle?.members.filter(member => member.dirtStashes?.includes(request.name)).map(member => member.repoRoot));
         if (!holding.size) throw new GitArcRejectionError({ reason: "dirtStashNotFound", name: request.name });
-        return members.filter(member => holding.has(member.repoRoot));
+        const selected = members.filter(member => holding.has(member.repoRoot));
+        // Every repository's files are checked free before any is claimed, so a refusal claims nothing anywhere.
+        if (operation === "unstash") {
+          const claims = await Promise.all(selected.map(member => this.local.prepareDirtStashClaims(
+            { cwd: member.repoRoot, threadId: request.threadId }, request.name,
+          )));
+          for (const claim of claims) await claim?.apply();
+        }
+        return selected;
       },
       member => this.local.prepareDirtStashOperation(
         { cwd: member.repoRoot, threadId: request.threadId }, { kind: operation, name: request.name },

@@ -1,13 +1,14 @@
 /*
  * Exports:
- * - default GitArcLifecycleController: own current lifecycle reads and combined active scope transitions, keeping live claims as files.
+ * - default GitArcLifecycleController: own current lifecycle reads and combined active scope transitions, keeping live claims as files
+ *   and repairing claims that drifted from the checkpoint scope.
  */
 import { applyGitClaimChanges, type GitArcClaimChanges, type GitArcMutationResult, type GitArcScopeState } from "workbench-shared/workbench/git/git-arc-state";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import type { CheckpointMetadata } from "workbench-shared/workbench/git/git-arc-storage";
-import GitArcRegistry, { findGitArcCollisions, getGitArcLiveClaimPaths, GitArcCollisionError } from "./GitArcRegistry";
+import GitArcRegistry, { findGitArcCollisions, getGitArcLiveClaimPaths, GitArcCollisionError, type GitArcRegistryEntry } from "./GitArcRegistry";
 import GitArcProposalController from "./GitArcProposalController";
-import GitArcClaimOwnershipController from "./GitArcClaimOwnershipController";
+import GitArcClaimOwnershipController, { gitArcCheckpointClaimDrift } from "./GitArcClaimOwnershipController";
 import { GitCheckpointDirtyPathsError, partitionIgnoredGitArcPaths } from "./GitArcPlanController";
 import GitCheckpointStore, { type StoredCheckpoint } from "./GitCheckpointStore";
 import GitArcStackController from "./GitArcStackController";
@@ -28,25 +29,12 @@ type ClaimChangeRequest =
   | { kind: "add"; paths: string[] }
   | { kind: "claims"; changes: GitArcClaimChanges; disown?: boolean };
 
-function claimSetDifference(left: readonly string[], right: readonly string[]) {
-  const rightPaths = new Set(right);
-  return [...new Set(left.filter(path => !rightPaths.has(path)))];
-}
-
-function formatClaimSetDifference(paths: readonly string[]) {
-  const shown = paths.slice(0, 10);
-  return `${shown.join(", ")}${paths.length > shown.length ? ` (+${paths.length - shown.length} more)` : ""}`;
-}
-
-function assertMatchingClaimSets(registryPaths: readonly string[], checkpointPaths: readonly string[]) {
-  const registryOnly = claimSetDifference(registryPaths, checkpointPaths);
-  const checkpointOnly = claimSetDifference(checkpointPaths, registryPaths);
-  if (!registryOnly.length && !checkpointOnly.length) return;
-  throw new Error(
-    "The active Git arc registry does not match its checkpoint claim set. "
-    + `registry-only: ${formatClaimSetDifference(registryOnly) || "(none)"}; `
-    + `checkpoint-only: ${formatClaimSetDifference(checkpointOnly) || "(none)"}.`,
-  );
+/** `current` with `lost` claimed again: active unless a pending sealed layer holds them. */
+async function reclaim(ownership: GitArcClaimOwnershipController, current: GitArcRegistryEntry, lost: readonly string[]) {
+  const claimed = { ...current, claimedPaths: [...current.claimedPaths, ...lost] };
+  if (current.activeClaimedPaths === undefined) return claimed;
+  const sealed = new GitArcPathSet((await ownership.project(claimed)).baselineClaims);
+  return { ...claimed, activeClaimedPaths: [...current.activeClaimedPaths, ...lost.filter(path => !sealed.covers(path))] };
 }
 
 export default class GitArcLifecycleController {
@@ -135,10 +123,13 @@ export default class GitArcLifecycleController {
       ...input, checkpointCommit: checkpoint.checkpointCommit, checkpoint, repository,
     });
     const ownershipController = new GitArcClaimOwnershipController(repository, this.resolveThreadIdentity);
-    const ownership = await ownershipController.project(current);
+    // Claims must equal the checkpoint scope; on drift the checkpoint's paths come back as claims and the write below
+    // recomputes scope, so continuing repairs the arc.
+    const drift = current.phase === "resolved" ? null : gitArcCheckpointClaimDrift(current.claimedPaths, metadata.scopePaths);
+    const repaired = drift?.checkpointOnly.length ? await reclaim(ownershipController, current, drift.checkpointOnly) : current;
+    const ownership = await ownershipController.project(repaired);
     const existing = ownership.activeClaims;
     const guards = ownership.guardClaims;
-    if (current.phase !== "resolved") assertMatchingClaimSets(guards, metadata.scopePaths);
     const additions = await partitionIgnoredGitArcPaths(repository, changes?.addPaths ?? []);
     const adoptions = await partitionIgnoredGitArcPaths(repository, changes?.adoptPaths ?? []);
     const removePaths = changes?.removePaths?.length ? repository.normalizePaths(changes.removePaths) : [];
@@ -178,14 +169,14 @@ export default class GitArcLifecycleController {
     const head = headIdentity?.commit ?? null;
     const scope = new GitArcPathSet(scopePaths);
     const retained = guards.filter((guard) => scope.overlaps(guard));
-    const movement = await new GitArcStackController(repository, this.resolveThreadIdentity).arcDrift(current, checkpoint, retained, head);
+    const movement = await new GitArcStackController(repository, this.resolveThreadIdentity).arcDrift(repaired, checkpoint, retained, head);
     if (current.phase !== "resolved" && movement.incompatible) {
       throw new GitArcRejectionError({ reason: "incompatibleHead" }, "Repository HEAD moved incompatibly after this arc began. Create a new plan before continuing.");
     }
     if (current.phase !== "resolved" && movement.changedPaths.length) {
       throw new GitArcRejectionError({ reason: "baselineChanged", paths: movement.changedPaths }, `Retained paths no longer match the arc baseline: ${movement.changedPaths.join(", ")}`);
     }
-    if (!changes && metadata.priorProposalId && metadata.amendedFrom) {
+    if (!changes && !drift && metadata.priorProposalId && metadata.amendedFrom) {
       const transition = await store.readOutcome(input.threadId, metadata.amendedFrom);
       if (transition?.status === "partial" && transition.successorCheckpoint === checkpoint.checkpointCommit
         && head === checkpoint.parent) return result;
@@ -213,7 +204,7 @@ export default class GitArcLifecycleController {
       const cleanAdoptions = adoptions.paths.filter((scope) => !dirty.has(scope) && !dirty.contains(scope));
       if (cleanAdoptions.length) throw new GitArcRejectionError({ reason: "adoptionRequiresDirty", paths: cleanAdoptions }, `Adoption requires dirty unclaimed paths: ${cleanAdoptions.join(", ")}`);
     }
-    if (!result.addedClaims.length && !result.removedClaims.length
+    if (!drift && !result.addedClaims.length && !result.removedClaims.length
       && head === checkpoint.parent && current.phase !== "resolved") return result;
     const phase = scopePaths.length ? "active" as const : "resolved" as const;
     const nextMetadata: CheckpointMetadata = {

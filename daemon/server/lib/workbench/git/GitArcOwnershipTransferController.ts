@@ -20,7 +20,6 @@ import GitArcHistoryRewriter from "./GitArcHistoryRewriter";
 import GitArcStackAdoption from "./GitArcStackAdoption";
 import GitArcStackController from "./GitArcStackController";
 import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rejections";
-import { guardedGitArcDirtStashPaths } from "workbench-shared/workbench/git/git-arc-storage";
 import type { GitArcPreparedOperation } from "./GitArcRegistry";
 import WorkbenchGitRepository, { type GitRefUpdate } from "./WorkbenchGitRepository";
 import { GIT_ARC_STATE_REF } from "./arc-state/git-arc-state-paths";
@@ -37,8 +36,6 @@ export interface GitArcAdoptionInput {
   transferStash?: boolean;
   /** Delete the source's saved stash in the same ref transition instead of moving or leaving it. */
   discardStash?: boolean;
-  /** Settlement handover: park the source's dirt stashes, leaving them with it, instead of rejecting a whole move. */
-  parkSourceDirtStashes?: boolean;
 }
 
 export interface GitArcPlanTransferEdit {
@@ -213,16 +210,8 @@ export default class GitArcOwnershipTransferController {
     }
     const recipientStackTip = (release || adoptStack) && sourceTip && (!targetPendingTip || fastForward) ? sourceTip : undefined;
     const sourceSealed = new Set(sourceOwn.flatMap(({ layer }) => layer.proposalIds));
-    // Dirt stash guards belong to the source's own experiments, which never move with its claims.
-    const sourceHeld = new Set([...sourceOwnership?.activeClaims ?? [], ...sourceOwnership?.baselineClaims ?? []]);
-    const sourceDirt = guardedGitArcDirtStashPaths(origin?.dirtStashes).filter(value => !sourceHeld.has(value));
-    const parkSourceDirt = Boolean(input.parkSourceDirtStashes && !selectedPaths && sourceDirt.length);
-    if (sourceDirt.length && !selectedPaths && !input.parkSourceDirtStashes) throw new GitArcRejectionError({ reason: "dirtStashBlocksAdoption" });
-    const sourceDirtSet = new GitArcPathSet(sourceDirt);
-    const sourceLive = (sourceOwnership?.guardClaims ?? []).filter(value => !sourceDirtSet.has(value));
+    const sourceLive = sourceOwnership?.guardClaims ?? [];
     const selected = selectedPaths?.length ? repository.normalizePaths(selectedPaths) : [];
-    const dirtSelected = selected.filter(value => sourceDirtSet.overlaps(value));
-    if (dirtSelected.length) throw new GitArcRejectionError({ reason: "dirtStashedPaths", paths: dirtSelected });
     assertSelectedLiveClaims(selected, sourceLive);
     const sourceBaseline = origin && !release && (selected.length || !selectedPaths)
       ? await stack.pendingBaselinePaths(origin) : [];
@@ -401,10 +390,9 @@ export default class GitArcOwnershipTransferController {
       ...caller, ...retained, proposalId: retained.proposalIds.at(-1) ?? null, retainedArc: null, savedStash,
       stackTip: recipientStackTip,
     };
-    const parkedDirt = parkSourceDirt && origin?.dirtStashes ? { dirtStashes: origin.dirtStashes.map(stash => ({ ...stash, parked: true })) } : {};
     const nextSource = origin ? origin.phase === "plan" || origin.phase === "stashed" && origin.retainedArc
       ? {
-        ...origin, ...parkedDirt, phase: "plan" as const, claimedPaths: remaining,
+        ...origin, phase: "plan" as const, claimedPaths: remaining,
         retainedArc: sourcePrepared && origin.retainedArc
           ? {
             ...origin.retainedArc,
@@ -418,7 +406,7 @@ export default class GitArcOwnershipTransferController {
         ...(stackMove ? { stackTip: null } : {}),
       }
       : {
-        ...origin, ...parkedDirt, checkpointCommit: sourcePrepared?.checkpointCommit ?? origin.checkpointCommit,
+        ...origin, checkpointCommit: sourcePrepared?.checkpointCommit ?? origin.checkpointCommit,
         activeClaimedPaths: remainingActive,
         phase: remaining.length ? "active" as const : "resolved" as const,
         claimedPaths: remaining, savedStash: stashLeaves ? null : origin.savedStash,

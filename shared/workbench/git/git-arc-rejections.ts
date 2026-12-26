@@ -75,6 +75,7 @@ const simpleMessages = {
   emptyRestack: "The restack requests no changes.",
   invalidRestackTarget: "The restack names a proposal or edit it can't apply to this thread's pending stack.",
   invalidRestoreRef: "Restoring from a proposal needs selected files.",
+  /** Retired with dirt stash guards; kept so failure receipts stored in transcripts still parse. */
   dirtStashBlocksAdoption: "The source thread holds dirt stashes; it must unstash or discard them before its whole arc moves.",
 } as const;
 
@@ -123,6 +124,7 @@ const humanMessages = {
   proposalEmptied: "The restack would leave a proposal with no changes.",
   restackChangedTip: "These folds would change the stack's resulting files, which folding alone must never do.",
   dirtStashPathsUnchanged: "These files have no changes to stash.",
+  /** Retired with dirt stash guards; kept so failure receipts stored in transcripts still parse. */
   dirtStashedPaths: "A dirt stash guards these files; unstash or discard it first.",
   dirtStashNameTaken: "This thread already has a dirt stash with that name.",
   dirtStashNotFound: "This thread has no dirt stash with that name.",

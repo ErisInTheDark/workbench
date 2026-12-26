@@ -118,7 +118,7 @@ follow-up scope:
 - Stash and unstash preserve pending plans and the frozen merge base; reject stash replacement.
 </docs>
 <docs tools="git_stash_dirt git_unstash_dirt">
-<!-- Agents shelving experiments otherwise restore files and lose the work, or release claims a sibling then takes mid-experiment; dirt stashes keep the files held. -->
+<!-- Agents shelving experiments otherwise restore files and lose the work. A dirt stash keeps content only; claims keep files held, so releasing a stashed file's claim lets a sibling take it and unstash then refuses until it is free again. -->
 - Shelve selected files' changes while keeping them, such as alternate experiments: <tool id="git_stash_dirt" /> under a unique name, <tool id="git_unstash_dirt" /> to bring them back. Status lists dirt stashes. Discard one only on explicit user direction.
 </docs>
 <docs tools="git_unstash_arc git_unstash_dirt">

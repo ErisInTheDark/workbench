@@ -97,7 +97,7 @@ test("continuing an arc stored with a folder claim converts it to file claims", 
   assert.deepEqual((await controller.continueArc(identity)).scopePaths, ["src/one.test.ts"], "the converted arc stays consistent");
 });
 
-test("continuation reports real registry and checkpoint claim differences", async (context) => {
+test("compare names claim drift between registry and checkpoint, and continuation repairs it", async (context) => {
   const fixture = await new GitTestFixtureCache().copyFresh(SRC_BASE_FIXTURE);
   context.after(fixture.dispose);
   const repository = await WorkbenchGitRepository.open(fixture.root);
@@ -114,12 +114,18 @@ test("continuation reports real registry and checkpoint claim differences", asyn
     claimedPaths: ["other.ts"],
   }, current.checkpointCommit);
 
-  await assert.rejects(lifecycle.continue(identity), (error: unknown) => {
+  await assert.rejects(controller.compare(identity), (error: unknown) => {
     assert.ok(error instanceof Error);
     assert.match(error.message, /registry-only: other\.ts/u);
     assert.match(error.message, /checkpoint-only: src\/one\.test\.ts/u);
+    assert.match(error.message, /git_arc_continue/u);
     return true;
   });
+
+  await lifecycle.continue(identity);
+  const repaired = await registry.find(identity);
+  assert.deepEqual(repaired?.claimedPaths, ["other.ts", "src/one.test.ts"], "the checkpoint's lost claim comes back beside the live one");
+  assert.ok(await controller.compare(identity));
 });
 
 test("strict addition reads only ownership before rejecting overlap and preserves claim mutation safeguards", async (context) => {
