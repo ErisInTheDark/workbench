@@ -19,6 +19,7 @@ import {
   type GitArcEditPhase,
   type GitArcEditResult,
 } from "workbench-shared/workbench/git/git-arc-edit-contracts";
+import { readGitArcEditFile } from "./git-arc-edit-import";
 import GitArcEditPlanner, { normalizeGitArcEditOperations, selectGitArcEditHunks, type GitArcEditPlan } from "./GitArcEditPlanner";
 import GitArcEditSessionStore, { type GitArcEditSession, type GitArcEditSessionMetadata } from "./GitArcEditSessionStore";
 import GitObjectReadSession from "./GitObjectReadSession";
@@ -69,20 +70,6 @@ export type GitArcEditApplyAttempt = { kind: "blocked" } | { kind: "applied"; re
 
 const caseInsensitive = process.platform === "win32" || process.platform === "darwin";
 
-async function readWorktreeFile(absolute: string): Promise<GitTreeFile | null | "other"> {
-  try {
-    const stat = await fs.lstat(absolute);
-    if (!stat.isFile()) return "other";
-    return {
-      bytes: await fs.readFile(absolute),
-      mode: process.platform !== "win32" && stat.mode & 0o111 ? "100755" : "100644",
-    };
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
-  }
-}
-
 async function pruneEmptyParents(root: string, directory: string) {
   for (let current = directory; path.relative(root, current) && !path.relative(root, current).startsWith(".."); current = path.dirname(current)) {
     try {
@@ -124,7 +111,7 @@ async function writeWorktreeFiles(
   for (const [filePath, file] of expected) {
     // A case-only rename's new path reads as its old one on case-insensitive filesystems.
     if (!file && caseInsensitive && presentKeys.has(filePath.toLowerCase())) continue;
-    const current = await readWorktreeFile(repository.resolvePath(filePath));
+    const current = await readGitArcEditFile(repository.resolvePath(filePath));
     const matches = current === null ? file === null : current !== "other" && file !== null && current.bytes.equals(file.bytes);
     if (!matches) throw new Error(`${filePath} changed since the edit was planned. Run the command again to replan.`);
   }
@@ -194,6 +181,7 @@ export default class GitArcEditSessionController {
   private metadata(plan: GitArcEditPlan, operations: GitArcEditOperation[], rest: Partial<GitArcEditSessionMetadata> & Pick<GitArcEditSessionMetadata, "phase">): GitArcEditSessionMetadata {
     return {
       additionalClaims: [],
+      conflictedPaths: plan.conflictedPaths,
       files: plan.files,
       ignoredPaths: plan.ignoredPaths,
       kind: "workbench-arc-edit-session",
@@ -222,7 +210,7 @@ export default class GitArcEditSessionController {
       blockedPendingPaths: [],
       claimedCount: session.metadata.additionalClaims.length,
       collisions: [],
-      conflictedPaths: [],
+      conflictedPaths: phase === "preview" || phase === "applied" ? session.metadata.conflictedPaths : [],
       deletions: files.reduce((total, file) => total + file.deletions, 0),
       diffs: [],
       fileCount: files.length,
@@ -362,7 +350,7 @@ export default class GitArcEditSessionController {
       }
       const current = new Map<string, GitTreeFile | null>();
       for (const filePath of touched) {
-        const file = await readWorktreeFile(repository.resolvePath(filePath));
+        const file = await readGitArcEditFile(repository.resolvePath(filePath));
         if (file === "other") throw new Error(`${filePath} is no longer a file, so the edit session cannot revert it.`);
         current.set(filePath, file);
       }

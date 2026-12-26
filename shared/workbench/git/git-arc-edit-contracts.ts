@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - GitArcEditReferenceSpecSchema/GitArcEditReferenceSpec: agent-defined path reference syntax that moves rewrite.
- * - GitArcEditOperationSchema/GitArcEditOperation/GitArcEditOperationsSchema: ordered move and regex replace operations.
+ * - GitArcEditOperationSchema/GitArcEditOperation/GitArcEditOperationsSchema: ordered checkout imports, then move and regex replace operations.
+ * - GitArcEditImportOperation/GitArcEditTextOperation: imports, merged from another checkout, and the in-memory moves and replacements after them.
  * - GitArcEditFileSchema/GitArcEditFile: one touched file with its totals and changed new-side lines.
  * - GitArcEditCollisionSchema/GitArcEditCollision: touched paths another thread claims.
  * - GitArcEditResultSchema/GitArcEditResult/GitArcEditPhase: one edit session response; claim effects are counts.
@@ -63,9 +64,23 @@ const ReplaceOperationSchema = z.object({
   roots: scopeRoots,
 }).strict();
 
-export const GitArcEditOperationSchema = z.discriminatedUnion("kind", [MoveOperationSchema, ReplaceOperationSchema]);
+const ImportOperationSchema = z.object({
+  base: text.default("HEAD").describe("Source revision its changes are measured from."),
+  from: text.describe("Another checkout's repository root, such as a scratch clone or Git worktree of this project."),
+  globs: z.array(text).default([]),
+  kind: z.literal("import"),
+  roots: scopeRoots,
+}).strict().describe("Three-way merge the source's changes since base onto current files; overlapping hunks become conflict markers.");
+
+export const GitArcEditOperationSchema = z.discriminatedUnion("kind", [ImportOperationSchema, MoveOperationSchema, ReplaceOperationSchema]);
 export type GitArcEditOperation = z.infer<typeof GitArcEditOperationSchema>;
-export const GitArcEditOperationsSchema = z.array(GitArcEditOperationSchema).min(1);
+export type GitArcEditImportOperation = Extract<GitArcEditOperation, { kind: "import" }>;
+export type GitArcEditTextOperation = Exclude<GitArcEditOperation, GitArcEditImportOperation>;
+export const GitArcEditOperationsSchema = z.array(GitArcEditOperationSchema).min(1).refine(
+  // Imports merge against worktree files, so they cannot follow in-memory moves and replacements.
+  operations => operations.every((operation, index) => operation.kind !== "import" || index === 0 || operations[index - 1]!.kind === "import"),
+  "Import operations must come before moves and replacements.",
+);
 
 export const GitArcEditFileSchema = z.object({
   additions: z.number().int().nonnegative(),
@@ -174,7 +189,10 @@ export function formatGitArcEditText(input: GitArcEditResult) {
   if (result.collisions.length && result.phase === "preview") lines.push("Apply waits until the other threads release the colliding paths.");
   if (result.blockedDirtyPaths.length) lines.push("Apply rejects unclaimed dirty paths: adopt them with git_arc_claims or exclude them from the operations.");
   if (result.blockedPendingPaths.length) lines.push("Apply rejects paths in pending proposals: stack or rescind those proposals first.");
-  if (result.conflictedPaths.length) lines.push("Resolve the conflict markers directly. No Git continuation or abort command is required.");
+  if (result.conflictedPaths.length) {
+    lines.push(result.phase === "preview" ? "Apply writes the conflicting files with conflict markers."
+      : "Resolve the conflict markers directly. No Git continuation or abort command is required.");
+  }
   lines.push(HINTS[result.phase]);
   return lines.join("\n");
 }

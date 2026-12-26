@@ -16,7 +16,7 @@
 | thread state | Durable daemon thread state owned by `WorkbenchThreadStateController`: thread records, new-thread profile selection, legacy drafts and legacy project display order. Pins, snoozes, folders and layout are app presentation state |
 | thread priority | App-owned sidebar placement: pinned, main, or snoozed. Settled is lifecycle, not priority. |
 | dirt stash | An agent's named stash of selected claimed files' changes; keeps the files guarded until restored or the thread settles. Contrast arc stash (whole arc, releases claims) |
-| arc edit session | Per-thread previewable, revertible batch of ordered moves/regex replacements run via `wb git arc edit`; claims Git-visible touched files in the active arc; stored at the thread's `edit-session` ref |
+| arc edit session | Per-thread previewable, revertible batch of ordered checkout imports, then moves/regex replacements, run via `wb git arc edit`; claims Git-visible touched files in the active arc; stored at the thread's `edit-session` ref |
 | thread attention | `--thread-attention` (amber by default) when unsnoozed; `--thread-attention-secondary` (violet by default) when snoozed; themes may set both. Existing snooze wake rules apply. |
 | thread display order | Durable manual ordering for pinned, snoozed, and settled sidebar sections, stored per section so a thread keeps its spot in a section it leaves. Main remains automatically ordered by claims, lifecycle, and activity. |
 | forwarded subagent | Subagent the user or its parent forwarded; listed under its parent in the sidebar; works with the user directly, with top-level agents' tools and the default workflow; its parent may message or settle it and hears quietly when it blocks. A task slice's run is one, sealed from every agent. |

@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - GitArcEditSessionMetadata: durable phase, operations and presentation facts of one edit session.
+ * - GitArcEditSessionMetadata: durable phase, operations and presentation facts (import conflicts included) of one edit session.
  * - GitArcEditSession: the thread's stored session with its base, moved-only and target trees.
  * - default GitArcEditSessionStore: read, prepare, publish and delete the thread's `edit-session` ref.
  */
@@ -17,6 +17,8 @@ const SESSION_KIND = "workbench-arc-edit-session";
 
 const GitArcEditSessionMetadataSchema = z.object({
   additionalClaims: z.array(z.string().min(1)).default([]),
+  /** Paths an import writes with conflict markers. */
+  conflictedPaths: z.array(z.string().min(1)).default([]),
   files: z.array(GitArcEditFileSchema).default([]),
   ignoredPaths: z.array(z.string().min(1)).default([]),
   kind: z.literal(SESSION_KIND),

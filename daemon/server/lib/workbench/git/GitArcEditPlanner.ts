@@ -1,17 +1,24 @@
 /*
  * Exports:
  * - GitArcEditWorkerMessage/GitArcEditRunner/runGitArcEditWorker: run operations off the event loop, cancelled by the caller's signal.
- * - GitArcEditPlan: base, moved-only and target trees plus exact expected and written file states.
- * - normalizeGitArcEditOperations: resolve root-relative operation paths to repository-relative ones.
+ * - GitArcEditPlan: base, moved-only and target trees plus exact expected and written file states and import conflicts.
+ * - normalizeGitArcEditOperations: resolve root-relative operation paths to repository-relative ones and import sources to absolute ones.
  * - readGitArcEditPatchLines/selectGitArcEditHunks: changed new-side line numbers and line-scoped hunks of one patch.
- * - default GitArcEditPlanner: snapshot candidate files, run operations, and build session trees and presentation rows.
+ * - default GitArcEditPlanner: snapshot candidate files, merge imports, run text operations, and build session trees and presentation rows.
  */
 import fs from "node:fs/promises";
 import path from "node:path";
 import { logProcess } from "workbench-shared/process/process-log";
 import startBundledWorker from "../../bundled-worker";
 
-import type { GitArcEditFile, GitArcEditOperation } from "workbench-shared/workbench/git/git-arc-edit-contracts";
+import type {
+  GitArcEditFile,
+  GitArcEditImportOperation,
+  GitArcEditOperation,
+  GitArcEditTextOperation,
+} from "workbench-shared/workbench/git/git-arc-edit-contracts";
+import { comparablePath } from "../../comparable-path";
+import { importGitArcEditCheckout, readGitArcEditFile } from "./git-arc-edit-import";
 import {
   createGitArcEditScopeFilter,
   underGitArcEditRoots,
@@ -33,6 +40,8 @@ export type GitArcEditRunner = (input: GitArcEditWorkInput, signal?: AbortSignal
 
 export interface GitArcEditPlan {
   base: string;
+  /** Final paths an import left with conflict markers. */
+  conflictedPaths: string[];
   /** Touched path -> file the worktree must still hold before writing; null where no file may exist. */
   expected: Map<string, GitTreeFile | null>;
   files: GitArcEditFile[];
@@ -79,19 +88,16 @@ export function runGitArcEditWorker(input: GitArcEditWorkInput, signal?: AbortSi
   });
 }
 
-function comparable(value: string) {
-  const resolved = path.resolve(value);
-  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
-}
-
+/** Import sources become absolute; every other path becomes repository-relative. */
 export function normalizeGitArcEditOperations(repository: WorkbenchGitRepository, baseDirectory: string, operations: readonly GitArcEditOperation[]) {
   const relative = (value: string) => {
     const absolute = path.resolve(baseDirectory, value);
-    return comparable(absolute) === comparable(repository.root) ? "." : repository.normalizePaths([absolute])[0]!;
+    return comparablePath(absolute) === comparablePath(repository.root) ? "." : repository.normalizePaths([absolute])[0]!;
   };
-  return operations.map((operation): GitArcEditOperation => operation.kind === "replace"
-    ? { ...operation, roots: operation.roots.map(relative) }
-    : {
+  return operations.map((operation): GitArcEditOperation => {
+    if (operation.kind === "import") return { ...operation, from: path.resolve(baseDirectory, operation.from), roots: operation.roots.map(relative) };
+    if (operation.kind === "replace") return { ...operation, roots: operation.roots.map(relative) };
+    return {
       ...operation,
       ...(operation.from !== undefined ? { from: relative(operation.from) } : {}),
       ...(operation.to !== undefined ? { to: relative(operation.to) } : {}),
@@ -101,7 +107,8 @@ export function normalizeGitArcEditOperations(repository: WorkbenchGitRepository
         aliases: Object.fromEntries(Object.entries(spec.aliases).map(([prefix, target]) => [prefix, relative(target)])),
         roots: spec.roots.map(relative),
       })),
-    });
+    };
+  });
 }
 
 /** New-side line numbers each hunk adds or removes at, ascending and unique. */
@@ -147,7 +154,14 @@ export function selectGitArcEditHunks(patch: string, line: number) {
   return selected.length ? [...lines.slice(0, firstHunk), ...selected.flat()].join("\n") : patch;
 }
 
-function readScopes(operations: readonly GitArcEditOperation[]) {
+/** Snapshot text when the bytes are small, non-binary UTF-8; otherwise null. */
+function decodeText(bytes: Buffer) {
+  if (bytes.length > MAX_TEXT_BYTES || bytes.subarray(0, BINARY_SNIFF_BYTES).includes(0)) return null;
+  const text = bytes.toString("utf8");
+  return Buffer.from(text, "utf8").equals(bytes) ? text : null;
+}
+
+function readScopes(operations: readonly GitArcEditTextOperation[]) {
   const moveScopes = operations.flatMap(operation => operation.kind !== "move" ? []
     : operation.from !== undefined ? [operation.from] : operation.roots!);
   const readers = operations.flatMap(operation => (operation.kind === "replace" ? [operation] : operation.references)
@@ -168,8 +182,11 @@ function readScopes(operations: readonly GitArcEditOperation[]) {
 export default class GitArcEditPlanner {
   constructor(private readonly run: GitArcEditRunner = runGitArcEditWorker) {}
 
+  /** Imports merge onto real worktree files first; moves and replacements then run over the merged text. */
   async plan(repository: WorkbenchGitRepository, operations: GitArcEditOperation[], signal?: AbortSignal): Promise<GitArcEditPlan> {
-    const scopes = readScopes(operations);
+    const imports = operations.filter((operation): operation is GitArcEditImportOperation => operation.kind === "import");
+    const edits = operations.filter((operation): operation is GitArcEditTextOperation => operation.kind !== "import");
+    const scopes = readScopes(edits);
     const [visible, ignored] = await Promise.all([
       repository.listWorktreePaths(["."], process.env, signal),
       scopes.ignoredScopes.length ? repository.listIgnoredWorktreePaths(scopes.ignoredScopes, { signal }) : Promise.resolve([]),
@@ -203,33 +220,65 @@ export default class GitArcEditPlanner {
         return;
       }
       file.bytes = await fs.readFile(absolute);
-      if (file.bytes.length > MAX_TEXT_BYTES || file.bytes.subarray(0, BINARY_SNIFF_BYTES).includes(0)) {
-        skippedFileCount += 1;
-        return;
-      }
-      const text = file.bytes.toString("utf8");
-      if (Buffer.from(text, "utf8").equals(file.bytes)) file.text = text;
-      else skippedFileCount += 1;
+      file.text = decodeText(file.bytes);
+      if (file.text === null) skippedFileCount += 1;
     }));
     signal?.throwIfAborted();
 
+    const listedPaths = new Set(snapshot.keys());
+    /** The file a path holds in the worktree now; imports read files the snapshot only listed, or never listed. */
+    const realAt = async (filePath: string): Promise<GitTreeFile | null> => {
+      const listed = snapshot.get(filePath);
+      if (listed?.symlink) throw new Error(`Edit sessions cannot change symbolic links: ${filePath}`);
+      if (listed?.bytes) return { bytes: listed.bytes, mode: listed.mode };
+      const file = await readGitArcEditFile(repository.resolvePath(filePath));
+      if (file === "other") throw new Error(`Edit sessions cannot replace a folder or link with a file: ${filePath}`);
+      if (!file) return null;
+      snapshot.set(filePath, { ...listed ?? { ignored: false, symlink: false, text: null }, bytes: file.bytes, mode: file.mode });
+      return file;
+    };
+    const imported = new Map<string, GitTreeFile | null>();
+    const conflicted = new Set<string>();
+    for (const operation of imports) {
+      const merged = await importGitArcEditCheckout(repository, operation, async filePath => (
+        imported.has(filePath) ? imported.get(filePath)! : await realAt(filePath)
+      ), signal);
+      for (const [filePath, file] of merged.files) imported.set(filePath, file);
+      for (const filePath of merged.conflictedPaths) conflicted.add(filePath);
+    }
+    const unlistedImports = [...imported.keys()].filter(filePath => !listedPaths.has(filePath));
+    const ignoredImports = new Set(unlistedImports.length ? await repository.listIgnoredPaths(unlistedImports) : []);
+    for (const filePath of ignoredImports) {
+      const file = snapshot.get(filePath);
+      if (file) file.ignored = true;
+    }
+
     const result = await this.run({
       caseInsensitive: process.platform === "win32" || process.platform === "darwin",
-      files: [...snapshot].map(([filePath, file]) => ({ ignored: file.ignored, path: filePath, text: file.text })),
-      operations,
+      files: [...new Set([...snapshot.keys(), ...imported.keys()])].flatMap((filePath) => {
+        const file = snapshot.get(filePath);
+        if (!imported.has(filePath)) return [{ ignored: file!.ignored, path: filePath, text: file!.text }];
+        const merged = imported.get(filePath);
+        return merged ? [{ ignored: file?.ignored ?? ignoredImports.has(filePath), path: filePath, text: decodeText(merged.bytes) }] : [];
+      }),
+      operations: edits,
     }, signal);
 
     const originOf = new Map(result.changes.map(change => [change.path, change.origin]));
     const origins = new Set(result.changes.map(change => change.origin));
-    const touchedPaths = [...new Set([...origins, ...originOf.keys()])].sort((left, right) => left.localeCompare(right));
-    const fileAt = (origin: string): GitTreeFile => {
+    const byPath = (left: string, right: string) => left.localeCompare(right);
+    const touchedPaths = [...new Set([...origins, ...originOf.keys(), ...imported.keys()])].sort(byPath);
+    const fileAt = (origin: string): GitTreeFile | null => {
       const file = snapshot.get(origin);
-      if (file?.symlink) throw new Error(`Edit sessions cannot move symbolic links: ${origin}`);
-      if (!file?.bytes) throw new Error(`Edit session lost the contents of ${origin}.`);
+      if (!file) return null;
+      if (file.symlink) throw new Error(`Edit sessions cannot move symbolic links: ${origin}`);
+      if (!file.bytes) throw new Error(`Edit session lost the contents of ${origin}.`);
       return { bytes: file.bytes, mode: file.mode };
     };
-    const newPaths = [...originOf.keys()].filter(filePath => !snapshot.has(filePath));
-    const ignoredDestinations = new Set(newPaths.length ? await repository.listIgnoredPaths(newPaths) : []);
+    /** What the worker started from: the import's merge where one ran, else the worktree file. */
+    const startAt = (origin: string) => imported.has(origin) ? imported.get(origin)! : fileAt(origin);
+    const newPaths = [...originOf.keys()].filter(filePath => !snapshot.has(filePath) && !imported.has(filePath));
+    const ignoredDestinations = new Set([...ignoredImports, ...newPaths.length ? await repository.listIgnoredPaths(newPaths) : []]);
     const ignoredPaths = touchedPaths.filter(filePath => snapshot.get(filePath)?.ignored || ignoredDestinations.has(filePath));
     const ignoredTouched = new Set(ignoredPaths);
 
@@ -238,16 +287,20 @@ export default class GitArcEditPlanner {
     const writes = new Map<string, GitTreeFile | null>();
     const changesByPath = new Map(result.changes.map(change => [change.path, change]));
     for (const filePath of touchedPaths) {
-      baseFiles.set(filePath, origins.has(filePath) ? fileAt(filePath) : null);
+      baseFiles.set(filePath, origins.has(filePath) || imported.has(filePath) ? fileAt(filePath) : null);
       const change = changesByPath.get(filePath);
-      if (!change) {
+      if (change) {
+        const source = startAt(change.origin);
+        if (!source) throw new Error(`Edit session lost the contents of ${change.origin}.`);
+        movedFiles.set(filePath, fileAt(change.origin));
+        writes.set(filePath, change.text === undefined ? source : { bytes: Buffer.from(change.text, "utf8"), mode: source.mode });
+      } else if (imported.has(filePath) && !origins.has(filePath)) {
+        movedFiles.set(filePath, fileAt(filePath));
+        writes.set(filePath, imported.get(filePath)!);
+      } else {
         movedFiles.set(filePath, null);
         writes.set(filePath, null);
-        continue;
       }
-      const source = fileAt(change.origin);
-      movedFiles.set(filePath, source);
-      writes.set(filePath, change.text === undefined ? source : { bytes: Buffer.from(change.text, "utf8"), mode: source.mode });
     }
     const head = await repository.headOrNull();
     const [base, moved, target] = await Promise.all([
@@ -255,15 +308,16 @@ export default class GitArcEditPlanner {
       repository.writeTreeWithFiles(head, movedFiles),
       repository.writeTreeWithFiles(head, writes),
     ]);
-    const finalPaths = [...originOf.keys()].sort((left, right) => left.localeCompare(right));
+    const finalPaths = [...new Set([...originOf.keys(), ...[...imported.keys()].filter(filePath => !origins.has(filePath))])].sort(byPath);
     const patches = new Map((finalPaths.length ? await repository.buildFileChanges(moved, target, finalPaths, signal) : [])
       .map(change => [change.path, change]));
     const files = finalPaths.map((filePath): GitArcEditFile => {
-      const origin = originOf.get(filePath)!;
+      const origin = originOf.get(filePath) ?? filePath;
       const patch = patches.get(filePath);
+      const shown = writes.get(filePath) ?? movedFiles.get(filePath) ?? null;
       return {
         additions: patch?.additions ?? 0,
-        binary: snapshot.get(origin)?.text === null,
+        binary: shown !== null && decodeText(shown.bytes) === null,
         deletions: patch?.deletions ?? 0,
         ignored: ignoredTouched.has(filePath) || ignoredTouched.has(origin),
         lines: patch ? readGitArcEditPatchLines(patch.diff) : [],
@@ -273,6 +327,7 @@ export default class GitArcEditPlanner {
     });
     return {
       base,
+      conflictedPaths: finalPaths.filter(filePath => conflicted.has(originOf.get(filePath) ?? filePath)),
       expected: baseFiles,
       files,
       ignoredPaths,

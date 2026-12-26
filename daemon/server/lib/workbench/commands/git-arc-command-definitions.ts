@@ -170,7 +170,7 @@ function editRootFlag(args: string[], values: string[] = [], repeatable: string[
 }
 
 const editStart = defineWorkbenchAgentCommand({
-  description: "Preview an edit session of ordered moves (with path reference rewrites) and regex replacements, reporting claim intersections. Writes no files.",
+  description: "Preview an edit session of ordered imports from another checkout, then moves (with path reference rewrites) and regex replacements, reporting claim intersections and conflicts. Writes no files.",
   helpGroups: ["git-arc-edit"],
   mcpDeferred: true,
   words: ["git", "arc", "edit", "start"],

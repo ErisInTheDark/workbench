@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { GitArcEditOperationSchema, type GitArcEditOperation } from "workbench-shared/workbench/git/git-arc-edit-contracts";
+import { GitArcEditOperationSchema, type GitArcEditTextOperation } from "workbench-shared/workbench/git/git-arc-edit-contracts";
 import { runGitArcEditOperations, type GitArcEditWorkFile } from "./git-arc-edit-operations.ts";
 
 const TS_IMPORTS = {
@@ -21,7 +21,7 @@ function run(input: GitArcEditWorkFile[], operations: object[], caseInsensitive 
   return runGitArcEditOperations({
     caseInsensitive,
     files: input,
-    operations: operations.map(operation => GitArcEditOperationSchema.parse(operation) as GitArcEditOperation),
+    operations: operations.map(operation => GitArcEditOperationSchema.parse(operation) as GitArcEditTextOperation),
   });
 }
 

@@ -1,8 +1,10 @@
-/* No production exports. Git-backed wards for edit session previews, claim-gated apply, publish rollback, revert merges and ignored-only sessions. */
+/* No production exports. Git-backed wards for edit session previews, claim-gated apply, publish rollback, revert merges, ignored-only sessions and checkout imports. */
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
+import { promisify } from "node:util";
 
 import { GitArcEditOperationSchema } from "workbench-shared/workbench/git/git-arc-edit-contracts";
 import { runGitArcEditOperations } from "./git-arc-edit-operations.ts";
@@ -14,6 +16,7 @@ import WorkbenchGitCheckpointController from "./WorkbenchGitCheckpointController
 import WorkbenchGitRepository from "./WorkbenchGitRepository.ts";
 import { EDIT_SESSION_ARC_READY_FIXTURE } from "./WorkbenchGitTestFixtures.ts";
 
+const execFileAsync = promisify(execFile);
 const fixtureCache = new GitTestFixtureCache();
 const cases: Array<{ name: string; run: (context: TestContext) => Promise<void> }> = [];
 const noPending = async () => [];
@@ -185,6 +188,64 @@ editTest("ignored-only sessions apply and revert without an arc or claims", asyn
   assert.equal(await registry.find({ threadId: "loose-thread" }), null);
   await sessions.revert({ checkPending: noPending, owner });
   assert.equal(await read(".local/config.json"), "{\"host\":\"old\"}\n");
+});
+
+async function cloneInto(root: string, relative: string) {
+  const clone = path.join(root, relative);
+  // The fixture checks out LF; a CRLF clone proves imports merge across line-ending conversions.
+  await execFileAsync("git", ["clone", "--quiet", "--config", "core.autocrlf=true", root, clone]);
+  return clone;
+}
+
+editTest("imports merge another checkout's changes onto local edits, mark overlaps, compose with replacements and revert", async (context) => {
+  const { checkpoints, owner, read, registry, root, sessions } = await setup(context);
+  const clone = await cloneInto(root, ".local/clone");
+  await fs.appendFile(path.join(clone, "src/app.tsx"), "// from clone\r\n");
+  await fs.writeFile(path.join(clone, "src/lib/helper.ts"), "export const helper = \"Clone\";\r\n");
+  await fs.rm(path.join(clone, "src/components/Widget.tsx"));
+  await fs.writeFile(path.join(clone, "src/new.ts"), "export const origin = \"clone\";\n");
+  await checkpoints.editArcClaims({ ...owner, inherit: true, addPaths: ["src/app.tsx", "src/lib/helper.ts"] });
+  const localApp = (await read("src/app.tsx")).replace("import Widget", "import LocalWidget");
+  await fs.writeFile(path.join(root, "src/app.tsx"), localApp);
+  await fs.writeFile(path.join(root, "src/lib/helper.ts"), "export const helper = \"Local\";\n");
+
+  const preview = await sessions.start({
+    checkPending: noPending, owner,
+    operations: operations([
+      { from: ".local/clone", kind: "import" },
+      { globs: ["new.ts"], kind: "replace", pattern: "\"clone\"", replacement: "\"landed\"", roots: ["src"] },
+    ]),
+  });
+  assert.deepEqual(preview.files.map(file => file.path), ["src/app.tsx", "src/components/Widget.tsx", "src/lib/helper.ts", "src/new.ts"]);
+  assert.deepEqual(preview.conflictedPaths, ["src/lib/helper.ts"]);
+  assert.equal(await read("src/app.tsx"), localApp, "previews write nothing");
+
+  const applied = await sessions.tryApply({ checkPending: noPending, owner });
+  assert.equal(applied.kind, "applied");
+  if (applied.kind !== "applied") return;
+  assert.deepEqual(applied.result.conflictedPaths, ["src/lib/helper.ts"]);
+  assert.equal(await read("src/app.tsx"), `${localApp}// from clone\n`, "local and imported hunks both land");
+  assert.match(await read("src/lib/helper.ts"), /^<<<<<<< [\s\S]*"Local"[\s\S]*"Clone"[\s\S]*>>>>>>> /mu);
+  await assert.rejects(fs.access(path.join(root, "src/components/Widget.tsx")));
+  assert.match(await read("src/new.ts"), /^export const origin = "landed";\r?\n$/u, "replacements run over imported text");
+  const claimed = (await registry.find({ threadId: "edit-thread" }))?.claimedPaths ?? [];
+  assert.ok(claimed.includes("src/new.ts") && claimed.includes("src/components/Widget.tsx"));
+
+  await sessions.revert({ checkPending: noPending, owner });
+  assert.equal(await read("src/app.tsx"), localApp);
+  assert.equal(await read("src/lib/helper.ts"), "export const helper = \"Local\";\n", "conflict markers revert to the local side");
+  assert.match(await read("src/components/Widget.tsx"), /function Widget/u);
+  await assert.rejects(fs.access(path.join(root, "src/new.ts")));
+});
+
+editTest("imports reject this repository and its folders, and an unchanged checkout changes nothing", async (context) => {
+  const { owner, root, sessions } = await setup(context);
+  await fs.mkdir(path.join(root, ".local/plain"), { recursive: true });
+  for (const from of [".", ".local/plain"]) {
+    await assert.rejects(sessions.start({ checkPending: noPending, operations: operations([{ from, kind: "import" }]), owner }), /inside this repository/u);
+  }
+  await cloneInto(root, ".local/clone");
+  await assert.rejects(sessions.start({ checkPending: noPending, operations: operations([{ from: ".local/clone", kind: "import" }]), owner }), /change no files/u);
 });
 
 test("Git arc edit sessions", { concurrency: 5 }, async (context) => {

@@ -35,8 +35,8 @@ claims and safety:
 - Machine files use Git arcs over absolute paths in a Workbench-internal repository; raw `git` sees none. Edits outside scratch require claims, ignored files included; acquiring claims requests approval through the thread's approval mode. Scratch needs no claims. Paths visible to other repositories belong to those projects. Edit sessions change only already-claimed files.
 </workspace:daemon>
 <docs tools="git_arc_edit">
-<!-- Agents otherwise burn hundreds of read/edit calls on mechanical renames and risk substring replacements; edit sessions preview, claim and revert as one unit. -->
-- File moves and multi-file replacements in Git-visible files require `wb git arc edit` or its deferred `git_arc_edit_*` tools; run `wb git arc edit --help` first. Gitignored files may use shell commands or `wb git arc edit` with `includeIgnored`.
+<!-- Agents otherwise burn hundreds of read/edit calls on mechanical renames and risk substring replacements; edit sessions preview, claim and revert as one unit. Landing work from a scratch clone or other checkout file by file costs a Write per file, and raw `git apply` bypasses claims; imports merge it in one session. -->
+- File moves, multi-file replacements and landing another checkout's changes in Git-visible files require `wb git arc edit` or its deferred `git_arc_edit_*` tools; run `wb git arc edit --help` first. Gitignored files may use shell commands or `wb git arc edit` with `includeIgnored`.
 </docs>
 <docs tools="git_plan_claims git_arc_claims">
 - Adopt intentional command-caused dirt for inclusion in proposals.

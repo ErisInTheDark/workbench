@@ -1,8 +1,8 @@
-/* No production exports. Wards for the edit session text format: changed lines survive compaction, and older text still parses. */
+/* No production exports. Wards for the edit session text format (changed lines survive compaction, older text still parses) and import ordering. */
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { formatGitArcEditText, parseGitArcEditText, type GitArcEditResult } from "./git-arc-edit-contracts.ts";
+import { formatGitArcEditText, GitArcEditOperationsSchema, parseGitArcEditText, type GitArcEditResult } from "./git-arc-edit-contracts.ts";
 
 const result: GitArcEditResult = {
   additions: 6, blockedDirtyPaths: [], blockedPendingPaths: [], claimedCount: 2, collisions: [], conflictedPaths: [],
@@ -23,4 +23,11 @@ test("older text listing claimed and released paths parses them as counts", () =
   const parsed = parseGitArcEditText(legacy);
   assert.equal(parsed?.claimedCount, 2);
   assert.equal(parsed?.releasedCount, 1);
+});
+
+test("imports must lead the operations, since they merge against worktree files", () => {
+  const imported = { from: "../clone", kind: "import" };
+  const replace = { kind: "replace", pattern: "a", replacement: "b" };
+  assert.ok(GitArcEditOperationsSchema.safeParse([imported, imported, replace]).success);
+  assert.ok(!GitArcEditOperationsSchema.safeParse([imported, replace, imported]).success);
 });

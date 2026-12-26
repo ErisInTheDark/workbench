@@ -1,12 +1,12 @@
 /*
  * Exports:
- * - GitArcEditWorkFile/GitArcEditWorkInput/GitArcEditWorkChange/GitArcEditWorkResult: worker-safe snapshot in, renames and new text out.
+ * - GitArcEditWorkFile/GitArcEditWorkInput/GitArcEditWorkChange/GitArcEditWorkResult: worker-safe snapshot (imports already merged) in, renames and new text out.
  * - runGitArcEditOperations: apply ordered moves (with agent-defined reference rewrites) and regex replacements to an in-memory file set; pure CRLF files are matched as LF and written back as CRLF; warns about replacement placeholders that are unfillable or that leave capture groups unused.
  * - underGitArcEditRoots/createGitArcEditScopeFilter: shared root and root-relative glob selection used by planning and operations.
  */
 import path from "node:path";
 
-import type { GitArcEditOperation, GitArcEditReferenceSpec } from "workbench-shared/workbench/git/git-arc-edit-contracts";
+import type { GitArcEditOperation, GitArcEditReferenceSpec, GitArcEditTextOperation } from "workbench-shared/workbench/git/git-arc-edit-contracts";
 import { createRipgrepPathFilter } from "workbench-shared/workbench/ripgrep/ripgrep-globs";
 
 export interface GitArcEditWorkFile {
@@ -19,8 +19,8 @@ export interface GitArcEditWorkFile {
 export interface GitArcEditWorkInput {
   caseInsensitive: boolean;
   files: GitArcEditWorkFile[];
-  /** Repository-relative operations; "." roots select the whole repository. */
-  operations: GitArcEditOperation[];
+  /** Repository-relative operations; "." roots select the whole repository. Imports already merged into `files`. */
+  operations: GitArcEditTextOperation[];
 }
 
 export interface GitArcEditWorkChange {
