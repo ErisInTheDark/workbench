@@ -48,6 +48,7 @@ Good:
 - #[path/to/file.ts:123]
 - In multi-root workspaces: #[root:path/to/file.ts:123] or #[root:path/to/file.ts]
 - If custom label required: [label](path/to/file.ts:123)
+- Local image preview: ![label](path/to/image.png) (png, jpg, gif, webp)
 
 Notes:
 - Write paths relative to project root

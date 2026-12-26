@@ -4,7 +4,7 @@
  * - ThreadRenderOptions: parse options plus the live reveal cursor that animates newly streamed text and framed blocks in document order, the frontier caret, and per-paragraph holding.
  * - ThreadComponentContext: message identity and source spans for native component rendering.
  * - ThreadComponentRenderer: the message-owned native component renderer.
- * - renderThreadMarkdown: render parsed markdown (suggestion blocks included), inline content (including icon and colour markup, kaomoji kept whole in their font, and thread ids as thread chips) and interactive code headers; top-level section breaks host section-action slots; partial text renders its stream frontier.
+ * - renderThreadMarkdown: render parsed markdown (suggestion blocks included), inline content (including icon and colour markup, local image previews, kaomoji kept whole in their font, and thread ids as thread chips) and interactive code headers; top-level section breaks host section-action slots; partial text renders its stream frontier.
  * - renderThreadInlineMarkdown: render inline markdown without a block container.
  */
 
@@ -49,6 +49,7 @@ import ThreadFileList from "./ThreadFileList";
 import ThreadInlineCode from "./ThreadInlineCode";
 import ThreadAttachmentMention from "./ThreadAttachmentMention";
 import ThreadInlineIcon from "./ThreadInlineIcon";
+import ThreadLocalImage from "./ThreadLocalImage";
 import ThreadMarkdownSectionActions from "./ThreadMarkdownSectionActions";
 import ThreadNotice from "./ThreadNotice";
 import ThreadPlanSummary from "./ThreadPlanSummary";
@@ -316,6 +317,20 @@ function renderThreadInlineNodes (
             {renderThreadInlineNodes(node.children, key, { ...options, insideLink: true })}
           </a>
         );
+      case "image": {
+        const label = node.alt || node.path;
+        return renderRevealedAtom(
+          <ThreadLocalImage
+            alt={label}
+            fallback={<span className="text-fg/muted">{label}</span>}
+            key={`${key}-${node.path}`}
+            path={node.path}
+          />,
+          label.length,
+          options,
+          key,
+        );
+      }
       case "inlineComment":
         return (
           <span

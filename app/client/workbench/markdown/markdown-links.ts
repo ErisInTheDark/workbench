@@ -8,11 +8,14 @@
  * - normalizeMarkdownHref: unwrap destinations and Windows absolute-path prefixes.
  * - parseCodexFileLinkHref: parse absolute local links with optional line and column.
  * - resolveProjectFileLinkTarget: resolve absolute, relative, suffix, and missing references.
+ * - resolveLocalImagePath: the absolute path a markdown image destination names, relative to the thread cwd, when it is a raster image.
  * - appendCodexFileLinkLocation: append missing locations to file-link labels.
  * - toProjectRelativeFilePath: resolve paths beneath a project root.
  * - toWorkbenchDisplayPath: prefer project-relative display paths.
  * - toWorkspaceDisplayPath: prefer workspace-qualified display paths using prepared roots.
  */
+
+import { imageMimeTypeForPath } from "workbench-shared/http/image-paths";
 
 export interface ProjectFileLinkTarget {
   absolutePath: string | null;
@@ -614,6 +617,18 @@ export function resolveProjectFileLinkTarget(
   return allowThreadCwdPathWithoutCandidate
     ? resolveMissingProjectRelativeFileLinkTarget(normalizedValue)
     : null;
+}
+
+export function resolveLocalImagePath(
+  value: string,
+  { projectRootPath = "", threadCwdPath = "" }: { projectRootPath?: string; threadCwdPath?: string },
+): string | null {
+  const href = normalizeWorkbenchPath(normalizeMarkdownHref(value));
+  if (!href || !imageMimeTypeForPath(href)) return null;
+  if (isWindowsAbsolutePath(href) || href.startsWith("/")) return href;
+  if (/^[a-z][a-z0-9+.-]*:/iu.test(href)) return null;
+  const base = normalizeWorkbenchPath(threadCwdPath || projectRootPath);
+  return base ? `${base}/${href.replace(/^(?:\.\/)+/u, "")}` : null;
 }
 
 export function appendCodexFileLinkLocation(label: string, href: string) {

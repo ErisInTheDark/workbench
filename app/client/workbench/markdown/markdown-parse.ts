@@ -11,7 +11,7 @@
  * - SourcedBlock/parseSourcedBlocks: top-level editor blocks with the source lines each was read from.
  * - ThreadMarkdownSection/parseThreadMarkdownSections: split thread markdown source into prose, plan, and mode-change sections.
  * - isThreadMarkdownSectionBreak: identify the parsed blocks that end a thread prose section.
- * - parseInlineMarkdown: parse inline markdown into renderer-neutral nodes, including thread icon and colour markup; partial thread text closes open formatting at its end. Keywords: markdown, inline, parser, streaming.
+ * - parseInlineMarkdown: parse inline markdown into renderer-neutral nodes, including thread icon and colour markup and thread local image previews; partial thread text closes open formatting at its end. Keywords: markdown, inline, parser, streaming.
  * - parseThreadStateChangeMode: detect display-only thread mode change tags. Keywords: thread, mode, state, parser.
  * - normalizeThreadBlockTagBoundaries: isolate known thread block tags before line-oriented parsing. Keywords: thread, HTML, block, parser.
  * - getThreadStateChangeTagText: normalize display-only thread mode change tags. Keywords: thread, mode, state, parser.
@@ -42,6 +42,7 @@ import {
 } from "./markdown-file-autolinks";
 import {
     normalizeMarkdownHref,
+    resolveLocalImagePath,
     resolveProjectFileLinkTarget,
     type WorkspaceFileLinkRoot,
 } from "./markdown-links";
@@ -106,6 +107,7 @@ export type ParsedInlineNode =
   | { type: "code"; text: string }
   | { type: "break" }
   | { type: "link"; children: ParsedInlineNode[]; external: boolean; href: string }
+  | { type: "image"; alt: string; path: string }
   | { type: "inlineComment"; children: ParsedInlineNode[] }
   | { type: "commentThread"; comments: MarkdownComment[] }
   | { type: "mark"; children: ParsedInlineNode[] }
@@ -631,6 +633,20 @@ function parseExplicitProjectFileMention(markdown: string, index: number, option
   };
 }
 
+function parseThreadLocalImage(markdown: string, index: number, options: MarkdownParseOptions) {
+  if (isEditorProfile(options) || !markdown.startsWith("![", index)) return null;
+  const labelEnd = findClosingToken(markdown, "]", index + 2);
+  if (labelEnd === -1 || markdown[labelEnd + 1] !== "(") return null;
+  const urlEnd = findClosingToken(markdown, ")", labelEnd + 2);
+  if (urlEnd === -1) return null;
+  const path = resolveLocalImagePath(markdown.slice(labelEnd + 2, urlEnd), options);
+  if (!path) return null;
+  return {
+    end: urlEnd + 1,
+    node: { alt: markdown.slice(index + 2, labelEnd), path, type: "image" } satisfies ParsedInlineNode,
+  };
+}
+
 function parseThreadIconMarker(markdown: string, index: number, options: MarkdownParseOptions) {
   if ((options.profile ?? "editor") !== "thread" || markdown[index] !== "<") {
     return null;
@@ -875,6 +891,13 @@ export function parseInlineMarkdown(markdown: string, options: MarkdownParseOpti
         }));
       }
       index = inlineMention.end;
+      continue;
+    }
+
+    const localImage = parseThreadLocalImage(markdown, index, options);
+    if (localImage) {
+      nodes.push(localImage.node);
+      index = localImage.end;
       continue;
     }
 

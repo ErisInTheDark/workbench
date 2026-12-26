@@ -31,6 +31,10 @@ test("links and file mentions stay hidden until they close", () => {
   for (const tail of ["[some label", "[label]", "[label](https://exa", "#", "#[app/client/Fo"]) {
     assert.equal(held(`see ${tail}`), tail, tail);
   }
+  for (const tail of ["!", "![2.1", "![2.14](temp/sim/a.p"]) {
+    assert.equal(held(`see ${tail}`), tail, tail);
+  }
+  assert.equal(held("yay!! "), null);
   assert.equal(held("see [label] then "), null);
   assert.equal(held("see #[app/a.ts] "), null);
 });

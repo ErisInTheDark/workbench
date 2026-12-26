@@ -1,5 +1,5 @@
 /*
- * No production exports. Regression wards protect thread emphasis delimiter pairing, colour tag streaming, fenced code scoping, thread block suggestions and editor-profile separation.
+ * No production exports. Regression wards protect thread emphasis delimiter pairing, colour tag streaming, fenced code scoping, thread block suggestions, thread local image resolution and editor-profile separation.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -23,6 +23,23 @@ test("attachment mentions are not filesystem links and code examples remain lite
   assert.deepEqual(nodes.filter(node => node.type !== "text").map(node => node.type), [
     "attachmentMention", "attachmentMention", "code",
   ]);
+});
+
+test("thread markdown images name local raster files, relative to the thread cwd", () => {
+  const images = (markdown: string, options: Parameters<typeof parseInlineMarkdown>[1] = {}) => parseInlineMarkdown(markdown, {
+    profile: "thread", projectRootPath: "C:/repo", threadCwdPath: "C:\\repo\\app", ...options,
+  }).filter(node => node.type === "image");
+  assert.deepEqual(images("![2.14](temp/sim/a.png) ![](./b.JPG) ![abs](/tmp/c.webp) ![win](<C:\\shots\\d.gif>)"), [
+    { alt: "2.14", path: "C:/repo/app/temp/sim/a.png", type: "image" },
+    { alt: "", path: "C:/repo/app/b.JPG", type: "image" },
+    { alt: "abs", path: "/tmp/c.webp", type: "image" },
+    { alt: "win", path: "C:/shots/d.gif", type: "image" },
+  ]);
+  assert.deepEqual(images("![root](shot.png)", { threadCwdPath: undefined }), [{ alt: "root", path: "C:/repo/shot.png", type: "image" }]);
+  // SVG could run script from a Workbench origin; remote images would phone home; neither previews.
+  assert.deepEqual(images("![v](icon.svg) ![s](src/a.ts) ![r](https://example.com/x.png) `![c](code.png)`"), []);
+  assert.deepEqual(images("![p](a.png)", { projectRootPath: undefined, threadCwdPath: undefined }), []);
+  assert.deepEqual(parseInlineMarkdown("![2.14](temp/a.png)", { threadCwdPath: "C:/repo" }).filter(node => node.type === "image"), []);
 });
 
 test("dragged vis references stay plain text, never filesystem links", () => {

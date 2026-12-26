@@ -21,6 +21,7 @@ const FRONTIER_TAG_NAMES = [
 const PARTIAL_TAG = /^<\/?([a-z-]*)(\s[^<>\n]*)?$/i;
 const PARTIAL_COMMENT = /^<!-{0,2}$/;
 const PARTIAL_LINK = /^\[[^\]\n]*(?:\](?:\([^)\n]*)?)?$/;
+const PARTIAL_IMAGE = /^!(?:\[[^\]\n]*(?:\](?:\([^)\n]*)?)?)?$/;
 const PARTIAL_MENTION = /^#(?:\[[^\]\n]*)?$/;
 /** Block prefixes that render before any content: quote, heading, list markers. */
 const BLOCK_LINE_PREFIX = /^\s*(?:(?:>\s?)|(?:#{1,6}(?:\s+|$))|(?:(?:[-*+]|\d+[.)])(?:\s+|$)))*/;
@@ -76,6 +77,7 @@ export function findHeldInlineFrontierStart(text: string) {
     !componentEndsHere && wordStart < text.length && couldBecomeAutolink(text.slice(wordStart)) ? wordStart : null,
     firstMatchingStart(text, "<", lineStart, couldBecomeTag),
     firstMatchingStart(text, "[", lineStart, rest => PARTIAL_LINK.test(rest)),
+    firstMatchingStart(text, "!", lineStart, rest => PARTIAL_IMAGE.test(rest)),
     firstMatchingStart(text, "#", lineStart, rest => PARTIAL_MENTION.test(rest)),
   ].filter((candidate): candidate is number => candidate !== null);
   return candidates.length ? Math.min(...candidates) : null;
