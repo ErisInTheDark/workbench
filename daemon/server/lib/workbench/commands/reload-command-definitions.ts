@@ -118,6 +118,8 @@ export function createWorkbenchReloadCommands(catalog: readonly DaemonReloadScop
   });
   const dirt = defineWorkbenchAgentCommand({
     description: "List reload scopes and Go sidecar rebuilds the workspace's current changes need, or that claimed or given files would need once edited, or the files one scope owns.",
+    cliOpen: true,
+    effects: { idempotent: true, readOnly: true },
     helpGroups: [],
     mcpDeferred: true,
     audience: { rootOnly: true },
