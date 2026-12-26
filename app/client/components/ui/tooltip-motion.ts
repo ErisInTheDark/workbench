@@ -12,8 +12,10 @@ const HANDOFF_WINDOW_MS = 400;
 interface Departure { at: number; rect: DOMRect; section: Element | null }
 let departure: Departure | null = null;
 
+let reducedMotionQuery: MediaQueryList | null = null;
 function reducedMotion() {
-  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  reducedMotionQuery ??= window.matchMedia("(prefers-reduced-motion: reduce)");
+  return reducedMotionQuery.matches;
 }
 
 function durationMs(value: string, fallback: number) {
@@ -22,10 +24,14 @@ function durationMs(value: string, fallback: number) {
   return value.trim().endsWith("ms") ? number : number * 1000;
 }
 
+let timing: { easing: string; enter: number; exit: number } | null = null;
+/** The theme's surface motion tokens, read once: reading them per tooltip forces a style recalc of the whole page. */
 function surfaceTiming() {
+  if (timing) return timing;
   const style = getComputedStyle(document.documentElement);
   const enter = durationMs(style.getPropertyValue("--transition-duration-surface"), 220);
-  return { easing: style.getPropertyValue("--ease-surface").trim() || "ease-out", enter, exit: enter * 0.3 };
+  timing = { easing: style.getPropertyValue("--ease-surface").trim() || "ease-out", enter, exit: enter * 0.3 };
+  return timing;
 }
 
 function takeDeparture(section: Element | null) {
@@ -38,6 +44,8 @@ function takeDeparture(section: Element | null) {
 export function animateTooltipExit(panel: HTMLElement, section: Element | null) {
   if (reducedMotion() || !panel.parentElement) return;
   const { easing, exit } = surfaceTiming();
+  // Measured before the copy lands, so the read needs no fresh layout.
+  const rect = panel.getBoundingClientRect();
   const copy = panel.cloneNode(true) as HTMLElement;
   copy.removeAttribute("id");
   copy.removeAttribute("role");
@@ -46,7 +54,7 @@ export function animateTooltipExit(panel: HTMLElement, section: Element | null) 
   panel.parentElement.append(copy);
   copy.animate([{ opacity: 1 }, { opacity: 0 }], { duration: exit, easing, fill: "forwards" })
     .addEventListener("finish", () => copy.remove());
-  departure = { at: Date.now(), rect: panel.getBoundingClientRect(), section };
+  departure = { at: Date.now(), rect, section };
 }
 
 export function animateTooltipEnter(panel: HTMLElement, section: Element | null) {

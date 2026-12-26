@@ -2,8 +2,8 @@
  * Exports:
  * - default SidebarEdgeStacks: a sidebar scroller (its first child) with stacks drawn over its top and bottom padding
  *   edges, outside the scroller and so outside its fade. `reach` makes the scroller's fade start past a stack
- *   (`--edge-fade-top`, `--edge-fade-bottom`), easing in as at its own edges, and `scope` names the scroll timelines
- *   what draws in the stacks follows.
+ *   (`--edge-fade-top`, `--edge-fade-bottom`), easing in as at its own edges, `scope` names the scroll timelines
+ *   what draws in the stacks follows, and `padding` reads the scroller's padding as last measured on resize.
  * - useSidebarEdgeStacks: the stacks to draw into, or null outside one.
  * - SidebarEdgeStackElements: the stacks, the scroller they sit over, and their controls.
  */
@@ -13,6 +13,8 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 
 export interface SidebarEdgeStackElements {
   bottom: HTMLElement;
+  /** The scroller's padding, measured whenever its size changes. */
+  padding: () => { bottom: number; top: number };
   /** Fades the scroller's content out this far in from its padding at `edge`, or back to its own fade for null. */
   reach: (edge: "bottom" | "top", px: number | null) => void;
   /** Lets stacked content follow these scroll timelines, which elements inside the scroller name. */
@@ -39,12 +41,15 @@ export default function SidebarEdgeStacks ({ children, className = "" }: { child
     const topStack = top.current;
     const bottomStack = bottom.current;
     if (!wrapper || !(scroller instanceof HTMLElement) || !topStack || !bottomStack) return;
-    const padding = () => {
+    // Read on resize only: reading it per scroll would force a style recalc each frame.
+    let measured = { bottom: 0, top: 0 };
+    const measure = () => {
       const style = getComputedStyle(scroller);
-      return { bottom: Number.parseFloat(style.paddingBottom) || 0, top: Number.parseFloat(style.paddingTop) || 0 };
+      measured = { bottom: Number.parseFloat(style.paddingBottom) || 0, top: Number.parseFloat(style.paddingTop) || 0 };
     };
+    const padding = () => measured;
     const reach = (edge: "bottom" | "top", px: number | null) => {
-      const fade = px === null ? "" : `${padding()[edge] + px}px`;
+      const fade = px === null ? "" : `${measured[edge] + px}px`;
       if (wrapper.style.getPropertyValue(`--edge-fade-${edge}`) === fade) return;
       if (fade) wrapper.style.setProperty(`--edge-fade-${edge}`, fade);
       else wrapper.style.removeProperty(`--edge-fade-${edge}`);
@@ -52,14 +57,14 @@ export default function SidebarEdgeStacks ({ children, className = "" }: { child
     const scope = (names: readonly string[]) => {
       wrapper.style.setProperty("timeline-scope", names.length ? names.join(", ") : "none");
     };
-    setElements({ bottom: bottomStack, reach, scope, scroller, top: topStack });
     // Stacks rest on the scroller's padding edges; only sizes move them, never scrolling.
     const place = () => {
-      const pad = padding();
-      topStack.style.top = `${pad.top}px`;
-      bottomStack.style.bottom = `${pad.bottom}px`;
+      measure();
+      topStack.style.top = `${measured.top}px`;
+      bottomStack.style.bottom = `${measured.bottom}px`;
     };
     place();
+    setElements({ bottom: bottomStack, padding, reach, scope, scroller, top: topStack });
     const observer = new ResizeObserver(place);
     observer.observe(scroller);
     return () => observer.disconnect();

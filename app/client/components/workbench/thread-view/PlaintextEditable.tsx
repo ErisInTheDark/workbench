@@ -484,16 +484,12 @@ export default function PlaintextEditable ({
 
   useLayoutEffect(() => {
     const element = elementRef.current;
-    if (!element || isComposingRef.current) {
+    // textContent first: innerText forces a layout, and every mount (each tooltip holding a field) would pay for it.
+    if (!element || isComposingRef.current || element.textContent === value) {
       return;
     }
 
-    const currentValue = normalizePlaintextEditableValue(element.innerText);
-    if (currentValue === value) {
-      return;
-    }
-
-    if (element.textContent !== value) {
+    if (normalizePlaintextEditableValue(element.innerText) !== value) {
       const caretOffset = element.ownerDocument.activeElement === element ? getEditableCaretOffset(element) : null;
       element.textContent = value;
       restoreEditableCaretOffset(element, caretOffset);

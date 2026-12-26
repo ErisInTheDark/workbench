@@ -358,6 +358,8 @@ export function StuckSectionHeaders ({ children, list }: { children: ReactNode; 
     }
     const { scroller } = stacks;
     root.setAttribute(STACK_ROOT_ATTRIBUTE, "");
+    // Measured on layout changes only, so scrolling reads no computed styles.
+    let pitch = 0;
     /** Only layout changes move slots: they sit at fixed places in the stacks and scroll timelines. */
     const layOut = () => {
       const headers = measuredHeaders(root);
@@ -366,12 +368,10 @@ export function StuckSectionHeaders ({ children, list }: { children: ReactNode; 
         setLayouts(previous => previous.size ? NO_LAYOUTS : previous);
         return;
       }
-      const pitch = headerPitch(first);
+      pitch = headerPitch(first);
       const margin = headerMargin(first);
-      const style = getComputedStyle(scroller);
-      const padTop = Number.parseFloat(style.paddingTop) || 0;
-      const padBottom = Number.parseFloat(style.paddingBottom) || 0;
-      const { trailing } = stackEdges(scroller, root);
+      const { bottom: padBottom, top: padTop } = stacks.padding();
+      const { trailing } = stackEdges(scroller, root, stacks.padding());
       const listCount = headers.filter(entry => !entry.folderId).length;
       const origin = stacks.top.getBoundingClientRect().left;
       const folderTimelines = new Map<HTMLElement, string>();
@@ -403,11 +403,11 @@ export function StuckSectionHeaders ({ children, list }: { children: ReactNode; 
      * bottom stack closes it; layout changes never do.
      */
     const track = (scrolled = false) => {
+      // Every read happens before any write, so tracking forces at most one layout per scroll.
       const copies = [stacks.top, stacks.bottom].flatMap(stack => [...stack.querySelectorAll<HTMLElement>(`[${COPY_ID_ATTRIBUTE}]`)]);
       const headers = measuredHeaders(root);
-      const first = headers[0]?.header;
-      const edges = stackEdges(scroller, root);
-      const stuck = first ? stuckSectionHeaders(headers.map(entry => {
+      const edges = stackEdges(scroller, root, stacks.padding());
+      const stuck = headers.length ? stuckSectionHeaders(headers.map(entry => {
         const folder = entry.folder?.getBoundingClientRect();
         const placement: SectionHeaderPlacement = {
           folder: entry.folderId && folder ? { bottom: folder.bottom, id: entry.folderId, top: folder.top } : null,
@@ -415,26 +415,27 @@ export function StuckSectionHeaders ({ children, list }: { children: ReactNode; 
           top: entry.anchor.getBoundingClientRect().top,
         };
         return placement;
-      }), { bottom: edges.bottom, pitch: headerPitch(first), top: edges.top }) : { bottom: [], top: [] };
+      }), { bottom: edges.bottom, pitch, top: edges.top }) : { bottom: [], top: [] };
+      let reachBottom = 0;
+      let reachTop = 0;
+      const placed = copies.map(copy => {
+        const [edge, ...rest] = (copy.getAttribute(COPY_ID_ATTRIBUTE) ?? "").split(":");
+        const shown = (edge === "top" ? stuck.top : stuck.bottom).includes(rest.join(":"));
+        if (shown && edge === "top") reachTop = Math.max(reachTop, copy.offsetTop + copy.offsetHeight);
+        else if (shown) reachBottom = Math.max(reachBottom, -copy.offsetTop);
+        return { copy, shown };
+      });
+      for (const { copy, shown } of placed) {
+        copy.style.pointerEvents = shown ? "auto" : "";
+        if (!SCROLL_DRIVEN) copy.style.opacity = shown ? "1" : "";
+      }
+      stacks.reach("top", reachTop || null);
+      stacks.reach("bottom", reachBottom || null);
       const bottom = new Set(stuck.bottom);
       if (scrolled && stackedBottom) {
         for (const id of bottom) if (!stackedBottom.has(id)) closers.current.get(id)?.();
       }
       stackedBottom = bottom;
-      let reachBottom = 0;
-      let reachTop = 0;
-      for (const copy of copies) {
-        const [edge, ...rest] = (copy.getAttribute(COPY_ID_ATTRIBUTE) ?? "").split(":");
-        const shown = (edge === "top" ? stuck.top : stuck.bottom).includes(rest.join(":"));
-        copy.style.pointerEvents = shown ? "auto" : "";
-        if (!SCROLL_DRIVEN) copy.style.opacity = shown ? "1" : "";
-        if (!shown) continue;
-        const extent = edge === "top" ? copy.offsetTop + copy.offsetHeight : -copy.offsetTop;
-        if (edge === "top") reachTop = Math.max(reachTop, extent);
-        else reachBottom = Math.max(reachBottom, extent);
-      }
-      stacks.reach("top", reachTop || null);
-      stacks.reach("bottom", reachBottom || null);
     };
     const trackScroll = () => track(true);
     tracking.current = track;
@@ -509,13 +510,16 @@ function headerPitch (header: HTMLElement) {
  * Where the stacks' slots start at each edge, in viewport space. The bottom stack rests where the list's own headers
  * land when scrolled to the end, `trailing` above the scroller's padding: the content after the list.
  */
-function stackEdges (scroller: Element, root: Element) {
-  const style = getComputedStyle(scroller);
+function stackEdges (scroller: Element, root: Element, padding: { bottom: number; top: number }) {
   const box = scroller.getBoundingClientRect();
-  const padBottom = Number.parseFloat(style.paddingBottom) || 0;
-  const contentEnd = box.top + scroller.clientTop + scroller.scrollHeight - scroller.scrollTop - padBottom;
+  const contentEnd = box.top + scroller.clientTop + scroller.scrollHeight - scroller.scrollTop - padding.bottom;
   const trailing = Math.max(0, Math.round(contentEnd - root.getBoundingClientRect().bottom));
-  return { bottom: box.bottom - padBottom - trailing, top: box.top + (Number.parseFloat(style.paddingTop) || 0), trailing };
+  return { bottom: box.bottom - padding.bottom - trailing, top: box.top + padding.top, trailing };
+}
+
+function scrollerPadding (scroller: Element) {
+  const style = getComputedStyle(scroller);
+  return { bottom: Number.parseFloat(style.paddingBottom) || 0, top: Number.parseFloat(style.paddingTop) || 0 };
 }
 
 /** How far a header sits below its slot in the top stack. */
@@ -533,7 +537,7 @@ function revealRows (header: HTMLElement, place: SectionStackPlace) {
   const rows = header.nextElementSibling;
   if (!scroller || !rows) return false;
   const root = header.closest(`[${STACK_ROOT_ATTRIBUTE}]`);
-  const bottom = root ? stackEdges(scroller, root).bottom
+  const bottom = root ? stackEdges(scroller, root, scrollerPadding(scroller)).bottom
     : scroller.getBoundingClientRect().bottom - (Number.parseFloat(getComputedStyle(scroller).paddingBottom) || 0);
   const visibleBottom = bottom - place.after * headerPitch(header);
   const rowsBottom = header.getBoundingClientRect().bottom + rows.getBoundingClientRect().height;
