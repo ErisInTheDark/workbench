@@ -1,9 +1,11 @@
 /*
  * Exports:
  * - default WorkbenchThreadListSection: one Working, Snoozed or Settled sidebar section whose header counts its threads,
- *   Working in the working colour, and glows while open in the list. While the header is past its slot at an edge of
- *   the scroll area, a copy of it shows there, stacked with the other sections', and the header itself hides; clicking the copy goes to the section, opening it. Opening one low in the
- *   list scrolls its rows into view; Working and Snoozed headers preview their rows while those are out of sight.
+ *   Working in the working colour, and glows in the list while its rows show. Working and Snoozed always show their
+ *   rows; Settled opens and closes, and closes itself once scrolling lands its header in the bottom stack. While the
+ *   header is past its slot at an edge of the scroll area, a copy of it shows there, stacked with the other sections',
+ *   and the header itself hides; clicking the copy goes to the section, opening Settled. Opening Settled low in the list
+ *   scrolls its rows into view; Working and Snoozed copies preview their rows, out of sight while copies show.
  * - StuckSectionHeaders: lays out the copies for the sections inside `list` and tracks, as it scrolls, which copies stand
  *   in for their headers, so they take clicks and the scroll area's fade reaches over them.
  * - SectionStackPlace: where a section's header stacks: among the list's own sections, or a folder's.
@@ -13,7 +15,7 @@
 "use client";
 
 import {
-  createContext, useContext, useEffect, useRef, useState, type ComponentType, type MouseEvent, type ReactNode, type RefObject,
+  createContext, useCallback, useContext, useEffect, useRef, useState, type ComponentType, type MouseEvent, type ReactNode, type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { stuckSectionHeaders, type SectionHeaderPlacement } from "../../workbench/thread/stuck-section-headers";
@@ -51,19 +53,17 @@ const OPEN_SCROLL_WAIT_MS = 2_000;
 const headerClassName = "h-7 px-2";
 
 /**
- * An open section's in-list header glows like a mode switch in a thread: a hairline and a glow in its colour, fading
- * down behind its rows and out at both edges, reaching past the summary's padding. Copies sit outside the disclosure,
- * so they never glow.
+ * A section's in-list header glows like a mode switch in a thread while its rows show: a hairline and a glow in its
+ * colour, fading down behind its rows and out at both edges, reaching past the header's padding. Copies never glow.
  */
-const openGlowClassName = `
+const glowClassName = `
   relative before:pointer-events-none before:absolute before:-inset-x-2 before:top-0 before:-z-10 before:h-16
   before:border-t before:opacity-0 before:[border-color:color-mix(in_srgb,currentColor_60%,transparent)]
   before:[background-image:linear-gradient(to_bottom,color-mix(in_srgb,currentColor_18%,transparent),color-mix(in_srgb,currentColor_7%,transparent)_55%,transparent)]
   before:[mask-image:linear-gradient(to_right,transparent,#000_2rem,#000_calc(100%-2rem),transparent)]
-  before:transition-opacity before:duration-surface before:ease-surface
-  [details[open]>summary_&]:before:opacity-100 [details[open]>summary_&]:before:duration-surface-exit
-  motion-reduce:before:transition-none
+  before:transition-opacity before:duration-surface before:ease-surface motion-reduce:before:transition-none
 `;
+const glowShownClassName = "before:opacity-100 before:duration-surface-exit";
 
 const WORKING_TEXT = getWorkbenchThreadStatusClassName("working");
 
@@ -80,6 +80,8 @@ const STACK_FOLDER_ATTRIBUTE = "data-section-stack-folder";
 const STACK_ROOT_ATTRIBUTE = "data-section-stack-root";
 
 const COPY_ID_ATTRIBUTE = "data-section-stack-copy";
+/** Marks the header of a section that always shows its rows; a closing section's header is its summary. */
+const HEADER_ATTRIBUTE = "data-section-header";
 
 /** Browsers that run animations off scroll positions hand headers over to their copies on the scroll itself. */
 const SCROLL_DRIVEN = typeof CSS !== "undefined" && CSS.supports("animation-timeline", "view()");
@@ -109,6 +111,10 @@ interface StackLayout {
 const NO_LAYOUTS: ReadonlyMap<string, StackLayout> = new Map();
 const StackLayoutsContext = createContext(NO_LAYOUTS);
 
+/** Registers how to close an open section once scrolling lands its header in the bottom stack; returns the unregister. */
+type RegisterBottomStackCloser = (id: string, close: () => void) => () => void;
+const BottomStackClosersContext = createContext<RegisterBottomStackCloser | null>(null);
+
 /** An opacity flip at `range` px into a timeline's cover range; `end` counts from its end instead. */
 function flip (name: "edge-stack-hide" | "edge-stack-show", timeline: string, range: number, end = false) {
   const at = (px: number) => end ? `cover calc(100% - ${px}px)` : `cover ${px}px`;
@@ -135,36 +141,41 @@ function sectionTimeline (id: string) {
   return `--section-stack-${folderId || "list"}-${kind}`;
 }
 
-export default function WorkbenchThreadListSection ({
-  attributes,
-  children,
-  count,
-  keepMounted = false,
-  kind,
-  onContentHidden,
-  onOpenChange,
-  open,
-  place,
-  preview,
-}: {
-  /** Data attributes for its header, such as its sidebar motion key. */
+interface SectionBaseProps {
+  /** Data attributes for the section, such as its sidebar motion key. */
   attributes?: Readonly<Record<`data-${string}`, string>>;
   children: ReactNode;
   count: number;
-  keepMounted?: boolean;
-  kind: ThreadListSectionKind;
-  onContentHidden?: () => void;
-  onOpenChange: (open: boolean) => void;
-  open: boolean;
+  /** Drawn at the end of its header and its copies. */
+  metadata?: ReactNode;
   place: SectionStackPlace;
   /** Its rows drawn as previews, shown on hover while they are out of sight. */
   preview?: () => ReactNode;
-}) {
+}
+
+/** Working and Snoozed always show their rows; only Settled opens and closes. */
+type SectionProps = SectionBaseProps & (
+  | { kind: "snoozed" | "working" }
+  | { kind: "settled"; onContentHidden?: () => void; onOpenChange: (open: boolean) => void; open: boolean }
+);
+
+export default function WorkbenchThreadListSection (props: SectionProps) {
+  const { attributes, children, count, kind, metadata, place, preview } = props;
+  const collapse = props.kind === "settled" ? props : null;
+  const shown = !collapse || collapse.open;
   const dragging = Boolean(useWorkbenchDrag.activePayload());
   // Marks where its header starts, so measuring and scrolling can find the header.
   const anchorRef = useRef<HTMLDivElement>(null);
   const id = stackId(place, kind);
   const layout = useContext(StackLayoutsContext).get(id);
+  const registerCloser = useContext(BottomStackClosersContext);
+  const closeRef = useRef(collapse?.onOpenChange);
+  closeRef.current = collapse?.onOpenChange;
+  const open = collapse?.open ?? false;
+  useEffect(() => {
+    if (!open || !registerCloser) return;
+    return registerCloser(id, () => closeRef.current?.(false));
+  }, [id, open, registerCloser]);
   const stacks = useSidebarEdgeStacks();
   const { Icon, label } = SECTIONS[kind];
   const tone = SECTION_TONE[kind];
@@ -178,11 +189,14 @@ export default function WorkbenchThreadListSection ({
         {label}
         <TickText className="ml-1.5 font-numeric font-normal tracking-normal" text={String(count)} />
       </span>
+      {metadata ? <span className="ml-auto inline-flex shrink-0 items-center text-[0.72rem] text-fg/muted">{metadata}</span> : null}
     </span>
   );
-  // Fills the summary so its glow spans the whole header, and hides with it while a copy stands in.
+  // Fills the header so its glow spans it whole, and hides with it while a copy stands in.
   const glowing = (
-    <span className={`flex h-full w-full min-w-0 items-center ${tone.header} ${openGlowClassName}`}>{header(!dragging && !open)}</span>
+    <span className={`flex h-full w-full min-w-0 items-center ${tone.header} ${glowClassName} ${shown ? glowShownClassName : ""}`}>
+      {header(!dragging && !shown)}
+    </span>
   );
   // While a copy shows, its header hides on the same scroll frame, so the two never both show or both miss. Keyed by
   // timeline, like the copies, so a changed timeline starts fresh animations instead of freezing the old ones.
@@ -239,23 +253,27 @@ export default function WorkbenchThreadListSection ({
     const anchor = anchorRef.current;
     const summary = anchor ? headerAfter(anchor) : null;
     if (!anchor || !summary) return;
-    if (Math.abs(summary.getBoundingClientRect().top - event.currentTarget.getBoundingClientRect().top) < 1.5) {
-      onOpenChange(!open);
-      if (!open) requestAnimationFrame(() => scrollWhileOpening(anchor, () => revealRows(summary, place)));
-      return;
-    }
-    if (open) {
+    if (!collapse) {
       scrollToHeader(summary, place.index);
       return;
     }
-    onOpenChange(true);
+    if (Math.abs(summary.getBoundingClientRect().top - event.currentTarget.getBoundingClientRect().top) < 1.5) {
+      collapse.onOpenChange(!collapse.open);
+      if (!collapse.open) requestAnimationFrame(() => scrollWhileOpening(anchor, () => revealRows(summary, place)));
+      return;
+    }
+    if (collapse.open) {
+      scrollToHeader(summary, place.index);
+      return;
+    }
+    collapse.onOpenChange(true);
     requestAnimationFrame(() => scrollWhileOpening(anchor, () => scrollToHeader(summary, place.index)));
   };
   /** Opening at its own spot low in the list, it scrolls just far enough to show its rows. */
   const revealOnOpen = (event: MouseEvent) => {
     const anchor = anchorRef.current;
     const summary = anchor ? headerAfter(anchor) : null;
-    if (open || !anchor || !summary || !summary.contains(event.target as Node)) return;
+    if (!collapse || collapse.open || !anchor || !summary || !summary.contains(event.target as Node)) return;
     requestAnimationFrame(() => scrollWhileOpening(anchor, () => revealRows(summary, place)));
   };
   return (
@@ -267,22 +285,28 @@ export default function WorkbenchThreadListSection ({
         style={layout ? { viewTimelineName: layout.timeline } : undefined}
         {...{ [STACK_ID_ATTRIBUTE]: id, ...place.folderId ? { [STACK_FOLDER_ATTRIBUTE]: place.folderId } : {} }}
       />
-      <Disclosure
-        {...attributes}
-        animated
-        // Laid out in the list's flex column, its rows would otherwise hold their full height until the ease ends.
-        className="contents details-content:min-h-0"
-        hideChevron
-        keepMounted={keepMounted}
-        onContentHidden={onContentHidden}
-        onToggle={event => onOpenChange(event.currentTarget.open)}
-        open={open}
-        summary={realHeader}
-        summaryClassName={`mt-1 ${headerClassName}`}
-        summaryContentClassName="flex self-stretch"
-      >
-        {children}
-      </Disclosure>
+      {collapse ? (
+        <Disclosure
+          {...attributes}
+          animated
+          // Laid out in the list's flex column, its rows would otherwise hold their full height until the ease ends.
+          className="contents details-content:min-h-0"
+          hideChevron
+          onContentHidden={collapse.onContentHidden}
+          onToggle={event => collapse.onOpenChange(event.currentTarget.open)}
+          open={collapse.open}
+          summary={realHeader}
+          summaryClassName={`mt-1 ${headerClassName}`}
+          summaryContentClassName="flex self-stretch"
+        >
+          {children}
+        </Disclosure>
+      ) : (
+        <div {...attributes} className="contents">
+          <div className={`mt-1 flex min-w-0 ${headerClassName}`} {...{ [HEADER_ATTRIBUTE]: "" }}>{realHeader}</div>
+          <div className="min-w-0 max-w-full">{children}</div>
+        </div>
+      )}
       {copy("top")}
       {copy("bottom")}
     </div>
@@ -319,6 +343,13 @@ export function StuckSectionHeaders ({ children, list }: { children: ReactNode; 
   const stacks = useSidebarEdgeStacks();
   const [layouts, setLayouts] = useState(NO_LAYOUTS);
   const tracking = useRef<(() => void) | null>(null);
+  const closers = useRef(new Map<string, () => void>());
+  const registerCloser = useCallback<RegisterBottomStackCloser>((id, close) => {
+    closers.current.set(id, close);
+    return () => {
+      if (closers.current.get(id) === close) closers.current.delete(id);
+    };
+  }, []);
   useEffect(() => {
     const root = list.current;
     if (!stacks || !root) {
@@ -365,8 +396,13 @@ export function StuckSectionHeaders ({ children, list }: { children: ReactNode; 
       stacks.scope([...[...next.values()].map(layout => layout.timeline), ...folderTimelines.values()]);
       setLayouts(previous => sameLayouts(previous, next) ? previous : next);
     };
-    /** Which copies stand in for their headers right now. */
-    const track = () => {
+    // The bottom stack's sections as last tracked; null until first tracked, so mounting never closes a section.
+    let stackedBottom: ReadonlySet<string> | null = null;
+    /**
+     * Which copies stand in for their headers right now. A scroll that newly lands an open section's header in the
+     * bottom stack closes it; layout changes never do.
+     */
+    const track = (scrolled = false) => {
       const copies = [stacks.top, stacks.bottom].flatMap(stack => [...stack.querySelectorAll<HTMLElement>(`[${COPY_ID_ATTRIBUTE}]`)]);
       const headers = measuredHeaders(root);
       const first = headers[0]?.header;
@@ -380,6 +416,11 @@ export function StuckSectionHeaders ({ children, list }: { children: ReactNode; 
         };
         return placement;
       }), { bottom: edges.bottom, pitch: headerPitch(first), top: edges.top }) : { bottom: [], top: [] };
+      const bottom = new Set(stuck.bottom);
+      if (scrolled && stackedBottom) {
+        for (const id of bottom) if (!stackedBottom.has(id)) closers.current.get(id)?.();
+      }
+      stackedBottom = bottom;
       let reachBottom = 0;
       let reachTop = 0;
       for (const copy of copies) {
@@ -395,9 +436,10 @@ export function StuckSectionHeaders ({ children, list }: { children: ReactNode; 
       stacks.reach("top", reachTop || null);
       stacks.reach("bottom", reachBottom || null);
     };
+    const trackScroll = () => track(true);
     tracking.current = track;
     layOut();
-    scroller.addEventListener("scroll", track, { passive: true });
+    scroller.addEventListener("scroll", trackScroll, { passive: true });
     const observer = new ResizeObserver(() => {
       layOut();
       track();
@@ -409,23 +451,26 @@ export function StuckSectionHeaders ({ children, list }: { children: ReactNode; 
       root.removeAttribute(STACK_ROOT_ATTRIBUTE);
       stacks.reach("top", null);
       stacks.reach("bottom", null);
-      scroller.removeEventListener("scroll", track);
+      scroller.removeEventListener("scroll", trackScroll);
       observer.disconnect();
     };
   }, [list, stacks]);
   // Copies render after their layout lands, so tracking reruns once they exist.
   useEffect(() => tracking.current?.(), [layouts]);
-  return <StackLayoutsContext value={layouts}>{children}</StackLayoutsContext>;
+  return (
+    <BottomStackClosersContext value={registerCloser}>
+      <StackLayoutsContext value={layouts}>{children}</StackLayoutsContext>
+    </BottomStackClosersContext>
+  );
 }
 
 function sameLayouts (left: ReadonlyMap<string, StackLayout>, right: ReadonlyMap<string, StackLayout>) {
   return left.size === right.size && [...right].every(([id, layout]) => JSON.stringify(left.get(id)) === JSON.stringify(layout));
 }
 
-/** The header following a section's anchor: its disclosure's summary. */
+/** The header following a section's anchor: its disclosure's summary, or its plain header. */
 function headerAfter (anchor: Element): HTMLElement | null {
-  const next = anchor.nextElementSibling;
-  return next instanceof HTMLDetailsElement ? next.querySelector("summary") : null;
+  return anchor.nextElementSibling?.querySelector<HTMLElement>(`:scope > summary, :scope > [${HEADER_ATTRIBUTE}]`) ?? null;
 }
 
 function scrollParent (element: Element | null): Element | null {

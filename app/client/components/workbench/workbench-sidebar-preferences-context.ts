@@ -2,7 +2,7 @@
  * Exports:
  * - WorkbenchSidebarPreferencesContext/useWorkbenchSidebarPreferences: provide and consume global and active-project sidebar preferences;
  *   `.global` reads and persists global preferences (such as sidebar collapse) straight from client state, without the provider.
- * - WorkbenchSidebarDisplayState: memory-only panel choice, settled/snoozed disclosure and pagination.
+ * - WorkbenchSidebarDisplayState: memory-only panel choice, settled disclosure and pagination.
  * - WorkbenchSidebarDisclosurePreferenceKey/WorkbenchSidebarPreferencesValue: describe disclosure keys and persistent or transient intents.
  */
 import { createContext, useCallback, useContext, useMemo } from "react";
@@ -21,7 +21,6 @@ export type WorkbenchSidebarDisclosurePreferenceKey =
   | "pinnedThreadsOpen"
   | "projectsOpen"
   | "settledThreadsOpen"
-  | "snoozedThreadsOpen"
   | "threadsOpen";
 
 export interface WorkbenchSidebarDisplayState {
@@ -29,20 +28,19 @@ export interface WorkbenchSidebarDisplayState {
   panel: WorkbenchSidebarPanel;
   settledThreadItemLimit: number;
   settledThreadsOpen: boolean;
-  snoozedThreadsOpen: boolean;
 }
 
 export interface WorkbenchSidebarPreferencesValue {
   readonly preferences: WorkbenchSidebarPreferences & WorkbenchSidebarDisplayState;
   /** Home folder keys of open folders, whichever project is viewed. */
   readonly openFolderKeys: ReadonlySet<string>;
-  setDisclosureOpen(key: WorkbenchSidebarDisclosurePreferenceKey, open: boolean): void;
+  readonly setDisclosureOpen: (key: WorkbenchSidebarDisclosurePreferenceKey, open: boolean) => void;
   /** `projectId` is the folder's own logical project. */
-  setFolderOpen(projectId: string, folderId: string, open: boolean): void;
-  setPanel(panel: WorkbenchSidebarPanel): void;
-  setProjectTimeGroupCount(count: number): void;
-  setSettledThreadItemLimit(limit: number): void;
-  setStatusCountsExpanded(scope: "pinned" | "project", expanded: boolean): void;
+  readonly setFolderOpen: (projectId: string, folderId: string, open: boolean) => void;
+  readonly setPanel: (panel: WorkbenchSidebarPanel) => void;
+  readonly setProjectTimeGroupCount: (count: number) => void;
+  readonly setSettledThreadItemLimit: (limit: number) => void;
+  readonly setStatusCountsExpanded: (scope: "pinned" | "project", expanded: boolean) => void;
 }
 
 export const WorkbenchSidebarPreferencesContext = createContext<WorkbenchSidebarPreferencesValue | null>(null);

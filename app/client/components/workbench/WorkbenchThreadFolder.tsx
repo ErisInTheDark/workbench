@@ -4,7 +4,7 @@
  *   shows their projects, renames from its context menu, offers dissolving at two members, and owns its tooltip, drag,
  *   drop and spring-loaded opening.
  * - WorkbenchHomeFolderFacts: where a home folder sits, its projects, menu and dissolve.
- * - Local helpers: rank members and show the most pressing one's status.
+ * - Local helpers: rank members and show the most pressing one's status; its details sum lives in WorkbenchThreadDetailsSum.
  */
 "use client";
 
@@ -17,8 +17,6 @@ import {
   type WorkbenchThreadRowDragPayload,
 } from "../../workbench/layout/workbench-drag";
 import { useWorkbenchDrag } from "./drag/workbench-drag-context";
-import type { WorkbenchPinnedThreadSummaryEntry } from "workbench-shared/workbench/thread/thread-state";
-import type { WorkbenchThreadSidebarRow as WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-sidebar-row";
 import Disclosure from "../ui/Disclosure";
 import { swapMotionClassName, textSwapMotionClassName } from "../../tailwind/enter-motion-classes";
 import WorkbenchRelativeTime from "./WorkbenchRelativeTime";
@@ -27,25 +25,24 @@ import LoaderIcon from "./LoaderIcon";
 import { DraftThreadIcon, FolderClosedIcon, FolderOpenIcon, XIcon, type IconProps } from "./workbench-icons";
 import WorkbenchThreadPriorityIcon from "./WorkbenchThreadPriorityIcon";
 import { tooltip as tooltipFor } from "../ui/tooltip-attributes";
-import { ThreadDetails, type ThreadDetailStatus } from "workbench-shared/workbench/settings/thread-details";
-import { describeThreadStatus, threadRowCounts, type ThreadRowCounts } from "workbench-shared/workbench/thread/thread-status";
+import { ThreadDetails } from "workbench-shared/workbench/settings/thread-details";
+import { describeThreadStatus } from "workbench-shared/workbench/thread/thread-status";
 import type { SidebarTreeFolder } from "../../workbench/thread/sidebar-tree";
 import ContextMenuCapability from "./ContextMenuCapability";
 import type { WorkbenchContextMenuDefinition } from "./WorkbenchContextMenuContext";
 import Draggable from "./drag/Draggable";
 import useSpringLoadTarget from "./drag/use-spring-load-target";
 import { useSettings } from "./use-settings";
-import { useThread } from "./use-thread";
 import WorkbenchProjectIconStrip from "./WorkbenchProjectIconStrip";
 import WorkbenchStatusFrame from "./WorkbenchStatusFrame";
+import WorkbenchThreadDetailsSum, { type SummedThreadEntry } from "./WorkbenchThreadDetailsSum";
 import WorkbenchThreadDragTargets from "./WorkbenchThreadDragTargets";
-import WorkbenchThreadEntryBadge from "./WorkbenchThreadEntryBadge";
 import WorkbenchThreadListFullRowContent from "./WorkbenchThreadListFullRowContent";
 import { describeThreadEntry } from "./thread-entry-presentation";
 import TickText from "../ui/TickText";
 import ThreadTitleInput from "./ThreadTitleInput";
 
-type FolderEntry = Exclude<WorkbenchThreadSidebarEntry, { entryKind: "subagent" }> | WorkbenchPinnedThreadSummaryEntry;
+type FolderEntry = SummedThreadEntry;
 type FolderStatusIcon = ComponentType<IconProps>;
 
 function folderStatusRank(entry: FolderEntry) {
@@ -82,28 +79,6 @@ export interface WorkbenchHomeFolderFacts {
   contextMenu: (rename: () => void) => WorkbenchContextMenuDefinition;
   /** Offered while it holds exactly two members. */
   onDissolve: (() => void) | null;
-}
-
-/** Every member's row details summed, minus those the details setting hides under the folder's own status. */
-function FolderBadge({ entries, status }: { entries: readonly FolderEntry[]; status: ThreadDetailStatus | null }) {
-  const threads = entries.flatMap(entry => entry.entryKind === "thread" ? [entry] : []);
-  const summaries = useThread.summaries(threads.map(entry => entry.threadId));
-  const hidden = ThreadDetails.hiddenFor(useSettings().get("threadDetailsHidden"), "folders", status);
-  const sum = threads.reduce<ThreadRowCounts>((total, entry, index) => {
-    const counts = threadRowCounts(entry, summaries[index]?.summary.facts);
-    return {
-      questionnaires: total.questionnaires + counts.questionnaires, heldAgentMessages: total.heldAgentMessages + counts.heldAgentMessages,
-      todos: total.todos + counts.todos, feedback: total.feedback + counts.feedback, proposals: total.proposals + counts.proposals,
-      claims: total.claims + counts.claims, stash: total.stash + counts.stash,
-    };
-  }, { questionnaires: 0, heldAgentMessages: 0, todos: 0, feedback: 0, proposals: 0, claims: 0, stash: 0 });
-  const drafts = entries.filter(entry => entry.entryKind === "draft").length;
-  return (
-    <WorkbenchThreadEntryBadge
-      claimedCount={sum.claims} feedbackCount={sum.feedback} hasComposerDraft={drafts > 0} heldAgentMessageCount={sum.heldAgentMessages}
-      hidden={hidden} proposalCount={sum.proposals} questionnaireCount={sum.questionnaires} requiredTodoCount={sum.todos} stashedCount={sum.stash}
-    />
-  );
 }
 
 export default function WorkbenchThreadFolder({
@@ -214,7 +189,7 @@ export default function WorkbenchThreadFolder({
   ) : null;
   const metadata = (
     <span className="inline-flex items-center">
-      <FolderBadge entries={entries} status={detailStatus} />
+      <WorkbenchThreadDetailsSum entries={entries} status={detailStatus} />
     </span>
   );
   const titleInput = renaming ? (

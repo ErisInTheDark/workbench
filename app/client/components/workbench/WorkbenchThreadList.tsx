@@ -4,8 +4,9 @@
  *   home folders gathered at their highest member (or hand-ordered among pins and in Snoozed) with their lower members in
  *   sub-sections and a New task row of their own (a member dropped anywhere outside its folder leaves it), working threads
  *   asking a background questionnaire kept at their active spot, with New task (also opening a new task seeded with a dropped reference; unavailable while only chats are selected) and
- *   New chat create rows; section headers stick to the scroller's edges with rows fading out under them. Settled rows load while
- *   that section shows, placeholders holding their room until they land.
+ *   New chat create rows; section headers stick to the scroller's edges with rows fading out under them, and Working's sums
+ *   its threads' details. Working and Snoozed always show their rows; Settled rows load while that section is open,
+ *   placeholders holding their room until they land.
  */
 "use client";
 
@@ -73,6 +74,7 @@ import WorkbenchThreadListSection, {
 import { tooltip } from "../ui/tooltip-attributes";
 import type { ChatProject } from "../../workbench/project/project-selection";
 import { useWorkbenchSidebarPreferences } from "./workbench-sidebar-preferences-context";
+import WorkbenchThreadDetailsSum from "./WorkbenchThreadDetailsSum";
 import WorkbenchThreadFolder from "./WorkbenchThreadFolder";
 import WorkbenchThreadListRow, { targetForRowEntry, type ThreadListRowContext, type ThreadListRowEntry } from "./WorkbenchThreadListRow";
 import { threadAttentionLabels } from "./thread-attention";
@@ -185,21 +187,31 @@ function listFromPlacement (
   };
 }
 
-/** A folder's header summarises its rows, so it reads those rows and their attention itself. */
-function ListedThreadFolder ({ listEntries, ...props }: Omit<ComponentProps<typeof WorkbenchThreadFolder>, "entries" | "attentionLabelsByThreadId"> & {
-  listEntries: readonly ListHomeEntry[];
-}) {
+/** Listed entries' sidebar rows, read from the listing where only their keys are placed; subagents left out. */
+function useListedRows (listEntries: readonly ListHomeEntry[]) {
   const listed = useThreads.rowsFor(listEntries.flatMap(entry => "slot" in entry ? [entry.threadKey] : []));
-  const sidebars = useThreads.sidebars();
-  const attentionLabelsByThreadId = useMemo(() => threadAttentionLabels(sidebars), [sidebars]);
-  const entries = useMemo(() => {
-    const byKey = new Map(listed.map(row => [getWorkbenchHomeThreadKey(row.logicalProjectId, row.entry) as string, row.entry]));
+  return useMemo(() => {
+    const byKey = new Map(listed.map(row => [getWorkbenchHomeThreadKey(row.logicalProjectId, row.entry), row.entry]));
     return listEntries.flatMap(entry => {
       const row = "entry" in entry ? entry.entry : byKey.get(entry.threadKey);
       return row && row.entryKind !== "subagent" ? [row] : [];
     });
   }, [listEntries, listed]);
+}
+
+/** A folder's header summarises its rows, so it reads those rows and their attention itself. */
+function ListedThreadFolder ({ listEntries, ...props }: Omit<ComponentProps<typeof WorkbenchThreadFolder>, "entries" | "attentionLabelsByThreadId"> & {
+  listEntries: readonly ListHomeEntry[];
+}) {
+  const entries = useListedRows(listEntries);
+  const sidebars = useThreads.sidebars();
+  const attentionLabelsByThreadId = useMemo(() => threadAttentionLabels(sidebars), [sidebars]);
   return <WorkbenchThreadFolder {...props} attentionLabelsByThreadId={attentionLabelsByThreadId} entries={entries} />;
+}
+
+/** The Working section's details summed over its threads, as a folder sums its members'. */
+function WorkingDetailsSum ({ listEntries }: { listEntries: readonly ListHomeEntry[] }) {
+  return <WorkbenchThreadDetailsSum entries={useListedRows(listEntries)} status="working" />;
 }
 
 /**
@@ -212,29 +224,20 @@ function HomeFolderContent ({ folderId, rows, snoozed, working }: {
   snoozed: ReactNode[];
   working: ReactNode[];
 }) {
-  const [workingOpen, setWorkingOpen] = useState(false);
-  const [snoozedOpen, setSnoozedOpen] = useState(false);
   const kinds = [...working.length ? ["working" as const] : [], ...snoozed.length ? ["snoozed" as const] : []];
-  const section = (kind: "working" | "snoozed", children: ReactNode[], open: boolean, setOpen: (open: boolean) => void) => {
+  const section = (kind: "working" | "snoozed", children: ReactNode[]) => {
     const index = kinds.indexOf(kind);
     if (index < 0) return null;
     return (
-      <WorkbenchThreadListSection
-        count={children.length}
-        keepMounted
-        kind={kind}
-        onOpenChange={setOpen}
-        open={open}
-        place={{ after: kinds.length - 1 - index, folderId, index }}
-      >
+      <WorkbenchThreadListSection count={children.length} kind={kind} place={{ after: kinds.length - 1 - index, folderId, index }}>
         <ul className="m-0 flex flex-col gap-0.5 p-0">{children}</ul>
       </WorkbenchThreadListSection>
     );
   };
   return <>
     {rows}
-    {section("working", working, workingOpen, setWorkingOpen)}
-    {section("snoozed", snoozed, snoozedOpen, setSnoozedOpen)}
+    {section("working", working)}
+    {section("snoozed", snoozed)}
   </>;
 }
 
@@ -329,7 +332,6 @@ export default function WorkbenchThreadList ({
   const rowRefs = useRef(new Map<string, HTMLAnchorElement>());
   const references = useReferenceLanding();
   const motion = useSidebarMotion();
-  const [workingThreadsOpen, setWorkingThreadsOpen] = useState(false);
   const listRef = useRef<HTMLDivElement | null>(null);
   const listMinHeight = useFillingMinHeight(listRef);
   const isShiftPressed = useNonTextInputShiftKey();
@@ -444,8 +446,8 @@ export default function WorkbenchThreadList ({
   const navigableEntries = [
     ...visibleRows(list.pinnedItems),
     ...visibleRows(list.mainItems),
-    ...(workingThreadsOpen ? visibleRows(list.workingItems) : []),
-    ...(preferences.snoozedThreadsOpen ? visibleRows(list.snoozedItems) : []),
+    ...visibleRows(list.workingItems),
+    ...visibleRows(list.snoozedItems),
     ...(preferences.settledThreadsOpen ? visibleRows(displayedHistoryItems) : []),
   ];
   const hasSelectedEntry = navigableEntries.some((homeEntry) =>
@@ -778,10 +780,8 @@ export default function WorkbenchThreadList ({
     <WorkbenchThreadListSection
       attributes={motion.motionKey("section:working")}
       count={workingThreadCount}
-      keepMounted
       kind="working"
-      onOpenChange={setWorkingThreadsOpen}
-      open={workingThreadsOpen}
+      metadata={<WorkingDetailsSum listEntries={list.workingItems.flatMap(itemEntries)} />}
       preview={() => renderPreviewRows(list.workingItems.flatMap(itemEntries), SECTION_PREVIEW_ROW_LIMIT)}
       place={placeOf("working")}
     >
@@ -794,10 +794,7 @@ export default function WorkbenchThreadList ({
       <WorkbenchThreadListSection
         attributes={motion.motionKey("section:snoozed")}
         count={snoozedThreadCount}
-        keepMounted
         kind="snoozed"
-        onOpenChange={open => setDisclosureOpen("snoozedThreadsOpen", open)}
-        open={preferences.snoozedThreadsOpen}
         preview={() => renderPreviewRows(list.snoozedItems.flatMap(itemEntries), SECTION_PREVIEW_ROW_LIMIT)}
         place={placeOf("snoozed")}
       >

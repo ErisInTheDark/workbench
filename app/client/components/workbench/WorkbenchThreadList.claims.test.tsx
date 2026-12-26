@@ -919,7 +919,7 @@ test("only snoozed working threads appear beneath the working disclosure", () =>
   assert.equal(renderThreads([{ ...working, metadata: { ...working.metadata, snoozed: false } }]).includes(sectionMarker("working")), false);
 });
 
-test("snoozed threads hide behind their disclosure by default in project and home lists", () => {
+test("snoozed threads show under their section header in project and home lists", () => {
   const snoozed = {
     ...createThreadEntry({ threadId: "snoozed-hidden", title: "Snoozed hidden" }),
     lifecycle: { kind: "needsAttention" as const, reason: "noActiveTurn" as const, settled: false as const },
@@ -947,10 +947,9 @@ test("snoozed threads hide behind their disclosure by default in project and hom
   ]) {
     const summaryAt = html.indexOf(sectionMarker("snoozed"));
     const rowAt = html.indexOf("Snoozed hidden");
-    assert.equal(summaryAt >= 0 && rowAt > summaryAt, true, "snoozed rows render inside their disclosure");
-    const detailsAt = html.lastIndexOf("<details", summaryAt);
-    assert.equal(detailsAt >= 0, true);
-    assert.doesNotMatch(html.slice(detailsAt, summaryAt), /\sopen(?:\s|>)/u);
+    assert.equal(summaryAt >= 0 && rowAt > summaryAt, true, "snoozed rows render under their header");
+    const enclosing = html.lastIndexOf("<details", summaryAt);
+    assert.equal(enclosing < 0 || enclosing < html.lastIndexOf("</details>", summaryAt), true, "no disclosure wraps them");
   }
 });
 
