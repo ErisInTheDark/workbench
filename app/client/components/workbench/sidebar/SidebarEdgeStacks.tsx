@@ -1,8 +1,8 @@
 /*
  * Exports:
  * - default SidebarEdgeStacks: a sidebar scroller (its first child) with stacks drawn over its top and bottom padding
- *   edges, outside the scroller and so outside its fade. `reach` makes the scroller's fade cover a stack
- *   (`--edge-fade-top`, `--edge-fade-bottom` and a short `--scroll-fade-*-ramp`), and `scope` names the scroll timelines
+ *   edges, outside the scroller and so outside its fade. `reach` makes the scroller's fade start past a stack
+ *   (`--edge-fade-top`, `--edge-fade-bottom`), easing in as at its own edges, and `scope` names the scroll timelines
  *   what draws in the stacks follows.
  * - useSidebarEdgeStacks: the stacks to draw into, or null outside one.
  * - SidebarEdgeStackElements: the stacks, the scroller they sit over, and their controls.
@@ -21,9 +21,6 @@ export interface SidebarEdgeStackElements {
   scroller: HTMLElement;
   top: HTMLElement;
 }
-
-/** How far content fades into a stack: within its outermost header's empty margin. */
-const STACK_FADE_RAMP = "0.5rem";
 
 const SidebarEdgeStacksContext = createContext<SidebarEdgeStackElements | null>(null);
 
@@ -47,15 +44,10 @@ export default function SidebarEdgeStacks ({ children, className = "" }: { child
       return { bottom: Number.parseFloat(style.paddingBottom) || 0, top: Number.parseFloat(style.paddingTop) || 0 };
     };
     const reach = (edge: "bottom" | "top", px: number | null) => {
-      const fade = px === null ? "" : `calc(${padding()[edge] + px}px - ${STACK_FADE_RAMP})`;
+      const fade = px === null ? "" : `${padding()[edge] + px}px`;
       if (wrapper.style.getPropertyValue(`--edge-fade-${edge}`) === fade) return;
-      if (fade) {
-        wrapper.style.setProperty(`--edge-fade-${edge}`, fade);
-        wrapper.style.setProperty(`--scroll-fade-${edge}-ramp`, STACK_FADE_RAMP);
-      } else {
-        wrapper.style.removeProperty(`--edge-fade-${edge}`);
-        wrapper.style.removeProperty(`--scroll-fade-${edge}-ramp`);
-      }
+      if (fade) wrapper.style.setProperty(`--edge-fade-${edge}`, fade);
+      else wrapper.style.removeProperty(`--edge-fade-${edge}`);
     };
     const scope = (names: readonly string[]) => {
       wrapper.style.setProperty("timeline-scope", names.length ? names.join(", ") : "none");
