@@ -16,6 +16,7 @@ import GitObjectReadSession from "./GitObjectReadSession";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
 import WorkbenchGitHistoryRewriter from "./WorkbenchGitHistoryRewriter";
 import { listDirtyPaths } from "./WorkbenchGitIntegration";
+import { decodeTextBytes } from "../../text-bytes";
 import gitRepositoryFacts from "./git-repository-facts";
 import { listTreeFileChanges } from "./git-tree-file-changes";
 
@@ -81,9 +82,9 @@ export default class WorkbenchWorkingTreeRepository {
 
   private async text(blob: string | null) {
     if (!blob) return "";
-    const bytes = await this.blobBytes(blob);
-    try { return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes); }
-    catch { throw new Error("File is not UTF-8 text. Use whole-file selection."); }
+    const text = decodeTextBytes(await this.blobBytes(blob));
+    if (text === null) throw new Error("File is not UTF-8 text. Use whole-file selection.");
+    return text;
   }
 
   /** `snapshot.head` names the base commit (null: empty tree) and `snapshot.tree` the changed side, so commits reuse it. */

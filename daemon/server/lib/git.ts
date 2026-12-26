@@ -499,6 +499,22 @@ export async function getGitChanges(rootDir: string): Promise<Record<string, Cha
   return Object.fromEntries(changes);
 }
 
+/** A file's HEAD bytes, or null without a HEAD version or past `maxBytes`. */
+export async function getHeadFileBytes(rootDir: string, filePath: string, maxBytes: number): Promise<Buffer | null> {
+  if (!(await hasHeadCommit(rootDir))) return null;
+  try {
+    const { stdout } = await gitProcesses.run({
+      args: ["show", `HEAD:${filePath.replace(/\\/g, "/")}`],
+      cwd: rootDir,
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+      maxBuffer: maxBytes,
+    });
+    return stdout;
+  } catch {
+    return null;
+  }
+}
+
 export async function getHeadFileContent(rootDir: string, filePath: string): Promise<string | null> {
   if (!(await hasHeadCommit(rootDir))) {
     return null;

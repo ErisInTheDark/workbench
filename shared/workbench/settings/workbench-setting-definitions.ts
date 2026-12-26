@@ -6,11 +6,6 @@
  * - WorkbenchSidebarFolderHeader: how a closed sidebar folder's header draws.
  * - WorkbenchConfirmHoldMode: how hold-to-confirm controls confirm.
  * - WorkbenchEditorFontFamily: editor font choices.
- * - WorkbenchViewableFileOpenDestination: where a file kind with a Workbench view opens.
- * - WorkbenchOtherFileOpenDestination: where files without a Workbench view open.
- * - WorkbenchFileOpenSettingKey: per-file-kind open destination settings.
- * - WorkbenchFileOpenPolicy: every per-file-kind open destination.
- * - WORKBENCH_FILE_OPEN_SETTING_KEYS: file kind to its open destination setting.
  * - WorkbenchSettingKey: configurable setting identities.
  * - WorkbenchGlobalOnlySettingKey/WorkbenchProjectSettingKey/isWorkbenchGlobalOnlySettingKey: which settings projects may override.
  * - WorkbenchGlobalSettings: global preference values.
@@ -19,7 +14,6 @@
  * - WORKBENCH_SETTING_DEFINITIONS: shared settings controls and search metadata.
  */
 import type { GitPeerSyncMode } from "../git/git-peer-contracts";
-import type { WorkbenchFileKind } from "../project/tree-utils";
 import type { MarkTag } from "./mark-tags";
 import type { ThreadDetailHidden } from "./thread-details";
 
@@ -30,13 +24,10 @@ export type WorkbenchSidebarFolderHeader = "row" | "heading";
 /** How hold-to-confirm controls confirm: the timed hold, a third of it, or a click with the platform modifier held. */
 export type WorkbenchConfirmHoldMode = "normal" | "short" | "modifier";
 export type WorkbenchEditorFontFamily = "sans" | "serif" | "mono";
-export type WorkbenchViewableFileOpenDestination = "workbench" | "vscode";
-export type WorkbenchOtherFileOpenDestination = "vscode" | "none";
-export type WorkbenchFileOpenSettingKey = "openMarkdownFilesWith" | "openSvgFilesWith" | "openOtherFilesWith";
 export type WorkbenchSettingKey =
   | "theme" | "editorFontFamily" | "editorSpellCheck" | "composerSpellCheck"
-  | "editorFontSize" | WorkbenchFileOpenSettingKey | "gitPeerSyncMode"
-  | "showUnopenableFiles" | "threadAnimationStyle" | "threadAnimationPerParagraph" | "threadCodeBlockWrap" | "threadCodeDetails"
+  | "editorFontSize" | "gitPeerSyncMode"
+  | "threadAnimationStyle" | "threadAnimationPerParagraph" | "threadCodeBlockWrap" | "threadCodeDetails"
   | "threadModeDenials" | "threadUnknownToolCalls" | "userName" | "markTags" | "threadDetailsHidden" | "agentNames"
   | "sidebarFolderHeader" | "confirmHolds";
 
@@ -52,12 +43,6 @@ export function isWorkbenchGlobalOnlySettingKey(key: WorkbenchSettingKey): key i
   return (GLOBAL_ONLY_SETTING_KEYS as readonly WorkbenchSettingKey[]).includes(key);
 }
 
-export const WORKBENCH_FILE_OPEN_SETTING_KEYS = {
-  markdown: "openMarkdownFilesWith",
-  svg: "openSvgFilesWith",
-  other: "openOtherFilesWith",
-} as const satisfies Record<WorkbenchFileKind | "other", WorkbenchFileOpenSettingKey>;
-
 export interface WorkbenchGlobalSettings {
   /** Where agents' names show: leading titles in rows, tabs and thread links, or only in hover cards. */
   agentNames: WorkbenchAgentNamesPlacement;
@@ -66,13 +51,9 @@ export interface WorkbenchGlobalSettings {
   editorFontFamily: WorkbenchEditorFontFamily;
   editorFontSize: number;
   editorSpellCheck: boolean;
-  openMarkdownFilesWith: WorkbenchViewableFileOpenDestination;
-  openOtherFilesWith: WorkbenchOtherFileOpenDestination;
-  openSvgFilesWith: WorkbenchViewableFileOpenDestination;
   gitPeerSyncMode: GitPeerSyncMode;
   /** Suggest-mode tags in keybind order: position 0 is Alt+1, position 9 is Alt+0. */
   markTags: readonly MarkTag[];
-  showUnopenableFiles: boolean;
   /** How a closed sidebar folder's header draws: like a thread with its details, or one quiet heading line. */
   sidebarFolderHeader: WorkbenchSidebarFolderHeader;
   theme: WorkbenchTheme;
@@ -92,8 +73,6 @@ export interface WorkbenchGlobalSettings {
 }
 
 export const USER_NAME_MAX_LENGTH = 40;
-
-export type WorkbenchFileOpenPolicy = Pick<WorkbenchGlobalSettings, WorkbenchFileOpenSettingKey>;
 
 export type WorkbenchSettingDefinition<K extends WorkbenchSettingKey = WorkbenchSettingKey> = {
   columns?: "one" | "two";
@@ -153,28 +132,6 @@ export const WORKBENCH_SETTING_DEFINITIONS: { [K in WorkbenchSettingKey]: Workbe
     description: "Tags that underline words in suggest mode. Each one's number is its Alt shortcut; drag to reorder.",
     key: "markTags", label: "Mark tags", type: "markTags",
   },
-  openMarkdownFilesWith: {
-    description: "Rich text editor.", key: "openMarkdownFilesWith", label: "Markdown", type: "select",
-    options: [
-      { description: "Edit as rich text in Workbench.", label: "Workbench", value: "workbench" },
-      { description: "Ask the local server to open the file in VS Code.", label: "VS Code", value: "vscode" },
-    ],
-  },
-  openSvgFilesWith: {
-    description: "Preview and code editor.", key: "openSvgFilesWith", label: "SVG", type: "select",
-    options: [
-      { description: "Edit in the Workbench preview and code editor.", label: "Workbench", value: "workbench" },
-      { description: "Ask the local server to open the file in VS Code.", label: "VS Code", value: "vscode" },
-    ],
-  },
-  openOtherFilesWith: {
-    description: "Files without a Workbench view.", key: "openOtherFilesWith", label: "Other files", type: "select",
-    options: [
-      { description: "Ask the local server to open the file in VS Code.", label: "VS Code", value: "vscode" },
-      { description: "Ignore links to these files.", label: "Ignore", value: "none" },
-    ],
-  },
-  showUnopenableFiles: { description: "Controls whether the project sidebar shows files Workbench cannot open directly.", key: "showUnopenableFiles", label: "Show unsupported files", type: "boolean" },
   threadAnimationPerParagraph: {
     key:"threadAnimationPerParagraph", label: "Stream in as", type: "select",
     options: [

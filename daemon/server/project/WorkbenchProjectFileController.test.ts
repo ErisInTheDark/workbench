@@ -188,8 +188,66 @@ test("file writes preserve mtime conflicts and refresh snapshots only after muta
     await assert.rejects(write("icon.svg", false), /ENOENT/u);
     assert.equal("changes" in await write("icon.svg", true), true);
     assert.equal(await fs.readFile(path.join(root, "icon.svg"), "utf8"), "<svg/>");
-    await assert.rejects(write("image.png", true), /can be edited/u);
+    assert.equal("changes" in await write("notes.ts", true), true);
+    await fs.writeFile(path.join(root, "image.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]));
+    await assert.rejects(write("image.png", true), /isn't a text file/u);
+    assert.deepEqual([...await fs.readFile(path.join(root, "image.png"))], [0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]);
   } finally {
     await temporary.dispose();
   }
+});
+
+test("reads open any text file and refuse files that are not text", async context => {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-project-text-");
+  context.after(() => temporary.dispose());
+  const root = temporary.path;
+  const projectId = fixtureIdentitySchemas.ProjectIdSchema.parse("project");
+  const project = { id: projectId, kind: "git" as const, root, rootPath: root, roots: [{ id: "project", name: "project", root, rootPath: root }] };
+  const controller = new WorkbenchProjectFileController(
+    { resolveProjectById: async () => project },
+    { refreshAfterFileMutation: async () => ({ changes: {} }) },
+  );
+  await fs.writeFile(path.join(root, "main.ts"), "export const ready = true;\n");
+  await fs.writeFile(path.join(root, "blob.bin"), Buffer.from([0x61, 0x00, 0x62]));
+  await fs.writeFile(path.join(root, "latin1.txt"), Buffer.from([0x63, 0x61, 0x66, 0xe9]));
+  assert.equal((await controller.read({ path: "main.ts", projectId })).content, "export const ready = true;\n");
+  await assert.rejects(controller.read({ path: "blob.bin", projectId }), /isn't a text file/u);
+  await assert.rejects(controller.read({ path: "latin1.txt", projectId }), /isn't a text file/u);
+});
+
+test("project images serve their disk bytes, and a file with no HEAD version is not found", async context => {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-project-image-");
+  context.after(() => temporary.dispose());
+  const root = temporary.path;
+  const previousCeiling = process.env.GIT_CEILING_DIRECTORIES;
+  process.env.GIT_CEILING_DIRECTORIES = path.dirname(root);
+  context.after(() => {
+    if (previousCeiling === undefined) delete process.env.GIT_CEILING_DIRECTORIES;
+    else process.env.GIT_CEILING_DIRECTORIES = previousCeiling;
+  });
+  const project = {
+    id: fixtureIdentitySchemas.ProjectIdSchema.parse("project"),
+    kind: "git" as const, root, rootPath: root, roots: [{ id: "project", name: "project", root, rootPath: root }],
+  };
+  const controller = new WorkbenchProjectFileController(
+    { resolveProjectById: async () => project },
+    { refreshAfterFileMutation: async () => ({ changes: {} }) },
+  );
+  const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]);
+  await fs.writeFile(path.join(root, "icon.png"), bytes);
+  const serve = async (query: string) => {
+    let status = 0;
+    const chunks: Buffer[] = [];
+    const response = {
+      writeHead: (code: number) => { status = code; },
+      end: (body: Buffer | string) => { chunks.push(Buffer.from(body)); },
+    } as unknown as import("node:http").ServerResponse;
+    await controller.handleImageHttpRequest({ url: `/daemon/project-image?projectId=project&${query}` } as import("node:http").IncomingMessage, response);
+    return { status, body: Buffer.concat(chunks) };
+  };
+  const disk = await serve("path=icon.png");
+  assert.equal(disk.status, 200);
+  assert.deepEqual([...disk.body], [...bytes]);
+  assert.equal((await serve("path=icon.png&version=head")).status, 404);
+  assert.equal((await serve("path=notes.ts")).status, 400);
 });

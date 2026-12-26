@@ -6,6 +6,7 @@
 import type http from "node:http";
 import { isLoopbackConnection } from "workbench-shared/http/loopback-connection";
 import { GIT_PEER_ROUTES } from "workbench-shared/workbench/git/git-peer-contracts";
+import { PROJECT_IMAGE_ROUTE } from "../project/WorkbenchProjectFileController";
 import { LOCAL_IMAGE_ROUTE } from "../transcript/WorkbenchLocalImageController";
 import { THREAD_FILE_UPLOAD_ROUTE } from "../thread-files/ThreadFileUploadRoute";
 
@@ -15,6 +16,10 @@ interface HttpController {
 
 interface ProjectSnapshotHttpController {
   handleTreeHttpRequest(request: http.IncomingMessage, response: http.ServerResponse): Promise<void>;
+}
+
+interface ProjectFilesHttpController {
+  handleImageHttpRequest(request: http.IncomingMessage, response: http.ServerResponse): Promise<void>;
 }
 
 interface ProjectCatalogHttpController extends HttpController {
@@ -29,6 +34,8 @@ export interface WorkbenchDaemonHttpRouterOptions {
   localImages?: HttpController;
   mcp: HttpController;
   projectCatalog: ProjectCatalogHttpController;
+  /** Project images by project path, as on disk or as committed. */
+  projectFiles: ProjectFilesHttpController;
   projectSnapshot: ProjectSnapshotHttpController;
   threadGit: HttpController;
   /** Files users attach, streamed here by the app when their message is sent. */
@@ -99,6 +106,12 @@ export default class WorkbenchDaemonHttpRouter {
         handle: (request, response) => options.projectSnapshot.handleTreeHttpRequest(request, response),
         methods: ["GET"],
         path: "/daemon/tree",
+      },
+      {
+        errorMessage: "Project image request failed.",
+        handle: (request, response) => options.projectFiles.handleImageHttpRequest(request, response),
+        methods: ["GET"],
+        path: PROJECT_IMAGE_ROUTE,
       },
       ...(options.threadFileUploads ? [{
         errorMessage: "File upload failed.",

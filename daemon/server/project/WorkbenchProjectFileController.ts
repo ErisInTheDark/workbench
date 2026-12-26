@@ -2,16 +2,21 @@
  * Exports:
  * - ProjectFileFact: observed disk contents, freshness and scoped failure.
  * - ProjectFileObservationOptions: injectable reads and watches for deterministic observation lifecycles.
- * - default WorkbenchProjectFileController: own file reads, writes, conflicts and demand-scoped disk observations.
+ * - PROJECT_IMAGE_ROUTE: the daemon path serving a project image's disk or HEAD bytes.
+ * - default WorkbenchProjectFileController: own text file reads (refusing files that are not text), writes, conflicts,
+ *   demand-scoped disk observations and project image bytes.
  */
 import fs from "node:fs/promises";
 import { watch } from "node:fs";
+import type http from "node:http";
 import path from "node:path";
 
-import { getHeadFileContent, getGitChanges } from "../lib/git";
+import { getHeadFileBytes, getHeadFileContent, getGitChanges } from "../lib/git";
 import { resolveProjectFilePath } from "../lib/project";
+import { decodeTextBytes } from "../lib/text-bytes";
+import { MAX_LOCAL_IMAGE_BYTES } from "../transcript/WorkbenchLocalImageController";
+import { imageMimeTypeForPath } from "workbench-shared/http/image-paths";
 import type { ChangeSummary, SaveConflictPayload } from "workbench-shared/types";
-import { isEnvironmentFile, isWorkbenchOpenableFile } from "workbench-shared/workbench/project/tree-utils";
 import type WorkbenchProjectCatalogController from "./WorkbenchProjectCatalogController";
 import type { ProjectFileSnapshot } from "workbench-shared/workbench/project/project-file";
 import type { WorkspaceSourcePhase } from "workbench-shared/workbench/workspace/workspace-observation";
@@ -47,9 +52,9 @@ function failureMessage(error: unknown) {
     .replace(/\p{Cc}/gu, " ").slice(0, 512);
 }
 
-function isEditableFile(filePath: string) {
-  return isWorkbenchOpenableFile(filePath) || isEnvironmentFile(filePath);
-}
+export const PROJECT_IMAGE_ROUTE = "/daemon/project-image";
+
+const NOT_TEXT = "This isn't a text file, so the workbench can't open it.";
 
 export default class WorkbenchProjectFileController {
   private readonly interests = new Map<string, FileInterest>();
@@ -181,12 +186,13 @@ export default class WorkbenchProjectFileController {
     const project = await this.catalog.resolveProjectById(projectId);
     const file = resolveProjectFilePath(project, path);
     const stats = await fs.stat(file.absolutePath);
-    if (!isEditableFile(file.rootRelativePath)) throw new Error("Only markdown, SVG and .env files can be opened in the workbench.");
     if (!stats.isFile()) throw new Error("The requested path is not a file.");
-    const [content, headContent] = await Promise.all([
-      fs.readFile(file.absolutePath, "utf8"),
+    const [bytes, headContent] = await Promise.all([
+      fs.readFile(file.absolutePath),
       getHeadFileContent(file.gitRoot, file.rootRelativePath),
     ]);
+    const content = decodeTextBytes(bytes);
+    if (content === null) throw new Error(NOT_TEXT);
     return {
       content,
       headContent,
@@ -195,6 +201,32 @@ export default class WorkbenchProjectFileController {
       projectId: project.id,
       updatedAt: stats.mtime.toISOString(),
     };
+  }
+
+  /** Serves a project image's bytes as on disk now (`version=disk`) or as committed (`version=head`). */
+  async handleImageHttpRequest(request: http.IncomingMessage, response: http.ServerResponse) {
+    const query = new URL(request.url ?? "/", "http://localhost").searchParams;
+    const relativePath = query.get("path") ?? "";
+    const version = query.get("version") === "head" ? "head" : "disk";
+    const mimeType = imageMimeTypeForPath(relativePath);
+    const fail = (status: number, error: string) => {
+      response.writeHead(status, { "Cache-Control": "no-store", "Content-Type": "application/json; charset=utf-8" });
+      response.end(JSON.stringify({ error }));
+    };
+    if (!mimeType) return fail(400, "Expected an image file path.");
+    const project = await this.catalog.resolveProjectById(query.get("projectId") ?? "");
+    const file = resolveProjectFilePath(project, relativePath);
+    const bytes = version === "head"
+      ? await getHeadFileBytes(file.gitRoot, file.rootRelativePath, MAX_LOCAL_IMAGE_BYTES)
+      : await fs.stat(file.absolutePath).then(
+        stats => stats.isFile() && stats.size <= MAX_LOCAL_IMAGE_BYTES ? fs.readFile(file.absolutePath) : null,
+        () => null,
+      );
+    if (!bytes) return fail(404, "Image file not available.");
+    response.writeHead(200, {
+      "Cache-Control": "no-store", "Content-Length": bytes.length, "Content-Type": mimeType, "X-Content-Type-Options": "nosniff",
+    });
+    response.end(bytes);
   }
 
   async write(request: {
@@ -207,13 +239,14 @@ export default class WorkbenchProjectFileController {
   }) {
     const project = await this.catalog.resolveProjectById(request.projectId);
     const file = resolveProjectFilePath(project, request.path);
-    if (!isEditableFile(file.rootRelativePath)) throw new Error("Only markdown, SVG and .env files can be edited in the workbench.");
     // A forced save writes regardless of disk state, so it also creates a file, and its folders, that do not exist yet.
     const before = await fs.stat(file.absolutePath).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT" && request.force && !request.resetToHead) return null;
       throw error;
     });
     if (before && !before.isFile()) throw new Error("The requested path is not a file.");
+    // A tab holding stale text must never overwrite a file that is not text.
+    if (before && decodeTextBytes(await fs.readFile(file.absolutePath)) === null) throw new Error(NOT_TEXT);
     const actualMtimeMs = before ? Math.trunc(before.mtimeMs) : 0;
     if (before && !request.force && actualMtimeMs !== Math.trunc(request.expectedMtimeMs)) {
       return {

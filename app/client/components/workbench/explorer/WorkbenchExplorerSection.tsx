@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default WorkbenchExplorerSection: the browsed folder's explorer sidebar section: its file tree with unsaved new
- *   files, the unopenable-file toggle, and the menus that create markdown and svg drafts, reveal entries and delete files
+ *   files, and the menus that create markdown and svg drafts, reveal entries and delete files
  *   (holding to confirm what git cannot restore). Deleted files and discarded drafts leave the tree at once.
  */
 "use client";
@@ -12,18 +12,17 @@ import type { TreeNode } from "workbench-shared/types";
 import {
   createFileRoute, createLogicalFileRoute, type WorkbenchRoute,
 } from "workbench-shared/workbench/navigation/workbench-route";
-import { flattenProjectTreeFiles, isWorkbenchOpenableFile } from "workbench-shared/workbench/project/tree-utils";
-import { FileActionContext, resolveFileOpenDestination } from "../../../workbench/file/use-file";
+import { flattenProjectTreeFiles } from "workbench-shared/workbench/project/tree-utils";
+import { FileActionContext } from "../../../workbench/file/use-file";
 import { useWorkbenchNavigate } from "../../../workbench/navigation/use-workbench-project-navigation";
 import { HOLD_CONFIRM_MS } from "../../ui/hold-confirm-mode";
 import IconButton from "../../ui/IconButton";
 import FileKindIcon from "../file-kind-icon";
 import SidebarLoadingSkeleton from "../SidebarLoadingSkeleton";
 import { NEW_SVG_SOURCE } from "../svg/WorkbenchSvgFileView";
-import { useSettings } from "../use-settings";
 import { useWorkbenchClientController } from "../workbench-client-context";
 import { workbenchNewEntryButtonClassName } from "../workbench-class-names";
-import { BinIcon, ExternalLinkIcon, EyeIcon, EyeOffIcon, FilePlusIcon, FolderOpenIcon } from "../workbench-icons";
+import { BinIcon, ExternalLinkIcon, FilePlusIcon, FolderOpenIcon } from "../workbench-icons";
 import { useWorkbenchContextMenu, type WorkbenchContextMenuDefinition } from "../WorkbenchContextMenuContext";
 import WorkbenchSidebarSectionDisclosure from "../WorkbenchSidebarSectionDisclosure";
 import ExplorerTree from "./ExplorerTree";
@@ -44,14 +43,6 @@ function parentPath(filePath: string) {
   if (slash >= 0) return filePath.slice(0, slash);
   const colon = filePath.indexOf(":");
   return colon >= 0 ? filePath.slice(0, colon + 1) : "";
-}
-
-function filterOpenableNodes(nodes: readonly TreeNode[]): TreeNode[] {
-  return nodes.flatMap((node): TreeNode[] => {
-    if (node.type === "file") return isWorkbenchOpenableFile(node.path) ? [node] : [];
-    const children = filterOpenableNodes(node.children);
-    return children.length ? [{ ...node, children }] : [];
-  });
 }
 
 function withoutPaths(nodes: readonly TreeNode[], paths: ReadonlySet<string>): TreeNode[] {
@@ -89,8 +80,6 @@ export default function WorkbenchExplorerSection({ currentPath, onFileDeleted, r
   const navigate = useWorkbenchNavigate();
   const { openContextMenu } = useWorkbenchContextMenu();
   const browseLocation = explorer.browseLocation ?? null;
-  const browseSettings = useSettings.forLocation(browseLocation);
-  const fileOpenPolicyFor = useSettings.fileOpenPolicy();
   const [actionError, setActionError] = useState("");
   // Files being deleted and drafts being discarded leave the tree at once; a refusal or failure brings them back.
   const [removing, setRemoving] = useState<ReadonlySet<string>>(() => new Set());
@@ -103,13 +92,10 @@ export default function WorkbenchExplorerSection({ currentPath, onFileDeleted, r
   const projectId = explorer.currentProjectId || route.projectId;
   const isProjectIdentityLoading = Boolean(route.projectId) && route.projectId !== explorer.currentProjectId;
   const isTreeLoading = isProjectIdentityLoading || (explorer.isProjectLoading && explorer.tree.length === 0);
-  const showUnopenableFiles = browseSettings.get("showUnopenableFiles");
-  const visibilityLabel = showUnopenableFiles ? "Hide files the workbench can't open" : "Show files the workbench can't open";
   const newFileDraftPaths = useMemo(() => new Set(explorer.newFileDraftPaths), [explorer.newFileDraftPaths]);
   const visibleTree = useMemo(() => isTreeLoading ? []
-    : withoutPaths(withNewFileDrafts(showUnopenableFiles ? explorer.tree : filterOpenableNodes(explorer.tree),
-      explorer.newFileDraftPaths), removing),
-  [explorer.newFileDraftPaths, explorer.tree, isTreeLoading, removing, showUnopenableFiles]);
+    : withoutPaths(withNewFileDrafts(explorer.tree, explorer.newFileDraftPaths), removing),
+  [explorer.newFileDraftPaths, explorer.tree, isTreeLoading, removing]);
   // A removal stays hidden only until the tree itself stops listing it.
   useEffect(() => {
     const listed = new Set([...flattenProjectTreeFiles(explorer.tree), ...explorer.newFileDraftPaths]);
@@ -117,10 +103,6 @@ export default function WorkbenchExplorerSection({ currentPath, onFileDeleted, r
       setRemoving(current => new Set([...current].filter(path => listed.has(path))));
     }
   }, [explorer.newFileDraftPaths, explorer.tree, removing]);
-
-  const isFileOpenable = useCallback((path: string) => (
-    resolveFileOpenDestination({ path }, fileOpenPolicyFor(browseLocation)) !== null
-  ), [browseLocation, fileOpenPolicyFor]);
 
   /** Revealing is a folder command, so it goes to the browsed folder's daemon. */
   const reveal = useCallback(async (path: string) => {
@@ -260,21 +242,6 @@ export default function WorkbenchExplorerSection({ currentPath, onFileDeleted, r
           <div className="flex items-center gap-1">
             <IconButton
               type="button"
-              label={visibilityLabel}
-              display="hover-border"
-              size="small"
-              aria-pressed={showUnopenableFiles}
-              disabled={!explorer.currentProjectId || isTreeLoading}
-              className={workbenchNewEntryButtonClassName}
-              onClick={() => {
-                void browseSettings.set("showUnopenableFiles", !showUnopenableFiles)
-                  .catch((error: Error) => setActionError(error.message));
-              }}
-            >
-              {showUnopenableFiles ? <EyeIcon size={16} /> : <EyeOffIcon size={16} />}
-            </IconButton>
-            <IconButton
-              type="button"
               label="Create in project"
               display="hover-border"
               size="small"
@@ -303,7 +270,6 @@ export default function WorkbenchExplorerSection({ currentPath, onFileDeleted, r
             <ExplorerTree
               currentPath={currentPath}
               getNodeContextMenu={getNodeContextMenu}
-              isFileOpenable={isFileOpenable}
               newFileDraftPaths={newFileDraftPaths}
               nodes={visibleTree}
               onCreateIn={(event, node) => openFolderMenu(event, node.path, node.name)}

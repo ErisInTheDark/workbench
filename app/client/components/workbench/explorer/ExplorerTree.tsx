@@ -91,11 +91,8 @@ function ExplorerModifiedDot({ hidden }: { hidden: boolean }) {
 }
 
 /** A tree row's hover: each state the row shows, the modified dot drawn beside its name. */
-function ExplorerRowStates({ folder, modified, newDraft, openable }: {
-  folder: boolean; modified: boolean; newDraft: boolean; openable: boolean;
-}) {
+function ExplorerRowStates({ folder, modified, newDraft }: { folder: boolean; modified: boolean; newDraft: boolean }) {
   const states: TooltipState[] = [
-    ...!openable ? [{ label: "Can't be opened in Workbench" }] : [],
     ...newDraft ? [{ label: "Not saved yet" }] : [],
     ...modified ? [{ icon: <span className="size-2 rounded-full bg-attention" />, label: folder ? "Holds unsaved drafts" : "Unsaved draft" }] : [],
   ];
@@ -116,7 +113,6 @@ export default function ExplorerTree({
   currentPath,
   fileHref,
   getNodeContextMenu,
-  isFileOpenable,
   newFileDraftPaths,
   nodes,
   onCreateIn,
@@ -126,7 +122,6 @@ export default function ExplorerTree({
   /** Where a file opens inside Workbench, if it does. */
   fileHref: (path: string) => string | undefined;
   getNodeContextMenu: (node: TreeNode) => WorkbenchContextMenuDefinition | null;
-  isFileOpenable: (path: string) => boolean;
   /** Unsaved new files, shown in their folders until they are saved under a name or discarded. */
   newFileDraftPaths: ReadonlySet<string>;
   nodes: readonly TreeNode[];
@@ -164,7 +159,7 @@ export default function ExplorerTree({
                       aria-expanded={isExpanded}
                       className={`${workbenchOptionRowClassName} ${workbenchOptionHoverClassName} max-w-full border-transparent text-fg/muted hover:text-text`}
                       onClick={() => controls?.toggleDirectory(node.path)}
-                      {...tooltip(isModified ? <ExplorerRowStates folder modified newDraft={false} openable /> : null, { placement: "right" })}
+                      {...tooltip(isModified ? <ExplorerRowStates folder modified newDraft={false} /> : null, { placement: "right" })}
                     >
                       <ChevronIcon
                         data-role="tree-chevron"
@@ -194,20 +189,19 @@ export default function ExplorerTree({
           }
 
           const isNewDraft = newFileDraftPaths.has(node.path);
-          const isOpenable = isFileOpenable(node.path);
           const isCurrent = node.path === currentPath;
-          // Files opening inside Workbench are links, so a middle-click opens them in a new browser tab.
-          const href = isOpenable && !isNewDraft ? fileHref(node.path) : undefined;
+          // Files are links, so a middle-click opens them in a new browser tab.
+          const href = isNewDraft ? undefined : fileHref(node.path);
           const rowProps = {
             "data-role": "tree-button",
-            ...tooltip(!isOpenable || isNewDraft || isModified
-              ? <ExplorerRowStates folder={false} modified={isModified} newDraft={isNewDraft} openable={isOpenable} /> : null,
+            ...tooltip(isNewDraft || isModified
+              ? <ExplorerRowStates folder={false} modified={isModified} newDraft={isNewDraft} /> : null,
               { placement: "right" }),
             "aria-current": isCurrent ? "page" as const : undefined,
             className: `
               ${workbenchOptionRowClassName} max-w-full
               ${isCurrent ? `${workbenchOptionSelectedClassName} font-semibold text-text`
-                : `border-transparent text-fg/muted ${isOpenable ? `${workbenchOptionHoverClassName} hover:text-text` : ""}`}
+                : `border-transparent text-fg/muted ${workbenchOptionHoverClassName} hover:text-text`}
             `,
           };
           const rowContent = <>
@@ -239,9 +233,7 @@ export default function ExplorerTree({
                     <button
                       {...rowProps}
                       type="button"
-                      aria-disabled={!isOpenable}
-                      disabled={!isOpenable}
-                      onClick={() => { if (isOpenable) onOpenFile(node.path); }}
+                      onClick={() => onOpenFile(node.path)}
                     >
                       {rowContent}
                     </button>

@@ -1,8 +1,8 @@
 /*
  * Exports:
  * - default WorkbenchFolderIndex: a file tab turned into its folder's index: every file and folder beside the focused
- *   entry, scrolled to it, with a row up to the parent folder. Workbench documents open in the same tab, other files
- *   through the file-open policy, and folders open their own index; rows that swap the tab are links.
+ *   entry, scrolled to it, with a row up to the parent folder. Files open in the same tab and folders open their own
+ *   index; rows that swap the tab are links.
  */
 "use client";
 
@@ -10,7 +10,6 @@ import { useContext, useEffect, useRef } from "react";
 import type { TreeNode } from "workbench-shared/types";
 import { withFileDestination, type WorkbenchRoute } from "workbench-shared/workbench/navigation/workbench-route";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
-import { getWorkbenchFileKind } from "workbench-shared/workbench/project/tree-utils";
 import useFolderEntries from "../../../workbench/file/use-folder-entries";
 import { FileActionContext } from "../../../workbench/file/use-file";
 import { useWorkbenchSwapTabHref } from "../../../workbench/navigation/use-workbench-project-navigation";
@@ -43,13 +42,13 @@ export default function WorkbenchFolderIndex({
 
   if (!listing) return <WorkbenchLoadingSpinner label="Loading folder" />;
 
-  /** Where the entry swaps this tab to; files Workbench can't show open through the file-open policy instead. */
+  /** Where the entry swaps this tab to. */
   const destination = (entry: TreeNode) => {
     if (entry.type === "directory") {
       const first = entry.children[0];
       return first ? withFileDestination(route, first.path, true) : null;
     }
-    return getWorkbenchFileKind(entry.path) ? withFileDestination(route, entry.path) : null;
+    return withFileDestination(route, entry.path);
   };
 
   return (

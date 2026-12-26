@@ -151,19 +151,6 @@ test("unresolved owners cannot turn a project write into a global write", async 
   f.projectFacts.dispose();
 });
 
-test("file policy callbacks read current preferences and never borrow a different project's overrides", async () => {
-  const f = fixture();
-  const project = () => f.read(() => useSettings.project(f.projects[0]!.id));
-  const policy = f.read(() => useSettings.fileOpenPolicy());
-  await project().set("openMarkdownFilesWith", "vscode");
-  assert.equal(policy(f.locations[0]!).openMarkdownFilesWith, "vscode");
-  assert.equal(policy(f.locations[1]!).openMarkdownFilesWith, "workbench");
-  await project().set("openMarkdownFilesWith", "workbench");
-  assert.equal(policy(f.locations[0]!).openMarkdownFilesWith, "workbench");
-  assert.equal(policy(null).openMarkdownFilesWith, "workbench");
-  f.projectFacts.dispose();
-});
-
 test("failed persistence rejects the setting action without changing the displayed preference", async () => {
   const f = fixture();
   const settings = f.read(() => useSettings.project(f.projects[0]!.id));

@@ -1,5 +1,5 @@
 /*
- * No production exports. Protect file-open policy, concrete owner routing, links agreeing with opens, and repo display identity.
+ * No production exports. Protect concrete owner routing, links agreeing with opens, and repo display identity.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -10,7 +10,7 @@ import { createProjectRoute, type WorkbenchRoute } from "workbench-shared/workbe
 import { DaemonIdSchema, LogicalProjectIdSchema, ProjectIdSchema } from "workbench-shared/workbench/identity";
 import WorkbenchProjectNavigation from "../navigation/workbench-project-navigation";
 
-import { FileActionContext, resolveFileOpenDestination, useFile, useFileActions, type FileActions, type FileOpenAction } from "./use-file";
+import { FileActionContext, useFile, useFileActions, type FileActions, type FileOpenAction } from "./use-file";
 
 test("file pills derive repo identity from the absolute target without rewriting opens", () => {
   const absolutePath = `/data/.cache/repos/mounts/github.com/openai/codex/${"a".repeat(40)}/src/file.ts`;
@@ -32,10 +32,6 @@ test("file pills derive repo identity from the absolute target without rewriting
   assert.equal(targets[0]?.path, absolutePath);
 });
 
-const defaultPolicy = {
-  openMarkdownFilesWith: "workbench", openOtherFilesWith: "vscode", openSvgFilesWith: "workbench",
-} as const;
-
 test("a sidebar Workbench file open preserves the selection in the generated URL", async () => {
   const daemonId = DaemonIdSchema.parse("00000000-0000-4000-8000-000000000001");
   const first = LogicalProjectIdSchema.parse("00000000-0000-4000-8000-000000000002");
@@ -51,7 +47,7 @@ test("a sidebar Workbench file open preserves the selection in the generated URL
   const action: { current: FileActions | null } = { current: null };
   function Harness() {
     action.current = useFileActions({
-      policyFor: () => defaultPolicy, browseLocation: location, currentProjectId: location.projectId,
+      browseLocation: location, currentProjectId: location.projectId,
       defaultDaemon: null, selectedDaemon: null, logicalProjects: projects, route: current,
       hrefFor: route => navigator.href(route, current, "inherit"),
       onInvalidLocation: () => assert.fail("Valid file location rejected."),
@@ -67,43 +63,13 @@ test("a sidebar Workbench file open preserves the selection in the generated URL
   assert.deepEqual(navigator.fileLocationFor(reopened), location);
 });
 
-test("a file opens with its own folder's policy, not the policy of the route it was clicked from", async () => {
-  const daemonId = DaemonIdSchema.parse("00000000-0000-4000-8000-000000000001");
-  const fileFolder = { daemonId, projectId: ProjectIdSchema.parse("story-folder") };
-  const asked: Array<typeof fileFolder | null> = [];
-  const navigated: WorkbenchRoute[] = [];
-  const vscodeOpens: string[] = [];
-  const action: { current: FileActions | null } = { current: null };
-  function Harness() {
-    action.current = useFileActions({
-      hrefFor: () => undefined,
-      // The route's project defaults markdown to VS Code; only the file's folder says Workbench.
-      policyFor: location => {
-        asked.push(location);
-        return location?.projectId === fileFolder.projectId ? defaultPolicy : { ...defaultPolicy, openMarkdownFilesWith: "vscode" };
-      },
-      browseLocation: fileFolder, currentProjectId: fileFolder.projectId, logicalProjects: [],
-      defaultDaemon: { nativeFiles: { open: async ({ path }: { path: string }) => { vscodeOpens.push(path); return { ok: true }; } } } as WorkbenchDaemonClient,
-      selectedDaemon: null, onInvalidLocation: () => assert.fail("Valid file location rejected."),
-      navigateToRoute: route => { navigated.push(route); },
-      route: createProjectRoute("thread-owner"),
-    });
-    return null;
-  }
-  renderToStaticMarkup(createElement(Harness));
-  assert.equal(await action.current?.open({ path: "stories/ch01.md" }), true);
-  assert.deepEqual(asked, [fileFolder]);
-  assert.equal(navigated[0]?.filePath, "stories/ch01.md");
-  assert.deepEqual(vscodeOpens, []);
-});
-
-test("a file links exactly where a click opens it inside Workbench, and nowhere when it opens elsewhere", async () => {
+test("every project file links exactly where a click opens it inside Workbench; files outside projects link nowhere", async () => {
   const navigated: string[] = [];
   const action: { current: FileActions | null } = { current: null };
   const hrefOf = (route: WorkbenchRoute) => `/route/${route.projectId}/${route.filePath ?? ""}`;
   function Harness() {
     action.current = useFileActions({
-      policyFor: () => ({ ...defaultPolicy, openOtherFilesWith: "none" }), browseLocation: null, currentProjectId: "project",
+      browseLocation: null, currentProjectId: "project",
       defaultDaemon: { nativeFiles: { open: async () => ({ ok: true }) } } as unknown as WorkbenchDaemonClient,
       hrefFor: hrefOf, logicalProjects: [], navigateToRoute: route => { navigated.push(hrefOf(route)); },
       onInvalidLocation: () => undefined, route: createProjectRoute("project"), selectedDaemon: null,
@@ -113,24 +79,12 @@ test("a file links exactly where a click opens it inside Workbench, and nowhere 
   renderToStaticMarkup(createElement(Harness));
   const actions = action.current;
   assert.ok(actions);
-  const markdown = { path: "docs/a.md" };
-  const href = actions.href(markdown);
-  assert.equal(await actions.open(markdown), true);
-  assert.deepEqual([href], navigated);
-  for (const elsewhere of [{ path: "image.png" }, { absolutePath: "C:/outside/a.md", path: "a.md" }]) {
-    assert.equal(actions.href(elsewhere), undefined, JSON.stringify(elsewhere));
-  }
-  assert.equal(actions.href(markdown, { daemonId: "not-a-daemon-id", projectId: "project" }), undefined);
-});
-
-test("file-open policy routes each file kind by its own row and keeps absolute targets external", () => {
-  assert.equal(resolveFileOpenDestination({ path: "docs/a.md" }, defaultPolicy), "workbench");
-  assert.equal(resolveFileOpenDestination({ path: "icons/a.SVG" }, defaultPolicy), "workbench");
-  assert.equal(resolveFileOpenDestination({ path: "icons/a.svg" }, { ...defaultPolicy, openSvgFilesWith: "vscode" }), "vscode");
-  assert.equal(resolveFileOpenDestination({ path: "docs/a.md" }, { ...defaultPolicy, openSvgFilesWith: "vscode" }), "workbench");
-  assert.equal(resolveFileOpenDestination({ path: "image.png" }, defaultPolicy), "vscode");
-  assert.equal(resolveFileOpenDestination({ path: "image.png" }, { ...defaultPolicy, openOtherFilesWith: "none" }), null);
-  assert.equal(resolveFileOpenDestination({ absolutePath: "C:/external/a.svg", path: "a.svg" }, defaultPolicy), "vscode");
+  const files = [{ path: "docs/a.md" }, { path: "src/panel.ts" }];
+  const hrefs = files.map(file => actions.href(file));
+  for (const file of files) assert.equal(await actions.open(file), true);
+  assert.deepEqual(hrefs, navigated);
+  assert.equal(actions.href({ absolutePath: "C:/outside/a.md", path: "a.md" }), undefined);
+  assert.equal(actions.href(files[0]!, { daemonId: "not-a-daemon-id", projectId: "project" }), undefined);
 });
 
 test("file actions use the rendering panel owner across navigation and external opens", async () => {
@@ -153,7 +107,6 @@ test("file actions use the rendering panel owner across navigation and external 
   const action: { current: FileActions | null } = { current: null };
   function Harness() {
     action.current = useFileActions({
-      policyFor: () => defaultPolicy,
       browseLocation: null,
       currentProjectId: "browse-project",
       defaultDaemon,

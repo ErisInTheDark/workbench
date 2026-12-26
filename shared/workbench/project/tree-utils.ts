@@ -5,14 +5,14 @@
  * - isMarkdownFile: detect markdown file paths by extension. Keywords: markdown, extension, file type.
  * - isSvgFile: detect SVG file paths by extension.
  * - isTextLikeFile: detect text-editable file paths by extension or extensionless name. Keywords: text file, editable, extension, workbench.
- * - WorkbenchFileKind: file kinds with a dedicated Workbench view.
- * - getWorkbenchFileKind: classify a path into its Workbench view kind, or null when Workbench has none.
- * - isWorkbenchOpenableFile: detect files with a dedicated Workbench view. Keywords: openable, markdown, svg, file type, workbench.
+ * - WorkbenchFileKind: the Workbench view a file opens in: markdown, svg, raster image, or the code view for the rest.
+ * - getWorkbenchFileKind: classify a path into its Workbench view kind.
  * - isEnvironmentFile: detect `.env` and `.env.*` files edited from project settings.
  * - flattenProjectTreeFiles: list every project-relative file path in a nested tree. Keywords: tree traversal, file mention, flatten.
  * - getFirstFile: find the first file path in a nested tree that matches an optional predicate. Keywords: tree traversal, first match, recursion, file selection.
  */
 
+import { imageMimeTypeForPath } from "../../http/image-paths.ts";
 import type { TreeNode } from "../../types.ts";
 
 export function treeContainsFilePath(nodes: TreeNode[], filePath: string): boolean {
@@ -51,16 +51,13 @@ export function isTextLikeFile(filePath: string) {
   return /\.(?:md|txt|json|js|mjs|cjs|css|html|yml|yaml|toml|gitignore)$/i.test(filePath) || !/\.[a-z0-9]+$/i.test(filePath);
 }
 
-export type WorkbenchFileKind = "markdown" | "svg";
+export type WorkbenchFileKind = "markdown" | "svg" | "image" | "code";
 
-export function getWorkbenchFileKind(filePath: string): WorkbenchFileKind | null {
+export function getWorkbenchFileKind(filePath: string): WorkbenchFileKind {
   if (isMarkdownFile(filePath)) return "markdown";
   if (isSvgFile(filePath)) return "svg";
-  return null;
-}
-
-export function isWorkbenchOpenableFile(filePath: string) {
-  return getWorkbenchFileKind(filePath) !== null;
+  if (imageMimeTypeForPath(filePath)) return "image";
+  return "code";
 }
 
 export function isEnvironmentFile(filePath: string) {

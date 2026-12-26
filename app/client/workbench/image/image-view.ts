@@ -1,19 +1,19 @@
 /*
  * Exports:
- * - LightboxView: an open lightbox image's zoom and pan, relative to the image fitted inside the viewport.
- * - LightboxBounds: the viewport and the fitted (unzoomed) image size a view is clamped against.
- * - LightboxView namespace: zoom in or out anchored at a point, free panning that never loses the image, and the click toggle back to fitted.
+ * - ImageView: a shown image's zoom and pan, relative to the image fitted inside its stage.
+ * - ImageBounds: the stage and the fitted (unzoomed) image size a view is clamped against.
+ * - ImageView namespace: zoom in or out anchored at a point, free panning that never loses the image, and the click toggle back to fitted.
  */
 
 interface Size { width: number; height: number }
 interface Point { x: number; y: number }
 
-/** `scale` multiplies the fitted image; `x`/`y` move its centre away from the viewport centre, in screen pixels. */
-export interface LightboxView { scale: number; x: number; y: number }
+/** `scale` multiplies the fitted image; `x`/`y` move its centre away from the stage centre, in screen pixels. */
+export interface ImageView { scale: number; x: number; y: number }
 
-export interface LightboxBounds { viewport: Size; image: Size }
+export interface ImageBounds { viewport: Size; image: Size }
 
-export namespace LightboxView {
+export namespace ImageView {
   /** Zooming out shrinks below the fitted size, so large images can be seen with room around them. */
   export const MIN_SCALE = 0.1;
   export const MAX_SCALE = 8;
@@ -24,7 +24,7 @@ export namespace LightboxView {
   /** How much of the image a pan always leaves on screen, so it can be grabbed back. */
   export const KEEP_VISIBLE_PX = 48;
 
-  export const fitted: LightboxView = { scale: 1, x: 0, y: 0 };
+  export const fitted: ImageView = { scale: 1, x: 0, y: 0 };
 
   /** `|| 0` folds the -0 a zero edge yields back to 0. */
   function limit(value: number, edge: number) {
@@ -32,7 +32,7 @@ export namespace LightboxView {
   }
 
   /** The image pans freely and stops only where less than `KEEP_VISIBLE_PX` of it would remain on screen. */
-  export function clamp(view: LightboxView, bounds: LightboxBounds): LightboxView {
+  export function clamp(view: ImageView, bounds: ImageBounds): ImageView {
     const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, view.scale));
     const edge = (image: number, viewport: number) => Math.max(0, (image * scale + viewport) / 2 - Math.min(KEEP_VISIBLE_PX, image * scale));
     const edgeX = edge(bounds.image.width, bounds.viewport.width);
@@ -40,23 +40,23 @@ export namespace LightboxView {
     return { scale, x: limit(view.x, edgeX), y: limit(view.y, edgeY) };
   }
 
-  /** Scale by `factor` keeping the image pixel under `point` (relative to the viewport centre) where it is. */
-  export function zoomAt(view: LightboxView, factor: number, point: Point, bounds: LightboxBounds): LightboxView {
+  /** Scale by `factor` keeping the image pixel under `point` (relative to the stage centre) where it is. */
+  export function zoomAt(view: ImageView, factor: number, point: Point, bounds: ImageBounds): ImageView {
     const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, view.scale * factor));
     const ratio = scale / view.scale;
     return clamp({ scale, x: point.x - (point.x - view.x) * ratio, y: point.y - (point.y - view.y) * ratio }, bounds);
   }
 
-  export function panBy(view: LightboxView, delta: Point, bounds: LightboxBounds): LightboxView {
+  export function panBy(view: ImageView, delta: Point, bounds: ImageBounds): ImageView {
     return clamp({ ...view, x: view.x + delta.x, y: view.y + delta.y }, bounds);
   }
 
-  export function isFitted(view: LightboxView) {
+  export function isFitted(view: ImageView) {
     return view.scale === fitted.scale && view.x === 0 && view.y === 0;
   }
 
   /** A click on the fitted image zooms into the clicked spot; any other view returns to fitted. */
-  export function toggleAt(view: LightboxView, point: Point, bounds: LightboxBounds): LightboxView {
+  export function toggleAt(view: ImageView, point: Point, bounds: ImageBounds): ImageView {
     return isFitted(view) ? zoomAt(view, CLICK_SCALE, point, bounds) : fitted;
   }
 }

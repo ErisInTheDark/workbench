@@ -62,6 +62,7 @@ function createRouter(events: string[], failurePath: string | null = null, urls:
       ...projects,
       handleIconHttpRequest: controller("project-icon").handleHttpRequest,
     },
+    projectFiles: { handleImageHttpRequest: controller("project-image").handleHttpRequest },
     projectSnapshot,
     threadGit: controller("thread-git"),
     transcriptAssets: controller("transcript-assets"),

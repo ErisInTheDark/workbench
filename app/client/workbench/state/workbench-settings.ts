@@ -44,15 +44,11 @@ import { getWorkbenchHomeFolderKey } from "workbench-shared/workbench/thread/hom
 import {
   WORKBENCH_SETTING_DEFINITIONS,
   type WorkbenchEditorFontFamily,
-  type WorkbenchFileOpenPolicy,
-  type WorkbenchFileOpenSettingKey,
   type WorkbenchGlobalSettings,
-  type WorkbenchOtherFileOpenDestination,
   type WorkbenchProjectSettingKey,
   type WorkbenchSettingKey,
   type WorkbenchTheme,
   type WorkbenchThreadAnimationStyle,
-  type WorkbenchViewableFileOpenDestination,
   USER_NAME_MAX_LENGTH,
 } from "workbench-shared/workbench/settings/workbench-setting-definitions";
 
@@ -66,7 +62,6 @@ import WorkbenchClientStateController from "./WorkbenchClientStateController";
 export {
   WORKBENCH_SETTING_DEFINITIONS,
   type WorkbenchEditorFontFamily,
-  type WorkbenchFileOpenPolicy,
   type WorkbenchGlobalSettings,
   type WorkbenchProjectSettingKey,
   type WorkbenchSettingDefinition,
@@ -135,25 +130,6 @@ function normalizeEditorFontFamily(value: unknown): WorkbenchEditorFontFamily {
   return value === "serif" || value === "mono" ? value : "sans";
 }
 
-function normalizeViewableFileOpen(value: unknown): WorkbenchViewableFileOpenDestination {
-  return value === "vscode" ? "vscode" : "workbench";
-}
-
-function normalizeOtherFileOpen(value: unknown): WorkbenchOtherFileOpenDestination {
-  return value === "none" ? "none" : "vscode";
-}
-
-/** The single `fileOpenBehavior` policy predates per-kind rows; each kind falls back to it until written. */
-function legacyFileOpenPolicy(value: unknown): WorkbenchFileOpenPolicy | null {
-  if (value !== "workbench" && value !== "workbench-or-vscode" && value !== "vscode") return null;
-  const viewable = value === "vscode" ? "vscode" : "workbench";
-  return {
-    openMarkdownFilesWith: viewable,
-    openOtherFilesWith: value === "workbench" ? "none" : "vscode",
-    openSvgFilesWith: viewable,
-  };
-}
-
 function normalizeGitPeerSyncMode(value: unknown): WorkbenchGlobalSettings["gitPeerSyncMode"] {
   return value === "rebase" ? "rebase" : "merge";
 }
@@ -174,7 +150,6 @@ function normalizeThreadDetailsHidden(value: unknown): readonly ThreadDetailHidd
 
 function normalizeGlobalWorkbenchSettings(value: unknown): WorkbenchGlobalSettings {
   const candidate = isRecord(value) ? value : {};
-  const legacy = legacyFileOpenPolicy(candidate.fileOpenBehavior);
   return {
     agentNames: candidate.agentNames === "tooltips" ? "tooltips" : "prominent",
     composerSpellCheck: typeof candidate.composerSpellCheck === "boolean" ? candidate.composerSpellCheck : false,
@@ -183,11 +158,7 @@ function normalizeGlobalWorkbenchSettings(value: unknown): WorkbenchGlobalSettin
     editorFontSize: clampEditorFontSize(candidate.editorFontSize),
     editorSpellCheck: typeof candidate.editorSpellCheck === "boolean" ? candidate.editorSpellCheck : false,
     markTags: normalizeMarkTags(candidate.markTags),
-    openMarkdownFilesWith: normalizeViewableFileOpen(candidate.openMarkdownFilesWith ?? legacy?.openMarkdownFilesWith),
-    openOtherFilesWith: normalizeOtherFileOpen(candidate.openOtherFilesWith ?? legacy?.openOtherFilesWith),
-    openSvgFilesWith: normalizeViewableFileOpen(candidate.openSvgFilesWith ?? legacy?.openSvgFilesWith),
     gitPeerSyncMode: normalizeGitPeerSyncMode(candidate.gitPeerSyncMode),
-    showUnopenableFiles: typeof candidate.showUnopenableFiles === "boolean" ? candidate.showUnopenableFiles : false,
     sidebarFolderHeader: candidate.sidebarFolderHeader === "heading" ? "heading" : "row",
     theme: normalizeTheme(candidate.theme),
     threadAnimationStyle: normalizeThreadAnimationStyle(candidate.threadAnimationStyle),
@@ -216,11 +187,6 @@ function normalizeProjectOverride<K extends WorkbenchProjectSettingKey>(
       return { enabled, value: normalizeTheme(candidate.value) } as WorkbenchProjectSettingOverride<K>;
     case "editorFontFamily":
       return { enabled, value: normalizeEditorFontFamily(candidate.value) } as WorkbenchProjectSettingOverride<K>;
-    case "openMarkdownFilesWith":
-    case "openSvgFilesWith":
-      return { enabled, value: normalizeViewableFileOpen(candidate.value ?? defaultValue) } as WorkbenchProjectSettingOverride<K>;
-    case "openOtherFilesWith":
-      return { enabled, value: normalizeOtherFileOpen(candidate.value ?? defaultValue) } as WorkbenchProjectSettingOverride<K>;
     case "editorFontSize":
       return { enabled, value: clampEditorFontSize(candidate.value) } as WorkbenchProjectSettingOverride<K>;
     case "userName":
@@ -229,7 +195,6 @@ function normalizeProjectOverride<K extends WorkbenchProjectSettingKey>(
       return { enabled, value: normalizeMarkTags(candidate.value) } as WorkbenchProjectSettingOverride<K>;
     case "editorSpellCheck":
     case "composerSpellCheck":
-    case "showUnopenableFiles":
     case "threadCodeBlockWrap":
     case "threadCodeDetails":
       return {
@@ -248,11 +213,7 @@ export function createDefaultGlobalWorkbenchSettings(): WorkbenchGlobalSettings 
     editorFontSize: DEFAULT_EDITOR_FONT_SIZE,
     editorSpellCheck: false,
     markTags: DEFAULT_MARK_TAGS,
-    openMarkdownFilesWith: "workbench",
-    openOtherFilesWith: "vscode",
-    openSvgFilesWith: "workbench",
     gitPeerSyncMode: "merge",
-    showUnopenableFiles: false,
     sidebarFolderHeader: "row",
     theme: "default",
     threadAnimationStyle: "soft",
@@ -274,11 +235,7 @@ export function createDefaultProjectWorkbenchSettings(): WorkbenchProjectSetting
     editorFontSize: { enabled: false, value: globalDefaults.editorFontSize },
     editorSpellCheck: { enabled: false, value: globalDefaults.editorSpellCheck },
     markTags: { enabled: false, value: globalDefaults.markTags },
-    openMarkdownFilesWith: { enabled: false, value: globalDefaults.openMarkdownFilesWith },
-    openOtherFilesWith: { enabled: false, value: globalDefaults.openOtherFilesWith },
-    openSvgFilesWith: { enabled: false, value: globalDefaults.openSvgFilesWith },
     gitPeerSyncMode: { enabled: false, value: globalDefaults.gitPeerSyncMode },
-    showUnopenableFiles: { enabled: false, value: globalDefaults.showUnopenableFiles },
     theme: { enabled: false, value: globalDefaults.theme },
     threadCodeBlockWrap: { enabled: false, value: globalDefaults.threadCodeBlockWrap },
     threadCodeDetails: { enabled: false, value: globalDefaults.threadCodeDetails },
@@ -390,21 +347,13 @@ export async function writeGlobalWorkbenchSetting<K extends WorkbenchSettingKey>
 }
 
 function normalizePreferenceOverrides(candidate: Record<string, unknown>): WorkbenchProjectSettings {
-  const legacyOverride = isRecord(candidate.fileOpenBehavior) ? candidate.fileOpenBehavior : null;
-  const legacy = legacyFileOpenPolicy(legacyOverride?.value);
-  const fileOpenOverride = <K extends WorkbenchFileOpenSettingKey>(key: K) => normalizeProjectOverride(key,
-    candidate[key] ?? (legacy ? { enabled: legacyOverride?.enabled, value: legacy[key] } : undefined));
   return {
     composerSpellCheck: normalizeProjectOverride("composerSpellCheck", candidate.composerSpellCheck),
     editorFontFamily: normalizeProjectOverride("editorFontFamily", candidate.editorFontFamily),
     editorFontSize: normalizeProjectOverride("editorFontSize", candidate.editorFontSize),
     editorSpellCheck: normalizeProjectOverride("editorSpellCheck", candidate.editorSpellCheck),
     markTags: normalizeProjectOverride("markTags", candidate.markTags),
-    openMarkdownFilesWith: fileOpenOverride("openMarkdownFilesWith"),
-    openOtherFilesWith: fileOpenOverride("openOtherFilesWith"),
-    openSvgFilesWith: fileOpenOverride("openSvgFilesWith"),
     gitPeerSyncMode: normalizeProjectOverride("gitPeerSyncMode", candidate.gitPeerSyncMode),
-    showUnopenableFiles: normalizeProjectOverride("showUnopenableFiles", candidate.showUnopenableFiles),
     theme: normalizeProjectOverride("theme", candidate.theme),
     threadCodeBlockWrap: normalizeProjectOverride("threadCodeBlockWrap", candidate.threadCodeBlockWrap),
     threadCodeDetails: normalizeProjectOverride("threadCodeDetails", candidate.threadCodeDetails),
@@ -553,11 +502,7 @@ export function resolveWorkbenchSettings(
     editorFontSize: projectSettings.editorFontSize.enabled ? projectSettings.editorFontSize.value : globalSettings.editorFontSize,
     editorSpellCheck: projectSettings.editorSpellCheck.enabled ? projectSettings.editorSpellCheck.value : globalSettings.editorSpellCheck,
     markTags: projectSettings.markTags.enabled ? projectSettings.markTags.value : globalSettings.markTags,
-    openMarkdownFilesWith: projectSettings.openMarkdownFilesWith.enabled ? projectSettings.openMarkdownFilesWith.value : globalSettings.openMarkdownFilesWith,
-    openOtherFilesWith: projectSettings.openOtherFilesWith.enabled ? projectSettings.openOtherFilesWith.value : globalSettings.openOtherFilesWith,
-    openSvgFilesWith: projectSettings.openSvgFilesWith.enabled ? projectSettings.openSvgFilesWith.value : globalSettings.openSvgFilesWith,
     gitPeerSyncMode: projectSettings.gitPeerSyncMode.enabled ? projectSettings.gitPeerSyncMode.value : globalSettings.gitPeerSyncMode,
-    showUnopenableFiles: projectSettings.showUnopenableFiles.enabled ? projectSettings.showUnopenableFiles.value : globalSettings.showUnopenableFiles,
     sidebarFolderHeader: globalSettings.sidebarFolderHeader,
     theme: projectSettings.theme.enabled ? projectSettings.theme.value : globalSettings.theme,
     threadAnimationStyle: globalSettings.threadAnimationStyle,

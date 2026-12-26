@@ -5,7 +5,7 @@
  * - FileActions: open a file, or the href it opens at inside Workbench for a real link.
  * - FileActionContext: share one set of file actions without DOM delegation.
  * - FileScopeContext: identify the project and daemon owning rendered file controls.
- * - useFileActions: route file opens and links through the per-file-kind Workbench or VS Code policy of the file's own folder; stable actions.
+ * - useFileActions: open project files in Workbench (`navigateToRoute` decides where: a thread's dock or the main pane) and files outside every project in VS Code, or give a link's href; stable actions.
  * - useFile: derive file-pill display, its owner-scoped open action and its link href.
  * - resolveFileOpenDestination: choose the destination for a file target.
  * - resolveWorkbenchFileRoute: route a file through its concrete project owner.
@@ -23,12 +23,7 @@ import {
 } from "workbench-shared/workbench/navigation/workbench-route";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import { ProjectLocationReferenceSchema } from "workbench-shared/workbench/project/project-location";
-import { getWorkbenchFileKind } from "workbench-shared/workbench/project/tree-utils";
 import type { WorkbenchFileOpenTarget, WorkbenchLogicalProject } from "workbench-shared/types";
-import {
-  WORKBENCH_FILE_OPEN_SETTING_KEYS,
-  type WorkbenchFileOpenPolicy,
-} from "workbench-shared/workbench/settings/workbench-setting-definitions";
 import {
   getProjectFilePathDisplay,
   type ProjectFilePathDisplayOptions,
@@ -44,7 +39,7 @@ export type FileOpenAction = (target: WorkbenchFileOpenTarget, scope?: FileScope
 
 export interface FileActions {
   open: FileOpenAction;
-  /** Where the file opens inside Workbench, for a real link; undefined when it opens in VS Code or not at all. */
+  /** Where the file opens inside Workbench, for a real link; undefined when it opens in VS Code. */
   href: (target: WorkbenchFileOpenTarget, scope?: FileScope | null) => string | undefined;
 }
 
@@ -52,20 +47,15 @@ export const FileActionContext = createContext<FileActions | null>(null);
 
 type FileDestination =
   | { kind: "invalid" }
-  | { kind: "none" }
   /** `shown`: the route already shows it, so opening does nothing, but a link still points there. */
   | { kind: "shown"; route: WorkbenchRoute }
   | { kind: "workbench"; route: WorkbenchRoute }
   | { kind: "vscode"; projectId: string };
 export const FileScopeContext = createContext<FileScope | null>(null);
 
-export function resolveFileOpenDestination(
-  target: Pick<WorkbenchFileOpenTarget, "absolutePath" | "path">,
-  policy: WorkbenchFileOpenPolicy,
-): "workbench" | "vscode" | null {
-  if (target.absolutePath) return "vscode";
-  const destination = policy[WORKBENCH_FILE_OPEN_SETTING_KEYS[getWorkbenchFileKind(target.path) ?? "other"]];
-  return destination === "none" ? null : destination;
+/** Project files open in Workbench; files outside every project open in the external editor. */
+export function resolveFileOpenDestination(target: Pick<WorkbenchFileOpenTarget, "absolutePath">): "workbench" | "vscode" {
+  return target.absolutePath ? "vscode" : "workbench";
 }
 
 export function resolveWorkbenchFileRoute({
@@ -98,7 +88,6 @@ export function resolveWorkbenchFileRoute({
 }
 
 export function useFileActions({
-  policyFor,
   browseLocation,
   currentProjectId,
   defaultDaemon,
@@ -109,8 +98,6 @@ export function useFileActions({
   route,
   selectedDaemon,
 }: {
-  /** The open policy of the folder a file lives in; project overrides belong to the file, not the route showing it. */
-  policyFor: (location: ProjectLocationReference | null) => WorkbenchFileOpenPolicy;
   browseLocation: ProjectLocationReference | null;
   currentProjectId: string | null;
   defaultDaemon: WorkbenchDaemonClient | null;
@@ -130,9 +117,7 @@ export function useFileActions({
     const parsedLocation = locationValue ? ProjectLocationReferenceSchema.safeParse(locationValue) : null;
     if (parsedLocation && !parsedLocation.success) return { kind: "invalid" };
     const location = parsedLocation?.data ?? browseLocation;
-    const destination = resolveFileOpenDestination(target, policyFor(location));
-    if (!destination) return { kind: "none" };
-    if (destination === "vscode") return { kind: "vscode", projectId };
+    if (resolveFileOpenDestination(target) === "vscode") return { kind: "vscode", projectId };
     const shown = route.view === "file" && target.path === route.filePath
       && (route.logical?.location?.daemonId ?? null) === (location?.daemonId ?? null)
       && (route.logical?.location?.projectId ?? route.projectId) === projectId;
@@ -152,7 +137,6 @@ export function useFileActions({
       onInvalidLocation();
       return false;
     }
-    if (destination.kind === "none") return false;
     if (destination.kind === "shown") return true;
     if (destination.kind === "workbench") {
       navigateToRoute(destination.route);

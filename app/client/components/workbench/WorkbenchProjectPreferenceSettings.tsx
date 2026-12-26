@@ -13,8 +13,7 @@ import WorkbenchSettingsPreferences from "./WorkbenchSettingsPreferences";
 import WorkbenchSettingsRadioTable from "./WorkbenchSettingsRadioTable";
 
 const PROJECT_SETTING_KEYS = [
-  "userName", "editorFontFamily", "editorSpellCheck", "composerSpellCheck",
-  "openMarkdownFilesWith", "openSvgFilesWith", "openOtherFilesWith", "showUnopenableFiles", "markTags",
+  "userName", "editorFontFamily", "editorSpellCheck", "composerSpellCheck", "markTags",
 ] as const satisfies readonly WorkbenchSettingKey[];
 
 type Project = { id: LogicalProjectId; label: string; iconProject: WorkbenchLogicalProject };
@@ -25,9 +24,6 @@ function PreferenceSet({ projectId, onError }: { projectId: LogicalProjectId | n
     <WorkbenchSettingsRadioTable keys={["editorFontFamily"]} logicalProjectId={projectId} onError={onError} />
     <WorkbenchSettingsPreferences keys={["editorSpellCheck", "composerSpellCheck"]} logicalProjectId={projectId} onError={onError} />
     <WorkbenchSettingsPreferences keys={["markTags"]} logicalProjectId={projectId} onError={onError} />
-    <WorkbenchSettingsRadioTable title="Open files with" description="Where file links and explorer clicks open, by file type."
-      keys={["openMarkdownFilesWith", "openSvgFilesWith", "openOtherFilesWith"]} logicalProjectId={projectId} onError={onError} />
-    <WorkbenchSettingsPreferences keys={["showUnopenableFiles"]} logicalProjectId={projectId} onError={onError} />
   </>;
 }
 
