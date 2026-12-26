@@ -1,4 +1,4 @@
-/* No production exports. Protect vis session snapshots, render-in-flight publication, coalesced re-renders, CSS failures keeping the last render, build contexts, synced control state, browser checks and their grades since the user's last answer, ending and resuming. */
+/* No production exports. Protect vis session snapshots, render-in-flight publication, coalesced re-renders, CSS failures keeping the last render, build contexts, synced control state and what a read drops from it, browser checks and their grades since the user's last answer, ending and resuming. */
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -6,6 +6,7 @@ import test, { type TestContext } from "node:test";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import { visLockId, type VisControls } from "workbench-shared/workbench/vis/vis-contract";
 import type { ThreadVisCommand, ThreadVisResult, ThreadVisStoredSession } from "../database/vis/WorkbenchThreadVisStore";
+import type { VisPage } from "workbench-shared/workbench/vis/vis-sheet";
 import type { VisGradeOutcome } from "./WorkbenchVisBrowse";
 import WorkbenchVisController from "./WorkbenchVisController";
 import WorkbenchComponentsController from "../skills/WorkbenchComponentsController";
@@ -58,6 +59,12 @@ async function fixture(context: TestContext) {
         return { sessions: [live], snapshot: null };
       }
       case "readControls": return { sessions: [], snapshot: null, controls: controls.get(`${command.threadId}:${command.path}`) ?? {} };
+      case "pruneControls": {
+        const key = `${command.threadId}:${command.path}`;
+        const kept = Object.entries(controls.get(key) ?? {}).filter(([id]) => !command.drop.includes(id)).map(([id, value]) => [id, command.set[id] ?? value]);
+        controls.set(key, Object.fromEntries(kept));
+        return { sessions: [], snapshot: null, controls: controls.get(key) };
+      }
       case "readSnapshot": {
         const stored = sessions.get(command.sessionId);
         const captured = snapshots.get(`${command.sessionId}:${command.snapshotKind}`);
@@ -95,7 +102,13 @@ async function fixture(context: TestContext) {
     stopFailure: null as Error | null,
     /** The page's grade on the next screenshots; null pages are not graded. */
     grade: null as VisGradeOutcome | null,
-    open: (target: { sessionId: string }) => settle(shown(target.sessionId).then(document => { browse.calls.push(`open ${document}`); })),
+    /** The full page's report on a read; null: a page reading every stored control. */
+    page: null as VisPage | null,
+    present: async (target: { sessionId: string }): Promise<VisPage> => {
+      const served = await current!.serve(target.sessionId, "live");
+      return browse.page ?? { stories: [], read: Object.keys(served?.controls ?? {}), errors: [] };
+    },
+    open:(target: { sessionId: string }) => settle(shown(target.sessionId).then(document => { browse.calls.push(`open ${document}`); })),
     inspect: async (target: { sessionId: string }, kind: "snapshot" | "screenshot") => {
       const document = await shown(target.sessionId);
       browse.calls.push(`${kind} ${document}`);
@@ -458,10 +471,38 @@ test("control changes are JSON from a live session, reach every frame of it, and
   await published;
   await Promise.all(f.browse.pending);
   assert.deepEqual([f.browse.calls.at(-1), f.browse.controls.at(-1)], ["refresh <p>x</p>", { tab: "\"card\"" }], "a reload in the agent's browser sees the user's state");
-  assert.deepEqual(await controller.readControls(target), { path: "mock.html", live: true, controls: { tab: "\"card\"" } });
+  assert.deepEqual(await controller.readControls(target), { path: "mock.html", live: true, controls: { tab: "\"card\"" }, dropped: 0 });
   await controller.inspect(target, "screenshot");
   assert.deepEqual(f.browse.controls.at(-1), { tab: "\"card\"" }, "the agent's browser sees the user's state");
   await assert.rejects(controller.setControl("thread", "00000000-0000-4000-8000-000000000000", "tab", "1"), /no longer live/u);
+  controller.dispose();
+});
+
+test("a read drops state the page no longer reads and tells every frame, but keeps it all while a build failed", async context => {
+  const f = await fixture(context);
+  await writeFile(path.join(f.root, ".wb.json"), CONFIG);
+  await writeFile(f.file, `<link rel="workbench-css"><p>styled</p>`);
+  const controller = f.create();
+  const { sessionId } = await f.start(controller);
+  const target = { threadId: "thread", cwd: f.root, rootPath: f.root, path: "mock.html" };
+  await controller.setControl("thread", sessionId, "tab", "\"card\"");
+  await controller.setControl("thread", sessionId, visLockId("baked"), "true");
+  assert.equal((await controller.readControls(target)).dropped, 0, "a page reading both keeps both");
+
+  f.browse.page = { stories: [], read: ["tab"], errors: [] };
+  f.css.next = { exitCode: 1, stdout: "", stderr: "broken" };
+  const failed = until(controller, session => !session.rendering && session.failure !== null);
+  [...f.watchers.values()][0]!();
+  await failed;
+  assert.equal((await controller.readControls(target)).dropped, 0, "a failed build still shows an older page");
+
+  f.css.next = { exitCode: 0, stdout: ".a{}", stderr: "" };
+  const fixed = until(controller, session => !session.rendering && session.failure === null);
+  [...f.watchers.values()][0]!();
+  await fixed;
+  const published = until(controller, session => !(visLockId("baked") in session.controls));
+  assert.deepEqual(await controller.readControls(target), { path: "mock.html", live: true, controls: { tab: "\"card\"" }, dropped: 1 });
+  await published;
   controller.dispose();
 });
 

@@ -7,8 +7,9 @@
  * - default Story: one user story of a mockup, one per page: a heading (whose title the user drags into notes as a
  *   reference) between previous and next buttons and a story picker, its collapsible design questions, tuning sliders and
  *   Demo · state tabs, then its edge-to-edge preview; `side` puts all of those in a column right of the preview. Agent
- *   checks see every story at once; a sheet frame sees only its focused one's preview. Each story's section carries what
- *   agent sheets vary: its questions' options and its states.
+ *   checks see every story at once; a sheet frame sees only its focused one's preview; other pages keep the stories they
+ *   don't show mounted as hidden controls. Each story's section carries what agent sheets vary: its questions' options and
+ *   its states. Its preview is preview content (VisPreviewContext).
  */
 import { Children, Fragment, isValidElement, useLayoutEffect, type ReactNode } from "react";
 import Disclosure from "../ui/Disclosure";
@@ -17,7 +18,8 @@ import PrimaryButton from "../ui/PrimaryButton";
 import Tabs, { Tab } from "../ui/Tabs";
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon } from "../workbench/workbench-icons";
 import { QuestionGroup, questionIds, questionOptions, useLockedCount } from "./Question";
-import { isAgentCheck, useVisState, visFocus, visReferenceDragProps } from "./vis-bridge";
+import { useControlState } from "../ui/control-state";
+import { isAgentCheck, visFocus, VisPreviewContext, visReferenceDragProps } from "./vis-bridge";
 import { useVisGradeStage } from "./vis-grade";
 import { VIS_STORY_CONTROL_ID, visStoryViewId } from "workbench-shared/workbench/vis/vis-contract";
 import { currentVisStory, registerVisStory, stepVisStory, useVisStories } from "./vis-stories";
@@ -74,7 +76,7 @@ function StoryQuestions({ id, kind, layout, questions }: {
   layout: "row" | "stack";
   questions: ReactNode;
 }) {
-  const [open, setOpen] = useVisState(`story-${kind}:${id}`, kind === "questions");
+  const [open, setOpen] = useControlState(`story-${kind}:${id}`, kind === "questions");
   const ids = questionIds(questions);
   const count = tally(kind === "questions" ? "question" : "slider", ids.length, useLockedCount(ids));
   const heading = kind === "tuning" ? `tuning · ${count}` : count;
@@ -99,7 +101,7 @@ function StoryQuestions({ id, kind, layout, questions }: {
 /** Previous and next, then a list of every story; drawn only once the vis has more than one story to move between. */
 function StoryPager({ current, children }: { current: string; children: ReactNode }) {
   const stories = useVisStories();
-  const [, setStory] = useVisState<string | null>(VIS_STORY_CONTROL_ID, null);
+  const [, setStory] = useControlState<string | null>(VIS_STORY_CONTROL_ID, null);
   if (stories.length < 2) return <div className="min-w-0">{children}</div>;
   const step = (delta: number) => setStory(stepVisStory(stories, current, delta));
   return (
@@ -124,7 +126,7 @@ function StoryPager({ current, children }: { current: string; children: ReactNod
 
 /** The state the synced view tab names, or null for the demo; a stored name no state has any more shows the demo. */
 function useStoryState(id: string, states: readonly StoryState[]) {
-  const [view, setView] = useVisState<string | null>(visStoryViewId(id), null);
+  const [view, setView] = useControlState<string | null>(visStoryViewId(id), null);
   return { state: states.find(candidate => candidate.name === view) ?? null, setView };
 }
 
@@ -148,11 +150,15 @@ function StoryStage({ children, className, id, states, title }: {
   children: ReactNode; className: string; id: string; states: readonly StoryState[]; title: string;
 }) {
   const { state } = useStoryState(id, states);
-  if (!state) return <FramedStage className={className} name={title}>{children}</FramedStage>;
+  const preview = `the preview of story ${JSON.stringify(title)}${state ? ` (state ${JSON.stringify(state.name)})` : ""}`;
   return (
-    <FramedStage act={state.render === undefined ? state.act : undefined} className={className} inert key={state.name} name={title}>
-      {state.render === undefined ? children : state.render}
-    </FramedStage>
+    <VisPreviewContext value={preview}>
+      {state ? (
+        <FramedStage act={state.render === undefined ? state.act : undefined} className={className} inert key={state.name} name={title}>
+          {state.render === undefined ? children : state.render}
+        </FramedStage>
+      ) : <FramedStage className={className} name={title}>{children}</FramedStage>}
+    </VisPreviewContext>
   );
 }
 
@@ -176,12 +182,22 @@ export default function Story({ children, description, id, layout = "stack", que
   const storyId = id ?? title;
   useLayoutEffect(() => registerVisStory({ id: storyId, title }), [storyId, title]);
   const stories = useVisStories();
-  const [stored] = useVisState<string | null>(VIS_STORY_CONTROL_ID, null);
+  const [stored] = useControlState<string | null>(VIS_STORY_CONTROL_ID, null);
   const focus = visFocus();
   const current = focus ?? currentVisStory(stories, stored);
-  // An agent's whole-page check stacks every story, so its grade and its sheet layout see all of them.
-  if (current !== storyId && !(isAgentCheck() && focus === null)) return null;
   const views = states ?? [];
+  // An agent's whole-page check stacks every story, so its grade and its sheet layout see all of them. Elsewhere a story
+  // not shown keeps its controls mounted, hidden, so every page reads every control it has; a sheet frame draws only its own.
+  if (current !== storyId && !(isAgentCheck() && focus === null)) {
+    if (focus !== null) return null;
+    return (
+      <div hidden>
+        {questions ? <StoryQuestions id={storyId} kind="questions" layout="stack" questions={questions} /> : null}
+        {tuning ? <StoryQuestions id={storyId} kind="tuning" layout="row" questions={tuning} /> : null}
+        {views.length ? <StoryViewTabs id={storyId} states={views} /> : null}
+      </div>
+    );
+  }
   // A sheet frame judges one moment of the preview, so it draws nothing else.
   if (focus === storyId) return <StoryStage className="" id={storyId} states={views} title={title}>{children}</StoryStage>;
 

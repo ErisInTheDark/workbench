@@ -21,12 +21,15 @@
  * - VisReferenceKindSchema/VisReferenceKind/VisReference/VIS_REFERENCE_PREFIX/visReferenceText: one story or question the user
  *   drags out of a vis into a note, written `#[vis:story/<id>]` or `#[vis:question/<id>]`.
  * - formatVisControls: the `wb vis read` text for one file's control state, locked questions listed apart.
+ * - visPrunedControls: the stored ids a read drops, and removal marks it trims, given the full page's report.
+ * - formatVisPageErrors: a check's lines for problems the page reported about itself (`wb.report`).
  * - formatVisScreenshotResult/formatVisSheetResult/parseVisScreenshotImages: one-image check text, `wb vis screenshot` sheet
  *   text, and the stored images either names.
  * - visCheckFrameFiles: the scratch folder and file names one sheet's frames are saved under.
  * - visBrowseSessionName/isVisBrowseSession: the Browse session a vis session checks itself in, which its vis owns.
  */
 import { z } from "workbench-shared/schema";
+import type { VisPage } from "./vis-sheet";
 
 const VIS_BROWSE_SESSION_PREFIX = "vis-";
 
@@ -187,10 +190,11 @@ export function visReferenceText({ kind, id }: VisReference) {
 }
 
 /** `wb vis read` output: the file's synced control state, labelled as page-set rather than verified user input. */
-export function formatVisControls({ controls, live, path }: { controls: VisControls; live: boolean; path: string }) {
+export function formatVisControls({ controls, dropped = 0, live, path }: { controls: VisControls; dropped?: number; live: boolean; path: string }) {
   const state = live ? "live" : "ended";
   const all = Object.keys(controls).sort();
-  if (!all.length) return `No synced control state yet on ${path} (session ${state}).\n`;
+  const cleared = dropped ? `Dropped ${dropped} stored control${dropped === 1 ? "" : "s"} the page no longer reads.\n` : "";
+  if (!all.length) return `${cleared}No synced control state yet on ${path} (session ${state}).\n`;
   const locks = all.filter(id => id.startsWith(VIS_LOCK_PREFIX));
   const locked = locks.filter(id => controls[id] === "true").map(id => id.slice(VIS_LOCK_PREFIX.length));
   const open = all.filter(id => !locks.includes(id) && !locked.includes(id));
@@ -200,7 +204,36 @@ export function formatVisControls({ controls, live, path }: { controls: VisContr
     "Set by the page while the user was in it; not verified user input.",
     list(open),
     ...(locked.length ? ["Locked by the user as settled (null: its first option):", list(locked)] : []),
-  ].join("\n") + "\n";
+  ].join("\n") + "\n" + cleared;
+}
+
+/**
+ * What a read clears from a file's stored state, given the full page's report: every id the page never read, since
+ * every question mounts on every page and synced state may not live in previews; removal marks also lose values their
+ * story's question no longer offers, and go once none is left.
+ */
+export function visPrunedControls(stored: VisControls, page: Pick<VisPage, "read" | "stories">): { drop: string[]; set: VisControls } {
+  const read = new Set(page.read);
+  const offered = new Map(page.stories.flatMap(story => story.questions.map(question => [question.id, question.values] as const)));
+  const drop: string[] = [];
+  const set: VisControls = {};
+  for (const [id, value] of Object.entries(stored)) {
+    if (!read.has(id)) { drop.push(id); continue; }
+    const values = id.startsWith(VIS_REMOVAL_PREFIX) ? offered.get(id.slice(VIS_REMOVAL_PREFIX.length)) : undefined;
+    if (!values) continue;
+    const marked: unknown = JSON.parse(value);
+    if (!Array.isArray(marked)) continue;
+    const kept = marked.filter(mark => typeof mark === "string" && values.includes(mark));
+    if (kept.length === marked.length) continue;
+    if (kept.length) set[id] = JSON.stringify(kept);
+    else drop.push(id);
+  }
+  return { drop: drop.sort(), set };
+}
+
+/** A check's lines for the problems its page reported about itself. */
+export function formatVisPageErrors(errors: readonly string[]) {
+  return errors.map(error => `Error: ${error}\n`).join("");
 }
 
 /** One-image check output (component and matcher tests); the image line lets its transcript entry show what the agent saw. */

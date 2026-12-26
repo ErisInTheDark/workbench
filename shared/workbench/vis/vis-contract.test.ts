@@ -1,10 +1,10 @@
 /*
  * No production exports. Protect that `wb vis read` tells the agent which questions the user locked, apart from open
- * ones, and that saved check frames never overwrite each other.
+ * ones, which stored state a read drops, and that saved check frames never overwrite each other.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatVisControls, visCheckFrameFiles, visLockId, visReferenceText } from "./vis-contract";
+import { formatVisControls, visCheckFrameFiles, visLockId, visPrunedControls, visReferenceText, visRemovalId } from "./vis-contract";
 
 test("each frame of a sheet gets its own file, even when labels read alike", () => {
   const dark = visCheckFrameFiles(".workbench/vis/thread-stage.tsx", "agent redraws an icon", "dark", ["as picked", "as: picked", "!!!"]);
@@ -41,4 +41,25 @@ test("an unlocked question stays an open one", () => {
 
 test("a question locked on its untouched default is still listed", () => {
   assert.match(read({ [visLockId("frame")]: "true" }).locked, /"frame"/u);
+});
+
+const story = (questions: Array<{ id: string; values: string[] }>) => ({
+  id: "s", title: "s", view: null, states: [], questions: questions.map(question => ({ ...question, label: question.id, picked: question.values[0]! })),
+});
+
+test("a read drops every stored control the full page never read, a baked question's lock and marks included", () => {
+  const stored = { look: "\"card\"", [visLockId("look")]: "true", baked: "\"x\"", [visLockId("baked")]: "true", [visRemovalId("baked")]: "[\"y\"]", "story:old": "true" };
+  const { drop, set } = visPrunedControls(stored, { read: ["look", visLockId("look"), "never-stored"], stories: [] });
+  assert.deepEqual(drop, ["baked", visLockId("baked"), visRemovalId("baked"), "story:old"].sort());
+  assert.deepEqual(set, {});
+});
+
+test("removal marks keep only options their question still offers, and go once none is left", () => {
+  const stored = { [visRemovalId("look")]: "[\"row\",\"gone\"]", [visRemovalId("tone")]: "[\"gone\"]", [visRemovalId("outside")]: "[\"gone\"]" };
+  const { drop, set } = visPrunedControls(stored, {
+    read: Object.keys(stored),
+    stories: [story([{ id: "look", values: ["row", "card"] }, { id: "tone", values: ["loud"] }])],
+  });
+  assert.deepEqual(set, { [visRemovalId("look")]: "[\"row\"]" });
+  assert.deepEqual(drop, [visRemovalId("tone")], "a question no story lists keeps its marks as they are");
 });

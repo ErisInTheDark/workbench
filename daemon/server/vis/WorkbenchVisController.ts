@@ -6,7 +6,8 @@
  *   rendered file; between them a change to the file (or, for built components, any file the build read) keeps the
  *   last render and marks one in flight, and only a finished render replaces it. Live sessions survive reloads
  *   through storage and resume on start. Each session builds in its caller's project, another folder's `.wb.json`,
- *   or Workbench's kit, keeps its file's synced control state (which outlives the session), and has a headless browser
+ *   or Workbench's kit, keeps its file's synced control state (which outlives the session; a read of a live session
+ *   first drops whatever its full page no longer reads), and has a headless browser
  *   agents check it in with that state (or per-check overrides and colour scheme), whose page follows every render.
  *   Plain screenshots end with the page's grade, compared with the round the agent last read the user's answer on
  *   (kept in memory for this generation). Observers see only render metadata; the
@@ -17,7 +18,7 @@ import { randomUUID } from "node:crypto";
 import { readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import {
-  isVisPath, VIS_MAX_DOCUMENT_LENGTH, VIS_MAX_SOURCE_BYTES, VisControlIdSchema, VisControlValueSchema,
+  isVisPath, VIS_MAX_DOCUMENT_LENGTH, VIS_MAX_SOURCE_BYTES, VisControlIdSchema, VisControlValueSchema, visPrunedControls,
   type VisCheckView, type VisControls, type VisLiveSession, type VisProject, type VisSnapshot, type VisSnapshotKind, type VisThread,
 } from "workbench-shared/workbench/vis/vis-contract";
 import { formatVisGrade, visGradeBaseline, type VisGradeBaseline, type VisGradeReport } from "workbench-shared/workbench/vis/vis-grade";
@@ -47,7 +48,7 @@ export interface WorkbenchVisControllerOptions {
   /** Resolves the verified absolute pwsh.exe path used for Windows project commands. */
   powerShellExecutable?: () => Promise<string>;
   /** Each session's headless browser, opened with it and stopped when it ends. */
-  browse?: Pick<WorkbenchVisBrowse, "end" | "inspect" | "inspectDocument" | "open" | "refresh">;
+  browse?: Pick<WorkbenchVisBrowse, "end" | "inspect" | "inspectDocument" | "open" | "present" | "refresh">;
   /** Renders active skill component markup through the native component renderer. */
   componentPreview?: (threadId: string, markup: string, signal: AbortSignal) => Promise<string>;
   /** Runs active skills' MCP matchers on a sample call; `preview` is its component's document, when one rendered. */
@@ -318,10 +319,35 @@ export default class WorkbenchVisController {
    */
   async readControls(input: { threadId: string; cwd: string; rootPath: string; path: string }) {
     const { display } = await this.#resolve(input.rootPath, input.cwd, input.path, false);
-    const { controls = {} } = await this.#options.store({ kind: "readControls", threadId: input.threadId, path: display });
     const live = this.#findLive(input.threadId, display);
-    if (live?.grade) live.answered = visGradeBaseline(live.grade, controls);
-    return { path: display, controls, live: live !== null };
+    const { controls = {} } = await this.#options.store({ kind: "readControls", threadId: input.threadId, path: display });
+    const pruned = live ? await this.#prune(live, controls) : null;
+    const current = pruned?.controls ?? controls;
+    if (live?.grade) live.answered = visGradeBaseline(live.grade, current);
+    return { path: display, controls: current, live: live !== null, dropped: pruned?.dropped ?? 0 };
+  }
+
+  /**
+   * Drops stored state the session's full page no longer reads (visPrunedControls). Only the latest good render can say
+   * what is present: a failed build still shows the last good one.
+   */
+  async #prune(live: Live, controls: VisControls): Promise<{ controls: VisControls; dropped: number } | null> {
+    await live.running?.catch(() => undefined);
+    const browse = this.#options.browse;
+    if (!browse || !live.state.render || live.state.failure || this.#live.get(live.stored.sessionId) !== live) return null;
+    try {
+      const { drop, set } = visPrunedControls(controls, await browse.present(this.#browseTarget(live)));
+      if (!drop.length && !Object.keys(set).length) return null;
+      const { threadId, path } = live.stored;
+      const { controls: next = {} } = await this.#options.store({ kind: "pruneControls", threadId, path, drop, set, updatedAt: this.#now() });
+      live.state = { ...live.state, controls: next };
+      this.#publish(threadId);
+      this.#refreshBrowser(live);
+      return { controls: next, dropped: drop.length };
+    } catch (error) {
+      this.#options.log({ source: "VIS", subject: `session ${live.stored.path} control prune`, status: "failed", error });
+      return null;
+    }
   }
 
   read(threadId: string): VisThread {

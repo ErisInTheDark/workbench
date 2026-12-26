@@ -27,6 +27,9 @@ Design mode is a live design session with the user. Brief the session (what the 
 <!-- A vis rebuilds its frame on every edit, so page-local state resets; synced controls are what lets the agent keep
 iterating without wiping the user's picks, and lets the agent read picks without a send step. -->
 - What the user sets syncs to Workbench and survives your edits: `Question` and `Options` picks (id, else `Options` label), plain-text-summary `Disclosure`s (or `stateId`), and `useVisState(id, initial)` for anything else. Plain `useState` resets on every edit; real components' stores (settings, layouts) live only in page memory: mirror choices the user makes there into `useVisState`.
+<!-- Previews mount and unmount with picks and states, and a read drops state the full page never reads, so state kept
+inside a preview would vanish; the page reports such calls to checks. -->
+- Call `useVisState` where the Story is rendered and pass values into its preview; never inside a preview (checks flag it).
 - Ids hold the user's state: never rename one or change its option values; a changed question gets a new id.
 <!-- Told every option missed the point, agents replaced them with new ones; users lost designs they were still weighing.
 Options are the user's to retire, by locking or marking, never the agent's. -->

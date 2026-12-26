@@ -26,7 +26,8 @@ import PressDragSlider from "../ui/PressDragSlider";
 import RadioRow from "../ui/RadioRow";
 import { sliderAccentColour } from "../ui/slider-colours";
 import { ChevronDownIcon, LockIcon, UnlockIcon } from "../workbench/workbench-icons";
-import { isAgentCheck, useVisState, visReferenceDragProps } from "./vis-bridge";
+import { useControlState } from "../ui/control-state";
+import { isAgentCheck, visReferenceDragProps } from "./vis-bridge";
 import { useVisGradeQuestion } from "./vis-grade";
 import { previewVisValue } from "./vis-variants";
 
@@ -66,7 +67,7 @@ function QuestionFrame({ children, id, kind, label, onLock, picked, stale }: {
   stale?: string | null;
 }) {
   const mode = useContext(QuestionModeContext);
-  const [locked, setLocked] = useVisState(visLockId(id), false);
+  const [locked, setLocked] = useControlState(visLockId(id), false);
   const drag = { className: "cursor-grab select-none active:cursor-grabbing", ...visReferenceDragProps({ kind: "question", id, label }) };
 
   if (mode === "line") return <QuestionPick label={label} locked={locked} picked={picked} />;
@@ -172,7 +173,7 @@ export function QuestionRow({ display = "pills", id, label, onPick, options, pic
   picked: string;
   stale?: string | null;
 }) {
-  const [removed, setRemoved] = useVisState<string[]>(visRemovalId(id), []);
+  const [removed, setRemoved] = useControlState<string[]>(visRemovalId(id), []);
   const marked = options.map(([value, title, hint]): QuestionOption => [
     value, removed.includes(value) ? <span className="line-through opacity-45">{title}</span> : title, hint,
   ]);
@@ -214,14 +215,14 @@ export function QuestionRow({ display = "pills", id, label, onPick, options, pic
 }
 
 function OptionsQuestion({ display, id, label, options }: { display?: QuestionDisplay; id: string; label: string; options: readonly QuestionOption[] }) {
-  const [picked, setPicked] = useVisState(id, options[0]?.[0] ?? "");
+  const [picked, setPicked] = useControlState(id, options[0]?.[0] ?? "");
   useVisGradeQuestion(id, { kind: "choice", values: options.map(([value]) => value), initial: options[0]?.[0] ?? "" });
   const shown = options.find(([value]) => value === picked)?.[0] ?? options[0]?.[0] ?? "";
   return <QuestionRow display={display} id={id} label={label} onPick={setPicked} options={options} picked={shown} stale={shown === picked ? null : picked} />;
 }
 
 function RangeQuestion({ id, label, range }: { id: string; label: string; range: QuestionRange }) {
-  const [value, setValue] = useVisState(id, range.initial);
+  const [value, setValue] = useControlState(id, range.initial);
   useVisGradeQuestion(id, { kind: "range", values: [String(range.min), String(range.max)], initial: String(range.initial) });
   const decimals = String(range.step).split(".")[1]?.length ?? 0;
   const format = (next: number) => `${Number(next.toFixed(decimals))}${range.unit ?? ""}`;
@@ -267,11 +268,13 @@ export function QuestionSection({ children, id, label, defaultOpen = true }: {
   defaultOpen?: boolean;
 }) {
   const mode = useContext(QuestionModeContext);
-  const [open, setOpen] = useVisState(questionSectionStateId(id), defaultOpen);
+  const [open, setOpen] = useControlState(questionSectionStateId(id), defaultOpen);
   if (mode === "line") return <>{children}</>;
+  // Folded questions stay mounted, so the page still reads every control it has and a read keeps their state.
   return (
     <Disclosure
       contentClassName="pt-2"
+      keepMounted
       onToggle={event => setOpen(event.currentTarget.open)}
       open={open}
       summary={<span className="text-[0.8rem] font-semibold text-fg/muted">{label}</span>}
@@ -312,7 +315,8 @@ const NO_SUBSCRIPTION = () => () => {};
 export function useLockedCount(ids: readonly string[]): number {
   const store = useContext(ControlStateContext);
   const read = () => ids.filter(id => store?.get(visLockId(id)) === true).length;
-  return useSyncExternalStore(store ? store.subscribe : NO_SUBSCRIPTION, read, read);
+  const subscribe = useCallback((listener: () => void) => store?.subscribe(listener) ?? NO_SUBSCRIPTION(), [store]);
+  return useSyncExternalStore(subscribe, read, read);
 }
 
 export function QuestionGroup({ children, mode }: { children: ReactNode; mode: QuestionMode }) {

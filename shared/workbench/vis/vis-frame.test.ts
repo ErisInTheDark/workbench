@@ -1,4 +1,4 @@
-/* No production exports. Protect the vis frame bridge: the app's palette, injected control state, page-set controls and parent-synced controls, which frame messages become control changes (own focused frame, bounded id and JSON), frame heights, forwarded reference drags, when an agent's check page counts as settled, the control overrides a check page hands its frame, grade and layout requests between them, a sheet frame's focus, and how a sheet relays, sizes and settles its frames. */
+/* No production exports. Protect the vis frame bridge: the app's palette, injected control state, page-set controls and parent-synced controls, which frame messages become control changes (own focused frame, bounded id and JSON), frame heights, forwarded reference drags, when an agent's check page counts as settled, the control overrides a check page hands its frame, grade and layout requests between them (the page's reads and reports included), a sheet frame's focus, and how a sheet relays, sizes and settles its frames. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
@@ -7,7 +7,7 @@ import {
   acceptVisFrameControl, frameVisDocument, hostVisFrame, hostVisSheet, readVisFrameHeight, readVisFrameReferenceDrag, VIS_REFERENCE_DRAG_THRESHOLD_PX,
   VIS_FRAME_GRADE_LIMIT_MS, VIS_FRAME_GRADE_REPORT_KIND, VIS_FRAME_GRADE_REQUEST_KIND, VIS_FRAME_LAYOUT_LIMIT_MS, VIS_FRAME_LAYOUT_REPORT_KIND,
   VIS_FRAME_LAYOUT_REQUEST_KIND, VIS_FRAME_MAX_HEIGHT, VIS_FRAME_MIN_HEIGHT, VIS_FRAME_QUIET_MS, VIS_FRAME_SETTLE_LIMIT_MS,
-  VIS_HOST_GRADE_GLOBAL, VIS_HOST_LAYOUT_GLOBAL, VIS_HOST_SETTLED_GLOBAL, visFrameControlsMessage, visFrameThemeMessage, type VisFrameSettle,
+  VIS_HOST_GRADE_GLOBAL, VIS_HOST_LAYOUT_GLOBAL, VIS_HOST_SETTLED_GLOBAL, VIS_MAX_REPORT_LENGTH, VIS_MAX_REPORTS, visFrameControlsMessage, visFrameThemeMessage, type VisFrameSettle,
 } from "./vis-frame";
 
 const control = (id: unknown, value: unknown) => ({ kind: "workbench-vis-control", id, value });
@@ -89,9 +89,10 @@ function bridge(
   };
   window.window = window;
   for (const script of scripts) runInNewContext(script, window);
-  const { audience, dragReference, focus, grader, state, whenSized } = window.wb as {
+  const { audience, dragReference, focus, grader, report, state, whenSized } = window.wb as {
     audience: string; dragReference: (event: object, reference: object) => void; focus: string | null;
-    grader: (grade: (() => Promise<unknown>) | null) => void; state: FakeState; whenSized: (run: () => void) => void;
+    grader: (grade: (() => Promise<unknown>) | null) => void; report: (message: string) => void; state: FakeState;
+    whenSized: (run: () => void) => void;
   };
   const dispatch = (kind: string, source: unknown = null, data: unknown = null) => handlers.get(kind)?.forEach(handler => handler({ source, data }));
   /** Delivers a DOM-shaped event to the page's window listeners. */
@@ -100,7 +101,7 @@ function bridge(
     [...handlers.get(kind) ?? []].forEach(handler => (handler as unknown as (event: object) => void)(sent));
   };
   return {
-    attributes, audience, dragReference, fire, focus, framed, grader, posted, state, parent, clock: time, dispatch, requests, whenSized,
+    attributes, audience, dragReference, fire, focus, framed, grader, posted, report, state, parent, clock: time, dispatch, requests, whenSized,
     /** The page's content changes size, so its observer reports. */
     observe: () => observers.forEach(callback => callback()),
     /** The card sets the frame's height. */
@@ -399,22 +400,38 @@ test("a frame reports its stories to the check page: each one's questions with t
   deliver({}, request);
   assert.deepEqual(posted, [], "only the check page may ask");
   deliver(parent, request);
-  assert.deepEqual(asData(posted), [{ kind: VIS_FRAME_LAYOUT_REPORT_KIND, stories: [
+  assert.deepEqual(asData(posted), [{ kind: VIS_FRAME_LAYOUT_REPORT_KIND, page: { read: [], errors: [], stories: [
     { id: "code", title: "you open a code file", view: "menu open", states: ["menu open"], questions: [
       { id: "look", label: "look", values: ["row", "card"], picked: "card" },
       { id: "gone", label: "gone", values: ["a", "b"], picked: "a" },
     ] },
     { id: "bare", title: "bare", view: null, states: [], questions: [] },
-  ] }]);
+  ] } }], "reading the stories counts as no read of the page's own");
 });
 
-test("the check page's layout takes its own frame's stories, or nothing at the limit", async () => {
+test("a frame reports every control id the page read and each distinct problem it reported, within bounds", () => {
+  const { deliver, parent, posted, report, state } = bridge({ kept: "1" }, { audience: "agent" });
+  state.get("kept");
+  state.get("never-stored");
+  state.get("kept");
+  report("state in a preview");
+  report("state in a preview");
+  report("x".repeat(VIS_MAX_REPORT_LENGTH + 10));
+  for (let index = 0; index < VIS_MAX_REPORTS + 5; index++) report(`problem ${index}`);
+  deliver(parent, { kind: VIS_FRAME_LAYOUT_REQUEST_KIND });
+  const { page } = asData(posted.find(message => (message as { kind?: unknown }).kind === VIS_FRAME_LAYOUT_REPORT_KIND)) as { page: { read: string[]; errors: string[] } };
+  assert.deepEqual(page.read, ["kept", "never-stored"]);
+  assert.equal(page.errors.length, VIS_MAX_REPORTS);
+  assert.deepEqual(page.errors.slice(0, 2), ["state in a preview", "x".repeat(VIS_MAX_REPORT_LENGTH)]);
+});
+
+test("the check page's layout takes its own frame's page report, or nothing at the limit", async () => {
   const answered = host();
   const answer = answered.layout();
   assert.deepEqual(asData(answered.received), [{ kind: VIS_FRAME_LAYOUT_REQUEST_KIND }]);
-  answered.deliver({}, { kind: VIS_FRAME_LAYOUT_REPORT_KIND, stories: [{ id: "stranger" }] });
-  answered.deliver(answered.frame.contentWindow, { kind: VIS_FRAME_LAYOUT_REPORT_KIND, stories: [{ id: "code" }] });
-  assert.deepEqual(asData(await answer), [{ id: "code" }]);
+  answered.deliver({}, { kind: VIS_FRAME_LAYOUT_REPORT_KIND, page: { stories: [{ id: "stranger" }] } });
+  answered.deliver(answered.frame.contentWindow, { kind: VIS_FRAME_LAYOUT_REPORT_KIND, page: { stories: [{ id: "code" }] } });
+  assert.deepEqual(asData(await answer), { stories: [{ id: "code" }] });
 
   const silent = host();
   const nothing = silent.layout();

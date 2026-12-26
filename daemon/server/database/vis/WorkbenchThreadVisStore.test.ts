@@ -92,6 +92,18 @@ test("control state belongs to a thread's file, set only through its live sessio
   assert.deepEqual(read(), { open: "true", tab: "\"step\"" }, "a restarted file starts from the state the user left");
 });
 
+test("pruning drops and rewrites only that thread's file's stored controls, never adding one", async context => {
+  const { store, start, threadId, otherThreadId } = await fixture(context);
+  const mine = start(threadId, "a.tsx");
+  const theirs = start(otherThreadId, "a.tsx");
+  for (const [owner, sessionId] of [[threadId, mine.sessionId], [otherThreadId, theirs.sessionId]] as const) {
+    for (const id of ["gone", "kept", "remove:q"]) store.execute({ kind: "setControl", threadId: owner, sessionId, controlId: id, value: "[\"a\",\"b\"]", updatedAt: 1 });
+  }
+  const pruned = store.execute({ kind: "pruneControls", threadId, path: "a.tsx", drop: ["gone"], set: { "remove:q": "[\"a\"]", ghost: "1" }, updatedAt: 2 });
+  assert.deepEqual(pruned.controls, { kept: "[\"a\",\"b\"]", "remove:q": "[\"a\"]" });
+  assert.deepEqual(Object.keys(store.execute({ kind: "readControls", threadId: otherThreadId, path: "a.tsx" }).controls ?? {}).sort(), ["gone", "kept", "remove:q"]);
+});
+
 test("a file keeps its most recently changed controls", async context => {
   const { database, store, start, threadId } = await fixture(context);
   const { sessionId } = start(threadId, "a.html");

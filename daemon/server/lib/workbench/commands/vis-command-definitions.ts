@@ -245,7 +245,7 @@ export const WORKBENCH_VIS_COMMANDS = [
   test,
   match,
   visCommand("end", "End a live vis session and snapshot its final content.", false),
-  visCommand("read", "Read a vis file's synced control state (tab picks and other controls the user set), by control id.", true),
+  visCommand("read", "Read a vis file's synced control state (tab picks and other controls the user set), by control id. On a live session it first loads the page and drops stored state the page no longer reads.", true),
   checkCommand("snapshot", `Accessibility snapshot of a live vis's latest render, every story stacked, from its headless browser, once any rebuild finishes and the page settles; notes a failed build or a page still changing. \`colorScheme\` emulates light or dark. ${CHECK_VIEW}`),
   checkCommand("screenshot", "Screenshots of a live vis's latest render, from its headless browser, once any rebuild finishes and it settles: per Story and colour scheme, one sheet of frames showing it as picked, then under each other option of its questions and each other view (its states, or its demo). "
     + "`stories` (ids or titles) and `colorScheme` narrow the sheets; a page without Stories is one whole-page image. Notes a failed build, frames still changing or taller than the frame. The images are sent to you. "

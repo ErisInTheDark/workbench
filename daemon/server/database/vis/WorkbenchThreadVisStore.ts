@@ -2,7 +2,7 @@
  * Exports:
  * - ThreadVisStoredBuild: the build context a stored session renders in.
  * - ThreadVisStoredSession: one stored vis session, its thread and where it runs.
- * - ThreadVisCommand: atomic vis session starts, ends, control changes, reads and retention deletes.
+ * - ThreadVisCommand: atomic vis session starts, ends, control changes, reads, prunes and retention deletes.
  * - ThreadVisStoredSnapshot: one stored session moment with its document.
  * - ThreadVisResult: the sessions, snapshot or control state one command produced.
  * - default WorkbenchThreadVisStore: own vis sessions, their start and end snapshots, and each vis file's synced control
@@ -39,12 +39,14 @@ export type ThreadVisCommand =
   | { kind: "setControl"; threadId: string; sessionId: string; controlId: string; value: string; updatedAt: number }
   /** The thread's control state for `path`, whichever session set it. */
   | { kind: "readControls"; threadId: string; path: string }
+  /** Deletes `drop` and rewrites `set` among the controls the thread already stores for `path`, then reads them. */
+  | { kind: "pruneControls"; threadId: string; path: string; drop: readonly string[]; set: VisControls; updatedAt: number }
   | { kind: "delete"; threadIds: readonly string[] };
 
 export interface ThreadVisResult {
   sessions: ThreadVisStoredSession[];
   snapshot: ThreadVisStoredSnapshot | null;
-  /** Filled only by `readControls`. */
+  /** Filled by `readControls` and `pruneControls`. */
   controls?: VisControls;
 }
 
@@ -125,10 +127,14 @@ export default class WorkbenchThreadVisStore {
             .run(row.thread_id, row.path, row.thread_id, row.path, VIS_MAX_CONTROLS);
           return { sessions: [session(row)], snapshot: null };
         }
-        case "readControls": {
-          const rows = this.database.prepare("SELECT control_id, value FROM workbench_thread_vis_controls WHERE thread_id = ? AND path = ?")
-            .all(command.threadId, command.path) as Array<{ control_id: string; value: string }>;
-          return { sessions: [], snapshot: null, controls: Object.fromEntries(rows.map(({ control_id, value }) => [control_id, value])) };
+        case "readControls":
+          return { sessions: [], snapshot: null, controls: this.#controls(command.threadId, command.path) };
+        case "pruneControls": {
+          const remove = this.database.prepare("DELETE FROM workbench_thread_vis_controls WHERE thread_id = ? AND path = ? AND control_id = ?");
+          for (const id of command.drop) remove.run(command.threadId, command.path, id);
+          const rewrite = this.database.prepare("UPDATE workbench_thread_vis_controls SET value = ?, updated_at = ? WHERE thread_id = ? AND path = ? AND control_id = ?");
+          for (const [id, value] of Object.entries(command.set)) rewrite.run(value, command.updatedAt, command.threadId, command.path, id);
+          return { sessions: [], snapshot: null, controls: this.#controls(command.threadId, command.path) };
         }
         case "delete": {
           const removeSessions = this.database.prepare("DELETE FROM workbench_thread_vis_sessions WHERE thread_id = ?");
@@ -141,6 +147,12 @@ export default class WorkbenchThreadVisStore {
         }
       }
     })();
+  }
+
+  #controls(threadId: string, path: string): VisControls {
+    const rows = this.database.prepare("SELECT control_id, value FROM workbench_thread_vis_controls WHERE thread_id = ? AND path = ?")
+      .all(threadId, path) as Array<{ control_id: string; value: string }>;
+    return Object.fromEntries(rows.map(({ control_id, value }) => [control_id, value]));
   }
 
   #active(threadId: string, path: string) {

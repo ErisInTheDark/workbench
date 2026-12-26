@@ -9,7 +9,8 @@
  *   served render in the card's sandbox, open it, return a snapshot of it once it settles, or screenshots: one sheet per
  *   story and colour scheme showing its preview under every option and state it asks, each frame also saved alone in the
  *   thread's scratch folder (a whole-page image for pages without Stories),
- *   optionally under a VisCheckView, with the page's own grade for checks of the user's picks; and stop it with the vis.
+ *   optionally under a VisCheckView, with the page's own grade for checks of the user's picks and the problems it reports
+ *   about itself; read the full page's report (`present`) so a read can drop state it no longer uses; and stop it with the vis.
  *   Throwaway documents get a standalone page instead.
  */
 import { mkdir, rm, writeFile } from "node:fs/promises";
@@ -19,14 +20,14 @@ import { z } from "workbench-shared/schema";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchBrowseAgentScriptInlineRequest, WorkbenchBrowseCommandResponse } from "workbench-shared/types";
 import {
-  formatVisScreenshotResult, formatVisSheetResult, visBrowseSessionName, visCheckFrameFiles, type VisCheckView, type VisColorScheme,
+  formatVisPageErrors, formatVisScreenshotResult, formatVisSheetResult, visBrowseSessionName, visCheckFrameFiles, type VisCheckView, type VisColorScheme,
 } from "workbench-shared/workbench/vis/vis-contract";
 import {
   frameVisDocument, hostVisFrame, hostVisSheet, VIS_FRAME_LAYOUT_LIMIT_MS, VIS_FRAME_MAX_HEIGHT, VIS_FRAME_SETTLE_LIMIT_MS, VIS_HOST_GRADE_GLOBAL,
   VIS_HOST_LAYOUT_GLOBAL, VIS_HOST_SETTLED_GLOBAL, VIS_SHEET_FRAME_ATTRIBUTE, visSheetViewport, type VisFrameSettle,
 } from "workbench-shared/workbench/vis/vis-frame";
 import { VisGradeReportSchema, type VisGradeReport } from "workbench-shared/workbench/vis/vis-grade";
-import { VisLayoutSchema, visSheets, type VisLayout, type VisSheet } from "workbench-shared/workbench/vis/vis-sheet";
+import { VisPageSchema, visSheets, type VisPage, type VisSheet } from "workbench-shared/workbench/vis/vis-sheet";
 import { daemonVisPath, VIS_AUDIENCE_PARAM, VIS_CHECK_PARAM, VIS_FOCUS_PARAM, VIS_REVISION_PARAM } from "workbench-shared/workbench/vis/vis-url";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 
@@ -134,21 +135,35 @@ export default class WorkbenchVisBrowse {
    * page with Stories captures one sheet per story and colour scheme (see visSheets); a page without any, the whole page.
    */
   async inspect(target: VisBrowseTarget, kind: "snapshot" | "screenshot", view: VisCheckView = {}): Promise<{ output: string; grade: VisGradeOutcome | null }> {
-    if (kind === "snapshot") return { output: await this.#check(target, this.#hostPage(target, view), kind, true, view.colorScheme), grade: null };
-    // Without Stories the whole page is the capture, in the asked scheme; with them, sheets reload it in each scheme.
-    await this.#load(target, this.#hostPage(target, view), `Screenshotting vis of ${target.path}`, view.colorScheme);
+    const verb = kind === "snapshot" ? "Snapshotting" : "Screenshotting";
+    await this.#load(target, this.#hostPage(target, view), `${verb} vis of ${target.path}`, view.colorScheme);
     const settled = await this.#settle(target);
-    const layout = await this.#layout(target);
+    const page = await this.#report(target);
+    const errors = formatVisPageErrors(page.errors);
+    if (kind === "snapshot") return { output: `${await this.#capture(target, kind, settled, view.colorScheme)}${errors}`, grade: null };
+    // Without Stories the whole page is the capture, in the asked scheme; with them, sheets reload it in each scheme.
+    const layout = page.stories;
     if (view.stories?.length && !layout.length) throw new Error(`${target.path} has no Stories to pick from.`);
     const whole = layout.length ? null : await this.#capture(target, kind, settled, view.colorScheme);
     // A failed grade must not cost the screenshots.
     const grade = Object.keys(view.controls ?? {}).length ? null : await this.#grade(target).catch((error: unknown) => ({ report: null, error: message(error) }));
-    if (whole !== null) return { output: whole, grade };
+    if (whole !== null) return { output: `${whole}${errors}`, grade };
     const { sheets, unmatched } = visSheets(layout, view.stories);
     if (unmatched.length) {
       throw new Error(`No story of ${target.path} has the id or title ${unmatched.map(name => JSON.stringify(name)).join(", ")}; its stories: ${layout.map(story => JSON.stringify(story.title)).join(", ")}.`);
     }
-    return { output: await this.#sheets(target, sheets, view), grade };
+    return { output: `${await this.#sheets(target, sheets, view)}${errors}`, grade };
+  }
+
+  /**
+   * The full page at the user's picks, every story drawn, once it settles or the settle limit passes: synced state lives
+   * only where stories render, outside previews, so it is all read on the first render, while a page that animates
+   * forever never goes quiet.
+   */
+  async present(target: VisBrowseTarget): Promise<VisPage> {
+    await this.#load(target, this.#hostPage(target), `Reading which controls vis ${target.path} uses`);
+    await this.#settle(target);
+    return await this.#report(target);
   }
 
   /** Screenshots a document on a standalone page, with no network and no session to serve it. */
@@ -248,10 +263,10 @@ export default class WorkbenchVisBrowse {
     return result.data.result;
   }
 
-  /** The loaded check page's stories, as its frame reports them; a frame that never answers fails the check. */
-  async #layout(target: BrowseOwner): Promise<VisLayout> {
+  /** The loaded check page's report on itself, as its frame gives it; a frame that never answers fails the check. */
+  async #report(target: BrowseOwner): Promise<VisPage> {
     const stdout = await this.#script(target, `\`\`\`js\nreturn await window.${VIS_HOST_LAYOUT_GLOBAL}();\n\`\`\``, `Reading the stories of vis ${target.path}`);
-    const answer = conformToZodSchema(z.object({ result: VisLayoutSchema.nullable() }), JSON.parse(stdout));
+    const answer = conformToZodSchema(z.object({ result: VisPageSchema.nullable() }), JSON.parse(stdout));
     if (!answer.success || answer.discardedPaths.length || answer.repairedPaths.length) throw new Error("The vis page reported its stories in an unreadable shape.");
     if (answer.data.result === null) throw new Error(`The vis page never reported its stories within ${VIS_FRAME_LAYOUT_LIMIT_MS / 1_000}s.`);
     return answer.data.result;

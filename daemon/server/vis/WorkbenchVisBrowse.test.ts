@@ -1,4 +1,4 @@
-/* No production exports. Protect the vis browser's page (the served render framed in the card's sandbox; previews standalone with no network), waiting for the page to settle before a check, whole-height screenshots of pages without Stories, per-story sheets in each scheme with focused frames under their own picks, loaded with every frame in view and saved frame by frame (stale frames replaced), story narrowing, per-check control overrides and colour scheme, snapshot text, screenshot image references, page grades on plain screenshots only, surfaced Browse failures, and cleanup on end. */
+/* No production exports. Protect the vis browser's page (the served render framed in the card's sandbox; previews standalone with no network), waiting for the page to settle before a check, whole-height screenshots of pages without Stories, per-story sheets in each scheme with focused frames under their own picks, loaded with every frame in view and saved frame by frame (stale frames replaced), story narrowing, per-check control overrides and colour scheme, snapshot text, screenshot image references, page grades on plain screenshots only, the page's own reported problems, what the whole page reads, surfaced Browse failures, and cleanup on end. */
 import assert from "node:assert/strict";
 import { plainProcessLog } from "workbench-shared/process/process-log";
 import { access, readdir, readFile } from "node:fs/promises";
@@ -54,11 +54,14 @@ const stepOf = (request: WorkbenchBrowseAgentScriptInlineRequest) =>
  * stories (none: a whole-page capture), waiting on a sheet, sizing the viewport, the snapshot or screenshot itself, then
  * the page's grade (null: the page never answered).
  */
-const steps = (check: object, settle: VisFrameSettle = "quiet", height = 1_200, grade: object | null = null, layout: object[] = []) => (request: WorkbenchBrowseAgentScriptInlineRequest) => {
+const steps = (
+  check: object, settle: VisFrameSettle = "quiet", height = 1_200, grade: object | null = null, layout: object[] = [],
+  page: { read?: string[]; errors?: string[] } = {},
+) => (request: WorkbenchBrowseAgentScriptInlineRequest) => {
   const step = stepOf(request);
   if (step === "open") return reply(`${json({ url: "file:///page" })}${json({ viewport: true })}`);
   if (step === "grade") return reply(json({ result: grade }));
-  if (step === "layout") return reply(json({ result: layout }));
+  if (step === "layout") return reply(json({ result: { stories: layout, read: page.read ?? [], errors: page.errors ?? [] } }));
   if (step === "sheet") return reply(json({ result: { settled: settle, width: 1788, height, tallest: height } }));
   if (step === "settle") return reply(json({ result: { settled: settle, height } }));
   // A sized capture's script reports its viewport line before its captures, each answering the same way.
@@ -218,7 +221,26 @@ test("a check can draw as the user sees the page while still waiting for it to s
   const query = readVisFrameQuery(frame.searchParams);
   assert.equal(query.audience, "user");
   assert.equal(query.check, true);
-  assert.deepEqual(f.requests.map(stepOf), ["open", "settle", "check"]);
+  assert.deepEqual(f.requests.map(stepOf), ["open", "settle", "layout", "check"]);
+});
+
+test("snapshots and screenshots end with every problem the page reported about itself", async context => {
+  const assetUrl = "/api/transcript-assets/thread/shot.png";
+  const errors = ["useVisState(\"view\") runs inside the preview of story \"code\"."];
+  const snapshot = await fixture(context, steps({ tree: "[0-1] RootWebArea" }, "quiet", 1_200, null, [], { errors }));
+  assert.match((await snapshot.browse.inspect(snapshot.target, "snapshot")).output, /^\[0-1\] RootWebArea\nError: useVisState\("view"\)/u);
+  const sheets = await fixture(context, steps({ screenshot: "captured", assetUrl }, "quiet", 900, null, [CODE_STORY], { errors }));
+  assert.match((await sheets.browse.inspect(sheets.target, "screenshot", { colorScheme: "dark" })).output, /\nError: useVisState\("view"\)/u);
+});
+
+test("what the page reads comes from the agent's whole page at the user's picks, once it settles or stops waiting", async context => {
+  const quiet = await fixture(context, steps({}, "quiet", 900, null, [CODE_STORY], { read: ["counts"] }));
+  assert.deepEqual((await quiet.browse.present(quiet.target)).read, ["counts"]);
+  assert.equal(new URL(/<iframe [^>]*src="([^"]*)"/u.exec((await openedPage(quiet.requests[0]!)).html)![1]!.replaceAll("&amp;", "&")).searchParams.get("wb-audience"), "agent",
+    "the agent's page draws every story at once");
+  const busy = await fixture(context, steps({}, "busy", 900, null, [CODE_STORY], { read: ["counts"] }));
+  assert.deepEqual((await busy.browse.present(busy.target)).read, ["counts"], "a page animating forever still says what it read");
+  assert.deepEqual(busy.requests.map(stepOf), ["open", "settle", "layout"]);
 });
 
 test("control overrides reach only the check page that asked for them", async context => {

@@ -2,12 +2,14 @@
  * Exports:
  * - VisLayoutSchema/VisLayout: what a check page's frame reports about its stories: each story's id, title, current
  *   view, options questions (values and current pick) and state names.
+ * - VisPageSchema/VisPage: a check page's whole report: its stories, the control ids it read and what it reported.
  * - VisSheetFrame/VisSheet: one labelled frame of a story sheet and the control overrides it draws under; one story's frames.
  * - visSheets: every story's sheet (or only the named stories', by id or title): the story as picked, then once per other
  *   value of each question it asks, then once per other view (its states, or its demo while a state is picked).
  */
 import { z } from "workbench-shared/schema";
 import { VisControlIdSchema, visStoryViewId, type VisControls } from "./vis-contract";
+import { VIS_MAX_REPORT_LENGTH, VIS_MAX_REPORTS } from "./vis-frame";
 
 const text = z.string().max(500);
 
@@ -20,6 +22,15 @@ export const VisLayoutSchema = z.array(z.object({
   states: z.array(z.string().min(1).max(200)).max(50),
 })).max(200);
 export type VisLayout = z.infer<typeof VisLayoutSchema>;
+
+export const VisPageSchema = z.object({
+  stories: VisLayoutSchema,
+  /** Every control id the page read through `wb.state.get`. */
+  read: z.array(VisControlIdSchema).max(10_000),
+  /** What the page reported about itself through `wb.report`. */
+  errors: z.array(z.string().min(1).max(VIS_MAX_REPORT_LENGTH)).max(VIS_MAX_REPORTS),
+});
+export type VisPage = z.infer<typeof VisPageSchema>;
 
 export interface VisSheetFrame { label: string; controls: VisControls }
 export interface VisSheet { id: string; title: string; frames: VisSheetFrame[] }

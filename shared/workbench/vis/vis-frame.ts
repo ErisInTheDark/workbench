@@ -5,14 +5,15 @@
  *   never the app's) and for standalone documents (opaque).
  * - frameVisDocument: prepend the `window.wb` bridge, seeded with the file's synced control state, the app's palette and
  *   who it draws for (VisAudience), the one story a sheet frame focuses, whether it reports settling for a check, its
- *   answer to a check page's layout request, and the `grader` hook answering a grade request (null without one), to a
- *   rendered vis document; standalone
- *   pages also get a no-network policy.
+ *   answer to a check page's layout request (its stories, the control ids it read and what it reported through
+ *   `wb.report`), and the `grader` hook answering a grade request (null without one), to a rendered vis document;
+ *   standalone pages also get a no-network policy.
  * - hostVisFrame: a page holding one served vis in the card's sandbox, sized by the height it reports, for headless checks,
  *   optionally overriding control values for that page only; its VIS_HOST_SETTLED_GLOBAL promise resolves (VisFrameSettle)
  *   once the frame goes quiet or VIS_FRAME_SETTLE_LIMIT_MS passes, and its VIS_HOST_GRADE_GLOBAL function asks the frame
  *   to grade itself, resolving to the frame's report or null after VIS_FRAME_GRADE_LIMIT_MS.
- *   Its VIS_HOST_LAYOUT_GLOBAL function asks the frame for its stories (VisLayout rows), or null after VIS_FRAME_LAYOUT_LIMIT_MS.
+ *   Its VIS_HOST_LAYOUT_GLOBAL function asks the frame for its page report (VisPage), or null after VIS_FRAME_LAYOUT_LIMIT_MS.
+ * - VIS_MAX_REPORTS/VIS_MAX_REPORT_LENGTH: bounds of the problems a page reports through `wb.report`.
  * - hostVisSheet: a page holding one story's sheet: captioned frames in a grid, each under its own control overrides and
  *   marked by VIS_SHEET_FRAME_ATTRIBUTE, whose VIS_HOST_SETTLED_GLOBAL resolves once all of them settle.
  * - visSheetViewport: the viewport a sheet loads in, holding every frame so all of them paint.
@@ -61,8 +62,11 @@ export const VIS_FRAME_LAYOUT_REQUEST_KIND = "workbench-vis-layout";
 export const VIS_FRAME_LAYOUT_REPORT_KIND = "workbench-vis-layout-report";
 /** The frame reads its layout straight from the DOM, so a frame that never answers is broken, not busy. */
 export const VIS_FRAME_LAYOUT_LIMIT_MS = 5_000;
-/** The check page's global function asking its frame for its stories (VisLayout), resolving null after the limit. */
+/** The check page's global function asking its frame for its stories, reads and reports (VisPage), resolving null after the limit. */
 export const VIS_HOST_LAYOUT_GLOBAL = "workbenchVisLayout";
+/** Bounds of what a page reports through `wb.report`. */
+export const VIS_MAX_REPORTS = 50;
+export const VIS_MAX_REPORT_LENGTH = 500;
 
 // Standalone pages (component previews) have no origin to load from: inline code and embedded data only.
 const STANDALONE_CONTENT_POLICY = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:">`;
@@ -125,40 +129,47 @@ const DRAG_SCRIPT = `var dragging=false;function dragReference(event,reference){
  */
 /**
  * Every Story section names its questions and states (see vis-sheet's VisLayout); the frame adds each one's current
- * pick and view from its own state, so a sheet varies exactly what the user has not picked.
+ * pick and view from its own state, so a sheet varies exactly what the user has not picked. It peeks at values, so only
+ * the page's own `wb.state.get` calls count as reads: the ids a read keeps (visPrunedControls).
  */
 const LAYOUT_SCRIPT = `function layout(){var stories=[];var nodes=document.querySelectorAll("[data-vis-story]");`
   + `for(var i=0;i<nodes.length;i++){var node=nodes[i];var id=node.getAttribute("data-vis-story");var questions=[],states=[];`
   + `try{questions=JSON.parse(node.getAttribute("data-vis-questions")||"[]");states=JSON.parse(node.getAttribute("data-vis-states")||"[]");}catch(error){}`
-  + `var view=state.get(${JSON.stringify(VIS_STORY_VIEW_PREFIX)}+id);`
+  + `var view=peek(${JSON.stringify(VIS_STORY_VIEW_PREFIX)}+id);`
   + `stories.push({id:id,title:node.getAttribute("data-vis-title")||id,view:typeof view==="string"?view:null,states:states,`
-  + `questions:questions.filter(function(q){return q&&Array.isArray(q.values)&&q.values.length;}).map(function(q){var picked=state.get(q.id);`
+  + `questions:questions.filter(function(q){return q&&Array.isArray(q.values)&&q.values.length;}).map(function(q){var picked=peek(q.id);`
   + `return{id:q.id,label:q.label,values:q.values,picked:typeof picked==="string"&&q.values.indexOf(picked)>=0?picked:q.values[0]};})});}`
-  + `return stories;}`;
+  + `return{stories:stories,read:Object.keys(read),errors:errors.slice()};}`;
+
+/** `wb.report` collects the page's own problems for an agent's checks: distinct messages only, bounded. */
+const REPORT_SCRIPT = `var errors=[];function reportProblem(message){var text=String(message).slice(0,${VIS_MAX_REPORT_LENGTH});`
+  + `if(text&&errors.length<${VIS_MAX_REPORTS}&&errors.indexOf(text)<0)errors.push(text);}`;
 
 const BRIDGE_SCRIPT = (initial: string, theme: WorkbenchTheme | null, audience: VisAudience, check: boolean, focus: string | null) => `<script>(function(){function post(m){parent.postMessage(m,"*");}`
   + `var root=document.documentElement;function theme(name){if(root&&typeof name==="string"&&/^[a-z-]{1,32}$/.test(name))root.setAttribute("data-workbench-theme",name);}`
   + `theme(${JSON.stringify(theme)});`
-  + `var has=Object.prototype.hasOwnProperty;var values=${initial};var listeners=[];`
+  + `var has=Object.prototype.hasOwnProperty;var values=${initial};var listeners=[];var read=Object.create(null);`
   + `function notify(){listeners.slice().forEach(function(listener){listener();});}`
+  + `function peek(id){return has.call(values,id)?values[id]:undefined;}`
   + `var state=Object.freeze({`
-  + `get:function(id){return has.call(values,id)?values[id]:undefined;},`
+  + `get:function(id){if(typeof id==="string")read[id]=true;return peek(id);},`
   + `set:function(id,value){if(typeof id!=="string"||!id||id.length>${VIS_MAX_CONTROL_ID_LENGTH})throw new TypeError("wb.state.set needs a control id of 1-${VIS_MAX_CONTROL_ID_LENGTH} characters.");`
   + `var json=JSON.stringify(value);if(typeof json!=="string")throw new TypeError("wb.state.set needs a JSON value.");`
   + `if(json.length>${VIS_MAX_CONTROL_VALUE_LENGTH})throw new RangeError("wb.state.set is limited to ${VIS_MAX_CONTROL_VALUE_LENGTH} characters of JSON.");`
   + `var next=Object.assign({},values);next[id]=JSON.parse(json);values=next;notify();post({kind:"${CONTROL_KIND}",id:id,value:json});},`
   + `subscribe:function(listener){listeners.push(listener);return function(){listeners=listeners.filter(function(other){return other!==listener;});};}`
-  + `});var grader=null;${DRAG_SCRIPT}${LAYOUT_SCRIPT}`
+  + `});var grader=null;${DRAG_SCRIPT}${REPORT_SCRIPT}${LAYOUT_SCRIPT}`
   + `var last=-1;var follows=parent!==window&&typeof ResizeObserver==="function";var waiting=[];`
   + `function sized(){return !follows||(last>=0&&Math.abs(innerHeight-Math.min(${VIS_FRAME_MAX_HEIGHT},Math.max(${VIS_FRAME_MIN_HEIGHT},last)))<=1);}`
   + `function release(){if(!waiting.length||!sized())return;var ready=waiting;waiting=[];ready.forEach(function(run){try{run();}catch(error){setTimeout(function(){throw error;});}});}`
   + `window.addEventListener("resize",release);`
   + `window.wb=Object.freeze({state:state,audience:${JSON.stringify(audience)},focus:${JSON.stringify(focus).replaceAll("<", "\\u003c")},`
-  + `grader:function(next){grader=typeof next==="function"?next:null;},dragReference:dragReference,`
+  + `grader:function(next){grader=typeof next==="function"?next:null;},dragReference:dragReference,report:reportProblem,`
   + `whenSized:function(run){if(typeof run==="function"){waiting.push(run);release();}}});`
   + `window.addEventListener("message",function(event){var data=event.data;if(event.source!==parent||!data)return;`
   + `if(data.kind==="${THEME_KIND}"){theme(data.theme);return;}`
-  + `if(data.kind==="${VIS_FRAME_LAYOUT_REQUEST_KIND}"){var stories=[];try{stories=layout();}catch(error){}post({kind:"${VIS_FRAME_LAYOUT_REPORT_KIND}",stories:stories});return;}`
+  + `if(data.kind==="${VIS_FRAME_LAYOUT_REQUEST_KIND}"){var page={stories:[],read:Object.keys(read),errors:errors.slice()};try{page=layout();}catch(error){}`
+  + `post({kind:"${VIS_FRAME_LAYOUT_REPORT_KIND}",page:page});return;}`
   + `if(data.kind==="${VIS_FRAME_GRADE_REQUEST_KIND}"){if(!grader){post({kind:"${VIS_FRAME_GRADE_REPORT_KIND}",report:null});return;}`
   + `Promise.resolve().then(grader).then(function(report){post({kind:"${VIS_FRAME_GRADE_REPORT_KIND}",report:report});},`
   + `function(error){post({kind:"${VIS_FRAME_GRADE_REPORT_KIND}",report:null,error:String(error&&error.message||error).slice(0,500)});});return;}`
@@ -245,7 +256,7 @@ export function hostVisFrame(url: string, controls: VisControls = {}) {
     + `window.${VIS_HOST_GRADE_GLOBAL}=function(){return ask("${VIS_FRAME_GRADE_REQUEST_KIND}","${VIS_FRAME_GRADE_REPORT_KIND}",${VIS_FRAME_GRADE_LIMIT_MS},function(data){`
     + `return{report:data.report===undefined?null:data.report,error:typeof data.error==="string"?data.error:null};});};`
     + `window.${VIS_HOST_LAYOUT_GLOBAL}=function(){return ask("${VIS_FRAME_LAYOUT_REQUEST_KIND}","${VIS_FRAME_LAYOUT_REPORT_KIND}",${VIS_FRAME_LAYOUT_LIMIT_MS},function(data){`
-    + `return Array.isArray(data.stories)?data.stories:null;});};`
+    + `return data.page&&typeof data.page==="object"?data.page:null;});};`
     + `})();</script></body></html>`;
 }
 
