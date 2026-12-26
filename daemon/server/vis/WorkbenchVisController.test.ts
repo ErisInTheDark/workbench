@@ -371,6 +371,32 @@ test("a session serves its live render only while live, and its start and end sn
   controller.dispose();
 });
 
+test("an end snapshot read while the session is still ending waits for it, instead of finding none", async context => {
+  const f = await fixture(context);
+  await writeFile(path.join(f.root, ".wb.json"), CONFIG);
+  await writeFile(f.file, `<link rel="workbench-css"><p>start</p>`);
+  const controller = f.create();
+  const { sessionId } = await f.start(controller);
+  const held = gate();
+  f.css.gates.push(held);
+  const gone = new Promise<void>(resolve => {
+    const handle = controller.observe("thread", () => {
+      if (handle.read().sessions.length) return;
+      handle.release();
+      resolve();
+    });
+  });
+  const ending = controller.endSession({ threadId: "thread", cwd: f.root, rootPath: f.root, path: "mock.html" });
+  await gone;
+  const read = controller.readSnapshot(sessionId, "end");
+  const served = controller.serve(sessionId, "end");
+  held.open();
+  await ending;
+  assert.equal((await read)?.kind, "end");
+  assert.match((await served)?.document ?? "", /<p>start<\/p>/u);
+  controller.dispose();
+});
+
 test("a session's browser opens with it, follows each rebuild, checks its latest render, and stops when it ends", async context => {
   const f = await fixture(context);
   await writeFile(f.file, "<p>one</p>");

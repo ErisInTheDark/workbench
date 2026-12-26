@@ -118,6 +118,8 @@ const isComponent = (file: string) => /\.[jt]sx$/iu.test(file);
 export default class WorkbenchVisController {
   readonly #options: WorkbenchVisControllerOptions;
   readonly #live = new Map<string, Live>();
+  /** Sessions observers already see ended whose end snapshot is still rendering; snapshot reads wait for it. */
+  readonly #ending = new Map<string, Promise<unknown>>();
   readonly #listeners = new Map<string, Set<() => void>>();
   readonly #lifetime = new AbortController();
   readonly #runs = new VisRenderRuns();
@@ -195,7 +197,7 @@ export default class WorkbenchVisController {
       if (!live?.document) return null;
       return { document: live.document, rootPath: live.context.rootPath, controls: live.state.controls };
     }
-    const { sessions: [stored], snapshot } = await this.#options.store({ kind: "readSnapshot", sessionId, snapshotKind: variant });
+    const { sessions: [stored], snapshot } = await this.#readStoredSnapshot(sessionId, variant);
     if (!stored || !snapshot?.document) return null;
     const projectRoot = await this.#options.resolveRoot(stored);
     if (!projectRoot) return null;
@@ -282,7 +284,7 @@ export default class WorkbenchVisController {
   }
 
   async readSnapshot(sessionId: string, kind: VisSnapshotKind): Promise<VisSnapshot | null> {
-    const snapshot = (await this.#options.store({ kind: "readSnapshot", sessionId, snapshotKind: kind })).snapshot;
+    const snapshot = (await this.#readStoredSnapshot(sessionId, kind)).snapshot;
     if (!snapshot) return null;
     const { document, ...rest } = snapshot;
     return { ...rest, bytes: document === null ? null : Buffer.byteLength(document) };
@@ -507,7 +509,23 @@ export default class WorkbenchVisController {
     return { ...live.stored, revision: live.state.render?.renderedAt ?? 0 };
   }
 
+  async #readStoredSnapshot(sessionId: string, kind: VisSnapshotKind) {
+    await this.#ending.get(sessionId)?.catch(() => undefined);
+    return await this.#options.store({ kind: "readSnapshot", sessionId, snapshotKind: kind });
+  }
+
   async #end(live: Live, endedBy: "agent" | "user" = "agent") {
+    const { sessionId } = live.stored;
+    const ending = this.#finishEnd(live, endedBy);
+    this.#ending.set(sessionId, ending);
+    try {
+      return await ending;
+    } finally {
+      if (this.#ending.get(sessionId) === ending) this.#ending.delete(sessionId);
+    }
+  }
+
+  async #finishEnd(live: Live, endedBy: "agent" | "user") {
     this.#drop(live);
     await live.running?.catch(() => undefined);
     const rendered = await this.#render(live.stored, live.file, live.rootPath, live.context, this.#lifetime.signal);
