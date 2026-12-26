@@ -25,6 +25,7 @@ import type {
 } from "../daemon-runtime-objects";
 import ReloadableNode, { type ReloadableNodeBuild, type ReloadableNodeLease } from "../runtime/ReloadableNode";
 import WorkbenchAgentCommandNode from "../agent/WorkbenchAgentCommandNode";
+import WorkbenchInstructionsNode from "../agent/WorkbenchInstructionsNode";
 import WorkbenchBrowseNode from "../browse/WorkbenchBrowseNode";
 import WorkbenchComposerProfileStore from "../store/WorkbenchComposerProfileStore";
 import WorkbenchModelUsageStore from "../store/WorkbenchModelUsageStore";
@@ -888,7 +889,7 @@ function createWorkbenchCoreFeature(
 
 export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects, import("../daemon-runtime-objects").DaemonProviderNotification>()({
   access: "agent",
-  children: [WorkbenchTopologyNode, WorkbenchWebNode, WorkbenchAgentCommandNode, WorkbenchMcpNode, WorkbenchCodexInstructionNode, CodexBridgeNode, OpenCodeBridgeNode, ClaudeBridgeNode, ProviderRuntimeNode, WorkbenchBrowseNode, WorkbenchVoiceNode, WorkbenchLanguageNode, WorkbenchInstallationUpdateNode, WorkbenchWebSocketNode],
+  children: [WorkbenchTopologyNode, WorkbenchWebNode, WorkbenchAgentCommandNode, WorkbenchMcpNode, WorkbenchInstructionsNode, WorkbenchCodexInstructionNode, CodexBridgeNode, OpenCodeBridgeNode, ClaudeBridgeNode, ProviderRuntimeNode, WorkbenchBrowseNode, WorkbenchVoiceNode, WorkbenchLanguageNode, WorkbenchInstallationUpdateNode, WorkbenchWebSocketNode],
   create: (context, { get, run, lease, handoffState, isReplacing, mode }) => {
     const reloadState = handoffState as WorkbenchCoreReloadState | undefined;
     return createWorkbenchCoreFeature(

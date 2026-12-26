@@ -1,7 +1,9 @@
 /*
  * Exports:
- * - default WorkbenchInstructionsNode: mirror bundled instructions and consume retired files once through durable tombstones.
+ * - default WorkbenchInstructionsNode: hold live claims' unaccepted instruction edits back from agents, mirror bundled
+ *   instructions and consume retired files once through durable tombstones.
  */
+import { setInstructionDraftReader } from "../lib/workbench/instructions/instruction-drafts";
 import {
   ensureWorkbenchInstructionSourceFiles,
   readWorkbenchInstructionTombstones,
@@ -16,19 +18,22 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
   children: [],
   create: (_context, build) => {
     const tombstones = new WorkbenchInstructionTombstoneController({ database: build.get("database") });
+    const gitArc = build.get("gitArc");
+    let disconnectDrafts: (() => void) | null = null;
     return {
-      dispose: () => undefined,
+      dispose: () => { disconnectDrafts?.(); },
       registrations: {},
       start: async () => {
+        disconnectDrafts = setInstructionDraftReader(async folder => await gitArc.readAcceptedHeldFiles(folder));
         await ensureWorkbenchInstructionSourceFiles();
         await tombstones.consume(await readWorkbenchInstructionTombstones());
       },
     };
   },
-  description: "Mirror bundled Workbench instructions and consume new retirement tombstones.",
+  description: "Hold claimed instruction drafts back, mirror bundled Workbench instructions and consume new retirement tombstones.",
   lifecycle: "atomic",
   provides: [],
-  requires: ["database"],
+  requires: ["database", "gitArc"],
   safeAll: false,
   scope: "server:instructions",
   assets: [

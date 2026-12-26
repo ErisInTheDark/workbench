@@ -2,7 +2,8 @@
  * Exports:
  * - InstructionTokenSection/InstructionTokenSource: source-owned preamble and heading ranges for token diagnostics.
  * - WorkbenchInstructionTokenCorpus/buildWorkbenchInstructionTokenCorpus: build stripped Workbench source text and section provenance.
- * - ProjectInstructionTokenCorpus/buildProjectInstructionTokenCorpus: build one resolved AGENTS graph and active-source sections.
+ * - ProjectInstructionTokenCorpus/buildProjectInstructionTokenCorpus: build one resolved AGENTS graph as saved, unaccepted edits
+ *   included, and active-source sections.
  */
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
@@ -151,7 +152,7 @@ export async function buildWorkbenchInstructionTokenCorpus(root: string): Promis
 export async function buildProjectInstructionTokenCorpus(
   context: ProjectInstructionContext,
 ): Promise<ProjectInstructionTokenCorpus> {
-  const resolved = await buildProjectInstructionContentWithSources(context);
+  const resolved = await buildProjectInstructionContentWithSources(context, "worktree");
   if (!resolved) return { content: "", files: [], sources: [] };
   const activeSources = new Map<string, string>();
   for (const source of resolved.sources) {

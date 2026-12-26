@@ -2,11 +2,11 @@
  * Exports:
  * - ProjectInstructionContext: cwd and workspace roots used to select one project instruction chain.
  * - ProjectInstructionContent: rendered project instructions and their owning workspace root.
- * - buildProjectInstructionContentWithSources: resolve main and worktree-local instructions with active-source provenance.
- * - buildProjectInstructionContent: read the current owning root-to-cwd AGENTS chain without source narration.
+ * - buildProjectInstructionContentWithSources: resolve main and worktree-local instructions with active-source provenance, as
+ *   agents receive them (files live claims hold read as accepted) or as saved.
+ * - buildProjectInstructionContent: read the owning root-to-cwd AGENTS chain as agents receive it, without source narration.
  */
 
-import fs from "node:fs/promises";
 import path from "node:path";
 
 import { isPathWithinRoot } from "../../project-paths";
@@ -16,6 +16,7 @@ import {
   type InstructionSourceSpan,
   type RenderedInstructionContent,
 } from "./instruction-file-generation";
+import { readInstructionDrafts, type InstructionSourceView } from "./instruction-drafts";
 
 export interface ProjectInstructionContext {
   readonly cwd?: string | null;
@@ -30,15 +31,6 @@ const AGENTS_FILE_NAME = "AGENTS.md";
 const AGENTS_OVERRIDE_FILE_NAME = "AGENTS.override.md";
 const AGENTS_LOCAL_FILE_NAME = "AGENTS.local.md";
 const WORKTREE_INSTRUCTION_NOTE = "The following are instructions specific to this worktree.";
-
-async function isFile(filePath: string) {
-  try {
-    return (await fs.stat(filePath)).isFile();
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
-    throw error;
-  }
-}
 
 function selectOwningRoot(context: ProjectInstructionContext) {
   const cwd = context.cwd?.trim();
@@ -65,6 +57,7 @@ function listChainDirectories(rootPath: string, cwd: string) {
 
 export async function buildProjectInstructionContentWithSources(
   context: ProjectInstructionContext,
+  view: InstructionSourceView = "accepted",
 ): Promise<ProjectInstructionContent | null> {
   const owner = selectOwningRoot(context);
   if (!owner) return null;
@@ -72,22 +65,19 @@ export async function buildProjectInstructionContentWithSources(
   const instructionFiles = await createInstructionFileGeneration({
     rootPath: owner.root,
     scopeLabel: "project instructions",
+    drafts: view === "accepted" ? await readInstructionDrafts(owner.root) : null,
   });
   const sections: RenderedInstructionContent[] = [];
   for (const directory of listChainDirectories(owner.root, owner.cwd)) {
-    const render = async (fileName: string) => {
-      const relativePath = path.relative(owner.root, path.join(directory, fileName))
-        .split(path.sep)
-        .join("/");
-      return trimRenderedContent(await instructionFiles.renderWithSources(relativePath));
-    };
+    const relativePath = (fileName: string) => path.relative(owner.root, path.join(directory, fileName)).split(path.sep).join("/");
+    const render = async (fileName: string) => trimRenderedContent(await instructionFiles.renderWithSources(relativePath(fileName)));
     if (
-      await isFile(path.join(directory, AGENTS_OVERRIDE_FILE_NAME))
-      || await isFile(path.join(directory, AGENTS_FILE_NAME))
+      await instructionFiles.exists(relativePath(AGENTS_OVERRIDE_FILE_NAME))
+      || await instructionFiles.exists(relativePath(AGENTS_FILE_NAME))
     ) {
       sections.push(await render(AGENTS_FILE_NAME));
     }
-    if (await isFile(path.join(directory, AGENTS_LOCAL_FILE_NAME))) {
+    if (await instructionFiles.exists(relativePath(AGENTS_LOCAL_FILE_NAME))) {
       const local = await render(AGENTS_LOCAL_FILE_NAME);
       if (local.content) {
         sections.push({ content: WORKTREE_INSTRUCTION_NOTE, sources: [] }, local);

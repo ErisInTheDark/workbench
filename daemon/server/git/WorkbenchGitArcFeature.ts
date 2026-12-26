@@ -6,9 +6,11 @@
  * - default WorkbenchGitArcFeature: own Git arc dispatch, canonical identity ingress and registry owner resolution (mirror
  *   replica owners included), nested
  *   worktree and machine roots, machine claim approval, proposal diff lifecycle, held-path answers naming their write stamps,
- *   thread-less base and ref view reads and the parented view listing, slow-operation usage lines, and observable mutation-driven waits. Thread-state
+ *   thread-less base and ref view reads and the parented view listing, accepted bytes of every live claim's held files (kept per
+ *   write stamp), slow-operation usage lines, and observable mutation-driven waits. Thread-state
  *   reads name their project by id; cwd requests resolve shared roots toward the acting thread's project.
  */
+import fs from "node:fs/promises";
 import type http from "node:http";
 import path from "node:path";
 import { requestDisconnectAbort } from "workbench-shared/http/request-disconnect-abort";
@@ -24,6 +26,7 @@ import type { WorkbenchApprovalDecision, WorkbenchApprovalSubject } from "workbe
 import { isDaemonWorkspacePath } from "../lib/daemon-workspace-paths";
 import { isPathWithinRoot } from "../lib/project-paths";
 import { normalizeThreadId, parseProcessDocumentRevision } from "workbench-shared/workbench/git/git-arc-storage";
+import GitArcAcceptedFiles, { type GitArcAcceptedFileView } from "../lib/workbench/git/GitArcAcceptedFiles";
 import GitArcMirror from "../lib/workbench/git/GitArcMirror";
 import WorkbenchGitRepository from "../lib/workbench/git/WorkbenchGitRepository";
 import { isMachineGitWorktree } from "../lib/workbench/git/machine-git-worktrees";
@@ -378,6 +381,8 @@ export default class WorkbenchGitArcFeature {
   /** Running batched acceptances by owner: process-local facts overlaid on the observed lifecycle. */
   private readonly acceptances = new GitArcAcceptanceProgress();
   private readonly mutations = new GitArcMutations();
+  /** Base held views by repository and folder, for instruction reads that must not see agents' unaccepted edits. */
+  private readonly acceptedFiles = new Map<string, GitArcAcceptedFiles>();
 
   constructor(private readonly options: WorkbenchGitArcFeatureOptions) {
     this.proposalDiffs = new GitArcProposalDiffController({ store: options.proposalDiffStore });
@@ -558,6 +563,34 @@ export default class WorkbenchGitArcFeature {
       project: { id: resolved.project.id, kind: "git", root: resolved.cwd, rootPath: resolved.cwd, roots: [root] },
       root,
     };
+  }
+
+  /** Files every live claim in the repository holding `folder` holds, with their accepted bytes; null outside Git. */
+  async readAcceptedHeldFiles(folder: string): Promise<GitArcAcceptedFileView | null> {
+    const repository = await WorkbenchGitRepository.tryOpen(folder);
+    if (!repository) return null;
+    const repoRoot = repository.root;
+    const key = `${comparablePath(repoRoot)}\0${comparablePath(folder)}`;
+    let files = this.acceptedFiles.get(key);
+    if (!files) {
+      const { writeStamps } = this.options;
+      // Write leases stamp the path their caller named: the repository, or a project folder inside it.
+      const stamps = writeStamps ? [...new Set([repoRoot, folder].map(root => writeStamps.stampPath(root)))] : null;
+      files = new GitArcAcceptedFiles(repoRoot, {
+        readStamp: async () => stamps ? (await Promise.all(stamps.map(async stamp => await fs.readFile(stamp, "utf8")))).join("\0") : null,
+        readHeld: async () => {
+          const view = await this.readUnderGate(repoRoot, async () => await this.controller.readHeldPaths({
+            cwd: repoRoot, threadId: null, holdOwn: true, signal: this.lifecycleSignal(),
+          }));
+          return { baseline: view.baseline, paths: view.held.flatMap(({ paths }) => paths) };
+        },
+        readBaseline: async (baseline, paths) => await this.controller.readHeldContents({
+          baseline, paths, repoRoot, signal: this.lifecycleSignal(),
+        }),
+      });
+      this.acceptedFiles.set(key, files);
+    }
+    return await files.view(folder);
   }
 
   async checkActiveClaimPaths(cwd: string, threadId: WorkbenchThreadId, paths: readonly string[]) {

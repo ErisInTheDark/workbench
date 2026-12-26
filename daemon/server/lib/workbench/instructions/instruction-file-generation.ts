@@ -6,13 +6,15 @@
  * - InstructionRenderOptions: `strict` refuses unfilled prose slots and unused slot values instead of leaving them.
  * - fillInstructionSlots: replace runtime slots in an already-filtered instruction template with caller-supplied values.
  * - createInstructionFileGeneration: resolve root-bounded Markdown files, recursive `<link href="./x" />` imports outside code, globs,
- *   overrides, and opaque runtime slots; fails when the root is missing or a retired `{./x}` import remains, and reads files
- *   asynchronously so slow file opens never hold the event loop. Keywords: imports, glob, cycle, runtime, root.
+ *   overrides, and opaque runtime slots, reading files live claims hold as accepted when given drafts; fails when the root
+ *   is missing or a retired `{./x}` import remains, and reads files asynchronously so slow file opens never hold the event
+ *   loop. Keywords: imports, glob, cycle, runtime, root.
  */
 
 import type { Dirent } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
+import type { InstructionDraftView } from "./instruction-drafts";
 import { listMarkdownProseRanges } from "./markdown-code";
 
 export interface InstructionFile {
@@ -29,6 +31,8 @@ export interface InstructionRenderOptions {
 }
 
 export interface InstructionFileGeneration {
+  /** Whether this exact file exists, overrides aside. */
+  exists(relativePath: string): Promise<boolean>;
   list(relativeDirectory: string): Promise<InstructionFile[]>;
   read(relativePath: string): Promise<InstructionFile>;
   render(relativePath: string, slots?: InstructionSlots, options?: InstructionRenderOptions): Promise<string>;
@@ -51,6 +55,39 @@ export interface RenderedInstructionContent {
 interface InstructionFileGenerationOptions {
   readonly rootPath: string;
   readonly scopeLabel: string;
+  /** Files live claims hold, read as accepted; absent reads every file as saved. */
+  readonly drafts?: InstructionDraftView | null;
+}
+
+/** Root-relative file access; the generation owns path normalisation and root bounds. */
+interface InstructionFileReader {
+  isFile(relativePath: string): Promise<boolean>;
+  readText(relativePath: string): Promise<string>;
+  /** File names directly inside the folder; empty when it is absent. */
+  listFiles(relativeDirectory: string): Promise<string[]>;
+}
+
+/** Held files read as accepted: a held file acceptance lacks is absent, and a held deletion still reads. */
+function withDrafts(files: InstructionFileReader, drafts: InstructionDraftView): InstructionFileReader {
+  return {
+    isFile: async relativePath => drafts.holds(relativePath) ? await drafts.readAccepted(relativePath) !== null : await files.isFile(relativePath),
+    readText: async relativePath => {
+      if (!drafts.holds(relativePath)) return await files.readText(relativePath);
+      const accepted = await drafts.readAccepted(relativePath);
+      if (accepted === null) throw new Error(`Instruction file is not accepted yet: ${relativePath}`);
+      return accepted;
+    },
+    listFiles: async relativeDirectory => {
+      const names = new Set(await files.listFiles(relativeDirectory));
+      const held = drafts.heldUnder(relativeDirectory)
+        .filter(heldPath => path.posix.dirname(heldPath) === (relativeDirectory || "."));
+      for (const heldPath of held) {
+        if (await drafts.readAccepted(heldPath) === null) names.delete(path.posix.basename(heldPath));
+        else names.add(path.posix.basename(heldPath));
+      }
+      return [...names];
+    },
+  };
 }
 
 const MARKDOWN_SUFFIX = ".md";
@@ -190,17 +227,39 @@ export async function createInstructionFileGeneration(
     }
   };
 
-  const fileExists = async (relativePath: string) => {
-    try {
-      const absolutePath = resolveInsideRoot(relativePath).absolutePath;
-      const isFile = (await fs.stat(absolutePath)).isFile();
-      if (isFile) await assertRealPathInsideRoot(absolutePath);
-      return isFile;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
-      throw error;
-    }
+  const disk: InstructionFileReader = {
+    isFile: async relativePath => {
+      try {
+        const absolutePath = resolveInsideRoot(relativePath).absolutePath;
+        const isFile = (await fs.stat(absolutePath)).isFile();
+        if (isFile) await assertRealPathInsideRoot(absolutePath);
+        return isFile;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+        throw error;
+      }
+    },
+    readText: async relativePath => {
+      const { absolutePath } = resolveInsideRoot(relativePath);
+      await assertRealPathInsideRoot(absolutePath);
+      return await fs.readFile(absolutePath, "utf8");
+    },
+    listFiles: async relativeDirectory => {
+      const { absolutePath } = resolveInsideRoot(relativeDirectory);
+      let entries: Dirent[];
+      try {
+        await assertRealPathInsideRoot(absolutePath);
+        entries = await fs.readdir(absolutePath, { withFileTypes: true });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+        throw error;
+      }
+      return entries.filter(entry => entry.isFile()).map(entry => entry.name);
+    },
   };
+  const reader = options.drafts ? withDrafts(disk, options.drafts) : disk;
+
+  const fileExists = async (relativePath: string) => await reader.isFile(resolveInsideRoot(relativePath).relativePath);
 
   const resolveActivePath = async (requestedPath: string) => {
     const normalizedRequest = withMarkdownExtension(normalizeRelativePath(requestedPath), options.scopeLabel);
@@ -225,8 +284,7 @@ export async function createInstructionFileGeneration(
     const cached = files.get(normalizedPath);
     if (cached) return cached;
     const { absolutePath } = resolveInsideRoot(normalizedPath);
-    await assertRealPathInsideRoot(absolutePath);
-    const sourceContent = (await fs.readFile(absolutePath, "utf8")).replace(/\r\n?/gu, "\n");
+    const sourceContent = (await reader.readText(normalizedPath)).replace(/\r\n?/gu, "\n");
     const content = sourceContent.trim();
     const file: InstructionFile = {
       absolutePath,
@@ -247,25 +305,15 @@ export async function createInstructionFileGeneration(
 
   const list = async (relativeDirectory: string) => {
     const normalizedDirectory = normalizeRelativePath(relativeDirectory).replace(/\/+$/u, "");
-    const { absolutePath } = resolveInsideRoot(normalizedDirectory);
-    let entries: Dirent[];
-    try {
-      await assertRealPathInsideRoot(absolutePath);
-      entries = await fs.readdir(absolutePath, { withFileTypes: true });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-      throw error;
-    }
-
+    resolveInsideRoot(normalizedDirectory);
     const activeEntries = new Map<string, { fileName: string; override: boolean }>();
-    for (const entry of entries) {
-      if (!entry.isFile()) continue;
-      const key = getActiveFileKey(entry.name);
+    for (const fileName of await reader.listFiles(normalizedDirectory)) {
+      const key = getActiveFileKey(fileName);
       if (!key) continue;
-      const override = entry.name.endsWith(OVERRIDE_SUFFIX);
+      const override = fileName.endsWith(OVERRIDE_SUFFIX);
       const existing = activeEntries.get(key);
-      if (!existing || override || (!existing.override && compareText(entry.name, existing.fileName) < 0)) {
-        activeEntries.set(key, { fileName: entry.name, override });
+      if (!existing || override || (!existing.override && compareText(fileName, existing.fileName) < 0)) {
+        activeEntries.set(key, { fileName, override });
       }
     }
 
@@ -417,5 +465,5 @@ export async function createInstructionFileGeneration(
     (await renderWithSources(relativePath, slots, renderOptions)).content
   );
 
-  return { list, read, render, renderWithSources };
+  return { exists: fileExists, list, read, render, renderWithSources };
 }

@@ -95,7 +95,7 @@ const countSkill = defineWorkbenchAgentCommand({
 });
 
 const countProjectInstructions = defineWorkbenchAgentCommand({
-  description: "Count actual tokens provided to agents in the current project via the AGENTS.md and its imports. Strips HTML comments. Use over `tokens` when applicable. Count -> patch -> count",
+  description: "Count actual tokens provided to agents in the current project via the AGENTS.md and its imports. Includes unaccepted edits. Strips HTML comments. Use over `tokens` when applicable. Count -> patch -> count",
   effects: { idempotent: true, openWorld: false, readOnly: true },
   helpGroups: ["tokens"],
   mcpCodeModeEligible: true,

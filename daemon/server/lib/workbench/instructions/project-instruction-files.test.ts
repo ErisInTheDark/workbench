@@ -7,6 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import type { WorkbenchProjectRoot } from "workbench-shared/types";
+import { withInstructionDrafts } from "./instruction-draft-test-fixtures";
 import {
   buildProjectInstructionContent,
   buildProjectInstructionContentWithSources,
@@ -86,6 +87,33 @@ test("resolves the owning root-to-cwd chain with active imports and no source na
       "rules/b.md",
       "rules/base.override.md",
     ]);
+  });
+});
+
+test("agents receive claimed project instructions as accepted while unclaimed edits apply as saved", async () => {
+  await withProject(async (rootPath) => {
+    await Promise.all([
+      write(rootPath, "AGENTS.md", `agent draft root\n${link("rules/*")}`),
+      write(rootPath, "rules/user.md", "user edit"),
+      write(rootPath, "rules/agent-new.md", "agent new rule"),
+      write(rootPath, "nested/AGENTS.md", "agent new nested"),
+    ]);
+    const context = { cwd: path.join(rootPath, "nested"), roots: [root(rootPath)] };
+    await withInstructionDrafts(rootPath, {
+      "AGENTS.md": `accepted root\n${link("rules/*")}`,
+      "rules/agent-new.md": null,
+      "rules/agent-deleted.md": "accepted deleted rule",
+      "nested/AGENTS.md": null,
+    }, async () => {
+      assert.equal(
+        await buildProjectInstructionContent(context),
+        ["accepted root", "accepted deleted rule", "", "user edit"].join("\n"),
+      );
+      assert.equal(
+        (await buildProjectInstructionContentWithSources(context, "worktree"))?.content,
+        ["agent draft root", "agent new rule", "", "user edit", "", "agent new nested"].join("\n"),
+      );
+    });
   });
 });
 
