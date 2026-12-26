@@ -37,6 +37,7 @@ import WorkbenchSvgCanvas, { type SvgCanvasAction, type SvgCanvasTool } from "./
 import WorkbenchSvgToolbar, { type SvgViewOptions } from "./WorkbenchSvgToolbar";
 import WorkbenchViewMenu from "../display/WorkbenchViewMenu";
 import type { WorkbenchContextMenuDefinition } from "../WorkbenchContextMenuContext";
+import WorkbenchLoadingSpinner from "../WorkbenchLoadingSpinner";
 import { tooltip } from "../../ui/tooltip-attributes";
 
 const TYPING_COALESCE = { key: "typing", windowMs: 1000 };
@@ -333,7 +334,7 @@ export default function WorkbenchSvgEditorView({
       {state.status === "failed" || portError ? (
         <p role="alert" className="py-8 text-danger">{portError || state.error}</p>
       ) : state.status === "loading" ? (
-        <p role="status" className="py-8 text-fg/muted">Loading {path}...</p>
+        <WorkbenchLoadingSpinner label="Loading file" />
       ) : (
         <div className="flex min-h-0 flex-1 flex-wrap items-start gap-x-6 gap-y-3 pb-5">
           <section aria-label="Canvas" className={`${box} flex-[1.15_1_20rem]`}>

@@ -20,6 +20,7 @@ import WorkbenchDisplayMenu from "../display/WorkbenchDisplayMenu";
 import WorkbenchFileActions from "../file-actions/WorkbenchFileActions";
 import useStickyTopBelowChrome from "../layout/use-sticky-top-below-chrome";
 import { ResetIcon } from "../workbench-icons";
+import WorkbenchLoadingSpinner from "../WorkbenchLoadingSpinner";
 import WorkbenchLineEditor, { type WorkbenchLineEditorPicking } from "./WorkbenchLineEditor";
 
 const TYPING_COALESCE = { key: "typing", windowMs: 1000 };
@@ -55,7 +56,7 @@ export default function WorkbenchCodeFileView({ location, path, picking }: {
   }
 
   if (state.status === "failed") return <p role="alert" className="py-8 text-danger">{state.error}</p>;
-  if (!ready) return <p role="status" className="py-8 text-fg/muted">Loading {path}...</p>;
+  if (!ready) return <WorkbenchLoadingSpinner label="Loading file" />;
 
   return (
     <div className="flex min-h-full min-w-0 flex-col" data-code-file-path={path} onKeyDown={handleKeyDown}>

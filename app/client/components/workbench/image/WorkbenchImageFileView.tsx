@@ -8,6 +8,7 @@
 import { useEffect, useState } from "react";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import Toggle from "../../ui/Toggle";
+import WorkbenchLoadingSpinner from "../WorkbenchLoadingSpinner";
 import { getWorkbenchProjectImageUrl, resolveWorkbenchDaemonAssetOrigin } from "../WorkbenchWorkspaceContext";
 import WorkbenchImageStage, { type ImageStageImage } from "./WorkbenchImageStage";
 
@@ -58,7 +59,7 @@ export default function WorkbenchImageFileView({ location, path }: { location: P
   }, [location, path]);
 
   if (error) return <p role="alert" className="py-8 text-danger">{error}</p>;
-  if (!loaded) return <p role="status" className="py-8 text-fg/muted">Loading {path}...</p>;
+  if (!loaded) return <WorkbenchLoadingSpinner label="Loading file" />;
   const images: ImageStageImage[] = loaded.sealed && diffShown
     ? [{ alt: `${path} as sealed`, label: "Sealed", src: loaded.sealed }, { alt: `${path} now`, label: "Now", src: loaded.now }]
     : [{ alt: path, src: loaded.now }];
