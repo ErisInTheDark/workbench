@@ -15,7 +15,9 @@
  *   tool generation, the exec node's shell runner, shell policy caps on shells and on calls that run none, with the stops a subagent's
  *   parent has yet to hear about, and the time cap on calls a compacting thread makes.
  * - getProcessWorkbenchAgentMcpRequestRegistry: access reload-stable process state through current module methods.
+ * - WorkbenchAgentMcpSteerSource: what interrupted a wait: a user steer, an agent message or MCP events.
  * - isWorkbenchAgentMcpSteerInterruption: identify expected steer cancellation across module generations.
+ * - readWorkbenchAgentMcpSteerSource: what a steer interruption came from.
  * - isWorkbenchAgentMcpCallStop: identify a deliberate stop of one shell command or stoppable call, by its user, its agent or its turn ending, across module generations.
  */
 import { formatDuration } from "workbench-shared/workbench/format-duration";
@@ -39,6 +41,11 @@ import { randomUUID } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { WorkbenchShellObserver } from "../exec/WorkbenchShellRunner";
+
+export type WorkbenchAgentMcpSteerSource =
+  | { kind: "user" }
+  | { kind: "agent"; threadId: string }
+  | { kind: "events"; server: string };
 
 type WorkbenchAgentMcpRequestId = number | string;
 type WorkbenchAgentMcpClientScope = string;
@@ -164,13 +171,13 @@ interface WorkbenchAgentToolBatch {
 }
 
 interface WorkbenchAgentHeldSteer {
-  reason: string;
+  source: WorkbenchAgentMcpSteerSource;
   excludedToolNames: string[];
 }
 
 /** Process state outlives module generations: a held steer another generation stored in another shape is none. */
 function readHeldSteer(stored: WorkbenchAgentHeldSteer | undefined) {
-  return stored && typeof stored.reason === "string" && Array.isArray(stored.excludedToolNames) ? stored : null;
+  return stored && typeof stored.source === "object" && Array.isArray(stored.excludedToolNames) ? stored : null;
 }
 
 function isQueuedShell(entry: WorkbenchAgentMcpRequestEntry) {
@@ -274,24 +281,27 @@ const SHELL_OUTPUT_PUBLISH_MS = 250;
 /** A provider declares a batch as its message streams, which may trail the call's own request only briefly. */
 const UNDECLARED_BATCH_GRACE_MS = 5_000;
 const STEER_INTERRUPTION_KEY = Symbol.for("workbench.agentMcpSteerInterruption.v1");
+const STEER_SOURCE_KEY = Symbol.for("workbench.agentMcpSteerSource.v1");
 /** Yielded shells keep running under this client scope once their call has answered. */
 const BACKGROUND_CLIENT_SCOPE = "background-shells";
 /** Message waits answer agent messages and events themselves; shell time is command work, never a wait on either. */
 const AGENT_MESSAGE_IGNORED_TOOLS = ["message_wait", "shell", "shell_wait", "shell_stop"] as const;
 
-/** Agents only receive input once their call returns; a Code mode cell retrying the wait in place never would. */
-function describeSteerInterruption(source: string) {
-  return `Workbench MCP wait was interrupted by ${source}. It reaches you only after this tool call returns: return now (in Code mode, end the cell), read it, then wait again.`;
-}
-
-function createWorkbenchAgentMcpSteerInterruption(reason: string) {
-  const error = new Error(reason);
+function createWorkbenchAgentMcpSteerInterruption(source: WorkbenchAgentMcpSteerSource) {
+  const error = new Error("Wait interrupted.");
   Reflect.set(error, STEER_INTERRUPTION_KEY, true);
+  Reflect.set(error, STEER_SOURCE_KEY, source);
   return error;
 }
 
 export function isWorkbenchAgentMcpSteerInterruption(error: unknown): error is Error {
   return error instanceof Error && Reflect.get(error, STEER_INTERRUPTION_KEY) === true;
+}
+
+/** Null for an interruption an older module generation made, which says what interrupted it in its message instead. */
+export function readWorkbenchAgentMcpSteerSource(error: Error): WorkbenchAgentMcpSteerSource | null {
+  const source: unknown = Reflect.get(error, STEER_SOURCE_KEY);
+  return typeof source === "object" && source !== null && "kind" in source ? source as WorkbenchAgentMcpSteerSource : null;
 }
 
 const CALL_STOP_KEY = Symbol.for("workbench.agentMcpUserStop.v1");
@@ -1082,7 +1092,7 @@ export class WorkbenchAgentMcpRequestRegistry {
 
   interruptThreadWaits(
     threadId: WorkbenchThreadId,
-    reason = describeSteerInterruption("a user steer"),
+    source: WorkbenchAgentMcpSteerSource = { kind: "user" },
     excludedToolNames: readonly string[] = [],
   ) {
     const workbenchThreadId = WorkbenchThreadIdSchema.parse(threadId);
@@ -1098,7 +1108,7 @@ export class WorkbenchAgentMcpRequestRegistry {
         }
         if (!entry.steerInterruptible || entry.controller.signal.aborted) continue;
         if (entry.workbenchThreadId && entry.workbenchThreadId !== workbenchThreadId) continue;
-        const interruption = createWorkbenchAgentMcpSteerInterruption(reason);
+        const interruption = createWorkbenchAgentMcpSteerInterruption(source);
         if (!entry.workbenchThreadId) {
           (entry.deferredSteerInterruptions ??= new Map()).set(workbenchThreadId, interruption);
           continue;
@@ -1110,25 +1120,19 @@ export class WorkbenchAgentMcpRequestRegistry {
     }
     if (this.hasRunningCall(workbenchThreadId)) {
       // The agent reads the steer only once its running calls end, so interrupting queued work now gains nothing.
-      if (this.queuedWaits(workbenchThreadId, reason, excludedToolNames).length) {
-        this.state.heldSteers.set(workbenchThreadId, { reason, excludedToolNames: [...excludedToolNames] });
+      if (this.queuedWaits(workbenchThreadId, source, excludedToolNames).length) {
+        this.state.heldSteers.set(workbenchThreadId, { source, excludedToolNames: [...excludedToolNames] });
       }
       return interrupted;
     }
-    return interrupted + this.interruptQueuedWaits(workbenchThreadId, reason, excludedToolNames);
+    return interrupted + this.interruptQueuedWaits(workbenchThreadId, source, excludedToolNames);
   }
 
   /** A message admitted for the thread interrupts its waits; no sender marks a user steer, which skips none. */
   interruptForSteer(threadId: WorkbenchThreadId, { senderThreadId, senderServer }: WorkbenchAgentMcpUndeliveredMessage = {}) {
-    if (senderServer) {
-      return this.interruptThreadWaits(
-        threadId, describeSteerInterruption(`events from MCP server ${JSON.stringify(senderServer)}`), AGENT_MESSAGE_IGNORED_TOOLS,
-      );
-    }
+    if (senderServer) return this.interruptThreadWaits(threadId, { kind: "events", server: senderServer }, AGENT_MESSAGE_IGNORED_TOOLS);
     return senderThreadId
-      ? this.interruptThreadWaits(
-        threadId, describeSteerInterruption(`an agent message from thread ${senderThreadId}`), AGENT_MESSAGE_IGNORED_TOOLS,
-      )
+      ? this.interruptThreadWaits(threadId, { kind: "agent", threadId: senderThreadId }, AGENT_MESSAGE_IGNORED_TOOLS)
       : this.interruptThreadWaits(threadId);
   }
 
@@ -1149,13 +1153,13 @@ export class WorkbenchAgentMcpRequestRegistry {
   }
 
   /** A queued shell or batch-turn wait of the thread, which a steer interrupts once nothing else of its thread runs. */
-  private queuedWaits(threadId: WorkbenchThreadId, reason: string, excludedToolNames: readonly string[]) {
+  private queuedWaits(threadId: WorkbenchThreadId, source: WorkbenchAgentMcpSteerSource, excludedToolNames: readonly string[]) {
     const waits: Array<() => void> = [];
     for (const requests of this.state.requestsByClient.values()) {
       for (const entry of requests.values()) {
         if (entry.workbenchThreadId !== threadId || !isQueuedShell(entry) || entry.controller.signal.aborted) continue;
         if (excludedToolNames.includes(entry.toolName)) continue;
-        waits.push(() => entry.controller.abort(createWorkbenchAgentMcpSteerInterruption(reason)));
+        waits.push(() => entry.controller.abort(createWorkbenchAgentMcpSteerInterruption(source)));
       }
     }
     for (const waiter of this.state.batchTurnWaiters) {
@@ -1164,8 +1168,8 @@ export class WorkbenchAgentMcpRequestRegistry {
     return waits;
   }
 
-  private interruptQueuedWaits(threadId: WorkbenchThreadId, reason: string, excludedToolNames: readonly string[]) {
-    const waits = this.queuedWaits(threadId, reason, excludedToolNames);
+  private interruptQueuedWaits(threadId: WorkbenchThreadId, source: WorkbenchAgentMcpSteerSource, excludedToolNames: readonly string[]) {
+    const waits = this.queuedWaits(threadId, source, excludedToolNames);
     for (const interrupt of waits) interrupt();
     return waits.length;
   }
@@ -1187,7 +1191,7 @@ export class WorkbenchAgentMcpRequestRegistry {
     const held = readHeldSteer(this.state.heldSteers.get(threadId));
     if (!held || this.hasRunningCall(threadId)) return;
     this.state.heldSteers.delete(threadId);
-    this.interruptQueuedWaits(threadId, held.reason, held.excludedToolNames);
+    this.interruptQueuedWaits(threadId, held.source, held.excludedToolNames);
   }
 
   listRuntimeDrainPending(owner: WorkbenchAgentMcpRuntimeOwner): WorkbenchAgentMcpPendingRequest[] {

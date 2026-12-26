@@ -9,6 +9,7 @@ import {
   getProcessWorkbenchAgentMcpRequestRegistry,
   isWorkbenchAgentMcpSteerInterruption,
   isWorkbenchAgentMcpCallStop,
+  readWorkbenchAgentMcpSteerSource,
   WorkbenchAgentMcpRequestRegistry,
   type WorkbenchAgentMcpUndeliveredMessage,
 } from "./workbench-agent-mcp-request-registry";
@@ -449,7 +450,8 @@ test("MCP events leave shells and message waits alone, ending coordination waits
   assert.equal(yielding.earlyYield?.aborted, false, "the yield window runs on");
   assert.equal(shellWait.signal.aborted, false);
   assert.equal(messageWait.signal.aborted, false);
-  assert.match((subagentWait.signal.reason as Error).message, /MCP server "wb"/u, "the interruption names the event's server");
+  assert.deepEqual(readWorkbenchAgentMcpSteerSource(subagentWait.signal.reason as Error), { kind: "events", server: "wb" },
+    "the interruption names the event's server");
   shellWait.unregister();
   messageWait.unregister();
   subagentWait.unregister();
@@ -598,7 +600,7 @@ test("a batch's end, its replacement, a steer or the caller release a waiting ca
   registry.declareToolBatch(threadId, "message-4", ["f", "g"]);
   const steered = track(registry.awaitBatchTurn("g", signal));
   await settle();
-  assert.equal(registry.interruptThreadWaits(threadId, "agent message", ["message_wait"]), 1);
+  assert.equal(registry.interruptThreadWaits(threadId, { kind: "agent", threadId: "sender" }, ["message_wait"]), 1);
   await settle();
   assert.equal(steered.value, "interrupted");
 
@@ -692,7 +694,7 @@ test("agent-message interruption excludes message waits but user steers still in
   const subagentWait = registry.register("client", "subagent", { owner: {}, toolName: "subagent_wait", steerInterruptible: true });
   messageWait.setWorkbenchThreadId(threadId);
   subagentWait.setWorkbenchThreadId(threadId);
-  assert.equal(registry.interruptThreadWaits(threadId, "agent message", ["message_wait"]), 1);
+  assert.equal(registry.interruptThreadWaits(threadId, { kind: "agent", threadId: "sender" }, ["message_wait"]), 1);
   assert.equal(messageWait.signal.aborted, false);
   assert.equal(subagentWait.signal.aborted, true);
   assert.equal(registry.interruptThreadWaits(threadId), 1);
@@ -718,7 +720,7 @@ test("steers admitted while wait identity resolves interrupt only matching eligi
     owner, toolName: "message_wait", steerInterruptible: true,
   });
 
-  assert.equal(registry.interruptThreadWaits(threadId, "agent message", ["message_wait"]), 0);
+  assert.equal(registry.interruptThreadWaits(threadId, { kind: "agent", threadId: "sender" }, ["message_wait"]), 0);
   matching.setWorkbenchThreadId(threadId);
   other.setWorkbenchThreadId(otherThreadId);
   excluded.setWorkbenchThreadId(threadId);
@@ -932,9 +934,8 @@ test("a wait attaching while its thread holds an undelivered message is interrup
     const subagentWait = await attach("subagent", "subagent_wait");
     assert.equal(messageWait.signal.aborted, false, "message waits answer agent mail themselves");
     assert.equal(isWorkbenchAgentMcpSteerInterruption(subagentWait.signal.reason), true);
-    const reason = (subagentWait.signal.reason as Error).message;
-    assert.match(reason, /sibling/u, "the interruption names who wrote, so a repeat is traceable");
-    assert.match(reason, /Code mode/u, "a Code mode cell must end before its agent can read the message");
+    assert.deepEqual(readWorkbenchAgentMcpSteerSource(subagentWait.signal.reason as Error), { kind: "agent", threadId: "sibling" },
+      "the interruption names who wrote, so a repeat is traceable");
     messageWait.unregister();
     subagentWait.unregister();
 

@@ -1,14 +1,16 @@
 /*
  * Exports:
  * - WorkbenchThreadInstructionRequest: what a provider knows about one launch; the builder supplies roots, origin and tools.
- * - WorkbenchThreadInstructionBuilderPorts: project roots, the thread's workflows, tool catalogue, capabilities, local origin and the thread's pins.
+ * - WorkbenchThreadInstructionBuilderPorts: project roots, an existing thread's launch request, the thread's workflows, tool catalogue,
+ *   capabilities, local origin and the thread's pins.
  * - default WorkbenchThreadInstructionBuilder: own building a managed thread's instructions (with its frozen skill list) and activated
  *   skill bodies, pinning what each build delivers (later, for builds made before the thread had an id), switching a thread's workflow
  *   mid-session (its text and gates), rendering agent message tool markup (and templated messages' selectors) for a recipient, rendering one Library instruction file
- *   for a thread, rebuilding a stored prefix's hash, and showing what a thread was last given.
+ *   for a thread (by request or id, optionally with runtime slot values), rebuilding a stored prefix's hash, and showing what a thread was last given.
  */
 import type { WorkbenchLocalCapabilitySettings, WorkbenchProjectRoot } from "workbench-shared/types";
 import type { WorkbenchHarness } from "workbench-shared/types";
+import { fillInstructionSlots } from "../lib/workbench/instructions/instruction-file-generation";
 import * as workbenchPromptFiles from "../lib/workbench/instructions/WorkbenchPromptFiles";
 import type { WorkbenchInstructionPrefixContext } from "../lib/workbench/instructions/WorkbenchPromptFiles";
 import {
@@ -40,6 +42,8 @@ export interface WorkbenchThreadInstructionRequest {
 
 export interface WorkbenchThreadInstructionBuilderPorts {
   readRoots(projectId: string): Promise<readonly WorkbenchProjectRoot[]>;
+  /** What a launch of this existing thread would know; throws when the thread has no installed provider. */
+  readThreadRequest(threadId: string): Promise<WorkbenchThreadInstructionRequest>;
   /** The thread's recorded workflows, or its kind's default. */
   readWorkflowIds(threadId: string): Promise<readonly string[]>;
   readInstructionTools(): Promise<readonly WorkbenchInstructionTool[]>;
@@ -87,14 +91,21 @@ export default class WorkbenchThreadInstructionBuilder {
 
   /**
    * A Workbench Library instruction file as this thread's agent reads it: comments, selectors and tool markup resolved for its harness.
-   * Runtime slots stay as `{name}` for the caller to fill, so filled-in content is never filtered.
+   * Given `slots`, `<if>` tests them and they fill in after filtering, so filled-in content is never filtered; without, runtime slots
+   * stay as `{name}` for the caller to fill.
    */
-  async instruction(request: WorkbenchThreadInstructionRequest, relativePath: string) {
+  async instruction(request: WorkbenchThreadInstructionRequest, relativePath: string, slots?: Readonly<Record<string, string>>) {
     const [template, filter] = await Promise.all([
       workbenchPromptFiles.readWorkbenchLibraryInstruction(relativePath),
-      this.#context(request).then(context => createManagedThreadFilter(context, () => this.ports.readLocalCapabilities())),
+      this.#context(request).then(context => createManagedThreadFilter(context, () => this.ports.readLocalCapabilities(), slots)),
     ]);
-    return (filter(template, `instruction:${relativePath}`) ?? "").trim();
+    const filtered = (filter(template, `instruction:${relativePath}`) ?? "").trim();
+    return slots ? fillInstructionSlots(filtered, slots) : filtered;
+  }
+
+  /** `instruction` for a thread known by id, as its own agent reads it. */
+  async threadInstruction(threadId: string, relativePath: string, slots?: Readonly<Record<string, string>>) {
+    return await this.instruction(await this.ports.readThreadRequest(threadId), relativePath, slots);
   }
 
   /**

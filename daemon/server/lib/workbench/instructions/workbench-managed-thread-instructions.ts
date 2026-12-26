@@ -5,7 +5,8 @@
  *   the fingerprint of the prefix it delivered, enough to rebuild and compare later.
  * - WorkbenchManagedThreadInstructions: filtered base and developer instructions for one managed thread, with the layers they declare and their prefix.
  * - WorkbenchManagedThreadActivatedSkills: filtered activated skill bodies, with each body's declared layer.
- * - createManagedThreadFilter: bind one managed caller's selectors, audience-visible, capability-enabled tools (which gate `<docs>`), and workspace facts.
+ * - createManagedThreadFilter: bind one managed caller's selectors, audience-visible, capability-enabled tools (which gate `<docs>`), workspace
+ *   facts and any runtime slot values `<if>` tests.
  * - buildWorkbenchManagedThreadInstructions: assemble and filter managed base and developer instructions.
  * - buildWorkbenchManagedThreadActivatedSkills: assemble and filter activated skill bodies for one managed thread.
  */
@@ -84,6 +85,7 @@ export interface WorkbenchManagedThreadActivatedSkills {
 export async function createManagedThreadFilter(
   context: ManagedThreadInstructionContext,
   readLocalCapabilities: () => Promise<WorkbenchLocalCapabilitySettings>,
+  slots?: Readonly<Record<string, string>>,
 ) {
   const [tools, capabilities] = await Promise.all([
     context.readInstructionTools(),
@@ -103,6 +105,7 @@ export async function createManagedThreadFilter(
       resolveTool: (id, args) => formatWorkbenchToolReference(id, args, context.harness, catalogue),
       servesTool: id => servesWorkbenchInstructionTool(id, catalogue),
       shell: process.platform === "win32" ? "pwsh" : "bash",
+      ...slots ? { slots } : {},
       sourceSections: value ? [{ content: value, sources }] : undefined,
     })
   );

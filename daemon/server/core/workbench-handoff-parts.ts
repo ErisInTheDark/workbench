@@ -6,7 +6,6 @@
  */
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import { COMPACTION_INCLUDED_RESULT_CHARACTERS } from "workbench-shared/workbench/thread/thread-compaction-handoff";
-import { isManagedSubagent } from "workbench-shared/workbench/thread/thread-state";
 import type { DaemonDatabaseRegistration } from "../daemon-runtime-objects";
 import { HistoryQuerySchema, type HistoryField, type HistoryPage } from "../database/history/history-query-contract";
 import type WorkbenchAgentContextController from "../agent/WorkbenchAgentContextController";
@@ -22,7 +21,7 @@ export default function createWorkbenchHandoffParts(owners: {
   transcript: Pick<WorkbenchCoreTranscript, "read">;
   lookup: Pick<WorkbenchCoreThreadLookup, "entry" | "identity" | "provider">;
   threadWorkflow: Pick<WorkbenchThreadWorkflowReader, "read" | "readOverlays">;
-  threadInstructions: Pick<WorkbenchThreadInstructionBuilder, "instruction">;
+  threadInstructions: Pick<WorkbenchThreadInstructionBuilder, "threadInstruction">;
   agentContext: Pick<WorkbenchAgentContextController, "offer">;
 }): WorkbenchHandoffParts {
   const target = async (threadId: string) => {
@@ -50,14 +49,7 @@ export default function createWorkbenchHandoffParts(owners: {
   const signal = () => new AbortController().signal;
 
   return {
-    instruction: async (threadId, relativePath) => {
-      const [{ identity, harness }, entry] = await Promise.all([target(threadId), owners.lookup.entry(threadId)]);
-      return await owners.threadInstructions.instruction({
-        harness, threadId: identity.threadId, projectId: identity.projectId, cwd: identity.projectRoot,
-        model: entry?.profile?.settings.model ?? null,
-        ...(isManagedSubagent(entry) ? { subagentName: entry.name } : {}),
-      }, relativePath);
-    },
+    instruction: (threadId, relativePath) => owners.threadInstructions.threadInstruction(threadId, relativePath),
     narrative: (threadId, start) => recall.narrative(threadId, start, signal()),
     threadState: async threadId => {
       const [workflow, entry] = await Promise.all([owners.threadWorkflow.read(threadId), owners.lookup.entry(threadId)]);

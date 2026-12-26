@@ -423,6 +423,36 @@ test("docs regions act as selectors inside wrappers, so else covers callers with
   assert.equal(filter("<><docs tools=\"git_arc_propose\">propose</docs><else>handoff</else></>").output, "propose");
 });
 
+function filterWithSlots(value: string, slots?: Readonly<Record<string, string>>) {
+  const warnings: WorkbenchInstructionFilterWarning[] = [];
+  const output = filterWorkbenchInstructionContent(value, {
+    facts: { workspace: new Set(["project"]) }, field: "test", harness: "codex", model: null, shell: "pwsh",
+    onWarning: warning => warnings.push(warning), ...slots ? { slots } : {},
+  });
+  return { output, warnings };
+}
+
+test("if checks branch on runtime slot values, and never pass where no slots were given", () => {
+  const value = [
+    "<>",
+    "<if check=\"tool === 'shell_wait' || tool === 'shell_stop'\">command</if>",
+    "<if check=\"tool === 'subagent_wait'\">children</if>",
+    "<else>work</else>",
+    "</> continues",
+  ].join("\n");
+  assert.equal(filterWithSlots(value, { tool: "shell_stop" }).output, "command continues");
+  assert.equal(filterWithSlots(value, { tool: "subagent_wait" }).output, "children continues");
+  assert.equal(filterWithSlots(value, { tool: "git_arc_wait" }).output, "work continues");
+  assert.equal(filterWithSlots(value).output, "work continues");
+  assert.deepEqual(filterWithSlots(value, { tool: "shell_wait" }).warnings, []);
+});
+
+test("if checks that do not parse keep their body and warn", () => {
+  const broken = filterWithSlots("<if check=\"tool = 'x'\">\nkept\n</if>", { tool: "x" });
+  assert.equal(broken.output, "kept");
+  assert.deepEqual(broken.warnings.map(warning => warning.recovery), ["malformed", "unmatched"]);
+});
+
 test("rendered docs lines are attributed to their innermost region, fences included", () => {
   const value = [
     "plain",

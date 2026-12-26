@@ -56,6 +56,7 @@ function builder(context: TestContext, root: string) {
   const pins: Array<{ threadId: string; pin: WorkbenchInstructionPin }> = [];
   const roots: string[] = [];
   const owner = new Builder({
+    readThreadRequest: async threadId => ({ harness: "codex", model: null, threadId, projectId: "project", cwd: root }),
     readRoots: async projectId => {
       roots.push(projectId);
       return [{ id: "project", isPrimary: true, name: "project", relativePath: ".", rootPath: root }];
@@ -182,6 +183,20 @@ test("a thread's skill list stays as its prefix froze it, keeps what the agent w
   assert.deepEqual(names(refrozen.frozen), ["alpha", "beta"]);
   assert.equal(refrozen.refreeze, false);
   assert.deepEqual(refrozen.known, refrozen.frozen);
+});
+
+test("a thread's Library instruction checks its slots, then fills them, so filled values never act as selectors", async context => {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-instruction-builder-slots-");
+  context.after(() => temporary.dispose());
+  const file = path.join(library!.path, "wb", "builder-slots-test.md");
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, "<><if check=\"sender.type === 'user'\">user {sender.id}</if><else>other {sender.id}</else></>\n", "utf8");
+  context.after(() => fs.rm(file, { force: true }));
+  const { owner } = builder(context, temporary.path);
+  const markup = "<if check=\"x\">y</if>";
+  assert.equal(await owner.threadInstruction("thread", "wb/builder-slots-test.md", { "sender.type": "user", "sender.id": markup }), `user ${markup}`);
+  assert.equal(await owner.threadInstruction("thread", "wb/builder-slots-test.md", { "sender.type": "agent", "sender.id": "a" }), "other a");
+  assert.equal(await owner.threadInstruction("thread", "wb/builder-slots-test.md"), "other {sender.id}", "without slots they stay for the caller");
 });
 
 test("activated skill bodies are filtered fresh from disk and pinned as the thread's skill layers", async context => {

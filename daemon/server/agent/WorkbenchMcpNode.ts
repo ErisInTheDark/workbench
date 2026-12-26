@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchMcpNode: own the wb MCP server, its caller-audience, local-capability, hosted-shell approval, mirrored-shell routing, scratch folder and subagent shell policy ports, and HTTP router (including served vis pages) after core and topology parents are active.
+ * - default WorkbenchMcpNode: own the wb MCP server, its caller-audience, local-capability, hosted-shell approval, mirrored-shell routing, scratch folder, wait interruption text and subagent shell policy ports, and HTTP router (including served vis pages) after core and topology parents are active.
  */
 import type { DaemonProcessContext } from "../daemon-process-context";
 import type { DaemonProviderNotification, DaemonRuntimeObjects } from "../daemon-runtime-objects";
@@ -41,6 +41,7 @@ const REQUIRED_REGISTRATIONS = [
   "threadGit",
   "threadHandoffs",
   "threadIdentity",
+  "threadInstructions",
   "threadState",
 ] as const satisfies readonly (keyof DaemonRuntimeObjects)[];
 
@@ -133,6 +134,11 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       getReloadScopeCatalog: context.getReloadScopeCatalog,
       daemonOrigin: context.localDaemonOrigin,
       requestRegistry,
+      renderWaitInterruption: async (threadId, tool, source) => await build.get("threadInstructions").threadInstruction(threadId, "wb/waits/interrupted.md", {
+        tool,
+        "sender.type": source.kind,
+        "sender.id": source.kind === "agent" ? source.threadId : source.kind === "events" ? source.server : "",
+      }),
     });
     const daemonHttp = new WorkbenchDaemonHttpRouter({
       agentCommand,

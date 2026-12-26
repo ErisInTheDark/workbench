@@ -37,7 +37,7 @@ function reader(pages: HistoryPage[]) {
       entry: unused, provider: () => { throw new Error("Unexpected provider read."); },
     },
     threadWorkflow: { read: unused, readOverlays: unused },
-    threadInstructions: { instruction: unused },
+    threadInstructions: { threadInstruction: unused },
     agentContext: { offer: unused },
   });
   return { read: () => parts.readResult(threadId, "result"), cursors };

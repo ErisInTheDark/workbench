@@ -1599,9 +1599,11 @@ for (const readsStructured of [false, true]) {
         spilled: async () => {},
       },
     };
+    const renders: unknown[] = [];
     const controller = new WorkbenchAgentMcpController({
       tools: () => tools, daemonOrigin: "http://127.0.0.1:4500", requestRegistry,
       executeCommand: async () => Response.json(status),
+      renderWaitInterruption: async (...args) => { renders.push(args); return "rendered interruption"; },
     });
     const scope = { clientScope: "client", projectLocal: true, provider: "claude", subagent: false };
     try {
@@ -1617,10 +1619,12 @@ for (const readsStructured of [false, true]) {
         arguments: { names: ["momo"], yield_ms: 60_000 }, detachableShell: true, meta: {}, name: "subagent_wait", requestId: 2, signal: new AbortController().signal,
       });
       assert.ok(wait.kind === "detached");
-      requestRegistry.interruptThreadWaits(threadId);
+      requestRegistry.interruptForSteer(threadId, { senderThreadId: "sender" });
       const interrupted = await controller.finish(scope, wait.call, { error: wait.call.signal.reason });
       wait.call.unregister();
-      assert.ok(responseText(interrupted).trim());
+      assert.deepEqual(renders, [[threadId, "subagent_wait", { kind: "agent", threadId: "sender" }]], "the waiting thread renders it for its tool and sender");
+      assert.equal(responseText(interrupted), "rendered interruption");
+      assert.equal(responseText(recorded[1]!), "rendered interruption", "the row records what the agent read");
       assert.equal("structuredContent" in interrupted, false, "an interruption's kind is for its row, not the model");
       assert.deepEqual(storedStructured(recorded[1]), { kind: "interruptedBySteer", version: 1 });
     } finally {
@@ -2223,9 +2227,9 @@ test("thread steer interruption ends declared waits but preserves questionnaires
     assert.deepEqual(waitStates, [{ threadId: workbenchThreadId, waitingFor: "subagents" }], "the command says what its wait is for");
     assert.equal(requestRegistry.interruptThreadWaits(workbenchThreadId), 1);
     const subagentResult = await subagentCall;
-    // An incoming message is expected, not a failure: the agent gets plain text naming what interrupted it.
+    // An incoming message is expected, not a failure: the agent gets plain text instead of an opaque error.
     assert.equal(subagentResult.isError, false);
-    assert.match(responseText(subagentResult), /a user steer/u);
+    assert.ok(responseText(subagentResult).trim());
     assert.equal(subagentResult.structuredContent, undefined);
     assert.deepEqual(storedStructured(subagentResult), { kind: "interruptedBySteer", version: 1 });
     assert.equal(executions.get("state")?.signal.aborted, false);

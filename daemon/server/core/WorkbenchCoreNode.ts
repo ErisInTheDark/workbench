@@ -36,6 +36,7 @@ import createWorkbenchCoreTaskSlices from "./WorkbenchCoreTaskSlices";
 import type WorkbenchTaskSliceController from "../thread/WorkbenchTaskSliceController";
 import WorkbenchProjectCreationController from "../project/WorkbenchProjectCreationController";
 import { getManagedSubagentName, isManagedSubagent, WorkbenchHarnessSchema } from "workbench-shared/workbench/thread/thread-state";
+import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import { WorkbenchThreadEventHold } from "workbench-shared/workbench/thread/thread-event-hold";
 import WorkbenchHarnessController from "../providers/WorkbenchHarnessController";
 import WorkbenchDaemonRequestController from "../transport/WorkbenchDaemonRequestController";
@@ -167,6 +168,16 @@ function createWorkbenchCoreFeature(
     describe: describeWorkbenchTools,
   });
   const threadInstructions = new WorkbenchThreadInstructionBuilder({
+    readThreadRequest: async threadId => {
+      const [identity, entry] = await Promise.all([lookup.identity(threadId), lookup.entry(threadId)]);
+      const harness = installedProviderKeys.find(key => key === identity?.bindings[0]?.harness);
+      if (!identity || !harness) throw new Error("The thread has no installed provider.");
+      return {
+        harness, threadId: identity.threadId, projectId: identity.projectId, cwd: identity.projectRoot,
+        model: entry?.profile?.settings.model ?? null,
+        ...(isManagedSubagent(entry) ? { subagentName: entry.name } : {}),
+      };
+    },
     readRoots: async projectId => {
       const project = await projectCatalog.resolveProjectById(projectId);
       return project.roots.map(root => ({

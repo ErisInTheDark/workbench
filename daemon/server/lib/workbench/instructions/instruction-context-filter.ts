@@ -4,7 +4,7 @@
  * - WorkbenchInstructionFacts: one caller's workspace facts.
  * - WorkbenchInstructionFilterContext/WorkbenchInstructionFilterWarning: trusted final-payload selector inputs and bounded recovery warnings.
  * - stripWorkbenchInstructionHtmlComments: remove source comments outside Markdown fences while preserving line structure.
- * - filterWorkbenchInstructionContent: strip comments, apply selectors, `<docs tools>` tool gates, `<else>` fallbacks and provider tool references, drop `<proof-of-work>` checklist tags, render `<mode>` declarations as sentences, and collapse inline wrapper regions.
+ * - filterWorkbenchInstructionContent: strip comments, apply selectors, `<if check="…">` runtime slot checks, `<docs tools>` tool gates, `<else>` fallbacks and provider tool references, drop `<proof-of-work>` checklist tags, render `<mode>` declarations as sentences, and collapse inline wrapper regions.
  * - collectWorkbenchInstructionModes: read every `<mode>` an instruction source declares, regardless of selectors.
  * - collectWorkbenchInstructionProofOfWork: read every `<proof-of-work>` checklist an instruction source declares, regardless of selectors.
  * - formatWorkbenchInstructionFilterWarning: render one bounded source diagnostic with ANSI emphasis.
@@ -16,12 +16,13 @@ import type { ProofOfWorkChecklist } from "workbench-shared/workbench/thread/pro
 import { MODE_AFTER, ModeAfterSchema, ModeIconSchema, type WorkflowMode } from "workbench-shared/workbench/thread/workflow-modes";
 
 import type { WorkbenchHarness } from "workbench-shared/types";
+import { evaluateInstructionCheck, parseInstructionCheck, type InstructionCheck } from "./instruction-check-expression";
 import type { InstructionSourceSpan, RenderedInstructionContent } from "./instruction-file-generation";
 import { closesMarkdownFence, readMarkdownFence, skipMarkdownCodeSpan, type MarkdownFence } from "./markdown-code";
 import { isJsonObjectText, WORKBENCH_TOOL_REFERENCE_TAG } from "./tool-reference-markup";
 
 /** `available` and `setting` are retired: their tags still parse so they strip with a warning instead of leaking into payloads. */
-type SelectorAxis = "available" | "docs" | "else" | "gate" | "harness" | "model" | "proof" | "setting" | "shell" | "role" | "tool" | "workspace" | "wrapper";
+type SelectorAxis = "available" | "docs" | "else" | "gate" | "harness" | "if" | "model" | "proof" | "setting" | "shell" | "role" | "tool" | "workspace" | "wrapper";
 type WorkbenchShell = "bash" | "pwsh";
 
 export const WORKBENCH_INSTRUCTION_WORKSPACE_FACTS = ["project", "daemon", "multi-root"] as const;
@@ -44,6 +45,8 @@ export interface WorkbenchInstructionFilterContext {
   /** Whether the caller sees a tool or any of its subtools; `<docs>` regions render only when one of their tools is served. */
   servesTool?: (id: string) => boolean;
   shell: WorkbenchShell;
+  /** Runtime slot values `<if>` tests; absent where Workbench renders without values, such as instruction prefixes. */
+  slots?: Readonly<Record<string, string>>;
   sourceSections?: readonly RenderedInstructionContent[];
 }
 
@@ -71,6 +74,8 @@ interface SelectorControl {
   value: string;
   /** `<tool>` only: its `args` JSON object text, as written. */
   args?: string | null;
+  /** `<if>` openers only: the parsed check, null when it does not parse. */
+  check?: InstructionCheck | null;
 }
 interface SelectorTag {
   control: SelectorControl;
@@ -90,6 +95,8 @@ const ELSE_TAG = /<(\/)?else>/uy;
 const TOOL_TAG = WORKBENCH_TOOL_REFERENCE_TAG;
 const DOCS_OPEN_TAG = /<docs tools="([a-z][a-z0-9_]*(?: [a-z][a-z0-9_]*)*)">/uy;
 const DOCS_CLOSE_TAG = /<\/docs>/uy;
+const IF_OPEN_TAG = /<if check="([^"\n]+)">/uy;
+const IF_CLOSE_TAG = /<\/if>/uy;
 const MODE_NAMES = "[A-Za-z][A-Za-z0-9_-]*(?: [A-Za-z][A-Za-z0-9_-]*)*";
 const FAMILY_NAMES = "[a-z][a-z0-9_]*(?: [a-z][a-z0-9_]*)*";
 const DENY_TOKENS = "[a-z][a-z0-9_]*(?::[a-z]+)?(?: [a-z][a-z0-9_]*(?::[a-z]+)?)*";
@@ -104,7 +111,7 @@ const PROOF_OPEN_TAG = /<proof-of-work id="([a-z][a-z0-9_]*)"( hidden)?>/uy;
 const PROOF_CLOSE_TAG = /<\/proof-of-work>/uy;
 /** A top-level checklist item: `- [ ] **Label [family.item]:**`, the colon optional. */
 const PROOF_ITEM = /^- \[ \] \*\*(.+?) \[(([a-z][a-z0-9_]*)\.[a-z][a-z0-9_]*)\]:?\*\*/u;
-const SELECTOR_LOOKALIKE = /^\s*<\/?(?:available|docs|else|harness|model|mode|proof-of-work|setting|shell|role|tool|workspace)(?::|\s|>)/u;
+const SELECTOR_LOOKALIKE = /^\s*<\/?(?:available|docs|else|harness|if|model|mode|proof-of-work|setting|shell|role|tool|workspace)(?::|\s|>)/u;
 const MODEL_VALUE = /^[^\s<>]{1,200}$/u;
 const MAX_MODEL_REGEX_LENGTH = 200;
 const WORKSPACE_FACTS = new Set<string>(WORKBENCH_INSTRUCTION_WORKSPACE_FACTS);
@@ -208,6 +215,27 @@ function scanSelectorTags(line: string, lineIndex: number, onMalformed: (column:
         start: index,
       });
       index += docsMatch[0].length;
+      continue;
+    }
+    IF_OPEN_TAG.lastIndex = index;
+    IF_CLOSE_TAG.lastIndex = index;
+    const ifMatch = IF_OPEN_TAG.exec(line) ?? IF_CLOSE_TAG.exec(line);
+    if (ifMatch) {
+      tags.push({
+        control: {
+          axis: "if",
+          closing: ifMatch[1] === undefined,
+          matchMode: "exact",
+          neutral: false,
+          pattern: null,
+          value: ifMatch[1] ?? "",
+          ...ifMatch[1] === undefined ? {} : { check: parseInstructionCheck(ifMatch[1]) },
+        },
+        end: index + ifMatch[0].length,
+        line: lineIndex,
+        start: index,
+      });
+      index += ifMatch[0].length;
       continue;
     }
     WRAPPER_TAG.lastIndex = index;
@@ -385,7 +413,7 @@ export function stripWorkbenchInstructionHtmlComments(value: string) {
 
 function isKnownValue(axis: SelectorAxis, value: string) {
   // Docs tool ids are syntax-checked by their tag; whether one resolves is visibility, not validity.
-  if (axis === "wrapper" || axis === "else" || axis === "docs" || axis === "proof") return true;
+  if (axis === "wrapper" || axis === "else" || axis === "docs" || axis === "proof" || axis === "if") return true;
   if (axis === "tool" || axis === "available" || axis === "setting") return false;
   if (axis === "role") return value === "agent" || value === "voice-to-text";
   if (axis === "harness") return ProviderKeySchema.safeParse(value).success;
@@ -411,6 +439,7 @@ function matches(control: SelectorControl, context: WorkbenchInstructionFilterCo
   }
   if (control.axis === "shell") return control.value === context.shell;
   if (control.axis === "docs") return docsTools(control).some(id => context.servesTool?.(id) ?? false);
+  if (control.axis === "if") return control.check ? evaluateInstructionCheck(control.check, context.slots ?? {}) : false;
   if (control.axis === "available" || control.axis === "setting") return false;
   return context.facts.workspace.has(control.value as WorkbenchInstructionWorkspaceFact);
 }
@@ -713,6 +742,8 @@ export function filterWorkbenchInstructionContent(value: string | null | undefin
       };
       let valid = control.axis === "tool"
         ? Boolean(context.resolveTool?.(control.value, control.args ?? null)) && (!control.args || isJsonObjectText(control.args))
+        : control.axis === "if" && !control.closing
+        ? Boolean(control.check)
         : control.matchMode === "regex"
         ? control.value.length <= MAX_MODEL_REGEX_LENGTH
         : isKnownValue(control.axis, control.value);
