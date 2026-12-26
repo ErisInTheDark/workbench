@@ -57,7 +57,7 @@ export default function ThreadMomentRail() {
       aria-label="Thread moments"
       aria-expanded={popoverOpen}
       className={`
-        pointer-events-auto cursor-pointer rounded-lg py-3 pl-5 pr-1.5
+        pointer-events-auto -mr-2 cursor-pointer rounded-lg py-3 pl-5 pr-1.5
         opacity-75 transition-opacity hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none
         focus-visible:ring-2 focus-visible:ring-accent-soft
       `}

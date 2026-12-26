@@ -311,8 +311,10 @@ export default memo(function ThreadViewContent ({
           data-thread-codeblock-wrap={threadCodeBlockWrap ? "true" : "false"}
           data-thread-project-file-link-boundary="true"
           className={joinClasses(
-            // The right lane holds the moments rail, as wide as the sidebar's right padding.
-            "relative mx-auto min-h-full w-full min-w-0 max-w-content overflow-x-clip md:overflow-x-visible md:pr-8",
+            // Side padding as wide as mode dividers reach past the text (md:-mx-16), so narrow columns never clip them; the
+            // right side is the moments rail's lane. The max width grows by the same, so wide screens keep their content width.
+            "relative mx-auto min-h-full w-full min-w-0 max-w-content overflow-x-clip md:overflow-x-visible",
+            "md:max-w-[calc(var(--container-content)+8rem)] md:px-16",
             showDraftComposer
               ? "flex flex-col"
               : "grid grid-cols-1 grid-rows-[1fr auto]",
