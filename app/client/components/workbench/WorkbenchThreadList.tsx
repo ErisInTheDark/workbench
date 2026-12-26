@@ -69,7 +69,7 @@ import { useNonTextInputShiftKey } from "./use-non-text-input-shift-key";
 import { workbenchOptionHoverClassName, workbenchOptionRowClassName, workbenchOptionSelectedClassName, workbenchThreadListButtonClassName, workbenchThreadListLabelClassName } from "./workbench-class-names";
 import { MessageCircleIcon, SparkleIcon } from "./workbench-icons";
 import WorkbenchThreadListSection, {
-  StuckSectionHeaders, useFillingMinHeight, type SectionStackPlace,
+  StuckSectionHeaders, useRestingSectionsMinHeight, type SectionStackPlace,
 } from "./WorkbenchThreadListSection";
 import { tooltip } from "../ui/tooltip-attributes";
 import type { ChatProject } from "../../workbench/project/project-selection";
@@ -333,7 +333,8 @@ export default function WorkbenchThreadList ({
   const references = useReferenceLanding();
   const motion = useSidebarMotion();
   const listRef = useRef<HTMLDivElement | null>(null);
-  const listMinHeight = useFillingMinHeight(listRef);
+  const mainRef = useRef<HTMLDivElement | null>(null);
+  const mainMinHeight = useRestingSectionsMinHeight(mainRef, listRef);
   const isShiftPressed = useNonTextInputShiftKey();
   const activeDragPayload = useWorkbenchDrag.activePayload();
   const client = useWorkbenchClientController();
@@ -871,12 +872,12 @@ export default function WorkbenchThreadList ({
         role="tablist"
         aria-label="Threads"
         className="relative flex min-w-0 flex-col"
-        style={{ minHeight: listMinHeight }}
       >
         <StuckSectionHeaders list={listRef}>
           <div ref={motion.overlay} aria-hidden="true" className="pointer-events-none absolute inset-0 z-20" />
           {list.pinnedItems.length ? renderSection(list.pinnedItems, "pinned") : priorityTarget("pinned")}
-          {/* A short list still puts its sections on the bottom edge, where they would stack; opening one eats into it. */}
+          {/* A short list still starts with its sections resting in the bottom stack, their rows below the fold. */}
+          <div className="flex grow flex-col" ref={mainRef} style={{ minHeight: mainMinHeight }}>
           <DropTarget
             className="flex grow flex-col"
             dropTargetId={WORKBENCH_THREAD_ROW_ACTION_DROP_TARGET_ID}
@@ -893,6 +894,7 @@ export default function WorkbenchThreadList ({
               ? <ul className="m-0 flex flex-col gap-1 p-0">{renderItems(list.mainItems, "main")}</ul>
               : null}
           </DropTarget>
+          </div>
           {workingSection}
           {snoozedSection}
           {settledSection}

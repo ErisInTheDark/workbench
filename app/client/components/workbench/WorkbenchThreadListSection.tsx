@@ -9,7 +9,8 @@
  * - StuckSectionHeaders: lays out the copies for the sections inside `list` and tracks, as it scrolls, which copies stand
  *   in for their headers, so they take clicks and the scroll area's fade reaches over them.
  * - SectionStackPlace: where a section's header stacks: among the list's own sections, or a folder's.
- * - useFillingMinHeight: the least height a list needs so a growing gap in it puts the sections on the bottom edge.
+ * - useRestingSectionsMinHeight: the least height a list's main area needs so the sections after it start out resting
+ *   in the bottom stack, their rows below the fold.
  * - ThreadListSectionKind: the section kinds.
  */
 "use client";
@@ -569,23 +570,29 @@ function scrollWhileOpening (anchor: HTMLElement, scroll: () => void) {
 }
 
 /**
- * The height `element` must at least take for the content it ends to reach the bottom of the scroller around it. A
- * growing gap inside it then puts what follows the gap on the bottom edge when the list is short, and gives way in the
- * same frame as the list grows. Only content outside `element` changes it.
+ * The height `main` must at least take, at the scroll's start, for the list's own section headers after it to rest in
+ * their slots of the bottom stack, their rows below the fold. It gives way as the list above them grows; their own rows
+ * never change it.
  */
-export function useFillingMinHeight (element: RefObject<HTMLElement | null>) {
+export function useRestingSectionsMinHeight (main: RefObject<HTMLElement | null>, element: RefObject<HTMLElement | null>) {
   const [minHeight, setMinHeight] = useState(0);
   useEffect(() => {
     const list = element.current;
+    const area = main.current;
     const scroller = scrollParent(list);
-    if (!list || !scroller) return;
+    if (!list || !area || !scroller) return;
     const measure = () => {
-      const style = getComputedStyle(scroller);
-      const padTop = Number.parseFloat(style.paddingTop) || 0;
-      const room = scroller.clientHeight - padTop - (Number.parseFloat(style.paddingBottom) || 0);
-      const listBox = list.getBoundingClientRect();
-      const above = listBox.top - scroller.getBoundingClientRect().top - scroller.clientTop - padTop + scroller.scrollTop;
-      // What follows it, out to the scroller: each ancestor's room below it, padding, borders and margins included.
+      const anchors = list.querySelectorAll<HTMLElement>(`[${STACK_ID_ATTRIBUTE}]:not([${STACK_FOLDER_ATTRIBUTE}])`);
+      const first = anchors[0];
+      const header = first ? headerAfter(first) : null;
+      if (!first || !header) {
+        setMinHeight(0);
+        return;
+      }
+      const padding = scrollerPadding(scroller);
+      const room = scroller.clientHeight - padding.top - padding.bottom;
+      const contentTop = scroller.getBoundingClientRect().top + scroller.clientTop + padding.top - scroller.scrollTop;
+      // What follows the list, out to the scroller: each ancestor's room below it, padding, borders and margins included.
       let below = 0;
       let inner: HTMLElement = list;
       for (let parent = list.parentElement; parent; parent = parent.parentElement) {
@@ -597,13 +604,17 @@ export function useFillingMinHeight (element: RefObject<HTMLElement | null>) {
         below += parent.getBoundingClientRect().bottom - inner.getBoundingClientRect().bottom;
         inner = parent;
       }
-      const next = Math.max(0, Math.floor(room - above - below));
+      // The first header's anchor rests this far down: its whole group stacked above what follows the list.
+      const resting = room - below - anchors.length * headerPitch(header);
+      const shortBy = resting - (first.getBoundingClientRect().top - contentTop);
+      // Rounded up, so the headers land on or just past their slots, where they count as stacked.
+      const next = Math.max(0, Math.ceil(area.getBoundingClientRect().height + shortBy));
       setMinHeight(previous => previous === next ? previous : next);
     };
     measure();
     const observer = new ResizeObserver(measure);
     for (const watched of [scroller, list, ...scroller.children]) observer.observe(watched);
     return () => observer.disconnect();
-  }, [element]);
+  }, [element, main]);
   return minHeight;
 }
