@@ -1,5 +1,4 @@
 /*
- * Keywords: markdown links, path normalisation, workspace roots, relative paths, file resolution.
  * Exports:
  * - ProjectFileLinkTarget: resolved file or directory navigation target.
  * - ProjectFileLinkTargetType: file or directory target kind.
@@ -7,6 +6,7 @@
  * - normalizeWorkbenchPath: normalise local paths for display and comparison.
  * - normalizeMarkdownHref: unwrap destinations and Windows absolute-path prefixes.
  * - parseCodexFileLinkHref: parse absolute local links with optional line and column.
+ * - parseProjectFileLinkLocation: split a mention into its path and optional line and column.
  * - resolveProjectFileLinkTarget: resolve absolute, relative, suffix, and missing references.
  * - resolveLocalImagePath: the absolute path a markdown image destination names, relative to the thread cwd, when it is a raster image.
  * - appendCodexFileLinkLocation: append missing locations to file-link labels.
@@ -91,6 +91,9 @@ export function normalizeMarkdownHref(value: string) {
   return normalized;
 }
 
+/** `path:line` or `path:line:column`; the lazy path keeps both numbers out of it. */
+const FILE_LOCATION_PATTERN = /^(.*?):(\d+)(?::(\d+))?$/;
+
 export function parseCodexFileLinkHref(value: string) {
   const normalizedHref = normalizeMarkdownHref(value);
   if (!normalizedHref) {
@@ -100,7 +103,7 @@ export function parseCodexFileLinkHref(value: string) {
   let absolutePath = normalizedHref;
   let lineNumber: number | null = null;
   let columnNumber: number | null = null;
-  const locationMatch = normalizedHref.match(/^(.*):(\d+)(?::(\d+))?$/);
+  const locationMatch = normalizedHref.match(FILE_LOCATION_PATTERN);
   if (locationMatch) {
     const candidatePath = normalizeWorkbenchPath(locationMatch[1]);
     if (/^(?:[A-Za-z]:\/|\/)/.test(candidatePath)) {
@@ -122,8 +125,8 @@ export function parseCodexFileLinkHref(value: string) {
   };
 }
 
-function parseProjectFileLinkLocation(value: string) {
-  const match = value.match(/^(.*):(\d+)(?::(\d+))?$/);
+export function parseProjectFileLinkLocation(value: string) {
+  const match = value.match(FILE_LOCATION_PATTERN);
   return match
     ? {
       columnNumber: match[3] ? Number(match[3]) : null,

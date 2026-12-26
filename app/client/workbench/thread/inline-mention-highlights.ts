@@ -23,6 +23,7 @@ import { VIS_REFERENCE_PREFIX } from "workbench-shared/workbench/vis/vis-contrac
 import {
   type WorkspaceFileLinkRoot,
   normalizeWorkbenchPath,
+  parseProjectFileLinkLocation,
   resolveProjectFileLinkTarget,
 } from "../markdown/markdown-links";
 
@@ -325,21 +326,6 @@ function parseInlineMentionWorkspaceRelativePath(value: string) {
 
   const relativePath = normalizedPath.slice(separatorIndex + 1).replace(/^\/+/, "");
   return relativePath ? relativePath : null;
-}
-
-function parseInlineMentionFileLinkLocation(value: string) {
-  const match = value.match(/^(.*):(\d+)(?::(\d+))?$/);
-  return match
-    ? {
-      columnNumber: match[3] ? Number(match[3]) : null,
-      lineNumber: Number(match[2]),
-      path: match[1],
-    }
-    : {
-      columnNumber: null,
-      lineNumber: null,
-      path: value,
-    };
 }
 
 function buildInlineMentionFileResolutionIndex(
@@ -1192,7 +1178,7 @@ function resolveIndexedPathFromSuffixTrie(root: InlineMentionFileResolutionSuffi
 }
 
 function resolveIndexedFileMention(value: string, sources: InlineMentionHighlightSources) {
-  const parsedValue = parseInlineMentionFileLinkLocation(value);
+  const parsedValue = parseProjectFileLinkLocation(value);
   const normalizedPath = normalizeMentionPath(parsedValue.path).replace(/^\.\//, "");
   if (
     !normalizedPath
@@ -1249,7 +1235,7 @@ function shouldUseProjectFileLinkResolverFallback(
     return true;
   }
 
-  const parsedValue = parseInlineMentionFileLinkLocation(value);
+  const parsedValue = parseProjectFileLinkLocation(value);
   const normalizedPath = normalizeMentionPath(parsedValue.path).replace(/^\.\//, "");
   return /^(?:[A-Za-z]:\/|\/)/.test(normalizedPath);
 }

@@ -1,10 +1,11 @@
 /*
  * No exports. Protect how a mentioned path resolves against the project's files: exact and case-insensitive matches,
- * workspace-root-relative candidates, directories, and suffixes only when exactly one candidate fits.
+ * workspace-root-relative candidates, directories, suffixes only when exactly one candidate fits, and line:column
+ * locations parsed apart from the path.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { resolveProjectFileLinkTarget } from "./markdown-links";
+import { parseCodexFileLinkHref, resolveProjectFileLinkTarget } from "./markdown-links";
 
 const candidatePaths = ["src/a.ts", "src/b/c.ts", "lib/b/d.ts", "web:app/x.ts"];
 const resolve = (value: string, paths: readonly string[] = candidatePaths) =>
@@ -15,6 +16,13 @@ test("an exact path resolves to its file, whatever its case, keeping its locatio
   assert.deepEqual([located?.openPath, located?.lineNumber], ["src/a.ts", 12]);
   assert.equal(resolve("SRC/A.ts")?.openPath, "src/a.ts");
   assert.equal(resolve("./src/a.ts")?.targetType, "file");
+});
+
+test("a line and column both stay out of the path", () => {
+  const located = resolve("src/a.ts:12:3");
+  assert.deepEqual([located?.openPath, located?.lineNumber, located?.columnNumber], ["src/a.ts", 12, 3]);
+  assert.deepEqual(parseCodexFileLinkHref("C:/x/a.ts:12:3"), { absolutePath: "C:/x/a.ts", lineNumber: 12, columnNumber: 3 });
+  assert.deepEqual(parseCodexFileLinkHref("C:/x/a.ts:12"), { absolutePath: "C:/x/a.ts", lineNumber: 12, columnNumber: null });
 });
 
 test("a path inside a workspace root resolves to that root's candidate", () => {
