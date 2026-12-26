@@ -4,10 +4,9 @@
  *   (each revision a cumulative patch, the latest shown), a set of changes to review, a file the user opened, a git view,
  *   another thread, or any other view (settings, statistics…).
  * - DockView: one view's dock: open, its tab strip (item ids, under the shell strip's open, keep and close rules),
- *   the focused tab, picked lines, and its edge with a size per edge.
- * - DockFileView: how a file view opens in the dock (always showing its changes, picking lines).
+ *   the focused tab, and its edge with a size per edge.
+ * - DockFileView: how a file view opens in the dock (always showing its changes, picking lines where picks reach a composer).
  * - CHAT_TAB: the focus id of the view's own column, the first tab on phones.
- * - getPickedFileLines: the lines picked in each reviewed file, as line ranges.
  * - default WorkbenchDock: a view (a thread's transcript and composer, a file, git, settings…) split between its own
  *   column and a dock at its right or bottom edge, its own tab row under the shell strip's rules. A thread's agent opens
  *   what it works on as the strip's preview tab, which follows it until pressing or typing in it keeps it; the agent's tab
@@ -27,7 +26,6 @@ import type MobileShellHeaderVisibilityController from "../MobileShellHeaderVisi
 import useMobileShellHeader from "../use-mobile-shell-header";
 import { describeWorkingTreeDiff } from "workbench-shared/workbench/git/working-tree-selection";
 import { WorkbenchTabStrip } from "workbench-shared/workbench/navigation/workbench-tabs";
-import { FileLineRanges } from "../../../workbench/file/file-line-ranges";
 import { WORKBENCH_DOCK_DROP_TARGET_ID, workbenchViewDragLabel, type WorkbenchDragPayload } from "../../../workbench/layout/workbench-drag";
 import { WORKBENCH_STICKY_CHROME_ATTRIBUTE } from "../../../workbench/workbench-dom";
 import IconButton from "../../ui/IconButton";
@@ -75,8 +73,6 @@ export interface DockView {
   strip: WorkbenchTabStrip;
   /** An item id, `CHAT_TAB`, or null for the strip's first tab (the chat tab on phones). */
   focus: string | null;
-  /** Picked diff line ids per file path. */
-  picked: Readonly<Record<string, readonly string[]>>;
   edge: "right" | "bottom";
   /** Beside the thread at `edge` (default), over the thread beside the sidebar, or over everything. */
   mode?: "dock" | "theatre" | "full";
@@ -94,16 +90,8 @@ interface DockColumnTab {
 
 /** How a file view in the dock opens; every one opens showing its changes. */
 export interface DockFileView {
-  /** Lines picked in the file's diff, by the line ids of its whole-file diff, which the composer's chips read. */
-  picking: WorkbenchLineEditorPicking;
-}
-
-/** A diff's picking over the dock's stored picks for one file. */
-function dockPicking(picked: readonly string[], onPick: (ids: readonly string[]) => void): WorkbenchLineEditorPicking {
-  return {
-    selected: new Set(picked),
-    setLines: (ids, included) => onPick(included ? [...new Set([...picked, ...ids])] : picked.filter(id => !ids.includes(id))),
-  };
+  /** The file's line picking, which feeds the composer's chips; absent where picks would reach nothing. */
+  picking: WorkbenchLineEditorPicking | undefined;
 }
 
 /** Below this width there is no room beside the transcript. */
@@ -115,6 +103,7 @@ type FileView = (path: string, options: DockFileView) => ReactNode;
 type ThreadView = (item: Extract<DockItem, { kind: "thread" }>) => ReactNode;
 type RouteView = (item: Extract<DockItem, { kind: "route" }>) => ReactNode;
 type VisView = (item: Extract<DockItem, { kind: "vis" }>, reload: number) => ReactNode;
+type Picking = (path: string) => WorkbenchLineEditorPicking | undefined;
 type Action = () => void;
 
 function basename(path: string) {
@@ -279,17 +268,6 @@ function diffFiles(item: DockItem) {
   return item.kind === "changes" ? item.files : [];
 }
 
-export function getPickedFileLines(items: readonly DockItem[], picked: DockView["picked"]): FileLineRanges[] {
-  const patches = new Map(items.flatMap(diffFiles).map(file => [file.path, file.patch]));
-  return Object.entries(picked).flatMap(([path, ids]) => {
-    const patch = patches.get(path);
-    if (!patch || !ids.length) return [];
-    const wanted = new Set(ids);
-    const rows = describeWorkingTreeDiff(patch).rows.filter(row => wanted.has(row.id));
-    return [FileLineRanges.fromNumbers(path, rows.flatMap(row => row.newLineNumber ?? row.oldLineNumber ?? []))];
-  });
-}
-
 function useSize() {
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -320,16 +298,14 @@ function DockToggle({ edge, open, onToggle }: { edge: "right" | "bottom"; open: 
   );
 }
 
-function FileDiff({ heading, path, patch, picked, onPick }: {
+function FileDiff({ heading, path, patch, picking }: {
   /** The other paths beside it, when it is one file of several: it heads itself with a file link told apart from them. */
   heading: readonly string[] | null;
   path: string;
   patch: string;
-  picked: readonly string[];
-  onPick: (ids: readonly string[]) => void;
+  picking: WorkbenchLineEditorPicking | undefined;
 }) {
   const model = useMemo(() => describeWorkingTreeDiff(patch), [patch]);
-  const picking = useMemo(() => dockPicking(picked, onPick), [picked, onPick]);
   const [{ layout, whitespace, wrap }] = useDiffPreference();
   return (
     <section className="min-w-0">
@@ -342,19 +318,15 @@ function FileDiff({ heading, path, patch, picked, onPick }: {
   );
 }
 
-function ItemBody({ fileView, item, onView, reload, routeView, threadView, view, visView }: {
-  fileView?: FileView; item: DockItem; onView: Update; reload: number; routeView?: RouteView; threadView?: ThreadView; view: DockView;
+function ItemBody({ fileView, item, picking, reload, routeView, threadView, visView }: {
+  fileView?: FileView; item: DockItem; picking?: Picking; reload: number; routeView?: RouteView; threadView?: ThreadView;
   visView: VisView;
 }) {
   if (item.kind === "git") return <WorkbenchGitView route={item.route} />;
   if (item.kind === "thread") return <>{threadView?.(item)}</>;
   if (item.kind === "route") return <>{routeView?.(item)}</>;
-  // A file's own editor shows its changes, with the shared diff controls in its toolbar.
-  if ((item.kind === "view" || item.kind === "file") && fileView) {
-    // Every file's diff picks lines, the agent's and the user's own alike.
-    const picking = dockPicking(view.picked[item.path] ?? [], ids => onView({ picked: { ...view.picked, [item.path]: ids } }));
-    return <>{fileView(item.path, { picking })}</>;
-  }
+  // A file's own editor shows its changes, with the shared diff controls in its toolbar; every one picks lines.
+  if ((item.kind === "view" || item.kind === "file") && fileView) return <>{fileView(item.path, { picking: picking?.(item.path) })}</>;
   if (item.kind === "vis") {
     return <>{visView(item, reload)}</>;
   }
@@ -365,10 +337,9 @@ function ItemBody({ fileView, item, onView, reload, routeView, threadView, view,
         <FileDiff
           heading={item.kind === "changes" ? files.map(other => other.path) : null}
           key={file.path}
-          onPick={ids => onView({ picked: { ...view.picked, [file.path]: ids } })}
           patch={file.patch}
           path={file.path}
-          picked={view.picked[file.path] ?? []}
+          picking={picking?.(file.path)}
         />
       ))}
     </div>
@@ -398,8 +369,10 @@ function DockTabRow({ actions, actionCount, children }: { actions: ReactNode; ac
 
 export default function WorkbenchDock({
   agentFocus = null, column, columnTab, columnViewportRef: columnViewport, composer, fileView, header, height, items, onCloseItem,
-  onOpenExternal, onOpenRoute, onOpenThread, onView, routeView, shownTab = null, textSize, threadView, view, visView,
+  onOpenExternal, onOpenRoute, onOpenThread, onView, picking, routeView, shownTab = null, textSize, threadView, view, visView,
 }: {
+  /** Each file's line picking, by path, which the composer's chips read; absent where picks would reach nothing. */
+  picking?: Picking;
   /** A tab closed; a vis tab's vis ends with it. */
   onCloseItem?: (item: DockItem) => void;
   /** A thread row dropped on the dock; it should join the items so its tab can show, or return null to refuse it. */
@@ -593,8 +566,8 @@ export default function WorkbenchDock({
       >
         {id === focus ? chrome : null}
         <div className={`px-[var(--dock-pad-x)] pb-[var(--dock-pad-y)] ${fills ? "flex min-h-0 flex-1 flex-col" : ""}`}>
-          <ItemBody fileView={fileView} item={byId(id)!} onView={onView} reload={reloads[id] ?? 0} routeView={routeView} threadView={threadView}
-            view={view} visView={visView} />
+          <ItemBody fileView={fileView} item={byId(id)!} picking={picking} reload={reloads[id] ?? 0} routeView={routeView}
+            threadView={threadView} visView={visView} />
         </div>
       </div>
     );

@@ -10,20 +10,25 @@
 
 import {
   memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
-  type CSSProperties, type Ref,
+  type ComponentProps, type CSSProperties, type Ref,
 } from "react";
 import type { WorkingTreeDiffModel } from "workbench-shared/workbench/git/working-tree-selection";
 import LineEditorController, {
   LINE_EDITOR_FRAME_ATTRIBUTE, lineEditorPieces, lineEditorWordRanges, type LineEditorControllerHandle, type LineEditorHighlight, type LineEditorOptions,
   type LineEditorSnapshot,
 } from "../../../workbench/code/LineEditorController";
-import { lineEditorDiffRows, type LineEditorLayout, type LineEditorRow } from "../../../workbench/code/line-editor-rows";
+import { lineEditorDiffRows, lineScopeRows, type LineEditorLayout, type LineEditorRow } from "../../../workbench/code/line-editor-rows";
 import useDiffPicking, { DIFF_NUMBER_CELL, DIFF_EMPTY_SIDE, DIFF_ROW_TINT, DiffChunkControl, DiffNumberCell, diffPickedOf } from "../diff/diff-gutter";
 
 export interface WorkbenchLineEditorPicking {
   selected: ReadonlySet<string>;
   /** False keeps the pick column in place while nothing can be picked (a busy or whole-file-only review). */
   enabled?: boolean;
+  /**
+   * `changes` (the default) picks the diff's changes by their row ids, for staging. `lines` picks any line, in any
+   * layout, by its 1-based number as the id, each run of unchanged lines a chunk of its own; removed lines pick nothing.
+   */
+  scope?: "changes" | "lines";
   setLines: (ids: readonly string[], included: boolean) => void;
 }
 
@@ -35,7 +40,7 @@ const MODIFIED_COLOUR = "var(--text)";
  * Where lines were removed with nothing added, on the boundary between the lines around them: a wedge pointing at the
  * code, as wide as a change bar and half again as tall, its point where the change bars end (the cell's pr-2).
  */
-const DELETION_WEDGE = "right-2 size-0 border-y-[0.1875rem] border-l-[0.25rem] border-y-transparent border-l-danger";
+const DELETION_WEDGE = "size-0 border-y-[0.1875rem] border-l-[0.25rem] border-y-transparent border-l-danger";
 const EMPTY_SNAPSHOT: LineEditorSnapshot = { text: "", rows: [] };
 const LINE_CLASS = "px-3 py-0.5";
 /** Rows a read-only diff mounts at first, so opening a long file paints at once. */
@@ -61,16 +66,25 @@ function Pieces({ text, ranges }: { text: string; ranges: readonly LineEditorHig
     ? <span key={index} className={piece.className}>{piece.text}</span> : piece.text) : <br />;
 }
 
-function MarkerCell({ row, style }: { row: LineEditorRow; style: CSSProperties }) {
+/** A markers-layout row's number and change bar; with `pick`, the number cell picks the line like a diff's. */
+function MarkerCell({ row, style, pick }: {
+  row: LineEditorRow;
+  style: CSSProperties;
+  pick?: Omit<ComponentProps<typeof DiffNumberCell>, "children" | "style" | "type">;
+}) {
   const change = row.marker ?? null;
   const mark = change === "added" ? "var(--success)" : MODIFIED_COLOUR;
-  return <div style={style} className="relative flex items-start justify-end gap-2 py-0.5 pl-3 pr-2">
-    {row.removedAbove ? <span aria-hidden="true" className={`absolute top-0 -translate-y-1/2 ${DELETION_WEDGE}`} /> : null}
-    {row.removedBelow ? <span aria-hidden="true" className={`absolute bottom-0 translate-y-1/2 ${DELETION_WEDGE}`} /> : null}
+  // The wedges' points sit where the change bar ends: the cell's right padding.
+  const edge = pick ? "right-1.5" : "right-2";
+  const content = <>
+    {row.removedAbove ? <span aria-hidden="true" className={`absolute top-0 -translate-y-1/2 ${edge} ${DELETION_WEDGE}`} /> : null}
+    {row.removedBelow ? <span aria-hidden="true" className={`absolute bottom-0 translate-y-1/2 ${edge} ${DELETION_WEDGE}`} /> : null}
     <span className={DIFF_NUMBER_CELL}>{row.line === null ? null : row.line + 1}</span>
     {/* Square-ended and the row's full height, a wrapped line included. */}
     <span className="-my-0.5 w-1 self-stretch" style={change ? { background: mark } : undefined} />
-  </div>;
+  </>;
+  if (pick) return <DiffNumberCell {...pick} style={style} type={change === "added" ? "addition" : "context"}>{content}</DiffNumberCell>;
+  return <div style={style} className="relative flex items-start justify-end gap-2 py-0.5 pl-3 pr-2">{content}</div>;
 }
 
 /** How far left of the editor its pane reaches: through the dock's padding, or as far as an insetting owner says. */
@@ -100,7 +114,7 @@ const DiffTextCell = memo(function DiffTextCell({ row, slot, highlight }: { row:
  * The editor's grid: gutter, chunk strip, split's base column and tints for its rows. The text column is the
  * controller's editable root (`textRef`), or drawn here from the rows, each hunk opening with its header.
  */
-function LineGrid({ ariaLabel, diffed, headers, highlight, identity, oldLabel, picking, placeholder, rows, split, textRef, typography, wrap }: {
+function LineGrid({ ariaLabel, diffed, headers, highlight, identity, oldLabel, picking, placeholder, rows: given, split, textRef, typography, wrap }: {
   ariaLabel: string;
   diffed: boolean;
   headers?: readonly string[];
@@ -115,6 +129,8 @@ function LineGrid({ ariaLabel, diffed, headers, highlight, identity, oldLabel, p
   typography: string;
   wrap: boolean;
 }) {
+  const lines = picking?.scope === "lines";
+  const rows = useMemo(() => lines ? lineScopeRows(given) : given, [given, lines]);
   const digits = useMemo(() => String(rows.reduce((most, row) => Math.max(most, row.oldNumber ?? 0, row.old?.number ?? 0,
     row.line === null ? 0 : row.line + 1), 1)).length, [rows]);
   const groups = useMemo(() => {
@@ -122,14 +138,14 @@ function LineGrid({ ariaLabel, diffed, headers, highlight, identity, oldLabel, p
     for (const row of rows) if (row.group >= 0) out[row.group] = [...row.ids];
     return out;
   }, [rows]);
-  const marks = Boolean(picking && diffed);
+  const marks = Boolean(picking && (diffed || lines));
   const canPick = marks && picking?.enabled !== false;
   const { selected, picker } = useDiffPicking({
     groups, identity, selected: picking?.selected, enabled: canPick, setLines: picking?.setLines,
   });
   const [hoveredChunk, setHoveredChunk] = useState<string | null>(null);
   const hover = useCallback((chunk: string | null) => setHoveredChunk(chunk), []);
-  const segments = useMemo(() => diffed ? segmentsOf(rows) : [], [diffed, rows]);
+  const segments = useMemo(() => diffed || marks ? segmentsOf(rows) : [], [diffed, marks, rows]);
   /** Each row's grid row, after the header rows of the hunks before it. */
   const slots = useMemo(() => {
     const rowSlots: number[] = [];
@@ -179,14 +195,20 @@ function LineGrid({ ariaLabel, diffed, headers, highlight, identity, oldLabel, p
     ${wrap ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "scrollbar-hover-reveal overflow-x-auto whitespace-pre [grid-template-columns:minmax(100%,max-content)]"}
   `;
   const span = `1 / span ${Math.max(1, slots.count)}`;
-  const columns = !diffed ? "grid-cols-[auto_minmax(0,1fr)]"
+  const columns = !diffed ? marks ? "grid-cols-[1.5rem_auto_minmax(0,1fr)]" : "grid-cols-[auto_minmax(0,1fr)]"
     : split ? marks ? "grid-cols-[minmax(0,1fr)_auto_1.5rem_auto_minmax(0,1fr)]" : "grid-cols-[minmax(0,1fr)_auto_0_auto_minmax(0,1fr)]"
     : marks ? "grid-cols-[1.5rem_auto_minmax(0,1fr)]" : "grid-cols-[0_auto_minmax(0,1fr)]";
-  const textColumnIndex = !diffed ? 2 : split ? 5 : 3;
+  const textColumnIndex = !diffed ? marks ? 3 : 2 : split ? 5 : 3;
   const rowStyle = (index: number, column: number): CSSProperties => ({ gridRow: slots.rows[index], gridColumn: column });
   const segmentRows = (segment: Segment) => `${slots.rows[segment.start]} / span ${segment.span}`;
   const pickedOf = (row: LineEditorRow) => diffPickedOf(row.ids, selected);
   const hovered = (row: LineEditorRow) => canPick && row.ids.length > 0 && hoveredChunk !== null && row.chunk === hoveredChunk;
+  const pickLabel = (number: number | null | undefined, change: string) =>
+    lines ? `Include line ${number ?? ""}` : `Include change at line ${number ?? change}`;
+  const chunkControls = (column: number, bleed: boolean) => segments.map(segment => <DiffChunkControl key={segment.start}
+    chunk={segment.chunk} line={segment.line} ids={segment.ids}
+    pickable={canPick && segment.ids.length > 0} picked={diffPickedOf(segment.ids, selected)} onHover={hover} picker={picker}
+    style={{ gridColumn: column, gridRow: segmentRows(segment), ...bleed ? { marginLeft: `calc(-1 * ${BLEED_LEFT})`, paddingLeft: BLEED_LEFT } : {} }} />);
 
   return (
     <div {...{ [LINE_EDITOR_FRAME_ATTRIBUTE]: "" }} className={`
@@ -194,16 +216,19 @@ function LineGrid({ ariaLabel, diffed, headers, highlight, identity, oldLabel, p
     `} style={{ "--diff-digits": `${digits}ch` } as CSSProperties}>
       {hunkHeaders}
       {tints}
-      {!diffed ? rows.map((row, index) => <MarkerCell key={row.key} row={row} style={rowStyle(index, 1)} />) : null}
+      {!diffed && marks ? chunkControls(1, true) : null}
+      {!diffed ? rows.map((row, index) => <MarkerCell key={row.key} row={row} style={rowStyle(index, marks ? 2 : 1)}
+        pick={marks ? {
+          pickable: canPick && row.ids.length > 0, picked: pickedOf(row), hovered: hovered(row), picker, group: row.group,
+          ids: row.ids, identity, wrap, mark: true, tint: false, bare: true, label: pickLabel(row.line === null ? null : row.line + 1, ""),
+        } : undefined} />) : null}
       {diffed && !split ? <>
-        {segments.map(segment => <DiffChunkControl key={segment.start} chunk={segment.chunk} line={segment.line} ids={segment.ids}
-          pickable={canPick && segment.ids.length > 0} picked={diffPickedOf(segment.ids, selected)} onHover={hover} picker={picker}
-          style={{ gridColumn: 1, gridRow: segmentRows(segment), marginLeft: `calc(-1 * ${BLEED_LEFT})`, paddingLeft: BLEED_LEFT }} />)}
+        {chunkControls(1, true)}
         {rows.map((row, index) => <DiffNumberCell key={row.key} style={rowStyle(index, 2)}
           type={row.kind === "added" ? "addition" : row.kind === "removed" ? "deletion" : "context"}
           pickable={canPick && row.ids.length > 0} picked={pickedOf(row)} hovered={hovered(row)} picker={picker} group={row.group}
           ids={row.ids} identity={identity} wrap={wrap} mark={marks} tint={false} bare
-          label={`Include change at line ${row.oldNumber ?? (row.line === null ? "" : row.line + 1)}`}>
+          label={pickLabel(lines ? row.line === null ? null : row.line + 1 : row.oldNumber, row.line === null ? "" : String(row.line + 1))}>
           <span className={DIFF_NUMBER_CELL}>{row.oldNumber}</span>
           <span className={DIFF_NUMBER_CELL}>{row.line === null ? null : row.line + 1}</span>
         </DiffNumberCell>)}
@@ -214,19 +239,19 @@ function LineGrid({ ariaLabel, diffed, headers, highlight, identity, oldLabel, p
         </div>
         {rows.map((row, index) => <DiffNumberCell key={`old:${row.key}`} style={rowStyle(index, 2)} mirrored
           type={row.old?.removed ? "deletion" : row.old ? "context" : "empty"}
-          pickable={canPick && Boolean(row.old?.removed) && row.ids.length > 0} picked={pickedOf(row)} hovered={hovered(row) && Boolean(row.old?.removed)}
+          pickable={canPick && !lines && Boolean(row.old?.removed) && row.ids.length > 0} picked={pickedOf(row)}
+          hovered={!lines && hovered(row) && Boolean(row.old?.removed)}
           picker={picker} group={row.group} ids={row.ids} identity={identity} wrap={wrap} mark={marks} tint bare
           label={`Include change at line ${row.old?.number ?? ""}`}>
           <span className={DIFF_NUMBER_CELL}>{row.old?.number}</span>
         </DiffNumberCell>)}
-        {segments.map(segment => <DiffChunkControl key={segment.start} chunk={segment.chunk} line={segment.line} ids={segment.ids}
-          pickable={canPick && segment.ids.length > 0} picked={diffPickedOf(segment.ids, selected)} onHover={hover} picker={picker}
-          style={{ gridColumn: 3, gridRow: segmentRows(segment) }} />)}
+        {chunkControls(3, false)}
         {rows.map((row, index) => <DiffNumberCell key={`new:${row.key}`} style={rowStyle(index, 4)}
           type={row.kind === "added" ? "addition" : row.kind === "filler" ? "empty" : "context"}
-          pickable={canPick && row.kind === "added" && row.ids.length > 0} picked={pickedOf(row)} hovered={hovered(row) && row.kind === "added"}
+          pickable={canPick && (lines || row.kind === "added") && row.ids.length > 0} picked={pickedOf(row)}
+          hovered={hovered(row) && (lines || row.kind === "added")}
           picker={picker} group={row.group} ids={row.ids} identity={identity} wrap={wrap} mark={marks} tint bare
-          label={`Include change at line ${row.line === null ? "" : row.line + 1}`}>
+          label={pickLabel(row.line === null ? null : row.line + 1, "")}>
           <span className={DIFF_NUMBER_CELL}>{row.line === null ? null : row.line + 1}</span>
         </DiffNumberCell>)}
       </> : null}

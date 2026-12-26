@@ -89,10 +89,10 @@
   background-color: color-mix(in srgb, --value(--default(var(--app-bg-solid))) --modifier(--opacity-*), transparent);
 }
 
-/* Bold selected fills: the vivid accent sliding slightly round the hue wheel; solid fills beside it use bg-accent-vivid.
- * --accent-shift-to turns it (a mirrored cell sets `to left`). */
-@utility bg-accent-shift {
-  background-image: linear-gradient(var(--accent-shift-to, to right),--theme(--color-accent-vivid), oklch(from --theme(--color-accent-vivid) l c calc(h + 15)));
+/* Bold selected fills: a theme colour sliding slightly round the hue wheel (bg-shift-accent-vivid, bg-shift-success);
+ * solid fills beside it use the plain colour. --shift-to turns it (a mirrored cell sets `to left`). */
+@utility bg-shift-* {
+  background-image: linear-gradient(var(--shift-to, to right), --value(--color-*), oklch(from --value(--color-*) l c calc(h + 15)));
 }
 
 /* Hue degrees: text-hue-210, border-hue-300/35, bg-hue-(--identity-hue)/22.

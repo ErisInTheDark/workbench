@@ -30,8 +30,12 @@ export const DIFF_LINE_HOVER = {
   addition: { pointer: "hover:bg-success/70 hover:text-canvas", chunk: "bg-success/70 text-canvas" },
   deletion: { pointer: "hover:bg-danger/70 hover:text-canvas", chunk: "bg-danger/70 text-canvas" },
 } as const;
-/** Like gitman: picked line numbers fill with a gradient, picked chunk strips with the solid colour. */
-export const DIFF_PICKED_LINE = "bg-accent-shift text-canvas";
+/** Like gitman: picked line numbers fill with a gradient in their line's colour, picked chunk strips with the solid accent. */
+export const DIFF_PICKED_LINE: Record<Change | "context", string> = {
+  addition: "bg-shift-success text-canvas",
+  deletion: "bg-shift-danger text-canvas",
+  context: "bg-shift-accent-vivid text-canvas",
+};
 export const DIFF_PICKED_CHUNK = "bg-accent-vivid text-canvas";
 /** A split side with no line there, hatched with faint diagonal lines. */
 // One seamless square tile pinned to the viewport, so every cell's lines meet the next cell's whatever its size or
@@ -80,9 +84,9 @@ export function DiffNumberCell({ type, pickable, picked: rowPicked, hovered, pic
   const content = mirrored ? <>{children}{check}</> : <>{check}{children}</>;
   const lineHover = change ? DIFF_LINE_HOVER[change] : null;
   const className = `
-    flex select-none ${wrap ? "items-start" : "items-center"} justify-end gap-1 px-1.5 py-0.5 tabular-nums transition-colors duration-100
-    ${mirrored ? "[--accent-shift-to:to_left]" : ""}
-    ${picked !== "none" ? DIFF_PICKED_LINE
+    relative flex select-none ${wrap ? "items-start" : "items-center"} justify-end gap-1 px-1.5 py-0.5 tabular-nums transition-colors duration-100
+    ${mirrored ? "[--shift-to:to_left]" : ""}
+    ${picked !== "none" ? DIFF_PICKED_LINE[change ?? "context"]
       : hovered ? lineHover?.chunk ?? "bg-accent/30 text-text"
       : pickable ? `${tone} ${lineHover?.pointer ?? "hover:bg-accent/25 hover:text-text"}` : tone}
     ${pickable ? "cursor-pointer touch-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent" : ""}

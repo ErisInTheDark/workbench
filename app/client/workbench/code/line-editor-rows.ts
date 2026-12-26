@@ -5,6 +5,7 @@
  * - LineEditorRow: one row of the editor: an editable line, a removed line, or a split filler, with its gutter facts.
  * - lineEditorDiffRows: the rows of a diff model in a diffed layout, hunk by hunk; a read-only diff draws these directly.
  * - lineEditorRows: the rows for some text against its base, in a layout; picking ids match the whole-file diff's.
+ * - lineScopeRows: rows picked as lines instead of changes: every line pickable by its number, unchanged runs as chunks.
  */
 
 import { describeWorkingTreeDiff, type WorkingTreeDiffModel, type WorkingTreeDiffRow } from "workbench-shared/workbench/git/working-tree-selection";
@@ -110,6 +111,28 @@ export function lineEditorDiffRows(model: WorkingTreeDiffModel, layout: "unified
     }
   }
   return rows;
+}
+
+/**
+ * Rows picked as lines (references for the composer) rather than as changes: a row picks its line by its 1-based number,
+ * and removed lines and fillers, which no longer exist in the file, pick nothing. A change chunk stays one chunk; every
+ * other run of rows (unchanged lines, or one kind of marked line) becomes a chunk of its own.
+ */
+export function lineScopeRows(rows: readonly LineEditorRow[]): LineEditorRow[] {
+  let groups = 0;
+  let run = 0;
+  let previous: string | null = null;
+  let hunk: number | null = null;
+  return rows.map(row => {
+    const kind = row.chunk ?? `line:${row.marker ?? "kept"}`;
+    if (kind !== previous || row.hunk !== hunk) {
+      run++;
+      previous = kind;
+      hunk = row.hunk;
+    }
+    const ids = row.line === null || row.kind === "removed" || row.kind === "filler" ? [] : [String(row.line + 1)];
+    return { ...row, chunk: row.chunk ?? `${kind}:${run}`, ids, group: ids.length ? groups++ : -1 };
+  });
 }
 
 /** `base` null means the file has no base (it is new, or nothing is sealed or committed): every line is plain. */

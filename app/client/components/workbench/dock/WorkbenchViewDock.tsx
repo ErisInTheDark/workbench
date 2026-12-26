@@ -4,6 +4,7 @@
  *   view's saved dock when the url names none), its layout in app client state. A thread's vis pages open as tabs
  *   (closing one ends it; an ended one shows its last page) and the file its agent is editing opens as the preview tab.
  *   Dropped destinations and threads open as kept tabs, shown in the app's own file, git, thread and other views.
+ *   A thread's file views pick lines into its composer's chips.
  */
 "use client";
 
@@ -17,6 +18,7 @@ import { WorkbenchTabStrip } from "workbench-shared/workbench/navigation/workben
 import { getWorkbenchFileKind } from "workbench-shared/workbench/project/tree-utils";
 import type { WorkbenchThreadRouteTarget } from "workbench-shared/workbench/thread/thread-state";
 import useWorkspaceObservation from "../../../workbench/app/use-workspace-observation";
+import useDockLinePicks, { DockLinePicks } from "../../../workbench/dock/dock-line-picks";
 import useViewDockState, { viewDockOwner, type ViewDockLayout } from "../../../workbench/dock/view-dock-state";
 import { workbenchViewDragLabel } from "../../../workbench/layout/workbench-drag";
 import { toProjectRelativeFilePath } from "../../../workbench/markdown/markdown-links";
@@ -122,22 +124,19 @@ export default function WorkbenchViewDock({ column, columnViewportRef, header, p
   const [resizing, setResizing] = useState<Partial<ViewDockLayout>>({});
   const settle = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (settle.current) clearTimeout(settle.current); }, []);
-  const [picked, setPicked] = useState<{ owner: string | null; value: DockView["picked"] }>({ owner, value: {} });
   const layout = { ...saved.layout, ...resizing };
   const view: DockView = {
     ...layout,
     strip: urlDock?.strip ?? WorkbenchTabStrip.empty,
     focus: urlDock?.focus ?? null,
-    picked: picked.owner === owner ? picked.value : {},
   };
   const onView: DockProps["onView"] = next => {
-    const { strip, focus, picked: nextPicked, width, height, ...rest } = next;
+    const { strip, focus, width, height, ...rest } = next;
     if (strip !== undefined || focus !== undefined) {
       const nextStrip = strip ?? view.strip;
       // Choosing a tab is a step back can return from; reshaping the strip replaces the step.
       showDock(nextStrip.tabs.length ? { strip: nextStrip, focus: focus === undefined ? view.focus : focus } : null, strip !== undefined);
     }
-    if (nextPicked) setPicked({ owner, value: nextPicked });
     if (Object.keys(rest).length) saved.save({ layout: rest });
     if (width !== undefined || height !== undefined) {
       const size = { ...width === undefined ? {} : { width }, ...height === undefined ? {} : { height } };
@@ -216,6 +215,13 @@ export default function WorkbenchViewDock({ column, columnViewportRef, header, p
       case "code": return <WorkbenchCodeFileView location={location} path={path} picking={picking} />;
     }
   };
+  // A thread's picks feed its composer's chips; other views have no composer, so their files pick nothing.
+  const linePicks = useDockLinePicks(threadId);
+  const picking: DockProps["picking"] = threadId ? path => ({
+    scope: "lines",
+    selected: new Set((linePicks.picks.pending[path] ?? []).map(String)),
+    setLines: (ids, included) => linePicks.update(current => DockLinePicks.setLines(current, path, ids.map(Number), included)),
+  }) : undefined;
   const visView: DockProps["visView"] = (item, reload) => {
     if (!threadId) return null;
     const session = sessionByTab.get(item.id);
@@ -254,6 +260,7 @@ export default function WorkbenchViewDock({ column, columnViewportRef, header, p
       onOpenRoute={tabFor}
       onOpenThread={(dropped, ownerProjectId) => tabFor(createHomeThreadRoute(ownerProjectId, dropped))}
       onView={onView}
+      picking={picking}
       routeView={item => routeView(item.route)}
       shownTab={shownTab}
       threadView={item => item.threadId ? <DockThread threadId={item.threadId} /> : null}

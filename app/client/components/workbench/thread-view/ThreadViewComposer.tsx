@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - ThreadMachineSettings: opens one section of the shown thread's machine settings.
- * - default ThreadViewComposer: the shown thread's composer: profile slot and selection, send/stop/compact/model actions, approval mode, the previewed model's rate limits and context status, the thread's waiting questionnaires as composer pages; a compact-first hold scrolls the compact control into view.
+ * - default ThreadViewComposer: the shown thread's composer: profile slot and selection, send/stop/compact/model actions, approval mode, the previewed model's rate limits and context status, the thread's waiting questionnaires as composer pages, the lines picked in its dock as chips; a compact-first hold scrolls the compact control into view.
  */
 "use client";
 
@@ -15,6 +15,7 @@ import { readCompactionEdge, readCompactionWindow } from "workbench-shared/workb
 import { isThreadStatusActive } from "workbench-shared/workbench/thread/thread-runtime-state";
 import { isWorkbenchFamilyRoot, type WorkbenchThreadRouteTarget } from "workbench-shared/workbench/thread/thread-state";
 import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
+import useDockLinePicks, { DockLinePicks } from "../../../workbench/dock/dock-line-picks";
 import resolveThreadComposerProfileSlot from "../../../workbench/thread/thread-composer-profile-slot";
 import { filterSubagentsByParentThreadId } from "../../../workbench/thread/thread-subagents";
 import { ThreadMessageNotSentError } from "../../../workbench/thread/thread-message-submission";
@@ -89,6 +90,8 @@ export default function ThreadViewComposer ({
 }) {
   const rootThread = useThread(projectId, rootTarget);
   const rootThreadId = rootThread.head?.id ?? "";
+  // Lines picked in the view's dock belong to its root thread, whichever of its threads the composer writes to.
+  const linePicks = useDockLinePicks(rootThreadId || null);
   const active = useThread(projectId, target, "view");
   const activeThread = active.head;
   const activeSidebarEntry = active.entry;
@@ -277,6 +280,13 @@ export default function ThreadViewComposer ({
       thread={resolvedActiveThread!}
       turns={loadedTurns}
       threadTarget={activeThread.isDraft ? composerTarget : target}
+      lineChips={activeThread.isDraft ? undefined : {
+        pending: DockLinePicks.pendingRanges(linePicks.picks),
+        saved: linePicks.picks.saved,
+        onSave: lines => linePicks.update(current => DockLinePicks.keep(current, lines)),
+        onClearPending: lines => linePicks.update(current => DockLinePicks.clear(current, lines.path)),
+        onRemove: lines => linePicks.update(current => DockLinePicks.remove(current, lines)),
+      }}
       selectedReferences={referenceSelection.selected}
       onReferenceDeselect={reference => referenceSelection.deselect([reference])}
       onReferencesSent={referenceSelection.deselect}
