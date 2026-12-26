@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchProjectNavigation: maintain current project addresses, resolve routes, hrefs, tab destinations (including folder copies), and live thread owners, and notify subscribers when addresses change.
+ * - default WorkbenchProjectNavigation: maintain current project addresses, resolve routes, public destinations, hrefs, tab destinations (including folder copies), and live thread owners, and notify subscribers when addresses change.
  */
 import type { WorkbenchLogicalProject, WorkbenchProjectAlias, WorkbenchProjectOption } from "workbench-shared/types";
 import {
@@ -158,7 +158,7 @@ export default class WorkbenchProjectNavigation {
       );
 
       return ownFolders.length === 1
-        ? ownFolders[0]!.target
+        ? ownFolders[0].target
         : null;
     }
 
@@ -260,7 +260,7 @@ export default class WorkbenchProjectNavigation {
   /** `inherit` keeps the current sidebar selection for every destination except home and project views, which are selections. */
   href(route: WorkbenchRoute, current?: WorkbenchRoute,
     selection: "inherit" | "exact" = "exact"): string | undefined {
-    const destination = this.publicRoute(route, current, selection);
+    const destination = this.destination(route, current, selection);
     return destination && createWorkbenchHref(destination);
   }
 
@@ -270,11 +270,12 @@ export default class WorkbenchProjectNavigation {
    * address, so none of them are tabs.
    */
   tabFor(route: WorkbenchRoute, current?: WorkbenchRoute): string | undefined {
-    if (route.view === "invalid" || route.view === "home" || route.view === "project") {
-      return undefined;
-    }
-    const destination = this.publicRoute(route, current, "inherit");
-    return destination && formatWorkbenchTab(destination);
+    return namesTab(route) ? this.tabOf(route, this.destination(route, current, "inherit")) : undefined;
+  }
+
+  /** `tabFor` from `route`'s already resolved `inherit` destination, for callers that also write its href. */
+  tabOf(route: WorkbenchRoute, destination: WorkbenchRoute | undefined): string | undefined {
+    return namesTab(route) && destination ? formatWorkbenchTab(destination) : undefined;
   }
 
   /** The destination a tab names, before the current selection and folder are applied. */
@@ -282,8 +283,11 @@ export default class WorkbenchProjectNavigation {
     return this.readRoute(`/${WORKBENCH_ROUTE_MARKER}/*/${tab}`);
   }
 
-  /** The destination with public project addresses, exactly as its href and tab spell it. */
-  private publicRoute(route: WorkbenchRoute, current: WorkbenchRoute | undefined,
+  /**
+   * The destination with public project addresses, exactly as its href and tab spell it. A route's `tabStrip` passes
+   * through untouched, so one destination serves both its tab and an href carrying any strip.
+   */
+  destination(route: WorkbenchRoute, current: WorkbenchRoute | undefined,
     selection: "inherit" | "exact"): WorkbenchRoute | undefined {
     const fileLocation = route.view === "file" ? this.fileLocationFor(route) : null;
     const intent = selection === "inherit" && current && route.view !== "home" && route.view !== "project"
@@ -352,7 +356,7 @@ export default class WorkbenchProjectNavigation {
         ...(taskFolder.length ? { threadFolderAddress: taskFolder } : {}),
         ...(projectFolder !== undefined ? { folderAddress: projectFolder } : {}),
         logical: undefined,
-        projectId: selectedAddresses?.length === 1 ? ProjectIdSchema.parse(selectedAddresses[0]!) : "",
+        projectId: selectedAddresses?.length === 1 ? ProjectIdSchema.parse(selectedAddresses[0]) : "",
         selectedProjectIds: selectedAddresses as string[] | null,
         threadOwnerProjectId: owner ? ProjectIdSchema.parse(this.canonicalAddress(owner)) : "",
       };
@@ -405,7 +409,7 @@ export default class WorkbenchProjectNavigation {
     const absolute = [...project.locations.map(location => location.rootPath), project.label, project.storedLabel ?? ""]
       .flatMap(value => {
         const match = /^([a-z]):[/\\](.+)$/iu.exec(value);
-        return match ? [`${match[1]!.toLowerCase()}/${match[2]!.replace(/\\/gu, "/")}`] : [];
+        return match ? [`${match[1].toLowerCase()}/${match[2].replace(/\\/gu, "/")}`] : [];
       });
     return [...relative, ...absolute];
   }
@@ -438,4 +442,8 @@ export default class WorkbenchProjectNavigation {
       .map(alias => alias.alias).sort();
     return aliases[0] ?? (projectId.includes("://") ? undefined : projectId);
   }
+}
+
+function namesTab(route: WorkbenchRoute) {
+  return route.view !== "invalid" && route.view !== "home" && route.view !== "project";
 }

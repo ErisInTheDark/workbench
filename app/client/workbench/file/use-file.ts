@@ -3,7 +3,8 @@
  * - FileScope: concrete project and daemon context for a rendered file.
  * - FileOpenPlacement: where a Workbench destination opens: the shown view's dock or the main pane.
  * - FileOpenAction: shared file-opening action signature.
- * - FileActions: open a file, or the href or route it opens at inside Workbench for a real link or a drag.
+ * - FileLink: the route a file opens at inside Workbench and its href, for a real link or a drag.
+ * - FileActions: open a file, or give its link (route and href from one destination decision) or route alone.
  * - FileActionContext: share one set of file actions without DOM delegation.
  * - FileScopeContext: identify the project and daemon owning rendered file controls.
  * - useFileActions: open project files in Workbench (`navigateToRoute` decides where: a thread's dock or the main pane) and files outside every project in VS Code, or give a link's href; stable actions.
@@ -41,11 +42,17 @@ export type FileOpenPlacement = "dock" | "main";
 
 export type FileOpenAction = (target: WorkbenchFileOpenTarget, scope?: FileScope | null, placement?: FileOpenPlacement) => Promise<boolean>;
 
+/** A file's Workbench destination, which a drag carries into a dock, and its href for a real link. */
+export interface FileLink {
+  href: string | undefined;
+  route: WorkbenchRoute;
+}
+
 export interface FileActions {
   open: FileOpenAction;
-  /** Where the file opens inside Workbench, for a real link; undefined when it opens in VS Code. */
-  href: (target: WorkbenchFileOpenTarget, scope?: FileScope | null) => string | undefined;
-  /** The file's Workbench destination, which a drag carries into a dock; null when it opens in VS Code. */
+  /** Where the file opens inside Workbench, with its href; null when it opens in VS Code or its location is invalid. */
+  link: (target: WorkbenchFileOpenTarget, scope?: FileScope | null) => FileLink | null;
+  /** `link`'s route alone, for controls that only drag, without building an href. */
   route: (target: WorkbenchFileOpenTarget, scope?: FileScope | null) => WorkbenchRoute | null;
 }
 
@@ -133,9 +140,10 @@ export function useFileActions({
 
   // Stable, so the shared file-open context doesn't re-render every file control on each route or project change. Links
   // therefore keep the href of their last render; a plain click opens through `open`, which always reads the latest.
-  const href = useStableAction((target: WorkbenchFileOpenTarget, scope?: FileScope | null) => {
+  const link = useStableAction((target: WorkbenchFileOpenTarget, scope?: FileScope | null): FileLink | null => {
     const destination = destinationOf(target, scope);
-    return destination.kind === "workbench" || destination.kind === "shown" ? hrefFor(destination.route) : undefined;
+    return destination.kind === "workbench" || destination.kind === "shown"
+      ? { href: hrefFor(destination.route), route: destination.route } : null;
   });
   const fileRoute = useStableAction((target: WorkbenchFileOpenTarget, scope?: FileScope | null) => {
     const destination = destinationOf(target, scope);
@@ -172,7 +180,7 @@ export function useFileActions({
       return false;
     }
   });
-  return useMemo(() => ({ href, open, route: fileRoute }), [fileRoute, href, open]);
+  return useMemo(() => ({ link, open, route: fileRoute }), [fileRoute, link, open]);
 }
 
 export function useFile({
@@ -199,11 +207,10 @@ export function useFile({
   const display = getProjectFilePathDisplay(path, { ...displayOptions, absolutePath });
   const isFileControl = targetType === "file" && Boolean(projectId?.trim() || absolutePath?.trim());
   const target = { absolutePath, columnNumber, lineNumber, path: openPath ?? path, projectId };
-  const href = actions && isFileControl ? actions.href(target, scope) : undefined;
-  const route = actions && isFileControl ? actions.route(target, scope) : null;
+  const link = actions && isFileControl ? actions.link(target, scope) : null;
   const open = useCallback((placement?: FileOpenPlacement) => {
     if (!actions || !isFileControl) return;
     void actions.open({ absolutePath, columnNumber, lineNumber, path: openPath ?? path, projectId }, scope, placement);
   }, [absolutePath, actions, columnNumber, isFileControl, lineNumber, openPath, path, projectId, scope]);
-  return { display, href, isFileControl, open, route };
+  return { display, href: link?.href, isFileControl, open, route: link?.route ?? null };
 }

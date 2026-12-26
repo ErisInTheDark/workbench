@@ -26,7 +26,7 @@ test("file pills derive repo identity from the absolute target without rewriting
     file.open();
     return null;
   }
-  renderToStaticMarkup(createElement(FileActionContext.Provider, { value: { href: () => undefined, open: action, route: () => null } }, createElement(Harness)));
+  renderToStaticMarkup(createElement(FileActionContext.Provider, { value: { link: () => null, open: action, route: () => null } }, createElement(Harness)));
   assert.equal(displayPrefix, "repo:codex:");
   assert.equal(targets[0]?.absolutePath, absolutePath);
   assert.equal(targets[0]?.path, absolutePath);
@@ -80,11 +80,12 @@ test("every project file links exactly where a click opens it inside Workbench; 
   const actions = action.current;
   assert.ok(actions);
   const files = [{ path: "docs/a.md" }, { path: "src/panel.ts" }];
-  const hrefs = files.map(file => actions.href(file));
+  const links = files.map(file => actions.link(file));
   for (const file of files) assert.equal(await actions.open(file), true);
-  assert.deepEqual(hrefs, navigated);
-  assert.equal(actions.href({ absolutePath: "C:/outside/a.md", path: "a.md" }), undefined);
-  assert.equal(actions.href(files[0]!, { daemonId: "not-a-daemon-id", projectId: "project" }), undefined);
+  assert.deepEqual(links.map(link => link?.href), navigated);
+  assert.deepEqual(links.map(link => link && hrefOf(link.route)), navigated);
+  assert.equal(actions.link({ absolutePath: "C:/outside/a.md", path: "a.md" }), null);
+  assert.equal(actions.link(files[0]!, { daemonId: "not-a-daemon-id", projectId: "project" }), null);
 });
 
 test("file actions use the rendering panel owner across navigation and external opens", async () => {

@@ -12,7 +12,9 @@ import { useCallback, useContext, useMemo, useSyncExternalStore } from "react";
 import useStableAction from "../../components/workbench/use-stable-action";
 import WorkbenchClientContext, { type WorkbenchClientController } from "../../components/workbench/workbench-client-context";
 import { useWorkbenchClientState, useWorkbenchClientStateController } from "../../components/workbench/workbench-client-state-context";
-import { formatWorkbenchTab, parseWorkbenchRouteFromPath, type WorkbenchRoute } from "workbench-shared/workbench/navigation/workbench-route";
+import {
+  createWorkbenchHref, formatWorkbenchTab, parseWorkbenchRouteFromPath, type WorkbenchRoute,
+} from "workbench-shared/workbench/navigation/workbench-route";
 import { ProjectIdSchema } from "workbench-shared/workbench/identity";
 import { WorkbenchTabStrip } from "workbench-shared/workbench/navigation/workbench-tabs";
 import { isMobileSidebarRequested, keepsMobileMainPane, mobileSidebarHref } from "../state/mobile-pane-url-state";
@@ -65,13 +67,16 @@ export function useWorkbenchNavigationState(explicitClient?: WorkbenchClientCont
 export function useWorkbenchProjectNavigation(explicitClient?: WorkbenchClientController) {
   const { current, currentTab, navigation, revision, search, strip } = useWorkbenchNavigationState(explicitClient);
   return useCallback((route: WorkbenchRoute, options: WorkbenchNavigateOptions = {}) => {
-    const tab = typeof options.tab === "object" ? undefined : navigation.tabFor(route, current);
+    // Every sidebar row and file link renders one, so the tab and the href share one resolution.
+    const inherited = navigation.destination(route, current, "inherit");
+    const tab = typeof options.tab === "object" ? undefined : navigation.tabOf(route, inherited);
     const tabStrip = typeof options.tab === "object" ? options.tab.strip
       : tab === undefined ? strip
         : options.replace && currentTab !== undefined ? WorkbenchTabStrip.replace(strip, currentTab, tab)
           : WorkbenchTabStrip.open(strip, tab, { durable: options.tab === "durable", focused: currentTab ?? null });
-    const href = navigation.href({ ...route, tabStrip }, current, options.selection ?? "inherit");
-    if (href === undefined) return undefined;
+    const destination = options.selection === "exact" ? navigation.destination(route, current, "exact") : inherited;
+    if (destination === undefined) return undefined;
+    const href = createWorkbenchHref({ ...destination, tabStrip });
     // Canonical replacements keep the mobile sidebar open too, so a reload there returns to the sidebar.
     const keepSidebar = (options.replace || (options.keepMobileSidebar && keepsMobileMainPane(current, route)))
       && isMobileSidebarRequested(search);

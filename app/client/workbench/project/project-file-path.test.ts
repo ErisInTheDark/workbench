@@ -1,7 +1,21 @@
-/* No production exports. Protect repo mount identity without changing ordinary file labels. */
+/* No production exports. Protect repo mount identity without changing ordinary file labels, and directory detection. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { getProjectFilePathDisplay } from "./project-file-path";
+import { getProjectFilePathDisplay, isProjectDirectoryPath } from "./project-file-path";
+
+test("every ancestor folder of a project file is a directory, matched case-insensitively within its own root", () => {
+  const files = [
+    "app/client/a.ts", "app/server/c.ts", "app/client/deep/e.ts", "pkg/one.ts", "pkg/sub/two.ts",
+    "README.md", "other:/lib/x.ts", "C:\\work\\y.ts",
+  ];
+  for (const path of ["app", "app/client", "APP/Client", "app/client/", "app/client/deep", "app/server", "pkg", "pkg/sub",
+    "other:lib", "C:/work", "c:\\work"]) {
+    assert.equal(isProjectDirectoryPath(path, files), true, path);
+  }
+  for (const path of ["app/client/a.ts", "README.md", "app/cli", "client", "lib", "other:app", "other:lib/x.ts", "C:/work/y.ts"]) {
+    assert.equal(isProjectDirectoryPath(path, files), false, path);
+  }
+});
 
 test("repo mount labels identify their repository independently of the cache and commit", () => {
   for (const root of ["C:\\users\\test\\.cache\\repos\\mounts", "/data/.cache/repos/mounts"]) {

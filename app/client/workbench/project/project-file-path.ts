@@ -200,11 +200,27 @@ function getDirectoryDisambiguationPaths(disambiguationPaths: readonly string[])
   return directoryPaths;
 }
 
-// Path lists render one row per claimed file, so per-call scans over every directory multiply into frame-long renders.
+/**
+ * Path lists render one row per claimed file, so per-call scans over every directory multiply into frame-long renders.
+ * The set is prefix-closed, so each file adds its folders deepest first and stops at the first one a sibling added:
+ * building it touches each folder once instead of re-joining every prefix of every file.
+ */
 function getComparableDirectoryPaths(projectFilePaths: readonly string[]) {
   const cached = comparableDirectoryPathsCache.get(projectFilePaths);
   if (cached) return cached;
-  const comparable = new Set(getDirectoryDisambiguationPaths(projectFilePaths).map(normalizeComparableProjectFilePath));
+  const comparable = new Set<string>();
+  for (const path of projectFilePaths) {
+    const normalizedPath = normalizeWorkbenchPath(path);
+    const workspacePath = parseWorkspaceQualifiedDisplayPath(normalizedPath);
+    const root = workspacePath ? `${workspacePath.rootId}:` : "";
+    const relativePath = getProjectFilePathSegments(workspacePath?.relativePath || normalizedPath).join("/");
+    const comparablePath = `${root}${relativePath}`.toLocaleLowerCase();
+    for (let end = comparablePath.lastIndexOf("/"); end > root.length; end = comparablePath.lastIndexOf("/", end - 1)) {
+      const folder = comparablePath.slice(0, end);
+      if (comparable.has(folder)) break;
+      comparable.add(folder);
+    }
+  }
   comparableDirectoryPathsCache.set(projectFilePaths, comparable);
   return comparable;
 }

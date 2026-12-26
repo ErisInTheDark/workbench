@@ -1,10 +1,15 @@
 /*
  * Exports:
  * - default ThreadClaimedFileList: render static Git arc path rows with optional failure tone, full-path labels, change totals and an
- *   unlisted-path count.
+ *   unlisted-path count; long lists mount their rows in chunks as they near the view.
  * - ThreadClaimMarker/ThreadClaimMarkerIcon: select the semantic glyph for a claim-state row.
  */
-import { isProjectDirectoryPath } from "../../../workbench/project/project-file-path";
+import {
+  isProjectDirectoryPath,
+  projectFilePathLabelClassName,
+  projectFilePathPillClassName,
+} from "../../../workbench/project/project-file-path";
+import MountWhenNear from "../../ui/MountWhenNear";
 import ProjectFilePath from "../ProjectFilePath";
 import { useProject } from "../use-projects";
 import {
@@ -17,7 +22,14 @@ import {
 import { ThreadFileChangeTotals } from "./ThreadFileChangeItem";
 import ThreadSummaryText from "./ThreadSummaryText";
 
-export type ThreadClaimMarker = "claimed" | "clean" | "dirty" | "planned" | "unclaimed";
+/**
+ * Arcs can claim hundreds of paths, and each row mounts a live file link; rows past the first chunk mount as they near
+ * the view, held meanwhile by rows of the same boxes without the links.
+ */
+const ROWS_PER_CHUNK = 24;
+const PATH_CLASS_NAME = "min-w-0 max-w-full shrink align-baseline text-[0.9em]";
+
+export type ThreadClaimMarker ="claimed" | "clean" | "dirty" | "planned" | "unclaimed";
 
 export function ThreadClaimMarkerIcon({ marker }: { marker: ThreadClaimMarker }) {
   if (marker === "clean") return <GitArcCleanClaimIcon size={20} />;
@@ -51,26 +63,39 @@ export default function ThreadClaimedFileList({
   const project = useProject.contextual();
   if (!paths.length) return null;
   const remainingCount = totalCount - paths.length;
+  const rowClassName = `flex min-w-0 items-baseline gap-1 py-0.5 text-[0.86em] leading-[1.5] ${inset ? "pl-6" : ""} ${tone === "danger" ? "text-danger" : "text-fg/muted"}`;
+  const row = (filePath: string, placeholder: boolean) => {
+    const displayPath = project ? project.displayPath(filePath) : filePath;
+    const totals = pathTotals?.get(filePath);
+    return (
+      <div className={rowClassName} data-thread-git-arc-path-tone={placeholder ? undefined : tone} key={filePath}>
+        <span className="-mt-0.5 inline-flex shrink-0 self-center" aria-hidden="true">
+          <ThreadClaimMarkerIcon marker={marker} />
+        </span>
+        <ThreadSummaryText text={label} />
+        {placeholder ? (
+          <span className={`${projectFilePathPillClassName} ${PATH_CLASS_NAME}`}><span className={projectFilePathLabelClassName}>{displayPath}</span></span>
+        ) : (
+          <ProjectFilePath className={PATH_CLASS_NAME} path={displayPath}
+            targetType={isProjectDirectoryPath(displayPath, project?.filePaths ?? []) ? "directory" : "file"}
+            {...fullPaths ? { label: displayPath } : {}} />
+        )}
+        {totals ? <ThreadFileChangeTotals additions={totals.additions} deletions={totals.deletions} /> : null}
+      </div>
+    );
+  };
   return (
     <div className="space-y-1 py-2">
-      {paths.map((filePath) => {
-        const displayPath = project ? project.displayPath(filePath) : filePath;
-        const targetType = isProjectDirectoryPath(displayPath, project?.filePaths ?? []) ? "directory" : "file";
-        const totals = pathTotals?.get(filePath);
+      {Array.from({ length: Math.ceil(paths.length / ROWS_PER_CHUNK) }, (_, index) => {
+        const chunk = paths.slice(index * ROWS_PER_CHUNK, (index + 1) * ROWS_PER_CHUNK);
         return (
-          <div
-            className={`flex min-w-0 items-baseline gap-1 py-0.5 text-[0.86em] leading-[1.5] ${inset ? "pl-6" : ""} ${tone === "danger" ? "text-danger" : "text-fg/muted"}`}
-            data-thread-git-arc-path-tone={tone}
-            key={filePath}
+          <MountWhenNear
+            eager={index === 0}
+            key={chunk[0]}
+            placeholder={<div className="invisible space-y-1" aria-hidden="true">{chunk.map(filePath => row(filePath, true))}</div>}
           >
-            <span className="-mt-0.5 inline-flex shrink-0 self-center" aria-hidden="true">
-              <ThreadClaimMarkerIcon marker={marker} />
-            </span>
-            <ThreadSummaryText text={label} />
-            <ProjectFilePath className="min-w-0 max-w-full shrink align-baseline text-[0.9em]" path={displayPath} targetType={targetType}
-              {...fullPaths ? { label: displayPath } : {}} />
-            {totals ? <ThreadFileChangeTotals additions={totals.additions} deletions={totals.deletions} /> : null}
-          </div>
+            <div className="space-y-1">{chunk.map(filePath => row(filePath, false))}</div>
+          </MountWhenNear>
         );
       })}
       {remainingCount > 0 ? (
