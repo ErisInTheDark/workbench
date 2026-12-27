@@ -9,7 +9,7 @@ import setWorkbenchConnect from "./set-workbench-connect.ts";
 import WorkbenchServiceClient from "../../shared/process/WorkbenchServiceClient.ts";
 import resolveWorkbenchDataRoot from "../../shared/workbench-data-root.ts";
 import { formatProcessLog, type ProcessLogEntry } from "../../shared/process/process-log.ts";
-import { withCleanup } from "../../shared/process/with-cleanup.ts";
+import { withCleanup } from "../../shared/process/with-cleanup.mjs";
 
 async function main() {
   if (process.env.WORKBENCH_THREAD_ID?.trim() || process.env.CODEX_THREAD_ID?.trim()) {

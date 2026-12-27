@@ -7,7 +7,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 
-import { withCleanup } from "../../../../../shared/process/with-cleanup";
+import { withCleanup } from "../../../../../shared/process/with-cleanup.mjs";
 import WorkbenchTemporaryDirectory from "../../../lib/workbench/WorkbenchTemporaryDirectory";
 
 const execGit = promisify(execFile);

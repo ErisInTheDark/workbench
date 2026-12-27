@@ -8,7 +8,7 @@ import type { Readable } from "node:stream";
 import type { ReadStream } from "node:tty";
 import WorkbenchLogFollower from "../shared/process/WorkbenchLogFollower.ts";
 import { logDomainColors, logTimestampColor } from "../shared/process/WorkbenchProcessLogger.ts";
-import { withCleanup } from "../shared/process/with-cleanup.ts";
+import { withCleanup } from "../shared/process/with-cleanup.mjs";
 import type { WorkbenchAppControlRuntime } from "../shared/http/workbench-app-control.ts";
 import ProcessViewStatusLine from "./ProcessViewStatusLine.ts";
 import type { ProcessViewControls, ProcessViewControlsSnapshot } from "./WorkbenchProcessViewControls.ts";

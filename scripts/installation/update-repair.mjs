@@ -17,6 +17,7 @@ import { promisify } from "node:util";
 import WorkbenchBootstrapCommand from "../../package/WorkbenchBootstrapCommand.mjs";
 import WorkbenchToolchain from "../../package/WorkbenchToolchain.mjs";
 import WorkbenchBusyLease from "../../shared/WorkbenchBusyLease.mjs";
+import { withCleanup } from "../../shared/process/with-cleanup.mjs";
 import WorkbenchPowerShell from "./WorkbenchPowerShell.mjs";
 import { resolveDataRoot, readJournal, writeJournal, isRepairPending, journalPath } from "./update-journal.mjs";
 
@@ -261,7 +262,7 @@ async function withRepairLock(dataRoot, files, alive, sleep, log, operation) {
   await files.writeFile(path.join(candidate, owner), "");
   let acquired = false;
   let announced = null;
-  try {
+  return await withCleanup(async () => {
     while (!acquired) {
       try {
         // The owner is present before publishing the directory. Existing lock
@@ -293,12 +294,12 @@ async function withRepairLock(dataRoot, files, alive, sleep, log, operation) {
       }
     }
     return await operation(owner);
-  } finally {
+  }, async () => {
     const ownedDirectory = acquired ? lock : candidate;
     await files.unlink(path.join(ownedDirectory, owner));
     try { await files.rmdir(ownedDirectory); }
     catch (error) { if (error.code !== "ENOENT" && error.code !== "ENOTEMPTY") throw error; }
-  }
+  }, "Workbench repair failed and its lock could not be released.");
 }
 
 /** The lock owner's one cancellation: its caller's signal, terminal or supervisor signals, or a watcher's request. */
@@ -320,8 +321,7 @@ async function withCancellation({ dataRoot, files, sleep, signal }, owner, opera
   signal?.addEventListener("abort", forward, { once: true });
   process.on("SIGINT", interrupt);
   process.on("SIGTERM", interrupt);
-  try { return await operation(controller.signal); }
-  finally {
+  return await withCleanup(() => operation(controller.signal), async () => {
     done = true;
     signal?.removeEventListener("abort", forward);
     process.off("SIGINT", interrupt);
@@ -329,7 +329,7 @@ async function withCancellation({ dataRoot, files, sleep, signal }, owner, opera
     await watching.catch(() => {});
     try { await files.unlink(request); }
     catch (error) { if (error.code !== "ENOENT") throw error; }
-  }
+  }, "Workbench repair failed and its cancel request could not be removed.");
 }
 
 export async function runRepair(options = {}) {

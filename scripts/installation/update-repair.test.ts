@@ -514,6 +514,7 @@ test("all process bootstraps retry a stranded repair and end on one clear failur
     "scripts/installation/powershell-installer.mjs",
     "shared/windows-powershell-runtime.mjs",
     "shared/process/loaded-packages.mjs",
+    "shared/process/with-cleanup.mjs",
     "shared/WorkbenchBusyLease.mjs",
     "package/vite-plus-installer.mjs",
     "package/workbench-data-root.mjs",

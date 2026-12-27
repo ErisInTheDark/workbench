@@ -5,7 +5,7 @@
 import fs, { type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { withCleanup } from "./with-cleanup.ts";
+import { withCleanup } from "./with-cleanup.mjs";
 
 type OpenLog = { file: FileHandle; offset: number; decoder: StringDecoder };
 

@@ -1,7 +1,7 @@
 /* No exports. Tests protect that cleanup always runs and its failure never hides the work's own outcome. */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { withCleanup } from "./with-cleanup";
+import { withCleanup } from "./with-cleanup.mjs";
 
 const fail = (message: string) => async () => { throw new Error(message); };
 

@@ -42,22 +42,17 @@ files "**/*.test.ts" "**/*.test.tsx" {
 }
 
 # open findings: type-aware rules with sites still being fixed. delete each line once its rule has no findings.
-rule es-await-thenable off
 rule es-no-base-to-string off
 rule es-no-deprecated off
 rule es-no-floating-promises off
-rule es-no-implied-eval off
-rule es-no-misused-promises off
 rule es-no-redundant-type-constituents off
 rule es-no-unnecessary-type-assertion off
 rule es-no-unsafe-argument off
 rule es-no-unsafe-assignment off
 rule es-no-unsafe-call off
-rule es-no-unsafe-finally off
 rule es-no-unsafe-member-access off
 rule es-no-unsafe-return off
 rule es-no-unused-private-class-members off
-rule es-no-useless-assignment off
 rule es-only-throw-error off
 rule es-prefer-promise-reject-errors off
 rule es-restrict-plus-operands off

@@ -11,7 +11,7 @@ import Database from "better-sqlite3";
 import type { WorkbenchComposerProfileTargetSelection } from "../../shared/types";
 import type IsolatedWorkbench from "./IsolatedWorkbench";
 import type FakeThreadModelServer from "./FakeThreadModelServer";
-import { withCleanup } from "../../shared/process/with-cleanup";
+import { withCleanup } from "../../shared/process/with-cleanup.mjs";
 import ProviderThreadJourney from "./ProviderThreadJourney";
 import { fakeCompactionTurn, fakeCompletedTurn } from "./provider-boundary-journey";
 

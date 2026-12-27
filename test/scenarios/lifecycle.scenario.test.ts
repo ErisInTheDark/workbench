@@ -30,7 +30,7 @@ import { ProjectDiscoverySettingsResultSchema } from "../../shared/workbench/pro
 import { formatWorkbenchDatabaseDiagnostic } from "../../shared/database/workbench-database-diagnostic";
 import { normalizePathKey } from "../../daemon/server/lib/comparable-path";
 import { setTimeout as delay } from "node:timers/promises";
-import { withCleanup } from "../../shared/process/with-cleanup";
+import { withCleanup } from "../../shared/process/with-cleanup.mjs";
 
 type ScenarioProcessEvent = Parameters<NonNullable<IsolatedWorkbenchOptions["processEvent"]>>[0];
 

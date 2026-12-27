@@ -23,7 +23,7 @@ import WorkbenchBootstrapCommand from "../../package/WorkbenchBootstrapCommand.m
 import FakeThreadModelServer, { type FakeThreadWire } from "./FakeThreadModelServer";
 import ProviderThreadJourney, { SharedRuntimeCheckpoints } from "./ProviderThreadJourney";
 import { runProviderRelocation } from "./provider-relocation-journey";
-import { withCleanup } from "../../shared/process/with-cleanup";
+import { withCleanup } from "../../shared/process/with-cleanup.mjs";
 import { runProviderSwitch } from "./provider-switch-journey";
 import { parseThreadTestArguments, type ThreadTestMode } from "../thread-test-arguments";
 import {

@@ -12,7 +12,7 @@ import type { WorkbenchComposerProfileTargetSelection } from "../../shared/types
 import { nativeLocationKey } from "../../daemon/server/database/thread-identity/native-location-key";
 import IsolatedWorkbench from "./IsolatedWorkbench";
 import type FakeThreadModelServer from "./FakeThreadModelServer";
-import { withCleanup } from "../../shared/process/with-cleanup";
+import { withCleanup } from "../../shared/process/with-cleanup.mjs";
 import ProviderThreadJourney from "./ProviderThreadJourney";
 import { fakeCompletedTurn as completedTurn } from "./provider-boundary-journey";
 

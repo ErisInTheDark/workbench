@@ -15,7 +15,7 @@ import { createRequire } from "node:module";
 
 import WorkbenchProcessLogger from "../../shared/process/WorkbenchProcessLogger.ts";
 import { formatProcessLog } from "../../shared/process/process-log.ts";
-import { withCleanup } from "../../shared/process/with-cleanup.ts";
+import { withCleanup } from "../../shared/process/with-cleanup.mjs";
 import { WorkbenchDaemonReadySchema, type WorkbenchDaemonEndpoint } from "../../shared/http/workbench-daemon-endpoint.ts";
 // The heavy daemon remains CommonJS; resolve its existing process owner at that boundary.
 const { killProcessTreeAsync } = createRequire(import.meta.url)("../server/process-helpers.ts") as typeof import("../server/process-helpers.ts");
