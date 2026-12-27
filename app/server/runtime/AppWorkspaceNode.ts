@@ -77,6 +77,7 @@ export default ReloadableNode.define<AppProcessContext, AppRuntimeObjects, never
     const relay = agentRelay = new WorkbenchAgentRelay({
       sources, threads: workspaceThreads, workspace, appView,
       fetchPeer: (daemonId, question) => peerSync.fetchForAgent(daemonId, question),
+      cloneInto: (daemonId, request) => peerSync.cloneIntoForAgent(daemonId, request),
       sendArc: (daemonId, request) => peerSync.sendArcForAgent(daemonId, request),
       mirror: (daemonId, request, cloneTo) => peerSync.mirrorForAgent(daemonId, request, cloneTo),
       userAvailable: () => availability.available(),

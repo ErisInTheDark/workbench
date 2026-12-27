@@ -3,7 +3,7 @@
  * - default WorkbenchGitIntegrationSession: one thread's resumable integration of incoming commits into the checked-out
  *   branch: replay or merge built in memory, conflicts in local commits and the arc work rewritten with them resolved
  *   through gitignored scratch files, claim-aware worktree blockers, and one atomic apply that carries the caller's own
- *   dirty claimed files three-way.
+ *   dirty claimed files three-way; it reports where its commits come from.
  * - WorkbenchGitIntegrationSource: where the incoming commits came from: upstream, a peer, or a patch-mode baseline.
  * - WorkbenchGitIntegrationClaim: one thread's live claimed paths and stack tip.
  */
@@ -380,6 +380,11 @@ export default class WorkbenchGitIntegrationSession {
     const moved = await this.repository.currentHead() !== session.oldHead;
     if (!moved && (await this.blockers(session)).others.length) return { kind: "blocked" };
     return { kind: "clear", text: await this.view() };
+  }
+
+  /** Where the integration in progress brings its commits from. */
+  async source() {
+    return (await this.require()).source;
   }
 
   /**

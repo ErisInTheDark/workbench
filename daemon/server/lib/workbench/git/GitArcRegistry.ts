@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - default GitArcRegistry: preserve raw rows while owning canonical live claims and final-loss snapshot publication.
+ * - default GitArcRegistry: preserve raw rows while owning canonical live claims and final-loss snapshot publication, and
+ *   say whether any thread still holds arc work.
  * - REGISTRY_REF/GIT_ARC_REGISTRY_VERSION: worktree-owned registry address and its thread-keyed stored version.
  * - GitArcStorageUnconvertedError: a provider-keyed registry reached before its storage conversion.
  * - GitArcIdentity: registry owner identity, the canonical thread id.
@@ -489,6 +490,13 @@ export default class GitArcRegistry {
 
   async list() {
     return (await this.read()).state.entries;
+  }
+
+  /** Whether any thread holds unresolved arc work here: live claims, a saved stash, a stack or proposals. */
+  async holdsWork() {
+    const entries = await GitObjectReadSession.run(async () => await this.list());
+    return entries.some(entry => entry.phase !== "resolved"
+      && (getGitArcLiveClaimPaths(entry).length || entry.savedStash || entry.stackTip || entry.proposalIds?.length));
   }
 
   /**

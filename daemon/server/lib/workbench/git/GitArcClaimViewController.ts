@@ -8,7 +8,8 @@
  *   and the baseline holding their view bytes without walking the worktree; read those bytes as a checkout writes
  *   them from the shared checkout cache, only where they differ from the caller's disk when it sends digests; list a ref
  *   view's held paths (everywhere the worktree differs from a commit, at that commit); list every registered
- *   owner with what its claims hold; and mirror selected paths of a view into an ignored directory, checking out only
+ *   owner with what its claims hold; and mirror selected paths of a view, with the submodule views beneath it at their
+ *   own paths, into an ignored directory, checking out only
  *   files whose content differs and removing only files its own record says it wrote. A null owner is the base view:
  *   every live owner held at plain HEAD, or with a non-live include at what that include shows in each owner's own
  *   view. All stop once the caller's signal aborts.
@@ -92,6 +93,15 @@ const exclusive = createKeyedExclusive();
 function isInside(parent: string, child: string) {
   const relative = path.relative(parent, child);
   return Boolean(relative) && !relative.startsWith("..") && !path.isAbsolute(relative);
+}
+
+type MirroredView = Pick<GitArcClaimView, "repoRoot" | "tree">;
+
+/** A submodule's share of a mirror's scopes: all of it when none or one covers its folder, else those inside; null for none. */
+function submoduleScopes(scopes: readonly string[], folder: string) {
+  if (!scopes.length || new GitArcPathSet(scopes).covers(folder)) return [];
+  const inside = scopes.filter(scope => scope.startsWith(`${folder}/`)).map(scope => scope.slice(folder.length + 1));
+  return inside.length ? inside : null;
 }
 
 /** The deepest existing ancestor's real path, so symlinked segments cannot escape the repository. */
@@ -341,17 +351,30 @@ export default class GitArcClaimViewController {
   }
 
   /**
-   * Mirror a view tree's `paths` into an ignored directory. Trees are immutable and the directory is outside Git's
-   * reach, so this runs after the read gate is released; mirrors into one directory still run one at a time.
+   * Mirror view trees' `paths` into an ignored directory: the first view's repository holds it, and each later view is
+   * a submodule beneath that repository, mirrored at its own path with the paths inside it. Trees are immutable and the
+   * directory is outside Git's reach, so this runs after the read gate is released; mirrors into one directory still
+   * run one at a time. Resolves each view's counts in order.
    */
-  async mirrorClaimView(input: { into: string; paths: string[]; repoRoot: string; signal?: AbortSignal; tree: string }) {
+  async mirrorClaimViews(input: { into: string; paths: string[]; signal?: AbortSignal; views: readonly [MirroredView, ...MirroredView[]] }) {
     return await GitObjectReadSession.run(async () => {
       input.signal?.throwIfAborted();
-      const repository = await WorkbenchGitRepository.open(input.repoRoot);
+      const [holding, ...submodules] = input.views;
+      const repository = await WorkbenchGitRepository.open(holding.repoRoot);
       const mirror = await this.resolveMirror(repository, input.into);
       const scopes = input.paths.length ? repository.normalizePaths(input.paths) : [];
       const key = process.platform === "win32" ? mirror.toLowerCase() : mirror;
-      return await exclusive(key, async () => await this.mirror(repository, input.tree, mirror, scopes, input.signal));
+      return await exclusive(key, async () => {
+        const counts = [await this.mirror(repository, holding.tree, mirror, scopes, input.signal)];
+        for (const view of submodules) {
+          if (!isInside(repository.root, view.repoRoot)) throw new Error(`${view.repoRoot} is not a submodule beneath ${repository.root}.`);
+          const folder = path.relative(repository.root, view.repoRoot).replace(/\\/gu, "/");
+          const share = submoduleScopes(scopes, folder);
+          counts.push(share ? await this.mirror(await WorkbenchGitRepository.open(view.repoRoot), view.tree, path.join(mirror, folder), share, input.signal)
+            : { deleted: 0, written: 0 });
+        }
+        return counts;
+      });
     });
   }
 

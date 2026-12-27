@@ -3,15 +3,17 @@
  * - default WorkbenchGitPeerSync: own each observed folder's upstream position and peers (its logical project's other
  *   folders on any daemon, worktrees of its own checkout aside), fetch a peer's branch whenever its HEAD moves, Pull from
  *   and fast-forward or force Push to one peer as a remote, clone a folder into a new project folder on any daemon, and
- *   fetch a named peer, stream an approved arc transfer into one, or carry a thread mirror for a daemon's agent; peer rows
+ *   fetch a named peer, copy a folder into one of its folders, stream an approved arc transfer into one, or carry a
+ *   thread mirror for a daemon's agent; peer rows
  *   count threads mirroring between the folders.
  * - WorkbenchGitPeersFact: observed peer rows and freshness.
  */
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import {
-  WorkspaceGitPeers, type GitBranchPosition, type GitPeerAddress, type GitPeerClone, type GitPeerFetchOutcome,
-  type GitPeerFetchQuestion, type GitPeerStatus, type GitPeerTransfer, type GitPeerTransferResult,
+  WorkspaceGitPeers, type GitBranchPosition, type GitPeerAddress, type GitPeerClone, type GitPeerCloneIntoOutcome,
+  type GitPeerCloneIntoRequest, type GitPeerFetchOutcome, type GitPeerFetchQuestion, type GitPeerStatus, type GitPeerTransfer,
+  type GitPeerTransferResult,
 } from "workbench-shared/workbench/git/git-peer-contracts";
 import type { GitArcSendOutcome, GitArcSendRequest } from "workbench-shared/workbench/git/git-arc-transfer-contracts";
 import type { GitMirrorRelayOutcome, GitMirrorRelayRequest } from "workbench-shared/workbench/git/git-mirror-contracts";
@@ -73,7 +75,7 @@ export default class WorkbenchGitPeerSync {
       subscribe(listener: () => void): () => void;
     };
     workspace: Pick<WorkbenchWorkspaceController, "getSnapshot" | "subscribe">;
-    relay: Pick<WorkbenchGitPeerRelay, "fetch" | "inspect" | "integrate" | "clone" | "sendArc" | "sendMirror">;
+    relay: Pick<WorkbenchGitPeerRelay, "fetch" | "inspect" | "integrate" | "clone" | "cloneInto" | "sendArc" | "sendMirror">;
     log: ProcessLogPort;
   }) {}
 
@@ -181,6 +183,26 @@ export default class WorkbenchGitPeerSync {
     this.transfers.add(key);
     try {
       return await this.relay.clone(source, input.destination);
+    } finally {
+      this.transfers.delete(key);
+    }
+  }
+
+  /** Answers a daemon's agent: copy a visible folder into an empty folder of that daemon's own folder; a folder mid-transfer waits for it to finish. */
+  async cloneIntoForAgent(daemonId: DaemonId, request: GitPeerCloneIntoRequest): Promise<GitPeerCloneIntoOutcome> {
+    if (this.closed) throw new Error("Peer sync is reloading.");
+    const source = { daemonId: request.source.daemonId, projectId: request.source.projectId };
+    const known = this.options.workspace.getSnapshot().projects.some(project => project.locations.some(item =>
+      item.target.daemonId === source.daemonId && item.target.projectId === source.projectId));
+    if (!known) return { kind: "failed", failure: "That folder is not in this workspace." };
+    const key = peerKey(source);
+    if (this.transfers.has(key)) return { kind: "failed", failure: "That folder is already pulling or pushing; try again when it finishes." };
+    this.transfers.add(key);
+    try {
+      const { origin } = await this.relay.cloneInto(source, { daemonId, projectId: request.projectId, path: request.path });
+      return { kind: "cloned", origin };
+    } catch (error) {
+      return { kind: "failed", failure: bounded(error) };
     } finally {
       this.transfers.delete(key);
     }

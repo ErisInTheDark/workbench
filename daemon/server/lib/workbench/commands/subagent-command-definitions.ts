@@ -79,7 +79,7 @@ const list = defineWorkbenchAgentCommand({
   },
 });
 
-const folder = requiredText.describe("`<host>[:<folder>]`: another folder of this or another project, on this or another daemon; other projects need `<folder>`. Needs the user's approval.");
+const folder = requiredText.describe("`<host>[:<folder>]`: another folder of this or another project, on this or another daemon; other projects need `<folder>`. Needs the user's approval, except submodule folders inside this thread's project.");
 
 const profiles = defineWorkbenchAgentCommand({
   description: "List the subagent profiles available to this thread, or to another folder's daemon with folder, with what each shown profile's quota has left against an even pace.",

@@ -2,18 +2,21 @@
  * Exports:
  * - default WorkbenchGitPeerController: own this daemon's side of app-relayed peer transfers: held commits, branch bundles,
  *   received bundles, inspected ancestry, expected-tip integration (or force-push replacement, refused over arc work) of a
- *   peer's branch, which in a pinned submodule also bumps its pin, both sides of a folder clone, and
+ *   peer's branch, which in a pinned submodule also bumps its pin, both sides of a folder clone (into a new project
+ *   folder or an empty folder inside one, a folder's populated submodules listed to travel after it), and
  *   both sides of an arc transfer, staged only for sending threads this daemon granted the folder, and both sides of a
  *   thread mirror send, whose installs need that grant too.
  */
 import type http from "node:http";
+import path from "node:path";
 import { requestDisconnectAbort } from "workbench-shared/http/request-disconnect-abort";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import { pipeline } from "node:stream/promises";
 import { z } from "workbench-shared/schema";
 import {
-  GIT_PEER_CLONE_MANIFEST_HEADER, GIT_PEER_NO_BUNDLE_HEADER, GIT_PEER_ROUTES, GIT_PEER_TIP_HEADER, GitBranchNameSchema,
-  GitPeerBundleRequestSchema, GitPeerCloneBundleRequestSchema, GitPeerCloneManifestSchema, GitPeerCloneReceiveQuerySchema,
+  GIT_PEER_CLONE_MANIFEST_HEADER, GIT_PEER_CLONE_SUBMODULES_HEADER, GIT_PEER_NO_BUNDLE_HEADER, GIT_PEER_ROUTES, GIT_PEER_TIP_HEADER,
+  GitBranchNameSchema, GitPeerBundleRequestSchema, GitPeerCloneBundleRequestSchema, GitPeerCloneIntoQuerySchema,
+  GitPeerCloneManifestSchema, GitPeerCloneReceiveQuerySchema,
   GitPeerHavesRequestSchema, GitPeerIntegrateRequestSchema, GitPeerReceiveQuerySchema, type GitPeerAddress,
   type GitPeerIntegrationResult, type GitPeerApplyOptions, type GitPeerIntegrationSnapshot,
 } from "workbench-shared/workbench/git/git-peer-contracts";
@@ -27,9 +30,11 @@ import {
   DaemonIdSchema, ProjectIdSchema, WorkbenchThreadIdSchema, type DaemonId, type ProjectId, type WorkbenchThreadId,
 } from "workbench-shared/workbench/identity";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
-import GitArcRegistry, { getGitArcLiveClaimPaths } from "../lib/workbench/git/GitArcRegistry";
+import { comparablePath, isPathInside } from "../lib/comparable-path";
+import { readPopulatedGitSubmodules } from "../lib/git";
+import GitArcRegistry from "../lib/workbench/git/GitArcRegistry";
 import GitArcTransfer from "../lib/workbench/git/GitArcTransfer";
-import GitObjectReadSession from "../lib/workbench/git/GitObjectReadSession";
+import WorkbenchGitSubmodules from "../lib/workbench/git/WorkbenchGitSubmodules";
 import WorkbenchGitIntegration from "../lib/workbench/git/WorkbenchGitIntegration";
 import WorkbenchGitPeerClone, { GIT_PEER_CLONE_REFUSED } from "../lib/workbench/git/WorkbenchGitPeerClone";
 import type WorkbenchProjectCreationController from "../project/WorkbenchProjectCreationController";
@@ -60,12 +65,6 @@ const INVALID_RECEIVE_QUERY = {
 
 class RequestError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
-}
-
-async function hasArcWork(repository: WorkbenchGitRepository) {
-  const entries = await GitObjectReadSession.run(async () => await new GitArcRegistry(repository).list());
-  return entries.some(entry => entry.phase !== "resolved"
-    && (getGitArcLiveClaimPaths(entry).length || entry.savedStash || entry.stackTip || entry.proposalIds?.length));
 }
 
 async function readJson(request: http.IncomingMessage) {
@@ -183,12 +182,19 @@ export default class WorkbenchGitPeerController {
         }
         case GIT_PEER_ROUTES.cloneBundle: {
           const body = parse(GitPeerCloneBundleRequestSchema, await readJson(request),
-            { projectId: INVALID_PROJECT_ID }, "clone bundle", this.options.log);
-          const repository = await this.repository(body.projectId);
+            { projectId: INVALID_PROJECT_ID, path: null }, "clone bundle", this.options.log);
+          const folder = await this.repository(body.projectId);
+          const populated = await readPopulatedGitSubmodules(folder.root);
+          const nested = body.path === null ? null : populated.find(({ absolute }) => comparablePath(absolute) === comparablePath(path.resolve(folder.root, body.path!)));
+          if (body.path !== null && !nested) throw new RequestError(409, `This folder has no populated submodule at ${body.path}.`);
+          const repository = nested ? new WorkbenchGitRepository(nested.absolute) : folder;
+          // Submodules travel after their folder, parents first, as the order they were found in.
+          const submodules = nested ? [] : populated.map(({ absolute }) => path.relative(folder.root, absolute).replace(/\\/gu, "/"));
           const { manifest, identified, bundle, done } = await WorkbenchGitPeerClone.open(repository, cancellation.signal);
           response.writeHead(200, {
             "Cache-Control": "no-store", "Content-Type": "application/x-git-bundle",
             [GIT_PEER_CLONE_MANIFEST_HEADER]: Buffer.from(JSON.stringify(manifest)).toString("base64url"),
+            ...submodules.length ? { [GIT_PEER_CLONE_SUBMODULES_HEADER]: Buffer.from(JSON.stringify(submodules)).toString("base64url") } : {},
           });
           try {
             await Promise.all([pipeline(bundle, response), done]);
@@ -196,10 +202,29 @@ export default class WorkbenchGitPeerController {
             if (!cancellation.signal.aborted) this.options.log({ source: "GIT", subject: "peer clone bundle", status: "failed", error });
             response.destroy();
           } finally {
-            // The sender just gained its portable identity; rediscovery re-keys it to match the copy.
-            if (identified) await this.options.rediscover(repository.root).catch((error: unknown) =>
+            // The sender just gained its portable identity; rediscovery re-keys it (a submodule through its folder) to match the copy.
+            if (identified) await this.options.rediscover(folder.root).catch((error: unknown) =>
               this.options.log({ source: "GIT", subject: "peer clone identity", status: "failed", error }));
           }
+          return;
+        }
+        case GIT_PEER_ROUTES.cloneInto: {
+          const query = parse(GitPeerCloneIntoQuerySchema, Object.fromEntries(url.searchParams),
+            { projectId: INVALID_PROJECT_ID, path: "__invalid_peer_request__", manifest: "__invalid_peer_request__" }, "clone into", this.options.log);
+          const manifest = readManifest(query.manifest);
+          const folder = await this.repository(query.projectId);
+          const absolute = path.resolve(folder.root, query.path);
+          if (comparablePath(absolute) === comparablePath(folder.root) || !isPathInside(absolute, folder.root)) {
+            throw new RequestError(400, "A copy lands inside the folder, never over it.");
+          }
+          const submodules = await WorkbenchGitSubmodules.containing(absolute);
+          // A taken place answers before any bundle byte is read, so the relay stops the sender at once.
+          const place = await submodules.emptyPlace(absolute).catch((error: unknown) => {
+            throw new RequestError(409, error instanceof Error ? error.message : String(error));
+          });
+          await submodules.receive(place, manifest, request, cancellation.signal);
+          await this.options.rediscover(folder.root);
+          sendJson(response, 200, { origin: manifest.origin });
           return;
         }
         case GIT_PEER_ROUTES.cloneReceive: {
@@ -335,7 +360,7 @@ export default class WorkbenchGitPeerController {
         return { kind: "blocked", reason: "A branch changed after inspection; refresh and try again.", conflicts: [] };
       }
       // A replacement drops commits that arc work may stand on, and nothing here could remap it.
-      if (input.mode === "replace" && await hasArcWork(repository)) {
+      if (input.mode === "replace" && await new GitArcRegistry(repository).holdsWork()) {
         return { kind: "blocked", reason: "A thread in this folder has Workbench arc work; land or move it before a force push.", conflicts: [] };
       }
       const integration = new WorkbenchGitIntegration(repository);

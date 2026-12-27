@@ -1812,11 +1812,12 @@ test("submodule files are claimed in the submodule's own arc and follow its igno
     root: mainRoot,
   }, []);
   const { controller, local } = createNestedRootController();
-  await controller.execute(project, { cwd: main, threadId: "thread-one", ...nestedClaims(["tools/deploy.ps1", "public:src/api.ts"]) });
+  await controller.execute(project, { cwd: main, threadId: "thread-one", ...nestedClaims(["tools/deploy.ps1", "public", "public:src/api.ts"]) });
   assert.deepEqual(local.claimEditCalls.map(({ addPaths, cwd }) => ({ addPaths, cwd: path.resolve(cwd) })), [
-    { addPaths: [path.join(main, "tools", "deploy.ps1")], cwd: main },
+    { addPaths: [inner, path.join(main, "tools", "deploy.ps1")], cwd: main },
     { addPaths: [path.join(inner, "src", "api.ts")], cwd: inner },
   ]);
+  // The pin claim in main admits no edits inside public; only public's own claims do.
   const allowed = [path.join(inner, "src", "api.ts"), path.join(inner, "debug.log")];
   const uncovered = [path.join(inner, "src", "other.ts")];
   assert.deepEqual(withoutClaimedPaths(await controller.checkActiveClaimPaths(project, "thread-one", [...allowed, ...uncovered])), {
@@ -1857,6 +1858,30 @@ test("a patch file is how its submodule lands, so no claim may cover it", async 
   assert.deepEqual(local.claimEditCalls, []);
   await controller.execute(project, { ...identity, ...nestedClaims(["vendor/patches/readme.md", "blitz:src/dom.rs"]) });
   assert.deepEqual(local.claimEditCalls.map(({ cwd }) => cwd), ["C:/repo/main", "C:/repo/main/vendor/blitz"]);
+});
+
+test("a claim-view mirror carries the submodules beneath its repository, never one holding it", async () => {
+  const { controller, local } = createNestedRootController();
+  const project = createSubmoduleProject("C:/repo/main");
+  const views: string[] = [];
+  Object.assign(local, { readClaimView: async (input: { cwd: string }) => { views.push(input.cwd); return { repoRoot: input.cwd }; } });
+  const tree = { cwd: project.cwd, threadId: "thread-one", action: "arcTree" as const, include: "live" as const, paths: [] };
+  await controller.execute(project, { ...tree, into: "C:/repo/main/.mirror" });
+  // The holding repository comes first; it owns the mirror directory.
+  assert.deepEqual([views[0], views.slice(1).sort()], ["C:/repo/main", ["C:/repo/main/notes", "C:/repo/main/public", "C:/repo/main/vendor/blitz"]]);
+  views.length = 0;
+  await controller.execute(project, { ...tree, into: "C:/repo/main/vendor/blitz/.mirror" });
+  assert.deepEqual(views, ["C:/repo/main/vendor/blitz"]);
+});
+
+test("a submodule's folder names its pin in the containing repository unless qualified with the submodule itself", async () => {
+  const { controller, local } = createNestedRootController();
+  const project = createSubmoduleProject("C:/repo/main");
+  await controller.execute(project, { cwd: project.cwd, threadId: "thread-one", ...nestedClaims(["public", "main:notes", "blitz:."]) });
+  assert.deepEqual(local.claimEditCalls.map(({ addPaths, cwd }) => ({ addPaths, cwd })), [
+    { addPaths: [path.resolve("C:/repo/main/notes"), path.resolve("C:/repo/main/public")], cwd: "C:/repo/main" },
+    { addPaths: [path.resolve("C:/repo/main/vendor/blitz")], cwd: "C:/repo/main/vendor/blitz" },
+  ]);
 });
 
 test("status always reads submodules, and reports only the pins the containing repository records", async () => {

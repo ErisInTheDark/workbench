@@ -371,27 +371,27 @@ test("transferred claims keep sealed proposals committable, never lower a stack 
       [held.head, sorted(held.held), await repository.readTreeFiles(held.baseline, files), held.contents],
       [built.head, sorted(built.held), viewFiles, Object.fromEntries(files.map(file => [file, viewFiles.get(file)?.bytes.toString("base64") ?? null]))],
     );
-    return { ...built, ...await controller.mirrorClaimView({ into: out, paths: ["two.txt"], repoRoot: built.repoRoot, tree: built.tree }) };
+    return { ...built, ...(await controller.mirrorClaimViews({ into: out, paths: ["two.txt"], views: [built] }))[0] };
   };
   await fs.mkdir(out);
   await fs.writeFile(path.join(out, "keep.txt"), "outside the mirrored paths\n");
   const parentView = await view("parent");
   assert.ok(parentView.held.some(({ paths, threadId }) => threadId === "child" && paths.includes("two.txt")));
   assert.deepEqual([(await fs.readdir(out)).sort(), await fs.readFile(path.join(out, "two.txt"), "utf8")], [[".wb-arc-tree.json", "keep.txt", "two.txt"], "parent two\n"]);
-  const unchanged = await controller.mirrorClaimView({ into: out, paths: ["two.txt"], repoRoot: parentView.repoRoot, tree: parentView.tree });
-  assert.deepEqual([unchanged.written, unchanged.deleted], [0, 0], "unchanged files are left alone");
+  const [unchanged] = await controller.mirrorClaimViews({ into: out, paths: ["two.txt"], views: [parentView] });
+  assert.deepEqual([unchanged!.written, unchanged!.deleted], [0, 0], "unchanged files are left alone");
   await view("child");
   assert.equal(await fs.readFile(path.join(out, "two.txt"), "utf8"), "child builds on two\n");
   await view("child", "sealed");
   assert.equal(await fs.readFile(path.join(out, "two.txt"), "utf8"), "parent two\n", "the child's baseline is the parent's newest layer");
   // Whole-tree mirrors never touch files they didn't write, and remove their own once those leave the view.
-  assert.ok((await controller.mirrorClaimView({ into: out, paths: [], repoRoot: cwd, tree: parentView.tree })).written > 0);
+  assert.ok((await controller.mirrorClaimViews({ into: out, paths: [], views: [{ repoRoot: cwd, tree: parentView.tree }] }))[0]!.written > 0);
   const emptySource = path.resolve(cwd, (await git("rev-parse", "--git-path", "wb-empty-tree")).trim());
   await fs.writeFile(emptySource, "");
   const emptyTree = (await git("hash-object", "-t", "tree", "-w", emptySource)).trim();
-  await controller.mirrorClaimView({ into: out, paths: [], repoRoot: cwd, tree: emptyTree });
+  await controller.mirrorClaimViews({ into: out, paths: [], views: [{ repoRoot: cwd, tree: emptyTree }] });
   assert.deepEqual(await fs.readdir(out), ["keep.txt"]);
-  await assert.rejects(controller.mirrorClaimView({ into: path.join(cwd, "tracked-out"), paths: [], repoRoot: cwd, tree: parentView.tree }), /gitignored/u);
+  await assert.rejects(controller.mirrorClaimViews({ into: path.join(cwd, "tracked-out"), paths: [], views: [{ repoRoot: cwd, tree: parentView.tree }] }), /gitignored/u);
   const child = await controller.createProposal({ cwd, threadId: "child", paths: ["two.txt"], title: "child", description: "" });
   assert.equal((await read("child", child.proposalId)).waitingForLayer, "layer one", "it waits on the lowest unlanded layer");
   // Both layers land in one batch; the batch stops at its first failure with earlier entries landed.
@@ -486,7 +486,7 @@ test("arc tree and held-path composition and mirroring stop once their caller di
   }), /caller left/u);
   const view = await controller.readClaimView({ cwd, threadId: "owner", include: "live" });
   const out = path.join(cwd, "abort-out");
-  await assert.rejects(controller.mirrorClaimView({ into: out, paths: [], repoRoot: view.repoRoot, signal: aborted, tree: view.tree }), /caller left/u);
+  await assert.rejects(controller.mirrorClaimViews({ into: out, paths: [], signal: aborted, views: [view] }), /caller left/u);
   await assert.rejects(fs.access(out), "nothing is mirrored for a departed caller");
 });
 

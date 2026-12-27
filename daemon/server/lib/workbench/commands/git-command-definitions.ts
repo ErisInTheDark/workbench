@@ -2,8 +2,9 @@
  * Exports:
  * - WORKBENCH_GIT_COMMANDS: deferred commit-selection, commit, push and history amend definitions, commit-owner lookup,
  *   the resumable `wb git history` commit reshape and `wb git integrate` sessions, `wb git transfer` arc work sends
- *   and receives between folders, and `wb git mirror` thread mirrors onto other devices; pushes, commits, history edits
- *   and mirror starts ask the user first.
+ *   and receives between folders, `wb git mirror` thread mirrors onto other devices, and `wb git submodule` adds,
+ *   removals, patch pin updates and syncs; pushes, commits, history edits, mirror starts and submodule changes ask the
+ *   user first.
  */
 import { z } from "workbench-shared/schema";
 import { GitArcHistoryStrategySchema, GitCommitHistoryPlanSchema } from "workbench-shared/workbench/git/git-arc-history";
@@ -597,6 +598,102 @@ const MIRROR_COMMANDS = [
   mirrorStep("stop", "Stop mirroring: the peer drops this thread's hold and returns its copies of the mirrored files to its own HEAD; mirrored ignored files stay. Shell commands run here again."),
 ] as const;
 
+function submoduleRequest(operation: string, callerThreadId: string | null, cwd: string, fields: Record<string, unknown>) {
+  return postWorkbenchAgentCommand("/api/git", { action: "submodule", operation, cwd, threadId: requireCallerThreadId(callerThreadId), ...fields });
+}
+
+const submoduleAdd = defineWorkbenchAgentCommand({
+  description: "Add a submodule at `path`, cloned from `url` or copied from another project's folder (`folder`, keeping its "
+    + "project identity), and register it in `.gitmodules`; claim `.gitmodules` and `path` first, then propose both. `patch` "
+    + `makes it patch-mode, landing its changes as that file; \`floating\` stops recording its pin. ${ASKS_FIRST}`,
+  helpGroups: ["git"],
+  mcpDeferred: true,
+  mcpWorkdir: true,
+  words: ["git", "submodule", "add"],
+  usage: `wb git submodule add (--url <url> | --folder <host>[:<folder>]) --path <path> [--patch <file>] [--floating] [--branch <branch-or-tag>] [${CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG}]`,
+  inputSchema: z.object({
+    path: requiredText,
+    url: requiredText.optional(),
+    folder: requiredText.optional().describe("`<host>[:<folder>]`: a folder of another project, on this or another daemon."),
+    patch: requiredText.optional(),
+    floating: z.boolean().optional(),
+    branch: requiredText.optional(),
+    ...ConfirmBlockUntilUserAvailabilityField,
+  }).strict().refine(input => Boolean(input.url) !== Boolean(input.folder), { message: "Name exactly one of url or folder." }),
+  parseCliArgs(args) {
+    const flags = new WorkbenchAgentCommandFlags(args, {
+      boolean: ["--floating", CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG], values: ["--url", "--folder", "--path", "--patch", "--branch"],
+    });
+    return {
+      path: flags.required("--path"), url: flags.optional("--url") ?? undefined, folder: flags.optional("--folder") ?? undefined,
+      patch: flags.optional("--patch") ?? undefined, floating: flags.has("--floating") || undefined,
+      branch: flags.optional("--branch") ?? undefined, ...UserAvailability.cliInput(flags),
+    };
+  },
+  buildRequest(input, { callerThreadId, cwd }) {
+    return submoduleRequest("add", callerThreadId, cwd, {
+      path: input.path, url: input.url ?? null, folder: input.folder ?? null, patch: input.patch ?? null,
+      floating: input.floating ?? false, branch: input.branch ?? null, ...UserAvailability.body(input),
+    });
+  },
+});
+
+const submoduleRemove = defineWorkbenchAgentCommand({
+  description: "Remove a submodule's checkout, Git data and `.gitmodules` section, refused while it holds uncommitted, unpushed "
+    + `or unrecorded commits or arc work; claim \`.gitmodules\` and \`path\` first, then propose both. ${ASKS_FIRST}`,
+  helpGroups: ["git"],
+  mcpDeferred: true,
+  mcpWorkdir: true,
+  words: ["git", "submodule", "remove"],
+  usage: `wb git submodule remove --path <path> [${CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG}]`,
+  inputSchema: z.object({ path: requiredText, ...ConfirmBlockUntilUserAvailabilityField }).strict(),
+  parseCliArgs(args) {
+    const flags = new WorkbenchAgentCommandFlags(args, { boolean: [CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG], values: ["--path"] });
+    return { path: flags.required("--path"), ...UserAvailability.cliInput(flags) };
+  },
+  buildRequest(input, { callerThreadId, cwd }) {
+    return submoduleRequest("remove", callerThreadId, cwd, { path: input.path, ...UserAvailability.body(input) });
+  },
+});
+
+const submoduleUpdate = defineWorkbenchAgentCommand({
+  description: "Start moving a patch-mode submodule's pin to `to` (a commit, branch or tag, fetched first), carrying its patch "
+    + "three-way as this thread's integration in that submodule; continue with `wb git integrate` run there.",
+  helpGroups: ["git"],
+  mcpDeferred: true,
+  mcpWorkdir: true,
+  words: ["git", "submodule", "update"],
+  usage: "wb git submodule update --path <path> --to <revision> [--carry-own]",
+  inputSchema: z.object({ path: requiredText, to: requiredText, carryOwn: z.boolean().default(false) }).strict(),
+  parseCliArgs(args) {
+    const flags = new WorkbenchAgentCommandFlags(args, { boolean: ["--carry-own"], values: ["--path", "--to"] });
+    return { path: flags.required("--path"), to: flags.required("--to"), carryOwn: flags.has("--carry-own") };
+  },
+  buildRequest(input, { callerThreadId, cwd }) {
+    return submoduleRequest("update", callerThreadId, cwd, { path: input.path, to: input.to, carryOwn: input.carryOwn });
+  },
+});
+
+const submoduleSync = defineWorkbenchAgentCommand({
+  description: "Populate unpopulated submodules at the pins HEAD records, then move patch-mode ones onto the patch HEAD "
+    + `records, at once unless commits replay; all submodules, or those under \`paths\`. Populating ${ASKS_FIRST.toLowerCase()}`,
+  helpGroups: ["git"],
+  mcpDeferred: true,
+  mcpWorkdir: true,
+  words: ["git", "submodule", "sync"],
+  usage: `wb git submodule sync [${CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG}] [-- <path>...]`,
+  inputSchema: z.object({ paths: z.array(requiredText).default([]), ...ConfirmBlockUntilUserAvailabilityField }).strict(),
+  parseCliArgs(args) {
+    const flags = new WorkbenchAgentCommandFlags(preservePowerShellTrailingPaths(args), {
+      boolean: [CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG], trailing: true,
+    });
+    return { paths: flags.trailing, ...UserAvailability.cliInput(flags) };
+  },
+  buildRequest(input, { callerThreadId, cwd }) {
+    return submoduleRequest("sync", callerThreadId, cwd, { paths: input.paths, ...UserAvailability.body(input) });
+  },
+});
+
 export const WORKBENCH_GIT_COMMANDS = [
   selectionCommand("add"), selectionCommand("unstage"), commit, push, amend, thread, ...HISTORY_COMMANDS, integrateStart,
   integrateStep("view", "Show this thread's integration: progress, conflicted scratch files, and dirty files that would block apply."),
@@ -608,4 +705,5 @@ export const WORKBENCH_GIT_COMMANDS = [
   transferStep("receive", "Land a staged arc transfer as this thread's own stack layers, proposals (new ids) and dirty claimed files. Needs a thread with no arc work, this folder's HEAD equal to the sender's, and every carried path clean and unclaimed here; a refusal changes nothing."),
   transferStep("discard", "Delete a staged arc transfer without landing it."),
   ...MIRROR_COMMANDS,
+  submoduleAdd, submoduleRemove, submoduleUpdate, submoduleSync,
 ] as const;

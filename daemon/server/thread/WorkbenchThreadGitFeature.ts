@@ -1,22 +1,23 @@
 /*
  * Exports:
  * - WorkbenchThreadGitFeatureOptions: project resolution, thread Git construction, stable transition, integration claim,
- *   arc transfer and thread mirror ports.
+ *   arc transfer, thread mirror, and submodule claim-check and rediscovery ports.
  * - WorkbenchThreadGitArcSend: one exported arc transfer the agent command host asks the user about and relays.
  * - WorkbenchThreadGitMirrorApproval: one mirror start the agent command host asks the user about.
- * - WorkbenchThreadGitRequestPorts: per-request cancellation, peer fetch, arc send, mirror approval, the user's Git approval
- *   and sign-in wait reports supplied by the agent command host.
+ * - WorkbenchThreadGitFolder: a folder `wb git submodule add --folder` names, and whether this daemon holds it.
+ * - WorkbenchThreadGitRequestPorts: per-request cancellation, peer fetch, arc send, mirror approval, the user's Git approval,
+ *   sign-in wait reports, and folder resolution and copies supplied by the agent command host.
  * - whileGitSignInMayWait: run a Git network call, reporting a likely credential-window wait once it runs long.
  * - CommitThreadLookup/findCommitThreadId: classify committed proposal ownership across thread arc summaries.
  * - default WorkbenchThreadGitFeature: own validated thread-scoped mutations, committed-proposal owner lookup through
  *   rewrite origins, `wb git history` and `wb git integrate` sessions (an applied one records submodule moves like any
  *   integration), `wb git transfer` sends, receives and
- *   staged-transfer housekeeping, and `wb git mirror`; pushes, commits, history edits and mirrors happen only as the
- *   user approved.
+ *   staged-transfer housekeeping, `wb git mirror`, and `wb git submodule` adds, removals, pin updates and syncs; pushes,
+ *   commits, history edits, mirrors and submodule changes happen only as the user approved.
  */
 import type http from "node:http";
 import path from "node:path";
-import { ThreadReferenceSchema, type WorkbenchThreadId, type ProjectId } from "workbench-shared/workbench/identity";
+import { ThreadReferenceSchema, type DaemonId, type WorkbenchThreadId, type ProjectId } from "workbench-shared/workbench/identity";
 import type WorkbenchDatabaseController from "../database/WorkbenchDatabaseController";
 import { logProcess } from "workbench-shared/process/process-log";
 import type { WorkbenchGitArcLifecycleState } from "workbench-shared/workbench/thread/thread-state";
@@ -39,7 +40,14 @@ import GitCommitHistorySession, { type GitCommitHistoryOperation } from "../lib/
 import type { GitArcThreadIdentityResolver } from "../lib/workbench/git/git-arc-thread-identity";
 import type { GitArcMirrorPeer } from "../lib/workbench/git/arc-state/git-arc-state-schema";
 import type WorkbenchGitMirrorController from "../git/WorkbenchGitMirrorController";
-import WorkbenchGitIntegrationSession, { type WorkbenchGitIntegrationClaim } from "../lib/workbench/git/WorkbenchGitIntegrationSession";
+import WorkbenchGitIntegrationSession, {
+  type WorkbenchGitIntegrationClaim, type WorkbenchGitIntegrationSource,
+} from "../lib/workbench/git/WorkbenchGitIntegrationSession";
+import WorkbenchGitSubmodules, { type SubmodulePlace } from "../lib/workbench/git/WorkbenchGitSubmodules";
+import { planBaselineSync, planBaselineUpdate, readPatchRecord } from "../lib/workbench/git/git-patch-baseline";
+import { resolveGitDirectory } from "../lib/git";
+import type { GitSubmodule } from "../lib/git-config-text";
+import { comparablePath } from "../lib/comparable-path";
 import type { GitPeerFetchOutcome, GitPeerFetchQuestion } from "workbench-shared/workbench/git/git-peer-contracts";
 import { ProjectFolderAddress } from "workbench-shared/workbench/project/project-folder-address";
 import type WorkbenchThreadTransitionCoordinator from "../turn/WorkbenchThreadTransitionCoordinator";
@@ -47,11 +55,12 @@ import type WorkbenchThreadIdentityController from "./WorkbenchThreadIdentityCon
 
 const MAX_REQUEST_BODY_BYTES = 2 * 1024 * 1024;
 
-const THREAD_GIT_ACTIONS = ["add", "amend", "commit", "history", "integrate", "mirror", "push", "thread", "transfer", "unstage"] as const;
+const THREAD_GIT_ACTIONS = ["add", "amend", "commit", "history", "integrate", "mirror", "push", "submodule", "thread", "transfer", "unstage"] as const;
 type ThreadGitAction = typeof THREAD_GIT_ACTIONS[number];
 const DENIED: Record<GitGatedAction, string> = {
-  push: "push", commit: "commit", history: "edit history", clone: "copy this project to another device",
+  push: "push", commit: "commit", history: "edit history", clone: "copy this project to another device", submodule: "change submodules",
 };
+const NETWORK_ENV = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
 const INTEGRATE_OPERATIONS = ["start", "view", "resolve", "wait", "apply", "end"] as const;
 type IntegrateOperation = typeof INTEGRATE_OPERATIONS[number];
 const TRANSFER_OPERATIONS = ["send", "list", "receive", "discard"] as const;
@@ -67,6 +76,25 @@ const MirrorRequestSchema = z.discriminatedUnion("operation", [
 ]);
 
 const PushRequestSchema = z.object({ remote: requiredText.optional(), branch: requiredText.optional(), setUpstream: z.boolean().optional() });
+
+const SubmoduleRequestSchema = z.discriminatedUnion("operation", [
+  z.object({
+    operation: z.literal("add"), path: requiredText, url: requiredText.nullable().default(null), folder: requiredText.nullable().default(null),
+    patch: requiredText.nullable().default(null), floating: z.boolean().default(false), branch: requiredText.nullable().default(null),
+  }),
+  z.object({ operation: z.literal("remove"), path: requiredText }),
+  z.object({ operation: z.literal("update"), path: requiredText, to: requiredText, carryOwn: z.boolean().default(false) }),
+  z.object({ operation: z.literal("sync"), paths: z.array(requiredText).default([]) }),
+]);
+
+/** A folder `wb git submodule add --folder` names, and whether it lives on this daemon. */
+export interface WorkbenchThreadGitFolder {
+  daemonId: DaemonId;
+  projectId: ProjectId;
+  hostname: string;
+  rootPath: string;
+  local: boolean;
+}
 
 const HistoryRequestSchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("start"), plan: GitCommitHistoryPlanSchema.nullable().default(null), from: requiredText.nullable().default(null) }),
@@ -125,6 +153,14 @@ export interface WorkbenchThreadGitRequestPorts {
   gitApproval?: ThreadGitApprovalPorts;
   /** The caller's Git network call likely waits on a credential window (true), or has ended after that (false). */
   signInWait?: (threadId: string, waiting: boolean) => Promise<void>;
+  /** `wb git submodule add --folder`: the folder an address names, resolved for the caller's project. */
+  resolveFolder?(address: string, callerProjectId: ProjectId, signal: AbortSignal): Promise<WorkbenchThreadGitFolder>;
+  /**
+   * Copies another daemon's folder into the empty folder `absolute` inside this daemon's project `projectId` through a
+   * connected app; resolves the network origin the copy carries, if any.
+   */
+  copyFolderInto?(source: { daemonId: DaemonId; projectId: ProjectId }, into: { projectId: ProjectId; absolute: string },
+    signal: AbortSignal): Promise<{ origin: string | null }>;
 }
 
 /** Git gives no sign of a credential window; a network call still running this long most likely sits on one. */
@@ -137,14 +173,15 @@ export async function whileGitSignInMayWait<Value>(report: ((waiting: boolean) =
   const send = (waiting: boolean) => report(waiting).catch((error: unknown) => {
     logProcess({ source: "THREAD", subject: "git sign-in wait", status: "failed", error });
   });
-  let raised: Promise<void> | null = null;
-  const timer = setTimeout(() => { raised = send(true); }, SIGN_IN_ATTENTION_MS);
+  // A holder, since a `let` assigned only in the timer reads as still null after it.
+  const attention: { raised: Promise<void> | null } = { raised: null };
+  const timer = setTimeout(() => { attention.raised = send(true); }, SIGN_IN_ATTENTION_MS);
   try {
     return await work();
   } finally {
     clearTimeout(timer);
-    if (raised) {
-      await raised;
+    if (attention.raised) {
+      await attention.raised;
       await send(false);
     }
   }
@@ -184,6 +221,11 @@ export interface WorkbenchThreadGitFeatureOptions {
   };
   /** `wb git mirror`: the daemon's thread mirrors, read at call time. */
   mirrors?: () => WorkbenchGitMirrorController;
+  /** `wb git submodule`: which of these paths the caller's claims cover, and re-cataloguing a folder that changed. */
+  submodules?: {
+    checkClaims(cwd: string, threadId: WorkbenchThreadId, paths: readonly string[]): Promise<{ claimedPaths: readonly string[] }>;
+    rediscover(rootPath: string): Promise<unknown>;
+  };
 }
 
 function readAction(value: unknown): ThreadGitAction | null {
@@ -336,6 +378,7 @@ export default class WorkbenchThreadGitFeature {
       if (action === "integrate") return await this.integrate(body, resolved, ports);
       if (action === "transfer") return await this.transfer(body, resolved, ports);
       if (action === "mirror") return await this.mirror(body, resolved, ports);
+      if (action === "submodule") return await this.submodule(body, resolved, ports);
       if (action === "thread") {
         const commitish = readString(body.commit);
         if (!commitish) throw new Error("A Git commit is required.");
@@ -539,6 +582,7 @@ export default class WorkbenchThreadGitFeature {
       case "apply": {
         // Replaying local commits rewrites them, so it asks like history edits; a fast-forward or merge rewrites nothing.
         const preview = await read(() => session.replayPreview());
+        const source = await read(() => session.source());
         if (preview) {
           const denied = await this.approve(ports, body, { threadId: identity.threadId, cwd: resolved.cwd }, {
             action: "history", summary: `Replay ${preview.branch} onto ${preview.source}`,
@@ -554,15 +598,204 @@ export default class WorkbenchThreadGitFeature {
           return { fromSha, text, toSha: await repository.currentHead() };
         });
         if (applied.fromSha === applied.toSha) return textResponse(applied.text);
-        // A submodule's integration bumps its pin, and one that changes a patch record moves that submodule onto it.
-        const recorded = await new WorkbenchNestedRootLanding(this.options.transitions).recordIntegration(repository.root, {
-          kind: "applied", mode: preview ? "replay" : "fastForward", fromSha: applied.fromSha, toSha: applied.toSha, warnings: [],
-        });
-        const warnings = recorded.kind === "applied" ? recorded.warnings : [];
+        const warnings = await this.recordApplied(repository.root, source, applied, Boolean(preview));
         return textResponse(`${applied.text}${warnings.map(warning => `Warning: ${warning}\n`).join("")}`);
       }
       case "end": return textResponse(await session.end());
     }
+  }
+
+  /**
+   * Records an applied integration: a patch baseline's as its submodule's pin and patch landings, any other like every
+   * integration (a submodule's bumps its pin; one changing a patch record moves that submodule onto it). Resolves warnings.
+   */
+  private async recordApplied(root: string, source: WorkbenchGitIntegrationSource, applied: { fromSha: string; toSha: string }, replayed: boolean) {
+    const landing = new WorkbenchNestedRootLanding(this.options.transitions);
+    if (source.kind === "baseline") {
+      const { failure } = await landing.recordPatchPin(root);
+      return failure ? [failure] : [];
+    }
+    const recorded = await landing.recordIntegration(root, {
+      kind: "applied", mode: replayed ? "replay" : "fastForward", fromSha: applied.fromSha, toSha: applied.toSha, warnings: [],
+    });
+    return recorded.kind === "applied" ? recorded.warnings : [];
+  }
+
+  /**
+   * `wb git submodule`: add, remove and populating sync write only claimed paths and ask the user first; update and sync
+   * move patch baselines through this thread's integration session in the submodule.
+   */
+  private async submodule(body: Record<string, unknown>, resolved: { cwd: string; project?: { id: ProjectId } },
+    ports: WorkbenchThreadGitRequestPorts) {
+    const options = this.options.submodules;
+    const integrations = this.options.integrations;
+    if (!options || !integrations) throw new Error("Submodule changes are unavailable here.");
+    const parsed = SubmoduleRequestSchema.safeParse(body);
+    if (!parsed.success) throw new Error(`Invalid submodule request: ${parsed.error.issues[0]?.message ?? "unknown"}.`);
+    const request = parsed.data;
+    const threadId = readString(body.threadId);
+    if (!threadId) throw new Error("A managed Workbench thread id is required.");
+    const identity = await this.options.identities.resolve({ threadId: ThreadReferenceSchema.parse(threadId), projectId: resolved.project?.id });
+    if (!identity) throw new Error("The managed thread has no Git storage identity.");
+    const submodules = await WorkbenchGitSubmodules.open(resolved.cwd);
+    const checkout = submodules.checkout.root;
+    const signal = ports.signal ?? new AbortController().signal;
+    const signIn = this.signInReport(ports, identity.threadId);
+    const ask = async (summary: string) => await this.approve(ports, body, { threadId: identity.threadId, cwd: resolved.cwd }, {
+      action: "submodule", summary, commits: [], replaced: [],
+    });
+    const requireClaims = async (absolutes: readonly string[]) => {
+      const { claimedPaths } = await options.checkClaims(resolved.cwd, identity.threadId, absolutes);
+      const held = new Set(claimedPaths.map(claimed => comparablePath(claimed)));
+      const missing = absolutes.filter(absolute => !held.has(comparablePath(absolute))).map(absolute => path.relative(resolved.cwd, absolute) || ".");
+      if (missing.length) throw new Error(`Claim ${missing.join(" and ")} first: this changes them.`);
+    };
+    const session = (nested: WorkbenchGitRepository) => new WorkbenchGitIntegrationSession({
+      repository: nested, threadId: identity.threadId, listClaims: () => integrations.listClaims(nested),
+    });
+    switch (request.operation) {
+      case "add": {
+        if (Boolean(request.url) === Boolean(request.folder)) throw new Error("Name exactly one source: a url, or --folder <host>[:<folder>].");
+        const place = await submodules.placeNew(resolved.cwd, request.path);
+        const patch = request.patch ? await submodules.patchPath(resolved.cwd, request.patch, place.path) : null;
+        if (patch && request.floating) throw new Error("Patch-mode submodules always record their pin; drop --floating.");
+        await requireClaims([submodules.gitmodules, place.absolute]);
+        let folder: WorkbenchThreadGitFolder | null = null;
+        if (request.folder) {
+          if (!resolved.project || !ports.resolveFolder) throw new Error("Folder sources are unavailable here.");
+          folder = await ports.resolveFolder(request.folder, resolved.project.id, signal);
+          if (!folder.local && request.branch) throw new Error("--branch needs a url or a folder on this device; switch branches once it lands.");
+        }
+        const from = request.url ?? `${folder!.hostname}:${folder!.rootPath}`;
+        const denied = await ask(`add ${place.path} from ${from}${patch ? `, landing as ${patch}` : request.floating ? ", floating" : ""}`);
+        if (denied) return denied;
+        let url = request.url;
+        if (request.url) {
+          await whileGitSignInMayWait(signIn, () => submodules.cloneUrl(place, request.url!, request.branch, signal));
+        } else if (folder!.local) {
+          const copied = await submodules.copyLocal(place, folder!.rootPath, request.branch, signal);
+          url = copied.url;
+          if (copied.identified) await options.rediscover(copied.identified);
+        } else {
+          if (!ports.copyFolderInto) throw new Error("Copying folders from other devices is unavailable here.");
+          url = (await ports.copyFolderInto({ daemonId: folder!.daemonId, projectId: folder!.projectId },
+            { projectId: resolved.project!.id, absolute: place.absolute }, signal)).origin;
+        }
+        await this.options.transitions.run(checkout, () => submodules.register(place, { url, floating: request.floating, patch }));
+        await options.rediscover(checkout);
+        const nested = new WorkbenchGitRepository(place.absolute);
+        const head = await nested.currentHead();
+        const detached = !patch && !await nested.symbolicHead();
+        return textResponse([
+          `Added ${place.path} at ${head.slice(0, 12)} from ${from}${url ? "" : " (no network origin, so .gitmodules names no url)"}.`,
+          `Propose .gitmodules and ${place.path} (its pin) to land it.`,
+          ...patch ? [`Once that lands, run \`wb git submodule sync ${place.path}\` to start its patch baseline; its changes then land as ${patch}.`] : [],
+          ...detached ? [`${place.path} is not on a branch; switch it to one before accepting proposals there.`] : [],
+          "",
+        ].join("\n"));
+      }
+      case "remove": {
+        const { place, submodule } = await submodules.find(resolved.cwd, request.path);
+        await requireClaims([submodules.gitmodules, place.absolute]);
+        const lost = await submodules.removalLoss(place, submodule);
+        if (lost) throw new Error(`Nothing removed: ${lost}.`);
+        const denied = await ask(`remove ${place.path} with its checkout`);
+        if (denied) return denied;
+        await this.options.transitions.runMany([checkout, place.absolute], async () => {
+          const changed = await submodules.removalLoss(place, submodule);
+          if (changed) throw new Error(`Nothing removed: ${changed}.`);
+          await submodules.remove(place, submodule);
+        });
+        await options.rediscover(checkout);
+        return textResponse([
+          `Removed ${place.path}: its checkout, Git data and .gitmodules section. Propose .gitmodules and ${place.path} to land it.`,
+          ...submodule.patch ? [`${submodule.patch} is an ordinary file now; delete it too if nothing needs it.`] : [],
+          "",
+        ].join("\n"));
+      }
+      case "update": {
+        const { place, submodule } = await submodules.find(resolved.cwd, request.path);
+        if (!submodule.patch) {
+          throw new Error(`update moves patch-mode pins; move ${submodule.name} itself instead, for example with \`wb git integrate start --from upstream\` run in ${place.path}.`);
+        }
+        const nested = await populatedRepository(place.absolute, submodule.name);
+        if ((await nested.remotes()).includes("origin")) {
+          await whileGitSignInMayWait(signIn, () => nested.run(["fetch", "--quiet", "--tags", "origin"], NETWORK_ENV, signal));
+        }
+        const pin = await resolveRevision(nested, request.to);
+        const plan = await planBaselineUpdate(nested, await nested.currentHead(), pin);
+        const text = await this.options.transitions.read(nested.root, () => session(nested).start({
+          incoming: plan.incoming, source: { kind: "baseline", name: submodule.name, pin }, mode: "replay", carryOwn: request.carryOwn, replay: plan.replay,
+        }));
+        return textResponse(`${text}Continue with \`wb git integrate view\`, \`resolve\` and \`apply\` run in ${place.path}.\n`);
+      }
+      case "sync": return textResponse(await this.syncSubmodules(submodules, await submodules.select(resolved.cwd, request.paths), {
+        ask, session, signal, signIn,
+      }));
+    }
+  }
+
+  /**
+   * Populates unpopulated submodules at their recorded pins (asking once first), then moves each patch-mode one onto the
+   * baseline its containing checkout records: at once when nothing replays, else through an integration left to apply.
+   */
+  private async syncSubmodules(submodules: WorkbenchGitSubmodules, selected: ReadonlyArray<{ place: SubmodulePlace; submodule: GitSubmodule }>, tools: {
+    ask(summary: string): Promise<Response | null>;
+    session(nested: WorkbenchGitRepository): WorkbenchGitIntegrationSession;
+    signal: AbortSignal;
+    signIn: ((waiting: boolean) => Promise<void>) | undefined;
+  }) {
+    const checkout = submodules.checkout;
+    const lines: string[] = [];
+    const empty: Array<{ place: SubmodulePlace; submodule: GitSubmodule; pin: string }> = [];
+    for (const entry of selected) {
+      if (await resolveGitDirectory(entry.place.absolute)) continue;
+      const pin = await submodules.recordedPin(entry.submodule);
+      if (pin) empty.push({ ...entry, pin });
+      else lines.push(`${entry.submodule.name}: HEAD records no pin yet; land its .gitmodules section and pin first.`);
+    }
+    if (empty.length) {
+      const denied = await tools.ask(`populate ${empty.map(({ place }) => place.path).join(", ")} from their urls`);
+      if (denied) return await denied.text();
+      for (const { place, submodule, pin } of empty) {
+        await whileGitSignInMayWait(tools.signIn, () => submodules.populate(place, submodule, pin, tools.signal));
+        lines.push(`${submodule.name}: populated at ${pin.slice(0, 12)}.`);
+      }
+      await this.options.submodules?.rediscover(checkout.root);
+    }
+    const head = await checkout.headOrNull();
+    for (const { place, submodule } of selected) {
+      if (!submodule.patch || !await resolveGitDirectory(place.absolute)) continue;
+      const record = head ? await readPatchRecord(checkout, head, { path: submodule.path, patch: submodule.patch }) : null;
+      if (!record) {
+        lines.push(`${submodule.name}: HEAD records no pin yet; land its .gitmodules section and pin first.`);
+        continue;
+      }
+      const nested = new WorkbenchGitRepository(place.absolute);
+      await this.options.transitions.run(nested.root, () => WorkbenchGitSubmodules.onBaselineBranch(nested));
+      const plan = await planBaselineSync(nested, await nested.currentHead(), record);
+      if (!plan) {
+        lines.push(`${submodule.name}: already builds on its patch.`);
+        continue;
+      }
+      const session = tools.session(nested);
+      const started = await this.options.transitions.read(nested.root, () => session.start({
+        incoming: plan.incoming, source: { kind: "baseline", name: submodule.name, pin: record.pin }, mode: "replay", carryOwn: false, replay: plan.replay,
+      }));
+      if (plan.replay.local.length) {
+        lines.push(`${submodule.name}: ${started.trim()}`, `  Replay with \`wb git integrate apply\` run in ${place.path}.`);
+        continue;
+      }
+      try {
+        const fromSha = await nested.currentHead();
+        const applied = await this.options.transitions.run(nested.root, () => session.apply());
+        const warnings = await this.recordApplied(nested.root, { kind: "baseline", name: submodule.name, pin: record.pin }, { fromSha, toSha: await nested.currentHead() }, false);
+        lines.push(`${submodule.name}: ${applied.trim()}`, ...warnings.map(warning => `  Warning: ${warning}`));
+      } catch (error) {
+        lines.push(`${submodule.name}: ${error instanceof Error ? error.message : String(error)}`, `  Finish with \`wb git integrate view\` and \`apply\` run in ${place.path}.`);
+      }
+    }
+    return `${lines.length ? lines.join("\n") : "Nothing to sync."}\n`;
   }
 
   /** `wb git transfer`: export reads under the worktree transition; only receive and discard hold it exclusively. */
@@ -678,6 +911,22 @@ export default class WorkbenchThreadGitFeature {
       case "stop": return textResponse(await mirrors.stop(caller, root));
     }
   }
+}
+
+/** A submodule's own repository, refused while its folder holds none. */
+async function populatedRepository(absolute: string, name: string) {
+  if (!await resolveGitDirectory(absolute)) throw new Error(`${name} is not populated; run \`wb git submodule sync\` first.`);
+  return new WorkbenchGitRepository(absolute);
+}
+
+/** `revision` as a commit: origin's branch of that name first (fresher than a local one), then a tag, then anything here. */
+async function resolveRevision(repository: WorkbenchGitRepository, revision: string) {
+  for (const candidate of [`refs/remotes/origin/${revision}`, `refs/tags/${revision}`, revision]) {
+    if (await repository.succeeds(["rev-parse", "--verify", "--quiet", `${candidate}^{commit}`])) {
+      return (await repository.run(["rev-parse", "--verify", `${candidate}^{commit}`])).trim();
+    }
+  }
+  throw new Error(`${revision} names no commit in ${path.basename(repository.root)}, even after fetching.`);
 }
 
 function transferContents(layers: number, sealed: number, pending: number, dirty: number) {

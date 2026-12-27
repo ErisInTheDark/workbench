@@ -6,7 +6,8 @@
  * - RelayResolveTargetSchema/RelayResolveTarget, RelayResolvedSchema/RelayResolved: an agent's target names and what an app resolved them to.
  * - RelayRemoteSummarySchema/RelayRemoteSummary: a reachable thread's summary located on its daemon.
  * - RelayedCallSchema/RelayedCall: a relayed call as apps forward it, opaque but for its kind.
- * - RelayRequestSchema/RelayRequest: what a daemon asks one app to do, including Git peer fetches, arc and mirror sends, and
+ * - RelayRequestSchema/RelayRequest: what a daemon asks one app to do, including Git peer fetches, folder copies into its
+ *   own folders, arc and mirror sends, and
  *   its same-device app's view of its threads and draft attachments; RelayExecuteParamsSchema: what the app forwards to the target.
  * - RelayOutcomeSchema/RelayOutcome, RelayRequestNotificationSchema, RelayResultNotificationSchema: notification envelopes.
  * - relayResultSchemas: the answered result schema of each request kind.
@@ -15,7 +16,9 @@ import { z } from "workbench-shared/schema";
 import { DaemonIdSchema, ProjectIdSchema, WorkbenchThreadIdSchema } from "../identity";
 import { GitArcSendOutcomeSchema, GitArcSendRequestSchema } from "../git/git-arc-transfer-contracts";
 import { GitMirrorRelayOutcomeSchema, GitMirrorRelayRequestSchema } from "../git/git-mirror-contracts";
-import { GitPeerFetchOutcomeSchema, GitPeerFetchQuestionSchema } from "../git/git-peer-contracts";
+import {
+  GitPeerCloneIntoOutcomeSchema, GitPeerCloneIntoRequestSchema, GitPeerFetchOutcomeSchema, GitPeerFetchQuestionSchema,
+} from "../git/git-peer-contracts";
 import { LocatedThreadSummarySchema } from "../thread/thread-summary";
 import { AppAttachmentRequestSchema, AppAttachmentResultSchema, AppViewRequestSchema, AppViewSchema } from "../thread/thread-app-view";
 import { NetworkTargetSchema } from "./network-access";
@@ -71,6 +74,7 @@ export const RelayRequestSchema = z.discriminatedUnion("kind", [
     caller: z.object({ threadId: WorkbenchThreadIdSchema, title: z.string().max(512) }).strict(), call: RelayedCallSchema,
   }).strict(),
   z.object({ kind: z.literal("gitPeerFetch"), question: GitPeerFetchQuestionSchema }).strict(),
+  z.object({ kind: z.literal("gitPeerCloneInto"), request: GitPeerCloneIntoRequestSchema }).strict(),
   z.object({ kind: z.literal("gitArcSend"), request: GitArcSendRequestSchema }).strict(),
   z.object({ kind: z.literal("gitMirror"), request: GitMirrorRelayRequestSchema }).strict(),
   /** A personal agent the user let approve: write the grants a pending network prompt on the asking daemon's thread asks for. */
@@ -86,6 +90,7 @@ export const relayResultSchemas = {
   summary: z.object({ summaries: z.record(z.string(), RelayRemoteSummarySchema.nullable()) }).strict(),
   execute: RemoteCallOutcomeSchema,
   gitPeerFetch: GitPeerFetchOutcomeSchema,
+  gitPeerCloneInto: GitPeerCloneIntoOutcomeSchema,
   gitArcSend: GitArcSendOutcomeSchema,
   gitMirror: GitMirrorRelayOutcomeSchema,
   networkGrant: z.object({ granted: z.literal(true) }).strict(),

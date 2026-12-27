@@ -279,9 +279,9 @@ export default class WorkbenchGitCheckpointController {
     return await this.views.readHeldContents(input);
   }
 
-  /** Mirror a view tree into an ignored directory, outside any Git gate. */
-  async mirrorClaimView(input: Parameters<GitArcClaimViewController["mirrorClaimView"]>[0]) {
-    return await this.views.mirrorClaimView(input);
+  /** Mirror a view tree, with the submodule views beneath it, into an ignored directory, outside any Git gate. */
+  async mirrorClaimViews(input: Parameters<GitArcClaimViewController["mirrorClaimViews"]>[0]) {
+    return await this.views.mirrorClaimViews(input);
   }
 
   private registry(repository: WorkbenchGitRepository) {

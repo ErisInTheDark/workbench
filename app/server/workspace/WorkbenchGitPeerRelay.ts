@@ -2,17 +2,19 @@
  * Exports:
  * - default WorkbenchGitPeerRelay: stream one branch's new commits from a sender folder's daemon into a receiver folder's
  *   tracking ref, joining repeat requests, inspect ancestry, request expected-tip integration, stream a whole folder's
- *   clone into a new project folder on any daemon, stream an approved arc transfer into another folder's staging ref, and
- *   stream one thread mirror send between two folders.
+ *   clone (its populated submodules after it) into a new project folder on any daemon or into an empty folder inside
+ *   one, stream an approved arc transfer into another folder's staging ref, and stream one thread mirror send between
+ *   two folders.
  * - GitPeerUnsupportedError/GIT_PEER_UNSUPPORTED: a daemon predates peer transfers, and the error name callers match.
  * - GitPeerLocation: one folder on one daemon.
  */
 import type { DaemonId, ProjectId } from "workbench-shared/workbench/identity";
 import { logProcess } from "workbench-shared/process/process-log";
 import {
-  GIT_PEER_CLONE_MANIFEST_HEADER, GIT_PEER_NO_BUNDLE_HEADER, GIT_PEER_ROUTES, GIT_PEER_TIP_HEADER, GitPeerHavesResultSchema,
-  GitPeerIntegrationResultSchema, GitPeerReceiveResultSchema, GitPeerIntegrationSnapshotSchema, type GitPeerClone,
-  type GitPeerIntegrationResult, type GitPeerApplyOptions,
+  GIT_PEER_CLONE_MANIFEST_HEADER, GIT_PEER_CLONE_SUBMODULES_HEADER, GIT_PEER_NO_BUNDLE_HEADER, GIT_PEER_ROUTES, GIT_PEER_TIP_HEADER,
+  GitPeerCloneIntoResultSchema, GitPeerCloneSubmodulesSchema, GitPeerHavesResultSchema, GitPeerIntegrationResultSchema,
+  GitPeerReceiveResultSchema, GitPeerIntegrationSnapshotSchema, type GitPeerClone, type GitPeerIntegrationResult,
+  type GitPeerApplyOptions,
 } from "workbench-shared/workbench/git/git-peer-contracts";
 import { GitArcTransferReceiveResultSchema } from "workbench-shared/workbench/git/git-arc-transfer-contracts";
 import { GitMirrorHavesResultSchema, GitMirrorReceiveResultSchema } from "workbench-shared/workbench/git/git-mirror-contracts";
@@ -31,6 +33,17 @@ export class GitPeerUnsupportedError extends Error {
 
 function bounded(text: string) {
   return text.replace(/\p{Cc}/gu, " ").slice(0, 512);
+}
+
+/** A sender's submodule list; senders that predate submodule copies send none, and an unreadable list copies none. */
+function readSubmodules(header: string | null) {
+  if (!header) return [];
+  try {
+    return GitPeerCloneSubmodulesSchema.parse(JSON.parse(Buffer.from(header, "base64url").toString("utf8")));
+  } catch (error) {
+    logProcess({ source: "GIT", subject: "peer clone submodules", status: "skipped", error });
+    return [];
+  }
 }
 
 export default class WorkbenchGitPeerRelay {
@@ -83,24 +96,34 @@ export default class WorkbenchGitPeerRelay {
   clone(source: GitPeerLocation, destination: GitPeerClone["destination"]): Promise<ProjectCreateResult> {
     return this.withSources([source, { daemonId: destination.daemonId, projectId: source.projectId }],
       async ([senderSource, receiverSource], signal) => {
-        const bundle = await this.send(senderSource, GIT_PEER_ROUTES.cloneBundle, {
-          method: "POST", signal, headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ projectId: source.projectId }),
-        });
-        const manifest = bundle.headers.get(GIT_PEER_CLONE_MANIFEST_HEADER);
-        if (!manifest || !bundle.body) throw new Error("The sending daemon did not describe its clone.");
-        const query = new URLSearchParams({ parentPath: destination.parentPath, name: destination.name, manifest });
-        try {
-          // Streaming request bodies need half-duplex, which the DOM RequestInit declaration omits.
-          const received = await this.send(receiverSource, `${GIT_PEER_ROUTES.cloneReceive}?${query}`, {
-            method: "POST", signal, headers: { "Content-Type": "application/x-git-bundle" }, body: bundle.body, duplex: "half",
-          } as RequestInit);
-          return await this.json(received, ProjectCreateResultSchema);
-        } finally {
-          // A receiver that answered without reading (a refused placement) leaves the sender streaming; end it now.
-          if (!bundle.body.locked) await bundle.body.cancel().catch(() => undefined);
+        const { result, submodules } = await this.streamClone(senderSource, receiverSource, { projectId: source.projectId, path: null },
+          manifest => `${GIT_PEER_ROUTES.cloneReceive}?${new URLSearchParams({ parentPath: destination.parentPath, name: destination.name, manifest })}`,
+          ProjectCreateResultSchema, signal);
+        if (result.accepted && result.projectId) {
+          const copy = { daemonId: destination.daemonId, projectId: result.projectId };
+          // A submodule that fails stays unpopulated in the copy, for `wb git submodule sync` there.
+          for (const nested of submodules) {
+            try {
+              await this.streamClone(senderSource, receiverSource, { projectId: source.projectId, path: nested },
+                manifest => `${GIT_PEER_ROUTES.cloneInto}?${new URLSearchParams({ projectId: copy.projectId, path: nested, manifest })}`,
+                GitPeerCloneIntoResultSchema, signal);
+            } catch (error) {
+              if (signal.aborted) throw error;
+              logProcess({ source: "GIT", subject: `peer clone submodule ${nested}`, status: "failed", error });
+            }
+          }
         }
+        return result;
       });
+  }
+
+  /** Streams `source`'s whole folder into the empty folder `destination.path` inside an existing folder; resolves its origin. */
+  cloneInto(source: GitPeerLocation, destination: GitPeerLocation & { path: string }) {
+    return this.withSources([source, destination], async ([senderSource, receiverSource], signal) => (await this.streamClone(
+      senderSource, receiverSource, { projectId: source.projectId, path: null },
+      manifest => `${GIT_PEER_ROUTES.cloneInto}?${new URLSearchParams({ projectId: destination.projectId, path: destination.path, manifest })}`,
+      GitPeerCloneIntoResultSchema, signal,
+    )).result);
   }
 
   /**
@@ -204,6 +227,29 @@ export default class WorkbenchGitPeerRelay {
       for (const stop of stops) stop();
       for (const release of releases) release();
       this.active.delete(cancellation);
+    }
+  }
+
+  /**
+   * One clone leg: the sender's bundle (of its submodule at `bundle.path`, when set) streams into the receiver route
+   * `receive` names for its manifest. Also resolves the submodules the sender lists to travel after a whole folder.
+   */
+  private async streamClone<Schema extends z.ZodType>(senderSource: Source, receiverSource: Source, request: { projectId: ProjectId; path: string | null },
+    receive: (manifest: string) => string, schema: Schema, signal: AbortSignal) {
+    const bundle = await this.send(senderSource, GIT_PEER_ROUTES.cloneBundle, {
+      method: "POST", signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(request),
+    });
+    const manifest = bundle.headers.get(GIT_PEER_CLONE_MANIFEST_HEADER);
+    if (!manifest || !bundle.body) throw new Error("The sending daemon did not describe its clone.");
+    try {
+      // Streaming request bodies need half-duplex, which the DOM RequestInit declaration omits.
+      const received = await this.send(receiverSource, receive(manifest), {
+        method: "POST", signal, headers: { "Content-Type": "application/x-git-bundle" }, body: bundle.body, duplex: "half",
+      } as RequestInit);
+      return { result: await this.json(received, schema), submodules: readSubmodules(bundle.headers.get(GIT_PEER_CLONE_SUBMODULES_HEADER)) };
+    } finally {
+      // A receiver that answered without reading (a refused placement) leaves the sender streaming; end it now.
+      if (!bundle.body.locked) await bundle.body.cancel().catch(() => undefined);
     }
   }
 

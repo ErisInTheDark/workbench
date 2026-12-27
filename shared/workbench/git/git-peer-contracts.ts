@@ -22,7 +22,11 @@
  * - GitPeerHavesRequestSchema, GitPeerBundleRequestSchema, GitPeerReceiveQuerySchema, GitPeerIntegrateRequestSchema,
  *   GitPeerHavesResultSchema, GitPeerReceiveResultSchema: daemon HTTP bodies for one app-relayed transfer.
  * - GIT_PEER_CLONE_MANIFEST_HEADER, GitPeerCloneManifestSchema/GitPeerCloneManifest, GitPeerCloneBundleRequestSchema,
- *   GitPeerCloneReceiveQuerySchema: daemon HTTP shapes for one app-relayed clone.
+ *   GitPeerCloneReceiveQuerySchema, GitPeerCloneIntoQuerySchema/GitPeerCloneIntoResultSchema,
+ *   GIT_PEER_CLONE_SUBMODULES_HEADER/GitPeerCloneSubmodulesSchema: daemon HTTP shapes for one app-relayed clone, into a new
+ *   project folder or a folder inside one, and the submodules that travel after it.
+ * - GitPeerCloneIntoRequestSchema/GitPeerCloneIntoRequest, GitPeerCloneIntoOutcomeSchema/GitPeerCloneIntoOutcome: a
+ *   daemon's relayed request to copy another daemon's folder into one of its own folders, and its answer.
  * - GitPeerCloneSchema/GitPeerClone: a browser request to clone a folder into a new project folder on any daemon.
  * - GitPeerFetchQuestionSchema/GitPeerFetchQuestion, GitPeerFetchOutcomeSchema/GitPeerFetchOutcome: a daemon's relayed
  *   request to fetch a named peer's branch for `wb git integrate`, and its answer.
@@ -192,6 +196,7 @@ export const GIT_PEER_ROUTES = {
   integrate: "/daemon/git-peer/integration/apply",
   cloneBundle: "/daemon/git-peer/clone/bundle",
   cloneReceive: "/daemon/git-peer/clone/receive",
+  cloneInto: "/daemon/git-peer/clone/into",
   arcBundle: "/daemon/git-peer/arc/bundle",
   arcReceive: "/daemon/git-peer/arc/receive",
   mirrorHaves: "/daemon/git-peer/mirror/haves",
@@ -214,11 +219,30 @@ export const GitPeerCloneManifestSchema = z.object({
   upstream: GitBranchNameSchema.nullable(),
 }).strict();
 export type GitPeerCloneManifest = z.infer<typeof GitPeerCloneManifestSchema>;
-export const GitPeerCloneBundleRequestSchema = z.object({ projectId: ProjectIdSchema }).strict();
+const nestedPath = z.string().min(1).max(4096);
+/** `path`: a populated submodule inside the folder, folder-relative with forward slashes; null for the folder itself. */
+export const GitPeerCloneBundleRequestSchema = z.object({ projectId: ProjectIdSchema, path: nestedPath.nullable().default(null) }).strict();
+/**
+ * Beside a folder's own clone bundle, its populated submodules as a base64url JSON array of folder-relative paths, parents
+ * first; separate from the manifest so receivers that predate submodule copies still read it.
+ */
+export const GIT_PEER_CLONE_SUBMODULES_HEADER = "x-workbench-git-clone-submodules";
+export const GitPeerCloneSubmodulesSchema = z.array(nestedPath).max(256);
 /** The bundle streams as the request body. */
 export const GitPeerCloneReceiveQuerySchema = z.object({
   parentPath: z.string().min(1).max(4096), name: z.string().min(1).max(255), manifest: z.string().min(1).max(8192),
 }).strict();
+/** A clone into the empty folder `path` inside an existing project folder, folder-relative; the bundle streams as the body. */
+export const GitPeerCloneIntoQuerySchema = z.object({ projectId: ProjectIdSchema, path: nestedPath, manifest: z.string().min(1).max(8192) }).strict();
+export const GitPeerCloneIntoResultSchema = z.object({ origin: z.string().min(1).max(2048).nullable() }).strict();
+/** A daemon's agent asks, through an app relay, to copy another daemon's folder into `path` of one of its own folders. */
+export const GitPeerCloneIntoRequestSchema = z.object({ source: GitPeerAddressSchema, projectId: ProjectIdSchema, path: nestedPath }).strict();
+export type GitPeerCloneIntoRequest = z.infer<typeof GitPeerCloneIntoRequestSchema>;
+export const GitPeerCloneIntoOutcomeSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("cloned"), origin: z.string().min(1).max(2048).nullable() }).strict(),
+  z.object({ kind: z.literal("failed"), failure: z.string().max(1024) }).strict(),
+]);
+export type GitPeerCloneIntoOutcome = z.infer<typeof GitPeerCloneIntoOutcomeSchema>;
 /** A browser request to clone one folder into a new project folder on any daemon. */
 export const GitPeerCloneSchema = z.object({
   source: GitPeerAddressSchema,

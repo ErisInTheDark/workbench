@@ -1,8 +1,10 @@
-/* Exports: none; tests protect joined peer fetches, tip-only receives, older-daemon detection and clone streaming. */
+/* Exports: none; tests protect joined peer fetches, tip-only receives, older-daemon detection and clone streaming, submodules included. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DaemonIdSchema, ProjectIdSchema, type DaemonId } from "workbench-shared/workbench/identity";
-import { GIT_PEER_CLONE_MANIFEST_HEADER, GIT_PEER_NO_BUNDLE_HEADER, GIT_PEER_TIP_HEADER } from "workbench-shared/workbench/git/git-peer-contracts";
+import {
+  GIT_PEER_CLONE_MANIFEST_HEADER, GIT_PEER_CLONE_SUBMODULES_HEADER, GIT_PEER_NO_BUNDLE_HEADER, GIT_PEER_TIP_HEADER,
+} from "workbench-shared/workbench/git/git-peer-contracts";
 import WorkbenchGitPeerRelay, { GitPeerUnsupportedError } from "./WorkbenchGitPeerRelay";
 
 const desktop = DaemonIdSchema.parse("00000000-0000-4000-8000-000000000001");
@@ -81,6 +83,31 @@ test("a clone streams the sender's bundle and manifest into the receiver, and a 
     { parentPath: "/projects", name: "workbench", manifest: "manifest" });
   assert.equal(senderCancelled, true);
   assert.deepEqual(retained, []);
+});
+
+test("an accepted clone then streams each submodule the sender lists into the copy, a failed one leaving the rest copying", async t => {
+  t.mock.method(console, "error", () => undefined);
+  const listed = Buffer.from(JSON.stringify(["public", "vendor/blitz", "public/docs"])).toString("base64url");
+  const { instance, calls } = relay(async (url, init) => {
+    if (url.pathname.endsWith("/clone/bundle")) {
+      const { path } = JSON.parse(String(init.body)) as { path: string | null };
+      return new Response(new Uint8Array([1]), { headers: {
+        [GIT_PEER_CLONE_MANIFEST_HEADER]: `manifest-${path ?? "root"}`, ...path === null ? { [GIT_PEER_CLONE_SUBMODULES_HEADER]: listed } : {},
+      } });
+    }
+    if (url.pathname.endsWith("/clone/receive")) return Response.json({ accepted: true, path: "/projects/copy", projectId: "copy" });
+    if (url.searchParams.get("path") === "vendor/blitz") return Response.json({ error: "vendor/blitz already holds files." }, { status: 409 });
+    return Response.json({ origin: null });
+  });
+  const result = await instance.clone(sender, { daemonId: desktop, parentPath: "/projects", name: "copy" });
+  assert.deepEqual(result, { accepted: true, path: "/projects/copy", projectId: "copy" });
+  const into = calls.filter(call => call.url.pathname === "/daemon/git-peer/clone/into").map(call => ({
+    origin: call.url.origin, projectId: call.url.searchParams.get("projectId"), path: call.url.searchParams.get("path"),
+    manifest: call.url.searchParams.get("manifest"),
+  }));
+  assert.deepEqual(into, ["public", "vendor/blitz", "public/docs"].map(nested => ({
+    origin: "http://desktop.test", projectId: "copy", path: nested, manifest: `manifest-${nested}`,
+  })));
 });
 
 test("inspection rejects missing ancestry rather than inventing mutation inputs", async t => {

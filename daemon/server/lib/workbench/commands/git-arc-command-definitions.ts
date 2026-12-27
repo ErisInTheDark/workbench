@@ -808,7 +808,7 @@ const status = defineWorkbenchAgentCommand({
 });
 
 const tree = defineWorkbenchAgentCommand({
-  description: "Print JSON with a Git tree of the worktree as the caller builds it: other live threads' claimed paths at HEAD plus the sealed layers the caller builds on. --include picks the caller's own work: live (default) reads it from disk; proposed holds its claims at those layers plus its unsealed pending proposals as they left them, the work it has up for review; sealed holds them at its top sealed layer apart from unclaimed dirt, the view for gates. --into mirrors the view's paths (all when none) into a gitignored directory inside the repository, rewriting only changed files and removing files it previously mirrored that left the view; files it didn't write are never touched.",
+  description: "Print JSON with a Git tree of the worktree as the caller builds it: other live threads' claimed paths at HEAD plus the sealed layers the caller builds on. --include picks the caller's own work: live (default) reads it from disk; proposed holds its claims at those layers plus its unsealed pending proposals as they left them, the work it has up for review; sealed holds them at its top sealed layer apart from unclaimed dirt, the view for gates. --into mirrors the view's paths (all when none) into a gitignored directory inside the repository, submodules' views at their paths, rewriting only changed files and removing files it previously mirrored that left the view; files it didn't write are never touched.",
   effects: { idempotent: true },
   forTools: true,
   helpGroups: ["git-arc"],

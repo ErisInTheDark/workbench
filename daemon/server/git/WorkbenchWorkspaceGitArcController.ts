@@ -292,10 +292,18 @@ export default class WorkbenchWorkspaceGitArcController {
     // Every Edit runs this check, so claims resolve straight from repository paths: qualifying thousands of them for
     // display and parsing them back held the event loop for hundreds of milliseconds on big arcs.
     const active = memberStates.some(({ state }) => state.phase === "active");
-    // Same rule as arc ownership: an entry covers itself and anything beneath it, whether or not it exists yet.
-    const claims = new GitArcPathSet(active
-      ? memberStates.flatMap(({ member, state }) => state.claimedPaths.map(claimedPath => comparable(path.resolve(member.repoRoot, claimedPath))))
+    // Same rule as arc ownership: an entry covers itself and anything beneath it, whether or not it exists yet. Only the
+    // repository owning a path counts, so a submodule's pin claim admits no edits inside it; a root's own folder has none.
+    const claimsOf = (states: typeof memberStates) => new GitArcPathSet(active
+      ? states.flatMap(({ member, state }) => state.claimedPaths.map(claimedPath => comparable(path.resolve(member.repoRoot, claimedPath))))
       : []);
+    const anyClaims = claimsOf(memberStates);
+    const memberClaims = new Map(memberStates.map(entry => [entry.member.repoRoot, claimsOf([entry])]));
+    const ownerOf = this.findMember(project, members);
+    const claimed = (absolute: string) => {
+      const owner = ownerOf(absolute);
+      return (owner ? memberClaims.get(owner.repoRoot) : anyClaims)?.covers(absolute) ?? false;
+    };
     const daemonScratch = project.project.kind === "daemon" ? isDaemonWorkspacePath : () => false;
     // Deleting a folder destroys every root nested in it, so only a real claim admits one.
     const holdsOtherRoot = (absolute: string) => roots.some(({ root }) => comparable(root) !== absolute && isInside(root, absolute));
@@ -305,7 +313,7 @@ export default class WorkbenchWorkspaceGitArcController {
       if (!roots.some((root) => isInside(absolute, root.root))) return { candidate, state: "uncovered" } as const;
       const nests = holdsOtherRoot(absolute);
       if (ignoredPaths.has(absolute) && !nests) return { candidate, state: "free" } as const;
-      if (claims.covers(absolute)) return { candidate, state: "covered" } as const;
+      if (claimed(absolute)) return { candidate, state: "covered" } as const;
       return { candidate, state: nests ? "uncovered" : "expandable" } as const;
     });
     const directoryFiles = await this.listVisibleDirectoryFiles(
@@ -320,7 +328,7 @@ export default class WorkbenchWorkspaceGitArcController {
       // An unclaimed folder is covered by what deleting it destroys: its present Git-visible files.
       const files = directoryFiles.get(candidate);
       if (!files) uncoveredPaths.push(candidate);
-      else for (const file of files) (claims.covers(comparable(file)) ? admittedPaths : uncoveredPaths).push(file);
+      else for (const file of files) (claimed(comparable(file)) ? admittedPaths : uncoveredPaths).push(file);
     }
     // Agents build on their own pending proposals only through a stack layer, so unsealed proposal files stay frozen.
     const frozen = memberStates.flatMap(({ member, state }) => {
@@ -693,7 +701,7 @@ export default class WorkbenchWorkspaceGitArcController {
     options: { signal?: AbortSignal; stackFamily?: GitArcStackFamily } = {},
   ): Promise<GitArcClaimViewResult> {
     const members = await this.resolveRepoMembers(project);
-    const selected = request.into ? [this.mirrorMember(members, request.into)] : await this.joinedMembers(members, request.threadId);
+    const selected = request.into ? this.mirrorMembers(members, request.into) : await this.joinedMembers(members, request.threadId);
     // Mirroring happens at ingress after these member read gates are released.
     const values = await this.runMembers(selected, async member => await this.local.readClaimView({
       cwd: member.repoRoot, threadId: request.threadId, include: request.include, signal: options.signal,
@@ -955,8 +963,11 @@ export default class WorkbenchWorkspaceGitArcController {
       ? fallback
       : project.project.roots.find((root) => isMachineGitArcRoot(root) && isInside(absolute, root.root)) ?? fallback;
     if (!isInside(absolute, named.root)) throw new GitArcRejectionError({ reason: "pathOutsideWorkspaceRoot", rootId: named.id, path: rawPath }, `Git arc path escapes workspace root ${named.id}: ${rawPath}`);
-    const root = project.project.roots.filter((candidate) => isInside(absolute, candidate.root))
-      .sort((left, right) => comparable(right.root).length - comparable(left.root).length)[0];
+    const containing = project.project.roots.filter((candidate) => isInside(absolute, candidate.root))
+      .sort((left, right) => comparable(right.root).length - comparable(left.root).length);
+    // A submodule's own folder, unless qualified with that submodule, names its pin in the repository registering it.
+    const pin = isNestedGitSubmoduleRoot(containing[0]) && explicit?.id !== containing[0].id && comparable(containing[0].root) === comparable(absolute);
+    const root = pin && containing[1] ? containing[1] : containing[0];
     if (project.project.kind === "daemon" && isDaemonWorkspacePath(absolute)) {
       throw new GitArcRejectionError({ reason: "pathOutsideWorkspaceRoot", rootId: root.id, path: rawPath }, `${rawPath} is daemon scratch; scratch files need no claims.`);
     }
@@ -980,13 +991,15 @@ export default class WorkbenchWorkspaceGitArcController {
     await this.local.absorbMachineBaseline({ cwd: member.repoRoot, paths: [...paths], adoptPaths: [...adoptPaths] });
   }
 
-  private mirrorMember(members: readonly RepoMember[], into: string) {
+  /** The repository holding a mirror directory, then the submodules beneath it, which mirror at their own paths. */
+  private mirrorMembers(members: readonly RepoMember[], into: string) {
     const containing = members.filter((member) => isInside(into, member.repoRoot))
       .sort((left, right) => comparable(right.repoRoot).length - comparable(left.repoRoot).length)[0];
-    if (containing) return containing;
     // A lone repository's mirror reports its own containment failure.
-    if (members.length === 1) return members[0];
-    throw new Error("A mirror directory must be inside one of this workspace's repositories.");
+    if (!containing && members.length === 1) return [members[0]!];
+    if (!containing) throw new Error("A mirror directory must be inside one of this workspace's repositories.");
+    return [containing, ...members.filter((member) => member !== containing && member.roots.some(isNestedGitSubmoduleRoot)
+      && isInside(member.repoRoot, containing.repoRoot) && !isInside(member.repoRoot, into))];
   }
 
   private groupRootPaths(

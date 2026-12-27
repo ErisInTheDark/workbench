@@ -44,7 +44,7 @@ import PrimaryButton from "../../ui/PrimaryButton";
 import ContextMenuCapability from "../ContextMenuCapability";
 import type { WorkbenchContextMenuDefinition } from "../WorkbenchContextMenuContext";
 import {
-  ArrowUpIcon, BookBookmarkIcon, BotIcon, CheckCheckIcon, CheckIcon, CircleQuestionMarkIcon, CopyIcon, DownloadIcon, FileIcon, GitBranchIcon,
+  ArrowUpIcon, BookBookmarkIcon, BotIcon, CheckCheckIcon, CheckIcon, CircleQuestionMarkIcon, CopyIcon, DownloadIcon, FileIcon, FolderInputIcon, GitBranchIcon,
   GitCommitIcon, GitRebaseIcon, HomeIcon, KeyRoundIcon, LinkIcon, LockIcon,
   MegaphoneIcon, NetworkIcon, ProjectIcon, SendHorizontalIcon, ShieldAlertIcon, SquareIcon, SquarePenIcon, TerminalIcon, XIcon,
   type IconProps,
@@ -73,6 +73,7 @@ const GIT_PROMPTS: Record<GitGatedAction, { full: string; short: string }> = {
   commit: { full: "commit directly", short: "commit" },
   history: { full: "edit history", short: "edit history" },
   clone: { full: "copy this project to another device", short: "copy projects" },
+  submodule: { full: "change submodules", short: "change submodules" },
 };
 const NETWORK_TITLES: Record<NetworkTarget["kind"], string> = {
   thread: "network with a thread on", folder: "create subagents in a folder on", feedback: "read feedback on",
@@ -216,7 +217,7 @@ function DelegationCard({ delegation, rounded = true }: { delegation: Subject<"d
 }
 
 const GIT_ICONS: Record<GitGatedAction, ComponentType<IconProps>> = {
-  push: ArrowUpIcon, commit: GitCommitIcon, history: GitRebaseIcon, clone: CopyIcon,
+  push: ArrowUpIcon, commit: GitCommitIcon, history: GitRebaseIcon, clone: CopyIcon, submodule: FolderInputIcon,
 };
 
 function count(value: number, noun: string) {

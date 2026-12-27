@@ -1,6 +1,6 @@
 /*
- * No production exports. Tests protect target-side authorization: relayed calls run only with this daemon's own grant or a
- * family tie it can verify, and refusals name the grant a prompt could ask for.
+ * No production exports. Tests protect target-side authorization: relayed calls run only with this daemon's own grant, a
+ * family tie or nested-folder containment it can verify, and refusals name the grant a prompt could ask for.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -21,11 +21,16 @@ function harness(options: {
   roster?: SiblingRosterEntry[];
   remoteChildOf?: WorkbenchThreadId[];
   promotedFrom?: RemoteCaller[];
+  nestedFolders?: Record<string, string>;
+  threadRoots?: Record<string, string[]>;
 }) {
   const executed: string[] = [];
   const ports = {
     selfDaemonId: () => self,
     grants: async () => options.grants ?? [],
+    nestedFolderRoot: async (projectId: string) => options.nestedFolders?.[projectId] ?? null,
+    threadRoots: async (threadId: WorkbenchThreadId) => options.threadRoots?.[threadId] ?? [],
+    subagentProfiles: async () => { executed.push("profiles"); return []; },
     thread: async (threadId: WorkbenchThreadId) => threadId in (options.threads ?? {})
       ? { threadId, parent: options.threads![threadId] ?? null } : null,
     roster: async () => options.roster ?? [],
@@ -160,6 +165,30 @@ test("creating subagents needs a folder grant for that exact folder", async () =
   const granted = harness({ grants: [grant({ kind: "folder", targetThreadId: null, targetProjectId: ProjectIdSchema.parse("folder") })] });
   assert.equal((await run(granted.controller, create)).kind, "ok");
   assert.deepEqual(granted.executed, ["create"]);
+});
+
+test("a local thread reaches nested folders inside its own project roots without a grant; any other folder still needs one", async () => {
+  const folder = ProjectIdSchema.parse("public");
+  const calls: RemoteCall[] = [
+    { kind: "subagentProfiles", projectId: folder },
+    { kind: "subagentCreate", projectId: folder, profileId: "p", name: "n", title: "t", message: "m", userVisibleSimpleVersion: "m",
+      directSubagentIndex: 0, siblings: [] },
+  ];
+  const local = { ...caller, daemonId: self };
+  const nested = harness({ nestedFolders: { public: "/wrapper/vendor/public" }, threadRoots: { caller: ["/wrapper"] } });
+  for (const call of calls) assert.equal((await run(nested.controller, call, local)).kind, "ok");
+  assert.deepEqual(nested.executed, ["profiles", "create"]);
+
+  const refusals = [
+    { who: caller, setup: harness({ nestedFolders: { public: "/wrapper/vendor/public" }, threadRoots: { caller: ["/wrapper"] } }) },
+    { who: local, setup: harness({ nestedFolders: { public: "/elsewhere/public" }, threadRoots: { caller: ["/wrapper"] } }) },
+    { who: local, setup: harness({ threadRoots: { caller: ["/wrapper"] } }) },
+    { who: { ...local, threadId: id("stranger") }, setup: harness({ nestedFolders: { public: "/wrapper/vendor/public" }, threadRoots: { caller: ["/wrapper"] } }) },
+  ];
+  for (const { who, setup } of refusals) {
+    for (const call of calls) assert.equal((await run(setup.controller, call, who)).kind, "denied");
+    assert.deepEqual(setup.executed, []);
+  }
 });
 
 test("only a top-level thread's former parent may take it back; a grant or another thread of that daemon is not enough", async () => {

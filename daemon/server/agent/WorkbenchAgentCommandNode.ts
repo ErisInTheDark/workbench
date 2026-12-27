@@ -576,6 +576,22 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
             if (outcome.kind === "failed") throw new Error(outcome.failure);
             return outcome;
           },
+          resolveFolder: async (address, callerProjectId, folderSignal) => {
+            const target = await network.access.resolveOne({ kind: "folder", address, callerProjectId }, folderSignal);
+            if (target.kind !== "folder") throw new Error(`${address} is not a folder.`);
+            return {
+              daemonId: target.daemonId, projectId: target.projectId, hostname: target.hostname, rootPath: target.rootPath,
+              local: target.daemonId === network.relay.self()?.daemonId,
+            };
+          },
+          copyFolderInto: async (source, into, copySignal) => {
+            const root = (await projectCatalog.resolveProjectById(into.projectId)).rootPath;
+            const relative = path.relative(root, into.absolute).replace(/\\/gu, "/");
+            if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) throw new Error(`${into.absolute} is outside its project folder.`);
+            const outcome = await network.relay.request({ kind: "gitPeerCloneInto", request: { source, projectId: into.projectId, path: relative } }, copySignal);
+            if (outcome.kind === "failed") throw new Error(outcome.failure);
+            return { origin: outcome.origin };
+          },
           // Every send asks the user, even over an existing grant; approving writes the folder grant the receiver checks.
           sendArc: async (send, sendSignal) => {
             const caller = await networkCaller(send.callerThreadId, send.cwd);
@@ -1085,6 +1101,15 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
     const remoteCalls = new WorkbenchRemoteCallController({
       selfDaemonId: () => network.relay.self()?.daemonId ?? null,
       grants: caller => database.readNetworkGrantsForCaller({ daemonId: caller.daemonId, threadId: caller.threadId }),
+      nestedFolderRoot: async projectId => {
+        const folder = projectCatalog.getCurrentSnapshot().data.find(({ id }) => id === projectId);
+        return folder?.nestedIn ? folder.rootPath : null;
+      },
+      threadRoots: async threadId => {
+        const identity = await heldThread(threadId);
+        const project = identity ? await projectCatalog.resolveProjectById(identity.projectId).catch(() => null) : null;
+        return project?.roots.map(root => root.rootPath) ?? [];
+      },
       thread: async threadId => {
         const identity = await heldThread(threadId);
         if (!identity) return null;

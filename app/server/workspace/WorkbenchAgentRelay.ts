@@ -2,7 +2,7 @@
  * Exports:
  * - default WorkbenchAgentRelay: answer daemons' agent relay requests (resolve targets, including other projects' named folders,
  *   read summaries, answered once every thread is found, forward calls to their target
- *   daemon, fetch peer branches, send arc transfers, carry thread mirror sends, and for this app's own attached daemon only, its app view and draft
+ *   daemon, fetch peer branches, copy folders into the asking daemon's folders, send arc transfers, carry thread mirror sends, and for this app's own attached daemon only, its app view and draft
  *   attachments) stamping each with the daemon whose connection asked; describe this app's reach and
  *   its user's availability to every daemon;
  *   and carry out users' network approvals (their own, or a personal agent's relayed for them) and pill revocations, which write
@@ -18,7 +18,9 @@ import type {
 import { ProjectFolderAddress } from "workbench-shared/workbench/project/project-folder-address";
 import type { LocatedThreadSummary } from "workbench-shared/workbench/thread/thread-summary";
 import type { WorkspaceNetworkRevoke } from "workbench-shared/workbench/workspace/workspace-commands";
-import type { GitPeerFetchOutcome, GitPeerFetchQuestion } from "workbench-shared/workbench/git/git-peer-contracts";
+import type {
+  GitPeerCloneIntoOutcome, GitPeerCloneIntoRequest, GitPeerFetchOutcome, GitPeerFetchQuestion,
+} from "workbench-shared/workbench/git/git-peer-contracts";
 import type { GitArcSendOutcome, GitArcSendRequest } from "workbench-shared/workbench/git/git-arc-transfer-contracts";
 import type { GitMirrorRelayOutcome, GitMirrorRelayRequest } from "workbench-shared/workbench/git/git-mirror-contracts";
 import type WorkbenchDaemonSource from "./WorkbenchDaemonSource";
@@ -41,6 +43,8 @@ export default class WorkbenchAgentRelay {
     appView: Pick<WorkbenchAgentAppView, "read" | "attachment">;
     workspace: { getSnapshot(): { projects: readonly WorkbenchLogicalProject[] } };
     fetchPeer(daemonId: DaemonId, question: GitPeerFetchQuestion): Promise<GitPeerFetchOutcome>;
+    /** Copies another daemon's folder into a folder of `daemonId`'s project. */
+    cloneInto(daemonId: DaemonId, request: GitPeerCloneIntoRequest): Promise<GitPeerCloneIntoOutcome>;
     sendArc(daemonId: DaemonId, request: GitArcSendRequest): Promise<GitArcSendOutcome>;
     /** One thread mirror request of `daemonId`; a copy names the daemon of the device it goes to. */
     mirror(daemonId: DaemonId, request: GitMirrorRelayRequest,
@@ -85,6 +89,11 @@ export default class WorkbenchAgentRelay {
         case "gitPeerFetch": {
           accept();
           return { kind: "answered", result: await this.options.fetchPeer(origin.id, request.question) };
+        }
+        case "gitPeerCloneInto": {
+          accept();
+          // The asking connection's daemon receives the copy; its agent's user already approved it.
+          return { kind: "answered", result: await this.options.cloneInto(origin.id, request.request) };
         }
         case "gitArcSend": {
           accept();

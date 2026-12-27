@@ -1,11 +1,17 @@
 /*
- * No production exports. Tests protect thread Git validation, response compatibility, the user's approval gate on commits and
- * amends, and worktree-wide transition serialization.
+ * No production exports. Tests protect thread Git validation, response compatibility, the user's approval gate on commits,
+ * amends and submodule changes, worktree-wide transition serialization, and `wb git submodule` against real repositories.
  */
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { promisify } from "node:util";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
-import test from "node:test";
+import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
+import test, { type TestContext } from "node:test";
 
+import { deriveBaseline } from "../lib/workbench/git/git-patch-baseline";
 import WorkbenchGitRepository from "../lib/workbench/git/WorkbenchGitRepository";
 import type { WorkbenchThreadGitAmendRequest } from "../lib/workbench/git/WorkbenchThreadGit";
 import type { McpToolRequestDecision } from "workbench-shared/workbench/mcp/mcp-tool-request";
@@ -13,6 +19,8 @@ import type { GitApprovalSubject, ThreadGitApprovalPorts } from "./thread-git-ap
 import WorkbenchThreadGitFeature, { findCommitThreadId, whileGitSignInMayWait } from "./WorkbenchThreadGitFeature";
 import WorkbenchThreadTransitionCoordinator from "../turn/WorkbenchThreadTransitionCoordinator";
 import { createThreadStateTestDatabase } from "./workbench-thread-state-test-database";
+
+const execFileAsync = promisify(execFile);
 
 function threadGitIdentities() {
   const database = createThreadStateTestDatabase();
@@ -276,6 +284,137 @@ test("a Git network call reports a likely sign-in wait only once it runs long, t
   finish("slow");
   assert.equal(await slow, "slow");
   assert.deepEqual(reports, [true, false]);
+});
+
+/** A containing checkout and an upstream repository on disk, with a feature whose claims are `claimed` and whose user answers yes. */
+async function submoduleWorld(context: TestContext) {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-submodule-tool-");
+  context.after(async () => await temporary.dispose());
+  const root = await realpath(temporary.path);
+  const git = async (cwd: string, ...args: string[]) => (await execFileAsync("git", args, { cwd })).stdout.trim();
+  const configure = async (repo: string) => {
+    for (const [key, value] of [["user.name", "Test"], ["user.email", "test@example.com"], ["commit.gpgsign", "false"]]) await git(repo, "config", key!, value!);
+  };
+  const init = async (repo: string) => {
+    await mkdir(repo, { recursive: true });
+    await git(repo, "init", "-q", "-b", "main");
+    await configure(repo);
+  };
+  const upstream = path.join(root, "upstream");
+  await init(upstream);
+  await writeFile(path.join(upstream, "dom.rs"), "upstream\n", "utf8");
+  await git(upstream, "add", "dom.rs");
+  await git(upstream, "commit", "-q", "-m", "release one");
+  const wrapper = path.join(root, "wrapper");
+  await init(wrapper);
+  await git(wrapper, "commit", "-q", "--allow-empty", "-m", "start");
+  const claimed: string[] = [];
+  const feature = new WorkbenchThreadGitFeature({
+    identities: threadGitIdentities(),
+    resolveProjectFromCwd: async cwd => ({ cwd, project: { id: testProjectIds.project } }),
+    transitions: new WorkbenchThreadTransitionCoordinator(),
+    integrations: { listClaims: async () => [], waitForClaims: async () => assert.fail("no claim waits here") },
+    submodules: {
+      checkClaims: async (_cwd, _threadId, paths) => ({ claimedPaths: paths.filter(candidate => claimed.some(held => path.resolve(held) === path.resolve(candidate))) }),
+      rediscover: async () => null,
+    },
+  });
+  const run = async (cwd: string, body: Record<string, unknown>, ports = gitApprovals().ports) =>
+    await feature.executeRequest({ cwd, threadId: "thread-one", ...body }, ports);
+  /** Registers `vendor/blitz` in the wrapper as a patch-mode submodule of upstream, pinned at upstream's HEAD with `patch`. */
+  const recordBlitz = async (patch: string) => {
+    const nested = path.join(wrapper, "vendor", "blitz");
+    await git(root, "clone", "-q", upstream, nested);
+    await configure(nested);
+    const pin = await git(nested, "rev-parse", "HEAD");
+    await writeFile(path.join(wrapper, ".gitmodules"), `[submodule "blitz"]\n\tpath = vendor/blitz\n\turl = ${upstream.replace(/\\/gu, "/")}\n\tworkbench-patch = vendor/patches/blitz.patch\n`, "utf8");
+    await mkdir(path.join(wrapper, "vendor", "patches"), { recursive: true });
+    await writeFile(path.join(wrapper, "vendor", "patches", "blitz.patch"), patch, "utf8");
+    await git(wrapper, "add", ".gitmodules", "vendor/patches/blitz.patch");
+    await git(wrapper, "update-index", "--add", "--cacheinfo", `160000,${pin},vendor/blitz`);
+    await git(wrapper, "commit", "-q", "-m", "add blitz");
+    return { nested, pin };
+  };
+  return { git, init, upstream, wrapper, claimed, run, recordBlitz };
+}
+
+const PATCHED_DOM = "diff --git a/dom.rs b/dom.rs\n--- a/dom.rs\n+++ b/dom.rs\n@@ -1 +1 @@\n-upstream\n+patched\n";
+
+/** A checked-out file's text, whatever line endings the machine's Git config checks out. */
+async function checkedOut(file: string) {
+  return (await readFile(file, "utf8")).replace(/\r\n/gu, "\n");
+}
+
+test("adding a submodule needs claims on what it changes and the user's yes, then clones it and registers its keep mode", async (context) => {
+  const world = await submoduleWorld(context);
+  const add = { action: "submodule", operation: "add", url: world.upstream, path: "vendor/blitz", patch: "vendor/patches/blitz.patch" };
+  const unclaimed = await world.run(world.wrapper, add);
+  assert.match(JSON.stringify(await unclaimed.json()), /Claim \.gitmodules and vendor[\\/]+blitz first/u);
+  world.claimed.push(path.join(world.wrapper, ".gitmodules"), path.join(world.wrapper, "vendor", "blitz"));
+  const denied = await world.run(world.wrapper, add, gitApprovals("deny").ports);
+  assert.equal(await denied.text(), "The user did not let this thread change submodules.\n");
+  await assert.rejects(readFile(path.join(world.wrapper, ".gitmodules"), "utf8"));
+
+  const added = await (await world.run(world.wrapper, add)).text();
+  assert.match(added, /Propose \.gitmodules and vendor\/blitz/u);
+  assert.match(added, /wb git submodule sync vendor\/blitz/u);
+  assert.equal(await world.git(path.join(world.wrapper, "vendor", "blitz"), "rev-parse", "HEAD"), await world.git(world.upstream, "rev-parse", "HEAD"));
+  assert.equal(await world.git(world.wrapper, "config", "--file", ".gitmodules", "submodule.vendor/blitz.workbench-patch"), "vendor/patches/blitz.patch");
+  assert.equal(await world.git(world.wrapper, "config", "--file", ".gitmodules", "submodule.vendor/blitz.url"), world.upstream);
+});
+
+test("sync moves a patch-mode submodule onto the baseline its containing checkout records, and populates empty ones at their pins", async (context) => {
+  const world = await submoduleWorld(context);
+  const { nested, pin } = await world.recordBlitz(PATCHED_DOM);
+  const synced = await (await world.run(world.wrapper, { action: "submodule", operation: "sync" })).text();
+  assert.match(synced, /^blitz: Moved workbench\/patch/u);
+  assert.equal(await world.git(nested, "symbolic-ref", "HEAD"), "refs/heads/workbench/patch");
+  assert.equal(await world.git(nested, "rev-parse", "HEAD"), await deriveBaseline(new WorkbenchGitRepository(nested), pin, Buffer.from(PATCHED_DOM)));
+  assert.equal(await checkedOut(path.join(nested, "dom.rs")), "patched\n");
+  assert.equal(await (await world.run(world.wrapper, { action: "submodule", operation: "sync" })).text(), "blitz: already builds on its patch.\n");
+
+  // A fresh clone without its submodules gets them back at the recorded pin.
+  const copy = path.join(path.dirname(world.wrapper), "copy");
+  await world.git(path.dirname(world.wrapper), "clone", "-q", world.wrapper, copy);
+  const { asked, ports } = gitApprovals();
+  const populated = await (await world.run(copy, { action: "submodule", operation: "sync" }, ports)).text();
+  assert.deepEqual(asked.map(({ action, summary }) => ({ action, summary })), [{ action: "submodule", summary: "populate vendor/blitz from their urls" }]);
+  assert.match(populated, new RegExp(`blitz: populated at ${pin.slice(0, 12)}\\.\\nblitz: Moved workbench/patch`, "u"));
+  assert.equal(await checkedOut(path.join(copy, "vendor", "blitz", "dom.rs")), "patched\n");
+});
+
+test("updating a patch-mode pin carries the patch onto the new upstream commit and records both as a bump once applied", async (context) => {
+  const world = await submoduleWorld(context);
+  const { nested } = await world.recordBlitz(PATCHED_DOM);
+  await (await world.run(world.wrapper, { action: "submodule", operation: "sync" })).text();
+  await writeFile(path.join(world.upstream, "readme.md"), "two\n", "utf8");
+  await world.git(world.upstream, "add", "readme.md");
+  await world.git(world.upstream, "commit", "-q", "-m", "release two");
+  const next = await world.git(world.upstream, "rev-parse", "HEAD");
+
+  const started = await (await world.run(world.wrapper, { action: "submodule", operation: "update", path: "vendor/blitz", to: "main" })).text();
+  assert.match(started, /Ready: workbench\/patch moves/u);
+  const applied = await (await world.run(nested, { action: "integrate", operation: "apply" })).text();
+  assert.doesNotMatch(applied, /Warning/u);
+  assert.equal(await world.git(world.wrapper, "rev-parse", "HEAD:vendor/blitz"), next);
+  const patch = Buffer.from(await world.git(world.wrapper, "show", "HEAD:vendor/patches/blitz.patch") + "\n");
+  assert.equal(await world.git(nested, "rev-parse", "HEAD"), await deriveBaseline(new WorkbenchGitRepository(nested), next, patch));
+  assert.deepEqual([await checkedOut(path.join(nested, "dom.rs")), await checkedOut(path.join(nested, "readme.md"))], ["patched\n", "two\n"]);
+});
+
+test("removing a submodule refuses while it holds uncommitted work, then takes its checkout and section", async (context) => {
+  const world = await submoduleWorld(context);
+  const { nested } = await world.recordBlitz("");
+  world.claimed.push(path.join(world.wrapper, ".gitmodules"), nested);
+  await writeFile(path.join(nested, "dom.rs"), "edited\n", "utf8");
+  const refused = await world.run(world.wrapper, { action: "submodule", operation: "remove", path: "vendor/blitz" });
+  assert.match(JSON.stringify(await refused.json()), /Nothing removed: blitz has uncommitted changes/u);
+  await world.git(nested, "checkout", "--", "dom.rs");
+
+  const removed = await (await world.run(world.wrapper, { action: "submodule", operation: "remove", path: "vendor/blitz" })).text();
+  assert.match(removed, /vendor\/patches\/blitz\.patch is an ordinary file now/u);
+  await assert.rejects(readFile(path.join(nested, "dom.rs"), "utf8"));
+  await assert.rejects(readFile(path.join(world.wrapper, ".gitmodules"), "utf8"));
 });
 
 test("a failing sign-in wait report never fails the Git call", async (context) => {

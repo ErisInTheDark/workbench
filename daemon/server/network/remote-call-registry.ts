@@ -2,9 +2,11 @@
  * Exports:
  * - RemoteCallPorts: what this daemon's owners offer relayed calls; none of them can relay further.
  * - RemoteCallEntry/remoteCallRegistry: per call kind, how this daemon authorizes it against its own records and executes it;
- *   mirror commands need the folder grant and the caller's live replica there.
+ *   subagents reach a local caller's own nested folders without a grant; mirror commands need the folder grant and the
+ *   caller's live replica there.
  */
 import type { ProjectId, WorkbenchThreadId } from "workbench-shared/workbench/identity";
+import { isPathInside } from "../lib/comparable-path";
 import type {
   GitMirrorRemoveResult, GitMirrorShellResult, GitMirrorShellTail,
 } from "workbench-shared/workbench/git/git-mirror-contracts";
@@ -25,6 +27,10 @@ export interface RemoteCallPorts {
   /** This daemon's id; a child whose parent is local names no parent daemon. */
   selfDaemonId(): string | null;
   grants(caller: RemoteCaller): Promise<Grant[]>;
+  /** The root path of a nested folder (a commits-mode submodule) catalogued here; null for any other folder. */
+  nestedFolderRoot(projectId: ProjectId): Promise<string | null>;
+  /** Root paths of local thread `threadId`'s project; none for threads this daemon has not recorded. */
+  threadRoots(threadId: WorkbenchThreadId): Promise<string[]>;
   thread(threadId: WorkbenchThreadId): Promise<RemoteCallThread | null>;
   roster(threadId: WorkbenchThreadId): Promise<SiblingRosterEntry[]>;
   /** Whether `caller` is a child of local `parentThreadId` that lives on the caller's daemon. */
@@ -92,6 +98,15 @@ const data = (value: unknown): Ok => ({ kind: "ok", text: null, data: value as O
 
 async function grant(ports: RemoteCallPorts, caller: RemoteCaller, need: NetworkNeed, failure: string): Promise<Authorization> {
   return NetworkGrant.authorizes(await ports.grants(caller), caller, need) ? allowed : { allowed: false, need, failure };
+}
+
+/** Folders need a grant, except nested folders inside the roots of the calling thread's own project on this daemon. */
+async function folderAllowed(ports: RemoteCallPorts, caller: RemoteCaller, projectId: ProjectId): Promise<Authorization> {
+  if (caller.daemonId === ports.selfDaemonId()) {
+    const nested = await ports.nestedFolderRoot(projectId);
+    if (nested && (await ports.threadRoots(caller.threadId)).some(root => isPathInside(nested, root))) return allowed;
+  }
+  return await grant(ports, caller, { kind: "folder", projectId }, "This daemon has not granted you that folder.");
 }
 
 async function threadsGranted(ports: RemoteCallPorts, caller: RemoteCaller, threadIds: readonly WorkbenchThreadId[]) {
@@ -163,13 +178,11 @@ export const remoteCallRegistry: { [Kind in RemoteCall["kind"]]: RemoteCallEntry
     },
   },
   subagentProfiles: {
-    authorize: (ports, caller, call) => grant(ports, caller, { kind: "folder", projectId: call.projectId },
-      "This daemon has not granted you that folder."),
+    authorize: (ports, caller, call) => folderAllowed(ports, caller, call.projectId),
     execute: async (ports, _caller, call) => data(await ports.subagentProfiles(call.projectId)),
   },
   subagentCreate: {
-    authorize: (ports, caller, call) => grant(ports, caller, { kind: "folder", projectId: call.projectId },
-      "This daemon has not granted you that folder."),
+    authorize: (ports, caller, call) => folderAllowed(ports, caller, call.projectId),
     execute: async (ports, caller, call) => data(await ports.subagentCreate(caller, call)),
   },
   childRead: {

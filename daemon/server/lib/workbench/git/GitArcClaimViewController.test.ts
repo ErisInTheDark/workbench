@@ -2,7 +2,7 @@
  * Exports: none. Protect build views holding other owners at the caller's own baseline, views including the caller's
  * proposed or sealed work, the base view holding every
  * owner at HEAD (or at what an include shows in each owner's own view) with its owner listing, ref views holding the worktree's differences from a commit, and mirrors as
- * checkout-byte projections of synthetic Git trees.
+ * checkout-byte projections of synthetic Git trees, carrying submodule views at their own paths.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -183,19 +183,49 @@ test("mirror applies Git checkout filters to canonical tree blobs", async contex
   await fs.appendFile(exclude, "\nbuild-out/\n");
   const output = path.join(cwd, "build-out");
   const controller = new WorkbenchGitCheckpointController();
-  await controller.mirrorClaimView({
-    into: output,
-    paths: ["line-endings.txt"],
-    repoRoot: cwd,
-    tree,
-  });
+  const views = [{ repoRoot: cwd, tree }] as const;
+  await controller.mirrorClaimViews({ into: output, paths: ["line-endings.txt"], views });
 
   assert.deepEqual(await fs.readFile(path.join(output, "line-endings.txt")), Buffer.from("one\r\ntwo\r\n"));
-  assert.deepEqual(await controller.mirrorClaimView({
-    into: output,
-    paths: ["line-endings.txt"],
-    repoRoot: cwd,
-    tree,
-  }), { deleted: 0, written: 0 });
+  assert.deepEqual(await controller.mirrorClaimViews({ into: output, paths: ["line-endings.txt"], views }), [{ deleted: 0, written: 0 }]);
   assert.deepEqual(await fs.readFile(path.join(output, "line-endings.txt")), Buffer.from("one\r\ntwo\r\n"));
+});
+
+test("a mirror carries submodule views at their own paths, holding only the scoped paths inside them", async context => {
+  const fixture = await fixtures.copyFresh(CONTROLLER_BASE_FIXTURE);
+  context.after(() => fixture.dispose());
+  const cwd = fixture.root;
+  const repository = await WorkbenchGitRepository.open(cwd);
+  const inner = path.join(cwd, "public");
+  await repository.run(["init", "--quiet", inner]);
+  await repository.run(["-C", inner, "config", "core.autocrlf", "false"]);
+  await fs.mkdir(path.join(inner, "src"));
+  await fs.writeFile(path.join(cwd, "top.txt"), "top\n");
+  await fs.writeFile(path.join(inner, "src", "api.ts"), "api\n");
+  await fs.writeFile(path.join(inner, "src", "other.ts"), "other\n");
+  const submodule = await WorkbenchGitRepository.open(inner);
+  const outer = { repoRoot: cwd, tree: await repository.writeScopedWorktreeTree(["top.txt"]) };
+  const views = [outer, { repoRoot: inner, tree: await submodule.writeScopedWorktreeTree(["src/api.ts", "src/other.ts"], null) }] as const;
+  await fs.appendFile(path.resolve(cwd, (await repository.run(["rev-parse", "--git-path", "info/exclude"])).trim()), "\nbuild-out/\n");
+  const output = path.join(cwd, "build-out");
+  const mirrored = async (file: string) => await fs.readFile(path.join(output, file), "utf8").catch(() => null);
+  const controller = new WorkbenchGitCheckpointController();
+
+  // A path naming the submodule's folder takes all of it.
+  assert.deepEqual(await controller.mirrorClaimViews({ into: output, paths: ["top.txt", "public"], views }), [
+    { deleted: 0, written: 1 }, { deleted: 0, written: 2 },
+  ]);
+  assert.deepEqual(await Promise.all(["top.txt", "public/src/api.ts", "public/src/other.ts"].map(mirrored)), ["top\n", "api\n", "other\n"]);
+  // Its view drops other.ts, which leaves only once a path reaches it.
+  const narrowed = [outer, { repoRoot: inner, tree: await submodule.writeScopedWorktreeTree(["src/api.ts"], null) }] as const;
+  for (const paths of [["top.txt"], ["public/src/api.ts"]]) {
+    assert.deepEqual(await controller.mirrorClaimViews({ into: output, paths, views: narrowed }), [
+      { deleted: 0, written: 0 }, { deleted: 0, written: 0 },
+    ]);
+    assert.equal(await mirrored("public/src/other.ts"), "other\n");
+  }
+  assert.deepEqual(await controller.mirrorClaimViews({ into: output, paths: ["public/src"], views: narrowed }), [
+    { deleted: 0, written: 0 }, { deleted: 1, written: 0 },
+  ]);
+  assert.deepEqual(await Promise.all(["top.txt", "public/src/api.ts", "public/src/other.ts"].map(mirrored)), ["top\n", "api\n", null]);
 });

@@ -2,7 +2,8 @@
  * Exports:
  * - GitPeerCloneRefusedError/GIT_PEER_CLONE_REFUSED: a folder that cannot be copied yet, and the error name callers match.
  * - default WorkbenchGitPeerClone: both sides of copying a checkout into a new folder: open the sender's manifest and
- *   bundle (giving an origin-less repository its portable identity first), and populate a fresh folder from them.
+ *   bundle (giving an origin-less repository its portable identity first), and populate a fresh folder from them, or
+ *   both at once for a sender on this daemon.
  */
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -86,5 +87,19 @@ export default class WorkbenchGitPeerClone {
     if ((await repository.run(["rev-parse", "HEAD"])).trim() !== commit) {
       throw new Error("The copied checkout does not match the sender's HEAD.");
     }
+  }
+
+  /** Both sides at once, for a sender on this daemon: copies `sender` into the new empty folder `projectPath`. */
+  static async copyLocal(sender: WorkbenchGitRepository, projectPath: string, signal: AbortSignal) {
+    const cancellation = new AbortController();
+    const linked = AbortSignal.any([signal, cancellation.signal]);
+    const { manifest, identified, bundle, done } = await WorkbenchGitPeerClone.open(sender, linked);
+    try {
+      await Promise.all([WorkbenchGitPeerClone.populate(projectPath, manifest, bundle, linked), done]);
+    } finally {
+      // A receiver that failed early leaves the sender's bundle unread; stop it.
+      cancellation.abort();
+    }
+    return { manifest, identified };
   }
 }

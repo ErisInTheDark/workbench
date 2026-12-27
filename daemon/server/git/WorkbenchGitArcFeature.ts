@@ -1648,15 +1648,15 @@ export default class WorkbenchGitArcFeature {
     }), ARC_HELD_FRAME_TYPE);
   }
 
-  /** Mirroring copies an immutable view tree into an ignored folder, so it runs after the Git gate is released. */
+  /**
+   * Mirroring copies immutable view trees into an ignored folder, so it runs after the Git gate is released: the first
+   * view's repository holds the folder, and the submodule views after it mirror at their own paths inside it.
+   */
   private async mirrorView(views: GitArcClaimViewResult, into: string, paths: string[], signal: AbortSignal): Promise<GitArcClaimViewResult> {
-    const [view, ...others] = views.repositories;
-    if (!view || others.length) {
-      throw new Error("A mirror directory holds one repository's view; this workspace spans several repositories.");
-    }
-    return {
-      repositories: [{ ...view, ...await this.controller.mirrorClaimView({ into, paths, repoRoot: view.repoRoot, signal, tree: view.tree }) }],
-    };
+    const [holding, ...submodules] = views.repositories;
+    if (!holding) throw new Error("A mirror needs a repository's view.");
+    const counts = await this.controller.mirrorClaimViews({ into, paths, signal, views: [holding, ...submodules] });
+    return { repositories: views.repositories.map((view, index) => ({ ...view, ...counts[index] })) };
   }
 
   /**

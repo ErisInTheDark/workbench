@@ -58,7 +58,7 @@ function location(target: GitPeerLocation, hostname: string, rootPath = `/${host
 }
 
 const desktopCopy = { daemonId: desktop, projectId: ProjectIdSchema.parse("desktop-copy") };
-type TransferPort = Omit<ConstructorParameters<typeof WorkbenchGitPeerSync>[0]["relay"], "clone" | "sendArc" | "sendMirror">;
+type TransferPort = Omit<ConstructorParameters<typeof WorkbenchGitPeerSync>[0]["relay"], "clone" | "cloneInto" | "sendArc" | "sendMirror">;
 
 function harness(transferRelay?: ConstructorParameters<typeof WorkbenchGitPeerSync>[0]["relay"], sameDevice = false) {
   const positions = new Map<string, GitBranchPosition>();
@@ -103,6 +103,7 @@ function harness(transferRelay?: ConstructorParameters<typeof WorkbenchGitPeerSy
       integrate: async () => ({ kind: "current" }),
       inspect: async () => ({ head: sha("a"), incoming: sha("b"), ahead: 1, behind: 1 }),
       clone: async () => ({ accepted: false, reason: "exists" }),
+      cloneInto: async () => assert.fail("no folder copy here"),
       sendArc: async () => assert.fail("no arc transfer here"),
       sendMirror: async () => assert.fail("no mirror here"),
     },
@@ -211,6 +212,7 @@ async function checkouts(t: test.TestContext) {
     const h = harness({
       fetch: (...args) => port.fetch(...args), inspect: (...args) => port.inspect(...args),
       integrate: (...args) => port.integrate(...args), clone: (...args) => relay.clone(...args),
+      cloneInto: (...args) => relay.cloneInto(...args),
       sendArc: (...args) => relay.sendArc(...args), sendMirror: (...args) => relay.sendMirror(...args),
     });
     h.sync.observe(own, () => undefined);
