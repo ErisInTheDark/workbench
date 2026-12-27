@@ -19,7 +19,6 @@ const PREVIEW_SKILL = { skillName: "preview", skillPath: "vis-preview" };
 let instances = 0;
 
 export default class StaticSkillMcpMatchers implements SkillMcpMatchers {
-  // dxlint-ignore es-no-useless-assignment -- value read in key, dxlint #779
   readonly key = `vis-preview:${++instances}`;
   readonly #matchers: readonly SkillMcpMatcherFunction[];
   #failures: readonly string[] = [];

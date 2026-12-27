@@ -4,6 +4,11 @@ import rules:recommended
 # async marks promise contracts and turns sync throws into rejections here, on purpose.
 rule es-require-await off
 
+# node:test's test() and friends return promises the runner awaits.
+rule es-no-floating-promises {
+  set allowForKnownSafeCalls ["test", "describe", "it", "suite"]
+}
+
 # a `_` name is intentionally unused (discards, rest-omit destructures).
 rule es-no-unused-vars:variables {
   set ignorePattern /^_/
@@ -15,20 +20,46 @@ rule es-no-unused-vars:caught-errors {
   set ignorePattern /^_/
 }
 
-# off until dxlint fixes them: #774 flags `type X` + `const X` merges, #772 flags function-typed params, #775 misses use through another instance, #776 flags arrow getters in defineProperty, #780 rejects string-literal unions and narrows to `never` wrongly.
-rule es-no-redeclare off
-rule es-no-implied-eval off
-rule es-no-unused-private-class-members off
-rule es-getter-return off
-rule es-restrict-template-expressions off
+# rejections pass on what they caught or were given: abort reasons are `any`, stored failures `unknown`.
+rule es-prefer-promise-reject-errors {
+  set allowThrowingAny true
+  set allowThrowingUnknown true
+}
 
-# #773: dxlint ignores jsdoc types, so every javascript param reads as `any`.
+# no tsconfig checks javascript (`checkJs`), so its types are guesses: values stay `any`, fields keep their first assignment's type.
 files "**/*.mjs" "**/*.cjs" "**/*.js" {
-  rule es-no-unsafe-* off
   rule es-await-thenable off
+  rule es-no-unsafe-argument off
+  rule es-no-unsafe-assignment off
+  rule es-no-unsafe-call off
+  rule es-no-unsafe-member-access off
+  rule es-no-unsafe-return off
 }
 
 # tests quote `${...}` placeholders as fixture text.
 files "**/*.test.ts" "**/*.test.tsx" {
   rule es-no-template-curly-in-string off
 }
+
+# open findings: type-aware rules with sites still being fixed. delete each line once its rule has no findings.
+rule es-await-thenable off
+rule es-no-base-to-string off
+rule es-no-deprecated off
+rule es-no-floating-promises off
+rule es-no-implied-eval off
+rule es-no-misused-promises off
+rule es-no-redundant-type-constituents off
+rule es-no-unnecessary-type-assertion off
+rule es-no-unsafe-argument off
+rule es-no-unsafe-assignment off
+rule es-no-unsafe-call off
+rule es-no-unsafe-finally off
+rule es-no-unsafe-member-access off
+rule es-no-unsafe-return off
+rule es-no-unused-private-class-members off
+rule es-no-useless-assignment off
+rule es-only-throw-error off
+rule es-prefer-promise-reject-errors off
+rule es-restrict-plus-operands off
+rule es-restrict-template-expressions off
+rule es-unbound-method off

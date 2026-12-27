@@ -98,7 +98,6 @@ export async function resolveNativeReference(owners: NativeThreadStateIdentityOw
     ]));
     const detail = (cause instanceof Error ? cause.message : "Identity lookup failed")
       .replace(/\p{Cc}/gu, "").slice(0, 500);
-    // dxlint-ignore es-preserve-caught-error -- dxlint #775 shorthand
     throw new Error(`Thread identity projection ${JSON.stringify(context)}: ${detail}`, { cause });
   }
 }

@@ -1,4 +1,4 @@
-# node globals for javascript files; dxlint knows only ecmascript builtins (request #771, drop this once it ships an environment).
+# node globals for javascript files: no tsconfig checks them (`checkJs`), so dxlint can't take globals from @types/node.
 language .js {
   set globals {
     AbortController: "readonly", AbortSignal: "readonly", Buffer: "readonly", DOMException: "readonly",

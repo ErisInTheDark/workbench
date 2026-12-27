@@ -111,7 +111,6 @@ test("a home move takes a folder member out of its folder, and lands only once t
   const entries = [sidebarThread(0, { metadata: pinned }), sidebarThread(1), sidebarThread(2), sidebarThread(3)];
   const [first, second, third, fourth] = entries.map(sidebarKey) as [string, string, string, string];
   const listed = sidebarListing(entries);
-  // dxlint-ignore es-no-unnecessary-type-assertion -- tsc needs it, dxlint #779
   const listing = { ...listed, placement: { ...listed.placement!, homeFolders: [
     { folderId: "00000000-0000-4000-8000-0000000000f1", title: "Folder", keys: [second, third, fourth] },
   ] } } as WorkbenchThreadListing;
