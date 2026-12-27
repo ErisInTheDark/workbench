@@ -180,7 +180,7 @@ async function checkouts(t: test.TestContext) {
       rediscover: async rootPath => { rediscovered.push(rootPath); },
       authorizeArcSender: async caller => arcGrants.has(`${caller.daemonId}/${caller.threadId}`),
       mirrors: mirrors.get(id)!,
-      log: entry => assert.fail(entry.subject),
+      log: entry => assert.fail(`${entry.subject}: ${String(entry.error ?? entry.detail ?? "")}`),
     });
     const http = createServer((request, response) => {
       const routed = new URL(request.url!, "http://localhost");

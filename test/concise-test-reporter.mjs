@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - default conciseTestReporter: report each failure once and slow tests; fail the run on uncaptured output.
+ * - default conciseTestReporter: report each failure once with its file's diagnostics, and slow tests; fail the run on
+ *   uncaptured output.
  */
 import { inspect } from "node:util";
 import { stripTerminalStyle } from "../shared/process/terminal-style.ts";
@@ -25,6 +26,8 @@ function testName(data) {
 }
 
 const STACK_FRAME = /^\s+at /u;
+/** The counts node closes every run with. */
+const RUN_SUMMARY = /^(tests|suites|pass|fail|cancelled|skipped|todo|duration_ms) \d+(\.\d+)?$/u;
 
 function messageLocation(location) {
   return typeof location?.file === "string" ? `${location.file}:${location.line}:${location.column}: ` : "";
@@ -89,8 +92,16 @@ export default async function* conciseTestReporter(source) {
   const slow = [];
   /** A shared failure, such as a failed before hook, fails every test with the same text: its details print once. */
   const reported = new Map();
+  /** Diagnostics held per file until it fails; null once it has, so later ones print at once. */
+  const diagnosticsByFile = new Map();
   const counts = { fail: 0, pass: 0, skip: 0, tests: 0 };
   let failureCharacters = 0;
+  const diagnostic = (file, message) => {
+    const bounded = boundedFailure(message, FAILURE_TOTAL_LIMIT - failureCharacters);
+    failureCharacters += bounded.text.length;
+    const truncation = bounded.omitted > 0 ? `\n[truncated ${bounded.omitted} diagnostic characters]` : "";
+    return `DIAGNOSTIC ${file}\n${stripTerminalStyle(bounded.text)}${truncation}\n`;
+  };
   let omittedNoiseCharacters = 0;
   let omittedNoiseEntries = 0;
   let noiseCharacters = 0;
@@ -118,9 +129,18 @@ export default async function* conciseTestReporter(source) {
           const truncation = bounded.omitted > 0 ? `\n[truncated ${bounded.omitted} failure characters]` : "";
           yield `${header}${bounded.text}${truncation}\n`;
         }
+        // A passing file's diagnostics are its own reports; a failing file's may be the only account of why it failed.
+        for (const message of diagnosticsByFile.get(location(data)) ?? []) yield diagnostic(location(data), message);
+        diagnosticsByFile.set(location(data), null);
       } else if (data.skip !== undefined || data.todo !== undefined) counts.skip += 1;
       else counts.pass += 1;
       if (activeByFile.get(location(data)) === testName(data)) activeByFile.delete(location(data));
+    }
+    // Node reports errors raised after a test ended only as diagnostics; the file then fails with no detail of its own.
+    if (event.type === "test:diagnostic" && !RUN_SUMMARY.test(String(data.message ?? ""))) {
+      const pending = diagnosticsByFile.get(location(data));
+      if (pending === null) yield diagnostic(location(data), data.message);
+      else diagnosticsByFile.set(location(data), [...pending ?? [], data.message]);
     }
     if (event.type === "test:stdout" || event.type === "test:stderr") {
       if (String(data.message ?? "").length > 0) hasOutput = true;

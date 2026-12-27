@@ -1,5 +1,6 @@
 /*
- * No exports. Tests protect process-level failure for uncaptured test output, failures reported once and concise build failures.
+ * No exports. Tests protect process-level failure for uncaptured test output, failures reported once, concise build
+ * failures and errors raised after a test ended.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -98,17 +99,19 @@ test("a bundler build failure reports one line per error and note, without its s
 
 for (const scenario of [
   { name: "silent passing tests", body: "", succeeds: true },
+  { name: "passing tests reporting diagnostics", body: "context.diagnostic('quiet sentinel');", succeeds: true },
   { name: "uncaptured stdout", body: "process.stdout.write('stdout sentinel\\n');", succeeds: false },
   { name: "uncaptured stderr", body: "process.stderr.write('stderr sentinel\\n');", succeeds: false },
   { name: "ordinary assertion failures", body: "throw new Error('assertion sentinel');", succeeds: false },
   { name: "output beyond the display budget", body: "process.stdout.write('x'.repeat(20_000));", succeeds: false },
+  { name: "errors after a test ended", body: "setImmediate(() => { throw new Error('late sentinel'); });", succeeds: false },
 ]) {
   test(`reporter preserves the exit outcome for ${scenario.name}`, async context => {
     const temporary = await WorkbenchTemporaryDirectory.create("workbench-noise-reporter-");
     const directory = temporary.path;
     context.after(() => temporary.dispose());
     const fixture = path.join(directory, "fixture.test.mjs");
-    await writeFile(fixture, `import test from 'node:test';\ntest('fixture', () => { ${scenario.body} });\n`);
+    await writeFile(fixture, `import test from 'node:test';\ntest('fixture', (context) => { ${scenario.body} });\n`);
     let succeeded = true;
     let output: string;
     try {
@@ -125,5 +128,7 @@ for (const scenario of [
     if (scenario.name === "uncaptured stdout") assert.ok(output.includes("stdout sentinel"));
     if (scenario.name === "uncaptured stderr") assert.ok(output.includes("stderr sentinel"));
     if (scenario.name === "ordinary assertion failures") assert.ok(output.includes("assertion sentinel"));
+    if (scenario.name === "errors after a test ended") assert.ok(output.includes("late sentinel"), output);
+    if (scenario.succeeds) assert.doesNotMatch(output, /DIAGNOSTIC |quiet sentinel/u, "passing files report no diagnostics");
   });
 }
