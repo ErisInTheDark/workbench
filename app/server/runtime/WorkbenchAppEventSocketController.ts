@@ -3,14 +3,16 @@
  * - default WorkbenchAppEventSocketController: own reloadable app event sockets, grants, delivery, browser request cancellation, bounded traffic logs
  *   grouped by the threads frames are about and what they meant (heartbeats left out, app-state writes as one line with
  *   their reply and echo; else named by the event each frame carries; routine windows roll into one line a minute), RPCs
- *   still running after 2s and their totals, and socket spy recording.
+ *   still running after 2s and their totals (named by the daemon method, target and id), and socket spy recording.
  */
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, WebSocket } from "ws";
 import type WorkbenchProcessLogger from "workbench-shared/process/WorkbenchProcessLogger";
 import { WORKBENCH_APP_NETWORK_SOCKET_PATH } from "workbench-shared/http/workbench-app-events";
-import { WorkbenchAppRpcRequestSchema, WorkbenchAppRuntimeResponseSchema } from "workbench-shared/http/workbench-app-rpc";
+import {
+  WorkbenchAppRpcRequestSchema, WorkbenchAppRuntimeResponseSchema, type WorkbenchAppRpcRequest,
+} from "workbench-shared/http/workbench-app-rpc";
 import type { WorkspaceObservationDelta } from "workbench-shared/workbench/workspace/workspace-observation";
 import { describeObservationDelta, observationDeltaSubjects } from "workbench-shared/workbench/workspace/observation-patch";
 import { observationDeltaCause } from "workbench-shared/workbench/workspace/observation-delta-cause";
@@ -62,8 +64,8 @@ function boundedSocketError(error: Error) {
   return error.message.replace(/\p{Cc}/gu, "").slice(0, 300);
 }
 
-const shortThread = (value: unknown) => typeof value === "string" && value
-  ? ` thread=${value.replace(/[^\w-]/gu, "").slice(0, 8)}` : "";
+const shortRef = (label: "thread" | "daemon", value: unknown) => typeof value === "string" && value
+  ? ` ${label}=${value.replace(/[^\w-]/gu, "").slice(0, 8)}` : "";
 
 /** Traffic logs name the event a frame carries, never its payload values. */
 function describeFrame(frame: Frame): string {
@@ -72,14 +74,36 @@ function describeFrame(frame: Frame): string {
       return `workspace ${frame.delta.kind} ${describeObservationDelta(frame.delta.delta)}`;
     case "threadEvent": {
       const params = frame.notification.params as { threadId?: unknown } | undefined;
-      return `threadEvent ${frame.harness}:${frame.notification.method.slice(0, 80)}${shortThread(params?.threadId)}`;
+      return `threadEvent ${frame.harness}:${frame.notification.method.slice(0, 80)}${shortRef("thread", params?.threadId)}`;
     }
     case "transcriptSnapshot":
     case "transcriptStream":
-      return `${frame.kind}${shortThread((frame.data as { threadId?: unknown }).threadId)}`;
+      return `${frame.kind}${shortRef("thread", (frame.data as { threadId?: unknown }).threadId)}`;
     default:
       return frame.kind;
   }
+}
+
+/** What an RPC asks for and where; the `workspace/command` envelope says nothing, so its daemon method stands in. */
+function describeAppRpcCall(input: WorkbenchAppRpcRequest) {
+  switch (input.method) {
+    case "workspace/command": {
+      const { method, params, scope } = input.params;
+      return method + shortRef("thread", params.threadId)
+        + (scope?.kind === "thread" ? shortRef("thread", scope.threadId)
+          : scope?.kind === "folder" ? shortRef("daemon", scope.location.daemonId)
+            : scope?.kind === "installation" ? shortRef("daemon", scope.daemonId) : "");
+    }
+    case "workspace/thread/action": return `${input.method} ${input.params.intent.kind}${shortRef("thread", input.params.threadId)}`;
+    case "workspace/transcript": return `${input.method} ${input.params.kind}`;
+    case "workspace/layout": return `${input.method} ${input.params.action}`;
+    default: return input.method;
+  }
+}
+
+/** One subject for an RPC's pending, ok and failed lines, so concurrent calls can be told apart. */
+function describeAppRpc(input: WorkbenchAppRpcRequest) {
+  return `app RPC ${describeAppRpcCall(input)} #${input.id}`;
 }
 
 type FrameSubject = {
@@ -350,7 +374,8 @@ export default class WorkbenchAppEventSocketController {
         return;
       }
       let cancelled = false;
-      const timing = startPendingLog({ source: "WS", subject: `app RPC ${input.method}`, log: entry => this.options.logger.log("app", entry) });
+      const subject = describeAppRpc(input);
+      const timing = startPendingLog({ source: "WS", subject, log: entry => this.options.logger.log("app", entry) });
       const operation = inflight.run(input.id, async signal => {
         signal.addEventListener("abort", () => { cancelled = true; }, { once: true });
         if (!this.options.routes.admitSocket(request)) throw new Error("App network grant was revoked.");
@@ -464,8 +489,7 @@ export default class WorkbenchAppEventSocketController {
         timing.finish("failed");
         const message = error instanceof Error ? boundedSocketError(error) : "Unknown app request failure.";
         // The browser asked for this; it is not a failure worth logging.
-        const subject = input.method === "workspace/command" ? `${input.method} ${input.params.method}` : input.method;
-        if (!cancelled) this.options.logger.log("app", { source: "WS", subject: `app RPC ${subject}`, status: "failed", error: message });
+        if (!cancelled) this.options.logger.log("app", { source: "WS", subject, status: "failed", error: message });
         send({ id: input.id, error: { ...readAppRpcFailure(error), message } }, input.method);
       });
       this.pendingRequests.add(operation);
