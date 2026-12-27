@@ -17,7 +17,7 @@
  * - GitArcRestackEditsSchema/GitArcRestackEdits: drops, path strips and folds one restack applies together, optionally partially or as a dry run.
  * - GitArcClaimViewSchema/GitArcClaimView/GitArcClaimViewResultSchema/GitArcClaimViewResult: per-repository build view tree, held owners and mirror counts.
  * - GitArcHeldPathsSchema/GitArcHeldPaths/GitArcHeldPathsResultSchema/GitArcHeldPathsResult: per-repository held owners, the baseline tree holding their view bytes, those bytes on request, and the write stamps that change when those claims may.
- * - GitArcViewSchema/GitArcView/GitArcViewsResultSchema/GitArcViewsResult: threads with live claims, each a selectable view, with its parent.
+ * - GitArcViewSchema/GitArcView/GitArcViewsResultSchema/GitArcViewsResult: claim holders and every unsettled thread, each a selectable view, with its parent.
  * - GitArcClaimCheckPathSchema/GitArcClaimCheckPath/GitArcClaimCheckResultSchema/GitArcClaimCheckResult: per-path claim state for tools writing from an agent shell, plus any denial.
  * - GitCheckpointProposalSchema/GitCheckpointProposal: durable proposal presentation.
  * - GitArcProposalCommitEntry: one proposal's commit choices inside a batched acceptance.
@@ -538,7 +538,7 @@ export const GitArcHeldPathsResultSchema = z.object({
 export type GitArcHeldPathsResult = z.infer<typeof GitArcHeldPathsResultSchema>;
 
 export const GitArcViewSchema = z.object({
-  /** Files this thread's live claims hold back from every other view. */
+  /** Files this thread's live claims hold back from every other view; 0 for an unsettled thread between arcs. */
   heldPaths: z.number().int().nonnegative(),
   intent: z.string().nullable(),
   /** The parent of a subagent thread, so pickers can nest it; null for top-level threads. */

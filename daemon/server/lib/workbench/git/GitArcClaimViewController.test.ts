@@ -83,7 +83,7 @@ test("a view including proposed work holds the caller's claims at its sealed lay
   await assert.rejects(stacked("four.txt"), "an unproposed new file stays out of the view");
 });
 
-test("the base view holds every live owner at plain HEAD and lists exactly those owners", async context => {
+test("the base view holds every live owner at plain HEAD; the listing names every arc, claimless ones holding nothing", async context => {
   const fixture = await fixtures.copyFresh(STACK_OPERATIONS_FIXTURE);
   context.after(() => fixture.dispose());
   const controller = new WorkbenchGitCheckpointController();
@@ -106,6 +106,7 @@ test("the base view holds every live owner at plain HEAD and lists exactly those
   assert.deepEqual(views.sort((left, right) => left.threadId.localeCompare(right.threadId)), [
     { heldPaths: 1, intent: "other work", threadId: "other" },
     { heldPaths: 1, intent: "stacked work", threadId: "owner" },
+    { heldPaths: 0, intent: "later work", threadId: "planner" },
   ]);
 });
 

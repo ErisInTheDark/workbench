@@ -4,7 +4,9 @@
  * - WorkbenchThreadStateControllerOptions: catalogue, persistence and lifecycle ports.
  * - WorkbenchThreadReconciliationFailure: bounded provider reconciliation failure.
  * - WorkbenchThreadGitArcSnapshot: project Git arc projection.
- * - WorkbenchThreadClaimContext: thread-owned claim context. * - WorkbenchObservedLifecycleEvent: identity-owned provider lifecycle input.
+ * - WorkbenchThreadClaimContext: thread-owned claim context.
+ * - WorkbenchUnsettledThread: an unsettled thread's id, title and parent, for listings beyond claim holders.
+ * - WorkbenchObservedLifecycleEvent: identity-owned provider lifecycle input.
  * - default WorkbenchThreadStateController: coordinate admission, provider observation, cross-project operations, publication (with live
  *   long-wait and MCP-event listening projections), owned project stores, project-merge absorption, and on-demand accepted-commit refs and details.
  */
@@ -274,6 +276,10 @@ export interface WorkbenchThreadClaimContext {
   /** A subagent's parent; null for top-level threads. */
   parentThreadId: WorkbenchThreadId | null;
   title: string;
+}
+
+export interface WorkbenchUnsettledThread extends Omit<WorkbenchThreadClaimContext, "lifecycle"> {
+  threadId: WorkbenchThreadId;
 }
 
 type WorkbenchThreadProfileSlot = Extract<WorkbenchComposerProfileSlot, { kind: "thread" }>;
@@ -1551,6 +1557,14 @@ export default class WorkbenchThreadStateController {
       parentThreadId: storedEntry.entryKind === "subagent" ? storedEntry.parentThreadId : null,
       title: entry?.title ?? storedEntry.title.trim(),
     };
+  }
+
+  /** The project's unsettled top-level threads and subagents, whether or not they have a Git arc. */
+  async listUnsettledThreads(projectId: ProjectId): Promise<WorkbenchUnsettledThread[]> {
+    const state = await this.getProject(projectId);
+    return [...state.entries.values()].flatMap(entry => entry.entryKind === "draft" || entry.lifecycle.settled ? [] : [{
+      parentThreadId: entry.entryKind === "subagent" ? entry.parentThreadId : null, threadId: entry.threadId, title: entry.title,
+    }]);
   }
 
   async publishGitArcAcceptance(

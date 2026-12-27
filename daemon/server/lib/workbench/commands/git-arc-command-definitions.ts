@@ -861,7 +861,7 @@ const held = defineWorkbenchAgentCommand({
 });
 
 const views = defineWorkbenchAgentCommand({
-  description: "Print JSON with `views`: each thread whose live claims other views hold, with `threadId`, `title`, `intent`, `heldPaths` (files held) and `parentThreadId` (a subagent's parent, else null). Pass a listed id to `tree` or `held` `--view` to read that thread's view. Needs no caller.",
+  description: "Print JSON with `views`: claim holders first, then every other unsettled thread of the folder, with `threadId`, `title`, `intent`, `heldPaths` (files held) and `parentThreadId` (a subagent's parent, else null). Pass a listed id to `tree` or `held` `--view` to read that thread's view. Needs no caller.",
   effects: { idempotent: true, readOnly: true },
   forTools: true,
   helpGroups: ["git-arc"],

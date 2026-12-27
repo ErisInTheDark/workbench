@@ -107,6 +107,7 @@ test("Git arc mutations and state callbacks share the canonical Workbench owner"
   const feature = new WorkbenchGitArcFeature({
     identities: owners.threads,
     getThreadCreatedAt: async () => 1,
+    listUnsettledThreads: async () => [],
     getThreadClaimContext: async (_projectId, threadId) => {
       contexts.push(threadId);
       return threadId === parent.threadId

@@ -7,8 +7,8 @@
  *   ids are unchanged once Git arc state is on); list just those held paths
  *   and the baseline holding their view bytes without walking the worktree; read those bytes as a checkout writes
  *   them from the shared checkout cache, only where they differ from the caller's disk when it sends digests; list a ref
- *   view's held paths (everywhere the worktree differs from a commit, at that commit); list the
- *   owners whose claims views hold; and mirror selected paths of a view into an ignored directory, checking out only
+ *   view's held paths (everywhere the worktree differs from a commit, at that commit); list every registered
+ *   owner with what its claims hold; and mirror selected paths of a view into an ignored directory, checking out only
  *   files whose content differs and removing only files its own record says it wrote. A null owner is the base view:
  *   every live owner held at plain HEAD, or with a non-live include at what that include shows in each owner's own
  *   view. All stop once the caller's signal aborts.
@@ -277,7 +277,7 @@ export default class GitArcClaimViewController {
     });
   }
 
-  /** Every owner whose live claims other views hold, with how many files those claims cover. */
+  /** Every registered owner with its intent and how many files its live claims hold back from other views (0 without claims). */
   async listViews(input: { cwd: string; signal?: AbortSignal }) {
     return await GitObjectReadSession.run(async () => {
       input.signal?.throwIfAborted();
@@ -286,10 +286,7 @@ export default class GitArcClaimViewController {
         repository.headOrNull(),
         new GitArcRegistry(repository, this.resolveThreadIdentity).list(),
       ]);
-      const owners = entries.flatMap(entry => {
-        const claimed = heldClaimsOf(entry);
-        return claimed.length ? [{ claimed, intent: entry.intentName || null, threadId: entry.threadId }] : [];
-      });
+      const owners = entries.map(entry => ({ claimed: heldClaimsOf(entry), intent: entry.intentName || null, threadId: entry.threadId }));
       input.signal?.throwIfAborted();
       const held = new Map((await this.heldFiles(repository, head, owners, null)).map(({ paths, threadId }) => [threadId, paths.length]));
       return owners.map(({ intent, threadId }) => ({ heldPaths: held.get(threadId) ?? 0, intent, threadId }));

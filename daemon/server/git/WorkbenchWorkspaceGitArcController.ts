@@ -2,7 +2,7 @@
  * Exports:
  * - WorkspaceGitArcMemberError: preserve failed/completed member facts around the original failure.
  * - GitArcStackFamily: a thread's same-folder parent and children, whose pending stacks it shares.
- * - default WorkbenchWorkspaceGitArcController: aggregate status, recovery, stack layers and paged diffs; route mutations, process documents, settlement parking, saved-work eviction, history retention and durable-commit time reads; admit agent file changes; report per-path claim states for shell tools; read build views as a thread or as nobody, and list the threads whose claims they hold.
+ * - default WorkbenchWorkspaceGitArcController: aggregate status, recovery, stack layers and paged diffs; route mutations, process documents, settlement parking, saved-work eviction, history retention and durable-commit time reads; admit agent file changes; report per-path claim states for shell tools; read build views as a thread or as nobody, and list registered owners with the files their claims hold.
  * - WorkspaceGitArcMemberState: active repository plus root identity.
  * - WorkspaceGitArcLifecycleState: workspace lifecycle projection.
  * - WorkspaceGitArcPlanMemberState: planned repository plus root identity.
@@ -699,7 +699,7 @@ export default class WorkbenchWorkspaceGitArcController {
     return { repositories: values.map(({ result }) => result) };
   }
 
-  /** Owners whose live claims any primary member's views hold, merged across members. */
+  /** Every primary member's registered owners with the files their live claims hold, merged across members. */
   async listViews(project: AgentEndpointProjectResolution, options: { signal?: AbortSignal } = {}) {
     const members = await this.joinedMembers(await this.resolveRepoMembers(project), null);
     const values = await this.runMembers(members, async member => await this.local.listViews({ cwd: member.repoRoot, signal: options.signal }), undefined, "read");

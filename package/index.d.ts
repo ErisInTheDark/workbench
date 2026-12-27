@@ -8,7 +8,7 @@
  * - WorkbenchArcTree/WorkbenchArcTreeOptions/WorkbenchArcTreeRepository/WorkbenchArcTreeNodeEnvironmentOptions/WorkbenchArcTreeView/
  *   WorkbenchArcTreeViewsOptions/WorkbenchArcTreeViewEntry: arc tree types.
  * - arcTree: the worktree as the calling agent thread (or a chosen view) builds it, or the plain filesystem outside agent threads.
- * - arcTreeViews: the threads whose views `arcTree` can load by `view`, from any process.
+ * - arcTreeViews: claim holders and every unsettled thread, whose views `arcTree` can load by `view`, from any process.
  */
 import type WorkbenchArcTree from "./WorkbenchArcTree.mjs";
 import type { WorkbenchArcTreeOptions, WorkbenchArcTreeViewEntry, WorkbenchArcTreeViewsOptions } from "./WorkbenchArcTree.mjs";
@@ -84,5 +84,5 @@ export function config(options?: WorkbenchConfigOptions): Promise<WorkbenchConfi
  */
 export function arcTree(options?: WorkbenchArcTreeOptions): Promise<WorkbenchArcTree>;
 
-/** Threads whose views `arcTree` loads by `view: { threadId }`; works outside agent threads. */
+/** Claim holders, then every unsettled thread, whose views `arcTree` loads by `view: { threadId }`; works outside agent threads. */
 export function arcTreeViews(options?: WorkbenchArcTreeViewsOptions): Promise<WorkbenchArcTreeViewEntry[]>;

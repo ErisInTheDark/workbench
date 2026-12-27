@@ -122,6 +122,7 @@ export default class WorkbenchCoreGitFeature {
       getThreadClaimContext: async (projectId, threadId) => (
         await requireThreadState("ownership").getThreadClaimContext(projectId, threadId)
       ),
+      listUnsettledThreads: async projectId => await requireThreadState("view listing").listUnsettledThreads(projectId),
       publishGitArcAcceptance: async (projectId, threadId, acceptance) => {
         await ports.publishThreadState(async state => {
           await state.controller.publishGitArcAcceptance(projectId, threadId, acceptance);

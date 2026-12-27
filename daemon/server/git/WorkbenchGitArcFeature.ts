@@ -70,7 +70,7 @@ import type WorkbenchThreadTransitionCoordinator from "../turn/WorkbenchThreadTr
 import type { createWorktreeGitTransitions } from "./worktree-git-transitions";
 import type { AgentEndpointProjectResolution } from "../lib/workbench/project/agent-endpoint-project";
 import type { ResolvedProject } from "../lib/project";
-import type { WorkbenchThreadClaimContext } from "../thread/WorkbenchThreadStateController";
+import type { WorkbenchThreadClaimContext, WorkbenchUnsettledThread } from "../thread/WorkbenchThreadStateController";
 import type { WorkbenchGitClaimSnapshot } from "../stats/git-claim-observation";
 import WorkbenchWorkspaceGitArcController, { WorkspaceGitArcMemberError, type GitArcStackFamily, type WorkspaceGitArcLifecycleState, type WorkspaceGitArcPlanState } from "./WorkbenchWorkspaceGitArcController";
 import type WorkbenchThreadIdentityController from "../thread/WorkbenchThreadIdentityController";
@@ -109,6 +109,7 @@ export interface WorkbenchGitArcFeatureOptions {
   getReloadScopesForPaths?(paths: readonly string[]): string[];
   getThreadCreatedAt(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<number | null>;
   getThreadClaimContext(projectId: ProjectId, threadId: WorkbenchThreadId): Promise<WorkbenchThreadClaimContext | null>;
+  listUnsettledThreads(projectId: ProjectId): Promise<WorkbenchUnsettledThread[]>;
   publishGitArcAcceptance?(
     projectId: ProjectId,
     threadId: WorkbenchThreadId,
@@ -1696,17 +1697,28 @@ export default class WorkbenchGitArcFeature {
     }
   }
 
-  /** Threads whose live claims the base view holds, titled and parented for pickers; one read gate per repository. */
+  /**
+   * Threads whose live claims the base view holds, then every other unsettled thread of the project, arc or not, titled
+   * and parented for pickers; one read gate per repository.
+   */
   private async listViews(project: AgentEndpointProjectResolution, signal: AbortSignal): Promise<GitArcViewsResult> {
-    const owners = spansRoots(project)
-      ? await this.workspaceController.listViews(project, { signal })
-      : await this.readUnderGate(project.cwd, async () => await this.controller.listViews({ cwd: project.cwd, signal }));
-    const views = await Promise.all(owners.map(async (owner) => {
+    const [owners, unsettled] = await Promise.all([
+      spansRoots(project)
+        ? this.workspaceController.listViews(project, { signal })
+        : this.readUnderGate(project.cwd, async () => await this.controller.listViews({ cwd: project.cwd, signal })),
+      this.options.listUnsettledThreads(project.project.id),
+    ]);
+    const registered = new Map(owners.map(owner => [owner.threadId, owner]));
+    const listed = new Set<string>(unsettled.map(({ threadId }) => threadId));
+    const holders = await Promise.all(owners.filter(owner => owner.heldPaths > 0 && !listed.has(owner.threadId)).map(async (owner) => {
       const threadId = WorkbenchThreadIdSchema.safeParse(owner.threadId);
       const context = threadId.success ? await this.options.getThreadClaimContext(project.project.id, threadId.data) : null;
       return { ...owner, parentThreadId: context?.parentThreadId ?? null, title: context?.title || null };
     }));
-    return { views };
+    const threads = unsettled.map(({ parentThreadId, threadId, title }) => ({
+      heldPaths: 0, intent: null, ...registered.get(threadId), parentThreadId, threadId, title: title || null,
+    }));
+    return { views: [...holders, ...threads].sort((left, right) => Number(right.heldPaths > 0) - Number(left.heldPaths > 0)) };
   }
 
   private async dispatch(input: GitCheckpointRequest, modifiedSince?: number, signal?: AbortSignal, stackFamily?: GitArcStackFamily) {

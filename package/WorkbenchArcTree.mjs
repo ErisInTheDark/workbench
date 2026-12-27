@@ -4,7 +4,7 @@
  *   caller's arc baseline, everything else from disk), or as an explicitly chosen view (a listed thread's, a commit's, or
  *   the base view holding every thread's claims at HEAD, or at what `include` shows in each thread's own view) for
  *   processes outside agent threads, with in-process reads,
- *   held-path checks, a Node child-process environment and a listing of the threads whose views exist, with parents.
+ *   held-path checks, a Node child-process environment and a listing of selectable thread views (claim holders and every unsettled thread), with parents.
  *   Loads by hashing held files on disk and receiving only the baseline bytes that differ, as an arc-held frame; it
  *   holds the exact disk bytes it hashed for the rest, so a sibling's later edit never shows through. Older daemons
  *   get the whole-contents JSON request. Paths other threads claim after the load join the view at its baseline once a

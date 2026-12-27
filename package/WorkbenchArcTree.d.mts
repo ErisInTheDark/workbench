@@ -2,7 +2,7 @@
  * Exports:
  * - WorkbenchArcTreeView: a chosen view, a thread's, a commit's or the base view.
  * - WorkbenchArcTreeOptions: cwd, chosen view, how much own work to include, environment, fetch, cancellation and warning boundaries for loading.
- * - WorkbenchArcTreeViewsOptions/WorkbenchArcTreeViewEntry: listing the threads whose views exist.
+ * - WorkbenchArcTreeViewsOptions/WorkbenchArcTreeViewEntry: listing selectable thread views: claim holders and every unsettled thread.
  * - WorkbenchArcTreeRepository: one repository's daemon view: HEAD, other threads' held paths and the baseline holding their bytes.
  * - WorkbenchArcTreeNodeEnvironmentOptions: base environment and manifest parent directory for Node children.
  * - default WorkbenchArcTree: the worktree as the calling agent thread (or a chosen view) builds it, readable in process
@@ -46,13 +46,13 @@ export interface WorkbenchArcTreeViewsOptions {
   signal?: AbortSignal;
 }
 
-/** A thread whose live claims other views hold back; its id selects its own view. */
+/** A thread holding live claims, or any unsettled thread of the folder, arc or not; its id selects its own view. */
 export interface WorkbenchArcTreeViewEntry {
   threadId: string;
   title: string | null;
-  /** Its arc's intent name. */
+  /** Its arc's intent name; null without an arc. */
   intent: string | null;
-  /** Files its claims hold back from every other view. */
+  /** Files its claims hold back from every other view; 0 between arcs. */
   heldPaths: number;
   /** A subagent's parent thread, which may itself be unlisted; null for top-level threads. */
   parentThreadId: string | null;
@@ -83,7 +83,7 @@ export default class WorkbenchArcTree implements AsyncDisposable {
    * unavailability; only `signal` aborts, an unknown `include` and a non-live `include` with a ref view reject.
    */
   static load(options?: WorkbenchArcTreeOptions): Promise<WorkbenchArcTree>;
-  /** Threads whose views exist, for picking a `view`; works outside agent threads. Rejects when the daemon cannot answer. */
+  /** Claim holders, then every unsettled thread, for picking a `view`; works outside agent threads. Rejects when the daemon cannot answer. */
   static views(options?: WorkbenchArcTreeViewsOptions): Promise<WorkbenchArcTreeViewEntry[]>;
   /** A tree holding `files` (paths relative to `cwd`; null where the tree lacks them) without asking the daemon. */
   static fromFiles(cwd: string, files: ReadonlyMap<string, Buffer | null>, repositories?: readonly WorkbenchArcTreeRepository[]): WorkbenchArcTree;
