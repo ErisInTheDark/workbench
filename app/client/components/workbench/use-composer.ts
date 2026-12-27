@@ -310,12 +310,12 @@ useComposer.waitingQuestionnaires = function useWaitingQuestionnaires(
       onDraftChange: update => reported(() => saveQuestionnaireDraft(state, identityFor(questionnaire.requestKey), update),
         "Unable to save questionnaire draft."),
       onDraftClear: () => clear(questionnaire.requestKey),
-      onSubmit: async (response, options) => {
+      onSubmit: async (response, { supplementalInput, ...sendOptions }) => {
         await actions.current.send([
           createWorkbenchTextInput(keptQuestionnaireMessage(questionnaire.request, response)),
           // The thread resolves attachments itself, showing the message as uploading while its files deliver.
-          ...options.supplementalInput ?? [],
-        ], options.activatedSkillPaths ? { activatedSkillPaths: options.activatedSkillPaths } : undefined);
+          ...supplementalInput ?? [],
+        ], sendOptions);
       },
       onConvertToTodo: () => {
         const response = questionnaireDraftResponse(questionnaire.request, questionnaire.draft);

@@ -15,6 +15,7 @@ import type { ReactNode } from "react";
 import type {
   WorkbenchQuestionnaireDraft, WorkbenchSubmitUserInputRequestOptions, WorkbenchUserInputRequest, WorkbenchUserInputResponse,
 } from "workbench-shared/types";
+import type { ThreadAutoCompactCause } from "workbench-shared/workbench/settings/thread-auto-compact";
 import type { InlineMentionHighlightSources } from "../../../workbench/thread/inline-mention-highlights";
 import IconButton from "../../ui/IconButton";
 import PressDragMenu from "../../ui/PressDragMenu";
@@ -57,14 +58,17 @@ export interface ThreadWaitingQuestionnaire {
  * dismissing it takes the composer's stop slot at the far right, which a page the agent is not stopped on leaves empty.
  */
 export function ThreadWaitingQuestionnaireForm({
-  contentClassName, files, headerActions, highlightSources, item, presentation, spellCheck, submitTarget,
+  autoCompactCause, contentClassName, files, headerActions, highlightSources, item, onCompactSendHoldChange, presentation, spellCheck,
+  submitTarget,
 }: {
+  autoCompactCause: ThreadAutoCompactCause | null;
   contentClassName?: string;
   files?: ThreadUserInputRequestFiles;
   /** The page's own header buttons, such as its jump back; laid out with the form's own. */
   headerActions?: ReactNode;
   highlightSources?: InlineMentionHighlightSources;
   item: ThreadWaitingQuestionnaire;
+  onCompactSendHoldChange?: (holding: boolean) => void;
   presentation: "compact" | "full";
   spellCheck: boolean;
   submitTarget?: HTMLElement | null;
@@ -73,6 +77,7 @@ export function ThreadWaitingQuestionnaireForm({
   const { onConvertToTodo, onDismiss } = item;
   return (
     <ThreadUserInputRequest
+      autoCompactCause={autoCompactCause}
       cancelled={item.state === "kept"}
       contentClassName={contentClassName}
       draft={item.draft}
@@ -81,6 +86,7 @@ export function ThreadWaitingQuestionnaireForm({
       highlightSources={highlightSources}
       mode="live"
       onDraftChange={item.onDraftChange}
+      onCompactSendHoldChange={onCompactSendHoldChange}
       onDraftClear={item.onDraftClear}
       onSubmit={item.onSubmit}
       presentation={presentation}

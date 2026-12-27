@@ -74,7 +74,7 @@ test("freeform-only live questionnaire renders one prompted input and submit act
   for (const presentation of ["full", "compact"] as const) {
     const html = renderToStaticMarkup(createElement(ThreadUserInputRequest, {
       draft: null,
-      mode: "live",
+      mode: "live", autoCompactCause: null,
       onDraftChange: (update) => update(draft),
       onDraftClear: () => undefined,
       onSubmit: async () => undefined,
@@ -92,7 +92,7 @@ test("freeform-only live questionnaire renders one prompted input and submit act
 test("a saved sole question uses its full prompt instead of its old header-derived title", () => {
   const html = renderToStaticMarkup(createElement(ThreadUserInputRequest, {
     draft: null,
-    mode: "live",
+    mode: "live", autoCompactCause: null,
     onDraftChange: (update) => update(draft),
     onDraftClear: () => undefined,
     onSubmit: async () => undefined,
@@ -144,7 +144,7 @@ test("freeform-only questionnaire history renders its answer without option cont
 test("one-option live questionnaire renders immediate option and custom-response actions", () => {
   const html = renderToStaticMarkup(createElement(ThreadUserInputRequest, {
     draft: null,
-    mode: "live",
+    mode: "live", autoCompactCause: null,
     onDraftChange: (update) => update(draft),
     onDraftClear: () => undefined,
     onSubmit: async () => undefined,
@@ -166,7 +166,7 @@ test("one-option questionnaire with hydrated custom text starts in normal mode w
       ...draft,
       selectedValues: {},
     },
-    mode: "live",
+    mode: "live", autoCompactCause: null,
     onDraftChange: (update) => update(draft),
     onDraftClear: () => undefined,
     onSubmit: async () => undefined,
@@ -197,7 +197,7 @@ test("compact questionnaire preview renders persisted answers without mutation c
 test("compact live questionnaire keeps one custom input beside the shared submit action", () => {
   const html = renderToStaticMarkup(createElement(ThreadUserInputRequest, {
     draft: emptyDraft,
-    mode: "live",
+    mode: "live", autoCompactCause: null,
     onDraftChange: (update) => update(draft),
     onDraftClear: () => undefined,
     onSubmit: async () => undefined,
@@ -216,7 +216,7 @@ test("compact live questionnaire keeps one custom input beside the shared submit
 test("full live questionnaire remains the default with its shared submit control", () => {
   const html = renderToStaticMarkup(createElement(ThreadUserInputRequest, {
     draft,
-    mode: "live",
+    mode: "live", autoCompactCause: null,
     onDraftChange: (update) => update(draft),
     onDraftClear: () => undefined,
     onSubmit: async () => undefined,
@@ -247,7 +247,7 @@ test("approval option descriptions render command prefixes as inline code", () =
   } satisfies WorkbenchUserInputRequest;
   const html = renderToStaticMarkup(createElement(ThreadUserInputRequest, {
     draft: null,
-    mode: "live",
+    mode: "live", autoCompactCause: null,
     onDraftChange: (update) => update(draft),
     onDraftClear: () => undefined,
     onSubmit: async () => undefined,

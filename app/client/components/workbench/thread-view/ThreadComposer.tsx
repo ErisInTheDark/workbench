@@ -896,6 +896,8 @@ export default function ThreadComposer ({
                 {waitingItems.map(item => (
                   <SurfacePanels.Panel active={isPageActive(item.key)} key={item.key}>
                     <ThreadWaitingQuestionnaireForm
+                      autoCompactCause={autoCompactCause}
+                      onCompactSendHoldChange={onCompactSendHoldChange}
                       contentClassName={stickyMode ? stickyComposerContentClassName : undefined}
                       files={{ locate: locateFile, onSink: pageFileSink(item.key) }}
                       headerActions={pageHeaderActions(item.askedAfterItemId)}

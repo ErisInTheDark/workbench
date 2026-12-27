@@ -171,7 +171,7 @@ type InteractiveThreadUserInputRequestProps = {
   /** Host action row that receives the full layout's submit control instead of an inline row. */
   submitTarget?: HTMLElement | null;
   /** The thread compacts before an answer that starts a turn; shift-submitting skips it. */
-  autoCompactCause?: ThreadAutoCompactCause | null;
+  autoCompactCause: ThreadAutoCompactCause | null;
   /** Enter is being held to confirm a compact-first answer; a host taking this shows the progress, otherwise submit does. */
   onCompactSendHoldChange?: (holding: boolean) => void;
 };
