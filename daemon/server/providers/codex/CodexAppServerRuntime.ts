@@ -2,7 +2,8 @@
  * Exports:
  * - CodexAppServerRuntimeOptions: inject the stable Codex app-server process and stall-diagnostic timers for tests.
  * - CodexAppServerRuntimePorts: native process configuration and failure notification.
- * - default CodexAppServerRuntime: own stable app-server ingress, two-phase bridge handoff, and stalled-handler and queue-wait logs.
+ * - default CodexAppServerRuntime: own stable app-server ingress (held until the first bridge publishes), two-phase bridge handoff,
+ *   and stalled-handler and queue-wait logs.
  */
 import CodexAppServer, { type CodexAppServerOptions } from "./CodexAppServer";
 import type CodexStdioBridge from "./CodexStdioBridge";
@@ -53,7 +54,8 @@ export default class CodexAppServerRuntime implements DaemonCodexAppServerRuntim
   private acceptingMessages = true;
   private bridge: CodexStdioBridge | null = null;
   private readonly ports: CodexAppServerRuntimePorts;
-  private handoffGate: ReturnType<typeof deferred> | null = null;
+  /** Closed until the first bridge publishes, so replies racing that bridge's activation wait instead of being dropped. */
+  private handoffGate: ReturnType<typeof deferred> | null = deferred();
   private messageTail = Promise.resolve();
   /** Messages enqueued whose handler has not started; read only for queue-wait diagnostics. */
   private queuedMessages = 0;

@@ -2213,6 +2213,32 @@ test("initialization waits for the predecessor process to retire instead of fail
   }
 });
 
+test("a caller's abort ends only its own wait on an unanswered initialization", async () => {
+  const sent: string[] = [];
+  const bridge = new CodexStdioBridge({
+    appServer: { send(request: JsonRpcRequest) { sent.push(String(request.method)); } } as unknown as CodexAppServer,
+    handleWorkbenchRequest: rejectWorkbenchRequest,
+    onNotification() {}, resolveProjectFromCwd: async () => null,
+  });
+  const reason = new Error("shell stopped");
+  const caller = new AbortController();
+  let outcome: "resolved" | "aborted" | "other" | null = null;
+  let sharedOutcome: "resolved" | "rejected" | null = null;
+  try {
+    const shared = bridge.ensureInitialized({ id: 0, method: "initialize", params: {} });
+    void shared.then(() => { sharedOutcome = "resolved"; }, () => { sharedOutcome = "rejected"; });
+    void bridge.ensureInitialized({ id: 0, method: "initialize", params: {} }, caller.signal)
+      .then(() => { outcome = "resolved"; }, error => { outcome = error === reason ? "aborted" : "other"; });
+    caller.abort(reason);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(outcome, "aborted");
+    assert.equal(sharedOutcome, null);
+    assert.deepEqual(sent, ["initialize"]);
+  } finally {
+    await bridge.disposeImmediately();
+  }
+});
+
 test("failed predecessor retirement rejects initialization without contacting the native process", async () => {
   const failure = new Error("predecessor retirement failed");
   let sent = false;

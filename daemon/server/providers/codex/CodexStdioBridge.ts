@@ -113,6 +113,7 @@ import {
 } from "workbench-shared/workbench/provider/provider-thread";
 import type CodexStoredTranscriptAdapter from "./CodexStoredTranscriptAdapter";
 import { logProcess } from "workbench-shared/process/process-log";
+import { abandonOnAbort } from "workbench-shared/process/abandon-on-abort";
 import { WORKBENCH_PROMPT_CONTEXT_FIELD } from "../workbench-prompt-context";
 import { admitProviderNotifications, admitProviderThreads, mapProviderNotification, mapProviderThread } from "./CodexProviderIdentity";
 import type { TranscriptTextField, TranscriptLiveUpdate } from "workbench-shared/workbench/transcript/thread-transcript-stream";
@@ -925,20 +926,24 @@ export default class CodexStdioBridge {
     await this.waitForIdle();
   }
 
-  async ensureInitialized(initializeMessage: JsonRpcRequest) {
+  /** Joins the one shared initialization; `signal` ends only this caller's wait, never the attempt others share. */
+  async ensureInitialized(initializeMessage: JsonRpcRequest, signal?: AbortSignal) {
     this.assertAcceptingWork();
     if (this.upstreamInitialized) {
       return;
     }
+    this.upstreamInitializePromise ??= this.initializeUpstream(initializeMessage);
+    await abandonOnAbort(this.upstreamInitializePromise, signal);
+  }
 
-    if (this.upstreamInitializePromise) {
-      await this.upstreamInitializePromise;
-      return;
-    }
-
+  private initializeUpstream(initializeMessage: JsonRpcRequest) {
     const signal = this.generation.signal;
     const initialization = (async () => {
-      if (this.waitForAppServer) await this.waitForAppServerUntil(signal);
+      // A replaced process must retire before its successor launches; retirement of this bridge abandons the wait.
+      if (this.waitForAppServer) {
+        signal.throwIfAborted();
+        await abandonOnAbort(this.waitForAppServer(), signal);
+      }
       const dispatch = await this.dispatchRequest(initializeMessage, { signal });
       const response = await dispatch.response;
       signal.throwIfAborted();
@@ -950,28 +955,11 @@ export default class CodexStdioBridge {
       this.upstreamInitialized = true;
       this.onInitialized();
     })();
-    this.upstreamInitializePromise = initialization;
-
-    try {
-      await initialization;
-    } finally {
+    const release = () => {
       if (this.upstreamInitializePromise === initialization) this.upstreamInitializePromise = null;
-    }
-  }
-
-  /** A replaced process must retire before its successor launches; retirement of this bridge abandons the wait. */
-  private async waitForAppServerUntil(signal: AbortSignal) {
-    signal.throwIfAborted();
-    let onAbort!: () => void;
-    const aborted = new Promise<never>((_resolve, reject) => {
-      onAbort = () => reject(signal.reason);
-      signal.addEventListener("abort", onAbort, { once: true });
-    });
-    try {
-      await Promise.race([this.waitForAppServer!(), aborted]);
-    } finally {
-      signal.removeEventListener("abort", onAbort);
-    }
+    };
+    void initialization.then(release, release);
+    return initialization;
   }
 
   async handleBridgeRequest(message: JsonRpcRequest): Promise<JsonRpcResponse | null> {

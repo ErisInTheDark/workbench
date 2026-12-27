@@ -327,7 +327,9 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       request: (method, params, options) => threadOperations.requestNative(method, params, options),
       log: logProcess,
     });
-    const windowsSandbox = new CodexWindowsSandbox({ request: (method, params) => threadOperations.requestNative(method, params) });
+    const windowsSandbox = new CodexWindowsSandbox({
+      request: (method, params, signal) => threadOperations.requestNative(method, params, signal ? { signal } : undefined),
+    });
     const unregisterWindowsSandbox = build.get("daemonRequests").registerWindowsSandbox(windowsSandbox);
     const health = new CodexHealthMonitor({
       failureThreshold: 10,

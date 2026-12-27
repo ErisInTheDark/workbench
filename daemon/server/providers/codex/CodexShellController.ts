@@ -37,7 +37,7 @@ export default class CodexShellController {
 
   /** Run argv as the Codex sandbox identity with only `root` writable; ACL repair needs the owner of sandbox-created objects. */
   readonly runSandboxed: CodexSandboxAclCommandRunner = async (command, root, signal) => {
-    const windowsSandboxLevel = await this.options.windowsSandbox.level(root);
+    const windowsSandboxLevel = await this.options.windowsSandbox.level(root, signal);
     signal.throwIfAborted();
     const result = await this.options.executor.execute({
       windowsSandboxLevel, command, cwd: root, workspaceRoots: [root],
@@ -68,7 +68,7 @@ export default class CodexShellController {
       ? [await (this.options.powerShellExecutable ?? (async () => "pwsh"))(), ...scripted.slice(1)]
       : scripted;
     if (request.permissions.mode !== "approved-unrestricted") this.options.sandboxAcl?.checkInBackground(request.cwd, this.runSandboxed);
-    const windowsSandboxLevel = await this.options.windowsSandbox.level(request.cwd);
+    const windowsSandboxLevel = await this.options.windowsSandbox.level(request.cwd, signal);
     signal.throwIfAborted();
     const permissions: CodexExecPermission = request.permissions.mode === "approved-unrestricted"
       ? { type: "disabled" }

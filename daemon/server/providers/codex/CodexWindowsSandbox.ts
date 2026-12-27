@@ -21,7 +21,8 @@ const SetupStartSchema = z.object({ started: z.boolean() });
 const SetupCompletedSchema = z.object({ mode: z.enum(["elevated", "unelevated"]), success: z.boolean(), error: z.string().nullish() });
 
 export interface CodexWindowsSandboxOptions {
-  request(method: string, params: object): Promise<unknown>;
+  /** `signal` ends the caller's wait, so a stopped shell never stays stuck on an unresponsive app-server. */
+  request(method: string, params: object, signal?: AbortSignal): Promise<unknown>;
   platform?: NodeJS.Platform;
 }
 
@@ -75,9 +76,9 @@ export default class CodexWindowsSandbox {
   }
 
   /** Elevated only while Codex reports its setup ready, so stale or missing setup degrades instead of failing commands. */
-  async level(cwd: string): Promise<CodexWindowsSandboxLevel> {
+  async level(cwd: string, signal?: AbortSignal): Promise<CodexWindowsSandboxLevel> {
     if (this.platform !== "win32") return "restricted-token";
-    return elevatedReady(await this.read(cwd)) ? "elevated" : "restricted-token";
+    return elevatedReady(await this.read(cwd, signal)) ? "elevated" : "restricted-token";
   }
 
   /** Starts or joins the one elevated setup; Codex shows the administrator prompt on this daemon's machine. */
@@ -122,13 +123,13 @@ export default class CodexWindowsSandbox {
     return flight;
   }
 
-  private async read(cwd: string | null): Promise<Pick<CodexWindowsSandboxFacts, "elevatedReceipt" | "readiness">> {
+  private async read(cwd: string | null, signal?: AbortSignal): Promise<Pick<CodexWindowsSandboxFacts, "elevatedReceipt" | "readiness">> {
     const { config } = ConfigurationSchema.parse(await this.options.request("config/read", {
       includeLayers: false, ...(cwd === null ? {} : { cwd }),
-    }));
+    }, signal));
     const elevatedReceipt = config.windows?.sandbox === "elevated";
     const readiness = elevatedReceipt
-      ? ReadinessSchema.parse(await this.options.request("windowsSandbox/readiness", {})).status
+      ? ReadinessSchema.parse(await this.options.request("windowsSandbox/readiness", {}, signal)).status
       : null;
     return { elevatedReceipt, readiness };
   }

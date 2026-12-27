@@ -150,6 +150,27 @@ test("expired handoff keeps queued ingress private until the replacement is comm
   }
 });
 
+test("replies arriving before the first bridge attaches wait for its commit instead of being dropped", async () => {
+  const { deliver, runtime } = runtimeOwner();
+  const messages: unknown[] = [];
+  const bridge = {
+    async handleUpstreamMessage(message: unknown) { messages.push(message); },
+  } as unknown as CodexStdioBridge;
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  try {
+    deliver({ id: 0, result: {} });
+    await settle();
+    runtime.attachBridge(bridge, { publish: false });
+    await settle();
+    assert.deepEqual(messages, []);
+    runtime.attachBridge(bridge);
+    await settle();
+    assert.deepEqual(messages, [{ id: 0, result: {} }]);
+  } finally {
+    await runtime.stop();
+  }
+});
+
 test("a retired handoff expiring after its replacement commits cannot close the replacement's ingress", async () => {
   const { deliver, runtime } = runtimeOwner();
   const received = deferred();

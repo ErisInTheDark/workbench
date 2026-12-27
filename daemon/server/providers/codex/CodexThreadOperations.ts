@@ -168,20 +168,20 @@ export default class CodexThreadOperations implements WorkbenchProviderThreads {
     },
   };
 
-  async requestNative(method: string, params: object, options?: { background?: boolean }): Promise<unknown> {
+  async requestNative(method: string, params: object, options?: { background?: boolean; signal?: AbortSignal }): Promise<unknown> {
     return this.result(await this.dispatch({
       id: 0, method, params, ...(options?.background ? { workbenchRequestSource: "autoRefresh" as const } : {}),
-    }));
+    }, options?.signal ? { signal: options.signal } : undefined));
   }
 
-  private async initialize() {
+  private async initialize(signal?: AbortSignal) {
     await this.owners.bridge.ensureInitialized(createInitializeRequest(0, {
       capabilities: createInitializeCapabilities({ experimentalApi: true }),
-    }));
+    }), signal);
   }
 
   private async dispatch(request: JsonRpcRequest, options?: { signal?: AbortSignal }): Promise<JsonRpcResponse> {
-    await this.initialize();
+    await this.initialize(options?.signal);
     return this.owners.bridge.handleServerRequest(request, options);
   }
 
