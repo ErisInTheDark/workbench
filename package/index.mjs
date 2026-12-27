@@ -172,6 +172,7 @@ function checkStoreWait(storeWaitMs) {
  *   storeWaitMs?: number, required?: string[], optional?: string[],
  *   map?: (values: Record<string, string>) => Record<string, string> | Promise<Record<string, string>>,
  * }} [options]
+ * @returns {Promise<import("./index.d.ts").WorkbenchConfigOutput>}
  */
 export async function config({
   path: paths = ".env",
