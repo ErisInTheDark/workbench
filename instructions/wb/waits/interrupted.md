@@ -12,4 +12,7 @@ Wait interrupted by <>
 <if check="tool === 'shell_wait' || tool === 'shell_stop'">It keeps running in the background.</if>
 <if check="tool === 'subagent_wait'">Subagents keep working.</if>
 <else>The awaited work continues in the background.</else>
-</> React as appropriate to the input. Wait again only when output is required.
+</> <>
+<if check="sender.type === 'user'">Respond to the user and explain any routing change.</if>
+<else>React as appropriate to the input.</else>
+</> You can freely work in parallel. Wait again after, when the command output is required to continue.
