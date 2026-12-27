@@ -409,8 +409,21 @@ export function defineThreadDomainSchema(schemaVersion: number) {
   const agentHistories = new Set<unknown>([profiles, projectProfiles, turnProfiles, drafts]);
   const finalHistories = new Map(Object.entries(histories).map(([name, history]): [string, FinalHistory] => {
     const [, final] = finalHistory(name, history);
-    return [name, agentHistories.has(history) ? retireAgentSource(final as TableHistory) : final];
+    const retired = agentHistories.has(history) ? retireAgentSource(final as TableHistory) : final;
+    return [name, history === turnProfiles ? repairClaudeEfforts(retired as TableHistory) : retired];
   }));
+  function repairClaudeEfforts(history: TableHistory) {
+    const current = history.versions.at(-1)!.table;
+    return defineTableHistory({
+      current,
+      versions: [...history.versions, tableVersion({
+        // Claude turns before this release never received their selected effort; Claude's hooks reported medium.
+        schemaVersion: databaseReleases.claudeDefaultEffortRepair.version, table: current,
+        migration: sqlData([`UPDATE workbench_turn_profiles SET reasoning_effort = 'medium'
+          WHERE harness_id = 'claude' AND reasoning_effort <> 'medium'`]),
+      })],
+    });
+  }
   function finalHistory(name: string, history: (typeof histories)[keyof typeof histories]): [string, FinalHistory] {
     if (history === importReceipt) return [name, retireTableHistory(history, databaseReleases.retireLegacyImportReceipts.version)];
     if (history === snoozeDependencies) return [name, retireTableHistory(history, databaseReleases.appOwnedSnooze.version)];

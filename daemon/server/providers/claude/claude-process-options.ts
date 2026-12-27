@@ -1,12 +1,27 @@
 /*
  * Exports:
- * - claudeEnvironment: default eager tool-input streaming, disable account connectors and CLI context attachments, apply an optional config view and launch window, and isolate fake-model traffic.
+ * - claudeEffort: the selection's effort when Claude accepts it, else null for Claude's own default.
+ * - claudeEnvironment: default eager tool-input streaming, disable account connectors and CLI context attachments, apply an optional config view, launch window and launch effort, and isolate fake-model traffic.
  */
+import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
+import { z } from "workbench-shared/schema";
+
+const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const satisfies readonly EffortLevel[];
+const ClaudeEffortSchema = z.enum(CLAUDE_EFFORTS);
+
+export function claudeEffort(value: string | null | undefined): EffortLevel | null {
+  const parsed = ClaudeEffortSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
 export function claudeEnvironment(
-  endpoint?: string, view?: NodeJS.ProcessEnv, contextWindowTokens: number | null = null,
+  endpoint?: string, view?: NodeJS.ProcessEnv, contextWindowTokens: number | null = null, effort: EffortLevel | null = null,
 ): NodeJS.ProcessEnv {
   // Claude Code enforces this window cap; only Workbench's launch window may set it, so an inherited one never caps below Workbench's edge.
-  const { CLAUDE_CODE_AUTO_COMPACT_WINDOW: _inherited, ...inherited } = { ...process.env, ...view };
+  const { CLAUDE_CODE_AUTO_COMPACT_WINDOW: _inherited, ...merged } = { ...process.env, ...view };
+  // An env effort outranks the launch's; only a selected effort displaces it.
+  const { CLAUDE_CODE_EFFORT_LEVEL: _inheritedEffort, ...withoutEffort } = merged;
+  const inherited = effort ? withoutEffort : merged;
   const env: NodeJS.ProcessEnv = {
     // Streams commentary-tool text as it is generated; an explicit user setting still wins.
     CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING: "1",

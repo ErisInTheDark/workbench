@@ -33,7 +33,7 @@ import type WorkbenchQuestionnaireController from "../../interactions/WorkbenchQ
 import type WorkbenchThreadIdentityController from "../../thread/WorkbenchThreadIdentityController";
 import type WorkbenchThreadStateFeature from "../../thread/WorkbenchThreadStateFeature";
 import type WorkbenchTranscriptReader from "../../transcript/WorkbenchTranscriptReader";
-import { claudeEnvironment } from "./claude-process-options";
+import { claudeEffort, claudeEnvironment } from "./claude-process-options";
 import {
     claudeImageBlock, claudePromptContent, prefixClaudePrompt,
 } from "./claude-prompt-content";
@@ -441,6 +441,7 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
     const sdkContent = nativeHistoryExists && followsClaudeInterruption(thread)
       ? prefixClaudePrompt(CLAUDE_INTERRUPTION_NOTICE, content) : content;
     const { model } = instructionInput;
+    const effort = claudeEffort(settings?.reasoningEffort);
     const executable = this.options.resolveExecutable();
     const usage = (await this.options.transcript.readContextUsage(identity.threadId))?.tokenUsage ?? null;
     // Earlier turns a reload killed never settled their usage; the log still has their calls.
@@ -469,10 +470,14 @@ export default class ClaudeThreadOperations implements WorkbenchProviderThreads 
           pathToClaudeCodeExecutable: executable,
           ...(nativeHistoryExists ? { resume: binding.nativeThreadId } : { sessionId: binding.nativeThreadId }),
           ...(model ? { model } : {}),
-          env: claudeEnvironment(fakeEndpoint, viewEnv, contextWindow),
+          ...(effort ? { effort } : {}),
+          env: claudeEnvironment(fakeEndpoint, viewEnv, contextWindow, effort),
           settingSources: [],
           // Workbench owns compaction: it hands the thread to a fresh session before the window fills.
-          settings: { autoCompactEnabled: false, idleCompaction: false },
+          settings: {
+            autoCompactEnabled: false, idleCompaction: false,
+            ...(settings?.serviceTier === "fast" ? { fastMode: true } : {}),
+          },
           skills: [],
           systemPrompt: { type: "custom", prompt: instructions, snapshot: false },
           tools: ["Read", "Edit", "Write"],

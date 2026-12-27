@@ -1,4 +1,4 @@
-/* Exports: none. Protect Claude admission, missing-runtime rejection, a lifecycle-stable system prompt, context, fresh sessions after compaction, pre-history and post-compaction rename/delete, thread interruption, turn liveness and reload adoption identity. */
+/* Exports: none. Protect Claude admission, launch effort and fast mode, missing-runtime rejection, a lifecycle-stable system prompt, context, fresh sessions after compaction, pre-history and post-compaction rename/delete, thread interruption, turn liveness and reload adoption identity. */
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -20,7 +20,7 @@ const threadId = WorkbenchThreadIdSchema.parse("00000000-0000-4000-8000-00000000
 const turnId = WorkbenchTurnIdSchema.parse("00000000-0000-4000-8000-000000000002");
 const projectId = ProjectIdSchema.parse("00000000-0000-4000-8000-000000000003");
 const selection = { kind: "custom" as const, settings: {
-  harness: "claude", model: "sonnet", agentPath: null,  reasoningEffort: null, serviceTier: null,
+  harness: "claude", model: "sonnet", agentPath: null, reasoningEffort: null as string | null, serviceTier: null as "fast" | null,
 } };
 
 interface Captured {
@@ -49,8 +49,12 @@ function messageText(content: unknown) {
 function fixture({
   failNative = false, failUsage = false, usage, model, contextWindowTokens, launches = [], launchedModels = [], starts = [], windows = [],
   natives = [], captured, hold, subagentName, interrupt, signal, missingRuntime = false, profiles = [], failProfile = false,
-  workbenchRoot = "C:/workbench", saved,
+  workbenchRoot = "C:/workbench", saved, settings, launchedTuning = [],
 }: {
+  /** Selection settings admission resolves beyond the model. */
+  settings?: Pick<typeof selection.settings, "reasoningEffort" | "serviceTier">;
+  /** The effort and fast mode each native launch received. */
+  launchedTuning?: Array<{ effort?: string; fastMode?: boolean; envEffort?: string }>;
   workbenchRoot?: string;
   /** The thread's saved selection when it differs from what admission resolves, as a stale linked snapshot does. */
   saved?: typeof selection;
@@ -82,7 +86,7 @@ function fixture({
 }) {
   let reads = 0;
   const profile = { ...selection, settings: {
-    ...selection.settings, ...(model ? { model } : {}), ...(contextWindowTokens === undefined ? {} : { contextWindowTokens }),
+    ...selection.settings, ...settings, ...(model ? { model } : {}), ...(contextWindowTokens === undefined ? {} : { contextWindowTokens }),
   } };
   const sessions = attachedSessions({
     viewsRoot: null,
@@ -90,6 +94,12 @@ function fixture({
       if (failNative) throw new Error("native start failed");
       launches.push(options?.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW);
       launchedModels.push(options?.model);
+      const flags = options?.settings;
+      launchedTuning.push({
+        ...(options?.effort ? { effort: options.effort } : {}),
+        ...(flags && typeof flags === "object" && flags.fastMode ? { fastMode: flags.fastMode } : {}),
+        ...(options?.env?.CLAUDE_CODE_EFFORT_LEVEL ? { envEffort: options.env.CLAUDE_CODE_EFFORT_LEVEL } : {}),
+      });
       starts.push({
         ...(options?.resume ? { resume: options.resume } : {}),
         ...(options?.sessionId ? { sessionId: options.sessionId } : {}),
@@ -327,6 +337,28 @@ test("Claude launches with the profile admission resolves, not a stale saved sna
       input: [{ type: "text", text: "hello", text_elements: [] }] });
     assert.deepEqual(launchedModels, ["opus"]);
   } finally { await owner.dispose(); }
+});
+
+test("Claude launches with the selection's effort and fast mode, keeping its own defaults for values it does not accept", async () => {
+  const inherited = process.env.CLAUDE_CODE_EFFORT_LEVEL;
+  process.env.CLAUDE_CODE_EFFORT_LEVEL = "max";
+  try {
+    for (const [settings, expected] of [
+      [{ reasoningEffort: "high", serviceTier: "fast" }, { effort: "high", fastMode: true }],
+      [{ reasoningEffort: "minimal", serviceTier: null }, { envEffort: "max" }],
+    ] as const) {
+      const launchedTuning: Array<{ effort?: string; fastMode?: boolean; envEffort?: string }> = [];
+      const owner = fixture({ usage: [], settings, launchedTuning });
+      try {
+        await owner.submit({ threadId, clientMessageId: "tuned", intent: "newTurn",
+          input: [{ type: "text", text: "hello", text_elements: [] }] });
+        assert.deepEqual(launchedTuning, [expected], "a selected effort outranks an inherited effort override");
+      } finally { await owner.dispose(); }
+    }
+  } finally {
+    if (inherited === undefined) delete process.env.CLAUDE_CODE_EFFORT_LEVEL;
+    else process.env.CLAUDE_CODE_EFFORT_LEVEL = inherited;
+  }
 });
 
 test("context is refused without a live turn, and context collected at launch rides in the prompt, not the cached system prompt", async () => {
