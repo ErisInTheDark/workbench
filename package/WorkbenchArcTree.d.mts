@@ -12,7 +12,7 @@
 /**
  * A thread's view by id (as `views()` lists them); a commit's by any commit-ish `ref`, holding every path where the
  * worktree differs from it (ignored files stay on disk, nested worktrees read from disk); or `"base"`: every thread's
- * live claims held back at plain HEAD.
+ * live claims held back at plain HEAD, or with a non-live `include` at what it shows in each thread's own view.
  */
 export type WorkbenchArcTreeView = { threadId: string } | { ref: string } | "base";
 
@@ -24,8 +24,8 @@ export interface WorkbenchArcTreeOptions {
   /**
    * How much of the viewing thread's own work to include. `"live"` (default) reads it from disk; `"proposed"` holds its
    * claims at its sealed layers plus its unsealed pending proposals as they left them, the work it has up for review;
-   * `"sealed"` at its top sealed layer apart from unclaimed dirt, for gates and matched "before" builds. Anything but
-   * `"live"` rejects with the base or a ref view.
+   * `"sealed"` at its top sealed layer apart from unclaimed dirt, for gates and matched "before" builds. The base view
+   * applies it to every thread; anything but `"live"` rejects with a ref view.
    */
   include?: "live" | "proposed" | "sealed";
   /** Agent identity and data root come from here. Defaults to `process.env`. */
@@ -80,7 +80,7 @@ export default class WorkbenchArcTree implements AsyncDisposable {
   /**
    * Outside agent threads without a `view`, the plain filesystem without asking the daemon. A daemon or Git failure warns and also
    * yields the plain filesystem, so callers still run, visibly against the live worktree. Never rejects for
-   * unavailability; only `signal` aborts, an unknown `include` and a non-live `include` with the base or a ref view reject.
+   * unavailability; only `signal` aborts, an unknown `include` and a non-live `include` with a ref view reject.
    */
   static load(options?: WorkbenchArcTreeOptions): Promise<WorkbenchArcTree>;
   /** Threads whose views exist, for picking a `view`; works outside agent threads. Rejects when the daemon cannot answer. */

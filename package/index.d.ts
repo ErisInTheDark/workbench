@@ -80,7 +80,7 @@ export function config(options?: WorkbenchConfigOptions): Promise<WorkbenchConfi
 /**
  * Other threads' held paths read at the caller's arc baseline (or the chosen `view`'s); everything else reads from disk.
  * Outside agent threads without a `view`, or when the daemon view fails (reported through `warn`), the plain filesystem.
- * Only `signal` aborts, an unknown `include` and a non-live `include` with the base or a ref view reject.
+ * Only `signal` aborts, an unknown `include` and a non-live `include` with a ref view reject.
  */
 export function arcTree(options?: WorkbenchArcTreeOptions): Promise<WorkbenchArcTree>;
 

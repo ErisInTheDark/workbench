@@ -133,7 +133,12 @@ test("outside agent threads a chosen view loads: the base view names no thread, 
   assert.deepEqual(held.map(({ threadId, include }) => [threadId, include]), [
     [undefined, undefined], [undefined, undefined], ["agent", undefined], ["agent", undefined], ["agent", "proposed"], ["agent", "proposed"],
   ]);
-  await assert.rejects(WorkbenchArcTree.load({ cwd: root, env: terminal, view: "base", include: "sealed" }), /base view/u);
+  await using baseSealed = await WorkbenchArcTree.load({ cwd: root, env: terminal, view: "base", include: "sealed" });
+  assert.equal(baseSealed.source, "arc");
+  assert.deepEqual(daemon.requests.filter(({ action }) => action === "arcHeld").slice(held.length).map(({ threadId, include }) => [threadId, include]), [
+    [undefined, "sealed"], [undefined, "sealed"],
+  ], "the base view asks for every thread's sealed work");
+  await assert.rejects(WorkbenchArcTree.load({ cwd: root, env: terminal, view: { ref: "HEAD" }, include: "sealed" }), /ref view/u);
   // @ts-expect-error an unknown inclusion rejects instead of silently reading another view
   await assert.rejects(WorkbenchArcTree.load({ cwd: root, env: terminal, view: { threadId: "agent" }, include: "dirt" }), /include must be/u);
 });

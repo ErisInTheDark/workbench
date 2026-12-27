@@ -6,7 +6,7 @@ import path from "node:path";
 import { z } from "workbench-shared/schema";
 import { GitArcRejectionError, gitArcRejectionIssue } from "workbench-shared/workbench/git/git-arc-rejections";
 import {
-  GitArcClaimsSchema, GitArcRestackEditsSchema, GitArcViewIncludeSchema, type GitArcViewInclude, type GitCheckpointRequest,
+  GitArcClaimsSchema, GitArcRestackEditsSchema, GitArcViewIncludeSchema, type GitCheckpointRequest,
 } from "workbench-shared/workbench/git/checkpoint-contracts";
 import { GitArcHistoryPlanSchema, GitArcHistoryStrategySchema } from "workbench-shared/workbench/git/git-arc-history";
 import { GitArcEditOperationsSchema } from "workbench-shared/workbench/git/git-arc-edit-contracts";
@@ -72,11 +72,9 @@ function baseBody(callerThreadId: string | null, cwd: string) {
 
 const BASE_VIEW = "base";
 const viewOption = requiredText.optional().describe(
-  "Read this thread id's view, or `base`: every thread's claims held back at HEAD. Needs no caller; omit for the caller's own view.",
+  "Read this thread id's view, or `base`: every thread's claims held back at HEAD, --include then picking every thread's work. Needs no caller; omit for the caller's own view.",
 );
 const includeOption = GitArcViewIncludeSchema.default("live");
-const includeWithBaseView = (input: { include: GitArcViewInclude; view?: string | undefined }) => !(input.include !== "live" && input.view === BASE_VIEW);
-const includeWithBaseViewMessage = "--include needs a thread's view; the base view holds every thread already.";
 const includeFlag = (flags: WorkbenchAgentCommandFlags) => GitArcViewIncludeSchema.optional().parse(flags.optional("--include") ?? undefined);
 
 /** Whose view a read asks for: the named thread's, the base view (no thread at all), or the caller's own. */
@@ -818,8 +816,7 @@ const tree = defineWorkbenchAgentCommand({
   words: ["git", "arc", "tree"],
   usage: "wb git arc tree [--view <thread-id|base>] [--include <live|proposed|sealed>] [--into <ignored-dir>] [-- <path>...]",
   inputSchema: z.object({ include: includeOption, into: requiredText.optional(), paths: paths.default([]), view: viewOption }).strict()
-    .refine(input => input.into || !input.paths.length, "Paths select what --into mirrors; supply --into with them.")
-    .refine(includeWithBaseView, includeWithBaseViewMessage),
+    .refine(input => input.into || !input.paths.length, "Paths select what --into mirrors; supply --into with them."),
   parseCliArgs(args) {
     const values = ["--include", "--into", "--view"];
     const flags = new WorkbenchAgentCommandFlags(preservePowerShellTrailingPaths(args, { values }), { trailing: true, values });
@@ -827,7 +824,7 @@ const tree = defineWorkbenchAgentCommand({
   },
   buildRequest(input, { callerThreadId, cwd }) {
     return postWorkbenchAgentCommand("/api/git-checkpoint", {
-      action: "arcTree", ...viewBody(input.view, callerThreadId, cwd), ...input.view === BASE_VIEW ? {} : { include: input.include },
+      action: "arcTree", ...viewBody(input.view, callerThreadId, cwd), include: input.include,
       // The caller's cwd anchors a relative mirror; the daemon resolves requests from the project root.
       ...(input.into ? { into: path.resolve(cwd, input.into) } : {}),
       paths: input.paths,
@@ -846,7 +843,6 @@ const held = defineWorkbenchAgentCommand({
   inputSchema: z.object({
     contents: z.boolean().default(false), include: includeOption, ref: requiredText.optional(), view: viewOption,
   }).strict()
-    .refine(includeWithBaseView, includeWithBaseViewMessage)
     .refine(input => input.ref === undefined || (!input.view && input.include === "live"), "--ref reads a commit, not a thread's view; it takes no --view or --include."),
   parseCliArgs(args) {
     const flags = new WorkbenchAgentCommandFlags(args, { boolean: ["--contents"], values: ["--include", "--ref", "--view"] });
@@ -859,7 +855,7 @@ const held = defineWorkbenchAgentCommand({
     // Contents run to megabytes of base64 read by tools, so they stream through as sent instead of being collected and re-indented.
     const view: Record<string, string | boolean> = input.ref !== undefined
       ? { cwd, ref: input.ref }
-      : { ...viewBody(input.view, callerThreadId, cwd), ...input.view === BASE_VIEW ? {} : { include: input.include } };
+      : { ...viewBody(input.view, callerThreadId, cwd), include: input.include };
     return postWorkbenchAgentCommand("/api/git-checkpoint", { action: "arcHeld", ...view, contents: input.contents }, input.contents ? "native" : "json");
   },
 });

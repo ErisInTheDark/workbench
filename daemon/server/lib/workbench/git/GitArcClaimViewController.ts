@@ -10,7 +10,8 @@
  *   view's held paths (everywhere the worktree differs from a commit, at that commit); list the
  *   owners whose claims views hold; and mirror selected paths of a view into an ignored directory, checking out only
  *   files whose content differs and removing only files its own record says it wrote. A null owner is the base view:
- *   every live owner held at plain HEAD. All stop once the caller's signal aborts.
+ *   every live owner held at plain HEAD, or with a non-live include at what that include shows in each owner's own
+ *   view. All stop once the caller's signal aborts.
  */
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -39,7 +40,7 @@ export interface GitArcClaimViewInput {
   signal?: AbortSignal;
   /** The caller's same-folder parent, whose pending stack a caller with no stack reads through. */
   stackParentThreadId?: string | null;
-  /** Null for the base view: every live owner held, at plain HEAD. */
+  /** Null for the base view: every live owner held, at plain HEAD or, by `include`, at its own view's bytes. */
   threadId: string | null;
 }
 
@@ -297,7 +298,8 @@ export default class GitArcClaimViewController {
 
   /**
    * Other live owners, and the caller's unless its live work is included, with the caller's baseline they are held at;
-   * including proposed work lays its unsealed pending proposals onto that baseline.
+   * including proposed work lays its unsealed pending proposals onto that baseline. With no caller, a non-live include
+   * holds each owner's claims at what that include shows in its own view.
    */
   private async readOwners(repository: WorkbenchGitRepository, input: GitArcClaimViewInput) {
     const caller = input.threadId === null ? null : normalizeThreadId(input.threadId);
@@ -306,18 +308,28 @@ export default class GitArcClaimViewController {
       new GitArcRegistry(repository, this.resolveThreadIdentity).list(),
     ]);
     const isCaller = (entry: GitArcRegistryEntry) => entry.threadId === caller;
-    const owners = entries.flatMap((entry) => {
+    const holders = entries.flatMap((entry) => {
       const claimed = heldClaimsOf(entry);
-      return claimed.length && (input.include !== "live" || !isCaller(entry)) ? [{ claimed, threadId: entry.threadId }] : [];
+      return claimed.length && (input.include !== "live" || !isCaller(entry)) ? [{ claimed, entry }] : [];
     });
-    if (caller === null) return { baseline: head, head, owners };
+    const owners = holders.map(({ claimed, entry }) => ({ claimed, threadId: entry.threadId }));
+    const stack = new GitArcStackController(repository, this.resolveThreadIdentity);
+    if (caller === null) {
+      if (input.include === "live") return { baseline: head, head, owners };
+      // Claims, sealed guards included, are exclusive, so owners' sources never overlap and one tree holds them all.
+      const sources = await Promise.all(holders.map(async ({ claimed, entry }) => ({
+        paths: claimed, source: await this.includedTree(stack, input.include, entry, await stack.sealedBaseline(entry, head) ?? head),
+      })));
+      return { baseline: (await repository.writeTreeWithPathSources(head, sources)).tree, head, owners };
+    }
     const entry = entries.find(isCaller);
     const sealed = await this.callerBaseline(repository, input, entry, head);
-    const stack = new GitArcStackController(repository, this.resolveThreadIdentity);
-    const baseline = input.include === "proposed" && entry
-      ? await stack.representedTree(sealed, await stack.unsealedProposals(entry))
-      : sealed;
-    return { baseline, head, owners };
+    return { baseline: await this.includedTree(stack, input.include, entry, sealed), head, owners };
+  }
+
+  /** An owner's sealed baseline, with its unsealed pending proposals laid on when proposed work is included. */
+  private async includedTree(stack: GitArcStackController, include: GitArcViewInclude, entry: GitArcRegistryEntry | undefined, sealed: string | null) {
+    return include === "proposed" && entry ? await stack.representedTree(sealed, await stack.unsealedProposals(entry)) : sealed;
   }
 
   /**

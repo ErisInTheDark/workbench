@@ -1659,19 +1659,20 @@ export default class WorkbenchGitArcFeature {
   }
 
   /**
-   * Reads naming no thread: the base view, holding every live owner's claims at plain HEAD, a ref view of the cwd's
-   * repository, and the threads whose claims the base view holds. They change nothing and belong to no owner, so they
-   * skip identity, approval and lifecycle work.
+   * Reads naming no thread: the base view, holding every live owner's claims at plain HEAD or at what `include` shows
+   * in each owner's own view, a ref view of the cwd's repository, and the threads whose claims the base view holds.
+   * They change nothing and belong to no owner, so they skip identity, approval and lifecycle work.
    */
   private async dispatchBaseView(request: GitArcBaseViewRequest, callerSignal?: AbortSignal) {
     try {
       const project = await this.resolveProject(request.cwd);
       const signal = this.lifecycleSignal(callerSignal);
-      const viewer = { include: "live" as const, threadId: null };
+      const viewer = { threadId: null };
       switch (request.action) {
         case "arcTreeFiles": return await this.readTreeFiles(project, request, signal);
         case "arcHeld": {
           if (request.ref === undefined) return await this.respondHeld(project, { ...request, ...viewer }, undefined, callerSignal);
+          if (request.include !== "live") throw new Error("include needs a thread's view; a ref view holds no thread's claims.");
           const { ref } = request;
           // A commit never changes, so a ref view names no write stamps and readers never watch it for later claims.
           const view = await this.readUnderGate(project.cwd, async () => ({
@@ -1683,9 +1684,9 @@ export default class WorkbenchGitArcFeature {
         case "arcViews": return Response.json(await this.listViews(project, signal));
         case "arcTree": {
           const views = spansRoots(project)
-            ? await this.workspaceController.readClaimViews(project, { ...viewer, ...request.into ? { into: request.into } : {} }, { signal })
+            ? await this.workspaceController.readClaimViews(project, { ...viewer, include: request.include, ...request.into ? { into: request.into } : {} }, { signal })
             : await this.readUnderGate(project.cwd, async () => ({
-              repositories: [await this.controller.readClaimView({ cwd: project.cwd, ...viewer, signal })],
+              repositories: [await this.controller.readClaimView({ cwd: project.cwd, ...viewer, include: request.include, signal })],
             }));
           return Response.json(request.into ? await this.mirrorView(views, request.into, request.paths, signal) : views);
         }

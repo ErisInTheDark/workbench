@@ -324,19 +324,22 @@ test("requests naming no thread read only the base or a ref view and the titled,
   const held = await feature.executeRequest({ action: "arcHeld", cwd: "C:/Git/Project" });
   assert.equal(held.ok, true, await held.clone().text());
   assert.deepEqual(viewers, [{ threadId: null, include: "live" }]);
+  const sealed = await feature.executeRequest({ action: "arcHeld", cwd: "C:/Git/Project", include: "sealed" });
+  assert.equal(sealed.ok, true, await sealed.clone().text());
+  assert.deepEqual(viewers.splice(0), [{ threadId: null, include: "live" }, { threadId: null, include: "sealed" }], "the base view includes every thread's work");
 
   // A commit never gains claims, so its view names no write stamps to watch.
   const ref = await feature.executeRequest({ action: "arcHeld", cwd: "C:/Git/Project", ref: "HEAD~1" });
-  assert.deepEqual([refs, viewers.length, await ref.json()], [["HEAD~1"], 1, {
+  assert.deepEqual([refs, viewers.length, await ref.json()], [["HEAD~1"], 0, {
     repositories: [{ repoRoot: "C:/Git/Project", baseline: "c".repeat(40), head: null, held: [{ paths: ["one.txt"], threadId: null }] }],
   }]);
 
   const views = await feature.executeRequest({ action: "arcViews", cwd: "C:/Git/Project" });
   assert.deepEqual(await views.json(), { views: [{ heldPaths: 2, intent: "work", parentThreadId: parent, threadId: owner, title: "Child thread" }] });
 
-  for (const request of [{ action: "arcStatus", cwd: "C:/Git/Project" }, { action: "arcHeld", cwd: "C:/Git/Project", include: "sealed" }]) {
+  for (const request of [{ action: "arcStatus", cwd: "C:/Git/Project" }, { action: "arcHeld", cwd: "C:/Git/Project", ref: "HEAD~1", include: "sealed" }]) {
     const rejected = await feature.executeRequest(request);
-    assert.equal(rejected.ok, false, `${JSON.stringify(request)} names no thread, so only base view reads answer it`);
+    assert.equal(rejected.ok, false, `${JSON.stringify(request)} names no thread's view, so it reads no thread's work`);
   }
 });
 

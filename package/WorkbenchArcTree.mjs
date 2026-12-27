@@ -2,7 +2,8 @@
  * Exports:
  * - default WorkbenchArcTree: the worktree as the calling agent thread builds it (other threads' held paths at the
  *   caller's arc baseline, everything else from disk), or as an explicitly chosen view (a listed thread's, a commit's, or
- *   the base view holding every thread's claims at HEAD) for processes outside agent threads, with in-process reads,
+ *   the base view holding every thread's claims at HEAD, or at what `include` shows in each thread's own view) for
+ *   processes outside agent threads, with in-process reads,
  *   held-path checks, a Node child-process environment and a listing of the threads whose views exist, with parents.
  *   Loads by hashing held files on disk and receiving only the baseline bytes that differ, as an arc-held frame; it
  *   holds the exact disk bytes it hashed for the rest, so a sibling's later edit never shows through. Older daemons
@@ -82,7 +83,7 @@ async function readDiskFiles(targets, signal) {
 
 /** The whole-contents JSON request older daemons answer: every held path's baseline bytes as base64. */
 async function loadWholeContents({ root, include, ref, daemon, fetch, signal, warn }) {
-  const body = await requestDaemonJson({ action: "arcHeld", contents: true, cwd: root, ...heldViewFields(daemon, include, ref) }, daemon, { fetch, signal });
+  const body = await requestDaemonJson({ action: "arcHeld", contents: true, cwd: root, ...heldViewFields(include, ref) }, daemon, { fetch, signal });
   const contentsOf = (index) => {
     const contents = body?.repositories?.[index]?.contents;
     return contents && typeof contents === "object" ? contents : {};
@@ -109,7 +110,7 @@ async function loadWholeContents({ root, include, ref, daemon, fetch, signal, wa
  * daemon's write stamps, read before the frame request lists again, so claims that listing misses change them.
  */
 async function loadDigested({ root, include, ref, daemon, fetch, signal, warn }) {
-  const viewFields = heldViewFields(daemon, include, ref);
+  const viewFields = heldViewFields(include, ref);
   const listed = await requestDaemonJson({ action: "arcHeld", cwd: root, ...viewFields }, daemon, { fetch, signal });
   const listing = conformRepositories(listed, () => {});
   const stamps = Array.isArray(listed.writeStamps) ? ArcTreeClaimWatch.readStamps(listed.writeStamps.filter(nonEmptyString)) : null;
@@ -190,7 +191,6 @@ export default class WorkbenchArcTree {
     signal?.throwIfAborted();
     if (!VIEW_INCLUDES.has(include)) throw new Error(`include must be one of ${[...VIEW_INCLUDES].join(", ")}; got ${JSON.stringify(include)}.`);
     const ref = typeof chosen === "object" && "ref" in chosen ? chosen.ref : undefined;
-    if (chosen === "base" && include !== "live") throw new Error("include needs a thread's view; the base view holds every thread already.");
     if (ref !== undefined && include !== "live") throw new Error("include needs a thread's view; a ref view holds no thread's claims.");
     const daemon = chosen ? viewTargetOf(chosen, env) : daemonTargetOf(env);
     if (!daemon) return new WorkbenchArcTree("filesystem", root, new Map(), []);

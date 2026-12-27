@@ -147,13 +147,14 @@ const arcHeldRequest = z.object({
 });
 
 /**
- * Reads naming no thread, for processes outside agent threads: the base view (every live owner's claims held at HEAD)
- * and the list of threads whose own views differ from it. A view as one thread is a caller request naming it.
+ * Reads naming no thread, for processes outside agent threads: the base view (every live owner's claims held at HEAD,
+ * or with a non-live `include` at what it shows in each owner's own view) and the list of threads whose own views
+ * differ from it. A view as one thread is a caller request naming it.
  */
 export const GitArcBaseViewRequestSchema = z.discriminatedUnion("action", [
-  arcTreeRequest.omit({ include: true }).extend({ cwd: nonEmptyString }).strict(),
+  arcTreeRequest.extend({ cwd: nonEmptyString }).strict(),
   arcTreeFilesRequest.extend({ cwd: nonEmptyString }).strict(),
-  arcHeldRequest.omit({ include: true }).extend({
+  arcHeldRequest.extend({
     cwd: nonEmptyString,
     /** Hold every path where the worktree differs from this commit-ish, at that commit, instead of the base view. */
     ref: nonEmptyString.optional(),

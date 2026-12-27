@@ -74,7 +74,7 @@ export class WorkspaceGitArcMemberError extends Error {
   }
 }
 
-/** Whose view to read: a thread's own, or with a null thread the base view holding every live owner at HEAD. */
+/** Whose view to read: a thread's own, or with a null thread the base view holding every live owner at HEAD or at its own included work. */
 interface GitArcViewerRequest {
   include: GitArcViewInclude;
   threadId: string | null;

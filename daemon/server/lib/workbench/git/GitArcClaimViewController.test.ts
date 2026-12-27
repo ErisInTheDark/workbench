@@ -1,7 +1,7 @@
 /*
  * Exports: none. Protect build views holding other owners at the caller's own baseline, views including the caller's
  * proposed or sealed work, the base view holding every
- * owner at HEAD with its owner listing, ref views holding the worktree's differences from a commit, and mirrors as
+ * owner at HEAD (or at what an include shows in each owner's own view) with its owner listing, ref views holding the worktree's differences from a commit, and mirrors as
  * checkout-byte projections of synthetic Git trees.
  */
 import assert from "node:assert/strict";
@@ -107,6 +107,37 @@ test("the base view holds every live owner at plain HEAD and lists exactly those
     { heldPaths: 1, intent: "other work", threadId: "other" },
     { heldPaths: 1, intent: "stacked work", threadId: "owner" },
   ]);
+});
+
+test("the base view including proposed or sealed work holds each owner at what that include shows in its own view", async context => {
+  const fixture = await fixtures.copyFresh(STACK_OPERATIONS_FIXTURE);
+  context.after(() => fixture.dispose());
+  const controller = new WorkbenchGitCheckpointController();
+  // owner sealed "first" into one.txt; other claims two.txt. Both propose, then leave unproposed dirt.
+  const cwd = path.join(fixture.bundleRoot, fixture.state.sealed.root);
+  const repository = await WorkbenchGitRepository.open(cwd);
+  const [headTwo, headThree] = await Promise.all(["two.txt", "three.txt"].map(async file => await repository.run(["show", `HEAD:${file}`]).catch(() => null)));
+  await controller.editArcClaims({ cwd, threadId: "owner", inherit: true, addPaths: ["three.txt"] });
+  await fs.writeFile(path.join(cwd, "three.txt"), "proposed three\n");
+  await controller.createProposal({ cwd, threadId: "owner", paths: ["three.txt"], title: "three", description: "" });
+  await fs.writeFile(path.join(cwd, "two.txt"), "other proposed\n");
+  await controller.createProposal({ cwd, threadId: "other", paths: ["two.txt"], title: "two", description: "" });
+  for (const file of ["one.txt", "two.txt", "three.txt"]) await fs.writeFile(path.join(cwd, file), "unproposed dirt\n");
+
+  const viewOf = async (include: GitArcViewInclude) => {
+    const built = await controller.readClaimView({ cwd, threadId: null, include });
+    const listing = await controller.readHeldPaths({ cwd, threadId: null, include });
+    assert.deepEqual(listing.held, built.held);
+    const files = built.held.flatMap(({ paths }) => paths);
+    const contents = await controller.readHeldContents({ baseline: listing.baseline, paths: files, repoRoot: listing.repoRoot });
+    const show = async (file: string) => await repository.run(["show", `${built.tree}:${file}`]).catch(() => null);
+    for (const file of files) assert.equal(contents.get(file)?.toString() ?? null, await show(file));
+    return await Promise.all(["one.txt", "two.txt", "three.txt"].map(show));
+  };
+
+  assert.deepEqual(await viewOf("sealed"), ["first\n", headTwo, headThree]);
+  assert.deepEqual(await viewOf("proposed"), ["first\n", "other proposed\n", "proposed three\n"]);
+  assert.deepEqual((await viewOf("live"))[0], "one\n");
 });
 
 test("a ref view holds exactly the paths where the worktree differs from that commit, at its bytes", async context => {

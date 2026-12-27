@@ -2,13 +2,13 @@
 /*
  * Exports:
  * - DaemonTarget: the daemon data root and whose view a request reads: a thread's identity, or null for the base view
- *   (every thread's claims held back at HEAD).
+ *   (every thread's claims held back).
  * - ArcTreeView: an explicitly chosen view, a thread's, a commit's or the base view, for processes outside agent threads.
  * - daemonTargetOf: the target an environment names, or null outside agent threads.
  * - viewTargetOf: the target an explicit view names, whatever the environment's own identity.
  * - requestDaemonJson: send one Git arc request through a target and resolve its JSON answer.
  * - requestArcHeldFrame: send one Git arc request through a target and decode its arc-held frame answer.
- * - heldViewFields: the include or ref field an arcHeld request carries for its target, none for the base view.
+ * - heldViewFields: the include or ref field an arcHeld request carries, none for live.
  * - fetchTreeFiles/fetchTreeFilesSync: paths' bytes in one immutable tree, through the daemon in one request; throw EIO
  *   rather than ever falling back to disk.
  * - fetchHeld/fetchHeldSync: the held-path listing an arc tree loads from, without bytes; throw EIO on failure.
@@ -117,16 +117,16 @@ function unreadable(message, cause) {
 /** @param {FetchTree} tree @param {string[]} relatives */
 const treeFilesRequest = ({ repoRoot, baseline }, relatives) => ({ action: "arcTreeFiles", cwd: repoRoot, repoRoot, tree: baseline, paths: relatives });
 /** @param {FetchView} view */
-const heldRequest = ({ cwd, include, daemon }) => ({ action: "arcHeld", cwd, ...heldViewFields(daemon, include) });
+const heldRequest = ({ cwd, include }) => ({ action: "arcHeld", cwd, ...heldViewFields(include) });
 
 /**
- * Fields an arcHeld request adds for its target: a ref view names its commit, and the base view has no own work to
- * include. Live is the daemon's default, so it goes unsent and daemons predating `include` still answer it.
- * @param {DaemonTarget} daemon @param {FetchView["include"]} include @param {string} [ref]
+ * Fields an arcHeld request adds: a ref view names its commit, any other view a non-live include. Live is the
+ * daemon's default, so it goes unsent and daemons predating `include` still answer it.
+ * @param {FetchView["include"]} include @param {string} [ref]
  */
-export function heldViewFields(daemon, include, ref) {
+export function heldViewFields(include, ref) {
   if (ref !== undefined) return { ref };
-  return daemon.identity && include !== "live" ? { include } : {};
+  return include !== "live" ? { include } : {};
 }
 
 /**
