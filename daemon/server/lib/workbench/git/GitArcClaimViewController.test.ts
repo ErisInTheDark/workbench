@@ -1,5 +1,6 @@
 /*
- * Exports: none. Protect build views holding other owners at the caller's own baseline, the base view holding every
+ * Exports: none. Protect build views holding other owners at the caller's own baseline, views including the caller's
+ * proposed or sealed work, the base view holding every
  * owner at HEAD with its owner listing, ref views holding the worktree's differences from a commit, and mirrors as
  * checkout-byte projections of synthetic Git trees.
  */
@@ -7,6 +8,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
+import type { GitArcViewInclude } from "workbench-shared/workbench/git/checkpoint-contracts";
 import GitTestFixtureCache from "./GitTestFixtureCache";
 import WorkbenchGitCheckpointController from "./WorkbenchGitCheckpointController";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
@@ -21,7 +23,7 @@ test("views hold other owners at the caller's own or inherited sealed layers, ne
   const viewOf = async (root: string, threadId: string) => {
     const cwd = path.join(fixture.bundleRoot, root);
     const repository = await WorkbenchGitRepository.open(cwd);
-    const { tree } = await controller.readClaimView({ cwd, threadId, holdOwn: false });
+    const { tree } = await controller.readClaimView({ cwd, threadId, include: "live" });
     return async (file: string, treeish = tree) => await repository.run(["show", `${treeish}:${file}`]);
   };
 
@@ -38,6 +40,49 @@ test("views hold other owners at the caller's own or inherited sealed layers, ne
   assert.equal(await child("three.txt"), "child start\n");
 });
 
+test("a view including proposed work holds the caller's claims at its sealed layers plus its pending proposals", async context => {
+  const fixture = await fixtures.copyFresh(STACK_OPERATIONS_FIXTURE);
+  context.after(() => fixture.dispose());
+  const controller = new WorkbenchGitCheckpointController();
+  const viewOf = async (root: string, include: GitArcViewInclude) => {
+    const cwd = path.join(fixture.bundleRoot, root);
+    const repository = await WorkbenchGitRepository.open(cwd);
+    const built = await controller.readClaimView({ cwd, threadId: "owner", include });
+    const listing = await controller.readHeldPaths({ cwd, threadId: "owner", include });
+    const files = built.held.flatMap(({ paths }) => paths);
+    // Held-path reads must name the same paths and read the composed view's bytes from their one baseline.
+    const contents = await controller.readHeldContents({ baseline: listing.baseline, paths: files, repoRoot: listing.repoRoot });
+    assert.deepEqual(listing.held, built.held);
+    for (const file of files) assert.equal(contents.get(file)?.toString() ?? null, await repository.run(["show", `${built.tree}:${file}`]).catch(() => null));
+    return async (file: string) => await repository.run(["show", `${built.tree}:${file}`]);
+  };
+
+  // reworded: one.txt "first" is committed with a pending reword; two.txt "pending two" is a pending proposal.
+  const { reworded, sealed } = fixture.state;
+  const rewordedRoot = path.join(fixture.bundleRoot, reworded.root);
+  const committedTwo = await (await WorkbenchGitRepository.open(rewordedRoot)).run(["show", "HEAD:two.txt"]);
+  await fs.writeFile(path.join(rewordedRoot, "one.txt"), "unproposed dirt\n");
+  await fs.writeFile(path.join(rewordedRoot, "two.txt"), "edited after proposing\n");
+  const proposed = await viewOf(reworded.root, "proposed");
+  assert.deepEqual([await proposed("one.txt"), await proposed("two.txt")], ["first\n", "pending two\n"]);
+  const sealedOnly = await viewOf(reworded.root, "sealed");
+  assert.deepEqual([await sealedOnly("one.txt"), await sealedOnly("two.txt")], ["first\n", committedTwo]);
+  const live = await viewOf(reworded.root, "live");
+  assert.deepEqual([await live("one.txt"), await live("two.txt")], ["unproposed dirt\n", "edited after proposing\n"]);
+
+  // sealed: the owner's layer holds one.txt "first"; a pending proposal on top keeps it beneath its own file.
+  const sealedRoot = path.join(fixture.bundleRoot, sealed.root);
+  await controller.editArcClaims({ cwd: sealedRoot, threadId: "owner", inherit: true, addPaths: ["three.txt", "four.txt"] });
+  await fs.writeFile(path.join(sealedRoot, "three.txt"), "proposed three\n");
+  await controller.createProposal({ cwd: sealedRoot, threadId: "owner", paths: ["three.txt"], title: "three", description: "" });
+  await fs.writeFile(path.join(sealedRoot, "three.txt"), "edited three\n");
+  await fs.writeFile(path.join(sealedRoot, "four.txt"), "unproposed four\n");
+  const stacked = await viewOf(sealed.root, "proposed");
+  assert.equal(await stacked("one.txt"), "first\n");
+  assert.equal(await stacked("three.txt"), "proposed three\n");
+  await assert.rejects(stacked("four.txt"), "an unproposed new file stays out of the view");
+});
+
 test("the base view holds every live owner at plain HEAD and lists exactly those owners", async context => {
   const fixture = await fixtures.copyFresh(STACK_OPERATIONS_FIXTURE);
   context.after(() => fixture.dispose());
@@ -48,12 +93,12 @@ test("the base view holds every live owner at plain HEAD and lists exactly those
   const repository = await WorkbenchGitRepository.open(cwd);
   const show = async (treeish: string, file: string) => await repository.run(["show", `${treeish}:${file}`]);
 
-  const { tree, held } = await controller.readClaimView({ cwd, threadId: null, holdOwn: false });
+  const { tree, held } = await controller.readClaimView({ cwd, threadId: null, include: "live" });
   assert.equal(await show(tree, "one.txt"), "one\n");
   assert.equal(await show(tree, "two.txt"), "two\n");
   assert.deepEqual(held.map(({ threadId }) => threadId).sort(), ["other", "owner"]);
 
-  const listing = await controller.readHeldPaths({ cwd, threadId: null, holdOwn: false });
+  const listing = await controller.readHeldPaths({ cwd, threadId: null, include: "live" });
   assert.equal(listing.baseline, await repository.resolveTree(await repository.currentHead()));
   assert.deepEqual(listing.held, held);
 

@@ -5,7 +5,9 @@
 import path from "node:path";
 import { z } from "workbench-shared/schema";
 import { GitArcRejectionError, gitArcRejectionIssue } from "workbench-shared/workbench/git/git-arc-rejections";
-import { GitArcClaimsSchema, GitArcRestackEditsSchema, type GitCheckpointRequest } from "workbench-shared/workbench/git/checkpoint-contracts";
+import {
+  GitArcClaimsSchema, GitArcRestackEditsSchema, GitArcViewIncludeSchema, type GitArcViewInclude, type GitCheckpointRequest,
+} from "workbench-shared/workbench/git/checkpoint-contracts";
 import { GitArcHistoryPlanSchema, GitArcHistoryStrategySchema } from "workbench-shared/workbench/git/git-arc-history";
 import { GitArcEditOperationsSchema } from "workbench-shared/workbench/git/git-arc-edit-contracts";
 import { GitArcStatusFullSchema } from "workbench-shared/workbench/git/git-arc-status";
@@ -72,8 +74,10 @@ const BASE_VIEW = "base";
 const viewOption = requiredText.optional().describe(
   "Read this thread id's view, or `base`: every thread's claims held back at HEAD. Needs no caller; omit for the caller's own view.",
 );
-const holdOwnWithBaseView = (input: { holdOwn: boolean; view?: string | undefined }) => !(input.holdOwn && input.view === BASE_VIEW);
-const holdOwnWithBaseViewMessage = "--hold-own needs a thread's view; the base view holds every thread already.";
+const includeOption = GitArcViewIncludeSchema.default("live");
+const includeWithBaseView = (input: { include: GitArcViewInclude; view?: string | undefined }) => !(input.include !== "live" && input.view === BASE_VIEW);
+const includeWithBaseViewMessage = "--include needs a thread's view; the base view holds every thread already.";
+const includeFlag = (flags: WorkbenchAgentCommandFlags) => GitArcViewIncludeSchema.optional().parse(flags.optional("--include") ?? undefined);
 
 /** Whose view a read asks for: the named thread's, the base view (no thread at all), or the caller's own. */
 function viewBody(view: string | undefined, callerThreadId: string | null, cwd: string) {
@@ -806,25 +810,24 @@ const status = defineWorkbenchAgentCommand({
 });
 
 const tree = defineWorkbenchAgentCommand({
-  description: "Print JSON with a Git tree of the worktree as the caller builds it: other live threads' claimed paths at HEAD plus the sealed layers the caller builds on. --hold-own holds the caller's back too, giving exactly the caller's top sealed layer apart from unclaimed dirt: the view for gates. --into mirrors the view's paths (all when none) into a gitignored directory inside the repository, rewriting only changed files and removing files it previously mirrored that left the view; files it didn't write are never touched.",
+  description: "Print JSON with a Git tree of the worktree as the caller builds it: other live threads' claimed paths at HEAD plus the sealed layers the caller builds on. --include picks the caller's own work: live (default) reads it from disk; proposed holds its claims at those layers plus its unsealed pending proposals as they left them, the work it has up for review; sealed holds them at its top sealed layer apart from unclaimed dirt, the view for gates. --into mirrors the view's paths (all when none) into a gitignored directory inside the repository, rewriting only changed files and removing files it previously mirrored that left the view; files it didn't write are never touched.",
   effects: { idempotent: true },
   forTools: true,
   helpGroups: ["git-arc"],
   mcpDeferred: true,
   words: ["git", "arc", "tree"],
-  usage: "wb git arc tree [--view <thread-id|base>] [--hold-own] [--into <ignored-dir>] [-- <path>...]",
-  inputSchema: z.object({ holdOwn: z.boolean().default(false), into: requiredText.optional(), paths: paths.default([]), view: viewOption }).strict()
+  usage: "wb git arc tree [--view <thread-id|base>] [--include <live|proposed|sealed>] [--into <ignored-dir>] [-- <path>...]",
+  inputSchema: z.object({ include: includeOption, into: requiredText.optional(), paths: paths.default([]), view: viewOption }).strict()
     .refine(input => input.into || !input.paths.length, "Paths select what --into mirrors; supply --into with them.")
-    .refine(holdOwnWithBaseView, holdOwnWithBaseViewMessage),
+    .refine(includeWithBaseView, includeWithBaseViewMessage),
   parseCliArgs(args) {
-    const flags = new WorkbenchAgentCommandFlags(preservePowerShellTrailingPaths(args, { boolean: ["--hold-own"], values: ["--into", "--view"] }), {
-      boolean: ["--hold-own"], trailing: true, values: ["--into", "--view"],
-    });
-    return { holdOwn: flags.has("--hold-own"), into: flags.optional("--into") ?? undefined, paths: flags.trailing, view: flags.optional("--view") ?? undefined };
+    const values = ["--include", "--into", "--view"];
+    const flags = new WorkbenchAgentCommandFlags(preservePowerShellTrailingPaths(args, { values }), { trailing: true, values });
+    return { include: includeFlag(flags), into: flags.optional("--into") ?? undefined, paths: flags.trailing, view: flags.optional("--view") ?? undefined };
   },
   buildRequest(input, { callerThreadId, cwd }) {
     return postWorkbenchAgentCommand("/api/git-checkpoint", {
-      action: "arcTree", ...viewBody(input.view, callerThreadId, cwd), ...input.view === BASE_VIEW ? {} : { holdOwn: input.holdOwn },
+      action: "arcTree", ...viewBody(input.view, callerThreadId, cwd), ...input.view === BASE_VIEW ? {} : { include: input.include },
       // The caller's cwd anchors a relative mirror; the daemon resolves requests from the project root.
       ...(input.into ? { into: path.resolve(cwd, input.into) } : {}),
       paths: input.paths,
@@ -833,22 +836,22 @@ const tree = defineWorkbenchAgentCommand({
 });
 
 const held = defineWorkbenchAgentCommand({
-  description: "Print JSON with the paths `wb git arc tree` holds (other live threads' claimed files, clean ones included) and a baseline tree whose bytes at those paths match the caller's view, without composing the view. --contents adds `contents`: each held path's bytes as a checkout writes them (base64), null when absent in the view. --hold-own holds the caller's back too. --ref instead holds every path where the worktree differs from that commit, at that commit, as one null-owner entry of the cwd's repository; it needs no caller.",
+  description: "Print JSON with the paths `wb git arc tree` holds (other live threads' claimed files, clean ones included) and a baseline tree whose bytes at those paths match the caller's view, without composing the view. --contents adds `contents`: each held path's bytes as a checkout writes them (base64), null when absent in the view. --include picks the caller's own work as `tree` does. --ref instead holds every path where the worktree differs from that commit, at that commit, as one null-owner entry of the cwd's repository; it needs no caller.",
   effects: { idempotent: true },
   forTools: true,
   helpGroups: ["git-arc"],
   mcpDeferred: true,
   words: ["git", "arc", "held"],
-  usage: "wb git arc held [--view <thread-id|base> | --ref <commit-ish>] [--hold-own] [--contents]",
+  usage: "wb git arc held [--view <thread-id|base> | --ref <commit-ish>] [--include <live|proposed|sealed>] [--contents]",
   inputSchema: z.object({
-    contents: z.boolean().default(false), holdOwn: z.boolean().default(false), ref: requiredText.optional(), view: viewOption,
+    contents: z.boolean().default(false), include: includeOption, ref: requiredText.optional(), view: viewOption,
   }).strict()
-    .refine(holdOwnWithBaseView, holdOwnWithBaseViewMessage)
-    .refine(input => input.ref === undefined || (!input.view && !input.holdOwn), "--ref reads a commit, not a thread's view; it takes no --view or --hold-own."),
+    .refine(includeWithBaseView, includeWithBaseViewMessage)
+    .refine(input => input.ref === undefined || (!input.view && input.include === "live"), "--ref reads a commit, not a thread's view; it takes no --view or --include."),
   parseCliArgs(args) {
-    const flags = new WorkbenchAgentCommandFlags(args, { boolean: ["--contents", "--hold-own"], values: ["--ref", "--view"] });
+    const flags = new WorkbenchAgentCommandFlags(args, { boolean: ["--contents"], values: ["--include", "--ref", "--view"] });
     return {
-      contents: flags.has("--contents"), holdOwn: flags.has("--hold-own"),
+      contents: flags.has("--contents"), include: includeFlag(flags),
       ref: flags.optional("--ref") ?? undefined, view: flags.optional("--view") ?? undefined,
     };
   },
@@ -856,7 +859,7 @@ const held = defineWorkbenchAgentCommand({
     // Contents run to megabytes of base64 read by tools, so they stream through as sent instead of being collected and re-indented.
     const view: Record<string, string | boolean> = input.ref !== undefined
       ? { cwd, ref: input.ref }
-      : { ...viewBody(input.view, callerThreadId, cwd), ...input.view === BASE_VIEW ? {} : { holdOwn: input.holdOwn } };
+      : { ...viewBody(input.view, callerThreadId, cwd), ...input.view === BASE_VIEW ? {} : { include: input.include } };
     return postWorkbenchAgentCommand("/api/git-checkpoint", { action: "arcHeld", ...view, contents: input.contents }, input.contents ? "native" : "json");
   },
 });

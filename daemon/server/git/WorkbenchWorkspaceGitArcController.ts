@@ -32,6 +32,7 @@ import type {
   GitArcHeldPathsResult,
   GitArcProposalCommitEntry,
   GitArcStackResult,
+  GitArcViewInclude,
   GitCheckpointFileChange,
   GitCheckpointProposal,
   GitCheckpointRequest,
@@ -75,7 +76,7 @@ export class WorkspaceGitArcMemberError extends Error {
 
 /** Whose view to read: a thread's own, or with a null thread the base view holding every live owner at HEAD. */
 interface GitArcViewerRequest {
-  holdOwn: boolean;
+  include: GitArcViewInclude;
   threadId: string | null;
 }
 
@@ -676,7 +677,7 @@ export default class WorkbenchWorkspaceGitArcController {
   ): Promise<GitArcHeldPathsResult> {
     const members = await this.joinedMembers(await this.resolveRepoMembers(project), request.threadId);
     const values = await this.runMembers(members, async member => await this.local.readHeldPaths({
-      cwd: member.repoRoot, threadId: request.threadId, holdOwn: request.holdOwn,
+      cwd: member.repoRoot, threadId: request.threadId, include: request.include,
       signal: options.signal, stackParentThreadId: options.stackFamily?.parentThreadId ?? null,
     }), undefined, "read");
     return { repositories: values.map(({ result }) => result) };
@@ -692,7 +693,7 @@ export default class WorkbenchWorkspaceGitArcController {
     const selected = request.into ? [this.mirrorMember(members, request.into)] : await this.joinedMembers(members, request.threadId);
     // Mirroring happens at ingress after these member read gates are released.
     const values = await this.runMembers(selected, async member => await this.local.readClaimView({
-      cwd: member.repoRoot, threadId: request.threadId, holdOwn: request.holdOwn, signal: options.signal,
+      cwd: member.repoRoot, threadId: request.threadId, include: request.include, signal: options.signal,
       stackParentThreadId: options.stackFamily?.parentThreadId ?? null,
     }), undefined, "read");
     return { repositories: values.map(({ result }) => result) };

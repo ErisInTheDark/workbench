@@ -1,7 +1,7 @@
 // @ts-check
 /*
  * Exports:
- * - ArcTreeClaimWatchState: what a watch needs to resume in another process: the view's cwd and hold-own choice, the
+ * - ArcTreeClaimWatchState: what a watch needs to resume in another process: the view's cwd and own-work inclusion, the
  *   loading caller's daemon target, each write stamp with the token last seen, and each repository's loaded baseline.
  * - ArcTreeClaimView: the held paths a watch adds to: whether a path key is held, and how to hold another path.
  * - default ArcTreeClaimWatch: notices paths other threads claimed after an arc tree loaded, so their later writes never
@@ -19,7 +19,7 @@ import { arcTreePathKey } from "./arc-tree-manifest.mjs";
 /**
  * @typedef {{
  *   cwd: string;
- *   holdOwn: boolean;
+ *   include: "live" | "proposed" | "sealed";
  *   daemon: import("./arc-tree-fetch.mjs").DaemonTarget;
  *   stamps: Array<{ path: string; seen: string | null }>;
  *   repositories: Array<{ repoRoot: string; baseline: string }>;

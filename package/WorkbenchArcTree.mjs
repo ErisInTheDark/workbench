@@ -19,6 +19,7 @@ import { daemonTargetOf, heldViewFields, requestArcHeldFrame, requestDaemonJson,
 import { ARC_TREE_MANIFEST_ENV, ARC_TREE_PRELOAD_OPTION, arcTreePathKey, writeArcTreeManifest } from "./arc-tree-manifest.mjs";
 
 const TREE_SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
+const VIEW_INCLUDES = new Set(["live", "proposed", "sealed"]);
 
 function nonEmptyString(value) {
   return typeof value === "string" && value.length > 0;
@@ -80,8 +81,8 @@ async function readDiskFiles(targets, signal) {
 }
 
 /** The whole-contents JSON request older daemons answer: every held path's baseline bytes as base64. */
-async function loadWholeContents({ root, holdOwn, ref, daemon, fetch, signal, warn }) {
-  const body = await requestDaemonJson({ action: "arcHeld", contents: true, cwd: root, ...heldViewFields(daemon, holdOwn, ref) }, daemon, { fetch, signal });
+async function loadWholeContents({ root, include, ref, daemon, fetch, signal, warn }) {
+  const body = await requestDaemonJson({ action: "arcHeld", contents: true, cwd: root, ...heldViewFields(daemon, include, ref) }, daemon, { fetch, signal });
   const contentsOf = (index) => {
     const contents = body?.repositories?.[index]?.contents;
     return contents && typeof contents === "object" ? contents : {};
@@ -107,8 +108,8 @@ async function loadWholeContents({ root, holdOwn, ref, daemon, fetch, signal, wa
  * set grew in between); every other held path keeps the exact disk bytes that were hashed. The listing names the
  * daemon's write stamps, read before the frame request lists again, so claims that listing misses change them.
  */
-async function loadDigested({ root, holdOwn, ref, daemon, fetch, signal, warn }) {
-  const viewFields = heldViewFields(daemon, holdOwn, ref);
+async function loadDigested({ root, include, ref, daemon, fetch, signal, warn }) {
+  const viewFields = heldViewFields(daemon, include, ref);
   const listed = await requestDaemonJson({ action: "arcHeld", cwd: root, ...viewFields }, daemon, { fetch, signal });
   const listing = conformRepositories(listed, () => {});
   const stamps = Array.isArray(listed.writeStamps) ? ArcTreeClaimWatch.readStamps(listed.writeStamps.filter(nonEmptyString)) : null;
@@ -184,15 +185,16 @@ export default class WorkbenchArcTree {
     this.#held = new Map([...files].map(([target, content]) => [arcTreePathKey(target), content]));
   }
 
-  static async load({ cwd = process.cwd(), view: chosen, holdOwn = false, env = process.env, fetch, signal, warn = () => {} } = {}) {
+  static async load({ cwd = process.cwd(), view: chosen, include = "live", env = process.env, fetch, signal, warn = () => {} } = {}) {
     const root = path.resolve(cwd);
     signal?.throwIfAborted();
+    if (!VIEW_INCLUDES.has(include)) throw new Error(`include must be one of ${[...VIEW_INCLUDES].join(", ")}; got ${JSON.stringify(include)}.`);
     const ref = typeof chosen === "object" && "ref" in chosen ? chosen.ref : undefined;
-    if (chosen === "base" && holdOwn) throw new Error("holdOwn needs a thread's view; the base view holds every thread already.");
-    if (ref !== undefined && holdOwn) throw new Error("holdOwn needs a thread's view; a ref view holds no thread's claims.");
+    if (chosen === "base" && include !== "live") throw new Error("include needs a thread's view; the base view holds every thread already.");
+    if (ref !== undefined && include !== "live") throw new Error("include needs a thread's view; a ref view holds no thread's claims.");
     const daemon = chosen ? viewTargetOf(chosen, env) : daemonTargetOf(env);
     if (!daemon) return new WorkbenchArcTree("filesystem", root, new Map(), []);
-    const request = { root, holdOwn, ref, daemon, fetch, signal, warn };
+    const request = { root, include, ref, daemon, fetch, signal, warn };
     let view;
     try {
       // A daemon predating digests rejects them; it still answers the whole-contents request. Chosen views postdate both.
@@ -210,7 +212,7 @@ export default class WorkbenchArcTree {
     const { files, verified, stamps } = view;
     const repositories = view.repositories.map(({ root: repoRoot, head, baseline, held }) => ({ root: repoRoot, head, baseline, held }));
     const watch = stamps?.length ? new ArcTreeClaimWatch({
-      cwd: root, holdOwn, daemon, stamps, repositories: repositories.map(({ root: repoRoot, baseline }) => ({ repoRoot, baseline })),
+      cwd: root, include, daemon, stamps, repositories: repositories.map(({ root: repoRoot, baseline }) => ({ repoRoot, baseline })),
     }) : null;
     return new WorkbenchArcTree("arc", root, files, repositories, verified, daemon, watch, fetch);
   }

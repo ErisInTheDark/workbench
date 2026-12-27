@@ -7,6 +7,7 @@
  * - GitArcRootPathsSchema/GitArcRootPaths and GitArcPlanRootSchema/GitArcPlanRoot: root-qualified path selections.
  * - GitArcMemberRefSchema/GitArcMemberRef and GitArcInspectionMemberRefSchema/GitArcInspectionMemberRef: lifecycle and inspection refs.
  * - GitCheckpointRequestSchema/GitCheckpointRequest: stateless checkpoint and edit session requests.
+ * - GitArcViewIncludeSchema/GitArcViewInclude: how much of the viewing thread's own work a build view includes.
  * - GitArcBaseViewRequestSchema/GitArcBaseViewRequest: thread-less base or ref view reads and the per-thread view listing.
  * - GitCheckpointFileChangeSchema/GitCheckpointFileChange: per-file inspection changes.
  * - GitCheckpointCompareResultSchema/GitCheckpointCompareResult: local and workspace inspection results.
@@ -108,10 +109,16 @@ const checkpointBaseRequest = {
   threadId: nonEmptyString,
 };
 
+/**
+ * How much of the viewing thread's own work its view includes: `live` reads its files from disk, `proposed` holds its
+ * claims at its sealed layers plus its unsealed pending proposals as they left them, `sealed` at its sealed layers alone.
+ */
+export const GitArcViewIncludeSchema = z.enum(["live", "proposed", "sealed"]);
+export type GitArcViewInclude = z.infer<typeof GitArcViewIncludeSchema>;
+
 const arcTreeRequest = z.object({
   action: z.literal("arcTree"),
-  /** Hold the caller's own dirty claims back too, for a matched "before" build. */
-  holdOwn: z.boolean().default(false),
+  include: GitArcViewIncludeSchema.default("live"),
   /** Absolute gitignored directory inside the repository to mirror the view into. */
   into: nonEmptyString.optional(),
   /** Repository paths the mirrored directory holds; every path when empty. */
@@ -136,8 +143,7 @@ const arcHeldRequest = z.object({
    * path. Answers with an arc-held frame carrying only paths whose view bytes differ, or that the caller did not digest.
    */
   diskDigests: z.record(nonEmptyString, z.record(nonEmptyString, z.string().regex(/^[0-9a-f]{64}$/u).nullable())).optional(),
-  /** Hold the caller's own dirty claims back too, for a matched "before" build. */
-  holdOwn: z.boolean().default(false),
+  include: GitArcViewIncludeSchema.default("live"),
 });
 
 /**
@@ -145,9 +151,9 @@ const arcHeldRequest = z.object({
  * and the list of threads whose own views differ from it. A view as one thread is a caller request naming it.
  */
 export const GitArcBaseViewRequestSchema = z.discriminatedUnion("action", [
-  arcTreeRequest.omit({ holdOwn: true }).extend({ cwd: nonEmptyString }).strict(),
+  arcTreeRequest.omit({ include: true }).extend({ cwd: nonEmptyString }).strict(),
   arcTreeFilesRequest.extend({ cwd: nonEmptyString }).strict(),
-  arcHeldRequest.omit({ holdOwn: true }).extend({
+  arcHeldRequest.omit({ include: true }).extend({
     cwd: nonEmptyString,
     /** Hold every path where the worktree differs from this commit-ish, at that commit, instead of the base view. */
     ref: nonEmptyString.optional(),

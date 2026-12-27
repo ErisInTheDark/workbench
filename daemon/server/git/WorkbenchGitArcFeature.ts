@@ -282,7 +282,7 @@ function machinePathKey(candidate: string) {
 }
 
 /** A held-path read as one thread, or with a null thread the base view. */
-type HeldViewRequest = Pick<Extract<GitCheckpointRequest, { action: "arcHeld" }>, "contents" | "diskDigests" | "holdOwn"> & { threadId: string | null };
+type HeldViewRequest = Pick<Extract<GitCheckpointRequest, { action: "arcHeld" }>, "contents" | "diskDigests" | "include"> & { threadId: string | null };
 
 function spansRoots(project: AgentEndpointProjectResolution) {
   return project.project.roots.length > 1;
@@ -580,7 +580,7 @@ export default class WorkbenchGitArcFeature {
         readStamp: async () => stamps ? (await Promise.all(stamps.map(async stamp => await fs.readFile(stamp, "utf8")))).join("\0") : null,
         readHeld: async () => {
           const view = await this.readUnderGate(repoRoot, async () => await this.controller.readHeldPaths({
-            cwd: repoRoot, threadId: null, holdOwn: true, signal: this.lifecycleSignal(),
+            cwd: repoRoot, threadId: null, include: "live", signal: this.lifecycleSignal(),
           }));
           return { baseline: view.baseline, paths: view.held.flatMap(({ paths }) => paths) };
         },
@@ -1601,7 +1601,7 @@ export default class WorkbenchGitArcFeature {
       ? await this.workspaceController.readHeldPaths(project, request, { signal: this.lifecycleSignal(signal), stackFamily })
       : await this.readUnderGate(project.cwd, async () => ({
         repositories: [await this.controller.readHeldPaths({
-          cwd: project.cwd, threadId: request.threadId, holdOwn: request.holdOwn,
+          cwd: project.cwd, threadId: request.threadId, include: request.include,
           signal: this.lifecycleSignal(signal), stackParentThreadId: stackFamily?.parentThreadId ?? null,
         })],
       }));
@@ -1667,7 +1667,7 @@ export default class WorkbenchGitArcFeature {
     try {
       const project = await this.resolveProject(request.cwd);
       const signal = this.lifecycleSignal(callerSignal);
-      const viewer = { holdOwn: false, threadId: null };
+      const viewer = { include: "live" as const, threadId: null };
       switch (request.action) {
         case "arcTreeFiles": return await this.readTreeFiles(project, request, signal);
         case "arcHeld": {
@@ -1722,7 +1722,7 @@ export default class WorkbenchGitArcFeature {
       case "arcScope": return Response.json(await this.controller.readScope(common));
       case "arcStatus": return Response.json(await this.controller.readStatus(common));
       case "arcTree": return Response.json({
-        repositories: [await this.controller.readClaimView({ ...common, holdOwn: input.holdOwn, signal, stackParentThreadId })],
+        repositories: [await this.controller.readClaimView({ ...common, include: input.include, signal, stackParentThreadId })],
       } satisfies GitArcClaimViewResult);
       case "arcHeld": throw new Error("Held-path reads answer with their write stamps through their own ingress.");
       case "plan": return Response.json(await this.controller.createPlan({

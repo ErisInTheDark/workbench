@@ -89,8 +89,8 @@ test("a subagent's family reaches every plan, seal and build view across reposit
   await controller.execute(project, {
     ...identity, action: "planClaims", inherit: false, start: false, intentName: "work", addPaths: [], removePaths: [], adoptPaths: [], roots: [],
   }, { stackFamily }).catch(() => {});
-  await controller.execute(project, { ...identity, action: "arcTree", holdOwn: false, paths: [] }, { stackFamily }).catch(() => {});
-  await controller.execute(project, { ...identity, action: "arcHeld", contents: false, holdOwn: false }, { stackFamily }).catch(() => {});
+  await controller.execute(project, { ...identity, action: "arcTree", include: "live", paths: [] }, { stackFamily }).catch(() => {});
+  await controller.execute(project, { ...identity, action: "arcHeld", contents: false, include: "live" }, { stackFamily }).catch(() => {});
   await controller.execute(project, { ...identity, action: "arcStack", title: "layer" }, { stackFamily }).catch(() => {});
   for (const name of ["createPlan", "createAndStartPlan", "editPlanClaims", "readClaimView", "readHeldPaths"]) {
     assert.deepEqual(seen.find(([called]) => called === name)?.[1], "parent-one", name);
@@ -1738,7 +1738,7 @@ test("a claim-view mirror reads only the repository containing its directory", a
   const project = createNestedWorktreeProject("C:/repo/main");
   const views: string[] = [];
   Object.assign(local, { readClaimView: async (input: { cwd: string }) => { views.push(input.cwd); return { repoRoot: input.cwd }; } });
-  const tree = { cwd: project.cwd, threadId: "thread-one", action: "arcTree" as const, holdOwn: false, paths: [] };
+  const tree = { cwd: project.cwd, threadId: "thread-one", action: "arcTree" as const, include: "live" as const, paths: [] };
   await controller.execute(project, { ...tree, into: "C:/repo/main/.worktrees/lab/.mirror" });
   await controller.execute(project, { ...tree, into: "C:/repo/main/.mirror" });
   assert.deepEqual(views, ["C:/repo/main/.worktrees/lab", "C:/repo/main"]);

@@ -68,7 +68,7 @@ export async function writeArcTreeManifest(directory, { files, verified, daemon 
   };
   const checks = [...verified].map(([target, { digest, repoRoot, baseline, relative }]) => [repositoryIndex(repoRoot, baseline), target, relative, digest]);
   /** @type {ManifestWatch | null} */
-  const portableWatch = watch ? { cwd: watch.cwd, holdOwn: watch.holdOwn, stamps: watch.stamps, repositories: watch.repositories } : null;
+  const portableWatch = watch ? { cwd: watch.cwd, include: watch.include, stamps: watch.stamps, repositories: watch.repositories } : null;
   const chunks = encodeArcHeldFrame({
     version: MANIFEST_VERSION,
     verified: checks,
@@ -161,10 +161,10 @@ function manifestWatch(value) {
   const watch = record(value);
   const stamps = Array.isArray(watch?.stamps) ? watch.stamps.map(record) : null;
   const trees = Array.isArray(watch?.repositories) ? watch.repositories.map(record) : null;
-  if (!watch || typeof watch.cwd !== "string" || typeof watch.holdOwn !== "boolean" || !stamps || !trees
+  if (!watch || typeof watch.cwd !== "string" || !["live", "proposed", "sealed"].includes(String(watch.include)) || !stamps || !trees
     || !stamps.every(stamp => typeof stamp?.path === "string" && (stamp.seen === null || typeof stamp.seen === "string"))
     || !trees.every(tree => typeof tree?.repoRoot === "string" && typeof tree.baseline === "string")) return undefined;
-  return /** @type {ManifestWatch} */ ({ cwd: watch.cwd, holdOwn: watch.holdOwn, stamps, repositories: trees });
+  return /** @type {ManifestWatch} */ ({ cwd: watch.cwd, include: watch.include, stamps, repositories: trees });
 }
 
 /** @param {unknown} value @returns {Record<string, unknown> | null} */

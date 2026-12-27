@@ -303,14 +303,14 @@ test("requests naming no thread read only the base or a ref view and the titled,
   });
   const internal = feature as unknown as {
     controller: {
-      readHeldPaths: (input: { threadId: string | null; holdOwn: boolean }) => Promise<object>;
+      readHeldPaths: (input: { threadId: string | null; include: string }) => Promise<object>;
       readRefHeldPaths: (input: { ref: string }) => Promise<object>;
       listViews: () => Promise<Array<{ heldPaths: number; intent: string | null; threadId: string }>>;
     };
   };
-  const viewers: Array<{ threadId: string | null; holdOwn: boolean }> = [];
-  internal.controller.readHeldPaths = async ({ threadId, holdOwn }) => {
-    viewers.push({ threadId, holdOwn });
+  const viewers: Array<{ threadId: string | null; include: string }> = [];
+  internal.controller.readHeldPaths = async ({ threadId, include }) => {
+    viewers.push({ threadId, include });
     return { repoRoot: "C:/Git/Project", baseline: "b".repeat(40), head: null, held: [] };
   };
   const refs: string[] = [];
@@ -323,7 +323,7 @@ test("requests naming no thread read only the base or a ref view and the titled,
 
   const held = await feature.executeRequest({ action: "arcHeld", cwd: "C:/Git/Project" });
   assert.equal(held.ok, true, await held.clone().text());
-  assert.deepEqual(viewers, [{ threadId: null, holdOwn: false }]);
+  assert.deepEqual(viewers, [{ threadId: null, include: "live" }]);
 
   // A commit never gains claims, so its view names no write stamps to watch.
   const ref = await feature.executeRequest({ action: "arcHeld", cwd: "C:/Git/Project", ref: "HEAD~1" });
@@ -334,7 +334,7 @@ test("requests naming no thread read only the base or a ref view and the titled,
   const views = await feature.executeRequest({ action: "arcViews", cwd: "C:/Git/Project" });
   assert.deepEqual(await views.json(), { views: [{ heldPaths: 2, intent: "work", parentThreadId: parent, threadId: owner, title: "Child thread" }] });
 
-  for (const request of [{ action: "arcStatus", cwd: "C:/Git/Project" }, { action: "arcHeld", cwd: "C:/Git/Project", holdOwn: true }]) {
+  for (const request of [{ action: "arcStatus", cwd: "C:/Git/Project" }, { action: "arcHeld", cwd: "C:/Git/Project", include: "sealed" }]) {
     const rejected = await feature.executeRequest(request);
     assert.equal(rejected.ok, false, `${JSON.stringify(request)} names no thread, so only base view reads answer it`);
   }

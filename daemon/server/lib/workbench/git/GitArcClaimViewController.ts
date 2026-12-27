@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - GitArcClaimViewInput: owner and hold-own choice for a build view.
+ * - GitArcClaimViewInput: owner and how much of its own work a build view includes.
  * - GitArcHeldContentsInput: an immutable baseline's held paths, optionally with the caller's disk digests.
  * - default GitArcClaimViewController: write the worktree as one owner builds it (every file of other live owners' claims
  *   at HEAD plus the sealed layers the caller builds on, written through one index, reused while its inputs' object
@@ -17,7 +17,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "workbench-shared/schema";
 
-import type { GitArcClaimView, GitArcHeldPaths } from "workbench-shared/workbench/git/checkpoint-contracts";
+import type { GitArcClaimView, GitArcHeldPaths, GitArcViewInclude } from "workbench-shared/workbench/git/checkpoint-contracts";
 import { normalizeThreadId } from "workbench-shared/workbench/git/git-arc-storage";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import { withBulkIo } from "../../bulk-io-lane";
@@ -34,7 +34,7 @@ import { gitArcStateEnabled } from "./arc-state/git-arc-state-switch";
 
 export interface GitArcClaimViewInput {
   cwd: string;
-  holdOwn: boolean;
+  include: GitArcViewInclude;
   /** Aborts once the caller is gone, so abandoned views stop composing. */
   signal?: AbortSignal;
   /** The caller's same-folder parent, whose pending stack a caller with no stack reads through. */
@@ -172,7 +172,7 @@ export default class GitArcClaimViewController {
       // repeated views of an unchanged worktree reuse it instead of rewriting every held path.
       const state = gitArcStateEnabled() ? (await GitArcStateTransaction.forOperation(repository)).view.tree : null;
       const viewer = input.threadId === null ? "" : normalizeThreadId(input.threadId);
-      const key = state ? [repository.root, snapshot.tree, state, baseline, viewer, Boolean(input.holdOwn)].join("\0") : null;
+      const key = state ? [repository.root, snapshot.tree, state, baseline, viewer, input.include].join("\0") : null;
       const cached = key ? composedViews.get(key) : undefined;
       // Unreferenced trees expire under object maintenance, so a reused tree must still exist.
       const reusable = cached && (await GitObjectReadSession.read(repository.root, [cached.tree], "info"))[0];
@@ -295,7 +295,10 @@ export default class GitArcClaimViewController {
     });
   }
 
-  /** Other live owners (and the caller's with `holdOwn`) and the caller's baseline they are held at. */
+  /**
+   * Other live owners, and the caller's unless its live work is included, with the caller's baseline they are held at;
+   * including proposed work lays its unsealed pending proposals onto that baseline.
+   */
   private async readOwners(repository: WorkbenchGitRepository, input: GitArcClaimViewInput) {
     const caller = input.threadId === null ? null : normalizeThreadId(input.threadId);
     const [head, entries] = await Promise.all([
@@ -305,9 +308,15 @@ export default class GitArcClaimViewController {
     const isCaller = (entry: GitArcRegistryEntry) => entry.threadId === caller;
     const owners = entries.flatMap((entry) => {
       const claimed = heldClaimsOf(entry);
-      return claimed.length && (input.holdOwn || !isCaller(entry)) ? [{ claimed, threadId: entry.threadId }] : [];
+      return claimed.length && (input.include !== "live" || !isCaller(entry)) ? [{ claimed, threadId: entry.threadId }] : [];
     });
-    const baseline = caller === null ? head : await this.callerBaseline(repository, input, entries.find(isCaller), head);
+    if (caller === null) return { baseline: head, head, owners };
+    const entry = entries.find(isCaller);
+    const sealed = await this.callerBaseline(repository, input, entry, head);
+    const stack = new GitArcStackController(repository, this.resolveThreadIdentity);
+    const baseline = input.include === "proposed" && entry
+      ? await stack.representedTree(sealed, await stack.unsealedProposals(entry))
+      : sealed;
     return { baseline, head, owners };
   }
 

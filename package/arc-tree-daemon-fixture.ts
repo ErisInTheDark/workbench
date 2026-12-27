@@ -20,7 +20,7 @@ interface ArcTreeDaemonRequest {
   threadId?: string;
   /** A ref view's commit; its answers name no write stamp, as a commit never gains claims. */
   ref?: string;
-  holdOwn?: boolean;
+  include?: "live" | "proposed" | "sealed";
   paths?: string[];
   diskDigests?: Record<string, Record<string, string | null>>;
 }

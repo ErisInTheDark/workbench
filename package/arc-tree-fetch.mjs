@@ -8,7 +8,7 @@
  * - viewTargetOf: the target an explicit view names, whatever the environment's own identity.
  * - requestDaemonJson: send one Git arc request through a target and resolve its JSON answer.
  * - requestArcHeldFrame: send one Git arc request through a target and decode its arc-held frame answer.
- * - heldViewFields: the hold-own or ref field an arcHeld request carries for its target, none for the base view.
+ * - heldViewFields: the include or ref field an arcHeld request carries for its target, none for the base view.
  * - fetchTreeFiles/fetchTreeFilesSync: paths' bytes in one immutable tree, through the daemon in one request; throw EIO
  *   rather than ever falling back to disk.
  * - fetchHeld/fetchHeldSync: the held-path listing an arc tree loads from, without bytes; throw EIO on failure.
@@ -111,21 +111,22 @@ function unreadable(message, cause) {
 }
 
 /** @typedef {{ repoRoot: string; baseline: string; daemon: DaemonTarget }} FetchTree */
-/** @typedef {{ cwd: string; holdOwn: boolean; daemon: DaemonTarget }} FetchView */
+/** @typedef {{ cwd: string; include: "live" | "proposed" | "sealed"; daemon: DaemonTarget }} FetchView */
 /** @typedef {{ fetch?: typeof globalThis.fetch; signal?: AbortSignal }} FetchOptions */
 
 /** @param {FetchTree} tree @param {string[]} relatives */
 const treeFilesRequest = ({ repoRoot, baseline }, relatives) => ({ action: "arcTreeFiles", cwd: repoRoot, repoRoot, tree: baseline, paths: relatives });
 /** @param {FetchView} view */
-const heldRequest = ({ cwd, holdOwn, daemon }) => ({ action: "arcHeld", cwd, ...heldViewFields(daemon, holdOwn) });
+const heldRequest = ({ cwd, include, daemon }) => ({ action: "arcHeld", cwd, ...heldViewFields(daemon, include) });
 
 /**
- * Fields an arcHeld request adds for its target: a ref view names its commit, and the base view has no own claims to
- * hold back. @param {DaemonTarget} daemon @param {boolean} holdOwn @param {string} [ref]
+ * Fields an arcHeld request adds for its target: a ref view names its commit, and the base view has no own work to
+ * include. Live is the daemon's default, so it goes unsent and daemons predating `include` still answer it.
+ * @param {DaemonTarget} daemon @param {FetchView["include"]} include @param {string} [ref]
  */
-export function heldViewFields(daemon, holdOwn, ref) {
+export function heldViewFields(daemon, include, ref) {
   if (ref !== undefined) return { ref };
-  return daemon.identity ? { holdOwn } : {};
+  return daemon.identity && include !== "live" ? { include } : {};
 }
 
 /**

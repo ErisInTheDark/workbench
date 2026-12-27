@@ -13,7 +13,7 @@ import WorkbenchArcTree from "./WorkbenchArcTree.mjs";
 
 const digest = (bytes: Buffer | null) => bytes === null ? null : createHash("sha256").update(bytes).digest("hex");
 
-interface HeldRequest { action: string; contents?: boolean; diskDigests?: Record<string, Record<string, string | null>>; holdOwn: boolean }
+interface HeldRequest { action: string; contents?: boolean; diskDigests?: Record<string, Record<string, string | null>>; include?: string }
 
 /**
  * A daemon holding `baseline` (relative path -> view bytes, null absent) for `held` threads. It answers listings,
@@ -127,11 +127,15 @@ test("outside agent threads a chosen view loads: the base view names no thread, 
 
   await using agent = await WorkbenchArcTree.load({ cwd: root, env: terminal, view: { threadId: views[0]!.threadId } });
   assert.equal(agent.source, "arc");
+  await using proposed = await WorkbenchArcTree.load({ cwd: root, env: terminal, view: { threadId: "agent" }, include: "proposed" });
+  assert.equal(proposed.source, "arc");
   const held = daemon.requests.filter(({ action }) => action === "arcHeld");
-  assert.deepEqual(held.map(({ threadId, holdOwn }) => [threadId, holdOwn]), [
-    [undefined, undefined], [undefined, undefined], ["agent", false], ["agent", false],
+  assert.deepEqual(held.map(({ threadId, include }) => [threadId, include]), [
+    [undefined, undefined], [undefined, undefined], ["agent", undefined], ["agent", undefined], ["agent", "proposed"], ["agent", "proposed"],
   ]);
-  await assert.rejects(WorkbenchArcTree.load({ cwd: root, env: terminal, view: "base", holdOwn: true }), /base view/u);
+  await assert.rejects(WorkbenchArcTree.load({ cwd: root, env: terminal, view: "base", include: "sealed" }), /base view/u);
+  // @ts-expect-error an unknown inclusion rejects instead of silently reading another view
+  await assert.rejects(WorkbenchArcTree.load({ cwd: root, env: terminal, view: { threadId: "agent" }, include: "dirt" }), /include must be/u);
 });
 
 test("a ref view loads a commit's bytes outside agent threads and never watches for later claims", async t => {
@@ -152,10 +156,10 @@ test("a ref view loads a commit's bytes outside agent threads and never watches 
   assert.equal(await tree.readFile("edited.txt", "utf8"), "back then\n");
   await assert.rejects(tree.readFile("added.txt"), { code: "ENOENT" });
   assert.equal(tree.syncClaims(), false, "a commit gains no claims, so nothing watches for them");
-  assert.deepEqual(daemon.requests.filter(({ action }) => action === "arcHeld").map(({ threadId, ref, holdOwn }) => [threadId, ref, holdOwn]), [
+  assert.deepEqual(daemon.requests.filter(({ action }) => action === "arcHeld").map(({ threadId, ref, include }) => [threadId, ref, include]), [
     [undefined, "v1.0", undefined], [undefined, "v1.0", undefined],
   ]);
-  await assert.rejects(WorkbenchArcTree.load({ cwd: root, env: terminal, view: { ref: "v1.0" }, holdOwn: true }), /ref view/u);
+  await assert.rejects(WorkbenchArcTree.load({ cwd: root, env: terminal, view: { ref: "v1.0" }, include: "sealed" }), /ref view/u);
 });
 
 test("a daemon predating digests answers with whole contents", async t => {

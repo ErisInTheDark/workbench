@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchArcTreeView: a chosen view, a thread's, a commit's or the base view.
- * - WorkbenchArcTreeOptions: cwd, chosen view, hold-own, environment, fetch, cancellation and warning boundaries for loading.
+ * - WorkbenchArcTreeOptions: cwd, chosen view, how much own work to include, environment, fetch, cancellation and warning boundaries for loading.
  * - WorkbenchArcTreeViewsOptions/WorkbenchArcTreeViewEntry: listing the threads whose views exist.
  * - WorkbenchArcTreeRepository: one repository's daemon view: HEAD, other threads' held paths and the baseline holding their bytes.
  * - WorkbenchArcTreeNodeEnvironmentOptions: base environment and manifest parent directory for Node children.
@@ -21,8 +21,13 @@ export interface WorkbenchArcTreeOptions {
   cwd?: string;
   /** Load this view instead of the calling agent thread's own; works outside agent threads. */
   view?: WorkbenchArcTreeView;
-  /** Hold the viewing thread's own dirty claims back too: its top sealed layer apart from unclaimed dirt, for gates and matched "before" builds. Rejects with the base or a ref view. */
-  holdOwn?: boolean;
+  /**
+   * How much of the viewing thread's own work to include. `"live"` (default) reads it from disk; `"proposed"` holds its
+   * claims at its sealed layers plus its unsealed pending proposals as they left them, the work it has up for review;
+   * `"sealed"` at its top sealed layer apart from unclaimed dirt, for gates and matched "before" builds. Anything but
+   * `"live"` rejects with the base or a ref view.
+   */
+  include?: "live" | "proposed" | "sealed";
   /** Agent identity and data root come from here. Defaults to `process.env`. */
   env?: NodeJS.ProcessEnv;
   fetch?: typeof globalThis.fetch;
@@ -75,7 +80,7 @@ export default class WorkbenchArcTree implements AsyncDisposable {
   /**
    * Outside agent threads without a `view`, the plain filesystem without asking the daemon. A daemon or Git failure warns and also
    * yields the plain filesystem, so callers still run, visibly against the live worktree. Never rejects for
-   * unavailability; only `signal` aborts and `holdOwn` with the base or a ref view reject.
+   * unavailability; only `signal` aborts, an unknown `include` and a non-live `include` with the base or a ref view reject.
    */
   static load(options?: WorkbenchArcTreeOptions): Promise<WorkbenchArcTree>;
   /** Threads whose views exist, for picking a `view`; works outside agent threads. Rejects when the daemon cannot answer. */

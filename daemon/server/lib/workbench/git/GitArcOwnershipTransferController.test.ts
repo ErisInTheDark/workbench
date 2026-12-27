@@ -185,7 +185,7 @@ test("selected adoption cannot bring sealed content into an unrelated thread's b
   assert.equal(await registry.find(recipient), null);
 
   await adopt(["two.txt"]);
-  const view = await controller.readClaimView({ ...recipient, holdOwn: false });
+  const view = await controller.readClaimView({ ...recipient, include: "live" });
   const files = await repo.readTreeFiles(view.tree, ["one.txt", "two.txt"]);
   assert.deepEqual(files.get("one.txt"), original, "the sealed file stays at HEAD in the recipient's build");
   assert.equal(files.get("two.txt")?.bytes.toString(), "independent work\n");
@@ -228,7 +228,7 @@ test("whole adoption hands over sealed proposals in order without landing them",
   const transferred = (await controller.readStatus(recipient)).stacked?.flatMap(({ pending }) => pending) ?? [];
   assert.deepEqual(transferred.map(({ title }) => title), ["lower", "upper"]);
   await assertGitArcConsistent(repo);
-  const observerView = await controller.readClaimView({ ...observer, holdOwn: false });
+  const observerView = await controller.readClaimView({ ...observer, include: "live" });
   assert.equal((await repo.readTreeFiles(observerView.tree, ["two.txt"])).get("two.txt")?.bytes.toString(), "upper\n",
     "a dependent arc still builds on the same layers after ownership moves");
   const landed = await controller.commitProposals({
