@@ -24,8 +24,9 @@ import {
   createThreadGitArcEditSummaryRows,
   createThreadGitArcStatusCounts,
   type ThreadGitArcCollapsedSummaryContent,
+  type ThreadGitArcLineCount,
 } from "./ThreadGitArcCollapsedSummary";
-import { summarizeGitArcRestack, type GitArcRestackSummary } from "./ThreadGitArcRestackEdits";
+import { createThreadGitArcRestackCounts, summarizeGitArcRestack, type GitArcRestackSummary } from "./ThreadGitArcRestackEdits";
 import { presentGitArcToolRead, type GitArcToolRead } from "./thread-git-arc-reads";
 
 /** Declined Git arc calls read as failures: the arc did not change. */
@@ -61,8 +62,11 @@ export interface GitArcCard {
   subject: string | null;
   /** How many claims a completed plain release let go; its body lists them. */
   releasedCount: number | null;
-  /** A status read's counts, shown on its line whatever the agent asked to expand. */
-  statusCounts: ReturnType<typeof createThreadGitArcStatusCounts> | null;
+  /**
+   * Counts on the line: a status read's, whatever the agent asked to expand, or what a restack did; `empty` says what
+   * no counts mean, where that is news.
+   */
+  lineCounts: { counts: ThreadGitArcLineCount[]; empty?: string } | null;
   /** Names the leading glyph for assistive technology. */
   iconLabel: string;
   failure: GitArcFailure | null;
@@ -174,7 +178,7 @@ const ADOPT_AND_START_LABELS = stepLabels("Adopting changes and starting", "Adop
 
 const CARD_STYLES: Record<GitArcCommandAction, Exclude<GitArcCardStyle, "step">> = {
   adopt: "card", check: "cardPreview", claims: "card", compare: "card", continue: "card", diff: "card", edit: "cardPreview", held: "card", history: "card", plan: "card",
-  planStart: "card", propose: "card", release: "card", rescind: "card", restack: "cardPreview", restore: "cardPreview", scope: "cardPreview",
+  planStart: "card", propose: "card", release: "card", rescind: "card", restack: "card", restore: "cardPreview", scope: "cardPreview",
   stack: "card", start: "card", stash: "card", stashDirt: "cardPreview", status: "card", tree: "card", unknown: "card", unstack: "card", unstash: "card",
   unstashDirt: "cardPreview", views: "card",
 };
@@ -379,12 +383,12 @@ export function buildGitArcCard(input: {
   // A report previews where the session stands while closed: its conflicts, or whether apply would land.
   const style: GitArcCardStyle = input.asRunStep ? "step" : historyReport ? "cardPreview" : CARD_STYLES[action];
   const restack = action === "restack" && state === "completed" && input.restackResult ? summarizeGitArcRestack(input.restackResult) : null;
-  // Only preview cards keep a result visible while closed: restack edits, edited files, or the first file list.
+  const restackCounts = restack ? createThreadGitArcRestackCounts(restack) : [];
+  // Only preview cards keep a result visible while closed: edited files, or the first file list.
   const editRows = editResult ? createThreadGitArcEditSummaryRows(editResult.files) : [];
   // A read's lists draw in its opened body, which loads them; the closed line previews the first when it already has it.
   const first = pathGroups[0] ?? read?.pathGroups[0];
   const preview: ThreadGitArcCollapsedSummaryContent | null = style !== "cardPreview" ? null
-    : restack?.edits.length ? { kind: "restack", summary: restack }
     : editRows.length ? { changes: editRows, kind: "files" }
       : first ? { kind: "claims", label: first.label, marker: first.marker, paths: [...first.paths], totalCount: first.totalCount ?? first.paths.length }
         : counts.length ? { kind: "counts", rows: counts } : null;
@@ -402,7 +406,8 @@ export function buildGitArcCard(input: {
     transferTarget: transfer,
     subject: action === "check" || action === "held" || action === "history" || action === "tree" || action === "views" || action === "rescind" || action === "restack" || action === "status" || action === "scope" || releasedCount !== null ? null : subjectName,
     releasedCount,
-    statusCounts: status ? createThreadGitArcStatusCounts(status) : null,
+    lineCounts: status ? { counts: createThreadGitArcStatusCounts(status), empty: "nothing claimed, pending or dirty" }
+      : restackCounts.length ? { counts: restackCounts } : null,
     iconLabel: transfer ? "release claims to subagent" : adoptFromSubagent ? "adopt claims from subagent" : `${action} git arc`,
     failure,
     defaultOpen: Boolean(receipt?.conflictedPaths?.length || editResult?.conflictedPaths.length) || action === "unknown",

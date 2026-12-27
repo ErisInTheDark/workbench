@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - foldGitArcHistories: fold failed arc starts, waits or continues (with the work between) into the start that finally
- *   succeeded, failed restacks into the restack that succeeded and failed proposals into the proposal that succeeded, then
+ *   succeeded, failed restacks and restack checks into the restack that succeeded and failed proposals into the proposal that succeeded, then
  *   fold the arc-only review steps leading into a completed proposal into it.
  * - isGitArcCall: a block that is one Git arc call, drawn as one Git arc card.
  */
@@ -9,7 +9,7 @@ import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thr
 import { readGitArcMcpResult } from "workbench-shared/workbench/git/git-arc-mcp-result";
 import {
   getGitArcMatcherAction, getThreadCommandDisplay, getThreadCommandExecutionOutcome, getThreadMcpToolCallOutcome,
-  getWorkbenchMcpCommandRoute, isGitArcWaitMatcherClaim, type GitArcCommandAction,
+  getWorkbenchMcpCommandRoute, isGitArcWaitMatcherClaim, parseGitArcCommand, type GitArcCommandAction,
 } from "../../../workbench/thread/thread-command-matchers";
 import { buildCardHistory, pushActivitySegment } from "./thread-activity-runs";
 import {
@@ -19,7 +19,8 @@ import {
 type ActivityRunBlock = Extract<ThreadRenderableBlock, { kind: "activityRun" }>;
 /** A wait starts its plan once sibling claims clear, so it is a start attempt too. */
 type ArcCallAction = GitArcCommandAction | "wait";
-type ArcCall = { action: ArcCallAction; item: CommandSequenceItem; outcome: "completed" | "failed" | "other" };
+/** `check`: a restack dry run, which only reports what the restack would do. */
+type ArcCall = { action: ArcCallAction; check: boolean; item: CommandSequenceItem; outcome: "completed" | "failed" | "other" };
 
 type RetryFamily = "propose" | "restack" | "start";
 /**
@@ -42,7 +43,9 @@ function readArcItem(item: ThreadItem): ArcCall | null {
     const base = getThreadMcpToolCallOutcome(item);
     const outcome = result?.kind === "interruptedBySteer" || base === "inProgress" ? "other"
       : result?.kind === "failure" || typed?.kind === "invalid" || base === "failed" ? "failed" : "completed";
-    return { action: route.operation.kind === "gitArcWait" ? "wait" : route.operation.operation.action, item, outcome };
+    if (route.operation.kind === "gitArcWait") return { action: "wait", check: false, item, outcome };
+    const { action, dryRun } = route.operation.operation;
+    return { action, check: action === "restack" && dryRun === true, item, outcome };
   }
   if (item.type !== "commandExecution") return null;
   // Every command item can carry the shell it ran in; plain canonical items simply have none.
@@ -51,7 +54,8 @@ function readArcItem(item: ThreadItem): ArcCall | null {
   const action = isGitArcWaitMatcherClaim(display.claimedBy) ? "wait" : getGitArcMatcherAction(display.claimedBy);
   if (!action) return null;
   const outcome = getThreadCommandExecutionOutcome(item.status, item.exitCode);
-  return { action, item, outcome: outcome === "completed" ? "completed" : outcome === "failed" || outcome === "timedOut" ? "failed" : "other" };
+  const check = action === "restack" && parseGitArcCommand(display.unwrappedCommand)?.dryRun === true;
+  return { action, check, item, outcome: outcome === "completed" ? "completed" : outcome === "failed" || outcome === "timedOut" ? "failed" : "other" };
 }
 
 /** One Git arc call standing alone as a block. */
@@ -64,13 +68,19 @@ function readArcCall(block: ThreadRenderableBlock): ArcCall | null {
 function readRetryAttempt(block: ThreadRenderableBlock) {
   const call = readArcCall(block);
   const family = call ? RETRY_FAMILIES.get(call.action) : undefined;
-  return call && family ? { family, outcome: call.outcome } : null;
+  return call && family ? { check: call.check, family, outcome: call.outcome } : null;
 }
 
-/** The family a standalone failed attempt opens a retry for. */
-function failedFamily(block: ThreadRenderableBlock) {
+/** A restack check that completed: the restack it checked folds it in, or it holds the failures before it itself. */
+function isCompletedCheck(block: ThreadRenderableBlock) {
   const attempt = readRetryAttempt(block);
-  return attempt?.outcome === "failed" ? attempt.family : null;
+  return Boolean(attempt?.check && attempt.outcome === "completed");
+}
+
+/** The family a standalone failed attempt or completed check opens a retry for. */
+function openedFamily(block: ThreadRenderableBlock) {
+  const attempt = readRetryAttempt(block);
+  return attempt?.outcome === "failed" || isCompletedCheck(block) ? attempt?.family ?? null : null;
 }
 
 /** A failed attempt of `family`, standalone or a run step. */
@@ -101,9 +111,9 @@ function splitAtFailedContinue(run: ActivityRunBlock): { head: ActivityRunBlock 
   };
 }
 
-/** What may sit between a failed attempt and its retry: runs of work, arc reads and further failures of its family. */
+/** What may sit between a failed attempt and its retry: runs of work, arc reads, further failures and checks of its family. */
 function isAbsorbable(block: ThreadRenderableBlock, family: RetryFamily) {
-  if (block.kind === "activityRun" || failedFamily(block) === family) return true;
+  if (block.kind === "activityRun" || openedFamily(block) === family) return true;
   const call = readArcCall(block);
   return Boolean(call && READS.has(call.action) && call.outcome !== "other");
 }
@@ -116,7 +126,8 @@ function historyBlock(span: readonly ThreadRenderableBlock[], success: ThreadRen
 
 /**
  * Only a completed retry folds: until then every attempt and step stays its own row. Messages, steers, the agent's
- * commentary and any other card end the span, so nothing said to the user hides inside a closed card.
+ * commentary and any other card end the span, so nothing said to the user hides inside a closed card. A completed check
+ * is a step of the restack after it; with no such restack, the span's last check is the success instead.
  */
 function foldRetries(blocks: readonly ThreadRenderableBlock[]): ThreadRenderableBlock[] {
   const folded: ThreadRenderableBlock[] = [];
@@ -124,7 +135,7 @@ function foldRetries(blocks: readonly ThreadRenderableBlock[]): ThreadRenderable
   while (index < blocks.length) {
     const block = blocks[index];
     const split = block.kind === "activityRun" ? splitAtFailedContinue(block) : null;
-    const family = split ? "start" : failedFamily(block);
+    const family = split ? "start" : openedFamily(block);
     if (!family) {
       folded.push(block);
       index += 1;
@@ -132,16 +143,17 @@ function foldRetries(blocks: readonly ThreadRenderableBlock[]): ThreadRenderable
     }
     let end = index + 1;
     while (end < blocks.length && isAbsorbable(blocks[end], family)) end += 1;
-    const success = blocks[end];
-    const retry = success ? readRetryAttempt(success) : null;
-    if (!success || retry?.family !== family || retry.outcome !== "completed") {
+    const retry = blocks[end] ? readRetryAttempt(blocks[end]) : null;
+    const completes = retry?.family === family && retry.outcome === "completed" && !retry.check;
+    const successAt = completes ? end : blocks.slice(index + 1, end).findLastIndex(isCompletedCheck) + index + 1;
+    if (successAt === index) {
       folded.push(...blocks.slice(index, end));
       index = end;
       continue;
     }
     if (split?.head) folded.push(split.head);
-    folded.push(historyBlock([split?.tail ?? block, ...blocks.slice(index + 1, end)], success, family));
-    index = end + 1;
+    folded.push(historyBlock([split?.tail ?? block, ...blocks.slice(index + 1, successAt)], blocks[successAt], family));
+    index = successAt + 1;
   }
   return folded;
 }

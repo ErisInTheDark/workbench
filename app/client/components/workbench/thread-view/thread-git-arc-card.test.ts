@@ -55,7 +55,7 @@ test("a history card names where the session stands, keeps it in view while clos
   assert.equal(card("history", { intent: intent("history", { historyStep: "apply" }), historyReport: report, outcome: "inProgress" }).history, null);
 });
 
-test("a restack card says what it dropped, stripped and folded by title, and keeps those edits in view while closed", () => {
+test("a restack card says what it dropped, stripped and folded by title, and counts those edits on its line", () => {
   const restackResult: GitArcRestackResult = {
     layers: [],
     proposals: [
@@ -81,9 +81,13 @@ test("a restack card says what it dropped, stripped and folded by title, and kee
   ]);
   assert.equal(card("restack", { intent: intent("restack", { dryRun: true }), restackResult }).label, "Checked restack");
   assert.deepEqual(restacked.restack?.rebased, ["dev server"]);
-  assert.equal(restacked.preview?.kind, "restack");
+  assert.equal(restacked.preview, null);
+  assert.deepEqual(restacked.lineCounts?.counts.map(({ count, label }) => [label, count]),
+    [["drop", 1], ["strip", 1], ["folds", 2], ["failed fold", 1], ["rebase", 1]]);
   // Only a completed restack shows edits; a failed one's failure says why.
-  assert.equal(card("restack", { outcome: "failed", restackResult }).restack, null);
+  const failed = card("restack", { outcome: "failed", restackResult });
+  assert.equal(failed.restack, null);
+  assert.equal(failed.lineCounts, null);
 });
 
 test("any call in step chrome is a step, so a retry's failed start reads as one of its steps", () => {
@@ -128,7 +132,7 @@ test("dirt stash cards name their stash, keep its files in view, and open on con
 test("status reads keep every relevant count on the line, whatever the agent asked to expand", () => {
   const status = card("status", { statusFacts: { cleanClaims: 8, dirtyClaims: ["src/dirty.ts"], unclaimedDirt: ["src/a.ts", "src/b.ts"] } });
   assert.equal(status.preview, null);
-  assert.deepEqual(status.statusCounts?.map(({ count, label }) => [label, count]), [["dirty", 1], ["clean", 8], ["unclaimed dirt", 2]]);
+  assert.deepEqual(status.lineCounts?.counts.map(({ count, label }) => [label, count]), [["dirty", 1], ["clean", 8], ["unclaimed dirt", 2]]);
 });
 
 test("a release counts what it actually let go and lists exactly those paths", () => {

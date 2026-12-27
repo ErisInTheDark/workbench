@@ -26,7 +26,7 @@ import ThreadCard from "./ThreadCard";
 import { ThreadFileChangeTotals, type ThreadFileChangeListChange } from "./ThreadFileChangeItem";
 import ThreadGitArcCardBody from "./ThreadGitArcCardBody";
 import ThreadGitArcChangeTotals from "./ThreadGitArcChangeTotals";
-import ThreadGitArcCollapsedSummary, { ThreadGitArcStatusCounts } from "./ThreadGitArcCollapsedSummary";
+import ThreadGitArcCollapsedSummary, { ThreadGitArcLineCounts } from "./ThreadGitArcCollapsedSummary";
 import ThreadGitArcFailure from "./ThreadGitArcFailure";
 import ThreadGitArcHistoryReport from "./ThreadGitArcHistoryReport";
 import ThreadCardHistoryContext from "./ThreadCardHistoryContext";
@@ -58,7 +58,7 @@ function Subject({ card }: { card: GitArcCard }) {
       ) : card.releasedCount !== null ? (
         <span className="shrink-0"><b className="font-semibold text-text">{card.releasedCount}</b> {card.releasedCount === 1 ? "claim" : "claims"}</span>
       ) : card.subject ? <span className="min-w-0 truncate font-medium text-text">{card.subject}</span> : null}
-      {card.statusCounts ? <span className="ml-1.5 min-w-0"><ThreadGitArcStatusCounts counts={card.statusCounts} /></span> : null}
+      {card.lineCounts ? <span className="ml-1.5 min-w-0"><ThreadGitArcLineCounts {...card.lineCounts} /></span> : null}
       {/* The closed line says why it failed; opened, the failure panel says it in full. A preview already shows it. */}
       {card.failure && card.style !== "cardPreview" ? (
         <span className="min-w-0 truncate text-danger [details[open]>summary_&]:hidden">{describeGitArcFailure(card.failure).message}</span>

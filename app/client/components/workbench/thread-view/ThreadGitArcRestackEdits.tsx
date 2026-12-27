@@ -2,8 +2,8 @@
  * Exports:
  * - GitArcRestackEdit/GitArcRestackSummary: what one restack did, by proposal title.
  * - summarizeGitArcRestack: read drops, strips and folds (whole, split or unmoved, and what merely rebased) out of a restack's outcomes.
- * - default ThreadGitArcRestackEdits: those edits as rows; the full body tucks exact paths and rebased titles into inner
- *   disclosures, while a closed card's preview shows only the first rows.
+ * - createThreadGitArcRestackCounts: those edits counted by kind (drops, strips, folds, failed folds, rebases), for the card's line.
+ * - default ThreadGitArcRestackEdits: those edits as rows, tucking exact paths and rebased titles into inner disclosures.
  */
 "use client";
 
@@ -11,9 +11,10 @@ import type { ReactNode } from "react";
 
 import type { GitArcRestackResult } from "workbench-shared/workbench/git/git-arc-restack";
 import Disclosure, { DisclosureStaticRow } from "../../ui/Disclosure";
-import { GitMergeIcon, GitRebaseIcon, MinusIcon, Trash2Icon } from "../workbench-icons";
+import { GitArcFoldIcon, GitRebaseIcon, MinusIcon, Trash2Icon } from "../workbench-icons";
 import { GitArcClaimIcon } from "./GitArcIcon";
 import ThreadClaimedFileList from "./ThreadClaimedFileList";
+import type { ThreadGitArcLineCount } from "./ThreadGitArcCollapsedSummary";
 
 export type GitArcRestackEdit =
   | { kind: "drop"; title: string }
@@ -69,9 +70,22 @@ function editPaths(edit: GitArcRestackEdit) {
 
 const EDIT_ICONS = {
   drop: <Trash2Icon size={ICON_SIZE} />,
-  fold: <GitMergeIcon size={ICON_SIZE} />,
+  fold: <GitArcFoldIcon size={ICON_SIZE} />,
   strip: <MinusIcon size={ICON_SIZE} />,
 } satisfies Record<GitArcRestackEdit["kind"], ReactNode>;
+
+/** Every non-empty kind of edit, in the order the rows list them, then what merely rebased. */
+export function createThreadGitArcRestackCounts({ edits, rebased }: GitArcRestackSummary): ThreadGitArcLineCount[] {
+  const count = (test: (edit: GitArcRestackEdit) => boolean) => edits.filter(test).length;
+  const entry = (value: number, icon: ReactNode, noun: string): ThreadGitArcLineCount => ({ count: value, icon, label: value === 1 ? noun : `${noun}s` });
+  return [
+    entry(count(edit => edit.kind === "drop"), EDIT_ICONS.drop, "drop"),
+    entry(count(edit => edit.kind === "strip"), EDIT_ICONS.strip, "strip"),
+    entry(count(edit => edit.kind === "fold" && edit.into !== null), EDIT_ICONS.fold, "fold"),
+    entry(count(edit => edit.kind === "fold" && edit.into === null), EDIT_ICONS.fold, "failed fold"),
+    entry(rebased.length, <GitRebaseIcon size={ICON_SIZE} />, "rebase"),
+  ].filter(entry => entry.count > 0);
+}
 
 /** A row whose details stay folded until asked for; icons line up with static rows because the chevron trails. */
 function DetailRow({ children, icon, summary }: { children: ReactNode; icon: ReactNode; summary: ReactNode }) {
@@ -82,31 +96,24 @@ function DetailRow({ children, icon, summary }: { children: ReactNode; icon: Rea
   );
 }
 
-export default function ThreadGitArcRestackEdits({ limit, summary }: {
-  /** A preview shows this many edit rows and counts the rest; the full body shows everything. */
-  limit?: number;
-  summary: GitArcRestackSummary;
-}) {
-  const shown = limit === undefined ? summary.edits : summary.edits.slice(0, limit);
-  const remaining = summary.edits.length - shown.length;
+export default function ThreadGitArcRestackEdits({ summary }: { summary: GitArcRestackSummary }) {
   return (
     <div className="space-y-0.5 py-1.5" data-thread-git-arc-restack="true">
-      {shown.map((edit, index) => editPaths(edit).length && limit === undefined ? (
+      {summary.edits.map((edit, index) => editPaths(edit).length ? (
         <DetailRow icon={EDIT_ICONS[edit.kind]} key={index} summary={editText(edit)}>
           <ThreadClaimedFileList inset={false} marker="dirty" paths={editPaths(edit)} />
         </DetailRow>
       ) : (
         <DisclosureStaticRow className="!py-0.5" key={index} marker={EDIT_ICONS[edit.kind]} summary={editText(edit)} summaryClassName={ROW_TEXT} />
       ))}
-      {remaining > 0 ? <div className="text-[0.78em] leading-[1.6] text-fg/muted">...and {remaining} more</div> : null}
-      {limit === undefined && summary.rebased.length ? (
+      {summary.rebased.length ? (
         <DetailRow icon={<GitRebaseIcon size={ICON_SIZE} />} summary={`Rebased ${summary.rebased.length} ${summary.rebased.length === 1 ? "proposal" : "proposals"}`}>
           <ul className="m-0 list-none space-y-0.5 p-0 py-1 text-[0.86em] text-fg/muted">
             {summary.rebased.map((title, index) => <li className="truncate" key={index}>{title}</li>)}
           </ul>
         </DetailRow>
       ) : null}
-      {limit === undefined && summary.releasedClaims.length ? (
+      {summary.releasedClaims.length ? (
         <DetailRow icon={<GitArcClaimIcon size={ICON_SIZE} />} summary={`Returned ${files(summary.releasedClaims.length)} to claims`}>
           <ThreadClaimedFileList inset={false} marker="claimed" paths={summary.releasedClaims} />
         </DetailRow>

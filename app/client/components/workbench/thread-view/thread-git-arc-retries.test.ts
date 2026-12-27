@@ -1,7 +1,7 @@
 /*
  * No production exports. Tests protect when failed Git arc starts fold into their successful retry: only a completed
  * retry folds, only work and arc reads fold between, waits and continues open retries, restacks and proposals retry only
- * into their own kind, and MCP and CLI calls fold alike;
+ * into their own kind, restack checks fold into the restack after them, and MCP and CLI calls fold alike;
  * arc-only review steps (never edit sessions) fold into the completed proposal they lead into, and back-to-back arc cards
  * stitch into one.
  */
@@ -15,8 +15,8 @@ import { buildRenderableBlocks, getRenderableBlockItems, type CommandItem } from
 
 type McpItem = Extract<ThreadItem, { type: "mcpToolCall" }>;
 
-function mcp(id: string, tool: string, status: McpItem["status"] = "completed"): McpItem {
-  return { id, type: "mcpToolCall", server: "wb", tool, arguments: {}, status, result: null,
+function mcp(id: string, tool: string, status: McpItem["status"] = "completed", args: McpItem["arguments"] = {}): McpItem {
+  return { id, type: "mcpToolCall", server: "wb", tool, arguments: args, status, result: null,
     error: status === "failed" ? { message: "The plan baseline changed." } : null, durationMs: 1, appContext: null, pluginId: null, readOnlyHint: null };
 }
 function cli(id: string, command: string, exitCode: number | null = 0): CommandItem {
@@ -128,6 +128,27 @@ test("failed restacks fold into the restack that succeeded, never across into st
     const [stitched] = fold(items);
     assert.deepEqual(stitched?.kind === "cardSequence" ? stitched.blocks.map(block => block.kind) : null, ["item", "item"]);
   }
+});
+
+test("restack checks fold with the failures into the restack that follows them", () => {
+  const check = (id: string, status: McpItem["status"] = "completed") => mcp(id, "git_arc_restack", status, { dryRun: true });
+  const [retry, ...rest] = fold([
+    check("bad-a", "failed"), check("bad-b", "failed"), check("checked"), mcp("conflict", "git_arc_restack", "failed"), mcp("restacked", "git_arc_restack"),
+  ]);
+  assert.equal(rest.length, 0);
+  if (retry?.kind !== "cardHistory") return assert.fail("expected one restack card");
+  assert.equal(retry.failedAttempts, 3);
+  assert.deepEqual(retry.items.map(item => item.id), ["bad-a", "bad-b", "checked", "conflict", "restacked"]);
+  assert.equal(retry.success.kind === "item" ? retry.success.item.id : null, "restacked");
+  // A clean check folds too; with no restack after it, the failed checks fold into the check itself.
+  assert.deepEqual(fold([check("checked"), mcp("restacked", "git_arc_restack")]).map(block => block.kind === "cardHistory" ? block.failedAttempts : block.kind), [0]);
+  const [checkOnly, ...after] = fold([check("bad", "failed"), check("checked"), commentary("looks right")]);
+  assert.deepEqual(checkOnly?.kind === "cardHistory" && checkOnly.success.kind === "item" ? checkOnly.success.item.id : null, "checked");
+  assert.deepEqual(after.map(block => block.kind), ["agentCommentarySequence"]);
+  // A restack that never completes leaves the check its own card.
+  const [unresolved] = fold([check("checked"), mcp("conflict", "git_arc_restack", "failed")]);
+  assert.deepEqual(unresolved?.kind === "cardSequence" ? unresolved.blocks.map(block => block.kind) : null, ["item", "item"]);
+  assert.deepEqual(fold([cli("checked", "wb git arc restack --dry-run"), cli("restacked", "wb git arc restack")]).map(block => block.kind), ["cardHistory"]);
 });
 
 test("failed proposals fold into the proposal that succeeded, with the review steps before them", () => {

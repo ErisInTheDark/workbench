@@ -99,6 +99,7 @@
  * - GitArcIcon: select the glyph for a Git arc action.
  * - GitArcProposalIcon: commit proposal with its message summary.
  * - GitArcStackIcon/GitArcUnstackIcon: lucide layers and layers-arrow-up glyphs for sealing and reopening stack layers.
+ * - GitArcFoldIcon: user-drawn glyph for a restack folding one proposal into another.
  * - PennantIcon/PennantDashedIcon/PennantOffIcon, aliased by GitArcClaimIcon/GitArcPlanClaimIcon/GitArcUnclaimIcon: solid, dashed and discontinued claim pennants.
  * - GitArcCleanClaimIcon/GitArcDirtyClaimIcon: clean and dirty claim glyphs.
  * - GitArcWaitIcon, with SquareXIcon/GitArcConflictIcon: waiting and conflict glyphs.
@@ -1579,6 +1580,16 @@ export function GitArcWaitIcon(props: IconProps) {
 
 export function GitArcStackIcon(props: IconProps) {
   return <SvgIcon {...props}><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z" /><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12" /><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17" /></SvgIcon>;
+}
+
+export function GitArcFoldIcon(props: IconProps) {
+  return <SvgIcon {...props}>
+    <path d="M11.5 18 A3 3 0 0 1 8.5 21" /><path d="M11.5 6 A3 3 0 0 1 8.5 9" /><path d="M11.5 6.5 L14.853 6.503" />
+    <path d="M15.5 15.5 L15.5 11.5" /><path d="M15.5 15.5 L17.5 13.5" /><path d="M15.5 15.5 L19.5 15.5" />
+    <path d="M17.5 13.5 A4 4 0 0 0 14.853 6.503" /><path d="M5.5 18 A3 3 0 0 1 8.5 15" /><path d="M5.5 6 A3 3 0 0 1 8.5 3" />
+    <path d="M8.5 15 A3 3 0 0 1 11.5 18" /><path d="M8.5 15 L8.5 9" /><path d="M8.5 21 A3 3 0 0 1 5.5 18" />
+    <path d="M8.5 3 A3 3 0 0 1 11.5 6" /><path d="M8.5 9 A3 3 0 0 1 5.5 6" />
+  </SvgIcon>;
 }
 
 export function GitArcUnstackIcon(props: IconProps) {
