@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default GitArcStackController: own stack layer tips, chain reads, baseline tips and the sealed baseline they shape, a subagent's inherited tips, rebases onto HEAD, arc drift, the selected-restore baseline, seal/reopen operations (sealing amendments as fresh commits, moving following children), checks that layer changes and branch rewrites spare other threads' held work, and which layer owners take back guards on disown.
+ * - default GitArcStackController: own stack layer tips, chain reads, baseline tips and the sealed baseline they shape, unsealed pending proposals and the tree they represent, a subagent's inherited tips, rebases onto HEAD, arc drift, the selected-restore baseline, seal/reopen operations (sealing amendments as fresh commits, moving following children), checks that layer changes and branch rewrites spare other threads' held work, and which layer owners take back guards on disown.
  * - GitArcPreparedStackRevision: atomic ref and commit updates for one chain rebase.
  * - GitArcStackLayer: one readable stack tip with its sealed layer facts.
  * - GitArcStackStatusResolver: derived proposal status supplied by the proposal owner.
@@ -22,7 +22,9 @@ import {
 } from "workbench-shared/workbench/git/git-arc-storage";
 import GitArcHistoryRewriter from "./GitArcHistoryRewriter";
 import GitArcClaimOwnershipController from "./GitArcClaimOwnershipController";
-import GitArcRegistry, { getGitArcLiveClaimPaths, REGISTRY_REF, type GitArcPreparedOperation, type GitArcRegistryEntry } from "./GitArcRegistry";
+import GitArcRegistry, {
+  getGitArcLifecycleProposalIds, getGitArcLiveClaimPaths, REGISTRY_REF, type GitArcPreparedOperation, type GitArcRegistryEntry,
+} from "./GitArcRegistry";
 import GitCheckpointStore from "./GitCheckpointStore";
 import type { StoredProposal } from "./GitCheckpointStore";
 import GitArcStateTransaction from "./arc-state/GitArcStateTransaction";
@@ -55,10 +57,6 @@ export interface GitArcPreparedStackRevision {
   deletes: Array<{ oldValue: string; ref: string }>;
   replacedRefs: string[];
   updates: GitRefUpdate[];
-}
-
-function lifecycleProposalIds(entry: GitArcRegistryEntry) {
-  return (entry.phase === "plan" ? entry.retainedArc?.proposalIds : entry.proposalIds) ?? [];
 }
 
 function chainScope(chain: readonly GitArcStackLayer[]) {
@@ -228,7 +226,7 @@ export default class GitArcStackController {
     if (current.some(({ tipCommit }) => !chain.some(layer => layer.tipCommit === tipCommit))) return false;
     const held = new GitArcPathSet(getGitArcLiveClaimPaths(entry));
     if (chain.some(({ scopePaths, tipCommit }) => !inherited.has(tipCommit) && scopePaths.some(scope => held.overlaps(scope)))) return false;
-    const owned = lifecycleProposalIds(entry);
+    const owned = getGitArcLifecycleProposalIds(entry);
     if (!owned.length) return true;
     const [summaries] = await this.store().readProposalSummaryGroups([{ proposalIds: owned, threadId: entry.threadId }]);
     return !(summaries ?? []).some(({ status }) => status === "proposed");
@@ -356,6 +354,26 @@ export default class GitArcStackController {
       parent = next;
     }
     return { commits, deletes, replacedRefs, updates };
+  }
+
+  /**
+   * Still-proposed proposals among the entry's lifecycle (or `ids`) that no layer of its stack seals: the work it has up
+   * for review beyond its baseline, in lifecycle order.
+   */
+  async unsealedProposals(entry: GitArcRegistryEntry, ids: readonly string[] = getGitArcLifecycleProposalIds(entry)): Promise<StoredProposal[]> {
+    const sealed = new Set((await this.readChain(entry.stackTip)).flatMap(({ layer }) => layer.proposalIds));
+    const store = this.store();
+    const pending = await store.pendingProposalIds(entry.threadId, [...new Set(ids)].filter(id => !sealed.has(id)));
+    return await Promise.all(pending.map(async id => await store.readProposal(entry.threadId, id)));
+  }
+
+  /** `base` with each proposal's live paths as it left them; rewords change no live path. */
+  async representedTree(base: string | null, proposals: readonly StoredProposal[]) {
+    let tree = await this.repository.resolveTree(base);
+    for (const { metadata, tree: source } of proposals) {
+      tree = await this.repository.writeTreeWithPathsFromSource(tree, source, metadata.livePaths);
+    }
+    return tree;
   }
 
   /** `base` with every sealed path in the chain below `tip` taken from that tip; with HEAD as `base`, the tip as if rebased. */
@@ -506,14 +524,11 @@ export default class GitArcStackController {
     const entry = await registry.find(identity);
     if (!entry) return null;
     const chain = await this.readChain(entry.stackTip);
-    const sealed = new Set(this.ownLayers(chain, entry).flatMap(({ layer }) => layer.proposalIds));
-    const candidates = await store.pendingProposalIds(identity.threadId, lifecycleProposalIds(entry).filter(id => !sealed.has(id)));
     const stored: StoredProposal[] = [];
-    for (const proposalId of candidates) {
-      if (await resolveStatus(identity, proposalId) !== "proposed") continue;
-      const proposal = await store.readProposal(identity.threadId, proposalId);
+    for (const proposal of await this.unsealedProposals(entry)) {
       // Rewords carry no content to seal, so they stay pending beside the layer.
-      if (!proposal.metadata.messageOnly) stored.push(proposal);
+      if (proposal.metadata.messageOnly) continue;
+      if (await resolveStatus(identity, proposal.metadata.proposalId) === "proposed") stored.push(proposal);
     }
     if (!stored.length) return null;
     // A stashed arc's proposals hold content that is only in the stash, with no claims left to guard it once sealed.
@@ -654,7 +669,7 @@ export default class GitArcStackController {
    */
   private async requireLayerUnused(entry: GitArcRegistryEntry, top: GitArcStackLayer) {
     const store = this.store();
-    for (const proposalId of await store.pendingProposalIds(entry.threadId, lifecycleProposalIds(entry))) {
+    for (const proposalId of await store.pendingProposalIds(entry.threadId, getGitArcLifecycleProposalIds(entry))) {
       const proposal = await store.readProposal(entry.threadId, proposalId);
       if (proposal.metadata.stackBase === top.tipCommit) {
         throw new GitArcRejectionError({ reason: "stackLayerInUse" }, `Pending proposal ${proposalId} builds on the top stack layer.`);
@@ -717,7 +732,7 @@ export default class GitArcStackController {
   /** What a thread could still land, keep or resume. Plans and settled proposals hold nothing. */
   private async heldStackWork(entry: GitArcRegistryEntry, chain: readonly GitArcStackLayer[]) {
     const summaries = await this.store().readProposalSummaries(entry.threadId, [
-      ...lifecycleProposalIds(entry),
+      ...getGitArcLifecycleProposalIds(entry),
       ...this.ownLayers(chain, entry).flatMap(({ layer }) => layer.proposalIds),
     ]);
     const work: Array<{ label: "live claims" | "saved work" | "pending proposals"; paths: string[] }> = [

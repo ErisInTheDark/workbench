@@ -19,7 +19,7 @@ import {
 import GitArcClaimOwnershipController from "./GitArcClaimOwnershipController";
 import GitArcRegistry, { findGitArcCollisions, getGitArcLiveClaimPaths, type GitArcRegistryEntry } from "./GitArcRegistry";
 import GitArcStackController, { type GitArcStackLayer } from "./GitArcStackController";
-import GitCheckpointStore, { type StoredProposal } from "./GitCheckpointStore";
+import GitCheckpointStore from "./GitCheckpointStore";
 import GitObjectReadSession from "./GitObjectReadSession";
 import WorkbenchGitRepository, { type GitRefUpdate } from "./WorkbenchGitRepository";
 import { passthroughGitArcThreadIdentityResolver, type GitArcThreadIdentityResolver } from "./git-arc-thread-identity";
@@ -102,16 +102,8 @@ export default class GitArcTransfer {
         layers.push({ tip: current.tipCommit, aliases: aliases.get(current.tipCommit) ?? [], proposals });
       }
 
-      const sealed = new Set(chain.flatMap(({ layer }) => layer.proposalIds));
-      const unsealed: StoredProposal[] = [];
-      for (const proposalId of await store.pendingProposalIds(threadId, (lifecycle.proposalIds ?? []).filter(id => !sealed.has(id)))) {
-        unsealed.push(await store.readProposal(threadId, proposalId));
-      }
-
-      let represented = await repository.resolveTree(chain.at(-1)?.tipCommit ?? head);
-      for (const proposal of unsealed) {
-        represented = await repository.writeTreeWithPathsFromSource(represented, proposal.tree, proposal.metadata.livePaths);
-      }
+      const unsealed = await stack.unsealedProposals(entry);
+      const represented = await stack.representedTree(chain.at(-1)?.tipCommit ?? head, unsealed);
       const active = (await new GitArcClaimOwnershipController(repository, this.resolveThreadIdentity).project(entry)).activeClaims;
       const dirtyTree = active.length ? await repository.writeScopedWorktreeTree(active, represented) : represented;
       const dirtyPaths = active.length ? await repository.listChangedPaths(represented, dirtyTree, active) : [];

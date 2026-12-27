@@ -14,6 +14,7 @@
  * - GitArcCollisionError: conflicting ownership rejection.
  * - findGitArcCollisions: detect overlapping live sibling claims.
  * - getGitArcLiveClaimPaths: the live claims a row's lifecycle phase holds.
+ * - getGitArcLifecycleProposalIds: the proposal ids of a row's current lifecycle.
  * - listGitArcUnclaimedPaths: changed paths no live claim covers; none on machine repositories.
  */
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
@@ -101,6 +102,11 @@ export function getGitArcLiveClaimPaths(entry: Pick<GitArcRegistryEntry, "claime
   if (entry.phase === "resolved" || entry.phase === "stashed") return [];
   if (entry.phase === "plan") return entry.retainedArc?.claimedPaths ?? entry.claimedPaths;
   return entry.claimedPaths;
+}
+
+/** The current lifecycle's proposal ids: a plan's retained arc's, else the entry's own. */
+export function getGitArcLifecycleProposalIds(entry: Pick<GitArcRegistryEntry, "phase" | "proposalIds" | "retainedArc">) {
+  return (entry.phase === "plan" ? entry.retainedArc?.proposalIds : entry.proposalIds) ?? [];
 }
 
 /** Writers that omit dirt stashes keep the stored ones, like saved stash and stack tip. */

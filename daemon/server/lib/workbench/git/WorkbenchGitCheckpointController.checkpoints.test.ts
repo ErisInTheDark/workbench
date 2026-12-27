@@ -1024,8 +1024,19 @@ test("pending proposals in one thread never share live paths", async (context) =
   );
   const second = await createGitCheckpointProposal({ ...identity, description: "", paths: ["unrelated.txt"], title: "Second" });
   assert.deepEqual(second.paths, ["unrelated.txt"]);
+  // Another pending proposal's files stay out of a revision even once edited past what it captured.
+  await write(repoRoot, "literal1.txt", "first revised\n");
+  await write(repoRoot, "unrelated.txt", "second edited later\n");
+  const revised = await createGitCheckpointProposal({ ...identity, amend: true, amendProposalId: first.proposalId, description: "", title: "" });
+  assert.deepEqual(revised.paths, ["literal1.txt"]);
+  await assert.rejects(
+    createGitCheckpointProposal({ ...identity, amend: true, amendProposalId: revised.proposalId, description: "", paths: ["unrelated.txt"], title: "" }),
+    (error: unknown) => error instanceof GitArcRejectionError
+      && error.rejection.reason === "pathsInPendingProposal"
+      && error.message.includes(second.proposalId),
+  );
   const replacement = await createGitCheckpointProposal({
-    ...identity, amend: true, amendProposalId: first.proposalId, description: "", paths: ["literal1.txt"], title: "First replacement",
+    ...identity, amend: true, amendProposalId: revised.proposalId, description: "", paths: ["literal1.txt"], title: "First replacement",
   });
   assert.deepEqual(replacement.paths, ["literal1.txt"]);
 });

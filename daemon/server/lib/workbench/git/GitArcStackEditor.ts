@@ -12,7 +12,7 @@ import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
 import { GitArcRejectionError } from "workbench-shared/workbench/git/git-arc-rejections";
 import type { GitArcRestackOutcome } from "workbench-shared/workbench/git/git-arc-restack";
 import { normalizeThreadId, type ProposalMetadata } from "workbench-shared/workbench/git/git-arc-storage";
-import GitArcRegistry, { getGitArcLiveClaimPaths, type GitArcRegistryEntry } from "./GitArcRegistry";
+import GitArcRegistry, { getGitArcLifecycleProposalIds, getGitArcLiveClaimPaths } from "./GitArcRegistry";
 import GitArcStackController, { type GitArcStackLayer } from "./GitArcStackController";
 import GitArcStackPublication from "./GitArcStackPublication";
 import GitArcStackRebuild, {
@@ -56,10 +56,6 @@ function ownsLayer(layer: GitArcStackLayer, identity: Identity) {
   return normalizeThreadId(layer.layer.threadId) === normalizeThreadId(identity.threadId);
 }
 
-function lifecycleProposalIds(entry: GitArcRegistryEntry) {
-  return (entry.phase === "plan" ? entry.retainedArc?.proposalIds : entry.proposalIds) ?? [];
-}
-
 export default class GitArcStackEditor {
   constructor(
     private readonly repository: WorkbenchGitRepository,
@@ -83,16 +79,13 @@ export default class GitArcStackEditor {
     const stack = new GitArcStackController(this.repository, this.resolveThreadIdentity);
     const chain = await stack.readChain(entry.stackTip);
     const oldTop = chain.at(-1)?.tipCommit ?? null;
-    const sealedIds = new Set(chain.flatMap(({ layer }) => layer.proposalIds));
     const groups: GitArcStackGroup[] = await Promise.all(chain.map(async layer => ({
       layer,
       proposals: await Promise.all(layer.layer.proposalIds.map(async id => (
         await store.readProposal(layer.layer.threadId, id)
       ))),
     })));
-    const unsealedIds = new Set([...lifecycleProposalIds(entry), ...revise ? [revise.proposalId] : []]);
-    const pendingIds = await store.pendingProposalIds(identity.threadId, [...unsealedIds].filter(id => !sealedIds.has(id)));
-    const unsealed = await Promise.all(pendingIds.map(async id => await store.readProposal(identity.threadId, id)));
+    const unsealed = await stack.unsealedProposals(entry, [...getGitArcLifecycleProposalIds(entry), ...revise ? [revise.proposalId] : []]);
     groups.push({ layer: null, proposals: unsealed.filter(({ metadata }) => !metadata.messageOnly) });
 
     // Chain reads once stopped 200 layers deep, so deep stacks resealed their lowest proposals at the top, overwriting

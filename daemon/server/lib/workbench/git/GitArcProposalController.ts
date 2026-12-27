@@ -22,7 +22,7 @@ import {
 } from "./git-arc-thread-identity";
 import GitArcPublishState from "./GitArcPublishState";
 import GitArcClaimOwnershipController, { assertGitArcCheckpointClaims } from "./GitArcClaimOwnershipController";
-import GitArcRegistry, { REGISTRY_REF, listGitArcUnclaimedPaths, type GitArcRegistryEntry } from "./GitArcRegistry";
+import GitArcRegistry, { REGISTRY_REF, getGitArcLifecycleProposalIds, listGitArcUnclaimedPaths, type GitArcRegistryEntry } from "./GitArcRegistry";
 import GitArcStackController, { type GitArcStackStatusResolver } from "./GitArcStackController";
 import GitArcStackEditor from "./GitArcStackEditor";
 import GitArcPathSet from "workbench-shared/workbench/git/GitArcPathSet";
@@ -1150,39 +1150,34 @@ export default class GitArcProposalController {
       }
     }
     const baseCommit = amendTargetSha ? await repository.resolveParent(amendTargetSha) : liveBaseCommit;
-    let representedTree: string | null = null;
-    let editedTree: string | null = null;
-    let unproposedPaths: string[] | null = null;
-    if (amendProposalId && !rawPaths?.length) {
-      representedTree = await repository.resolveTree(liveBaseCommit);
-      const unsealed = (await store.listProposalIds(threadId)).filter(id => !sealedIds.has(id));
-      for (const proposalId of await store.pendingProposalIds(threadId, unsealed)) {
-        const proposal = await store.readProposal(threadId, proposalId);
-        representedTree = await repository.writeTreeWithPathsFromSource(
-          representedTree,
-          proposal.tree,
-          proposal.metadata.livePaths,
-        );
+    // Revisions and path-less amends take only worktree changes beyond the work already up for review. Work that stays an
+    // unsealed pending proposal never takes another's files: they stay out without paths and reject when named. A sealed
+    // target shares files with the proposals above it by design; the stack rebase merges them.
+    let review: { editedTree: string; representedTree: string; unproposedPaths: string[] } | null = null;
+    if (replacementTarget || (amendProposalId && !rawPaths?.length)) {
+      const pending = await stack.unsealedProposals(active);
+      const representedTree = await stack.representedTree(liveBaseCommit, pending);
+      const others = replacementTarget && sealedIds.has(replacementTarget.metadata.proposalId)
+        ? []
+        : pending.filter(({ metadata }) => metadata.proposalId !== replacementTarget?.metadata.proposalId);
+      const worktreeTree = await repository.writeScopedWorktreeTree(requestedPaths, representedTree);
+      const changed = await repository.listChangedPaths(representedTree, worktreeTree, requestedPaths);
+      if (rawPaths?.length) {
+        await this.requireNoPendingOverlap(repository, threadId, others.map(({ metadata }) => metadata.proposalId), changed);
       }
-      editedTree = await repository.writeScopedWorktreeTree(requestedPaths, representedTree);
-      unproposedPaths = await repository.listChangedPaths(representedTree, editedTree, requestedPaths);
+      const held = new GitArcPathSet(others.flatMap(({ metadata }) => metadata.livePaths));
+      const unproposed = changed.filter(candidate => !held.overlaps(candidate));
+      review = {
+        editedTree: await repository.writeTreeWithPathsFromSource(representedTree, worktreeTree, unproposed),
+        representedTree,
+        unproposedPaths: unproposed,
+      };
     }
+    const unproposedPaths = review?.unproposedPaths ?? null;
     let proposalTree: string;
-    if (replacementTarget) {
-      if (!representedTree || !editedTree || !unproposedPaths) {
-        representedTree = await repository.resolveTree(liveBaseCommit);
-        for (const proposalId of await store.pendingProposalIds(threadId, proposalIds.filter(id => !sealedIds.has(id)))) {
-          const proposal = await store.readProposal(threadId, proposalId);
-          representedTree = await repository.writeTreeWithPathsFromSource(
-            representedTree,
-            proposal.tree,
-            proposal.metadata.livePaths,
-          );
-        }
-        editedTree = await repository.writeScopedWorktreeTree(requestedPaths, representedTree);
-        unproposedPaths = await repository.listChangedPaths(representedTree, editedTree, requestedPaths);
-      }
-      if (unproposedPaths.length) {
+    if (replacementTarget && review) {
+      const { editedTree, representedTree } = review;
+      if (review.unproposedPaths.length) {
         try {
           proposalTree = await repository.mergeTree(representedTree, replacementTarget.tree, editedTree);
         } catch (error) {
@@ -1191,7 +1186,7 @@ export default class GitArcProposalController {
       } else {
         proposalTree = replacementTarget.tree;
       }
-      const paths = [...new Set([...replacementTarget.metadata.paths, ...unproposedPaths])].sort();
+      const paths = [...new Set([...replacementTarget.metadata.paths, ...review.unproposedPaths])].sort();
       return await this.publishPendingRevision({
         description,
         livePaths: paths,
@@ -1992,7 +1987,7 @@ export default class GitArcProposalController {
       checkpoint,
       claimedPaths: ownership.activeClaims,
       metadata,
-      proposalIds: arc.proposalIds ?? (active.proposalId ? [active.proposalId] : []),
+      proposalIds: getGitArcLifecycleProposalIds(active),
       registry,
       repository,
     };
