@@ -84,11 +84,11 @@ import WorkbenchGitArcWaitController from "./WorkbenchGitArcWaitController";
 import type { GitArcEditOwner, GitArcEditPendingCheck } from "../lib/workbench/git/GitArcEditSessionController";
 import {
   claimSnapshotsFor,
-  isNestedGitWorktreeOf,
+  isNestedGitRootOf,
   qualifiesGitArcRoot,
-  withNestedGitWorktreeRoots,
-  type NestedGitWorktreeCatalogProject,
-} from "./nested-git-worktree-roots";
+  withNestedGitRoots,
+  type NestedGitCatalogProject,
+} from "./nested-git-roots";
 
 /** Held-path reads carry a digest per held path; projects holding tens of thousands of files stay well within this. */
 const MAX_REQUEST_BODY_BYTES = 16 * 1024 * 1024;
@@ -127,7 +127,7 @@ export interface WorkbenchGitArcFeatureOptions {
   observeClaimSnapshot?: (snapshot: WorkbenchGitClaimSnapshot) => void;
   reloadScopeProjectRoot?: string;
   /** Catalogue projects whose linked worktrees nested in a project root join its arc; absent means none join. */
-  listCatalogProjects?(): Promise<readonly NestedGitWorktreeCatalogProject[]>;
+  listCatalogProjects?(): Promise<readonly NestedGitCatalogProject[]>;
   /** The owner thread's project wins when several catalogued projects share the root containing cwd. */
   resolveProjectFromCwd(cwd: string, ownerThreadId?: string): Promise<AgentEndpointProjectResolution | { cwd: string; project: { id: ProjectId } }>;
   /** Thread-state reads name their project; a root path could belong to several projects. */
@@ -425,7 +425,7 @@ export default class WorkbenchGitArcFeature {
         projectId: project.project.id, repositoryRoot: project.cwd, threadId: input.threadId,
       });
     }
-    if (!await isNestedGitWorktreeOf(identity.projectRoot, input.repositoryRoot)) return null;
+    if (!await isNestedGitRootOf(identity.projectRoot, input.repositoryRoot)) return null;
     return await this.options.identities.resolveGitArcThreadOwner({
       projectId: identity.projectId, repositoryRoot: identity.projectRoot, threadId: input.threadId,
     });
@@ -470,7 +470,7 @@ export default class WorkbenchGitArcFeature {
     const catalog = project.project.kind === "daemon" ? null : await this.options.listCatalogProjects?.();
     const resolved = project.project.kind === "daemon"
       ? await (this.options.withMachineRoots ?? withMachineGitArcRoots)(project, requestPaths)
-      : catalog ? await withNestedGitWorktreeRoots(project, catalog) : project;
+      : await withNestedGitRoots(project, catalog ?? []);
     // Arc reads that never enter the Git gate, such as startup reconciliation, still need converted storage first.
     await this.options.transitions.prepare?.(resolved.project.roots.map(root => root.rootPath));
     return resolved;

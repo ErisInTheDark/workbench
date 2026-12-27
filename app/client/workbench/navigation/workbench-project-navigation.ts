@@ -12,7 +12,7 @@ import { WorkbenchGitTarget, type WorkbenchGitObject } from "workbench-shared/wo
 import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import { ProjectIdSchema } from "workbench-shared/workbench/identity";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
-import { isDaemonProject } from "workbench-shared/workbench/project/workbench-project-projection";
+import { isDaemonProject } from "workbench-shared/workbench/project/daemon-owned-project";
 import {
   ProjectFolderAddress, projectFolderOptions, type ProjectFolderOption,
 } from "workbench-shared/workbench/project/project-folder-address";

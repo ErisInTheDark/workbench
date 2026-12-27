@@ -868,6 +868,8 @@ export interface WorkbenchProjectOption {
   roots: WorkbenchProjectRoot[];
   relativePath: string;
   workspacePath?: string;
+  /** A submodule folder: the catalogued checkout it sits in. Agents work here; users never start threads here. */
+  nestedIn?: string;
 }
 
 export interface WorkbenchLogicalProjectLocation {

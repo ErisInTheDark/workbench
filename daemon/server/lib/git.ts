@@ -10,7 +10,7 @@
  * - isLinkedGitWorktree: distinguish shared worktree metadata from independent Git directories.
  * - readRegisteredGitWorktrees: list concrete worktrees registered by one repository, from Git's metadata files.
  * - readGitProjectMetadata: read origin, portable `workbench.identity` and worktree classification without network access or a subprocess.
- * - readGitConfigValue: read one value from Git config text the way `git config --no-includes --get` does.
+ * - readPopulatedGitSubmodules: populated submodules below a checkout, recursing through commits-mode ones.
  * - initGitRepository: create an empty Git repository in an existing folder.
  * - syncGitInfoExclude: replace one owner's block of exact root-anchored paths in the repository's `info/exclude`, keeping other lines.
  */
@@ -19,6 +19,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import type { ChangeSummary } from "workbench-shared/types";
+import { readGitConfigValue, readGitSubmodules, type GitSubmodule } from "./git-config-text";
 import createKeyedExclusive from "./keyed-exclusive";
 import { gitProcesses } from "./workbench/git/GitProcessHost";
 
@@ -268,59 +269,22 @@ export async function readRegisteredGitWorktrees(rootDir: string, signal?: Abort
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
-/** One value from Git config text with `--no-includes` semantics; the last assignment wins, like `git config --get`. */
-export function readGitConfigValue(text: string, section: string, subsection: string | null, key: string) {
-  let inSection = false;
-  let sectionSeen = false;
-  let value: string | null = null;
-  const lines = text.split(/\r?\n/u);
-  for (let index = 0; index < lines.length; index += 1) {
-    let line = lines[index].trimStart();
-    const header = /^\[\s*([A-Za-z0-9.-]+)(?:\s+"((?:[^"\\]|\\.)*)")?\s*\]/u.exec(line);
-    if (header) {
-      const [name, dotted] = header[1].split(/\.(.*)/u);
-      const headerSubsection = header[2] !== undefined ? header[2].replace(/\\(.)/gu, "$1") : dotted?.toLowerCase() ?? null;
-      inSection = name.toLowerCase() === section.toLowerCase() && headerSubsection === subsection;
-      sectionSeen = true;
-      line = line.slice(header[0].length).trimStart();
-    }
-    if (!line || line.startsWith("#") || line.startsWith(";")) continue;
-    const assignment = /^([A-Za-z][A-Za-z0-9-]*)\s*(=\s*(.*))?$/u.exec(line);
-    // Git itself refuses malformed files rather than guessing; identity derived from one must fail too.
-    if (!assignment || !sectionSeen) throw new Error(`Git config is malformed at line ${index + 1}.`);
-    let raw = assignment[3] ?? null;
-    while (raw !== null && /(^|[^\\])(\\\\)*\\$/u.test(raw) && index + 1 < lines.length) raw = raw.slice(0, -1) + lines[++index];
-    if (!inSection || assignment[1].toLowerCase() !== key.toLowerCase()) continue;
-    value = raw === null ? "true" : parseGitConfigText(raw);
-  }
-  return value;
-}
-
-function parseGitConfigText(raw: string) {
-  let value = "";
-  let quoted = false;
-  let pendingSpace = "";
-  for (let index = 0; index < raw.length; index += 1) {
-    const character = raw[index];
-    if (character === "\\") {
-      const next = raw[++index];
-      const escaped = next === "n" ? "\n" : next === "t" ? "\t" : next === "b" ? "\b" : next ?? "";
-      value += pendingSpace + escaped;
-      pendingSpace = "";
-    } else if (character === "\"") {
-      value += pendingSpace;
-      pendingSpace = "";
-      quoted = !quoted;
-    } else if (!quoted && (character === "#" || character === ";")) {
-      break;
-    } else if (!quoted && /\s/u.test(character)) {
-      if (value) pendingSpace += character;
-    } else {
-      value += pendingSpace + character;
-      pendingSpace = "";
+/**
+ * Populated submodules below a checkout (those with a Git directory), each with the checkout whose `.gitmodules`
+ * registers it. Recurses into commits-mode submodules; a patch-mode submodule's own submodules are upstream's business.
+ */
+export async function readPopulatedGitSubmodules(checkout: string) {
+  const found: Array<{ absolute: string; registeredBy: string; submodule: GitSubmodule }> = [];
+  const pending = [path.resolve(checkout)];
+  for (let registeredBy = pending.shift(); registeredBy !== undefined; registeredBy = pending.shift()) {
+    for (const submodule of await readGitSubmodules(registeredBy)) {
+      const absolute = path.resolve(registeredBy, submodule.path);
+      if (!await resolveGitDirectory(absolute)) continue;
+      found.push({ absolute, registeredBy, submodule });
+      if (!submodule.patch) pending.push(absolute);
     }
   }
-  return value;
+  return found;
 }
 
 export async function isLinkedGitWorktree(rootDir: string) {
@@ -444,7 +408,7 @@ export async function getGitChanges(rootDir: string): Promise<Record<string, Cha
   let head: string | null;
   try {
     const [status, headCommit] = await Promise.all([
-      runGit(rootDir, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"]),
+      runGit(rootDir, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--ignore-submodules=dirty"]),
       readHeadCommit(rootDir),
     ]);
     head = headCommit;

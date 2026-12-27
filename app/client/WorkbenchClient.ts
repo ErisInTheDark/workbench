@@ -33,7 +33,7 @@ import type {
 } from "workbench-shared/workbench/workspace/workspace-observation";
 import { WorkspaceThreadActionResultSchema } from "workbench-shared/workbench/workspace/workspace-commands";
 import {
-  materializeWorkspaceThreadRow, preferredLogicalLaunchLocation, preferredSelectedLaunchTarget,
+  isLaunchLocation, isNestedLocation, materializeWorkspaceThreadRow, preferredLogicalLaunchLocation, preferredSelectedLaunchTarget,
   projectPresentationDraftRow, type WorkbenchProjectedThreadRow,
 } from "workbench-shared/workbench/project/workbench-project-projection";
 import { defaultProviderKey } from "workbench-shared/workbench/provider/provider-registrations";
@@ -782,8 +782,8 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
       ? explicit ?? saved?.target ?? (logical && presentation.snapshot().data
         ? preferredLogicalLaunchLocation(logical, presentation.snapshot().data!) : null)
       : explicit ?? browseTarget ?? browseFolder;
-    if (!location && draftRouteTarget && logical) location = logical.locations.find(item => item.project)?.target
-      ?? logical.locations[0]?.target ?? null;
+    if (!location && draftRouteTarget && logical) location = logical.locations.find(isLaunchLocation)?.target
+      ?? logical.locations.find(item => !isNestedLocation(item))?.target ?? null;
     // Historical physical routes are resolved from app facts, never guessed across sources.
     if (!location && route.projectId) {
       const candidates = facts.projects.flatMap(item => item.locations).filter(item => item.target.projectId === route.projectId);
@@ -906,8 +906,11 @@ export function WorkbenchClient(bindings: WorkbenchBindings & {
     if (!logical) throw new Error("That project is unavailable.");
     const data = presentation.snapshot().data;
     const location = requested ?? (data ? preferredLogicalLaunchLocation(logical, data) : null)
-      ?? logical.locations.find(item => item.project)?.target ?? null;
+      ?? logical.locations.find(isLaunchLocation)?.target ?? null;
     if (!location) throw new Error("No daemon folder for this project is available.");
+    if (logical.locations.some(item => sameLocation(item.target, location) && isNestedLocation(item))) {
+      throw new Error("Submodule folders take only agents' subagents; start the thread in the folder containing it.");
+    }
     if (!logical.locations.some(item => sameLocation(item.target, location))
       && !logical.observedLocations?.some(item => sameLocation(item, location))) {
       throw new Error("The chosen folder does not belong to this project.");

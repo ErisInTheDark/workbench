@@ -59,7 +59,10 @@ function builder(context: TestContext, root: string) {
     readThreadRequest: async threadId => ({ harness: "codex", model: null, threadId, projectId: "project", cwd: root }),
     readRoots: async projectId => {
       roots.push(projectId);
-      return [{ id: "project", isPrimary: true, name: "project", relativePath: ".", rootPath: root }];
+      return {
+        roots: [{ id: "project", isPrimary: true, name: "project", relativePath: ".", rootPath: root }],
+        nestedRoots: [{ id: "blitz", rootPath: `${root}/vendor/blitz`, patch: "vendor/patches/blitz.patch" }],
+      };
     },
     readWorkflowIds: async () => ["daemon"],
     readInstructionTools: () => readTools(),
@@ -92,11 +95,13 @@ test("a build pins the prefix its stored input rebuilds, and a build without a t
   const built = await owner.build({ ...request, threadId: "thread" });
   assert.match(built.developerInstructions ?? "", /project rule/u);
   assert.deepEqual(roots, ["project"], "roots come from the project when the caller has none");
+  assert.ok(built.baseInstructions?.includes(`${temporary.path}/vendor/blitz`), "nested roots are listed beside the project's");
   const [pinned] = pins;
   assert.equal(pinned?.threadId, "thread");
   const prefix = pinned && "base" in pinned.pin ? pinned.pin.prefix : null;
   assert.ok(prefix);
   assert.equal(prefix.context.workbenchOrigin, "http://127.0.0.1:4500");
+  assert.equal(prefix.context.nestedRoots?.[0]?.id, "blitz", "the stored input keeps nested roots, so rebuilds list them too");
   assert.equal(await owner.prefixHash(prefix.context), prefix.hash);
 
   assert.equal(built.unpinned, null, "a pinned build leaves nothing to pin later");

@@ -7,7 +7,7 @@
 import { useContext, useEffect, useState } from "react";
 
 import type { WorkbenchLogicalProject, WorkbenchProjectOption } from "workbench-shared/types";
-import { isDaemonProject } from "workbench-shared/workbench/project/workbench-project-projection";
+import { isDaemonProject } from "workbench-shared/workbench/project/daemon-owned-project";
 import { getIdentityAccentHue, type IdentityAccentStyle } from "../../workbench/identity-accent-color";
 import { ComputerIcon, ProjectIcon } from "./workbench-icons";
 import {

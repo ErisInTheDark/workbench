@@ -28,6 +28,7 @@ import WorkbenchGitArcFeature, { type WorkbenchGitArcFeatureOptions } from "../g
 import WorkbenchGitCheckoutController from "../git/WorkbenchGitCheckoutController";
 import WorkbenchGitMirrorController from "../git/WorkbenchGitMirrorController";
 import WorkbenchGitPeerController from "../git/WorkbenchGitPeerController";
+import { isNestedGitSubmoduleRoot, listNestedGitRoots } from "../git/nested-git-roots";
 import { prepareWorkbenchShellExecution } from "../exec/host-shell-command";
 import { getProcessNetworkRelay } from "../network/WorkbenchNetworkRelayController";
 import WorkbenchGitRuntimeController from "../git/WorkbenchGitRuntimeController";
@@ -184,7 +185,13 @@ export default class WorkbenchCoreGitFeature {
       return entry ? { id: identity.threadId, projectId: identity.projectId, entry } : null;
     };
     this.workingTree = new WorkbenchWorkingTreeController({
-      resolveProject: projectId => projectCatalog.resolveProjectById(projectId),
+      // A folder's git tab also commits and pushes its commits-mode submodules; patch roots land only as their patch file.
+      resolveProject: async projectId => {
+        const project = await projectCatalog.resolveProjectById(projectId);
+        const submodules = (await listNestedGitRoots(project.roots, []))
+          .filter(root => isNestedGitSubmoduleRoot(root) && root.nested.mode === "commits");
+        return { roots: [...project.roots, ...submodules] };
+      },
       resolveIdentity: resolveGitArcIdentity,
       readOwner,
       transitions,

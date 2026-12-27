@@ -31,7 +31,7 @@ import {
 } from "workbench-shared/workbench/identity";
 import { HomeFolders, type HomeFolderEdit } from "workbench-shared/workbench/thread/home-folders";
 import { getThreadDisplayDraftKey, getThreadDisplayThreadKey } from "workbench-shared/workbench/thread/thread-display-layout";
-import { isDaemonOwnedProject } from "workbench-shared/workbench/project/workbench-project-projection";
+import { isDaemonOwnedProject } from "workbench-shared/workbench/project/daemon-owned-project";
 import type { WorkbenchHarness } from "workbench-shared/types";
 import resolveWorkbenchDataRoot from "workbench-shared/workbench-data-root";
 import {

@@ -382,6 +382,33 @@ test("launch suggestion follows the latest used target inside one logical projec
   ), firstTarget);
 });
 
+test("launch suggestions never pick a submodule folder, even the latest used one", () => {
+  const firstTarget = { daemonId: first, projectId: concrete };
+  const nestedTarget = { daemonId: second, projectId: concrete };
+  const snapshot: PresentationSnapshot = {
+    revision: 15,
+    daemons: [],
+    projects: [{ id: remoteId, matchKey: "remote://example.test/team/repo", label: "repo" }],
+    locations: [firstTarget, nestedTarget].map(target => ({
+      target, logicalProjectId: remoteId, identityKey: "remote://example.test/team/repo", name: "repo", rootPath: "C:/repo",
+    })),
+    defaults: [],
+    drafts: [],
+    recentLaunches: [{ target: nestedTarget, logicalProjectId: remoteId, revision: 10 }],
+    members: [], divergences: [], sourceMappings: [],
+  };
+  const catalogs = (nestedFirst: boolean) => new Map([
+    [first, [{ ...catalog("C:/repo"), ...nestedFirst ? { nestedIn: "C:/wrapper" } : {} }]],
+    [second, [{ ...catalog("/home/wrapper/repo"), nestedIn: "/home/wrapper" }]],
+  ]);
+  const project = projectLogicalProjects(snapshot, catalogs(false))[0];
+  assert.deepEqual(preferredLogicalLaunchLocation(project, snapshot), firstTarget);
+  assert.deepEqual(preferredSelectedLaunchTarget([project], [remoteId], snapshot), { project, location: firstTarget });
+  const nestedOnly = projectLogicalProjects(snapshot, catalogs(true))[0];
+  assert.equal(preferredLogicalLaunchLocation(nestedOnly, snapshot), null);
+  assert.equal(preferredSelectedLaunchTarget([nestedOnly], [remoteId], snapshot), null);
+});
+
 test("launch suggestions skip a registered folder that is unavailable", () => {
   const availableTarget = { daemonId: first, projectId: concrete };
   const offlineTarget = { daemonId: second, projectId: concrete };

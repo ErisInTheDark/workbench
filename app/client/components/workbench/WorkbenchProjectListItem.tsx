@@ -8,7 +8,7 @@
 
 import type { MouseEvent } from "react";
 import { createLogicalProjectRoute, createProjectRoute } from "workbench-shared/workbench/navigation/workbench-route";
-import { isDaemonProject } from "workbench-shared/workbench/project/workbench-project-projection";
+import { isDaemonProject } from "workbench-shared/workbench/project/daemon-owned-project";
 import { isPlainLinkClick } from "../../workbench/navigation/browser-navigation";
 import { isWorkbenchThreadRowDragPayload } from "../../workbench/layout/workbench-drag";
 import useSpringLoadTarget from "./drag/use-spring-load-target";

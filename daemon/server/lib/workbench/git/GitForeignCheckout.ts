@@ -8,7 +8,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 import { listWorktreeContentChanges } from "workbench-shared/workbench/git/worktree-content-changes";
-import { readGitConfigValue, resolveGitDirectory } from "../../git";
+import { resolveGitDirectory } from "../../git";
+import { readGitConfigValue } from "../../git-config-text";
 import WorkbenchTemporaryDirectory from "../WorkbenchTemporaryDirectory";
 import GitObjectStore, { GitUnsupportedExpressionError } from "./GitObjectStore";
 import { gitProcesses } from "./GitProcessHost";

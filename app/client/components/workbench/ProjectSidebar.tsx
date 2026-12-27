@@ -10,7 +10,8 @@ import { useEffect, useMemo, useState, type ComponentType } from "react";
 import type { WorkbenchLogicalProject, WorkbenchProjectOption } from "workbench-shared/types";
 import type { DaemonId, ProjectId } from "workbench-shared/workbench/identity";
 import { ProjectFolderAddress } from "workbench-shared/workbench/project/project-folder-address";
-import { isDaemonOwnedProject, isDaemonProject } from "workbench-shared/workbench/project/workbench-project-projection";
+import { isDaemonOwnedProject, isDaemonProject } from "workbench-shared/workbench/project/daemon-owned-project";
+import { isNestedLocation } from "workbench-shared/workbench/project/workbench-project-projection";
 import { isPlainLinkClick } from "../../workbench/navigation/browser-navigation";
 import RouteLink from "../ui/RouteLink";
 import type { WorkbenchContextMenuDefinition } from "./WorkbenchContextMenuContext";
@@ -55,8 +56,10 @@ function projectFolderMenu(
     : project.locations.length <= 1 ? "A project must keep at least one visible folder." : null;
   const folders = [
     // A registered folder without catalogue facts sits on a daemon this app cannot reach right now.
+    // Hiding a submodule folder would stop its peer syncing, and it never takes the user's threads anyway.
     ...project.locations.map(location => ({ ...location.target, hostname: location.hostname, rootPath: location.rootPath,
-      checked: true, lock: visibleLock, offline: location.project === null })),
+      checked: true, lock: isNestedLocation(location) ? "Submodule folders stay with the folder containing them." : visibleLock,
+      offline: location.project === null })),
     ...(project.observedLocations ?? []).map(location => ({ ...location, checked: true,
       lock: isDaemonOwnedProject(project.matchKey) ? visibleLock : null, offline: false })),
     ...(project.hiddenLocations ?? []).map(location => ({ ...location, checked: false, lock: null, offline: false })),

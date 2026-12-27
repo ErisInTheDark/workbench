@@ -1,6 +1,7 @@
 /*
  * Exports:
  * - WorkbenchPromptContext: prompt assembly input, including an optional frozen skill list.
+ * - WorkbenchPromptNestedRoot/WorkbenchPromptRoots: a submodule arc root listed under the project roots, and both lists.
  * - WorkbenchPromptInstructions: assembled base and developer instructions, and the instruction layers they declare in prompt order.
  * - WorkbenchSkillLayer/WorkbenchActivatedSkillCatalog: activated skill bodies joined for the prompt, and each body's declared layer.
  */
@@ -23,10 +24,24 @@ export interface WorkbenchPromptContext {
   readonly skills?: readonly WorkbenchSkillCatalogEntry[];
   readonly projectId?: string | null;
   readonly roots?: readonly WorkbenchProjectRoot[];
+  /** Listed apart from `roots`, which own project instruction selection, so nested AGENTS files load under the containing root. */
+  readonly nestedRoots?: readonly WorkbenchPromptNestedRoot[];
   readonly subagentName?: string | null;
   readonly threadId?: string | null;
   readonly workbenchOrigin?: string | null;
   readonly workflowIds?: readonly string[];
+}
+
+/** `patch`: the project-relative patch file a patch-mode submodule lands as; null in commits mode. */
+export interface WorkbenchPromptNestedRoot {
+  readonly id: string;
+  readonly rootPath: string;
+  readonly patch: string | null;
+}
+
+export interface WorkbenchPromptRoots {
+  readonly roots: readonly WorkbenchProjectRoot[];
+  readonly nestedRoots: readonly WorkbenchPromptNestedRoot[];
 }
 
 export interface WorkbenchPromptInstructions {

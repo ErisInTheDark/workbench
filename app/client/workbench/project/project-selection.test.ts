@@ -1,4 +1,7 @@
-/* No exports. Protect project selection tiers: server groups win while current, listed facts fill in otherwise. */
+/*
+ * No exports. Protect project selection tiers (server groups win while current, listed facts fill in otherwise) and
+ * submodule folders staying out of listing and thread starts.
+ */
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { WorkbenchLogicalProject, WorkbenchLogicalThreadRow, WorkbenchProjectOption } from "workbench-shared/types";
@@ -70,6 +73,21 @@ test("without current groups, unarchived listed rows decide the default selectio
   assert.deepEqual(selection.orderedProjectIds, [first.id, second.id]);
   assert.equal(selection.pending, true);
   assert.equal(resolveProjectSelection(facts({ route: { selectedProjectIds: [second.id], logical: undefined }, rowsLoading: true })).pending, false);
+});
+
+test("projects living only in submodule folders stay unlisted, and new threads start in a project's other folders", () => {
+  const nestedIn = (project: WorkbenchLogicalProject): WorkbenchLogicalProject => ({
+    ...project, locations: project.locations.map(location => ({ ...location, project: { ...location.project!, nestedIn: "/wrapper" } })),
+  });
+  const vendored = nestedIn(logical(3));
+  const elsewhereId = ProjectIdSchema.parse("p2-elsewhere");
+  const elsewhere = { ...second.locations[0], target: { daemonId, projectId: elsewhereId }, project: { ...second.locations[0].project!, id: elsewhereId } };
+  const shared = { ...second, locations: [...nestedIn(second).locations, elsewhere] };
+  const selection = resolveProjectSelection(facts({
+    logicalProjects: [first, shared, vendored], route: { selectedProjectIds: [shared.id], logical: undefined },
+  }));
+  assert.deepEqual(selection.displayedLogicalProjects?.map(({ id }) => id), [first.id, shared.id]);
+  assert.equal(selection.createProjectId, elsewhereId);
 });
 
 test("folder mode selects physical projects from their sidebars when no logical project exists", () => {

@@ -41,6 +41,7 @@ export const WorkbenchProjectOptionSchema = z.object({
   rootPath: z.string(),
   roots: z.array(WorkbenchProjectRootSchema),
   workspacePath: z.string().optional(),
+  nestedIn: z.string().optional(),
 }).strict().transform((project): WorkbenchProjectOption => ({
   ...project,
   lastCommitTimeMs: project.lastCommitTimeMs ?? null,

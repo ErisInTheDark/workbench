@@ -59,7 +59,9 @@ import {
   assertGitArcAdoptionStashChoice, gitArcAdoptionHandlesStash, type GitArcAdoptionInput,
 } from "../lib/workbench/git/GitArcOwnershipTransferController";
 import type { WorkbenchFileClaimCheckResult } from "../lib/workbench/file-claim-check";
-import { claimSnapshotsFor, isConfiguredMultiRoot, isNestedGitWorktreeRoot, qualifiesGitArcRoot } from "./nested-git-worktree-roots";
+import {
+  claimSnapshotsFor, isConfiguredMultiRoot, isNestedGitSubmoduleRoot, isNestedGitWorktreeRoot, qualifiesGitArcRoot,
+} from "./nested-git-roots";
 import { isMachineGitArcRoot, machineArcDisplayPath, machineArcPathRejection } from "./machine-git-arc-roots";
 import { withBulkIo } from "../lib/bulk-io-lane";
 import { comparablePath as comparable, isPathInside as isInside } from "../lib/comparable-path";
@@ -753,7 +755,7 @@ export default class WorkbenchWorkspaceGitArcController {
             if (existing) existing.fileCount += stash.fileCount;
             else stashes.push({ ...stash });
           }
-          result.unclaimedDirt.push(...qualify(status.unclaimedDirt));
+          result.unclaimedDirt.push(...qualify(this.withoutSilentPins(project, member, status.unclaimedDirt)));
           result.unavailableRecovery.push(...status.unavailableRecovery.map(() => member.roots[0]!.id));
           result.recovery.push(...status.recovery.map(lost => ({
             ...lost, paths: qualify(lost.paths),
@@ -852,8 +854,10 @@ export default class WorkbenchWorkspaceGitArcController {
     })).sort((left, right) => comparable(left.repoRoot).localeCompare(comparable(right.repoRoot)));
   }
 
-  /** Nested worktrees join a thread's agent-facing reads only once it holds arc state there; configured roots always do. */
-  /** Primary members, plus nested worktrees the thread holds arc state in; a null thread joins none of those. */
+  /**
+   * Configured roots and submodules always join a thread's agent-facing reads; nested worktrees, being side checkouts, join
+   * only once the thread holds arc state there, and never for a null thread.
+   */
   private async joinedMembers(members: readonly RepoMember[], threadId: string | null) {
     const joined = await Promise.all(members.map(async (member) => {
       if (!member.roots.every(isNestedGitWorktreeRoot)) return true;
@@ -900,6 +904,19 @@ export default class WorkbenchWorkspaceGitArcController {
     const absolute = path.resolve(member.repoRoot, repoPath);
     return [...member.roots].filter((root) => isInside(absolute, root.root))
       .sort((left, right) => comparable(right.root).length - comparable(left.root).length)[0] ?? member.roots[0];
+  }
+
+  /**
+   * A member's repository-relative dirt without the gitlinks of submodules it registers whose pin moves are not its
+   * changes: floating roots, and patch roots, whose managed HEAD always differs from the pin it records.
+   */
+  private withoutSilentPins(project: AgentEndpointProjectResolution, member: RepoMember, repoPaths: readonly string[]) {
+    const silent = new Set(project.project.roots.flatMap(root => isNestedGitSubmoduleRoot(root)
+      && comparable(root.nested.registeredBy) === comparable(member.repoRoot)
+      && (root.nested.mode === "patch" || !root.nested.pinned)
+      ? [comparable(root.root)] : []));
+    if (!silent.size) return [...repoPaths];
+    return repoPaths.filter(repoPath => !silent.has(comparable(path.resolve(member.repoRoot, repoPath))));
   }
 
   private qualify(project: AgentEndpointProjectResolution, member: RepoMember, repoPath: string) {
@@ -1851,7 +1868,7 @@ export default class WorkbenchWorkspaceGitArcController {
       result.inspection ? [{ member, result: result.inspection }] : []
     ));
     const unclaimedDirtPaths = unique(values.flatMap(({ member, result }) => (
-      result.unclaimedDirtPaths.map((candidate) => this.qualify(project, member, candidate))
+      this.withoutSilentPins(project, member, result.unclaimedDirtPaths).map((candidate) => this.qualify(project, member, candidate))
     ))).sort((left, right) => left.localeCompare(right));
     const aggregated = this.aggregateResults(project, inspectionValues);
     if (request.action === "compare") return { ...aggregated, unclaimedDirtPaths };

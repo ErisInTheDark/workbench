@@ -29,7 +29,8 @@ import {
 } from "workbench-shared/workbench/identity";
 import { createHomeThreadRoute, createLogicalThreadRoute, isWorkbenchThreadTargetSelected } from "workbench-shared/workbench/navigation/workbench-route";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
-import { isDaemonProject } from "workbench-shared/workbench/project/workbench-project-projection";
+import { isDaemonProject } from "workbench-shared/workbench/project/daemon-owned-project";
+import { isLaunchLocation } from "workbench-shared/workbench/project/workbench-project-projection";
 import type {
   WorkspaceThreadPlacement,
 } from "workbench-shared/workbench/workspace/workspace-observation";
@@ -568,10 +569,10 @@ export default function WorkbenchThreadList ({
     const { folder } = item.tree;
     const [projectId] = folderTaskProjectIds(folder, item.entries.map(entry => entry.projectId), id => {
       const project = logicalProjects?.find(candidate => candidate.id === id);
-      return Boolean(project && !isChatProject(project) && project.locations.some(location => location.project));
+      return Boolean(project && !isChatProject(project) && project.locations.some(isLaunchLocation));
     });
     const logicalProject = projectId ? logicalProjects?.find(project => project.id === projectId) : undefined;
-    if (!logicalProject?.locations.some(candidate => candidate.project)) return null;
+    if (!logicalProject?.locations.some(isLaunchLocation)) return null;
     const target = { folderId: folder.folderId, kind: "new" as const };
     const selected = isWorkbenchThreadTargetSelected(target, currentTarget);
     return (
@@ -700,7 +701,7 @@ export default function WorkbenchThreadList ({
     ?? (ownerProject && !isChatProject(ownerProject) ? ownerProject : null);
   const canCreate = canCreateThread ?? Boolean(client.mounted && (!client.mounted.presentationClient
     || resolvedCreateProject && "matchKey" in resolvedCreateProject
-    && resolvedCreateProject.locations.some(location => location.project)));
+    && resolvedCreateProject.locations.some(isLaunchLocation)));
   // Without a preferred target the route loader picks the project's folder.
   const createLocation = createTarget?.location ?? null;
   const createProjectId = createLocation?.projectId ?? resolvedCreateProject?.id ?? "";

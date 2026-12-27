@@ -38,7 +38,7 @@ import {
 import { projectFolderOptions } from "workbench-shared/workbench/project/project-folder-address";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import { isSvgFile } from "workbench-shared/workbench/project/tree-utils";
-import { preferredTaskLaunchTarget } from "workbench-shared/workbench/project/workbench-project-projection";
+import { isNestedLocation, preferredTaskLaunchTarget } from "workbench-shared/workbench/project/workbench-project-projection";
 import {
   getThreadEntryRouteTarget, type WorkbenchThreadRouteTarget as WorkbenchThreadTarget,
 } from "workbench-shared/workbench/thread/thread-state";
@@ -1035,7 +1035,7 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
                       draftTargetControl={route.logical && logicalThreadProject && threadForThreadView?.isDraft ? (
                         <WorkbenchProjectLocationMenu
                           disabled={draftPlacement.isPending}
-                          folders={projectFolderOptions([logicalThreadProject])}
+                          folders={projectFolderOptions([logicalThreadProject]).filter(folder => !isNestedLocation(folder))}
                           selected={routeLaunchLocation ?? null}
                           label={`Start thread in ${logicalThreadProject.label} at`}
                           onSelect={location => draftPlacement.place(logicalThreadProject.id, location)}

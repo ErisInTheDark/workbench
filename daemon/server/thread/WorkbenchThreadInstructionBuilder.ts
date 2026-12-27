@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchThreadInstructionRequest: what a provider knows about one launch; the builder supplies roots, origin and tools.
- * - WorkbenchThreadInstructionBuilderPorts: project roots, an existing thread's launch request, the thread's workflows, tool catalogue,
+ * - WorkbenchThreadInstructionBuilderPorts: project and nested submodule roots, an existing thread's launch request, the thread's workflows, tool catalogue,
  *   capabilities, local origin and the thread's pins.
  * - default WorkbenchThreadInstructionBuilder: own building a managed thread's instructions (with its frozen skill list) and activated
  *   skill bodies, pinning what each build delivers (later, for builds made before the thread had an id), switching a thread's workflow
@@ -18,6 +18,7 @@ import {
 } from "../lib/workbench/instructions/instruction-tool-reference";
 import { readWorkbenchInstructionCapabilities } from "../lib/workbench/instructions/workbench-instruction-mechanics";
 import { createManagedThreadFilter } from "../lib/workbench/instructions/workbench-managed-thread-instructions";
+import type { WorkbenchPromptRoots } from "../lib/workbench/instructions/workbench-prompt-types";
 import type WorkbenchThreadInstructionPins from "./WorkbenchThreadInstructionPins";
 import type { WorkbenchInstructionPin } from "./WorkbenchThreadInstructionPins";
 
@@ -36,12 +37,12 @@ export interface WorkbenchThreadInstructionRequest {
   instructionInjections?: Readonly<Record<string, string>>;
   /** A sender's own daemon origin, such as a remote parent's; defaults to this daemon's. */
   workbenchOrigin?: string | null;
-  /** Roots the caller already resolved; otherwise read from the project. */
+  /** Roots the caller already resolved, which then lists no nested roots; otherwise read from the project. */
   roots?: readonly WorkbenchProjectRoot[];
 }
 
 export interface WorkbenchThreadInstructionBuilderPorts {
-  readRoots(projectId: string): Promise<readonly WorkbenchProjectRoot[]>;
+  readRoots(projectId: string): Promise<WorkbenchPromptRoots>;
   /** What a launch of this existing thread would know; throws when the thread has no installed provider. */
   readThreadRequest(threadId: string): Promise<WorkbenchThreadInstructionRequest>;
   /** The thread's recorded workflows, or its kind's default. */
@@ -172,11 +173,12 @@ export default class WorkbenchThreadInstructionBuilder {
   async #context(request: WorkbenchThreadInstructionRequest) {
     // Builds without workflows (fresh sessions after compaction) keep the thread's own, never a provider-guessed default.
     const workflowIds = request.workflowIds ?? (request.threadId ? await this.ports.readWorkflowIds(request.threadId) : undefined);
+    const roots = request.roots ? { roots: request.roots } : request.projectId ? await this.ports.readRoots(request.projectId) : {};
     return {
       ...request,
       ...workflowIds ? { workflowIds } : {},
+      ...roots,
       managedThread: true,
-      roots: request.roots ?? (request.projectId ? await this.ports.readRoots(request.projectId) : undefined),
       workbenchOrigin: request.workbenchOrigin ?? this.ports.workbenchOrigin,
       readInstructionTools: () => this.ports.readInstructionTools(),
     };

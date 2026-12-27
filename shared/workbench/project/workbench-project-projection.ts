@@ -3,9 +3,8 @@
  * - projectLogicalProjects: build display identities from app-owned projects and daemon-qualified catalogs; this app's
  *   hidden folders move to `hiddenLocations`, folders a connected daemon stopped cataloguing drop out, and identities
  *   left without folders are not listed, so every downstream projection sees only live visible folders.
- * - isDaemonProject: whether a logical project is a daemon's own workspace, holding its chats.
- * - isDaemonOwnedProject: whether a logical project's folders are each daemon's own and can't be hidden.
  * - preferredLogicalLaunchLocation: choose a project's last used launch target without changing its combined view.
+ * - isNestedLocation/isLaunchLocation: whether a folder is a submodule folder only agents work in / one users may start threads in.
  * - preferredSelectedLaunchTarget: choose the newest accepted thread's available selected project and folder.
  * - preferredTaskLaunchTarget: the same choice skipping daemon projects, for new tasks.
  * - projectLogicalSummaries/LogicalProjectSummary: combine source-qualified thread summaries and the app's pinned rows without rewriting ids.
@@ -24,6 +23,7 @@ import type { DaemonId, LogicalProjectId, ProjectId, ProjectThreadDisplayKey } f
 import type { WorkspaceProjectGroups } from "workbench-shared/workbench/workspace/workspace-observation";
 import type { ProjectLocationReference, WorkbenchProjectLocationsPayload } from "workbench-shared/workbench/project/project-location";
 import { ProjectFolderAddress } from "workbench-shared/workbench/project/project-folder-address";
+import { isDaemonProject } from "workbench-shared/workbench/project/daemon-owned-project";
 import type {
   WorkbenchProjectThreadSummaries, WorkbenchProjectThreadSummaryCounts,
 } from "workbench-shared/workbench/thread/thread-state";
@@ -410,7 +410,7 @@ export function preferredLogicalLaunchLocation(
   presentation: PresentationSnapshot,
 ): ProjectLocationReference | null {
   const available = (target: ProjectLocationReference) => project.locations.some(location =>
-    location.project !== null
+    isLaunchLocation(location)
     && location.target.daemonId === target.daemonId && location.target.projectId === target.projectId);
   const latest = [
     ...(presentation.recentLaunches ?? []).filter(item => item.logicalProjectId === project.id
@@ -423,8 +423,18 @@ export function preferredLogicalLaunchLocation(
     .sort((left, right) => right.revision - left.revision
       || left.target.daemonId.localeCompare(right.target.daemonId)
       || left.target.projectId.localeCompare(right.target.projectId))[0];
-  return latest?.target ?? project.locations.find(location => location.project)?.target
-    ?? project.locations[0]?.target ?? null;
+  return latest?.target ?? project.locations.find(isLaunchLocation)?.target
+    ?? project.locations.find(location => !isNestedLocation(location))?.target ?? null;
+}
+
+/** A submodule folder: agents and their subagents work there, users never start threads or pick it as a folder. */
+export function isNestedLocation(location: { project: WorkbenchProjectOption | null }) {
+  return Boolean(location.project?.nestedIn);
+}
+
+/** A folder a user may start a thread in: one a connected daemon catalogues, and not a nested submodule folder. */
+export function isLaunchLocation(location: { project: WorkbenchProjectOption | null }) {
+  return location.project !== null && !isNestedLocation(location);
 }
 
 export function preferredSelectedLaunchTarget(
@@ -443,12 +453,12 @@ export function preferredSelectedLaunchTarget(
       || left.target.projectId.localeCompare(right.target.projectId));
   for (const launch of accepted) {
     const project = selectedProjectsById.get(launch.logicalProjectId);
-    const location = project?.locations.find(item => item.project !== null
+    const location = project?.locations.find(item => isLaunchLocation(item)
       && item.target.daemonId === launch.target.daemonId && item.target.projectId === launch.target.projectId);
     if (project && location) return { project, location: location.target };
   }
   for (const project of selectedProjects) {
-    const location = project.locations.find(item => item.project)?.target;
+    const location = project.locations.find(isLaunchLocation)?.target;
     if (location) return { project, location };
   }
   return null;
@@ -548,16 +558,6 @@ export function projectLogicalGroups(
     return hasDaemonWork || hasAppDraft || unsettled.has(project.id) ? [project.id] : [];
   });
   return { orderedProjectIds, unsettledProjectIds, unarchivedProjectIds };
-}
-
-/** A daemon's own scratch workspace project, one per daemon. */
-export function isDaemonProject(matchKey: string) {
-  return matchKey.startsWith("daemon://");
-}
-
-/** Workbench Library and daemon projects hold each daemon's own Workbench folder; apps never hide them. */
-export function isDaemonOwnedProject(matchKey: string) {
-  return matchKey === "workbench-library" || isDaemonProject(matchKey);
 }
 
 export function projectLogicalProjects(

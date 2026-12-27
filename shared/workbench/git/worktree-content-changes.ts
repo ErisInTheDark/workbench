@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - GitIndexRead: runs one Git command against a chosen repository and index, resolving stdout.
- * - listWorktreeContentChanges: worktree paths whose filtered content differs from that index, plus untracked ones on request.
+ * - listWorktreeContentChanges: worktree paths whose filtered content differs from that index, plus untracked ones on request;
+ *   a submodule counts only when its checked-out commit moved, since its own files belong to its nested arc root.
  */
 
 /** Runs Git with the caller's repository, index and pathspec settings; resolves stdout. */
@@ -23,7 +24,7 @@ export async function listWorktreeContentChanges(
   const [changed, others] = await Promise.all([
     read([
       "-c", "diff.autoRefreshIndex=true",
-      "diff", "--name-only", "-z", "--no-color", "--no-relative", "--ignore-submodules=none", ...pathspecArgs,
+      "diff", "--name-only", "-z", "--no-color", "--no-relative", "--ignore-submodules=dirty", ...pathspecArgs,
     ]),
     untracked ? read(["ls-files", "-z", "--others", "--exclude-standard", "--full-name", ...pathspecArgs]) : "",
   ]);

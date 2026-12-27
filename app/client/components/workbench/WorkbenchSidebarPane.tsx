@@ -15,6 +15,7 @@ import {
   createNewProjectRoute, createToggledProjectSelectionRoute, type WorkbenchRoute,
 } from "workbench-shared/workbench/navigation/workbench-route";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
+import { isNestedLocation } from "workbench-shared/workbench/project/workbench-project-projection";
 import useMediaQuery from "../../workbench/dom/layout/use-media-query";
 import { useWorkbenchNavigate, useWorkbenchProjectNavigation } from "../../workbench/navigation/use-workbench-project-navigation";
 import { MOBILE_MEDIA_QUERY } from "../../workbench/state/mobile-pane-url-state";
@@ -110,9 +111,10 @@ export default function WorkbenchSidebarPane ({
   const presentation = client.mounted?.presentationClient?.snapshot();
   const navigator = client.mounted?.projectNavigator;
   const daemonRuntime = client.controls?.daemonRuntime ?? null;
-  // A daemon project's workspace is agent scratch: no working tree or explorer to browse.
+  // A daemon project's workspace is agent scratch: no working tree or explorer to browse. Submodule folders browse and
+  // commit through the folder containing them.
   const folderOptions = (navigator?.folderOptions([...selection.selectionProjectIds]) ?? [])
-    .filter(folder => folder.project?.kind !== "daemon");
+    .filter(folder => folder.project?.kind !== "daemon" && !isNestedLocation(folder));
   const projects = (
     <ProjectSidebar
       activeProjectId={viewedProjectId}

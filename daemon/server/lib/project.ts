@@ -3,12 +3,13 @@
  * - appRoot: absolute Workbench server workspace.
  * - projectRoot: absolute Workbench repository root.
  * - resolveDiscoveredProject/resolveProjectRootFromProjects: resolve durably admitted catalogue projects.
- * - discoverProjectIdentities: prepare structural projects, including the daemon project and pinned checkouts outside discovery folders, and canonical identity evidence without icon scans.
+ * - discoverProjectIdentities: prepare structural projects, including the daemon project, pinned checkouts outside discovery
+ *   folders and commits-mode submodule folders (`nestedIn`), and canonical identity evidence without icon scans.
  * - ResolvedProject/ResolvedProjectRoot: validated project and root locations.
  * - assertProjectFileCanBeDeleted/deleteProjectFile: validate and perform file deletion.
- * - buildProjectTree: build one root's visible explorer tree, marking ignored and untracked files.
+ * - buildProjectTree: build one root's visible explorer tree, marking ignored and untracked files by their own repository.
  * - getProjectSnapshotFromResolvedProject: assemble tree, roots and Git changes.
- * - getProjectChanges: read a project's Git changes alone, without walking its tree.
+ * - getProjectChanges: read a project's Git changes alone, its submodules' included, without walking its tree.
  * - resolveExternalFileLinkRoot: locate a file link's Git root.
  * - parseWorkspaceQualifiedPath/formatWorkspaceQualifiedPath/resolveProjectFilePath: resolve root-qualified paths.
  */
@@ -21,7 +22,11 @@ import { comparablePath } from "./comparable-path";
 import { DAEMON_PROJECT_ID, daemonWorkspaceRoot, ensureDaemonWorkspace } from "./daemon-workspace-paths";
 import type { WorkbenchProjectDiscovery } from "../database/project/workbench-project-persistence";
 
-import { getGitChanges, isLinkedGitWorktree, listGitTrackedFiles, readGitProjectMetadata, readRegisteredGitWorktrees, resolveGitDirectory } from "./git";
+import {
+  getGitChanges, isLinkedGitWorktree, listGitTrackedFiles, readGitProjectMetadata, readPopulatedGitSubmodules,
+  readRegisteredGitWorktrees, resolveGitDirectory,
+} from "./git";
+import { readGitSubmodules } from "./git-config-text";
 import { appRoot, projectRoot } from "./project-root";
 import { normalizeRelativePath, safeResolveProjectPath } from "./project-paths";
 import { localProjectKey, portableProjectKey, remoteProjectKey, workspaceProjectKey } from "./workbench/project/project-identity";
@@ -596,10 +601,19 @@ async function discoverProjectOptions(discoveryFolders: readonly string[], signa
           if (!await isDirectory(registered) || !await resolveGitDirectory(registered)) continue;
           discoveredProjects.push(await createProjectOption(registered, discoveryFolders[0] ?? registered, ""));
         }
+        // Commits-mode submodules are folders of their own projects; patch-mode ones belong wholly to this checkout.
+        for (const { absolute, submodule } of await readPopulatedGitSubmodules(rootPath)) {
+          signal?.throwIfAborted();
+          if (submodule.patch) continue;
+          discoveredProjects.push({
+            ...await createProjectOption(absolute, discoveryFolders[0] ?? absolute, ""),
+            nestedIn: normalizeRelativePath(rootPath),
+          });
+        }
       } catch (error) {
         signal?.throwIfAborted();
         complete = false;
-        logProcess({ source: "PROJECT", subject: `registered worktrees of ${rootPath}`, status: "unavailable", error });
+        logProcess({ source: "PROJECT", subject: `nested checkouts of ${rootPath}`, status: "unavailable", error });
       }
     }
   }
@@ -893,24 +907,40 @@ export async function deleteProjectFile(filePath: string, rootDir = projectRoot)
   await fs.unlink(absoluteFilePath);
 }
 
-/** Files Git does not track are marked `isUntracked`, the same rule file deletion uses to ask for confirmation. */
+/**
+ * Files Git does not track are marked `isUntracked`, the same rule file deletion uses to ask for confirmation. Populated
+ * submodule folders read with their own repository's ignore rules and tracked files.
+ */
 export async function buildProjectTree(rootDir: string): Promise<TreeNode[]> {
-  const [shouldIgnorePath, trackedPaths] = await Promise.all([
-    createProjectGitignoreMatcher(rootDir),
-    listGitTrackedFiles(rootDir),
-  ]);
-  return await readProjectTreeLevel(rootDir, "", shouldIgnorePath, trackedPaths);
+  return await readRepositoryTree(rootDir, "");
 }
 
 /** One shared collator: `localeCompare` with options builds a new one per comparison. */
 const treeEntryOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
-async function readProjectTreeLevel(
-  currentDir: string,
-  relativeDir: string,
-  shouldIgnorePath: (relativePath: string) => boolean,
-  trackedPaths: ReadonlySet<string>,
-): Promise<TreeNode[]> {
+interface TreeRepository {
+  shouldIgnorePath: (relativePath: string) => boolean;
+  trackedPaths: ReadonlySet<string>;
+  /** Repository-relative submodule paths. */
+  submodules: ReadonlySet<string>;
+  /** The repository's path within the project tree; empty at the project root. */
+  pathPrefix: string;
+}
+
+async function readRepositoryTree(repositoryRoot: string, pathPrefix: string): Promise<TreeNode[]> {
+  const [shouldIgnorePath, trackedPaths, submodules] = await Promise.all([
+    createProjectGitignoreMatcher(repositoryRoot),
+    listGitTrackedFiles(repositoryRoot),
+    readGitSubmodules(repositoryRoot).catch((error: unknown) => {
+      logProcess({ source: "PROJECT", subject: `submodules of ${repositoryRoot}`, status: "degraded", error });
+      return [];
+    }),
+  ]);
+  const repository = { shouldIgnorePath, trackedPaths, submodules: new Set(submodules.map(({ path: submodulePath }) => submodulePath)), pathPrefix };
+  return await readProjectTreeLevel(repository, repositoryRoot, "");
+}
+
+async function readProjectTreeLevel(repository: TreeRepository, currentDir: string, relativeDir: string): Promise<TreeNode[]> {
   const entries = await fs.readdir(currentDir, { withFileTypes: true });
   const visibleEntries = entries
     .filter((entry) => !ignoredNames.has(entry.name))
@@ -920,21 +950,26 @@ async function readProjectTreeLevel(
   // Sibling directories read concurrently; mapping keeps their sorted order.
   const children = await Promise.all(visibleEntries.map(async (entry): Promise<TreeNode | null> => {
     const relativePath = normalizeRelativePath(relativeDir ? `${relativeDir}/${entry.name}` : entry.name);
+    const treePath = repository.pathPrefix ? `${repository.pathPrefix}/${relativePath}` : relativePath;
     if (entry.isDirectory()) {
-      if (shouldIgnorePath(relativePath)) return null;
+      if (repository.shouldIgnorePath(relativePath)) return null;
+      const absolute = path.join(currentDir, entry.name);
+      const populatedSubmodule = repository.submodules.has(relativePath) && await resolveGitDirectory(absolute) !== null;
       return {
         type: "directory",
         name: entry.name,
-        path: relativePath,
-        children: await readProjectTreeLevel(path.join(currentDir, entry.name), relativePath, shouldIgnorePath, trackedPaths),
+        path: treePath,
+        children: populatedSubmodule
+          ? await readRepositoryTree(absolute, treePath)
+          : await readProjectTreeLevel(repository, absolute, relativePath),
       };
     }
     return {
-      ...(shouldIgnorePath(relativePath) ? { isIgnored: true } : {}),
-      ...(trackedPaths.has(relativePath) ? {} : { isUntracked: true }),
+      ...(repository.shouldIgnorePath(relativePath) ? { isIgnored: true } : {}),
+      ...(repository.trackedPaths.has(relativePath) ? {} : { isUntracked: true }),
       type: "file",
       name: entry.name,
-      path: relativePath,
+      path: treePath,
     };
   }));
   return children.filter((child): child is TreeNode => child !== null);
@@ -972,18 +1007,40 @@ async function buildWorkspaceTree(project: ResolvedProject) {
   }));
 }
 
+/**
+ * A checkout's changes plus its populated submodules' own, keyed by checkout-relative paths. Gitlinks whose moves their
+ * registering repository never records (floating and patch-mode submodules) are not changes.
+ */
+async function getCheckoutChanges(checkoutRoot: string) {
+  const submodules = await readPopulatedGitSubmodules(checkoutRoot).catch((error: unknown) => {
+    logProcess({ source: "PROJECT", subject: `submodule changes of ${checkoutRoot}`, status: "degraded", error });
+    return [];
+  });
+  const silent = new Set(submodules.flatMap(({ absolute, submodule }) => (
+    submodule.patch || submodule.ignore === "all" ? [comparablePath(absolute)] : []
+  )));
+  const repositories = [path.resolve(checkoutRoot), ...submodules.map(({ absolute }) => absolute)];
+  const changes = await Promise.all(repositories.map(async (repository) => {
+    const prefix = normalizeRelativePath(path.relative(checkoutRoot, repository));
+    return Object.entries(await getGitChanges(repository)).flatMap(([filePath, change]) => (
+      silent.has(comparablePath(path.resolve(repository, filePath))) ? [] : [[prefix ? `${prefix}/${filePath}` : filePath, change] as const]
+    ));
+  }));
+  return Object.fromEntries(changes.flat());
+}
+
 export async function getProjectChanges(project: ResolvedProject) {
   if (project.kind === "daemon") {
     return {};
   }
 
   if (project.kind !== "workspace") {
-    return await getGitChanges(project.root);
+    return await getCheckoutChanges(project.root);
   }
 
   const changesByRoot = await Promise.all(project.roots.map(async (root) => ({
     root,
-    changes: await getGitChanges(root.root),
+    changes: await getCheckoutChanges(root.root),
   })));
 
   return Object.fromEntries(changesByRoot.flatMap(({ root, changes }) => (

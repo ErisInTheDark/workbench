@@ -2,7 +2,7 @@
  * Exports:
  * - ProjectSelectionFacts: the project, group, listing, sidebar and attached daemon facts a project selection derives from.
  * - ChatProject: the attached daemon's logical daemon project and location, where new chats launch.
- * - ProjectSelection: the route's displayed projects, project tiers, selected ids (always including the chat project) and projects,
+ * - ProjectSelection: the route's displayed projects (never ones living only in submodule folders), project tiers, selected ids (always including the chat project) and projects,
  *   create-thread project and chat project.
  * - NO_PROJECT_SELECTION: the selection without a mounted client.
  * - resolveProjectSelection: derive the project selection from the route and its facts, falling back to listed rows and sidebars while groups are not current.
@@ -15,7 +15,8 @@ import type { WorkbenchRoute } from "workbench-shared/workbench/navigation/workb
 import type { WorkbenchProjectThreadSummaries } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkbenchProjectThreadRowSidebars } from "workbench-shared/workbench/thread/thread-sidebar-row";
 import type { ProjectGroupFacts } from "./ProjectFactsStore";
-import { isDaemonProject } from "workbench-shared/workbench/project/workbench-project-projection";
+import { isDaemonProject } from "workbench-shared/workbench/project/daemon-owned-project";
+import { isLaunchLocation, isNestedLocation } from "workbench-shared/workbench/project/workbench-project-projection";
 import { resolveSelectedProjectIds } from "../../components/workbench/project-sidebar-groups";
 
 export interface ProjectSelectionFacts {
@@ -77,7 +78,10 @@ function resolveChatProject(projects: readonly WorkbenchLogicalProject[] | undef
 
 export function resolveProjectSelection(facts: ProjectSelectionFacts): ProjectSelection {
   const { route, logicalProjects, physicalProjects } = facts;
-  const displayedLogicalProjects = logicalProjects.length || !physicalProjects.length ? logicalProjects : undefined;
+  // A project living only in submodule folders is worked through the folders containing them.
+  const listedLogicalProjects = logicalProjects.filter(project => !project.locations.length
+    || project.locations.some(location => !isNestedLocation(location)));
+  const displayedLogicalProjects = listedLogicalProjects.length || !physicalProjects.length ? listedLogicalProjects : undefined;
   const chatProject = resolveChatProject(displayedLogicalProjects, facts.attachedDaemonId);
   const groups = displayedLogicalProjects && (facts.groups.phase === "current" || facts.groups.phase === "stale")
     ? facts.groups.data : null;
@@ -99,7 +103,7 @@ export function resolveProjectSelection(facts: ProjectSelectionFacts): ProjectSe
     ? [...chosenProjectIds, chatProject.project.id] : chosenProjectIds;
   const selectedLogicalProjects = selectionProjectIds.flatMap(id => {
     const project = displayedLogicalProjects?.find(candidate => candidate.id === id);
-    return project?.locations.some(location => location.project) ? [project] : [];
+    return project?.locations.some(isLaunchLocation) ? [project] : [];
   });
   const selectedPhysicalProjects = selectionProjectIds.flatMap(id => {
     const project = physicalProjects.find(candidate => candidate.id === id);
@@ -118,7 +122,7 @@ export function resolveProjectSelection(facts: ProjectSelectionFacts): ProjectSe
     selectedPhysicalProjects,
     createProjectId: facts.presentationMode
       ? (selectedLogicalProject ?? selectedLogicalProjects[0])?.locations
-        .find(location => location.project)?.target.projectId ?? facts.browseLocation?.projectId ?? ""
+        .find(isLaunchLocation)?.target.projectId ?? facts.browseLocation?.projectId ?? ""
       : selectedPhysicalProjects[0]?.id || "",
     chatProject,
   };

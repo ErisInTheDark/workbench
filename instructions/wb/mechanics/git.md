@@ -26,9 +26,9 @@ scope and phases:
 
 claims and safety:
 <!-- Failure: agents ask permission to edit ignored files after arc tools correctly skip them. -->
-<!-- Registered worktrees kept in an ignored project folder are their own repositories: arc tools route their paths to the worktree's registry, so "ignored needs no claim" must not leak into them. Clients only link catalogue roots, so `name:path` links stay dead text. -->
+<!-- Registered worktrees kept in an ignored project folder are their own repositories: arc tools route their paths to the worktree's registry, so "ignored needs no claim" must not leak into them. Submodules are their own repositories the same way, listed under the workspace roots, so their ids match the `name:` prefix. Clients only link catalogue roots, so `name:path` links stay dead text. -->
 <workspace:project>
-- Arc-managed edits require claims. Gitignored files need none, except inside registered Git worktrees nested in a project: those are extra arc roots named by folder, shown `name:path`; pass `rootId: name` when a tool needs one, and link their files by project-relative path.
+- Arc-managed edits require claims. Gitignored files need none, except inside nested repositories (registered worktrees, submodules): those are extra arc roots named by folder, shown `name:path`; pass `rootId: name` when a tool needs one, and link their files by project-relative path.
 </workspace:project>
 <!-- Daemon threads otherwise try raw git on the machine, claim relative scratch paths, or expect gitignored files to be claim-free; machine claims are the approval-gated write permission. -->
 <workspace:daemon>

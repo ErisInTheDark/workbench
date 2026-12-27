@@ -6,13 +6,15 @@
  * - RipgrepFileBudgetExceeded: a query enumerated more files than --max-files allows; its message advises how to narrow it.
  * - prefetchRipgrepRoots: hydrate each existing query root, keeping each failed root's warning.
  * - collectRipgrepCandidates: enumerate files for a query within its file budget; gitignore applies even to explicit paths
- *   unless --no-ignore, and walks skip directories under which no file could pass the globs.
+ *   unless --no-ignore, populated submodules are listed by their own Git, and walks skip directories under which no file
+ *   could pass the globs.
  */
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 
 import type { RipgrepQuery } from "workbench-shared/workbench/ripgrep/ripgrep-arguments";
+import { readGitSubmodules } from "../../git-config-text";
 import {
   createRipgrepDirectoryPruner,
   createRipgrepPathFilter,
@@ -102,6 +104,45 @@ function listGitVisibleFiles(directory: string, pathspecs: readonly string[], si
       reject(new Error(`git ls-files failed in ${directory}: ${(stderr || error.message).trim().slice(0, 500)}`));
     });
   });
+}
+
+async function exists(absolute: string) {
+  return await fs.lstat(absolute).then(() => true, () => false);
+}
+
+/** The checkout holding `directory`: the nearest folder upward with a `.git` entry, or null outside one. */
+async function checkoutOf(directory: string) {
+  for (let current = path.resolve(directory); ; current = path.dirname(current)) {
+    if (await exists(path.join(current, ".git"))) return current;
+    if (path.dirname(current) === current) return null;
+  }
+}
+
+/**
+ * `listGitVisibleFiles`, continuing into populated submodules below `directory` through their own listings, so a search
+ * from a containing checkout reaches files Git reports only as one submodule entry.
+ */
+async function listGitVisibleTree(directory: string, signal: AbortSignal, warnings: string[]): Promise<string[] | null> {
+  const files = await listGitVisibleFiles(directory, [], signal);
+  const checkout = files === null ? null : await checkoutOf(directory);
+  if (files === null || checkout === null) return files;
+  const nested = (await readGitSubmodules(checkout).catch((error: unknown) => {
+    warnings.push(`wb rg: ${checkout}: .gitmodules unreadable (${errorMessage(error)}); its submodules were not searched`);
+    return [];
+  }))
+    .map(submodule => path.join(checkout, submodule.path))
+    .filter(absolute => !path.relative(directory, absolute).startsWith("..") && !path.isAbsolute(path.relative(directory, absolute)));
+  if (!nested.length) return files;
+  const entries = new Set(files);
+  for (const absolute of nested) {
+    if (!await exists(path.join(absolute, ".git"))) continue;
+    const prefix = path.relative(directory, absolute).replace(/\\/gu, "/");
+    // Git lists a submodule as one tracked entry, or as a `dir/` entry while it is still untracked.
+    entries.delete(prefix);
+    entries.delete(`${prefix}/`);
+    for (const file of await listGitVisibleTree(absolute, signal, warnings) ?? []) entries.add(`${prefix}/${file}`);
+  }
+  return [...entries];
 }
 
 /** Directory reads in flight at once; a walk is bound by filesystem latency, not CPU. */
@@ -244,7 +285,8 @@ export async function collectRipgrepCandidates(
     let walked = false;
     let relatives = query.noIgnore
       ? null
-      : await listGitVisibleFiles(directory, isDirectory ? [] : [path.basename(absoluteRoot)], signal);
+      : isDirectory ? await listGitVisibleTree(directory, signal, warnings)
+        : await listGitVisibleFiles(directory, [path.basename(absoluteRoot)], signal);
     if (relatives === null) {
       walked = isDirectory;
       relatives = isDirectory

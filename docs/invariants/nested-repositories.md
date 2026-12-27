@@ -1,0 +1,3 @@
+- `.gitmodules` alone declares submodules and their keep mode: `commits`, or `patch` when the section sets `workbench-patch`. Floating (`ignore = all`) submodules never record their moves in the containing repository.
+- Commits-mode submodules are catalogued nested folders (`nestedIn`) of their own logical project: peers sync with them and agents reach them, but user thread starts and folder pickers never offer them, and projects living only in them stay unlisted. Patch-mode submodules are never catalogued.
+- Explorer, changes and root-wide search read each populated submodule with its own repository's tracked files and ignore rules.

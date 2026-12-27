@@ -1,7 +1,7 @@
 /*
  * No production exports. Protect read-only origin parsing without checkout trust, Git-directory classification,
  * lock-free explorer change reads with bounded untracked line counts and remembered tracked counts that follow edits and
- * HEAD, and owned exact-path `info/exclude` blocks.
+ * HEAD, owned exact-path `info/exclude` blocks, and populated submodule discovery.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -11,7 +11,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import {
-  getGitChanges, readGitConfigValue, readGitProjectMetadata, readRegisteredGitWorktrees, resolveGitDirectory, syncGitInfoExclude,
+  getGitChanges, readGitProjectMetadata, readPopulatedGitSubmodules, readRegisteredGitWorktrees, resolveGitDirectory, syncGitInfoExclude,
 } from "./git";
 
 const execute = promisify(execFile);
@@ -233,7 +233,7 @@ test("linked worktrees reject malformed common repository configuration", async 
   } finally { await temporary.dispose(); }
 });
 
-test("worktree and config reads match git without spawning it", async () => {
+test("worktree reads match git without spawning it", async () => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-worktree-files-");
   const root = temporary.path;
   const main = path.join(root, "main");
@@ -249,16 +249,32 @@ test("worktree and config reads match git without spawning it", async () => {
       assert.deepEqual((await readRegisteredGitWorktrees(checkout)).sort(), expected.sort());
     }
   } finally { await temporary.dispose(); }
+});
 
-  const config = [
-    "[core]", "\tbare = false", "; comment", "[remote \"origin\"]", "\turl = first", "[Remote \"origin\"]",
-    "\turl = \"quoted value\" # trailing", "\tfetch = +refs/heads/*:refs/remotes/origin/* \\", "\t  continued",
-    "[remote.upstream]", "\turl = other",
-  ].join("\n");
-  assert.equal(readGitConfigValue(config, "remote", "origin", "url"), "quoted value", "the last value wins");
-  assert.equal(readGitConfigValue(config, "remote", "upstream", "url"), "other");
-  assert.equal(readGitConfigValue(config, "remote", "missing", "url"), null);
-  assert.throws(() => readGitConfigValue("[core]\n\tthis is not config", "core", null, "bare"), /malformed/u);
+test("populated submodules recurse through commits-mode ones but never into patch-mode ones", async () => {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-populated-submodules-");
+  try {
+    const root = temporary.path;
+    for (const checkout of ["", "public", "public/docs", "vendor/blitz", "vendor/blitz/inner"]) {
+      await execute("git", ["init", "-q", path.join(root, checkout)], { windowsHide: true });
+    }
+    await fs.writeFile(path.join(root, ".gitmodules"), [
+      "[submodule \"public\"]", "\tpath = public",
+      "[submodule \"blitz\"]", "\tpath = vendor/blitz", "\tworkbench-patch = vendor/patches/blitz.patch",
+      "[submodule \"absent\"]", "\tpath = absent",
+    ].join("\n"));
+    await fs.writeFile(path.join(root, "public", ".gitmodules"), "[submodule \"docs\"]\n\tpath = docs\n");
+    await fs.writeFile(path.join(root, "vendor", "blitz", ".gitmodules"), "[submodule \"inner\"]\n\tpath = inner\n");
+    const found = (await readPopulatedGitSubmodules(root)).map(({ absolute, registeredBy, submodule }) => ({
+      path: path.relative(root, absolute).replace(/\\/gu, "/"), registeredBy: path.relative(root, registeredBy).replace(/\\/gu, "/"),
+      patch: submodule.patch,
+    }));
+    assert.deepEqual(found, [
+      { path: "public", registeredBy: "", patch: null },
+      { path: "vendor/blitz", registeredBy: "", patch: "vendor/patches/blitz.patch" },
+      { path: "public/docs", registeredBy: "public", patch: null },
+    ]);
+  } finally { await temporary.dispose(); }
 });
 
 test("linked worktrees share repository origin identity without trusting the worktree config", async () => {

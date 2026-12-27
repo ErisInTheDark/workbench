@@ -10,7 +10,7 @@ import WorkbenchCodexInstructionAdapter from "./WorkbenchCodexInstructionAdapter
 
 export function createTestCodexInstructionAdapter(bridgeUrl: string, workbenchRoot: string) {
   return new WorkbenchCodexInstructionAdapter(bridgeUrl, workbenchRoot, new WorkbenchThreadInstructionBuilder({
-    readRoots: async () => [],
+    readRoots: async () => ({ roots: [], nestedRoots: [] }),
     readThreadRequest: async () => { throw new Error("Test adapters build launches, never existing threads' instructions."); },
     readWorkflowIds: async () => ["default"],
     readInstructionTools: async () => listWorkbenchInstructionTools(listWorkbenchAgentCommands()),

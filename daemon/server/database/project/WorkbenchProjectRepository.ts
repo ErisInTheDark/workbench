@@ -332,6 +332,7 @@ export default class WorkbenchProjectRepository {
         rootPath: roots[0]!.root_path,
         lastCommitTimeMs: row.last_commit_time_ms,
         ...(row.workspace_path === null ? {} : { workspacePath: row.workspace_path }),
+        ...(row.nested_in === null ? {} : { nestedIn: row.nested_in }),
         roots: roots.map((root, index) => ({
           id: root.root_id, isPrimary: index === 0, name: root.name,
           relativePath: root.relative_path, rootPath: root.root_path,
@@ -498,10 +499,10 @@ export default class WorkbenchProjectRepository {
       const iconPath = sourceChanged ? null : previous.icon_path;
       const checkedAt = sourceChanged ? null : previous.icon_checked_at;
       this.database.prepare(`
-        UPDATE workbench_projects SET kind = ?, name = ?, relative_path = ?, workspace_path = ?,
+        UPDATE workbench_projects SET kind = ?, name = ?, relative_path = ?, workspace_path = ?, nested_in = ?,
           last_commit_time_ms = ?, icon_source_key = ?, icon_root_id = ?, icon_path = ?, icon_checked_at = ?, missing_since = NULL
         WHERE id = ?
-      `).run(project.kind, project.name, project.relativePath, project.workspacePath ?? null,
+      `).run(project.kind, project.name, project.relativePath, project.workspacePath ?? null, project.nestedIn ?? null,
         project.lastCommitTimeMs === null ? null : Math.trunc(project.lastCommitTimeMs), sourceKey, iconRootId, iconPath, checkedAt, id);
       if (sourceChanged) this.database.prepare("DELETE FROM workbench_project_roots WHERE project_id = ?").run(id);
       const writeRoot = this.database.prepare(`

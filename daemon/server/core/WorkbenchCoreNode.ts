@@ -76,6 +76,7 @@ import WorkbenchVoiceNode from "../voice/WorkbenchVoiceNode";
 import WorkbenchLanguageNode from "../language/WorkbenchLanguageNode";
 import WorkbenchInstallationUpdateNode from "../runtime/WorkbenchInstallationUpdateNode";
 import { createWorktreeGitTransitions } from "../git/worktree-git-transitions";
+import { isNestedGitSubmoduleRoot, listNestedGitRoots } from "../git/nested-git-roots";
 import GitArcStorageLayout from "../lib/workbench/git/GitArcStorageLayout";
 import GitWorktreeWriteStamps from "../git/GitWorktreeWriteStamps";
 import { startGitObjectMaintenance } from "../lib/workbench/git/git-object-maintenance";
@@ -181,10 +182,19 @@ function createWorkbenchCoreFeature(
     },
     readRoots: async projectId => {
       const project = await projectCatalog.resolveProjectById(projectId);
-      return project.roots.map(root => ({
-        id: root.id, name: root.name, relativePath: root.relativePath ?? ".",
-        rootPath: root.rootPath, isPrimary: root.rootPath === project.rootPath,
-      }));
+      const nested = (await listNestedGitRoots(project.roots, [])).filter(isNestedGitSubmoduleRoot);
+      return {
+        roots: project.roots.map(root => ({
+          id: root.id, name: root.name, relativePath: root.relativePath ?? ".",
+          rootPath: root.rootPath, isPrimary: root.rootPath === project.rootPath,
+        })),
+        nestedRoots: nested.map(root => {
+          const containing = project.roots.find(candidate => candidate.id === root.nested.containingRootId)!;
+          const patch = root.nested.mode === "patch"
+            ? path.relative(containing.root, path.resolve(root.nested.registeredBy, root.nested.patch)).replace(/\\/gu, "/") : null;
+          return { id: root.id, rootPath: root.rootPath, patch };
+        }),
+      };
     },
     // Facts are built after the builder they use, so they are read at call time.
     readWorkflowIds: async threadId => (await facts.instructionSelection.readSelection(WorkbenchThreadIdSchema.parse(threadId))).workflowIds,

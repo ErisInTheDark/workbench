@@ -7,6 +7,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
+import { readGitSubmodules } from "../../git-config-text";
 import { gitConfigValues } from "./git-default-identity";
 import type { GitRepositoryFacts } from "./git-repository-facts";
 
@@ -154,17 +155,9 @@ async function readOptional(file: string) {
   }
 }
 
-/** Submodule paths `.gitmodules` registers, lowercased; null when a quoted or escaped value needs Git's config parser. */
+/** Submodule paths `.gitmodules` registers, lowercased; a malformed file throws, leaving the batch to Git. */
 async function submodulePaths(root: string) {
-  const text = await readOptional(path.join(root, ".gitmodules"));
-  if (text === null) return new Set<string>();
-  const paths = new Set<string>();
-  for (const [, value] of text.matchAll(/^\s*path\s*=(.*)$/gimu)) {
-    const trimmed = value!.trim();
-    if (/["\\;#]/u.test(trimmed)) return null;
-    paths.add(trimmed.toLowerCase());
-  }
-  return paths;
+  return new Set((await readGitSubmodules(root)).map(submodule => submodule.path.toLowerCase()));
 }
 
 /** Per batch: rule files and folder facts are read once however many paths share them. */
@@ -249,7 +242,6 @@ export default async function gitIgnoreCandidates(
     const excludes = config && excludesFiles(root, env, config);
     if (!excludes || (index && await indexMayHoldRuleFiles(facts, env))) return paths;
     const submodules = index ? await submodulePaths(root) : null;
-    if (index && !submodules) return paths;
     const batch = new IgnoreBatch(root, submodules);
     const shared = await Promise.all([
       ...new Set([path.join(facts.gitDirectory, "info", "exclude"), path.join(facts.commonDirectory, "info", "exclude"), ...excludes]),

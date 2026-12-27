@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - No production exports; tests protect workspace Git arc routing, projection, rollback, process documents, and machine root claims.
+ * - No production exports; tests protect workspace Git arc routing, projection, rollback, process documents, nested
+ *   repository roots and machine root claims.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -30,6 +31,7 @@ import WorkbenchGitCheckpointControllerImpl from "../lib/workbench/git/Workbench
 import WorkbenchGitRepository from "../lib/workbench/git/WorkbenchGitRepository";
 import { ensureMachineGitWorktree } from "../lib/workbench/git/machine-git-worktrees";
 import { daemonWorkspaceRoot } from "../lib/daemon-workspace-paths";
+import { withNestedGitRoots, type NestedGitRoot, type NestedGitSubmoduleKeep } from "./nested-git-roots";
 
 const execFileAsync = promisify(execFile);
 const ScopeMembersSchema = z.object({ members: z.array(z.object({ phase: z.string() })) });
@@ -641,7 +643,10 @@ function withoutClaimedPaths<Result extends { claimedPaths?: unknown }>({ claime
 function createNestedWorktreeProject(main: string): AgentEndpointProjectResolution {
   const lab = `${main}/.worktrees/lab`;
   const mainRoot = { id: "main", name: "main", root: main, rootPath: main };
-  const labRoot = { id: "lab", name: "lab", root: lab, rootPath: lab, nestedWorktree: { projectId: "lab-project", rootId: "lab-checkout" } };
+  const labRoot: NestedGitRoot = {
+    id: "lab", name: "lab", relativePath: ".worktrees/lab", root: lab, rootPath: lab,
+    nested: { kind: "worktree", containingRootId: "main", projectId: "lab-project", rootId: "lab-checkout" },
+  };
   return {
     cwd: main,
     project: { id: fixtureIdentitySchemas.ProjectIdSchema.parse("main-project"), kind: "git", root: main, rootPath: main, roots: [mainRoot, labRoot] },
@@ -1661,7 +1666,7 @@ test("landed proposal retention reaches durable rows filed under a root id the p
   assert.deepEqual(calls, [{ cwd: "C:/repo/api", threads }, { cwd: "C:/repo/web", threads }]);
 });
 
-function createNestedWorktreeController(options: { snapshots?: WorkbenchGitClaimSnapshot[] } = {}) {
+function createNestedRootController(options: { snapshots?: WorkbenchGitClaimSnapshot[] } = {}) {
   const local = new FakeLocalGitArcController();
   const controller = new WorkbenchWorkspaceGitArcController(
     local as unknown as WorkbenchGitCheckpointController,
@@ -1678,7 +1683,7 @@ const nestedClaims = (addPaths: string[]) => ({
 });
 
 test("nested worktree paths join the worktree's arc while main paths read like a single repository", async () => {
-  const { controller, local } = createNestedWorktreeController();
+  const { controller, local } = createNestedRootController();
   const project = createNestedWorktreeProject("C:/repo/main");
   const identity = { cwd: project.cwd, threadId: "thread-one" };
   await controller.execute(project, { ...identity, ...nestedClaims(["src/main.ts", ".worktrees/lab/src/lab.ts", "lab:src/other.ts"]) });
@@ -1692,7 +1697,7 @@ test("nested worktree paths join the worktree's arc while main paths read like a
   const lifecycle = await controller.findLifecycleState(project, "thread-one");
   assert.deepEqual([...lifecycle?.claimedPaths ?? []].sort(), ["lab:src/lab.ts", "lab:src/other.ts", "src/main.ts"]);
 
-  const fresh = createNestedWorktreeController().controller;
+  const fresh = createNestedRootController().controller;
   const mainOnly = await fresh.execute(project, { ...identity, ...nestedClaims(["src/solo.ts"]) }) as Record<string, unknown>;
   assert.equal("members" in mainOnly, false);
   assert.equal("rootId" in mainOnly, false);
@@ -1700,7 +1705,7 @@ test("nested worktree paths join the worktree's arc while main paths read like a
 });
 
 test("status reads a nested worktree only once the thread holds arc state there", async () => {
-  const { controller, local } = createNestedWorktreeController();
+  const { controller, local } = createNestedRootController();
   const project = createNestedWorktreeProject("C:/repo/main");
   const identity = { cwd: project.cwd, threadId: "thread-one" };
   const reads: string[] = [];
@@ -1721,7 +1726,7 @@ test("status reads a nested worktree only once the thread holds arc state there"
 });
 
 test("unnamed proposals belong to the root their paths name, defaulting to the caller's root", async () => {
-  const { controller } = createNestedWorktreeController();
+  const { controller } = createNestedRootController();
   const project = createNestedWorktreeProject("C:/repo/main");
   const identity = { cwd: project.cwd, threadId: "thread-one" };
   await controller.execute(project, { ...identity, ...nestedClaims(["src/main.ts", "lab:src/lab.ts"]) });
@@ -1734,7 +1739,7 @@ test("unnamed proposals belong to the root their paths name, defaulting to the c
 });
 
 test("a claim-view mirror reads only the repository containing its directory", async () => {
-  const { controller, local } = createNestedWorktreeController();
+  const { controller, local } = createNestedRootController();
   const project = createNestedWorktreeProject("C:/repo/main");
   const views: string[] = [];
   Object.assign(local, { readClaimView: async (input: { cwd: string }) => { views.push(input.cwd); return { repoRoot: input.cwd }; } });
@@ -1746,7 +1751,7 @@ test("a claim-view mirror reads only the repository containing its directory", a
 
 test("nested worktree claim stats belong to the worktree's own project", async () => {
   const snapshots: WorkbenchGitClaimSnapshot[] = [];
-  const { controller } = createNestedWorktreeController({ snapshots });
+  const { controller } = createNestedRootController({ snapshots });
   const project = createNestedWorktreeProject("C:/repo/main");
   await controller.execute(project, { cwd: project.cwd, threadId: "thread-one", ...nestedClaims(["src/main.ts", "lab:src/lab.ts"]) });
   assert.deepEqual(snapshots.map(({ projectId, roots }) => ({ projectId, roots })), [
@@ -1774,13 +1779,85 @@ test("nested worktree files follow the worktree's own ignore rules, not the cont
   await git(lab, "add", ".gitignore");
   await commit(lab, "lab ignores");
   const project = createNestedWorktreeProject(main);
-  const { controller } = createNestedWorktreeController();
+  const { controller } = createNestedRootController();
   await controller.execute(project, { cwd: main, threadId: "thread-one", ...nestedClaims(["lab:src/lab.ts"]) });
   const allowed = [path.join(lab, "src", "lab.ts"), path.join(lab, "debug.log"), path.join(main, "scratch.tmp")];
   const uncovered = [path.join(lab, "src", "other.ts"), path.join(lab, "notes.tmp"), path.join(lab, "keep.log")];
   assert.deepEqual(withoutClaimedPaths(await controller.checkActiveClaimPaths(project, "thread-one", [...allowed, ...uncovered])), {
     allowed: false, pendingProposals: [], uncoveredPaths: uncovered,
   });
+});
+
+test("submodule files are claimed in the submodule's own arc and follow its ignore rules", async (context) => {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-submodule-claims-");
+  context.after(async () => await temporary.dispose());
+  const main = path.join(await realpath(temporary.path), "main");
+  const inner = path.join(main, "public");
+  await mkdir(inner, { recursive: true });
+  const git = async (cwd: string, ...args: string[]) => await execFileAsync("git", args, { cwd });
+  const commit = async (cwd: string, message: string) => await git(cwd, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", message);
+  await git(main, "init", "-q");
+  await git(inner, "init", "-q");
+  await writeFile(path.join(inner, ".gitignore"), "*.log\n", "utf8");
+  await git(inner, "add", ".gitignore");
+  await commit(inner, "public ignores");
+  await writeFile(path.join(main, ".gitmodules"), "[submodule \"public\"]\n\tpath = public\n", "utf8");
+  await git(main, "add", ".gitmodules", "public");
+  await commit(main, "add public");
+  const mainRoot = { id: "main", name: "main", root: main, rootPath: main };
+  const project = await withNestedGitRoots({
+    cwd: main,
+    project: { id: fixtureIdentitySchemas.ProjectIdSchema.parse("main-project"), kind: "git", root: main, rootPath: main, roots: [mainRoot] },
+    root: mainRoot,
+  }, []);
+  const { controller, local } = createNestedRootController();
+  await controller.execute(project, { cwd: main, threadId: "thread-one", ...nestedClaims(["tools/deploy.ps1", "public:src/api.ts"]) });
+  assert.deepEqual(local.claimEditCalls.map(({ addPaths, cwd }) => ({ addPaths, cwd: path.resolve(cwd) })), [
+    { addPaths: [path.join(main, "tools", "deploy.ps1")], cwd: main },
+    { addPaths: [path.join(inner, "src", "api.ts")], cwd: inner },
+  ]);
+  const allowed = [path.join(inner, "src", "api.ts"), path.join(inner, "debug.log")];
+  const uncovered = [path.join(inner, "src", "other.ts")];
+  assert.deepEqual(withoutClaimedPaths(await controller.checkActiveClaimPaths(project, "thread-one", [...allowed, ...uncovered])), {
+    allowed: false, pendingProposals: [], uncoveredPaths: uncovered,
+  });
+});
+
+function createSubmoduleProject(main: string): AgentEndpointProjectResolution {
+  const mainRoot = { id: "main", name: "main", root: main, rootPath: main };
+  const submodule = (id: string, relativePath: string, keep: NestedGitSubmoduleKeep): NestedGitRoot => ({
+    id, name: id, relativePath, root: `${main}/${relativePath}`, rootPath: `${main}/${relativePath}`,
+    nested: { ...keep, containingRootId: "main", projectId: null, rootId: null },
+  });
+  const roots = [
+    mainRoot,
+    submodule("public", "public", { kind: "submodule", mode: "commits", pinned: true, registeredBy: main }),
+    submodule("notes", "notes", { kind: "submodule", mode: "commits", pinned: false, registeredBy: main }),
+    submodule("blitz", "vendor/blitz", { kind: "submodule", mode: "patch", patch: "vendor/patches/blitz.patch", registeredBy: main }),
+  ];
+  return {
+    cwd: main,
+    project: { id: fixtureIdentitySchemas.ProjectIdSchema.parse("main-project"), kind: "git", root: main, rootPath: main, roots },
+    root: mainRoot,
+  };
+}
+
+test("status always reads submodules, and reports only the pins the containing repository records", async () => {
+  const { controller, local } = createNestedRootController();
+  const project = createSubmoduleProject("C:/repo/main");
+  const identity = { cwd: project.cwd, threadId: "thread-one" };
+  const reads: string[] = [];
+  Object.assign(local, {
+    readStatus: async (input: { cwd: string }) => {
+      reads.push(input.cwd);
+      const unclaimedDirt = input.cwd === "C:/repo/main" ? ["loose.ts", "public", "notes", "vendor/blitz"] : ["inner.ts"];
+      return { pending: [], accepted: [], dirtyClaims: [], cleanClaims: [], stashedClaims: [], unclaimedDirt, recovery: [], unavailableRecovery: [] };
+    },
+  });
+  await controller.execute(project, { ...identity, ...nestedClaims(["src/main.ts"]) });
+  const status = GitArcStatusSchema.parse(await controller.execute(project, { ...identity, action: "arcStatus", full: [] }));
+  assert.deepEqual(reads.sort(), ["C:/repo/main", "C:/repo/main/notes", "C:/repo/main/public", "C:/repo/main/vendor/blitz"]);
+  assert.deepEqual([...status.unclaimedDirt].sort(), ["blitz:inner.ts", "loose.ts", "notes:inner.ts", "public", "public:inner.ts"]);
 });
 
 test("a thread's scratch folder needs no claim, while unclaimed project files still do", async context => {

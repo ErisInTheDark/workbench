@@ -15,10 +15,7 @@ import path from "node:path";
 
 import { listProjectSkillsFromRoot } from "../project/project-agents-folder";
 import { EMPTY_PROJECT_SKILLS } from "../skills/skill-discovery";
-import type {
-  WorkbenchAgentDefinition,
-  WorkbenchProjectRoot,
-} from "workbench-shared/types";
+import type { WorkbenchAgentDefinition } from "workbench-shared/types";
 import {
   buildWorkbenchActivatedSkillCatalog as buildActivatedSkillCatalog,
   ensureWorkbenchLibrary,
@@ -141,14 +138,15 @@ function buildSubagentIdentity(context: WorkbenchPromptContext) {
     : "";
 }
 
-function formatWorkspaceRoots(roots: readonly WorkbenchProjectRoot[] | null | undefined) {
-  if (!roots?.length) {
+function formatWorkspaceRoots(context: WorkbenchPromptContext) {
+  if (!context.roots?.length) {
     return "- No workspace roots were supplied by Workbench for this thread.";
   }
 
-  return roots
-    .map((root) => `- ${root.id}: ${root.rootPath}${root.isPrimary ? " (primary cwd for new threads)" : ""}`)
-    .join("\n");
+  return [
+    ...context.roots.map((root) => `- ${root.id}: ${root.rootPath}${root.isPrimary ? " (primary cwd for new threads)" : ""}`),
+    ...(context.nestedRoots ?? []).map((root) => `- ${root.id}: ${root.rootPath} (submodule${root.patch ? `, lands as patch ${root.patch}` : ""})`),
+  ].join("\n");
 }
 
 function buildAgentRuntimeSlots(agentDefinition: WorkbenchAgentDefinition) {
@@ -170,7 +168,7 @@ async function buildWorkflowContent(
     ? workflows.filter((workflow) => activeWorkflowIds.has(workflow.key))
     : [];
   const workflowSlots: Record<string, string> = {
-    "workspace.roots.list": formatWorkspaceRoots(context.roots),
+    "workspace.roots.list": formatWorkspaceRoots(context),
     ...(context.instructionInjections ?? {}),
   };
   return selectedWorkflows.length
@@ -257,7 +255,7 @@ export async function buildWorkbenchPromptInstructions(context: WorkbenchPromptC
       : skills.map(formatWorkbenchSkillCatalogEntry).join("\n"),
     "subagent.identity": buildSubagentIdentity(context),
     "workflow.content": await buildWorkflowContent(context, instructionFiles),
-    "workspace.roots.list": formatWorkspaceRoots(context.roots),
+    "workspace.roots.list": formatWorkspaceRoots(context),
     "voice.instruction-packs": voice ? buildInstructionPackSections(instructionPacks) ?? "" : "",
   };
 

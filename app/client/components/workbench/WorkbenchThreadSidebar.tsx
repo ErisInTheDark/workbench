@@ -10,6 +10,7 @@ import type { WorkbenchControls, WorkbenchLogicalThreadRow, WorkbenchLogicalProj
 import type { PresentationSnapshot } from "workbench-shared/state/workbench-presentation-state";
 import { createLogicalExistingThreadRoute, createLogicalThreadRoute, createThreadRoute } from "workbench-shared/workbench/navigation/workbench-route";
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
+import { isLaunchLocation } from "workbench-shared/workbench/project/workbench-project-projection";
 import { useWorkbenchProjectNavigation } from "../../workbench/navigation/use-workbench-project-navigation";
 import type { WorkbenchThreadRouteTarget as WorkbenchThreadTarget } from "workbench-shared/workbench/thread/thread-state";
 import type { WorkbenchThreadSidebarRow as WorkbenchThreadSidebarEntry } from "workbench-shared/workbench/thread/thread-sidebar-row";
@@ -124,7 +125,7 @@ export default memo(function WorkbenchThreadSidebar({
           actions,
           attachedDaemonId,
           canCreateThread: logicalProject
-            ? Boolean(client.mounted && logicalProject.locations.some(location => location.project))
+            ? Boolean(client.mounted && logicalProject.locations.some(isLaunchLocation))
             : undefined,
           // A single-project view creates in that project only.
           chatTarget: !logicalProject || logicalProject.id === chatTarget?.project.id ? chatTarget : null,

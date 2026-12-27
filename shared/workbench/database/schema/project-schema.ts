@@ -137,6 +137,9 @@ const portableProjects = defineTable("workbench_projects", presenceProjects.colu
   ],
 }));
 
+/** A submodule folder's containing catalogued checkout; agents work there, users never start threads there. */
+const nestedProjects = evolveTable(portableProjects, { add: { nested_in: text() } });
+
 const roots = defineTable("workbench_project_roots", {
   project_id: text().notNull().references("workbench_projects", "id"),
   root_id: text().notNull(),
@@ -166,7 +169,7 @@ function initial<Table extends TableDefinition>(table: Table) {
 }
 
 const projectsHistory = defineTableHistory({
-  current: portableProjects,
+  current: nestedProjects,
   versions: [
     ...initial(projects).versions,
     tableVersion({
@@ -206,6 +209,11 @@ const projectsHistory = defineTableHistory({
       schemaVersion: databaseReleases.portableProjectIdentity.version,
       table: portableProjects,
       migration: rebuildTable({ from: presenceProjects, to: portableProjects }),
+    }),
+    tableVersion({
+      schemaVersion: databaseReleases.nestedProjects.version,
+      table: nestedProjects,
+      migration: addColumns({ from: portableProjects, to: nestedProjects, columns: ["nested_in"] }),
     }),
   ],
 });

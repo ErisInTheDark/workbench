@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - No production exports; tests protect canonical checkout filtering, external aliases, hidden-folder skipping, clone exclusion,
- *   and untracked file marking.
+ *   untracked file marking, and submodules reading as their own repositories.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -11,6 +11,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import Database from "better-sqlite3";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
+import { ProjectIdSchema } from "workbench-shared/workbench/identity";
 import WorkbenchProjectRepository from "../database/project/WorkbenchProjectRepository";
 import { installWorkbenchDatabaseSchema } from "../database/workbench-database-schema";
 
@@ -320,4 +321,87 @@ test("project trees mark exactly the files Git does not track as untracked", asy
   await fs.mkdir(plainFolder);
   await fs.writeFile(path.join(plainFolder, "note.md"), "content", "utf8");
   assert.deepEqual(await untrackedFiles(plainFolder), ["note.md"], "Outside Git, every file is untracked");
+});
+
+test("submodules read as their own repositories in the catalogue, explorer and changes", async (context) => {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-project-submodules-");
+  const originalWorkbenchLibraryRoot = process.env.WORKBENCH_LIBRARY_ROOT;
+  context.after(async () => {
+    if (originalWorkbenchLibraryRoot === undefined) delete process.env.WORKBENCH_LIBRARY_ROOT;
+    else process.env.WORKBENCH_LIBRARY_ROOT = originalWorkbenchLibraryRoot;
+    await temporary.dispose();
+  });
+  process.env.WORKBENCH_LIBRARY_ROOT ??= path.join(temporary.path, "library");
+  const { buildProjectTree, discoverProjectIdentities, getProjectChanges } = await import("./project");
+  const discoveryFolder = path.join(temporary.path, "projects");
+  const wrapper = path.join(discoveryFolder, "wrapper");
+  const commit = async (cwd: string, message: string) => await git("-C", cwd, "-c", "user.name=Fixture",
+    "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "-m", message);
+  const write = async (relativePath: string, content = "content") => {
+    await fs.mkdir(path.dirname(path.join(wrapper, relativePath)), { recursive: true });
+    await fs.writeFile(path.join(wrapper, relativePath), content, "utf8");
+  };
+  await fs.mkdir(wrapper, { recursive: true });
+  await git("init", "--quiet", wrapper);
+  for (const [nested, file] of [["public", "src/api.ts"], ["notes", "a.md"], ["vendor/blitz", "lib.rs"]] as const) {
+    await write(`${nested}/${file}`);
+    await git("init", "--quiet", path.join(wrapper, nested));
+    await git("-C", path.join(wrapper, nested), "add", file);
+    await commit(path.join(wrapper, nested), `${nested} base`);
+  }
+  await write(".gitignore", "*.log\n");
+  await write("tools/deploy.ps1");
+  await write(".gitmodules", [
+    "[submodule \"public\"]", "\tpath = public",
+    "[submodule \"notes\"]", "\tpath = notes", "\tignore = all",
+    "[submodule \"blitz\"]", "\tpath = vendor/blitz", "\tworkbench-patch = vendor/patches/blitz.patch", "",
+  ].join("\n"));
+  await git("-C", wrapper, "add", ".gitignore", ".gitmodules", "tools", "public", "notes", "vendor/blitz");
+  await commit(wrapper, "wrapper base");
+  // Floating and patch-mode pins move without becoming wrapper changes; public only gains content changes.
+  for (const nested of ["notes", "vendor/blitz"]) {
+    await write(`${nested}/moved.md`);
+    await git("-C", path.join(wrapper, nested), "add", "moved.md");
+    await commit(path.join(wrapper, nested), "move pin");
+  }
+  for (const file of ["public/src/api.ts", "public/draft.md", "public/debug.log", "vendor/blitz/lib.rs", "tools/deploy.ps1", "scratch.log"]) {
+    await write(file, "changed");
+  }
+
+  const wrapperPath = normalizePath(await fs.realpath(wrapper));
+  const discovery = await discoverProjectIdentities([discoveryFolder]);
+  const database = new Database(":memory:");
+  context.after(() => database.close());
+  installWorkbenchDatabaseSchema(database);
+  const catalogued = new WorkbenchProjectRepository(database).reconcile(discovery).catalog.map(record => record.project);
+  for (const projects of [discovery.data, catalogued]) {
+    const nesting = projects.filter(project => project.kind === "git").map(({ nestedIn, rootPath }) => ({ nestedIn, rootPath }));
+    assert.deepEqual(nesting.sort((left, right) => left.rootPath.localeCompare(right.rootPath)), [
+      { nestedIn: undefined, rootPath: wrapperPath },
+      { nestedIn: wrapperPath, rootPath: `${wrapperPath}/notes` },
+      { nestedIn: wrapperPath, rootPath: `${wrapperPath}/public` },
+    ]);
+  }
+
+  const marked: { ignored: string[]; untracked: string[] } = { ignored: [], untracked: [] };
+  const visit = (nodes: Awaited<ReturnType<typeof buildProjectTree>>) => {
+    for (const node of nodes) {
+      if (node.type === "directory") visit(node.children);
+      else {
+        if (node.isIgnored) marked.ignored.push(node.path);
+        if (node.isUntracked) marked.untracked.push(node.path);
+      }
+    }
+  };
+  visit(await buildProjectTree(wrapper));
+  assert.deepEqual(marked, {
+    ignored: ["scratch.log"],
+    untracked: ["public/debug.log", "public/draft.md", "scratch.log"],
+  });
+
+  const root = { id: "wrapper", name: "wrapper", root: wrapper, rootPath: wrapper };
+  const changes = await getProjectChanges({ id: ProjectIdSchema.parse("wrapper"), kind: "git", root: wrapper, rootPath: wrapper, roots: [root] });
+  assert.deepEqual(Object.keys(changes).sort(), [
+    "public/debug.log", "public/draft.md", "public/src/api.ts", "tools/deploy.ps1", "vendor/blitz/lib.rs",
+  ]);
 });
