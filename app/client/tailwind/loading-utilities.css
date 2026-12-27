@@ -47,13 +47,16 @@
 }
 
 /*
- * ShimmerText. A band is three widths wide and sweeps from two widths left of the words to over them, matching a
- * 300%-wide gradient swept from background-position 100% to 0%. Words stay transparent-coloured as before, so icons
- * inside them stay hidden; only the copies' fill shows. The clip isolates the copies so they add up only with each other.
+ * ShimmerText. A band is three widths wide and sweeps `--shimmer-travel` (two widths, which ShimmerText measures) from
+ * left of the words to over them, matching a 300%-wide gradient swept from background-position 100% to 0%. Words stay
+ * transparent-coloured as before, so icons inside them stay hidden; only the copies' fill shows. The clip isolates the
+ * copies so they add up only with each other.
+ * Inline-block: WebKit never re-lays-out an inline's absolute children when its text grows, so the clip would cut it.
  */
 @layer components {
   .shimmer-text {
     --shimmer-muted: color-mix(in srgb, var(--text) calc(var(--muted-strength) * 0.78), var(--fg-bg, var(--bg)));
+    display: inline-block;
     position: relative;
     width: max-content;
     max-width: 100%;
@@ -115,7 +118,7 @@
 
 @keyframes shimmer-text-band {
   from {
-    transform: translateX(calc(-200% / 3));
+    transform: translateX(calc(var(--shimmer-travel) * -1));
   }
 
   to {
@@ -125,7 +128,7 @@
 
 @keyframes shimmer-text-copy {
   from {
-    transform: translateX(200%);
+    transform: translateX(var(--shimmer-travel));
   }
 
   to {

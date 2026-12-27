@@ -1,8 +1,9 @@
 /*
  * Exports:
- * - default ShimmerText: content whose words a bright band sweeps across while work is live, moved on the compositor.
+ * - default ShimmerText: content whose words a bright band sweeps across while work is live, moved on the compositor and
+ *   kept aligned as the words resize.
  */
-import type { ComponentPropsWithoutRef, CSSProperties } from "react";
+import { useLayoutEffect, useRef, type ComponentPropsWithoutRef, type CSSProperties } from "react";
 
 /**
  * One copy of the words per gradient colour, each seen through a mask that slides with it. The masks sum to one
@@ -25,6 +26,21 @@ const BAND_LAYERS: readonly CSSProperties[] = [
 ];
 
 /**
+ * Bands and copies travel one shared whole-pixel distance, so their opposite moves cancel exactly; WebKit keeps a running
+ * animation's distance from when it started, so each resize sets the new one and restarts the sweep where it was.
+ */
+function fitShimmer(root: HTMLElement) {
+  root.style.setProperty("--shimmer-travel", `${2 * root.offsetWidth}px`);
+  for (const animation of root.getAnimations({ subtree: true })) {
+    if (!(animation instanceof CSSAnimation) || !animation.animationName.startsWith("shimmer-text-")) continue;
+    const time = animation.currentTime;
+    animation.cancel();
+    animation.play();
+    animation.currentTime = time;
+  }
+}
+
+/**
  * A background clipped to text would sweep the same band, but only by repainting the page every frame. Here the content
  * lays out invisibly and its copies paint it: each band slides one way while its copy slides back, so the words hold
  * still and only transforms animate.
@@ -34,8 +50,16 @@ export default function ShimmerText({ children, className = "", copyClassName = 
   copyClassName?: string;
   shimmering?: boolean;
 }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const root = ref.current;
+    if (!shimmering || !root) return;
+    const observer = new ResizeObserver(() => fitShimmer(root));
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, [shimmering]);
   if (!shimmering) return <span {...props} className={className}>{children}</span>;
-  return <span {...props} className={`shimmer-text ${className}`}>
+  return <span {...props} className={`shimmer-text ${className}`} ref={ref}>
     {children}
     <span aria-hidden="true" className="shimmer-text-clip" inert>
       {BAND_LAYERS.map((style, index) => (
